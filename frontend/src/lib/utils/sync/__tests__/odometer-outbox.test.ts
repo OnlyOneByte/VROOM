@@ -39,6 +39,8 @@ async function signIn(owner: string) {
 	return { storage, outbox, notify, onlineStatus, syncManager, ApiError };
 }
 
+const AS = { headers: { 'X-Queued-For': 'user-a' } };
+
 beforeEach(() => {
 	ls.__reset();
 	vi.stubGlobal('indexedDB', new IDBFactory());
@@ -73,8 +75,8 @@ describe('sending odometer readings saved on this device', () => {
 
 		const { vehicleId: _vehicleId, ...sent } = reading('r1', 100);
 		expect(create.mock.calls).toEqual([
-			['vehicle-1', sent],
-			['vehicle-1', expect.objectContaining({ clientId: 'r2', odometer: 200 })]
+			['vehicle-1', sent, AS],
+			['vehicle-1', expect.objectContaining({ clientId: 'r2', odometer: 200 }), AS]
 		]);
 		expect(await outbox.loadQueuedReadings('user-a')).toEqual([]);
 	});
@@ -88,7 +90,7 @@ describe('sending odometer readings saved on this device', () => {
 			return { id: 'entry-r1', vehicleId };
 		});
 
-		expect(await outbox.sendReadings()).toBe(false);
+		expect(await outbox.sendReadings()).toBe(true);
 
 		expect(create).toHaveBeenCalledTimes(1);
 		expect(await outbox.loadQueuedReadings('user-a')).toEqual([
@@ -303,12 +305,16 @@ describe('odometer edits and deletes saved on this device', () => {
 
 		expect(await outbox.sendReadings()).toBe(true);
 
-		expect(update).toHaveBeenCalledWith('e1', {
-			odometer: 45500,
-			recordedAt: '2026-11-10T12:00:00.000Z',
-			note: 'Fixed',
-			expectedUpdatedAt: '2026-11-10T12:00:00.000Z'
-		});
+		expect(update).toHaveBeenCalledWith(
+			'e1',
+			{
+				odometer: 45500,
+				recordedAt: '2026-11-10T12:00:00.000Z',
+				note: 'Fixed',
+				expectedUpdatedAt: '2026-11-10T12:00:00.000Z'
+			},
+			AS
+		);
 		expect(create).toHaveBeenCalledTimes(1);
 		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
 	});
@@ -337,7 +343,7 @@ describe('odometer edits and deletes saved on this device', () => {
 		]);
 	});
 
-	it('an edit saved while an earlier edit is sending is kept and sent against the new version', async () => {
+	it('an edit saved while an earlier edit is sending is sent in the same run, against the new version', async () => {
 		const { outbox } = await signIn('user-a');
 		await outbox.queueReadingChange('user-a', change('update', 45500));
 		update.mockImplementationOnce(async () => {
@@ -345,15 +351,13 @@ describe('odometer edits and deletes saved on this device', () => {
 			return { updatedAt: '2026-11-11T08:00:00.000Z' };
 		});
 
-		await outbox.sendReadings();
+		expect(await outbox.sendReadings()).toBe(true);
 
-		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
-			expect.objectContaining({ odometer: 45600, expectedUpdatedAt: '2026-11-11T08:00:00.000Z' })
-		]);
-		await outbox.sendReadings();
+		expect(update).toHaveBeenCalledTimes(2);
 		expect(update).toHaveBeenLastCalledWith(
 			'e1',
-			expect.objectContaining({ odometer: 45600, expectedUpdatedAt: '2026-11-11T08:00:00.000Z' })
+			expect.objectContaining({ odometer: 45600, expectedUpdatedAt: '2026-11-11T08:00:00.000Z' }),
+			AS
 		);
 		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
 	});
@@ -401,7 +405,7 @@ describe('odometer edits and deletes saved on this device', () => {
 		await outbox.sendReadings();
 
 		expect(update).not.toHaveBeenCalled();
-		expect(remove).toHaveBeenCalledWith('e1', '2026-11-10T12:00:00.000Z');
+		expect(remove).toHaveBeenCalledWith('e1', '2026-11-10T12:00:00.000Z', AS);
 	});
 
 	it('a delete saved while an edit is sending is kept and sent against the new version', async () => {
@@ -415,7 +419,7 @@ describe('odometer edits and deletes saved on this device', () => {
 		await outbox.sendReadings();
 		await outbox.sendReadings();
 
-		expect(remove).toHaveBeenCalledWith('e1', '2026-11-11T08:00:00.000Z');
+		expect(remove).toHaveBeenCalledWith('e1', '2026-11-11T08:00:00.000Z', AS);
 		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
 	});
 
@@ -448,7 +452,7 @@ describe('odometer edits and deletes saved on this device', () => {
 		expect(notify).toHaveBeenCalledWith(
 			expect.objectContaining({
 				message: expect.stringMatching(/^Your change to the odometer reading of 45,500 from /),
-				description: 'It was deleted elsewhere.'
+				description: "It was deleted, or you can't open it any more."
 			})
 		);
 		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
@@ -463,7 +467,7 @@ describe('odometer edits and deletes saved on this device', () => {
 		await outbox.sendReadings();
 
 		expect(notify).toHaveBeenCalledWith(
-			expect.objectContaining({ description: 'It was deleted elsewhere.' })
+			expect.objectContaining({ description: "It was deleted, or you can't open it any more." })
 		);
 	});
 
@@ -547,7 +551,11 @@ describe('the sync run and queued odometer readings', () => {
 
 		await syncManager.syncAll();
 
-		expect(create).toHaveBeenCalledWith('vehicle-1', expect.objectContaining({ clientId: 'r1' }));
+		expect(create).toHaveBeenCalledWith(
+			'vehicle-1',
+			expect.objectContaining({ clientId: 'r1' }),
+			AS
+		);
 		expect(await outbox.loadQueuedReadings('user-a')).toEqual([]);
 	});
 
@@ -584,6 +592,10 @@ describe('the sync run and queued odometer readings', () => {
 			vi.useRealTimers();
 		}
 
-		expect(create).toHaveBeenCalledWith('vehicle-1', expect.objectContaining({ clientId: 'r1' }));
+		expect(create).toHaveBeenCalledWith(
+			'vehicle-1',
+			expect.objectContaining({ clientId: 'r1' }),
+			AS
+		);
 	});
 });

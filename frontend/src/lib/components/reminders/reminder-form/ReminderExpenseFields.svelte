@@ -6,7 +6,7 @@
 	import TagInput from '#lib/components/expenses/form/TagInput.svelte';
 	import { categoryLabels } from '#lib/utils/expense-helpers.ts';
 	import type { ReminderFormState } from './reminder-form-state.svelte';
-	import { EXPENSE_CATEGORIES, isFuelAllowed } from './reminder-form-model';
+	import { EXPENSE_CATEGORIES, isFuelAllowed } from '#lib/utils/reminder-form-model.ts';
 
 	interface Props {
 		form: ReminderFormState;

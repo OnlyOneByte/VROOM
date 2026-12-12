@@ -382,12 +382,25 @@
 		} else logLoadFailure(error, context);
 	}
 
+	let vehicleFetches = 0;
+	let vehicleShown = 0;
+
+	async function fetchVehicle() {
+		const run = ++vehicleFetches;
+		const loaded = await vehicleApi.getVehicle(vehicleId);
+		if (run < vehicleShown) return;
+		vehicleShown = run;
+		vehicle = loaded;
+		showingCachedVehicle = false;
+	}
+
 	async function loadVehicle() {
 		vehicleLoadError = null;
+		const before = vehicleFetches;
 		try {
-			vehicle = await vehicleApi.getVehicle(vehicleId);
-			showingCachedVehicle = false;
+			await fetchVehicle();
 		} catch (error) {
+			if (vehicleShown > before) return;
 			if (error instanceof ApiError && (error.statusCode === 404 || error.statusCode === 400)) {
 				handleErrorWithNotification(error, "Couldn't load this vehicle");
 				goto(resolve(routes.dashboard));
@@ -570,6 +583,15 @@
 		<p class="text-sm text-muted-foreground">Check your connection and reload the page.</p>
 	</div>
 {/snippet}
+
+<svelte:window
+	onvehiclessynced={() => {
+		if (!vehicleLoadError) fetchVehicle().catch(() => undefined);
+	}}
+	onreminderssynced={() => {
+		if (overviewCards) void loadOverviewLists();
+	}}
+/>
 
 <svelte:head>
 	<title>{vehicleDisplayName || 'Vehicle'} - VROOM Car Tracker</title>
@@ -908,7 +930,8 @@
 						onSeeAll={seeAllExpenses}
 						onUpload={openUpload}
 						onVehicleUpdated={updated => {
-							if (vehicle) vehicle = { ...vehicle, catalogModelId: updated.catalogModelId };
+							vehicleShown = ++vehicleFetches;
+							if (vehicle) vehicle = { ...vehicle, ...updated };
 						}}
 					/>
 				</TabsContent>

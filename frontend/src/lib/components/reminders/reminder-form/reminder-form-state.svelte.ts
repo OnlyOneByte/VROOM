@@ -9,8 +9,8 @@ import {
 	shouldShowSplitEditor,
 	type ReminderDraft,
 	type SplitMethod
-} from './reminder-form-model';
-import { buildReminderPayload, type ReminderPayload } from './reminder-form-payload';
+} from '#lib/utils/reminder-form-model.ts';
+import { buildReminderPayload, type ReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 import { validateReminderDraft } from './reminder-form-validation';
 
 export class ReminderFormState {

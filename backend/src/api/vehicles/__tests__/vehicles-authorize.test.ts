@@ -88,6 +88,8 @@ describe('vehicles resolve through can() for every role', () => {
     expect(body.userId).toBeUndefined();
     expect(await status(m.coOwner.request, 'PUT', car, { purchasePrice: 1 })).toBe(403);
     expect(await status(m.coOwner.request, 'PUT', car, { vin: '1HGCM82633A004352' })).toBe(403);
+    const stalePrice = { purchasePrice: 1, expectedUpdatedAt: '2020-01-01T00:00:00.000Z' };
+    expect(await status(m.coOwner.request, 'PUT', car, stalePrice)).toBe(403);
 
     await overrideOn(ctx, CAR, m.viewer, 'vehicle.write', 'allow');
     const edited = await m.viewer.request('PUT', car, {});

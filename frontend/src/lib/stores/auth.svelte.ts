@@ -78,6 +78,7 @@ function createAuthStore() {
 	let recheckingSession = $state(false);
 
 	function signIn(nextUser: User): void {
+		if (user && user.id !== nextUser.id) signOut();
 		user = nextUser;
 		isAuthenticated = true;
 		isLoading = false;
@@ -89,6 +90,7 @@ function createAuthStore() {
 	}
 
 	function signOut(): void {
+		if (user) appStore.reset();
 		user = null;
 		isAuthenticated = false;
 		isLoading = false;
@@ -250,7 +252,6 @@ function createAuthStore() {
 				.catch(() => clearOfflineCaches(signedOutUserId));
 		}
 		signOut();
-		appStore.reset();
 		await endServerSession(pushEndpoint);
 	}
 }

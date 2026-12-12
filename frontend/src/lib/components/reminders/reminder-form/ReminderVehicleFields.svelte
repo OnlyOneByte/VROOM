@@ -7,7 +7,7 @@
 	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import type { Vehicle } from '#lib/types/index.ts';
 	import type { ReminderFormState } from './reminder-form-state.svelte';
-	import { parsedExpenseAmount } from './reminder-form-model';
+	import { parsedExpenseAmount } from '#lib/utils/reminder-form-model.ts';
 
 	interface Props {
 		form: ReminderFormState;

@@ -6,7 +6,7 @@ import {
 	hasTimeTrigger,
 	shouldShowSplitEditor,
 	type ReminderDraft
-} from './reminder-form-model';
+} from '#lib/utils/reminder-form-model.ts';
 
 export type ReminderPayload = Partial<Reminder> & { vehicleIds: string[]; timeZone?: string };
 

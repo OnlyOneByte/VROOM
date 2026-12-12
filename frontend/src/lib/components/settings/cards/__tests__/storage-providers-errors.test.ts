@@ -44,7 +44,7 @@ vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
 	fetchLastSyncTime: () => Promise.resolve(null)
 }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({
-	appStore: { showSuccess: vi.fn(), showError: (m: string) => showError(m) }
+	appStore: { showSuccess: vi.fn(), showError: (m: string) => showError(m), reset: vi.fn() }
 }));
 
 const StorageProvidersCard = (await import('../StorageProvidersCard.svelte')).default;

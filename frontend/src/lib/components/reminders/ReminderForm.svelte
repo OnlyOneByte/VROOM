@@ -16,11 +16,11 @@
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import type { ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
-	import { NetworkError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
-	import type { ReminderPayload } from './reminder-form/reminder-form-payload';
+	import type { ReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 	import { ReminderFormState } from './reminder-form/reminder-form-state.svelte';
-	import { draftPresetFromQuery } from './reminder-form/reminder-form-model';
+	import { draftPresetFromQuery } from '#lib/utils/reminder-form-model.ts';
 	import {
 		SERVER_FIELD_ERRORS_TOAST,
 		serverFieldErrors
@@ -75,15 +75,20 @@
 		: () => {};
 
 	let lastKey = $state<string | null>(null);
+	let loaded = '';
+	const typed = () => untrack(() => JSON.stringify(capture()) !== loaded);
 	$effect(() => {
-		const key = reminder?.reminder.id ?? 'new';
+		const key = reminder?.reminder.id ?? presetQuery;
 		if (key === lastKey) return;
+		const keep = !reminder && lastKey !== null && typed();
 		lastKey = key;
+		if (keep) return;
 		form.load(
 			reminder,
 			vehicles,
 			reminder ? {} : draftPresetFromQuery(new URLSearchParams(presetQuery), vehicles)
 		);
+		loaded = untrack(() => JSON.stringify(capture()));
 		untrack(reminderLoaded);
 	});
 
@@ -99,28 +104,28 @@
 		outbox = loadOutbox();
 		outbox.catch(() => (outbox = undefined));
 	});
+	const mayQueue = (error: unknown) =>
+		(outbox ?? loadOutbox()).then(outbox => outbox.mayQueue(error)).catch(() => false);
 
 	async function saveOnDevice(payload: ReminderPayload): Promise<boolean> {
-		const owner = authStore.user?.id;
 		const name = payload.name ?? reminder?.reminder.name ?? '';
-		const queued =
-			!!owner &&
-			(await (outbox ?? loadOutbox())
-				.then(outbox =>
-					outbox.queueReminder(
-						owner,
-						reminder
-							? {
-									kind: 'update',
-									reminderId: reminder.reminder.id,
-									name,
-									expectedUpdatedAt: reminder.reminder.updatedAt,
-									payload
-								}
-							: { kind: 'create', clientId, name, payload }
-					)
+		const queued = await (outbox ?? loadOutbox())
+			.then(outbox =>
+				outbox.queueReminder(
+					authStore.user?.id,
+					reminder
+						? {
+								kind: 'update',
+								reminderId: reminder.reminder.id,
+								name,
+								expectedUpdatedAt: reminder.reminder.updatedAt,
+								seen: reminder,
+								payload
+							}
+						: { kind: 'create', clientId, name, payload }
 				)
-				.catch(() => false));
+			)
+			.catch(() => false);
 		if (queued === true) return true;
 		appStore.addNotification({ type: 'error', message: queued || DEVICE_FULL });
 		return false;
@@ -145,7 +150,7 @@
 			await saveOnline(payload);
 			return true;
 		} catch (error) {
-			if (error instanceof NetworkError) return saveOnDevice(payload);
+			if (await mayQueue(error)) return saveOnDevice(payload);
 			throw error;
 		}
 	}

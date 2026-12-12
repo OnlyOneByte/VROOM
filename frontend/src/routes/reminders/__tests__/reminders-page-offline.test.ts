@@ -30,7 +30,10 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { addNotification, showError } }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'user-a' } } }));
-vi.mock('#lib/utils/sync/reminder-outbox.ts', () => ({ queueReminder }));
+vi.mock('#lib/utils/sync/reminder-outbox.ts', async () => ({
+	queueReminder,
+	...(await import('#lib/utils/sync/may-queue.ts'))
+}));
 vi.mock('#lib/stores/offline.svelte.ts', async importOriginal => ({
 	...(await importOriginal<typeof import('#lib/stores/offline.svelte.ts')>()),
 	onlineStatus: online
@@ -102,7 +105,8 @@ describe('/reminders changes while offline', () => {
 				kind: 'delete',
 				reminderId: 'r1',
 				name: 'Oil change',
-				expectedUpdatedAt: 'v1'
+				expectedUpdatedAt: 'v1',
+				seen: expect.objectContaining({ vehicleIds: expect.any(Array) })
 			})
 		);
 		expect(api.delete).not.toHaveBeenCalled();
@@ -123,6 +127,26 @@ describe('/reminders changes while offline', () => {
 				expect.objectContaining({ kind: 'update', payload: { isActive: false } })
 			)
 		);
+		expect(showError).not.toHaveBeenCalled();
+	});
+
+	test('offline, a pause is saved on this device without trying the network', async () => {
+		online.current = false;
+		render(Page);
+		await openActions();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+
+		await waitFor(() =>
+			expect(queueReminder).toHaveBeenCalledWith('user-a', {
+				kind: 'update',
+				reminderId: 'r1',
+				name: 'Oil change',
+				expectedUpdatedAt: 'v1',
+				payload: { isActive: false },
+				seen: expect.objectContaining({ vehicleIds: expect.any(Array) })
+			})
+		);
+		expect(api.update).not.toHaveBeenCalled();
 		expect(showError).not.toHaveBeenCalled();
 	});
 

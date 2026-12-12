@@ -90,7 +90,10 @@ describe('vehicleApi request shapes', () => {
 	test('getVehicle GETs the vehicle path', async () => {
 		get.mockResolvedValueOnce({ id: 'v1' });
 		await expect(vehicleApi.getVehicle('v1')).resolves.toEqual({ id: 'v1' });
-		expect(get).toHaveBeenCalledWith(`/vehicles/v1?timeZone=${ZONE}`);
+		expect(get).toHaveBeenCalledWith(`/vehicles/v1?timeZone=${ZONE}`, undefined);
+		get.mockResolvedValueOnce({ id: 'v1' });
+		await vehicleApi.getVehicle('v1', { fresh: true });
+		expect(get).toHaveBeenLastCalledWith(`/vehicles/v1?timeZone=${ZONE}`, { fresh: true });
 	});
 
 	test('getVehicle refreshes the offline copy of an owned car and of a shared one', async () => {
@@ -122,7 +125,11 @@ describe('vehicleApi request shapes', () => {
 		await vehicleApi.createVehicle({ make: 'Honda' });
 		await vehicleApi.updateVehicle('v2', { nickname: 'Daily' });
 		expect(post).toHaveBeenCalledWith('/vehicles', { make: 'Honda' });
-		expect(put).toHaveBeenCalledWith('/vehicles/v2', { nickname: 'Daily' });
+		expect(put).toHaveBeenCalledWith('/vehicles/v2', { nickname: 'Daily' }, undefined);
+		put.mockResolvedValueOnce({ id: 'v2' });
+		const as = { headers: { 'X-Queued-For': 'u1' } };
+		await vehicleApi.updateVehicle('v2', { nickname: 'Daily' }, as);
+		expect(put).toHaveBeenLastCalledWith('/vehicles/v2', { nickname: 'Daily' }, as);
 	});
 
 	test('getVehicleStats passes the period as a query parameter', async () => {

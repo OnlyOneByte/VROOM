@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Expense } from '#lib/types/index.ts';
 
-const appStore = vi.hoisted(() => ({ addNotification: vi.fn(), dismissToast: vi.fn() }));
+const appStore = vi.hoisted(() => ({
+	addNotification: vi.fn(),
+	dismissToast: vi.fn(),
+	reset: vi.fn()
+}));
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { updateExpense: vi.fn(), getExpense: vi.fn() }

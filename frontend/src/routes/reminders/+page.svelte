@@ -16,7 +16,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
-	import { NetworkError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
@@ -77,27 +77,36 @@
 	let upcomingReminders = $derived(reminders.filter(r => r.reminder.isActive && !isDue(r)));
 	let inactiveReminders = $derived(reminders.filter(r => !r.reminder.isActive));
 
+	let fetches = 0;
+	let shown = 0;
+
 	async function fetchAll() {
+		const run = ++fetches;
 		const [reminderList, vehicleList, notificationList] = await Promise.all([
 			reminderApi.list(),
 			vehicleApi.getVehicles(),
 			reminderApi.getNotifications()
 		]);
+		if (run < shown) return;
+		shown = run;
 		reminders = reminderList;
 		vehicles = vehicleList;
-		notifications = notificationList;
-		notificationsFirst = notificationList.some(n => !n.isRead);
+		notifications = notificationList.map(n => (readHere[n.id] ? { ...n, isRead: true } : n));
+		notificationsFirst = notifications.some(n => !n.isRead);
 	}
+
+	const readHere: Record<string, boolean> = {};
 
 	async function load() {
 		isLoading = true;
 		loadError = null;
 		cachedReads.reset();
+		const before = fetches;
 		try {
 			await fetchAll();
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Failed to load reminders:', error);
-			loadError = userFacingErrorMessage(error);
+			if (shown <= before) loadError = userFacingErrorMessage(error);
 		} finally {
 			isLoading = false;
 		}
@@ -123,10 +132,12 @@
 	}
 
 	async function markNotificationRead(id: string) {
+		readHere[id] = true;
 		notifications = notifications.map(n => (n.id === id ? { ...n, isRead: true } : n));
 		try {
 			await reminderApi.markNotificationRead(id);
 		} catch (error) {
+			readHere[id] = false;
 			if (import.meta.env.DEV) console.error('Failed to mark notification read:', error);
 			appStore.showError(
 				`Couldn't mark the notification as read. ${userFacingErrorMessage(error)}`
@@ -138,16 +149,19 @@
 	async function markAllNotificationsRead() {
 		const unread = notifications.filter(n => !n.isRead);
 		if (unread.length === 0) return;
+		for (const n of unread) readHere[n.id] = true;
 		notifications = notifications.map(n => ({ ...n, isRead: true }));
-		try {
-			await Promise.all(unread.map(n => reminderApi.markNotificationRead(n.id)));
-		} catch (error) {
-			if (import.meta.env.DEV) console.error('Failed to mark all read:', error);
-			appStore.showError(
-				`Couldn't mark the notifications as read. ${userFacingErrorMessage(error)}`
-			);
-			await load();
-		}
+		const results = await Promise.allSettled(
+			unread.map(n => reminderApi.markNotificationRead(n.id))
+		);
+		const failed = results.findLast(result => result.status === 'rejected');
+		if (!failed) return;
+		unread.forEach((n, i) => (readHere[n.id] = results[i]?.status === 'fulfilled'));
+		if (import.meta.env.DEV) console.error('Failed to mark all read:', failed.reason);
+		appStore.showError(
+			`Couldn't mark the notifications as read. ${userFacingErrorMessage(failed.reason)}`
+		);
+		await load();
 	}
 
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
@@ -158,21 +172,21 @@
 		outbox = loadOutbox();
 		outbox.catch(() => (outbox = undefined));
 	});
+	const mayQueue = (error: unknown) =>
+		(outbox ?? loadOutbox()).then(outbox => outbox.mayQueue(error)).catch(() => false);
 
 	async function queueOnDevice(item: ReminderWithVehicles, change: DeviceChange) {
-		const owner = authStore.user?.id;
-		const queued =
-			!!owner &&
-			(await (outbox ?? loadOutbox())
-				.then(outbox =>
-					outbox.queueReminder(owner, {
-						...change,
-						reminderId: item.reminder.id,
-						name: item.reminder.name,
-						expectedUpdatedAt: item.reminder.updatedAt
-					})
-				)
-				.catch(() => false));
+		const queued = await (outbox ?? loadOutbox())
+			.then(outbox =>
+				outbox.queueReminder(authStore.user?.id, {
+					...change,
+					reminderId: item.reminder.id,
+					name: item.reminder.name,
+					expectedUpdatedAt: item.reminder.updatedAt,
+					seen: item
+				})
+			)
+			.catch(() => false);
 		if (queued !== true) appStore.showError(queued || DEVICE_FULL);
 		return queued === true ? 'queued' : 'refused';
 	}
@@ -187,7 +201,7 @@
 			await send();
 			return 'sent';
 		} catch (error) {
-			if (!(error instanceof NetworkError)) throw error;
+			if (!(await mayQueue(error))) throw error;
 			return queueOnDevice(item, change);
 		}
 	}
@@ -271,6 +285,12 @@
 
 	onMount(load);
 </script>
+
+<svelte:window
+	onreminderssynced={() => {
+		if (!loadError) fetchAll().catch(() => undefined);
+	}}
+/>
 
 <svelte:head>
 	<title>Reminders - VROOM Car Tracker</title>

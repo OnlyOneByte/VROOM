@@ -42,6 +42,7 @@ import {
 	userFacingErrorMessage
 } from '#lib/utils/error-handling.ts';
 import { classifySyncFailure, type SyncFailureKind } from './classify-failure';
+import { queuedFor } from './queued-for';
 import { apiClient } from '#lib/services/api-client.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { userTimeZone } from '#lib/services/analytics-api.ts';
@@ -77,6 +78,7 @@ interface SyncResult {
 	signedOut?: boolean;
 	readingsUnsent?: boolean;
 	remindersUnsent?: boolean;
+	vehiclesUnsent?: boolean;
 }
 
 const AMOUNT_EPSILON = 0.005;
@@ -85,6 +87,10 @@ const AUTO_SYNC_RETRY_BASE_MS = 30_000;
 const AUTO_SYNC_RETRY_MAX_MS = 15 * 60_000;
 const MAX_PARALLEL_VEHICLES = 4;
 const SIGN_IN_TO_SYNC = 'Sign in to sync this entry';
+const OTHER_ACCOUNT =
+	'Saved while another account was signed in. Sign in to that account to sync it.';
+const signInMessage = (error: unknown) =>
+	error instanceof ApiError && error.statusCode === 412 ? OTHER_ACCOUNT : SIGN_IN_TO_SYNC;
 const NO_PERMISSION = "You don't have permission to do that";
 export const CAR_NOT_AVAILABLE =
 	"You can't add expenses to this car any more. Move this entry to another car, or remove it.";
@@ -141,18 +147,26 @@ type SingleSyncResult = {
 	userMessage?: string;
 };
 
-function conflictWith(local: OfflineExpense, server: BackendExpenseResponse): SyncConflict {
-	return { id: local.id, localExpense: local, serverExpense: fromBackendExpense(server) };
+function conflictWith(
+	local: OfflineExpense,
+	server: BackendExpenseResponse,
+	owner: string | null
+): SyncConflict {
+	return { id: local.id, localExpense: local, serverExpense: fromBackendExpense(server), owner };
 }
 
 function wasEditedOnServer(row: BackendExpenseResponse): boolean {
 	return !!row.createdAt && !!row.updatedAt && row.createdAt !== row.updatedAt;
 }
 
-async function uploadPhotosInOrder(clientId: string, serverId: string): Promise<void> {
+async function uploadPhotosInOrder(
+	clientId: string,
+	serverId: string,
+	owner: string | null
+): Promise<void> {
 	const photos = await loadPendingPhotos(clientId);
 	for (const [index, photo] of photos.entries()) {
-		await expenseApi.uploadPhoto('expense', serverId, photo);
+		await expenseApi.uploadPhoto('expense', serverId, photo, queuedFor(owner));
 		await savePendingPhotos(clientId, photos.slice(index + 1));
 	}
 }
@@ -177,10 +191,12 @@ function hasRetryableWork(): boolean {
 
 let queuedReadings = 0;
 let queuedReminders = 0;
-const queuedRows = () => queuedReadings + queuedReminders;
+let queuedVehicleEdits = 0;
+const queuedRows = () => queuedReadings + queuedReminders + queuedVehicleEdits;
 
 export const readingsKey = (owner: string) => `odometer:${owner}`;
 export const remindersKey = (owner: string) => `reminders:${owner}`;
+export const vehiclesKey = (owner: string) => `vehicles:${owner}`;
 
 export function noteQueuedReadings(count: number): void {
 	queuedReadings = count;
@@ -189,6 +205,19 @@ export function noteQueuedReadings(count: number): void {
 export function noteQueuedReminders(count: number): void {
 	queuedReminders = count;
 }
+
+export function noteQueuedVehicleEdits(count: number): void {
+	queuedVehicleEdits = count;
+}
+
+const emptyResult = (): SyncResult => ({
+	success: true,
+	synced: 0,
+	failed: 0,
+	needsAttention: 0,
+	conflicts: [],
+	errors: []
+});
 
 class SyncManager {
 	private retryCount = new Map<string, number>();
@@ -213,23 +242,35 @@ class SyncManager {
 
 		try {
 			await refreshOfflineQueue();
+			const owner = currentOfflineQueueOwner();
 			const pendingExpenses = options.skipConflicted ? retryableExpenses() : getPendingExpenses();
-			const result = await this.syncExpenses(pendingExpenses);
-			await this.syncChanges(result, options.skipConflicted ?? false);
+			const result = await this.syncExpenses(pendingExpenses, owner);
+			await this.syncChanges(result, options.skipConflicted ?? false, owner);
 			if (queuedReadings > 0 && !(await (await import('./odometer-outbox')).sendReadings())) {
 				result.readingsUnsent = true;
 			}
 			if (queuedReminders > 0 && !(await (await import('./reminder-outbox')).sendReminders())) {
 				result.remindersUnsent = true;
 			}
+			if (
+				queuedVehicleEdits > 0 &&
+				!(await (await import('./vehicle-outbox')).sendVehicleEdits())
+			) {
+				result.vehiclesUnsent = true;
+			}
 			result.success =
 				result.failed === 0 &&
 				!result.readingsUnsent &&
 				!result.remindersUnsent &&
+				!result.vehiclesUnsent &&
 				result.conflicts.length === 0;
 
 			await clearSyncedExpenses();
 
+			if (currentOfflineQueueOwner() !== owner) {
+				syncState.current = 'idle';
+				return { ...emptyResult(), success: false };
+			}
 			if (result.success && result.conflicts.length === 0) {
 				lastSyncTime.current = new Date();
 				syncState.current = 'success';
@@ -269,26 +310,28 @@ class SyncManager {
 		return this.syncAll();
 	}
 
-	private async syncChanges(result: SyncResult, skipConflicted: boolean): Promise<void> {
+	private async syncChanges(
+		result: SyncResult,
+		skipConflicted: boolean,
+		owner: string | null
+	): Promise<void> {
 		if (result.signedOut || loadOfflineChanges().length === 0) return;
 		const { syncQueuedChanges } = await import('./sync-changes');
+		if (currentOfflineQueueOwner() !== owner) return;
 		await syncQueuedChanges(result, {
 			pending: sendableChanges(skipConflicted),
 			sending: this.sending,
-			signInMessage: SIGN_IN_TO_SYNC,
+			owner,
+			signInMessage,
 			retry: id => this.retryEntry(id)
 		});
 	}
 
-	private async syncExpenses(expenses: OfflineExpense[]): Promise<SyncResult> {
-		const result: SyncResult = {
-			success: true,
-			synced: 0,
-			failed: 0,
-			needsAttention: 0,
-			conflicts: [],
-			errors: []
-		};
+	private async syncExpenses(
+		expenses: OfflineExpense[],
+		owner: string | null
+	): Promise<SyncResult> {
+		const result = emptyResult();
 
 		const groups = groupByVehicle(expenses);
 		let signedOut = false;
@@ -300,7 +343,7 @@ class SyncManager {
 						result.errors.push(SIGN_IN_TO_SYNC);
 						continue;
 					}
-					if ((await this.replayExpense(expense, result)) === 'auth') signedOut = true;
+					if ((await this.replayExpense(expense, result, owner)) === 'auth') signedOut = true;
 				}
 			}
 		};
@@ -314,11 +357,12 @@ class SyncManager {
 
 	private async replayExpense(
 		expense: OfflineExpense,
-		result: SyncResult
+		result: SyncResult,
+		owner: string | null
 	): Promise<SyncFailureKind | undefined> {
 		const config = syncConfig.current;
 		try {
-			const syncResult = await this.sendCreate(expense);
+			const syncResult = await this.sendCreate(expense, owner);
 
 			if (syncResult.success) {
 				result.synced++;
@@ -343,7 +387,7 @@ class SyncManager {
 			} else if (syncResult.failureKind === 'auth') {
 				result.failed++;
 				result.errors.push(syncResult.error || SIGN_IN_TO_SYNC);
-				await this.recordFailure(expense.id, SIGN_IN_TO_SYNC);
+				await this.recordFailure(expense.id, syncResult.userMessage || SIGN_IN_TO_SYNC);
 			} else {
 				result.failed++;
 				result.errors.push(syncResult.error || 'Unknown error');
@@ -357,7 +401,7 @@ class SyncManager {
 					this.retryCount.set(expense.id, retries + 1);
 					setTimeout(
 						() => {
-							this.retrySingleExpense(expense);
+							this.retrySingleExpense(expense, owner);
 						},
 						config.retryDelay * Math.pow(2, retries)
 					);
@@ -371,20 +415,25 @@ class SyncManager {
 		}
 	}
 
-	private readonly createHandlers: OutboxHandlers<'expense.create', SingleSyncResult> = {
-		'expense.create': op => this.syncSingleExpense(op.payload)
-	};
-
-	private async sendCreate(expense: OfflineExpense): Promise<SingleSyncResult> {
+	private async sendCreate(
+		expense: OfflineExpense,
+		owner: string | null
+	): Promise<SingleSyncResult> {
+		const handlers: OutboxHandlers<'expense.create', SingleSyncResult> = {
+			'expense.create': op => this.syncSingleExpense(op.payload, owner)
+		};
 		this.sending.add(expense.id);
 		try {
-			return await handleOp(this.createHandlers, toOutboxOp(expense));
+			return await handleOp(handlers, toOutboxOp(expense));
 		} finally {
 			this.sending.delete(expense.id);
 		}
 	}
 
-	private async syncSingleExpense(expense: OfflineExpense): Promise<SingleSyncResult> {
+	private async syncSingleExpense(
+		expense: OfflineExpense,
+		owner: string | null
+	): Promise<SingleSyncResult> {
 		try {
 			let serverId = expense.serverId;
 			let serverUpdatedAt: string | undefined;
@@ -393,33 +442,36 @@ class SyncManager {
 					return { success: false, failureKind: 'terminal', error: INCOMPLETE_FUEL_REASON };
 				}
 
-				const saved = await this.postExpense(expense);
+				const saved = await this.postExpense(expense, owner);
 				if (wasEditedOnServer(saved) && serverCopyDiffers(expense, saved)) {
-					return { success: false, conflict: conflictWith(expense, saved) };
+					return { success: false, conflict: conflictWith(expense, saved, owner) };
 				}
 				serverId = saved.id;
 				serverUpdatedAt = saved.updatedAt;
 			}
 
-			const delivered = await this.deliverQueuedPhotos(expense, serverId);
+			const delivered = await this.deliverQueuedPhotos(expense, serverId, owner);
 			return serverUpdatedAt ? { ...delivered, serverUpdatedAt } : delivered;
 		} catch (error) {
 			const lost = lostTheCar(error) ? CAR_NOT_AVAILABLE : null;
+			const failureKind = classifySyncFailure(error);
 			return {
 				success: false,
-				failureKind: classifySyncFailure(error),
+				failureKind,
 				error: lost ?? extractErrorMessage(error, 'Unknown error'),
-				userMessage: lost ?? userFacingErrorMessage(error)
+				userMessage:
+					lost ?? (failureKind === 'auth' ? signInMessage(error) : userFacingErrorMessage(error))
 			};
 		}
 	}
 
 	private async deliverQueuedPhotos(
 		expense: OfflineExpense,
-		serverId: string
+		serverId: string,
+		owner: string | null
 	): Promise<SingleSyncResult> {
 		try {
-			await this.uploadQueuedPhotos(expense, serverId);
+			await this.uploadQueuedPhotos(expense, serverId, owner);
 			return { success: true, serverId };
 		} catch (error) {
 			if (classifySyncFailure(error) !== 'terminal') throw error;
@@ -432,53 +484,69 @@ class SyncManager {
 		}
 	}
 
-	private postExpense(expense: OfflineExpense) {
-		return apiClient.post<BackendExpenseResponse>('/expenses', {
-			...offlineExpenseToBackend(expense),
-			clientId: expense.clientId,
-			timeZone: userTimeZone()
-		});
+	private postExpense(expense: OfflineExpense, owner: string | null) {
+		return apiClient.post<BackendExpenseResponse>(
+			'/expenses',
+			{
+				...offlineExpenseToBackend(expense),
+				clientId: expense.clientId,
+				timeZone: userTimeZone()
+			},
+			queuedFor(owner)
+		);
 	}
 
-	private async keepLocalCopy(expense: OfflineExpense, serverId: string): Promise<string> {
+	private async keepLocalCopy(
+		expense: OfflineExpense,
+		serverId: string,
+		owner: string | null
+	): Promise<string> {
 		try {
-			return (await this.overwriteServerCopy(expense, serverId)).id;
+			return (await this.overwriteServerCopy(expense, serverId, owner)).id;
 		} catch (error) {
 			if (!(error instanceof ApiError && error.statusCode === 404)) throw error;
-			const recreated = await this.postExpense(expense);
+			const recreated = await this.postExpense(expense, owner);
 			if (recreated.id === serverId) throw error;
 			return recreated.id;
 		}
 	}
 
-	private overwriteServerCopy(expense: OfflineExpense, serverId: string) {
-		return apiClient.put<BackendExpenseResponse>(`/expenses/${serverId}`, {
-			...offlineExpenseToBackend(expense, { clearEmptyFields: true }),
-			...(!expense.sourceId && { sourceType: null, sourceId: null }),
-			timeZone: userTimeZone()
-		});
+	private overwriteServerCopy(expense: OfflineExpense, serverId: string, owner: string | null) {
+		return apiClient.put<BackendExpenseResponse>(
+			`/expenses/${serverId}`,
+			{
+				...offlineExpenseToBackend(expense, { clearEmptyFields: true }),
+				...(!expense.sourceId && { sourceType: null, sourceId: null }),
+				timeZone: userTimeZone()
+			},
+			queuedFor(owner)
+		);
 	}
 
-	private uploadQueuedPhotos(expense: OfflineExpense, serverId: string): Promise<void> {
+	private uploadQueuedPhotos(
+		expense: OfflineExpense,
+		serverId: string,
+		owner: string | null
+	): Promise<void> {
 		const clientId = expense.clientId;
 		if (!clientId) return Promise.resolve();
 		const inFlight = this.photoUploads.get(clientId);
 		if (inFlight) return inFlight;
-		const upload = uploadPhotosInOrder(clientId, serverId).finally(() =>
+		const upload = uploadPhotosInOrder(clientId, serverId, owner).finally(() =>
 			this.photoUploads.delete(clientId)
 		);
 		this.photoUploads.set(clientId, upload);
 		return upload;
 	}
 
-	private async retrySingleExpense(expense: OfflineExpense): Promise<void> {
+	private async retrySingleExpense(expense: OfflineExpense, owner: string | null): Promise<void> {
 		if (!onlineStatus.current) return;
 
 		await refreshOfflineQueue();
 		if (!getPendingExpenses().some(e => e.id === expense.id)) return;
 
 		try {
-			const result = await this.sendCreate(expense);
+			const result = await this.sendCreate(expense, owner);
 			if (result.success) {
 				await markExpenseAsSynced(expense.id, result.serverId, {
 					expense,
@@ -526,9 +594,9 @@ class SyncManager {
 		try {
 			const serverId =
 				resolution === 'keep_local'
-					? await this.keepLocalCopy(local, conflict.serverExpense.id)
+					? await this.keepLocalCopy(local, conflict.serverExpense.id, conflict.owner ?? null)
 					: conflict.serverExpense.id;
-			const delivered = await this.deliverQueuedPhotos(local, serverId);
+			const delivered = await this.deliverQueuedPhotos(local, serverId, conflict.owner ?? null);
 			if (delivered.success) {
 				await markExpenseAsSynced(local.id);
 			} else {
@@ -590,6 +658,7 @@ class SyncManager {
 			if (owner) {
 				count(readingsKey(owner), noteQueuedReadings);
 				count(remindersKey(owner), noteQueuedReminders);
+				count(vehiclesKey(owner), noteQueuedVehicleEdits);
 			}
 		};
 		checkPending();

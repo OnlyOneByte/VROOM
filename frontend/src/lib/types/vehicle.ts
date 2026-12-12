@@ -57,6 +57,7 @@ export interface UpdateVehicleRequest {
 	purchaseDate?: string | null;
 	unitPreferences?: Partial<UnitPreferences>;
 	confirmUnitChange?: boolean;
+	expectedUpdatedAt?: string;
 }
 
 export interface ArchiveVehicleRequest {

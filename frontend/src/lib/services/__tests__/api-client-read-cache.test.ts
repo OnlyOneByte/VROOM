@@ -72,6 +72,20 @@ describe('reads saved for offline use', () => {
 		expect(app.cachedReads.since).toBeNull();
 	});
 
+	test('a read that must be current gets the network error even on a page showing saved data', async () => {
+		const app = await openApp();
+		app.cachedReads.show();
+		app.setReadCacheOwner('user-a');
+		await app.cache.saveRead('user-a', '/reminders', { data: ['old'] });
+		mockFetch.mockRejectedValue(new TypeError('Failed to fetch'));
+
+		await expect(app.apiClient.get('/reminders', { fresh: true })).rejects.toBeInstanceOf(
+			app.ClientNetworkError
+		);
+		expect(app.cachedReads.since).toBeNull();
+		expect(await app.apiClient.get('/reminders')).toEqual(['old']);
+	});
+
 	test('saved data stops being served once the page showing the notice closes', async () => {
 		const app = await openApp();
 		const release = app.cachedReads.show();

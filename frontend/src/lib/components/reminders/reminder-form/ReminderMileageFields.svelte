@@ -4,7 +4,7 @@
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
 	import type { ReminderFormState } from './reminder-form-state.svelte';
-	import { mileageUnitLabel } from './reminder-form-model';
+	import { mileageUnitLabel } from '#lib/utils/reminder-form-model.ts';
 
 	interface Props {
 		form: ReminderFormState;

@@ -211,3 +211,48 @@ describe('an odometer reading saved on this device', () => {
 		expect((await storage.queuedPhotoTotals()).count).toBe(0);
 	});
 });
+
+describe('reminder and vehicle changes saved on this device', () => {
+	async function queueBoth(owner: string) {
+		const reminders = await import('#lib/utils/sync/reminder-outbox.ts');
+		const vehicles = await import('#lib/utils/sync/vehicle-outbox.ts');
+		await reminders.queueReminder(owner, {
+			kind: 'delete',
+			reminderId: 'rem-1',
+			name: 'Oil',
+			expectedUpdatedAt: 'v1'
+		});
+		await reminders.queueReminder(owner, {
+			kind: 'update',
+			reminderId: 'rem-2',
+			name: 'Tyres',
+			expectedUpdatedAt: 'v1',
+			payload: { isActive: false }
+		});
+		await vehicles.queueVehicleEdit(owner, {
+			vehicleId: 'vehicle-1',
+			name: 'Camry',
+			expectedUpdatedAt: 'v1',
+			payload: { nickname: 'Daily' }
+		});
+	}
+
+	it('count as unsynced for their own account only', async () => {
+		const { data } = await signIn('user-a');
+		await queueBoth('user-a');
+
+		expect(await data.countUnsyncedItems('user-a')).toBe(3);
+		expect(await data.countUnsyncedItems('user-b')).toBe(0);
+	});
+
+	it('are removed alongside the unsynced items, and kept when they are kept', async () => {
+		const { data, removeDeviceData } = await signIn('user-a');
+		await queueBoth('user-a');
+
+		await removeDeviceData('user-a', { keepUnsynced: true });
+		expect(await data.countUnsyncedItems('user-a')).toBe(3);
+
+		await removeDeviceData('user-a', { keepUnsynced: false });
+		expect(await data.countUnsyncedItems('user-a')).toBe(0);
+	});
+});

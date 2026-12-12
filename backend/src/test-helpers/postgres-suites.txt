@@ -421,6 +421,7 @@ src/db/__tests__/postgres-move-smoke.test.ts
 src/middleware/__tests__/activity-sheets-only-sync.test.ts
 src/middleware/__tests__/auth-session-reuse.test.ts
 src/middleware/__tests__/deferred-session.test.ts
+src/middleware/__tests__/queued-for.test.ts
 src/permissions/__tests__/authorize.test.ts
 src/permissions/__tests__/member-id-sweep.test.ts
 src/permissions/__tests__/members-snapshot-parity.test.ts

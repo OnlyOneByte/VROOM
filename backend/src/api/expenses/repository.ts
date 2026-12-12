@@ -951,16 +951,21 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     }
   }
 
-  async clearSource(sourceType: string, sourceId: string, userId: string): Promise<number> {
+  async clearSource(
+    sourceType: string,
+    sourceId: string,
+    userId: string,
+    handle?: AsyncHandle
+  ): Promise<number> {
     try {
       const scope = this.sourceScope(sourceType, sourceId, userId);
-      const result = await this.db.transaction(async (tx) =>
+      const clear = async (tx: AsyncHandle) =>
         tx
           .update(expenses)
           .set({ sourceType: null, sourceId: null, updatedAt: await nextUpdatedAtFor(tx, scope) })
           .where(scope)
-          .returning({ id: expenses.id })
-      );
+          .returning({ id: expenses.id });
+      const result = handle ? await clear(handle) : await this.db.transaction(clear);
 
       return result.length;
     } catch (error) {

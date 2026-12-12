@@ -6,12 +6,18 @@ vi.mock('#lib/components/reminders/MaterializedExpensesDialog.svelte', () => ({
 	default: () => {}
 }));
 
-const { list, getVehicles } = vi.hoisted(() => ({
+const { list, getVehicles, getNotifications, markNotificationRead } = vi.hoisted(() => ({
 	list: vi.fn<() => Promise<unknown[]>>(),
-	getVehicles: vi.fn<() => Promise<unknown[]>>()
+	getVehicles: vi.fn<() => Promise<unknown[]>>(),
+	getNotifications: vi.fn<() => Promise<unknown[]>>(),
+	markNotificationRead: vi.fn<(id: string) => Promise<void>>()
 }));
 vi.mock('#lib/services/reminder-api.ts', () => ({
-	reminderApi: { list: () => list(), getNotifications: () => Promise.resolve([]) }
+	reminderApi: {
+		list: () => list(),
+		getNotifications: () => getNotifications(),
+		markNotificationRead: (id: string) => markNotificationRead(id)
+	}
 }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: { getVehicles: () => getVehicles() }
@@ -39,14 +45,33 @@ async function settle() {
 	for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
 }
 
+const listening = new EventTarget();
+const heard = (type: string) => listening.dispatchEvent(new Event(type));
+const stubs = { add: window.addEventListener, remove: window.removeEventListener };
+
 beforeEach(() => {
 	vi.clearAllMocks();
+	window.addEventListener = listening.addEventListener.bind(listening);
+	window.removeEventListener = listening.removeEventListener.bind(listening);
 	list.mockResolvedValue([REMINDER]);
 	getVehicles.mockResolvedValue([VEHICLE]);
+	getNotifications.mockResolvedValue([]);
+	markNotificationRead.mockResolvedValue();
 });
+
+const NOTICE = {
+	id: 'n1',
+	reminderId: 'r1',
+	reminderName: 'Oil change',
+	isRead: false,
+	dueDate: null,
+	dueOdometer: null
+};
 
 afterEach(() => {
 	cleanup();
+	window.addEventListener = stubs.add;
+	window.removeEventListener = stubs.remove;
 });
 
 describe('/reminders with saved data', () => {
@@ -69,6 +94,120 @@ describe('/reminders with saved data', () => {
 
 		expect(list).toHaveBeenCalledTimes(2);
 		expect(screen.queryByTestId('cached-data-notice')).toBeNull();
+	});
+
+	test('an open list shows the changes a sync just sent', async () => {
+		render(Page);
+		await settle();
+
+		list.mockResolvedValue([{ ...REMINDER, reminder: { ...REMINDER.reminder, name: 'Tyres' } }]);
+		heard('reminderssynced');
+		await settle();
+
+		expect(screen.getByText('Tyres')).toBeInTheDocument();
+		expect(screen.queryByText('Oil change')).toBeNull();
+	});
+
+	test('a sync during the first load shows what it sent, not the older answer', async () => {
+		let answerOld = (_: unknown[]) => {};
+		list.mockImplementationOnce(() => new Promise(done => (answerOld = done)));
+		render(Page);
+		await settle();
+
+		list.mockResolvedValue([{ ...REMINDER, reminder: { ...REMINDER.reminder, name: 'Tyres' } }]);
+		heard('reminderssynced');
+		await settle();
+		answerOld([REMINDER]);
+		await settle();
+
+		expect(screen.getByText('Tyres')).toBeInTheDocument();
+		expect(screen.queryByText('Oil change')).toBeNull();
+	});
+
+	test('a first load that fails after a sync refreshed the list shows the list', async () => {
+		let failOld = (_: Error) => {};
+		list.mockImplementationOnce(() => new Promise((_, fail) => (failOld = fail)));
+		render(Page);
+		await settle();
+
+		heard('reminderssynced');
+		await settle();
+		failOld(new Error('down'));
+		await settle();
+
+		expect(screen.getByText('Oil change')).toBeInTheDocument();
+		expect(screen.queryByText("Couldn't load reminders")).toBeNull();
+	});
+
+	test('a list that failed to load waits for Try again after a sync', async () => {
+		list.mockRejectedValue(new Error('down'));
+		render(Page);
+		await settle();
+
+		heard('reminderssynced');
+		await settle();
+
+		expect(list).toHaveBeenCalledTimes(1);
+	});
+
+	test('a sync answered before a mark-read reached the server keeps it read', async () => {
+		getNotifications.mockResolvedValue([NOTICE]);
+		render(Page);
+		await settle();
+
+		let answer = () => {};
+		markNotificationRead.mockImplementationOnce(() => new Promise<void>(done => (answer = done)));
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }));
+		heard('reminderssynced');
+		await settle();
+		answer();
+		await settle();
+
+		expect(getNotifications).toHaveBeenCalledTimes(2);
+		expect(screen.queryByRole('button', { name: 'Mark as read' })).toBeNull();
+	});
+
+	test('a mark-read that fails shows the notification as new again', async () => {
+		getNotifications.mockResolvedValue([NOTICE]);
+		render(Page);
+		await settle();
+
+		markNotificationRead.mockRejectedValueOnce(new Error('down'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }));
+		await settle();
+
+		expect(screen.getByRole('button', { name: 'Mark as read' })).toBeInTheDocument();
+	});
+
+	test('a sync answered before mark-all-read reached the server keeps them read', async () => {
+		getNotifications.mockResolvedValue([NOTICE]);
+		render(Page);
+		await settle();
+
+		let answer = () => {};
+		markNotificationRead.mockImplementationOnce(() => new Promise<void>(done => (answer = done)));
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+		heard('reminderssynced');
+		await settle();
+		answer();
+		await settle();
+
+		expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
+	});
+
+	test('mark all read that fails for one notification keeps the others read', async () => {
+		getNotifications.mockResolvedValue([NOTICE, { ...NOTICE, id: 'n2' }]);
+		render(Page);
+		await settle();
+
+		markNotificationRead.mockImplementation(async id => {
+			if (id === 'n2') throw new Error('down');
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+		await settle();
+
+		expect(screen.getByTestId('notification-n2')).toHaveTextContent('(unread)');
+		expect(screen.getByTestId('notification-n1')).not.toHaveTextContent('(unread)');
 	});
 
 	test('a live load shows no notice', async () => {

@@ -99,6 +99,7 @@ describe('classifySyncFailure', () => {
 		expect(
 			classifySyncFailure(new ApiError('provider token rejected', 401, undefined, 'AUTH_INVALID'))
 		).toBe('terminal');
+		expect(classifySyncFailure(new ApiError('saved for another account', 412))).toBe('auth');
 
 		expect(classifySyncFailure(new ApiError('timeout', 408))).toBe('transient');
 		expect(classifySyncFailure(new ApiError('slow down', 429))).toBe('transient');
@@ -164,20 +165,23 @@ describe('SyncManager.syncAll — HTTP failure classification', () => {
 	it.each([
 		[403, "You don't have permission to do that"],
 		[404, 'Vehicle not found']
-	])('a %i on a car it can no longer log on parks the row and says what to do', async (status, message) => {
-		const { CAR_NOT_AVAILABLE } = await import('../sync-manager');
-		saveOfflineExpenses([pending('lost-car')]);
-		postFailsWith(status, message);
+	])(
+		'a %i on a car it can no longer log on parks the row and says what to do',
+		async (status, message) => {
+			const { CAR_NOT_AVAILABLE } = await import('../sync-manager');
+			saveOfflineExpenses([pending('lost-car')]);
+			postFailsWith(status, message);
 
-		vi.useFakeTimers();
-		try {
-			const result = await syncManager.syncAll();
-			expect(result.needsAttention).toBe(1);
-			expect(loadOfflineExpenses()[0]?.attentionReason).toBe(CAR_NOT_AVAILABLE);
-		} finally {
-			vi.useRealTimers();
+			vi.useFakeTimers();
+			try {
+				const result = await syncManager.syncAll();
+				expect(result.needsAttention).toBe(1);
+				expect(loadOfflineExpenses()[0]?.attentionReason).toBe(CAR_NOT_AVAILABLE);
+			} finally {
+				vi.useRealTimers();
+			}
 		}
-	});
+	);
 
 	it('keeps the server reason for any other refusal', async () => {
 		saveOfflineExpenses([pending('refused')]);
@@ -249,6 +253,38 @@ describe('SyncManager.syncAll — HTTP failure classification', () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it('a row saved for a different account is kept for that account, not parked or retried', async () => {
+		saveOfflineExpenses([pending('other-account')]);
+		postFailsWith(412, 'These changes were saved for a different account.');
+
+		vi.useFakeTimers();
+		const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+		try {
+			const result = await syncManager.syncAll();
+
+			expect(result.needsAttention).toBe(0);
+			const [row] = loadOfflineExpenses();
+			expect(row?.synced).toBe(false);
+			expect(row?.needsAttention).toBeUndefined();
+			expect(row?.lastError).toBe(
+				'Saved while another account was signed in. Sign in to that account to sync it.'
+			);
+			expect(retryWasScheduled(setTimeoutSpy)).toBe(false);
+		} finally {
+			setTimeoutSpy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
+	it('a row whose session ended asks for a sign-in, not another account', async () => {
+		saveOfflineExpenses([pending('expired')]);
+		postFailsWith(401, 'Session expired');
+
+		await syncManager.syncAll();
+
+		expect(loadOfflineExpenses()[0]?.lastError).toBe('Sign in to sync this entry');
+	});
 });
 
 describe('SyncManager.syncAll — delivery', () => {
@@ -280,6 +316,122 @@ describe('SyncManager.syncAll — delivery', () => {
 		expect(postBodies().map(b => b['clientId'])).toEqual(['cid-a', 'cid-b']);
 		expect(loadOfflineExpenses()).toHaveLength(0);
 		expect(syncState.current).toBe('success');
+	});
+
+	it('queued rows are sent for the account that saved them, and other requests are not marked', async () => {
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-a');
+		saveOfflineExpenses([pending('mine')]);
+		mockFetch.mockImplementation(() => Promise.resolve(apiOk([])));
+
+		await syncManager.syncAll();
+		const { apiClient } = await import('#lib/services/api-client.ts');
+		await apiClient.get('/vehicles');
+
+		const headersOf = (method: string) =>
+			mockFetch.mock.calls
+				.map(([, init]) => init as { method?: string; headers: Record<string, string> })
+				.filter(init => (init.method ?? 'GET') === method)
+				.map(init => init.headers['X-Queued-For']);
+		expect(headersOf('POST')).toEqual(['user-a']);
+		expect(headersOf('GET').at(-1)).toBeUndefined();
+	});
+
+	it('a run cut short by another sign-in reports nothing about the earlier account', async () => {
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-a');
+		saveOfflineExpenses([pending('fails')]);
+		mockFetch.mockImplementation((_url: string, init?: { method?: string }) => {
+			if ((init?.method ?? 'GET') === 'GET') return Promise.resolve(apiOk([]));
+			storage.setOfflineQueueOwner('user-b');
+			return Promise.reject(new TypeError('Failed to fetch'));
+		});
+
+		const result = await syncManager.syncAll();
+
+		expect(result).toEqual({
+			success: false,
+			synced: 0,
+			failed: 0,
+			needsAttention: 0,
+			conflicts: [],
+			errors: []
+		});
+		expect(syncState.current).toBe('idle');
+	});
+
+	it("a sign-in during the expense sends does not send the new account's expense changes in the old run", async () => {
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-b');
+		await storage.offlineQueueReady();
+		await storage.queueExpenseDelete({ serverId: 'exp-b', vehicleId: 'v1', updatedAt: 'v1' });
+		storage.setOfflineQueueOwner('user-a');
+		await storage.offlineQueueReady();
+		saveOfflineExpenses([pending('fails')]);
+		mockFetch.mockImplementation(async (_url: string, init?: { method?: string }) => {
+			if ((init?.method ?? 'GET') === 'GET') return apiOk([]);
+			storage.setOfflineQueueOwner('user-b');
+			await storage.offlineQueueReady();
+			throw new TypeError('Failed to fetch');
+		});
+
+		await syncManager.syncAll();
+
+		expect(mockFetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+		expect(storage.loadOfflineChanges()).toHaveLength(1);
+	});
+
+	it('a request made while queued rows are sending is not marked as queued', async () => {
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-a');
+		saveOfflineExpenses([pending('slow')]);
+		let release = () => {};
+		const held = new Promise<void>(done => (release = done));
+		mockFetch.mockImplementation((_url: string, init?: { method?: string }) =>
+			(init?.method ?? 'GET') === 'POST' ? held.then(() => apiOk()) : Promise.resolve(apiOk([]))
+		);
+
+		const sync = syncManager.syncAll();
+		await vi.waitFor(() =>
+			expect(mockFetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true)
+		);
+		const { apiClient } = await import('#lib/services/api-client.ts');
+		await apiClient.get('/vehicles');
+		release();
+		await sync;
+
+		const [, init] = mockFetch.mock.calls.find(([url]) => String(url).endsWith('/vehicles'))!;
+		expect((init as { headers: Record<string, string> }).headers['X-Queued-For']).toBeUndefined();
+	});
+
+	it('a conflict is resolved for the account that saved the row, even after another signs in', async () => {
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-a');
+		saveOfflineExpenses([pending('both')]);
+		mockFetch.mockImplementation(() =>
+			Promise.resolve(
+				apiOk({
+					id: 'server-1',
+					clientId: 'cid-both',
+					vehicleId: 'v1',
+					tags: ['misc'],
+					category: 'misc',
+					expenseAmount: 99,
+					date: '2024-06-01',
+					createdAt: '2024-06-01T00:00:00.000Z',
+					updatedAt: '2024-06-02T00:00:00.000Z'
+				})
+			)
+		);
+
+		const { conflicts } = await syncManager.syncAll();
+		expect(conflicts).toHaveLength(1);
+		storage.setOfflineQueueOwner('user-b');
+		mockFetch.mockClear();
+		await syncManager.resolveConflict(conflicts[0]!, 'keep_local');
+
+		const [, init] = mockFetch.mock.calls.find(([, call]) => call?.method === 'PUT')!;
+		expect((init as { headers: Record<string, string> }).headers['X-Queued-For']).toBe('user-a');
 	});
 
 	it('on a mid-batch transient failure keeps only the failed row and still attempts the rest', async () => {

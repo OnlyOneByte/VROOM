@@ -7,7 +7,7 @@ import type {
 	ReminderWithVehicles,
 	TriggerResult
 } from '#lib/types/index.ts';
-import { apiClient } from './api-client';
+import { apiClient, type ApiOptions } from './api-client';
 import { fromBackendExpense } from './api-transformer';
 import { buildQueryString } from './api-utils';
 import { userTimeZone } from './analytics-api';
@@ -37,9 +37,10 @@ function buildReminderQuery(filters?: ReminderListFilters): string {
 
 export const reminderApi = {
 	async create(
-		data: Partial<Reminder> & { vehicleIds: string[]; clientId?: string }
+		data: Partial<Reminder> & { vehicleIds: string[]; clientId?: string },
+		options?: ApiOptions
 	): Promise<ReminderWithVehicles> {
-		return apiClient.post<ReminderWithVehicles>('/reminders', data);
+		return apiClient.post<ReminderWithVehicles>('/reminders', data, options);
 	},
 
 	async list(
@@ -54,16 +55,18 @@ export const reminderApi = {
 
 	async update(
 		id: string,
-		data: Partial<Reminder> & { vehicleIds?: string[]; expectedUpdatedAt?: string }
+		data: Partial<Reminder> & { vehicleIds?: string[]; expectedUpdatedAt?: string },
+		options?: ApiOptions
 	): Promise<ReminderWithVehicles> {
-		return apiClient.put<ReminderWithVehicles>(`/reminders/${id}`, {
-			timeZone: safeTimeZone(),
-			...data
-		});
+		return apiClient.put<ReminderWithVehicles>(
+			`/reminders/${id}`,
+			{ timeZone: safeTimeZone(), ...data },
+			options
+		);
 	},
 
-	async delete(id: string, expectedUpdatedAt?: string): Promise<void> {
-		await apiClient.delete(`/reminders/${id}${buildQueryString({ expectedUpdatedAt })}`);
+	async delete(id: string, expectedUpdatedAt?: string, options?: ApiOptions): Promise<void> {
+		await apiClient.delete(`/reminders/${id}${buildQueryString({ expectedUpdatedAt })}`, options);
 	},
 
 	async trigger(): Promise<TriggerResult> {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { toDateInputValue } from '#lib/utils/formatters.ts';
-import { buildReminderPayload } from '../reminder-form-payload';
+import { buildReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 import { validDraft } from './reminder-form-fixtures';
 
 describe('buildReminderPayload', () => {

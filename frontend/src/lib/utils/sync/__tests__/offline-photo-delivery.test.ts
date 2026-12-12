@@ -224,7 +224,7 @@ describe('offline photo delivery', () => {
 		await syncManager.retryParked();
 
 		expect(posts()).toHaveLength(0);
-		expect(uploadPhoto).toHaveBeenLastCalledWith('expense', 'server-1', expect.any(File));
+		expect(uploadPhoto).toHaveBeenLastCalledWith('expense', 'server-1', expect.any(File), {});
 		expect(storage.loadOfflineExpenses()).toHaveLength(0);
 	});
 
