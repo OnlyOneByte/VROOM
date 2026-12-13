@@ -48,7 +48,7 @@ describe('the offline queue is loaded only once the signed-in user is known', ()
 		expect(LAYOUT_SRC).not.toMatch(/offlineExpenseQueue\.current\s*=/);
 	});
 
-	test('nothing is shown before sign-in, and the signed-in user sees their entries after it', () => {
+	test('nothing is shown before sign-in, and the signed-in user sees their entries after it', async () => {
 		localStorage.setItem('vroom_offline_expenses:alice', JSON.stringify([queued('alice-1')]));
 		localStorage.setItem('vroom_offline_expenses', JSON.stringify([queued('shared-1')]));
 
@@ -56,6 +56,8 @@ describe('the offline queue is loaded only once the signed-in user is known', ()
 
 		authStore.setUser(alice);
 
-		expect(offlineExpenseQueue.current.map(e => e.id).sort()).toEqual(['alice-1', 'shared-1']);
+		await vi.waitFor(() =>
+			expect(offlineExpenseQueue.current.map(e => e.id).sort()).toEqual(['alice-1', 'shared-1'])
+		);
 	});
 });

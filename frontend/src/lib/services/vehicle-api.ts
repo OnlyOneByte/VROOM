@@ -20,7 +20,7 @@ import {
 	loadCachedVehicles,
 	removeCachedVehicle,
 	updateCachedVehicle
-} from '#lib/utils/offline-storage.ts';
+} from '#lib/utils/offline-owner.ts';
 
 const vehiclePhotos = (vehicleId: string) => photoCollection(`/vehicles/${vehicleId}/photos`);
 

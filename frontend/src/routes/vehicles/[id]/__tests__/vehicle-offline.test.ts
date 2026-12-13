@@ -63,8 +63,8 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 }));
 
 const cachedVehicles = vi.fn<() => Vehicle[]>(() => []);
-vi.mock('#lib/utils/offline-storage.ts', async importOriginal => ({
-	...(await importOriginal<typeof import('#lib/utils/offline-storage.ts')>()),
+vi.mock('#lib/utils/offline-owner.ts', async importOriginal => ({
+	...(await importOriginal<typeof import('#lib/utils/offline-owner.ts')>()),
 	loadCachedVehicles: () => cachedVehicles()
 }));
 

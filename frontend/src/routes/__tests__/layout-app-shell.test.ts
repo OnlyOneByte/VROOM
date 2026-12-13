@@ -149,7 +149,7 @@ describe('authStore.initialize from the remembered user', () => {
 		answer(meOk(bob));
 		await verified;
 		expect(authStore.user?.id).toBe('bob');
-		expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['bob-1']);
+		await waitFor(() => expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['bob-1']));
 	});
 
 	it('forgets the remembered user on sign-out, so the next visit waits for the server', async () => {

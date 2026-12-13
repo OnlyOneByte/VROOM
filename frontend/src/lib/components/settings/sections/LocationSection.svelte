@@ -5,7 +5,6 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { locationApi } from '#lib/services/location-api.ts';
-	import { clearQueuedLocations } from '#lib/utils/offline-storage.ts';
 	import { loadActiveTrip } from '#lib/active-trip/events.ts';
 	import { markLocationsCleared } from '#lib/location/location-cleared.ts';
 	import { cadenceOf } from '#lib/active-trip/auto-checkin.ts';
@@ -67,7 +66,10 @@
 		const account = authStore.user?.id;
 		if (account) markLocationsCleared(account, options.labels);
 		const [outboxCleared, tripCleared] = await Promise.all([
-			clearQueuedLocations(options.labels),
+			import('#lib/utils/offline-storage.ts').then(
+				({ clearQueuedLocations }) => clearQueuedLocations(options.labels),
+				() => false
+			),
 			clearTripQueue(options.labels)
 		]);
 		const queueCleared = outboxCleared && tripCleared;

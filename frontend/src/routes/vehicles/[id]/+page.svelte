@@ -64,7 +64,7 @@
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
-	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
+	import { loadCachedVehicles } from '#lib/utils/offline-owner.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { PageData } from './$types';
 	import VehicleOverviewTab, {

@@ -2,7 +2,7 @@ import { untrack } from 'svelte';
 import { afterNavigate, beforeNavigate, snapshot } from '$app/navigation';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
-import { BACK_DRAFTS_KEY } from '#lib/utils/offline-storage.ts';
+import { BACK_DRAFTS_KEY } from '#lib/utils/offline-owner.ts';
 
 type Drafts = Record<string, [owner: string, json: string]>;
 
