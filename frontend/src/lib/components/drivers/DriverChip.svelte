@@ -10,7 +10,7 @@
 		rememberDriver,
 		showsDriverChip
 	} from '#lib/utils/driver-helpers.ts';
-	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
+	import { loadCachedVehicles } from '#lib/utils/offline-owner.ts';
 
 	interface Props {
 		vehicleId: string;
