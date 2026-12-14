@@ -134,12 +134,16 @@ function keepWithinLimits({ reads, sizes, totals }: Stores, startChars: number):
 	const counted = sizes.count();
 	counted.onsuccess = () => {
 		let count = counted.result;
-		const finish = () => totals.put(Math.max(0, chars), TOTAL_CHARS);
-		if (count <= MAX_CACHED_READS && chars <= MAX_CACHED_READS_TOTAL_CHARS) return finish();
+		const fits = () => count <= MAX_CACHED_READS && chars <= MAX_CACHED_READS_TOTAL_CHARS;
+		const finish = () => void totals.put(Math.max(0, chars), TOTAL_CHARS);
+		if (fits()) {
+			finish();
+			return;
+		}
 		const oldest = sizes.index(BY_AGE).openCursor();
 		oldest.onsuccess = () => {
 			const entry = oldest.result;
-			if (!entry || (count <= MAX_CACHED_READS && chars <= MAX_CACHED_READS_TOTAL_CHARS)) {
+			if (!entry || fits()) {
 				finish();
 				return;
 			}
@@ -190,7 +194,9 @@ function applyWrites(stores: Stores, writes: Write[]): void {
 }
 
 function writeAll(writes: Write[]): Promise<void> {
-	return writes.length ? inStore<void>('readwrite', stores => applyWrites(stores, writes)) : Promise.resolve();
+	return writes.length
+		? inStore<void>('readwrite', stores => applyWrites(stores, writes))
+		: Promise.resolve();
 }
 
 export async function saveRead(
