@@ -373,7 +373,8 @@ verify by hand:
 - **Focus.** Never remove outlines. Focus rings are `focus-visible:ring-[3px] ring-ring` at full
   strength: at least 3:1 against the surface in every accent, light and dark. Never draw a focus
   ring with an alpha modifier (`src/lib/utils/__tests__/no-faint-focus-ring.test.ts` fails on
-  one). A custom control shows the same ring. On a tinted surface where `ring-ring` falls below
+  one). A focused invalid field draws the same ring in full `ring-destructive`
+  (`aria-invalid:ring-destructive`). A custom control shows the same ring. On a tinted surface where `ring-ring` falls below
   3:1 (a tag chip's remove button), use `focus-visible:ring-[3px] focus-visible:ring-foreground`,
   as busy buttons do. Focus moves into a dialog on open and back on close, and
   after a failed submit it moves to the first invalid field (see *Forms*). In forced colors the
