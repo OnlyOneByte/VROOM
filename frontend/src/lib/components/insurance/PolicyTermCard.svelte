@@ -15,6 +15,7 @@
 		premiumShares?: { custom: boolean; rows: { name: string; amount: number }[] };
 		onEdit?: (_term: InsuranceTerm) => void;
 		onDelete?: (_term: InsuranceTerm) => void;
+		showMenu?: boolean;
 	}
 
 	let {
@@ -23,7 +24,8 @@
 		vehicleNames = [],
 		premiumShares,
 		onEdit,
-		onDelete
+		onDelete,
+		showMenu = true
 	}: Props = $props();
 
 	let confirmOpen = $state(false);
@@ -41,7 +43,7 @@
 			{termLabel}
 		</Badge>
 		<div class="flex items-center gap-2">
-			{#if onEdit || onDelete}
+			{#if showMenu && (onEdit || onDelete)}
 				<Popover.Root bind:open={menuOpen}>
 					<Popover.Trigger>
 						{#snippet child({ props })}
@@ -109,7 +111,7 @@
 			{#if figures.monthly != null}
 				<div>
 					<dt class="text-xs text-muted-foreground">Monthly</dt>
-					<dd class={figure}>{formatCurrency(figures.monthly)}/mo</dd>
+					<dd class={figure}>{formatCurrency(figures.monthly)}</dd>
 				</div>
 			{/if}
 			{#if premiumShares}
@@ -158,7 +160,7 @@
 			{#if figures.monthly != null}
 				<dt class="text-muted-foreground">Monthly</dt>
 				<dd class="font-medium text-foreground tabular-nums">
-					{formatCurrency(figures.monthly)}/mo
+					{formatCurrency(figures.monthly)}
 				</dd>
 			{/if}
 			{#if vehicleNames.length > 0}

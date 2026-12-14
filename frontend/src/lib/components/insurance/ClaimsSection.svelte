@@ -2,8 +2,7 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { onMount } from 'svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
-	import { SvelteSet } from 'svelte/reactivity';
-	import { Plus, Trash2, Pencil, LoaderCircle, ShieldAlert, Paperclip } from '@lucide/svelte';
+	import { Plus, Trash2, LoaderCircle, ShieldAlert } from '@lucide/svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -81,12 +80,6 @@
 	let claims = $state<InsuranceClaim[]>([]);
 	let isLoading = $state(true);
 	let hasLoaded = $state(false);
-	const expandedDocs = new SvelteSet<string>();
-
-	function toggleDocs(claimId: string) {
-		if (expandedDocs.has(claimId)) expandedDocs.delete(claimId);
-		else expandedDocs.add(claimId);
-	}
 
 	let editingId = $state<string | null>(null);
 	let editingVehicleId = $state<string | null>(null);
@@ -231,6 +224,7 @@
 		try {
 			await insuranceApi.deleteClaim(policyId, claimId);
 			claims = claims.filter(c => c.id !== claimId);
+			if (editingId === claimId) closeForm();
 		} catch (err) {
 			handleErrorWithNotification(err, "Couldn't delete the claim");
 			throw err;
@@ -272,13 +266,26 @@
 			{:else if claims.length > 0}
 				<ul class="divide-y divide-border border-t border-border">
 					{#each claims as claim (claim.id)}
-						<li class="py-3">
+						<li class="relative py-3">
 							<div class="flex items-start justify-between gap-3">
 								<div class="min-w-0 flex-1">
 									<div class="flex flex-wrap items-center gap-2">
-										<span class="text-sm font-medium text-foreground">
-											{capitalize(claim.claimType)}
-										</span>
+										{#if readOnly}
+											<span class="text-sm font-medium text-foreground">
+												{capitalize(claim.claimType)}
+											</span>
+										{:else}
+											<button
+												type="button"
+												class="rounded-sm text-left text-sm font-medium text-foreground outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
+												aria-label="Open {capitalize(claim.claimType)} claim, {formatDate(
+													claim.claimDate
+												)}"
+												onclick={() => openEdit(claim)}
+											>
+												{capitalize(claim.claimType)}
+											</button>
+										{/if}
 										<Badge variant={STATUS_VARIANT[claim.status]} class="text-xs">
 											{STATUS_LABELS[claim.status]}
 										</Badge>
@@ -305,51 +312,7 @@
 										</p>
 									{/if}
 								</div>
-								<div class="flex shrink-0 items-center gap-2">
-									{#if !readOnly}
-										<Button
-											variant="ghost"
-											size="icon"
-											class="size-10"
-											aria-label="Claim documents"
-											aria-expanded={expandedDocs.has(claim.id)}
-											onclick={() => toggleDocs(claim.id)}
-										>
-											<Paperclip />
-										</Button>
-										<Button
-											variant="ghost"
-											size="icon"
-											class="size-10"
-											aria-label="Edit claim"
-											onclick={() => openEdit(claim)}
-										>
-											<Pencil />
-										</Button>
-										{#if authStore.user?.demo !== true}
-											<Button
-												variant="ghost"
-												size="icon"
-												class="size-10"
-												aria-label="Delete claim"
-												onclick={() => requestDelete(claim.id)}
-											>
-												<Trash2 />
-											</Button>
-										{/if}
-									{/if}
-								</div>
 							</div>
-							{#if expandedDocs.has(claim.id)}
-								<div class="mt-3 border-t border-border pt-3">
-									<DocumentViewer
-										entityType="insurance_claim"
-										entityId={claim.id}
-										{readOnly}
-										level={level === 4 ? 5 : 6}
-									/>
-								</div>
-							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -482,7 +445,30 @@
 				/>
 			</div>
 
+			{#if editingId}
+				<div class="border-t border-border pt-3">
+					<DocumentViewer
+						entityType="insurance_claim"
+						entityId={editingId}
+						level={level === 4 ? 5 : 6}
+					/>
+				</div>
+			{/if}
+
 			<Dialog.Footer>
+				{#if editingId && authStore.user?.demo !== true}
+					{@const id = editingId}
+					<Button
+						type="button"
+						variant="ghost"
+						class="sm:mr-auto"
+						onclick={() => requestDelete(id)}
+						disabled={isSaving}
+					>
+						<Trash2 />
+						Delete claim
+					</Button>
+				{/if}
 				<Button type="button" variant="outline" onclick={closeForm} disabled={isSaving}>
 					Cancel
 				</Button>
