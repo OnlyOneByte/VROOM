@@ -102,7 +102,7 @@ afterEach(() => {
 describe('FinancingFormSection ownership', () => {
 	test('an owned vehicle shows no financing fields', () => {
 		mount({ ownershipType: 'own' });
-		expect(screen.getByRole('switch', { name: 'This car has a loan or lease' })).toHaveAttribute(
+		expect(screen.getByRole('checkbox', { name: 'This car has a loan or lease' })).toHaveAttribute(
 			'aria-checked',
 			'false'
 		);
@@ -113,7 +113,7 @@ describe('FinancingFormSection ownership', () => {
 
 	test('a financed vehicle asks for the lender, loan amount and APR but no lease terms', () => {
 		mount({ ownershipType: 'finance' });
-		expect(screen.getByRole('switch', { name: 'This car has a loan or lease' })).toHaveAttribute(
+		expect(screen.getByRole('checkbox', { name: 'This car has a loan or lease' })).toHaveAttribute(
 			'aria-checked',
 			'true'
 		);
@@ -157,16 +157,16 @@ describe('FinancingFormSection ownership', () => {
 		}
 	);
 
-	test('the switch reveals Loan or Lease, and turning it back on keeps the last choice', async () => {
+	test('the checkbox reveals Loan or Lease, and turning it back on keeps the last choice', async () => {
 		mount({ ownershipType: 'own' });
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		expect(screen.getByLabelText(/Lender/)).toBeTruthy();
 		await fireEvent.click(screen.getByRole('radio', { name: 'Lease' }));
 		expect(screen.getByLabelText(/Leasing company/)).toBeTruthy();
 		expect(screen.queryByLabelText(/APR/)).toBeNull();
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		expect(screen.queryByLabelText(/Leasing company/)).toBeNull();
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		expect(screen.getByRole('radio', { name: 'Lease' })).toBeChecked();
 	});
 

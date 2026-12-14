@@ -67,6 +67,7 @@ function sentCatalogModelId(): string | null | undefined {
 async function renderCreate(): Promise<void> {
 	render(VehicleForm, { props: {} });
 	await screen.findByRole('heading', { name: 'Add a vehicle' });
+	await fireEvent.input(field('initialMileage'), { target: { value: '12000' } });
 }
 
 beforeEach(() => {

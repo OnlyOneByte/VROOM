@@ -97,7 +97,7 @@ async function choose(id: string, name: string): Promise<void> {
 	await fireEvent.click(option);
 }
 
-function switchState(id: string): string | null {
+function checkState(id: string): string | null {
 	return document.getElementById(id)?.getAttribute('data-state') ?? null;
 }
 
@@ -135,6 +135,11 @@ async function renderEdit(vehicle: Vehicle = EXISTING): Promise<void> {
 async function fillRequired(): Promise<void> {
 	await type('make', 'Toyota');
 	await type('model', 'Camry');
+	await type('initialMileage', '12000');
+}
+
+async function openDetails(): Promise<void> {
+	await fireEvent.click(screen.getByRole('button', { name: /more details/i }));
 }
 
 beforeAll(warmCalendars);
@@ -158,8 +163,8 @@ describe('VehicleForm create mode', () => {
 	test("asks for today's odometer, which becomes the starting point", async () => {
 		await renderCreate();
 
-		expect(screen.getByLabelText('Odometer today')).toBe(input('initialMileage'));
-		expect(screen.queryByLabelText('Starting odometer')).toBeNull();
+		expect(screen.getByLabelText('Odometer today *')).toBe(input('initialMileage'));
+		expect(screen.queryByLabelText(/Starting odometer/)).toBeNull();
 		expect(getVehicleStats).not.toHaveBeenCalled();
 	});
 
@@ -170,28 +175,93 @@ describe('VehicleForm create mode', () => {
 		expect(input('model').value).toBe('');
 		expect(input('year').value).toBe('2026');
 		expect(screen.getByRole('radio', { name: 'Gas' })).toBeChecked();
-		expect(switchState('trackFuel')).toBe('checked');
-		expect(switchState('trackCharging')).toBe('unchecked');
+		await openDetails();
+		expect(screen.getByRole('checkbox', { name: 'Fuel fill-ups' })).toBe(
+			document.getElementById('trackFuel')
+		);
+		expect(checkState('trackFuel')).toBe('checked');
+		expect(checkState('trackCharging')).toBe('unchecked');
+		expect(screen.queryByRole('switch')).toBeNull();
 		expect(screen.getByRole('button', { name: /save vehicle/i })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /delete/i })).toBeNull();
 	});
 
-	test('asks for the kind right after make, model and year, with the fuel as chips', async () => {
+	test('asks for the required fields first, marked with *, with the fuel as chips', async () => {
 		await renderCreate();
-		const order = [...document.querySelectorAll('label[for]')].map(l => l.getAttribute('for'));
-		expect(order.slice(0, 4)).toEqual(['make', 'model', 'year', 'vehicleKind']);
-		expect(document.querySelector('label[for="vehicleKind"]')?.textContent?.trim()).toBe('Kind');
-		const fuel = screen.getByRole('group', { name: 'Fuel' });
+		const labels = [...document.querySelectorAll('label[for]')].map(l => [
+			l.getAttribute('for'),
+			l.textContent?.trim()
+		]);
+		expect(labels.slice(0, 4)).toEqual([
+			['make', 'Make *'],
+			['model', 'Model *'],
+			['year', 'Year *'],
+			['initialMileage', 'Odometer today *']
+		]);
+		const fuel = screen.getByRole('group', { name: 'Fuel *' });
 		expect(
 			within(fuel)
 				.getAllByRole('radio')
 				.map(r => r.getAttribute('value'))
 		).toEqual(['gas', 'electric', 'hybrid']);
+		expect(
+			fuel.compareDocumentPosition(input('initialMileage')) & Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
+	});
+
+	test('optional fields sit closed under More details, which opens to show them', async () => {
+		await renderCreate();
+		const more = screen.getByRole('button', { name: /more details/i });
+		expect(more).toHaveAttribute('aria-expanded', 'false');
+		for (const id of ['vehicleKind', 'nickname', 'licensePlate', 'vin', 'purchasePrice']) {
+			expect(document.getElementById(id)).toBeNull();
+		}
+		expect(screen.getByRole('checkbox', { name: 'This car has a loan or lease' })).toBeTruthy();
+
+		await openDetails();
+
+		expect(more).toHaveAttribute('aria-expanded', 'true');
+		expect(document.querySelector('label[for="vehicleKind"]')?.textContent?.trim()).toBe('Kind');
+		expect(screen.getByLabelText('Plate (optional)')).toBe(input('licensePlate'));
+	});
+
+	test('a new vehicle needs an odometer reading', async () => {
+		await renderCreate();
+		await type('make', 'Toyota');
+		await type('model', 'Camry');
+
+		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
+
+		expect(errorText('initialMileage')).toBe("Enter today's odometer reading");
+		await vi.waitFor(() => expect(document.activeElement).toBe(input('initialMileage')));
+		expect(createVehicle).not.toHaveBeenCalled();
+	});
+
+	test('an invalid field under More details opens it and takes focus', async () => {
+		await renderCreate();
+		await fillRequired();
+		await openDetails();
+		await type('vin', 'BAD!');
+		await openDetails();
+		expect(screen.getByRole('button', { name: /more details/i })).toHaveAttribute(
+			'aria-expanded',
+			'false'
+		);
+
+		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
+
+		await vi.waitFor(() => expect(document.activeElement).toBe(input('vin')));
+		expect(screen.getByRole('button', { name: /more details/i })).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
+		expect(createVehicle).not.toHaveBeenCalled();
 	});
 
 	test('a new vehicle is a car unless another kind is picked, and the kind is saved', async () => {
 		createVehicle.mockResolvedValue({ ...EXISTING, id: 'new-1', vehicleKind: 'motorcycle' });
 		await renderCreate();
+		await openDetails();
 		expect(document.getElementById('vehicleKind')?.textContent?.trim()).toBe('Car');
 		await fillRequired();
 
@@ -206,6 +276,7 @@ describe('VehicleForm create mode', () => {
 
 	test('summarises the default unit preferences while the units panel is collapsed', async () => {
 		await renderCreate();
+		await openDetails();
 
 		expect(screen.getByText('Miles · Gallons (US) · kWh')).toBeTruthy();
 	});
@@ -263,6 +334,7 @@ describe('VehicleForm create mode', () => {
 	])('rejects VIN %s with "%s"', async (vin, message) => {
 		await renderCreate();
 		await fillRequired();
+		await openDetails();
 		await type('vin', vin);
 
 		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
@@ -274,6 +346,7 @@ describe('VehicleForm create mode', () => {
 	test('a VIN error clears as soon as the VIN is corrected', async () => {
 		await renderCreate();
 		await fillRequired();
+		await openDetails();
 		await type('vin', 'BAD!');
 		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
 		expect(errorText('vin')).not.toBeNull();
@@ -324,6 +397,7 @@ describe('VehicleForm create mode', () => {
 		await renderCreate();
 		await fillRequired();
 		await type('year', '2021');
+		await openDetails();
 		await type('vin', '1hgbh41jxmn109186');
 		await type('licensePlate', 'XYZ-987');
 		await type('initialMileage', '1500');
@@ -414,24 +488,26 @@ describe('VehicleForm create mode', () => {
 				await fireEvent.click(screen.getByRole('radio', { name: 'Electric' }));
 
 			await fireEvent.click(screen.getByRole('radio', { name: label }));
+			await openDetails();
 
 			expect(screen.getByRole('radio', { name: label })).toBeChecked();
-			expect(switchState('trackFuel')).toBe(trackFuel ? 'checked' : 'unchecked');
-			expect(switchState('trackCharging')).toBe(trackCharging ? 'checked' : 'unchecked');
+			expect(checkState('trackFuel')).toBe(trackFuel ? 'checked' : 'unchecked');
+			expect(checkState('trackCharging')).toBe(trackCharging ? 'checked' : 'unchecked');
 			await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
 			await vi.waitFor(() => expect(createVehicle).toHaveBeenCalled());
 			expect(createdPayload()).toMatchObject({ vehicleType, trackFuel, trackCharging });
 		}
 	);
 
-	test('the energy tracking switches can be overridden after picking a type', async () => {
+	test('the energy tracking checkboxes can be overridden after picking a type', async () => {
 		createVehicle.mockResolvedValue({ ...EXISTING, id: 'new-1' });
 		await renderCreate();
 		await fillRequired();
+		await openDetails();
 
 		await fireEvent.click(document.getElementById('trackCharging') as HTMLElement);
 
-		expect(switchState('trackCharging')).toBe('checked');
+		expect(checkState('trackCharging')).toBe('checked');
 		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
 		await vi.waitFor(() => expect(createVehicle).toHaveBeenCalled());
 		expect(createdPayload()).toMatchObject({
@@ -445,6 +521,7 @@ describe('VehicleForm create mode', () => {
 		createVehicle.mockResolvedValue({ ...EXISTING, id: 'new-1' });
 		await renderCreate();
 		await fillRequired();
+		await openDetails();
 		await fireEvent.click(screen.getByRole('button', { name: /change units/i }));
 
 		await choose('distanceUnit', 'Kilometers');
@@ -478,6 +555,10 @@ describe('VehicleForm edit mode', () => {
 		await renderEdit();
 
 		expect(getVehicle).toHaveBeenCalledWith('veh-1');
+		expect(screen.getByRole('button', { name: /more details/i })).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
 		expect(input('make').value).toBe('Honda');
 		expect(input('model').value).toBe('Civic');
 		expect(input('year').value).toBe('2019');
@@ -487,8 +568,8 @@ describe('VehicleForm edit mode', () => {
 		expect(input('initialMileage').value).toBe('42000');
 		expect(input('purchasePrice').value).toBe('18500');
 		expect(screen.getByRole('radio', { name: 'Hybrid' })).toBeChecked();
-		expect(switchState('trackFuel')).toBe('checked');
-		expect(switchState('trackCharging')).toBe('checked');
+		expect(checkState('trackFuel')).toBe('checked');
+		expect(checkState('trackCharging')).toBe('checked');
 		expect(screen.getByText('Daily Driver', { selector: 'p' })).toBeTruthy();
 		expect(screen.getByText('Kilometers · Liters · kWh')).toBeTruthy();
 	});
@@ -497,8 +578,8 @@ describe('VehicleForm edit mode', () => {
 		getVehicleStats.mockResolvedValue({ currentOdometer: 64360 });
 		await renderEdit();
 
-		expect(screen.getByLabelText('Starting odometer')).toBe(input('initialMileage'));
-		expect(screen.queryByLabelText('Odometer today')).toBeNull();
+		expect(screen.getByLabelText('Starting odometer (optional)')).toBe(input('initialMileage'));
+		expect(screen.queryByLabelText(/Odometer today/)).toBeNull();
 		expect(getVehicleStats).toHaveBeenCalledWith('veh-1', '30d');
 		expect(await screen.findByText(/Today it reads 64,360\s+km/)).toBeTruthy();
 		expect(document.getElementById('initialMileage-hint')?.textContent).toMatch(
@@ -509,7 +590,7 @@ describe('VehicleForm edit mode', () => {
 	test('without stats the hint leaves today out', async () => {
 		await renderEdit();
 
-		expect(screen.getByLabelText('Starting odometer')).toBe(input('initialMileage'));
+		expect(screen.getByLabelText('Starting odometer (optional)')).toBe(input('initialMileage'));
 		expect(screen.queryByText(/Today it reads/)).toBeNull();
 	});
 
@@ -762,7 +843,7 @@ describe('VehicleForm financing on create', () => {
 		createFinancing.mockResolvedValue({ ...LOAN, vehicleId: 'new-1' });
 		await renderCreate();
 		await fillRequired();
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		await type('provider', 'Chase');
 		await type('originalAmount', '30000');
 		await type('apr', '6');
@@ -792,7 +873,7 @@ describe('VehicleForm financing on create', () => {
 		createFinancing.mockResolvedValue({ ...LOAN, vehicleId: 'new-1' });
 		await renderCreate();
 		await fillRequired();
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		await type('provider', 'Honda Financial');
 		await type('originalAmount', '30000');
 		await type('apr', '0');
@@ -810,7 +891,7 @@ describe('VehicleForm financing on create', () => {
 		createFinancing.mockResolvedValue({ ...LOAN, vehicleId: 'new-1' });
 		await renderCreate();
 		await fillRequired();
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		await type('provider', 'Chase');
 		await type('originalAmount', '30000');
 		await type('apr', '6');
@@ -837,7 +918,7 @@ describe('VehicleForm financing on create', () => {
 	test('a loan with the APR cleared is not saved', async () => {
 		await renderCreate();
 		await fillRequired();
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		await type('provider', 'Chase');
 		await type('originalAmount', '30000');
 		await type('apr', '');
@@ -853,7 +934,7 @@ describe('VehicleForm financing on create', () => {
 	test('a financed vehicle missing lender and start date is not saved', async () => {
 		await renderCreate();
 		await fillRequired();
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		await type('originalAmount', '30000');
 		await type('apr', '6');
 
@@ -869,7 +950,7 @@ describe('VehicleForm financing on create', () => {
 		createFinancing.mockRejectedValue(new ApiError('lender rejected', 500));
 		await renderCreate();
 		await fillRequired();
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		await type('provider', 'Chase');
 		await type('originalAmount', '30000');
 		await type('apr', '6');
@@ -910,6 +991,7 @@ describe('VehicleForm financing on create', () => {
 	test('rejects a negative purchase price', async () => {
 		await renderCreate();
 		await fillRequired();
+		await openDetails();
 		await type('purchasePrice', '-1');
 
 		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
@@ -995,7 +1077,7 @@ describe('VehicleForm financing on edit', () => {
 	test('an inactive loan opens as Own and saves no financing', async () => {
 		await renderEditWithFinancing({ ...LOAN, isActive: false });
 
-		expect(screen.getByRole('switch', { name: 'This car has a loan or lease' })).toHaveAttribute(
+		expect(screen.getByRole('checkbox', { name: 'This car has a loan or lease' })).toHaveAttribute(
 			'aria-checked',
 			'false'
 		);
@@ -1010,7 +1092,7 @@ describe('VehicleForm financing on edit', () => {
 	test('an active record of type own opens as Own', async () => {
 		await renderEditWithFinancing({ ...LOAN, financingType: 'own' });
 
-		expect(screen.getByRole('switch', { name: 'This car has a loan or lease' })).toHaveAttribute(
+		expect(screen.getByRole('checkbox', { name: 'This car has a loan or lease' })).toHaveAttribute(
 			'aria-checked',
 			'false'
 		);
@@ -1019,7 +1101,7 @@ describe('VehicleForm financing on edit', () => {
 
 	test('the payoff prompt omits the lender when the loan has none', async () => {
 		await renderEditWithFinancing({ ...LOAN, provider: '' });
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		await submitUpdate();
 
 		const dialog = await screen.findByRole('alertdialog');
@@ -1029,7 +1111,7 @@ describe('VehicleForm financing on edit', () => {
 	test('a failed lease ending names the lease and falls back to the generic sentence', async () => {
 		payOffFinancing.mockRejectedValue('offline');
 		await renderEditWithFinancing(LEASE);
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		await submitUpdate();
 
 		const dialog = await screen.findByRole('alertdialog');
@@ -1125,7 +1207,7 @@ describe('VehicleForm edit mode delete dialog', () => {
 	test('ending a lease before the update counts as unsaved changes', async () => {
 		payOffFinancing.mockReturnValue(new Promise(() => {}));
 		await renderEditWithFinancing(LEASE);
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		await submitUpdate();
 		const dialog = await screen.findByRole('alertdialog');
 
@@ -1149,6 +1231,7 @@ describe('VehicleForm purchase price follows the currency', () => {
 			currencyUnit: unit
 		} as UserSettings);
 		await renderCreate();
+		await openDetails();
 		expect(input('purchasePrice')).toHaveAttribute('step', step);
 		expect(input('purchasePrice')).not.toHaveAttribute('placeholder');
 		expect(
