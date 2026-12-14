@@ -30,6 +30,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { resolve } from '$app/paths';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { watchTripPresence } from '#lib/active-trip/presence.ts';
 
 	let { children } = $props();
 
@@ -192,17 +193,20 @@
 		if (updated.current) promptNewVersion();
 	});
 
+	let tripAccount = $derived(
+		showNavigation && authState.user && !authState.user.demo ? authState.user.id : null
+	);
+
 	$effect(() => {
-		if (ActiveTripHost || !showNavigation || !authState.user || authState.user.demo) return;
-		const timer = setTimeout(() => {
+		if (ActiveTripHost || !tripAccount) return;
+		return watchTripPresence(tripAccount, () =>
 			import('#lib/active-trip/host.ts')
 				.then(module => module.loadHost())
 				.then(
 					module => (ActiveTripHost = module.default),
 					error => logLoadFailure(error, "Couldn't load the trip in progress")
-				);
-		});
-		return () => clearTimeout(timer);
+				)
+		);
 	});
 
 	$effect(() => {

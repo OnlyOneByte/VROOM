@@ -37,7 +37,7 @@ import {
 	lastKept,
 	RESUME_AFTER_HIDDEN_MS
 } from './auto-checkin.ts';
-import { TRIP_SAVED_EVENT } from './events.ts';
+import { TRIP_HOST_EVENT, TRIP_SAVED_EVENT } from './events.ts';
 import { FRESH_FIX_MAX_AGE_MS, haversineM, metresIn, pathLengthM, type GeoPoint } from './geo.ts';
 import { hasTripQueueDb, tripQueueStore } from './trip-queue-db.ts';
 import {
@@ -625,6 +625,7 @@ function createActiveTrip() {
 			startVehicles = vehicles;
 			startOpenedBy = authStore.user?.id ?? null;
 			startOpenedAt = Date.now();
+			window.dispatchEvent(new Event(TRIP_HOST_EVENT));
 		},
 
 		closeStart() {
