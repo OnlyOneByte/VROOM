@@ -161,9 +161,10 @@ test.describe('Adding a vehicle', () => {
 		}).toPass({ timeout: 20_000, intervals: [300, 1000, 2000] });
 
 		await expect(page.getByRole('heading', { name: 'Add a vehicle' })).toBeVisible();
-		await expect(page.getByLabel('Make', { exact: true })).toBeVisible();
-		await expect(page.getByLabel('Model', { exact: true })).toBeVisible();
-		await expect(page.getByLabel('Year', { exact: true })).toBeVisible();
+		await expect(page.getByLabel('Make *', { exact: true })).toBeVisible();
+		await expect(page.getByLabel('Model *', { exact: true })).toBeVisible();
+		await expect(page.getByLabel('Year *', { exact: true })).toBeVisible();
+		await expect(page.getByLabel('Odometer today *', { exact: true })).toBeVisible();
 	});
 
 	test('submitting an empty form reports the missing required fields', async ({ page }) => {
@@ -187,9 +188,11 @@ test.describe('Adding a vehicle', () => {
 	test('a filled form POSTs the vehicle and lands on the new vehicle', async ({ page }) => {
 		await page.goto('/vehicles/new');
 
-		await page.getByLabel('Make', { exact: true }).fill('Tesla');
-		await page.getByLabel('Model', { exact: true }).fill('Model 3');
-		await page.getByLabel('Year', { exact: true }).fill('2023');
+		await page.getByLabel('Make *', { exact: true }).fill('Tesla');
+		await page.getByLabel('Model *', { exact: true }).fill('Model 3');
+		await page.getByLabel('Year *', { exact: true }).fill('2023');
+		await page.getByLabel('Odometer today *', { exact: true }).fill('12000');
+		await page.getByRole('button', { name: /More details/ }).click();
 		await page.getByLabel('Plate (optional)').fill('TESLA1');
 
 		const postRequest = page.waitForRequest(
@@ -199,7 +202,13 @@ test.describe('Adding a vehicle', () => {
 		await page.getByRole('button', { name: 'Save vehicle' }).click();
 
 		const body = (await postRequest).postDataJSON();
-		expect(body).toMatchObject({ make: 'Tesla', model: 'Model 3', year: 2023 });
+		expect(body).toMatchObject({
+			make: 'Tesla',
+			model: 'Model 3',
+			year: 2023,
+			initialMileage: 12000,
+			licensePlate: 'TESLA1'
+		});
 
 		await expect(page.getByText('Vehicle added successfully!')).toBeVisible();
 		await expect(page).toHaveURL(/\/vehicles\/vehicle-created$/);

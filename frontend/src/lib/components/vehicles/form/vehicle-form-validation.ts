@@ -18,7 +18,10 @@ interface FinancingFormData {
 	firstPaymentDate?: string;
 }
 
-export function validateVehicleFields(vehicleForm: VehicleFormData): VehicleFormErrors {
+export function validateVehicleFields(
+	vehicleForm: VehicleFormData,
+	{ requireMileage = false } = {}
+): VehicleFormErrors {
 	const errors: VehicleFormErrors = {};
 
 	if (!vehicleForm.make.trim()) {
@@ -46,7 +49,9 @@ export function validateVehicleFields(vehicleForm: VehicleFormData): VehicleForm
 		}
 	}
 
-	if (vehicleForm.initialMileage !== undefined && vehicleForm.initialMileage < 0) {
+	if (requireMileage && typeof vehicleForm.initialMileage !== 'number') {
+		errors['initialMileage'] = "Enter today's odometer reading";
+	} else if (vehicleForm.initialMileage !== undefined && vehicleForm.initialMileage < 0) {
 		errors['initialMileage'] = 'Mileage cannot be negative';
 	}
 
