@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { NotFoundError } from '../../errors';
 import { authorize, vehicleParam } from '../../permissions/authorize';
 import { buildPaginatedResponse } from '../../utils/pagination';
+import { vehicleAccess } from '../../utils/vehicle-access';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { withoutOwnerIds } from '../drivers/attribution';
 import {
@@ -46,7 +47,14 @@ photoRoutes.get(
 
     const { limit, offset } = c.req.valid('query');
     const user = c.get('user');
-    const result = await listPhotosForEntity('vehicle', vehicleId, user.id, { limit, offset });
+    const { ownerId } = await vehicleAccess(c, vehicleId);
+    const result = await listPhotosForEntity(
+      'vehicle',
+      vehicleId,
+      user.id,
+      { limit, offset },
+      ownerId
+    );
     const rows = result.data.map((photo) => withoutOwnerIds(c, photo));
     return c.json(buildPaginatedResponse(rows, result.totalCount, limit, offset));
   }
