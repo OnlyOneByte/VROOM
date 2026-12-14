@@ -1,5 +1,4 @@
 import { reminderApi } from '#lib/services/reminder-api.ts';
-import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import { currentOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
@@ -9,11 +8,11 @@ import { draftFromReminder } from '#lib/utils/reminder-form-model.ts';
 import type { ReminderWithVehicles } from '#lib/types/index.ts';
 import { gotoWithQuery } from '#lib/utils/navigation.ts';
 import { resolve } from '$app/paths';
-import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
+import { defineOutbox, type Settled } from './outbox';
 
 export { mayQueue } from './may-queue';
-import { noteQueuedReminders, remindersKey, syncManager } from './sync-manager';
+import { syncManager } from './sync-manager';
 
 export type ReminderChanges = Partial<ReminderPayload> & { isActive?: boolean };
 
@@ -63,22 +62,29 @@ function sameValue(key: string, a: unknown, b: unknown): boolean {
 	return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
-async function reminders(
-	owner: string,
-	change: (stored: QueuedReminder[]) => QueuedReminder[] | null
-): Promise<QueuedReminder[]> {
-	const rows = await updateOutbox<QueuedReminder>(remindersKey(owner), change);
-	if (owner === currentOfflineQueueOwner()) noteQueuedReminders(rows.length);
-	return rows;
-}
+export const outbox = defineOutbox<QueuedReminder, ReminderWithVehicles>({
+	kind: 'reminders',
+	syncedEvent: 'reminderssynced',
+	send,
+	settle,
+	dropsWith: (refused, row, outcome) =>
+		refused.kind !== 'create' &&
+		row.kind !== 'create' &&
+		row.reminderId === refused.reminderId &&
+		row.expectedUpdatedAt === refused.expectedUpdatedAt &&
+		dropsWith(outcome, refused, row),
+	moveToVersion: (row, sent) =>
+		row.kind !== 'create' && row.reminderId === sent.reminder.id
+			? { ...row, expectedUpdatedAt: sent.reminder.updatedAt, base: comparable(sent) }
+			: row,
+	announceRefusal: (dropped, { error, gone }, owner) => {
+		if (!(gone && dropped.kind === 'delete')) announceRefusal(dropped, error, gone, owner);
+	}
+});
 
-export function loadQueuedReminders(owner: string): Promise<QueuedReminder[]> {
-	return reminders(owner, () => null).catch(() => []);
-}
-
-export async function clearQueuedReminders(owner: string): Promise<void> {
-	await reminders(owner, () => []).catch(() => undefined);
-}
+export const loadQueuedReminders = outbox.load;
+export const clearQueuedReminders = outbox.clear;
+export const sendReminders = outbox.send;
 
 export const DELETE_QUEUED =
 	"This reminder will be deleted when you're back online, so it can't be changed now.";
@@ -98,7 +104,7 @@ export async function queueReminder(
 	if (!owner) return SIGNED_OUT;
 	let deleting = false;
 	try {
-		await reminders(owner, rows => {
+		await outbox.update(owner, rows => {
 			const { seen, ...rest } = change;
 			const fresh = {
 				...rest,
@@ -142,108 +148,6 @@ function earlierBase(row: QueuedReminder | undefined): Base | undefined {
 	return row && row.kind !== 'create' ? row.base : undefined;
 }
 
-async function forget(owner: string, clientId: string): Promise<void> {
-	await reminders(owner, rows => rows.filter(row => row.clientId !== clientId));
-}
-
-async function dropRefused(
-	owner: string,
-	refused: QueuedReminder,
-	drops: (row: QueuedReminder) => boolean
-): Promise<QueuedReminder> {
-	const sibling = (row: QueuedReminder) =>
-		refused.kind !== 'create' &&
-		row.kind !== 'create' &&
-		row.reminderId === refused.reminderId &&
-		row.expectedUpdatedAt === refused.expectedUpdatedAt &&
-		drops(row);
-	let latest = refused;
-	await reminders(owner, rows => {
-		latest = rows.filter(sibling).at(-1) ?? refused;
-		return rows.filter(row => row.clientId !== refused.clientId && !sibling(row));
-	});
-	return latest;
-}
-
-async function moveToVersion(owner: string, sent: ReminderWithVehicles): Promise<void> {
-	const base = comparable(sent);
-	await reminders(owner, rows =>
-		rows.map(row =>
-			row.kind !== 'create' && row.reminderId === sent.reminder.id
-				? { ...row, expectedUpdatedAt: sent.reminder.updatedAt, base }
-				: row
-		)
-	);
-}
-
-type Outcome =
-	| { kind: 'sent'; saved?: ReminderWithVehicles }
-	| { kind: 'refused'; error: unknown; gone: boolean }
-	| { kind: 'retry'; row: QueuedReminder }
-	| { kind: 'stop' };
-
-export async function sendReminders(): Promise<boolean> {
-	const owner = currentOfflineQueueOwner();
-	if (!owner) return true;
-	const switched = () => currentOfflineQueueOwner() !== owner;
-	let sent = false;
-	try {
-		return await sendEach(owner, switched, () => (sent = true));
-	} finally {
-		if (sent && !switched()) window.dispatchEvent(new Event('reminderssynced'));
-	}
-}
-
-async function sendEach(
-	owner: string,
-	switched: () => boolean,
-	onSent: () => void
-): Promise<boolean> {
-	const tried = new Set<string>();
-	for (;;) {
-		if (switched()) return true;
-		const row = (await loadQueuedReminders(owner)).find(item => !tried.has(item.clientId));
-		if (!row) return true;
-		tried.add(row.clientId);
-		const outcome = await deliver(row, owner, switched);
-		if (outcome.kind === 'stop') return switched();
-		if (outcome.kind === 'refused') {
-			const dropped = await dropRefused(owner, row, sibling => dropsWith(outcome, row, sibling));
-			if (!(outcome.gone && dropped.kind === 'delete')) {
-				announceRefusal(dropped, outcome.error, outcome.gone, owner);
-			}
-			continue;
-		}
-		onSent();
-		await forget(owner, row.clientId);
-		if (outcome.kind === 'sent' && outcome.saved) await moveToVersion(owner, outcome.saved);
-	}
-}
-
-async function deliver(
-	queued: QueuedReminder,
-	owner: string,
-	switched: () => boolean
-): Promise<Exclude<Outcome, { kind: 'retry' }>> {
-	let row = queued;
-	for (let attempt = 0; ; attempt++) {
-		try {
-			return { kind: 'sent', saved: await send(row, owner) };
-		} catch (error) {
-			if (switched() || classifySyncFailure(error) !== 'terminal') return { kind: 'stop' };
-			const settled = await settle(row, error).catch((lookup: unknown) =>
-				classifySyncFailure(lookup) === 'terminal'
-					? ({ kind: 'refused', error: lookup, gone: false } as const)
-					: ({ kind: 'stop' } as const)
-			);
-			if (switched()) return { kind: 'stop' };
-			if (settled.kind !== 'retry') return settled;
-			if (attempt > 0) return { kind: 'refused', error, gone: false };
-			row = settled.row;
-		}
-	}
-}
-
 async function send(row: QueuedReminder, owner: string): Promise<ReminderWithVehicles | undefined> {
 	const as = queuedFor(owner);
 	if (row.kind === 'create') {
@@ -282,7 +186,10 @@ function dropsWith(
 	);
 }
 
-async function settle(row: QueuedReminder, error: unknown): Promise<Outcome> {
+async function settle(
+	row: QueuedReminder,
+	error: unknown
+): Promise<Settled<QueuedReminder, ReminderWithVehicles>> {
 	const refused = { kind: 'refused', error, gone: false } as const;
 	if (row.kind === 'create') return refused;
 	const notFound = statusOf(error) === 404;

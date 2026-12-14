@@ -1,6 +1,7 @@
 import { odometerApi } from '#lib/services/odometer-api.ts';
 import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
-import { noteQueuedReadings, readingsKey, syncManager } from './sync-manager';
+import { noteQueued, syncManager } from './sync-manager';
+import { OUTBOXES, type OutboxQueue } from './outboxes';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import {
 	currentOfflineQueueOwner,
@@ -49,8 +50,8 @@ async function readings(
 	owner: string,
 	change: (stored: QueuedRow[]) => QueuedRow[] | null
 ): Promise<QueuedRow[]> {
-	const rows = await updateOutbox<QueuedRow>(readingsKey(owner), change);
-	noteQueuedReadings(rows.length);
+	const rows = await updateOutbox<QueuedRow>(OUTBOXES.readings.key(owner), change);
+	noteQueued('readings', rows.length);
 	return rows;
 }
 
@@ -189,6 +190,12 @@ export async function sendReadings(): Promise<boolean> {
 		if (version && isChange(row)) await moveToVersion(owner, row.entryId, version);
 	}
 }
+
+export const outbox: OutboxQueue = {
+	load: loadQueuedReadings,
+	clear: clearQueuedReadings,
+	send: sendReadings
+};
 
 async function moveToVersion(owner: string, entryId: string, version: string): Promise<void> {
 	await readings(owner, rows =>
