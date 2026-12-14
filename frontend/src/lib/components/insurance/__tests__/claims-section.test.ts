@@ -65,6 +65,7 @@ vi.mock('#lib/services/provider-api.ts', () => ({
 }));
 
 const ClaimsSection = (await import('../ClaimsSection.svelte')).default;
+const OPEN_CLAIM = /^Open .* claim/;
 
 async function pickOption(triggerId: string, optionName: string): Promise<void> {
 	await fireEvent.click(document.getElementById(triggerId) as HTMLElement);
@@ -210,22 +211,22 @@ describe('ClaimsSection claim rows', () => {
 		await settle();
 		expect(screen.getByText('Collision')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: /file claim/i })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Edit claim' })).toBeNull();
+		expect(screen.queryByRole('button', { name: OPEN_CLAIM })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Delete claim' })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Claim documents' })).toBeNull();
 	});
 
-	test('the documents toggle mounts and unmounts the claim document viewer', async () => {
+	test('the whole row opens the claim, with its documents and Delete inside', async () => {
 		getClaims.mockResolvedValue([claim()]);
 		mount();
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Claim documents' }));
+		expect(screen.queryByRole('button', { name: 'Delete claim' })).toBeNull();
+		expect(getEntityDocuments).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole('button', { name: OPEN_CLAIM }));
 		await settle();
+		const dialog = screen.getByRole('dialog', { name: 'Edit claim' });
 		expect(getEntityDocuments).toHaveBeenCalledWith('insurance_claim', 'c1');
-		expect(screen.getByText('Documents')).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('button', { name: 'Claim documents' }));
-		await settle();
-		expect(screen.queryByText('Documents')).toBeNull();
+		expect(within(dialog).getByText('Documents')).toBeInTheDocument();
+		expect(within(dialog).getByRole('button', { name: 'Delete claim' })).toBeInTheDocument();
 	});
 });
 
@@ -277,7 +278,7 @@ describe('ClaimsSection filing a claim', () => {
 		getClaims.mockResolvedValue([claim({ vehicleId: 'v2' })]);
 		mount({ vehicles: VEHICLES, coveredVehicleIds: ['v1'] });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit claim' }));
+		await fireEvent.click(screen.getAllByRole('button', { name: OPEN_CLAIM })[0]!);
 		await fireEvent.click(document.getElementById('claim-vehicle-p1') as HTMLElement);
 		await settle();
 
@@ -437,7 +438,7 @@ describe('ClaimsSection editing a claim', () => {
 		updateClaim.mockResolvedValue(claim());
 		mount({ vehicles: VEHICLES });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit claim' }));
+		await fireEvent.click(screen.getAllByRole('button', { name: OPEN_CLAIM })[0]!);
 		expect(screen.getByText('Edit claim')).toBeInTheDocument();
 		expect(document.getElementById('claim-type-p1')).toHaveTextContent('Vandalism');
 		expect(document.getElementById('claim-status-p1')).toHaveTextContent('In progress');
@@ -472,7 +473,7 @@ describe('ClaimsSection editing a claim', () => {
 		updateClaim.mockResolvedValue(claim());
 		mount({ vehicles: VEHICLES });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit claim' }));
+		await fireEvent.click(screen.getAllByRole('button', { name: OPEN_CLAIM })[0]!);
 
 		await pickOption('claim-fault-p1', 'Not specified');
 		await pickOption('claim-vehicle-p1', 'Not specified');
@@ -491,7 +492,7 @@ describe('ClaimsSection editing a claim', () => {
 		updateClaim.mockResolvedValue(claim());
 		mount({ vehicles: VEHICLES });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit claim' }));
+		await fireEvent.click(screen.getAllByRole('button', { name: OPEN_CLAIM })[0]!);
 		expect(document.getElementById('claim-vehicle-p1')).toHaveTextContent('Not specified');
 		await fireEvent.submit(document.querySelector('form') as HTMLFormElement);
 		await settle();
@@ -513,7 +514,7 @@ describe('ClaimsSection editing a claim', () => {
 		updateClaim.mockRejectedValue(failure);
 		mount();
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit claim' }));
+		await fireEvent.click(screen.getAllByRole('button', { name: OPEN_CLAIM })[0]!);
 		await fireEvent.submit(document.querySelector('form') as HTMLFormElement);
 		await settle();
 		expect(handleErrorWithNotification).toHaveBeenCalledWith(failure, "Couldn't update the claim");
@@ -524,7 +525,7 @@ describe('ClaimsSection editing a claim', () => {
 		getClaims.mockResolvedValue([claim({ claimType: 'theft', description: 'x' })]);
 		mount();
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit claim' }));
+		await fireEvent.click(screen.getAllByRole('button', { name: OPEN_CLAIM })[0]!);
 		await fireEvent.click(
 			within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' })
 		);
@@ -542,7 +543,9 @@ describe('ClaimsSection deleting a claim', () => {
 		deleteClaim.mockResolvedValue();
 		mount();
 		await settle();
-		await fireEvent.click(screen.getAllByRole('button', { name: 'Delete claim' })[0]!);
+		await fireEvent.click(screen.getAllByRole('button', { name: OPEN_CLAIM })[0]!);
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete claim' }));
 		await settle();
 		const dialog = screen.getByRole('alertdialog');
 		expect(within(dialog).getByText('Delete claim?')).toBeInTheDocument();
@@ -560,6 +563,8 @@ describe('ClaimsSection deleting a claim', () => {
 		deleteClaim.mockRejectedValue(failure);
 		mount();
 		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: OPEN_CLAIM }));
+		await settle();
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete claim' }));
 		await settle();
 		await fireEvent.click(
@@ -567,7 +572,7 @@ describe('ClaimsSection deleting a claim', () => {
 		);
 		await settle();
 		expect(handleErrorWithNotification).toHaveBeenCalledWith(failure, "Couldn't delete the claim");
-		expect(screen.getByText('Collision')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: OPEN_CLAIM })).toBeInTheDocument();
 		expect(screen.getByRole('alertdialog')).toBeInTheDocument();
 	});
 });
@@ -579,8 +584,10 @@ describe('ClaimsSection in the demo', () => {
 		try {
 			mount();
 			await settle();
+			await fireEvent.click(screen.getByRole('button', { name: OPEN_CLAIM }));
+			await settle();
 
-			expect(screen.getByRole('button', { name: 'Edit claim' })).toBeInTheDocument();
+			expect(screen.getByRole('dialog', { name: 'Edit claim' })).toBeInTheDocument();
 			expect(screen.queryByRole('button', { name: 'Delete claim' })).toBeNull();
 		} finally {
 			signOut();

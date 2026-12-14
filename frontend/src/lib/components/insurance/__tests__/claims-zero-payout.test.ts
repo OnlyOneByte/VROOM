@@ -113,7 +113,7 @@ describe('ClaimsSection zero payout', () => {
 		updateClaim.mockResolvedValue(claim());
 		mount({ vehicles: VEHICLES });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit claim' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Open .* claim/ }));
 		await fireEvent.input(document.getElementById('claim-payout-p1') as HTMLInputElement, {
 			target: { value: '0' }
 		});

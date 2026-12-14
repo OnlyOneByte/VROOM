@@ -10,11 +10,13 @@ import type {
 } from '#lib/types/index.ts';
 import {
 	VEHICLES,
+	choosePolicyAction,
 	chooseTermAction,
 	makeClaim,
 	makePhoto,
 	makePolicy,
 	makeTerm,
+	openPolicyActions,
 	openTermActions,
 	photoPage,
 	settle
@@ -156,11 +158,24 @@ describe('PolicyCard header', () => {
 		expect(screen.queryByRole('button', { name: /past term/ })).toBeNull();
 	});
 
-	test('the settings button hands the policy to onEdit', async () => {
+	test('Edit policy in the actions menu hands the policy to onEdit', async () => {
 		const { onEdit, policy } = mount();
 		await settle();
-		await fireEvent.click(screen.getByTitle('Policy settings'));
+		await choosePolicyAction('Edit policy');
 		expect(onEdit).toHaveBeenCalledWith(policy);
+	});
+
+	test('the card has one menu and one visible action, File claim', async () => {
+		mount();
+		await settle();
+		expect(screen.getAllByRole('button', { name: /actions$/ })).toHaveLength(1);
+		expect(screen.queryByRole('button', { name: 'Term actions' })).toBeNull();
+		expect(screen.queryByRole('button', { name: /^(Upload|Renew)/ })).toBeNull();
+		expect(screen.getByRole('button', { name: 'File claim' })).toBeInTheDocument();
+		await openPolicyActions();
+		for (const name of ['Edit policy', 'Edit term', 'Renew', 'Upload document', 'Delete term']) {
+			expect(screen.getByRole('button', { name })).toBeInTheDocument();
+		}
 	});
 
 	test('passes vehicle names through to the current term card', async () => {
@@ -212,11 +227,10 @@ describe('PolicyCard child sections', () => {
 		await waitFor(() => expect(document.activeElement).toBe(trigger));
 	});
 
-	test('Upload in the footer opens the document capture dialog', async () => {
+	test('Upload document in the menu opens the document capture dialog', async () => {
 		mount();
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-		await settle();
+		await choosePolicyAction('Upload document');
 		expect(screen.getByRole('dialog', { name: 'Upload documents' })).toBeInTheDocument();
 	});
 
@@ -265,7 +279,7 @@ describe('PolicyCard child sections', () => {
 		await settle();
 		let finish: (claims: InsuranceClaim[]) => void = () => {};
 		getClaims.mockReturnValue(new Promise(resolve => (finish = resolve)));
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit claim' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Open .* claim/ }));
 		await settle();
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		await settle();
@@ -320,7 +334,7 @@ describe('PolicyCard child sections', () => {
 	test('read-only hides settings, term actions and documents but keeps claims', async () => {
 		mount({ readOnly: true });
 		await settle();
-		expect(screen.queryByTitle('Policy settings')).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Policy actions' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Term actions' })).toBeNull();
 		expect(screen.queryByRole('button', { name: /renew/i })).toBeNull();
 		expect(getEntityDocuments).not.toHaveBeenCalled();
@@ -366,15 +380,14 @@ describe('PolicyCard term actions', () => {
 	test('editing the current term navigates to its edit route', async () => {
 		mount();
 		await settle();
-		await chooseTermAction('Edit term');
+		await choosePolicyAction('Edit term');
 		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t-current/edit');
 	});
 
 	test('renew navigates to the new-term route seeded from the latest term', async () => {
 		mount();
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: /renew/i }));
-		await settle();
+		await choosePolicyAction('Renew');
 		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/new?renewFrom=t-current');
 	});
 
@@ -382,7 +395,7 @@ describe('PolicyCard term actions', () => {
 		deleteTerm.mockResolvedValue(makePolicy());
 		const { onRefresh } = mount();
 		await settle();
-		await chooseTermAction('Delete term');
+		await choosePolicyAction('Delete term');
 		await confirmDelete();
 		expect(deleteTerm).toHaveBeenCalledWith('p1', 't-current');
 		expect(onRefresh).toHaveBeenCalledTimes(1);
@@ -405,7 +418,7 @@ describe('PolicyCard term actions', () => {
 		deleteTerm.mockRejectedValue(failure);
 		const { onRefresh } = mount();
 		await settle();
-		await chooseTermAction('Delete term');
+		await choosePolicyAction('Delete term');
 		await confirmDelete();
 		expect(handleErrorWithNotification).toHaveBeenCalledWith(failure, "Couldn't delete the term");
 		expect(onRefresh).not.toHaveBeenCalled();
@@ -418,7 +431,7 @@ describe('PolicyCard in the demo', () => {
 		try {
 			mount();
 			await settle();
-			await openTermActions();
+			await openPolicyActions();
 
 			expect(screen.getByRole('button', { name: 'Edit term' })).toBeInTheDocument();
 			expect(screen.queryByRole('button', { name: 'Delete term' })).toBeNull();
