@@ -169,6 +169,17 @@ function sizeToKeep({ body, size }: Write): number | null {
 	return measured !== null && measured <= MAX_CACHED_READ_CHARS ? measured : null;
 }
 
+function put({ reads, sizes }: Stores, key: string[], body: unknown, size: number): boolean {
+	const savedAt = Date.now();
+	try {
+		reads.put({ savedAt, body }, key);
+	} catch {
+		return false;
+	}
+	sizes.put({ savedAt, size } satisfies SavedSize, key);
+	return true;
+}
+
 function applyWrites(stores: Stores, writes: Write[]): void {
 	withTotal(stores, startChars => {
 		let chars = startChars;
@@ -178,14 +189,11 @@ function applyWrites(stores: Stores, writes: Write[]): void {
 			previous.onsuccess = () => {
 				chars -= (previous.result as SavedSize | undefined)?.size ?? 0;
 				const size = sizeToKeep(write);
-				if (size === null) {
+				if (size !== null && put(stores, key, write.body, size)) {
+					chars += size;
+				} else {
 					stores.reads.delete(key);
 					stores.sizes.delete(key);
-				} else {
-					const savedAt = Date.now();
-					stores.reads.put({ savedAt, body: write.body }, key);
-					stores.sizes.put({ savedAt, size } satisfies SavedSize, key);
-					chars += size;
 				}
 				if (i === writes.length - 1) keepWithinLimits(stores, chars);
 			};

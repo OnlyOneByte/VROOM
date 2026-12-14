@@ -219,6 +219,19 @@ describe('batched saves', () => {
 		expect(open).toHaveBeenCalledTimes(1);
 	});
 
+	it('still saves the rest of a batch when one response cannot be stored', async () => {
+		await saveRead('user-a', '/trips', ['old']);
+		const saves = [
+			keepRead('user-a', '/trips', { toJSON: () => 'x', run: () => undefined }),
+			keepRead('user-a', '/vehicles', ['v1'])
+		];
+		runIdle();
+		await Promise.all(saves);
+
+		expect(await loadRead('user-a', '/trips')).toBeUndefined();
+		expect((await loadRead('user-a', '/vehicles'))?.body).toEqual(['v1']);
+	});
+
 	it('keeps only the latest response when one URL is read twice before saving', async () => {
 		const first = keepRead('user-a', '/trips', ['old']);
 		const second = keepRead('user-a', '/trips', ['new']);
