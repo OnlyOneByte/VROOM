@@ -1,15 +1,13 @@
 import { apiClient } from '#lib/services/api-client.ts';
 import type { TripDraft } from '#lib/services/active-trip-api.ts';
-import { TRIP_HOST_EVENT } from './events.ts';
-import { hasTripQueueDb, tripQueueStore } from './trip-queue-db.ts';
+
+export const TRIP_HOST_EVENT = 'vroom:trip-host-wanted';
 
 const onDevice = (account: string): Promise<boolean> =>
-	hasTripQueueDb()
-		? tripQueueStore(account)
-				.read()
-				.then(stored => stored !== null)
-				.catch(() => false)
-		: Promise.resolve(false);
+	import('./trip-queue-db.ts')
+		.then(db => db.hasTripQueueDb() && db.tripQueueStore(account).read())
+		.then(stored => !!stored)
+		.catch(() => false);
 
 const onServer = (): Promise<boolean> =>
 	apiClient
