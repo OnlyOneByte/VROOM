@@ -34,6 +34,9 @@ const FORM_SAVE: Record<string, (call: SweepCall, plainCarId: string) => SweepCa
 };
 
 const MEMBER_SAVE = 'POST /api/v1/expenses (car-share member)';
+const LANDING = 'GET /api/v1/analytics/query';
+const LANDING_CHART = `${LANDING} (landing chart)`;
+const LANDING_PARAMS = '&compare=prevPeriod&annotations=services,trips';
 
 const traces: Record<string, QueryTrace> = {};
 
@@ -66,6 +69,12 @@ beforeAll(async () => {
     traces[key] = await traceRequest(
       () => sendSweepCall(ctx.app, cookie, method, path, call),
       method === 'GET'
+    );
+    if (key !== LANDING) continue;
+    await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
+    traces[LANDING_CHART] = await traceRequest(
+      () => sendSweepCall(ctx.app, cookie, method, `${path}${LANDING_PARAMS}`, call),
+      true
     );
   }
   await settlePushDeliveries();

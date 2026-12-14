@@ -42,6 +42,7 @@ import {
   startRestoreUpload,
   withCompletedRestoreUpload,
 } from './restore-uploads';
+import { readSyncStatus } from './status-read';
 import { EXPORT_FOLDER_PREFIX } from './temp-folders';
 
 const routes = new Hono();
@@ -193,22 +194,12 @@ routes.post(
 
 routes.get('/status', authorize(ownAccount), async (c) => {
   const user = c.get('user');
-  const settings = await repos().preferences.getOrCreate(user.id);
+  const { settings, state: syncStateData, providers: rows } = await readSyncStatus(user.id);
   const syncStatus = activityTracker.getSyncStatus(user.id);
-  const syncStateData = await repos().syncState.getOrCreate(user.id);
 
   const config = settings.backupConfig as BackupConfig | null;
   const providers = config?.providers;
-  const providerRows = providers
-    ? await appContext()
-        .asyncDb.select({
-          id: userProviders.id,
-          providerType: userProviders.providerType,
-          status: userProviders.status,
-        })
-        .from(userProviders)
-        .where(eq(userProviders.userId, user.id))
-    : [];
+  const providerRows = providers ? rows : [];
   const providerTypes = new Map(providerRows.map((row) => [row.id, row.providerType]));
   const backupEnabled = providers
     ? Object.entries(providers).some(([id, s]) => hasZipBackup(s, providerTypes.get(id)))
