@@ -72,10 +72,6 @@ const includeArchived = z
   .transform((value) => value === '1');
 const timeZoneQuerySchema = z.object({ timeZone, vehicleIds, includeArchived });
 
-const fuelEfficiencyQuerySchema = z.object({
-  vehicleId: z.string().optional(),
-});
-
 const MIN_YEAR = CONFIG.validation.vehicle.minYear;
 
 function latestAllowedYear(): number {
@@ -101,6 +97,11 @@ const epochSeconds = z.coerce
       seconds >= SMALLEST_LIKELY_MILLISECONDS || seconds <= endOfLatestAllowedYearSeconds(),
     'Dates can be at most the end of next year'
   );
+
+const fuelEfficiencyQuerySchema = z.object({
+  vehicleId: z.string().optional(),
+  since: epochSeconds.optional(),
+});
 
 const year = z.coerce
   .number()
@@ -623,11 +624,15 @@ routes.get(
   authorize(fromVehicleQuery),
   async (c) => {
     const user = c.get('user');
-    const { vehicleId } = c.req.valid('query');
+    const { vehicleId, since } = c.req.valid('query');
 
     const scopeId = vehicleId ? (await vehicleAccess(c, vehicleId)).ownerId : user.id;
 
-    const fuelEfficiencyTrend = await repos().analytics.getFuelEfficiencyTrend(scopeId, vehicleId);
+    const fuelEfficiencyTrend = await repos().analytics.getFuelEfficiencyTrend(
+      scopeId,
+      vehicleId,
+      since
+    );
 
     return c.json({ success: true, data: { fuelEfficiencyTrend } });
   }

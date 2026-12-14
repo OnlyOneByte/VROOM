@@ -24,6 +24,7 @@ import { currentLocale } from '#lib/utils/formatters.ts';
 
 interface FuelEfficiencyParams {
 	vehicleId?: string;
+	since?: number;
 }
 
 interface FuelEfficiencyResponse {
@@ -58,7 +59,7 @@ export function getDefaultDateRange(now: Date = new Date()): {
 export const analyticsApi = {
 	async getFuelEfficiency(params?: FuelEfficiencyParams): Promise<FuelEfficiencyResponse> {
 		return apiClient.get<FuelEfficiencyResponse>(
-			`/analytics/fuel-efficiency${buildQueryString({ vehicleId: params?.vehicleId })}`
+			`/analytics/fuel-efficiency${buildQueryString({ vehicleId: params?.vehicleId, since: params?.since })}`
 		);
 	},
 

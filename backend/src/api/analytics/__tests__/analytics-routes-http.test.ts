@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { appContext } from '../../../app-context';
+import { expenses } from '../../../db/schema';
 import {
   createTestApp,
   type DataEnvelope,
@@ -140,6 +142,70 @@ describe('analytics routes (real HTTP stack)', () => {
     await seedVehicle(ctx, { nickname: 'Daily Driver' });
     const res = await ctx.authed('GET', '/api/v1/analytics/fuel-efficiency?vehicleId=nope');
     expect(res.status).toBe(404);
+  });
+
+  describe('fuel-efficiency since', () => {
+    const DAY = 86_400;
+    const SINCE = 1_735_689_600;
+    type Trend = { date: string; efficiency: number; mileage: number }[];
+
+    async function trend(query: string): Promise<Trend> {
+      const res = await ctx.authed('GET', `/api/v1/analytics/fuel-efficiency${query}`);
+      const body = await json<DataEnvelope<{ fuelEfficiencyTrend: Trend }>>(res);
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      return body.data.fuelEfficiencyTrend;
+    }
+
+    async function fills(vehicleId: string, fuelType: string, days: number[], step: number) {
+      await appContext()
+        .asyncDb.insert(expenses)
+        .values(
+          days.map((day, i) => ({
+            id: `${vehicleId}-${fuelType}-${i}`,
+            vehicleId,
+            userId: ctx.user.id,
+            category: 'fuel',
+            expenseAmount: 4000,
+            date: new Date((SINCE + day * DAY) * 1000),
+            mileage: 20_000 + i * step,
+            volume: 10 + (i % 3),
+            fuelType,
+            missedFillup: false,
+          }))
+        );
+    }
+
+    async function seedTwoCars() {
+      const gas = await seedVehicle(ctx, { nickname: 'Gas' });
+      const ev = await seedVehicle(ctx, { nickname: 'EV', extra: { vehicleType: 'electric' } });
+      await fills(gas, 'Regular', [-300, -200, -100, -3, 5, 40, 90, 150], 300);
+      await fills(ev, 'Electric', [-250, -120, -60, 10, 70], 30);
+      await fills(ev, 'Regular', [-2], 30);
+      return { gas, ev };
+    }
+
+    const inWindow = (points: Trend) =>
+      points.filter((p) => new Date(p.date).getTime() >= SINCE * 1000);
+
+    test('returns exactly the unwindowed points from since on, per car and for the fleet', async () => {
+      const { gas, ev } = await seedTwoCars();
+      for (const query of [`?vehicleId=${gas}`, `?vehicleId=${ev}`, '']) {
+        const all = await trend(query);
+        const windowed = await trend(`${query}${query ? '&' : '?'}since=${SINCE}`);
+        expect(windowed, query).toEqual(inWindow(all));
+        expect(windowed.length, query).toBeGreaterThan(0);
+        expect(windowed.length, query).toBeLessThan(all.length);
+      }
+      expect(await trend(`?vehicleId=${ev}&since=${SINCE}`)).toHaveLength(2);
+      expect(await trend(`?vehicleId=${gas}&since=${SINCE}`)).toHaveLength(4);
+    });
+
+    test('since in milliseconds or not a number is a 400', async () => {
+      for (const bad of [String(SINCE * 1000), 'abc', '-5']) {
+        const res = await ctx.authed('GET', `/api/v1/analytics/fuel-efficiency?since=${bad}`);
+        expect(res.status, bad).toBe(400);
+      }
+    });
   });
 
   const RANGE = 'startDate=1704067200&endDate=1735689600';
