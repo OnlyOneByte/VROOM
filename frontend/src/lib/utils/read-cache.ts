@@ -156,7 +156,13 @@ interface Write {
 	owner: string;
 	url: string;
 	body: unknown;
-	size: number | null;
+	size?: number;
+}
+
+function sizeToKeep({ body, size }: Write): number | null {
+	if (size !== undefined) return size;
+	const measured = jsonLength(body);
+	return measured !== null && measured <= MAX_CACHED_READ_CHARS ? measured : null;
 }
 
 function applyWrites(stores: Stores, writes: Write[]): void {
@@ -167,14 +173,15 @@ function applyWrites(stores: Stores, writes: Write[]): void {
 			const previous = stores.sizes.get(key);
 			previous.onsuccess = () => {
 				chars -= (previous.result as SavedSize | undefined)?.size ?? 0;
-				if (write.size === null) {
+				const size = sizeToKeep(write);
+				if (size === null) {
 					stores.reads.delete(key);
 					stores.sizes.delete(key);
 				} else {
 					const savedAt = Date.now();
 					stores.reads.put({ savedAt, body: write.body }, key);
-					stores.sizes.put({ savedAt, size: write.size } satisfies SavedSize, key);
-					chars += write.size;
+					stores.sizes.put({ savedAt, size } satisfies SavedSize, key);
+					chars += size;
 				}
 				if (i === writes.length - 1) keepWithinLimits(stores, chars);
 			};
@@ -217,11 +224,6 @@ const queued = new Map<string, Queued>();
 let pending: { done: Promise<void>; settle: (error?: unknown) => void } | null = null;
 let inFlight: Promise<void> = Promise.resolve();
 
-function measured({ owner, url, body }: Queued): Write {
-	const size = jsonLength(body);
-	return { owner, url, body, size: size !== null && size <= MAX_CACHED_READ_CHARS ? size : null };
-}
-
 function flush(): void {
 	const batch = pending;
 	pending = null;
@@ -231,7 +233,7 @@ function flush(): void {
 		.catch(() => undefined)
 		.then(async () => {
 			await connection();
-			await writeAll(writes.filter(write => write.stillWanted()).map(measured));
+			await writeAll(writes.filter(write => write.stillWanted()));
 		});
 	inFlight.then(
 		() => batch?.settle(),
