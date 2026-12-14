@@ -478,4 +478,21 @@ describe('PolicyCard details', () => {
 		expect(screen.getByText('Daily')).toBeInTheDocument();
 		expect(screen.queryByText(/2019 Honda Civic/)).toBeNull();
 	});
+
+	test('a term split across two cars still shows only File claim on the card', async () => {
+		mount({
+			policy: makePolicy({
+				terms: [{ ...CURRENT, premiumSplit: null }],
+				termVehicleCoverage: [
+					{ termId: 't-current', vehicleId: 'v1' },
+					{ termId: 't-current', vehicleId: 'v2' }
+				]
+			}),
+			vehicles: VEHICLES
+		});
+		await settle();
+		expect(screen.getByText(/Premium per vehicle/)).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Change split' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'File claim' })).toBeInTheDocument();
+	});
 });

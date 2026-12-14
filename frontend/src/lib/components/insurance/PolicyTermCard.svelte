@@ -15,7 +15,6 @@
 		premiumShares?: { custom: boolean; rows: { name: string; amount: number }[] };
 		onEdit?: (_term: InsuranceTerm) => void;
 		onDelete?: (_term: InsuranceTerm) => void;
-		showMenu?: boolean;
 	}
 
 	let {
@@ -24,8 +23,7 @@
 		vehicleNames = [],
 		premiumShares,
 		onEdit,
-		onDelete,
-		showMenu = true
+		onDelete
 	}: Props = $props();
 
 	let confirmOpen = $state(false);
@@ -43,7 +41,7 @@
 			{termLabel}
 		</Badge>
 		<div class="flex items-center gap-2">
-			{#if showMenu && (onEdit || onDelete)}
+			{#if onEdit || onDelete}
 				<Popover.Root bind:open={menuOpen}>
 					<Popover.Trigger>
 						{#snippet child({ props })}

@@ -253,8 +253,6 @@
 					isCurrent={true}
 					vehicleNames={latestTermVehicleNames}
 					premiumShares={latestPremiumShares}
-					onEdit={readOnly ? undefined : handleEditTerm}
-					showMenu={false}
 				/>
 			</div>
 		{/if}

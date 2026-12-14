@@ -555,6 +555,7 @@ describe('ClaimsSection deleting a claim', () => {
 		expect(screen.queryByText('Collision')).toBeNull();
 		expect(screen.getByText('Theft')).toBeInTheDocument();
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit claim' })).toBeNull());
 	});
 
 	test('a failed delete notifies, keeps the row and leaves the dialog open', async () => {

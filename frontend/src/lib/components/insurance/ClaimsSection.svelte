@@ -277,7 +277,7 @@
 										{:else}
 											<button
 												type="button"
-												class="rounded-sm text-left text-sm font-medium text-foreground outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
+												class="rounded-sm text-left text-sm font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-md after:content-[''] hover:underline focus-visible:after:ring-[3px] focus-visible:after:ring-ring"
 												aria-label="Open {capitalize(claim.claimType)} claim, {formatDate(
 													claim.claimDate
 												)}"
@@ -455,7 +455,7 @@
 				</div>
 			{/if}
 
-			<Dialog.Footer>
+			<Dialog.Footer class="sticky -bottom-6 -mx-6 -mb-6 bg-surface px-6 pt-3 pb-6">
 				{#if editingId && authStore.user?.demo !== true}
 					{@const id = editingId}
 					<Button
