@@ -118,6 +118,14 @@ describe('the trip-in-progress host loads only when there is a trip', () => {
 		expect(loadHost).toHaveBeenCalledTimes(1);
 	});
 
+	it('with an ended trip still waiting to sync on this device, loads the host to send it', async () => {
+		const ended = { endOdometer: 120, tripDate: '2026-12-01', endedAt: '2026-12-01T10:00:00.000Z' };
+		await tripQueueStore('alice').update(() => ({ ...LOCAL, end: ended }));
+		signIn();
+
+		await waitFor(() => expect(loadHost).toHaveBeenCalledTimes(1));
+	});
+
 	it('with a trip only on the server, still loads the host', async () => {
 		drafts = [DRAFT];
 		signIn();

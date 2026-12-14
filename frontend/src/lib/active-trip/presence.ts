@@ -15,8 +15,6 @@ const onServer = (): Promise<boolean> =>
 		.then(drafts => drafts.some(draft => draft.canEnd))
 		.catch(() => false);
 
-// Calls onTrip once there is a trip to show or sync: one kept on this device, one running on
-// the server, or a start sheet being opened. Until then the trip host and its code stay unloaded.
 export function watchTripPresence(account: string, onTrip: () => void): () => void {
 	let done = false;
 	const stop = () => {
