@@ -388,7 +388,8 @@ verify by hand:
 - **Zoom.** Layout survives 200% browser zoom without clipping.
 - **Forced colors.** State never depends on a background or shadow alone. Selected, checked and
   on states also show a border, outline or glyph, and buttons, dialogs and sheets keep a visible
-  edge in `forced-colors: active`.
+  edge in `forced-colors: active`. A legend swatch keeps its colour in forced colors when the mark
+  it labels does (`forced-color-adjust: none`), so the key still maps to the SVG chart or dial.
 
 ## Mobile-first (this is a PWA)
 

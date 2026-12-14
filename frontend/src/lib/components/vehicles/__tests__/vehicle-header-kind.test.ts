@@ -7,7 +7,34 @@ import { vehicleKindNote } from '#lib/utils/vehicle-kind.ts';
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
-const base = { id: 'v1', year: 2021, make: 'Ducati', model: 'Monster' } as Vehicle;
+const base = {
+	id: 'v1',
+	year: 2021,
+	make: 'Ducati',
+	model: 'Monster',
+	nickname: 'Red'
+} as Vehicle;
+
+describe('the subtitle never repeats the title', () => {
+	const plain = { ...base, nickname: null, make: 'Tesla', model: 'Model 3' } as Vehicle;
+
+	test('a car with no nickname shows its fuel instead of its name again', () => {
+		render(VehicleHeader, {
+			vehicle: { ...plain, vehicleType: 'electric' },
+			displayName: '2021 Tesla Model 3'
+		});
+		expect(screen.getAllByText('2021 Tesla Model 3')).toHaveLength(1);
+		expect(screen.getByText('Electric')).toBeInTheDocument();
+	});
+
+	test('a gas car with no nickname says Gas', () => {
+		render(VehicleHeader, {
+			vehicle: { ...plain, vehicleType: 'gas' },
+			displayName: '2021 Tesla Model 3'
+		});
+		expect(screen.getByText('Gas')).toBeInTheDocument();
+	});
+});
 
 describe('vehicle kind in the header', () => {
 	test('a car says nothing extra', () => {

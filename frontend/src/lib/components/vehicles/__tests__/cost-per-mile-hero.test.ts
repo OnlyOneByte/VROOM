@@ -42,6 +42,11 @@ describe('CostPerMileHero', () => {
 		expect(screen.getByTestId('cost-sentence')).not.toHaveTextContent('58¢');
 		const key = screen.getByRole('list', { name: 'Dial key' });
 		expect(key).toHaveTextContent(/^Running\s*Ownership$/);
+		const swatches = key.querySelectorAll('span[aria-hidden="true"]');
+		expect(swatches).toHaveLength(2);
+		for (const swatch of swatches) {
+			expect(swatch).toHaveClass('forced-colors:forced-color-adjust-none');
+		}
 		const dial = screen.getByRole('img', {
 			name: 'True cost per mile, all in: 58¢; running 13¢, ownership 45¢; on a 0 to 80¢ scale'
 		});

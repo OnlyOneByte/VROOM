@@ -11,7 +11,11 @@
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { vehicleKindNote } from '#lib/utils/vehicle-kind.ts';
-	import { getVehicleModelName } from '#lib/utils/vehicle-helpers.ts';
+	import {
+		getPowertrainLabel,
+		getVehicleMetaName,
+		getVehicleModelName
+	} from '#lib/utils/vehicle-helpers.ts';
 
 	interface Props {
 		vehicle: Vehicle;
@@ -32,13 +36,16 @@
 	}: Props = $props();
 
 	let kindNote = $derived(vehicleKindNote(vehicle.vehicleKind));
+	let subtitle = $derived(
+		[kindNote, getVehicleMetaName(vehicle) ?? getPowertrainLabel(vehicle.vehicleType)]
+			.filter(Boolean)
+			.join(' · ')
+	);
 </script>
 
 {#snippet description()}
 	<span class="block sm:flex sm:min-w-0 sm:gap-1">
-		<span class="block truncate">
-			{kindNote ? `${kindNote} · ` : ''}{getVehicleModelName(vehicle)}
-		</span>
+		<span class="block truncate">{subtitle}</span>
 		{#if vehicle.licensePlate || odometerLoading || odometer !== null}
 			<span class="shrink-0 max-sm:hidden" aria-hidden="true">·</span>
 		{/if}

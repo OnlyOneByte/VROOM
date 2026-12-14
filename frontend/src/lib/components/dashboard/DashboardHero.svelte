@@ -178,7 +178,7 @@
 							<li class="flex flex-col gap-1">
 								<span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
 									<span
-										class="size-2 shrink-0 rounded-full"
+										class="size-2 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 										style:background-color={costBucketColor(bucket)}
 										aria-hidden="true"
 									></span>
@@ -190,7 +190,11 @@
 							</li>
 						{/each}
 					</ul>
-					<div class="flex h-2 w-full gap-1" aria-hidden="true" data-testid="dashboard-split-bar">
+					<div
+						class="flex h-2 w-full gap-1 forced-colors:forced-color-adjust-none"
+						aria-hidden="true"
+						data-testid="dashboard-split-bar"
+					>
 						{#each segments as segment (segment.bucket)}
 							<span
 								data-slot="bar-segment"
