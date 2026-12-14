@@ -262,7 +262,7 @@
 					{/snippet}
 				</HeroFigure>
 			{/if}
-			<dl class="grid grid-cols-2 gap-4">
+			<dl class="grid max-w-md grid-cols-2 gap-4">
 				<div>
 					<dt class="text-xs text-muted-foreground">Total</dt>
 					<dd class="font-(family-name:--font-fig) text-2xl leading-tight font-bold tabular-nums">
