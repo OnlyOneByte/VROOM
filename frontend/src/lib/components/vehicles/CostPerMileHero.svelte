@@ -99,7 +99,7 @@
 </script>
 
 <section
-	class="grid gap-6 rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center lg:gap-10"
+	class="grid gap-6 rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center lg:gap-10"
 	aria-label="True cost per {unitName}"
 	data-testid="cost-per-mile-hero"
 	tabindex="-1"

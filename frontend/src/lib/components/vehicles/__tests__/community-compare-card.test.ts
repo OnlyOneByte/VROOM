@@ -112,7 +112,7 @@ describe('CommunityCompareCard', () => {
 		await mount();
 		expect(screen.getByRole('heading', { name: 'Compare with others' })).toHaveClass(
 			'focus-visible:ring-[3px]',
-			'focus-visible:ring-ring/50'
+			'focus-visible:ring-ring'
 		);
 	});
 

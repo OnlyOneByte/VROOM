@@ -297,7 +297,7 @@
 					type="button"
 					aria-pressed={selected}
 					onclick={() => selectVehicle(vehicle.id)}
-					class="inline-flex min-h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 {selected
+					class="inline-flex min-h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring {selected
 						? 'border-foreground bg-foreground text-background'
 						: 'bg-card hover:bg-muted'}"
 				>

@@ -59,7 +59,7 @@
 	<CardContent>
 		<button
 			type="button"
-			class="flex min-h-10 w-full items-center justify-between gap-3 rounded-md text-left text-sm sm:hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+			class="flex min-h-10 w-full items-center justify-between gap-3 rounded-md text-left text-sm sm:hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 			aria-expanded={detailsOpen}
 			aria-controls={detailsId}
 			onclick={() => (detailsOpen = !detailsOpen)}

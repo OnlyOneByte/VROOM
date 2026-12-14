@@ -29,7 +29,7 @@
 	let { expenses, title = 'Recent', totalCount, onSeeAll }: Props = $props();
 
 	const seeAllClass =
-		'inline-flex min-h-10 items-center rounded-sm text-sm font-semibold text-accent-ink underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:min-h-0';
+		'inline-flex min-h-10 items-center rounded-sm text-sm font-semibold text-accent-ink underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring sm:min-h-0';
 
 	function headline(expense: RecentExpense): string {
 		return (
