@@ -390,6 +390,7 @@ verify by hand:
   on states also show a border, outline or glyph, and buttons, dialogs and sheets keep a visible
   edge in `forced-colors: active`. A legend swatch keeps its colour in forced colors when the mark
   it labels does (`forced-color-adjust: none`), so the key still maps to the SVG chart or dial.
+  When the mark is forced to `CanvasText`, like a split bar segment, its swatch is `CanvasText` too.
 
 ## Mobile-first (this is a PWA)
 
