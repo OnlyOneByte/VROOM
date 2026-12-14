@@ -16,7 +16,7 @@ const base = {
 } as Vehicle;
 
 describe('the subtitle never repeats the title', () => {
-	const plain = { ...base, nickname: null, make: 'Tesla', model: 'Model 3' } as Vehicle;
+	const plain: Vehicle = { ...base, nickname: undefined, make: 'Tesla', model: 'Model 3' };
 
 	test('a car with no nickname shows its fuel instead of its name again', () => {
 		render(VehicleHeader, {
