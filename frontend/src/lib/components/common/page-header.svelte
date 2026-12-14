@@ -29,7 +29,7 @@
 				tabindex="-1"
 				class="{variant === 'display'
 					? 'font-(family-name:--font-fig) text-4xl leading-none uppercase lg:text-5xl'
-					: 'text-3xl tracking-tight'} font-bold break-words rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+					: 'text-3xl tracking-tight'} font-bold break-words rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 			>
 				{title}
 			</h1>

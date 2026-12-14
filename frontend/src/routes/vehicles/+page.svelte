@@ -179,7 +179,7 @@
 		<div class="min-w-0 flex-1">
 			<a
 				href={resolve(paramRoutes.vehicle, { id: v.id })}
-				class="block rounded-sm text-lg font-semibold break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="block rounded-sm text-lg font-semibold break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring"
 			>
 				{getVehicleDisplayName(v)}
 			</a>
@@ -270,7 +270,7 @@
 		{#if archived.length > 0}
 			<details class="group" data-testid="garage-archived" bind:open={archivedOpen}>
 				<summary
-					class="flex h-10 cursor-pointer list-none items-center gap-2 rounded-md font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+					class="flex h-10 cursor-pointer list-none items-center gap-2 rounded-md font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
 				>
 					<ChevronRight
 						class="h-4 w-4 motion-safe:transition-transform motion-safe:duration-200 group-open:rotate-90"
@@ -283,7 +283,7 @@
 						<li class="relative py-3" data-testid="garage-archived-row">
 							<a
 								href={resolve(paramRoutes.vehicle, { id: v.id })}
-								class="block rounded-sm text-sm font-medium break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+								class="block rounded-sm text-sm font-medium break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring"
 							>
 								{getVehicleDisplayName(v)}
 							</a>

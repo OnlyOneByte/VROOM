@@ -99,7 +99,7 @@
 			<CardContent class="divide-y [&>*:first-child]:pt-0">
 				<a
 					href={resolve(routes.settingsStorage)}
-					class="group flex items-center justify-between gap-4 rounded-md py-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+					class="group flex items-center justify-between gap-4 rounded-md py-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 					data-testid="settings-storage-link"
 				>
 					<span class="min-w-0">

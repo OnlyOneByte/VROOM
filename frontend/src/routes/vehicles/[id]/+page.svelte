@@ -830,7 +830,7 @@
 				role="note"
 				id={ARCHIVED_NOTICE_ID}
 				tabindex={-1}
-				class="outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 				data-testid="vehicle-archived-notice"
 			>
 				<Archive class="h-4 w-4" />

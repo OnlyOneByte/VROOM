@@ -142,7 +142,7 @@
 			<button
 				type="button"
 				aria-pressed={option.value === value}
-				class="flex min-h-10 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+				class="flex min-h-10 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
 				onclick={() => onPick(option.value)}
 			>
 				<Check

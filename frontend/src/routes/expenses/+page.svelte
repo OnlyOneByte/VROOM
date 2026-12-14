@@ -900,7 +900,7 @@
 			role="region"
 			aria-label="Expenses"
 			tabindex={-1}
-			class="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+			class="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
 			{#if pageError}
 				<LoadErrorCard

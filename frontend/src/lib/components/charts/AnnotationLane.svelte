@@ -136,7 +136,7 @@
 	onkeydown={handleKey}
 	onblur={() => (active = null)}
 	onmouseleave={() => (active = null)}
-	class="focus-visible:ring-ring/50 relative mb-1 h-6 rounded-sm outline-none focus-visible:ring-[3px]"
+	class="focus-visible:ring-ring relative mb-1 h-6 rounded-sm outline-none focus-visible:ring-[3px]"
 	data-annotation-lane
 	bind:clientWidth={laneWidth}
 >
@@ -156,7 +156,7 @@
 		{#if group.members.length === 1}
 			<span
 				class="border-foreground bg-background absolute top-0.5 size-3 -translate-x-1/2 rounded-full border-2 {isActive
-					? 'ring-ring/60 ring-2'
+					? 'ring-ring ring-2'
 					: ''}"
 				style="left: {group.x}px"
 				onmouseenter={() => (active = group.members[0] ?? null)}
@@ -166,7 +166,7 @@
 		{:else}
 			<span
 				class="border-foreground bg-background absolute top-0 h-4 min-w-4 -translate-x-1/2 rounded-full border-2 px-0.5 text-center text-xs leading-3 font-semibold tabular-nums {isActive
-					? 'ring-ring/60 ring-2'
+					? 'ring-ring ring-2'
 					: ''}"
 				style="left: {group.x}px"
 				onmouseenter={() => (active = group.members[0] ?? null)}

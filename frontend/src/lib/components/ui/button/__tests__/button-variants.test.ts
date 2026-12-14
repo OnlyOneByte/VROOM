@@ -111,13 +111,14 @@ describe('Button aria-disabled focus ring', () => {
 		}
 	);
 
-	test('destructive doubles its own ring alpha while focused and aria-disabled', () => {
+	test('destructive keeps its own ring at full strength, focused and focused while aria-disabled', () => {
 		const classes = buttonVariants({ variant: 'destructive' }).split(/\s+/);
-		const normal = ring(classes, 'focus-visible:');
-		const busy = ring(classes, 'aria-disabled:focus-visible:');
 
-		expect(normal).not.toBeNull();
-		expect(busy).toEqual({ color: normal!.color, alpha: normal!.alpha * 2 });
+		expect(ring(classes, 'focus-visible:')).toEqual({ color: 'destructive', alpha: 100 });
+		expect(ring(classes, 'aria-disabled:focus-visible:')).toEqual({
+			color: 'destructive',
+			alpha: 100
+		});
 	});
 
 	test('ghost keeps the text colour it sits on; only link uses the accent ink', () => {
@@ -136,10 +137,10 @@ describe('Button aria-disabled focus ring', () => {
 		expect(classes.filter(cls => /^(aria-disabled:)?bg-(?!transparent)/.test(cls))).toEqual([]);
 	});
 
-	test('the enabled focus ring stays the half-strength ring token', () => {
+	test('the enabled focus ring is the full-strength ring token', () => {
 		const classes = buttonVariants({ variant: 'default' }).split(/\s+/);
 
-		expect(ring(classes, 'focus-visible:')).toEqual({ color: 'ring', alpha: 50 });
+		expect(ring(classes, 'focus-visible:')).toEqual({ color: 'ring', alpha: 100 });
 	});
 
 	test('a positioned caller keeps its position while focused and aria-disabled', () => {

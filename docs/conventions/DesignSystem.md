@@ -51,8 +51,10 @@ Notes:
 - `--muted-foreground` and `--destructive` are deliberately darkened to clear WCAG AA 4.5:1
   on white/card — do NOT lighten them, and avoid `text-muted-foreground/40`-style opacity on
   real text. `theme/__tests__/theme-contrast.test.ts` gates every theme's text pairs at AA
-  (`warning` included), the chart tokens at 3:1, and `border-strong` (also used by `input` and
-  `ring`), the needle and the accent on the bar at 3:1. `border` is a hairline and is not gated
+  (`warning` included), the chart tokens at 3:1, and `border-strong` (light `input` and `ring`
+  share its value), the needle and the accent on the bar at 3:1. It also gates the focus rings
+  at 3:1: `ring` on `background`, `card`, `surface` and `muted`, and `destructive` (the invalid
+  and destructive ring) on `background` and `card`. `border` is a hairline and is not gated
   (see `UIQuality.md`, *Colour and theme tokens*).
 - Status surfaces: use `Alert` (`default`, `destructive`, `warning` or `success`), or a
   `bg-warning/10` + `text-warning` tint, rather than a hand-tinted div. The three status variants

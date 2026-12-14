@@ -447,7 +447,7 @@
 					<li>
 						<a
 							href="{resolve(routes.settingsData)}#export"
-							class="group flex min-h-14 items-center justify-between gap-3 rounded-md py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+							class="group flex min-h-14 items-center justify-between gap-3 rounded-md py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 							data-testid="profile-export-link"
 						>
 							<span class="min-w-0">

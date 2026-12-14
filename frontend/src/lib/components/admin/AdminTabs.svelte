@@ -17,7 +17,7 @@
 					aria-current={current ? 'page' : undefined}
 					class={cn(
 						'-mb-px inline-flex min-h-11 items-center border-b-2 text-sm font-medium transition-colors duration-200',
-						'rounded-t-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+						'rounded-t-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring',
 						current
 							? 'border-foreground text-foreground'
 							: 'border-transparent text-muted-foreground hover:text-foreground'

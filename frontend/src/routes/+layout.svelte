@@ -30,6 +30,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { resolve } from '$app/paths';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { watchTripPresence } from '#lib/active-trip/presence.ts';
 
 	let { children } = $props();
 
@@ -192,17 +193,20 @@
 		if (updated.current) promptNewVersion();
 	});
 
+	let tripAccount = $derived(
+		showNavigation && authState.user && !authState.user.demo ? authState.user.id : null
+	);
+
 	$effect(() => {
-		if (ActiveTripHost || !showNavigation || !authState.user || authState.user.demo) return;
-		const timer = setTimeout(() => {
+		if (ActiveTripHost || !tripAccount) return;
+		return watchTripPresence(tripAccount, () =>
 			import('#lib/active-trip/host.ts')
 				.then(module => module.loadHost())
 				.then(
 					module => (ActiveTripHost = module.default),
 					error => logLoadFailure(error, "Couldn't load the trip in progress")
-				);
-		});
-		return () => clearTimeout(timer);
+				)
+		);
 	});
 
 	$effect(() => {
@@ -317,7 +321,7 @@
 		<a
 			href="#main"
 			onclick={skipToContent}
-			class="sr-only rounded-md border bg-background text-sm font-medium text-foreground shadow-md outline-none focus-visible:not-sr-only focus-visible:px-4 focus-visible:py-2 focus-visible:fixed focus-visible:left-4 focus-visible:top-4 focus-visible:z-[100] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+			class="sr-only rounded-md border bg-background text-sm font-medium text-foreground shadow-md outline-none focus-visible:not-sr-only focus-visible:px-4 focus-visible:py-2 focus-visible:fixed focus-visible:left-4 focus-visible:top-4 focus-visible:z-[100] focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
 			Skip to content
 		</a>

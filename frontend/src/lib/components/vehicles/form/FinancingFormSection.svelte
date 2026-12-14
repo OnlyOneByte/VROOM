@@ -72,7 +72,7 @@
 	] as const;
 
 	const PILL_CLASS =
-		'inline-flex h-10 cursor-pointer items-center rounded-full border border-border-strong bg-surface px-4 text-sm font-semibold transition-colors has-checked:border-foreground has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50';
+		'inline-flex h-10 cursor-pointer items-center rounded-full border border-border-strong bg-surface px-4 text-sm font-semibold transition-colors has-checked:border-foreground has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-[3px] has-focus-visible:ring-ring';
 
 	let daily = $derived(
 		ownershipType === 'finance' && financingForm.interestMethod === 'daily_simple'

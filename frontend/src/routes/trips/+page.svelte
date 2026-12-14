@@ -255,7 +255,7 @@
 					{#snippet meta()}
 						<a
 							href="{resolve(routes.settingsDisplay)}#business-mileage-rate"
-							class="inline-flex min-h-10 items-center rounded-sm font-medium text-accent-ink underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:min-h-0"
+							class="inline-flex min-h-10 items-center rounded-sm font-medium text-accent-ink underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring sm:min-h-0"
 						>
 							Set a mileage rate to see what it’s worth
 						</a>
@@ -306,7 +306,7 @@
 		<div class="min-w-0 flex-1 space-y-1">
 			<button
 				type="button"
-				class="-my-1 flex min-h-10 w-full items-center rounded-sm text-left font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="-my-1 flex min-h-10 w-full items-center rounded-sm text-left font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
 				onclick={() => openDetail(trip)}
 			>
 				<span class="line-clamp-2 break-words">{route(trip)}</span>

@@ -285,7 +285,7 @@ describe('TagInput: focus', () => {
 			'rounded-[var(--r-md)]',
 			'focus-within:border-foreground',
 			'focus-within:ring-[3px]',
-			'focus-within:ring-ring/50'
+			'focus-within:ring-ring'
 		]) {
 			expect(box?.classList).toContain(cls);
 		}
@@ -296,13 +296,13 @@ describe('TagInput: focus', () => {
 		const input = renderTagInput([], { error: 'Too many tags', touched: true });
 		const box = input.closest('.min-h-11\\.5');
 
-		for (const cls of ['border-2', 'border-destructive', 'focus-within:ring-destructive/20']) {
+		for (const cls of ['border-2', 'border-destructive', 'focus-within:ring-destructive']) {
 			expect(box?.classList).toContain(cls);
 		}
 		for (const cls of [
 			'border-[1.5px]',
 			'focus-within:border-foreground',
-			'focus-within:ring-ring/50'
+			'focus-within:ring-ring'
 		]) {
 			expect(box?.classList).not.toContain(cls);
 		}

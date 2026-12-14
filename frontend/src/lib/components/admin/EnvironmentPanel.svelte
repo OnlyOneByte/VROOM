@@ -63,7 +63,7 @@
 	{:else}
 		<details class="group space-y-2" open={startOpen}>
 			<summary
-				class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+				class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
 			>
 				<span class="flex items-center gap-2">
 					<ChevronRight

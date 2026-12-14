@@ -35,7 +35,7 @@
 		</div>
 		<a
 			href={resolve(routes.vehicles)}
-			class="-my-2 -mr-2 inline-flex min-h-10 min-w-10 items-center justify-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+			class="-my-2 -mr-2 inline-flex min-h-10 min-w-10 items-center justify-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
 			All<span class="sr-only"> vehicles</span>
 		</a>
@@ -67,7 +67,7 @@
 					<div class="min-w-0 flex-1">
 						<a
 							href={resolve(paramRoutes.vehicle, { id: row.id })}
-							class="block truncate rounded-sm font-semibold text-foreground outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+							class="block truncate rounded-sm font-semibold text-foreground outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring"
 						>
 							{row.name}
 						</a>

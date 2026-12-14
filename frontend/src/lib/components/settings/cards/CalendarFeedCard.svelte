@@ -153,7 +153,7 @@
 	{:else}
 		<details class="group" data-testid="calendar-options" bind:open={optionsOpen}>
 			<summary
-				class="flex min-h-10 cursor-pointer list-none items-center justify-between gap-3 rounded-md text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+				class="flex min-h-10 cursor-pointer list-none items-center justify-between gap-3 rounded-md text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
 			>
 				<span>
 					What's in the calendar
