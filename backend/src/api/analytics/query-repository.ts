@@ -26,11 +26,13 @@ import type { ReadableVehicle } from '../../utils/vehicle-access';
 import { listDrivers } from '../drivers/repository';
 import { OWNERSHIP_CATEGORIES } from '../expenses/repository';
 import {
+  type AnnotationRow,
+  annotationSelects,
   type QueryAnnotation,
   type ServiceAnnotation,
-  serviceAnnotations,
+  servicesFrom,
   type TripLane,
-  tripLane,
+  tripLaneFrom,
 } from './annotations';
 import type { AnalyticsPreload } from './repository';
 import { ownedScope, readableDriver, readableRowsOf, vehicleName } from './vehicle-scope';
@@ -188,8 +190,14 @@ interface PeriodRows {
   rangeDistance: number;
 }
 
+interface Aggregated {
+  periods: PeriodRows[];
+  notes: AnnotationRow[];
+}
+
 interface QueryContext {
   query: AnalyticsQuery;
+  range: { start: number; end: number };
   userId: string;
   readable: ReadableVehicle[];
   timeZone: string;
@@ -589,6 +597,13 @@ function collectDistances(ctx: QueryContext, result: PeriodRows[], rows: Distanc
 
 type PartRow = AggregateRow & DistanceRow & { part: number };
 
+function aggregatedFrom(ctx: QueryContext, rows: PartRow[] | null): Aggregated {
+  return {
+    periods: collect(ctx, rows),
+    notes: (rows ?? []).filter((row) => Number(row.part) > 1) as unknown as AnnotationRow[],
+  };
+}
+
 function collect(ctx: QueryContext, rows: PartRow[] | null): PeriodRows[] {
   const result: PeriodRows[] = ctx.periods.map((buckets) => ({
     byKey: new Map(),
@@ -740,13 +755,13 @@ export class AnalyticsQueryRepository {
       })
     );
     const aggregated = await this.aggregateMany(loaded.map((l) => l.ctx));
-    return Promise.all(loaded.map((l, i) => this.finish(l, aggregated[i] ?? [])));
+    return loaded.map((l, i) => this.finish(l, aggregated[i] ?? { periods: [], notes: [] }));
   }
 
-  private async finish(
+  private finish(
     { ctx, currency, range, prior }: LoadedContext,
-    rows: PeriodRows[]
-  ): Promise<AnalyticsQueryResult> {
+    { periods: rows, notes }: Aggregated
+  ): AnalyticsQueryResult {
     const query = ctx.query;
     const primary = this.shapePeriod(ctx, 0, range, rows[0]);
     const comparePeriod = prior && rows[1] ? this.shapePeriod(ctx, 1, prior, rows[1]) : null;
@@ -758,22 +773,17 @@ export class AnalyticsQueryRepository {
       groupBy: query.groupBy,
       ...primary,
       compare: comparePeriod,
-      ...(await this.annotate(ctx, range)),
+      ...this.annotate(ctx, notes),
     };
   }
 
-  private async annotate(ctx: QueryContext, range: { start: number; end: number }) {
+  private annotate(ctx: QueryContext, notes: readonly AnnotationRow[]) {
     const wanted = ctx.query.annotations ?? [];
     if (wanted.length === 0) return {};
-    const scope = {
-      readable: ctx.readable,
-      vehicleIds: ctx.vehicleIds,
-      names: new Map([...ctx.vehicleInfo].map(([id, v]) => [id, v.name])),
-      ...range,
-    };
-    const services = wanted.includes('services') ? await serviceAnnotations(this.db, scope) : null;
+    const names = new Map([...ctx.vehicleInfo].map(([id, v]) => [id, v.name]));
+    const services = wanted.includes('services') ? servicesFrom(notes, names) : null;
     const trips = wanted.includes('trips')
-      ? await tripLane(this.db, scope, ctx.periods[0] ?? [], {
+      ? tripLaneFrom(notes, ctx.periods[0] ?? [], {
           user: ctx.userUnits,
           byVehicle: new Map([...ctx.vehicleInfo].map(([id, v]) => [id, v.units])),
         })
@@ -842,6 +852,7 @@ export class AnalyticsQueryRepository {
     const readable = wanted.filter((v) => vehicleInfo.has(v.vehicleId));
     const ctx: QueryContext = {
       query,
+      range,
       userId,
       readable,
       timeZone,
@@ -919,12 +930,12 @@ export class AnalyticsQueryRepository {
     return rows.filter((row) => owners.get(row.id) === row.ownerId);
   }
 
-  private async aggregate(ctx: QueryContext): Promise<PeriodRows[]> {
-    if (ctx.vehicleIds.length === 0) return collect(ctx, null);
-    return collect(ctx, await rawAll<PartRow>(this.db, this.aggregateSql(ctx)));
+  private async aggregate(ctx: QueryContext): Promise<Aggregated> {
+    if (ctx.vehicleIds.length === 0) return aggregatedFrom(ctx, null);
+    return aggregatedFrom(ctx, await rawAll<PartRow>(this.db, this.aggregateSql(ctx)));
   }
 
-  private async aggregateMany(ctxs: QueryContext[]): Promise<PeriodRows[][]> {
+  private async aggregateMany(ctxs: QueryContext[]): Promise<Aggregated[]> {
     const batched = ctxs.flatMap((ctx, i) =>
       ctx.vehicleIds.length > 0 && this.aggregateParts(ctx) ? [i] : []
     );
@@ -944,7 +955,7 @@ export class AnalyticsQueryRepository {
     return Promise.all(
       ctxs.map((ctx, i) =>
         batched.includes(i)
-          ? collect(
+          ? aggregatedFrom(
               ctx,
               rows.filter((row) => Number(row.q) === i)
             )
@@ -972,10 +983,14 @@ export class AnalyticsQueryRepository {
         FROM (${aggregate.body}) a
         UNION ALL `
       : sql``;
+    const notes = annotationSelects(ctx.query.annotations ?? [], {
+      readable: ctx.readable,
+      ...ctx.range,
+    }).map((select) => sql` UNION ALL ${select}`);
     return sql`
       WITH ${sql.join(ctes, sql`, `)}
       ${aggregateSelect}SELECT 1 AS part, d.period, d.idx, NULL, NULL, NULL, NULL, NULL, NULL, NULL, d.vehicle_id, d.distance
-      FROM (${distance.body}) d
+      FROM (${distance.body}) d${sql.join(notes, sql``)}
     `;
   }
 
