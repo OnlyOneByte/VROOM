@@ -71,7 +71,7 @@ beforeEach(() => {
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const toggleFinancing = () =>
-	fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+	fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 
 async function expectLoadFailureReported(): Promise<void> {
 	await vi.waitFor(() =>
