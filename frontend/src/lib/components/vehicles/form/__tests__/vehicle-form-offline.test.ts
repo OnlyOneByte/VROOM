@@ -148,7 +148,7 @@ describe('VehicleForm edits without a connection', () => {
 			updatedAt: '2024-01-15T12:00:00.000Z'
 		});
 		await openAndRename('Daily');
-		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
 		online.current = false;
 		await save();
 

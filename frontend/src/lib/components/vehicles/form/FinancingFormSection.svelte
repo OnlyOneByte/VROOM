@@ -2,7 +2,7 @@
 	import { Calculator } from '@lucide/svelte';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import Label from '#lib/components/ui/label/label.svelte';
-	import { Switch } from '#lib/components/ui/switch/index.ts';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
@@ -99,23 +99,20 @@
 		<CardTitle level={2} class="text-base">Ownership</CardTitle>
 	</CardHeader>
 	<CardContent>
-		<div
-			class="flex items-start justify-between gap-4 {financed
-				? 'mb-6 border-b border-border pb-6'
-				: ''}"
-		>
+		<div class="flex items-start gap-3 {financed ? 'mb-6 border-b border-border pb-6' : ''}">
+			<Checkbox
+				id="financed"
+				class="mt-1"
+				checked={financed}
+				onCheckedChange={setFinanced}
+				aria-describedby="financed-hint"
+			/>
 			<div class="min-w-0">
 				<Label for="financed" class="text-base font-semibold">This car has a loan or lease</Label>
 				<p id="financed-hint" class="mt-1 text-sm text-muted-foreground">
 					Adds the Finance tab and counts payments as ownership costs
 				</p>
 			</div>
-			<Switch
-				id="financed"
-				checked={financed}
-				onCheckedChange={setFinanced}
-				aria-describedby="financed-hint"
-			/>
 		</div>
 
 		{#if financed}
