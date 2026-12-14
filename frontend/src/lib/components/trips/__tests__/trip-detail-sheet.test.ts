@@ -69,7 +69,14 @@ const page = (data: Expense[], totalCount = data.length): PaginatedResponse<Expe
 	pagination: { totalCount, limit: 50, offset: 0, hasMore: data.length < totalCount }
 });
 
-function show(props: Partial<{ trip: Trip; seesExpenses: boolean }> = {}) {
+function show(
+	props: Partial<{
+		trip: Trip;
+		seesExpenses: boolean;
+		onEdit: () => void;
+		onDelete: () => void;
+	}> = {}
+) {
 	return render(TripDetailSheet, {
 		open: true,
 		trip: TRIP,
@@ -182,5 +189,31 @@ describe('trip detail', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
 		await waitFor(() => expect(screen.getByTestId('trip-checkins')).toBeInTheDocument());
 		expect(route).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('trip detail actions', () => {
+	test('with no actions passed the sheet shows no Edit or Delete', async () => {
+		show();
+		await screen.findByTestId('trip-checkins');
+		expect(screen.queryByRole('button', { name: 'Edit trip' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Delete trip' })).toBeNull();
+	});
+
+	test('Edit closes the sheet and hands off to the page', async () => {
+		const onEdit = vi.fn();
+		show({ onEdit });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Edit trip' }));
+		expect(onEdit).toHaveBeenCalledOnce();
+		expect(screen.queryByRole('button', { name: 'Delete trip' })).toBeNull();
+		await waitFor(() => expect(screen.queryByTestId('trip-detail')).toBeNull());
+	});
+
+	test('Delete closes the sheet and hands off to the page', async () => {
+		const onDelete = vi.fn();
+		show({ onEdit: vi.fn(), onDelete });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Delete trip' }));
+		expect(onDelete).toHaveBeenCalledOnce();
+		await waitFor(() => expect(screen.queryByTestId('trip-detail')).toBeNull());
 	});
 });
