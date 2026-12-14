@@ -600,28 +600,22 @@
 
 {#if isLoading}
 	<div class="space-y-6" data-testid="vehicle-page-skeleton">
-		<div class="flex items-center gap-3">
-			<Button
-				variant="outline"
-				size="icon-lg"
-				class="shrink-0"
-				aria-label="Back to garage"
-				href={resolve(routes.vehicles)}
-			>
-				<ArrowLeft class="h-4 w-4" />
-			</Button>
-			<div class="min-w-0">
-				<h1 class="flex h-9 flex-col justify-center gap-1 lg:h-12 max-sm:short:h-[4.5rem]">
-					<span class="sr-only">Loading vehicle</span>
-					<Skeleton class="h-8 w-48" />
-					<Skeleton class="hidden h-8 w-24 max-sm:short:block" />
-				</h1>
-				<div class="mt-1 flex h-12 flex-col justify-center gap-2 sm:h-6 max-sm:short:hidden">
-					<Skeleton class="h-4 w-44" />
-					<Skeleton class="h-4 w-28 sm:hidden" />
-				</div>
-			</div>
-		</div>
+		<PageHeader variant="display" title="Loading vehicle">
+			{#snippet back()}
+				<Button
+					variant="outline"
+					size="icon-lg"
+					class="shrink-0"
+					aria-label="Back to garage"
+					href={resolve(routes.vehicles)}
+				>
+					<ArrowLeft class="h-4 w-4" />
+				</Button>
+			{/snippet}
+			{#snippet description()}
+				<span class="block min-h-12 sm:min-h-6" aria-hidden="true"></span>
+			{/snippet}
+		</PageHeader>
 		<Skeleton class="mb-8 h-[2.875rem] w-full sm:h-9" />
 		<CostPerMileHero
 			summary={null}
