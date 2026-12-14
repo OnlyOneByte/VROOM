@@ -4,7 +4,7 @@
 	import { type VariantProps, tv } from '#lib/utils.js';
 
 	export const buttonVariants = tv({
-		base: "focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-[650] tabular-nums outline-none transition-[color,background-color,box-shadow,transform] motion-safe:active:scale-[0.98] focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:text-muted-foreground aria-disabled:focus-visible:ring-foreground [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+		base: "focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-[650] tabular-nums outline-none transition-[color,background-color,box-shadow,transform] motion-safe:active:scale-[0.98] focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:text-muted-foreground aria-disabled:focus-visible:ring-foreground [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
 		variants: {
 			variant: {
 				default:
@@ -12,7 +12,7 @@
 				accent:
 					'bg-accent-fill text-accent-fill-foreground hover:bg-accent-fill/90 aria-disabled:bg-accent-fill/50 forced-colors:border forced-colors:border-[ButtonText]',
 				destructive:
-					'bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive/40 aria-disabled:focus-visible:ring-destructive/80 aria-disabled:bg-destructive/50 forced-colors:border forced-colors:border-[ButtonText]',
+					'bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive aria-disabled:focus-visible:ring-destructive aria-disabled:bg-destructive/50 forced-colors:border forced-colors:border-[ButtonText]',
 				outline:
 					'border border-border-strong bg-transparent hover:bg-sunk aria-invalid:border-2 aria-disabled:border-border/50',
 				secondary:

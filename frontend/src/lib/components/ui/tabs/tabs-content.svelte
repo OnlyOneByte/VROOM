@@ -42,7 +42,7 @@
 	data-orientation={tabs.orientation}
 	data-slot="tabs-content"
 	class={cn(
-		'flex-1 rounded-md outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]',
+		'flex-1 rounded-md outline-none focus-visible:ring-ring focus-visible:ring-[3px]',
 		className
 	)}
 >

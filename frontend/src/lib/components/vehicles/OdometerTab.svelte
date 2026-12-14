@@ -283,7 +283,7 @@
 								class={cn(
 									'flex min-w-0 flex-1 items-center justify-between gap-4 py-3',
 									href &&
-										'-mx-2 rounded-md px-2 outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50'
+										'-mx-2 rounded-md px-2 outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring'
 								)}
 							>
 								<span class="min-w-0">

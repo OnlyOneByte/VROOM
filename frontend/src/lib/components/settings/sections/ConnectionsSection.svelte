@@ -61,7 +61,7 @@
 		<CardContent data-testid="settings-ai-summary">
 			<a
 				href={resolve(routes.settingsAi)}
-				class="group flex items-center justify-between gap-4 rounded-md pb-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="group flex items-center justify-between gap-4 rounded-md pb-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 				data-testid="settings-ai-link"
 			>
 				<span class="min-w-0">

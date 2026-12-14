@@ -10,7 +10,7 @@ export function fadeMask(start: boolean, end: boolean): string {
 export const EDGE_FADE_CLASS =
 	'[mask-image:var(--edge-fade,none)] forced-colors:[mask-image:none] print:[mask-image:none]';
 
-export const EDGE_FADE_RING = 'has-[>:focus-visible]:ring-[3px] has-[>:focus-visible]:ring-ring/50';
+export const EDGE_FADE_RING = 'has-[>:focus-visible]:ring-[3px] has-[>:focus-visible]:ring-ring';
 
 export function edgeFade(node: HTMLElement, options: { start?: boolean } = {}) {
 	function update() {

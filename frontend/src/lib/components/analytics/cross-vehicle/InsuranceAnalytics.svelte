@@ -29,7 +29,7 @@
 		<h2 class="text-base font-semibold" id="cross-insurance-title">Insurance</h2>
 		<a
 			href={resolve(routes.insurance)}
-			class="-my-1 -mr-2 inline-flex min-h-7 items-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+			class="-my-1 -mr-2 inline-flex min-h-7 items-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
 			All policies
 		</a>

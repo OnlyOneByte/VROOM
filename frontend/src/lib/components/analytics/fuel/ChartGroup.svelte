@@ -31,7 +31,7 @@
 
 <details bind:open class="group" data-slot="chart-group">
 	<summary
-		class="grid min-h-10 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg border bg-card px-4 py-3 text-left outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+		class="grid min-h-10 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg border bg-card px-4 py-3 text-left outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
 	>
 		<svelte:element this={`h${level}`} class="col-start-1 font-semibold text-foreground">
 			{title}

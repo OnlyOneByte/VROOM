@@ -33,7 +33,7 @@
 		{@render children?.()}
 		{#if showCloseButton}
 			<DialogPrimitive.Close
-				class="text-muted-foreground hover:text-foreground hover:bg-sunk focus-visible:ring-ring/50 focus-visible:outline-hidden absolute end-3 top-3 grid size-10 place-items-center rounded-full transition-colors focus-visible:ring-[3px] disabled:pointer-events-none [&_svg:not([class*='size-'])]:size-[18px] [&_svg]:pointer-events-none [&_svg]:shrink-0"
+				class="text-muted-foreground hover:text-foreground hover:bg-sunk focus-visible:ring-ring focus-visible:outline-hidden absolute end-3 top-3 grid size-10 place-items-center rounded-full transition-colors focus-visible:ring-[3px] disabled:pointer-events-none [&_svg:not([class*='size-'])]:size-[18px] [&_svg]:pointer-events-none [&_svg]:shrink-0"
 			>
 				<XIcon />
 				<span class="sr-only">Close</span>

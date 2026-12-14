@@ -17,7 +17,7 @@
 		<Card.Title level={2} class="text-base">Recurring costs</Card.Title>
 		<a
 			href={resolve(routes.reminders)}
-			class="rounded-sm text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+			class="rounded-sm text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
 			All<span class="sr-only"> recurring expenses</span>
 		</a>
