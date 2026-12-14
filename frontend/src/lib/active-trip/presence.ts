@@ -5,8 +5,8 @@ export const TRIP_HOST_EVENT = 'vroom:trip-host-wanted';
 
 const onDevice = (account: string): Promise<boolean> =>
 	import('./trip-queue-db.ts')
-		.then(db => db.hasTripQueueDb() && db.tripQueueStore(account).read())
-		.then(stored => !!stored)
+		.then(db => (db.hasTripQueueDb() ? db.tripQueueStore(account).read() : null))
+		.then(stored => stored !== null)
 		.catch(() => false);
 
 const onServer = (): Promise<boolean> =>
