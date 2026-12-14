@@ -1,6 +1,6 @@
 type Load = () => Promise<unknown>;
 
-function whenIdle(callback: () => void): void {
+export function whenIdle(callback: () => void): void {
 	if (typeof requestIdleCallback === 'function') requestIdleCallback(callback, { timeout: 3000 });
 	else setTimeout(callback, 50);
 }
