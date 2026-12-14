@@ -48,8 +48,7 @@
 	tabindex="0"
 	onkeydown={handleKey}
 	onblur={handleBlur}
-	class="focus-visible:ring-ring/50 rounded-md outline-none focus-visible:ring-[3px] {className ??
-		''}"
+	class="focus-visible:ring-ring rounded-md outline-none focus-visible:ring-[3px] {className ?? ''}"
 >
 	{@render children()}
 </div>

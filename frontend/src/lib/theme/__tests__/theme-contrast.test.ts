@@ -103,7 +103,13 @@ const GRAPHICAL_PAIRS: ReadonlyArray<readonly [ThemeTokenKey, ThemeTokenKey]> = 
 	['border-strong', 'background'],
 	['border-strong', 'surface'],
 	['needle', 'surface'],
-	['accent', 'bar']
+	['accent', 'bar'],
+	['ring', 'background'],
+	['ring', 'card'],
+	['ring', 'surface'],
+	['ring', 'muted'],
+	['destructive', 'background'],
+	['destructive', 'card']
 ];
 
 describe('every built-in theme clears WCAG AA on text pairs', () => {
@@ -129,7 +135,7 @@ describe('every built-in theme clears WCAG AA on text pairs', () => {
 	});
 });
 
-describe('every accent clears 3:1 on control edges, the needle and the raised + on the bar', () => {
+describe('every accent clears 3:1 on control edges, focus rings, the needle and the raised + on the bar', () => {
 	describe.each(Object.values(THEME_REGISTRY))('theme "$id"', theme => {
 		describe.each(['light', 'dark'] as const)('%s variant', variant => {
 			const tokens = theme[variant] as ThemeTokens;

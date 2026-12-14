@@ -10,7 +10,7 @@ const source = readFileSync(
 
 describe('TabsContent', () => {
 	test('shows the kit focus ring when a keyboard user tabs onto the panel', () => {
-		for (const cls of ['rounded-md', 'focus-visible:ring-ring/50', 'focus-visible:ring-[3px]']) {
+		for (const cls of ['rounded-md', 'focus-visible:ring-ring', 'focus-visible:ring-[3px]']) {
 			expect(source).toContain(cls);
 		}
 	});

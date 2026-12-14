@@ -415,7 +415,7 @@
 		class="rounded-xl border bg-card"
 	>
 		<CollapsibleTrigger
-			class="flex min-h-12 w-full items-center gap-2 rounded-xl px-4 text-left text-sm font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:px-6"
+			class="flex min-h-12 w-full items-center gap-2 rounded-xl px-4 text-left text-sm font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring sm:px-6"
 		>
 			<ChevronRight
 				class="h-4 w-4 shrink-0 transition-transform {detailsOpen ? 'rotate-90' : ''}"

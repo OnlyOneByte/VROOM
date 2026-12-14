@@ -1086,7 +1086,7 @@
 						<div class="flex flex-wrap gap-2">
 							{#each POWERTRAINS as option (option.value)}
 								<label
-									class="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-border-strong bg-surface px-4 text-sm font-semibold transition-colors has-checked:border-foreground has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50"
+									class="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-border-strong bg-surface px-4 text-sm font-semibold transition-colors has-checked:border-foreground has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-[3px] has-focus-visible:ring-ring"
 								>
 									<input
 										type="radio"
@@ -1127,7 +1127,7 @@
 							</p>
 						</div>
 						<Collapsible.Trigger
-							class="h-10 shrink-0 rounded-full border border-border-strong px-4 text-sm font-semibold outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50"
+							class="h-10 shrink-0 rounded-full border border-border-strong px-4 text-sm font-semibold outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring"
 						>
 							{#if unitPrefsOpen}Done{:else}Change<span class="sr-only"> units</span>{/if}
 						</Collapsible.Trigger>

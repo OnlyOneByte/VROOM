@@ -116,7 +116,7 @@
 	let accountCurrent = $derived(path === resolve(routes.settingsAccount));
 
 	const rowClass =
-		'group flex min-h-14 items-center gap-3 px-4 py-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50';
+		'group flex min-h-14 items-center gap-3 px-4 py-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring';
 
 	let signingOut = $state(false);
 

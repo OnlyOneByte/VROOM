@@ -116,7 +116,7 @@
 			<li>
 				<button
 					type="button"
-					class="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+					class="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 					onclick={() => {
 						createdId = null;
 						edit(role);

@@ -34,7 +34,7 @@
 			{#if showAll}
 				<a
 					href={resolve(routes.reminders)}
-					class="rounded-sm text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+					class="rounded-sm text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 				>
 					All<span class="sr-only"> reminders</span>
 				</a>
@@ -47,7 +47,7 @@
 						<div class="min-w-0">
 							<a
 								href={resolve(routes[item.href])}
-								class="block truncate rounded-sm text-sm font-medium text-foreground outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+								class="block truncate rounded-sm text-sm font-medium text-foreground outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
 							>
 								{item.title}
 							</a>

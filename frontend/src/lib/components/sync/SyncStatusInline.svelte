@@ -143,7 +143,7 @@
 	tabindex="-1"
 	role="group"
 	aria-label="Sync status"
-	class="py-1 space-y-2 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
+	class="py-1 space-y-2 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring"
 >
 	<span class="sr-only" role="status" aria-live="off">{statusInfo.text}</span>
 	<span class="sr-only" aria-live="polite" data-testid="sync-status-announcement">
