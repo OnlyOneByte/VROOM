@@ -35,6 +35,7 @@ src/api/analytics/__tests__/fuel-stats-previous-window.test.ts
 src/api/analytics/__tests__/fuel-stats.property.test.ts
 src/api/analytics/__tests__/insurance-details.test.ts
 src/api/analytics/__tests__/per-vehicle.property.test.ts
+src/api/analytics/__tests__/query-annotations-one-statement.test.ts
 src/api/analytics/__tests__/query-shared-vehicles.test.ts
 src/api/analytics/__tests__/query-totals-dialect.test.ts
 src/api/analytics/__tests__/quick-stats.property.test.ts
@@ -377,6 +378,7 @@ src/api/sync/__tests__/s3-zip-backup.test.ts
 src/api/sync/__tests__/sheets-auto-pause.test.ts
 src/api/sync/__tests__/sync-route-errors.test.ts
 src/api/sync/__tests__/sync-route-success.test.ts
+src/api/sync/__tests__/sync-status-one-read.test.ts
 src/api/sync/__tests__/sync-status-provider-attention.test.ts
 src/api/sync/__tests__/theme-preference-roundtrip.test.ts
 src/api/sync/__tests__/trips-roundtrip.test.ts

@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { aliasedColumns, decodeAliased, rawAll, rawJsonValue } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import {
   type SyncState,
   syncState,
@@ -35,7 +35,7 @@ export async function readSyncStatus(userId: string): Promise<{
   );
   const settings = row && decodeAliased<UserPreferences>(userPreferences, row, 'p');
   const state = row && decodeAliased<SyncState>(syncState, row, 's');
-  const tuples = rawJsonValue<Array<[string, string, string]>>(row?.providers) ?? [];
+  const tuples = rawJsonValue<[string, string, string][]>(row?.providers) ?? [];
   return {
     settings: settings?.userId ? settings : await repos().preferences.getOrCreate(userId),
     state: state?.userId ? state : await repos().syncState.getOrCreate(userId),
