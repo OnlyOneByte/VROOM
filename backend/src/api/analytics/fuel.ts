@@ -699,7 +699,7 @@ export interface FuelLookups {
     preload?: AnalyticsPreload
   ): Promise<Map<string, string>>;
   fuelExpenses(userId: string, range: DateRange, filter: VehicleFilter): Promise<FuelExpenseRow[]>;
-  allExpenses(
+  maintenanceExpenses(
     userId: string,
     range: DateRange,
     filter: VehicleFilter,
@@ -833,20 +833,19 @@ export class FuelAnalytics {
   ): Promise<FuelAdvancedData> {
     const filter = toVehicleFilter(vehicles);
     try {
-      const [vehicleNameMap, fuelRows, allExpenses, userUnits, vehicleUnitsMap] = await Promise.all(
-        [
+      const [vehicleNameMap, fuelRows, maintenanceRows, userUnits, vehicleUnitsMap] =
+        await Promise.all([
           this.lookups.namesOf(userId, filter, undefined, preload),
           this.lookups.fuelExpenses(userId, range, filter),
-          this.lookups.allExpenses(userId, range, filter, hideFinancials),
+          this.lookups.maintenanceExpenses(userId, range, filter, hideFinancials),
           this.lookups.userUnitsOf(userId, preload),
           this.lookups.vehicleUnitsOf(userId, undefined, preload),
-        ]
-      );
+        ]);
 
       return buildFuelAdvancedFromData(
         fuelRows,
         sortByVehicleThenDate(fuelRows),
-        allExpenses,
+        maintenanceRows,
         vehicleNameMap,
         fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone))
       );
