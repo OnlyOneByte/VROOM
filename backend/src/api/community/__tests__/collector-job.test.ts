@@ -23,6 +23,7 @@ import { FakeCollector } from './fake-collector';
 
 const DAY = 86_400_000;
 const ORIGIN = 'https://stats.example.org';
+const KEY_ID_WITH_NO_SOLVE_BELOW_30M = 'pow-7';
 const community = CONFIG.communityStats as { mode: string; modeLocked: boolean };
 const before = { mode: community.mode, modeLocked: community.modeLocked };
 
@@ -399,18 +400,52 @@ describe('the proof of work', () => {
     expect(collector.callsTo('/v1/register')).toHaveLength(0);
   });
 
-  test('turning sharing off stops a solve in progress at once', async () => {
+  async function solveSlowly(hold: Promise<void> = Promise.resolve()) {
     collector.powBits = 24;
     await share();
-    const started = Date.now();
-    const running = syncWithCollector();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect((await change({ communityCollector: false })).status).toBe(200);
+    const key = exportCollectorKey(generateCollectorKey());
+    await repos().communityCollector.start(ORIGIN, null, KEY_ID_WITH_NO_SOLVE_BELOW_30M, key);
+    let asked = () => {};
+    const challengeAsked = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    useCollectorTransportForTests(async (url, init) => {
+      if (new URL(url).pathname === '/v1/challenge') {
+        asked();
+        await hold;
+      }
+      return collector.transport(url, init);
+    });
+    return { running: syncWithCollector(), challengeAsked };
+  }
+
+  async function expectStopped(running: Promise<unknown>, started: number) {
     await settled();
     expect(await running).toBe('stopped');
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(collector.callsTo('/v1/register')).toHaveLength(0);
     expect(await repos().communityCollector.state()).toBeNull();
+  }
+
+  test('turning sharing off stops a solve in progress at once', async () => {
+    const started = Date.now();
+    const { running, challengeAsked } = await solveSlowly();
+    await challengeAsked;
+    expect((await change({ communityCollector: false })).status).toBe(200);
+    await expectStopped(running, started);
+  });
+
+  test('turning sharing off while the challenge is on its way stops the solve before it starts', async () => {
+    const started = Date.now();
+    let release = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { running, challengeAsked } = await solveSlowly(hold);
+    await challengeAsked;
+    expect((await change({ communityCollector: false })).status).toBe(200);
+    release();
+    await expectStopped(running, started);
   });
 });
 
