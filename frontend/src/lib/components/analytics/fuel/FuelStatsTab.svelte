@@ -283,7 +283,8 @@
 				...spread(effLabel, fuelConsumption.bestEfficiency, fuelConsumption.worstEfficiency),
 				{ label: 'Average fill-up', value: amount(fillupDetails.avgVolume, volLabelShort) },
 				{ label: 'Smallest fill-up', value: amount(fillupDetails.minVolume, volLabelShort) },
-				{ label: 'Largest fill-up', value: amount(fillupDetails.maxVolume, volLabelShort) }
+				{ label: 'Largest fill-up', value: amount(fillupDetails.maxVolume, volLabelShort) },
+				{ label: 'Cost per fill-up', value: money(averageCost.perFillup) }
 			);
 		}
 		if (charging && hasChargeData) {
@@ -296,9 +297,6 @@
 				{ label: `Cost per ${chargeLabel}`, value: money(chargeCost.perEnergyUnit, 3) },
 				{ label: 'Cost per session', value: money(chargeCost.perSession) }
 			);
-		}
-		if (showGasCards) {
-			facts.push({ label: 'Cost per fill-up', value: money(averageCost.perFillup) });
 		}
 		facts.push(
 			{ label: `Best ${costPerDistLabel}`, value: money(averageCost.bestCostPerDistance) },
@@ -589,7 +587,7 @@
 				{/if}
 
 				{#if onCompareCars && Object.keys(vehicleColors).length > 1}
-					<Button variant="link" class="h-auto px-0" onclick={onCompareCars}>
+					<Button variant="link" class="h-10 px-0" onclick={onCompareCars}>
 						Compare cars in Cross-vehicle
 						<ArrowRight class="h-4 w-4" aria-hidden="true" />
 					</Button>
