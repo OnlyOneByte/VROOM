@@ -49,21 +49,33 @@ export interface ImportFormat {
 
 const DAY_MONTH_YEAR = /^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}\b/;
 
-export function inferDateOrder(sample: string, column: string): 'mdy' | 'dmy' | null {
-  let rows: Record<string, string>[];
-  try {
-    rows = parse(sample, {
-      bom: true,
-      columns: true,
-      delimiter: csvDelimiter(sample),
-      relax_column_count: true,
-      relax_quotes: true,
-      skip_empty_lines: true,
-      trim: true,
-    }) as Record<string, string>[];
-  } catch {
-    return null;
+const SAMPLE_PARSE_ATTEMPTS = 20;
+
+function parseSampleRows(sample: string): Record<string, string>[] {
+  const delimiter = csvDelimiter(sample);
+  let text = sample;
+  for (let attempt = 0; attempt < SAMPLE_PARSE_ATTEMPTS; attempt++) {
+    try {
+      return parse(text, {
+        bom: true,
+        columns: true,
+        delimiter,
+        relax_column_count: true,
+        relax_quotes: true,
+        skip_empty_lines: true,
+        trim: true,
+      }) as Record<string, string>[];
+    } catch {
+      const cut = text.trimEnd().lastIndexOf('\n');
+      if (cut <= 0) return [];
+      text = text.slice(0, cut);
+    }
   }
+  return [];
+}
+
+export function inferDateOrder(sample: string, column: string): 'mdy' | 'dmy' | null {
+  const rows = parseSampleRows(sample);
   const seen = new Set<'mdy' | 'dmy'>();
   for (const row of rows) {
     const match = DAY_MONTH_YEAR.exec(row[column] ?? '');

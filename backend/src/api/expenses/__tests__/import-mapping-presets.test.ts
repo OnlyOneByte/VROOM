@@ -377,6 +377,16 @@ describe('the date order a preset file is read in', () => {
     });
   });
 
+  test('a sample cut off inside a quoted cell still settles the order from its whole rows', () => {
+    const rows = [
+      '25/03/2026,30000,9,36.00,"filled up, all good"',
+      '02/04/2026,30320,8.5,34.10,"half',
+    ];
+    const sample = `${FUELLY_HEADER.replace('Fuel Type', 'Notes')}\n${rows.join('\n')}`;
+    expect(inferDateOrder(sample, 'Date')).toBe('dmy');
+    expect(format('fuelly').defaults?.(sample)?.dateFormat).toBe('dmy');
+  });
+
   test('a preset that builds its date from separate columns offers no choices', () => {
     expect(format('simply-auto').defaults?.(SIMPLY_AUTO_HEADER)).toBeUndefined();
   });
@@ -407,5 +417,27 @@ describe("the person's date order and units win over the preset's", () => {
     expect(nativeRow('fuelly', FILE, { dateFormat: 'epoch' }).date?.slice(0, 10)).toBe(
       '2026-04-03'
     );
+  });
+});
+
+describe("the person's date order and units win over Drivvo's", () => {
+  const FILE = 'Date,Odometer,Volume,Total price,Type of fuel\n04/03/2026,100,10,20,Gas';
+
+  test('a picked month-first order and US units replace day-first kilometers and liters', () => {
+    const row = nativeRow('drivvo', FILE, {
+      dateFormat: 'mdy',
+      distanceUnit: DistanceUnit.MILES,
+      volumeUnit: VolumeUnit.GALLONS_US,
+    });
+    expect(row.date?.slice(0, 10)).toBe('2026-04-03');
+    expect(row.mileage).toBe('100');
+    expect(Number(row.volume)).toBeCloseTo(10, 2);
+  });
+
+  test('with no choices the Drivvo defaults apply', () => {
+    const row = nativeRow('drivvo', FILE, {});
+    expect(row.date?.slice(0, 10)).toBe('2026-03-04');
+    expect(row.mileage).toBe('62');
+    expect(Number(row.volume)).toBeCloseTo(2.6417, 3);
   });
 });

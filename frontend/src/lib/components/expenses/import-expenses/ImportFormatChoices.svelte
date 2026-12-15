@@ -43,7 +43,10 @@
 
 {#if showDate}
 	<div class="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
-		<label for="{idPrefix}-date-format" class="shrink-0 text-sm text-muted-foreground sm:w-32">
+		<label
+			for="{idPrefix}-date-format"
+			class="shrink-0 text-xs font-medium text-foreground sm:w-32"
+		>
 			Date format
 		</label>
 		<Select.Root
@@ -69,7 +72,10 @@
 
 {#if showDistance}
 	<div class="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
-		<label for="{idPrefix}-distance-unit" class="shrink-0 text-sm text-muted-foreground sm:w-32">
+		<label
+			for="{idPrefix}-distance-unit"
+			class="shrink-0 text-xs font-medium text-foreground sm:w-32"
+		>
 			Odometer unit
 		</label>
 		<Select.Root
@@ -97,7 +103,10 @@
 
 {#if showVolume}
 	<div class="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
-		<label for="{idPrefix}-volume-unit" class="shrink-0 text-sm text-muted-foreground sm:w-32">
+		<label
+			for="{idPrefix}-volume-unit"
+			class="shrink-0 text-xs font-medium text-foreground sm:w-32"
+		>
 			Volume unit
 		</label>
 		<Select.Root

@@ -141,6 +141,9 @@ export class ImportExpensesForm {
 		this.targetVehicleId = '';
 		this.manualMapping = false;
 		this.manualColumns = {};
+		this.manualDateFormat = 'iso';
+		this.manualDistanceUnit = 'miles';
+		this.manualVolumeUnit = 'gallons_us';
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 		this.fileHeaders = [];
