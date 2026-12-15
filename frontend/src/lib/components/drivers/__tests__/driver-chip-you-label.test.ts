@@ -53,4 +53,21 @@ describe('DriverChip "(you)" label', () => {
 		expect(options.some(o => o.includes('(you)'))).toBe(false);
 		expect(options).toContain('Riley · guest');
 	});
+
+	test('every driver dot keeps its colour in forced-colours mode', async () => {
+		authStore.setUser({
+			id: 'u-me',
+			email: 'me@example.com',
+			displayName: 'Alex',
+			createdAt: '2026-01-01T00:00:00Z',
+			updatedAt: '2026-01-01T00:00:00Z'
+		});
+		await optionText();
+		const dots = [
+			screen.getByRole('combobox').querySelector('span[aria-hidden="true"]'),
+			...screen.getAllByRole('option').map(o => o.querySelector('span[aria-hidden="true"]'))
+		].filter(dot => dot !== null);
+		expect(dots).toHaveLength(4);
+		for (const dot of dots) expect(dot).toHaveClass('forced-colors:forced-color-adjust-none');
+	});
 });

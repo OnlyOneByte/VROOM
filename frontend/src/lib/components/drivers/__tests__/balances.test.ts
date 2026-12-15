@@ -73,6 +73,14 @@ describe('balances', () => {
 		expect(list.textContent).toContain('=Sam');
 		expect(list.textContent).toContain('$20.00');
 		expect(screen.queryByText(/Fill in drivers to include it/)).toBeNull();
+		const swatches = [
+			...screen.getByRole('list', { name: 'What each driver owes and paid' }).children,
+			...list.children
+		].map(row => row.querySelector('span[aria-hidden="true"]'));
+		expect(swatches).toHaveLength(3);
+		for (const swatch of swatches) {
+			expect(swatch).toHaveClass('forced-colors:forced-color-adjust-none');
+		}
 	});
 
 	test("says how much isn't anyone's when distance or payers are missing", async () => {

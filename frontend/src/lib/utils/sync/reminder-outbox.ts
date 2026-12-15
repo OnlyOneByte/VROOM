@@ -232,12 +232,7 @@ function sameIds(a: string[], b: string[]): boolean {
 	return a.length === b.length && a.every(id => b.includes(id));
 }
 
-function announceRefusal(
-	row: QueuedReminder,
-	error: unknown,
-	gone: boolean,
-	owner: string
-): void {
+function announceRefusal(row: QueuedReminder, error: unknown, gone: boolean, owner: string): void {
 	const changedElsewhere = isChanged(error);
 	appStore.addNotification({
 		type: 'error',

@@ -166,7 +166,9 @@ async function settle(row: QueuedRow, error: unknown): Promise<Settled<QueuedRow
 		fields.every(
 			field => row[field] === undefined || (row[field] ?? null) === (entry[field] ?? null)
 		);
-	return same ? { kind: 'sent', saved: { entryId: row.entryId, updatedAt: entry.updatedAt } } : refused;
+	return same
+		? { kind: 'sent', saved: { entryId: row.entryId, updatedAt: entry.updatedAt } }
+		: refused;
 }
 
 async function send(row: QueuedRow, owner: string): Promise<Saved | undefined> {
