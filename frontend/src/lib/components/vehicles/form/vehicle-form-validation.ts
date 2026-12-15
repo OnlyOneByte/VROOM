@@ -3,8 +3,37 @@ import type {
 	VehicleFormData,
 	VehicleFormErrors,
 	FinancingFormErrors,
-	InterestMethod
+	InterestMethod,
+	VehicleType
 } from '#lib/types/index.ts';
+
+export const DETAIL_FIELDS = [
+	'vehicleKind',
+	'nickname',
+	'licensePlate',
+	'vin',
+	'purchasePrice',
+	'purchaseDate'
+] as const satisfies readonly (keyof VehicleFormData)[];
+
+export function trackingFor(type: VehicleType) {
+	return { trackFuel: type !== 'electric', trackCharging: type !== 'gas' };
+}
+
+export function detailsHaveValues(
+	vehicle: VehicleFormData,
+	tracking: { trackFuel: boolean; trackCharging: boolean }
+): boolean {
+	const defaults = trackingFor(vehicle.vehicleType);
+	return (
+		tracking.trackFuel !== defaults.trackFuel ||
+		tracking.trackCharging !== defaults.trackCharging ||
+		DETAIL_FIELDS.some(field => {
+			const value = vehicle[field];
+			return value != null && value !== '' && !(field === 'vehicleKind' && value === 'car');
+		})
+	);
+}
 
 interface FinancingFormData {
 	financingType: 'loan' | 'lease' | 'own';
