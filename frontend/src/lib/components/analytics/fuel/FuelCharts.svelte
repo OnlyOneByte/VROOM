@@ -37,7 +37,7 @@
 
 <script lang="ts">
 	import { formatCurrency, formatNumber } from '#lib/utils/formatters.ts';
-	import { AppLineChart, AppAreaChart, AppBarChart } from '#lib/components/charts/index.ts';
+	import { AppLineChart, AppBarChart } from '#lib/components/charts/index.ts';
 	import { CHART_COLORS, buildChartConfig, buildVehicleColorMap } from '#lib/utils/chart-colors.ts';
 	import {
 		formatDecimalAxis,
@@ -55,9 +55,7 @@
 		getFuelEfficiencyLabel,
 		getLongFormLabel,
 		getVolumeUnitName,
-		getCostPerDistanceLabel,
 		getChargeUnitLabel,
-		getDistanceUnitLabel,
 		getVolumeUnitLabel
 	} from '#lib/utils/units.ts';
 
@@ -65,7 +63,7 @@
 		fuelStats: FuelStatsResponse;
 		dayOfWeekPatterns?: FuelAdvancedResponse['dayOfWeekPatterns'];
 		showGasCharts?: boolean;
-		group: 'primary' | 'patterns' | 'comparisons';
+		group: 'primary' | 'patterns';
 		vehicleColors?: Record<string, string>;
 	}
 
@@ -92,7 +90,6 @@
 
 	let efficiencyLabel = $derived(getFuelEfficiencyLabel(units.distanceUnit, units.volumeUnit));
 	let volumeLabel = $derived(getLongFormLabel(units.volumeUnit));
-	let costPerDistLabel = $derived(getCostPerDistanceLabel(units.distanceUnit));
 	let pricePerVolumeDesc = $derived(
 		`Average price per ${getVolumeUnitName(units.volumeUnit)} by fuel type, per month`
 	);
@@ -101,7 +98,6 @@
 	let volumeData = $derived(consumptionData.filter(d => d.volume > 0));
 	let efficiencyTooltip = $derived(unitTooltip(efficiencyLabel));
 	let volumeTooltip = $derived(unitTooltip(getVolumeUnitLabel(units.volumeUnit, true)));
-	let odometerTooltip = $derived(unitTooltip(getDistanceUnitLabel(units.distanceUnit, true), 0));
 
 	let efficiencySeries = $derived([
 		{ key: 'efficiency', label: efficiencyLabel, color: CHART_COLORS[0] as string }
@@ -156,18 +152,6 @@
 	let fillupCostSeries = $derived(vehicleSeries(fuelStats.fillupCostByVehicle));
 
 	let fillupCostConfig = $derived(buildChartConfig(fillupCostSeries));
-
-	let odometerData = $derived(byVehicleMonth(fuelStats.odometerProgression, d => d.mileage));
-
-	let odometerSeries = $derived(vehicleSeries(fuelStats.odometerProgression));
-
-	let odometerConfig = $derived(buildChartConfig(odometerSeries));
-
-	let costPerMileData = $derived(byVehicleMonth(fuelStats.costPerDistance, d => d.costPerDistance));
-
-	let costPerMileSeries = $derived(vehicleSeries(fuelStats.costPerDistance));
-
-	let costPerMileConfig = $derived(buildChartConfig(costPerMileSeries));
 
 	const dayPatternConfig: Chart.ChartConfig = {
 		fillupCount: { label: 'Fill-ups', color: 'var(--chart-1)' }
@@ -276,31 +260,5 @@
 				}}
 			/>
 		{/if}
-	{:else}
-		<AppLineChart
-			level={chartLevel}
-			title={costPerDistLabel}
-			description="{costPerDistLabel} trend by vehicle"
-			data={costPerMileData}
-			x="date"
-			y={costPerMileSeries.map(v => v.key)}
-			series={costPerMileSeries}
-			config={costPerMileConfig}
-			yAxisFormat={formatCentsAxis}
-			xAxisProps={monthlyXAxisProps(costPerMileData.length, 6)}
-		/>
-		<AppAreaChart
-			level={chartLevel}
-			title="Total odometer"
-			description="Mileage progression per vehicle"
-			data={odometerData}
-			x="date"
-			y={odometerSeries.map(v => v.key)}
-			series={odometerSeries}
-			config={odometerConfig}
-			yAxisFormat={v => formatNumber(v, 0)}
-			tooltipFormat={odometerTooltip}
-			xAxisProps={monthlyXAxisProps(odometerData.length, 6)}
-		/>
 	{/if}
 </div>

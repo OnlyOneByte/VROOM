@@ -133,17 +133,15 @@ describe('FuelStatsTab charging series', () => {
 		expect(screen.getByText('Energy (kWh)')).toBeTruthy();
 		expect(screen.getAllByText('Average mi/kWh')).toHaveLength(2);
 		expect(screen.getByText('Worst mi/kWh')).toBeTruthy();
-		expect(screen.getByText('Charging details')).toBeTruthy();
-		expect(screen.getByText('18.0 kWh')).toBeTruthy();
+		expect(screen.getByText('Largest session').nextElementSibling?.textContent).toBe('18.0 kWh');
 		expect(screen.getAllByText('$0.467')).toHaveLength(2);
 		expect(screen.getByRole('region', { name: 'Fuel and charging overview' }).textContent).toMatch(
 			/\$0\.467\s+per kWh on average across/
 		);
-		expect(screen.getByText('Average cost')).toBeTruthy();
-		expect(screen.getByText('Per session')).toBeTruthy();
-		expect(screen.queryByText('Per fill-up')).toBeNull();
+		expect(screen.getByText('Cost per session').nextElementSibling?.textContent).toBe('$7.00');
+		expect(screen.queryByText('Cost per fill-up')).toBeNull();
 		expect(screen.queryByText('Fill-ups')).toBeNull();
-		expect(screen.queryByRole('heading', { level: 4, name: 'Fill-up details' })).toBeNull();
+		expect(screen.queryByText('Average fill-up')).toBeNull();
 	});
 
 	test('an EV-only fleet does not get empty gas-only charts', () => {
@@ -154,7 +152,6 @@ describe('FuelStatsTab charging series', () => {
 		expect(screen.queryByText('Fill-up patterns by day of week')).toBeNull();
 		expect(screen.queryByText('Fuel efficiency')).toBeNull();
 		expect(screen.queryByText('Fuel bought')).toBeNull();
-		expect(screen.getByText('Total odometer')).toBeTruthy();
 	});
 
 	test('a plug-in hybrid fleet sees both the gas and the charging cards', () => {
@@ -180,8 +177,9 @@ describe('FuelStatsTab charging series', () => {
 			fuelAdvanced: advanced
 		});
 		expect(screen.getByText('Fill-ups')).toBeTruthy();
-		expect(screen.getByRole('heading', { level: 4, name: 'Fill-up details' })).toBeTruthy();
+		expect(screen.getByText('Average fill-up')).toBeTruthy();
 		expect(screen.queryByText('Charging sessions')).toBeNull();
+		expect(screen.queryByText('Cost per session')).toBeNull();
 	});
 });
 
@@ -282,26 +280,74 @@ describe('FuelStatsTab summary and groups', () => {
 		expect(screen.getAllByText('N/A').length).toBeGreaterThan(0);
 	});
 
-	test('hides the Last period row when there is nothing to compare with', () => {
-		render(FuelStatsTab, { fuelStats: stats(gas), fuelAdvanced: advanced });
-		expect(screen.queryByText('Last period')).toBeNull();
-		expect(screen.getAllByText('Last month').length).toBeGreaterThan(0);
+	test('puts this period, last period and the change in one table row per metric', () => {
+		render(FuelStatsTab, {
+			fuelStats: stats({
+				...gas,
+				fillups: { currentYear: 12, previousYear: 10, currentMonth: 1, previousMonth: 2 },
+				volume: { currentYear: 150, previousYear: 0, currentMonth: 10, previousMonth: 12 }
+			}),
+			fuelAdvanced: advanced
+		});
+		const table = screen.getByRole('table', { name: 'Compared with the period before' });
+		const rows = [...table.querySelectorAll('tbody tr')].map(row =>
+			[...row.children].map(cell => cell.textContent?.replace(/\s+/g, ' ').trim())
+		);
+		expect(rows).toEqual([
+			['Fill-ups', '12', '10', '+20%'],
+			['Gallons (US)', '150.0', '0.0', '– No comparison'],
+			['Average mi/gal', '32.1', 'N/A', '– No comparison']
+		]);
 	});
 
-	test('puts the tiles and charts under More detail, with details, patterns and comparisons nested, all closed below lg', () => {
+	test('puts the tiles and charts under More detail, with details and patterns nested, all closed below lg', () => {
 		const { container } = render(FuelStatsTab, { fuelStats: stats(gas), fuelAdvanced: advanced });
 		const groups = [...container.querySelectorAll('details[data-slot="chart-group"]')];
 		const title = (g: Element) => g.querySelector(':scope > summary > :is(h2, h3)');
 		expect(groups.map(g => [title(g)?.tagName, title(g)?.textContent?.trim()])).toEqual([
 			['H2', 'More detail'],
 			['H3', 'Fill-up details'],
-			['H3', 'Patterns'],
-			['H3', 'Comparisons']
+			['H3', 'Patterns']
 		]);
 		const moreDetail = groups[0] as HTMLDetailsElement;
 		expect(groups.slice(1).every(g => moreDetail.contains(g))).toBe(true);
 		expect(moreDetail.textContent).toContain('Fuel cost per');
 		expect(groups.every(g => !(g as HTMLDetailsElement).open)).toBe(true);
+	});
+
+	test('at lg opens only More detail', () => {
+		const matchMedia = vi.spyOn(window, 'matchMedia').mockReturnValue({
+			matches: true
+		} as MediaQueryList);
+		const { container } = render(FuelStatsTab, { fuelStats: stats(gas), fuelAdvanced: advanced });
+		const groups = [...container.querySelectorAll('details[data-slot="chart-group"]')];
+		expect(groups.map(g => (g as HTMLDetailsElement).open)).toEqual([true, false, false]);
+		matchMedia.mockRestore();
+	});
+
+	test('points to Cross-vehicle for comparing cars instead of repeating its charts', () => {
+		const onCompareCars = vi.fn();
+		render(FuelStatsTab, {
+			fuelStats: stats({
+				...gas,
+				fillupCostByVehicle: [
+					{ month: '2026-06', vehicleId: 'a', vehicleName: 'Civic', avgCost: 40 },
+					{ month: '2026-06', vehicleId: 'b', vehicleName: 'Niro', avgCost: 30 }
+				]
+			}),
+			fuelAdvanced: advanced,
+			onCompareCars
+		});
+		expect(screen.queryByText('Comparisons')).toBeNull();
+		expect(screen.queryByText('Total odometer')).toBeNull();
+		expect(screen.queryByText('Vehicle performance comparison')).toBeNull();
+		screen.getByRole('button', { name: 'Compare cars in Cross-vehicle' }).click();
+		expect(onCompareCars).toHaveBeenCalledOnce();
+	});
+
+	test('a single car gets no compare link', () => {
+		render(FuelStatsTab, { fuelStats: stats(gas), fuelAdvanced: advanced, onCompareCars: vi.fn() });
+		expect(screen.queryByRole('button', { name: 'Compare cars in Cross-vehicle' })).toBeNull();
 	});
 
 	test('every heading inside a group sits below that group in the outline', () => {

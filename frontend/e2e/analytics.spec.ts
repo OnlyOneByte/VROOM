@@ -170,10 +170,10 @@ test.describe('Analytics', () => {
 		await page.goto('/analytics');
 
 		await openFillupDetails(page);
-		await expect(page.getByRole('heading', { name: 'Fill-ups', exact: true })).toBeVisible();
-		await expect(page.getByRole('heading', { name: 'Fuel consumption' })).toBeVisible();
+		const table = page.getByRole('table', { name: 'Compared with the period before' });
 		const fillups = ANALYTICS_SUMMARY.fuelStats.fillups.currentYear;
-		await expect(page.getByText(String(fillups), { exact: true }).first()).toBeVisible();
+		await expect(table.getByRole('row', { name: /^Fill-ups/ })).toContainText(String(fillups));
+		await expect(page.getByRole('heading', { name: 'Averages and ranges' })).toBeVisible();
 	});
 
 	test('switching tabs moves the selection off the fuel tab', async ({ page }) => {
@@ -181,7 +181,7 @@ test.describe('Analytics', () => {
 
 		await page.goto('/analytics');
 		await openFillupDetails(page);
-		await expect(page.getByRole('heading', { name: 'Fill-ups', exact: true })).toBeVisible();
+		await expect(page.getByRole('rowheader', { name: 'Fill-ups', exact: true })).toBeVisible();
 
 		await page.getByRole('tab', { name: 'Cross-vehicle', exact: true }).click();
 
@@ -189,7 +189,7 @@ test.describe('Analytics', () => {
 			'aria-selected',
 			'true'
 		);
-		await expect(page.getByRole('heading', { name: 'Fill-ups', exact: true })).toBeHidden();
+		await expect(page.getByRole('rowheader', { name: 'Fill-ups', exact: true })).toBeHidden();
 	});
 
 	test('a fleet with no vehicles shows the Add vehicle empty state, not zeroed stats', async ({
@@ -233,7 +233,7 @@ test.describe('Analytics', () => {
 		);
 		await expect(page.getByText('$0.00')).toBeHidden();
 		await expect(page.getByRole('tablist')).toBeHidden();
-		await expect(page.getByRole('heading', { name: 'Fill-ups', exact: true })).toBeHidden();
+		await expect(page.getByRole('rowheader', { name: 'Fill-ups', exact: true })).toBeHidden();
 	});
 
 	test('own cars with nothing logged get a first-expense prompt instead of empty measures', async ({
