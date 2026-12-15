@@ -159,7 +159,7 @@
 				{#each active as driver (driver.id)}
 					<li class="flex min-h-10 items-center gap-3">
 						<span
-							class="size-2.5 shrink-0 rounded-full"
+							class="size-2.5 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 							style:background-color={driverColor(driver)}
 							aria-hidden="true"
 						></span>

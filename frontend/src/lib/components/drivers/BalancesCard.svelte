@@ -129,7 +129,7 @@
 						<li class="py-2">
 							<div class="flex items-center gap-2">
 								<span
-									class="size-2.5 shrink-0 rounded-full"
+									class="size-2.5 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 									style:background-color={driverColor(driver)}
 									aria-hidden="true"
 								></span>
@@ -157,7 +157,7 @@
 							{#each data.transfers as t (`${t.fromDriverId}-${t.toDriverId}`)}
 								<li class="flex min-h-10 items-center gap-2">
 									<span
-										class="size-2.5 shrink-0 rounded-full"
+										class="size-2.5 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 										style:background-color={driverColor(
 											colorOf.get(t.fromDriverId) ?? { color: null }
 										)}
