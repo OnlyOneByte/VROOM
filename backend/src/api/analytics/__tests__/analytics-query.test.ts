@@ -128,11 +128,10 @@ beforeEach(async () => {
 afterEach(() => testDb.close());
 
 describe('GET /analytics/query matches the existing summary aggregations', () => {
-  test('monthly totals and category splits equal the Cross-Vehicle and heatmap numbers', async () => {
+  test('monthly totals and category splits equal the Cross-Vehicle numbers', async () => {
     await seedFleet();
     const legacy = new AnalyticsRepository(testDb.asyncDb);
     const cross = await legacy.getCrossVehicle(OWNER.id, RANGE);
-    const advanced = await legacy.getFuelAdvanced(OWNER.id, RANGE);
 
     const monthly = await repo.query(OWNER.id, baseQuery());
     const total = monthly.series[0];
@@ -143,12 +142,13 @@ describe('GET /analytics/query matches the existing summary aggregations', () =>
     expect(nonEmpty).toEqual(cross.monthlyExpenseTrends);
 
     const split = await repo.query(OWNER.id, baseQuery({ groupBy: 'category' }));
-    for (const row of advanced.monthlyCostHeatmap) {
-      const idx = split.buckets.indexOf(row.month);
-      for (const category of EXPENSE_CATEGORIES) {
-        const series = split.series.find((s) => s.key === category);
-        expect(series?.values[idx] ?? 0).toBe(row[category]);
-      }
+    for (const { month, amount } of cross.monthlyExpenseTrends) {
+      const idx = split.buckets.indexOf(month);
+      const sum = EXPENSE_CATEGORIES.reduce(
+        (acc, category) => acc + (split.series.find((s) => s.key === category)?.values[idx] ?? 0),
+        0
+      );
+      expect(sum).toBeCloseTo(amount);
     }
 
     const byCategory = await repo.query(

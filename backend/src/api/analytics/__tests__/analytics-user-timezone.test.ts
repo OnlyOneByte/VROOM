@@ -82,7 +82,6 @@ describe('analytics bucket a UTC+13 user by their own calendar when timeZone is 
     const advanced = await repo.getFuelAdvanced(USER.id, WINDOW, undefined, AUCKLAND);
     const wednesday = advanced.dayOfWeekPatterns.find((d) => d.day === 'Wednesday');
     expect(wednesday?.fillupCount).toBe(1);
-    expect(advanced.monthlyCostHeatmap.map((m) => m.month)).toEqual(['2025-01']);
 
     const utc = await repo.getCrossVehicle(USER.id, WINDOW);
     expect(utc.monthlyExpenseTrends.map((m) => m.month)).toEqual(['2024-12']);

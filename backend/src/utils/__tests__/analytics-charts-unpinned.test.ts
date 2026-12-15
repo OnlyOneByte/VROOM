@@ -1,9 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { EXPENSE_CATEGORIES } from '../../db/types';
 import {
   buildFillupCostByVehicle,
   buildFillupIntervals,
-  buildMonthlyCostHeatmap,
   computeAverageCosts,
   computeEfficiencyPoint,
   computeMileageScore,
@@ -11,7 +9,6 @@ import {
   computeRegularityScore,
   efficiencyRange,
   type FuelExpenseRow,
-  type GeneralExpenseRow,
   gasEfficiencyPoint,
   sortByVehicleThenDate,
 } from '../analytics-charts';
@@ -32,53 +29,6 @@ function fuelRow(over: Partial<FuelExpenseRow> = {}): FuelExpenseRow {
     ...over,
   };
 }
-
-function genRow(over: Partial<GeneralExpenseRow> = {}): GeneralExpenseRow {
-  return {
-    id: 'e1',
-    vehicleId: 'v1',
-    category: 'fuel',
-    description: null,
-    expenseAmount: 40,
-    date: d(2024, 1, 15),
-    mileage: null,
-    volume: null,
-    fuelType: null,
-    missedFillup: false,
-    ...over,
-  };
-}
-
-describe('buildMonthlyCostHeatmap', () => {
-  test('empty input returns an empty array', () => {
-    expect(buildMonthlyCostHeatmap([])).toEqual([]);
-  });
-
-  test('every month carries every EXPENSE_CATEGORIES key, so a new category reaches the chart', () => {
-    const [row] = buildMonthlyCostHeatmap([genRow({ category: 'fuel', expenseAmount: 5 })]);
-    expect(Object.keys(row).sort()).toEqual(['month', ...EXPENSE_CATEGORIES].sort());
-  });
-
-  test('an unknown category falls back to misc (never throws / drops the amount)', () => {
-    const [row] = buildMonthlyCostHeatmap([
-      genRow({ category: 'not-a-category', expenseAmount: 12 }),
-    ]);
-    expect(row.misc).toBe(12);
-  });
-
-  test('keeps the newest 24 months', () => {
-    const rows: GeneralExpenseRow[] = [];
-    for (let i = 0; i < 30; i++) {
-      const year = 2022 + Math.floor(i / 12);
-      const month = (i % 12) + 1;
-      rows.push(genRow({ date: d(year, month, 5), expenseAmount: 10 }));
-    }
-    const out = buildMonthlyCostHeatmap(rows);
-    expect(out).toHaveLength(24);
-    expect(out[0].month).toBe('2022-07');
-    expect(out[out.length - 1].month).toBe('2024-06');
-  });
-});
 
 describe('computeRegularityScore', () => {
   test('empty gives 50 and a single entry gives 75 (neutral defaults, no NaN)', () => {
