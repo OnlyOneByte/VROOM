@@ -43,6 +43,30 @@ test.describe('Fleet overview', () => {
 		);
 	});
 
+	test("picking a car on the dashboard's fleet opens that car's page, not the other's", async ({
+		page
+	}) => {
+		await mockApi(page);
+		const vehicleRequests: string[] = [];
+		await page.route(
+			url => /^\/api\/v1\/vehicles\/[^/]+$/.test(url.pathname),
+			route => {
+				vehicleRequests.push(new URL(route.request().url()).pathname);
+				return route.fallback();
+			}
+		);
+
+		await page.goto('/dashboard');
+		await page.getByRole('link', { name: '2019 Honda Civic' }).click();
+
+		await expect(page).toHaveURL(new RegExp(`/vehicles/${VEHICLE_CIVIC.id}$`));
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText(/Honda Civic/);
+		await expect(page.getByText(VEHICLE_CIVIC.licensePlate)).toBeVisible();
+		await expect(page.getByText(VEHICLE_CAMRY.nickname)).toHaveCount(0);
+		expect(vehicleRequests).toContain(`/api/v1/vehicles/${VEHICLE_CIVIC.id}`);
+		expect(vehicleRequests).not.toContain(`/api/v1/vehicles/${VEHICLE_CAMRY.id}`);
+	});
+
 	test('the Garage tab lists the fleet and opens a vehicle', async ({ page }) => {
 		await mockApi(page);
 
