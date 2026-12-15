@@ -72,6 +72,7 @@
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import type { VehicleChanges } from '#lib/utils/sync/vehicle-outbox.ts';
+	import { saveOrQueue } from '#lib/utils/sync/may-queue.ts';
 
 	interface Props {
 		vehicleId?: string;
@@ -98,8 +99,6 @@
 			outbox.catch(() => (outbox = undefined));
 		});
 	}
-	const mayQueue = (error: unknown) =>
-		(outbox ?? loadOutbox()).then(outbox => outbox.mayQueue(error)).catch(() => false);
 	const NEEDS_CONNECTION =
 		'Changes to financing or units need a connection. Try again when online.';
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
@@ -691,17 +690,17 @@
 					purchasePrice: price ?? null,
 					purchaseDate: pDate ?? null
 				};
-				if (!onlineStatus.current) return await saveOnDevice(changes);
-				try {
-					savedVehicle = await vehicleApi.updateVehicle(vehicleId!, {
-						...changes,
-						unitPreferences,
-						...(confirmUnitChange ? { confirmUnitChange: true } : {})
-					});
-				} catch (error) {
-					if (await mayQueue(error)) return await saveOnDevice(changes);
-					throw error;
-				}
+				const saved = await saveOrQueue(
+					() =>
+						vehicleApi.updateVehicle(vehicleId!, {
+							...changes,
+							unitPreferences,
+							...(confirmUnitChange ? { confirmUnitChange: true } : {})
+						}),
+					() => saveOnDevice(changes)
+				);
+				if (!saved) return;
+				savedVehicle = saved;
 			} else {
 				savedVehicle = await vehicleApi.createVehicle({
 					...base,

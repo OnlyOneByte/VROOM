@@ -11,7 +11,6 @@ import { resolve } from '$app/paths';
 import { queuedFor } from './queued-for';
 import { defineOutbox, type Settled } from './outbox';
 
-export { mayQueue } from './may-queue';
 import { syncManager } from './sync-manager';
 
 export type ReminderChanges = Partial<ReminderPayload> & { isActive?: boolean };
