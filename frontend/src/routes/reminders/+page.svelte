@@ -1,7 +1,8 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { onDestroy, onMount } from 'svelte';
-	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import { cachedReads } from '#lib/stores/offline.svelte.ts';
+	import { saveOrQueue } from '#lib/utils/sync/may-queue.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import type { ReminderChanges } from '#lib/utils/sync/reminder-outbox.ts';
 	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
@@ -172,8 +173,6 @@
 		outbox = loadOutbox();
 		outbox.catch(() => (outbox = undefined));
 	});
-	const mayQueue = (error: unknown) =>
-		(outbox ?? loadOutbox()).then(outbox => outbox.mayQueue(error)).catch(() => false);
 
 	async function queueOnDevice(item: ReminderWithVehicles, change: DeviceChange) {
 		const queued = await (outbox ?? loadOutbox())
@@ -191,19 +190,15 @@
 		return queued === true ? 'queued' : 'refused';
 	}
 
-	async function sendOrQueue(
+	function sendOrQueue(
 		item: ReminderWithVehicles,
 		change: DeviceChange,
 		send: () => Promise<unknown>
 	): Promise<'sent' | 'queued' | 'refused'> {
-		if (!onlineStatus.current) return queueOnDevice(item, change);
-		try {
-			await send();
-			return 'sent';
-		} catch (error) {
-			if (!(await mayQueue(error))) throw error;
-			return queueOnDevice(item, change);
-		}
+		return saveOrQueue(
+			() => send().then(() => 'sent' as const),
+			() => queueOnDevice(item, change)
+		);
 	}
 
 	async function toggleActive(item: ReminderWithVehicles) {

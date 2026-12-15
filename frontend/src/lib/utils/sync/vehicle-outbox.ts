@@ -5,7 +5,6 @@ import type { UpdateVehicleRequest, Vehicle } from '#lib/types/index.ts';
 import { queuedFor } from './queued-for';
 import { defineOutbox, type Settled } from './outbox';
 
-export { mayQueue } from './may-queue';
 import { syncManager } from './sync-manager';
 
 export type VehicleChanges = Omit<

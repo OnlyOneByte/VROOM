@@ -17,7 +17,7 @@
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import type { ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
-	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import { saveOrQueue } from '#lib/utils/sync/may-queue.ts';
 	import type { ReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 	import { ReminderFormState } from './reminder-form/reminder-form-state.svelte';
 	import { draftPresetFromQuery } from '#lib/utils/reminder-form-model.ts';
@@ -104,8 +104,6 @@
 		outbox = loadOutbox();
 		outbox.catch(() => (outbox = undefined));
 	});
-	const mayQueue = (error: unknown) =>
-		(outbox ?? loadOutbox()).then(outbox => outbox.mayQueue(error)).catch(() => false);
 
 	async function saveOnDevice(payload: ReminderPayload): Promise<boolean> {
 		const name = payload.name ?? reminder?.reminder.name ?? '';
@@ -144,15 +142,11 @@
 		}
 	}
 
-	async function save(payload: ReminderPayload): Promise<boolean> {
-		if (!onlineStatus.current) return saveOnDevice(payload);
-		try {
-			await saveOnline(payload);
-			return true;
-		} catch (error) {
-			if (await mayQueue(error)) return saveOnDevice(payload);
-			throw error;
-		}
+	function save(payload: ReminderPayload): Promise<boolean> {
+		return saveOrQueue(
+			() => saveOnline(payload).then(() => true),
+			() => saveOnDevice(payload)
+		);
 	}
 
 	async function handleSubmit() {
