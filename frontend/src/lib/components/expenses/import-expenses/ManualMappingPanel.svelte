@@ -1,14 +1,8 @@
 <script lang="ts">
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { csvDelimiter, splitCsvLine } from '#lib/utils/import-mapping-helpers.ts';
-	import type {
-		ImportDateFormat,
-		DistanceUnit,
-		NativeImportField,
-		Vehicle,
-		VolumeUnit
-	} from '#lib/types/index.ts';
-	import { getDistanceUnitLabel, getVolumeUnitLabel } from '#lib/utils/units.ts';
+	import type { NativeImportField, Vehicle } from '#lib/types/index.ts';
+	import ImportFormatChoices from './ImportFormatChoices.svelte';
 	import TargetVehiclePicker from './TargetVehiclePicker.svelte';
 	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import type { ImportExpensesForm } from './import-expenses-form.svelte';
@@ -31,14 +25,6 @@
 		{ field: 'description', label: 'Description' },
 		{ field: 'tags', label: 'Tags' }
 	];
-	const DATE_FORMATS: { value: ImportDateFormat; label: string }[] = [
-		{ value: 'iso', label: 'ISO (YYYY-MM-DD)' },
-		{ value: 'mdy', label: 'US (MM/DD/YYYY)' },
-		{ value: 'dmy', label: 'EU (DD/MM/YYYY)' },
-		{ value: 'epoch', label: 'Unix timestamp' }
-	];
-	const DISTANCE_UNITS: DistanceUnit[] = ['miles', 'kilometers'];
-	const VOLUME_UNITS: VolumeUnit[] = ['gallons_us', 'gallons_uk', 'liters'];
 	const SKIP = "Don't import";
 
 	const examples = $derived(
@@ -129,73 +115,12 @@
 		</p>
 	{/if}
 
-	<div class="flex items-center gap-2">
-		<label for="manual-date-format" class="w-32 shrink-0 text-sm text-muted-foreground">
-			Date format
-		</label>
-		<Select.Root
-			type="single"
-			value={form.manualDateFormat}
-			onValueChange={v => form.setManualDateFormat(v as ImportDateFormat)}
-		>
-			<Select.Trigger id="manual-date-format" class="flex-1">
-				{DATE_FORMATS.find(d => d.value === form.manualDateFormat)?.label ?? form.manualDateFormat}
-			</Select.Trigger>
-			<Select.Content>
-				{#each DATE_FORMATS as d (d.value)}
-					<Select.Item value={d.value} label={d.label}>{d.label}</Select.Item>
-				{/each}
-			</Select.Content>
-		</Select.Root>
-	</div>
-
-	{#if form.manualColumns.mileage}
-		<div class="flex items-center gap-2">
-			<label for="manual-distance-unit" class="w-32 shrink-0 text-sm text-muted-foreground">
-				Odometer unit
-			</label>
-			<Select.Root
-				type="single"
-				value={form.manualDistanceUnit}
-				onValueChange={v => form.setManualDistanceUnit(v as DistanceUnit)}
-			>
-				<Select.Trigger id="manual-distance-unit" class="flex-1" data-testid="map-distance-unit">
-					{getDistanceUnitLabel(form.manualDistanceUnit)}
-				</Select.Trigger>
-				<Select.Content>
-					{#each DISTANCE_UNITS as u (u)}
-						<Select.Item value={u} label={getDistanceUnitLabel(u)}>
-							{getDistanceUnitLabel(u)}
-						</Select.Item>
-					{/each}
-				</Select.Content>
-			</Select.Root>
-		</div>
-	{/if}
-
-	{#if form.manualColumns.volume}
-		<div class="flex items-center gap-2">
-			<label for="manual-volume-unit" class="w-32 shrink-0 text-sm text-muted-foreground">
-				Volume unit
-			</label>
-			<Select.Root
-				type="single"
-				value={form.manualVolumeUnit}
-				onValueChange={v => form.setManualVolumeUnit(v as VolumeUnit)}
-			>
-				<Select.Trigger id="manual-volume-unit" class="flex-1" data-testid="map-volume-unit">
-					{getVolumeUnitLabel(form.manualVolumeUnit)}
-				</Select.Trigger>
-				<Select.Content>
-					{#each VOLUME_UNITS as u (u)}
-						<Select.Item value={u} label={getVolumeUnitLabel(u)}>
-							{getVolumeUnitLabel(u)}
-						</Select.Item>
-					{/each}
-				</Select.Content>
-			</Select.Root>
-		</div>
-	{/if}
+	<ImportFormatChoices
+		{form}
+		idPrefix="manual"
+		showDistance={!!form.manualColumns.mileage}
+		showVolume={!!form.manualColumns.volume}
+	/>
 
 	{#if !form.manualColumns.vehicle}
 		<div class="space-y-1.5">

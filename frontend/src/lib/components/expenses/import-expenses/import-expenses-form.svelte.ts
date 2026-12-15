@@ -6,7 +6,11 @@ import type {
 	Vehicle,
 	VolumeUnit
 } from '#lib/types/index.ts';
-import type { DetectedImportFormat, ImportFormatList } from '#lib/types/import-mapping.ts';
+import type {
+	DetectedImportFormat,
+	ImportFormatChoices,
+	ImportFormatList
+} from '#lib/types/import-mapping.ts';
 import { expenseApi, type ExpenseImportResult } from '#lib/services/expense-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
@@ -137,6 +141,9 @@ export class ImportExpensesForm {
 		this.targetVehicleId = '';
 		this.manualMapping = false;
 		this.manualColumns = {};
+		this.manualDateFormat = 'iso';
+		this.manualDistanceUnit = 'miles';
+		this.manualVolumeUnit = 'gallons_us';
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 		this.fileHeaders = [];
@@ -153,6 +160,7 @@ export class ImportExpensesForm {
 			if (flow !== this.#detectFlow) return;
 			this.detectedPreset = preset;
 			this.unrecognized = !preset;
+			if (preset?.defaults) this.#seedChoicesFromPreset(preset.defaults);
 			if (!preset && headers.length === 0) return;
 			const outcome = detectionOutcome(
 				headers,
@@ -288,5 +296,11 @@ export class ImportExpensesForm {
 		const prefs = this.targetVehicle?.unitPreferences;
 		if (prefs?.distanceUnit) this.manualDistanceUnit = prefs.distanceUnit;
 		if (prefs?.volumeUnit) this.manualVolumeUnit = prefs.volumeUnit;
+	}
+
+	#seedChoicesFromPreset(defaults: ImportFormatChoices) {
+		if (defaults.dateFormat) this.manualDateFormat = defaults.dateFormat;
+		if (defaults.distanceUnit) this.manualDistanceUnit = defaults.distanceUnit;
+		if (defaults.volumeUnit) this.manualVolumeUnit = defaults.volumeUnit;
 	}
 }

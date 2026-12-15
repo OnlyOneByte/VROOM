@@ -1005,6 +1005,7 @@ routes.post(
   (c) => {
     const { sample } = c.req.valid('json');
     const format = detectImportFormat(sample);
+    const defaults = format?.defaults?.(sample);
     return c.json({
       success: true,
       data: format
@@ -1012,6 +1013,7 @@ routes.post(
             id: format.id,
             label: format.label,
             ...(format.vehicleColumn && { vehicleColumn: format.vehicleColumn }),
+            ...(defaults && { defaults }),
           }
         : null,
     });
