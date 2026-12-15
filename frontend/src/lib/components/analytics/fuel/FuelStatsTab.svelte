@@ -3,21 +3,18 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { onMount } from 'svelte';
 	import {
+		ArrowRight,
 		LoaderCircle,
 		Fuel,
-		Droplet,
 		Gauge,
 		DollarSign,
-		Navigation,
 		TrendingUp,
-		TrendingDown,
-		BatteryCharging,
-		Plug,
-		Zap
+		TrendingDown
 	} from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
+	import * as Table from '#lib/components/ui/table/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import { routes } from '#lib/routes.ts';
 	import { gotoWithQuery } from '#lib/utils/navigation.ts';
@@ -26,8 +23,7 @@
 	import type {
 		AnalyticsQueryCoverage,
 		FuelStatsResponse,
-		FuelAdvancedResponse,
-		PeriodCounts
+		FuelAdvancedResponse
 	} from '#lib/types/index.ts';
 	import { formatCurrency, formatNumber, formatNumberUpTo } from '#lib/utils/formatters.ts';
 	import {
@@ -56,6 +52,7 @@
 		vehicleColors: vehicleColorsProp,
 		filterLabel,
 		onClearFilters,
+		onCompareCars,
 		previousPeriodLabel = 'vs the 12 months before',
 		dateRange,
 		vehicleIds,
@@ -69,6 +66,7 @@
 		vehicleColors?: Record<string, string>;
 		filterLabel?: string;
 		onClearFilters?: () => void;
+		onCompareCars?: () => void;
 		previousPeriodLabel?: string;
 		dateRange?: AnalyticsDateRange;
 		vehicleIds?: string[];
@@ -113,11 +111,6 @@
 		!!fuelStats && (fuelStats.fillups.currentYear > 0 || fuelStats.fillups.previousYear > 0)
 	);
 	let showGasCards = $derived(hasGasData || !hasChargeData);
-	let perVisitCost = $derived(
-		showGasCards
-			? (fuelStats?.averageCost.perFillup ?? null)
-			: (charging?.averageCost.perSession ?? null)
-	);
 
 	function spreadTone(best: number | null, worst: number | null, tone: string): string {
 		if (best == null || worst == null) return 'text-foreground';
@@ -193,6 +186,136 @@
 		}
 	]);
 
+	interface PeriodRow {
+		label: string;
+		current: number | null;
+		previous: number | null;
+		decimals: number;
+	}
+
+	interface DetailFact {
+		label: string;
+		value: string;
+		tone?: string;
+	}
+
+	function amount(value: number | null, unit = '', decimals = 1): string {
+		return value != null ? `${formatNumber(value, decimals)}${unit && ` ${unit}`}` : 'N/A';
+	}
+
+	function money(value: number | null | undefined, decimals?: number): string {
+		return value != null ? formatCurrency(value, undefined, decimals) : 'N/A';
+	}
+
+	let periodRows = $derived.by((): PeriodRow[] => {
+		if (!fuelStats) return [];
+		const rows: PeriodRow[] = [];
+		if (showGasCards) {
+			const { fillups, volume, fuelConsumption, previous } = fuelStats;
+			rows.push(
+				{
+					label: 'Fill-ups',
+					current: fillups.currentYear,
+					previous: fillups.previousYear,
+					decimals: 0
+				},
+				{
+					label: volLabelLong,
+					current: volume.currentYear,
+					previous: volume.previousYear,
+					decimals: 1
+				},
+				{
+					label: `Average ${effLabel}`,
+					current: fuelConsumption.avgEfficiency,
+					previous: previous?.avgEfficiency ?? null,
+					decimals: 1
+				}
+			);
+		}
+		if (charging && hasChargeData) {
+			const { sessions, energy, efficiency } = charging;
+			rows.push(
+				{
+					label: 'Charging sessions',
+					current: sessions.currentYear,
+					previous: sessions.previousYear,
+					decimals: 0
+				},
+				{
+					label: `Energy (${chargeLabel})`,
+					current: energy.currentYear,
+					previous: energy.previousYear,
+					decimals: 1
+				},
+				{
+					label: `Average ${electricEffLabel}`,
+					current: efficiency.avgEfficiency,
+					previous: fuelStats.previous?.chargeAvgEfficiency ?? null,
+					decimals: 1
+				}
+			);
+		}
+		return rows;
+	});
+
+	function spread(label: string, best: number | null, worst: number | null): DetailFact[] {
+		return [
+			{
+				label: `Best ${label}`,
+				value: amount(best),
+				tone: spreadTone(best, worst, 'text-chart-2')
+			},
+			{
+				label: `Worst ${label}`,
+				value: amount(worst),
+				tone: spreadTone(best, worst, 'text-destructive')
+			}
+		];
+	}
+
+	let detailFacts = $derived.by((): DetailFact[] => {
+		if (!fuelStats) return [];
+		const { fuelConsumption, fillupDetails, averageCost, distance } = fuelStats;
+		const facts: DetailFact[] = [];
+		if (showGasCards) {
+			facts.push(
+				...spread(effLabel, fuelConsumption.bestEfficiency, fuelConsumption.worstEfficiency),
+				{ label: 'Average fill-up', value: amount(fillupDetails.avgVolume, volLabelShort) },
+				{ label: 'Smallest fill-up', value: amount(fillupDetails.minVolume, volLabelShort) },
+				{ label: 'Largest fill-up', value: amount(fillupDetails.maxVolume, volLabelShort) },
+				{ label: 'Cost per fill-up', value: money(averageCost.perFillup) }
+			);
+		}
+		if (charging && hasChargeData) {
+			const { efficiency, sessionDetails, averageCost: chargeCost } = charging;
+			facts.push(
+				...spread(electricEffLabel, efficiency.bestEfficiency, efficiency.worstEfficiency),
+				{ label: 'Average session', value: amount(sessionDetails.avgEnergy, chargeLabel) },
+				{ label: 'Smallest session', value: amount(sessionDetails.minEnergy, chargeLabel) },
+				{ label: 'Largest session', value: amount(sessionDetails.maxEnergy, chargeLabel) },
+				{ label: `Cost per ${chargeLabel}`, value: money(chargeCost.perEnergyUnit, 3) },
+				{ label: 'Cost per session', value: money(chargeCost.perSession) }
+			);
+		}
+		facts.push(
+			{ label: `Best ${costPerDistLabel}`, value: money(averageCost.bestCostPerDistance) },
+			{ label: `Worst ${costPerDistLabel}`, value: money(averageCost.worstCostPerDistance) }
+		);
+		if (averageCost.avgCostPerDay != null) {
+			facts.push({ label: 'Cost per day', value: money(averageCost.avgCostPerDay) });
+		}
+		facts.push(
+			{
+				label: 'Distance with VROOM',
+				value: `${formatNumberUpTo(distance.totalDistance, 1)} ${distLabelShort}`
+			},
+			{ label: 'Distance per day', value: amount(distance.avgPerDay, distLabelShort) },
+			{ label: 'Distance per month', value: amount(distance.avgPerMonth, distLabelShort, 0) }
+		);
+		return facts;
+	});
+
 	let hasFuelData = $derived(
 		!!fuelStats &&
 			(fuelStats.fillups.currentYear > 0 ||
@@ -267,51 +390,6 @@
 			{change > 0 ? '+' : ''}{change}%
 		</span>
 	{/if}
-{/snippet}
-
-{#snippet periodCard(title: string, Icon: typeof Fuel, counts: PeriodCounts, decimals: number)}
-	<Card.Root>
-		<Card.Content class="p-6">
-			<div class="mb-4 flex items-center gap-2">
-				<Icon class="h-5 w-5 text-muted-foreground" />
-				<h4 class="font-semibold text-foreground">{title}</h4>
-			</div>
-
-			<div class="space-y-3 border-b pb-3">
-				<div class="flex items-baseline justify-between">
-					<span class="text-xs text-muted-foreground">This period</span>
-					<span class="text-2xl font-bold">{formatNumber(counts.currentYear, decimals)}</span>
-				</div>
-				{#if counts.previousYear > 0}
-					<div class="flex items-center justify-between">
-						<span class="text-xs text-muted-foreground">Last period</span>
-						<div class="flex items-center gap-2">
-							<span class="text-sm text-muted-foreground">
-								{formatNumber(counts.previousYear, decimals)}
-							</span>
-							{@render changeBadge(counts.currentYear, counts.previousYear)}
-						</div>
-					</div>
-				{/if}
-			</div>
-
-			<div class="space-y-3 pt-3">
-				<div class="flex items-baseline justify-between">
-					<span class="text-xs text-muted-foreground">This month</span>
-					<span class="text-2xl font-bold">{formatNumber(counts.currentMonth, decimals)}</span>
-				</div>
-				<div class="flex items-center justify-between">
-					<span class="text-xs text-muted-foreground">Last month</span>
-					<div class="flex items-center gap-2">
-						<span class="text-sm text-muted-foreground">
-							{formatNumber(counts.previousMonth, decimals)}
-						</span>
-						{@render changeBadge(counts.currentMonth, counts.previousMonth)}
-					</div>
-				</div>
-			</div>
-		</Card.Content>
-	</Card.Root>
 {/snippet}
 
 {#if !isLoading && !error && !checkingFuelHistory}
@@ -400,7 +478,7 @@
 		/>
 		<ChartGroup
 			title="More detail"
-			description="Spending tiles, price and cost charts, fill-up details, patterns and comparisons"
+			description="Spending tiles, price and cost charts, fill-up details and patterns"
 		>
 			<div class="space-y-6">
 				<StatCardGrid items={summaryItems} columns={3} />
@@ -415,318 +493,81 @@
 
 				<ChartGroup
 					level={3}
+					collapsed
 					title="Fill-up details"
-					description="Counts, volume, efficiency, cost and distance for the last 12 months"
+					description="Counts, volume, efficiency, cost and distance against the period before"
 				>
-					<div class="space-y-6">
-						{#if showGasCards}
-							<div class="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-3">
-								{@render periodCard('Fill-ups', Fuel, fuelStats.fillups, 0)}
-								{@render periodCard(volLabelLong, Droplet, fuelStats.volume, 1)}
-
-								<Card.Root>
-									<Card.Content class="p-6">
-										<div class="mb-4 flex items-center gap-2">
-											<Gauge class="h-5 w-5 text-muted-foreground" />
-											<h4 class="font-semibold text-foreground">Fuel consumption</h4>
-										</div>
-
-										<div class="border-b pb-3 text-center">
-											<span class="text-xs text-muted-foreground">
-												Average {effLabel}
-											</span>
-											<p class="text-3xl font-bold">
-												{fuelStats.fuelConsumption.avgEfficiency != null
-													? formatNumber(fuelStats.fuelConsumption.avgEfficiency, 1)
-													: 'N/A'}
-											</p>
-										</div>
-
-										<div class="grid grid-cols-2 gap-4 pt-3">
-											<div class="text-center">
-												<span class="text-xs text-muted-foreground">
-													Best {effLabel}
-												</span>
-												<p
-													class="text-xl font-bold {spreadTone(
-														fuelStats.fuelConsumption.bestEfficiency,
-														fuelStats.fuelConsumption.worstEfficiency,
-														'text-chart-2'
-													)}"
+					<Card.Root class="py-0">
+						<Card.Content class="space-y-6 p-4 sm:p-6">
+							<section class="space-y-2" aria-labelledby="fuel-period-heading">
+								<h4 id="fuel-period-heading" class="font-semibold text-foreground">
+									Compared with the period before
+								</h4>
+								<Table.Root aria-labelledby="fuel-period-heading">
+									<Table.Header>
+										<Table.Row>
+											<Table.Head scope="col" class="text-muted-foreground">Metric</Table.Head>
+											<Table.Head scope="col" class="text-right text-muted-foreground">
+												This period
+											</Table.Head>
+											<Table.Head scope="col" class="text-right text-muted-foreground">
+												Last period
+											</Table.Head>
+											<Table.Head scope="col" class="text-right text-muted-foreground">
+												Change
+											</Table.Head>
+										</Table.Row>
+									</Table.Header>
+									<Table.Body>
+										{#each periodRows as row (row.label)}
+											<Table.Row>
+												<Table.Head
+													scope="row"
+													class="font-normal whitespace-normal text-foreground"
 												>
-													{fuelStats.fuelConsumption.bestEfficiency != null
-														? formatNumber(fuelStats.fuelConsumption.bestEfficiency, 1)
-														: 'N/A'}
-												</p>
-											</div>
-											<div class="text-center">
-												<span class="text-xs text-muted-foreground">
-													Worst {effLabel}
-												</span>
-												<p
-													class="text-xl font-bold {spreadTone(
-														fuelStats.fuelConsumption.bestEfficiency,
-														fuelStats.fuelConsumption.worstEfficiency,
-														'text-destructive'
-													)}"
-												>
-													{fuelStats.fuelConsumption.worstEfficiency != null
-														? formatNumber(fuelStats.fuelConsumption.worstEfficiency, 1)
-														: 'N/A'}
-												</p>
-											</div>
+													{row.label}
+												</Table.Head>
+												<Table.Cell class="text-right font-semibold tabular-nums">
+													{amount(row.current, '', row.decimals)}
+												</Table.Cell>
+												<Table.Cell class="text-right tabular-nums text-muted-foreground">
+													{amount(row.previous, '', row.decimals)}
+												</Table.Cell>
+												<Table.Cell class="text-right">
+													{#if row.current != null && row.previous != null && pctChange(row.current, row.previous) != null}
+														{@render changeBadge(row.current, row.previous)}
+													{:else}
+														<span aria-hidden="true" class="text-muted-foreground">–</span>
+														<span class="sr-only">No comparison</span>
+													{/if}
+												</Table.Cell>
+											</Table.Row>
+										{/each}
+									</Table.Body>
+								</Table.Root>
+							</section>
+
+							<section class="space-y-2" aria-labelledby="fuel-facts-heading">
+								<h4 id="fuel-facts-heading" class="font-semibold text-foreground">
+									Averages and ranges
+								</h4>
+								<dl class="grid grid-cols-1 gap-x-8 lg:grid-cols-2">
+									{#each detailFacts as fact (fact.label)}
+										<div class="flex items-baseline justify-between gap-4 border-b py-2 text-sm">
+											<dt class="text-muted-foreground">{fact.label}</dt>
+											<dd class="font-semibold tabular-nums {fact.tone ?? ''}">{fact.value}</dd>
 										</div>
-									</Card.Content>
-								</Card.Root>
-							</div>
-						{/if}
-
-						{#if charging && hasChargeData}
-							<div class="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-6 xl:grid-cols-4">
-								{@render periodCard('Charging sessions', BatteryCharging, charging.sessions, 0)}
-								{@render periodCard(`Energy (${chargeLabel})`, Zap, charging.energy, 1)}
-
-								<Card.Root>
-									<Card.Content class="p-6">
-										<div class="mb-4 flex items-center gap-2">
-											<Gauge class="h-5 w-5 text-muted-foreground" />
-											<h4 class="font-semibold text-foreground">Charging efficiency</h4>
-										</div>
-
-										<div class="border-b pb-3 text-center">
-											<span class="text-xs text-muted-foreground">
-												Average {electricEffLabel}
-											</span>
-											<p class="text-3xl font-bold">
-												{charging.efficiency.avgEfficiency != null
-													? formatNumber(charging.efficiency.avgEfficiency, 1)
-													: 'N/A'}
-											</p>
-										</div>
-
-										<div class="grid grid-cols-2 gap-4 pt-3">
-											<div class="text-center">
-												<span class="text-xs text-muted-foreground">
-													Best {electricEffLabel}
-												</span>
-												<p
-													class="text-xl font-bold {spreadTone(
-														charging.efficiency.bestEfficiency,
-														charging.efficiency.worstEfficiency,
-														'text-chart-2'
-													)}"
-												>
-													{charging.efficiency.bestEfficiency != null
-														? formatNumber(charging.efficiency.bestEfficiency, 1)
-														: 'N/A'}
-												</p>
-											</div>
-											<div class="text-center">
-												<span class="text-xs text-muted-foreground">
-													Worst {electricEffLabel}
-												</span>
-												<p
-													class="text-xl font-bold {spreadTone(
-														charging.efficiency.bestEfficiency,
-														charging.efficiency.worstEfficiency,
-														'text-destructive'
-													)}"
-												>
-													{charging.efficiency.worstEfficiency != null
-														? formatNumber(charging.efficiency.worstEfficiency, 1)
-														: 'N/A'}
-												</p>
-											</div>
-										</div>
-									</Card.Content>
-								</Card.Root>
-
-								<Card.Root>
-									<Card.Content class="p-6">
-										<div class="mb-4 flex items-center gap-2">
-											<Plug class="h-5 w-5 text-muted-foreground" />
-											<h4 class="font-semibold text-foreground">Charging details</h4>
-										</div>
-
-										<div class="border-b pb-4 text-center">
-											<span class="text-xs text-muted-foreground"> Average session </span>
-											<p class="text-3xl font-bold">
-												{charging.sessionDetails.avgEnergy != null
-													? formatNumber(charging.sessionDetails.avgEnergy, 1) + ' ' + chargeLabel
-													: 'N/A'}
-											</p>
-										</div>
-
-										<div class="space-y-2 pt-3">
-											<div class="flex items-center justify-between text-sm">
-												<span class="text-muted-foreground">Min session</span>
-												<span class="font-semibold">
-													{charging.sessionDetails.minEnergy != null
-														? formatNumber(charging.sessionDetails.minEnergy, 1) + ' ' + chargeLabel
-														: 'N/A'}
-												</span>
-											</div>
-											<div class="flex items-center justify-between text-sm">
-												<span class="text-muted-foreground">Max session</span>
-												<span class="font-semibold">
-													{charging.sessionDetails.maxEnergy != null
-														? formatNumber(charging.sessionDetails.maxEnergy, 1) + ' ' + chargeLabel
-														: 'N/A'}
-												</span>
-											</div>
-											<div class="flex items-center justify-between text-sm">
-												<span class="text-muted-foreground">Cost per {chargeLabel}</span>
-												<span class="font-semibold">
-													{charging.averageCost.perEnergyUnit != null
-														? formatCurrency(charging.averageCost.perEnergyUnit, undefined, 3)
-														: 'N/A'}
-												</span>
-											</div>
-											<div class="flex items-center justify-between text-sm">
-												<span class="text-muted-foreground">Cost per session</span>
-												<span class="font-semibold">
-													{charging.averageCost.perSession != null
-														? formatCurrency(charging.averageCost.perSession)
-														: 'N/A'}
-												</span>
-											</div>
-										</div>
-									</Card.Content>
-								</Card.Root>
-							</div>
-						{/if}
-
-						<div class="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-3">
-							{#if showGasCards}
-								<Card.Root>
-									<Card.Content class="p-6">
-										<div class="mb-4 flex items-center gap-2">
-											<Droplet class="h-5 w-5 text-muted-foreground" />
-											<h4 class="font-semibold text-foreground">Fill-up details</h4>
-										</div>
-
-										<div class="border-b pb-4 text-center">
-											<span class="text-xs text-muted-foreground"> Average fill-up </span>
-											<p class="text-3xl font-bold">
-												{fuelStats.fillupDetails.avgVolume != null
-													? formatNumber(fuelStats.fillupDetails.avgVolume, 1) + ' ' + volLabelShort
-													: 'N/A'}
-											</p>
-										</div>
-
-										<div class="space-y-2 pt-3">
-											<div class="flex items-center justify-between text-sm">
-												<span class="text-muted-foreground">Min fill-up</span>
-												<span class="font-semibold">
-													{fuelStats.fillupDetails.minVolume != null
-														? formatNumber(fuelStats.fillupDetails.minVolume, 1) +
-															' ' +
-															volLabelShort
-														: 'N/A'}
-												</span>
-											</div>
-											<div class="flex items-center justify-between text-sm">
-												<span class="text-muted-foreground">Max fill-up</span>
-												<span class="font-semibold">
-													{fuelStats.fillupDetails.maxVolume != null
-														? formatNumber(fuelStats.fillupDetails.maxVolume, 1) +
-															' ' +
-															volLabelShort
-														: 'N/A'}
-												</span>
-											</div>
-										</div>
-									</Card.Content>
-								</Card.Root>
-							{/if}
-
-							<Card.Root>
-								<Card.Content class="p-6">
-									<div class="mb-4 flex items-center gap-2">
-										<DollarSign class="h-5 w-5 text-muted-foreground" />
-										<h4 class="font-semibold text-foreground">Average cost</h4>
-									</div>
-
-									<div class="border-b pb-4 text-center">
-										<span class="text-xs text-muted-foreground">
-											{showGasCards ? 'Per fill-up' : 'Per session'}
-										</span>
-										<p class="text-3xl font-bold">
-											{perVisitCost != null ? formatCurrency(perVisitCost) : 'N/A'}
-										</p>
-									</div>
-
-									<div class="space-y-2 pt-3">
-										<div class="flex items-center justify-between text-sm">
-											<span class="text-muted-foreground">Best {costPerDistLabel}</span>
-											<span class="font-semibold">
-												{fuelStats.averageCost.bestCostPerDistance != null
-													? formatCurrency(fuelStats.averageCost.bestCostPerDistance)
-													: 'N/A'}
-											</span>
-										</div>
-										<div class="flex items-center justify-between text-sm">
-											<span class="text-muted-foreground">Worst {costPerDistLabel}</span>
-											<span class="font-semibold">
-												{fuelStats.averageCost.worstCostPerDistance != null
-													? formatCurrency(fuelStats.averageCost.worstCostPerDistance)
-													: 'N/A'}
-											</span>
-										</div>
-										{#if fuelStats.averageCost.avgCostPerDay != null}
-											<div class="flex items-center justify-between text-sm">
-												<span class="text-muted-foreground">Avg cost/day</span>
-												<span class="font-semibold">
-													{formatCurrency(fuelStats.averageCost.avgCostPerDay)}
-												</span>
-											</div>
-										{/if}
-									</div>
-								</Card.Content>
-							</Card.Root>
-
-							<Card.Root>
-								<Card.Content class="p-6">
-									<div class="mb-4 flex items-center gap-2">
-										<Navigation class="h-5 w-5 text-muted-foreground" />
-										<h4 class="font-semibold text-foreground">Distance with VROOM</h4>
-									</div>
-
-									<div class="border-b pb-4 text-center">
-										<span class="text-xs text-muted-foreground"> Total distance </span>
-										<p class="text-3xl font-bold">
-											{formatNumberUpTo(fuelStats.distance.totalDistance, 1)}
-											{distLabelShort}
-										</p>
-									</div>
-
-									<div class="space-y-2 pt-3">
-										<div class="flex items-center justify-between text-sm">
-											<span class="text-muted-foreground">Avg/day</span>
-											<span class="font-semibold">
-												{fuelStats.distance.avgPerDay != null
-													? formatNumber(fuelStats.distance.avgPerDay, 1) + ' ' + distLabelShort
-													: 'N/A'}
-											</span>
-										</div>
-										<div class="flex items-center justify-between text-sm">
-											<span class="text-muted-foreground">Avg/month</span>
-											<span class="font-semibold">
-												{fuelStats.distance.avgPerMonth != null
-													? formatNumber(fuelStats.distance.avgPerMonth, 0) + ' ' + distLabelShort
-													: 'N/A'}
-											</span>
-										</div>
-									</div>
-								</Card.Content>
-							</Card.Root>
-						</div>
-					</div>
+									{/each}
+								</dl>
+							</section>
+						</Card.Content>
+					</Card.Root>
 				</ChartGroup>
 
 				{#if showGasCards || fuelAdvanced}
 					<ChartGroup
 						level={3}
+						collapsed
 						title="Patterns"
 						description="When you fill up: by day of the week, by season and how often"
 					>
@@ -739,29 +580,18 @@
 								group="patterns"
 							/>
 							{#if fuelAdvanced}
-								<AdvancedCharts {fuelAdvanced} {vehicleColors} group="patterns" />
+								<AdvancedCharts {fuelAdvanced} />
 							{/if}
 						</div>
 					</ChartGroup>
 				{/if}
 
-				<ChartGroup
-					level={3}
-					title="Comparisons"
-					description="Your vehicles side by side: cost per distance, odometer, performance and spending"
-				>
-					<div class="space-y-4 md:space-y-6">
-						<FuelCharts
-							{fuelStats}
-							showGasCharts={showGasCards}
-							{vehicleColors}
-							group="comparisons"
-						/>
-						{#if fuelAdvanced}
-							<AdvancedCharts {fuelAdvanced} {vehicleColors} group="comparisons" />
-						{/if}
-					</div>
-				</ChartGroup>
+				{#if onCompareCars && Object.keys(vehicleColors).length > 1}
+					<Button variant="link" class="h-10 px-0" onclick={onCompareCars}>
+						Compare cars in Cross-vehicle
+						<ArrowRight class="h-4 w-4" aria-hidden="true" />
+					</Button>
+				{/if}
 			</div>
 		</ChartGroup>
 	</div>
