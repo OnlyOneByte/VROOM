@@ -79,29 +79,8 @@ const mockFuelAdvanced: FuelAdvancedResponse = {
 		}
 	],
 	seasonalEfficiency: [{ season: 'Winter', avgEfficiency: 26.0, fillupCount: 12 }],
-	vehicleRadar: [
-		{
-			vehicleId: 'v1',
-			vehicleName: 'Civic',
-			fuelEfficiency: 80,
-			maintenanceCost: 60,
-			reliability: 90,
-			annualCost: 70,
-			mileage: 75
-		}
-	],
+	vehicleRadar: [{ vehicleId: 'v1', vehicleName: 'Civic', fuelEfficiencyValue: 31.2 }],
 	dayOfWeekPatterns: [{ day: 'Monday', fillupCount: 8, avgCost: 44.0, avgVolume: 12.0 }],
-	monthlyCostHeatmap: [
-		{
-			month: '2024-01',
-			fuel: 200,
-			maintenance: 50,
-			financial: 300,
-			regulatory: 25,
-			enhancement: 0,
-			misc: 10
-		}
-	],
 	fillupIntervals: [{ intervalLabel: '5-7 days', count: 15 }]
 };
 

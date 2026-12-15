@@ -49,7 +49,6 @@ const advanced = {
 	seasonalEfficiency: [],
 	vehicleRadar: [],
 	dayOfWeekPatterns: [],
-	monthlyCostHeatmap: [],
 	fillupIntervals: []
 } as unknown as FuelAdvancedResponse;
 

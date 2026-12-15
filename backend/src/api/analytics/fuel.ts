@@ -11,11 +11,9 @@ import {
   buildFillupIntervals,
   buildGasPriceHistory,
   buildMaintenanceTimeline,
-  buildMonthlyCostHeatmap,
   buildTotalsByVehicle,
   buildVehicleRadar,
   type Calendar,
-  type CategoryAmounts,
   type ChargerTypeTotals,
   calendarParts,
   computeAverageCosts,
@@ -211,12 +209,7 @@ export interface FuelAdvancedData {
   vehicleRadar: Array<{
     vehicleId: string;
     vehicleName: string;
-    fuelEfficiency: number | null;
     fuelEfficiencyValue: number | null;
-    maintenanceCost: number;
-    reliability: number;
-    annualCost: number;
-    mileage: number;
   }>;
   dayOfWeekPatterns: Array<{
     day: string;
@@ -224,7 +217,6 @@ export interface FuelAdvancedData {
     avgCost: number;
     avgVolume: number;
   }>;
-  monthlyCostHeatmap: Array<{ month: string } & CategoryAmounts>;
   fillupIntervals: Array<{ intervalLabel: string; count: number }>;
 }
 function allVehiclesMatchUnits(
@@ -673,9 +665,8 @@ export function buildFuelAdvancedFromData(
   return {
     maintenanceTimeline: buildMaintenanceTimeline(maintenanceRows, new Date(), vehicleNameMap),
     seasonalEfficiency: buildSeasonalEfficiency(fuelRowsByVehicle, convert),
-    vehicleRadar: buildVehicleRadar(allExpenses, fuelRowsByVehicle, vehicleNameMap, convert),
+    vehicleRadar: buildVehicleRadar(fuelRowsByVehicle, vehicleNameMap, convert),
     dayOfWeekPatterns: buildDayOfWeekPatterns(fuelRows, convert),
-    monthlyCostHeatmap: buildMonthlyCostHeatmap(allExpenses, convert.calendar),
     fillupIntervals: buildFillupIntervals(fuelRows),
   };
 }

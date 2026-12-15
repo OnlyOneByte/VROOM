@@ -151,12 +151,7 @@ export interface FuelAdvancedResponse {
 	vehicleRadar: Array<{
 		vehicleId: string;
 		vehicleName: string;
-		fuelEfficiency: number | null;
-		fuelEfficiencyValue?: number | null;
-		maintenanceCost: number;
-		reliability: number;
-		annualCost: number;
-		mileage: number;
+		fuelEfficiencyValue: number | null;
 	}>;
 	dayOfWeekPatterns: Array<{
 		day: string;
@@ -164,7 +159,6 @@ export interface FuelAdvancedResponse {
 		avgCost: number;
 		avgVolume: number;
 	}>;
-	monthlyCostHeatmap: Array<{ month: string } & Record<ExpenseCategory, number>>;
 	fillupIntervals: Array<{
 		intervalLabel: string;
 		count: number;

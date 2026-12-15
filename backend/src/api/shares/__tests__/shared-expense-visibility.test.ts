@@ -116,16 +116,17 @@ describe('expenses of a shared car follow the share settings everywhere', () => 
 });
 
 describe('other views of a shared car follow the same settings', () => {
-  test('the fuel-advanced cost breakdown leaves out what the share hides', async () => {
+  test('the fuel-advanced view leaves out what the share hides', async () => {
     const res = await viewer.request(
       'GET',
       `/api/v1/analytics/fuel-advanced?vehicleId=${CAR}&startDate=1704067200&endDate=1735603200`
     );
     expect(res.status).toBe(200);
-    const body = await json<DataEnvelope<{ monthlyCostHeatmap: Record<string, unknown>[] }>>(res);
-    const months = body.data.monthlyCostHeatmap;
-    expect(months.some((row) => row.maintenance === 80)).toBe(true);
-    expect(months.every((row) => !row.financial)).toBe(true);
+    const text = await res.text();
+    const body = JSON.parse(text) as DataEnvelope<{ maintenanceTimeline: unknown[] }>;
+    expect(body.data.maintenanceTimeline).toHaveLength(1);
+    expect(text).not.toContain('Paperwork fee');
+    expect(text).not.toContain('Loan payment');
   });
 
   test("a reminder's expenses leave out what the share hides", async () => {

@@ -19,8 +19,6 @@ import { NATIVE_SCALE, type UnitScale } from './unit-conversions';
 
 export const MAX_REASONABLE_MILES_BETWEEN_FILLUPS = 1000;
 const EPOCH_MILLISECONDS_THRESHOLD = 1e12;
-const MIN_VEHICLE_SCORE = 10;
-const MAX_VEHICLE_SCORE = 100;
 
 export const DAY_NAMES = [
   'Sunday',
@@ -46,12 +44,6 @@ export const SEASON_MAP: Record<number, string> = {
   10: 'Fall',
   11: 'Winter',
 };
-
-export type CategoryAmounts = Record<ExpenseCategory, number>;
-
-function emptyCategoryAmounts(): CategoryAmounts {
-  return Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c, 0])) as CategoryAmounts;
-}
 
 function knownCategory(category: string): ExpenseCategory {
   return (EXPENSE_CATEGORIES as readonly string[]).includes(category)
@@ -138,14 +130,6 @@ export interface GeneralExpenseRow {
   volume: number | null;
   fuelType: string | null;
   missedFillup: boolean;
-}
-
-interface VehicleMetrics {
-  fuelEfficiency: number | null;
-  maintenanceCost: number;
-  maintenanceCount: number;
-  annualCost: number;
-  totalMileage: number;
 }
 
 const NATIVE_UNITS: RadarUnitConverters = {
@@ -688,37 +672,18 @@ export function buildMaintenanceTimeline(
   return timeline.sort((a, b) => a.daysRemaining - b.daysRemaining).slice(0, 50);
 }
 
-function normalizeScore(value: number, min: number, max: number, invert: boolean): number {
-  if (max === min) return 50;
-  const ratio = (value - min) / (max - min);
-  const score = invert ? 1 - ratio : ratio;
-  const scaled = MIN_VEHICLE_SCORE + score * (MAX_VEHICLE_SCORE - MIN_VEHICLE_SCORE);
-  return Math.max(MIN_VEHICLE_SCORE, Math.min(MAX_VEHICLE_SCORE, Math.round(scaled)));
+export interface RadarUnitConverters {
+  efficiency: (value: number, vehicleId: string) => number;
+  distance: (value: number, vehicleId: string) => number;
+  scale?: (vehicleId: string) => UnitScale;
+  calendar?: Calendar;
 }
 
-function accumulateExpenseMetrics(
-  allExpenses: GeneralExpenseRow[],
-  metrics: Map<string, VehicleMetrics>
-): void {
-  for (const row of allExpenses) {
-    const m = metrics.get(row.vehicleId);
-    if (!m) continue;
-    m.annualCost += row.expenseAmount;
-    if (row.category === 'maintenance') {
-      m.maintenanceCost += row.expenseAmount;
-      m.maintenanceCount++;
-    }
-    if (row.mileage != null && row.mileage > m.totalMileage) {
-      m.totalMileage = row.mileage;
-    }
-  }
-}
-
-function computePerVehicleFuelEfficiency(
+export function buildVehicleRadar(
   fuelRows: FuelExpenseRow[],
-  metrics: Map<string, VehicleMetrics>,
+  vehicleNameMap: Map<string, string>,
   convert?: RadarUnitConverters
-): void {
+): Array<{ vehicleId: string; vehicleName: string; fuelEfficiencyValue: number | null }> {
   const totals = new Map<string, { miles: number; volume: number }>();
   for (const [current, previous] of sameEnergyPairs(fuelRows)) {
     const point = gasEfficiencyPoint(current, previous, scaleOf(convert, current.vehicleId));
@@ -728,123 +693,16 @@ function computePerVehicleFuelEfficiency(
     entry.volume += current.volume as number;
     totals.set(current.vehicleId, entry);
   }
-  for (const [vId, { miles, volume }] of totals) {
-    const m = metrics.get(vId);
-    if (m) m.fuelEfficiency = miles / volume;
-  }
-}
-
-export interface RadarUnitConverters {
-  efficiency: (value: number, vehicleId: string) => number;
-  distance: (value: number, vehicleId: string) => number;
-  scale?: (vehicleId: string) => UnitScale;
-  calendar?: Calendar;
-}
-
-export function buildVehicleRadar(
-  allExpenses: GeneralExpenseRow[],
-  fuelRows: FuelExpenseRow[],
-  vehicleNameMap: Map<string, string>,
-  convert?: RadarUnitConverters
-): Array<{
-  vehicleId: string;
-  vehicleName: string;
-  fuelEfficiency: number | null;
-  fuelEfficiencyValue: number | null;
-  maintenanceCost: number;
-  reliability: number;
-  annualCost: number;
-  mileage: number;
-}> {
-  const vehicleIds = [...vehicleNameMap.keys()];
-  if (vehicleIds.length === 0) return [];
-
-  const metrics = new Map<string, VehicleMetrics>();
-  for (const vId of vehicleIds) {
-    metrics.set(vId, {
-      fuelEfficiency: null,
-      maintenanceCost: 0,
-      maintenanceCount: 0,
-      annualCost: 0,
-      totalMileage: 0,
-    });
-  }
-
-  accumulateExpenseMetrics(allExpenses, metrics);
-  computePerVehicleFuelEfficiency(fuelRows, metrics, convert);
-
-  if (convert) {
-    for (const [vId, m] of metrics) {
-      if (m.fuelEfficiency != null) m.fuelEfficiency = convert.efficiency(m.fuelEfficiency, vId);
-      if (m.totalMileage > 0) m.totalMileage = convert.distance(m.totalMileage, vId);
-    }
-  }
-
-  const raw = vehicleIds.map((vId) => {
-    const m = metrics.get(vId);
-    return (
-      m ?? {
-        fuelEfficiency: null,
-        maintenanceCost: 0,
-        maintenanceCount: 0,
-        annualCost: 0,
-        totalMileage: 0,
-      }
-    );
-  });
-  const fuelEffVals = raw.flatMap((m) => (m.fuelEfficiency == null ? [] : [m.fuelEfficiency]));
-  const maintCostVals = raw.map((m) => m.maintenanceCost);
-  const reliabilityVals = raw.map((m) => m.maintenanceCount);
-  const annualCostVals = raw.map((m) => m.annualCost);
-  const mileageVals = raw.map((m) => m.totalMileage);
-
-  return vehicleIds.map((vId) => {
-    const m = metrics.get(vId) ?? raw[0];
+  return [...vehicleNameMap].map(([vehicleId, vehicleName]) => {
+    const total = totals.get(vehicleId);
+    const native = total ? total.miles / total.volume : null;
     return {
-      vehicleId: vId,
-      vehicleName: vehicleNameMap.get(vId) ?? 'Unknown',
-      fuelEfficiency:
-        m.fuelEfficiency == null
-          ? null
-          : normalizeScore(m.fuelEfficiency, minOf(fuelEffVals), maxOf(fuelEffVals), false),
-      fuelEfficiencyValue: m.fuelEfficiency,
-      maintenanceCost: normalizeScore(
-        m.maintenanceCost,
-        minOf(maintCostVals),
-        maxOf(maintCostVals),
-        true
-      ),
-      reliability: normalizeScore(
-        m.maintenanceCount,
-        minOf(reliabilityVals),
-        maxOf(reliabilityVals),
-        true
-      ),
-      annualCost: normalizeScore(m.annualCost, minOf(annualCostVals), maxOf(annualCostVals), true),
-      mileage: normalizeScore(m.totalMileage, minOf(mileageVals), maxOf(mileageVals), false),
+      vehicleId,
+      vehicleName,
+      fuelEfficiencyValue:
+        native == null || !convert ? native : convert.efficiency(native, vehicleId),
     };
   });
-}
-
-export function buildMonthlyCostHeatmap(
-  allExpenses: GeneralExpenseRow[],
-  calendar: Calendar = UTC_CALENDAR
-): Array<{ month: string } & CategoryAmounts> {
-  const monthMap = new Map<string, CategoryAmounts>();
-
-  for (const row of allExpenses) {
-    const d = normalizeDate(row.date);
-    if (!d) continue;
-    const key = toMonthKey(d, calendar);
-    const entry = monthMap.get(key) ?? emptyCategoryAmounts();
-    entry[knownCategory(row.category)] += row.expenseAmount;
-    monthMap.set(key, entry);
-  }
-
-  return Array.from(monthMap.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .slice(-24)
-    .map(([month, data]) => ({ month, ...data }));
 }
 
 function accumulateIntervalBuckets(
