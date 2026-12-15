@@ -197,6 +197,26 @@ describe('an odometer reading saved on this device', () => {
 		expect(await data.countUnsyncedItems('user-b')).toBe(0);
 	});
 
+	it('a queued edit or delete of a reading also counts as unsynced, so sign-out asks first', async () => {
+		const { data } = await signIn('user-a');
+		const outbox = await import('#lib/utils/sync/odometer-outbox.ts');
+		const change = {
+			entryId: 'entry-1',
+			vehicleId: 'vehicle-1',
+			expectedUpdatedAt: 'v1',
+			odometer: 45300,
+			recordedAt: '2026-11-10T12:00:00.000Z'
+		};
+		await outbox.queueReadingChange('user-a', { ...change, kind: 'update' });
+		expect(await data.countUnsyncedItems('user-a')).toBe(1);
+
+		await outbox.queueReadingChange('user-a', { ...change, kind: 'delete' });
+		expect(await data.countUnsyncedItems('user-a')).toBe(1);
+
+		await data.clearOfflineQueue('user-a');
+		expect(await data.countUnsyncedItems('user-a')).toBe(0);
+	});
+
 	it('is removed with its photos alongside the unsynced items, and kept when they are kept', async () => {
 		const { storage, data, removeDeviceData } = await signIn('user-a');
 		const outbox = await import('#lib/utils/sync/odometer-outbox.ts');

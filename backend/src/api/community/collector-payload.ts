@@ -1,4 +1,5 @@
 import type { CommunityStat } from '../../db/schema';
+import { VEHICLE_KINDS, VEHICLE_TYPES } from '../../db/types';
 import { ValidationError } from '../../errors';
 import {
   assertSafeOutboundUrl,
@@ -8,7 +9,7 @@ import {
   privateEndpointPolicyFor,
   resolveSafeOutboundTarget,
 } from '../../utils/outbound-url';
-import { COMMUNITY_SCHEMA_VERSION, type CommunityUnit } from './aggregator';
+import { AGE_BAND_LABELS, COMMUNITY_SCHEMA_VERSION, type CommunityUnit } from './aggregator';
 import { COLLECTOR_PROTOCOL_VERSION, type UserBand, userBand } from './collector-protocol';
 
 export const MAX_UPLOAD_BUCKETS = 4000;
@@ -26,15 +27,9 @@ export const PLAUSIBLE: Record<CommunityUnit, [number, number]> = {
   cents_per_year: [0, 1e11],
 };
 
-const UNITS: readonly CommunityUnit[] = [
-  'km_per_l',
-  'km_per_kwh',
-  'cents_per_km',
-  'cents_per_year',
-];
-const VEHICLE_TYPES = new Set(['gas', 'electric', 'hybrid']);
-const VEHICLE_KINDS = new Set(['car', 'motorcycle', 'van', 'truck', 'rv', 'other']);
-const AGE_BANDS = new Set(['0-2', '3-5', '6-9', '10-14', '15+']);
+const UNITS: ReadonlySet<string> = new Set(Object.keys(PLAUSIBLE));
+const SHARED_VEHICLE_TYPES: ReadonlySet<string> = new Set(VEHICLE_TYPES);
+const SHARED_VEHICLE_KINDS: ReadonlySet<string> = new Set(VEHICLE_KINDS);
 const MODEL_RE = /^[a-z0-9]+(?:-[a-z0-9]+){0,7}$/;
 const CURRENCY_RE = /^[A-Z]{3}$/;
 const REGION_RE = /^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$/;
@@ -77,12 +72,12 @@ const year: Part = (value) => {
   const parsed = Number(value);
   return /^\d{4}$/.test(value) && parsed >= 1900 && parsed <= new Date().getUTCFullYear() + 2;
 };
-const type: Part = (value) => VEHICLE_TYPES.has(value);
-const kind: Part = (value) => VEHICLE_KINDS.has(value);
+const type: Part = (value) => SHARED_VEHICLE_TYPES.has(value);
+const kind: Part = (value) => SHARED_VEHICLE_KINDS.has(value);
 const currency: Part = (value) => CURRENCY_RE.test(value);
 const region: Part = (value) => REGION_RE.test(value);
 const optionalRegion: Part = (value) => value === '-' || region(value);
-const age: Part = (value) => AGE_BANDS.has(value);
+const age: Part = (value) => AGE_BAND_LABELS.includes(value);
 
 const METRIC_KEYS: Record<string, { parts: Part[]; units: CommunityUnit[] }> = {
   efficiency: { parts: [model, year, type], units: ['km_per_l', 'km_per_kwh'] },
@@ -92,7 +87,7 @@ const METRIC_KEYS: Record<string, { parts: Part[]; units: CommunityUnit[] }> = {
 };
 
 export function sharableBucketKey(key: string, unit: string): boolean {
-  if (key.length > 160 || !(UNITS as readonly string[]).includes(unit)) return false;
+  if (key.length > 160 || !UNITS.has(unit)) return false;
   const [metric = '', ...rest] = key.split('|');
   const spec = METRIC_KEYS[metric];
   if (!spec?.units.includes(unit as CommunityUnit) || rest.length !== spec.parts.length) {

@@ -37,6 +37,11 @@ const AGE_BANDS: [maxAge: number, band: string][] = [
   [9, '6-9'],
   [14, '10-14'],
 ];
+const OLDEST_AGE_BAND = '15+';
+export const AGE_BAND_LABELS: readonly string[] = [
+  ...AGE_BANDS.map(([, band]) => band),
+  OLDEST_AGE_BAND,
+];
 
 export interface Band {
   lo: number;
@@ -124,7 +129,7 @@ export interface AggregateResult {
 
 export function ageBand(modelYear: number, now: Date): string {
   const age = Math.max(0, now.getUTCFullYear() - modelYear);
-  return AGE_BANDS.find(([maxAge]) => age <= maxAge)?.[1] ?? '15+';
+  return AGE_BANDS.find(([maxAge]) => age <= maxAge)?.[1] ?? OLDEST_AGE_BAND;
 }
 
 function efficiency(vehicle: CommunityVehicle): { unit: CommunityUnit; value: number } | null {

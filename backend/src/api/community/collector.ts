@@ -248,6 +248,7 @@ function abortSolve(keep?: string | null): void {
 async function solve(session: Session, challenge: string): Promise<string> {
   const controller = new AbortController();
   activeSolve = { target: session.state.url, controller };
+  if (communityCollectorTarget() !== session.state.url) controller.abort();
   const timeout = AbortSignal.timeout(settings.registerTimeoutMs);
   try {
     return await solveChallenge(

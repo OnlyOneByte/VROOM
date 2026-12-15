@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash, createPublicKey, verify } from 'node:crypto';
+import { VEHICLE_KINDS, VEHICLE_TYPES } from '../../../db/types';
 import { ValidationError } from '../../../errors';
 import { ALLOW_PRIVATE, BLOCK_PRIVATE } from '../../../utils/outbound-url';
-import { COMMUNITY_SCHEMA_VERSION } from '../aggregator';
+import { AGE_BAND_LABELS, ageBand, COMMUNITY_SCHEMA_VERSION } from '../aggregator';
 import {
   buildSubmission,
   collectorOrigin,
@@ -205,7 +206,30 @@ describe('the weekly submission', () => {
     expect(sharableBucketKey('insurance|USD|US-CA|15+', 'km_per_l')).toBe(false);
     expect(sharableBucketKey('running_cost|gas|boat|USD|-', 'cents_per_km')).toBe(false);
   });
+
+  test('every vehicle type, kind and age band the backend defines is shared', () => {
+    const now = new Date('2026-06-01T00:00:00Z');
+    const bands = new Set(
+      Array.from({ length: 40 }, (_, age) => ageBand(now.getUTCFullYear() - age, now))
+    );
+    expect([...bands]).toEqual([...AGE_BAND_LABELS]);
+    for (const type of VEHICLE_TYPES) {
+      expect(sharableBucketKey(`efficiency|m|2020|${type}`, unitFor(type))).toBe(true);
+      for (const kind of VEHICLE_KINDS) {
+        expect(sharableBucketKey(`running_cost|${type}|${kind}|USD|-`, 'cents_per_km')).toBe(true);
+        for (const band of bands) {
+          const key = `maintenance|${band}|${type}|${kind}|USD`;
+          expect(sharableBucketKey(key, 'cents_per_year')).toBe(true);
+        }
+      }
+    }
+    for (const band of bands) {
+      expect(sharableBucketKey(`insurance|USD|US-CA|${band}`, 'cents_per_year')).toBe(true);
+    }
+  });
 });
+
+const unitFor = (type: string) => (type === 'electric' ? 'km_per_kwh' : 'km_per_l');
 
 const statsFile = (buckets: unknown[], extra: Record<string, unknown> = {}) =>
   JSON.stringify({

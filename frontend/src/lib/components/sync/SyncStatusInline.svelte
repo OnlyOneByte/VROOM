@@ -17,6 +17,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { formatCompactRelativeTime } from '#lib/utils/formatters.ts';
 	import { getSyncStatusInfo } from '#lib/utils/sync/sync-status.ts';
+	import { OUTBOXES, OUTBOX_KINDS } from '#lib/utils/sync/outboxes.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { countParked, countPendingSync } from '#lib/utils/sync/pending-expenses.ts';
 	import { routes } from '#lib/routes.ts';
@@ -109,14 +110,10 @@
 			if (result.failed > 0) {
 				appStore.showError(`${plural(result.failed, 'expense')} couldn't sync. VROOM will retry.`);
 			}
-			if (result.readingsUnsent) {
-				appStore.showError("Odometer changes couldn't sync. VROOM will retry.");
-			}
-			if (result.remindersUnsent) {
-				appStore.showError("Reminder changes couldn't sync. VROOM will retry.");
-			}
-			if (result.vehiclesUnsent) {
-				appStore.showError("Vehicle changes couldn't sync. VROOM will retry.");
+			for (const kind of OUTBOX_KINDS) {
+				if (result[`${kind}Unsent`]) {
+					appStore.showError(`${OUTBOXES[kind].noun} changes couldn't sync. VROOM will retry.`);
+				}
 			}
 			if (result.needsAttention > 0) {
 				appStore.showWarning(
