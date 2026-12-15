@@ -73,9 +73,11 @@ Tailwind's 4px scale is the only spacing scale. Match the neighbours; don't inve
   (`divide-y`, `py-3`), not a card each. A carousel is only for photos.
 - **Order of a screen:** the answer, what needs the user, the breakdown, history, details. Details
   and reference data go behind one disclosure.
-- **Four screens at 375.** A page or tab fits in about four phone screens. Lead with the
-  numbers people come for, then group secondary content behind a disclosure that is closed
-  below `lg` (Analytics → Fuel & Stats uses `ChartGroup`), or move it to its own tab.
+- **Four screens at 375, about three at 1280.** A page or tab fits in about four phone screens
+  and about three desktop screens. Lead with the numbers people come for, then group secondary
+  content behind a disclosure that is closed below `lg` (Analytics → Fuel & charging uses
+  `ChartGroup`), or move it to its own tab. A group nested in another stays closed at every
+  width (`collapsed`). Don't repeat another tab's charts; link to that tab instead.
 
 ## Typography
 
