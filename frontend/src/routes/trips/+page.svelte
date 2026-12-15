@@ -9,7 +9,7 @@
 	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
-	import { MapPin, Navigation, Pencil, Plus, Trash2 } from '@lucide/svelte';
+	import { MapPin, Navigation, Plus } from '@lucide/svelte';
 	import { loadActiveTrip, TRIP_SAVED_EVENT } from '#lib/active-trip/events.ts';
 	import { routes } from '#lib/routes.ts';
 	import { tripApi } from '#lib/services/trip-api.ts';
@@ -262,13 +262,7 @@
 					{/snippet}
 				</HeroFigure>
 			{/if}
-			<dl class="grid grid-cols-3 gap-4">
-				<div>
-					<dt class="text-xs text-muted-foreground">Trips</dt>
-					<dd class="font-(family-name:--font-fig) text-2xl leading-tight font-bold tabular-nums">
-						{formatNumber(s.tripCount, 0)}
-					</dd>
-				</div>
+			<dl class="grid max-w-md grid-cols-2 gap-4">
 				<div>
 					<dt class="text-xs text-muted-foreground">Total</dt>
 					<dd class="font-(family-name:--font-fig) text-2xl leading-tight font-bold tabular-nums">
@@ -302,11 +296,11 @@
 {/snippet}
 
 {#snippet tripRow(trip: Trip)}
-	<li class="flex items-center gap-3 py-3 sm:gap-4" data-testid="trip-card-{trip.id}">
+	<li class="relative flex items-center gap-3 py-3 sm:gap-4" data-testid="trip-card-{trip.id}">
 		<div class="min-w-0 flex-1 space-y-1">
 			<button
 				type="button"
-				class="-my-1 flex min-h-10 w-full items-center rounded-sm text-left font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
+				class="-my-1 flex min-h-10 w-full items-center rounded-sm text-left font-semibold underline-offset-4 outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
 				onclick={() => openDetail(trip)}
 			>
 				<span class="line-clamp-2 break-words">{route(trip)}</span>
@@ -332,24 +326,6 @@
 			<p class="mt-1 text-xs text-muted-foreground tabular-nums">
 				{formatNumber(trip.startOdometer, 0)} → {formatNumber(trip.endOdometer, 0)}
 			</p>
-		</div>
-		<div class="flex shrink-0 items-center gap-2">
-			{#if trip.canEdit === true}
-				<Button variant="ghost" size="icon" aria-label="Edit trip" onclick={() => openEdit(trip)}>
-					<Pencil class="h-4 w-4" />
-				</Button>
-			{/if}
-			{#if authStore.user?.demo !== true && trip.canDelete === true}
-				<Button
-					variant="ghost"
-					size="icon"
-					class="text-destructive hover:text-destructive"
-					aria-label="Delete trip"
-					onclick={() => openDelete(trip)}
-				>
-					<Trash2 class="h-4 w-4" />
-				</Button>
-			{/if}
 		</div>
 	</li>
 {/snippet}
@@ -476,6 +452,10 @@
 				).distanceUnit}
 				seesExpenses={seesExpenses(detailTrip.vehicleId)}
 				side={wide.current ? 'right' : 'bottom'}
+				onEdit={detailTrip.canEdit === true ? () => detailTrip && openEdit(detailTrip) : undefined}
+				onDelete={authStore.user?.demo !== true && detailTrip.canDelete === true
+					? () => detailTrip && openDelete(detailTrip)
+					: undefined}
 			/>
 		{:catch}{/await}
 	{/if}

@@ -19,6 +19,10 @@ export function lastTwelveMonths<T extends { date: Date }>(points: T[], now = ne
 	return points.filter(point => point.date.getTime() >= since);
 }
 
+export function twelveMonthWindowStart(now = new Date()): number {
+	return Date.UTC(now.getUTCFullYear() - 1, now.getUTCMonth(), 1) / 1000;
+}
+
 export function bestEfficiency(points: EconomyPoint[]): number | null {
 	return points.length > 0 ? Math.max(...points.map(point => point.efficiency)) : null;
 }

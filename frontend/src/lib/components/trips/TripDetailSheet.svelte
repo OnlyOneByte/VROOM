@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Pencil, Trash2 } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Sheet from '#lib/components/ui/sheet/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
@@ -29,9 +31,25 @@
 		distanceUnit: DistanceUnit;
 		seesExpenses: boolean;
 		side: 'bottom' | 'right';
+		onEdit?: (() => void) | undefined;
+		onDelete?: (() => void) | undefined;
 	}
 
-	let { open = $bindable(), trip, vehicleName, distanceUnit, seesExpenses, side }: Props = $props();
+	let {
+		open = $bindable(),
+		trip,
+		vehicleName,
+		distanceUnit,
+		seesExpenses,
+		side,
+		onEdit,
+		onDelete
+	}: Props = $props();
+
+	function act(action: () => void) {
+		open = false;
+		action();
+	}
 
 	const WIDTH = 320;
 	const HEIGHT = 180;
@@ -270,5 +288,27 @@
 				{/if}
 			{/if}
 		</div>
+
+		{#if onEdit || onDelete}
+			<Sheet.Footer class="flex-row gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+				{#if onEdit}
+					<Button variant="outline" size="lg" class="flex-1" onclick={() => act(onEdit)}>
+						<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
+						Edit trip
+					</Button>
+				{/if}
+				{#if onDelete}
+					<Button
+						variant="ghost"
+						size="lg"
+						class="flex-1 text-destructive hover:text-destructive"
+						onclick={() => act(onDelete)}
+					>
+						<Trash2 class="mr-2 h-4 w-4" aria-hidden="true" />
+						Delete trip
+					</Button>
+				{/if}
+			</Sheet.Footer>
+		{/if}
 	</Sheet.Content>
 </Sheet.Root>

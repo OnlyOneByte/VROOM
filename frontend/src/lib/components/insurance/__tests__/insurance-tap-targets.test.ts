@@ -51,27 +51,25 @@ describe('insurance action buttons', () => {
 		expectTouchSized(menu);
 	});
 
-	test('the policy footer actions are 40px tall on touch and not text-xs', async () => {
+	test('the policy footer action is 40px tall on touch and not text-xs', async () => {
 		render(PolicyCard, {
 			props: { policy: makePolicy({ terms: [makeTerm()] }), onEdit: vi.fn(), onRefresh: vi.fn() }
 		});
 		await settle();
 
-		for (const name of ['Upload', 'File claim', 'Renew']) {
-			const button = screen.getByRole('button', { name });
-			expect(button.className).toContain('h-10');
-			expect(button.className).not.toContain('text-xs');
-		}
+		const button = screen.getByRole('button', { name: 'File claim' });
+		expect(button.className).toContain('h-10');
+		expect(button.className).not.toContain('text-xs');
 	});
 
-	test('policy settings is a labelled 40px icon button', () => {
+	test('policy actions is a labelled 40px icon button', () => {
 		render(PolicyCard, {
 			props: { policy: makePolicy({ terms: [makeTerm()] }), onEdit: vi.fn(), onRefresh: vi.fn() }
 		});
 
-		const settings = screen.getByRole('button', { name: 'Policy settings' });
-		expect(settings).toHaveAttribute('aria-label', 'Policy settings');
-		expectTouchSized(settings);
+		const menu = screen.getByRole('button', { name: 'Policy actions' });
+		expect(menu).toHaveAttribute('aria-label', 'Policy actions');
+		expectTouchSized(menu);
 	});
 
 	test('Add policy on the vehicle page is 40px tall on mobile', async () => {

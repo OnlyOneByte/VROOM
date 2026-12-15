@@ -109,7 +109,7 @@
 			{#if figures.monthly != null}
 				<div>
 					<dt class="text-xs text-muted-foreground">Monthly</dt>
-					<dd class={figure}>{formatCurrency(figures.monthly)}/mo</dd>
+					<dd class={figure}>{formatCurrency(figures.monthly)}</dd>
 				</div>
 			{/if}
 			{#if premiumShares}
@@ -158,7 +158,7 @@
 			{#if figures.monthly != null}
 				<dt class="text-muted-foreground">Monthly</dt>
 				<dd class="font-medium text-foreground tabular-nums">
-					{formatCurrency(figures.monthly)}/mo
+					{formatCurrency(figures.monthly)}
 				</dd>
 			{/if}
 			{#if vehicleNames.length > 0}
