@@ -10,7 +10,9 @@ export type Settled<Row, Saved> = Outcome<Saved> | { kind: 'retry'; row: Row };
 
 export interface OutboxSpec<Row extends { clientId: string }, Saved> {
 	kind: OutboxKind;
-	syncedEvent: string;
+	syncedEvent?: string;
+	keepSentIfSwitched?: boolean;
+	forgotten?(clientId: string): Promise<void>;
 	send(row: Row, owner: string): Promise<Saved | undefined>;
 	settle(row: Row, error: unknown): Promise<Settled<Row, Saved>>;
 	dropsWith(refused: Row, row: Row, outcome: Refused): boolean;
@@ -36,18 +38,27 @@ export function defineOutbox<Row extends { clientId: string }, Saved>(
 
 	const load = (owner: string) => update(owner, () => null).catch((): Row[] => []);
 
+	const release = (rows: Row[]) =>
+		Promise.allSettled(rows.map(row => spec.forgotten?.(row.clientId)));
+
+	async function remove(owner: string, drops: (row: Row) => boolean): Promise<Row[]> {
+		let dropped: Row[] = [];
+		await update(owner, rows => {
+			dropped = rows.filter(drops);
+			return rows.filter(row => !drops(row));
+		});
+		await release(dropped);
+		return dropped;
+	}
+
 	async function forget(owner: string, clientId: string): Promise<void> {
-		await update(owner, rows => rows.filter(row => row.clientId !== clientId));
+		await remove(owner, row => row.clientId === clientId);
 	}
 
 	async function dropRefused(owner: string, refused: Row, outcome: Refused): Promise<Row> {
 		const sibling = (row: Row) => spec.dropsWith(refused, row, outcome);
-		let latest = refused;
-		await update(owner, rows => {
-			latest = rows.filter(sibling).at(-1) ?? refused;
-			return rows.filter(row => row.clientId !== refused.clientId && !sibling(row));
-		});
-		return latest;
+		const dropped = await remove(owner, row => row.clientId === refused.clientId || sibling(row));
+		return dropped.filter(sibling).at(-1) ?? refused;
 	}
 
 	async function deliver(
@@ -89,6 +100,7 @@ export function defineOutbox<Row extends { clientId: string }, Saved>(
 				spec.announceRefusal(await dropRefused(owner, row, outcome), outcome, owner);
 				continue;
 			}
+			if (spec.keepSentIfSwitched && switched()) return true;
 			onSent();
 			const { saved } = outcome;
 			if (saved !== undefined && !switched()) spec.onSaved?.(saved);
@@ -107,7 +119,9 @@ export function defineOutbox<Row extends { clientId: string }, Saved>(
 		try {
 			return await sendEach(owner, switched, () => (sent = true));
 		} finally {
-			if (sent && !switched()) window.dispatchEvent(new Event(spec.syncedEvent));
+			if (spec.syncedEvent && sent && !switched()) {
+				window.dispatchEvent(new Event(spec.syncedEvent));
+			}
 		}
 	}
 
@@ -116,8 +130,9 @@ export function defineOutbox<Row extends { clientId: string }, Saved>(
 		update,
 		forget,
 		send,
-		clear: async owner => {
-			await update(owner, () => []).catch(() => undefined);
-		}
+		clear: owner => remove(owner, () => true).then(
+			() => undefined,
+			() => undefined
+		)
 	};
 }
