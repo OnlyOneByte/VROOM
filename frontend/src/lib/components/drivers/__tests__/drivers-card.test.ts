@@ -86,6 +86,12 @@ describe('DriversCard', () => {
 		expect(screen.getByText('(you)')).toBeTruthy();
 		const segments = [...document.querySelectorAll('[data-slot="bar-segment"]')];
 		expect(segments.map(el => el.hasAttribute('data-remainder'))).toEqual([false, false, true]);
+		const rows = screen.getByRole('list', {
+			name: 'Distance and running costs paid by each driver'
+		});
+		const swatches = rows.querySelectorAll('span[aria-hidden="true"]');
+		expect(swatches).toHaveLength(2);
+		for (const swatch of swatches) expect(swatch).toHaveClass('forced-colors:bg-[CanvasText]!');
 	});
 
 	test('a driver sees only their own row, with no bar and no share', async () => {

@@ -44,6 +44,13 @@ describe('CarSharingCard', () => {
 		expect(list).toHaveBeenCalledTimes(1);
 		expect(screen.getByRole('button', { name: 'Rename Riley' })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Rename Sam' })).toBeNull();
+		const swatches = screen
+			.getByRole('list', { name: 'Drivers' })
+			.querySelectorAll('li > span[aria-hidden="true"]');
+		expect(swatches).toHaveLength(2);
+		for (const swatch of swatches) {
+			expect(swatch).toHaveClass('forced-colors:forced-color-adjust-none');
+		}
 	});
 
 	test('a failed load says so and can be retried', async () => {
