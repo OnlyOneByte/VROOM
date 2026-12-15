@@ -68,7 +68,6 @@ const MOCK_SUMMARY: AnalyticsSummaryData = {
     seasonalEfficiency: [],
     vehicleRadar: [],
     dayOfWeekPatterns: [],
-    monthlyCostHeatmap: [],
     fillupIntervals: [],
   },
 };

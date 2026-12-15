@@ -98,15 +98,7 @@ export const FUEL_ADVANCED = {
 		{ season: 'Summer', avgEfficiency: 31, fillupCount: 5 },
 		{ season: 'Fall', avgEfficiency: 30, fillupCount: 4 }
 	],
-	vehicleRadar: CARS.map((car, c) => ({
-		...car,
-		fuelEfficiency: 70 + c * 20,
-		fuelEfficiencyValue: 29 + c * 4,
-		maintenanceCost: 60 - c * 10,
-		reliability: 80 + c * 5,
-		annualCost: 55 + c * 15,
-		mileage: 75 - c * 25
-	})),
+	vehicleRadar: CARS.map((car, c) => ({ ...car, fuelEfficiencyValue: 29 + c * 4 })),
 	dayOfWeekPatterns: [
 		'Monday',
 		'Tuesday',
@@ -116,15 +108,6 @@ export const FUEL_ADVANCED = {
 		'Saturday',
 		'Sunday'
 	].map((day, i) => ({ day, fillupCount: (i % 3) + 1, avgCost: 40 + i, avgVolume: 11 + (i % 2) })),
-	monthlyCostHeatmap: MONTHS.map((month, i) => ({
-		month,
-		fuel: 120 + i * 10,
-		maintenance: i % 2 === 0 ? 90 : 0,
-		financial: 350,
-		regulatory: i === 2 ? 180 : 0,
-		enhancement: i === 4 ? 60 : 0,
-		misc: 15
-	})),
 	fillupIntervals: [
 		{ intervalLabel: '0-7 days', count: 4 },
 		{ intervalLabel: '8-14 days', count: 7 },
