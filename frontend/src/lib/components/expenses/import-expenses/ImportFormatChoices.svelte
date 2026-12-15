@@ -42,8 +42,8 @@
 </script>
 
 {#if showDate}
-	<div class="flex items-center gap-2">
-		<label for="{idPrefix}-date-format" class="w-32 shrink-0 text-sm text-muted-foreground">
+	<div class="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+		<label for="{idPrefix}-date-format" class="shrink-0 text-sm text-muted-foreground sm:w-32">
 			Date format
 		</label>
 		<Select.Root
@@ -53,7 +53,7 @@
 		>
 			<Select.Trigger
 				id="{idPrefix}-date-format"
-				class="flex-1"
+				class="w-full min-w-0 sm:flex-1"
 				data-testid="{idPrefix}-date-format"
 			>
 				{DATE_FORMATS.find(d => d.value === form.manualDateFormat)?.label ?? form.manualDateFormat}
@@ -68,8 +68,8 @@
 {/if}
 
 {#if showDistance}
-	<div class="flex items-center gap-2">
-		<label for="{idPrefix}-distance-unit" class="w-32 shrink-0 text-sm text-muted-foreground">
+	<div class="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+		<label for="{idPrefix}-distance-unit" class="shrink-0 text-sm text-muted-foreground sm:w-32">
 			Odometer unit
 		</label>
 		<Select.Root
@@ -79,7 +79,7 @@
 		>
 			<Select.Trigger
 				id="{idPrefix}-distance-unit"
-				class="flex-1"
+				class="w-full min-w-0 sm:flex-1"
 				data-testid="{idPrefix}-distance-unit"
 			>
 				{getDistanceUnitLabel(form.manualDistanceUnit)}
@@ -96,8 +96,8 @@
 {/if}
 
 {#if showVolume}
-	<div class="flex items-center gap-2">
-		<label for="{idPrefix}-volume-unit" class="w-32 shrink-0 text-sm text-muted-foreground">
+	<div class="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+		<label for="{idPrefix}-volume-unit" class="shrink-0 text-sm text-muted-foreground sm:w-32">
 			Volume unit
 		</label>
 		<Select.Root
@@ -107,7 +107,7 @@
 		>
 			<Select.Trigger
 				id="{idPrefix}-volume-unit"
-				class="flex-1"
+				class="w-full min-w-0 sm:flex-1"
 				data-testid="{idPrefix}-volume-unit"
 			>
 				{getVolumeUnitLabel(form.manualVolumeUnit)}
