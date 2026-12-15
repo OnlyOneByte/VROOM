@@ -241,6 +241,7 @@ function createAuthStore() {
 	};
 
 	async function runLogout(keepUnsynced: boolean): Promise<void> {
+		setReadCacheOwner(null);
 		const pushEndpoint = await import('#lib/utils/push.ts').then(
 			m => m.releasePushForSignOut(),
 			() => null
