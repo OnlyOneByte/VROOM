@@ -133,7 +133,7 @@
 						<li class="py-2">
 							<div class="flex items-center gap-2">
 								<span
-									class="size-2.5 shrink-0 rounded-full"
+									class="size-2.5 shrink-0 rounded-full forced-colors:bg-[CanvasText]! forced-colors:forced-color-adjust-none"
 									style:background-color={driverColor(driver)}
 									aria-hidden="true"
 								></span>
