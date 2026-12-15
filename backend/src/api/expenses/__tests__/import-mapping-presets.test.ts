@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { DistanceUnit, VolumeUnit } from '../../../types';
 import { buildImportPlan, type ImportVehicle } from '../import-csv';
-import { applyMapping } from '../import-mapping';
+import { applyMapping, type ColumnMapping } from '../import-mapping';
 import {
   detectImportFormat,
   detectSource,
   findImportFormat,
   IMPORT_FORMATS,
+  type ImportFormat,
+  inferDateOrder,
   MAPPING_PRESETS,
   normalizeHeader,
   presetToMapping,
@@ -307,5 +309,103 @@ describe('the ImportFormat registry', () => {
       { id: 'veh-1', make: 'Honda', model: 'Civic', year: 2020, nickname: 'Daily Driver' },
     ]);
     expect(plan.rows[0]?.expense).toMatchObject({ category: 'fuel', mileage: 30000, volume: 9 });
+  });
+});
+
+const FUELLY_HEADER = 'Date,Odometer,Fill Amount,Price,Fuel Type';
+
+function format(id: string): ImportFormat {
+  const found = findImportFormat(id);
+  if (!found) throw new Error(`expected the ${id} format`);
+  return found;
+}
+
+function nativeRow(
+  id: string,
+  csv: string,
+  choices: Partial<Pick<ColumnMapping, 'dateFormat' | 'distanceUnit' | 'volumeUnit'>>
+): Record<string, string> {
+  const { csv: native } = format(id).toNativeCsv(csv, {
+    mapping: {
+      source: id,
+      columns: {},
+      dateFormat: 'iso',
+      targetVehicle: 'Daily Driver',
+      ...choices,
+    },
+    targetUnitsFor: () => ({ distanceUnit: DistanceUnit.MILES, volumeUnit: VolumeUnit.GALLONS_US }),
+  });
+  const [header, row] = native.split('\n');
+  return Object.fromEntries(header.split(',').map((h, i) => [h, row.split(',')[i] ?? '']));
+}
+
+describe('the date order a preset file is read in', () => {
+  test('a first number over 12 means day first, a second one over 12 means month first', () => {
+    expect(
+      inferDateOrder(`${FUELLY_HEADER}\n03/01/2026,1,1,1,Gas\n25/01/2026,2,1,1,Gas`, 'Date')
+    ).toBe('dmy');
+    expect(
+      inferDateOrder(`${FUELLY_HEADER}\n01/03/2026,1,1,1,Gas\n01/25/2026,2,1,1,Gas`, 'Date')
+    ).toBe('mdy');
+  });
+
+  test('dates that fit either order, or disagree, settle nothing', () => {
+    expect(
+      inferDateOrder(`${FUELLY_HEADER}\n03/01/2026,1,1,1,Gas\n04/02/2026,2,1,1,Gas`, 'Date')
+    ).toBeNull();
+    expect(
+      inferDateOrder(`${FUELLY_HEADER}\n25/01/2026,1,1,1,Gas\n01/25/2026,2,1,1,Gas`, 'Date')
+    ).toBeNull();
+    expect(inferDateOrder(`${FUELLY_HEADER}\n25/01/2026,1,1,1,Gas`, 'When')).toBeNull();
+  });
+
+  test("detection offers the file's own date order, or the preset's when the file can't settle it", () => {
+    const fuelly = format('fuelly');
+    expect(fuelly.defaults?.(`${FUELLY_HEADER}\n25/03/2026,30000,9,36.00,Gas`)).toEqual({
+      dateFormat: 'dmy',
+      distanceUnit: DistanceUnit.MILES,
+      volumeUnit: VolumeUnit.GALLONS_US,
+    });
+    expect(fuelly.defaults?.(`${FUELLY_HEADER}\n03/04/2026,30000,9,36.00,Gas`)?.dateFormat).toBe(
+      'mdy'
+    );
+    const drivvo = 'Date,Odometer,Volume,Total price,Type of fuel\n03/04/2026,100,10,20,Gas';
+    expect(format('drivvo').defaults?.(drivvo)).toEqual({
+      dateFormat: 'dmy',
+      distanceUnit: DistanceUnit.KILOMETERS,
+      volumeUnit: VolumeUnit.LITERS,
+    });
+  });
+
+  test('a preset that builds its date from separate columns offers no choices', () => {
+    expect(format('simply-auto').defaults?.(SIMPLY_AUTO_HEADER)).toBeUndefined();
+  });
+});
+
+describe("the person's date order and units win over the preset's", () => {
+  const FILE = `${FUELLY_HEADER}\n04/03/2026,160.9344,37.8541,36.00,Gas`;
+
+  test('a picked date order and units are used instead of the defaults', () => {
+    const row = nativeRow('fuelly', FILE, {
+      dateFormat: 'dmy',
+      distanceUnit: DistanceUnit.KILOMETERS,
+      volumeUnit: VolumeUnit.LITERS,
+    });
+    expect(row.date?.slice(0, 10)).toBe('2026-03-04');
+    expect(row.mileage).toBe('100');
+    expect(Number(row.volume)).toBeCloseTo(10, 2);
+  });
+
+  test('a request with no choices keeps the preset defaults', () => {
+    const row = nativeRow('fuelly', FILE, {});
+    expect(row.date?.slice(0, 10)).toBe('2026-04-03');
+    expect(row.mileage).toBe('161');
+    expect(Number(row.volume)).toBeCloseTo(37.8541, 3);
+  });
+
+  test('only a day or month order can replace a preset date order', () => {
+    expect(nativeRow('fuelly', FILE, { dateFormat: 'epoch' }).date?.slice(0, 10)).toBe(
+      '2026-04-03'
+    );
   });
 });
