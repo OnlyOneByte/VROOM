@@ -1,4 +1,3 @@
-import { EXPENSE_CATEGORIES } from '../../db/types';
 import type { MonthlyPrice } from '../../utils/analytics-charts';
 import { toMajor } from '../../utils/money';
 import type { AnalyticsQueryResult, BucketItems, QueryPeriod } from './query-repository';
@@ -81,13 +80,7 @@ export function fuelAdvancedToApi(d: FuelAdvancedData, scale: number): FuelAdvan
   const { major: c } = toMajor(scale);
   return {
     ...d,
-    // Do not convert vehicleRadar: its cost-named fields hold 0-100 scores, not money.
     dayOfWeekPatterns: d.dayOfWeekPatterns.map((p) => ({ ...p, avgCost: c(p.avgCost) })),
-    monthlyCostHeatmap: d.monthlyCostHeatmap.map((m) => {
-      const dollars = { ...m };
-      for (const category of EXPENSE_CATEGORIES) dollars[category] = c(m[category]);
-      return dollars;
-    }),
   };
 }
 

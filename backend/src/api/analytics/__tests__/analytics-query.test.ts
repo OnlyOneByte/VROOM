@@ -128,11 +128,10 @@ beforeEach(async () => {
 afterEach(() => testDb.close());
 
 describe('GET /analytics/query matches the existing summary aggregations', () => {
-  test('monthly totals and category splits equal the Cross-Vehicle and heatmap numbers', async () => {
+  test('monthly totals and category splits equal the Cross-Vehicle numbers', async () => {
     await seedFleet();
     const legacy = new AnalyticsRepository(testDb.asyncDb);
     const cross = await legacy.getCrossVehicle(OWNER.id, RANGE);
-    const advanced = await legacy.getFuelAdvanced(OWNER.id, RANGE);
 
     const monthly = await repo.query(OWNER.id, baseQuery());
     const total = monthly.series[0];
@@ -143,12 +142,28 @@ describe('GET /analytics/query matches the existing summary aggregations', () =>
     expect(nonEmpty).toEqual(cross.monthlyExpenseTrends);
 
     const split = await repo.query(OWNER.id, baseQuery({ groupBy: 'category' }));
-    for (const row of advanced.monthlyCostHeatmap) {
-      const idx = split.buckets.indexOf(row.month);
-      for (const category of EXPENSE_CATEGORIES) {
-        const series = split.series.find((s) => s.key === category);
-        expect(series?.values[idx] ?? 0).toBe(row[category]);
-      }
+    const seeded = await testDb.sql.all<{ category: string; expense_amount: number; date: number }>(
+      'SELECT category, expense_amount, date FROM expenses WHERE user_id = ? AND date >= ? AND date < ?',
+      [OWNER.id, RANGE.start, RANGE.end]
+    );
+    const expected = new Map<string, number>();
+    for (const row of seeded) {
+      const cell = `${new Date(Number(row.date) * 1000).toISOString().slice(0, 7)}|${row.category}`;
+      expected.set(cell, (expected.get(cell) ?? 0) + Number(row.expense_amount));
+    }
+    expect(expected.size).toBeGreaterThan(EXPENSE_CATEGORIES.length);
+    for (const category of EXPENSE_CATEGORIES) {
+      const values = split.series.find((s) => s.key === category)?.values ?? [];
+      split.buckets.forEach((month, idx) => {
+        expect(values[idx] ?? 0).toBeCloseTo(expected.get(`${month}|${category}`) ?? 0);
+      });
+    }
+    for (const { month, amount } of cross.monthlyExpenseTrends) {
+      const sum = EXPENSE_CATEGORIES.reduce(
+        (acc, category) => acc + (expected.get(`${month}|${category}`) ?? 0),
+        0
+      );
+      expect(sum).toBeCloseTo(amount);
     }
 
     const byCategory = await repo.query(

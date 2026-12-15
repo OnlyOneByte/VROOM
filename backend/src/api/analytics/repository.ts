@@ -9,6 +9,7 @@ import {
   userPreferences,
   vehicles,
 } from '../../db/schema';
+import type { ExpenseCategory } from '../../db/types';
 import { DatabaseError, ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import type {
@@ -91,8 +92,8 @@ export class AnalyticsRepository {
       ...units,
       namesOf,
       fuelExpenses: (userId, range, filter) => this.queryFuelExpenses(userId, range, filter),
-      allExpenses: (userId, range, filter, hideFinancials) =>
-        this.queryAllExpenses(userId, range, filter, hideFinancials),
+      maintenanceExpenses: (userId, range, filter, hideFinancials) =>
+        this.queryAllExpenses(userId, range, filter, hideFinancials, 'maintenance'),
     });
     this.summary = new SummaryAnalytics(db, {
       ...units,
@@ -322,10 +323,12 @@ export class AnalyticsRepository {
     range?: DateRange,
     filter?: VehicleFilter,
     hideFinancials = false,
+    category?: ExpenseCategory,
     readable?: readonly ReadableVehicle[]
   ): Promise<GeneralExpenseRow[]> {
     const conditions = ownerScope(userId, filter, readable);
     if (hideFinancials) conditions.push(hiddenFinancialsScope());
+    if (category) conditions.push(eq(expenses.category, category));
     if (range) {
       conditions.push(gte(expenses.date, new Date(range.start * 1000)));
       conditions.push(lt(expenses.date, new Date(range.end * 1000)));

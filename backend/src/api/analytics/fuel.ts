@@ -11,11 +11,9 @@ import {
   buildFillupIntervals,
   buildGasPriceHistory,
   buildMaintenanceTimeline,
-  buildMonthlyCostHeatmap,
   buildTotalsByVehicle,
   buildVehicleRadar,
   type Calendar,
-  type CategoryAmounts,
   type ChargerTypeTotals,
   calendarParts,
   computeAverageCosts,
@@ -211,12 +209,7 @@ export interface FuelAdvancedData {
   vehicleRadar: Array<{
     vehicleId: string;
     vehicleName: string;
-    fuelEfficiency: number | null;
     fuelEfficiencyValue: number | null;
-    maintenanceCost: number;
-    reliability: number;
-    annualCost: number;
-    mileage: number;
   }>;
   dayOfWeekPatterns: Array<{
     day: string;
@@ -224,7 +217,6 @@ export interface FuelAdvancedData {
     avgCost: number;
     avgVolume: number;
   }>;
-  monthlyCostHeatmap: Array<{ month: string } & CategoryAmounts>;
   fillupIntervals: Array<{ intervalLabel: string; count: number }>;
 }
 function allVehiclesMatchUnits(
@@ -673,9 +665,8 @@ export function buildFuelAdvancedFromData(
   return {
     maintenanceTimeline: buildMaintenanceTimeline(maintenanceRows, new Date(), vehicleNameMap),
     seasonalEfficiency: buildSeasonalEfficiency(fuelRowsByVehicle, convert),
-    vehicleRadar: buildVehicleRadar(allExpenses, fuelRowsByVehicle, vehicleNameMap, convert),
+    vehicleRadar: buildVehicleRadar(fuelRowsByVehicle, vehicleNameMap, convert),
     dayOfWeekPatterns: buildDayOfWeekPatterns(fuelRows, convert),
-    monthlyCostHeatmap: buildMonthlyCostHeatmap(allExpenses, convert.calendar),
     fillupIntervals: buildFillupIntervals(fuelRows),
   };
 }
@@ -708,7 +699,7 @@ export interface FuelLookups {
     preload?: AnalyticsPreload
   ): Promise<Map<string, string>>;
   fuelExpenses(userId: string, range: DateRange, filter: VehicleFilter): Promise<FuelExpenseRow[]>;
-  allExpenses(
+  maintenanceExpenses(
     userId: string,
     range: DateRange,
     filter: VehicleFilter,
@@ -842,20 +833,19 @@ export class FuelAnalytics {
   ): Promise<FuelAdvancedData> {
     const filter = toVehicleFilter(vehicles);
     try {
-      const [vehicleNameMap, fuelRows, allExpenses, userUnits, vehicleUnitsMap] = await Promise.all(
-        [
+      const [vehicleNameMap, fuelRows, maintenanceRows, userUnits, vehicleUnitsMap] =
+        await Promise.all([
           this.lookups.namesOf(userId, filter, undefined, preload),
           this.lookups.fuelExpenses(userId, range, filter),
-          this.lookups.allExpenses(userId, range, filter, hideFinancials),
+          this.lookups.maintenanceExpenses(userId, range, filter, hideFinancials),
           this.lookups.userUnitsOf(userId, preload),
           this.lookups.vehicleUnitsOf(userId, undefined, preload),
-        ]
-      );
+        ]);
 
       return buildFuelAdvancedFromData(
         fuelRows,
         sortByVehicleThenDate(fuelRows),
-        allExpenses,
+        maintenanceRows,
         vehicleNameMap,
         fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone))
       );

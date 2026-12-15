@@ -84,11 +84,6 @@ async function seedMixedExpenses(vehicleList: TestVehicle[], perVehicle: number)
   }
 }
 
-function assertScoreBounded(value: number): void {
-  expect(value).toBeGreaterThanOrEqual(10);
-  expect(value).toBeLessThanOrEqual(100);
-}
-
 describe('Maintenance timeline status assignment', () => {
   test('status is overdue when daysRemaining < 0, warning when 0-29, good when >= 30', async () => {
     await fc.assert(
@@ -136,8 +131,8 @@ describe('Maintenance timeline status assignment', () => {
   });
 });
 
-describe('All computed scores bounded [10, 100]', () => {
-  test('all vehicle radar scores are between 10 and 100 inclusive', async () => {
+describe('Per-vehicle fuel economy rows', () => {
+  test('one row per vehicle with only its id, name and a positive economy or null', async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.integer({ min: 1, max: 4 }),
@@ -149,13 +144,20 @@ describe('All computed scores bounded [10, 100]', () => {
 
           const result = await repo.getFuelAdvanced('user-1', yearToRange(2024));
 
-          for (const radar of result.vehicleRadar) {
-            if (radar.fuelEfficiency !== null) assertScoreBounded(radar.fuelEfficiency);
-            assertScoreBounded(radar.maintenanceCost);
-            assertScoreBounded(radar.reliability);
-            assertScoreBounded(radar.annualCost);
-            assertScoreBounded(radar.mileage);
+          expect(result.vehicleRadar.map((r) => r.vehicleId).sort()).toEqual(
+            vehicleList.map((v) => v.id).sort()
+          );
+          for (const row of result.vehicleRadar) {
+            expect(Object.keys(row).sort()).toEqual([
+              'fuelEfficiencyValue',
+              'vehicleId',
+              'vehicleName',
+            ]);
+            if (row.fuelEfficiencyValue !== null) {
+              expect(row.fuelEfficiencyValue).toBeGreaterThan(0);
+            }
           }
+          expect(result).not.toHaveProperty('monthlyCostHeatmap');
         }
       ),
       { numRuns: 100 }
@@ -192,48 +194,6 @@ describe('Fillup interval bucketing completeness', () => {
           0
         );
         expect(totalBucketCount).toBe(expenseCount - 1);
-      }),
-      { numRuns: 100 }
-    );
-  });
-});
-
-async function seedCategorizedExpenses(vehicleId: string, count: number): Promise<void> {
-  for (let i = 0; i < count; i++) {
-    const cat = CATEGORIES[i % CATEGORIES.length];
-    const expense: TestExpense = {
-      id: `exp-${i}`,
-      vehicleId,
-      category: cat,
-      expenseAmount: 50 + i * 10,
-      date: new Date(2024, i % 12, 10),
-      mileage: cat === 'fuel' ? 10000 + i * 300 : null,
-      volume: cat === 'fuel' ? 10 : null,
-      fuelType: cat === 'fuel' ? 'Regular' : null,
-      missedFillup: false,
-    };
-    await seedExpense(testDb.sql, expense);
-  }
-}
-
-describe('Heatmap uses valid expense categories', () => {
-  test('every heatmap entry has exactly the EXPENSE_CATEGORIES keys', async () => {
-    const expectedKeys = ['month', ...EXPENSE_CATEGORIES].sort();
-
-    await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 1, max: 10 }), async (expenseCount) => {
-        await resetDb();
-        const vehicle = await seedDefaultUserAndVehicle();
-        await seedCategorizedExpenses(vehicle.id, expenseCount);
-
-        const result = await repo.getFuelAdvanced('user-1', yearToRange(2024));
-
-        for (const entry of result.monthlyCostHeatmap) {
-          expect(Object.keys(entry).sort()).toEqual(expectedKeys);
-          for (const cat of CATEGORIES) {
-            expect(entry[cat]).toBeGreaterThanOrEqual(0);
-          }
-        }
       }),
       { numRuns: 100 }
     );
