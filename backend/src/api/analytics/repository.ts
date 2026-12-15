@@ -387,8 +387,12 @@ export class AnalyticsRepository {
     return new Set(rows.map((r) => r.vehicleId));
   }
 
-  async getFuelEfficiencyTrend(userId: string, vehicleId?: string): Promise<FuelEfficiencyPoint[]> {
-    return this.fuel.getFuelEfficiencyTrend(userId, vehicleId);
+  async getFuelEfficiencyTrend(
+    userId: string,
+    vehicleId?: string,
+    since?: number
+  ): Promise<FuelEfficiencyPoint[]> {
+    return this.fuel.getFuelEfficiencyTrend(userId, vehicleId, since);
   }
 
   async getQuickStats(

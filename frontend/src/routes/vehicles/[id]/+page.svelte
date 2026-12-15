@@ -60,6 +60,7 @@
 		ReminderWithVehicles
 	} from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
+	import { twelveMonthWindowStart } from '#lib/utils/fuel-economy.ts';
 	import { focusInView, focusMainHeading } from '#lib/utils/focus.ts';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
@@ -459,7 +460,10 @@
 			}
 		);
 		try {
-			const result = await analyticsApi.getFuelEfficiency({ vehicleId });
+			const result = await analyticsApi.getFuelEfficiency({
+				vehicleId,
+				since: twelveMonthWindowStart()
+			});
 			if (isCurrent()) fuelEfficiencyPoints = result.fuelEfficiencyTrend;
 		} catch (error) {
 			if (isCurrent())

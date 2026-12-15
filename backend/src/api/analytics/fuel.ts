@@ -1,7 +1,7 @@
-import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { expenses, vehicles } from '../../db/schema';
-import { isElectricFuelType } from '../../db/types';
+import { ELECTRIC_FUEL_TYPES, isElectricFuelType } from '../../db/types';
 import { DatabaseError, ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, type UnitPreferences } from '../../types';
 import {
@@ -684,6 +684,22 @@ function toVehicleFilter(vehicles: string | VehicleFilter): VehicleFilter {
   return typeof vehicles === 'string' ? [vehicles] : vehicles;
 }
 
+function fromLastFillupBefore(userId: string, vehicleId: string | undefined, since: number): SQL {
+  const electric = sql.join(
+    ELECTRIC_FUEL_TYPES.map((t) => sql`${t}`),
+    sql`, `
+  );
+  const car = vehicleId ? sql`AND p.vehicle_id = ${vehicleId}` : sql``;
+  return sql`${expenses.date} >= COALESCE((
+    SELECT MIN(b.d) FROM (
+      SELECT MAX(p.date) AS d FROM expenses p
+      WHERE p.user_id = ${userId} AND p.category = 'fuel' AND p.mileage IS NOT NULL
+        AND p.volume IS NOT NULL ${car} AND p.date < ${since}
+      GROUP BY p.vehicle_id, CASE WHEN p.fuel_type IN (${electric}) THEN 1 ELSE 0 END
+    ) b
+  ), ${since})`;
+}
+
 export interface FuelLookups {
   namesOf(
     userId: string,
@@ -713,7 +729,11 @@ export class FuelAnalytics {
     private readonly lookups: FuelLookups
   ) {}
 
-  async getFuelEfficiencyTrend(userId: string, vehicleId?: string): Promise<FuelEfficiencyPoint[]> {
+  async getFuelEfficiencyTrend(
+    userId: string,
+    vehicleId?: string,
+    since?: number
+  ): Promise<FuelEfficiencyPoint[]> {
     try {
       const conditions = [
         eq(expenses.userId, userId),
@@ -722,6 +742,7 @@ export class FuelAnalytics {
         isNotNull(expenses.volume),
       ];
       if (vehicleId) conditions.push(eq(expenses.vehicleId, vehicleId));
+      if (since !== undefined) conditions.push(fromLastFillupBefore(userId, vehicleId, since));
       const rows = await this.db
         .select({
           vehicleId: expenses.vehicleId,
@@ -744,7 +765,9 @@ export class FuelAnalytics {
       if (rows.length < 2) return [];
       const vehicleUnitsMap = await this.lookups.allVehicleUnits(userId);
       const points: FuelEfficiencyPoint[] = [];
+      const sinceMs = since === undefined ? null : since * 1000;
       for (const [current, previous] of sameEnergyPairs(rows)) {
+        if (sinceMs !== null && current.date.getTime() < sinceMs) continue;
         const electricVehicle = current.vehicleType === 'electric';
         if (isElectricFuelType(current.fuelType) !== electricVehicle) continue;
         const scale = canonicalScale(vehicleUnitsFor(vehicleUnitsMap, current.vehicleId));
