@@ -13,10 +13,7 @@ import { recurringTriggerKey } from '#lib/utils/reminder-helpers.ts';
 import { hasTripQueueDb, tripQueueStore } from '#lib/active-trip/trip-queue-db.ts';
 import { nextStep } from '#lib/active-trip/trip-queue.ts';
 import { hasOutboxDb } from '#lib/utils/offline-outbox-db.ts';
-
-const readingsOutbox = () => import('#lib/utils/sync/odometer-outbox.ts');
-const remindersOutbox = () => import('#lib/utils/sync/reminder-outbox.ts');
-const vehiclesOutbox = () => import('#lib/utils/sync/vehicle-outbox.ts');
+import { OUTBOXES, OUTBOX_KINDS } from '#lib/utils/sync/outboxes.ts';
 
 export const PAGE_CACHE = 'vroom-pages';
 
@@ -33,16 +30,11 @@ export async function countUnsyncedItems(owner: string | null): Promise<number> 
 	const queued =
 		loadOfflineExpenses().filter(expense => !expense.synced).length + loadOfflineChanges().length;
 	if (!owner) return queued;
-	const readings = hasOutboxDb()
-		? (await (await readingsOutbox()).loadQueuedReadings(owner)).length
-		: 0;
-	const reminders = hasOutboxDb()
-		? (await (await remindersOutbox()).loadQueuedReminders(owner)).length
-		: 0;
-	const vehicles = hasOutboxDb()
-		? (await (await vehiclesOutbox()).loadQueuedVehicleEdits(owner)).length
-		: 0;
-	return queued + readings + reminders + vehicles + ((await hasUnsentTrip(owner)) ? 1 : 0);
+	let outboxes = 0;
+	for (const kind of hasOutboxDb() ? OUTBOX_KINDS : []) {
+		outboxes += (await (await OUTBOXES[kind].queue()).load(owner)).length;
+	}
+	return queued + outboxes + ((await hasUnsentTrip(owner)) ? 1 : 0);
 }
 
 export async function clearOfflineQueue(owner: string): Promise<void> {
@@ -50,9 +42,9 @@ export async function clearOfflineQueue(owner: string): Promise<void> {
 	await Promise.allSettled([
 		...photos.map(deletePendingPhotos),
 		hasTripQueueDb() ? tripQueueStore(owner).update(() => null) : undefined,
-		hasOutboxDb() ? readingsOutbox().then(outbox => outbox.clearQueuedReadings(owner)) : undefined,
-		hasOutboxDb() ? remindersOutbox().then(outbox => outbox.clearQueuedReminders(owner)) : undefined,
-		hasOutboxDb() ? vehiclesOutbox().then(outbox => outbox.clearQueuedVehicleEdits(owner)) : undefined
+		...(hasOutboxDb() ? OUTBOX_KINDS : []).map(kind =>
+			OUTBOXES[kind].queue().then(outbox => outbox.clear(owner))
+		)
 	]);
 }
 

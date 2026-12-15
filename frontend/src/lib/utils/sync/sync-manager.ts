@@ -53,6 +53,7 @@ import { announceSaveFailure, clearSaveFailure, PHOTO_UPLOAD_FAILED } from './an
 import { handleOp, toOutboxOp, type OutboxHandlers } from './outbox-ops';
 import { rememberSynced } from './recently-synced.svelte';
 import { fetchLastSyncTime } from './sync-loader';
+import { OUTBOXES, OUTBOX_KINDS, type OutboxKind, type UnsentFlags } from './outboxes';
 
 export type { SyncConflict, SyncConfig };
 export {
@@ -68,7 +69,7 @@ export {
 	fetchLastSyncTime
 };
 
-interface SyncResult {
+interface SyncResult extends UnsentFlags {
 	success: boolean;
 	synced: number;
 	failed: number;
@@ -76,9 +77,6 @@ interface SyncResult {
 	conflicts: SyncConflict[];
 	errors: string[];
 	signedOut?: boolean;
-	readingsUnsent?: boolean;
-	remindersUnsent?: boolean;
-	vehiclesUnsent?: boolean;
 }
 
 const AMOUNT_EPSILON = 0.005;
@@ -189,25 +187,14 @@ function hasRetryableWork(): boolean {
 	return retryableExpenses().length > 0 || sendableChanges().length > 0 || queuedRows() > 0;
 }
 
-let queuedReadings = 0;
-let queuedReminders = 0;
-let queuedVehicleEdits = 0;
-const queuedRows = () => queuedReadings + queuedReminders + queuedVehicleEdits;
+const queued = Object.fromEntries(OUTBOX_KINDS.map(kind => [kind, 0])) as Record<
+	OutboxKind,
+	number
+>;
+const queuedRows = () => OUTBOX_KINDS.reduce((sum, kind) => sum + queued[kind], 0);
 
-export const readingsKey = (owner: string) => `odometer:${owner}`;
-export const remindersKey = (owner: string) => `reminders:${owner}`;
-export const vehiclesKey = (owner: string) => `vehicles:${owner}`;
-
-export function noteQueuedReadings(count: number): void {
-	queuedReadings = count;
-}
-
-export function noteQueuedReminders(count: number): void {
-	queuedReminders = count;
-}
-
-export function noteQueuedVehicleEdits(count: number): void {
-	queuedVehicleEdits = count;
+export function noteQueued(kind: OutboxKind, count: number): void {
+	queued[kind] = count;
 }
 
 const emptyResult = (): SyncResult => ({
@@ -246,23 +233,14 @@ class SyncManager {
 			const pendingExpenses = options.skipConflicted ? retryableExpenses() : getPendingExpenses();
 			const result = await this.syncExpenses(pendingExpenses, owner);
 			await this.syncChanges(result, options.skipConflicted ?? false, owner);
-			if (queuedReadings > 0 && !(await (await import('./odometer-outbox')).sendReadings())) {
-				result.readingsUnsent = true;
-			}
-			if (queuedReminders > 0 && !(await (await import('./reminder-outbox')).sendReminders())) {
-				result.remindersUnsent = true;
-			}
-			if (
-				queuedVehicleEdits > 0 &&
-				!(await (await import('./vehicle-outbox')).sendVehicleEdits())
-			) {
-				result.vehiclesUnsent = true;
+			for (const kind of OUTBOX_KINDS) {
+				if (queued[kind] > 0 && !(await (await OUTBOXES[kind].queue()).send())) {
+					result[`${kind}Unsent`] = true;
+				}
 			}
 			result.success =
 				result.failed === 0 &&
-				!result.readingsUnsent &&
-				!result.remindersUnsent &&
-				!result.vehiclesUnsent &&
+				!OUTBOX_KINDS.some(kind => result[`${kind}Unsent`]) &&
 				result.conflicts.length === 0;
 
 			await clearSyncedExpenses();
@@ -644,10 +622,10 @@ class SyncManager {
 				getPendingExpenses().length > 0 || sendableChanges(false).length > 0 || queuedRows() > 0;
 			if (onlineStatus.current && pending) this.restartAutoSync();
 		};
-		const count = (key: string, note: (rows: number) => void) =>
-			void updateOutbox(key, () => null).then(
+		const count = (kind: OutboxKind, owner: string) =>
+			void updateOutbox(OUTBOXES[kind].key(owner), () => null).then(
 				rows => {
-					note(rows.length);
+					noteQueued(kind, rows.length);
 					startIfPending();
 				},
 				() => undefined
@@ -655,11 +633,7 @@ class SyncManager {
 		const checkPending = () => {
 			const owner = currentOfflineQueueOwner();
 			startIfPending();
-			if (owner) {
-				count(readingsKey(owner), noteQueuedReadings);
-				count(remindersKey(owner), noteQueuedReminders);
-				count(vehiclesKey(owner), noteQueuedVehicleEdits);
-			}
+			if (owner) for (const kind of OUTBOX_KINDS) count(kind, owner);
 		};
 		checkPending();
 		onOfflineQueueLoaded(checkPending);
