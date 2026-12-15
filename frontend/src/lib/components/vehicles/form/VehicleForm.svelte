@@ -53,7 +53,13 @@
 		VolumeUnit,
 		ChargeUnit
 	} from '#lib/types/index.ts';
-	import { validateVehicleFields, validateFinancingFields } from './vehicle-form-validation';
+	import {
+		validateVehicleFields,
+		validateFinancingFields,
+		DETAIL_FIELDS,
+		detailsHaveValues,
+		trackingFor
+	} from './vehicle-form-validation';
 	import { VEHICLE_KINDS } from '#lib/types/vehicle.ts';
 	import { VEHICLE_KIND_LABELS } from '#lib/utils/vehicle-kind.ts';
 	import { maxVehicleYear } from '#lib/constants/limits.ts';
@@ -161,7 +167,6 @@
 	$effect(() => {
 		if (detailsOpen) detailsMounted = true;
 	});
-	const DETAIL_FIELDS = ['nickname', 'licensePlate', 'vin', 'purchasePrice', 'purchaseDate'];
 	let distanceUnit = $state<DistanceUnit>(settingsStore.unitPreferences.distanceUnit);
 	let volumeUnit = $state<VolumeUnit>(settingsStore.unitPreferences.volumeUnit);
 	let chargeUnit = $state<ChargeUnit>(settingsStore.unitPreferences.chargeUnit);
@@ -263,16 +268,7 @@
 
 	function handleVehicleTypeChange(newType: string) {
 		vehicleForm.vehicleType = newType as VehicleType;
-		if (newType === 'gas') {
-			trackFuel = true;
-			trackCharging = false;
-		} else if (newType === 'electric') {
-			trackFuel = false;
-			trackCharging = true;
-		} else if (newType === 'hybrid') {
-			trackFuel = true;
-			trackCharging = true;
-		}
+		({ trackFuel, trackCharging } = trackingFor(newType as VehicleType));
 	}
 
 	let ownershipType = $state<'own' | 'lease' | 'finance'>('own');
@@ -318,14 +314,7 @@
 			unitsTouched = true;
 			({ distanceUnit, volumeUnit, chargeUnit } = draft.units);
 		}
-		const { nickname, licensePlate, vin, purchasePrice, purchaseDate, vehicleKind } = draft.vehicle;
-		if (
-			draft.units ||
-			vehicleKind !== 'car' ||
-			[nickname, licensePlate, vin, purchasePrice, purchaseDate].some(Boolean)
-		) {
-			detailsOpen = true;
-		}
+		if (draft.units || detailsHaveValues(draft.vehicle, draft)) detailsOpen = true;
 	}
 	const saving = () => isSubmitting;
 	let vehicleLoaded = () => {};
@@ -613,7 +602,8 @@
 		event.preventDefault();
 		if (demo) return;
 		if (!validateVehicleForm() || !validateFinancingForm()) {
-			if (Object.keys(errors).some(field => DETAIL_FIELDS.includes(field))) detailsOpen = true;
+			if (Object.keys(errors).some(field => (DETAIL_FIELDS as readonly string[]).includes(field)))
+				detailsOpen = true;
 			await focusFirstProblem(formEl);
 			return;
 		}

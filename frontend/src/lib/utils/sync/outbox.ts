@@ -130,9 +130,10 @@ export function defineOutbox<Row extends { clientId: string }, Saved>(
 		update,
 		forget,
 		send,
-		clear: owner => remove(owner, () => true).then(
-			() => undefined,
-			() => undefined
-		)
+		clear: owner =>
+			remove(owner, () => true).then(
+				() => undefined,
+				() => undefined
+			)
 	};
 }

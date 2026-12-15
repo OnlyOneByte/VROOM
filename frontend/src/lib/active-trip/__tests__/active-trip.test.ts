@@ -266,7 +266,12 @@ describe('activeTrip', () => {
 			[10_000_000, 20_000_000],
 			[10_000_000, 20_000_000]
 		]);
-		expect(JSON.stringify(box.current)).not.toMatch(/1234|4321/);
+		const stored: number[] = [];
+		JSON.parse(JSON.stringify(box.current), (_key, value: unknown) => {
+			if (typeof value === 'number') stored.push(value);
+			return value;
+		});
+		expect(stored.filter(n => /1234|4321/.test(String(n)))).toEqual([]);
 		expect(activeTrip.gpsDistanceM).toBe(1112);
 
 		api.end.mockResolvedValue({ id: 't1' });

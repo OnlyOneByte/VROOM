@@ -208,6 +208,20 @@ describe('sending odometer readings saved on this device', () => {
 		expect(notice?.message).toMatch(/^Your odometer reading of 45,210 from .+ wasn't saved$/);
 	});
 
+	it("a refused reading's queued photos are removed with it", async () => {
+		const { storage, outbox, ApiError } = await signIn('user-a');
+		await outbox.queueReading('user-a', reading('r1'), [photo('a.jpg'), photo('b.jpg')], {
+			shrink: false
+		});
+		create.mockRejectedValueOnce(new ApiError('Vehicle not found', 404));
+
+		await outbox.sendReadings();
+
+		expect(await outbox.loadQueuedReadings('user-a')).toEqual([]);
+		expect(uploadPhoto).not.toHaveBeenCalled();
+		await vi.waitFor(async () => expect((await storage.queuedPhotoTotals()).count).toBe(0));
+	});
+
 	it('the refusal notice still shows while other errors are muted', async () => {
 		const { outbox, ApiError } = await signIn('user-a');
 		const { appStore } = await import('#lib/stores/app.svelte.ts');
