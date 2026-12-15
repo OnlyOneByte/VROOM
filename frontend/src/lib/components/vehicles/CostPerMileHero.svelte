@@ -149,7 +149,7 @@
 			<ul class="flex h-5 flex-wrap gap-x-5 text-sm text-muted-foreground" aria-label="Dial key">
 				<li class="flex items-center gap-1.5">
 					<span
-						class="h-2 w-2 shrink-0 rounded-full"
+						class="h-2 w-2 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 						style:background-color={costBucketColor('upkeep')}
 						aria-hidden="true"
 					></span>
@@ -158,7 +158,7 @@
 				{#if owns}
 					<li class="flex items-center gap-1.5">
 						<span
-							class="h-2 w-2 shrink-0 rounded-full"
+							class="h-2 w-2 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 							style:background-color={costBucketColor('ownership')}
 							aria-hidden="true"
 						></span>

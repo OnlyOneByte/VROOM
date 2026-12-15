@@ -33,7 +33,9 @@
 				onclick={() => onToggle(item.key)}
 			>
 				<span
-					class="h-2.5 w-2.5 shrink-0 rounded-full {hidden ? 'opacity-40' : ''}"
+					class="h-2.5 w-2.5 shrink-0 rounded-full forced-colors:forced-color-adjust-none {hidden
+						? 'opacity-40'
+						: ''}"
 					style:background-color={item.color}
 					aria-hidden="true"
 				></span>
@@ -46,7 +48,7 @@
 		{#each items as item (item.key)}
 			<div class="flex items-center gap-1.5" role="listitem">
 				<div
-					class="h-2.5 w-2.5 rounded-full shrink-0"
+					class="h-2.5 w-2.5 rounded-full shrink-0 forced-colors:forced-color-adjust-none"
 					style:background-color={item.color}
 					aria-hidden="true"
 				></div>

@@ -124,6 +124,19 @@ describe('AnnotationLane', () => {
 		expect(container.querySelector('[title="No trips"]')).toBeNull();
 	});
 
+	test('a visible key names the markers and the strip when the chart gives one', () => {
+		const keyed = { ...ANNOTATIONS, markerKey: 'Services', densityKey: 'Trips' };
+		const { container, unmount } = render(AnnotationLane, {
+			props: { annotations: keyed, context: CONTEXT }
+		});
+		const key = container.querySelector('[data-annotation-key]');
+		expect(key).toHaveTextContent('Services');
+		expect(key).toHaveTextContent('Trips');
+		unmount();
+		const bare = render(AnnotationLane, { props: { annotations: ANNOTATIONS, context: CONTEXT } });
+		expect(bare.container.querySelector('[data-annotation-key]')).toBeNull();
+	});
+
 	test('one tab stop; arrow keys step through markers and announce them', async () => {
 		render(AnnotationLane, { props: { annotations: ANNOTATIONS, context: CONTEXT } });
 		const lane = screen.getByRole('group', {

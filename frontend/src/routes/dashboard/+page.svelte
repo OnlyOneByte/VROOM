@@ -42,7 +42,11 @@
 	import { latest } from '#lib/utils/latest-request.ts';
 	import { formatCurrency, formatDate, formatDateWith } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
-	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
+	import {
+		getPowertrainLabel,
+		getVehicleDisplayName,
+		getVehicleMetaName
+	} from '#lib/utils/vehicle-helpers.ts';
 	import { vehicleKindNote } from '#lib/utils/vehicle-kind.ts';
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
 	import { costBucketColor } from '#lib/utils/cost-bucket.ts';
@@ -160,7 +164,7 @@
 			const notes = [
 				vehicleKindNote(v.vehicleKind),
 				getVehicleMetaName(v),
-				v.vehicleType === 'electric' ? 'Electric' : v.vehicleType === 'hybrid' ? 'Hybrid' : null,
+				getPowertrainLabel(v.vehicleType),
 				v.financing?.isActive ? 'Financed' : null,
 				v.sharedAccess ? `Shared by ${v.sharedAccess.sharedBy}` : null
 			].filter(Boolean);

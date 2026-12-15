@@ -80,6 +80,11 @@ describe('vehicle page draws as soon as the vehicle loads', () => {
 		expect(insuranceRequested.value).toBe(false);
 		expect(screen.queryByRole('tab', { name: 'Overview' })).not.toBeInTheDocument();
 		expect(getPhotos).not.toHaveBeenCalled();
+		expect(screen.getByRole('heading', { level: 1, name: 'Loading vehicle' })).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Back to garage' })).toHaveAttribute(
+			'href',
+			'/vehicles'
+		);
 
 		vehicleCall.release(VEHICLE);
 

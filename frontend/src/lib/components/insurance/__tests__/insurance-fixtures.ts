@@ -113,3 +113,14 @@ export async function chooseTermAction(action: 'Edit term' | 'Delete term', inde
 	await fireEvent.click(screen.getByRole('button', { name: action }));
 	await settle();
 }
+
+export async function openPolicyActions(): Promise<void> {
+	await fireEvent.click(screen.getByRole('button', { name: 'Policy actions' }));
+	await settle();
+}
+
+export async function choosePolicyAction(action: string) {
+	await openPolicyActions();
+	await fireEvent.click(screen.getByRole('button', { name: action }));
+	await settle();
+}

@@ -40,7 +40,8 @@ describe('PolicyTermCard content', () => {
 			}
 		});
 		expect(screen.getByText('$1,234.50')).toBeInTheDocument();
-		expect(screen.getByText('$102.88/mo')).toBeInTheDocument();
+		expect(screen.getByText('$102.88')).toBeInTheDocument();
+		expect(screen.queryByText(/\/mo/)).toBeNull();
 		expect(screen.getByText('Daily, 2019 Honda Civic')).toBeInTheDocument();
 		expect(screen.getByText('Full cover')).toBeInTheDocument();
 	});
@@ -65,7 +66,7 @@ describe('PolicyTermCard content', () => {
 			props: { term: term({ totalCost: null, monthlyCost: 100 }), isCurrent: true }
 		});
 		expect(screen.getByText('$1,200.00')).toBeInTheDocument();
-		expect(screen.getByText('$100.00/mo')).toBeInTheDocument();
+		expect(screen.getByText('$100.00')).toBeInTheDocument();
 	});
 
 	test('with both costs, the monthly figure follows the total, as analytics does', () => {
@@ -73,7 +74,7 @@ describe('PolicyTermCard content', () => {
 			props: { term: term({ totalCost: 1200, monthlyCost: 150 }), isCurrent: true }
 		});
 		expect(screen.getByText('$1,200.00')).toBeInTheDocument();
-		expect(screen.getByText('$100.00/mo')).toBeInTheDocument();
+		expect(screen.getByText('$100.00')).toBeInTheDocument();
 	});
 
 	test('omits cost, vehicle and coverage rows when the data is absent', () => {

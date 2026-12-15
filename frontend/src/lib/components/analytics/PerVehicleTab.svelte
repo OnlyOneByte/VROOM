@@ -302,7 +302,7 @@
 						: 'bg-card hover:bg-muted'}"
 				>
 					<span
-						class="h-2.5 w-2.5 shrink-0 rounded-full"
+						class="h-2.5 w-2.5 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 						aria-hidden="true"
 						style:background-color={vehicleColors?.[vehicle.id] ?? 'var(--chart-1)'}
 					></span>

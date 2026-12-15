@@ -13,6 +13,8 @@
 	let markers = $derived(annotations.markers ?? []);
 	let density = $derived(annotations.density ?? []);
 	let maxDensity = $derived(Math.max(0, ...density.map(d => d.value)));
+	let showMarkerKey = $derived(!!annotations.markerKey && markers.length > 0);
+	let showDensityKey = $derived(!!annotations.densityKey && maxDensity > 0);
 	let active = $state<number | null>(null);
 	let laneWidth = $state(0);
 	let shown = $derived(active === null ? undefined : markers[active]);
@@ -217,6 +219,26 @@
 		{/if}
 	{/if}
 </div>
+{#if showMarkerKey || showDensityKey}
+	<p
+		class="text-muted-foreground mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+		aria-hidden="true"
+		data-annotation-key
+	>
+		{#if showMarkerKey}
+			<span class="inline-flex items-center gap-1.5">
+				<span class="border-foreground bg-background size-3 rounded-full border-2"></span>
+				{annotations.markerKey}
+			</span>
+		{/if}
+		{#if showDensityKey}
+			<span class="inline-flex items-center gap-1.5">
+				<span class="bg-muted-foreground h-1.5 w-2 rounded-[1px] opacity-60"></span>
+				{annotations.densityKey}
+			</span>
+		{/if}
+	</p>
+{/if}
 {#if annotations.note}
 	<p class="text-muted-foreground mb-1 text-xs" aria-hidden="true">{annotations.note}</p>
 {/if}

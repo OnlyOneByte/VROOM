@@ -40,6 +40,9 @@ describe('DashboardHero', () => {
 		expect(screen.getByRole('list').textContent?.replace(/\s+/g, ' ').trim()).toBe(
 			'Ownership $300 Fuel & charging $100 Upkeep $0'
 		);
+		const swatches = screen.getByRole('list').querySelectorAll('[aria-hidden="true"]');
+		expect(swatches).toHaveLength(3);
+		for (const swatch of swatches) expect(swatch).toHaveClass('forced-colors:bg-[CanvasText]!');
 	});
 
 	test('with no spend, all time, and no distance it shows only the figure', () => {

@@ -453,6 +453,8 @@ export function exploreAnnotations(
 	);
 	return {
 		label: 'Services and trips',
+		markerKey: 'Services, numbered when several share a spot',
+		densityKey: 'Trips, darker means more',
 		...(response.annotationsTruncated && {
 			note: 'Only the latest services are shown; pick a shorter range to see older ones.'
 		}),
