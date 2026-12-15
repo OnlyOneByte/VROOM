@@ -602,7 +602,8 @@
 		event.preventDefault();
 		if (demo) return;
 		if (!validateVehicleForm() || !validateFinancingForm()) {
-			if (Object.keys(errors).some(field => (DETAIL_FIELDS as readonly string[]).includes(field))) detailsOpen = true;
+			if (Object.keys(errors).some(field => (DETAIL_FIELDS as readonly string[]).includes(field)))
+				detailsOpen = true;
 			await focusFirstProblem(formEl);
 			return;
 		}
