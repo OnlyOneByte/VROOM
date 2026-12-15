@@ -185,17 +185,17 @@ describe('ManualMappingPanel: formats and units', () => {
 	test('hides unit pickers until odometer or volume columns are mapped', () => {
 		render(ManualMappingPanel, { form: manualForm(), vehicles: [CAMRY] });
 
-		expect(screen.queryByTestId('map-distance-unit')).toBeNull();
-		expect(screen.queryByTestId('map-volume-unit')).toBeNull();
+		expect(screen.queryByTestId('manual-distance-unit')).toBeNull();
+		expect(screen.queryByTestId('manual-volume-unit')).toBeNull();
 	});
 
 	test('an odometer column reveals a distance unit picker', async () => {
 		const form = manualForm();
 		form.manualColumns = { mileage: 'Odo' };
 		render(ManualMappingPanel, { form, vehicles: [CAMRY] });
-		expect(screen.getByTestId('map-distance-unit')).toHaveTextContent('Miles');
+		expect(screen.getByTestId('manual-distance-unit')).toHaveTextContent('Miles');
 
-		await pick(screen.getByTestId('map-distance-unit'), 'Kilometers');
+		await pick(screen.getByTestId('manual-distance-unit'), 'Kilometers');
 
 		expect(form.manualDistanceUnit).toBe('kilometers');
 	});
@@ -204,9 +204,9 @@ describe('ManualMappingPanel: formats and units', () => {
 		const form = manualForm();
 		form.manualColumns = { volume: 'Litres' };
 		render(ManualMappingPanel, { form, vehicles: [CAMRY] });
-		expect(screen.getByTestId('map-volume-unit')).toHaveTextContent('Gallons (US)');
+		expect(screen.getByTestId('manual-volume-unit')).toHaveTextContent('Gallons (US)');
 
-		await pick(screen.getByTestId('map-volume-unit'), 'Liters');
+		await pick(screen.getByTestId('manual-volume-unit'), 'Liters');
 
 		expect(form.manualVolumeUnit).toBe('liters');
 	});

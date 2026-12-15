@@ -271,6 +271,49 @@ describe('ImportExpensesDialog', () => {
 		await waitFor(() => expect(importButton()).toHaveTextContent('Import 1 expense'));
 	});
 
+	test("a detected preset shows its date order and unit pickers, pre-filled with the file's defaults", async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: { dateFormat: 'dmy', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+		});
+		renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+
+		await waitFor(() => expect(screen.getByTestId('preset-format-choices')).toBeInTheDocument());
+		expect(screen.getByLabelText('Date format')).toHaveTextContent('EU (DD/MM/YYYY)');
+		expect(screen.getByLabelText('Odometer unit')).toHaveTextContent('Miles');
+		expect(screen.getByLabelText('Volume unit')).toHaveTextContent('Gallons (US)');
+		expect(screen.queryByTestId('column-mapping')).toBeNull();
+
+		const trigger = screen.getByLabelText('Date format');
+		await fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+		await fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' });
+		expect(screen.queryByRole('option', { name: 'ISO (YYYY-MM-DD)' })).toBeNull();
+		const option = await screen.findByRole('option', { name: 'US (MM/DD/YYYY)' });
+		await fireEvent.pointerUp(option, { button: 0, pointerType: 'mouse' });
+		await fireEvent.click(option);
+
+		await waitFor(() =>
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+				FUEL_CSV,
+				true,
+				expect.objectContaining({ source: 'fuelly', dateFormat: 'mdy' })
+			)
+		);
+	});
+
+	test('a preset with no defaults shows no format pickers', async () => {
+		mocks.detectImportSource.mockResolvedValue(FUELLY);
+		renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+
+		await waitFor(() => expect(importButton()).toBeEnabled());
+		expect(screen.queryByTestId('preset-format-choices')).toBeNull();
+		expect(screen.queryByLabelText('Date format')).toBeNull();
+	});
+
 	test('an unrecognized file opens the manual column mapping panel', async () => {
 		renderDialog();
 

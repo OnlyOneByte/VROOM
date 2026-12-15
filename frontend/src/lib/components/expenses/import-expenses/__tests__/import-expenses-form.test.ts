@@ -92,6 +92,41 @@ describe('ImportExpensesForm: loading a file', () => {
 		expect(form.preview?.readyCount).toBe(2);
 	});
 
+	test("a preset's defaults pre-fill the pickers, and a picked order and units reach the preview", async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: { dateFormat: 'dmy', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+		});
+		const form = new ImportExpensesForm(() => [CAMRY]);
+
+		await form.loadFile(new File([FUEL_CSV], 'fuel.csv'));
+
+		expect(form.manualDateFormat).toBe('dmy');
+		expect(form.manualDistanceUnit).toBe('miles');
+		expect(form.manualVolumeUnit).toBe('gallons_us');
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+			FUEL_CSV,
+			true,
+			expect.objectContaining({ source: 'fuelly', dateFormat: 'dmy', distanceUnit: 'miles' })
+		);
+
+		form.setManualDateFormat('mdy');
+		form.setManualDistanceUnit('kilometers');
+		form.setManualVolumeUnit('liters');
+		await flush();
+
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+			FUEL_CSV,
+			true,
+			expect.objectContaining({
+				source: 'fuelly',
+				dateFormat: 'mdy',
+				distanceUnit: 'kilometers',
+				volumeUnit: 'liters'
+			})
+		);
+	});
+
 	test('the status text reads out each result, and says when one is updating', async () => {
 		mocks.detectImportSource.mockResolvedValue(FUELLY);
 		const form = new ImportExpensesForm(() => [CAMRY]);

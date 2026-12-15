@@ -48,7 +48,11 @@ export function buildImportMapping(input: MappingInput): ImportColumnMapping | n
 	const hasRemap = Object.keys(remap).length > 0;
 
 	if (preset && targetVehicle) {
-		return presetImportMapping(preset, targetVehicle.id, remap);
+		return presetImportMapping(preset, targetVehicle.id, remap, {
+			dateFormat: manual.dateFormat,
+			distanceUnit: manual.distanceUnit,
+			volumeUnit: manual.volumeUnit
+		});
 	}
 
 	const hasVehicle = !!manual.columns.vehicle || !!targetVehicle;

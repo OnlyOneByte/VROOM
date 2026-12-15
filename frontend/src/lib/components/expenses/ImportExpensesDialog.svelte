@@ -6,6 +6,7 @@
 	import { ImportExpensesForm } from './import-expenses/import-expenses-form.svelte';
 	import ImportCsvSource from './import-expenses/ImportCsvSource.svelte';
 	import ImportSourceDetection from './import-expenses/ImportSourceDetection.svelte';
+	import ImportFormatChoices from './import-expenses/ImportFormatChoices.svelte';
 	import ManualMappingPanel from './import-expenses/ManualMappingPanel.svelte';
 	import ImportPreviewSummary from './import-expenses/ImportPreviewSummary.svelte';
 	import { PREVIEW_UPDATING_LABEL } from './import-expenses/PreviewUpdatingOverlay.svelte';
@@ -74,7 +75,19 @@
 				{vehicles}
 				targetVehicleId={form.targetVehicleId}
 				onVehicleChange={id => form.changeTargetVehicle(id)}
-			/>
+			>
+				{#snippet choices()}
+					{@const defaults = form.detectedPreset?.defaults}
+					<ImportFormatChoices
+						{form}
+						idPrefix="preset"
+						dateFormats={['mdy', 'dmy']}
+						showDate={!!defaults?.dateFormat}
+						showDistance={!!defaults?.distanceUnit}
+						showVolume={!!defaults?.volumeUnit}
+					/>
+				{/snippet}
+			</ImportSourceDetection>
 
 			{#if form.manualMapping}
 				<ManualMappingPanel {form} {vehicles} />

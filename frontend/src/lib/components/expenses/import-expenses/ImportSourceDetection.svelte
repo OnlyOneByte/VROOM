@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { LoaderCircle, Sparkles } from '@lucide/svelte';
+	import type { Snippet } from 'svelte';
 	import type { DetectedImportFormat } from '#lib/types/import-mapping.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
 	import TargetVehiclePicker from './TargetVehiclePicker.svelte';
@@ -11,9 +12,17 @@
 		vehicles: Vehicle[];
 		targetVehicleId: string;
 		onVehicleChange: (_id: string) => void;
+		choices?: Snippet;
 	}
 
-	let { isDetecting, preset, vehicles, targetVehicleId, onVehicleChange }: Props = $props();
+	let { isDetecting, preset, vehicles, targetVehicleId, onVehicleChange, choices }: Props =
+		$props();
+
+	const mappedLead = $derived(
+		preset?.defaults
+			? `Columns are mapped automatically. The date format and units start from what ${preset.label} uses, so change them below if your file differs.`
+			: 'Columns, units, and date format are mapped automatically.'
+	);
 </script>
 
 {#if isDetecting}
@@ -29,16 +38,20 @@
 		</div>
 		{#if preset.vehicleColumn}
 			<p class="text-xs text-muted-foreground" data-testid="per-car-import-note">
-				Columns, units, and date format are mapped automatically. If the file has more than one car,
-				each row goes to the car whose nickname, or year, make and model, matches its
+				{mappedLead} If the file has more than one car, each row goes to the car whose nickname, or year,
+				make and model, matches its
 				{preset.vehicleColumn}, and rows with no match are listed in the preview. For a file with
 				one car, choose which vehicle its entries belong to.
 			</p>
 		{:else}
 			<p class="text-xs text-muted-foreground">
-				Columns, units, and date format are mapped automatically. This file has no vehicle column,
-				so choose which vehicle these entries belong to.
+				{mappedLead} This file has no vehicle column, so choose which vehicle these entries belong to.
 			</p>
+		{/if}
+		{#if preset.defaults && choices}
+			<div class="space-y-2" data-testid="preset-format-choices">
+				{@render choices()}
+			</div>
 		{/if}
 		<div class="space-y-1.5">
 			<TargetVehiclePicker
