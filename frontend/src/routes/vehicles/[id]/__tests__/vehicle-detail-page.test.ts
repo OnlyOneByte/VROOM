@@ -119,6 +119,7 @@ import Page from '../+page.svelte';
 await import('#lib/components/vehicles/VehicleActionsMenu.svelte');
 import { forgetRecentlySynced, rememberSynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
+import { twelveMonthWindowStart } from '#lib/utils/fuel-economy.ts';
 import { resetPendingEdits, scheduleEdit, undoEdit } from '#lib/utils/pending-edits.svelte.ts';
 import {
 	resetPendingDeletes,
@@ -714,6 +715,10 @@ describe('vehicle detail page overview', () => {
 		expect(getExpenseSummary).toHaveBeenCalledWith({ vehicleId: 'v1', period: 'all' });
 		expect(getVehicleStats).toHaveBeenCalledWith('v1', 'all');
 		expect(getVehicleStats).toHaveBeenCalledWith('v1', '1y');
+		expect(getFuelEfficiency).toHaveBeenCalledWith({
+			vehicleId: 'v1',
+			since: twelveMonthWindowStart()
+		});
 		expect(captured['fuelStats']?.['trend']).toHaveLength(1);
 		expect(captured['fuelStats']?.['chart']).toBeTypeOf('function');
 		expect(captured['trend']).toBeUndefined();

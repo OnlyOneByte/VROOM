@@ -259,6 +259,9 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     },
     'GET /api/v1/analytics/quick-stats': { path: `/api/v1/analytics/quick-stats?${range}` },
     'GET /api/v1/analytics/fuel-stats': { path: `/api/v1/analytics/fuel-stats?${range}` },
+    'GET /api/v1/analytics/fuel-efficiency': {
+      path: `/api/v1/analytics/fuel-efficiency?since=${FROM}`,
+    },
     'GET /api/v1/analytics/cross-vehicle': {
       path: `/api/v1/analytics/cross-vehicle?${range}&vehicleIds=${vehicleId}`,
     },
