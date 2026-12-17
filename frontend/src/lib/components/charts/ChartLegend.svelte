@@ -14,6 +14,8 @@
 	}
 
 	let { items, ariaLabel, hiddenKeys = [], onToggle, class: className }: Props = $props();
+
+	let shownCount = $derived(items.filter(item => !hiddenKeys.includes(item.key)).length);
 </script>
 
 {#if items.length > 0 && onToggle}
@@ -24,13 +26,18 @@
 	>
 		{#each items as item (item.key)}
 			{@const hidden = hiddenKeys.includes(item.key)}
+			{@const onlyShown = !hidden && shownCount === 1}
 			<button
 				type="button"
-				class="inline-flex min-h-10 items-center gap-1.5 rounded-md px-2 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {hidden
+				class="inline-flex min-h-10 items-center gap-1.5 rounded-md px-2 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-not-allowed {hidden
 					? 'text-muted-foreground line-through'
 					: 'text-foreground'}"
 				aria-pressed={!hidden}
-				onclick={() => onToggle(item.key)}
+				aria-disabled={onlyShown || undefined}
+				title={onlyShown ? 'At least one series stays shown' : undefined}
+				onclick={() => {
+					if (!onlyShown) onToggle(item.key);
+				}}
 			>
 				<span
 					class="h-2.5 w-2.5 shrink-0 rounded-full forced-colors:forced-color-adjust-none {hidden

@@ -265,10 +265,12 @@
 		const props: Record<string, unknown> = xAxisProps ?? monthlyXAxisProps(data.length);
 		const ticks = props['ticks'];
 		const format = props['format'] ?? String;
-		if (!vertical && typeof ticks === 'number' && plotWidth > 0) {
+		const valueTicks = ticks === undefined || typeof ticks === 'number';
+		if (!vertical && valueTicks && plotWidth > 0 && typeof format === 'function') {
 			const room = plotWidth - resolvedPadding.left - resolvedPadding.right;
 			const fit = Math.max(2, Math.floor(room / VALUE_TICK_SPACING));
-			return { ...props, ticks: Math.min(ticks, fit) };
+			const count = typeof ticks === 'number' ? Math.min(ticks, fit) : fit;
+			return { ...props, ticks: distinctYTicks(format as (_v: number) => string, count, 1) };
 		}
 		if (!fitTicks || !vertical || !Array.isArray(ticks) || typeof format !== 'function') {
 			return props;

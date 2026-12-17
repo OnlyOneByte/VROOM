@@ -34,7 +34,7 @@ async function settle() {
 
 const restore: Array<[string, PropertyDescriptor | undefined]> = [];
 
-function mount(width: number) {
+function mount(width: number, extra: Record<string, unknown> = {}) {
 	vi.stubGlobal('IntersectionObserver', VisibleIntersectionObserver);
 	for (const [name, value] of [
 		['offsetParent', () => document.body],
@@ -54,7 +54,8 @@ function mount(width: number) {
 			series: SERIES,
 			config: CONFIG,
 			xAxisProps: { ticks: 4, format: formatCurrencyAxis },
-			yAxisFormat: formatCurrencyAxis
+			yAxisFormat: formatCurrencyAxis,
+			...extra
 		}
 	});
 }
@@ -87,5 +88,17 @@ describe('a horizontal bar chart value axis', () => {
 		await settle();
 
 		expect(valueLabels(container).length).toBeGreaterThan(3);
+	});
+
+	test.each([1, 2])('a whole-number axis up to %i never repeats a label', async max => {
+		const { container } = mount(1000, {
+			data: [{ label: '8-14 days', value: max }],
+			xAxisProps: { format: (v: number) => String(Math.round(v)) }
+		});
+		await settle();
+
+		const labels = valueLabels(container);
+		expect(labels.length).toBeGreaterThanOrEqual(2);
+		expect(new Set(labels).size).toBe(labels.length);
 	});
 });
