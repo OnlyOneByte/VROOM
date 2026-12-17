@@ -318,6 +318,11 @@ export function calculatePayoffDate(
 			return dueDateOfLastRemainingPayment(financing, paymentsRemaining, nextPayment);
 		}
 
+		if (financing.interestMethod === 'daily_simple') {
+			const last = projectedPayments(financing, nextPayment)?.at(-1)?.date;
+			if (last) return last;
+		}
+
 		const monthlyRate = financing.apr / 100 / 12;
 		let balance = remainingBalance(financing);
 		let paymentsRemaining = 0;
