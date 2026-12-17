@@ -50,7 +50,7 @@ export type ReadingBase = { [K in Field]?: OdometerEntry[K] | null };
 
 type QueuedRow = QueuedReading | QueuedReadingChange;
 
-type Saved = { entryId: string; updatedAt: string; values: ReadingBase; adopted?: Field[] };
+type Saved = { entryId: string; updatedAt: string; values: ReadingBase; own?: ReadingBase };
 
 type FieldsOf = { [K in Field]?: unknown };
 
@@ -89,16 +89,18 @@ export const outbox = defineOutbox<QueuedRow, Saved>({
 });
 
 function moveToSent(row: QueuedReadingChange, sent: Saved): QueuedReadingChange {
-	const { base } = row;
-	const moved: QueuedReadingChange = { ...row, expectedUpdatedAt: sent.updatedAt };
-	for (const field of sent.adopted ?? []) {
-		if (row[field] === undefined) continue;
-		const untouched = base && field in base && sameValue(field, row[field], base[field]);
-		if (!untouched) return row;
-		Object.assign(moved, { [field]: sent.values[field] });
-	}
-	moved.base = baseFor(moved, sent.values);
-	return moved;
+	if (!sent.own)
+		return { ...row, expectedUpdatedAt: sent.updatedAt, base: baseFor(row, sent.values) };
+	return row.base ? { ...row, base: { ...row.base, ...baseFor(row, sent.own) } } : row;
+}
+
+function ownValues(row: QueuedReadingChange): ReadingBase {
+	return Object.fromEntries(
+		FIELDS.filter(field => row[field] !== undefined && !row.adopted?.includes(field)).map(field => [
+			field,
+			row[field]
+		])
+	);
 }
 
 export const clearQueuedReadings = outbox.clear;
@@ -146,14 +148,15 @@ function mergeOnto(row: QueuedReadingChange, entry: OdometerEntry): QueuedReadin
 	const merged: QueuedReadingChange = {
 		...row,
 		expectedUpdatedAt: entry.updatedAt,
-		base: baseFor(row, valuesOf(entry))
+		base: baseFor(row, valuesOf(entry)),
+		adopted: []
 	};
 	for (const field of FIELDS) {
 		if (row[field] === undefined || sameValue(field, row[field], entry[field])) continue;
 		if (!(field in base)) return null;
 		if (sameValue(field, row[field], base[field])) {
 			Object.assign(merged, { [field]: entry[field] });
-			merged.adopted = [...(merged.adopted ?? []), field];
+			merged.adopted?.push(field);
 		} else if (!sameValue(field, base[field], entry[field])) return null;
 	}
 	return merged;
@@ -278,7 +281,12 @@ async function settle(row: QueuedRow, error: unknown): Promise<Settled<QueuedRow
 	if (matchesEntry(row, entry))
 		return {
 			kind: 'sent',
-			saved: { entryId: row.entryId, updatedAt: entry.updatedAt, values: valuesOf(entry) }
+			saved: {
+				entryId: row.entryId,
+				updatedAt: entry.updatedAt,
+				values: valuesOf(entry),
+				own: ownValues(row)
+			}
 		};
 	const merged = mergeOnto(row, entry);
 	return merged ? { kind: 'retry', row: merged } : refused;
@@ -314,7 +322,12 @@ async function send(row: QueuedRow, owner: string): Promise<Saved | undefined> {
 		return;
 	}
 	const saved = await odometerApi.update(entryId, { ...data, expectedUpdatedAt }, as);
-	return { entryId, updatedAt: saved.updatedAt, values: valuesOf(saved), adopted };
+	return {
+		entryId,
+		updatedAt: saved.updatedAt,
+		values: valuesOf(saved),
+		...(adopted && { own: ownValues(row) })
+	};
 }
 
 function describe(row: QueuedRow): string {
