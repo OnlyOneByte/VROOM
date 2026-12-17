@@ -211,13 +211,16 @@
 	let distanceWord = $derived(units.distanceUnit === 'kilometers' ? 'km' : 'mile');
 	let format = $derived(valueFormatter(shown, units));
 	let form = $derived(chartForm(shown));
-	let hidden = $derived(new Set(query.hide));
-
 	let allSeries = $derived(
 		response
 			? seriesFor(response, vehicleColors, metricLabel(shown.metric, distanceWord, shown.inc))
 			: []
 	);
+	let hidden = $derived.by(() => {
+		const keys = new Set(query.hide);
+		const everything = allSeries.length > 0 && allSeries.every(s => keys.has(s.sourceKey));
+		return everything ? new Set<string>() : keys;
+	});
 	let visibleSeries = $derived(allSeries.filter(s => !hidden.has(s.sourceKey)));
 	let visibleKeys = $derived(new Set(visibleSeries.map(s => s.sourceKey)));
 	let hiddenSeriesKeys = $derived(allSeries.filter(s => hidden.has(s.sourceKey)).map(s => s.key));

@@ -555,6 +555,14 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		expect((await drawn('bar'))['hiddenKeys']).toEqual([]);
 	});
 
+	test('a link that hides every series still draws them all, never a blank chart', async () => {
+		mount({ ...DEFAULT_EXPLORE, hide: ['fuel', 'maintenance'] });
+		const chart = await drawn('bar');
+
+		expect(chart.series?.length).toBe(2);
+		expect(chart['hiddenKeys']).toEqual([]);
+	});
+
 	test('a series with no key, such as Untagged, can be hidden from the legend', async () => {
 		mocks.query.mockImplementation((request: Request) => {
 			const base = response(request);

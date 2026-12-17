@@ -1,3 +1,7 @@
+<script lang="ts" module>
+	let legendCount = 0;
+</script>
+
 <script lang="ts">
 	interface LegendItem {
 		key: string;
@@ -15,6 +19,7 @@
 
 	let { items, ariaLabel, hiddenKeys = [], onToggle, class: className }: Props = $props();
 
+	const uid = `chart-legend-${++legendCount}`;
 	let shownCount = $derived(items.filter(item => !hiddenKeys.includes(item.key)).length);
 </script>
 
@@ -34,7 +39,7 @@
 					: 'text-foreground'}"
 				aria-pressed={!hidden}
 				aria-disabled={onlyShown || undefined}
-				title={onlyShown ? 'At least one series stays shown' : undefined}
+				aria-describedby={onlyShown ? `${uid}-last` : undefined}
 				onclick={() => {
 					if (!onlyShown) onToggle(item.key);
 				}}
@@ -49,6 +54,9 @@
 				{item.label}
 			</button>
 		{/each}
+		{#if shownCount === 1}
+			<span id="{uid}-last" class="sr-only">At least one series stays shown.</span>
+		{/if}
 	</div>
 {:else if items.length > 0}
 	<div class="flex flex-wrap gap-3 {className ?? ''}" role="list" aria-label={ariaLabel}>

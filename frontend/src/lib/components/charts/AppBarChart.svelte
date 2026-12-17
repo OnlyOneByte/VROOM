@@ -442,6 +442,10 @@
 							radius: vertical ? COLUMN_RADIUS : 5,
 							...barSize
 						},
+						...(!vertical &&
+							typeof resolvedXAxisProps['ticks'] === 'function' && {
+								grid: { xTicks: resolvedXAxisProps['ticks'] }
+							}),
 						...barProps,
 						xAxis: resolvedXAxisProps,
 						yAxis: { format: yAxisFormat }

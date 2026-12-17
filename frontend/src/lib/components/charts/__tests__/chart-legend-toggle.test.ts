@@ -30,6 +30,7 @@ describe('ChartLegend', () => {
 		render(ChartLegend, { items, hiddenKeys: ['misc'], onToggle });
 		const fuel = screen.getByRole('button', { name: 'Fuel' });
 		expect(fuel).toHaveAttribute('aria-disabled', 'true');
+		expect(fuel).toHaveAccessibleDescription('At least one series stays shown.');
 		await fireEvent.click(fuel);
 		expect(onToggle).not.toHaveBeenCalled();
 		expect(screen.getByRole('button', { name: 'Misc' })).not.toHaveAttribute('aria-disabled');

@@ -101,4 +101,16 @@ describe('a horizontal bar chart value axis', () => {
 		expect(labels.length).toBeGreaterThanOrEqual(2);
 		expect(new Set(labels).size).toBe(labels.length);
 	});
+
+	test('the value gridlines sit on the labelled ticks, with none between them', async () => {
+		const { container } = mount(1000, {
+			data: [{ label: '8-14 days', value: 1 }],
+			xAxisProps: { format: (v: number) => String(Math.round(v)) }
+		});
+		await settle();
+
+		const gridlines = container.querySelectorAll('.lc-grid-x line, .lc-grid-x-line');
+		expect(gridlines.length).toBeGreaterThan(0);
+		expect(gridlines.length).toBe(valueLabels(container).length);
+	});
 });
