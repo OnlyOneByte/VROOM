@@ -148,6 +148,21 @@ describe('Profile identity', () => {
 		expect(authApi.getProviders).not.toHaveBeenCalled();
 	});
 
+	test('sign-in methods that fail to load show an error with Retry, not an empty list', async () => {
+		authApi.getLinkedAccounts.mockRejectedValueOnce(new Error('offline'));
+		await mount();
+
+		expect(screen.getByText("Couldn't load your sign-in methods")).toBeInTheDocument();
+		expect(screen.queryByText('Link another account')).toBeNull();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(screen.queryByText("Couldn't load your sign-in methods")).toBeNull();
+		expect(screen.getByRole('button', { name: 'Unlink Google' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Link GitHub' })).toHaveFocus();
+		expect(authApi.getLinkedAccounts).toHaveBeenCalledTimes(2);
+	});
+
 	test('the demo garage has no Sessions section and does not ask for sessions', async () => {
 		authStore.setUser({ ...USER, id: 'demo-garage', demo: true });
 		await mount();
