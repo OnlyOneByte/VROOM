@@ -84,6 +84,26 @@ describe('CostPerMileHero', () => {
 		expect(screen.getByRole('list', { name: 'Dial key' })).not.toHaveTextContent('Ownership');
 	});
 
+	test("a shared car kept in the owner's currency reads in that currency, not the viewer's", () => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			currencyUnit: 'USD'
+		} as NonNullable<typeof settingsStore.settings>);
+		render(CostPerMileHero, {
+			summary: summary({
+				costBuckets: { ownershipTotal: 0, runningTotal: 300, previous: null, byVehicle: [] }
+			}),
+			distance: 1500,
+			distanceUnit: 'miles',
+			currency: 'EUR'
+		});
+
+		const dial = screen.getByRole('img', {
+			name: 'True cost per mile: €0.20, all running; on a 0 to €0.80 scale'
+		});
+		expect(dial).toHaveTextContent('ALL-IN €/MI');
+		expect(screen.getByRole('img', { name: '€13,061' })).toBeInTheDocument();
+	});
+
 	test('the dial caption names the currency the same way its value does', () => {
 		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
 			currencyUnit: 'CAD'

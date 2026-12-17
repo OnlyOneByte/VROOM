@@ -294,6 +294,7 @@
 		{onRetryDistance}
 		{distanceUnit}
 		name={vehicleDisplayName}
+		currency={vehicle.ownerCurrency}
 		logMileageHref={canLogMileage
 			? resolve(paramRoutes.vehicleOdometerNew, { id: vehicleId })
 			: undefined}

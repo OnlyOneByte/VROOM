@@ -25,6 +25,7 @@
 		name?: string;
 		logMileageHref?: string | undefined;
 		onRetryDistance?: (() => unknown) | undefined;
+		currency?: string | undefined;
 	}
 
 	let {
@@ -35,7 +36,8 @@
 		distanceUnit,
 		name = 'This car',
 		logMileageHref,
-		onRetryDistance
+		onRetryDistance,
+		currency: carCurrency
 	}: Props = $props();
 
 	const CENT_CURRENCIES = new Set(['USD', 'CAD', 'AUD', 'NZD']);
@@ -48,7 +50,7 @@
 	let km = $derived(distanceUnit === 'kilometers');
 	let unitName = $derived(km ? 'km' : 'mile');
 	let unitPlural = $derived(km ? 'km' : 'miles');
-	let currency = $derived(settingsStore.settings?.currencyUnit || 'USD');
+	let currency = $derived(carCurrency || settingsStore.settings?.currencyUnit || 'USD');
 	let cents = $derived(CENT_CURRENCIES.has(currency));
 	let perDistance = $derived(
 		summary && !distanceLoading ? costPerDistance(summary.costBuckets, distance) : null
@@ -58,7 +60,7 @@
 	function rate(value: number): string {
 		return cents && Math.round(value * 100) < 100
 			? `${formatNumberUpTo(value * 100, 0)}¢`
-			: formatCurrency(value);
+			: formatCurrency(value, currency);
 	}
 
 	function dialMax(value: number, floor: number): number {
