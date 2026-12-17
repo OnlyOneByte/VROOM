@@ -72,7 +72,12 @@ vi.mock('#lib/services/odometer-history-api.ts', () => ({
 const queueReadingChange = vi.hoisted(() =>
 	vi.fn(async (..._args: unknown[]): Promise<boolean | string> => true)
 );
-vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({ queueReadingChange }));
+const loadQueuedChanges = vi.hoisted(() => vi.fn(async (_owner: string): Promise<unknown[]> => []));
+vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({
+	queueReadingChange,
+	loadQueuedChanges,
+	DELETE_QUEUED: "This reading will be deleted when you're back online, so it can't be changed now."
+}));
 
 const photoMocks = vi.hoisted(() => ({
 	getPhotos: vi.fn<(entityType: string, entityId: string) => Promise<PaginatedResponse<Photo>>>(),
@@ -183,6 +188,7 @@ beforeEach(() => {
 	getHistory.mockRejectedValue(new NetworkError(new Error('Failed to fetch')));
 	photoMocks.getPhotos.mockResolvedValue(photoPage([]));
 	photoMocks.deletePhoto.mockResolvedValue();
+	loadQueuedChanges.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -476,6 +482,67 @@ describe('edit odometer reading saved on this device', () => {
 
 		expect(screen.getByText(reason)).toHaveAttribute('role', 'alert');
 		expect(goto).not.toHaveBeenCalled();
+	});
+
+	function queuedEdit(overrides: Record<string, unknown> = {}) {
+		return {
+			kind: 'update',
+			clientId: 'c1',
+			entryId: 'o1',
+			vehicleId: 'v1',
+			expectedUpdatedAt: historyRow.updatedAt,
+			odometer: 45500,
+			recordedAt: historyRow.recordedAt,
+			note: 'Oil change visit',
+			...overrides
+		};
+	}
+
+	test('offline, a second edit opens with the first edit applied and keeps it', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit()]);
+		await openOffline();
+
+		expect(loadQueuedChanges).toHaveBeenCalledWith('u1');
+		expect(odometerInput().value).toBe('45500');
+		await fireEvent.input(noteInput(), { target: { value: 'New tyres' } });
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalledWith(
+			'u1',
+			expect.objectContaining({ kind: 'update', odometer: 45500, note: 'New tyres' })
+		);
+	});
+
+	test('a change queued against the loaded server copy is shown over it', async () => {
+		loadQueuedChanges.mockResolvedValue([
+			queuedEdit({ expectedUpdatedAt: SAVED, note: undefined })
+		]);
+		mount();
+		await settle();
+
+		expect(odometerInput().value).toBe('45500');
+		expect(noteInput().value).toBe('');
+	});
+
+	test('a change queued against an older copy is not shown over a newer one', async () => {
+		loadQueuedChanges.mockResolvedValue([
+			queuedEdit({ expectedUpdatedAt: '2026-01-01T00:00:00.000Z' })
+		]);
+		await openOffline();
+
+		expect(odometerInput().value).toBe('45000');
+	});
+
+	test('a reading waiting to be deleted opens as not editable', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit({ kind: 'delete' })]);
+		await openOffline();
+
+		expect(
+			screen.getByText(
+				"This reading will be deleted when you're back online, so it can't be changed now."
+			)
+		).toBeVisible();
+		expect(screen.queryByLabelText('Odometer reading')).toBeNull();
 	});
 
 	test('an untouched copy from the device reloads from the server on reconnect', async () => {

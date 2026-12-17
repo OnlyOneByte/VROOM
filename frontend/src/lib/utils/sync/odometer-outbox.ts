@@ -71,7 +71,7 @@ export async function loadQueuedChanges(owner: string): Promise<QueuedReadingCha
 	return (await outbox.load(owner)).filter(isChange);
 }
 
-const DELETE_QUEUED =
+export const DELETE_QUEUED =
 	"This reading will be deleted when you're back online, so it can't be changed now.";
 
 export async function queueReadingChange(

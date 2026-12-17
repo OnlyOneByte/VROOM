@@ -152,6 +152,11 @@
 				loadError = 'Odometer entry not found';
 				return;
 			}
+			const queued = await queuedChange(entry.updatedAt);
+			if (typeof queued === 'string') {
+				loadError = queued;
+				return;
+			}
 
 			deletable = entry.canDelete === true;
 
@@ -168,6 +173,7 @@
 			pointEdited = false;
 			fromDevice = false;
 			expectedUpdatedAt = entry.updatedAt;
+			if (queued) applyQueued(queued);
 			entryVersion = `${entry.id}@${entry.updatedAt}`;
 			entryLoaded();
 
@@ -185,6 +191,29 @@
 		}
 	}
 
+	async function queuedChange(version: string): Promise<QueuedReadingChange | string | undefined> {
+		const owner = authStore.user?.id;
+		if (!owner) return undefined;
+		const module = await (outbox ?? loadOutbox()).catch(() => null);
+		if (!module) return undefined;
+		const rows = await module.loadQueuedChanges(owner).catch(() => []);
+		const queued = rows.find(row => row.entryId === entryId);
+		if (queued?.kind === 'delete') return module.DELETE_QUEUED;
+		return queued?.expectedUpdatedAt === version ? queued : undefined;
+	}
+
+	function applyQueued(queued: QueuedReadingChange): void {
+		odometer = String(queued.odometer);
+		date = toDateInputValue(queued.recordedAt);
+		note = queued.note ?? '';
+		if (queued.driverId !== undefined) driverId = queued.driverId;
+		if (queued.latE6 !== undefined)
+			point =
+				typeof queued.latE6 === 'number' && typeof queued.lngE6 === 'number'
+					? { latE6: queued.latE6, lngE6: queued.lngE6, accuracyM: null }
+					: null;
+	}
+
 	async function loadSavedCopy(): Promise<boolean> {
 		const rows = await odometerHistoryApi
 			.getHistory(vehicleId, { limit: CHART_READING_LIMIT, offset: 0 })
@@ -192,6 +221,11 @@
 			.catch(() => []);
 		const row = rows.find(r => r.source === 'manual' && r.sourceId === entryId);
 		if (!row?.updatedAt) return false;
+		const queued = await queuedChange(row.updatedAt);
+		if (typeof queued === 'string') {
+			loadError = queued;
+			return true;
+		}
 		saved = { odometer: row.odometer, recordedAt: row.recordedAt };
 		odometer = String(row.odometer);
 		date = toDateInputValue(row.recordedAt);
@@ -200,6 +234,7 @@
 		editsLocation = false;
 		fromDevice = true;
 		expectedUpdatedAt = row.updatedAt;
+		if (queued) applyQueued(queued);
 		entryVersion = `${entryId}@${row.updatedAt}`;
 		deviceCopy = formValues();
 		entryLoaded();

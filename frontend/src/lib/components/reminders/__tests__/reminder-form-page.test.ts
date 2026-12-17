@@ -16,12 +16,24 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: { getVehicles: () => getVehicles() }
 }));
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: () => Promise.resolve() }));
+const { auth, loadQueuedReminders } = vi.hoisted(() => ({
+	auth: { user: { id: 'user-a' } as { id: string } | null },
+	loadQueuedReminders: vi.fn()
+}));
+vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
+vi.mock('#lib/utils/sync/reminder-outbox.ts', () => ({
+	loadQueuedReminders,
+	DELETE_QUEUED:
+		"This reminder will be deleted when you're back online, so it can't be changed now."
+}));
 
 const ReminderFormPage = (await import('../ReminderFormPage.svelte')).default;
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	getVehicles.mockResolvedValue([makeVehicle('v1')]);
+	loadQueuedReminders.mockResolvedValue([]);
+	auth.user = { id: 'user-a' };
 });
 afterEach(() => cleanup());
 
@@ -80,5 +92,76 @@ describe('ReminderFormPage', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
 		expect(await screen.findByRole('heading', { level: 1, name: 'New reminder' })).toBeTruthy();
 		expect(getVehicles).toHaveBeenCalledTimes(2);
+	});
+	test('a second offline edit opens with the first edit still applied', async () => {
+		const reminder = makeReminderWithVehicles({ name: 'Oil' });
+		list.mockResolvedValue([reminder]);
+		loadQueuedReminders.mockResolvedValue([
+			{
+				kind: 'update',
+				clientId: 'c1',
+				reminderId: reminder.reminder.id,
+				name: 'Oil and filter',
+				expectedUpdatedAt: reminder.reminder.updatedAt,
+				payload: { name: 'Oil and filter', vehicleIds: ['v1'], timeZone: 'UTC' }
+			}
+		]);
+		render(ReminderFormPage, {
+			props: { reminderId: reminder.reminder.id, returnTo: '/reminders' }
+		});
+		expect(await screen.findByRole('heading', { level: 1, name: 'Edit reminder' })).toBeTruthy();
+		expect(screen.getByLabelText('Name *')).toHaveValue('Oil and filter');
+		expect(loadQueuedReminders).toHaveBeenCalledWith('user-a');
+	});
+
+	test('a queued edit made against an older copy is not shown over a newer one', async () => {
+		const reminder = makeReminderWithVehicles({ name: 'Oil' });
+		list.mockResolvedValue([reminder]);
+		loadQueuedReminders.mockResolvedValue([
+			{
+				kind: 'update',
+				clientId: 'c1',
+				reminderId: reminder.reminder.id,
+				name: 'Old',
+				expectedUpdatedAt: '2025-06-01T00:00:00.000Z',
+				payload: { name: 'Old', vehicleIds: ['v1'] }
+			}
+		]);
+		render(ReminderFormPage, {
+			props: { reminderId: reminder.reminder.id, returnTo: '/reminders' }
+		});
+		expect(await screen.findByRole('heading', { level: 1, name: 'Edit reminder' })).toBeTruthy();
+		expect(screen.getByLabelText('Name *')).toHaveValue('Oil');
+	});
+
+	test('a reminder queued for deletion opens as not editable', async () => {
+		const reminder = makeReminderWithVehicles();
+		list.mockResolvedValue([reminder]);
+		loadQueuedReminders.mockResolvedValue([
+			{
+				kind: 'delete',
+				clientId: 'c1',
+				reminderId: reminder.reminder.id,
+				name: reminder.reminder.name,
+				expectedUpdatedAt: reminder.reminder.updatedAt
+			}
+		]);
+		render(ReminderFormPage, {
+			props: { reminderId: reminder.reminder.id, returnTo: '/reminders' }
+		});
+		expect(await screen.findByText("Couldn't load this reminder")).toBeTruthy();
+		expect(screen.getByText(/will be deleted when you're back online/)).toBeTruthy();
+		expect(screen.queryByRole('heading', { name: 'Edit reminder' })).toBeNull();
+	});
+
+	test('signed out, the outbox is not read', async () => {
+		auth.user = null;
+		const reminder = makeReminderWithVehicles();
+		list.mockResolvedValue([reminder]);
+		render(ReminderFormPage, {
+			props: { reminderId: reminder.reminder.id, returnTo: '/reminders' }
+		});
+		expect(await screen.findByRole('heading', { level: 1, name: 'Edit reminder' })).toBeTruthy();
+		expect(loadQueuedReminders).not.toHaveBeenCalled();
 	});
 });
