@@ -46,6 +46,10 @@ describe('ActiveTripBanner', () => {
 		activeTrip.autoCheckin = 'live';
 		const { unmount } = render(ActiveTripBanner);
 		expect(screen.getByTestId('active-trip-auto')).toHaveTextContent('Checking in automatically');
+		expect(screen.getByTestId('active-trip-auto')).toHaveClass(
+			'forced-colors:bg-[CanvasText]',
+			'forced-colors:forced-color-adjust-none'
+		);
 		expect(screen.queryByTestId('active-trip-auto-blocked')).toBeNull();
 		unmount();
 

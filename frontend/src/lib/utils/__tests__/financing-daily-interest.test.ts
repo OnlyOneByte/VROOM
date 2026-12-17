@@ -1,7 +1,9 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
 	calculateMinimumPayment,
+	calculateNextPaymentDate,
 	loanPayment,
+	loanTimeline,
 	payoffToday
 } from '#lib/utils/financing-calculations.ts';
 import { validateFinancingFields } from '#lib/components/vehicles/form/vehicle-form-validation.ts';
@@ -107,5 +109,45 @@ describe('daily interest form validation', () => {
 
 	test('monthly loans need no first payment date', () => {
 		expect(validateFinancingFields({ ...form, interestMethod: 'monthly' }, 'finance')).toEqual({});
+	});
+});
+
+describe('daily interest due dates follow the first payment date', () => {
+	const loan = makeLoan({
+		interestMethod: 'daily_simple',
+		startDate: '2026-11-01T12:00:00',
+		firstPaymentDate: '2027-01-15T12:00:00',
+		paymentDayOfMonth: 1,
+		computedBalance: 20_000,
+		paymentAmount: 400
+	});
+	const day = (d: Date | null | undefined) => d?.toDateString();
+
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-12-17T12:00:00'));
+	});
+	afterEach(() => vi.useRealTimers());
+
+	test('the next payment is the first payment date, not a month after funding', () => {
+		expect(day(calculateNextPaymentDate(loan))).toBe(day(new Date(2027, 0, 15)));
+	});
+
+	test('the projected schedule starts on the first payment date and keeps its day', () => {
+		const rows = loanTimeline(loan, []).rows;
+		expect(day(rows[0]?.date)).toBe(day(new Date(2027, 0, 15)));
+		expect(day(rows[1]?.date)).toBe(day(new Date(2027, 1, 15)));
+	});
+
+	test('a loan past its first payment date counts on from it', () => {
+		vi.setSystemTime(new Date('2027-03-20T12:00:00'));
+		expect(day(calculateNextPaymentDate(loan, new Date(2027, 1, 15)))).toBe(
+			day(new Date(2027, 2, 15))
+		);
+	});
+
+	test('monthly-interest loans keep counting from funding on the payment day', () => {
+		const monthly = { ...loan, interestMethod: 'monthly' as const };
+		expect(day(calculateNextPaymentDate(monthly))).toBe(day(new Date(2026, 11, 1)));
 	});
 });

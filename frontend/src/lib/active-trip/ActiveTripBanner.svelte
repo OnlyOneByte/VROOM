@@ -63,7 +63,7 @@
 				<span class="truncate">{trip.vehicleName}</span>
 				{#if activeTrip.autoCheckin === 'live'}
 					<span
-						class="h-2 w-2 shrink-0 rounded-full bg-success"
+						class="h-2 w-2 shrink-0 rounded-full bg-success forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
 						data-testid="active-trip-auto"
 						title="Checking in automatically"
 					>

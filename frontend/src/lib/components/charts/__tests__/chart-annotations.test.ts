@@ -137,6 +137,20 @@ describe('AnnotationLane', () => {
 		expect(bare.container.querySelector('[data-annotation-key]')).toBeNull();
 	});
 
+	test('the density strip and its key swatch stay visible in forced colours', () => {
+		const keyed = { ...ANNOTATIONS, densityKey: 'Trips' };
+		const { container } = render(AnnotationLane, {
+			props: { annotations: keyed, context: CONTEXT }
+		});
+		const swatch = container.querySelector('[data-annotation-key] span span');
+		for (const mark of [container.querySelector('[title="1 trip, 20 mi"]'), swatch]) {
+			expect(mark).toHaveClass(
+				'forced-colors:bg-[CanvasText]',
+				'forced-colors:forced-color-adjust-none'
+			);
+		}
+	});
+
 	test('one tab stop; arrow keys step through markers and announce them', async () => {
 		render(AnnotationLane, { props: { annotations: ANNOTATIONS, context: CONTEXT } });
 		const lane = screen.getByRole('group', {
