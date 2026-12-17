@@ -83,11 +83,24 @@ export const outbox = defineOutbox<QueuedRow, Saved>({
 	settle,
 	dropsWith: () => false,
 	moveToVersion: (row, sent) =>
-		isChange(row) && row.entryId === sent.entryId
-			? { ...row, expectedUpdatedAt: sent.updatedAt, base: baseFor(row, sent.values) }
-			: row,
+		isChange(row) && row.entryId === sent.entryId ? moveToSent(row, sent) : row,
 	announceRefusal: (row, { error }) => announceRefusal(row, error)
 });
+
+function moveToSent(row: QueuedReadingChange, sent: Saved): QueuedReadingChange {
+	const { base } = row;
+	const moved: QueuedReadingChange = { ...row, expectedUpdatedAt: sent.updatedAt };
+	for (const field of FIELDS) {
+		const untouched =
+			base &&
+			field in base &&
+			row[field] !== undefined &&
+			sameValue(field, row[field], base[field]);
+		if (untouched && field in sent.values) Object.assign(moved, { [field]: sent.values[field] });
+	}
+	moved.base = baseFor(moved, sent.values);
+	return moved;
+}
 
 export const clearQueuedReadings = outbox.clear;
 export const sendReadings = outbox.send;
@@ -175,7 +188,7 @@ export async function queueReadingChange(
 			const { base: started } = change;
 			const edited = FIELDS.filter(
 				field =>
-					change[field] !== undefined &&
+					field in change &&
 					!(started && field in started && sameValue(field, change[field], started[field]))
 			);
 			const merged: QueuedReadingChange = {

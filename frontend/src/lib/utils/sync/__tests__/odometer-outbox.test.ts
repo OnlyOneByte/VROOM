@@ -752,6 +752,58 @@ describe('odometer edits and deletes saved on this device', () => {
 		expect(JSON.stringify(queued)).not.toMatch(/latE6|lngE6/);
 	});
 
+	it("an edit saved while a merged retry is sending keeps the other device's change", async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		const start = { odometer: 45210, recordedAt: '2026-11-10T12:00:00.000Z', note: 'Old' };
+		const later = '2026-11-13T09:00:00.000Z';
+		await outbox.queueReadingChange('user-a', {
+			...change('update', 45500),
+			note: 'Old',
+			base: start
+		});
+		update.mockRejectedValueOnce(
+			new ApiError('This reading was changed elsewhere.', 409, undefined, 'ODOMETER_CHANGED')
+		);
+		getEntry.mockResolvedValueOnce({
+			id: 'e1',
+			...start,
+			note: 'Theirs',
+			updatedAt: '2026-11-12T09:00:00.000Z'
+		});
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReadingChange('user-a', {
+				...change('update', 45600),
+				note: 'Old',
+				base: { ...start, odometer: 45500 }
+			});
+			return { id: 'e1', ...start, odometer: 45500, note: 'Theirs', updatedAt: later };
+		});
+		notify.mockClear();
+
+		await outbox.sendReadings();
+
+		expect(update).toHaveBeenLastCalledWith(
+			'e1',
+			expect.objectContaining({ odometer: 45600, note: 'Theirs', expectedUpdatedAt: later }),
+			AS
+		);
+		expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+	});
+
+	it('clearing the note in a second edit removes the queued note', async () => {
+		const { outbox } = await signIn('user-a');
+		const start = { odometer: 45210, recordedAt: '2026-11-10T12:00:00.000Z', note: 'Old' };
+		await outbox.queueReadingChange('user-a', { ...change('update'), note: 'Mine', base: start });
+		await outbox.queueReadingChange('user-a', {
+			...change('update'),
+			note: undefined,
+			base: { ...start, note: 'Mine' }
+		});
+
+		const [edit] = await outbox.loadQueuedChanges('user-a');
+		expect(edit?.note).toBeUndefined();
+	});
+
 	it('a merged edit whose earlier edit had no version is sent with the newer version', async () => {
 		const { outbox } = await signIn('user-a');
 		await outbox.queueReadingChange('user-a', {
