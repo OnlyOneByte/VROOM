@@ -636,7 +636,10 @@ class SyncManager {
 			if (owner) for (const kind of OUTBOX_KINDS) count(kind, owner);
 		};
 		checkPending();
-		onOfflineQueueLoaded(checkPending);
+		onOfflineQueueLoaded(() => {
+			if (currentOfflineQueueOwner()) checkPending();
+			else for (const kind of OUTBOX_KINDS) noteQueued(kind, 0);
+		});
 
 		window.addEventListener('online', () => {
 			fetchLastSyncTime();

@@ -226,7 +226,7 @@ function followOwner(userId: string | null): void {
 	queueReady = Promise.resolve();
 	if (userId) adoptUnscopedQueue();
 	publishQueue(loadEntries());
-	if (userId) notifyQueueLoaded();
+	notifyQueueLoaded();
 }
 
 function publishQueue(entries: OutboxEntry[]): void {
