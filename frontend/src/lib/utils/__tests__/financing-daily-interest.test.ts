@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
 	calculateMinimumPayment,
 	calculateNextPaymentDate,
+	calculatePayoffDate,
 	loanPayment,
 	loanTimeline,
 	payoffToday
@@ -144,6 +145,31 @@ describe('daily interest due dates follow the first payment date', () => {
 		expect(day(calculateNextPaymentDate(loan, new Date(2027, 1, 15)))).toBe(
 			day(new Date(2027, 2, 15))
 		);
+	});
+
+	test('the payoff date is the last payment of the schedule, on the first payment day', () => {
+		const payoff = calculatePayoffDate(loan);
+		const { rows, payoffDate } = loanTimeline(loan, []);
+		expect(payoff.getDate()).toBe(15);
+		expect(day(payoff)).toBe(day(rows.at(-1)?.date));
+		expect(day(payoffDate)).toBe(day(payoff));
+	});
+
+	test('a first payment on the 31st lands on each month’s last day when shorter', () => {
+		const late = { ...loan, firstPaymentDate: '2027-01-31T12:00:00' };
+		const rows = loanTimeline(late, []).rows;
+		expect(rows.slice(0, 4).map(row => day(row.date))).toEqual(
+			[
+				new Date(2027, 0, 31),
+				new Date(2027, 1, 28),
+				new Date(2027, 2, 31),
+				new Date(2027, 3, 30)
+			].map(day)
+		);
+		const payoff = calculatePayoffDate(late);
+		const lastOfMonth = new Date(payoff.getFullYear(), payoff.getMonth() + 1, 0).getDate();
+		expect(payoff.getDate()).toBe(lastOfMonth);
+		expect(day(payoff)).toBe(day(rows.at(-1)?.date));
 	});
 
 	test('monthly-interest loans keep counting from funding on the payment day', () => {
