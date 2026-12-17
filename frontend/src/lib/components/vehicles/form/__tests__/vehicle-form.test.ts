@@ -928,6 +928,19 @@ describe('VehicleForm financing on create', () => {
 		expect(label.nextElementSibling?.textContent?.trim()).toBe('May 2031');
 	});
 
+	test('a daily-interest preview without a funding date counts payoff like its payment', async () => {
+		await renderCreate();
+		await fillRequired();
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
+		await type('originalAmount', '30000');
+		await type('apr', '6');
+		await pickDate('firstPaymentDate', '2026-06-30');
+
+		const label = await screen.findByText('Payoff date');
+		expect(label.nextElementSibling?.textContent?.trim()).toBe('Jun 2031');
+		expect(screen.getByText('Monthly payment').nextElementSibling?.textContent).toContain('579.98');
+	});
+
 	test('a loan with the APR cleared is not saved', async () => {
 		await renderCreate();
 		await fillRequired();

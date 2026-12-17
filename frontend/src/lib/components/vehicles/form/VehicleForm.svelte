@@ -505,7 +505,8 @@
 		const totalPayments = monthlyPayment * numPayments;
 		const totalInterest = totalPayments - principal;
 
-		const fromFirstPayment = interestMethod === 'daily_simple' && !!firstPaymentDate;
+		const fromFirstPayment =
+			interestMethod === 'daily_simple' && !!startDate && !!firstPaymentDate;
 		const payoffDate = fromFirstPayment
 			? calculatePayoffDateFromStart(firstPaymentDate, numPayments - 1)
 			: calculatePayoffDateFromStart(startDate, numPayments);

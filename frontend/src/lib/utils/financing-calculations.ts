@@ -172,6 +172,12 @@ function calendarDay(date: Date): number {
 	);
 }
 
+function firstDueDay(financing: VehicleFinancing): CivilDay | null {
+	if (financing.interestMethod !== 'daily_simple' || !financing.firstPaymentDate) return null;
+	const first = civilDay(financing.firstPaymentDate);
+	return Number.isNaN(first.year) ? null : first;
+}
+
 function scheduledDueDate(financing: VehicleFinancing, start: Date, index: number): Date {
 	switch (financing.paymentFrequency) {
 		case 'bi-weekly':
@@ -181,10 +187,14 @@ function scheduledDueDate(financing: VehicleFinancing, start: Date, index: numbe
 			return due;
 		}
 		default: {
-			const anchorDay = financing.paymentDayOfMonth ?? start.getDate();
+			const first = firstDueDay(financing);
+			const anchorDay = first?.day ?? financing.paymentDayOfMonth ?? start.getDate();
 			const due = new Date(start);
-			due.setDate(1);
-			due.setMonth(due.getMonth() + index);
+			if (first) due.setFullYear(first.year, first.month + index - 1, 1);
+			else {
+				due.setDate(1);
+				due.setMonth(due.getMonth() + index);
+			}
 			const daysInMonth = new Date(due.getFullYear(), due.getMonth() + 1, 0).getDate();
 			due.setDate(Math.min(anchorDay, daysInMonth));
 			return due;
