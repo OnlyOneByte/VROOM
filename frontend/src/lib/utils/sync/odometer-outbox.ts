@@ -112,7 +112,12 @@ function startOf(
 
 function unchangedSince(base: ReadingBase | undefined, entry: OdometerEntry): boolean {
 	return (
-		!!base && FIELDS.every(field => !(field in base) || sameValue(field, base[field], entry[field]))
+		!!base &&
+		FIELDS.every(field =>
+			field in base
+				? sameValue(field, base[field], entry[field])
+				: LOCATION.includes(field) && entry[field] == null
+		)
 	);
 }
 

@@ -909,7 +909,7 @@ describe('odometer edits and deletes saved on this device', () => {
 			update.mockImplementationOnce(async () => {
 				await outbox.queueReadingChange('user-a', {
 					...change('delete', 45500),
-					base: { ...start, odometer: 45500, latE6: 5, lngE6: 6 }
+					base: { ...start, odometer: 45500, driverId: null, latE6: null, lngE6: null }
 				});
 				throw changed(ApiError);
 			});
@@ -1029,6 +1029,38 @@ describe('odometer edits and deletes saved on this device', () => {
 			description: 'It had been changed on another device. Deleting it removed that change too.'
 		});
 		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+
+	it.each([
+		['the driver, which the copy on this device leaves out', {}, { driverId: 'b' }],
+		['only the location', { driverId: null }, { latE6: 7, lngE6: 8 }]
+	])('a delete says so when another device changed %s', async (_, known, theirs) => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		const start = { odometer: 45210, recordedAt: '2026-11-10T12:00:00.000Z', note: 'Old' };
+		await outbox.queueReadingChange('user-a', {
+			...change('delete'),
+			base: { ...start, ...known }
+		});
+		remove.mockRejectedValueOnce(
+			new ApiError('This reading was changed elsewhere.', 409, undefined, 'ODOMETER_CHANGED')
+		);
+		getEntry.mockResolvedValueOnce({
+			id: 'e1',
+			...start,
+			driverId: null,
+			...theirs,
+			updatedAt: '2026-11-12T09:00:00.000Z'
+		});
+		notify.mockClear();
+
+		await outbox.sendReadings();
+
+		expect(remove).toHaveBeenLastCalledWith('e1', '2026-11-12T09:00:00.000Z', AS);
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({
+				description: 'It had been changed on another device. Deleting it removed that change too.'
+			})
+		);
 	});
 
 	it('a refused delete is dropped with a notice naming the reading', async () => {
