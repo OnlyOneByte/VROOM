@@ -236,4 +236,37 @@ describe('presetImportMapping', () => {
 			categoryMap: { gas: 'misc', wash: 'maintenance' }
 		});
 	});
+
+	test('sends the picked date order and units when the preset offers them', () => {
+		const withDefaults: DetectedImportFormat = {
+			...preset,
+			defaults: { dateFormat: 'mdy', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+		};
+		const mapping = presetImportMapping(
+			withDefaults,
+			'My Car',
+			{},
+			{ dateFormat: 'dmy', distanceUnit: 'kilometers', volumeUnit: 'liters' }
+		);
+		expect(mapping).toMatchObject({
+			dateFormat: 'dmy',
+			distanceUnit: 'kilometers',
+			volumeUnit: 'liters'
+		});
+	});
+
+	test('leaves out choices the preset has no default for', () => {
+		const mapping = presetImportMapping(
+			{ ...preset, defaults: { dateFormat: 'mdy' } },
+			'My Car',
+			{},
+			{ dateFormat: 'dmy', distanceUnit: 'kilometers', volumeUnit: 'liters' }
+		);
+		expect(mapping.dateFormat).toBe('dmy');
+		expect(mapping).not.toHaveProperty('distanceUnit');
+		expect(mapping).not.toHaveProperty('volumeUnit');
+
+		const noDefaults = presetImportMapping(preset, 'My Car', {}, { dateFormat: 'dmy' });
+		expect(noDefaults.dateFormat).toBe('iso');
+	});
 });

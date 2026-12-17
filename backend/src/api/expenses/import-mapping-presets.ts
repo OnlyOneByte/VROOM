@@ -31,13 +31,61 @@ export interface NativeCsvResult {
   notices?: string[];
 }
 
+export interface ImportChoices {
+  dateFormat?: ImportDateFormat;
+  distanceUnit?: DistanceUnit;
+  volumeUnit?: VolumeUnit;
+}
+
 export interface ImportFormat {
   id: string;
   label: string;
   accept: string[];
   vehicleColumn?: string;
   detect(sample: string): boolean;
+  defaults?(sample: string): ImportChoices | undefined;
   toNativeCsv(text: string, opts: ImportFormatOptions): NativeCsvResult;
+}
+
+const DAY_MONTH_YEAR = /^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}\b/;
+
+const SAMPLE_PARSE_ATTEMPTS = 20;
+
+function parseSampleRows(sample: string): Record<string, string>[] {
+  const delimiter = csvDelimiter(sample);
+  let text = sample;
+  for (let attempt = 0; attempt < SAMPLE_PARSE_ATTEMPTS; attempt++) {
+    try {
+      return parse(text, {
+        bom: true,
+        columns: true,
+        delimiter,
+        relax_column_count: true,
+        relax_quotes: true,
+        skip_empty_lines: true,
+        trim: true,
+      }) as Record<string, string>[];
+    } catch {
+      const cut = text.trimEnd().lastIndexOf('\n');
+      if (cut <= 0) return [];
+      text = text.slice(0, cut);
+    }
+  }
+  return [];
+}
+
+export function inferDateOrder(sample: string, column: string): 'mdy' | 'dmy' | null {
+  const rows = parseSampleRows(sample);
+  const seen = new Set<'mdy' | 'dmy'>();
+  for (const row of rows) {
+    const match = DAY_MONTH_YEAR.exec(row[column] ?? '');
+    if (!match) continue;
+    const first = Number(match[1]);
+    const second = Number(match[2]);
+    if (first > 12 && second <= 12) seen.add('dmy');
+    if (second > 12 && first <= 12) seen.add('mdy');
+  }
+  return seen.size === 1 ? [...seen][0] : null;
 }
 
 interface MappingPreset {
@@ -167,6 +215,29 @@ export function sampleHeaders(sample: string): string[] {
   }
 }
 
+const DATE_ORDERS: ImportDateFormat[] = ['mdy', 'dmy'];
+
+function presetDefaults(preset: MappingPreset, sample: string): ImportChoices | undefined {
+  if (preset.dateParts || !preset.columns.date) return undefined;
+  return {
+    dateFormat: inferDateOrder(sample, preset.columns.date) ?? preset.dateFormat,
+    distanceUnit: preset.distanceUnit,
+    volumeUnit: preset.volumeUnit,
+  };
+}
+
+function chosenMapping(preset: MappingPreset, mapping: ColumnMapping): ColumnMapping {
+  const base = presetToMapping(preset, mapping.targetVehicle);
+  const datePicked = !preset.dateParts && DATE_ORDERS.includes(mapping.dateFormat);
+  return {
+    ...base,
+    dateFormat: datePicked ? mapping.dateFormat : base.dateFormat,
+    distanceUnit: (preset.distanceUnit && mapping.distanceUnit) || base.distanceUnit,
+    volumeUnit: (preset.volumeUnit && mapping.volumeUnit) || base.volumeUnit,
+    categoryMap: { ...preset.categoryMap, ...mapping.categoryMap },
+  };
+}
+
 function presetFormat(preset: MappingPreset): ImportFormat {
   return {
     id: preset.id,
@@ -174,16 +245,9 @@ function presetFormat(preset: MappingPreset): ImportFormat {
     accept: CSV_ACCEPT,
     ...(preset.sourceVehicleColumn && { vehicleColumn: preset.sourceVehicleColumn }),
     detect: (sample) => detectSource(sampleHeaders(sample))?.id === preset.id,
+    defaults: (sample) => presetDefaults(preset, sample),
     toNativeCsv: (text, { mapping, targetUnitsFor, timeZone }) =>
-      applyMapping(
-        text,
-        {
-          ...presetToMapping(preset, mapping.targetVehicle),
-          categoryMap: { ...preset.categoryMap, ...mapping.categoryMap },
-        },
-        targetUnitsFor,
-        timeZone
-      ),
+      applyMapping(text, chosenMapping(preset, mapping), targetUnitsFor, timeZone),
   };
 }
 

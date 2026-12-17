@@ -92,6 +92,58 @@ describe('ImportExpensesForm: loading a file', () => {
 		expect(form.preview?.readyCount).toBe(2);
 	});
 
+	test("a preset's defaults pre-fill the pickers, and a picked order and units reach the preview", async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: { dateFormat: 'dmy', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+		});
+		const form = new ImportExpensesForm(() => [CAMRY]);
+
+		await form.loadFile(new File([FUEL_CSV], 'fuel.csv'));
+
+		expect(form.manualDateFormat).toBe('dmy');
+		expect(form.manualDistanceUnit).toBe('miles');
+		expect(form.manualVolumeUnit).toBe('gallons_us');
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+			FUEL_CSV,
+			true,
+			expect.objectContaining({ source: 'fuelly', dateFormat: 'dmy', distanceUnit: 'miles' })
+		);
+
+		form.setManualDateFormat('mdy');
+		form.setManualDistanceUnit('kilometers');
+		form.setManualVolumeUnit('liters');
+		await flush();
+
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+			FUEL_CSV,
+			true,
+			expect.objectContaining({
+				source: 'fuelly',
+				dateFormat: 'mdy',
+				distanceUnit: 'kilometers',
+				volumeUnit: 'liters'
+			})
+		);
+	});
+
+	test("a preset's date order and units don't carry over to the next file", async () => {
+		mocks.detectImportSource.mockResolvedValueOnce({
+			...FUELLY,
+			defaults: { dateFormat: 'dmy', distanceUnit: 'kilometers', volumeUnit: 'liters' }
+		});
+		const form = new ImportExpensesForm(() => [CAMRY, RAV4]);
+		await form.loadFile(new File([FUEL_CSV], 'fuel.csv'));
+		expect(form.manualDateFormat).toBe('dmy');
+
+		await form.loadFile(new File([FOREIGN_CSV], 'bank.csv'));
+
+		expect(form.manualMapping).toBe(true);
+		expect(form.manualDateFormat).toBe('iso');
+		expect(form.manualDistanceUnit).toBe('miles');
+		expect(form.manualVolumeUnit).toBe('gallons_us');
+	});
+
 	test('the status text reads out each result, and says when one is updating', async () => {
 		mocks.detectImportSource.mockResolvedValue(FUELLY);
 		const form = new ImportExpensesForm(() => [CAMRY]);

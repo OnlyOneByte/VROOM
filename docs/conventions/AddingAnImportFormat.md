@@ -49,8 +49,8 @@ Add an entry to `MAPPING_PRESETS` in `import-mapping-presets.ts`. The Fuelly ent
 | `id`, `label` | The format's id (in URLs and the catalog) and the name the dialog shows |
 | `signature` | Header words that identify the file. Headers are lower-cased with everything but letters and digits removed (`Fill Amount` → `fillamount`), and every word must appear in some header. When several presets match, the one with the longest signature wins. Across all formats, the first entry in `IMPORT_FORMATS` whose `detect` matches is used, and the presets come after the other formats. Pick words only this app's export has: `odometer` alone would also claim the Fuelly, Drivvo and Simply Auto exports and any plain expense CSV with an Odometer column |
 | `columns` | Which header feeds each VROOM field (`date`, `vehicle`, `category`, `amount`, `mileage`, `volume`, `fuelType`, `description`, `tags`, `missedFillup`) |
-| `dateFormat` | `iso`, `mdy`, `dmy` or `epoch` |
-| `distanceUnit`, `volumeUnit` | The units the export is in. Values are converted to the target car's units |
+| `dateFormat` | `iso`, `mdy`, `dmy` or `epoch`. For a `date` column with no `dateParts`, this is the default the dialog shows: when the file's own dates settle the order (a first number over 12 means day first, a second one over 12 means month first), the dialog shows that order instead. A `mdy` or `dmy` the person picks wins over both. The file's dates are read only at detect time: an import request that sends `iso` or `epoch` gets the preset's order, whatever the file's dates say |
+| `distanceUnit`, `volumeUnit` | The units the export is in by default. Values are converted to the target car's units. The dialog shows a picker pre-filled with each one, and the unit the person picks wins |
 | `categoryMap`, `defaultCategory` | The export's category values mapped to VROOM categories, and the category for a row with none. Unmapped values are listed in the preview, and the person can map them there |
 
 Optional keys for unusual files: `dateParts` (the date split over day, month and year
@@ -68,6 +68,7 @@ Write a parser file next to `fuelio-import.ts`, export an `ImportFormat`, and ad
 | `id`, `label`, `accept` | Id, dialog name and file types (`CSV_ACCEPT` for a CSV) |
 | `vehicleColumn` | Optional: the column that names the car, for a file with several cars. The dialog then explains that each row goes to the car whose nickname, or year, make and model, matches that column, and the preview lists rows with no match |
 | `detect(sample)` | Return true only for this app's export. `sample` is the start of the file, up to `IMPORT_DETECT_SAMPLE_LENGTH` (8192) characters |
+| `defaults(sample)` | Optional: the date order and units the file is likely in (`dateFormat`, `distanceUnit`, `volumeUnit`). The dialog shows a picker for each one returned, pre-filled with it, and sends the person's choice back in `options.mapping` |
 | `toNativeCsv(text, options)` | Return VROOM's own CSV (`csv`), the category values it couldn't map (`unmappedCategories`), per-row errors (`rowErrors`) and, optionally, `notices`: plain sentences the preview shows about parts of the file the import leaves out (Fuelio's photos and trip log). Read `options.mapping.targetVehicle` and `options.targetUnitsFor(vehicle)` for the car and its units, apply `options.mapping.categoryMap` (the person's category choices from the preview) over your own mapping, and read dates in `options.timeZone`. `options.scale` is the account currency's minor-unit scale (100 for cents, 1 for whole units), for a format that has to round its amounts |
 
 ### Rules a format must follow
