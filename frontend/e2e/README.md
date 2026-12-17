@@ -168,7 +168,8 @@ So **do not run the typecheck or unit suites alongside `npm run test:e2e`.** If 
 | `vehicle-actions-menu.spec.ts`   | the vehicle page's actions menu: opening, closing, Escape returning focus, and Share opening the share dialog                                                                                                                                                                                                          |
 | `vehicle-instant-row.spec.ts`    | a new expense shows in the vehicle's Recent card and Expenses tab while their fetches are held, and replaces "no expenses yet"                                                                                                                                                                                         |
 | `vehicle-finance.spec.ts`        | the car page's Finance tab: the loan balance, payments made and the principal and interest split, the next payment and its terms, payment history and Show all, the payment planner saving a new amount, and Record payment opening a filled-in expense                                                                |
-| `expense-split-delete.spec.ts`   | deleting a split expense: one DELETE to `/expenses/split/:groupId` removes every share and the month total drops by the whole split; Undo brings both back                                                                                                                                                             |
+| `expense-split-delete.spec.ts`   | deleting a split expense: one DELETE to `/expenses/split/:groupId` removes every share and the month total drops by the whole split; Undo brings both back and sends no DELETE                                                                                                                                         |
+| `analytics-tabs.spec.ts`         | Cross-vehicle, Per vehicle and Year in review: each tab's figures from its own endpoint, the Cars filter, picking another car or year re-requesting, and a failed load with Retry                                                                                                                                      |
 | `vehicle-photo-carousel.spec.ts` | the vehicle page's photo carousel: a placeholder while its code loads, and a message when the chunk fails to load                                                                                                                                                                                                      |
 | `back-drafts.spec.ts`            | a half-filled new expense survives leaving and Back, Cancel discards the draft, and an opened chart group stays open on a phone                                                                                                                                                                                        |
 | `back-forward.spec.ts`           | Back and Forward keep the tab, filters, page, picked car and Dashboard period on Analytics, Expenses, the car page and the Dashboard                                                                                                                                                                                   |
@@ -180,8 +181,7 @@ So **do not run the typecheck or unit suites alongside `npm run test:e2e`.** If 
 
 ### Known gaps
 
-- The non-fuel analytics tabs. Each lazy-loads its own bundle and endpoint. `analytics.spec.ts`
-  covers only the tab selection and the panel swap.
+None at the moment. Add a flow here when it has no spec.
 
 ## Accessibility ratchet
 

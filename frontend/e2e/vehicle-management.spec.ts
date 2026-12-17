@@ -63,7 +63,7 @@ test.describe('Fleet overview', () => {
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText(/Honda Civic/);
 		await expect(page.getByText(VEHICLE_CIVIC.licensePlate)).toBeVisible();
 		await expect(page.getByText(VEHICLE_CAMRY.nickname)).toHaveCount(0);
-		expect(vehicleRequests).toContain(`/api/v1/vehicles/${VEHICLE_CIVIC.id}`);
+		await expect.poll(() => vehicleRequests).toContain(`/api/v1/vehicles/${VEHICLE_CIVIC.id}`);
 		expect(vehicleRequests).not.toContain(`/api/v1/vehicles/${VEHICLE_CAMRY.id}`);
 	});
 

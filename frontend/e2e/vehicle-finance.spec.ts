@@ -42,7 +42,7 @@ async function mockFinanceTab(page: Page) {
 					expenseId: expense.id,
 					principalAmount: 600,
 					interestAmount: 145.5,
-					remainingBalance: 40000 - 600 * (i + 1)
+					remainingBalance: FINANCED_CAMRY.financing.computedBalance + 600 * (PAID.length - i - 1)
 				}))
 			)
 	);
@@ -90,7 +90,10 @@ test.describe('Vehicle Finance tab', () => {
 		const history = page.getByRole('region', { name: 'Payment history' });
 		await expect(history.getByText('8 payments recorded')).toBeVisible();
 		await expect(history.getByRole('listitem')).toHaveCount(6);
-		await expect(history.getByTestId('payment-number').first()).toHaveText('#8');
+		const latest = history.getByRole('listitem').first();
+		await expect(latest.getByTestId('payment-number')).toHaveText('#8');
+		await expect(latest).toContainText('$18,200.00 left');
+		await expect(history.getByRole('listitem').nth(1)).toContainText('$18,800.00 left');
 	});
 
 	test('Show all lists every payment and Show fewer folds them back', async ({ page }) => {
