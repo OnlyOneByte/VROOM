@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
+	calculateExtraPaymentImpact,
 	calculateMinimumPayment,
 	calculateNextPaymentDate,
 	calculatePayoffDate,
@@ -170,6 +171,19 @@ describe('daily interest due dates follow the first payment date', () => {
 		const lastOfMonth = new Date(payoff.getFullYear(), payoff.getMonth() + 1, 0).getDate();
 		expect(payoff.getDate()).toBe(lastOfMonth);
 		expect(day(payoff)).toBe(day(rows.at(-1)?.date));
+	});
+
+	test('an extra payment saves the interest the daily schedule charges, and ends on its last row', () => {
+		const faster = { ...loan, paymentAmount: 500 };
+		const impact = calculateExtraPaymentImpact(loan, 100);
+		const now = loanTimeline(loan, []);
+		const then = loanTimeline(faster, []);
+		const saved = (now.totalInterest ?? 0) - (then.totalInterest ?? 0);
+
+		expect(impact.interestSaved).toBeCloseTo(saved, 2);
+		expect(impact.totalSavings).toBe(impact.interestSaved);
+		expect(day(impact.newPayoffDate)).toBe(day(then.rows.at(-1)?.date));
+		expect(impact.monthsSaved).toBe(now.rows.length - then.rows.length);
 	});
 
 	test('monthly-interest loans keep counting from funding on the payment day', () => {

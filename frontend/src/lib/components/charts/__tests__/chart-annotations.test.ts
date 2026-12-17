@@ -152,6 +152,18 @@ describe('AnnotationLane', () => {
 		}
 	});
 
+	test('the strip key says darker means more, except in forced colours where every tick is equal', () => {
+		const { container } = render(AnnotationLane, {
+			props: {
+				annotations: { ...ANNOTATIONS, densityKey: 'Trips', densityHint: 'darker means more' },
+				context: CONTEXT
+			}
+		});
+		const key = container.querySelector('[data-annotation-key]');
+		expect(key).toHaveTextContent('Trips, darker means more');
+		expect(container.querySelector('[data-annotation-hint]')).toHaveClass('forced-colors:hidden');
+	});
+
 	test('in forced colours, a quiet density tick shows at full strength', () => {
 		const { container } = render(AnnotationLane, {
 			props: { annotations: { ...ANNOTATIONS, densityKey: 'Trips' }, context: CONTEXT }

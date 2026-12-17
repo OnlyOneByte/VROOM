@@ -397,6 +397,10 @@ function calculateExtraPaymentImpactImpl(
 
 		const monthlyRate = financing.apr && financing.apr > 0 ? financing.apr / 100 / 12 : 0;
 		const newPaymentAmount = financing.paymentAmount + extraPaymentAmount;
+		if (financing.interestMethod === 'daily_simple' && monthlyRate > 0) {
+			const daily = dailyExtraPaymentImpact(financing, newPaymentAmount, nextPayment);
+			if (daily) return { extraPaymentAmount, ...daily, totalSavings: daily.interestSaved };
+		}
 		const balance = remainingBalance(financing);
 		const maxMonths = financing.termMonths * 2;
 
@@ -422,6 +426,31 @@ function calculateExtraPaymentImpactImpl(
 		if (DEV) console.error('Error calculating extra payment impact:', error);
 		return defaultResult;
 	}
+}
+
+function dailyExtraPaymentImpact(
+	financing: VehicleFinancing,
+	newPaymentAmount: number,
+	nextPayment: NextPaymentBasis
+): Pick<ExtraPaymentImpact, 'newPayoffDate' | 'monthsSaved' | 'interestSaved'> | null {
+	const original = projectedPayments(financing, nextPayment);
+	const accelerated = projectedPayments(
+		{ ...financing, paymentAmount: newPaymentAmount },
+		nextPayment
+	);
+	const before = original?.at(-1)?.date;
+	const after = accelerated?.at(-1)?.date;
+	if (!original || !accelerated || !before || !after) return null;
+	const monthsSaved =
+		(before.getFullYear() - after.getFullYear()) * MONTHS_PER_YEAR +
+		before.getMonth() -
+		after.getMonth();
+	const interestSaved = sumMinor(original, 'interest') - sumMinor(accelerated, 'interest');
+	return {
+		newPayoffDate: after,
+		monthsSaved: Math.max(0, monthsSaved),
+		interestSaved: fromMinor(Math.max(0, interestSaved))
+	};
 }
 
 export const calculateExtraPaymentImpact = memoizeMulti(calculateExtraPaymentImpactImpl);

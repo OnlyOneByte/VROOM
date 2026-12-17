@@ -237,7 +237,14 @@
 					class="bg-muted-foreground h-1.5 w-2 rounded-[1px] opacity-60 forced-colors:bg-[CanvasText] forced-colors:opacity-100 forced-colors:forced-color-adjust-none"
 					data-annotation-swatch
 				></span>
-				{annotations.densityKey}
+				<span>
+					{annotations.densityKey}{#if annotations.densityHint}<span
+							class="forced-colors:hidden"
+							data-annotation-hint
+						>
+							, {annotations.densityHint}
+						</span>{/if}
+				</span>
 			</span>
 		{/if}
 	</p>
