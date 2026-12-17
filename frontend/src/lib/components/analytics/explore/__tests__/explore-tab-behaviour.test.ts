@@ -540,6 +540,50 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		expect((await drawn('bar'))['hiddenKeys']).toEqual([]);
 	});
 
+	test('a series with no key, such as Untagged, can be hidden from the legend', async () => {
+		mocks.query.mockImplementation((request: Request) => {
+			const base = response(request);
+			return Promise.resolve({
+				...base,
+				series: [{ key: '', label: 'Untagged', values: [20, 10] }, ...base.series]
+			});
+		});
+		const { changes } = mount({ ...DEFAULT_EXPLORE, metric: 'count', split: 'tag' });
+		const chart = await drawn('bar');
+		const untagged = chart.series!.find(s => s.sourceKey === '')!;
+		(chart['onToggleSeries'] as (key: string) => void)(untagged.key);
+		await settle();
+
+		expect(changes.at(-1)).toMatchObject({ hide: [''] });
+		expect(live('bar').at(-1)?.['hiddenKeys']).toEqual([untagged.key]);
+	});
+
+	test('a car with no value ranks last as no data instead of zero', async () => {
+		mocks.query.mockImplementation((request: Request) =>
+			Promise.resolve({
+				...response(request),
+				series: [
+					{ key: 'civic', label: 'Civic', values: [null] },
+					{ key: 'rav4', label: 'RAV4', values: [0.12] }
+				]
+			})
+		);
+		mount({ ...DEFAULT_EXPLORE, metric: 'costPerDistance', per: 'none', split: 'vehicle' });
+		const ranking = await drawn('bar');
+
+		expect(ranking['data']).toEqual([
+			{ label: 'RAV4', value: 0.12 },
+			{ label: 'Civic', value: null }
+		]);
+	});
+
+	test('with a series hidden, a selected month is compared with the average of what is shown', async () => {
+		mount({ ...DEFAULT_EXPLORE, hide: ['fuel'], sel: '2025-01' });
+		const panel = await screen.findByRole('dialog');
+
+		expect(panel.textContent).toContain('33% above your average per month');
+	});
+
 	test('selecting a row of the ranking drills into that series over the whole range', async () => {
 		const { changes } = mount({ ...DEFAULT_EXPLORE, per: 'none' });
 		await settle();

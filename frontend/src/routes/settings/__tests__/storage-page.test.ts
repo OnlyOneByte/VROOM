@@ -127,6 +127,17 @@ describe('Backups and storage page', () => {
 		expect(screen.queryByRole('button', { name: /Download|Export/ })).toBeNull();
 	});
 
+	test.each(['stub backup now', 'stub restore'])(
+		'%s reloads the storage list, so one removed since the page opened is not offered',
+		async name => {
+			await mount();
+			expect(getProviders).toHaveBeenCalledTimes(1);
+			await fireEvent.click(screen.getByRole('button', { name }));
+			await settle();
+			expect(getProviders).toHaveBeenCalledTimes(2);
+		}
+	);
+
 	test('a load failure shows the error and retry reloads settings and providers', async () => {
 		settingsStoreFake.load.mockImplementationOnce(async () => {
 			fakeSettingsState.error = SERVER_FAILURE_MESSAGE;

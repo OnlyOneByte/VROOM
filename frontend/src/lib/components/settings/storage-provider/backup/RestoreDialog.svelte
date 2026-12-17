@@ -260,6 +260,7 @@
 			mergePreview = result.merge ?? null;
 			step = 3;
 		} catch (err) {
+			input.value = '';
 			if (stillChosen()) error = `Couldn't preview the file. ${userFacingErrorMessage(err)}`;
 		} finally {
 			if (stillChosen()) isProcessing = false;
