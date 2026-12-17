@@ -142,13 +142,26 @@ describe('AnnotationLane', () => {
 		const { container } = render(AnnotationLane, {
 			props: { annotations: keyed, context: CONTEXT }
 		});
-		const swatch = container.querySelector('[data-annotation-key] span span');
+		const swatch = container.querySelector('[data-annotation-swatch]');
+		expect(swatch).not.toBeNull();
 		for (const mark of [container.querySelector('[title="1 trip, 20 mi"]'), swatch]) {
 			expect(mark).toHaveClass(
 				'forced-colors:bg-[CanvasText]',
 				'forced-colors:forced-color-adjust-none'
 			);
 		}
+	});
+
+	test('in forced colours, a quiet density tick shows at full strength', () => {
+		const { container } = render(AnnotationLane, {
+			props: { annotations: { ...ANNOTATIONS, densityKey: 'Trips' }, context: CONTEXT }
+		});
+		const tick = container.querySelector('[title="1 trip, 20 mi"]') as HTMLElement;
+		expect(Number(tick.style.opacity)).toBeLessThan(1);
+		expect(tick).toHaveClass('forced-colors:opacity-100!');
+		expect(container.querySelector('[data-annotation-swatch]')).toHaveClass(
+			'forced-colors:opacity-100'
+		);
 	});
 
 	test('one tab stop; arrow keys step through markers and announce them', async () => {

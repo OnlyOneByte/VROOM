@@ -146,7 +146,7 @@
 		{@const x = left(d.at)}
 		{#if x !== null && d.value > 0}
 			<span
-				class="bg-muted-foreground absolute bottom-0 h-1.5 w-2 -translate-x-1/2 rounded-[1px] forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
+				class="bg-muted-foreground absolute bottom-0 h-1.5 w-2 -translate-x-1/2 rounded-[1px] forced-colors:bg-[CanvasText] forced-colors:opacity-100! forced-colors:forced-color-adjust-none"
 				style="left: {x}px; opacity: {0.2 + 0.6 * (d.value / (maxDensity || 1))}"
 				title={d.label}
 				aria-hidden="true"
@@ -234,7 +234,8 @@
 		{#if showDensityKey}
 			<span class="inline-flex items-center gap-1.5">
 				<span
-					class="bg-muted-foreground h-1.5 w-2 rounded-[1px] opacity-60 forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
+					class="bg-muted-foreground h-1.5 w-2 rounded-[1px] opacity-60 forced-colors:bg-[CanvasText] forced-colors:opacity-100 forced-colors:forced-color-adjust-none"
+					data-annotation-swatch
 				></span>
 				{annotations.densityKey}
 			</span>
