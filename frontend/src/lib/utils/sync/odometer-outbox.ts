@@ -41,6 +41,7 @@ export interface QueuedReadingChange {
 	lngE6?: number | null;
 	base?: ReadingBase;
 	overrides?: boolean;
+	adopted?: Field[];
 }
 
 const FIELDS = ['odometer', 'recordedAt', 'note', 'driverId', 'latE6', 'lngE6'] as const;
@@ -49,7 +50,7 @@ export type ReadingBase = { [K in Field]?: OdometerEntry[K] | null };
 
 type QueuedRow = QueuedReading | QueuedReadingChange;
 
-type Saved = { entryId: string; updatedAt: string; values: ReadingBase };
+type Saved = { entryId: string; updatedAt: string; values: ReadingBase; adopted?: Field[] };
 
 type FieldsOf = { [K in Field]?: unknown };
 
@@ -90,13 +91,13 @@ export const outbox = defineOutbox<QueuedRow, Saved>({
 function moveToSent(row: QueuedReadingChange, sent: Saved): QueuedReadingChange {
 	const { base } = row;
 	const moved: QueuedReadingChange = { ...row, expectedUpdatedAt: sent.updatedAt };
-	for (const field of FIELDS) {
+	for (const field of sent.adopted ?? []) {
 		const untouched =
 			base &&
 			field in base &&
 			row[field] !== undefined &&
 			sameValue(field, row[field], base[field]);
-		if (untouched && field in sent.values) Object.assign(moved, { [field]: sent.values[field] });
+		if (untouched) Object.assign(moved, { [field]: sent.values[field] });
 	}
 	moved.base = baseFor(moved, sent.values);
 	return moved;
@@ -152,8 +153,10 @@ function mergeOnto(row: QueuedReadingChange, entry: OdometerEntry): QueuedReadin
 	for (const field of FIELDS) {
 		if (row[field] === undefined || sameValue(field, row[field], entry[field])) continue;
 		if (!(field in base)) return null;
-		if (sameValue(field, row[field], base[field])) Object.assign(merged, { [field]: entry[field] });
-		else if (!sameValue(field, base[field], entry[field])) return null;
+		if (sameValue(field, row[field], base[field])) {
+			Object.assign(merged, { [field]: entry[field] });
+			merged.adopted = [...(merged.adopted ?? []), field];
+		} else if (!sameValue(field, base[field], entry[field])) return null;
 	}
 	return merged;
 }
@@ -299,6 +302,7 @@ async function send(row: QueuedRow, owner: string): Promise<Saved | undefined> {
 		expectedUpdatedAt,
 		base: _base,
 		overrides,
+		adopted,
 		...data
 	} = row;
 	if (kind === 'delete') {
@@ -312,7 +316,7 @@ async function send(row: QueuedRow, owner: string): Promise<Saved | undefined> {
 		return;
 	}
 	const saved = await odometerApi.update(entryId, { ...data, expectedUpdatedAt }, as);
-	return { entryId, updatedAt: saved.updatedAt, values: valuesOf(saved) };
+	return { entryId, updatedAt: saved.updatedAt, values: valuesOf(saved), adopted };
 }
 
 function describe(row: QueuedRow): string {

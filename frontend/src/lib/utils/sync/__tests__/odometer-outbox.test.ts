@@ -790,6 +790,39 @@ describe('odometer edits and deletes saved on this device', () => {
 		expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
 	});
 
+	it('setting a field back while the first edit is sending sends the field back', async () => {
+		const { outbox } = await signIn('user-a');
+		const start = { odometer: 45210, recordedAt: '2026-11-10T12:00:00.000Z', note: 'Old' };
+		await outbox.queueReadingChange('user-a', {
+			...change('update', 45500),
+			note: 'Mine',
+			base: start
+		});
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReadingChange('user-a', {
+				...change('update', 45210),
+				note: 'Old',
+				base: { ...start, odometer: 45500, note: 'Mine' }
+			});
+			return {
+				id: 'e1',
+				...start,
+				odometer: 45500,
+				note: 'Mine',
+				updatedAt: '2026-11-11T08:00:00.000Z'
+			};
+		});
+
+		await outbox.sendReadings();
+
+		expect(update).toHaveBeenCalledTimes(2);
+		expect(update).toHaveBeenLastCalledWith(
+			'e1',
+			expect.objectContaining({ odometer: 45210, note: 'Old' }),
+			AS
+		);
+	});
+
 	it('clearing the note in a second edit removes the queued note', async () => {
 		const { outbox } = await signIn('user-a');
 		const start = { odometer: 45210, recordedAt: '2026-11-10T12:00:00.000Z', note: 'Old' };
