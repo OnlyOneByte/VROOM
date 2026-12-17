@@ -313,7 +313,7 @@
 						entryId,
 						vehicleId,
 						expectedUpdatedAt,
-						...(kind === 'update' && { base: started }),
+						base: started,
 						...base,
 						...changes
 					})

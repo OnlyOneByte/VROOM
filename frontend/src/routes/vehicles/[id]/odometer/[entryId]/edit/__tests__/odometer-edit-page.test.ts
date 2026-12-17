@@ -391,7 +391,7 @@ describe('edit odometer reading saved on this device', () => {
 		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
 	});
 
-	test('offline, a delete is queued with the reading it removes', async () => {
+	test('offline, a delete is queued with the reading it removes and what it showed', async () => {
 		await openOffline();
 		await confirmDelete();
 
@@ -402,7 +402,8 @@ describe('edit odometer reading saved on this device', () => {
 			vehicleId: 'v1',
 			expectedUpdatedAt: historyRow.updatedAt,
 			odometer: 45000,
-			recordedAt: historyRow.recordedAt
+			recordedAt: historyRow.recordedAt,
+			base: { odometer: 45000, recordedAt: historyRow.recordedAt, note: 'Oil change visit' }
 		});
 		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
 	});

@@ -35,6 +35,7 @@ export type QueuedReminder =
 			name: string;
 			expectedUpdatedAt?: string;
 			base?: Base;
+			overrides?: boolean;
 	  };
 
 type NewQueuedReminder = QueuedReminder extends infer Row
@@ -165,6 +166,12 @@ async function send(row: QueuedReminder, owner: string): Promise<ReminderWithVeh
 	}
 	if (row.kind === 'delete') {
 		await reminderApi.delete(row.reminderId, row.expectedUpdatedAt, as);
+		if (row.overrides)
+			appStore.addNotification({
+				type: 'info',
+				message: `The reminder "${row.name}" was deleted`,
+				description: 'It had been changed on another device. Deleting it removed that change too.'
+			});
 		return;
 	}
 	return reminderApi.update(
@@ -184,7 +191,8 @@ function dropsWith(
 	refused: QueuedReminder,
 	row: QueuedReminder
 ): boolean {
-	if (gone || isChanged(error)) return true;
+	if (gone) return true;
+	if (isChanged(error)) return row.kind !== 'delete';
 	if (statusOf(error) !== 403) return false;
 	return !(
 		refused.kind === 'update' &&
@@ -212,10 +220,16 @@ async function settle(
 	const now = comparable(current);
 	if (row.kind === 'update' && landed(row, now)) return { kind: 'sent', saved: current };
 	const keys = Object.keys(row.kind === 'update' ? row.payload : editable(current));
-	if (!untouched(row, now, keys)) return refused;
+	const kept = untouched(row, now, keys);
+	if (!kept && row.kind === 'update') return refused;
 	return {
 		kind: 'retry',
-		row: { ...row, expectedUpdatedAt: current.reminder.updatedAt, base: now }
+		row: {
+			...row,
+			expectedUpdatedAt: current.reminder.updatedAt,
+			base: now,
+			...(!kept && { overrides: true })
+		}
 	};
 }
 
