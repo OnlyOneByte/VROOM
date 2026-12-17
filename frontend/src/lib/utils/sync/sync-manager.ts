@@ -625,6 +625,7 @@ class SyncManager {
 		const count = (kind: OutboxKind, owner: string) =>
 			void updateOutbox(OUTBOXES[kind].key(owner), () => null).then(
 				rows => {
+					if (currentOfflineQueueOwner() !== owner) return;
 					noteQueued(kind, rows.length);
 					startIfPending();
 				},
@@ -636,7 +637,10 @@ class SyncManager {
 			if (owner) for (const kind of OUTBOX_KINDS) count(kind, owner);
 		};
 		checkPending();
-		onOfflineQueueLoaded(checkPending);
+		onOfflineQueueLoaded(() => {
+			if (currentOfflineQueueOwner()) checkPending();
+			else for (const kind of OUTBOX_KINDS) noteQueued(kind, 0);
+		});
 
 		window.addEventListener('online', () => {
 			fetchLastSyncTime();

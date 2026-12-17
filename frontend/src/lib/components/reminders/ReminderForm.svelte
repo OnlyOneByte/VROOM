@@ -36,9 +36,10 @@
 		vehicles: Vehicle[];
 		returnTo: string;
 		presetQuery?: string;
+		shownEdit?: { owner: string; clientId: string };
 	}
 
-	let { reminder = null, vehicles, returnTo, presetQuery = '' }: Props = $props();
+	let { reminder = null, vehicles, returnTo, presetQuery = '', shownEdit }: Props = $props();
 
 	const form = new ReminderFormState();
 	let formEl = $state<HTMLFormElement | null>(null);
@@ -129,12 +130,21 @@
 		return false;
 	}
 
+	function forgetShownEdit(): void {
+		const edit = shownEdit;
+		if (!edit) return;
+		void (outbox ?? loadOutbox())
+			.then(module => module.forgetQueuedReminder(edit.owner, edit.clientId))
+			.catch(() => undefined);
+	}
+
 	async function saveOnline(payload: ReminderPayload): Promise<void> {
 		if (reminder) {
 			await reminderApi.update(reminder.reminder.id, {
 				...payload,
 				expectedUpdatedAt: reminder.reminder.updatedAt
 			});
+			forgetShownEdit();
 			appStore.addNotification({ type: 'success', message: 'Reminder updated' });
 		} else {
 			await reminderApi.create({ ...payload, clientId });

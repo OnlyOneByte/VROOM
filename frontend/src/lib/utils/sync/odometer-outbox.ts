@@ -62,6 +62,7 @@ export const outbox = defineOutbox<QueuedRow, Saved>({
 
 export const clearQueuedReadings = outbox.clear;
 export const sendReadings = outbox.send;
+export const forgetQueuedReadingChange = outbox.forget;
 
 export async function loadQueuedReadings(owner: string): Promise<QueuedReading[]> {
 	return (await outbox.load(owner)).filter((row): row is QueuedReading => !isChange(row));
@@ -71,7 +72,7 @@ export async function loadQueuedChanges(owner: string): Promise<QueuedReadingCha
 	return (await outbox.load(owner)).filter(isChange);
 }
 
-const DELETE_QUEUED =
+export const DELETE_QUEUED =
 	"This reading will be deleted when you're back online, so it can't be changed now.";
 
 export async function queueReadingChange(
