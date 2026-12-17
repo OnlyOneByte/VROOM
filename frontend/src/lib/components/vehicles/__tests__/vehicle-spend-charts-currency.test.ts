@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe('VehicleSpendCharts', () => {
-	test("a car kept in another currency labels both charts in that currency", () => {
+	test('a car kept in another currency labels both charts in that currency', () => {
 		render(VehicleSpendCharts, {
 			summary: SUMMARY,
 			loaded: true,
