@@ -182,6 +182,18 @@ describe('restoring from an uploaded file', () => {
 		expect(within(dialog()).queryByRole('button', { name: 'Merge' })).toBeNull();
 	});
 
+	test('after a failed preview the same file can be chosen again', async () => {
+		uploadBackup.mockRejectedValueOnce(new ApiError('Network error', 503));
+		mount();
+		await chooseFile();
+		await screen.findByText(/Couldn't preview the file/);
+
+		const input = within(dialog()).getByLabelText('Backup file') as HTMLInputElement;
+		expect(input.value).toBe('');
+		await chooseFile('vroom-backup.zip', false);
+		await waitFor(() => expect(title()).toBe('Preview import'));
+	});
+
 	test('Back from the preview returns to the start', async () => {
 		mount();
 		await chooseFile();

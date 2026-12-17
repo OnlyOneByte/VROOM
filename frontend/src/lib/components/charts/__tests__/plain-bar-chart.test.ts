@@ -227,6 +227,19 @@ describe('PlainBarChart data points', () => {
 		expect(document.querySelector('[data-chart-tooltip]')).toBeNull();
 	});
 
+	test('a tooltip as wide as the plot stays inside it', async () => {
+		render(PlainBarChart, { props: props() });
+		await settle();
+
+		const plot = screen.getByRole('img', { name: /Cost/ });
+		plot.focus();
+		for (let i = 0; i < DATA.length; i++) await fireEvent.keyDown(plot, { key: 'ArrowRight' });
+		await settle();
+		const tip = document.querySelector<HTMLElement>('[data-chart-tooltip]');
+		expect(tip?.textContent).toContain('Month Apr');
+		expect(parseFloat(tip?.style.left ?? '') + WIDTH).toBeLessThanOrEqual(WIDTH);
+	});
+
 	test('pointing at a bar shows its values and clicking selects it', async () => {
 		const onSelect = vi.fn();
 		const { container } = render(PlainBarChart, { props: props(onSelect) });

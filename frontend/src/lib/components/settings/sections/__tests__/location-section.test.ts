@@ -93,7 +93,7 @@ describe('LocationSection delete all', () => {
 		});
 		deleteAll.mockImplementation(async () => {
 			order.push('server');
-			return { expenses: 2, odometer: 1, trips: 0 };
+			return { expenses: 2, odometer: 1, trips: 0, drafts: 0, checkins: 0 };
 		});
 		await deleteEverything();
 		await waitFor(() =>
@@ -102,6 +102,15 @@ describe('LocationSection delete all', () => {
 		expect(clearQueuedLocations).toHaveBeenCalledWith(true);
 		expect(deleteAll).toHaveBeenCalledWith({ labels: true });
 		expect(order).toEqual(['queue', 'server']);
+	});
+
+	test('counts the trip in progress and its check-ins among what was removed', async () => {
+		clearQueuedLocations.mockResolvedValue(true);
+		deleteAll.mockResolvedValue({ expenses: 0, odometer: 0, trips: 0, drafts: 1, checkins: 2 });
+		await deleteEverything();
+		await waitFor(() =>
+			expect(showSuccess).toHaveBeenCalledWith('Location data removed from 3 entries')
+		);
 	});
 
 	test('clears locations from odometer readings waiting to sync too', async () => {

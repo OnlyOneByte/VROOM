@@ -190,7 +190,6 @@
 		try {
 			await providerApi.deleteProvider(provider.id, { force });
 			appStore.showSuccess(`${provider.displayName} removed`);
-			await Promise.all([loadData(), settingsStore.load()]);
 		} catch (error) {
 			if (photosOnlyOnProvider(error) !== null && error instanceof Error) {
 				photoLossConfirm = { provider, message: error.message };
@@ -198,7 +197,9 @@
 				return;
 			}
 			appStore.showError(`Couldn't remove the storage. ${userFacingErrorMessage(error)}`);
+			throw error;
 		}
+		await Promise.all([loadData(), settingsStore.load()]);
 	}
 
 	function getCategorySettings(providerId: string): Record<PhotoCategory, CategorySetting> {

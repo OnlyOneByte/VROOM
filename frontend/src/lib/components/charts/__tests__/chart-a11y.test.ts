@@ -37,6 +37,17 @@ describe('buildChartA11y', () => {
 		expect(a11y.summary).toBe('Spending: Jan 2026. Highest: Jan 2026, $12.00.');
 	});
 
+	test('one point with two series names both the highest and the lowest', () => {
+		const series = [
+			{ key: 'civic', label: 'Civic' },
+			{ key: 'golf', label: 'Golf' }
+		];
+		const a11y = build([{ date: new Date(2026, 0, 1), civic: 35, golf: 28 }], { series });
+		expect(a11y.summary).toBe(
+			'Spending: Jan 2026. Highest: Civic, Jan 2026, $35.00. Lowest: Golf, Jan 2026, $28.00.'
+		);
+	});
+
 	test('the table and the step announcement get what the tooltip shows; the summary stays plain', () => {
 		const a11y = build(
 			[

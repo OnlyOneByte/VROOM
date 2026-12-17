@@ -88,7 +88,8 @@
 		try {
 			const deleted = await locationApi.deleteAll(options);
 			if (account) markLocationsCleared(account, options.labels);
-			const total = deleted.expenses + deleted.odometer + deleted.trips;
+			const total =
+				deleted.expenses + deleted.odometer + deleted.trips + deleted.drafts + deleted.checkins;
 			if (!queueCleared) {
 				appStore.showError(
 					'Location data was deleted, but entries waiting to sync on this device still have it. Try again.'

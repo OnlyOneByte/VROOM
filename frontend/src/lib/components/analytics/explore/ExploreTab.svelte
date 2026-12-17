@@ -419,8 +419,12 @@
 
 	let rankingRows = $derived(
 		allSeries
-			.map(s => ({ label: s.label, value: s.values[0] ?? 0 }))
-			.sort((a, b) => b.value - a.value)
+			.map(s => ({ label: s.label, value: s.values[0] ?? null }))
+			.sort((a, b) =>
+				a.value == null || b.value == null
+					? Number(a.value == null) - Number(b.value == null)
+					: b.value - a.value
+			)
 	);
 	let rankingSeries = $derived([
 		{ key: 'value', label: describeQuery(shown, distanceWord), color: 'var(--chart-1)' }
@@ -507,7 +511,7 @@
 			: ''
 	);
 	let selectionComparison = $derived.by(() => {
-		const average = response?.totals.perBucket;
+		const average = summary?.perBucket;
 		if (selectionValue == null || average == null || average === 0 || shown.per === 'none') {
 			return undefined;
 		}
@@ -661,7 +665,7 @@
 
 	function toggleSeries(seriesKey: string) {
 		const key = allSeries.find(s => s.key === seriesKey)?.sourceKey;
-		if (!key) return;
+		if (key === undefined) return;
 		const next = hidden.has(key) ? query.hide.filter(k => k !== key) : [...query.hide, key];
 		onQueryChange({ ...query, hide: next, sel: undefined, seg: undefined });
 	}

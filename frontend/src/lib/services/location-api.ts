@@ -4,6 +4,8 @@ export interface DeletedLocationCounts {
 	expenses: number;
 	odometer: number;
 	trips: number;
+	drafts: number;
+	checkins: number;
 }
 
 export interface PlaceSuggestion {
