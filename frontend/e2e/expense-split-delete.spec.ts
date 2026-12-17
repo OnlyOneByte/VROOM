@@ -120,11 +120,13 @@ test.describe('Deleting a split expense', () => {
 		await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
 
 		await expect(splitRow).toHaveCount(0);
+		expect(deletes).toEqual([]);
 		await expect(page.getByText('Shared detailing')).toHaveCount(0);
 		await expect(march).toContainText('$135.49');
 
+		await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
 		await expect
-			.poll(() => deletes, { timeout: 15_000 })
+			.poll(() => deletes)
 			.toEqual([expect.stringMatching(new RegExp(`/api/v1/expenses/split/${GROUP_ID}$`))]);
 		await expect.poll(() => listedAfterDelete).toContain(2);
 		await expect(splitRow).toHaveCount(0);
@@ -133,8 +135,10 @@ test.describe('Deleting a split expense', () => {
 		expect(deletes).toHaveLength(1);
 	});
 
-	test('Undo brings back the split row and the month total', async ({ page }) => {
-		await mockServer(page);
+	test('Undo brings back the split row and the month total, and no DELETE is ever sent', async ({
+		page
+	}) => {
+		const { deletes } = await mockServer(page);
 		await page.goto('/expenses');
 
 		const march = page.getByRole('heading', { name: /March 2024/ });
@@ -153,5 +157,11 @@ test.describe('Deleting a split expense', () => {
 
 		await expect(splitRow).toHaveCount(1);
 		await expect(march).toContainText('$385.49');
+
+		await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+		await page.evaluate(() => fetch('/api/v1/sync/status'));
+		await expect(splitRow).toHaveCount(1);
+		await expect(march).toContainText('$385.49');
+		expect(deletes).toEqual([]);
 	});
 });
