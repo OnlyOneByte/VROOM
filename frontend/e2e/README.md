@@ -139,7 +139,7 @@ So **do not run the typecheck or unit suites alongside `npm run test:e2e`.** If 
 | File                             | Covers                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `auth.spec.ts`                   | landing sign-in affordance, provider list, provider-fetch failure, OAuth handoff, route protection, signed-in bounce, profile, sign-out                                                                                                                                                                                |
-| `vehicle-management.spec.ts`     | empty fleet, fleet cards + per-vehicle links, financed badge, create form + validation + POST; archiving a sold car (dialog, PUT, banner, read-only actions, Garage's Archived list, unarchive); a same-car `?tab=` link and a link to another car without a reload; the nav's Add expense prefilled with the open car |
+| `vehicle-management.spec.ts`     | empty fleet, fleet cards, picking one opens it, financed badge, create form, validation, POST; archiving a sold car (dialog, PUT, banner, read-only actions, Garage's Archived list, unarchive); a same-car `?tab=` link and a link to another car without a reload; the nav's Add expense prefilled with the open car |
 | `expense-entry.spec.ts`          | form fields, category set, validation, fuel-only fields, odometer monotonicity, create POST, offline queue + drain, list, search, category filter, delete, per-layout fields, mobile layout                                                                                                                            |
 | `analytics.spec.ts`              | summary load, quick stats, fuel tab, tab switching, zero-data state, error + retry, the Cars filter's Include archived cars switch                                                                                                                                                                                     |
 | `admin-users.spec.ts`            | Admin opens the first tab the account may use; Users filters and sign-out everywhere; Audit log filter; Health's server, jobs and providers; Server settings switches and the private-network list; the old /settings/server address                                                                                   |
@@ -167,6 +167,8 @@ So **do not run the typecheck or unit suites alongside `npm run test:e2e`.** If 
 | `sync-conflict-phone.spec.ts`    | at 375×667 after a failed save, the conflict choices are at least 40px tall and on screen, and so is the title                                                                                                                                                                                                         |
 | `vehicle-actions-menu.spec.ts`   | the vehicle page's actions menu: opening, closing, Escape returning focus, and Share opening the share dialog                                                                                                                                                                                                          |
 | `vehicle-instant-row.spec.ts`    | a new expense shows in the vehicle's Recent card and Expenses tab while their fetches are held, and replaces "no expenses yet"                                                                                                                                                                                         |
+| `vehicle-finance.spec.ts`        | the car page's Finance tab: the loan balance, payments made and the principal and interest split, the next payment and its terms, payment history and Show all, the payment planner saving a new amount, and Record payment opening a filled-in expense                                                                |
+| `expense-split-delete.spec.ts`   | deleting a split expense: one DELETE to `/expenses/split/:groupId` removes every share and the month total drops by the whole split; Undo brings both back                                                                                                                                                             |
 | `vehicle-photo-carousel.spec.ts` | the vehicle page's photo carousel: a placeholder while its code loads, and a message when the chunk fails to load                                                                                                                                                                                                      |
 | `back-drafts.spec.ts`            | a half-filled new expense survives leaving and Back, Cancel discards the draft, and an opened chart group stays open on a phone                                                                                                                                                                                        |
 | `back-forward.spec.ts`           | Back and Forward keep the tab, filters, page, picked car and Dashboard period on Analytics, Expenses, the car page and the Dashboard                                                                                                                                                                                   |
@@ -178,15 +180,8 @@ So **do not run the typecheck or unit suites alongside `npm run test:e2e`.** If 
 
 ### Known gaps
 
-- Filtering vehicles by selection: the fleet spec asserts the link's `href`. The navigation
-  itself is not driven.
-- The vehicle detail page's (`/vehicles/[id]`) Finance tab has no spec. The page's actions
-  menu, photo carousel, Recent card and Expenses tab are covered by the `vehicle-*` specs above.
 - The non-fuel analytics tabs. Each lazy-loads its own bundle and endpoint. `analytics.spec.ts`
   covers only the tab selection and the panel swap.
-- Expense **split** delete (`/expenses/split/:groupId`). The single-row delete is covered, and
-  `expenses-a11y.spec.ts` opens the split row's delete confirmation, but no spec asserts the
-  DELETE that confirming it issues.
 
 ## Accessibility ratchet
 
