@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { apiClient } from '#lib/services/api-client.ts';
+import { vehicleApi } from '#lib/services/vehicle-api.ts';
+import { clearOfflineCaches } from '#lib/utils/offline-owner.ts';
 import { authStore } from '../auth.svelte';
 
 const savedWhileWanted = vi.hoisted(() => [] as string[]);
@@ -15,7 +17,8 @@ vi.mock('#lib/utils/read-cache.ts', () => ({
 	savedRead: () => Promise.resolve(undefined)
 }));
 vi.mock('#lib/utils/device-data.ts', () => ({
-	removeDeviceData: async () => {
+	removeDeviceData: async (owner: string) => {
+		clearOfflineCaches(owner);
 		finishRead.current();
 		await new Promise(resolve => setTimeout(resolve, 20));
 	}
@@ -53,5 +56,27 @@ describe('sign-out and the offline read cache', () => {
 
 		expect(authStore.isAuthenticated).toBe(false);
 		expect(savedWhileWanted).toEqual([]);
+	});
+
+	it('leaves no vehicle list on the device after sign-out', async () => {
+		authStore.setUser({
+			id: '2',
+			email: 'test@example.com',
+			displayName: 'Test User',
+			createdAt: '2024-01-01T00:00:00Z',
+			updatedAt: '2024-01-01T00:00:00Z'
+		});
+		mockFetch.mockImplementation((url: string) =>
+			String(url).includes('/auth/logout')
+				? Promise.resolve(json(null))
+				: new Promise(resolve => (finishRead.current = () => resolve(json([{ id: 'v1' }]))))
+		);
+		const read = vehicleApi.getVehicles();
+
+		await authStore.logout();
+		await read;
+
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(localStorage.getItem('vroom_offline_vehicles:2')).toBeNull();
 	});
 });

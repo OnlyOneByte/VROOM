@@ -35,9 +35,10 @@
 		vehicleId: string;
 		vehicleStatsData: VehicleStats | null;
 		isOwner?: boolean;
+		onVehicleUpdated?: (_vehicle: Vehicle) => void;
 	}
 
-	let { vehicle, vehicleId, vehicleStatsData, isOwner = true }: Props = $props();
+	let { vehicle, vehicleId, vehicleStatsData, isOwner = true, onVehicleUpdated }: Props = $props();
 
 	let loanHidden = $derived(!canOnVehicle(vehicle, 'vehicle.financing.read'));
 
@@ -142,7 +143,10 @@
 	async function handlePaymentAmountChange(newAmount: number) {
 		if (!vehicle?.financing) return;
 		await vehicleApi.updatePaymentAmount(vehicle.financing.id, newAmount);
-		vehicle.financing.paymentAmount = newAmount;
+		onVehicleUpdated?.({
+			...vehicle,
+			financing: { ...vehicle.financing, paymentAmount: newAmount }
+		});
 	}
 </script>
 

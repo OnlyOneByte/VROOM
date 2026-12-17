@@ -395,6 +395,11 @@
 		showingCachedVehicle = false;
 	}
 
+	function onVehicleUpdated(updated: Vehicle) {
+		vehicleShown = ++vehicleFetches;
+		if (vehicle) vehicle = { ...vehicle, ...updated };
+	}
+
 	async function loadVehicle() {
 		vehicleLoadError = null;
 		const before = vehicleFetches;
@@ -936,10 +941,7 @@
 						onRetryDistance={loadVehicleStats}
 						onSeeAll={seeAllExpenses}
 						onUpload={openUpload}
-						onVehicleUpdated={updated => {
-							vehicleShown = ++vehicleFetches;
-							if (vehicle) vehicle = { ...vehicle, ...updated };
-						}}
+						{onVehicleUpdated}
 					/>
 				</TabsContent>
 
@@ -1039,6 +1041,7 @@
 								{vehicleId}
 								isOwner={canOnVehicle(vehicle, 'vehicle.financing.write')}
 								{vehicleStatsData}
+								{onVehicleUpdated}
 							/>
 						{:catch}
 							{@render tabLoadError()}

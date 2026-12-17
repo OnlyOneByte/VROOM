@@ -505,7 +505,10 @@
 		const totalPayments = monthlyPayment * numPayments;
 		const totalInterest = totalPayments - principal;
 
-		const payoffDate = calculatePayoffDateFromStart(financingForm.startDate, numPayments);
+		const fromFirstPayment = interestMethod === 'daily_simple' && !!firstPaymentDate;
+		const payoffDate = fromFirstPayment
+			? calculatePayoffDateFromStart(firstPaymentDate, numPayments - 1)
+			: calculatePayoffDateFromStart(startDate, numPayments);
 
 		amortizationPreview = {
 			monthlyPayment: fromMinor(toMinor(monthlyPayment)),
@@ -728,13 +731,13 @@
 				}
 
 				if (financingForm.financingType === 'lease') {
-					if (financingForm.residualValue !== undefined) {
+					if (financingForm.residualValue != null) {
 						financingData.residualValue = Number(financingForm.residualValue);
 					}
-					if (financingForm.mileageLimit !== undefined) {
+					if (financingForm.mileageLimit != null) {
 						financingData.mileageLimit = Number(financingForm.mileageLimit);
 					}
-					if (financingForm.excessMileageFee !== undefined) {
+					if (financingForm.excessMileageFee != null) {
 						financingData.excessMileageFee = Number(financingForm.excessMileageFee);
 					}
 				}
