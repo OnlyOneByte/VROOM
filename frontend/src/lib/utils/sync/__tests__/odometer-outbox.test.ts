@@ -407,7 +407,12 @@ describe('odometer edits and deletes saved on this device', () => {
 			[],
 			{ shrink: false }
 		);
-		await outbox.queueReadingChange('user-a', { ...change('update'), latE6: 3, lngE6: 4 });
+		await outbox.queueReadingChange('user-a', {
+			...change('update'),
+			latE6: 3,
+			lngE6: 4,
+			base: { note: 'Kept', latE6: 5, lngE6: 6 }
+		});
 
 		await outbox.clearQueuedReadingLocations('user-a', false);
 		const [queued] = await outbox.loadQueuedReadings('user-a');
@@ -416,6 +421,7 @@ describe('odometer edits and deletes saved on this device', () => {
 		expect(queued).not.toHaveProperty('latE6');
 		expect(edit).not.toHaveProperty('latE6');
 		expect(edit).not.toHaveProperty('lngE6');
+		expect(edit?.base).toEqual({ note: 'Kept' });
 
 		await outbox.clearQueuedReadingLocations('user-a', true);
 		expect((await outbox.loadQueuedReadings('user-a'))[0]).not.toHaveProperty('location');
@@ -582,6 +588,137 @@ describe('odometer edits and deletes saved on this device', () => {
 				duration: Number.POSITIVE_INFINITY
 			})
 		);
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+
+	describe('a reading changed on another device since the edit', () => {
+		const V2 = '2026-11-12T09:00:00.000Z';
+		const base = {
+			odometer: 45210,
+			recordedAt: '2026-11-10T12:00:00.000Z',
+			note: 'Old',
+			driverId: 'd1'
+		};
+		const theirs = (fields: Record<string, unknown>) => ({
+			id: 'e1',
+			...base,
+			latE6: null,
+			lngE6: null,
+			...fields,
+			updatedAt: V2
+		});
+
+		async function sendAfterConflict(
+			edit: Record<string, unknown>,
+			current: Record<string, unknown>
+		) {
+			const signedIn = await signIn('user-a');
+			await signedIn.outbox.queueReadingChange('user-a', { ...change('update'), base, ...edit });
+			update.mockRejectedValueOnce(
+				new signedIn.ApiError(
+					'This reading was changed elsewhere.',
+					409,
+					undefined,
+					'ODOMETER_CHANGED'
+				)
+			);
+			getEntry.mockResolvedValueOnce(theirs(current));
+			signedIn.notify.mockClear();
+			await signedIn.outbox.sendReadings();
+			return signedIn;
+		}
+
+		it('is merged when the other device changed different fields, keeping both', async () => {
+			const { outbox, notify } = await sendAfterConflict(
+				{ odometer: 45500, note: 'Old' },
+				{ driverId: 'd2', note: 'Theirs' }
+			);
+
+			expect(update).toHaveBeenCalledTimes(2);
+			expect(update).toHaveBeenLastCalledWith(
+				'e1',
+				{
+					odometer: 45500,
+					recordedAt: '2026-11-10T12:00:00.000Z',
+					note: 'Theirs',
+					expectedUpdatedAt: V2
+				},
+				AS
+			);
+			expect(notify).not.toHaveBeenCalled();
+			expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+		});
+
+		it('is refused with a notice when both devices changed the same field differently', async () => {
+			const { outbox, notify } = await sendAfterConflict({ odometer: 45500 }, { odometer: 45300 });
+
+			expect(update).toHaveBeenCalledTimes(1);
+			expect(notify).toHaveBeenCalledWith(
+				expect.objectContaining({
+					description: 'It was changed on another device. Open it to check it, then try again.'
+				})
+			);
+			expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+		});
+
+		it('is refused when it changes a field whose starting value it does not know', async () => {
+			const { notify } = await sendAfterConflict(
+				{ base: { odometer: 45210, recordedAt: base.recordedAt }, driverId: 'd3' },
+				{ odometer: 45300 }
+			);
+
+			expect(update).toHaveBeenCalledTimes(1);
+			expect(notify).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+		});
+
+		it('is merged when the other change was its own earlier edit, sent while the form was open', async () => {
+			const { notify } = await sendAfterConflict(
+				{ base: { ...base, note: 'Sent' }, odometer: 45210, note: 'Newer' },
+				{ note: 'Sent' }
+			);
+
+			expect(update).toHaveBeenLastCalledWith(
+				'e1',
+				expect.objectContaining({ note: 'Newer', expectedUpdatedAt: V2 }),
+				AS
+			);
+			expect(notify).not.toHaveBeenCalled();
+		});
+	});
+
+	it('a merged edit whose earlier edit had no version is sent with the newer version', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', {
+			...change('update'),
+			expectedUpdatedAt: undefined
+		});
+		await outbox.queueReadingChange('user-a', {
+			...change('update', 46000),
+			expectedUpdatedAt: '2026-11-12T09:00:00.000Z'
+		});
+
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
+			expect.objectContaining({ expectedUpdatedAt: '2026-11-12T09:00:00.000Z' })
+		]);
+	});
+
+	it('a delete of a reading changed on another device still deletes it, with a notice', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('delete'));
+		remove.mockRejectedValueOnce(
+			new ApiError('This reading was changed elsewhere.', 409, undefined, 'ODOMETER_CHANGED')
+		);
+		getEntry.mockResolvedValueOnce({ id: 'e1', updatedAt: '2026-11-12T09:00:00.000Z' });
+		notify.mockClear();
+
+		expect(await outbox.sendReadings()).toBe(true);
+
+		expect(remove).toHaveBeenLastCalledWith('e1', '2026-11-12T09:00:00.000Z', AS);
+		expect(notify).toHaveBeenCalledWith({
+			type: 'info',
+			message: expect.stringMatching(/^The odometer reading of 45,210 from .+ was deleted$/),
+			description: 'It had been changed on another device. Deleting it removed that change too.'
+		});
 		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
 	});
 

@@ -39,11 +39,29 @@ export interface QueuedReadingChange {
 	driverId?: string | null;
 	latE6?: number | null;
 	lngE6?: number | null;
+	base?: ReadingBase;
+	overrides?: boolean;
 }
+
+const FIELDS = ['odometer', 'recordedAt', 'note', 'driverId', 'latE6', 'lngE6'] as const;
+type Field = (typeof FIELDS)[number];
+export type ReadingBase = { [K in Field]?: OdometerEntry[K] | null };
 
 type QueuedRow = QueuedReading | QueuedReadingChange;
 
-type Saved = { entryId: string; updatedAt: string };
+type Saved = { entryId: string; updatedAt: string; base: ReadingBase };
+
+export function readingBase(entry: ReadingBase): ReadingBase {
+	return Object.fromEntries(
+		FIELDS.filter(field => entry[field] !== undefined).map(field => [field, entry[field]])
+	);
+}
+
+function sameValue(field: Field, a: unknown, b: unknown): boolean {
+	if (field === 'recordedAt' && a != null && b != null)
+		return new Date(a as string).getTime() === new Date(b as string).getTime();
+	return (a ?? null) === (b ?? null);
+}
 
 const isChange = (row: QueuedRow): row is QueuedReadingChange => 'kind' in row;
 
@@ -56,7 +74,7 @@ export const outbox = defineOutbox<QueuedRow, Saved>({
 	dropsWith: () => false,
 	moveToVersion: (row, sent) =>
 		isChange(row) && row.entryId === sent.entryId
-			? { ...row, expectedUpdatedAt: sent.updatedAt }
+			? { ...row, expectedUpdatedAt: sent.updatedAt, base: sent.base }
 			: row,
 	announceRefusal: (row, { error }) => announceRefusal(row, error)
 });
@@ -79,31 +97,42 @@ export function forgetQueuedReadingUpdates(
 
 export function clearQueuedReadingLocations(owner: string, labels: boolean): Promise<unknown> {
 	const fields = labels ? ['latE6', 'lngE6', 'location'] : ['latE6', 'lngE6'];
-	const touches = (row: QueuedRow) => fields.some(field => field in row);
+	const strip = <T extends object>(value: T): T =>
+		Object.fromEntries(Object.entries(value).filter(([key]) => !fields.includes(key))) as T;
+	const touches = (row: QueuedRow) =>
+		fields.some(field => field in row || (isChange(row) && row.base && field in row.base));
 	return outbox.update(owner, rows =>
 		rows.some(touches)
 			? rows.map(row =>
 					touches(row)
-						? (Object.fromEntries(
-								Object.entries(row).filter(([key]) => !fields.includes(key))
-							) as QueuedRow)
+						? { ...strip(row), ...(isChange(row) && row.base && { base: strip(row.base) }) }
 						: row
 				)
 			: null
 	);
 }
 
-export function matchesEntry(
-	row: QueuedReadingChange,
-	entry: Pick<OdometerEntry, 'recordedAt' | 'odometer' | 'note' | 'driverId' | 'latE6' | 'lngE6'>
-): boolean {
-	const fields = ['odometer', 'note', 'driverId', 'latE6', 'lngE6'] as const;
-	return (
-		new Date(entry.recordedAt).getTime() === new Date(row.recordedAt).getTime() &&
-		fields.every(
-			field => row[field] === undefined || (row[field] ?? null) === (entry[field] ?? null)
-		)
+export function matchesEntry(row: QueuedReadingChange, entry: Pick<OdometerEntry, Field>): boolean {
+	return FIELDS.every(
+		field => row[field] === undefined || sameValue(field, row[field], entry[field])
 	);
+}
+
+function mergeOnto(row: QueuedReadingChange, entry: OdometerEntry): QueuedReadingChange | null {
+	const { base } = row;
+	if (!base) return null;
+	const merged: QueuedReadingChange = {
+		...row,
+		expectedUpdatedAt: entry.updatedAt,
+		base: readingBase(entry)
+	};
+	for (const field of FIELDS) {
+		if (row[field] === undefined || sameValue(field, row[field], entry[field])) continue;
+		if (!(field in base)) return null;
+		if (sameValue(field, row[field], base[field])) Object.assign(merged, { [field]: entry[field] });
+		else if (!sameValue(field, base[field], entry[field])) return null;
+	}
+	return merged;
 }
 
 export async function loadQueuedReadings(owner: string): Promise<QueuedReading[]> {
@@ -135,7 +164,10 @@ export async function queueReadingChange(
 				{
 					...(merging && earlier),
 					...change,
-					...(merging && { expectedUpdatedAt: earlier.expectedUpdatedAt }),
+					...(merging && {
+						expectedUpdatedAt: earlier.expectedUpdatedAt ?? change.expectedUpdatedAt,
+						base: earlier.base && { ...change.base, ...earlier.base }
+					}),
 					clientId: crypto.randomUUID()
 				}
 			];
@@ -205,12 +237,22 @@ async function uploadPhotos(clientId: string, entryId: string, owner: string): P
 async function settle(row: QueuedRow, error: unknown): Promise<Settled<QueuedRow, Saved>> {
 	const refused = { kind: 'refused', error, gone: false } as const;
 	if (!isChange(row)) return refused;
-	if (row.kind === 'delete') return isGone(error) ? { kind: 'sent' } : refused;
+	if (row.kind === 'delete' && isGone(error)) return { kind: 'sent' };
 	if (!(error instanceof ApiError && error.code === 'ODOMETER_CHANGED')) return refused;
-	const entry = await odometerApi.getEntry(row.entryId);
-	return entry && matchesEntry(row, entry)
-		? { kind: 'sent', saved: { entryId: row.entryId, updatedAt: entry.updatedAt } }
-		: refused;
+	const entry = await odometerApi.getEntry(row.entryId).catch((lookup: unknown) => {
+		if (row.kind === 'delete' && isGone(lookup)) return null;
+		throw lookup;
+	});
+	if (!entry) return { kind: 'sent' };
+	if (row.kind === 'delete')
+		return { kind: 'retry', row: { ...row, expectedUpdatedAt: entry.updatedAt, overrides: true } };
+	if (matchesEntry(row, entry))
+		return {
+			kind: 'sent',
+			saved: { entryId: row.entryId, updatedAt: entry.updatedAt, base: readingBase(entry) }
+		};
+	const merged = mergeOnto(row, entry);
+	return merged ? { kind: 'retry', row: merged } : refused;
 }
 
 async function send(row: QueuedRow, owner: string): Promise<Saved | undefined> {
@@ -227,14 +269,26 @@ async function send(row: QueuedRow, owner: string): Promise<Saved | undefined> {
 		entryId,
 		vehicleId: _vehicleId,
 		expectedUpdatedAt,
+		base: _base,
+		overrides,
 		...data
 	} = row;
 	if (kind === 'delete') {
 		await odometerApi.delete(entryId, expectedUpdatedAt, as);
+		if (overrides)
+			appStore.addNotification({
+				type: 'info',
+				message: `The ${describe(row)} was deleted`,
+				description: 'It had been changed on another device. Deleting it removed that change too.'
+			});
 		return;
 	}
 	const saved = await odometerApi.update(entryId, { ...data, expectedUpdatedAt }, as);
-	return { entryId, updatedAt: saved.updatedAt };
+	return { entryId, updatedAt: saved.updatedAt, base: readingBase(saved) };
+}
+
+function describe(row: QueuedRow): string {
+	return `odometer reading of ${formatNumber(row.odometer, 0)} from ${formatDate(row.recordedAt)}`;
 }
 
 function isGone(error: unknown): boolean {
@@ -242,7 +296,7 @@ function isGone(error: unknown): boolean {
 }
 
 function announceRefusal(row: QueuedRow, error: unknown): void {
-	const reading = `odometer reading of ${formatNumber(row.odometer, 0)} from ${formatDate(row.recordedAt)}`;
+	const reading = describe(row);
 	const changedElsewhere = error instanceof ApiError && error.code === 'ODOMETER_CHANGED';
 	appStore.addNotification({
 		type: 'error',

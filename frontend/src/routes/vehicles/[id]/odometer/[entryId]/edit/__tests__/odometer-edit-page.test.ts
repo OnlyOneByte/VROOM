@@ -342,6 +342,7 @@ describe('edit odometer reading saved on this device', () => {
 	afterEach(() => {
 		onlineStatus.current = true;
 		authStore.clearUser();
+		localStorage.clear();
 		vi.restoreAllMocks();
 	});
 
@@ -384,7 +385,8 @@ describe('edit odometer reading saved on this device', () => {
 			expectedUpdatedAt: historyRow.updatedAt,
 			odometer: 45500,
 			recordedAt: new Date(2026, 2, 15, 12).toISOString(),
-			note: 'Oil change visit'
+			note: 'Oil change visit',
+			base: { odometer: 45000, recordedAt: historyRow.recordedAt, note: 'Oil change visit' }
 		});
 		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
 	});
@@ -517,6 +519,57 @@ describe('edit odometer reading saved on this device', () => {
 			'u1',
 			expect.objectContaining({ kind: 'update', odometer: 45500, note: 'New tyres' })
 		);
+	});
+
+	test('a queued save records the shown queued change as where the edit started', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit({ note: 'Sent' })]);
+		await openOffline();
+		await fireEvent.input(noteInput(), { target: { value: 'New tyres' } });
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalledWith(
+			'u1',
+			expect.objectContaining({
+				note: 'New tyres',
+				base: { odometer: 45500, recordedAt: historyRow.recordedAt, note: 'Sent' }
+			})
+		);
+	});
+
+	test('a save queued after a network failure records the loaded server copy as its start', async () => {
+		getEntry.mockResolvedValue(entry({ driverId: 'd1', latE6: 1, lngE6: 2 }));
+		update.mockRejectedValue(new TypeError('Failed to fetch'));
+		mount();
+		await settle();
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalledWith(
+			'u1',
+			expect.objectContaining({
+				base: {
+					odometer: 45000,
+					recordedAt: entry().recordedAt,
+					note: 'Oil change visit',
+					driverId: 'd1',
+					latE6: 1,
+					lngE6: 2
+				}
+			})
+		);
+	});
+
+	test('a queued save leaves out the starting location once locations were cleared', async () => {
+		getEntry.mockResolvedValue(entry({ latE6: 1, lngE6: 2 }));
+		update.mockRejectedValue(new TypeError('Failed to fetch'));
+		mount();
+		await settle();
+		markLocationsCleared('u1', false);
+		await save();
+
+		const queued = queueReadingChange.mock.calls[0]?.[1] as { base: object };
+		expect(queued.base).toMatchObject({ odometer: 45000 });
+		expect(queued.base).not.toHaveProperty('latE6');
+		expect(queued.base).not.toHaveProperty('lngE6');
 	});
 
 	test('a change queued against the loaded server copy is shown over it', async () => {
