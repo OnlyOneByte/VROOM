@@ -317,11 +317,12 @@
 								{#if bar}
 									<div
 										class="relative h-2 w-full rounded-full bg-muted"
+										data-slot="bar-track"
 										role="img"
 										aria-label={rangeText(metric)}
 									>
 										<div
-											class="absolute inset-y-[-2px] w-0.5 bg-muted-foreground"
+											class="absolute inset-y-[-2px] w-0.5 bg-muted-foreground forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
 											style="left: {bar.others}%"
 										></div>
 										<div

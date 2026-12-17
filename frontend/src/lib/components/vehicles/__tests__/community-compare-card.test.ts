@@ -205,6 +205,17 @@ describe('CommunityCompareCard', () => {
 		).toBeInTheDocument();
 	});
 
+	test('the track and the others mark stay visible in forced colours', async () => {
+		compare.mockResolvedValue(data(OK_EFFICIENCY));
+		await mount({ vehicle: { ...VEHICLE, catalogModelId: 'honda-civic' } });
+		const track = screen.getByRole('img');
+		expect(track).toHaveAttribute('data-slot', 'bar-track');
+		expect(track.firstElementChild).toHaveClass(
+			'forced-colors:bg-[CanvasText]',
+			'forced-colors:forced-color-adjust-none'
+		);
+	});
+
 	test('values that round to the same figure read as the same, not above or below', async () => {
 		compare.mockResolvedValue(
 			data(

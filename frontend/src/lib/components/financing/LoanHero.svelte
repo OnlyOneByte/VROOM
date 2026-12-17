@@ -149,7 +149,14 @@
 				{#each split as part (part.key)}
 					<li class="min-w-0">
 						<span class="flex items-center gap-1.5 text-sm text-muted-foreground">
-							<span class="h-2 w-2 shrink-0 rounded-full {part.bar}" aria-hidden="true"></span>
+							<span
+								class="h-2 w-2 shrink-0 rounded-full {part.bar} forced-colors:forced-color-adjust-none {part.key ===
+								'left'
+									? 'forced-colors:border forced-colors:border-[CanvasText] forced-colors:bg-[Canvas]!'
+									: 'forced-colors:bg-[CanvasText]!'}"
+								data-legend-dot={part.key}
+								aria-hidden="true"
+							></span>
 							{part.label}
 						</span>
 						<span class="block text-xl font-semibold tabular-nums">
