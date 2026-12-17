@@ -431,7 +431,11 @@
 	let rankingRows = $derived.by(() => {
 		const names = distinctLabels(allSeries.map(s => s.label));
 		return allSeries
-			.map((s, i) => ({ label: names[i] ?? s.label, value: s.values[0] ?? null, sourceKey: s.sourceKey }))
+			.map((s, i) => ({
+				label: names[i] ?? s.label,
+				value: s.values[0] ?? null,
+				sourceKey: s.sourceKey
+			}))
 			.sort((a, b) =>
 				a.value == null || b.value == null
 					? Number(a.value == null) - Number(b.value == null)

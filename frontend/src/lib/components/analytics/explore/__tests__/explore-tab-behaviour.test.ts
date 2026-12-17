@@ -613,7 +613,10 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		const { changes } = mount({ ...DEFAULT_EXPLORE, per: 'none', split: 'vehicle' });
 		const ranking = await drawn('bar');
 		const rows = ranking['data'] as Array<Record<string, unknown>>;
-		expect(rows.map(r => r['label'])).toEqual(['2020 Toyota Corolla (1)', '2020 Toyota Corolla (2)']);
+		expect(rows.map(r => r['label'])).toEqual([
+			'2020 Toyota Corolla (1)',
+			'2020 Toyota Corolla (2)'
+		]);
 
 		(ranking.onSelect as (row: Record<string, unknown>) => void)(rows[1]!);
 		await settle();
