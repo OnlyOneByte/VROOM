@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { ApiError } from '#lib/utils/error-handling.ts';
 import { cachedReads } from '#lib/stores/offline.svelte.ts';
 import {
@@ -16,13 +16,15 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: { getVehicles: () => getVehicles() }
 }));
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: () => Promise.resolve() }));
-const { auth, loadQueuedReminders } = vi.hoisted(() => ({
+const { auth, loadQueuedReminders, forgetQueuedReminder } = vi.hoisted(() => ({
+	forgetQueuedReminder: vi.fn(async () => undefined),
 	auth: { user: { id: 'user-a' } as { id: string } | null },
 	loadQueuedReminders: vi.fn()
 }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
 vi.mock('#lib/utils/sync/reminder-outbox.ts', () => ({
 	loadQueuedReminders,
+	forgetQueuedReminder,
 	DELETE_QUEUED:
 		"This reminder will be deleted when you're back online, so it can't be changed now."
 }));
@@ -93,7 +95,7 @@ describe('ReminderFormPage', () => {
 		expect(await screen.findByRole('heading', { level: 1, name: 'New reminder' })).toBeTruthy();
 		expect(getVehicles).toHaveBeenCalledTimes(2);
 	});
-	test('a second offline edit opens with the first edit still applied', async () => {
+	test('a reminder with a queued edit opens with it applied, and an online save drops it', async () => {
 		const reminder = makeReminderWithVehicles({ name: 'Oil' });
 		list.mockResolvedValue([reminder]);
 		loadQueuedReminders.mockResolvedValue([
@@ -112,6 +114,9 @@ describe('ReminderFormPage', () => {
 		expect(await screen.findByRole('heading', { level: 1, name: 'Edit reminder' })).toBeTruthy();
 		expect(screen.getByLabelText('Name *')).toHaveValue('Oil and filter');
 		expect(loadQueuedReminders).toHaveBeenCalledWith('user-a');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+		await waitFor(() => expect(forgetQueuedReminder).toHaveBeenCalledWith('user-a', 'c1'));
 	});
 
 	test('a queued edit made against an older copy is not shown over a newer one', async () => {

@@ -140,6 +140,8 @@
 
 	async function loadEntry() {
 		isLoadingEntry = true;
+		shownEdit = undefined;
+		queuedExtras = {};
 		loadError = null;
 		offlineLoad = false;
 		try {
@@ -202,7 +204,26 @@
 		return queued?.expectedUpdatedAt === version ? queued : undefined;
 	}
 
+	let shownEdit: { owner: string; clientId: string } | undefined;
+	let queuedExtras: Partial<QueuedReadingChange> = {};
+
+	function forgetShownEdit(): void {
+		const edit = shownEdit;
+		if (!edit) return;
+		shownEdit = undefined;
+		void (outbox ?? loadOutbox())
+			.then(module => module.forgetQueuedReadingChange(edit.owner, edit.clientId))
+			.catch(() => undefined);
+	}
+
 	function applyQueued(queued: QueuedReadingChange): void {
+		const owner = authStore.user?.id;
+		if (owner) shownEdit = { owner, clientId: queued.clientId };
+		queuedExtras = Object.fromEntries(
+			(['driverId', 'latE6', 'lngE6'] as const)
+				.filter(key => queued[key] !== undefined)
+				.map(key => [key, queued[key]])
+		);
 		odometer = String(queued.odometer);
 		date = toDateInputValue(queued.recordedAt);
 		note = queued.note ?? '';
@@ -288,7 +309,8 @@
 			odometer: Number(odometer),
 			recordedAt: dateOnlyToISO(date),
 			note: note || undefined,
-			...(driverId !== entryDriverId && { driverId }),
+			...queuedExtras,
+			...((driverId !== entryDriverId || 'driverId' in queuedExtras) && { driverId }),
 			...(pointEdited &&
 				!clearedSinceFormOpened(authStore.user?.id, openedAt) && {
 					latE6: point?.latE6 ?? null,
@@ -307,6 +329,7 @@
 		if (!onlineStatus.current) return refuseUnlessQueued(await saveOnDevice('update', changes));
 		try {
 			await odometerApi.update(entryId, { ...changes, expectedUpdatedAt });
+			forgetShownEdit();
 			return true;
 		} catch (e) {
 			if (classifySyncFailure(e) === 'transient') {
@@ -332,6 +355,7 @@
 		if (!onlineStatus.current) return deleteOnDevice();
 		try {
 			await odometerApi.delete(entryId, expectedUpdatedAt);
+			forgetShownEdit();
 			return true;
 		} catch (e) {
 			if (classifySyncFailure(e) === 'transient') return deleteOnDevice();

@@ -73,9 +73,13 @@ const queueReadingChange = vi.hoisted(() =>
 	vi.fn(async (..._args: unknown[]): Promise<boolean | string> => true)
 );
 const loadQueuedChanges = vi.hoisted(() => vi.fn(async (_owner: string): Promise<unknown[]> => []));
+const forgetQueuedReadingChange = vi.hoisted(() =>
+	vi.fn(async (_owner: string, _clientId: string) => undefined)
+);
 vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({
 	queueReadingChange,
 	loadQueuedChanges,
+	forgetQueuedReadingChange,
 	DELETE_QUEUED: "This reading will be deleted when you're back online, so it can't be changed now."
 }));
 
@@ -522,6 +526,48 @@ describe('edit odometer reading saved on this device', () => {
 
 		expect(odometerInput().value).toBe('45500');
 		expect(noteInput().value).toBe('');
+	});
+
+	test('online, saving over a shown queued change sends its fields and drops it', async () => {
+		loadQueuedChanges.mockResolvedValue([
+			queuedEdit({ expectedUpdatedAt: SAVED, latE6: 1, lngE6: 2 })
+		]);
+		mount();
+		await settle();
+		await save();
+
+		expect(update).toHaveBeenCalledWith(
+			'o1',
+			expect.objectContaining({
+				odometer: 45500,
+				latE6: 1,
+				lngE6: 2,
+				expectedUpdatedAt: SAVED
+			})
+		);
+		expect(forgetQueuedReadingChange).toHaveBeenCalledWith('u1', 'c1');
+		expect(queueReadingChange).not.toHaveBeenCalled();
+	});
+
+	test('online, deleting a reading with a shown queued change drops the change', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit({ expectedUpdatedAt: SAVED })]);
+		mount();
+		await settle();
+		await confirmDelete();
+
+		expect(deleteEntry).toHaveBeenCalledWith('o1', SAVED);
+		expect(forgetQueuedReadingChange).toHaveBeenCalledWith('u1', 'c1');
+	});
+
+	test('a save that fails online is queued without dropping the shown change', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit({ expectedUpdatedAt: SAVED })]);
+		update.mockRejectedValue(new TypeError('Failed to fetch'));
+		mount();
+		await settle();
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalled();
+		expect(forgetQueuedReadingChange).not.toHaveBeenCalled();
 	});
 
 	test('a change queued against an older copy is not shown over a newer one', async () => {

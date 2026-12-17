@@ -22,6 +22,7 @@
 	let vehicles = $state<Vehicle[] | null>(null);
 	let reminder = $state<ReminderWithVehicles | null>(null);
 	let loadError = $state<string | null>(null);
+	let shownEdit = $state<{ owner: string; clientId: string } | undefined>(undefined);
 
 	onDestroy(cachedReads.show());
 
@@ -38,6 +39,7 @@
 		if (queued.kind === 'delete') return outbox.DELETE_QUEUED;
 		if (queued.expectedUpdatedAt !== loaded.reminder.updatedAt) return loaded;
 		const { vehicleIds, timeZone: _timeZone, ...fields } = queued.payload;
+		shownEdit = { owner, clientId: queued.clientId };
 		return {
 			...loaded,
 			reminder: { ...loaded.reminder, ...fields },
@@ -47,6 +49,7 @@
 
 	async function load() {
 		loadError = null;
+		shownEdit = undefined;
 		try {
 			const [vehicleList, reminderList] = await Promise.all([
 				vehicleApi.getVehicles(),
@@ -92,5 +95,5 @@
 		</div>
 	</FormLayout>
 {:else}
-	<ReminderForm {reminder} {vehicles} {returnTo} {presetQuery} />
+	<ReminderForm {reminder} {vehicles} {returnTo} {presetQuery} {shownEdit} />
 {/if}

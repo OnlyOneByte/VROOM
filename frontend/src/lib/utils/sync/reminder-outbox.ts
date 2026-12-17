@@ -84,6 +84,7 @@ export const outbox = defineOutbox<QueuedReminder, ReminderWithVehicles>({
 export const loadQueuedReminders = outbox.load;
 export const clearQueuedReminders = outbox.clear;
 export const sendReminders = outbox.send;
+export const forgetQueuedReminder = outbox.forget;
 
 export const DELETE_QUEUED =
 	"This reminder will be deleted when you're back online, so it can't be changed now.";
