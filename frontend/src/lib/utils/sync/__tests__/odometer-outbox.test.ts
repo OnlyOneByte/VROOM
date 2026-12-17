@@ -411,7 +411,7 @@ describe('odometer edits and deletes saved on this device', () => {
 			...change('update'),
 			latE6: 3,
 			lngE6: 4,
-			base: { note: 'Kept', latE6: 5, lngE6: 6 }
+			base: { odometer: 45000, latE6: 5, lngE6: 6 }
 		});
 
 		await outbox.clearQueuedReadingLocations('user-a', false);
@@ -421,7 +421,7 @@ describe('odometer edits and deletes saved on this device', () => {
 		expect(queued).not.toHaveProperty('latE6');
 		expect(edit).not.toHaveProperty('latE6');
 		expect(edit).not.toHaveProperty('lngE6');
-		expect(edit?.base).toEqual({ note: 'Kept' });
+		expect(edit?.base).toEqual({ odometer: 45000 });
 
 		await outbox.clearQueuedReadingLocations('user-a', true);
 		expect((await outbox.loadQueuedReadings('user-a'))[0]).not.toHaveProperty('location');
@@ -684,6 +684,72 @@ describe('odometer edits and deletes saved on this device', () => {
 			);
 			expect(notify).not.toHaveBeenCalled();
 		});
+	});
+
+	it('a later edit from a newer copy keeps the earlier queued change, and both reach the server', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		const V2 = '2026-11-12T09:00:00.000Z';
+		const start = { odometer: 45210, recordedAt: '2026-11-10T12:00:00.000Z', note: 'Old' };
+		await outbox.queueReadingChange('user-a', { ...change('update'), note: 'Mine', base: start });
+		await outbox.queueReadingChange('user-a', {
+			...change('update', 46000),
+			note: 'Old',
+			expectedUpdatedAt: V2,
+			base: { ...start, driverId: 'd2' }
+		});
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
+			expect.objectContaining({ odometer: 46000, note: 'Mine', base: start })
+		]);
+		update.mockRejectedValueOnce(
+			new ApiError('This reading was changed elsewhere.', 409, undefined, 'ODOMETER_CHANGED')
+		);
+		getEntry.mockResolvedValueOnce({ id: 'e1', ...start, driverId: 'd2', updatedAt: V2 });
+		notify.mockClear();
+
+		await outbox.sendReadings();
+
+		expect(update).toHaveBeenLastCalledWith(
+			'e1',
+			{ ...start, odometer: 46000, note: 'Mine', expectedUpdatedAt: V2 },
+			AS
+		);
+		expect(notify).not.toHaveBeenCalled();
+	});
+
+	it('a queued edit stores only the starting values of the fields it sets', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', {
+			...change('update'),
+			note: 'Mine',
+			base: { odometer: 45210, note: 'Old', latE6: 5, lngE6: 6, driverId: 'd1' }
+		});
+
+		const [edit] = await outbox.loadQueuedChanges('user-a');
+		expect(edit?.base).toEqual({ odometer: 45210, note: 'Old' });
+	});
+
+	it('a send that finishes after locations were cleared puts no location back on the device', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update', 45500));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReadingChange('user-a', { ...change('update', 45600), note: 'Later' });
+			await outbox.clearQueuedReadingLocations('user-a', false);
+			return {
+				id: 'e1',
+				odometer: 45500,
+				recordedAt: '2026-11-10T12:00:00.000Z',
+				latE6: 5,
+				lngE6: 6,
+				updatedAt: '2026-11-11T08:00:00.000Z'
+			};
+		});
+		update.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+		await outbox.sendReadings();
+
+		const queued = await outbox.loadQueuedChanges('user-a');
+		expect(queued).toHaveLength(1);
+		expect(JSON.stringify(queued)).not.toMatch(/latE6|lngE6/);
 	});
 
 	it('a merged edit whose earlier edit had no version is sent with the newer version', async () => {

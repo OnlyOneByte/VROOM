@@ -49,12 +49,22 @@ export type ReadingBase = { [K in Field]?: OdometerEntry[K] | null };
 
 type QueuedRow = QueuedReading | QueuedReadingChange;
 
-type Saved = { entryId: string; updatedAt: string; base: ReadingBase };
+type Saved = { entryId: string; updatedAt: string; values: ReadingBase };
 
-export function readingBase(entry: ReadingBase): ReadingBase {
+type FieldsOf = { [K in Field]?: unknown };
+
+function baseFor(row: FieldsOf, values: ReadingBase | undefined): ReadingBase | undefined {
+	if (!values) return undefined;
 	return Object.fromEntries(
-		FIELDS.filter(field => entry[field] !== undefined).map(field => [field, entry[field]])
+		FIELDS.filter(field => row[field] !== undefined && field in values).map(field => [
+			field,
+			values[field]
+		])
 	);
+}
+
+function valuesOf(entry: Pick<OdometerEntry, Field>): ReadingBase {
+	return Object.fromEntries(FIELDS.map(field => [field, entry[field] ?? null]));
 }
 
 function sameValue(field: Field, a: unknown, b: unknown): boolean {
@@ -74,7 +84,7 @@ export const outbox = defineOutbox<QueuedRow, Saved>({
 	dropsWith: () => false,
 	moveToVersion: (row, sent) =>
 		isChange(row) && row.entryId === sent.entryId
-			? { ...row, expectedUpdatedAt: sent.updatedAt, base: sent.base }
+			? { ...row, expectedUpdatedAt: sent.updatedAt, base: baseFor(row, sent.values) }
 			: row,
 	announceRefusal: (row, { error }) => announceRefusal(row, error)
 });
@@ -124,7 +134,7 @@ function mergeOnto(row: QueuedReadingChange, entry: OdometerEntry): QueuedReadin
 	const merged: QueuedReadingChange = {
 		...row,
 		expectedUpdatedAt: entry.updatedAt,
-		base: readingBase(entry)
+		base: baseFor(row, valuesOf(entry))
 	};
 	for (const field of FIELDS) {
 		if (row[field] === undefined || sameValue(field, row[field], entry[field])) continue;
@@ -158,19 +168,24 @@ export async function queueReadingChange(
 			const earlier = rows.filter(same)[0];
 			deleting = change.kind === 'update' && earlier?.kind === 'delete';
 			if (deleting) return null;
-			const merging = change.kind === 'update' && earlier?.kind === 'update';
-			return [
-				...rows.filter(row => !same(row)),
-				{
-					...(merging && earlier),
-					...change,
-					...(merging && {
-						expectedUpdatedAt: earlier.expectedUpdatedAt ?? change.expectedUpdatedAt,
-						base: earlier.base && { ...change.base, ...earlier.base }
-					}),
-					clientId: crypto.randomUUID()
-				}
-			];
+			const clientId = crypto.randomUUID();
+			const fresh = { ...change, base: baseFor(change, change.base), clientId };
+			if (!(change.kind === 'update' && earlier?.kind === 'update'))
+				return [...rows.filter(row => !same(row)), fresh];
+			const { base: started } = change;
+			const edited = FIELDS.filter(
+				field =>
+					change[field] !== undefined &&
+					!(started && field in started && sameValue(field, change[field], started[field]))
+			);
+			const merged: QueuedReadingChange = {
+				...earlier,
+				...Object.fromEntries(edited.map(field => [field, change[field]])),
+				expectedUpdatedAt: earlier.expectedUpdatedAt ?? change.expectedUpdatedAt,
+				clientId
+			};
+			merged.base = earlier.base && baseFor(merged, { ...started, ...earlier.base });
+			return [...rows.filter(row => !same(row)), merged];
 		});
 	} catch {
 		return false;
@@ -243,13 +258,13 @@ async function settle(row: QueuedRow, error: unknown): Promise<Settled<QueuedRow
 		if (row.kind === 'delete' && isGone(lookup)) return null;
 		throw lookup;
 	});
-	if (!entry) return { kind: 'sent' };
+	if (!entry) return row.kind === 'delete' ? { kind: 'sent' } : refused;
 	if (row.kind === 'delete')
 		return { kind: 'retry', row: { ...row, expectedUpdatedAt: entry.updatedAt, overrides: true } };
 	if (matchesEntry(row, entry))
 		return {
 			kind: 'sent',
-			saved: { entryId: row.entryId, updatedAt: entry.updatedAt, base: readingBase(entry) }
+			saved: { entryId: row.entryId, updatedAt: entry.updatedAt, values: valuesOf(entry) }
 		};
 	const merged = mergeOnto(row, entry);
 	return merged ? { kind: 'retry', row: merged } : refused;
@@ -284,7 +299,7 @@ async function send(row: QueuedRow, owner: string): Promise<Saved | undefined> {
 		return;
 	}
 	const saved = await odometerApi.update(entryId, { ...data, expectedUpdatedAt }, as);
-	return { entryId, updatedAt: saved.updatedAt, base: readingBase(saved) };
+	return { entryId, updatedAt: saved.updatedAt, values: valuesOf(saved) };
 }
 
 function describe(row: QueuedRow): string {
