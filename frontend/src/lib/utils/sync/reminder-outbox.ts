@@ -84,7 +84,16 @@ export const outbox = defineOutbox<QueuedReminder, ReminderWithVehicles>({
 export const loadQueuedReminders = outbox.load;
 export const clearQueuedReminders = outbox.clear;
 export const sendReminders = outbox.send;
-export const forgetQueuedReminder = outbox.forget;
+
+export function forgetQueuedReminderUpdates(
+	owner: string,
+	reminderId: string,
+	version: string
+): Promise<unknown> {
+	const stale = (row: QueuedReminder) =>
+		row.kind === 'update' && row.reminderId === reminderId && row.expectedUpdatedAt === version;
+	return outbox.update(owner, rows => (rows.some(stale) ? rows.filter(row => !stale(row)) : null));
+}
 
 export const DELETE_QUEUED =
 	"This reminder will be deleted when you're back online, so it can't be changed now.";

@@ -357,6 +357,70 @@ describe('odometer edits and deletes saved on this device', () => {
 		]);
 	});
 
+	it('an edit made against a newer copy keeps the earlier version, so the sync sees the clash', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', { ...change('update'), driverId: 'd1' });
+		await outbox.queueReadingChange('user-a', {
+			...change('update', 46000),
+			expectedUpdatedAt: '2026-11-12T09:00:00.000Z'
+		});
+
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
+			expect.objectContaining({
+				odometer: 46000,
+				driverId: 'd1',
+				expectedUpdatedAt: '2026-11-10T12:00:00.000Z'
+			})
+		]);
+		update.mockResolvedValueOnce({ updatedAt: '2026-11-13T00:00:00.000Z' });
+		await outbox.sendReadings();
+		expect(update).toHaveBeenCalledWith(
+			'e1',
+			expect.objectContaining({ expectedUpdatedAt: '2026-11-10T12:00:00.000Z' }),
+			AS
+		);
+	});
+
+	it('an online save drops the queued edits made against the version it saved over', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update', 45500));
+		await outbox.queueReadingChange('user-a', {
+			...change('update', 45600),
+			entryId: 'e2',
+			expectedUpdatedAt: 'other'
+		});
+		await outbox.queueReading('user-a', reading('r1'), [], { shrink: false });
+
+		await outbox.forgetQueuedReadingUpdates('user-a', 'e1', '2026-11-10T12:00:00.000Z');
+
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
+			expect.objectContaining({ entryId: 'e2' })
+		]);
+		expect(await outbox.loadQueuedReadings('user-a')).toHaveLength(1);
+	});
+
+	it('clearing stored locations strips them from queued readings and edits', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReading(
+			'user-a',
+			{ ...reading('r1'), latE6: 1, lngE6: 2, location: 'Home' },
+			[],
+			{ shrink: false }
+		);
+		await outbox.queueReadingChange('user-a', { ...change('update'), latE6: 3, lngE6: 4 });
+
+		await outbox.clearQueuedReadingLocations('user-a', false);
+		const [queued] = await outbox.loadQueuedReadings('user-a');
+		const [edit] = await outbox.loadQueuedChanges('user-a');
+		expect(queued).toMatchObject({ clientId: 'r1', location: 'Home' });
+		expect(queued).not.toHaveProperty('latE6');
+		expect(edit).not.toHaveProperty('latE6');
+		expect(edit).not.toHaveProperty('lngE6');
+
+		await outbox.clearQueuedReadingLocations('user-a', true);
+		expect((await outbox.loadQueuedReadings('user-a'))[0]).not.toHaveProperty('location');
+	});
+
 	it('an edit saved while an earlier edit is sending is sent in the same run, against the new version', async () => {
 		const { outbox } = await signIn('user-a');
 		await outbox.queueReadingChange('user-a', change('update', 45500));

@@ -172,6 +172,28 @@ describe('queueing reminder changes on this device', () => {
 		const rows = await outbox.loadQueuedReminders('user-a');
 		expect(rows).toEqual([expect.objectContaining({ kind: 'delete', expectedUpdatedAt: 'v1' })]);
 	});
+
+	it('an online save drops the queued edit made against its version, whatever its id', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		await outbox.queueReminder('user-a', { ...edit('Tyres'), clientId: 'other-tab' });
+
+		await outbox.forgetQueuedReminderUpdates('user-a', 'rem-1', 'v2');
+		expect(await outbox.loadQueuedReminders('user-a')).toHaveLength(1);
+
+		await outbox.forgetQueuedReminderUpdates('user-a', 'rem-1', 'v1');
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('an online save leaves a queued delete in place', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReminder('user-a', deletion());
+
+		await outbox.forgetQueuedReminderUpdates('user-a', 'rem-1', 'v1');
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([
+			expect.objectContaining({ kind: 'delete' })
+		]);
+	});
 });
 
 describe('sending reminder changes saved on this device', () => {

@@ -36,7 +36,7 @@
 		vehicles: Vehicle[];
 		returnTo: string;
 		presetQuery?: string;
-		shownEdit?: { owner: string; clientId: string };
+		shownEdit?: { owner: string };
 	}
 
 	let { reminder = null, vehicles, returnTo, presetQuery = '', shownEdit }: Props = $props();
@@ -132,9 +132,10 @@
 
 	function forgetShownEdit(): void {
 		const edit = shownEdit;
-		if (!edit) return;
+		const shown = reminder?.reminder;
+		if (!edit || !shown) return;
 		void (outbox ?? loadOutbox())
-			.then(module => module.forgetQueuedReminder(edit.owner, edit.clientId))
+			.then(module => module.forgetQueuedReminderUpdates(edit.owner, shown.id, shown.updatedAt))
 			.catch(() => undefined);
 	}
 

@@ -62,17 +62,29 @@
 		}
 	}
 
+	async function clearReadingQueue(labels: boolean): Promise<boolean> {
+		const account = authStore.user?.id;
+		if (!account) return true;
+		return import('#lib/utils/sync/odometer-outbox.ts')
+			.then(({ clearQueuedReadingLocations }) => clearQueuedReadingLocations(account, labels))
+			.then(
+				() => true,
+				() => false
+			);
+	}
+
 	async function deleteAll(options: { labels: boolean }) {
 		const account = authStore.user?.id;
 		if (account) markLocationsCleared(account, options.labels);
-		const [outboxCleared, tripCleared] = await Promise.all([
+		const [outboxCleared, tripCleared, readingsCleared] = await Promise.all([
 			import('#lib/utils/offline-storage.ts').then(
 				({ clearQueuedLocations }) => clearQueuedLocations(options.labels),
 				() => false
 			),
-			clearTripQueue(options.labels)
+			clearTripQueue(options.labels),
+			clearReadingQueue(options.labels)
 		]);
-		const queueCleared = outboxCleared && tripCleared;
+		const queueCleared = outboxCleared && tripCleared && readingsCleared;
 		try {
 			const deleted = await locationApi.deleteAll(options);
 			if (account) markLocationsCleared(account, options.labels);
