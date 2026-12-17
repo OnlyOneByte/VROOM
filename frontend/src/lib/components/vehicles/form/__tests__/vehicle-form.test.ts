@@ -915,6 +915,19 @@ describe('VehicleForm financing on create', () => {
 		});
 	});
 
+	test('a daily-interest loan previews its payoff month from the first payment date', async () => {
+		await renderCreate();
+		await fillRequired();
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'This car has a loan or lease' }));
+		await type('originalAmount', '30000');
+		await type('apr', '6');
+		await pickStartDate('2026-06-01');
+		await pickDate('firstPaymentDate', '2026-06-30');
+
+		const label = await screen.findByText('Payoff date');
+		expect(label.nextElementSibling?.textContent?.trim()).toBe('May 2031');
+	});
+
 	test('a loan with the APR cleared is not saved', async () => {
 		await renderCreate();
 		await fillRequired();
@@ -1049,6 +1062,23 @@ describe('VehicleForm financing on edit', () => {
 		expect(saved).not.toHaveProperty('mileageLimit');
 		expect(saved).not.toHaveProperty('excessMileageFee');
 		expect(saved).not.toHaveProperty('apr');
+	});
+
+	test('a lease whose optional terms came back as null keeps them out of the save', async () => {
+		await renderEditWithFinancing({
+			...LEASE,
+			residualValue: null,
+			mileageLimit: null,
+			excessMileageFee: null
+		} as unknown as typeof LEASE);
+
+		await submitUpdate();
+
+		await vi.waitFor(() => expect(createFinancing).toHaveBeenCalledTimes(1));
+		const saved = createdFinancing();
+		expect(saved).not.toHaveProperty('residualValue');
+		expect(saved).not.toHaveProperty('mileageLimit');
+		expect(saved).not.toHaveProperty('excessMileageFee');
 	});
 
 	test('a saved loan without a payment day defaults to the 1st', async () => {
