@@ -185,6 +185,14 @@
 		}
 	}
 
+	function focusSignInMethods(recovered: Element[]) {
+		const button = recovered
+			.map(el => el.querySelector<HTMLElement>('button:not(:disabled)'))
+			.find(Boolean);
+		if (button) button.focus();
+		else document.getElementById('sign-in-methods-title')?.focus();
+	}
+
 	async function retryAccounts() {
 		isLoadingAccounts = true;
 		accountsError = null;
@@ -340,7 +348,14 @@
 		{#if !demo}
 			<Card variant="section">
 				<CardHeader>
-					<CardTitle level={2} class="text-base">Sign-in methods</CardTitle>
+					<CardTitle
+						level={2}
+						id="sign-in-methods-title"
+						tabindex={-1}
+						class="text-base outline-none"
+					>
+						Sign-in methods
+					</CardTitle>
 					<CardDescription>The accounts you can sign in to VROOM with.</CardDescription>
 				</CardHeader>
 				<CardContent class="space-y-3">
@@ -364,11 +379,7 @@
 							title="Couldn't load your sign-in methods"
 							message={accountsError}
 							onRetry={retryAccounts}
-							onRecovered={recovered =>
-								recovered
-									.map(el => el.querySelector<HTMLElement>('button:not(:disabled)'))
-									.find(Boolean)
-									?.focus()}
+							onRecovered={focusSignInMethods}
 						/>
 					{:else}
 						<ul class="divide-y">

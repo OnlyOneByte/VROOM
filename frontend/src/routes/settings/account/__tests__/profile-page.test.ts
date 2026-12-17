@@ -163,6 +163,16 @@ describe('Profile identity', () => {
 		expect(authApi.getLinkedAccounts).toHaveBeenCalledTimes(2);
 	});
 
+	test('with nothing left to press after Retry, focus lands on the Sign-in methods heading', async () => {
+		authApi.getLinkedAccounts.mockRejectedValueOnce(new Error('offline'));
+		authApi.getProviders.mockResolvedValue([{ id: 'google', displayName: 'Google' }]);
+		await mount();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(screen.getByRole('heading', { name: 'Sign-in methods' })).toHaveFocus();
+	});
+
 	test('the demo garage has no Sessions section and does not ask for sessions', async () => {
 		authStore.setUser({ ...USER, id: 'demo-garage', demo: true });
 		await mount();
