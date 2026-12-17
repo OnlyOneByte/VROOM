@@ -492,6 +492,19 @@ describe('odometer edits and deletes saved on this device', () => {
 		expect(remove).toHaveBeenCalledWith('e1', '2026-11-10T12:00:00.000Z', AS);
 	});
 
+	it('a queued delete keeps what it was deleted from, without the location', async () => {
+		const { outbox } = await signIn('user-a');
+		const start = { odometer: 45210, recordedAt: '2026-11-10T12:00:00.000Z', note: 'Old' };
+		await outbox.queueReadingChange('user-a', {
+			...change('delete'),
+			base: { ...start, latE6: 5, lngE6: 6 }
+		});
+
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
+			expect.objectContaining({ kind: 'delete', base: start })
+		]);
+	});
+
 	it('a delete saved while an edit is sending is kept and sent against the new version', async () => {
 		const { outbox } = await signIn('user-a');
 		await outbox.queueReadingChange('user-a', change('update', 45500));
@@ -870,6 +883,68 @@ describe('odometer edits and deletes saved on this device', () => {
 
 			expect(server).toMatchObject({ odometer: 45210, note: 'Theirs' });
 			expect(errors).toEqual([]);
+		});
+	});
+
+	describe('after an edit the server already had, from a send whose reply was lost', () => {
+		const changed = (ApiError: Awaited<ReturnType<typeof signIn>>['ApiError']) =>
+			new ApiError('This reading was changed elsewhere.', 409, undefined, 'ODOMETER_CHANGED');
+		const sentVersion = '2026-11-11T08:00:00.000Z';
+		const onServer = {
+			id: 'e1',
+			odometer: 45500,
+			recordedAt: '2026-11-10T12:00:00.000Z',
+			note: 'Old',
+			updatedAt: sentVersion
+		};
+
+		it('a delete saved during that send deletes the reading with no notice about another device', async () => {
+			const { outbox, notify, ApiError } = await signIn('user-a');
+			const start = { odometer: 45210, recordedAt: '2026-11-10T12:00:00.000Z', note: 'Old' };
+			await outbox.queueReadingChange('user-a', {
+				...change('update', 45500),
+				note: 'Old',
+				base: start
+			});
+			update.mockImplementationOnce(async () => {
+				await outbox.queueReadingChange('user-a', {
+					...change('delete', 45500),
+					base: { ...start, odometer: 45500, latE6: 5, lngE6: 6 }
+				});
+				throw changed(ApiError);
+			});
+			remove.mockRejectedValueOnce(changed(ApiError));
+			getEntry.mockResolvedValue(onServer);
+			notify.mockClear();
+
+			await outbox.sendReadings();
+
+			expect(remove).toHaveBeenLastCalledWith('e1', sentVersion, AS);
+			expect(notify.mock.calls.map(([notice]) => notice.message)).toEqual([
+				"Reading will be deleted when you're back online."
+			]);
+			expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+		});
+
+		it('an edit saved during that send by an older app version, with no starting values, is still sent', async () => {
+			const { outbox, notify, ApiError } = await signIn('user-a');
+			await outbox.queueReadingChange('user-a', { ...change('update', 45500), note: 'Old' });
+			update.mockImplementationOnce(async () => {
+				await outbox.queueReadingChange('user-a', { ...change('update', 45600), note: 'Old' });
+				throw changed(ApiError);
+			});
+			update.mockRejectedValueOnce(changed(ApiError));
+			getEntry.mockResolvedValue(onServer);
+			notify.mockClear();
+
+			await outbox.sendReadings();
+
+			expect(update).toHaveBeenLastCalledWith(
+				'e1',
+				expect.objectContaining({ odometer: 45600, expectedUpdatedAt: sentVersion }),
+				AS
+			);
+			expect(notify.mock.calls.filter(([notice]) => notice.type === 'error')).toEqual([]);
 		});
 	});
 

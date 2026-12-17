@@ -90,8 +90,30 @@ export const outbox = defineOutbox<QueuedRow, Saved>({
 
 function moveToSent(row: QueuedReadingChange, sent: Saved): QueuedReadingChange {
 	if (!sent.own)
-		return { ...row, expectedUpdatedAt: sent.updatedAt, base: baseFor(row, sent.values) };
-	return row.base ? { ...row, base: { ...row.base, ...baseFor(row, sent.own) } } : row;
+		return { ...row, expectedUpdatedAt: sent.updatedAt, base: startOf(row, sent.values) };
+	if (row.kind === 'delete' && !row.base) return row;
+	return { ...row, base: { ...row.base, ...startOf(row, sent.own) } };
+}
+
+const LOCATION: Field[] = ['latE6', 'lngE6'];
+
+function startOf(
+	row: FieldsOf & Pick<QueuedReadingChange, 'kind'>,
+	values: ReadingBase | undefined
+): ReadingBase | undefined {
+	if (row.kind === 'update') return baseFor(row, values);
+	return (
+		values &&
+		Object.fromEntries(
+			Object.entries(values).filter(([field]) => !LOCATION.includes(field as Field))
+		)
+	);
+}
+
+function unchangedSince(base: ReadingBase | undefined, entry: OdometerEntry): boolean {
+	return (
+		!!base && FIELDS.every(field => !(field in base) || sameValue(field, base[field], entry[field]))
+	);
 }
 
 function ownValues(row: QueuedReadingChange): ReadingBase {
@@ -186,7 +208,7 @@ export async function queueReadingChange(
 			deleting = change.kind === 'update' && earlier?.kind === 'delete';
 			if (deleting) return null;
 			const clientId = crypto.randomUUID();
-			const fresh = { ...change, base: baseFor(change, change.base), clientId };
+			const fresh = { ...change, base: startOf(change, change.base), clientId };
 			if (!(change.kind === 'update' && earlier?.kind === 'update'))
 				return [...rows.filter(row => !same(row)), fresh];
 			const { base: started } = change;
@@ -277,7 +299,14 @@ async function settle(row: QueuedRow, error: unknown): Promise<Settled<QueuedRow
 	});
 	if (!entry) return row.kind === 'delete' ? { kind: 'sent' } : refused;
 	if (row.kind === 'delete')
-		return { kind: 'retry', row: { ...row, expectedUpdatedAt: entry.updatedAt, overrides: true } };
+		return {
+			kind: 'retry',
+			row: {
+				...row,
+				expectedUpdatedAt: entry.updatedAt,
+				overrides: !unchangedSince(row.base, entry)
+			}
+		};
 	if (matchesEntry(row, entry))
 		return {
 			kind: 'sent',
