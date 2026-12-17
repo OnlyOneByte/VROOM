@@ -280,6 +280,11 @@
 			ticks: fittedBandTicks(ticks, format as (_v: unknown) => string, resolvedPadding.right)
 		};
 	});
+	let gridXTicks = $derived(
+		typeof resolvedXAxisProps['ticks'] === 'function'
+			? (resolvedXAxisProps['ticks'] as ReturnType<typeof distinctYTicks>)
+			: undefined
+	);
 	let yTicks = $derived(
 		distinctYTicks(yAxisFormat, height - resolvedPadding.top - resolvedPadding.bottom)
 	);
@@ -442,10 +447,7 @@
 							radius: vertical ? COLUMN_RADIUS : 5,
 							...barSize
 						},
-						...(!vertical &&
-							typeof resolvedXAxisProps['ticks'] === 'function' && {
-								grid: { xTicks: resolvedXAxisProps['ticks'] }
-							}),
+						...(!vertical && gridXTicks && { grid: { xTicks: gridXTicks } }),
 						...barProps,
 						xAxis: resolvedXAxisProps,
 						yAxis: { format: yAxisFormat }
