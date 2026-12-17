@@ -92,12 +92,10 @@ function moveToSent(row: QueuedReadingChange, sent: Saved): QueuedReadingChange 
 	const { base } = row;
 	const moved: QueuedReadingChange = { ...row, expectedUpdatedAt: sent.updatedAt };
 	for (const field of sent.adopted ?? []) {
-		const untouched =
-			base &&
-			field in base &&
-			row[field] !== undefined &&
-			sameValue(field, row[field], base[field]);
-		if (untouched) Object.assign(moved, { [field]: sent.values[field] });
+		if (row[field] === undefined) continue;
+		const untouched = base && field in base && sameValue(field, row[field], base[field]);
+		if (!untouched) return row;
+		Object.assign(moved, { [field]: sent.values[field] });
 	}
 	moved.base = baseFor(moved, sent.values);
 	return moved;

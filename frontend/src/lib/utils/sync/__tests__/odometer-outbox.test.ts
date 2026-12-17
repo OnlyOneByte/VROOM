@@ -790,6 +790,58 @@ describe('odometer edits and deletes saved on this device', () => {
 		expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
 	});
 
+	it("an edit saved during a merged retry that changes the other device's field is refused with a notice", async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		const start = { odometer: 45210, recordedAt: '2026-11-10T12:00:00.000Z', note: 'Old' };
+		const later = '2026-11-13T09:00:00.000Z';
+		const changed = () =>
+			new ApiError('This reading was changed elsewhere.', 409, undefined, 'ODOMETER_CHANGED');
+		await outbox.queueReadingChange('user-a', {
+			...change('update', 45500),
+			note: 'Old',
+			base: start
+		});
+		update.mockRejectedValueOnce(changed());
+		getEntry.mockResolvedValueOnce({
+			id: 'e1',
+			...start,
+			note: 'Theirs',
+			updatedAt: '2026-11-12T09:00:00.000Z'
+		});
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReadingChange('user-a', {
+				...change('update', 45500),
+				note: 'Mine2',
+				base: { ...start, odometer: 45500 }
+			});
+			return { id: 'e1', ...start, odometer: 45500, note: 'Theirs', updatedAt: later };
+		});
+		update.mockRejectedValueOnce(changed());
+		getEntry.mockResolvedValueOnce({
+			id: 'e1',
+			...start,
+			odometer: 45500,
+			note: 'Theirs',
+			updatedAt: later
+		});
+		notify.mockClear();
+
+		await outbox.sendReadings();
+
+		expect(update).toHaveBeenCalledTimes(3);
+		expect(update).toHaveBeenLastCalledWith(
+			'e1',
+			expect.objectContaining({ note: 'Mine2', expectedUpdatedAt: '2026-11-10T12:00:00.000Z' }),
+			AS
+		);
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({
+				description: 'It was changed on another device. Open it to check it, then try again.'
+			})
+		);
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+
 	it('setting a field back while the first edit is sending sends the field back', async () => {
 		const { outbox } = await signIn('user-a');
 		const start = { odometer: 45210, recordedAt: '2026-11-10T12:00:00.000Z', note: 'Old' };
