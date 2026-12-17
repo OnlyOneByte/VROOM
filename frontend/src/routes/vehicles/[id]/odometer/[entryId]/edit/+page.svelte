@@ -10,7 +10,7 @@
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { CHART_READING_LIMIT, odometerHistoryApi } from '#lib/services/odometer-history-api.ts';
 	import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
-	import type { QueuedReadingChange } from '#lib/utils/sync/odometer-outbox.ts';
+	import type { QueuedReadingChange, ReadingBase } from '#lib/utils/sync/odometer-outbox.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import {
@@ -175,6 +175,14 @@
 			pointEdited = false;
 			fromDevice = false;
 			expectedUpdatedAt = entry.updatedAt;
+			seen = {
+				odometer: entry.odometer,
+				recordedAt: entry.recordedAt,
+				note: entry.note ?? null,
+				driverId: entry.driverId ?? null,
+				latE6: entry.latE6 ?? null,
+				lngE6: entry.lngE6 ?? null
+			};
 			if (queued) applyQueued(queued);
 			entryVersion = `${entry.id}@${entry.updatedAt}`;
 			entryLoaded();
@@ -206,6 +214,7 @@
 
 	let shownEdit: { owner: string; row: QueuedReadingChange } | undefined;
 	let queuedExtras: Partial<QueuedReadingChange> = {};
+	let seen: ReadingBase = {};
 
 	function forgetShownEdit(): void {
 		const edit = shownEdit;
@@ -231,6 +240,14 @@
 	function applyQueued(queued: QueuedReadingChange): void {
 		const owner = authStore.user?.id;
 		if (owner) shownEdit = { owner, row: queued };
+		seen = {
+			...seen,
+			...Object.fromEntries(
+				(['odometer', 'recordedAt', 'note', 'driverId', 'latE6', 'lngE6'] as const)
+					.filter(key => queued[key] !== undefined)
+					.map(key => [key, queued[key]])
+			)
+		};
 		queuedExtras = Object.fromEntries(
 			(['driverId', 'latE6', 'lngE6'] as const)
 				.filter(key => queued[key] !== undefined)
@@ -267,6 +284,7 @@
 		editsLocation = false;
 		fromDevice = true;
 		expectedUpdatedAt = row.updatedAt;
+		seen = { odometer: row.odometer, recordedAt: row.recordedAt, note: row.note ?? null };
 		if (queued) applyQueued(queued);
 		entryVersion = `${entryId}@${row.updatedAt}`;
 		deviceCopy = formValues();
@@ -283,6 +301,8 @@
 	): Promise<boolean | string> {
 		const owner = authStore.user?.id;
 		const base = saved;
+		const { latE6: _latE6, lngE6: _lngE6, ...seenOthers } = seen;
+		const started = clearedSinceFormOpened(owner, openedAt) ? seenOthers : seen;
 		return (
 			!!owner &&
 			!!base &&
@@ -293,6 +313,7 @@
 						entryId,
 						vehicleId,
 						expectedUpdatedAt,
+						...(kind === 'update' && { base: started }),
 						...base,
 						...changes
 					})
