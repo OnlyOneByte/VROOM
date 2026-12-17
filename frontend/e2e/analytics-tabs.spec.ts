@@ -108,7 +108,9 @@ test.describe('Analytics tabs', () => {
 			await expect(card.getByRole('row', { name: /2019 Honda Civic/ })).toContainText('$870');
 		});
 
-		test('a Cars filter in the URL scopes every request to that car', async ({ page }) => {
+		test('a Cars filter in the URL sends that car on the comparison and loan requests', async ({
+			page
+		}) => {
 			await openAnalytics(page);
 			const crossVehicle = recordRequests(page, '/analytics/cross-vehicle');
 			const financing = recordRequests(page, '/analytics/financing');
@@ -201,7 +203,8 @@ test.describe('Analytics tabs', () => {
 			);
 		}
 
-		const yearStart = (year: number) => String(Date.UTC(year, 0, 1) / 1000);
+		const yearStart = (page: Page, year: number) =>
+			page.evaluate(y => String(Math.floor(new Date(y, 0, 1).getTime() / 1000)), year);
 
 		test("sums this year so far, and another year's pick asks for that year", async ({ page }) => {
 			await openAnalytics(page);
@@ -219,7 +222,7 @@ test.describe('Analytics tabs', () => {
 			const highlights = year.getByRole('list', { name: 'Highlights' });
 			await expect(highlights).toContainText('Cheapest car to run');
 			await expect(highlights).toContainText('Brake pads · $110.00');
-			await expect.poll(() => items.at(-1)?.get('start')).toBe(yearStart(MOCK_YEAR));
+			await expect.poll(() => items.at(-1)?.get('start')).toBe(await yearStart(page, MOCK_YEAR));
 
 			const picker = panel.getByRole('combobox', { name: `${MOCK_YEAR}, report year` });
 			await picker.click();
@@ -231,7 +234,9 @@ test.describe('Analytics tabs', () => {
 			await expect(
 				panel.getByRole('combobox', { name: `${MOCK_YEAR - 1}, report year` })
 			).toBeVisible();
-			await expect.poll(() => items.at(-1)?.get('start')).toBe(yearStart(MOCK_YEAR - 1));
+			await expect
+				.poll(() => items.at(-1)?.get('start'))
+				.toBe(await yearStart(page, MOCK_YEAR - 1));
 		});
 
 		test('a failed load shows an error, and Retry loads the year', async ({ page }) => {
