@@ -123,6 +123,45 @@ describe('paymentDates', () => {
     expect(all).toHaveLength(25);
   });
 
+  test('a daily-interest loan counts its payments from the first payment date', () => {
+    const loan = {
+      startDate: new Date('2026-11-01T12:00:00Z'),
+      termMonths: 12,
+      paymentDayOfMonth: 1,
+      endDate: null,
+      paymentFrequency: 'monthly',
+      interestMethod: 'daily_simple',
+      firstPaymentDate: new Date('2027-01-31T12:00:00Z'),
+    };
+    const days = paymentDates(
+      loan,
+      new Date('2026-11-01T00:00:00Z'),
+      new Date('2028-12-31T00:00:00Z')
+    ).map((d) => d.toISOString().slice(0, 10));
+    expect(days.slice(0, 3)).toEqual(['2027-01-31', '2027-02-28', '2027-03-31']);
+    expect(days).toHaveLength(12);
+    expect(days.at(-1)).toBe('2027-12-31');
+  });
+
+  test('a monthly-interest loan ignores a first payment date', () => {
+    const loan = {
+      startDate: new Date('2026-11-01T12:00:00Z'),
+      termMonths: 12,
+      paymentDayOfMonth: 1,
+      endDate: null,
+      paymentFrequency: 'monthly',
+      interestMethod: 'monthly',
+      firstPaymentDate: new Date('2027-01-15T12:00:00Z'),
+    };
+    const days = paymentDates(
+      loan,
+      new Date('2026-11-01T00:00:00Z'),
+      new Date('2028-12-31T00:00:00Z')
+    ).map((d) => d.toISOString().slice(0, 10));
+    expect(days[0]).toBe('2026-12-01');
+    expect(days).toHaveLength(12);
+  });
+
   test('payments stop at the end of the term', () => {
     const short = { ...base, termMonths: 13, paymentFrequency: 'monthly' };
     expect(paymentDates(short, from, to).map((d) => d.toISOString().slice(0, 10))).toEqual([
