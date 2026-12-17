@@ -418,11 +418,10 @@
 	}
 
 	function distinctLabels(labels: string[]): string[] {
-		const seen = new Map<string, number>();
-		return labels.map(label => {
-			const count = (seen.get(label) ?? 0) + 1;
-			seen.set(label, count);
-			return labels.indexOf(label) === labels.lastIndexOf(label) ? label : `${label} (${count})`;
+		return labels.map((label, i) => {
+			if (labels.indexOf(label) === labels.lastIndexOf(label)) return label;
+			const count = labels.slice(0, i + 1).filter(other => other === label).length;
+			return `${label} (${count})`;
 		});
 	}
 
