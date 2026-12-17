@@ -118,9 +118,13 @@ describe('the Explore query on page load', () => {
 		first.unmount();
 		queryCache.set(JSON.stringify(request), {} as never);
 
-		render(Page);
-		await waitFor(() => expect(mocks.query).toHaveBeenCalledTimes(2));
-		expect(mocks.query.mock.calls[1]?.[0]).toEqual(request);
+		try {
+			render(Page);
+			await waitFor(() => expect(mocks.query).toHaveBeenCalledTimes(2));
+			expect(mocks.query.mock.calls[1]?.[0]).toEqual(request);
+		} finally {
+			queryCache.clear();
+		}
 	});
 
 	test('with no vehicles, the prefetch is cancelled once the summary says so', async () => {
