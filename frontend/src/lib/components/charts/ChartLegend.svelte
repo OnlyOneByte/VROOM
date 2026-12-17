@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	let legendCount = 0;
+	const legends = { count: 0 };
 </script>
 
 <script lang="ts">
@@ -19,7 +19,8 @@
 
 	let { items, ariaLabel, hiddenKeys = [], onToggle, class: className }: Props = $props();
 
-	const uid = `chart-legend-${++legendCount}`;
+	legends.count += 1;
+	const uid = `chart-legend-${legends.count}`;
 	let shownCount = $derived(items.filter(item => !hiddenKeys.includes(item.key)).length);
 </script>
 
