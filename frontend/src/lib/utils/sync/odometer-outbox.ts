@@ -12,6 +12,7 @@ import { queuedFor } from './queued-for';
 import { defineOutbox, type Settled } from './outbox';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
+import type { OdometerEntry } from '#lib/types/index.ts';
 
 export interface QueuedReading {
 	clientId: string;
@@ -62,7 +63,48 @@ export const outbox = defineOutbox<QueuedRow, Saved>({
 
 export const clearQueuedReadings = outbox.clear;
 export const sendReadings = outbox.send;
-export const forgetQueuedReadingChange = outbox.forget;
+
+export function forgetQueuedReadingUpdates(
+	owner: string,
+	entryId: string,
+	version: string | undefined
+): Promise<unknown> {
+	const stale = (row: QueuedRow) =>
+		isChange(row) &&
+		row.kind === 'update' &&
+		row.entryId === entryId &&
+		row.expectedUpdatedAt === version;
+	return outbox.update(owner, rows => (rows.some(stale) ? rows.filter(row => !stale(row)) : null));
+}
+
+export function clearQueuedReadingLocations(owner: string, labels: boolean): Promise<unknown> {
+	const fields = labels ? ['latE6', 'lngE6', 'location'] : ['latE6', 'lngE6'];
+	const touches = (row: QueuedRow) => fields.some(field => field in row);
+	return outbox.update(owner, rows =>
+		rows.some(touches)
+			? rows.map(row =>
+					touches(row)
+						? (Object.fromEntries(
+								Object.entries(row).filter(([key]) => !fields.includes(key))
+							) as QueuedRow)
+						: row
+				)
+			: null
+	);
+}
+
+export function matchesEntry(
+	row: QueuedReadingChange,
+	entry: Pick<OdometerEntry, 'recordedAt' | 'odometer' | 'note' | 'driverId' | 'latE6' | 'lngE6'>
+): boolean {
+	const fields = ['odometer', 'note', 'driverId', 'latE6', 'lngE6'] as const;
+	return (
+		new Date(entry.recordedAt).getTime() === new Date(row.recordedAt).getTime() &&
+		fields.every(
+			field => row[field] === undefined || (row[field] ?? null) === (entry[field] ?? null)
+		)
+	);
+}
 
 export async function loadQueuedReadings(owner: string): Promise<QueuedReading[]> {
 	return (await outbox.load(owner)).filter((row): row is QueuedReading => !isChange(row));
@@ -87,9 +129,15 @@ export async function queueReadingChange(
 			const earlier = rows.filter(same)[0];
 			deleting = change.kind === 'update' && earlier?.kind === 'delete';
 			if (deleting) return null;
+			const merging = change.kind === 'update' && earlier?.kind === 'update';
 			return [
 				...rows.filter(row => !same(row)),
-				{ ...(change.kind === 'update' && earlier), ...change, clientId: crypto.randomUUID() }
+				{
+					...(merging && earlier),
+					...change,
+					...(merging && { expectedUpdatedAt: earlier.expectedUpdatedAt }),
+					clientId: crypto.randomUUID()
+				}
 			];
 		});
 	} catch {
@@ -160,14 +208,7 @@ async function settle(row: QueuedRow, error: unknown): Promise<Settled<QueuedRow
 	if (row.kind === 'delete') return isGone(error) ? { kind: 'sent' } : refused;
 	if (!(error instanceof ApiError && error.code === 'ODOMETER_CHANGED')) return refused;
 	const entry = await odometerApi.getEntry(row.entryId);
-	const fields = ['odometer', 'note', 'driverId', 'latE6', 'lngE6'] as const;
-	const same =
-		!!entry &&
-		new Date(entry.recordedAt).getTime() === new Date(row.recordedAt).getTime() &&
-		fields.every(
-			field => row[field] === undefined || (row[field] ?? null) === (entry[field] ?? null)
-		);
-	return same
+	return entry && matchesEntry(row, entry)
 		? { kind: 'sent', saved: { entryId: row.entryId, updatedAt: entry.updatedAt } }
 		: refused;
 }

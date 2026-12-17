@@ -16,15 +16,15 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: { getVehicles: () => getVehicles() }
 }));
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: () => Promise.resolve() }));
-const { auth, loadQueuedReminders, forgetQueuedReminder } = vi.hoisted(() => ({
-	forgetQueuedReminder: vi.fn(async () => undefined),
+const { auth, loadQueuedReminders, forgetQueuedReminderUpdates } = vi.hoisted(() => ({
+	forgetQueuedReminderUpdates: vi.fn(async () => undefined),
 	auth: { user: { id: 'user-a' } as { id: string } | null },
 	loadQueuedReminders: vi.fn()
 }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
 vi.mock('#lib/utils/sync/reminder-outbox.ts', () => ({
 	loadQueuedReminders,
-	forgetQueuedReminder,
+	forgetQueuedReminderUpdates,
 	DELETE_QUEUED:
 		"This reminder will be deleted when you're back online, so it can't be changed now."
 }));
@@ -116,7 +116,13 @@ describe('ReminderFormPage', () => {
 		expect(loadQueuedReminders).toHaveBeenCalledWith('user-a');
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-		await waitFor(() => expect(forgetQueuedReminder).toHaveBeenCalledWith('user-a', 'c1'));
+		await waitFor(() =>
+			expect(forgetQueuedReminderUpdates).toHaveBeenCalledWith(
+				'user-a',
+				reminder.reminder.id,
+				reminder.reminder.updatedAt
+			)
+		);
 	});
 
 	test('a queued edit made against an older copy is not shown over a newer one', async () => {

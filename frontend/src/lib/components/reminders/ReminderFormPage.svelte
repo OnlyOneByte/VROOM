@@ -22,7 +22,7 @@
 	let vehicles = $state<Vehicle[] | null>(null);
 	let reminder = $state<ReminderWithVehicles | null>(null);
 	let loadError = $state<string | null>(null);
-	let shownEdit = $state<{ owner: string; clientId: string } | undefined>(undefined);
+	let shownEdit = $state<{ owner: string } | undefined>(undefined);
 
 	onDestroy(cachedReads.show());
 
@@ -39,7 +39,7 @@
 		if (queued.kind === 'delete') return outbox.DELETE_QUEUED;
 		if (queued.expectedUpdatedAt !== loaded.reminder.updatedAt) return loaded;
 		const { vehicleIds, timeZone: _timeZone, ...fields } = queued.payload;
-		shownEdit = { owner, clientId: queued.clientId };
+		shownEdit = { owner };
 		return {
 			...loaded,
 			reminder: { ...loaded.reminder, ...fields },
