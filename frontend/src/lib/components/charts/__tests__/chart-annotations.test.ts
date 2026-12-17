@@ -144,7 +144,10 @@ describe('AnnotationLane', () => {
 		});
 		const swatch = container.querySelector('[data-annotation-key] span span');
 		for (const mark of [container.querySelector('[title="1 trip, 20 mi"]'), swatch]) {
-			expect(mark).toHaveClass('forced-colors:bg-[CanvasText]', 'forced-colors:forced-color-adjust-none');
+			expect(mark).toHaveClass(
+				'forced-colors:bg-[CanvasText]',
+				'forced-colors:forced-color-adjust-none'
+			);
 		}
 	});
 
