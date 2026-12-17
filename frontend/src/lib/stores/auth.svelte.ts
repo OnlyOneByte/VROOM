@@ -253,6 +253,7 @@ function createAuthStore() {
 				.catch(() => clearOfflineCaches(signedOutUserId));
 		}
 		signOut();
+		if (signedOutUserId) clearOfflineCaches(signedOutUserId);
 		await endServerSession(pushEndpoint);
 	}
 }
