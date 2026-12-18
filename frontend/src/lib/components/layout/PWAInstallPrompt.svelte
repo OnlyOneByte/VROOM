@@ -40,11 +40,14 @@
 	}
 </script>
 
-<section
+<div
 	bind:this={root}
 	onkeydown={onKeydown}
+	role="dialog"
+	aria-modal="false"
 	aria-labelledby="pwa-invite-title"
-	class="fixed inset-x-4 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] z-50 lg:bottom-4 md:left-auto md:w-96"
+	tabindex="-1"
+	class="fixed outline-none inset-x-4 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] z-50 lg:bottom-4 md:left-auto md:w-96"
 	data-testid="pwa-invite"
 >
 	<Card.Root class="shadow-[var(--shadow-pop)]">
@@ -126,4 +129,4 @@
 			</div>
 		</Card.Content>
 	</Card.Root>
-</section>
+</div>

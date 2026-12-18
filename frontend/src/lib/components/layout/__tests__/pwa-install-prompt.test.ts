@@ -23,7 +23,7 @@ function show(kind: InviteKind) {
 	return onclose;
 }
 
-const region = () => screen.queryByRole('region', { name: 'Install VROOM' });
+const region = () => screen.queryByRole('dialog', { name: 'Install VROOM' });
 
 beforeEach(() => {
 	vi.clearAllMocks();
