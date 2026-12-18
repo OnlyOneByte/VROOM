@@ -258,7 +258,12 @@
 {:else if firstExpense && !overviewCardsFailed}
 	{#if overviewCards}
 		{@const [, { default: RecentActivityCard }] = overviewCards}
-		<RecentActivityCard title="Recent expenses" expenses={recentExpenses} {onSeeAll} />
+		<RecentActivityCard
+			title="Recent expenses"
+			expenses={recentExpenses}
+			{onSeeAll}
+			currency={vehicle.ownerCurrency}
+		/>
 	{:else}
 		<div class="space-y-1 py-4" data-testid="first-expense-loading">
 			<Skeleton class="h-4 w-32" />
@@ -311,6 +316,7 @@
 		unitPreferences={vehicle?.unitPreferences}
 		vehicleType={vehicle?.vehicleType}
 		trend={fuelEfficiencyData}
+		currency={vehicle?.ownerCurrency}
 	>
 		{#snippet chart(average: number | null)}
 			{#await fuelChartLoading}
@@ -343,6 +349,7 @@
 				expenses={recentExpenses}
 				totalCount={recentSettled ? recentTotal + pending.saving.length : undefined}
 				{onSeeAll}
+				currency={vehicle.ownerCurrency}
 			/>
 		{/if}
 	{/if}
@@ -370,7 +377,13 @@
 
 	{#if vehicle.carShare?.enabled}
 		{#await driversCard.promise then { default: DriversCard }}
-			<DriversCard {vehicleId} {distanceUnit} from={lastMonth.from} to={lastMonth.to} />
+			<DriversCard
+				{vehicleId}
+				{distanceUnit}
+				from={lastMonth.from}
+				to={lastMonth.to}
+				currency={vehicle.ownerCurrency}
+			/>
 		{:catch}
 			<LoadErrorCard
 				compact
@@ -381,7 +394,12 @@
 			/>
 		{/await}
 		{#await balancesCard.promise then { default: BalancesCard }}
-			<BalancesCard {vehicleId} from={lastMonth.from} to={lastMonth.to} />
+			<BalancesCard
+				{vehicleId}
+				from={lastMonth.from}
+				to={lastMonth.to}
+				currency={vehicle.ownerCurrency}
+			/>
 		{:catch}
 			<LoadErrorCard
 				compact

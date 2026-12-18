@@ -162,4 +162,24 @@ describe('balances', () => {
 			'Everyone is settled up for March.'
 		);
 	});
+
+	test("a shared car's balances and copied text use the owner's currency", async () => {
+		balances.mockResolvedValue(data({ unassigned: 12.5 }));
+		render(BalancesCard, {
+			props: {
+				vehicleId: 'car',
+				from: new Date('2024-03-01'),
+				to: new Date('2024-03-31'),
+				description: 'March',
+				currency: 'EUR'
+			}
+		});
+		await settle();
+		expect(screen.getByText('Is owed €20.00')).toBeTruthy();
+		expect(screen.getByText('Owes €20.00')).toBeTruthy();
+		expect(screen.getByRole('list', { name: 'Who pays whom' }).textContent).toContain('€20.00');
+		expect(document.body.textContent).toContain('€12.50 of costs');
+		expect(document.body.textContent).not.toContain('$');
+		expect(balancesText(data(), 'March', 'EUR')).toBe('=Sam pays Alex €20.00 for March.');
+	});
 });

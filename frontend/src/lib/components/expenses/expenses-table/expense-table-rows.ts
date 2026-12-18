@@ -21,6 +21,15 @@ import {
 	isElectricFuelType
 } from '#lib/utils/units.ts';
 
+export function sharedCurrency(
+	vehicleIds: Iterable<string>,
+	vehicleMap: ReadonlyMap<string, Vehicle>
+): string | undefined {
+	const currencies = [...vehicleIds].map(id => vehicleMap.get(id)?.ownerCurrency);
+	const first = currencies[0];
+	return currencies.every(c => c === first) ? first : undefined;
+}
+
 export function rowDate(date: string | Date, underMonth: boolean): string {
 	const day = new Date(date);
 	return underMonth ? formatDateWith(day, { month: 'short', day: 'numeric' }) : formatDate(day);

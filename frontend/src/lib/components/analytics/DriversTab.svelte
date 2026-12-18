@@ -88,9 +88,17 @@
 			{to}
 			description={rangeText}
 			hiddenMessage="You can't see driver figures for this car. Ask its owner for access."
+			currency={vehicle.ownerCurrency}
 		/>
 		{#await balancesCard.promise then { default: BalancesCard }}
-			<BalancesCard bind:phase={balancesPhase} {vehicleId} {from} {to} description={rangeText} />
+			<BalancesCard
+				bind:phase={balancesPhase}
+				{vehicleId}
+				{from}
+				{to}
+				description={rangeText}
+				currency={vehicle.ownerCurrency}
+			/>
 		{:catch}
 			<LoadErrorCard
 				compact
