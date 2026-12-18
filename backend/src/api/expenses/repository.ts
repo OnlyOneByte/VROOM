@@ -305,7 +305,20 @@ export function parseAmountTerm(term: string): { whole: number; cents?: number }
   return whole === null ? null : { whole };
 }
 
-function amountCondition(term: string, scale: number): SQL | undefined {
+const THOUSANDTHS_TAIL = /^(.*\d)[.,](\d{3})$/;
+const THOUSANDTHS_SCALE = 1000;
+
+function thousandthsCondition(term: string, scale: number): SQL | undefined {
+  if (scale !== THOUSANDTHS_SCALE) return undefined;
+  const core = CURRENCY_AROUND.exec(term)?.[1] ?? '';
+  const tail = THOUSANDTHS_TAIL.exec(core);
+  if (!tail) return undefined;
+  const whole = parseWhole(tail[1] ?? '', core.charAt(tail[1]?.length ?? 0));
+  if (whole === null) return undefined;
+  return eq(expenses.expenseAmount, whole * scale + Number(tail[2]));
+}
+
+function parsedAmountCondition(term: string, scale: number): SQL | undefined {
   const amount = parseAmountTerm(term);
   if (!amount) return undefined;
   const whole = amount.whole * scale;
@@ -314,6 +327,13 @@ function amountCondition(term: string, scale: number): SQL | undefined {
   }
   const minor = (amount.cents * scale) / 100;
   return Number.isInteger(minor) ? eq(expenses.expenseAmount, whole + minor) : undefined;
+}
+
+function amountCondition(term: string, scale: number): SQL | undefined {
+  const parsed = parsedAmountCondition(term, scale);
+  const thousandths = thousandthsCondition(term, scale);
+  if (parsed && thousandths) return sql`(${parsed} OR ${thousandths})`;
+  return parsed ?? thousandths;
 }
 
 function searchCondition(search: string, scale: number): SQL {

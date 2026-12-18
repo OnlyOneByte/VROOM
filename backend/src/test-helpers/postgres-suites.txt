@@ -291,6 +291,7 @@ src/api/settings/__tests__/settings-repository.property.test.ts
 src/api/settings/__tests__/settings-route-errors.test.ts
 src/api/settings/__tests__/storage-config-validation.test.ts
 src/api/settings/__tests__/theme-preference.test.ts
+src/api/settings/__tests__/three-decimal-currency.test.ts
 src/api/shares/__tests__/share-owner-from-car.test.ts
 src/api/shares/__tests__/share-role-assignments.test.ts
 src/api/shares/__tests__/shared-expense-visibility.test.ts
