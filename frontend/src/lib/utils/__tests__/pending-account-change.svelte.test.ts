@@ -19,7 +19,7 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
-import { ApiError } from '#lib/utils/error-handling.ts';
+import { ApiError, RequestTimeoutError } from '#lib/utils/error-handling.ts';
 import {
 	UNDO_WINDOW_MS,
 	isDeleteHidden,
@@ -158,5 +158,50 @@ describe('pending changes are cancelled when the account changes', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(messages()).not.toContain("Your changes to the expense weren't saved");
 		expect(expenseApi.updateExpense).toHaveBeenCalledTimes(1);
+	});
+
+	test('a delete waiting when the same account signs out and back in is not sent', async () => {
+		scheduleDelete(expense());
+		authStore.clearUser();
+		authStore.setUser(person('a'));
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
+	});
+
+	test('sign-out stops hiding and overlaying rows at once', () => {
+		const before = expense();
+		scheduleDelete(expense({ id: 'e2' }));
+		scheduleEdit(
+			before,
+			{ ...before, amount: 50 },
+			{ vehicleId: before.vehicleId, category: before.category, amount: 50 }
+		);
+		expect(isDeleteHidden(expense({ id: 'e2' }))).toBe(true);
+		authStore.clearUser();
+		expect(isDeleteHidden(expense({ id: 'e2' }))).toBe(false);
+		expect(shownExpense(before).amount).toBe(40);
+	});
+
+	test('an edit that times out after the switch leaves nothing for the next account', async () => {
+		let fail!: (error: unknown) => void;
+		vi.mocked(expenseApi.updateExpense).mockReturnValueOnce(
+			new Promise((_, reject) => (fail = reject))
+		);
+		const before = expense();
+		const payload = { vehicleId: before.vehicleId, category: before.category, amount: 50 };
+		scheduleEdit(before, { ...before, amount: 50 }, payload);
+		await vi.advanceTimersByTimeAsync(0);
+		authStore.setUser(person('b'));
+		fail(new RequestTimeoutError());
+		await vi.advanceTimersByTimeAsync(0);
+
+		vi.mocked(expenseApi.updateExpense).mockRejectedValueOnce(
+			new ApiError('changed', 409, { updatedAt: null }, 'EXPENSE_CHANGED')
+		);
+		scheduleEdit(before, { ...before, amount: 50 }, payload);
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(expenseApi.getExpense).not.toHaveBeenCalled();
+		expect(messages()).toContain('This expense changed elsewhere');
 	});
 });

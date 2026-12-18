@@ -349,12 +349,14 @@
 	});
 
 	async function loadTodayReading(id: string, initial: number | null) {
+		let reading: number | null = null;
 		try {
 			const stats = await vehicleApi.getVehicleStats(id, '30d');
-			todayReading = resolveCurrentOdometer(stats.currentOdometer, stats.currentMileage, initial);
+			reading = resolveCurrentOdometer(stats.currentOdometer, stats.currentMileage, initial);
 		} catch {
-			todayReading = null;
+			reading = null;
 		}
+		if (id === vehicleId) todayReading = reading;
 	}
 
 	let loadedDraft = '';
@@ -408,7 +410,7 @@
 		} finally {
 			if (run === refreshes) isLoading = false;
 		}
-		if (run === refreshes && syncedWhileLoading) void refreshUntouched();
+		if (run === refreshes && syncedWhileLoading && !loadError) void refreshUntouched();
 	}
 
 	function populateForm() {

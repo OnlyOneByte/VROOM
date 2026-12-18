@@ -15,7 +15,7 @@ import { expenseName } from '#lib/components/expenses/expense-delete-copy.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
 import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
-import { authStore } from '#lib/stores/auth.svelte.ts';
+import { authStore, onSignOut } from '#lib/stores/auth.svelte.ts';
 
 export const UNDO_WINDOW_MS = 8000;
 
@@ -51,6 +51,12 @@ function account(): number {
 	}
 	return epoch;
 }
+
+onSignOut(() => {
+	resetPendingDeletes();
+	owner = undefined;
+	epoch++;
+});
 
 function update(key: string, change: Partial<PendingDelete>): void {
 	const entry = deletes.get(key);

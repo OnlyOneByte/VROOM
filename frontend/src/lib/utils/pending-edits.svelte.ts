@@ -11,7 +11,7 @@ import {
 } from '#lib/utils/error-handling.ts';
 import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 import { UNDO_WINDOW_MS } from '#lib/utils/pending-deletes.svelte.ts';
-import { authStore } from '#lib/stores/auth.svelte.ts';
+import { authStore, onSignOut } from '#lib/stores/auth.svelte.ts';
 import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 
 type EditPayload = Parameters<typeof expenseApi.updateExpense>[1];
@@ -73,6 +73,12 @@ function account(): number {
 	}
 	return epoch;
 }
+
+onSignOut(() => {
+	resetPendingEdits();
+	owner = undefined;
+	epoch++;
+});
 
 function noteVersion(id: string, updatedAt: string | undefined): void {
 	const known = versions.get(id);
@@ -179,6 +185,7 @@ async function ownTimedOutSave(id: string): Promise<Expense | undefined> {
 }
 
 async function put(id: string, seq: number, payload: EditPayload): Promise<void> {
+	const at = account();
 	const sending = edits.get(id);
 	const unchecked = sending?.seq === seq && sending.expected === null;
 	const expectedUpdatedAt = unchecked ? undefined : versions.get(id);
@@ -189,14 +196,15 @@ async function put(id: string, seq: number, payload: EditPayload): Promise<void>
 			expectedUpdatedAt,
 			signal: controller.signal
 		});
-		account();
+		if (account() !== at) return;
 		landed(id, seq, saved);
 	} catch (error) {
-		account();
+		if (account() !== at) return;
 		if (error instanceof RequestTimeoutError) timedOut.set(id, payload);
 		const conflict = changedElsewhere(error);
 		if (conflict) {
 			const own = await ownTimedOutSave(id);
+			if (account() !== at) return;
 			if (!own) {
 				reportConflict(id, seq, conflict.updatedAt);
 			} else if (sameEdit(own, payload)) {

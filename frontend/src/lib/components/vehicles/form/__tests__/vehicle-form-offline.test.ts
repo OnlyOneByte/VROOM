@@ -407,6 +407,21 @@ describe('VehicleForm after a sync', () => {
 		expect(getVehicle).toHaveBeenCalledTimes(2);
 	});
 
+	test('a sync heard during a load that fails does not reload the last vehicle', async () => {
+		const other = { ...EXISTING, id: 'veh-2', nickname: 'Other' };
+		const { rerender } = render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await screen.findByRole('button', { name: /save changes/i });
+
+		let failSecond = (_: unknown) => {};
+		getVehicle.mockImplementationOnce(() => new Promise((_, reject) => (failSecond = reject)));
+		await rerender({ vehicleId: other.id });
+		heard('vehiclessynced');
+		failSecond(new Error('down'));
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(getVehicle).toHaveBeenCalledTimes(2);
+	});
+
 	test('a change typed while the sync answer loads is kept', async () => {
 		render(VehicleForm, { props: { vehicleId: EXISTING.id } });
 		await screen.findByRole('button', { name: /save changes/i });
