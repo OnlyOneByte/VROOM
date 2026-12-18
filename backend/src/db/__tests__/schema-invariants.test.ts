@@ -576,3 +576,65 @@ describe('sign-up settings and server invites', () => {
     expect(db.query('SELECT updated_by FROM server_settings').get()).toEqual({ updated_by: null });
   });
 });
+
+describe('structured insurance', () => {
+  let db: Database;
+  const coverage = (id: string, code: string, vehicle = 'NULL') =>
+    db.run(
+      `INSERT INTO insurance_coverages (id, term_id, vehicle_id, code) VALUES ('${id}', 'it1', ${vehicle}, '${code}')`
+    );
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.run('PRAGMA foreign_keys = ON');
+    applyMigrationsUpTo(db, migrations, migrations.length - 1);
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User A')");
+    db.run(
+      "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022)"
+    );
+    db.run("INSERT INTO insurance_policies (id, user_id, company) VALUES ('ip1', 'u1', 'Geico')");
+    db.run(
+      "INSERT INTO insurance_terms (id, policy_id, start_date, end_date) VALUES ('it1', 'ip1', 1700000000, 1730000000)"
+    );
+  });
+  afterEach(() => db.close());
+
+  test('a new policy has the renewal reminder off, and a new term is active with no refund', () => {
+    expect(db.query('SELECT renewal_reminder FROM insurance_policies').get()).toEqual({
+      renewal_reminder: 0,
+    });
+    expect(db.query('SELECT status, refund_total FROM insurance_terms').get()).toEqual({
+      status: 'active',
+      refund_total: 0,
+    });
+  });
+
+  test('icov_term_code_idx and icov_term_vehicle_code_idx allow each kind once, and other any number of times', () => {
+    coverage('c1', 'collision');
+    coverage('c2', 'collision', "'v1'");
+    coverage('c3', 'other');
+    coverage('c4', 'other');
+    coverage('c5', 'other', "'v1'");
+    coverage('c6', 'other', "'v1'");
+    expect(() => coverage('c7', 'collision')).toThrow(/UNIQUE constraint failed/);
+    expect(() => coverage('c8', 'collision', "'v1'")).toThrow(/UNIQUE constraint failed/);
+  });
+
+  test('deleting a term, car or policy cascades to its coverages, discounts and drivers', () => {
+    coverage('c1', 'rental', "'v1'");
+    coverage('c2', 'collision');
+    db.run(
+      "INSERT INTO insurance_term_discounts (id, term_id, label) VALUES ('d1', 'it1', 'Multi')"
+    );
+    db.run(
+      "INSERT INTO insurance_policy_drivers (id, policy_id, name) VALUES ('n1', 'ip1', 'Sam')"
+    );
+    db.run("DELETE FROM vehicles WHERE id = 'v1'");
+    expect(countRows(db, 'insurance_coverages')).toBe(1);
+    db.run("DELETE FROM insurance_terms WHERE id = 'it1'");
+    expect(countRows(db, 'insurance_coverages')).toBe(0);
+    expect(countRows(db, 'insurance_term_discounts')).toBe(0);
+    expect(countRows(db, 'insurance_policy_drivers')).toBe(1);
+    db.run("DELETE FROM insurance_policies WHERE id = 'ip1'");
+    expect(countRows(db, 'insurance_policy_drivers')).toBe(0);
+  });
+});

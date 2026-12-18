@@ -143,6 +143,11 @@ describe('migration: filling the structured insurance fields from existing terms
     await backfill();
 
     expect(num((await term(termId)).premium_total)).toBe(50000);
+    const [share] = await rows(
+      'SELECT premium_amount FROM insurance_term_vehicles WHERE term_id = ?',
+      [termId]
+    );
+    expect(num(share?.premium_amount)).toBe(50000);
   });
 
   test.each([
