@@ -104,4 +104,12 @@ describe('ImportCsvSource', () => {
 		expect(textarea.value).toBe('date,cost');
 		expect(onPasteBlur).toHaveBeenCalledTimes(1);
 	});
+
+	test('the file picker shows a focus ring while its hidden input has focus', () => {
+		renderSource();
+
+		const label = document.querySelector('label[for="import-csv-file"]');
+		expect(label).toHaveClass('focus-within:ring-2', 'focus-within:ring-ring');
+		expect(fileInput().closest('label')).toBe(label);
+	});
 });
