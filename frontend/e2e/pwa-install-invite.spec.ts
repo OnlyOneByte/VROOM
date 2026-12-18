@@ -64,6 +64,22 @@ test.describe('Install invite in a browser that can install', () => {
 		expect(await stored(page)).toMatchObject({ shown: 1, accepted: 1 });
 	});
 
+	test('saving the second expense brings it up on the list, not on the form', async ({ page }) => {
+		await presetInvite(page, { saves: 1 });
+		await page.goto('/expenses/new');
+		await expect(page.getByLabel('Amount *')).toBeVisible();
+		await offerInstall(page, 'dismissed');
+
+		await page.getByRole('radio', { name: 'Maintenance' }).click();
+		await page.getByLabel('Amount *').fill('25');
+		await expect(invite(page)).toHaveCount(0);
+		await page.getByRole('button', { name: 'Save expense' }).click();
+
+		await expect(page).toHaveURL(/\/expenses$/);
+		await expect(invite(page)).toBeVisible();
+		expect((await stored(page)).saves).toBe(2);
+	});
+
 	test('Escape closes it and it stays closed after a reload', async ({ page }) => {
 		await presetInvite(page, { visits: 3 });
 		await page.goto('/dashboard');

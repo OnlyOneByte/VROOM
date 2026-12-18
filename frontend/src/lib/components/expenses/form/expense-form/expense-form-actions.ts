@@ -15,7 +15,6 @@ import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
 import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 import { buildSplitConfig } from '#lib/utils/expense-helpers.ts';
 import { gotoDynamic } from '#lib/utils/navigation.ts';
-import { recordSavedExpense } from '#lib/utils/pwa-invite.ts';
 import { scheduleDelete } from '#lib/utils/pending-deletes.svelte.ts';
 import { scheduleEdit } from '#lib/utils/pending-edits.svelte.ts';
 import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -33,6 +32,12 @@ import {
 	UNQUEUED_SAVE_MESSAGE
 } from './expense-submit-outcome';
 import type { ExpenseFormState } from './expense-form-state.svelte';
+
+const recordSavedExpense = () =>
+	import('#lib/utils/pwa-invite.ts').then(
+		invite => invite.recordSavedExpense(),
+		() => undefined
+	);
 
 export const OFFLINE_EDIT_QUEUED = "Changes saved offline. They'll sync when you're back online.";
 export const OFFLINE_EDIT_NOT_SAVED =
@@ -124,7 +129,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 	const queueOwner = currentOfflineQueueOwner();
 	const rememberEntry = () => {
 		rememberQuickAdd(state.formData.vehicleId, state.formData.category);
-		recordSavedExpense();
+		void recordSavedExpense();
 	};
 
 	try {
@@ -198,7 +203,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				await uploadPendingPhotos(state, firstSibling.id);
 			}
 
-			recordSavedExpense();
+			void recordSavedExpense();
 			appStore.addNotification({
 				type: 'success',
 				message: 'Split expense created successfully'

@@ -50,7 +50,7 @@
 	class="fixed outline-none inset-x-4 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] z-50 lg:bottom-4 md:left-auto md:w-96"
 	data-testid="pwa-invite"
 >
-	<Card.Root class="shadow-[var(--shadow-pop)]">
+	<Card.Root class="py-0 shadow-[var(--shadow-pop)]">
 		<Card.Content class="p-4">
 			<div class="flex items-start gap-3">
 				<img src="/pwa-64x64.png" alt="" width="44" height="44" class="shrink-0 rounded-[22%]" />

@@ -11,7 +11,7 @@
 	import { toast } from 'svelte-sonner';
 	import OfflineIndicator from '#lib/components/sync/OfflineIndicator.svelte';
 	import { initializePWA } from '#lib/utils/pwa.ts';
-	import { dueInvite, recordVisit, type InviteKind } from '#lib/utils/pwa-invite.ts';
+	import type { InviteKind } from '#lib/utils/pwa-invite.ts';
 	import { NOTIFICATION_LIMITS } from '#lib/constants/limits.ts';
 	import { syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
 	import { promptNewVersion } from '#lib/utils/sync/sync-loader.ts';
@@ -211,16 +211,17 @@
 		void installEvents;
 		void currentPath;
 		if (!showNavigation || authState.user?.demo || inviteKind || inviteClosed) return;
-		recordVisit();
-		const kind = dueInvite();
-		if (!kind) return;
-		import('#lib/components/layout/PWAInstallPrompt.svelte').then(
-			module => {
+		import('#lib/utils/pwa-invite.ts')
+			.then(async invite => {
+				invite.recordVisit();
+				const kind = invite.dueInvite();
+				if (!kind) return;
+				const module = await import('#lib/components/layout/PWAInstallPrompt.svelte');
+				if (inviteClosed) return;
 				PwaInvite = module.default;
 				inviteKind = kind;
-			},
-			error => logLoadFailure(error, "Couldn't load the install invite")
-		);
+			})
+			.catch(error => logLoadFailure(error, "Couldn't load the install invite"));
 	});
 
 	let tripAccount = $derived(
