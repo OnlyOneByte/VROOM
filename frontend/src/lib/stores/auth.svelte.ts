@@ -8,6 +8,12 @@ import { isInstalledApp } from '#lib/utils/pwa.ts';
 import { browser } from '$app/env';
 import { appStore } from '#lib/stores/app.svelte.ts';
 
+const signOutHooks: Array<() => void> = [];
+
+export function onSignOut(hook: () => void): void {
+	signOutHooks.push(hook);
+}
+
 const LAST_USER_KEY = 'vroom_last_user';
 
 function rememberUser(user: User | null): void {
@@ -102,6 +108,7 @@ function createAuthStore() {
 		setReadCacheOwner(null);
 		forgetRecentlySynced();
 		forgetSeenExpenses();
+		signOutHooks.forEach(hook => hook());
 	}
 
 	return {

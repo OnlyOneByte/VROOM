@@ -421,6 +421,7 @@
 											{dateRange}
 											{vehicleIds}
 											{vehicleColors}
+											cars={vehicleOptions}
 											filterLabel={filtered ? filterLabel : undefined}
 											onClearFilters={filtered ? clearFilters : undefined}
 											onApplyInsight={applyInsight}
