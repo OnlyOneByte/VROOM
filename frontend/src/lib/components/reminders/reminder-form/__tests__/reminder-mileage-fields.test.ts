@@ -58,6 +58,25 @@ describe('ReminderMileageFields', () => {
 		expect(Number(form.values.lastServiceOdometer)).toBe(41000);
 	});
 
+	test('a typed or cleared last-service reading validates and saves', async () => {
+		const form = setup(['v1']);
+		form.values.name = 'Oil change';
+		form.values.triggerMode = 'mileage';
+		await fireEvent.input(screen.getByLabelText('Service interval *'), {
+			target: { value: '5000' }
+		});
+		const last = screen.getByLabelText('Last serviced at');
+		await fireEvent.input(last, { target: { value: '41000' } });
+
+		expect(form.validate()).toBe(true);
+		expect(form.toPayload()).toMatchObject({ intervalMileage: 5000, lastServiceOdometer: 41000 });
+
+		await fireEvent.input(last, { target: { value: '' } });
+
+		expect(form.validate()).toBe(true);
+		expect(form.toPayload()).not.toHaveProperty('lastServiceOdometer');
+	});
+
 	test('each field is marked invalid and described by its own error', async () => {
 		const form = setup(['v1']);
 		const interval = screen.getByLabelText('Service interval *');

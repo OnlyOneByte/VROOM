@@ -115,11 +115,12 @@
 
 	$effect(() => {
 		if (open) {
+			const current = Number(toAmountInput(financing.paymentAmount, currency));
 			inputValue = restoredInput ?? toAmountInput(financing.paymentAmount, currency);
 			restoredInput = null;
-			savedAmount = financing.paymentAmount;
+			savedAmount = current;
 			saveError = '';
-			debouncedInput = financing.paymentAmount;
+			debouncedInput = current;
 		}
 	});
 

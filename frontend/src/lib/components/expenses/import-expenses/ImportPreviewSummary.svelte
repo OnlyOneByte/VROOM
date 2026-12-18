@@ -77,9 +77,15 @@
 		{#if errorRows.length > 0}
 			<div class="mt-3 max-h-40 space-y-1.5 overflow-y-auto border-t pt-3">
 				{#each errorRows as row (row.row)}
-					<div class="flex gap-2 text-xs">
+					{@const found = [row.raw?.date, row.raw?.amount].filter(Boolean).join(' · ')}
+					<div class="flex gap-2 text-xs" data-testid="import-error-row">
 						<span class="shrink-0 font-medium text-muted-foreground">Row {row.row}</span>
-						<span class="text-foreground">{row.message}</span>
+						<span class="min-w-0 text-foreground">
+							{row.message}
+							{#if found}
+								<span class="block break-words text-muted-foreground">{found}</span>
+							{/if}
+						</span>
 					</div>
 				{/each}
 			</div>

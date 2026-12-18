@@ -30,18 +30,18 @@
 <div class="space-y-2">
 	<label
 		for="import-csv-file"
-		class="flex cursor-pointer items-center justify-center gap-2 rounded-md border border-dashed border-border bg-muted/30 px-4 py-6 text-sm text-muted-foreground transition-colors hover:bg-muted/50"
+		class="flex cursor-pointer items-center justify-center gap-2 rounded-md border border-dashed border-border bg-muted/30 px-4 py-6 text-sm text-muted-foreground transition-colors hover:bg-muted/50 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2"
 	>
 		<Upload class="h-5 w-5" />
 		<span>{fileName ?? chooseLabel}</span>
+		<input
+			id="import-csv-file"
+			type="file"
+			accept={accept?.join(',')}
+			class="sr-only"
+			onchange={handleFileChange}
+		/>
 	</label>
-	<input
-		id="import-csv-file"
-		type="file"
-		accept={accept?.join(',')}
-		class="sr-only"
-		onchange={handleFileChange}
-	/>
 </div>
 
 <div class="space-y-2">

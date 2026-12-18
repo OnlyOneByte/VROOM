@@ -856,6 +856,7 @@
 			<InsuranceManagedView
 				category={form.formData.category}
 				amount={form.formData.amount}
+				currency={form.amountCurrency}
 				date={form.formData.date}
 				description={form.formData.description}
 				tags={form.formData.tags}
@@ -1154,6 +1155,7 @@
 								onMileageChange={form.updateEfficiency}
 								quick={quickAdd}
 								distanceSinceLast={sinceLast}
+								currency={form.amountCurrency}
 							>
 								{#snippet odometer()}
 									{#if form.asksForMileage}
