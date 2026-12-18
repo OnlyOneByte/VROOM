@@ -214,6 +214,7 @@
 
 	let recentExpenses = $derived.by(() => {
 		const names = new Map(vehicles.map(v => [v.id, getVehicleDisplayName(v)]));
+		const currencies = new Map(vehicles.map(v => [v.id, v.ownerCurrency]));
 		return [...pending.rows, ...recentExpensesList].slice(0, 4).map(e => {
 			const sync = pending.states.get(e.id);
 			return {
@@ -224,6 +225,7 @@
 				description: e.description,
 				location: e.location,
 				vehicleName: names.get(e.vehicleId) || 'Unknown vehicle',
+				currency: currencies.get(e.vehicleId),
 				...(sync && { syncNote: pendingSyncNote(sync) })
 			};
 		});

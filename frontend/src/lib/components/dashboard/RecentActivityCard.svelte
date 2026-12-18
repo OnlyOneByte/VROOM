@@ -17,6 +17,7 @@
 		location?: string | null;
 		vehicleName?: string;
 		syncNote?: string;
+		currency?: string | undefined;
 	}
 
 	interface Props {
@@ -24,9 +25,10 @@
 		title?: string;
 		totalCount?: number | undefined;
 		onSeeAll?: (() => void) | undefined;
+		currency?: string | undefined;
 	}
 
-	let { expenses, title = 'Recent', totalCount, onSeeAll }: Props = $props();
+	let { expenses, title = 'Recent', totalCount, onSeeAll, currency }: Props = $props();
 
 	const seeAllClass =
 		'inline-flex min-h-10 items-center rounded-sm text-sm font-semibold text-accent-ink underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring sm:min-h-0';
@@ -80,7 +82,7 @@
 							{/if}
 						</div>
 						<p class="shrink-0 text-sm font-semibold tabular-nums text-foreground">
-							{formatCurrency(expense.amount)}
+							{formatCurrency(expense.amount, expense.currency ?? currency)}
 						</p>
 					</li>
 				{/each}

@@ -107,4 +107,21 @@ describe('RecentActivityCard', () => {
 		await fireEvent.click(seeAll);
 		expect(onSeeAll).toHaveBeenCalledOnce();
 	});
+
+	test("a shared car's activity uses the owner's currency", () => {
+		render(RecentActivityCard, { props: { expenses: [ARCO], currency: 'EUR' } });
+		expect(rows()).toEqual(['Arco Fuel & charging · Weekend Car · Nov 20 €28.99']);
+	});
+
+	test("on the dashboard each row can carry its own car's currency", () => {
+		render(RecentActivityCard, {
+			props: {
+				expenses: [
+					{ ...ARCO, currency: 'GBP' },
+					{ ...ARCO, id: 'e9' }
+				]
+			}
+		});
+		expect(rows().map(row => row.split(' ').at(-1))).toEqual(['£28.99', '$28.99']);
+	});
 });

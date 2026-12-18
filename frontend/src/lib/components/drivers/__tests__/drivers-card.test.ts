@@ -110,6 +110,30 @@ describe('DriversCard', () => {
 		expect(screen.queryByText(/Unattributed/)).toBeNull();
 	});
 
+	test("a shared car's figures use the owner's currency", async () => {
+		stats.mockResolvedValue({
+			scope: 'everyone',
+			estimates: true,
+			distance: { total: 1000, attributed: 1000, unattributed: 0 },
+			runningCosts: 300,
+			costPerDistance: 0.3,
+			drivers: [figures('Alex', 1000, { share: 1, runningCostsPaid: 84 })]
+		});
+		render(DriversCard, {
+			props: {
+				vehicleId: 'car',
+				distanceUnit: 'miles',
+				from: new Date(0),
+				to: new Date(),
+				currency: 'EUR'
+			}
+		});
+		await settle();
+		expect(document.body.textContent).toContain('€84.00 paid');
+		expect(document.body.textContent).toContain('€0.30 per');
+		expect(document.body.textContent).not.toContain('$');
+	});
+
 	test('without access the card stays out of the way', async () => {
 		stats.mockResolvedValue(null);
 		const { container } = mount();

@@ -59,6 +59,21 @@ describe('FuelEfficiencyStatsCard units', () => {
 		expect(text).not.toContain('gal');
 	});
 
+	test("a shared car's fuel price per unit uses the owner's currency", () => {
+		const text =
+			render(FuelEfficiencyStatsCard, {
+				props: {
+					vehicleId: 'veh-1',
+					vehicleStatsData: STATS,
+					yearStats: STATS,
+					isLoadingStats: false,
+					currency: 'EUR'
+				}
+			}).container.textContent ?? '';
+		expect(text).toContain('€1.65');
+		expect(text).not.toContain('$');
+	});
+
 	test("falls back to the user's units when the vehicle has none", () => {
 		const text = renderCard().container.textContent ?? '';
 

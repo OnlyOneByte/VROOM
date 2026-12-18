@@ -19,7 +19,13 @@
 		MOBILE_ROW_ACTIONS_CONTAINER_CLASS,
 		MOBILE_ROW_SUMMARY_CLASS
 	} from './compact-row-classes';
-	import { rowDate, rowTitle, tagsBesideCategory, type GroupRow } from './expense-table-rows';
+	import {
+		rowDate,
+		rowTitle,
+		sharedCurrency,
+		tagsBesideCategory,
+		type GroupRow
+	} from './expense-table-rows';
 	import PendingSyncNote from './PendingSyncNote.svelte';
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 
@@ -61,6 +67,12 @@
 			rowDate(row.date, underMonth)
 		].filter(part => part !== null)
 	);
+	let groupCurrency = $derived(
+		sharedCurrency(
+			row.children.map(child => child.vehicleId),
+			vehicleMap
+		)
+	);
 	let insuranceLinked = $derived(isInsuranceLinked(row.tags));
 	let blockedId = $derived(blockedReasonId(row.groupId));
 </script>
@@ -94,7 +106,7 @@
 			{/if}
 		</div>
 		<span class="self-center whitespace-nowrap font-semibold tabular-nums text-foreground">
-			{formatCurrency(row.totalAmount)}
+			{formatCurrency(row.totalAmount, groupCurrency)}
 		</span>
 	</button>
 	{#if pending}
@@ -105,7 +117,7 @@
 				entryId={row.children[0]?.id ?? row.groupId}
 				deleteKey={row.groupId}
 				{returnTo}
-				label="{formatCurrency(row.totalAmount)} {heading.title}"
+				label="{formatCurrency(row.totalAmount, groupCurrency)} {heading.title}"
 			/>
 		</div>
 	{/if}
@@ -156,7 +168,7 @@
 						{/if}
 					</span>
 					<span class="text-sm text-muted-foreground whitespace-nowrap">
-						{formatCurrency(child.amount)}
+						{formatCurrency(child.amount, childVehicle?.ownerCurrency)}
 					</span>
 				</div>
 			</div>

@@ -15,11 +15,11 @@ export function balancesCsv(data: DriverBalances): string {
 	return lines.map(line => line.join(',')).join('\r\n') + '\r\n';
 }
 
-export function balancesText(data: DriverBalances, period: string): string {
+export function balancesText(data: DriverBalances, period: string, currency?: string): string {
 	if (data.transfers.length === 0) return `Everyone is settled up for ${period}.`;
 	return data.transfers
 		.map(
-			t => `${t.fromName} pays ${t.toName} ${formatCurrency(t.amount, undefined, 2)} for ${period}.`
+			t => `${t.fromName} pays ${t.toName} ${formatCurrency(t.amount, currency, 2)} for ${period}.`
 		)
 		.join('\n');
 }

@@ -8,6 +8,7 @@
 		monthLabel,
 		monthSections,
 		rowKey,
+		sharedCurrency,
 		type DisplayRow,
 		type GroupRow,
 		type SortField
@@ -47,6 +48,7 @@
 		monthHeadingLevel = 2
 	}: Props = $props();
 
+	let totalCurrency = $derived(sharedCurrency(vehicleMap.keys(), vehicleMap));
 	let byMonth = $derived(sortBy === 'date' && !!monthTotals);
 	let sections = $derived(byMonth ? monthSections(rows) : [{ month: '', rows }]);
 </script>
@@ -87,7 +89,7 @@
 	{@const total = monthTotals?.get(month)}
 	{#if total !== undefined}
 		<span class="sr-only">total</span>
-		{formatCurrency(total)}
+		{formatCurrency(total, totalCurrency)}
 	{/if}
 {/snippet}
 

@@ -25,6 +25,7 @@
 		to: Date;
 		description?: string;
 		phase?: CardPhase;
+		currency?: string | undefined;
 	}
 
 	let {
@@ -32,7 +33,8 @@
 		from,
 		to,
 		description = 'Last 30 days',
-		phase = $bindable('loading')
+		phase = $bindable('loading'),
+		currency
 	}: Props = $props();
 
 	let fromTime = $derived(from.getTime());
@@ -60,7 +62,7 @@
 		void load(vehicleId, fromTime, toTime);
 	});
 
-	const money = (n: number) => formatCurrency(n, undefined, 2);
+	const money = (n: number) => formatCurrency(n, currency, 2);
 	const standing = (balance: number) =>
 		Math.abs(balance) < 0.005
 			? 'Settled'
@@ -84,7 +86,7 @@
 	async function copyText() {
 		if (!data) return;
 		try {
-			await navigator.clipboard.writeText(balancesText(data, description));
+			await navigator.clipboard.writeText(balancesText(data, description, currency));
 			appStore.addNotification({ type: 'success', message: 'Copied who pays whom.' });
 		} catch {
 			appStore.showError("Couldn't copy. Your browser blocked the clipboard.");

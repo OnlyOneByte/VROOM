@@ -122,7 +122,9 @@
 			{#if vehicle.purchasePrice}
 				<div class="space-y-1">
 					<p class="text-sm font-medium text-muted-foreground">Purchase price</p>
-					<p class="text-base font-semibold">{formatCurrency(vehicle.purchasePrice)}</p>
+					<p class="text-base font-semibold">
+						{formatCurrency(vehicle.purchasePrice, vehicle.ownerCurrency)}
+					</p>
 				</div>
 			{/if}
 		</div>
