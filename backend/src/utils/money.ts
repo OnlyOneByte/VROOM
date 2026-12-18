@@ -12,9 +12,11 @@ export function dollarsToCents(dollars: number): number {
 }
 
 const NO_DECIMALS = new Set(SHARED_CURRENCIES.noDecimals);
+const THREE_DECIMALS = new Set(SHARED_CURRENCIES.threeDecimals);
 
 export function minorUnitScale(currency: string): number {
-  return NO_DECIMALS.has(currency) ? 1 : 100;
+  if (NO_DECIMALS.has(currency)) return 1;
+  return THREE_DECIMALS.has(currency) ? 1000 : 100;
 }
 
 export function currencyFormatOptions(currency: string): Intl.NumberFormatOptions {
@@ -34,10 +36,14 @@ export function toMajor(scale: number) {
   return { major, majorOrNull };
 }
 
-const PARSED_SCALE = 100;
+export const PARSED_SCALE = 1000;
 
-export function parsedToMinor(cents: number, scale: number): number {
-  const minor = (cents * scale) / PARSED_SCALE;
+export function toParsedUnits(major: number): number {
+  return Math.round(major * PARSED_SCALE);
+}
+
+export function parsedToMinor(parsed: number, scale: number): number {
+  const minor = (parsed * scale) / PARSED_SCALE;
   if (!Number.isInteger(minor)) {
     const digits = Math.log10(scale);
     throw new ValidationError(
@@ -98,6 +104,9 @@ const INSURANCE_TERM_MONEY_FIELDS = [
   'totalCost',
   'monthlyCost',
   'paymentAmount',
+  'premiumTotal',
+  'feesTotal',
+  'refundTotal',
 ] as const;
 const INSURANCE_CLAIM_MONEY_FIELDS = ['payoutAmount'] as const;
 const VEHICLE_MONEY_FIELDS = ['purchasePrice', 'salePrice'] as const;
@@ -232,7 +241,7 @@ function costBucketsToApi(buckets: CostBuckets, scale: number): CostBuckets {
 
 // Refinements apply to the dollar value, so compose them before the cents transform.
 function moneyDollarsToCents(build: (base: z.ZodNumber) => z.ZodNumber = (n) => n) {
-  return build(z.number()).transform(dollarsToCents);
+  return build(z.number()).transform(toParsedUnits);
 }
 
 export const DEFAULT_LOCALE = 'en-US';
@@ -272,12 +281,12 @@ export function formatDateIn(
 const RELATIVE_DRIFT_TOLERANCE = 1e-12;
 const MAX_EXPENSE_AMOUNT = CONFIG.validation.expense.maxAmount;
 
-export function hasAtMostTwoDecimals(dollars: number): boolean {
-  const cents = Math.round(dollars * 100);
-  const drift = Math.abs(dollars - cents / 100);
+export function fitsParsedUnits(major: number): boolean {
+  const parsed = toParsedUnits(major);
+  const drift = Math.abs(major - parsed / PARSED_SCALE);
   return (
-    drift <= RELATIVE_DRIFT_TOLERANCE * Math.max(1, Math.abs(dollars)) &&
-    (cents !== 0 || dollars === 0)
+    drift <= RELATIVE_DRIFT_TOLERANCE * Math.max(1, Math.abs(major)) &&
+    (parsed !== 0 || major === 0)
   );
 }
 
@@ -289,7 +298,7 @@ export function boundedDollarsToCents(
   return moneyDollarsToCents((n) =>
     build(n)
       .max(max, schemaMessage('AMOUNT_TOO_HIGH', { field: label, max }))
-      .refine(hasAtMostTwoDecimals, `${label} can have at most 2 decimal places`)
+      .refine(fitsParsedUnits, `${label} has too many decimal places for any currency`)
   );
 }
 

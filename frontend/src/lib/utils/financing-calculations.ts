@@ -281,7 +281,8 @@ export function calculateNextPaymentDate(
 
 export function calculatePayoffDate(
 	financing: VehicleFinancing,
-	nextPayment: NextPaymentBasis = {}
+	nextPayment: NextPaymentBasis = {},
+	currency?: string
 ): Date {
 	try {
 		if (!financing) {
@@ -312,7 +313,7 @@ export function calculatePayoffDate(
 		}
 
 		if (financing.interestMethod === 'daily_simple') {
-			const last = projectedPayments(financing, nextPayment)?.at(-1)?.date;
+			const last = projectedPayments(financing, nextPayment, currency)?.at(-1)?.date;
 			if (last) return last;
 		}
 
@@ -364,7 +365,8 @@ function simulateAmortization(
 function calculateExtraPaymentImpactImpl(
 	financing: VehicleFinancing,
 	extraPaymentAmount: number,
-	nextPayment: NextPaymentBasis = {}
+	nextPayment: NextPaymentBasis = {},
+	currency?: string
 ): ExtraPaymentImpact {
 	const defaultResult: ExtraPaymentImpact = {
 		extraPaymentAmount,
@@ -381,17 +383,23 @@ function calculateExtraPaymentImpactImpl(
 		}
 
 		if (financing.financingType !== 'loan') {
-			return { ...defaultResult, newPayoffDate: calculatePayoffDate(financing, nextPayment) };
+			return {
+				...defaultResult,
+				newPayoffDate: calculatePayoffDate(financing, nextPayment, currency)
+			};
 		}
 
 		if (extraPaymentAmount <= 0) {
-			return { ...defaultResult, newPayoffDate: calculatePayoffDate(financing, nextPayment) };
+			return {
+				...defaultResult,
+				newPayoffDate: calculatePayoffDate(financing, nextPayment, currency)
+			};
 		}
 
 		const monthlyRate = financing.apr && financing.apr > 0 ? financing.apr / 100 / 12 : 0;
 		const newPaymentAmount = financing.paymentAmount + extraPaymentAmount;
 		if (financing.interestMethod === 'daily_simple' && monthlyRate > 0) {
-			const daily = dailyExtraPaymentImpact(financing, newPaymentAmount, nextPayment);
+			const daily = dailyExtraPaymentImpact(financing, newPaymentAmount, nextPayment, currency);
 			if (daily) return { extraPaymentAmount, ...daily, totalSavings: daily.interestSaved };
 		}
 		const balance = remainingBalance(financing);
@@ -424,12 +432,14 @@ function calculateExtraPaymentImpactImpl(
 function dailyExtraPaymentImpact(
 	financing: VehicleFinancing,
 	newPaymentAmount: number,
-	nextPayment: NextPaymentBasis
+	nextPayment: NextPaymentBasis,
+	currency?: string
 ): Pick<ExtraPaymentImpact, 'newPayoffDate' | 'monthsSaved' | 'interestSaved'> | null {
-	const original = projectedPayments(financing, nextPayment);
+	const original = projectedPayments(financing, nextPayment, currency);
 	const accelerated = projectedPayments(
 		{ ...financing, paymentAmount: newPaymentAmount },
-		nextPayment
+		nextPayment,
+		currency
 	);
 	const before = original?.at(-1)?.date;
 	const after = accelerated?.at(-1)?.date;
@@ -438,11 +448,12 @@ function dailyExtraPaymentImpact(
 		(before.getFullYear() - after.getFullYear()) * MONTHS_PER_YEAR +
 		before.getMonth() -
 		after.getMonth();
-	const interestSaved = sumMinor(original, 'interest') - sumMinor(accelerated, 'interest');
+	const interestSaved =
+		sumMinor(original, 'interest', currency) - sumMinor(accelerated, 'interest', currency);
 	return {
 		newPayoffDate: after,
 		monthsSaved: Math.max(0, monthsSaved),
-		interestSaved: fromMinor(Math.max(0, interestSaved))
+		interestSaved: fromMinor(Math.max(0, interestSaved), currency)
 	};
 }
 
@@ -560,7 +571,10 @@ export function formatPaymentFrequency(frequency: string): string {
 export function calculateDaysUntil(targetDate: Date): number {
 	return calendarDay(targetDate) - calendarDay(new Date());
 }
-export function calculateMinimumPayment(financing: VehicleFinancing): number | null {
+export function calculateMinimumPayment(
+	financing: VehicleFinancing,
+	currency?: string
+): number | null {
 	if (financing.financingType !== 'loan' || !financing.apr || financing.apr <= 0) {
 		return null;
 	}
@@ -580,7 +594,8 @@ export function calculateMinimumPayment(financing: VehicleFinancing): number | n
 		termMonths: financing.termMonths,
 		interestMethod: financing.interestMethod,
 		startDate: financing.startDate,
-		firstPaymentDate: financing.firstPaymentDate
+		firstPaymentDate: financing.firstPaymentDate,
+		currency
 	});
 }
 
@@ -591,6 +606,7 @@ export interface LoanPaymentTerms {
 	interestMethod?: InterestMethod;
 	startDate?: string;
 	firstPaymentDate?: string | null;
+	currency?: string;
 }
 
 export function loanPayment(terms: LoanPaymentTerms): number {
@@ -598,9 +614,13 @@ export function loanPayment(terms: LoanPaymentTerms): number {
 	const firstDue = terms.firstPaymentDate ? civilDay(terms.firstPaymentDate) : null;
 	if (terms.interestMethod === 'daily_simple' && start !== null && firstDue !== null) {
 		const exact = dailySimplePayment(terms.principal, terms.apr, terms.termMonths, start, firstDue);
-		return fromMinor(Math.ceil(exact * toMinor(1) - ROUNDING_TOLERANCE));
+		return fromMinor(
+			Math.ceil(exact * toMinor(1, terms.currency) - ROUNDING_TOLERANCE),
+			terms.currency
+		);
 	}
-	return fromMinor(toMinor(annuityPayment(terms.principal, terms.apr, terms.termMonths)));
+	const payment = annuityPayment(terms.principal, terms.apr, terms.termMonths);
+	return fromMinor(toMinor(payment, terms.currency), terms.currency);
 }
 
 const DAYS_PER_YEAR = 365;
@@ -664,7 +684,8 @@ export function dailySimplePayment(
 export function payoffToday(
 	financing: VehicleFinancing,
 	lastPaymentDate?: string,
-	today: Date = new Date()
+	today: Date = new Date(),
+	currency?: string
 ): number | null {
 	if (
 		financing.financingType !== 'loan' ||
@@ -678,8 +699,8 @@ export function payoffToday(
 	if (balance <= 0) return null;
 	const from = dayNumber(civilDay(lastPaymentDate ?? financing.startDate));
 	const days = Math.max(0, dayNumber(civilDay(today)) - from);
-	const accrued = toMinor((balance * financing.apr * days) / 100 / DAYS_PER_YEAR);
-	return fromMinor(toMinor(balance) + accrued);
+	const accrued = toMinor((balance * financing.apr * days) / 100 / DAYS_PER_YEAR, currency);
+	return fromMinor(toMinor(balance, currency) + accrued, currency);
 }
 
 export interface LoanTimelineRow {
@@ -703,16 +724,21 @@ export interface LoanTimeline {
 const MAX_PROJECTED_PAYMENTS = 1200;
 const MONTHS_PER_YEAR = 12;
 
-function sumMinor(rows: LoanTimelineRow[], key: 'interest' | 'payment'): number {
-	return rows.reduce((sum, row) => sum + toMinor(row[key]), 0);
+function sumMinor(
+	rows: LoanTimelineRow[],
+	key: 'interest' | 'payment',
+	currency: string | undefined
+): number {
+	return rows.reduce((sum, row) => sum + toMinor(row[key], currency), 0);
 }
 
 function projectedPayments(
 	financing: VehicleFinancing,
-	nextPayment: NextPaymentBasis
+	nextPayment: NextPaymentBasis,
+	currency: string | undefined
 ): LoanTimelineRow[] | null {
-	const payment = toMinor(financing.paymentAmount);
-	let balance = toMinor(Math.max(0, remainingBalance(financing)));
+	const payment = toMinor(financing.paymentAmount, currency);
+	let balance = toMinor(Math.max(0, remainingBalance(financing)), currency);
 	const start = new Date(financing.startDate);
 	if (financing.financingType !== 'loan' || payment <= 0 || isNaN(start.getTime())) return null;
 	const daily = financing.interestMethod === 'daily_simple';
@@ -750,10 +776,10 @@ function projectedPayments(
 		balance -= due - interestPaid;
 		rows.push({
 			date,
-			principal: fromMinor(due - interestPaid),
-			interest: fromMinor(interestPaid),
-			payment: fromMinor(due),
-			balance: fromMinor(balance),
+			principal: fromMinor(due - interestPaid, currency),
+			interest: fromMinor(interestPaid, currency),
+			payment: fromMinor(due, currency),
+			balance: fromMinor(balance, currency),
 			projected: true,
 			extra: false
 		});
@@ -764,7 +790,8 @@ function projectedPayments(
 export function loanTimeline(
 	financing: VehicleFinancing,
 	payments: readonly DerivedPaymentEntry[],
-	nextPayment: NextPaymentBasis = {}
+	nextPayment: NextPaymentBasis = {},
+	currency?: string
 ): LoanTimeline {
 	const actual = payments.map(entry => ({
 		date: new Date(entry.expense.date),
@@ -775,8 +802,8 @@ export function loanTimeline(
 		projected: false,
 		extra: entry.paymentType === 'extra'
 	}));
-	const interestToDate = fromMinor(sumMinor(actual, 'interest'));
-	const projected = projectedPayments(financing, nextPayment);
+	const interestToDate = fromMinor(sumMinor(actual, 'interest', currency), currency);
+	const projected = projectedPayments(financing, nextPayment, currency);
 	if (projected === null) {
 		return { rows: actual, interestToDate, totalInterest: null, totalPaid: null, payoffDate: null };
 	}
@@ -784,8 +811,8 @@ export function loanTimeline(
 	return {
 		rows,
 		interestToDate,
-		totalInterest: fromMinor(sumMinor(rows, 'interest')),
-		totalPaid: fromMinor(sumMinor(rows, 'payment')),
+		totalInterest: fromMinor(sumMinor(rows, 'interest', currency), currency),
+		totalPaid: fromMinor(sumMinor(rows, 'payment', currency), currency),
 		payoffDate: rows.at(-1)?.date ?? null
 	};
 }

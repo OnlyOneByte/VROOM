@@ -979,7 +979,7 @@ routes.post(
     const readyRows = plan.rows
       .filter((row) => row.status === 'ready' && row.expense)
       .map((row) => ({
-        ...(expenseFromApi(row.expense ?? {}, scale) as NewExpense),
+        ...(row.expense as NewExpense),
         userId: user.id,
         legacyClientId: row.legacyClientId,
         aliasClientId: row.aliasClientId,

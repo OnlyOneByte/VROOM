@@ -131,13 +131,13 @@ const ELECTRIC_LIGHT: AccentOverrides = {
 const ELECTRIC_DARK: AccentOverrides = {
 	accent: 'oklch(0.78 0.11 215)',
 	'accent-ink': 'oklch(0.8 0.1 215)',
-	needle: 'oklch(0.78 0.11 215)'
+	needle: C3_DARK.foreground
 };
 
 const RACING_GREEN_LIGHT: AccentOverrides = {
 	accent: 'oklch(0.66 0.13 150)',
 	'accent-ink': 'oklch(0.45 0.1 152)',
-	needle: 'oklch(0.5 0.12 150)'
+	needle: C3_LIGHT.foreground
 };
 
 const RACING_GREEN_DARK: AccentOverrides = {

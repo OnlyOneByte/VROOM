@@ -87,6 +87,16 @@ export const MONEY_CENTS_FIELDS = new Set<string>([
   'coverageLimit',
   'totalCost',
   'monthlyCost',
+  'premiumTotal',
+  'feesTotal',
+  'refundTotal',
+  'premiumAmount',
+  'limitPerPerson',
+  'limitPerAccident',
+  'limitAmount',
+  'limitPerDay',
+  'deductible',
+  'amount',
   'payoutAmount',
   'expenseAmount',
   'groupTotal',
@@ -265,11 +275,16 @@ export function centsToMinorUnits(tables: BackupTables, accountCurrency = 'USD')
   return scale === 100 ? tables : rescaleMoneyTables(tables, 100, scale);
 }
 
-export function rescaleMoneyTables(tables: BackupTables, from: number, to: number): BackupTables {
+export function rescaleMoneyTables(
+  tables: BackupTables,
+  from: number,
+  to: number,
+  schemas: Record<string, Table> = TABLE_SCHEMA_MAP
+): BackupTables {
   const rescale = (amount: number) => roundHalfAway((amount * to) / from);
   const upgraded: BackupTables = { ...tables };
   for (const [key, rows] of Object.entries(tables)) {
-    const table = TABLE_SCHEMA_MAP[key];
+    const table = schemas[key];
     if (!table) continue;
     const columns = Object.keys(getTableColumns(table));
     const moneyColumns = columns.filter((name) => MONEY_CENTS_FIELDS.has(name));
@@ -283,9 +298,38 @@ export function rescaleMoneyTables(tables: BackupTables, from: number, to: numbe
         ? rescaleReminder(out, toNumberOrNull(row.expenseAmount), from, to)
         : out;
     });
-    upgraded[key] = key === 'expenses' ? rescaleSplitGroups(rescaled, rows, from, to) : rescaled;
+    upgraded[key] =
+      key === 'expenses'
+        ? rescaleSplitGroups(rescaled, rows, from, to)
+        : key === 'insuranceTermVehicles'
+          ? rescalePremiumShares(rescaled, rows, from, to)
+          : rescaled;
   }
   return upgraded;
+}
+
+function rescalePremiumShares(
+  rows: Record<string, unknown>[],
+  sourceRows: Record<string, unknown>[],
+  from: number,
+  to: number
+) {
+  const byTerm = new Map<string, number[]>();
+  sourceRows.forEach((row, index) => {
+    if (toNumberOrNull(row.premiumAmount) === null) return;
+    const term = String(row.termId);
+    byTerm.set(term, [...(byTerm.get(term) ?? []), index]);
+  });
+  for (const indexes of byTerm.values()) {
+    const amounts = indexes.map((i) => toNumberOrNull(sourceRows[i]?.premiumAmount) ?? 0);
+    const total = amounts.reduce((sum, amount) => sum + amount, 0);
+    const { parts } = rescaleParts(total, amounts, from, to);
+    indexes.forEach((rowIndex, i) => {
+      const row = rows[rowIndex];
+      if (row) row.premiumAmount = parts[i];
+    });
+  }
+  return rows;
 }
 
 const BACKUP_UPGRADE_STEPS: BackupUpgradeStep[] = [
@@ -746,7 +790,7 @@ class BackupService {
               ),
           })
           .from(vehicleShares)
-          .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')))
+          .where(and(ownedCar(vehicleShares.vehicleId), eq(vehicleShares.status, 'accepted')))
       ),
     };
     const columns = Object.entries(parts).map(
@@ -792,6 +836,7 @@ class BackupService {
       tripCheckins: take(tripCheckins, 'tripCheckins'),
       vehicleShares: shares.map((share, i) => ({
         ...share,
+        ownerId: userId,
         invitedEmail: share.invitedEmail ?? inviteeEmails[i] ?? null,
       })),
       vehicleDrivers: take(vehicleDrivers, 'vehicleDrivers'),
@@ -906,11 +951,12 @@ class BackupService {
       await db
         .select({ share: vehicleShares, inviteeEmail: users.email })
         .from(vehicleShares)
+        .innerJoin(vehicles, eq(vehicles.id, vehicleShares.vehicleId))
         .leftJoin(users, eq(users.id, vehicleShares.sharedWithId))
-        // Scoped by ownerId so invitees' grants stay out of this user's backup.
-        .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')))
+        .where(and(ownedVehiclesScope(userId), eq(vehicleShares.status, 'accepted')))
     ).map(({ share, inviteeEmail }) => ({
       ...share,
+      ownerId: userId,
       invitedEmail: share.invitedEmail ?? inviteeEmail ?? null,
     }));
 

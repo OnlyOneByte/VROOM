@@ -39,6 +39,33 @@ export type ChargerType = (typeof CHARGER_TYPES)[number];
 export const LOCATION_PRECISIONS = ['exact', 'approx', 'city'] as const;
 export type LocationPrecision = (typeof LOCATION_PRECISIONS)[number];
 
+export const COVERAGE_CODES = [
+  'bi',
+  'pd',
+  'csl',
+  'um_bi',
+  'um_pd',
+  'uim',
+  'medpay',
+  'pip',
+  'collision',
+  'comprehensive',
+  'glass',
+  'rental',
+  'roadside',
+  'gap',
+  'custom_equipment',
+  'rideshare',
+  'other',
+] as const;
+export type CoverageCode = (typeof COVERAGE_CODES)[number];
+
+export const PAYMENT_PLANS = ['full', 'monthly', 'quarterly', 'two_pay', 'other'] as const;
+export type PaymentPlan = (typeof PAYMENT_PLANS)[number];
+
+export const TERM_STATUSES = ['active', 'cancelled'] as const;
+export type TermStatus = (typeof TERM_STATUSES)[number];
+
 export const CHECKIN_KINDS = ['manual', 'auto', 'resume', 'end'] as const;
 export type CheckinKind = (typeof CHECKIN_KINDS)[number];
 
