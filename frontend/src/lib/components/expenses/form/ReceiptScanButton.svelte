@@ -65,13 +65,10 @@
 			if (err instanceof ApiError && err.code === 'NO_PROVIDER') {
 				errorMessage =
 					'No receipt-scanning provider is set up yet. Add one in Settings → AI helpers.';
-			} else if (err instanceof ApiError && err.code === 'SERVER_AI_LIMIT') {
-				errorMessage =
-					"You've used this month's receipt scans on this server's AI provider. Add your own in Settings → AI helpers, or fill it in manually.";
 			} else if (
 				err instanceof ApiError &&
 				err.code !== 'API_ERROR' &&
-				[413, 422, 502, 503].includes(err.statusCode ?? 0)
+				[413, 422, 429, 502, 503].includes(err.statusCode ?? 0)
 			) {
 				errorMessage = `${err.message} Or fill it in manually.`;
 			} else if (err instanceof ApiError && err.statusCode === 502) {

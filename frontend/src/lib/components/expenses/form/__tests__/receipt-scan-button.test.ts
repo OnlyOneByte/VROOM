@@ -166,8 +166,13 @@ describe('ReceiptScanButton: errors', () => {
 		],
 		[
 			"the server provider's monthly cap (SERVER_AI_LIMIT)",
-			new ApiError('Cap reached', 429, { capability: 'ai.vision' }, 'SERVER_AI_LIMIT'),
-			"You've used this month's receipt scans on this server's AI provider. Add your own in Settings → AI helpers, or fill it in manually."
+			new ApiError(
+				"You've used this month's 200 AI requests on the server's provider. Add your own AI provider in Settings to keep going.",
+				429,
+				{ capability: 'ai.vision', monthlyCap: 200 },
+				'SERVER_AI_LIMIT'
+			),
+			"You've used this month's 200 AI requests on the server's provider. Add your own AI provider in Settings to keep going. Or fill it in manually."
 		],
 		[
 			'another 400, such as an unreadable image',
