@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from 'hono';
+import { routePath } from 'hono/route';
 import { ForbiddenError, NotFoundError } from '../errors';
 import { hasDeferredSession, resolveDeferredSession } from '../middleware/auth';
 import { readJsonBody } from '../utils/request-body';
@@ -37,7 +38,7 @@ function requiredFor(rule: RouteRule, resource: Resource, entityType: string | u
 
 export function routeRuleOf(c: Context): RouteRule | undefined {
   const method = c.req.method === 'HEAD' ? 'GET' : c.req.method;
-  return ROUTE_PERMISSIONS[`${method} ${c.req.routePath}`];
+  return ROUTE_PERMISSIONS[`${method} ${routePath(c)}`];
 }
 
 function checkRule(c: Context, rule: RouteRule, resource: Resource): void {
