@@ -1,14 +1,26 @@
 import type { Context } from 'hono';
-import { repos } from '../../app-context';
 import { NotFoundError } from '../../errors';
 import { bodyCarIds, deferrable, type ResourceOf } from '../../permissions/authorize';
 import { loadResolver } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
+import { type FullPolicy, readPolicies } from './read';
 
-async function findPolicy(policyId: string) {
-  const policy = await repos().insurancePolicies.findById(policyId);
+interface LoadedPolicy {
+  policy: FullPolicy;
+  scale: number;
+}
+
+const loadedAtCheck = new WeakMap<Context, LoadedPolicy>();
+
+async function loadPolicy(c: Context | undefined, policyId: string): Promise<LoadedPolicy> {
+  const cached = c ? loadedAtCheck.get(c) : undefined;
+  if (cached?.policy.id === policyId) return cached;
+  const { policies, scaleOf } = await readPolicies({ policyId });
+  const policy = policies[0];
   if (!policy) throw new NotFoundError('Insurance policy');
-  return policy;
+  const loaded = { policy, scale: scaleOf(policy.userId) };
+  if (c) loadedAtCheck.set(c, loaded);
+  return loaded;
 }
 
 function coveredVehicles(policy: { vehicleIds: string[] }): Resource[] {
@@ -19,36 +31,32 @@ export async function policyDocumentResources(
   c: Context,
   policyId: string
 ): Promise<Resource | Resource[]> {
-  const policy = await findPolicy(policyId);
+  const { policy } = await loadPolicy(c, policyId);
   const owner: Resource = { kind: 'account', userId: policy.userId };
   if (c.req.method !== 'GET' || policy.userId === c.get('user').id) return owner;
   const vehicles = coveredVehicles(policy);
   return vehicles.length > 0 ? vehicles : owner;
 }
 
-const policiesAtCheck = new WeakMap<Context, Awaited<ReturnType<typeof findPolicy>>>();
-
 export const fromPolicyOwner: ResourceOf = async (c) => {
-  const policy = await findPolicy(c.req.param('id') ?? '');
+  const { policy } = await loadPolicy(c, c.req.param('id') ?? '');
   return { kind: 'account', userId: policy.userId };
 };
 
-export const fromPolicyOwnerWithBodyCar: ResourceOf = deferrable(
-  async (c) => {
-    const policy = await findPolicy(c.req.param('id') ?? '');
-    policiesAtCheck.set(c, policy);
-    return { kind: 'account', userId: policy.userId };
-  },
-  (c) => bodyCarIds(c, 'vehicleId')
+export const fromPolicyOwnerWithBodyCar: ResourceOf = deferrable(fromPolicyOwner, (c) =>
+  bodyCarIds(c, 'vehicleId')
 );
 
-export async function policyAtCheck(c: Context, policyId: string) {
-  const policy = policiesAtCheck.get(c);
-  return policy?.id === policyId ? policy : findPolicy(policyId);
+export async function policyAtCheck(c: Context, policyId: string): Promise<FullPolicy> {
+  return (await loadPolicy(c, policyId)).policy;
+}
+
+export function loadedPolicyAtCheck(c: Context, policyId: string): Promise<LoadedPolicy> {
+  return loadPolicy(c, policyId);
 }
 
 export const fromPolicyReaders: ResourceOf = async (c) => {
-  const policy = await findPolicy(c.req.param('id') ?? '');
+  const { policy } = await loadPolicy(c, c.req.param('id') ?? '');
   const vehicles = coveredVehicles(policy);
   const first = vehicles[0];
   if (policy.userId === c.get('user').id || !first) {
