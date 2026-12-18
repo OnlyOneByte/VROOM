@@ -17,7 +17,7 @@ import {
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { denormalizeCsvCell } from '../../utils/csv-safety';
 import { dollarsToCents, hasAtMostTwoDecimals } from '../../utils/money';
-import { isValidTimeZone } from '../../utils/time-zone';
+import { isValidTimeZone, zoneOffsetMs } from '../../utils/time-zone';
 import {
   DATE_OUT_OF_RANGE_MESSAGE,
   dateInput,
@@ -61,6 +61,7 @@ export interface ImportRowResult {
   row: number;
   status: ImportRowStatus;
   expense?: ImportableExpense;
+  legacyClientId?: string;
   message?: string;
   messageCode?: MessageCode;
   values?: MessageValues;
@@ -321,12 +322,16 @@ function parseRow(
   };
 }
 
-export function deriveImportClientId(expense: ImportableExpense, occurrence: number): string {
+export function deriveImportClientId(
+  expense: ImportableExpense,
+  occurrence: number,
+  dateKey: string | number = expense.date.getTime()
+): string {
   const content = [
     expense.vehicleId,
     expense.category,
     expense.expenseAmount,
-    expense.date.getTime(),
+    dateKey,
     expense.mileage ?? '',
     expense.volume ?? '',
     expense.fuelType ?? '',
@@ -337,6 +342,38 @@ export function deriveImportClientId(expense: ImportableExpense, occurrence: num
     occurrence,
   ].join('\x00');
   return `csv:${createHash('sha256').update(content).digest('hex').slice(0, 32)}`;
+}
+
+function hasUtcOffset(raw: string): boolean {
+  return ISO_DATE_TIME.exec(raw.trim())?.[7] !== undefined;
+}
+
+function wallClockDateKey(date: Date, timeZone = 'UTC'): string {
+  return `wall:${date.getTime() + zoneOffsetMs(date.getTime(), timeZone)}`;
+}
+
+function keyWithOccurrence(
+  occurrences: Map<string, number>,
+  expense: ImportableExpense,
+  dateKey: string | undefined
+): string {
+  const baseKey = deriveImportClientId(expense, 0, dateKey);
+  const occurrence = occurrences.get(baseKey) ?? 0;
+  occurrences.set(baseKey, occurrence + 1);
+  return deriveImportClientId(expense, occurrence, dateKey);
+}
+
+function importKeys(
+  expense: ImportableExpense,
+  wallClock: boolean,
+  timeZone: string | undefined,
+  occurrences: Map<string, number>,
+  legacyOccurrences: Map<string, number>
+): { clientId: string; legacy: { legacyClientId?: string } } {
+  const legacyClientId = keyWithOccurrence(legacyOccurrences, expense, undefined);
+  if (!wallClock) return { clientId: legacyClientId, legacy: {} };
+  const dateKey = wallClockDateKey(expense.date, timeZone);
+  return { clientId: keyWithOccurrence(occurrences, expense, dateKey), legacy: { legacyClientId } };
 }
 
 export const importCsvSchema = z.object({
@@ -359,7 +396,8 @@ export function buildImportPlan(
   vehicles: ImportVehicle[],
   rowErrors: ReadonlyMap<number, string> = new Map(),
   timeZone?: string,
-  scale = 100
+  scale = 100,
+  wallClockRows?: ReadonlySet<number>
 ): ImportPlan {
   let records: Record<string, string>[];
   const delimiter = csvDelimiter(csv);
@@ -402,6 +440,7 @@ export function buildImportPlan(
   const archived = new Set(vehicles.filter((v) => v.archivedAt != null).map((v) => v.id));
 
   const occurrences = new Map<string, number>();
+  const legacyOccurrences = new Map<string, number>();
 
   const rows: ImportRowResult[] = records.map((record, i) => {
     const raw = {
@@ -421,11 +460,16 @@ export function buildImportPlan(
         : codeForText(result.error);
       return { row: rowNum, status: 'error' as const, message: result.error, ...coded, raw };
     }
-    const baseKey = deriveImportClientId(result.expense, 0);
-    const occurrence = occurrences.get(baseKey) ?? 0;
-    occurrences.set(baseKey, occurrence + 1);
-    result.expense.clientId = deriveImportClientId(result.expense, occurrence);
-    return { row: rowNum, status: 'ready' as const, expense: result.expense, raw };
+    const wallClock = wallClockRows ? wallClockRows.has(i) : !hasUtcOffset(raw.date);
+    const keys = importKeys(result.expense, wallClock, timeZone, occurrences, legacyOccurrences);
+    result.expense.clientId = keys.clientId;
+    return {
+      row: rowNum,
+      status: 'ready' as const,
+      expense: result.expense,
+      raw,
+      ...keys.legacy,
+    };
   });
 
   const fileCurrencies = [

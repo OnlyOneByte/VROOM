@@ -115,8 +115,9 @@
 
 	$effect(() => {
 		if (open) {
-			const current = Number(toAmountInput(financing.paymentAmount, currency));
-			inputValue = restoredInput ?? toAmountInput(financing.paymentAmount, currency);
+			const stored = toAmountInput(financing.paymentAmount, currency);
+			const current = Number(stored);
+			inputValue = restoredInput ?? stored;
 			restoredInput = null;
 			savedAmount = current;
 			saveError = '';

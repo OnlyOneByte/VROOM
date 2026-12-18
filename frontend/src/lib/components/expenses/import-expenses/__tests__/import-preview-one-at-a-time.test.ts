@@ -62,21 +62,19 @@ describe('import previews run one at a time', () => {
 		const first = form.handlePasteBlur();
 		await vi.waitFor(() => expect(replies).toHaveLength(1));
 
-		const changes = [
-			form.setManualDateFormat('mdy'),
-			form.setManualDateFormat('dmy'),
-			form.setManualDateFormat('iso')
-		];
+		form.setManualDateFormat('mdy');
+		form.setManualDateFormat('dmy');
+		form.setManualDateFormat('iso');
 		expect(form.isPreviewing).toBe(true);
 		replies.shift()?.();
 		await vi.waitFor(() => expect(replies).toHaveLength(1));
 		replies.shift()?.();
-		await Promise.all([first, ...changes]);
+		await first;
+		await vi.waitFor(() => expect(form.isPreviewing).toBe(false));
 
 		expect(most).toBe(1);
 		expect(mocks.importExpensesCsv).toHaveBeenCalledTimes(2);
 		expect(form.preview?.readyCount).toBe(2);
-		expect(form.isPreviewing).toBe(false);
 		expect(mocks.addNotification).not.toHaveBeenCalled();
 	});
 });

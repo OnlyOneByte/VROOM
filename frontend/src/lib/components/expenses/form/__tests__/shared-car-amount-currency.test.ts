@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { warmCalendars } from '../../../../../test-utils/date-picker';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
@@ -177,5 +177,20 @@ describe("a yen user logging on a friend's dollar car", () => {
 		expect(await screen.findByTestId('read-only-note')).toBeInTheDocument();
 		await vi.waitFor(() => expect(amountField().value).toBe('12.34'));
 		expect(document.getElementById('vehicle')?.textContent).toContain('2019 Honda Fit');
+	});
+
+	test('a read-only shared expense still shows its car after a failed car list is retried', async () => {
+		getVehicles.mockRejectedValueOnce(new Error('boom')).mockResolvedValue([READ_ONLY_USD_CAR]);
+		getVehicle.mockResolvedValue(READ_ONLY_USD_CAR);
+		getExpense.mockResolvedValue({ ...SHARED_EXPENSE, id: 'exp-11', canEdit: false });
+		render(ExpenseForm, { props: { expenseId: 'exp-11' } });
+
+		const error = await screen.findByTestId('vehicles-load-error');
+		await fireEvent.click(within(error).getByRole('button', { name: /retry/i }));
+
+		expect(await screen.findByTestId('read-only-note')).toBeInTheDocument();
+		await vi.waitFor(() =>
+			expect(document.getElementById('vehicle')?.textContent).toContain('2019 Honda Fit')
+		);
 	});
 });

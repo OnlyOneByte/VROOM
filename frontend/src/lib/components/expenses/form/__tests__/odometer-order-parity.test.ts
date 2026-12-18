@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { formatNumber } from '#lib/utils/formatters.ts';
 import { validateExpenseField } from '../expense-form-validation';
 
@@ -80,5 +80,27 @@ describe('when the form has a full page of the latest 100 entries', () => {
 		expect(check(readings.slice(0, 2), '2025-03-05', 5000)).toBe(
 			message({ side: 'after', value: 2000 })
 		);
+	});
+});
+
+describe('a queued entry that carries a plain date', () => {
+	const zone = process.env['TZ'];
+	beforeEach(() => {
+		process.env['TZ'] = 'America/Los_Angeles';
+	});
+	afterEach(() => {
+		process.env['TZ'] = zone;
+	});
+
+	test('stays on its own day west of UTC', () => {
+		const result = validateExpenseField('mileage', {
+			category: 'misc',
+			vehicle: null,
+			volumeUnit: 'liters',
+			chargeUnit: 'kwh',
+			allVehicleExpenses: [{ id: 'queued', date: '2025-03-10', mileage: 2000 }],
+			formData: { mileage: '1500', date: '2025-03-10' }
+		} as Ctx);
+		expect(result).toBeNull();
 	});
 });
