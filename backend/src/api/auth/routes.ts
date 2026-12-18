@@ -741,6 +741,7 @@ routes.get('/me', async (c) => {
   }
   const { session, user } = found;
   if (user.id !== DEMO_USER_ID) await markInstalledApp(c, sessionId);
+  const preferences = await repos().preferences.getByUserId(user.id);
 
   return c.json({
     success: true,
@@ -752,6 +753,7 @@ routes.get('/me', async (c) => {
       demo: user.id === DEMO_USER_ID,
       pendingApproval: user.pendingApprovalAt !== null,
       setupPending: await needsServerSetup(user.id),
+      language: preferences?.language ?? null,
     },
   });
 });

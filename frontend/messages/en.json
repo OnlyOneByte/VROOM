@@ -21,6 +21,7 @@
 	"nav_sync_loading": "Loading sync status…",
 	"nav_sync_load_failed": "Couldn't load sync status",
 	"nav_sync_load_failed_hint": "Check your connection, then reload the page.",
+	"nav_menu_failed": "Couldn't open this menu",
 	"sign_out": "Sign out",
 	"signing_out": "Signing out…",
 	"sign_out_failed": "Couldn't sign out",
@@ -68,7 +69,7 @@
 	"auth_error_signup_domain_not_allowed_title": "Your email domain can’t join this server",
 	"auth_error_signup_domain_not_allowed_body": "This server only takes accounts from certain email domains. Try another account, or ask its admin.",
 	"language_label": "Language",
-	"language_description": "The language VROOM uses on every device you sign in on.",
-	"language_browser": "Same as this browser",
+	"language_description": "Auto follows this browser. Your choice applies on every device you sign in on.",
+	"language_auto": "Auto",
 	"language_save_failed": "Couldn't change the language"
 }

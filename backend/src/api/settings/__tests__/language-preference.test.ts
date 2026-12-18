@@ -46,6 +46,18 @@ describe('PUT/GET /settings language', () => {
     expect((await getSettings()).language).toBeNull();
   });
 
+  test('the session check carries the saved language, so every device can apply it', async () => {
+    const languageOnMe = async () =>
+      (
+        await json<{ data: { language: string | null } }>(
+          await ctx.authed('GET', '/api/v1/auth/me')
+        )
+      ).data.language;
+    expect(await languageOnMe()).toBeNull();
+    await ctx.authed('PUT', '/api/v1/settings', { language: 'es' });
+    expect(await languageOnMe()).toBe('es');
+  });
+
   test('the accepted languages are exactly the frontend locales', () => {
     const path = join(import.meta.dir, '../../../../../frontend/project.inlang/settings.json');
     const settings = JSON.parse(readFileSync(path, 'utf8')) as { locales: string[] };

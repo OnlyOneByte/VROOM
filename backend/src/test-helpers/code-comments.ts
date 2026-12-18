@@ -6,7 +6,7 @@ export const REPO_ROOT = join(import.meta.dir, '../../..');
 const SCAN_ROOTS = ['backend/src', 'frontend/src', 'frontend/e2e', 'frontend/scripts'];
 const CONFIG_DIRS = ['backend', 'frontend'];
 const CONFIG_FILE = /\.config\.(ts|js|mjs|cjs)$/;
-const SKIP_DIRS = new Set(['node_modules', '.svelte-kit', 'build', 'dist']);
+const SKIP_DIRS = new Set(['node_modules', '.svelte-kit', 'build', 'dist', 'paraglide']);
 const SCRIPT_EXT = /\.(ts|js|mjs|cjs)$/;
 const DIRECTIVE =
   /^(biome-ignore|eslint-disable|eslint-enable|@ts-expect-error|@ts-ignore|@ts-nocheck|prettier-ignore|svelte-ignore|@vitest-environment|<reference|v8 ignore|c8 ignore|istanbul ignore)/;

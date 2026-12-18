@@ -7,6 +7,7 @@ import { forgetSeenExpenses } from '#lib/utils/sync/queued-changes.ts';
 import { isInstalledApp } from '#lib/utils/pwa.ts';
 import { browser } from '$app/env';
 import { appStore } from '#lib/stores/app.svelte.ts';
+import { applyLanguage } from '#lib/utils/language.ts';
 
 const signOutHooks: Array<() => void> = [];
 
@@ -191,6 +192,7 @@ function createAuthStore() {
 					pendingApproval?: boolean;
 					setupPending?: boolean;
 					demo?: boolean;
+					language?: string | null;
 				}>('/auth/me', isInstalledApp() ? { headers: { 'X-Vroom-App': 'installed' } } : {});
 				signIn({
 					...result.user,
@@ -198,6 +200,7 @@ function createAuthStore() {
 					...(result.setupPending ? { setupPending: true } : {}),
 					...(result.demo ? { demo: true } : {})
 				});
+				if (!result.demo) applyLanguage(result.language);
 			} catch (err) {
 				const cached = isSignedOutResponse(err) ? null : (user ?? lastKnownUser());
 				if (!cached) {
