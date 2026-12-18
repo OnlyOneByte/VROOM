@@ -6,8 +6,11 @@ import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/sc
 import {
   expenses,
   insuranceClaims,
+  insuranceCoverages,
   insurancePolicies,
+  insuranceTermDiscounts,
   insuranceTerms,
+  insuranceTermVehicles,
   reminders,
   syncState,
   userPreferences,
@@ -216,8 +219,19 @@ const OWNED_MONEY_TABLES = {
   financing: vehicleFinancing,
   insuranceTerms,
   insuranceClaims,
+  insuranceTermVehicles,
+  insuranceCoverages,
+  insuranceTermDiscounts,
   reminders,
 } as const;
+
+const rowKey = (table: Table, row: Record<string, unknown>): SQL | undefined =>
+  table === insuranceTermVehicles
+    ? and(
+        eq(insuranceTermVehicles.termId, String(row.termId)),
+        eq(insuranceTermVehicles.vehicleId, String(row.vehicleId))
+      )
+    : eq((table as typeof expenses).id, String(row.id));
 
 async function ownedMoneyRows(tx: AsyncHandle, userId: string): Promise<BackupTables> {
   const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
@@ -230,7 +244,25 @@ async function ownedMoneyRows(tx: AsyncHandle, userId: string): Promise<BackupTa
       .from(insurancePolicies)
       .where(eq(insurancePolicies.userId, userId))
   );
+  const termIds = ids(
+    await tx
+      .select({ id: insuranceTerms.id })
+      .from(insuranceTerms)
+      .where(inArray(insuranceTerms.policyId, policyIds))
+  );
   return {
+    insuranceTermVehicles: await tx
+      .select()
+      .from(insuranceTermVehicles)
+      .where(inArray(insuranceTermVehicles.termId, termIds)),
+    insuranceCoverages: await tx
+      .select()
+      .from(insuranceCoverages)
+      .where(inArray(insuranceCoverages.termId, termIds)),
+    insuranceTermDiscounts: await tx
+      .select()
+      .from(insuranceTermDiscounts)
+      .where(inArray(insuranceTermDiscounts.termId, termIds)),
     vehicles: await tx.select().from(vehicles).where(eq(vehicles.userId, userId)),
     expenses: await tx.select().from(expenses).where(eq(expenses.userId, userId)),
     financing: await tx
@@ -255,7 +287,12 @@ async function rescaleOwnedMoney(
   from: number,
   to: number
 ): Promise<void> {
-  const rescaled = rescaleMoneyTables(await ownedMoneyRows(tx, userId), from, to);
+  const rescaled = rescaleMoneyTables(
+    await ownedMoneyRows(tx, userId),
+    from,
+    to,
+    OWNED_MONEY_TABLES
+  );
   for (const [key, table] of Object.entries(OWNED_MONEY_TABLES)) {
     const columns = Object.keys(getTableColumns(table)).filter(
       (name) => MONEY_CENTS_FIELDS.has(name) || name === 'expenseSplitConfig'
@@ -266,10 +303,7 @@ async function rescaleOwnedMoney(
         ...Object.fromEntries(columns.map((name) => [name, row[name]])),
         ...(table === expenses && { updatedAt: nextUpdatedAt([stamp]) }),
       };
-      await tx
-        .update(table)
-        .set(set)
-        .where(eq(table.id, String(row.id)));
+      await tx.update(table).set(set).where(rowKey(table, row));
     }
   }
 }

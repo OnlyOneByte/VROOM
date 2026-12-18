@@ -1,5 +1,5 @@
 {
-  "id": "c46f7faf-5c95-478d-8cca-db56a2e5ce3c",
+  "id": "1a9a6aa8-57b3-4930-ac03-fd02d3fbab96",
   "prevId": "ba10446b-1907-40ec-9ce0-85eb607353ea",
   "version": "7",
   "dialect": "postgresql",
@@ -1435,6 +1435,206 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.insurance_coverages": {
+      "name": "insurance_coverages",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "term_id": {
+          "name": "term_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vehicle_id": {
+          "name": "vehicle_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "limit_per_person": {
+          "name": "limit_per_person",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "limit_per_accident": {
+          "name": "limit_per_accident",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "limit_amount": {
+          "name": "limit_amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "limit_per_day": {
+          "name": "limit_per_day",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deductible": {
+          "name": "deductible",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "from_before": {
+          "name": "from_before",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "icov_term_idx": {
+          "name": "icov_term_idx",
+          "columns": [
+            {
+              "expression": "term_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "icov_vehicle_idx": {
+          "name": "icov_vehicle_idx",
+          "columns": [
+            {
+              "expression": "vehicle_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "icov_term_code_idx": {
+          "name": "icov_term_code_idx",
+          "columns": [
+            {
+              "expression": "term_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "code",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"insurance_coverages\".\"vehicle_id\" IS NULL AND \"insurance_coverages\".\"code\" <> 'other'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "icov_term_vehicle_code_idx": {
+          "name": "icov_term_vehicle_code_idx",
+          "columns": [
+            {
+              "expression": "term_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "vehicle_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "code",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"insurance_coverages\".\"vehicle_id\" IS NOT NULL AND \"insurance_coverages\".\"code\" <> 'other'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "insurance_coverages_term_id_insurance_terms_id_fk": {
+          "name": "insurance_coverages_term_id_insurance_terms_id_fk",
+          "tableFrom": "insurance_coverages",
+          "tableTo": "insurance_terms",
+          "columnsFrom": [
+            "term_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "insurance_coverages_vehicle_id_vehicles_id_fk": {
+          "name": "insurance_coverages_vehicle_id_vehicles_id_fk",
+          "tableFrom": "insurance_coverages",
+          "tableTo": "vehicles",
+          "columnsFrom": [
+            "vehicle_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.insurance_policies": {
       "name": "insurance_policies",
       "schema": "",
@@ -1469,6 +1669,55 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "policy_number": {
+          "name": "policy_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_name": {
+          "name": "agent_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_phone": {
+          "name": "agent_phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_email": {
+          "name": "agent_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "claims_phone": {
+          "name": "claims_phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "roadside_phone": {
+          "name": "roadside_phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "portal_url": {
+          "name": "portal_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "renewal_reminder": {
+          "name": "renewal_reminder",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "created_at": {
           "name": "created_at",
@@ -1521,6 +1770,178 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.insurance_policy_drivers": {
+      "name": "insurance_policy_drivers",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "policy_id": {
+          "name": "policy_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "relationship": {
+          "name": "relationship",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "excluded": {
+          "name": "excluded",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "position": {
+          "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "ipd_policy_idx": {
+          "name": "ipd_policy_idx",
+          "columns": [
+            {
+              "expression": "policy_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "insurance_policy_drivers_policy_id_insurance_policies_id_fk": {
+          "name": "insurance_policy_drivers_policy_id_insurance_policies_id_fk",
+          "tableFrom": "insurance_policy_drivers",
+          "tableTo": "insurance_policies",
+          "columnsFrom": [
+            "policy_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.insurance_term_discounts": {
+      "name": "insurance_term_discounts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "term_id": {
+          "name": "term_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "itd_term_idx": {
+          "name": "itd_term_idx",
+          "columns": [
+            {
+              "expression": "term_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "insurance_term_discounts_term_id_insurance_terms_id_fk": {
+          "name": "insurance_term_discounts_term_id_insurance_terms_id_fk",
+          "tableFrom": "insurance_term_discounts",
+          "tableTo": "insurance_terms",
+          "columnsFrom": [
+            "term_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.insurance_term_vehicles": {
       "name": "insurance_term_vehicles",
       "schema": "",
@@ -1543,6 +1964,30 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "premium_amount": {
+          "name": "premium_amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "added_on": {
+          "name": "added_on",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "removed_on": {
+          "name": "removed_on",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lienholder": {
+          "name": "lienholder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -1710,6 +2155,62 @@
         "payment_amount": {
           "name": "payment_amount",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "cancelled_on": {
+          "name": "cancelled_on",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "premium_total": {
+          "name": "premium_total",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payment_plan": {
+          "name": "payment_plan",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "first_due_date": {
+          "name": "first_due_date",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fees_total": {
+          "name": "fees_total",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refund_total": {
+          "name": "refund_total",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "policy_number_override": {
+          "name": "policy_number_override",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "coverage_notes": {
+          "name": "coverage_notes",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -3458,60 +3959,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.server_ai_usage": {
-      "name": "server_ai_usage",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "month": {
-          "name": "month",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requests": {
-          "name": "requests",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "server_ai_usage_user_id_users_id_fk": {
-          "name": "server_ai_usage_user_id_users_id_fk",
-          "tableFrom": "server_ai_usage",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "server_ai_usage_user_id_month_pk": {
-          "name": "server_ai_usage_user_id_month_pk",
-          "columns": [
-            "user_id",
-            "month"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.server_invites": {
       "name": "server_invites",
       "schema": "",
@@ -3710,24 +4157,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "ai_llm_provider_id": {
-          "name": "ai_llm_provider_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ai_vision_provider_id": {
-          "name": "ai_vision_provider_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ai_monthly_cap": {
-          "name": "ai_monthly_cap",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -3751,32 +4180,6 @@
           "tableTo": "users",
           "columnsFrom": [
             "community_collector_url_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "server_settings_ai_llm_provider_id_user_providers_id_fk": {
-          "name": "server_settings_ai_llm_provider_id_user_providers_id_fk",
-          "tableFrom": "server_settings",
-          "tableTo": "user_providers",
-          "columnsFrom": [
-            "ai_llm_provider_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "server_settings_ai_vision_provider_id_user_providers_id_fk": {
-          "name": "server_settings_ai_vision_provider_id_user_providers_id_fk",
-          "tableFrom": "server_settings",
-          "tableTo": "user_providers",
-          "columnsFrom": [
-            "ai_vision_provider_id"
           ],
           "columnsTo": [
             "id"
