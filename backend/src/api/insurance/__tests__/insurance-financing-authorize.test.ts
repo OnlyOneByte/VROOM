@@ -44,9 +44,13 @@ beforeEach(async () => {
     "INSERT INTO insurance_terms (id, policy_id, start_date, end_date, total_cost) VALUES ('term-1', 'pol-1', 1704067200, 1735689600, 120000)"
   );
   for (const vehicleId of [CAR, PRIVATE]) {
+    await ctx.sql.run('INSERT INTO insurance_term_vehicles (term_id, vehicle_id) VALUES (?, ?)', [
+      'term-1',
+      vehicleId,
+    ]);
     await ctx.sql.run(
-      'INSERT INTO insurance_term_vehicles (term_id, vehicle_id, premium_amount) VALUES (?, ?, 60000)',
-      ['term-1', vehicleId]
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, source_type, source_id) VALUES (?, ?, ?, 'financial', 1704067200, 60000, 'insurance_term', 'term-1')",
+      [`prem-${vehicleId}`, vehicleId, ctx.user.id]
     );
   }
   await ctx.sql.run(

@@ -29,13 +29,10 @@ function carToApi(car: InsuranceTermVehicle, scale: number, withLienholder: bool
   };
 }
 
-function sharesOf(cars: InsuranceTermVehicle[], scale: number) {
-  return cars
-    .flatMap((car) =>
-      car.premiumAmount === null ? [] : [{ vehicleId: car.vehicleId, amount: car.premiumAmount }]
-    )
+function sharesOf(rows: FullTerm['premiumRows'], scale: number) {
+  return [...rows]
     .sort((a, b) => a.vehicleId.localeCompare(b.vehicleId))
-    .map((share) => ({ ...share, amount: share.amount / scale }));
+    .map((row) => ({ vehicleId: row.vehicleId, amount: row.expenseAmount / scale }));
 }
 
 function ownerTermToApi(term: FullTerm, scale: number) {
@@ -44,7 +41,7 @@ function ownerTermToApi(term: FullTerm, scale: number) {
   return {
     ...insuranceTermToApi(row, scale),
     premiumSplit: split ? splitConfigToApi(split, scale) : null,
-    premiumShares: sharesOf(vehicles, scale),
+    premiumShares: sharesOf(premiumRows, scale),
     vehicles: vehicles.map((car) => carToApi(car, scale, true)),
     coverages: coverages.map((coverage) => coverageToApi(coverage, scale)),
     discounts: discounts.map((d) => ({
@@ -91,7 +88,10 @@ function sharedTermToApi(
     policyNumber: term.policyNumberOverride ?? policy.policyNumber,
     paymentPlan: term.paymentPlan,
     firstDueDate: term.firstDueDate,
-    premiumShares: sharesOf(cars, scale),
+    premiumShares: sharesOf(
+      term.premiumRows.filter((row) => row.vehicleId === vehicleId),
+      scale
+    ),
     vehicles: cars.map((car) => carToApi(car, scale, false)),
     coverages: term.coverages
       .filter((coverage) => coverage.vehicleId === null || coverage.vehicleId === vehicleId)
