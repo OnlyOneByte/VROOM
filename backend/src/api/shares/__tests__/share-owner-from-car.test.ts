@@ -1,5 +1,3 @@
-// createTestApp() must run before any DB-bound import: import only the harness and bun:test.
-
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   createTestApp,
