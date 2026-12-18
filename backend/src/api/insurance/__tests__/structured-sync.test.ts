@@ -178,6 +178,49 @@ describe('saving a policy keeps its structured fields in step with the old ones'
     expect(Number(row?.deductible)).toBe(12345);
   });
 
+  test('a renewal that fails to save leaves no premium expenses behind', async () => {
+    const { policy, cars } = await twoCarPolicy();
+    const before = await rows(
+      "SELECT id FROM expenses WHERE source_type = 'insurance_term' ORDER BY id"
+    );
+    if (ON_POSTGRES) {
+      await ctx.sql.run(
+        "CREATE FUNCTION fail_save() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'fail'; END $$ LANGUAGE plpgsql"
+      );
+      await ctx.sql.run(
+        'CREATE TRIGGER fail_save BEFORE UPDATE OF premium_total ON insurance_terms FOR EACH ROW EXECUTE FUNCTION fail_save()'
+      );
+    } else {
+      await ctx.sql.run(
+        "CREATE TRIGGER fail_save BEFORE UPDATE OF premium_total ON insurance_terms BEGIN SELECT RAISE(ABORT, 'fail'); END"
+      );
+    }
+
+    const res = await ctx
+      .authed('POST', `/api/v1/insurance/${policy.id}/terms`, {
+        startDate: '2024-07-01',
+        endDate: '2025-01-01',
+        totalCost: 700,
+        vehicleCoverage: { vehicleIds: cars },
+      })
+      .finally(async () => {
+        if (ON_POSTGRES) {
+          await ctx.sql.run('DROP TRIGGER fail_save ON insurance_terms');
+          await ctx.sql.run('DROP FUNCTION fail_save()');
+        } else {
+          await ctx.sql.run('DROP TRIGGER fail_save');
+        }
+      });
+
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect((await rows('SELECT id FROM insurance_terms')).map((r) => r.id)).toEqual([
+      policy.terms[0]?.id,
+    ]);
+    expect(
+      await rows("SELECT id FROM expenses WHERE source_type = 'insurance_term' ORDER BY id")
+    ).toEqual(before);
+  });
+
   test.each<[string | null, string, PaymentPlan | null]>([
     [' Monthly ', '2025-01-01', 'monthly'],
     ['ANNUAL', '2025-01-01', 'full'],

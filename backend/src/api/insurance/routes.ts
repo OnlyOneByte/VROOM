@@ -444,7 +444,9 @@ routes.post(
       );
       await syncStructuredInsurance(policy);
     } catch (error) {
-      await repos().insurancePolicies.deleteTerm(id, policy.newTermId, user.id);
+      await deleteTermExpenses(policy.newTermId, user.id, () =>
+        repos().insurancePolicies.deleteTerm(id, policy.newTermId, user.id)
+      );
       throw error;
     }
 
