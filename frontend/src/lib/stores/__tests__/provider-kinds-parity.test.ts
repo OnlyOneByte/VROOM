@@ -24,10 +24,17 @@ function backendKinds(): Map<string, string | null> {
 	const src = readFileSync(BACKEND_KINDS_PATH, 'utf8');
 	const block = src.match(/export\s+const\s+PROVIDER_KINDS\s*=\s*\{([\s\S]*?)\n\}\s*as const/);
 	if (!block?.[1]) throw new Error(`PROVIDER_KINDS not found in ${BACKEND_KINDS_PATH}`);
-	const entries = block[1].matchAll(
-		/^ {2}(?:'([^']+)'|([\w]+)):\s*\{\s*domain:\s*(?:'([^']+)'|null)/gm
+	const body = block[1];
+	const keys = [...body.matchAll(/^ {2}(?:'([^']+)'|([\w]+)):/gm)];
+	return new Map(
+		keys.map((key, i) => {
+			const id = (key[1] ?? key[2]) as string;
+			const entry = body.slice(key.index, keys[i + 1]?.index);
+			const domain = entry.match(/\bdomain:\s*(?:'([^']+)'|(null))/);
+			if (!domain) throw new Error(`PROVIDER_KINDS.${id} has no domain`);
+			return [id, domain[1] ?? null];
+		})
 	);
-	return new Map([...entries].map(m => [(m[1] ?? m[2]) as string, m[3] ?? null]));
 }
 
 describe('provider kinds parity with the backend', () => {
