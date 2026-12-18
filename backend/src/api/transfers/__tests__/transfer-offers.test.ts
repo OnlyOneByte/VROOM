@@ -200,6 +200,16 @@ describe('offering a car to someone it is shared with', () => {
     expect((await offer()).status).toBe(403);
     expect(await ctx.sql.all('SELECT id FROM vehicle_transfers')).toEqual([]);
   });
+
+  test('is not found for someone outside the car', async () => {
+    const stranger = await createInvitee(ctx, 'transfer-outsider');
+    const res = await stranger.request('POST', '/api/v1/transfers', {
+      vehicleId,
+      toUserId: member.id,
+    });
+    expect(res.status).toBe(404);
+    expect(await ctx.sql.all('SELECT id FROM vehicle_transfers')).toEqual([]);
+  });
 });
 
 describe('answering or withdrawing an offer', () => {
@@ -226,10 +236,47 @@ describe('answering or withdrawing an offer', () => {
     expect(row).toEqual({ status: 'declined', user_id: ctx.user.id });
   });
 
-  test('an expired offer can no longer be declined', async () => {
+  test('another member can neither withdraw nor decline it', async () => {
+    const sent = await offered();
+    const other = await createInvitee(ctx, 'transfer-other');
+    await shareCar(ctx, vehicleId, other, 'co_owner');
+    expect((await other.request('DELETE', `/api/v1/transfers/${sent.id}`)).status).toBe(404);
+    expect((await other.request('POST', `/api/v1/transfers/${sent.id}/decline`)).status).toBe(404);
+    expect(await list(other.request)).toEqual([]);
+    expect((await list(member.request)).map((o) => o.id)).toEqual([sent.id]);
+  });
+
+  test('an expired offer can no longer be declined or withdrawn', async () => {
     const sent = await offered();
     await ctx.sql.run('UPDATE vehicle_transfers SET expires_at = 1 WHERE id = ?', [sent.id]);
     expect((await member.request('POST', `/api/v1/transfers/${sent.id}/decline`)).status).toBe(404);
+    expect((await ctx.authed('DELETE', `/api/v1/transfers/${sent.id}`)).status).toBe(404);
+    expect(await noticeKinds(member.id)).toEqual(['transfer_offered']);
+  });
+
+  test('an offer lapses once the recipient no longer has access', async () => {
+    const sent = await offered();
+    await ctx.sql.run('DELETE FROM vehicle_shares WHERE shared_with_id = ?', [member.id]);
+    expect(await list(member.request)).toEqual([]);
+    expect(await list(ctx.authed)).toEqual([]);
+    expect((await member.request('POST', `/api/v1/transfers/${sent.id}/decline`)).status).toBe(404);
+    expect((await ctx.authed('DELETE', `/api/v1/transfers/${sent.id}`)).status).toBe(404);
+    expect(await noticeKinds(ctx.user.id)).toEqual([]);
+
+    await ctx.sql.run('UPDATE vehicle_transfers SET created_at = 1 WHERE id = ?', [sent.id]);
+    await shareCar(ctx, vehicleId, member, 'viewer');
+    await ctx.sql.run('UPDATE vehicle_shares SET created_at = 2 WHERE shared_with_id = ?', [
+      member.id,
+    ]);
+    expect(await list(member.request)).toEqual([]);
+    const again = await offered();
+    const rows = await ctx.sql.all<{ id: string; status: string }>(
+      'SELECT id, status FROM vehicle_transfers ORDER BY status'
+    );
+    expect(rows).toEqual([
+      { id: sent.id, status: 'expired' },
+      { id: again.id, status: 'pending' },
+    ]);
   });
 
   test('accepting is not available yet and nothing moves', async () => {

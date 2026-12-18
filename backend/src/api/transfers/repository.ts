@@ -6,7 +6,6 @@ import {
   eq,
   getTableColumns,
   gt,
-  isNotNull,
   or,
   type SQL,
   type SQLWrapper,
@@ -87,6 +86,18 @@ function currencyOf(userId: SQL | string): SQL {
   return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${userId}), ${DEFAULT_CURRENCY})`;
 }
 
+const partiesStillHold = sql.raw(
+  `exists (select 1 from vehicle_shares s where s.vehicle_id = "vehicle_transfers"."vehicle_id" and s.shared_with_id = "vehicle_transfers"."to_user_id" and s.status = 'accepted' and coalesce(s.created_at <= "vehicle_transfers"."created_at", true)) and exists (select 1 from vehicles v where v.id = "vehicle_transfers"."vehicle_id" and v.user_id = "vehicle_transfers"."from_user_id")`
+);
+
+function liveTransfer(): SQL | undefined {
+  return and(
+    eq(vehicleTransfers.status, 'pending'),
+    gt(vehicleTransfers.expiresAt, new Date()),
+    partiesStillHold
+  );
+}
+
 export async function transferTarget(
   db: AsyncHandle,
   vehicle: Pick<Vehicle, 'id' | 'userId' | 'licensePlate'>,
@@ -109,6 +120,7 @@ export async function transferTarget(
       plate,
       pendingId: pending(sql`${vehicleTransfers.id}`),
       pendingExpires: pending(sql`${vehicleTransfers.expiresAt}`),
+      pendingLapsed: pending(sql`case when ${partiesStillHold} then 0 else 1 end`),
     })
     .from(users)
     .where(eq(users.id, toUserId));
@@ -122,7 +134,7 @@ export async function transferTarget(
     ownerCurrency: String(row.ownerCurrency),
     plateTaken: truthy(row.plate),
     pendingId: (row.pendingId as string | null) ?? null,
-    pendingExpired: expires !== null && expires * 1000 <= Date.now(),
+    pendingExpired: (expires !== null && expires * 1000 <= Date.now()) || truthy(row.pendingLapsed),
   };
 }
 
@@ -235,7 +247,7 @@ function decide(
       h
         .update(vehicleTransfers)
         .set({ status, decidedAt: new Date() })
-        .where(and(eq(vehicleTransfers.id, id), eq(vehicleTransfers.status, 'pending'), by))
+        .where(and(eq(vehicleTransfers.id, id), liveTransfer(), by))
         .returning(),
     notice
   );
@@ -261,18 +273,12 @@ export function declineTransfer(
   toUserId: string,
   personName: string
 ): Promise<NoticedTransfer | null> {
-  return decide(
-    db,
-    id,
-    and(eq(vehicleTransfers.toUserId, toUserId), gt(vehicleTransfers.expiresAt, new Date())),
-    'declined',
-    {
-      kind: 'transfer_declined',
-      to: 'fromUserId',
-      person: 'toUserId',
-      personName,
-    }
-  );
+  return decide(db, id, eq(vehicleTransfers.toUserId, toUserId), 'declined', {
+    kind: 'transfer_declined',
+    to: 'fromUserId',
+    person: 'toUserId',
+    personName,
+  });
 }
 
 export function toTransferView(
@@ -313,9 +319,7 @@ export async function listTransfers(db: AsyncHandle, userId: string): Promise<Tr
     .where(
       and(
         or(eq(vehicleTransfers.fromUserId, userId), eq(vehicleTransfers.toUserId, userId)),
-        eq(vehicleTransfers.status, 'pending'),
-        isNotNull(vehicleTransfers.vehicleId),
-        gt(vehicleTransfers.expiresAt, new Date())
+        liveTransfer()
       )
     )
     .orderBy(desc(vehicleTransfers.createdAt), desc(vehicleTransfers.id));
