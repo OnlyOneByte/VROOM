@@ -7,11 +7,12 @@ import { logger } from '../../utils/logger';
 import { isValidTimeZone } from '../../utils/time-zone';
 import { withoutIdleTimeout } from '../../utils/timeout';
 import { zValidator } from '../../utils/validation';
+import { serverAi, serverAiProviderId } from '../admin/server-features';
 import { aiFailure, loadAiProvider } from '../providers/ai-failure';
 import type { ChatMessage } from '../providers/domains/llm/llm-provider';
 import { runAssistant } from '../providers/domains/llm/orchestrator';
 import { getLlmProvider } from '../providers/domains/llm/registry';
-import { resolveProvider } from '../providers/resolve';
+import { resolveProvider, serverAiUsageOf } from '../providers/resolve';
 
 const routes = new Hono();
 
@@ -71,5 +72,15 @@ routes.post(
     }
   }
 );
+
+routes.get('/server-ai', authorize(ownAccount), async (c) => {
+  const ai = serverAi();
+  const offered = {
+    llm: serverAiProviderId('llm') !== null,
+    vision: serverAiProviderId('vlm') !== null,
+  };
+  const used = offered.llm || offered.vision ? await serverAiUsageOf(c.get('user').id) : 0;
+  return c.json({ success: true, data: { ...offered, monthlyCap: ai.monthlyCap, used } });
+});
 
 export { routes };
