@@ -24,6 +24,7 @@ const EXCLUDED_BY_DESIGN = [
   'permission_overrides',
   'share_notifications',
   'server_settings',
+  'server_ai_usage',
   'server_invites',
   'driver_backfills',
   'money_unit_migrations',
