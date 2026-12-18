@@ -324,7 +324,10 @@ function rescalePremiumShares(
     const term = String(row.termId);
     byTerm.set(term, [...(byTerm.get(term) ?? []), index]);
   });
-  for (const indexes of byTerm.values()) {
+  for (const unsorted of byTerm.values()) {
+    const indexes = [...unsorted].sort((a, b) =>
+      String(sourceRows[a]?.vehicleId).localeCompare(String(sourceRows[b]?.vehicleId))
+    );
     const amounts = indexes.map((i) => toNumberOrNull(sourceRows[i]?.premiumAmount) ?? 0);
     const total = amounts.reduce((sum, amount) => sum + amount, 0);
     const { parts } = rescaleParts(total, amounts, from, to);
