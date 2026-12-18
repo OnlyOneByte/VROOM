@@ -217,6 +217,31 @@ describe('server AI settings', () => {
     expect((await ctx.authed('DELETE', `/api/v1/providers/${id}`)).status).toBe(204);
 
     expect((await chat(member)).status).toBe(400);
+    const status = await member('GET', '/api/v1/assistant/server-ai');
+    expect((await json<DataEnvelope<{ llm: boolean }>>(status)).data.llm).toBe(false);
+  });
+
+  test('a receipt upload that is turned away does not use a server request', async () => {
+    const res = await ctx.authed('POST', '/api/v1/providers', {
+      domain: 'vlm',
+      providerType: 'openai-compatible',
+      displayName: 'Receipts',
+      credentials: { apiKey: SERVER_KEY },
+      config: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
+    });
+    const visionProviderId = (await json<DataEnvelope<{ id: string }>>(res)).data.id;
+    await ctx.authed('PUT', `${SETTINGS}/ai`, { visionProviderId });
+
+    const form = new FormData();
+    form.append('image', new File(['not an image'], 'r.txt', { type: 'text/plain' }));
+    const { cookie } = await requestAs(ctx, memberId);
+    const scan = await ctx.app.request('/api/v1/receipts/parse', {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' },
+      body: form,
+    });
+    expect(scan.status).toBe(400);
+    expect(await usage(memberId)).toBe(0);
   });
 });
 
