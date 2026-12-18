@@ -44,12 +44,12 @@
 		"/termsofservice": 117,
 		"/trips": 128,
 		"/vehicles": 130,
-		"/vehicles/new": 173,
+		"/vehicles/new": 174,
 		"/vehicles/[id]": 165,
-		"/vehicles/[id]/edit": 173,
+		"/vehicles/[id]/edit": 174,
 		"/vehicles/[id]/odometer/new": 144,
 		"/vehicles/[id]/odometer/[entryId]/edit": 161,
-		"/analytics (line view)": 288
+		"/analytics (line view)": 289
 	},
 	"firstView": {
 		"/analytics": [
