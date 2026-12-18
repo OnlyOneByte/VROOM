@@ -91,4 +91,48 @@ describe('DefaultPhotoSources', () => {
 		const names = screen.getAllByRole('option').map(o => o.textContent?.trim());
 		expect(names).toEqual(['Not configured', 'Drive A']);
 	});
+
+	test('when no storage takes every type, a hint says why and opens the per-type choices', async () => {
+		const all = { enabled: true, folderPath: 'x' };
+		const config = {
+			...storageConfig,
+			providerCategories: {
+				b: {
+					vehicle_photos: all,
+					expense_receipts: all,
+					insurance_docs: { enabled: false, folderPath: 'x' },
+					odometer_readings: all
+				}
+			}
+		};
+		render(DefaultPhotoSources, {
+			props: {
+				storageConfig: config,
+				providers: [
+					{
+						id: 'b',
+						domain: 'storage' as const,
+						providerType: 'google-drive',
+						displayName: 'Drive B',
+						status: 'active' as const,
+						config: {},
+						createdAt: '2026-01-01T00:00:00.000Z'
+					}
+				],
+				onUpdate: vi.fn()
+			}
+		});
+
+		const select = screen.getByRole('combobox', { name: 'Default photo source' });
+		const hint = screen.getByText(/none of your storage takes every photo type/i);
+		expect(select).toHaveAttribute('aria-describedby', hint.id);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Pick one for each type' }));
+		expect(await screen.findByRole('combobox', { name: 'Vehicle photos' })).toBeInTheDocument();
+	});
+
+	test('with no storage connected, there is no hint', () => {
+		render(DefaultPhotoSources, { props: { storageConfig, providers: [], onUpdate: vi.fn() } });
+		expect(screen.queryByText(/none of your storage takes every photo type/i)).toBeNull();
+	});
 });
