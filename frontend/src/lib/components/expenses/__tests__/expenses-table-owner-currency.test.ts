@@ -64,4 +64,20 @@ describe("a shared car's expense list", () => {
 		expect(ledger.textContent).toContain('€60.00');
 		expect(ledger.textContent).not.toContain('$');
 	});
+
+	test('a list filtered to the shared car uses its currency for the month total, even with other cars known', () => {
+		const mine: Vehicle = { ...SHARED, id: 'v2', ownerCurrency: 'USD' };
+		render(ExpensesTable, {
+			props: {
+				expenses: [expense({ id: 'a', amount: 42.5 })],
+				vehicles: [SHARED, mine],
+				canWrite: false,
+				monthTotals: new Map([['2024-03', 42.5]])
+			}
+		});
+
+		const ledger = screen.getByTestId('expense-ledger');
+		expect(ledger.textContent).toContain('total €42.50');
+		expect(ledger.textContent).not.toContain('$');
+	});
 });

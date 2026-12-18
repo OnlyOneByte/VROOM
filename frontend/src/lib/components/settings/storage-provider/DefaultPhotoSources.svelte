@@ -49,6 +49,7 @@
 		onUpdate: (_config: StorageConfig) => void;
 	} = $props();
 
+	const hintId = $props.id();
 	let showSyncGapDialog = $state(false);
 	let checkingCategory = $state<PhotoCategory | null>(null);
 	let advancedOpen = $state(false);
@@ -204,7 +205,7 @@
 		<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4">
 			{#if noAllTypeStorage}
 				<div class="min-w-0">
-					<p id="default-photo-source-hint" class="text-xs text-muted-foreground">
+					<p id={hintId} class="text-xs text-muted-foreground">
 						None of your storage takes every photo type, so there's nothing to pick here.
 					</p>
 					<Button variant="link" class="h-10 px-0 text-xs" onclick={() => (advancedOpen = true)}>
@@ -229,7 +230,7 @@
 				>
 					<Select.Trigger
 						aria-label="Default photo source"
-						aria-describedby={noAllTypeStorage ? 'default-photo-source-hint' : undefined}
+						aria-describedby={noAllTypeStorage ? hintId : undefined}
 						class="w-full sm:w-[220px]"
 					>
 						{#if hasPerCategoryOverrides}
