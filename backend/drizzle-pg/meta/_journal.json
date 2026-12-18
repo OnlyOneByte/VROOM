@@ -222,8 +222,22 @@
     {
       "idx": 31,
       "version": "7",
-      "when": 1797631490562,
-      "tag": "0031_user_language",
+      "when": 1797619706861,
+      "tag": "0031_insurance_schema_b",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797619706862,
+      "tag": "0032_insurance_schema_b_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797635293078,
+      "tag": "0033_user_language",
       "breakpoints": true
     }
   ]
