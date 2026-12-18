@@ -55,10 +55,14 @@ function premiumSums(expenses: Row[]) {
   return { byTerm, byTermCar };
 }
 
+function byteOrder(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 function newestFirst(terms: Row[]): Row[] {
   return [...terms].sort(
-    (a, b) =>
-      secondsOf(b.endDate) - secondsOf(a.endDate) || String(b.id).localeCompare(String(a.id))
+    (a, b) => secondsOf(b.endDate) - secondsOf(a.endDate) || byteOrder(String(b.id), String(a.id))
   );
 }
 

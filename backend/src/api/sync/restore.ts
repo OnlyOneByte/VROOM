@@ -681,6 +681,21 @@ class RestoreService {
     return Number(row?.last ?? 0);
   }
 
+  private async termCarPairs(tx: AsyncHandle, termIds: Set<string>): Promise<Set<string>> {
+    const pairs = new Set<string>();
+    for (const batch of chunk([...termIds])) {
+      const rows = await tx
+        .select({
+          termId: insuranceTermVehicles.termId,
+          vehicleId: insuranceTermVehicles.vehicleId,
+        })
+        .from(insuranceTermVehicles)
+        .where(inArray(insuranceTermVehicles.termId, batch));
+      for (const row of rows) pairs.add(`${row.termId}:${row.vehicleId}`);
+    }
+    return pairs;
+  }
+
   private async ownersAmong(
     tx: AsyncHandle,
     table: SQLiteTable,
@@ -750,13 +765,21 @@ class RestoreService {
 
   private async insertInsuranceDetails(
     data: ParsedBackupData,
-    kept: { policies: Set<string>; terms: Set<string>; cars: Set<string> } | null,
+    kept: {
+      policies: Set<string>;
+      terms: Set<string>;
+      cars: Set<string>;
+      termCars: Set<string>;
+    } | null,
     insert: (table: SQLiteTable, rows: Record<string, unknown>[]) => Promise<unknown[]>
   ): Promise<Record<(typeof INSURANCE_DETAIL_KEYS)[number], number>> {
-    const within = (ids: Set<string> | undefined, value: unknown, optional = false) =>
-      !ids || (optional && value == null) || ids.has(String(value));
+    const within = (ids: Set<string> | undefined, value: unknown) => !ids || ids.has(String(value));
     const coverages = (data.insuranceCoverages ?? []).filter(
-      (row) => within(kept?.terms, row.termId) && within(kept?.cars, row.vehicleId, true)
+      (row) =>
+        within(kept?.terms, row.termId) &&
+        (row.vehicleId == null ||
+          (within(kept?.cars, row.vehicleId) &&
+            within(kept?.termCars, `${row.termId}:${row.vehicleId}`)))
     );
     const drivers = (data.insurancePolicyDrivers ?? []).filter((row) =>
       within(kept?.policies, row.policyId)
@@ -897,7 +920,14 @@ class RestoreService {
     );
     const detailCounts = await this.insertInsuranceDetails(
       data,
-      merge ? { policies: policyOk, terms: termOk, cars: carOk } : null,
+      merge
+        ? {
+            policies: policyOk,
+            terms: termOk,
+            cars: carOk,
+            termCars: await this.termCarPairs(tx, termOk),
+          }
+        : null,
       insert
     );
 

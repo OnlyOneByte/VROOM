@@ -211,6 +211,22 @@ describe('insurance in backup format 4.0', () => {
     expect(rows.drivers).toEqual([expect.objectContaining({ id: 'drv-1', name: 'Sam Lee' })]);
   });
 
+  test('a merge restore leaves out car coverages for a car taken off its term since the backup', async () => {
+    await seedStructured();
+    const zip = await backupService.exportAsZip(ctx.user.id);
+    await ctx.sql.run("DELETE FROM insurance_coverages WHERE id = 'cov-rent'");
+    await ctx.sql.run('DELETE FROM insurance_term_vehicles WHERE term_id = ? AND vehicle_id = ?', [
+      termIds[0] ?? '',
+      v2,
+    ]);
+
+    await restore(zip, 'merge');
+
+    const ids = (await structuredRows()).coverages.map((row) => (row as { id: string }).id);
+    expect(ids).not.toContain('cov-rent');
+    expect(ids).toContain('cov-col');
+  });
+
   test.each([
     [
       'a coverage on a car its term does not cover',
