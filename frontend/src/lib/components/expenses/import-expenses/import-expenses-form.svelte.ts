@@ -6,7 +6,11 @@ import type {
 	Vehicle,
 	VolumeUnit
 } from '#lib/types/index.ts';
-import type { DetectedImportFormat, ImportFormatList } from '#lib/types/import-mapping.ts';
+import type {
+	DetectedImportFormat,
+	ImportFormatChoices,
+	ImportFormatList
+} from '#lib/types/import-mapping.ts';
 import { expenseApi, type ExpenseImportResult } from '#lib/services/expense-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
@@ -14,6 +18,28 @@ import { DETECT_SAMPLE_LENGTH, parseCsvHeaders } from '#lib/utils/import-mapping
 import { serverMessage } from '#lib/utils/server-messages.ts';
 import { detectionOutcome } from './import-detection';
 import { buildImportMapping, type ManualColumns } from './import-mapping';
+
+const IMPORT_MAX_BYTES = 5_000_000;
+
+export const FILE_TOO_LARGE_MESSAGE =
+	'That file is over 5 MB, the most one import can take. Split it into smaller files and import each one.';
+
+function expenses(count: number): string {
+	return `${count} expense${count === 1 ? '' : 's'}`;
+}
+
+function announceImport(imported: number, duplicates: number): void {
+	if (imported === 0 && duplicates > 0) {
+		const were = duplicates === 1 ? 'was' : 'were';
+		appStore.addNotification({
+			type: 'info',
+			message: `Nothing new to import: ${expenses(duplicates)} ${were} already imported.`
+		});
+		return;
+	}
+	const skipped = duplicates > 0 ? `, skipped ${duplicates} already imported` : '';
+	appStore.showSuccess(`Imported ${expenses(imported)}${skipped}`);
+}
 
 export class ImportExpensesForm {
 	csvText = $state('');
@@ -39,8 +65,10 @@ export class ImportExpensesForm {
 	unmappedCategories = $state<string[]>([]);
 
 	readonly #getVehicles: () => Vehicle[];
+	#detectedText: string | null = null;
 	#detectFlow = 0;
 	#previewFlow = 0;
+	#previewInFlight: Promise<void> | null = null;
 
 	targetVehicle = $derived(this.#findTargetVehicle());
 	mapping = $derived(
@@ -73,6 +101,7 @@ export class ImportExpensesForm {
 	reset() {
 		this.#detectFlow++;
 		this.#previewFlow++;
+		this.#detectedText = null;
 		this.unrecognized = false;
 		this.csvText = '';
 		this.fileName = null;
@@ -102,6 +131,10 @@ export class ImportExpensesForm {
 	}
 
 	async loadFile(file: File) {
+		if (file.size > IMPORT_MAX_BYTES) {
+			appStore.addNotification({ type: 'error', message: FILE_TOO_LARGE_MESSAGE });
+			return;
+		}
 		const flow = ++this.#detectFlow;
 		this.#previewFlow++;
 		this.preview = null;
@@ -117,6 +150,10 @@ export class ImportExpensesForm {
 	}
 
 	async handlePasteBlur() {
+		if (this.csvText === this.#detectedText) {
+			if (!this.preview && !this.isPreviewing && !this.isDetecting) await this.runPreview();
+			return;
+		}
 		const flow = ++this.#detectFlow;
 		await this.#detect(flow);
 		if (flow === this.#detectFlow) await this.runPreview();
@@ -126,17 +163,33 @@ export class ImportExpensesForm {
 		return this.#detect(++this.#detectFlow);
 	}
 
-	runPreview() {
-		return this.#preview(++this.#previewFlow);
+	async runPreview() {
+		const flow = ++this.#previewFlow;
+		while (this.#previewInFlight) {
+			this.isPreviewing = true;
+			await this.#previewInFlight.catch(() => undefined);
+			if (flow !== this.#previewFlow) return;
+		}
+		const run = this.#preview(flow);
+		this.#previewInFlight = run;
+		try {
+			await run;
+		} finally {
+			if (this.#previewInFlight === run) this.#previewInFlight = null;
+		}
 	}
 
 	async #detect(flow: number) {
+		this.#detectedText = this.csvText;
 		this.#previewFlow++;
 		this.detectedPreset = null;
 		this.unrecognized = false;
 		this.targetVehicleId = '';
 		this.manualMapping = false;
 		this.manualColumns = {};
+		this.manualDateFormat = 'iso';
+		this.manualDistanceUnit = 'miles';
+		this.manualVolumeUnit = 'gallons_us';
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 		this.fileHeaders = [];
@@ -153,6 +206,7 @@ export class ImportExpensesForm {
 			if (flow !== this.#detectFlow) return;
 			this.detectedPreset = preset;
 			this.unrecognized = !preset;
+			if (preset?.defaults) this.#seedChoicesFromPreset(preset.defaults);
 			if (!preset && headers.length === 0) return;
 			const outcome = detectionOutcome(
 				headers,
@@ -169,6 +223,7 @@ export class ImportExpensesForm {
 			}
 		} catch {
 			if (flow !== this.#detectFlow) return;
+			this.#detectedText = null;
 			this.detectedPreset = null;
 		} finally {
 			if (flow === this.#detectFlow) this.isDetecting = false;
@@ -257,8 +312,7 @@ export class ImportExpensesForm {
 				false,
 				this.mapping ?? undefined
 			);
-			const imported = result.imported;
-			appStore.showSuccess(`Imported ${imported} expense${imported === 1 ? '' : 's'}`);
+			announceImport(result.imported, result.duplicates ?? 0);
 			onImported();
 			return true;
 		} catch (err) {
@@ -288,5 +342,11 @@ export class ImportExpensesForm {
 		const prefs = this.targetVehicle?.unitPreferences;
 		if (prefs?.distanceUnit) this.manualDistanceUnit = prefs.distanceUnit;
 		if (prefs?.volumeUnit) this.manualVolumeUnit = prefs.volumeUnit;
+	}
+
+	#seedChoicesFromPreset(defaults: ImportFormatChoices) {
+		if (defaults.dateFormat) this.manualDateFormat = defaults.dateFormat;
+		if (defaults.distanceUnit) this.manualDistanceUnit = defaults.distanceUnit;
+		if (defaults.volumeUnit) this.manualVolumeUnit = defaults.volumeUnit;
 	}
 }

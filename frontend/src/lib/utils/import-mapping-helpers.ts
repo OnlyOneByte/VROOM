@@ -1,5 +1,5 @@
 import type { ExpenseCategory, ImportColumnMapping, NativeImportField } from '#lib/types/index.ts';
-import type { DetectedImportFormat } from '#lib/types/import-mapping.ts';
+import type { DetectedImportFormat, ImportFormatChoices } from '#lib/types/import-mapping.ts';
 
 export const NATIVE_HEADERS = ['date', 'vehicle', 'category', 'amount'] as const;
 
@@ -107,13 +107,19 @@ function unitPriceRank(header: string): number {
 export function presetImportMapping(
 	format: DetectedImportFormat,
 	targetVehicle: string,
-	categoryRemap: Record<string, ExpenseCategory>
+	categoryRemap: Record<string, ExpenseCategory>,
+	choices: ImportFormatChoices = {}
 ): ImportColumnMapping {
+	const { defaults } = format;
 	return {
 		source: format.id,
 		columns: {},
 		targetVehicle,
-		dateFormat: 'iso',
+		dateFormat: (defaults?.dateFormat && choices.dateFormat) || 'iso',
+		...(defaults?.distanceUnit && choices.distanceUnit
+			? { distanceUnit: choices.distanceUnit }
+			: {}),
+		...(defaults?.volumeUnit && choices.volumeUnit ? { volumeUnit: choices.volumeUnit } : {}),
 		categoryMap: categoryRemap
 	};
 }

@@ -20,12 +20,19 @@ beforeEach(async () => {
 afterEach(() => ctx.close());
 
 async function listExpenses(): Promise<
-  Array<{ category: string; expenseAmount: number; mileage: number | null; volume: number | null }>
+  Array<{
+    category: string;
+    date: string;
+    expenseAmount: number;
+    mileage: number | null;
+    volume: number | null;
+  }>
 > {
   const res = await ctx.authed('GET', '/api/v1/expenses?limit=100');
   const body = await json<{
     data: Array<{
       category: string;
+      date: string;
       expenseAmount: number;
       mileage: number | null;
       volume: number | null;
@@ -260,6 +267,49 @@ describe('POST /import — fuel-tracker defaultCategory commits through the rout
   });
 });
 
+describe('POST /import — the date order and units picked for a preset file', () => {
+  const AMBIGUOUS_FUELLY_CSV = ['Date,Odometer,Fill Amount,Price', '04/03/2026,1000,10,40.00'].join(
+    '\n'
+  );
+  const importFuelly = (choices: Record<string, string>) =>
+    ctx.authed('POST', '/api/v1/expenses/import', {
+      csv: AMBIGUOUS_FUELLY_CSV,
+      mapping: {
+        source: 'fuelly',
+        columns: {},
+        targetVehicle: 'Daily Driver',
+        dateFormat: 'iso',
+        ...choices,
+      },
+    });
+
+  test('a picked day-first order and metric units win over the Fuelly defaults', async () => {
+    await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
+    const res = await importFuelly({
+      dateFormat: 'dmy',
+      distanceUnit: 'kilometers',
+      volumeUnit: 'liters',
+    });
+    const body = await json<ImportResponse>(res);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
+    const [row] = await listExpenses();
+    expect(row.date.slice(0, 10)).toBe('2026-03-04');
+    expect(row.mileage).toBe(621);
+    expect(row.volume).toBeCloseTo(2.6417, 3);
+  });
+
+  test('an ambiguous date with no picked order falls back to the Fuelly month-first default', async () => {
+    await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
+    const res = await importFuelly({});
+    expect(res.status).toBe(200);
+    const [row] = await listExpenses();
+    expect(row.date.slice(0, 10)).toBe('2026-04-03');
+    expect(row.mileage).toBe(1000);
+    expect(row.volume).toBe(10);
+  });
+});
+
 describe('POST /import — mapped files with a vehicle column and locale numbers', () => {
   test('a km/liter file with a vehicle column is converted into that vehicle units', async () => {
     await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
@@ -356,7 +406,7 @@ describe('POST /import/detect and a detected format through /import', () => {
     '"2024-01-05","45210","42.10","68.90"',
   ].join('\n');
 
-  test('detect reads the file sample and returns only the format id and label', async () => {
+  test('detect returns the format id and label, plus the choices a preset starts from', async () => {
     const detect = (sample: string) =>
       ctx.authed('POST', '/api/v1/expenses/import/detect', { sample });
 
@@ -364,7 +414,16 @@ describe('POST /import/detect and a detected format through /import', () => {
     expect(fuelio.data).toEqual({ id: 'fuelio', label: 'Fuelio' });
 
     const fuelly = await json<{ data: unknown }>(await detect('Date,Odometer,Fill Amount,Price'));
-    expect(fuelly.data).toEqual({ id: 'fuelly', label: 'Fuelly' });
+    expect(fuelly.data).toEqual({
+      id: 'fuelly',
+      label: 'Fuelly',
+      defaults: { dateFormat: 'mdy', distanceUnit: 'miles', volumeUnit: 'gallons_us' },
+    });
+
+    const dayFirst = await json<{ data: unknown }>(
+      await detect('Date,Odometer,Fill Amount,Price\n25/03/2026,1000,10,40')
+    );
+    expect(dayFirst.data).toMatchObject({ id: 'fuelly', defaults: { dateFormat: 'dmy' } });
 
     const unknown = await json<{ data: unknown }>(await detect('Date,Amount,Category,Vehicle'));
     expect(unknown.data).toBeNull();

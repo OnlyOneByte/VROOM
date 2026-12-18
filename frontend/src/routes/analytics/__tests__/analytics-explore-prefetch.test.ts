@@ -110,6 +110,23 @@ describe('the Explore query on page load', () => {
 		expect(mocks.query).toHaveBeenCalledTimes(1);
 	});
 
+	test('opening the page again asks the server again instead of reusing an earlier visit', async () => {
+		const { queryCache } = await import('#lib/components/analytics/explore/query-state.ts');
+		const first = render(Page);
+		await waitFor(() => expect(mocks.query).toHaveBeenCalledTimes(1));
+		const request = mocks.query.mock.calls[0]?.[0];
+		first.unmount();
+		queryCache.set(JSON.stringify(request), {} as never);
+
+		try {
+			render(Page);
+			await waitFor(() => expect(mocks.query).toHaveBeenCalledTimes(2));
+			expect(mocks.query.mock.calls[1]?.[0]).toEqual(request);
+		} finally {
+			queryCache.clear();
+		}
+	});
+
 	test('with no vehicles, the prefetch is cancelled once the summary says so', async () => {
 		render(Page);
 		await waitFor(() => expect(mocks.query).toHaveBeenCalledTimes(1));

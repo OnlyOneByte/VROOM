@@ -17,9 +17,11 @@
 		amortizationSchedule?: AmortizationEntry[];
 		mileageUsed?: number;
 		unitPreferences?: UnitPreferences;
+		currency?: string | undefined;
 	}
 
 	let {
+		currency,
 		financing,
 		totalInterestPaid,
 		totalPrincipalPaid,
@@ -70,8 +72,8 @@
 		if (isLoanWithApr) {
 			items.push({
 				label: 'Principal vs interest',
-				value: formatCurrency(totalPrincipalPaid),
-				subtitle: `+ ${formatCurrency(totalInterestPaid)} interest`,
+				value: formatCurrency(totalPrincipalPaid, currency),
+				subtitle: `+ ${formatCurrency(totalInterestPaid, currency)} interest`,
 				icon: TrendingUp,
 				iconColor: 'chart-1'
 			});
@@ -96,7 +98,7 @@
 		if (isLoanWithApr) {
 			items.push({
 				label: 'Total cost of loan',
-				value: formatCurrency(totalCostOfLoan),
+				value: formatCurrency(totalCostOfLoan, currency),
 				subtitle: `${interestPercentage}% over principal`,
 				icon: Banknote,
 				iconColor: 'chart-5'
@@ -106,7 +108,7 @@
 		if (financing.financingType === 'lease' && financing.residualValue) {
 			items.push({
 				label: 'Residual value (buyout)',
-				value: formatCurrency(financing.residualValue),
+				value: formatCurrency(financing.residualValue, currency),
 				subtitle: 'End-of-lease purchase option',
 				icon: DollarSign,
 				iconColor: 'chart-5'
@@ -120,8 +122,9 @@
 		) {
 			items.push({
 				label: 'Mileage overage',
-				value: excessMiles > 0 ? formatCurrency(overageCost) : formatCurrency(0),
-				subtitle: `${excessMiles > 0 ? `${formatNumber(excessMiles, 0)} ${distLabel} over` : 'Within limit'} · ${formatCurrency(financing.excessMileageFee)}/${distLabel}`,
+				value:
+					excessMiles > 0 ? formatCurrency(overageCost, currency) : formatCurrency(0, currency),
+				subtitle: `${excessMiles > 0 ? `${formatNumber(excessMiles, 0)} ${distLabel} over` : 'Within limit'} · ${formatCurrency(financing.excessMileageFee, currency)}/${distLabel}`,
 				icon: TriangleAlert,
 				iconColor: excessMiles > 0 ? 'destructive' : 'chart-2'
 			});

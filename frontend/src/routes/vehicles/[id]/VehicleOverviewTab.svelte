@@ -258,7 +258,12 @@
 {:else if firstExpense && !overviewCardsFailed}
 	{#if overviewCards}
 		{@const [, { default: RecentActivityCard }] = overviewCards}
-		<RecentActivityCard title="Recent expenses" expenses={recentExpenses} {onSeeAll} />
+		<RecentActivityCard
+			title="Recent expenses"
+			expenses={recentExpenses}
+			{onSeeAll}
+			currency={vehicle.ownerCurrency}
+		/>
 	{:else}
 		<div class="space-y-1 py-4" data-testid="first-expense-loading">
 			<Skeleton class="h-4 w-32" />
@@ -294,6 +299,7 @@
 		{onRetryDistance}
 		{distanceUnit}
 		name={vehicleDisplayName}
+		currency={vehicle.ownerCurrency}
 		logMileageHref={canLogMileage
 			? resolve(paramRoutes.vehicleOdometerNew, { id: vehicleId })
 			: undefined}
@@ -310,6 +316,7 @@
 		unitPreferences={vehicle?.unitPreferences}
 		vehicleType={vehicle?.vehicleType}
 		trend={fuelEfficiencyData}
+		currency={vehicle?.ownerCurrency}
 	>
 		{#snippet chart(average: number | null)}
 			{#await fuelChartLoading}
@@ -342,6 +349,7 @@
 				expenses={recentExpenses}
 				totalCount={recentSettled ? recentTotal + pending.saving.length : undefined}
 				{onSeeAll}
+				currency={vehicle.ownerCurrency}
 			/>
 		{/if}
 	{/if}
@@ -369,7 +377,13 @@
 
 	{#if vehicle.carShare?.enabled}
 		{#await driversCard.promise then { default: DriversCard }}
-			<DriversCard {vehicleId} {distanceUnit} from={lastMonth.from} to={lastMonth.to} />
+			<DriversCard
+				{vehicleId}
+				{distanceUnit}
+				from={lastMonth.from}
+				to={lastMonth.to}
+				currency={vehicle.ownerCurrency}
+			/>
 		{:catch}
 			<LoadErrorCard
 				compact
@@ -380,7 +394,12 @@
 			/>
 		{/await}
 		{#await balancesCard.promise then { default: BalancesCard }}
-			<BalancesCard {vehicleId} from={lastMonth.from} to={lastMonth.to} />
+			<BalancesCard
+				{vehicleId}
+				from={lastMonth.from}
+				to={lastMonth.to}
+				currency={vehicle.ownerCurrency}
+			/>
 		{:catch}
 			<LoadErrorCard
 				compact
@@ -415,7 +434,7 @@
 		class="rounded-xl border bg-card"
 	>
 		<CollapsibleTrigger
-			class="flex min-h-12 w-full items-center gap-2 rounded-xl px-4 text-left text-sm font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:px-6"
+			class="flex min-h-12 w-full items-center gap-2 rounded-xl px-4 text-left text-sm font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring sm:px-6"
 		>
 			<ChevronRight
 				class="h-4 w-4 shrink-0 transition-transform {detailsOpen ? 'rotate-90' : ''}"

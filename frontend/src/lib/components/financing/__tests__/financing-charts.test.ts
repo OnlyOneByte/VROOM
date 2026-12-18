@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import type { VehicleFinancing } from '#lib/types/index.ts';
 import type { LoanTimelineRow } from '#lib/utils/financing-calculations.ts';
 import { makeLease, makeLoan } from './financing-fixtures';
@@ -145,5 +145,29 @@ describe('FinancingCharts', () => {
 		mount(financing, timeline);
 		expect(screen.queryByText('Payment schedule')).toBeNull();
 		expect(captured.props).toBeNull();
+	});
+});
+
+describe('FinancingCharts currency', () => {
+	test("formats the value axis in the car owner's currency", () => {
+		render(FinancingCharts, {
+			props: { financing: makeLoan(), timeline: TIMELINE, currency: 'EUR' }
+		});
+		const props = captured.props as unknown as {
+			props: { yAxis: { format: (v: number) => string } };
+		};
+		expect(props.props.yAxis.format(1500)).toContain('€');
+		expect(props.props.yAxis.format(1500)).not.toContain('$');
+	});
+
+	test("lists each payment's values in the car owner's currency", async () => {
+		render(FinancingCharts, {
+			props: { financing: makeLoan(), timeline: TIMELINE, currency: 'EUR' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+		const table = screen.getByRole('table');
+		expect(table).toHaveTextContent('€1,000.00');
+		expect(table).toHaveTextContent('€30.00');
+		expect(table.textContent).not.toContain('$');
 	});
 });

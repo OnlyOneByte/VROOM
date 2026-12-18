@@ -2,7 +2,7 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { page } from '$app/state';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
@@ -10,7 +10,7 @@
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { CHART_READING_LIMIT, odometerHistoryApi } from '#lib/services/odometer-history-api.ts';
 	import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
-	import type { QueuedReadingChange } from '#lib/utils/sync/odometer-outbox.ts';
+	import type { QueuedReadingChange, ReadingBase } from '#lib/utils/sync/odometer-outbox.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import {
@@ -140,6 +140,8 @@
 
 	async function loadEntry() {
 		isLoadingEntry = true;
+		shownEdit = undefined;
+		queuedExtras = {};
 		loadError = null;
 		offlineLoad = false;
 		try {
@@ -150,6 +152,11 @@
 
 			if (!entry) {
 				loadError = 'Odometer entry not found';
+				return;
+			}
+			const queued = await queuedChange(entry.updatedAt);
+			if (typeof queued === 'string') {
+				loadError = queued;
 				return;
 			}
 
@@ -168,6 +175,15 @@
 			pointEdited = false;
 			fromDevice = false;
 			expectedUpdatedAt = entry.updatedAt;
+			seen = {
+				odometer: entry.odometer,
+				recordedAt: entry.recordedAt,
+				note: entry.note ?? null,
+				driverId: entry.driverId ?? null,
+				latE6: entry.latE6 ?? null,
+				lngE6: entry.lngE6 ?? null
+			};
+			if (queued) applyQueued(queued);
 			entryVersion = `${entry.id}@${entry.updatedAt}`;
 			entryLoaded();
 
@@ -185,6 +201,69 @@
 		}
 	}
 
+	async function queuedChange(version: string): Promise<QueuedReadingChange | string | undefined> {
+		const owner = authStore.user?.id;
+		if (!owner) return undefined;
+		const module = await (outbox ?? loadOutbox()).catch(() => null);
+		if (!module) return undefined;
+		const rows = await module.loadQueuedChanges(owner).catch(() => []);
+		const queued = rows.find(row => row.entryId === entryId);
+		if (queued?.kind === 'delete') return module.DELETE_QUEUED;
+		return queued?.expectedUpdatedAt === version ? queued : undefined;
+	}
+
+	let shownEdit: { owner: string; row: QueuedReadingChange } | undefined;
+	let queuedExtras: Partial<QueuedReadingChange> = {};
+	let seen: ReadingBase = {};
+
+	function forgetShownEdit(): void {
+		const edit = shownEdit;
+		if (!edit) return;
+		shownEdit = undefined;
+		void (outbox ?? loadOutbox())
+			.then(module =>
+				module.forgetQueuedReadingUpdates(edit.owner, entryId, edit.row.expectedUpdatedAt)
+			)
+			.catch(() => undefined);
+	}
+
+	async function versionSentFromHere(): Promise<string | undefined> {
+		const edit = shownEdit;
+		if (!edit) return undefined;
+		const module = await (outbox ?? loadOutbox()).catch(() => null);
+		const rows = await module?.loadQueuedChanges(edit.owner).catch(() => null);
+		if (!module || !rows || rows.some(row => row.entryId === entryId)) return undefined;
+		const entry = await odometerApi.getEntry(entryId).catch(() => null);
+		return entry && module.matchesEntry(edit.row, entry) ? entry.updatedAt : undefined;
+	}
+
+	function applyQueued(queued: QueuedReadingChange): void {
+		const owner = authStore.user?.id;
+		if (owner) shownEdit = { owner, row: queued };
+		seen = {
+			...seen,
+			...Object.fromEntries(
+				(['odometer', 'recordedAt', 'note', 'driverId', 'latE6', 'lngE6'] as const)
+					.filter(key => queued[key] !== undefined)
+					.map(key => [key, queued[key]])
+			)
+		};
+		queuedExtras = Object.fromEntries(
+			(['driverId', 'latE6', 'lngE6'] as const)
+				.filter(key => queued[key] !== undefined)
+				.map(key => [key, queued[key]])
+		);
+		odometer = String(queued.odometer);
+		date = toDateInputValue(queued.recordedAt);
+		note = queued.note ?? '';
+		if (queued.driverId !== undefined) driverId = queued.driverId;
+		if (queued.latE6 !== undefined)
+			point =
+				typeof queued.latE6 === 'number' && typeof queued.lngE6 === 'number'
+					? { latE6: queued.latE6, lngE6: queued.lngE6, accuracyM: null }
+					: null;
+	}
+
 	async function loadSavedCopy(): Promise<boolean> {
 		const rows = await odometerHistoryApi
 			.getHistory(vehicleId, { limit: CHART_READING_LIMIT, offset: 0 })
@@ -192,6 +271,11 @@
 			.catch(() => []);
 		const row = rows.find(r => r.source === 'manual' && r.sourceId === entryId);
 		if (!row?.updatedAt) return false;
+		const queued = await queuedChange(row.updatedAt);
+		if (typeof queued === 'string') {
+			loadError = queued;
+			return true;
+		}
 		saved = { odometer: row.odometer, recordedAt: row.recordedAt };
 		odometer = String(row.odometer);
 		date = toDateInputValue(row.recordedAt);
@@ -200,6 +284,8 @@
 		editsLocation = false;
 		fromDevice = true;
 		expectedUpdatedAt = row.updatedAt;
+		seen = { odometer: row.odometer, recordedAt: row.recordedAt, note: row.note ?? null };
+		if (queued) applyQueued(queued);
 		entryVersion = `${entryId}@${row.updatedAt}`;
 		deviceCopy = formValues();
 		entryLoaded();
@@ -215,6 +301,8 @@
 	): Promise<boolean | string> {
 		const owner = authStore.user?.id;
 		const base = saved;
+		const { latE6: _latE6, lngE6: _lngE6, ...seenOthers } = seen;
+		const started = clearedSinceFormOpened(owner, openedAt) ? seenOthers : seen;
 		return (
 			!!owner &&
 			!!base &&
@@ -225,6 +313,7 @@
 						entryId,
 						vehicleId,
 						expectedUpdatedAt,
+						base: started,
 						...base,
 						...changes
 					})
@@ -249,13 +338,16 @@
 		}
 
 		isSubmitting = true;
+		const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
+		const { latE6: _latE6, lngE6: _lngE6, ...queuedDriver } = queuedExtras;
 		const changes = {
 			odometer: Number(odometer),
 			recordedAt: dateOnlyToISO(date),
 			note: note || undefined,
-			...(driverId !== entryDriverId && { driverId }),
+			...(cleared ? queuedDriver : queuedExtras),
+			...((driverId !== entryDriverId || 'driverId' in queuedExtras) && { driverId }),
 			...(pointEdited &&
-				!clearedSinceFormOpened(authStore.user?.id, openedAt) && {
+				!cleared && {
 					latE6: point?.latE6 ?? null,
 					lngE6: point?.lngE6 ?? null
 				})
@@ -272,10 +364,20 @@
 		if (!onlineStatus.current) return refuseUnlessQueued(await saveOnDevice('update', changes));
 		try {
 			await odometerApi.update(entryId, { ...changes, expectedUpdatedAt });
+			forgetShownEdit();
 			return true;
 		} catch (e) {
 			if (classifySyncFailure(e) === 'transient') {
 				return refuseUnlessQueued(await saveOnDevice('update', changes));
+			}
+			const sent =
+				e instanceof ApiError && e.code === 'ODOMETER_CHANGED'
+					? await versionSentFromHere()
+					: undefined;
+			if (sent) {
+				shownEdit = undefined;
+				expectedUpdatedAt = sent;
+				return saveChanges(changes);
 			}
 			if (isOdometerOrderError(e)) fieldErrors = { odometer: userFacingErrorMessage(e) };
 			else submitError = `Couldn't update the reading. ${userFacingErrorMessage(e)}`;
@@ -297,6 +399,7 @@
 		if (!onlineStatus.current) return deleteOnDevice();
 		try {
 			await odometerApi.delete(entryId, expectedUpdatedAt);
+			forgetShownEdit();
 			return true;
 		} catch (e) {
 			if (classifySyncFailure(e) === 'transient') return deleteOnDevice();

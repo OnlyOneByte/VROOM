@@ -66,6 +66,13 @@ describe('Explore query in the URL', () => {
 		expect(parseExplore(url.searchParams).hide).toEqual(['misc', 'fuel']);
 	});
 
+	test('a hidden series with no key, such as Untagged, survives the URL', () => {
+		for (const hide of [[''], ['', 'fuel']]) {
+			const url = writeExplore(new URL('https://x.test/analytics'), { ...DEFAULT_EXPLORE, hide });
+			expect(parseExplore(url.searchParams).hide).toEqual(hide);
+		}
+	});
+
 	test('unknown values fall back, and a split the metric cannot take becomes none', () => {
 		expect(parseExplore(params('metric=speed&per=decade&split=colour'))).toEqual({
 			...DEFAULT_EXPLORE

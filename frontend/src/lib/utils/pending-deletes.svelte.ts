@@ -13,7 +13,6 @@ import {
 import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 import { expenseName } from '#lib/components/expenses/expense-delete-copy.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
-import { queueExpenseDelete } from '#lib/utils/offline-storage.ts';
 import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
 import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
@@ -64,7 +63,10 @@ function canQueueOffline(expense: Expense, error?: unknown): boolean {
 }
 
 async function queueOffline(key: string, expense: Expense): Promise<boolean> {
-	const queued = await queueExpenseDelete(syncedExpenseRef(expense));
+	const queued = await import('#lib/utils/offline-storage.ts').then(
+		({ queueExpenseDelete }) => queueExpenseDelete(syncedExpenseRef(expense)),
+		() => false
+	);
 	if (!queued) return false;
 	deletes.delete(key);
 	appStore.addNotification({ type: 'info', message: QUEUED_DELETE_MESSAGE });

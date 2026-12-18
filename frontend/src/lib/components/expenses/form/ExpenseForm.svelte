@@ -621,7 +621,7 @@
 			role="group"
 			aria-label="Photos & receipts"
 			tabindex="-1"
-			class="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+			class="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
 			{#await photoPreview.promise then { default: PendingPhotoPreview }}
 				<PendingPhotoPreview
@@ -856,6 +856,7 @@
 			<InsuranceManagedView
 				category={form.formData.category}
 				amount={form.formData.amount}
+				currency={form.amountCurrency}
 				date={form.formData.date}
 				description={form.formData.description}
 				tags={form.formData.tags}
@@ -1154,6 +1155,7 @@
 								onMileageChange={form.updateEfficiency}
 								quick={quickAdd}
 								distanceSinceLast={sinceLast}
+								currency={form.amountCurrency}
 							>
 								{#snippet odometer()}
 									{#if form.asksForMileage}
@@ -1199,7 +1201,7 @@
 					{:else}
 						<Collapsible bind:open={detailsOpen}>
 							<CollapsibleTrigger
-								class="flex min-h-12 w-full items-center justify-between gap-3 text-left font-medium outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 {quickAdd
+								class="flex min-h-12 w-full items-center justify-between gap-3 text-left font-medium outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring {quickAdd
 									? 'border-y px-0 hover:underline'
 									: 'rounded-md border bg-background px-3 text-sm hover:bg-muted'}"
 							>

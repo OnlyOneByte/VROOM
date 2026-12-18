@@ -6,6 +6,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { reminderApi } from '#lib/services/reminder-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import type { ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import ReminderForm from './ReminderForm.svelte';
@@ -21,11 +22,34 @@
 	let vehicles = $state<Vehicle[] | null>(null);
 	let reminder = $state<ReminderWithVehicles | null>(null);
 	let loadError = $state<string | null>(null);
+	let shownEdit = $state<{ owner: string } | undefined>(undefined);
 
 	onDestroy(cachedReads.show());
 
+	async function withQueuedEdit(
+		loaded: ReminderWithVehicles
+	): Promise<ReminderWithVehicles | string> {
+		const owner = authStore.user?.id;
+		if (!owner) return loaded;
+		const outbox = await import('#lib/utils/sync/reminder-outbox.ts').catch(() => null);
+		if (!outbox) return loaded;
+		const rows = await outbox.loadQueuedReminders(owner).catch(() => []);
+		const queued = rows.find(row => row.kind !== 'create' && row.reminderId === loaded.reminder.id);
+		if (!queued || queued.kind === 'create') return loaded;
+		if (queued.kind === 'delete') return outbox.DELETE_QUEUED;
+		if (queued.expectedUpdatedAt !== loaded.reminder.updatedAt) return loaded;
+		const { vehicleIds, timeZone: _timeZone, ...fields } = queued.payload;
+		shownEdit = { owner };
+		return {
+			...loaded,
+			reminder: { ...loaded.reminder, ...fields },
+			vehicleIds: vehicleIds ?? loaded.vehicleIds
+		};
+	}
+
 	async function load() {
 		loadError = null;
+		shownEdit = undefined;
 		try {
 			const [vehicleList, reminderList] = await Promise.all([
 				vehicleApi.getVehicles(),
@@ -37,7 +61,12 @@
 					loadError = 'This reminder no longer exists. It may have been deleted.';
 					return;
 				}
-				reminder = found;
+				const queued = await withQueuedEdit(found);
+				if (typeof queued === 'string') {
+					loadError = queued;
+					return;
+				}
+				reminder = queued;
 			}
 			vehicles = vehicleList;
 		} catch (error) {
@@ -66,5 +95,5 @@
 		</div>
 	</FormLayout>
 {:else}
-	<ReminderForm {reminder} {vehicles} {returnTo} {presetQuery} />
+	<ReminderForm {reminder} {vehicles} {returnTo} {presetQuery} {shownEdit} />
 {/if}

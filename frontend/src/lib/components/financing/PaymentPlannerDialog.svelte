@@ -42,16 +42,18 @@
 		open: boolean;
 		onPaymentAmountSaved: (_newAmount: number) => Promise<void>;
 		nextPayment?: NextPaymentBasis;
+		currency?: string | undefined;
 	}
 
 	let {
+		currency,
 		financing,
 		open = $bindable(false),
 		onPaymentAmountSaved,
 		nextPayment = {}
 	}: Props = $props();
 
-	const currencySymbol = $derived(getCurrencySymbol());
+	const currencySymbol = $derived(getCurrencySymbol(currency));
 
 	async function handleSave() {
 		isSaving = true;
@@ -113,11 +115,13 @@
 
 	$effect(() => {
 		if (open) {
-			inputValue = restoredInput ?? toAmountInput(financing.paymentAmount);
+			const stored = toAmountInput(financing.paymentAmount, currency);
+			const current = Number(stored);
+			inputValue = restoredInput ?? stored;
 			restoredInput = null;
-			savedAmount = financing.paymentAmount;
+			savedAmount = current;
 			saveError = '';
-			debouncedInput = financing.paymentAmount;
+			debouncedInput = current;
 		}
 	});
 
@@ -146,12 +150,15 @@
 				<Input
 					id="payment-input"
 					type="number"
-					step={amountStep()}
+					step={amountStep(currency)}
 					min="0"
 					bind:value={inputValue}
 				/>
 				<p class="text-xs text-muted-foreground">
-					Min: {formatCurrency(minimumPayment ?? 0)} · Current: {formatCurrency(savedAmount)}
+					Min: {formatCurrency(minimumPayment ?? 0, currency)} · Current: {formatCurrency(
+						savedAmount,
+						currency
+					)}
 				</p>
 			</div>
 
@@ -207,7 +214,7 @@
 					<div class="rounded-lg border bg-card p-3 text-center">
 						<DollarSign class="mx-auto mb-1 h-4 w-4 text-chart-3" />
 						<p class="text-sm font-semibold text-foreground">
-							{formatCurrency(impact.interestSaved)}
+							{formatCurrency(impact.interestSaved, currency)}
 						</p>
 						<p class="text-xs text-muted-foreground">Interest saved</p>
 						{#if delta}
@@ -219,10 +226,10 @@
 							>
 								{#if delta.direction === 'better'}
 									<ArrowUp class="inline h-3 w-3" />
-									+{formatCurrency(interestAbs)} vs current
+									+{formatCurrency(interestAbs, currency)} vs current
 								{:else}
 									<ArrowDown class="inline h-3 w-3" />
-									-{formatCurrency(interestAbs)} vs current
+									-{formatCurrency(interestAbs, currency)} vs current
 								{/if}
 							</p>
 						{/if}

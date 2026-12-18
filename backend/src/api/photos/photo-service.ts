@@ -221,9 +221,10 @@ export async function listPhotosForEntity(
   entityType: string,
   entityId: string,
   userId: string,
-  pagination: { limit: number; offset: number }
+  pagination: { limit: number; offset: number },
+  checkedOwnerId?: string
 ): Promise<PaginatedResult<Photo>> {
-  const ownerId = await validateEntityOwnership(entityType, entityId, userId);
+  const ownerId = checkedOwnerId ?? (await validateEntityOwnership(entityType, entityId, userId));
   return repos().photos.findByEntityPaginated(
     entityType,
     entityId,

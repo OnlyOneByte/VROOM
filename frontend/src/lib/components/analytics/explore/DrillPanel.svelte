@@ -208,7 +208,7 @@
 						<li class="flex items-center justify-between gap-3 p-2 pl-3">
 							<span class="flex min-w-0 items-center gap-2">
 								<span
-									class="h-2.5 w-2.5 shrink-0 rounded-full"
+									class="h-2.5 w-2.5 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 									style:background-color={part.color}
 									aria-hidden="true"
 								></span>

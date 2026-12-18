@@ -514,6 +514,15 @@ function replayFor(existing: Expense, vehicleId: string): Expense {
   return existing;
 }
 
+function isImportDuplicate(
+  clientId: string | null | undefined,
+  legacyClientId: string | undefined,
+  seen: ReadonlySet<string>,
+  stored: ReadonlySet<string>
+): boolean {
+  return (!!clientId && seen.has(clientId)) || (!!legacyClientId && stored.has(legacyClientId));
+}
+
 export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   constructor(db: AsyncAppDatabase) {
     super(db, expenses);
@@ -749,7 +758,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   }
 
   async importExpenses(
-    rows: NewExpense[],
+    rows: Array<NewExpense & { legacyClientId?: string }>,
     userId: string
   ): Promise<{ imported: number; duplicates: number }> {
     if (rows.length === 0) return { imported: 0, duplicates: 0 };
@@ -759,14 +768,15 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
           .select({ clientId: expenses.clientId })
           .from(expenses)
           .where(and(eq(expenses.userId, userId), isNotNull(expenses.clientId)));
-        const seenClientIds = new Set<string>();
+        const storedClientIds = new Set<string>();
         for (const row of present) {
-          if (row.clientId) seenClientIds.add(row.clientId);
+          if (row.clientId) storedClientIds.add(row.clientId);
         }
+        const seenClientIds = new Set(storedClientIds);
         let imported = 0;
         let duplicates = 0;
-        for (const row of rows) {
-          if (row.clientId && seenClientIds.has(row.clientId)) {
+        for (const { legacyClientId, ...row } of rows) {
+          if (isImportDuplicate(row.clientId, legacyClientId, seenClientIds, storedClientIds)) {
             duplicates += 1;
             continue;
           }

@@ -212,7 +212,7 @@
 					</Button>
 					<h3
 						id="vehicle-role-library"
-						class="w-fit rounded-sm text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+						class="w-fit rounded-sm text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 						tabindex="-1"
 						bind:this={libraryHeading}
 					>
@@ -245,7 +245,7 @@
 				<section aria-labelledby="member-roles">
 					<h3
 						id="member-roles"
-						class="mb-2 w-fit rounded-sm text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+						class="mb-2 w-fit rounded-sm text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 						tabindex="-1"
 						bind:this={rolesHeading}
 					>

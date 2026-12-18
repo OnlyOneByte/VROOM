@@ -524,6 +524,7 @@ export const CONFIG = {
     placeLookup: { windowMs: 15 * 60 * 1000, limit: 120, message: 'Too many place lookups' },
     receiptScansAtOnce: 2,
     heavyJobsAtOnce: 2,
+    importPreviewsAtOnce: 4,
   },
   backup: {
     maxFileSize: 50 * 1024 * 1024,

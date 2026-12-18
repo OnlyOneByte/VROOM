@@ -42,12 +42,7 @@ type Radar = FuelAdvancedResponse['vehicleRadar'][number];
 const car = (vehicleId: string, vehicleName: string, value: number | null): Radar => ({
 	vehicleId,
 	vehicleName,
-	fuelEfficiency: value == null ? null : 50,
-	fuelEfficiencyValue: value,
-	maintenanceCost: 0,
-	reliability: 0,
-	annualCost: 0,
-	mileage: 0
+	fuelEfficiencyValue: value
 });
 
 describe('fuel overview figures', () => {

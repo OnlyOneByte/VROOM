@@ -56,10 +56,12 @@ export function chartSummary(
 	type Pick = { row: ChartA11yRow; col: number; value: number };
 	let high: Pick | null = null;
 	let low: Pick | null = null;
+	let count = 0;
 	for (const row of rows) {
 		for (let col = 0; col < row.values.length; col++) {
 			const value = row.values[col];
 			if (value == null) continue;
+			count++;
 			if (!high || value > high.value) high = { row, col, value };
 			if (!low || value < low.value) low = { row, col, value };
 		}
@@ -74,11 +76,11 @@ export function chartSummary(
 		const who = columns.length > 1 ? `${column.label}, ` : '';
 		return `${who}${pick.row.label}, ${pick.row.cells[pick.col]}`;
 	};
-	if (high && low && high.value === low.value && rows.length > 1) {
+	if (high && low && high.value === low.value && count > 1) {
 		parts.push(`Every value: ${high.row.cells[high.col]}.`);
 	} else {
 		if (high) parts.push(`Highest: ${describe(high)}.`);
-		if (low && rows.length > 1) parts.push(`Lowest: ${describe(low)}.`);
+		if (low && count > 1) parts.push(`Lowest: ${describe(low)}.`);
 	}
 	return parts.join(' ');
 }

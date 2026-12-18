@@ -167,6 +167,7 @@
 					id="{domain}-name"
 					bind:value={formDisplayName}
 					placeholder={namePlaceholder}
+					maxlength={100}
 					required
 				/>
 			</div>

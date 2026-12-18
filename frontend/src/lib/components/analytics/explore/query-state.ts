@@ -1,4 +1,5 @@
 import { analyticsApi } from '#lib/services/analytics-api.ts';
+import { onSignOut } from '#lib/stores/auth.svelte.ts';
 import type {
 	AnalyticsQueryCompare,
 	AnalyticsQueryEnergy,
@@ -122,6 +123,8 @@ export function normalizeExplore(query: ExploreQuery): ExploreQuery {
 	return clear && next.hide.length > 0 ? { ...next, hide: [] } : next;
 }
 
+const NO_KEY = '~none';
+
 export function parseExplore(params: Pick<URLSearchParams, 'get'>): ExploreQuery {
 	return normalizeExplore({
 		metric: pick(params.get('metric'), EXPLORE_METRICS, DEFAULT_EXPLORE.metric),
@@ -135,6 +138,7 @@ export function parseExplore(params: Pick<URLSearchParams, 'get'>): ExploreQuery
 			.split(',')
 			.map(key => key.trim())
 			.filter(Boolean)
+			.map(key => (key === NO_KEY ? '' : key))
 	});
 }
 
@@ -142,7 +146,8 @@ export function writeExplore(url: { href: string }, query: ExploreQuery): URL {
 	const next = new URL(url.href);
 	for (const key of [...PARAMS, 'sel', 'seg']) next.searchParams.delete(key);
 	for (const key of PARAMS) {
-		const value = key === 'hide' ? query.hide.join(',') : query[key];
+		const value =
+			key === 'hide' ? query.hide.map(k => (k === '' ? NO_KEY : k)).join(',') : query[key];
 		const fallback = key === 'hide' ? '' : DEFAULT_EXPLORE[key];
 		if (value && value !== fallback) next.searchParams.set(key, value);
 	}
@@ -192,6 +197,11 @@ let prefetched: {
 	pending: Promise<AnalyticsQueryResponse>;
 	controller: AbortController;
 } | null = null;
+
+onSignOut(() => {
+	cancelPrefetch();
+	queryCache.clear();
+});
 
 export function prefetchExplore(params: ReturnType<typeof exploreRequest>): void {
 	const key = JSON.stringify(params);

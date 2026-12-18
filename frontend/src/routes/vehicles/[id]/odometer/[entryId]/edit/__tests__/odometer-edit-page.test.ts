@@ -72,7 +72,18 @@ vi.mock('#lib/services/odometer-history-api.ts', () => ({
 const queueReadingChange = vi.hoisted(() =>
 	vi.fn(async (..._args: unknown[]): Promise<boolean | string> => true)
 );
-vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({ queueReadingChange }));
+const loadQueuedChanges = vi.hoisted(() => vi.fn(async (_owner: string): Promise<unknown[]> => []));
+const forgetQueuedReadingUpdates = vi.hoisted(() =>
+	vi.fn(async (_owner: string, _entryId: string, _version?: string) => undefined)
+);
+vi.mock('#lib/utils/sync/odometer-outbox.ts', async importOriginal => ({
+	matchesEntry: (await importOriginal<typeof import('#lib/utils/sync/odometer-outbox.ts')>())
+		.matchesEntry,
+	queueReadingChange,
+	loadQueuedChanges,
+	forgetQueuedReadingUpdates,
+	DELETE_QUEUED: "This reading will be deleted when you're back online, so it can't be changed now."
+}));
 
 const photoMocks = vi.hoisted(() => ({
 	getPhotos: vi.fn<(entityType: string, entityId: string) => Promise<PaginatedResponse<Photo>>>(),
@@ -183,6 +194,7 @@ beforeEach(() => {
 	getHistory.mockRejectedValue(new NetworkError(new Error('Failed to fetch')));
 	photoMocks.getPhotos.mockResolvedValue(photoPage([]));
 	photoMocks.deletePhoto.mockResolvedValue();
+	loadQueuedChanges.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -330,6 +342,7 @@ describe('edit odometer reading saved on this device', () => {
 	afterEach(() => {
 		onlineStatus.current = true;
 		authStore.clearUser();
+		localStorage.clear();
 		vi.restoreAllMocks();
 	});
 
@@ -372,12 +385,13 @@ describe('edit odometer reading saved on this device', () => {
 			expectedUpdatedAt: historyRow.updatedAt,
 			odometer: 45500,
 			recordedAt: new Date(2026, 2, 15, 12).toISOString(),
-			note: 'Oil change visit'
+			note: 'Oil change visit',
+			base: { odometer: 45000, recordedAt: historyRow.recordedAt, note: 'Oil change visit' }
 		});
 		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
 	});
 
-	test('offline, a delete is queued with the reading it removes', async () => {
+	test('offline, a delete is queued with the reading it removes and what it showed', async () => {
 		await openOffline();
 		await confirmDelete();
 
@@ -388,7 +402,8 @@ describe('edit odometer reading saved on this device', () => {
 			vehicleId: 'v1',
 			expectedUpdatedAt: historyRow.updatedAt,
 			odometer: 45000,
-			recordedAt: historyRow.recordedAt
+			recordedAt: historyRow.recordedAt,
+			base: { odometer: 45000, recordedAt: historyRow.recordedAt, note: 'Oil change visit' }
 		});
 		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
 	});
@@ -476,6 +491,209 @@ describe('edit odometer reading saved on this device', () => {
 
 		expect(screen.getByText(reason)).toHaveAttribute('role', 'alert');
 		expect(goto).not.toHaveBeenCalled();
+	});
+
+	function queuedEdit(overrides: Record<string, unknown> = {}) {
+		return {
+			kind: 'update',
+			clientId: 'c1',
+			entryId: 'o1',
+			vehicleId: 'v1',
+			expectedUpdatedAt: historyRow.updatedAt,
+			odometer: 45500,
+			recordedAt: historyRow.recordedAt,
+			note: 'Oil change visit',
+			...overrides
+		};
+	}
+
+	test('offline, a second edit opens with the first edit applied and keeps it', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit()]);
+		await openOffline();
+
+		expect(loadQueuedChanges).toHaveBeenCalledWith('u1');
+		expect(odometerInput().value).toBe('45500');
+		await fireEvent.input(noteInput(), { target: { value: 'New tyres' } });
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalledWith(
+			'u1',
+			expect.objectContaining({ kind: 'update', odometer: 45500, note: 'New tyres' })
+		);
+	});
+
+	test('a queued save records the shown queued change as where the edit started', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit({ note: 'Sent' })]);
+		await openOffline();
+		await fireEvent.input(noteInput(), { target: { value: 'New tyres' } });
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalledWith(
+			'u1',
+			expect.objectContaining({
+				note: 'New tyres',
+				base: { odometer: 45500, recordedAt: historyRow.recordedAt, note: 'Sent' }
+			})
+		);
+	});
+
+	test('a save queued after a network failure records the loaded server copy as its start', async () => {
+		getEntry.mockResolvedValue(entry({ driverId: 'd1', latE6: 1, lngE6: 2 }));
+		update.mockRejectedValue(new TypeError('Failed to fetch'));
+		mount();
+		await settle();
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalledWith(
+			'u1',
+			expect.objectContaining({
+				base: {
+					odometer: 45000,
+					recordedAt: entry().recordedAt,
+					note: 'Oil change visit',
+					driverId: 'd1',
+					latE6: 1,
+					lngE6: 2
+				}
+			})
+		);
+	});
+
+	test('a queued save leaves out the starting location once locations were cleared', async () => {
+		getEntry.mockResolvedValue(entry({ latE6: 1, lngE6: 2 }));
+		update.mockRejectedValue(new TypeError('Failed to fetch'));
+		mount();
+		await settle();
+		markLocationsCleared('u1', false);
+		await save();
+
+		const queued = queueReadingChange.mock.calls[0]?.[1] as { base: object };
+		expect(queued.base).toMatchObject({ odometer: 45000 });
+		expect(queued.base).not.toHaveProperty('latE6');
+		expect(queued.base).not.toHaveProperty('lngE6');
+	});
+
+	test('a change queued against the loaded server copy is shown over it', async () => {
+		loadQueuedChanges.mockResolvedValue([
+			queuedEdit({ expectedUpdatedAt: SAVED, note: undefined })
+		]);
+		mount();
+		await settle();
+
+		expect(odometerInput().value).toBe('45500');
+		expect(noteInput().value).toBe('');
+	});
+
+	test('online, saving over a shown queued change sends its fields and drops it', async () => {
+		loadQueuedChanges.mockResolvedValue([
+			queuedEdit({ expectedUpdatedAt: SAVED, latE6: 1, lngE6: 2 })
+		]);
+		mount();
+		await settle();
+		await save();
+
+		expect(update).toHaveBeenCalledWith(
+			'o1',
+			expect.objectContaining({
+				odometer: 45500,
+				latE6: 1,
+				lngE6: 2,
+				expectedUpdatedAt: SAVED
+			})
+		);
+		expect(forgetQueuedReadingUpdates).toHaveBeenCalledWith('u1', 'o1', SAVED);
+		expect(queueReadingChange).not.toHaveBeenCalled();
+	});
+
+	test('online, deleting a reading with a shown queued change drops the change', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit({ expectedUpdatedAt: SAVED })]);
+		mount();
+		await settle();
+		await confirmDelete();
+
+		expect(deleteEntry).toHaveBeenCalledWith('o1', SAVED);
+		expect(forgetQueuedReadingUpdates).toHaveBeenCalledWith('u1', 'o1', SAVED);
+	});
+
+	test('a save that fails online is queued without dropping the shown change', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit({ expectedUpdatedAt: SAVED })]);
+		update.mockRejectedValue(new TypeError('Failed to fetch'));
+		mount();
+		await settle();
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalled();
+		expect(forgetQueuedReadingUpdates).not.toHaveBeenCalled();
+	});
+
+	test('a shown change this device already sent is saved over without a false conflict', async () => {
+		loadQueuedChanges
+			.mockResolvedValueOnce([queuedEdit({ expectedUpdatedAt: SAVED })])
+			.mockResolvedValue([]);
+		mount();
+		await settle();
+		update.mockRejectedValueOnce(new ApiError('changed', 409, undefined, 'ODOMETER_CHANGED'));
+		getEntry.mockResolvedValue(entry({ odometer: 45500, updatedAt: 'sent-version' }));
+		await fireEvent.input(noteInput(), { target: { value: 'New tyres' } });
+		await save();
+
+		expect(update).toHaveBeenCalledTimes(2);
+		expect(update).toHaveBeenLastCalledWith(
+			'o1',
+			expect.objectContaining({ note: 'New tyres', expectedUpdatedAt: 'sent-version' })
+		);
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('a shown change overtaken by another device still reports the conflict', async () => {
+		loadQueuedChanges
+			.mockResolvedValueOnce([queuedEdit({ expectedUpdatedAt: SAVED })])
+			.mockResolvedValue([]);
+		mount();
+		await settle();
+		update.mockRejectedValueOnce(new ApiError('changed', 409, undefined, 'ODOMETER_CHANGED'));
+		getEntry.mockResolvedValue(entry({ odometer: 46000, updatedAt: 'other-device' }));
+		await save();
+
+		expect(update).toHaveBeenCalledTimes(1);
+		expect(screen.getByText(/Couldn't update the reading/)).toBeVisible();
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('a queued location is not sent once locations were cleared after the form opened', async () => {
+		loadQueuedChanges.mockResolvedValue([
+			queuedEdit({ expectedUpdatedAt: SAVED, driverId: null, latE6: 1, lngE6: 2 })
+		]);
+		mount();
+		await settle();
+		markLocationsCleared('u1', false);
+		await save();
+
+		const sent = update.mock.calls[0]?.[1];
+		expect(sent).toMatchObject({ odometer: 45500, driverId: null });
+		expect(sent).not.toHaveProperty('latE6');
+		expect(sent).not.toHaveProperty('lngE6');
+	});
+
+	test('a change queued against an older copy is not shown over a newer one', async () => {
+		loadQueuedChanges.mockResolvedValue([
+			queuedEdit({ expectedUpdatedAt: '2026-01-01T00:00:00.000Z' })
+		]);
+		await openOffline();
+
+		expect(odometerInput().value).toBe('45000');
+	});
+
+	test('a reading waiting to be deleted opens as not editable', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit({ kind: 'delete' })]);
+		await openOffline();
+
+		expect(
+			screen.getByText(
+				"This reading will be deleted when you're back online, so it can't be changed now."
+			)
+		).toBeVisible();
+		expect(screen.queryByLabelText('Odometer reading')).toBeNull();
 	});
 
 	test('an untouched copy from the device reloads from the server on reconnect', async () => {

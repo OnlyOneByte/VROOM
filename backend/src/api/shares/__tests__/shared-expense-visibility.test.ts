@@ -116,16 +116,28 @@ describe('expenses of a shared car follow the share settings everywhere', () => 
 });
 
 describe('other views of a shared car follow the same settings', () => {
-  test('the fuel-advanced cost breakdown leaves out what the share hides', async () => {
-    const res = await viewer.request(
-      'GET',
-      `/api/v1/analytics/fuel-advanced?vehicleId=${CAR}&startDate=1704067200&endDate=1735603200`
-    );
-    expect(res.status).toBe(200);
-    const body = await json<DataEnvelope<{ monthlyCostHeatmap: Record<string, unknown>[] }>>(res);
-    const months = body.data.monthlyCostHeatmap;
-    expect(months.some((row) => row.maintenance === 80)).toBe(true);
-    expect(months.every((row) => !row.financial)).toBe(true);
+  test('the fuel-advanced view leaves out what the share hides', async () => {
+    await expense('sev-covered', 'maintenance', 12000, 'Covered repair', 'insurance_term');
+    const path = `/api/v1/analytics/fuel-advanced?vehicleId=${CAR}&startDate=1704067200&endDate=1735603200`;
+    const timeline = async (request: RequestFn) => {
+      const res = await request('GET', path);
+      expect(res.status).toBe(200);
+      const raw = await res.text();
+      const body = JSON.parse(raw) as DataEnvelope<{ maintenanceTimeline: unknown[] }>;
+      return { text: raw.toLowerCase(), entries: body.data.maintenanceTimeline };
+    };
+
+    const owner = await timeline(ctx.authed);
+    expect(owner.entries).toHaveLength(2);
+    expect(owner.text).toContain('oil change');
+    expect(owner.text).toContain('covered repair');
+
+    const shared = await timeline(viewer.request);
+    expect(shared.entries).toHaveLength(1);
+    expect(shared.text).toContain('oil change');
+    for (const hidden of ['covered repair', 'paperwork fee', 'loan payment']) {
+      expect(shared.text).not.toContain(hidden);
+    }
   });
 
   test("a reminder's expenses leave out what the share hides", async () => {

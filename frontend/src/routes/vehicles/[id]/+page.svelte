@@ -60,11 +60,12 @@
 		ReminderWithVehicles
 	} from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
+	import { twelveMonthWindowStart } from '#lib/utils/fuel-economy.ts';
 	import { focusInView, focusMainHeading } from '#lib/utils/focus.ts';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
-	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
+	import { loadCachedVehicles } from '#lib/utils/offline-owner.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { PageData } from './$types';
 	import VehicleOverviewTab, {
@@ -394,6 +395,11 @@
 		showingCachedVehicle = false;
 	}
 
+	function onVehicleUpdated(updated: Vehicle) {
+		vehicleShown = ++vehicleFetches;
+		if (vehicle) vehicle = { ...vehicle, ...updated };
+	}
+
 	async function loadVehicle() {
 		vehicleLoadError = null;
 		const before = vehicleFetches;
@@ -459,7 +465,10 @@
 			}
 		);
 		try {
-			const result = await analyticsApi.getFuelEfficiency({ vehicleId });
+			const result = await analyticsApi.getFuelEfficiency({
+				vehicleId,
+				since: twelveMonthWindowStart()
+			});
 			if (isCurrent()) fuelEfficiencyPoints = result.fuelEfficiencyTrend;
 		} catch (error) {
 			if (isCurrent())
@@ -600,19 +609,22 @@
 
 {#if isLoading}
 	<div class="space-y-6" data-testid="vehicle-page-skeleton">
-		<div class="flex items-center gap-3">
-			<Skeleton class="h-10 w-10 shrink-0 rounded-md" />
-			<div class="min-w-0">
-				<div class="flex h-9 flex-col justify-center gap-1 lg:h-12 max-sm:short:h-[4.5rem]">
-					<Skeleton class="h-8 w-48" />
-					<Skeleton class="hidden h-8 w-24 max-sm:short:block" />
-				</div>
-				<div class="mt-1 flex h-12 flex-col justify-center gap-2 sm:h-6 max-sm:short:hidden">
-					<Skeleton class="h-4 w-44" />
-					<Skeleton class="h-4 w-28 sm:hidden" />
-				</div>
-			</div>
-		</div>
+		<PageHeader variant="display" title="Loading vehicle">
+			{#snippet back()}
+				<Button
+					variant="outline"
+					size="icon-lg"
+					class="shrink-0"
+					aria-label="Back to garage"
+					href={resolve(routes.vehicles)}
+				>
+					<ArrowLeft class="h-4 w-4" />
+				</Button>
+			{/snippet}
+			{#snippet description()}
+				<span class="block min-h-12 sm:min-h-6" aria-hidden="true"></span>
+			{/snippet}
+		</PageHeader>
 		<Skeleton class="mb-8 h-[2.875rem] w-full sm:h-9" />
 		<CostPerMileHero
 			summary={null}
@@ -830,7 +842,7 @@
 				role="note"
 				id={ARCHIVED_NOTICE_ID}
 				tabindex={-1}
-				class="outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 				data-testid="vehicle-archived-notice"
 			>
 				<Archive class="h-4 w-4" />
@@ -929,10 +941,7 @@
 						onRetryDistance={loadVehicleStats}
 						onSeeAll={seeAllExpenses}
 						onUpload={openUpload}
-						onVehicleUpdated={updated => {
-							vehicleShown = ++vehicleFetches;
-							if (vehicle) vehicle = { ...vehicle, ...updated };
-						}}
+						{onVehicleUpdated}
 					/>
 				</TabsContent>
 
@@ -982,7 +991,7 @@
 						{#await loadInsuranceTab()}
 							{@render tabLoading()}
 						{:then { default: InsuranceTab }}
-							<InsuranceTab {vehicleId} readOnly={!isOwner} />
+							<InsuranceTab {vehicleId} readOnly={!isOwner} currency={vehicle.ownerCurrency} />
 						{:catch}
 							{@render tabLoadError()}
 						{/await}
@@ -1032,6 +1041,7 @@
 								{vehicleId}
 								isOwner={canOnVehicle(vehicle, 'vehicle.financing.write')}
 								{vehicleStatsData}
+								{onVehicleUpdated}
 							/>
 						{:catch}
 							{@render tabLoadError()}

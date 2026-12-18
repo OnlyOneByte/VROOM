@@ -488,7 +488,7 @@
 						<button
 							type="button"
 							aria-pressed={selected}
-							class="inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none
+							class="inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium transition-colors focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none
 								{selected
 								? 'border-foreground bg-foreground text-background'
 								: 'cursor-pointer border-border-strong bg-surface text-foreground hover:bg-sunk'}"

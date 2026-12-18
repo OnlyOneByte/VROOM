@@ -1,7 +1,11 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
+	calculateExtraPaymentImpact,
 	calculateMinimumPayment,
+	calculateNextPaymentDate,
+	calculatePayoffDate,
 	loanPayment,
+	loanTimeline,
 	payoffToday
 } from '#lib/utils/financing-calculations.ts';
 import { validateFinancingFields } from '#lib/components/vehicles/form/vehicle-form-validation.ts';
@@ -107,5 +111,83 @@ describe('daily interest form validation', () => {
 
 	test('monthly loans need no first payment date', () => {
 		expect(validateFinancingFields({ ...form, interestMethod: 'monthly' }, 'finance')).toEqual({});
+	});
+});
+
+describe('daily interest due dates follow the first payment date', () => {
+	const loan = makeLoan({
+		interestMethod: 'daily_simple',
+		startDate: '2026-11-01T12:00:00',
+		firstPaymentDate: '2027-01-15T12:00:00',
+		paymentDayOfMonth: 1,
+		computedBalance: 20_000,
+		paymentAmount: 400
+	});
+	const day = (d: Date | null | undefined) => d?.toDateString();
+
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-12-17T12:00:00'));
+	});
+	afterEach(() => vi.useRealTimers());
+
+	test('the next payment is the first payment date, not a month after funding', () => {
+		expect(day(calculateNextPaymentDate(loan))).toBe(day(new Date(2027, 0, 15)));
+	});
+
+	test('the projected schedule starts on the first payment date and keeps its day', () => {
+		const rows = loanTimeline(loan, []).rows;
+		expect(day(rows[0]?.date)).toBe(day(new Date(2027, 0, 15)));
+		expect(day(rows[1]?.date)).toBe(day(new Date(2027, 1, 15)));
+	});
+
+	test('a loan past its first payment date counts on from it', () => {
+		vi.setSystemTime(new Date('2027-03-20T12:00:00'));
+		expect(day(calculateNextPaymentDate(loan, new Date(2027, 1, 15)))).toBe(
+			day(new Date(2027, 2, 15))
+		);
+	});
+
+	test('the payoff date is the last payment of the schedule, on the first payment day', () => {
+		const payoff = calculatePayoffDate(loan);
+		const { rows, payoffDate } = loanTimeline(loan, []);
+		expect(payoff.getDate()).toBe(15);
+		expect(day(payoff)).toBe(day(rows.at(-1)?.date));
+		expect(day(payoffDate)).toBe(day(payoff));
+	});
+
+	test('a first payment on the 31st lands on each month’s last day when shorter', () => {
+		const late = { ...loan, firstPaymentDate: '2027-01-31T12:00:00' };
+		const rows = loanTimeline(late, []).rows;
+		expect(rows.slice(0, 4).map(row => day(row.date))).toEqual(
+			[
+				new Date(2027, 0, 31),
+				new Date(2027, 1, 28),
+				new Date(2027, 2, 31),
+				new Date(2027, 3, 30)
+			].map(day)
+		);
+		const payoff = calculatePayoffDate(late);
+		const lastOfMonth = new Date(payoff.getFullYear(), payoff.getMonth() + 1, 0).getDate();
+		expect(payoff.getDate()).toBe(lastOfMonth);
+		expect(day(payoff)).toBe(day(rows.at(-1)?.date));
+	});
+
+	test('an extra payment saves the interest the daily schedule charges, and ends on its last row', () => {
+		const faster = { ...loan, paymentAmount: 500 };
+		const impact = calculateExtraPaymentImpact(loan, 100);
+		const now = loanTimeline(loan, []);
+		const then = loanTimeline(faster, []);
+		const saved = (now.totalInterest ?? 0) - (then.totalInterest ?? 0);
+
+		expect(impact.interestSaved).toBeCloseTo(saved, 2);
+		expect(impact.totalSavings).toBe(impact.interestSaved);
+		expect(day(impact.newPayoffDate)).toBe(day(then.rows.at(-1)?.date));
+		expect(impact.monthsSaved).toBe(now.rows.length - then.rows.length);
+	});
+
+	test('monthly-interest loans keep counting from funding on the payment day', () => {
+		const monthly = { ...loan, interestMethod: 'monthly' as const };
+		expect(day(calculateNextPaymentDate(monthly))).toBe(day(new Date(2026, 11, 1)));
 	});
 });

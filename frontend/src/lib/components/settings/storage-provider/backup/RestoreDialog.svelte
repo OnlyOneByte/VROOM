@@ -260,6 +260,7 @@
 			mergePreview = result.merge ?? null;
 			step = 3;
 		} catch (err) {
+			input.value = '';
 			if (stillChosen()) error = `Couldn't preview the file. ${userFacingErrorMessage(err)}`;
 		} finally {
 			if (stillChosen()) isProcessing = false;
@@ -511,7 +512,7 @@
 				<div class="grid gap-3">
 					<button
 						type="button"
-						class="flex items-center gap-3 rounded-(--r-lg) border bg-surface p-4 text-left outline-none transition-colors hover:bg-sunk focus-visible:ring-[3px] focus-visible:ring-ring/50"
+						class="flex items-center gap-3 rounded-(--r-lg) border bg-surface p-4 text-left outline-none transition-colors hover:bg-sunk focus-visible:ring-[3px] focus-visible:ring-ring"
 						onclick={() => {
 							flowType = 'file';
 							step = 2;
@@ -532,7 +533,7 @@
 					{#if hasProviderOptions}
 						<button
 							type="button"
-							class="flex items-center gap-3 rounded-(--r-lg) border bg-surface p-4 text-left outline-none transition-colors hover:bg-sunk focus-visible:ring-[3px] focus-visible:ring-ring/50"
+							class="flex items-center gap-3 rounded-(--r-lg) border bg-surface p-4 text-left outline-none transition-colors hover:bg-sunk focus-visible:ring-[3px] focus-visible:ring-ring"
 							onclick={handleProviderFlow}
 						>
 							<div

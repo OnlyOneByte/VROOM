@@ -52,7 +52,8 @@
 				You pay <strong class="text-foreground">
 					{formatCurrency(financing.summary.totalMonthlyPayments)} a month
 				</strong>
-				on {kind}, with <strong class="text-foreground">
+				on {kind}, with
+				<strong class="text-foreground">
 					{whole(financing.summary.remainingBalance)}
 				</strong> left.
 			{/if}
@@ -65,7 +66,7 @@
 						<div class="min-w-0">
 							<a
 								href={resolve(paramRoutes.vehicle, { id: v.vehicleId })}
-								class="block rounded-sm font-semibold break-words text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+								class="block rounded-sm font-semibold break-words text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 							>
 								{v.vehicleName}
 							</a>

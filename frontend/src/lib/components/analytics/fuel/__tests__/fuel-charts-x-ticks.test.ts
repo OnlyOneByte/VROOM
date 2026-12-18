@@ -61,14 +61,7 @@ describe('FuelCharts monthly x-axis', () => {
 	test('a year of monthly data gets at most 6 x-axis ticks on every monthly chart', () => {
 		charts.length = 0;
 		render(FuelCharts, { props: { fuelStats, group: 'primary' } });
-		render(FuelCharts, { props: { fuelStats, group: 'comparisons' } });
-		const monthly = [
-			'Fuel efficiency',
-			'Fuel bought',
-			'Fill-up cost by vehicle',
-			'Cost/mi',
-			'Total odometer'
-		];
+		const monthly = ['Fuel efficiency', 'Fuel bought', 'Fill-up cost by vehicle'];
 		for (const title of monthly) {
 			const chart = charts.find(c => c.title === title);
 			expect(chart?.xAxisProps?.ticks, title).toBe(6);

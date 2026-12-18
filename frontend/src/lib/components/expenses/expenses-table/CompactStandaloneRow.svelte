@@ -96,7 +96,7 @@
 		{/if}
 	</div>
 	<span class="self-center whitespace-nowrap font-semibold tabular-nums text-foreground">
-		{formatCurrency(expense.amount)}
+		{formatCurrency(expense.amount, vehicle?.ownerCurrency)}
 	</span>
 {/snippet}
 
@@ -128,7 +128,7 @@
 				{canWrite}
 				entryId={expense.id}
 				{returnTo}
-				label="{formatCurrency(expense.amount)} {heading.title}"
+				label="{formatCurrency(expense.amount, vehicle?.ownerCurrency)} {heading.title}"
 			/>
 		</div>
 	{/if}

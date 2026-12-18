@@ -112,7 +112,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 	state.isSubmitting = true;
 
 	const expenseData = buildExpenseData(state.formData, {
-		currency: state.currencyUnit,
+		currency: state.moneyCurrency,
 		sourceType: state.sourceType,
 		sourceId: state.sourceId,
 		cleared: clearedSinceFormOpened(authStore.user?.id, state.openedAt)

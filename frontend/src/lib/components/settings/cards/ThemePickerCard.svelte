@@ -32,7 +32,7 @@
 					type="button"
 					aria-pressed={selected}
 					class={cn(
-						'flex min-h-10 flex-col gap-2 rounded-(--r-md) border bg-surface p-2.5 text-left outline-none transition-colors hover:bg-sunk focus-visible:ring-[3px] focus-visible:ring-ring/50',
+						'flex min-h-10 flex-col gap-2 rounded-(--r-md) border bg-surface p-2.5 text-left outline-none transition-colors hover:bg-sunk focus-visible:ring-[3px] focus-visible:ring-ring',
 						selected && 'border-foreground shadow-[inset_0_0_0_1px_var(--foreground)]'
 					)}
 					onclick={() => themeStore.setTheme(theme.id)}

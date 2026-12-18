@@ -19,7 +19,7 @@ const updateCachedVehicle = vi.fn();
 const removeCachedVehicle = vi.fn();
 const addCachedVehicle = vi.fn();
 const loadCachedVehicles = vi.fn((): unknown[] => []);
-vi.mock('#lib/utils/offline-storage.ts', () => ({
+vi.mock('#lib/utils/offline-owner.ts', () => ({
 	addCachedVehicle,
 	cacheVehicles,
 	currentOfflineQueueOwner,

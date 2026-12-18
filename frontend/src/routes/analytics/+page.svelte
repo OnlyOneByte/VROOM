@@ -38,6 +38,7 @@
 		exploreRequest,
 		parseExplore,
 		prefetchExplore,
+		queryCache,
 		writeExplore,
 		type ExploreQuery
 	} from '#lib/components/analytics/explore/query-state.ts';
@@ -62,6 +63,12 @@
 
 	function setTab(tab: string) {
 		void replaceQuery({ tab: tab === 'explore' ? null : tab }, page.url);
+	}
+
+	async function compareCars() {
+		await replaceQuery({ tab: 'cross-vehicle' }, page.url);
+		await tick();
+		document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
 	}
 	let vehicles = $state<Vehicle[]>([]);
 	let vehiclesLoaded = $state(false);
@@ -232,6 +239,7 @@
 	let fuelAdvanced = $derived(summary?.fuelAdvanced ?? null);
 
 	onMount(() => {
+		queryCache.clear();
 		prefetchExplore(exploreRequest(explore, dateRange, vehicleIds));
 		void loadVehicles();
 		void loadOwnExpenseCount();
@@ -413,6 +421,7 @@
 											{dateRange}
 											{vehicleIds}
 											{vehicleColors}
+											cars={vehicleOptions}
 											filterLabel={filtered ? filterLabel : undefined}
 											onClearFilters={filtered ? clearFilters : undefined}
 											onApplyInsight={applyInsight}
@@ -446,6 +455,7 @@
 										{vehicleIds}
 										filterLabel={filtered ? filterLabel : undefined}
 										onClearFilters={filtered ? clearFilters : undefined}
+										onCompareCars={compareCars}
 									/>
 								{:catch}
 									{@render tabLoadError('Fuel & charging')}

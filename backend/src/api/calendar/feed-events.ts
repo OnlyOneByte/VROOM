@@ -206,33 +206,37 @@ function addMonths(start: Date, months: number, day: number): Date {
   return new Date(Date.UTC(year, month, Math.min(day, lastDay), 12));
 }
 
-export function paymentDates(
-  loan: {
-    startDate: Date;
-    termMonths: number;
-    paymentFrequency: string;
-    paymentDayOfMonth: number | null;
-    endDate: Date | null;
-  },
-  from: Date,
-  to: Date
-): Date[] {
-  const last =
-    loan.endDate ??
-    addMonths(
-      loan.startDate,
-      loan.termMonths,
-      loan.paymentFrequency === 'monthly'
-        ? (loan.paymentDayOfMonth ?? loan.startDate.getUTCDate())
-        : loan.startDate.getUTCDate()
-    );
+interface LoanSchedule {
+  startDate: Date;
+  termMonths: number;
+  paymentFrequency: string;
+  paymentDayOfMonth: number | null;
+  endDate: Date | null;
+  interestMethod?: string;
+  firstPaymentDate?: Date | null;
+}
+
+function monthlyAnchor(loan: LoanSchedule): { anchor: Date; day: number } {
+  const first = loan.interestMethod === 'daily_simple' ? loan.firstPaymentDate : null;
+  if (first) return { anchor: addMonths(first, -1, first.getUTCDate()), day: first.getUTCDate() };
+  return {
+    anchor: loan.startDate,
+    day: loan.paymentDayOfMonth ?? loan.startDate.getUTCDate(),
+  };
+}
+
+export function paymentDates(loan: LoanSchedule, from: Date, to: Date): Date[] {
+  const { anchor, day } =
+    loan.paymentFrequency === 'monthly'
+      ? monthlyAnchor(loan)
+      : { anchor: loan.startDate, day: loan.startDate.getUTCDate() };
+  const last = loan.endDate ?? addMonths(anchor, loan.termMonths, day);
   const dates: Date[] = [];
   const push = (d: Date) => {
     if (d >= from && d <= to && d <= last) dates.push(d);
   };
   if (loan.paymentFrequency === 'monthly') {
-    const day = loan.paymentDayOfMonth ?? loan.startDate.getUTCDate();
-    for (let m = 1; m <= loan.termMonths; m++) push(addMonths(loan.startDate, m, day));
+    for (let m = 1; m <= loan.termMonths; m++) push(addMonths(anchor, m, day));
   } else if (loan.paymentFrequency === 'weekly' || loan.paymentFrequency === 'bi-weekly') {
     const step = (loan.paymentFrequency === 'weekly' ? 7 : 14) * DAY_MS;
     const first = loan.startDate.getTime() + step;
@@ -262,6 +266,7 @@ async function loanEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
         ...loan,
         startDate: utcNoon(ctx.day(loan.startDate)),
         endDate: loan.endDate ? utcNoon(ctx.day(loan.endDate)) : null,
+        firstPaymentDate: loan.firstPaymentDate ? utcNoon(ctx.day(loan.firstPaymentDate)) : null,
       },
       ctx.today,
       ctx.horizon

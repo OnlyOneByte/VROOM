@@ -122,6 +122,7 @@
 	}
 
 	function handleBackupNowClick() {
+		void loadProviders();
 		backupDialog ??=
 			import('#lib/components/settings/storage-provider/backup/BackupDialog.svelte').catch(
 				error => {
@@ -219,6 +220,7 @@
 	}
 
 	function handleRestoreClick() {
+		void loadProviders();
 		restoreDialog ??=
 			import('#lib/components/settings/storage-provider/backup/RestoreDialog.svelte').catch(
 				error => {

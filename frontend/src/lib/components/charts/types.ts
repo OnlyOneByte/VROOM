@@ -20,5 +20,8 @@ export interface ChartAnnotations {
 	markers?: ChartMarker[];
 	density?: ChartDensity[];
 	note?: string;
+	markerKey?: string;
+	densityKey?: string;
+	densityHint?: string;
 	formatAt: (_at: unknown) => string;
 }

@@ -13,6 +13,8 @@
 	let markers = $derived(annotations.markers ?? []);
 	let density = $derived(annotations.density ?? []);
 	let maxDensity = $derived(Math.max(0, ...density.map(d => d.value)));
+	let showMarkerKey = $derived(!!annotations.markerKey && markers.length > 0);
+	let showDensityKey = $derived(!!annotations.densityKey && maxDensity > 0);
 	let active = $state<number | null>(null);
 	let laneWidth = $state(0);
 	let shown = $derived(active === null ? undefined : markers[active]);
@@ -136,7 +138,7 @@
 	onkeydown={handleKey}
 	onblur={() => (active = null)}
 	onmouseleave={() => (active = null)}
-	class="focus-visible:ring-ring/50 relative mb-1 h-6 rounded-sm outline-none focus-visible:ring-[3px]"
+	class="focus-visible:ring-ring relative mb-1 h-6 rounded-sm outline-none focus-visible:ring-[3px]"
 	data-annotation-lane
 	bind:clientWidth={laneWidth}
 >
@@ -144,7 +146,7 @@
 		{@const x = left(d.at)}
 		{#if x !== null && d.value > 0}
 			<span
-				class="bg-muted-foreground absolute bottom-0 h-1.5 w-2 -translate-x-1/2 rounded-[1px]"
+				class="bg-muted-foreground absolute bottom-0 h-1.5 w-2 -translate-x-1/2 rounded-[1px] forced-colors:bg-[CanvasText] forced-colors:opacity-100! forced-colors:forced-color-adjust-none"
 				style="left: {x}px; opacity: {0.2 + 0.6 * (d.value / (maxDensity || 1))}"
 				title={d.label}
 				aria-hidden="true"
@@ -156,7 +158,7 @@
 		{#if group.members.length === 1}
 			<span
 				class="border-foreground bg-background absolute top-0.5 size-3 -translate-x-1/2 rounded-full border-2 {isActive
-					? 'ring-ring/60 ring-2'
+					? 'ring-ring ring-2'
 					: ''}"
 				style="left: {group.x}px"
 				onmouseenter={() => (active = group.members[0] ?? null)}
@@ -166,7 +168,7 @@
 		{:else}
 			<span
 				class="border-foreground bg-background absolute top-0 h-4 min-w-4 -translate-x-1/2 rounded-full border-2 px-0.5 text-center text-xs leading-3 font-semibold tabular-nums {isActive
-					? 'ring-ring/60 ring-2'
+					? 'ring-ring ring-2'
 					: ''}"
 				style="left: {group.x}px"
 				onmouseenter={() => (active = group.members[0] ?? null)}
@@ -217,6 +219,36 @@
 		{/if}
 	{/if}
 </div>
+{#if showMarkerKey || showDensityKey}
+	<p
+		class="text-muted-foreground mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+		aria-hidden="true"
+		data-annotation-key
+	>
+		{#if showMarkerKey}
+			<span class="inline-flex items-center gap-1.5">
+				<span class="border-foreground bg-background size-3 rounded-full border-2"></span>
+				{annotations.markerKey}
+			</span>
+		{/if}
+		{#if showDensityKey}
+			<span class="inline-flex items-center gap-1.5">
+				<span
+					class="bg-muted-foreground h-1.5 w-2 rounded-[1px] opacity-60 forced-colors:bg-[CanvasText] forced-colors:opacity-100 forced-colors:forced-color-adjust-none"
+					data-annotation-swatch
+				></span>
+				<span>
+					{annotations.densityKey}{#if annotations.densityHint}<span
+							class="forced-colors:hidden"
+							data-annotation-hint
+						>
+							, {annotations.densityHint}
+						</span>{/if}
+				</span>
+			</span>
+		{/if}
+	</p>
+{/if}
 {#if annotations.note}
 	<p class="text-muted-foreground mb-1 text-xs" aria-hidden="true">{annotations.note}</p>
 {/if}

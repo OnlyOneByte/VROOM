@@ -121,6 +121,17 @@ function cardText(id: string): string {
 	return screen.getByTestId(`trip-card-${id}`).textContent?.replace(/\s+/g, ' ').trim() ?? '';
 }
 
+async function openTrip(name = 'Trip'): Promise<void> {
+	await fireEvent.click(screen.getByRole('button', { name }));
+	await waitFor(() => expect(detailProps['open']).toBe(true));
+}
+
+async function fromSheet(action: 'onEdit' | 'onDelete', name = 'Trip'): Promise<void> {
+	await openTrip(name);
+	(detailProps[action] as () => void)();
+	await settle();
+}
+
 let notify: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
@@ -237,7 +248,7 @@ describe('trips page list', () => {
 		expect(within(card).getByText('Business mileage value')).toBeInTheDocument();
 		expect(text).toContain('$603.00');
 		expect(text).toContain('900 mi business at $0.67/mi');
-		expect(text).toContain('Trips 2');
+		expect(text).not.toContain('Trips 2');
 		expect(text).toContain('Total 1,234 mi');
 		expect(text).toContain('Avg / trip 617 mi');
 	});
@@ -380,8 +391,7 @@ describe('trips page list', () => {
 		await settle();
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Load more trips' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Delete trip' }));
-		await settle();
+		await fromSheet('onDelete');
 		const dialog = await screen.findByRole('alertdialog');
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete trip' }));
 		await settle();
@@ -436,13 +446,27 @@ describe('trips page list', () => {
 		}
 	});
 
-	test('Edit opens the form with that trip and saving reloads the list', async () => {
+	test('a trip row has no buttons of its own besides the one that opens the trip', async () => {
+		list.mockResolvedValue(
+			tripPage([trip({ id: 't1', startLocation: 'Home', endLocation: 'Lake' })])
+		);
+		render(Page);
+		await settle();
+
+		const row = screen.getByTestId('trip-card-t1');
+		const buttons = within(row).getAllByRole('button');
+		expect(buttons.map(b => b.textContent?.trim())).toEqual(['Home → Lake']);
+		expect(row).toHaveClass('relative');
+		expect(buttons[0]).toHaveClass('after:absolute', 'after:inset-0');
+	});
+
+	test('Edit in the trip sheet opens the form with that trip and saving reloads the list', async () => {
 		const target = trip({ id: 't9' });
 		list.mockResolvedValue(tripPage([target]));
 		render(Page);
 		await settle();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit trip' }));
+		await fromSheet('onEdit');
 
 		await waitFor(() => expect(formProps['open']).toBe(true));
 		expect(formProps['trip']).toEqual(target);
@@ -463,7 +487,7 @@ describe('trips page list', () => {
 		render(Page);
 		await settle();
 		vi.setSystemTime(fetchedAt + 60_000);
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit trip' }));
+		await fromSheet('onEdit');
 		await waitFor(() => expect(formProps['open']).toBe(true));
 		expect(formProps['listedAt']).toBe(fetchedAt);
 
@@ -479,8 +503,7 @@ describe('trips page delete', () => {
 		list.mockResolvedValue(tripPage([trip({ id: 't5' })]));
 		render(Page);
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Delete trip' }));
-		await settle();
+		await fromSheet('onDelete');
 		return screen.findByRole('alertdialog');
 	}
 
@@ -557,9 +580,10 @@ describe('trips page in the demo', () => {
 		try {
 			render(Page);
 			await settle();
+			await openTrip();
 
-			expect(screen.getByRole('button', { name: 'Edit trip' })).toBeInTheDocument();
-			expect(screen.queryByRole('button', { name: 'Delete trip' })).toBeNull();
+			expect(detailProps['onEdit']).toBeTypeOf('function');
+			expect(detailProps['onDelete']).toBeUndefined();
 		} finally {
 			signOut();
 		}
@@ -590,10 +614,10 @@ describe('trips on cars shared with you', () => {
 		render(Page);
 		await settle();
 
-		const card = within(screen.getByTestId('trip-card-t9'));
 		expect(cardText('t9')).toContain('Family van');
-		expect(card.queryByRole('button', { name: 'Edit trip' })).toBeNull();
-		expect(card.queryByRole('button', { name: 'Delete trip' })).toBeNull();
+		await openTrip();
+		expect(detailProps['onEdit']).toBeUndefined();
+		expect(detailProps['onDelete']).toBeUndefined();
 		await fireEvent.click(screen.getByRole('button', { name: 'Log trip' }));
 		await waitFor(() => expect(formProps['open']).toBe(true));
 		expect((formProps['vehicles'] as Vehicle[]).map(v => v.id)).toEqual(['v1']);
@@ -633,7 +657,7 @@ describe('trips on cars shared with you', () => {
 		expect(screen.queryByRole('button', { name: /Log trip/ })).toBeNull();
 	});
 
-	test("each trip's buttons follow the server's flags for that trip, not your share level", async () => {
+	test("each trip sheet's actions follow the server's flags for that trip, not your share level", async () => {
 		const viewerWhoLogs = {
 			...SHARED_VIEW,
 			rules: [
@@ -644,18 +668,19 @@ describe('trips on cars shared with you', () => {
 		getVehicles.mockResolvedValue([viewerWhoLogs]);
 		list.mockResolvedValue(
 			tripPage([
-				trip({ id: 't9', vehicleId: 'v9', canEdit: true, canDelete: false }),
-				trip({ id: 't8', vehicleId: 'v9', canEdit: true, canDelete: true })
+				trip({ id: 't9', vehicleId: 'v9', canEdit: true, canDelete: false, startLocation: 'A' }),
+				trip({ id: 't8', vehicleId: 'v9', canEdit: true, canDelete: true, startLocation: 'B' })
 			])
 		);
 		render(Page);
 		await settle();
 
-		const others = within(screen.getByTestId('trip-card-t9'));
-		expect(others.getByRole('button', { name: 'Edit trip' })).toBeInTheDocument();
-		expect(others.queryByRole('button', { name: 'Delete trip' })).toBeNull();
-		const mine = within(screen.getByTestId('trip-card-t8'));
-		expect(mine.getByRole('button', { name: 'Delete trip' })).toBeInTheDocument();
+		await openTrip('A → —');
+		expect(detailProps['onEdit']).toBeTypeOf('function');
+		expect(detailProps['onDelete']).toBeUndefined();
+		await fireEvent.click(screen.getByRole('button', { name: 'B → —' }));
+		await waitFor(() => expect((detailProps['trip'] as Trip).id).toBe('t8'));
+		expect(detailProps['onDelete']).toBeTypeOf('function');
 		expect(screen.getByRole('button', { name: /Log trip/ })).toBeInTheDocument();
 	});
 });

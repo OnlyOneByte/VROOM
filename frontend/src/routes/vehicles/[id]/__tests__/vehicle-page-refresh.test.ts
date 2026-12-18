@@ -19,6 +19,7 @@ vi.mock('#lib/components/insurance/InsuranceTab.svelte', () => ({ default: () =>
 
 type OverviewProps = {
 	vehicle: Vehicle | null;
+	vehicleReminders: unknown[];
 	onVehicleUpdated: (updated: Vehicle) => void;
 };
 
@@ -128,12 +129,14 @@ describe('vehicle page refreshes', () => {
 		render(Page, { props: { data: { vehicleId: 'v1' } } });
 		await settle();
 
+		remindersFor.mockResolvedValue([{ reminder: { id: 'new' } }]);
 		heard('reminderssynced');
 		await settle();
-		answerOld([]);
+		answerOld([{ reminder: { id: 'old' } }]);
 		await settle();
 
 		expect(remindersFor).toHaveBeenCalledTimes(2);
+		expect(overview.props?.vehicleReminders).toEqual([{ reminder: { id: 'new' } }]);
 	});
 
 	test('a vehicle answer older than a model picked here does not undo the pick', async () => {

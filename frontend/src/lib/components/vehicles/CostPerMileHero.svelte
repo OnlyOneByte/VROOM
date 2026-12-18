@@ -25,6 +25,7 @@
 		name?: string;
 		logMileageHref?: string | undefined;
 		onRetryDistance?: (() => unknown) | undefined;
+		currency?: string | undefined;
 	}
 
 	let {
@@ -35,7 +36,8 @@
 		distanceUnit,
 		name = 'This car',
 		logMileageHref,
-		onRetryDistance
+		onRetryDistance,
+		currency: carCurrency
 	}: Props = $props();
 
 	const CENT_CURRENCIES = new Set(['USD', 'CAD', 'AUD', 'NZD']);
@@ -48,7 +50,7 @@
 	let km = $derived(distanceUnit === 'kilometers');
 	let unitName = $derived(km ? 'km' : 'mile');
 	let unitPlural = $derived(km ? 'km' : 'miles');
-	let currency = $derived(settingsStore.settings?.currencyUnit || 'USD');
+	let currency = $derived(carCurrency || settingsStore.settings?.currencyUnit || 'USD');
 	let cents = $derived(CENT_CURRENCIES.has(currency));
 	let perDistance = $derived(
 		summary && !distanceLoading ? costPerDistance(summary.costBuckets, distance) : null
@@ -58,7 +60,7 @@
 	function rate(value: number): string {
 		return cents && Math.round(value * 100) < 100
 			? `${formatNumberUpTo(value * 100, 0)}¢`
-			: formatCurrency(value);
+			: formatCurrency(value, currency);
 	}
 
 	function dialMax(value: number, floor: number): number {
@@ -99,7 +101,7 @@
 </script>
 
 <section
-	class="grid gap-6 rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center lg:gap-10"
+	class="grid gap-6 rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center lg:gap-10"
 	aria-label="True cost per {unitName}"
 	data-testid="cost-per-mile-hero"
 	tabindex="-1"
@@ -149,7 +151,7 @@
 			<ul class="flex h-5 flex-wrap gap-x-5 text-sm text-muted-foreground" aria-label="Dial key">
 				<li class="flex items-center gap-1.5">
 					<span
-						class="h-2 w-2 shrink-0 rounded-full"
+						class="h-2 w-2 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 						style:background-color={costBucketColor('upkeep')}
 						aria-hidden="true"
 					></span>
@@ -158,7 +160,7 @@
 				{#if owns}
 					<li class="flex items-center gap-1.5">
 						<span
-							class="h-2 w-2 shrink-0 rounded-full"
+							class="h-2 w-2 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 							style:background-color={costBucketColor('ownership')}
 							aria-hidden="true"
 						></span>

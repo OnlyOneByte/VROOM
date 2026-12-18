@@ -485,6 +485,7 @@
 			summary={chartSummary}
 			loaded={summary !== null}
 			isLoading={isLoadingStats}
+			currency={vehicle?.ownerCurrency}
 		/>
 	{:catch}
 		<div class="rounded-lg border bg-card px-4 py-3">

@@ -95,6 +95,14 @@ describe('analytics filters in the URL', () => {
 		);
 	});
 
+	test('a preset started at month end begins on the last day of the shorter month', () => {
+		const start = (range: '3m' | '24m', now: Date) =>
+			filterDateRange({ range, cars: [] }, now).startDate;
+		expect(start('3m', new Date(2026, 4, 31, 12))).toBe(seconds(new Date(2026, 1, 28)));
+		expect(start('3m', new Date(2026, 11, 31, 12))).toBe(seconds(new Date(2026, 8, 30)));
+		expect(start('24m', new Date(2028, 1, 29, 12))).toBe(seconds(new Date(2026, 1, 28)));
+	});
+
 	test('labels name the range and the cars', () => {
 		const day = (d: Date) => d.toISOString().slice(0, 10);
 		expect(rangeLabel({ range: 'ytd', cars: [] }, day)).toBe('Year to date');

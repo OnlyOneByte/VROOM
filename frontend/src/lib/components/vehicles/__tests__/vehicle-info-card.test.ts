@@ -95,6 +95,13 @@ describe('VehicleInfoCard', () => {
 		expect(valueFor('Purchase price')).toBe('$27,999.50');
 	});
 
+	test("a shared car's purchase price uses the owner's currency", () => {
+		render(VehicleInfoCard, {
+			props: { vehicle: vehicle({ purchasePrice: 27999.5, ownerCurrency: 'EUR' }) }
+		});
+		expect(valueFor('Purchase price')).toBe('€27,999.50');
+	});
+
 	test('a zero initial mileage or price is treated as not set', () => {
 		render(VehicleInfoCard, {
 			props: { vehicle: vehicle({ initialMileage: 0, purchasePrice: 0 }) }

@@ -57,6 +57,7 @@
 		weeksNeedYear
 	} from './explore-data';
 	import { isInProgressPeriod, soFar } from '#lib/utils/chart-formatters.ts';
+	import { fitRankingLabels, fullRankingLabel, type RankingName } from './ranking-labels';
 
 	interface Props {
 		query: ExploreQuery;
@@ -74,6 +75,7 @@
 		driverSplit?: boolean;
 		filters?: Snippet;
 		carCount?: number;
+		cars?: Array<{ id: string; name: string; meta?: string | undefined }>;
 	}
 
 	let {
@@ -91,7 +93,8 @@
 		onApplyInsight,
 		driverSplit = false,
 		filters,
-		carCount
+		carCount,
+		cars
 	}: Props = $props();
 
 	let root = $state<HTMLElement | null>(null);
@@ -211,13 +214,16 @@
 	let distanceWord = $derived(units.distanceUnit === 'kilometers' ? 'km' : 'mile');
 	let format = $derived(valueFormatter(shown, units));
 	let form = $derived(chartForm(shown));
-	let hidden = $derived(new Set(query.hide));
-
 	let allSeries = $derived(
 		response
 			? seriesFor(response, vehicleColors, metricLabel(shown.metric, distanceWord, shown.inc))
 			: []
 	);
+	let hidden = $derived.by(() => {
+		const keys = new Set(query.hide);
+		const everything = allSeries.length > 0 && allSeries.every(s => keys.has(s.sourceKey));
+		return everything ? new Set<string>() : keys;
+	});
 	let visibleSeries = $derived(allSeries.filter(s => !hidden.has(s.sourceKey)));
 	let visibleKeys = $derived(new Set(visibleSeries.map(s => s.sourceKey)));
 	let hiddenSeriesKeys = $derived(allSeries.filter(s => hidden.has(s.sourceKey)).map(s => s.key));
@@ -417,11 +423,58 @@
 			: `${text} (${change > 0 ? '▲' : change < 0 ? '▼' : '='}\u00a0${Math.abs(change)}%)`;
 	}
 
-	let rankingRows = $derived(
-		allSeries
-			.map(s => ({ label: s.label, value: s.values[0] ?? 0 }))
-			.sort((a, b) => b.value - a.value)
-	);
+	function distinctLabels(labels: string[]): string[] {
+		return labels.map((label, i) => {
+			if (labels.indexOf(label) === labels.lastIndexOf(label)) return label;
+			const count = labels.slice(0, i + 1).filter(other => other === label).length;
+			return `${label} (${count})`;
+		});
+	}
+
+	function byValue(a: { value: number | null }, b: { value: number | null }): number {
+		return a.value == null || b.value == null
+			? Number(a.value == null) - Number(b.value == null)
+			: b.value - a.value;
+	}
+
+	let rankingNames = $derived.by((): RankingName[] => {
+		const list = cars ?? [];
+		const order = allSeries
+			.map((s, i) => ({ i, value: s.values[0] ?? null }))
+			.sort(byValue)
+			.map(row => row.i);
+		return allSeries.map((s, i) => {
+			const rank = order.indexOf(i) + 1;
+			const car =
+				response?.groupBy === 'vehicle' ? list.find(c => c.id === s.sourceKey) : undefined;
+			if (!car) return { name: s.label, rank };
+			const shared = list.filter(c => c.name === car.name).length > 1;
+			return { name: car.name, details: shared ? car.meta : undefined, rank };
+		});
+	});
+
+	let rankingTicks = $derived.by(() => {
+		const full = distinctLabels(rankingNames.map(fullRankingLabel));
+		const chars = Math.floor((rankingGutter - 12) / 6.5);
+		const fitted = fitRankingLabels(rankingNames, chars);
+		return full.map((label, i) => ({
+			label,
+			tick:
+				label === fullRankingLabel(rankingNames[i] as RankingName) || label.length > chars
+					? fitted[i]
+					: undefined
+		}));
+	});
+
+	let rankingRows = $derived.by(() => {
+		return allSeries
+			.map((s, i) => ({
+				label: rankingTicks[i]?.label ?? s.label,
+				value: s.values[0] ?? null,
+				sourceKey: s.sourceKey
+			}))
+			.sort(byValue);
+	});
 	let rankingSeries = $derived([
 		{ key: 'value', label: describeQuery(shown, distanceWord), color: 'var(--chart-1)' }
 	]);
@@ -451,9 +504,13 @@
 			: `to-${plainDay(dateRange.endDate - 1)}`;
 		return `vroom-${metric}-by-${shown.per}-${range}.csv`;
 	});
-	let rankingGutter = $derived(isMobile.current ? 112 : 232);
+	let rankingGutter = $derived(
+		isMobile.current ? (rankingNames.some(n => n.details) ? 148 : 112) : 232
+	);
 
 	function fitLabel(label: string): string {
+		const fitted = rankingTicks.find(t => t.label === label)?.tick;
+		if (fitted !== undefined) return fitted;
 		const chars = Math.floor((rankingGutter - 12) / 6.5);
 		return label.length > chars ? `${label.slice(0, chars - 1).trimEnd()}…` : label;
 	}
@@ -507,7 +564,7 @@
 			: ''
 	);
 	let selectionComparison = $derived.by(() => {
-		const average = response?.totals.perBucket;
+		const average = summary?.perBucket;
 		if (selectionValue == null || average == null || average === 0 || shown.per === 'none') {
 			return undefined;
 		}
@@ -645,8 +702,14 @@
 	}
 
 	function selectRanking(row: Record<string, unknown>) {
-		const series = allSeries.find(s => s.label === row['label']);
+		const series = allSeries.find(s => s.sourceKey === row['sourceKey']);
 		if (series) onQueryChange({ ...query, sel: 'total', seg: series.sourceKey });
+	}
+
+	async function resetChart() {
+		onQueryChange(DEFAULT_EXPLORE);
+		await tick();
+		root?.querySelector<HTMLElement>('[role="group"][aria-label="Chart options"] button')?.focus();
 	}
 
 	function closeSelection() {
@@ -661,8 +724,9 @@
 
 	function toggleSeries(seriesKey: string) {
 		const key = allSeries.find(s => s.key === seriesKey)?.sourceKey;
-		if (!key) return;
-		const next = hidden.has(key) ? query.hide.filter(k => k !== key) : [...query.hide, key];
+		if (key === undefined) return;
+		const current = [...hidden];
+		const next = hidden.has(key) ? current.filter(k => k !== key) : [...current, key];
 		onQueryChange({ ...query, hide: next, sel: undefined, seg: undefined });
 	}
 </script>
@@ -728,7 +792,7 @@
 					{#if onClearFilters}
 						<Button variant="outline" onclick={onClearFilters}>Clear filters</Button>
 					{/if}
-					<Button variant="outline" onclick={() => onQueryChange(DEFAULT_EXPLORE)}>
+					<Button variant="outline" onclick={resetChart}>
 						<RotateCcw class="mr-1 h-4 w-4" aria-hidden="true" />
 						Reset chart
 					</Button>

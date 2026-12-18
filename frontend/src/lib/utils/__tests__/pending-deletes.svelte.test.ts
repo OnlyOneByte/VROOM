@@ -203,6 +203,7 @@ describe('deleting an expense while offline', () => {
 		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS - 100);
 		expect(queueExpenseDelete).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(200);
+		await vi.dynamicImportSettled();
 
 		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
 		expect(queueExpenseDelete).toHaveBeenCalledExactlyOnceWith({
@@ -230,6 +231,7 @@ describe('deleting an expense while offline', () => {
 		vi.mocked(expenseApi.deleteExpense).mockRejectedValueOnce(new NetworkError(new Error('down')));
 		scheduleDelete(expense());
 		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		await vi.dynamicImportSettled();
 		expect(queueExpenseDelete).toHaveBeenCalledTimes(1);
 
 		vi.mocked(expenseApi.deleteExpense).mockRejectedValueOnce(new ApiError('busy', 500));

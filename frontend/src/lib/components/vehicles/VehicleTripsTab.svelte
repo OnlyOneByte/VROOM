@@ -131,7 +131,7 @@
 			</Card.Title>
 			<a
 				href={resolve(routes.trips)}
-				class="-my-2 -mr-2 inline-flex min-h-10 items-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="-my-2 -mr-2 inline-flex min-h-10 items-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 			>
 				All trips
 			</a>

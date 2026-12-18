@@ -2,6 +2,7 @@
 	import type * as Chart from '#lib/components/ui/chart/index.ts';
 	import AppLineChart from './AppLineChart.svelte';
 	import type { Snippet } from 'svelte';
+	import { formatCurrency } from '#lib/utils/formatters.ts';
 
 	const chartConfig: Chart.ChartConfig = {
 		amount: { label: 'Amount', color: 'var(--primary)' }
@@ -23,6 +24,7 @@
 		isLoading?: boolean;
 		error?: string | null;
 		icon?: Snippet;
+		currency?: string | undefined;
 	}
 
 	let {
@@ -32,8 +34,12 @@
 		description = 'Spending over time',
 		isLoading = false,
 		error = null,
-		icon
+		icon,
+		currency
 	}: Props = $props();
+
+	const yAxisFormat = (v: number) => formatCurrency(v, currency, 0);
+	const tooltipFormat = (v: number) => formatCurrency(v, currency);
 </script>
 
 <AppLineChart
@@ -48,6 +54,8 @@
 	{isLoading}
 	{error}
 	{icon}
+	{yAxisFormat}
+	{tooltipFormat}
 	emptyTitle="No expense data available"
 	emptyDescription="Add expenses to see trends"
 />

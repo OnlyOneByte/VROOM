@@ -162,7 +162,7 @@
 					>
 						<div class="flex items-center gap-2">
 							<div
-								class="h-3 w-3 rounded-full shrink-0"
+								class="h-3 w-3 rounded-full shrink-0 forced-colors:forced-color-adjust-none"
 								style:background-color={item.color}
 								aria-hidden="true"
 							></div>

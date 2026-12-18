@@ -1,14 +1,11 @@
 import { vehicleApi } from '#lib/services/vehicle-api.ts';
-import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
-import { currentOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import type { UpdateVehicleRequest, Vehicle } from '#lib/types/index.ts';
-import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
+import { defineOutbox, type Settled } from './outbox';
 
-export { mayQueue } from './may-queue';
-import { noteQueuedVehicleEdits, syncManager, vehiclesKey } from './sync-manager';
+import { syncManager } from './sync-manager';
 
 export type VehicleChanges = Omit<
 	UpdateVehicleRequest,
@@ -28,22 +25,32 @@ export interface QueuedVehicleEdit {
 
 export const SIGNED_OUT = 'Your session has ended. Sign in again to save this.';
 
-async function edits(
-	owner: string,
-	change: (stored: QueuedVehicleEdit[]) => QueuedVehicleEdit[] | null
-): Promise<QueuedVehicleEdit[]> {
-	const rows = await updateOutbox<QueuedVehicleEdit>(vehiclesKey(owner), change);
-	if (owner === currentOfflineQueueOwner()) noteQueuedVehicleEdits(rows.length);
-	return rows;
-}
+export const outbox = defineOutbox<QueuedVehicleEdit, Vehicle>({
+	kind: 'vehicles',
+	syncedEvent: 'vehiclessynced',
+	send: (row, owner) =>
+		vehicleApi.updateVehicle(
+			row.vehicleId,
+			{ ...row.payload, expectedUpdatedAt: row.expectedUpdatedAt },
+			queuedFor(owner)
+		),
+	settle,
+	dropsWith: (refused, row, outcome) =>
+		unavailable(outcome) &&
+		row.vehicleId === refused.vehicleId &&
+		row.expectedUpdatedAt === refused.expectedUpdatedAt,
+	moveToVersion: (row, sent) =>
+		row.vehicleId === sent.id
+			? { ...row, expectedUpdatedAt: sent.updatedAt, base: pick(sent, Object.keys(row.payload)) }
+			: row,
+	onSaved: saved => appStore.updateVehicle(saved.id, saved),
+	announceRefusal: (row, { error, gone }) => announceRefusal(row, error, gone)
+});
 
-export function loadQueuedVehicleEdits(owner: string): Promise<QueuedVehicleEdit[]> {
-	return edits(owner, () => null).catch(() => []);
-}
-
-export async function clearQueuedVehicleEdits(owner: string): Promise<void> {
-	await edits(owner, () => []).catch(() => undefined);
-}
+export const loadQueuedVehicleEdits = outbox.load;
+export const clearQueuedVehicleEdits = outbox.clear;
+export const forgetQueuedVehicleEdit = outbox.forget;
+export const sendVehicleEdits = outbox.send;
 
 function pick(vehicle: Vehicle, keys: string[]): Base {
 	const stored: Base = { ...vehicle };
@@ -64,7 +71,7 @@ export async function queueVehicleEdit(
 	if (!owner) return SIGNED_OUT;
 	const { seen, ...rest } = change;
 	try {
-		await edits(owner, rows => {
+		await outbox.update(owner, rows => {
 			const earlier = rows.find(row => row.vehicleId === rest.vehicleId);
 			const base = seen ? pick(seen, Object.keys(rest.payload)) : undefined;
 			return [
@@ -89,121 +96,15 @@ export async function queueVehicleEdit(
 	return true;
 }
 
-async function forget(owner: string, clientId: string): Promise<void> {
-	await edits(owner, rows => rows.filter(row => row.clientId !== clientId));
-}
-
-export const forgetQueuedVehicleEdit = forget;
-
-async function dropRefused(
-	owner: string,
-	refused: QueuedVehicleEdit,
-	withSiblings: boolean
-): Promise<QueuedVehicleEdit> {
-	const sibling = (row: QueuedVehicleEdit) =>
-		withSiblings &&
-		row.vehicleId === refused.vehicleId &&
-		row.expectedUpdatedAt === refused.expectedUpdatedAt;
-	let latest = refused;
-	await edits(owner, rows => {
-		latest = rows.filter(sibling).at(-1) ?? refused;
-		return rows.filter(row => row.clientId !== refused.clientId && !sibling(row));
-	});
-	return latest;
-}
-
-async function moveToVersion(owner: string, sent: Vehicle): Promise<void> {
-	await edits(owner, rows =>
-		rows.map(row =>
-			row.vehicleId === sent.id
-				? {
-						...row,
-						expectedUpdatedAt: sent.updatedAt,
-						base: pick(sent, Object.keys(row.payload))
-					}
-				: row
-		)
-	);
-}
-
-type Outcome =
-	| { kind: 'sent'; saved: Vehicle }
-	| { kind: 'refused'; error: unknown; gone: boolean }
-	| { kind: 'retry'; row: QueuedVehicleEdit }
-	| { kind: 'stop' };
-
-export async function sendVehicleEdits(): Promise<boolean> {
-	const owner = currentOfflineQueueOwner();
-	if (!owner) return true;
-	const switched = () => currentOfflineQueueOwner() !== owner;
-	let sent = false;
-	try {
-		return await sendEach(owner, switched, () => (sent = true));
-	} finally {
-		if (sent && !switched()) window.dispatchEvent(new Event('vehiclessynced'));
-	}
-}
-
-async function sendEach(
-	owner: string,
-	switched: () => boolean,
-	onSent: () => void
-): Promise<boolean> {
-	const tried = new Set<string>();
-	for (;;) {
-		if (switched()) return true;
-		const row = (await loadQueuedVehicleEdits(owner)).find(item => !tried.has(item.clientId));
-		if (!row) return true;
-		tried.add(row.clientId);
-		const outcome = await deliver(row, owner, switched);
-		if (outcome.kind === 'stop') return switched();
-		if (outcome.kind === 'refused') {
-			const dropped = await dropRefused(owner, row, unavailable(outcome));
-			announceRefusal(dropped, outcome.error, outcome.gone);
-			continue;
-		}
-		onSent();
-		if (!switched()) appStore.updateVehicle(outcome.saved.id, outcome.saved);
-		await forget(owner, row.clientId);
-		await moveToVersion(owner, outcome.saved);
-	}
-}
-
-async function deliver(
-	queued: QueuedVehicleEdit,
-	owner: string,
-	switched: () => boolean
-): Promise<Exclude<Outcome, { kind: 'retry' }>> {
-	let row = queued;
-	for (let attempt = 0; ; attempt++) {
-		try {
-			const saved = await vehicleApi.updateVehicle(
-				row.vehicleId,
-				{ ...row.payload, expectedUpdatedAt: row.expectedUpdatedAt },
-				queuedFor(owner)
-			);
-			return { kind: 'sent', saved };
-		} catch (error) {
-			if (switched() || classifySyncFailure(error) !== 'terminal') return { kind: 'stop' };
-			const settled = await settle(row, error).catch((lookup: unknown) =>
-				classifySyncFailure(lookup) === 'terminal'
-					? ({ kind: 'refused', error: lookup, gone: false } as const)
-					: ({ kind: 'stop' } as const)
-			);
-			if (switched()) return { kind: 'stop' };
-			if (settled.kind !== 'retry') return settled;
-			if (attempt > 0) return { kind: 'refused', error, gone: false };
-			row = settled.row;
-		}
-	}
-}
-
 const isGone = (error: unknown) => error instanceof ApiError && error.statusCode === 404;
 const isChanged = (error: unknown) => error instanceof ApiError && error.code === 'VEHICLE_CHANGED';
 const unavailable = ({ error, gone }: { error: unknown; gone: boolean }) =>
 	gone || isChanged(error) || (error instanceof ApiError && error.statusCode === 403);
 
-async function settle(row: QueuedVehicleEdit, error: unknown): Promise<Outcome> {
+async function settle(
+	row: QueuedVehicleEdit,
+	error: unknown
+): Promise<Settled<QueuedVehicleEdit, Vehicle>> {
 	const refused = { kind: 'refused', error, gone: false } as const;
 	if (isGone(error)) return { ...refused, gone: true };
 	if (!isChanged(error)) return refused;

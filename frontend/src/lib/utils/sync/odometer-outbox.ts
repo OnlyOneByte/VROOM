@@ -1,9 +1,7 @@
 import { odometerApi } from '#lib/services/odometer-api.ts';
-import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
-import { noteQueuedReadings, readingsKey, syncManager } from './sync-manager';
+import { syncManager } from './sync-manager';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import {
-	currentOfflineQueueOwner,
 	deletePendingPhotos,
 	hasRoomForQueuedPhotos,
 	loadPendingPhotos,
@@ -11,8 +9,10 @@ import {
 } from '#lib/utils/offline-storage.ts';
 import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
+import { defineOutbox, type Settled } from './outbox';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
+import type { OdometerEntry } from '#lib/types/index.ts';
 
 export interface QueuedReading {
 	clientId: string;
@@ -39,34 +39,165 @@ export interface QueuedReadingChange {
 	driverId?: string | null;
 	latE6?: number | null;
 	lngE6?: number | null;
+	base?: ReadingBase;
+	overrides?: boolean;
+	adopted?: Field[];
 }
+
+const FIELDS = ['odometer', 'recordedAt', 'note', 'driverId', 'latE6', 'lngE6'] as const;
+type Field = (typeof FIELDS)[number];
+export type ReadingBase = { [K in Field]?: OdometerEntry[K] | null };
 
 type QueuedRow = QueuedReading | QueuedReadingChange;
 
-const isChange = (row: QueuedRow): row is QueuedReadingChange => 'kind' in row;
+type Saved = { entryId: string; updatedAt: string; values: ReadingBase; own?: ReadingBase };
 
-async function readings(
-	owner: string,
-	change: (stored: QueuedRow[]) => QueuedRow[] | null
-): Promise<QueuedRow[]> {
-	const rows = await updateOutbox<QueuedRow>(readingsKey(owner), change);
-	noteQueuedReadings(rows.length);
-	return rows;
+type FieldsOf = { [K in Field]?: unknown };
+
+function baseFor(row: FieldsOf, values: ReadingBase | undefined): ReadingBase | undefined {
+	if (!values) return undefined;
+	return Object.fromEntries(
+		FIELDS.filter(field => row[field] !== undefined && field in values).map(field => [
+			field,
+			values[field]
+		])
+	);
 }
 
-function loadRows(owner: string): Promise<QueuedRow[]> {
-	return readings(owner, () => null).catch(() => []);
+function valuesOf(entry: Pick<OdometerEntry, Field>): ReadingBase {
+	return Object.fromEntries(FIELDS.map(field => [field, entry[field] ?? null]));
+}
+
+function sameValue(field: Field, a: unknown, b: unknown): boolean {
+	if (field === 'recordedAt' && a != null && b != null)
+		return new Date(a as string).getTime() === new Date(b as string).getTime();
+	return (a ?? null) === (b ?? null);
+}
+
+const isChange = (row: QueuedRow): row is QueuedReadingChange => 'kind' in row;
+
+export const outbox = defineOutbox<QueuedRow, Saved>({
+	kind: 'readings',
+	keepSentIfSwitched: true,
+	forgotten: clientId => deletePendingPhotos(clientId).catch(() => undefined),
+	send,
+	settle,
+	dropsWith: () => false,
+	moveToVersion: (row, sent) =>
+		isChange(row) && row.entryId === sent.entryId ? moveToSent(row, sent) : row,
+	announceRefusal: (row, { error }) => announceRefusal(row, error)
+});
+
+function moveToSent(row: QueuedReadingChange, sent: Saved): QueuedReadingChange {
+	if (!sent.own)
+		return { ...row, expectedUpdatedAt: sent.updatedAt, base: startOf(row, sent.values) };
+	if (row.kind === 'delete' && !row.base) return row;
+	return { ...row, base: { ...row.base, ...startOf(row, sent.own) } };
+}
+
+const LOCATION: Field[] = ['latE6', 'lngE6'];
+
+function startOf(
+	row: FieldsOf & Pick<QueuedReadingChange, 'kind'>,
+	values: ReadingBase | undefined
+): ReadingBase | undefined {
+	if (row.kind === 'update') return baseFor(row, values);
+	return (
+		values &&
+		Object.fromEntries(
+			Object.entries(values).filter(([field]) => !LOCATION.includes(field as Field))
+		)
+	);
+}
+
+function unchangedSince(base: ReadingBase | undefined, entry: OdometerEntry): boolean {
+	return (
+		!!base &&
+		FIELDS.every(field =>
+			field in base
+				? sameValue(field, base[field], entry[field])
+				: LOCATION.includes(field) && entry[field] == null
+		)
+	);
+}
+
+function ownValues(row: QueuedReadingChange): ReadingBase {
+	return Object.fromEntries(
+		FIELDS.filter(field => row[field] !== undefined && !row.adopted?.includes(field)).map(field => [
+			field,
+			row[field]
+		])
+	);
+}
+
+export const clearQueuedReadings = outbox.clear;
+export const sendReadings = outbox.send;
+
+export function forgetQueuedReadingUpdates(
+	owner: string,
+	entryId: string,
+	version: string | undefined
+): Promise<unknown> {
+	const stale = (row: QueuedRow) =>
+		isChange(row) &&
+		row.kind === 'update' &&
+		row.entryId === entryId &&
+		row.expectedUpdatedAt === version;
+	return outbox.update(owner, rows => (rows.some(stale) ? rows.filter(row => !stale(row)) : null));
+}
+
+export function clearQueuedReadingLocations(owner: string, labels: boolean): Promise<unknown> {
+	const fields = labels ? ['latE6', 'lngE6', 'location'] : ['latE6', 'lngE6'];
+	const strip = <T extends object>(value: T): T =>
+		Object.fromEntries(Object.entries(value).filter(([key]) => !fields.includes(key))) as T;
+	const touches = (row: QueuedRow) =>
+		fields.some(field => field in row || (isChange(row) && row.base && field in row.base));
+	return outbox.update(owner, rows =>
+		rows.some(touches)
+			? rows.map(row =>
+					touches(row)
+						? { ...strip(row), ...(isChange(row) && row.base && { base: strip(row.base) }) }
+						: row
+				)
+			: null
+	);
+}
+
+export function matchesEntry(row: QueuedReadingChange, entry: Pick<OdometerEntry, Field>): boolean {
+	return FIELDS.every(
+		field => row[field] === undefined || sameValue(field, row[field], entry[field])
+	);
+}
+
+function mergeOnto(row: QueuedReadingChange, entry: OdometerEntry): QueuedReadingChange | null {
+	const { base } = row;
+	if (!base) return null;
+	const merged: QueuedReadingChange = {
+		...row,
+		expectedUpdatedAt: entry.updatedAt,
+		base: baseFor(row, valuesOf(entry)),
+		adopted: []
+	};
+	for (const field of FIELDS) {
+		if (row[field] === undefined || sameValue(field, row[field], entry[field])) continue;
+		if (!(field in base)) return null;
+		if (sameValue(field, row[field], base[field])) {
+			Object.assign(merged, { [field]: entry[field] });
+			merged.adopted?.push(field);
+		} else if (!sameValue(field, base[field], entry[field])) return null;
+	}
+	return merged;
 }
 
 export async function loadQueuedReadings(owner: string): Promise<QueuedReading[]> {
-	return (await loadRows(owner)).filter((row): row is QueuedReading => !isChange(row));
+	return (await outbox.load(owner)).filter((row): row is QueuedReading => !isChange(row));
 }
 
 export async function loadQueuedChanges(owner: string): Promise<QueuedReadingChange[]> {
-	return (await loadRows(owner)).filter(isChange);
+	return (await outbox.load(owner)).filter(isChange);
 }
 
-const DELETE_QUEUED =
+export const DELETE_QUEUED =
 	"This reading will be deleted when you're back online, so it can't be changed now.";
 
 export async function queueReadingChange(
@@ -75,16 +206,30 @@ export async function queueReadingChange(
 ): Promise<boolean | string> {
 	let deleting = false;
 	try {
-		await readings(owner, rows => {
+		await outbox.update(owner, rows => {
 			const same = (row: QueuedRow): row is QueuedReadingChange =>
 				isChange(row) && row.entryId === change.entryId;
 			const earlier = rows.filter(same)[0];
 			deleting = change.kind === 'update' && earlier?.kind === 'delete';
 			if (deleting) return null;
-			return [
-				...rows.filter(row => !same(row)),
-				{ ...(change.kind === 'update' && earlier), ...change, clientId: crypto.randomUUID() }
-			];
+			const clientId = crypto.randomUUID();
+			const fresh = { ...change, base: startOf(change, change.base), clientId };
+			if (!(change.kind === 'update' && earlier?.kind === 'update'))
+				return [...rows.filter(row => !same(row)), fresh];
+			const { base: started } = change;
+			const edited = FIELDS.filter(
+				field =>
+					field in change &&
+					!(started && field in started && sameValue(field, change[field], started[field]))
+			);
+			const merged: QueuedReadingChange = {
+				...earlier,
+				...Object.fromEntries(edited.map(field => [field, change[field]])),
+				expectedUpdatedAt: earlier.expectedUpdatedAt ?? change.expectedUpdatedAt,
+				clientId
+			};
+			merged.base = earlier.base && baseFor(merged, { ...started, ...earlier.base });
+			return [...rows.filter(row => !same(row)), merged];
 		});
 	} catch {
 		return false;
@@ -126,7 +271,7 @@ export async function queueReading(
 		return false;
 	}
 	try {
-		await readings(owner, rows => [
+		await outbox.update(owner, rows => [
 			...rows.filter(row => row.clientId !== reading.clientId),
 			{ ...reading, ...(photos.length > 0 && { photos: photos.length }) }
 		]);
@@ -136,17 +281,6 @@ export async function queueReading(
 	}
 	announceQueued("Reading saved on this device. It syncs when you're back online.");
 	return true;
-}
-
-async function forget(owner: string, clientId: string): Promise<void> {
-	await readings(owner, rows => rows.filter(row => row.clientId !== clientId));
-	await deletePendingPhotos(clientId).catch(() => undefined);
-}
-
-export async function clearQueuedReadings(owner: string): Promise<void> {
-	const rows = await loadQueuedReadings(owner);
-	await readings(owner, () => []).catch(() => undefined);
-	await Promise.allSettled(rows.map(row => deletePendingPhotos(row.clientId)));
 }
 
 async function uploadPhotos(clientId: string, entryId: string, owner: string): Promise<void> {
@@ -159,61 +293,40 @@ async function uploadPhotos(clientId: string, entryId: string, owner: string): P
 	}
 }
 
-export async function sendReadings(): Promise<boolean> {
-	const owner = currentOfflineQueueOwner();
-	if (!owner) return true;
-	const switched = () => currentOfflineQueueOwner() !== owner;
-	const tried = new Set<string>();
-	for (;;) {
-		if (switched()) return true;
-		const row = (await loadRows(owner)).find(item => !tried.has(item.clientId));
-		if (!row) return true;
-		tried.add(row.clientId);
-		let version: string | undefined;
-		try {
-			version = await send(row, owner);
-		} catch (error) {
-			if (switched() || classifySyncFailure(error) !== 'terminal') return switched();
-			let refusal = error;
-			const applied = await appliedAnyway(row, error).catch((lookup: unknown) => {
-				if (classifySyncFailure(lookup) !== 'terminal') return null;
-				refusal = lookup;
-				return false as const;
-			});
-			if (applied === null || switched()) return switched();
-			if (applied === false) announceRefusal(row, refusal);
-			else version = applied;
-		}
-		if (switched()) return true;
-		await forget(owner, row.clientId);
-		if (version && isChange(row)) await moveToVersion(owner, row.entryId, version);
-	}
+async function settle(row: QueuedRow, error: unknown): Promise<Settled<QueuedRow, Saved>> {
+	const refused = { kind: 'refused', error, gone: false } as const;
+	if (!isChange(row)) return refused;
+	if (row.kind === 'delete' && isGone(error)) return { kind: 'sent' };
+	if (!(error instanceof ApiError && error.code === 'ODOMETER_CHANGED')) return refused;
+	const entry = await odometerApi.getEntry(row.entryId).catch((lookup: unknown) => {
+		if (row.kind === 'delete' && isGone(lookup)) return null;
+		throw lookup;
+	});
+	if (!entry) return row.kind === 'delete' ? { kind: 'sent' } : refused;
+	if (row.kind === 'delete')
+		return {
+			kind: 'retry',
+			row: {
+				...row,
+				expectedUpdatedAt: entry.updatedAt,
+				overrides: !unchangedSince(row.base, entry)
+			}
+		};
+	if (matchesEntry(row, entry))
+		return {
+			kind: 'sent',
+			saved: {
+				entryId: row.entryId,
+				updatedAt: entry.updatedAt,
+				values: valuesOf(entry),
+				own: ownValues(row)
+			}
+		};
+	const merged = mergeOnto(row, entry);
+	return merged ? { kind: 'retry', row: merged } : refused;
 }
 
-async function moveToVersion(owner: string, entryId: string, version: string): Promise<void> {
-	await readings(owner, rows =>
-		rows.map(row =>
-			isChange(row) && row.entryId === entryId ? { ...row, expectedUpdatedAt: version } : row
-		)
-	);
-}
-
-async function appliedAnyway(row: QueuedRow, error: unknown): Promise<string | undefined | false> {
-	if (!isChange(row)) return false;
-	if (row.kind === 'delete') return isGone(error) ? undefined : false;
-	if (!(error instanceof ApiError && error.code === 'ODOMETER_CHANGED')) return false;
-	const entry = await odometerApi.getEntry(row.entryId);
-	const fields = ['odometer', 'note', 'driverId', 'latE6', 'lngE6'] as const;
-	const same =
-		!!entry &&
-		new Date(entry.recordedAt).getTime() === new Date(row.recordedAt).getTime() &&
-		fields.every(
-			field => row[field] === undefined || (row[field] ?? null) === (entry[field] ?? null)
-		);
-	return same ? entry.updatedAt : false;
-}
-
-async function send(row: QueuedRow, owner: string): Promise<string | undefined> {
+async function send(row: QueuedRow, owner: string): Promise<Saved | undefined> {
 	const as = queuedFor(owner);
 	if (!isChange(row)) {
 		const { vehicleId, photos, ...data } = row;
@@ -227,13 +340,32 @@ async function send(row: QueuedRow, owner: string): Promise<string | undefined> 
 		entryId,
 		vehicleId: _vehicleId,
 		expectedUpdatedAt,
+		base: _base,
+		overrides,
+		adopted,
 		...data
 	} = row;
 	if (kind === 'delete') {
 		await odometerApi.delete(entryId, expectedUpdatedAt, as);
+		if (overrides)
+			appStore.addNotification({
+				type: 'info',
+				message: `The ${describe(row)} was deleted`,
+				description: 'It had been changed on another device. Deleting it removed that change too.'
+			});
 		return;
 	}
-	return (await odometerApi.update(entryId, { ...data, expectedUpdatedAt }, as)).updatedAt;
+	const saved = await odometerApi.update(entryId, { ...data, expectedUpdatedAt }, as);
+	return {
+		entryId,
+		updatedAt: saved.updatedAt,
+		values: valuesOf(saved),
+		...(adopted && { own: ownValues(row) })
+	};
+}
+
+function describe(row: QueuedRow): string {
+	return `odometer reading of ${formatNumber(row.odometer, 0)} from ${formatDate(row.recordedAt)}`;
 }
 
 function isGone(error: unknown): boolean {
@@ -241,7 +373,7 @@ function isGone(error: unknown): boolean {
 }
 
 function announceRefusal(row: QueuedRow, error: unknown): void {
-	const reading = `odometer reading of ${formatNumber(row.odometer, 0)} from ${formatDate(row.recordedAt)}`;
+	const reading = describe(row);
 	const changedElsewhere = error instanceof ApiError && error.code === 'ODOMETER_CHANGED';
 	appStore.addNotification({
 		type: 'error',

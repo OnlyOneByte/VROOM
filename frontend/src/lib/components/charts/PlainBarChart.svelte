@@ -301,7 +301,8 @@
 		const place1d = (at: number, size: number, min: number, max: number) => {
 			const start = at + TIP_OFFSET;
 			const side = start + size > max ? at - TIP_OFFSET - size : start;
-			return Math.max(min, Math.min(side, max - size));
+			const floor = Math.max(0, Math.min(min, max - size));
+			return Math.max(floor, Math.min(side, max - size));
 		};
 		return {
 			left: place1d(at.x, tipWidth, pad.left, plotWidth),

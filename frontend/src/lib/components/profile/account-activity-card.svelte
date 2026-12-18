@@ -178,7 +178,7 @@
 			level={2}
 			id="recent-activity-title"
 			tabindex={-1}
-			class="w-fit rounded-sm text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+			class="w-fit rounded-sm text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
 			Recent activity
 		</CardTitle>

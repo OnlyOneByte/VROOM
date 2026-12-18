@@ -42,6 +42,11 @@ describe('CostPerMileHero', () => {
 		expect(screen.getByTestId('cost-sentence')).not.toHaveTextContent('58¢');
 		const key = screen.getByRole('list', { name: 'Dial key' });
 		expect(key).toHaveTextContent(/^Running\s*Ownership$/);
+		const swatches = key.querySelectorAll('span[aria-hidden="true"]');
+		expect(swatches).toHaveLength(2);
+		for (const swatch of swatches) {
+			expect(swatch).toHaveClass('forced-colors:forced-color-adjust-none');
+		}
 		const dial = screen.getByRole('img', {
 			name: 'True cost per mile, all in: 58¢; running 13¢, ownership 45¢; on a 0 to 80¢ scale'
 		});
@@ -77,6 +82,26 @@ describe('CostPerMileHero', () => {
 		});
 		expect(dial).toHaveTextContent('ALL-IN €/KM');
 		expect(screen.getByRole('list', { name: 'Dial key' })).not.toHaveTextContent('Ownership');
+	});
+
+	test("a shared car kept in the owner's currency reads in that currency, not the viewer's", () => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			currencyUnit: 'USD'
+		} as NonNullable<typeof settingsStore.settings>);
+		render(CostPerMileHero, {
+			summary: summary({
+				costBuckets: { ownershipTotal: 0, runningTotal: 300, previous: null, byVehicle: [] }
+			}),
+			distance: 1500,
+			distanceUnit: 'miles',
+			currency: 'EUR'
+		});
+
+		const dial = screen.getByRole('img', {
+			name: 'True cost per mile: €0.20, all running; on a 0 to €0.80 scale'
+		});
+		expect(dial).toHaveTextContent('ALL-IN €/MI');
+		expect(screen.getByRole('img', { name: '€13,061' })).toBeInTheDocument();
 	});
 
 	test('the dial caption names the currency the same way its value does', () => {

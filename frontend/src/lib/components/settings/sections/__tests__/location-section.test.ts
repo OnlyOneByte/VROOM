@@ -1,18 +1,27 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
-const { clearQueuedLocations, clearLocations, deleteAll, showError, showSuccess, mark } =
-	vi.hoisted(() => ({
-		clearQueuedLocations: vi.fn<(labels: boolean) => Promise<boolean>>(),
-		clearLocations: vi.fn<(account: string, labels: boolean) => Promise<boolean>>(),
-		deleteAll: vi.fn<(options: { labels: boolean }) => Promise<unknown>>(),
-		showError: vi.fn<(message: string) => void>(),
-		showSuccess: vi.fn<(message: string) => void>(),
-		mark: vi.fn<(account: string, labels: boolean) => void>()
-	}));
+const {
+	clearQueuedLocations,
+	clearQueuedReadingLocations,
+	clearLocations,
+	deleteAll,
+	showError,
+	showSuccess,
+	mark
+} = vi.hoisted(() => ({
+	clearQueuedReadingLocations: vi.fn(async (_owner: string, _labels: boolean) => undefined),
+	clearQueuedLocations: vi.fn<(labels: boolean) => Promise<boolean>>(),
+	clearLocations: vi.fn<(account: string, labels: boolean) => Promise<boolean>>(),
+	deleteAll: vi.fn<(options: { labels: boolean }) => Promise<unknown>>(),
+	showError: vi.fn<(message: string) => void>(),
+	showSuccess: vi.fn<(message: string) => void>(),
+	mark: vi.fn<(account: string, labels: boolean) => void>()
+}));
 
 vi.mock('#lib/location/location-cleared.ts', () => ({ markLocationsCleared: mark }));
 vi.mock('#lib/utils/offline-storage.ts', () => ({ clearQueuedLocations }));
+vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({ clearQueuedReadingLocations }));
 vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { deleteAll } }));
 vi.mock('#lib/active-trip/events.ts', () => ({
 	loadActiveTrip: async () => ({ activeTrip: { clearLocations } })
@@ -84,7 +93,7 @@ describe('LocationSection delete all', () => {
 		});
 		deleteAll.mockImplementation(async () => {
 			order.push('server');
-			return { expenses: 2, odometer: 1, trips: 0 };
+			return { expenses: 2, odometer: 1, trips: 0, drafts: 0, checkins: 0 };
 		});
 		await deleteEverything();
 		await waitFor(() =>
@@ -93,6 +102,32 @@ describe('LocationSection delete all', () => {
 		expect(clearQueuedLocations).toHaveBeenCalledWith(true);
 		expect(deleteAll).toHaveBeenCalledWith({ labels: true });
 		expect(order).toEqual(['queue', 'server']);
+	});
+
+	test('counts the trip in progress and its check-ins among what was removed', async () => {
+		clearQueuedLocations.mockResolvedValue(true);
+		deleteAll.mockResolvedValue({ expenses: 0, odometer: 0, trips: 0, drafts: 1, checkins: 2 });
+		await deleteEverything();
+		await waitFor(() =>
+			expect(showSuccess).toHaveBeenCalledWith('Location data removed from 3 entries')
+		);
+	});
+
+	test('clears locations from odometer readings waiting to sync too', async () => {
+		clearQueuedLocations.mockResolvedValue(true);
+		deleteAll.mockResolvedValue({ expenses: 0, odometer: 1, trips: 0 });
+		await deleteEverything();
+		await waitFor(() => expect(showSuccess).toHaveBeenCalled());
+		expect(clearQueuedReadingLocations).toHaveBeenCalledWith('user-1', true);
+	});
+
+	test('says so when the queued readings could not be cleared', async () => {
+		clearQueuedLocations.mockResolvedValue(true);
+		clearQueuedReadingLocations.mockRejectedValueOnce(new Error('full'));
+		deleteAll.mockResolvedValue({ expenses: 0, odometer: 1, trips: 0 });
+		await deleteEverything();
+		await waitFor(() => expect(showError).toHaveBeenCalled());
+		expect(showSuccess).not.toHaveBeenCalled();
 	});
 
 	test('clears the trip in progress on this device too', async () => {

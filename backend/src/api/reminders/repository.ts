@@ -621,7 +621,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   async stillDueAt(id: string, userId: string, dueOdometer: number): Promise<boolean> {
     const rows = await this.db
       .update(reminders)
-      .set({ updatedAt: new Date() })
+      .set({ updatedAt: sql`${reminders.updatedAt}` })
       .where(
         and(
           eq(reminders.id, id),

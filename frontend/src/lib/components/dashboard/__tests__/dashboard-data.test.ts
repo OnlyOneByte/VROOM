@@ -193,6 +193,28 @@ describe('dashboard data', () => {
 		]);
 	});
 
+	test('a reminder due later today is already due, like on the Reminders page', () => {
+		const morning = new Date(2026, 10, 23, 9).getTime();
+		const reminders = [
+			{
+				reminder: {
+					id: 't1',
+					name: 'Registration',
+					isActive: true,
+					triggerMode: 'time',
+					nextDueDate: new Date(2026, 10, 23, 12).toISOString(),
+					nextDueOdometer: null
+				},
+				vehicleIds: ['v1'],
+				mileageDue: false
+			}
+		] as unknown as ReminderWithVehicles[];
+
+		const [item] = attentionItems(reminders, [], () => 'Daily Driver', String, morning);
+
+		expect(item?.status).toBe('overdue');
+	});
+
 	test('a time-or-mileage reminder past its milestone shows the mileage line, not its date', () => {
 		const reminders = [
 			{

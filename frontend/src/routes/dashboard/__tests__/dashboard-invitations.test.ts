@@ -124,6 +124,15 @@ describe('dashboard invitations', () => {
 		expect(listReceived).toHaveBeenCalledTimes(1);
 	});
 
+	test('a garage row names the powertrain instead of repeating the car', async () => {
+		listReceived.mockResolvedValue([]);
+		render(Page);
+
+		await screen.findByText('2020 Toyota Camry');
+		expect(screen.getAllByText('2020 Toyota Camry')).toHaveLength(1);
+		expect(screen.getByText('Gas')).toBeInTheDocument();
+	});
+
 	test.each([
 		{ narrow: true, order: ['Shared with you', 'Your garage', 'Recent'] },
 		{ narrow: false, order: ['Shared with you', 'Your garage', 'Recent'] }

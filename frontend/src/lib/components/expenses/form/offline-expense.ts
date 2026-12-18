@@ -25,10 +25,7 @@ function sameValue(field: string, before: unknown, after: unknown): boolean {
 	return JSON.stringify(before) === JSON.stringify(after);
 }
 
-export function offlineEditChanges(
-	before: Expense,
-	after: ParsedExpenseForm & { currency?: string | undefined }
-): ExpenseChanges {
+export function offlineEditChanges(before: Expense, after: ParsedExpenseForm): ExpenseChanges {
 	const changes: Record<string, unknown> = {};
 	const beforeFields = before as unknown as Record<string, unknown>;
 	const afterFields = after as unknown as Record<string, unknown>;
@@ -76,6 +73,7 @@ export interface ParsedExpenseForm {
 	missedFillup?: boolean | undefined;
 	sourceType?: string | undefined;
 	sourceId?: string | undefined;
+	currency?: string | undefined;
 }
 
 export function toOfflineExpense(expense: ParsedExpenseForm): QueuedExpenseInput {
@@ -84,6 +82,7 @@ export function toOfflineExpense(expense: ParsedExpenseForm): QueuedExpenseInput
 		tags: expense.tags,
 		category: expense.category,
 		amount: expense.amount,
+		...(expense.currency !== undefined && { currency: expense.currency }),
 		date: expense.date,
 		description: expense.description ?? '',
 		...(expense.mileage !== undefined && { mileage: expense.mileage }),

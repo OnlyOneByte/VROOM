@@ -23,6 +23,7 @@
 		description?: string;
 		hiddenMessage?: string;
 		phase?: CardPhase;
+		currency?: string | undefined;
 	}
 
 	let {
@@ -32,7 +33,8 @@
 		to,
 		description = 'Last 30 days',
 		hiddenMessage,
-		phase = $bindable('loading')
+		phase = $bindable('loading'),
+		currency
 	}: Props = $props();
 
 	let fromTime = $derived(from.getTime());
@@ -133,7 +135,7 @@
 						<li class="py-2">
 							<div class="flex items-center gap-2">
 								<span
-									class="size-2.5 shrink-0 rounded-full"
+									class="size-2.5 shrink-0 rounded-full forced-colors:bg-[CanvasText]! forced-colors:forced-color-adjust-none"
 									style:background-color={driverColor(driver)}
 									aria-hidden="true"
 								></span>
@@ -151,7 +153,7 @@
 									driver.distance.estimated > 0
 										? `${formatNumber(driver.distance.estimated, 0)} estimated`
 										: '',
-									`${formatCurrency(driver.runningCostsPaid)} paid`
+									`${formatCurrency(driver.runningCostsPaid, currency)} paid`
 								]
 									.filter(Boolean)
 									.join(' · ')}
@@ -167,7 +169,7 @@
 				</ul>
 				<p class="text-xs text-muted-foreground">
 					{#if stats.costPerDistance !== null}
-						Running costs come to {formatCurrency(stats.costPerDistance, undefined, 2)} per {unit}.
+						Running costs come to {formatCurrency(stats.costPerDistance, currency, 2)} per {unit}.
 					{/if}
 					Estimated distance is the gap between readings, credited to whoever logged the reading, or paid
 					for the fill-up, that closes it.

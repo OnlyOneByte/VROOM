@@ -1,10 +1,10 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { offlineChangeQueue } from '#lib/stores/offline.svelte.ts';
-import {
-	applyExpenseChanges,
-	type ExpenseChanges,
-	type OfflineExpenseChange,
-	type SyncedExpenseRef
+import { applyExpenseChanges } from '#lib/utils/expense-changes.ts';
+import type {
+	ExpenseChanges,
+	OfflineExpenseChange,
+	SyncedExpenseRef
 } from '#lib/utils/offline-storage.ts';
 import type { Expense } from '#lib/types/index.ts';
 import type { PendingRowState } from './pending-rows';

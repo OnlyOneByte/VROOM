@@ -34,47 +34,17 @@ describe('analytics api-transform: money cents→dollars, non-money untouched', 
     expect(r.fleetHealthScore).toBe(87);
   });
 
-  test('fuelAdvanced: vehicleRadar scores stay 0-100 even though their names look like costs', () => {
+  test('fuelAdvanced: day-of-week cost converts; economy per vehicle is not money', () => {
     const d = {
       maintenanceTimeline: [],
       seasonalEfficiency: [{ season: 'Summer', avgEfficiency: 30, fillupCount: 4 }],
-      vehicleRadar: [
-        {
-          vehicleId: 'v1',
-          vehicleName: 'Camry',
-          fuelEfficiency: 75,
-          fuelEfficiencyValue: 31.2,
-          maintenanceCost: 80,
-          reliability: 90,
-          annualCost: 60,
-          mileage: 50,
-        },
-      ],
+      vehicleRadar: [{ vehicleId: 'v1', vehicleName: 'Camry', fuelEfficiencyValue: 31.2 }],
       dayOfWeekPatterns: [{ day: 'Mon', fillupCount: 2, avgCost: 5000, avgVolume: 12 }],
-      monthlyCostHeatmap: [
-        {
-          month: '2024-01',
-          fuel: 10000,
-          maintenance: 20000,
-          financial: 30000,
-          regulatory: 0,
-          enhancement: 0,
-          misc: 500,
-        },
-      ],
       fillupIntervals: [{ intervalLabel: '0-7d', count: 3 }],
     } as FuelAdvancedData;
     const r = fuelAdvancedToApi(d, 100);
-    expect(r.vehicleRadar[0].maintenanceCost).toBe(80);
-    expect(r.vehicleRadar[0].annualCost).toBe(60);
-    expect(r.vehicleRadar[0].fuelEfficiency).toBe(75);
-    expect(r.vehicleRadar[0].reliability).toBe(90);
-    expect(r.vehicleRadar[0].mileage).toBe(50);
+    expect(r.vehicleRadar).toEqual(d.vehicleRadar);
     expect(r.dayOfWeekPatterns[0].avgCost).toBe(50);
-    expect(r.monthlyCostHeatmap[0].fuel).toBe(100);
-    expect(r.monthlyCostHeatmap[0].maintenance).toBe(200);
-    expect(r.monthlyCostHeatmap[0].financial).toBe(300);
-    expect(r.monthlyCostHeatmap[0].misc).toBe(5);
     expect(r.seasonalEfficiency[0].avgEfficiency).toBe(30);
   });
 

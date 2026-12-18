@@ -73,9 +73,11 @@ Tailwind's 4px scale is the only spacing scale. Match the neighbours; don't inve
   (`divide-y`, `py-3`), not a card each. A carousel is only for photos.
 - **Order of a screen:** the answer, what needs the user, the breakdown, history, details. Details
   and reference data go behind one disclosure.
-- **Four screens at 375.** A page or tab fits in about four phone screens. Lead with the
-  numbers people come for, then group secondary content behind a disclosure that is closed
-  below `lg` (Analytics → Fuel & Stats uses `ChartGroup`), or move it to its own tab.
+- **Four screens at 375, about three at 1280.** A page or tab fits in about four phone screens
+  and about three desktop screens. Lead with the numbers people come for, then group secondary
+  content behind a disclosure that is closed below `lg` (Analytics → Fuel & charging uses
+  `ChartGroup`), or move it to its own tab. A group nested in another stays closed at every
+  width (`collapsed`). Don't repeat another tab's charts; link to that tab instead.
 
 ## Typography
 
@@ -370,10 +372,13 @@ verify by hand:
   never on a timer, so focus is never left on a removed element.
   Every signed-in page starts with a "Skip to content" link as its first Tab stop; it moves focus
   to `<main id="main">`, past the navigation (`routes/+layout.svelte`).
-- **Focus.** Never remove outlines. Primitives show `focus-visible:ring-[3px]` in `ring-ring/50`;
-  a custom control shows the same ring. On a tinted surface where `ring-ring/50` falls below 3:1
-  (a tag chip's remove button), use `focus-visible:ring-[3px] focus-visible:ring-foreground`, as
-  busy buttons do. Focus moves into a dialog on open and back on close, and
+- **Focus.** Never remove outlines. Focus rings are `focus-visible:ring-[3px] ring-ring` at full
+  strength: at least 3:1 against the surface in every accent, light and dark. Never draw a focus
+  ring with an alpha modifier (`src/lib/utils/__tests__/no-faint-focus-ring.test.ts` fails on
+  one). A focused invalid field draws the same ring in full `ring-destructive`
+  (`aria-invalid:ring-destructive`). A custom control shows the same ring. On a tinted surface where `ring-ring` falls below
+  3:1 (a tag chip's remove button), use `focus-visible:ring-[3px] focus-visible:ring-foreground`,
+  as busy buttons do. Focus moves into a dialog on open and back on close, and
   after a failed submit it moves to the first invalid field (see *Forms*). In forced colors the
   ring (a box-shadow) disappears, so `app.css` draws every `:focus-visible` as a 2px `Highlight`
   outline instead; don't override it.
@@ -385,7 +390,9 @@ verify by hand:
 - **Zoom.** Layout survives 200% browser zoom without clipping.
 - **Forced colors.** State never depends on a background or shadow alone. Selected, checked and
   on states also show a border, outline or glyph, and buttons, dialogs and sheets keep a visible
-  edge in `forced-colors: active`.
+  edge in `forced-colors: active`. A legend swatch keeps its colour in forced colors when the mark
+  it labels does (`forced-color-adjust: none`), so the key still maps to the SVG chart or dial.
+  When the mark is forced to `CanvasText`, like a split bar segment, its swatch is `CanvasText` too.
 
 ## Mobile-first (this is a PWA)
 

@@ -44,14 +44,15 @@ afterEach(() => {
 });
 
 describe('claim action buttons', () => {
-	test('claim icon buttons are 40px on touch and File claim is not text-xs', async () => {
+	test('a claim row is one tappable target and File claim is not text-xs', async () => {
 		render(ClaimsSection, { props: { policyId: 'p1' } });
 		await settle();
 
+		const open = screen.getByRole('button', { name: /^Open .* claim/ });
+		expect(classes(open)).toContain('after:inset-0');
+		expect(open.closest('li')).toHaveClass('relative');
 		for (const name of ['Claim documents', 'Edit claim', 'Delete claim']) {
-			const button = screen.getByRole('button', { name });
-			expect(classes(button)).toContain('size-10');
-			expect(classes(button)).not.toContain('h-7');
+			expect(screen.queryByRole('button', { name })).toBeNull();
 		}
 
 		const fileClaim = screen.getByRole('button', { name: 'File claim' });
@@ -59,15 +60,6 @@ describe('claim action buttons', () => {
 		expect(classes(fileClaim)).not.toContain('text-xs');
 	});
 
-	test('the documents toggle reports whether it is expanded', async () => {
-		render(ClaimsSection, { props: { policyId: 'p1' } });
-		await settle();
-
-		expect(screen.getByRole('button', { name: 'Claim documents' })).toHaveAttribute(
-			'aria-expanded',
-			'false'
-		);
-	});
 });
 
 describe('document upload button', () => {

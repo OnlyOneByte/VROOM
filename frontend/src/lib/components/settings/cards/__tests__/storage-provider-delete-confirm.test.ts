@@ -64,6 +64,18 @@ describe('deleting a storage provider asks first', () => {
 		await waitFor(() => expect(deleteProvider).toHaveBeenCalledWith('prov-1', { force: false }));
 	});
 
+	test('a failed delete keeps the confirmation open so it can be tried again', async () => {
+		deleteProvider.mockRejectedValueOnce(new ApiError('Server error', 500));
+		await clickDelete();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+		await waitFor(() => expect(deleteProvider).toHaveBeenCalledOnce());
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(screen.getByText('Delete Family Drive?')).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+		await waitFor(() => expect(deleteProvider).toHaveBeenCalledTimes(2));
+	});
+
 	test('cancelling deletes nothing', async () => {
 		await clickDelete();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));

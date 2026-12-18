@@ -70,7 +70,7 @@
 	<div class="space-y-2">
 		<Label for="root-path" class="text-sm">Photo folder</Label>
 		<div
-			class="flex h-11.5 items-center rounded-(--r-md) border-[1.5px] border-border-strong bg-surface text-base focus-within:border-foreground focus-within:ring-[3px] focus-within:ring-ring/50 md:text-sm"
+			class="flex h-11.5 items-center rounded-(--r-md) border-[1.5px] border-border-strong bg-surface text-base focus-within:border-foreground focus-within:ring-[3px] focus-within:ring-ring md:text-sm"
 		>
 			{#if rootPrefix}
 				<span class="pl-3.5 text-muted-foreground select-none shrink-0">{rootPrefix}</span>

@@ -26,10 +26,17 @@ export interface ImportColumnMapping {
 	defaultCategory?: ExpenseCategory;
 }
 
+export interface ImportFormatChoices {
+	dateFormat?: ImportDateFormat;
+	distanceUnit?: DistanceUnit;
+	volumeUnit?: VolumeUnit;
+}
+
 export interface DetectedImportFormat {
 	id: string;
 	label: string;
 	vehicleColumn?: string;
+	defaults?: ImportFormatChoices;
 }
 
 export interface ImportFormatList {

@@ -368,7 +368,7 @@ describe('fleet-wide fuel-stats pools per-vehicle distance by raw summation', ()
     expect(monday?.avgCost).toBeCloseTo(50, 5);
   });
 
-  test('vehicleRadar fuelEfficiency normalizes CONVERTED gas-MPG so a mixed mi/gal+km/L fleet ranks like-with-like', async () => {
+  test('vehicleRadar fuelEfficiencyValue is CONVERTED gas-MPG so a mixed mi/gal+km/L fleet ranks like-with-like', async () => {
     await seedUser(testDb.sql, USER);
     await seedVehicle(testDb.sql, VEH_A);
     await seedVehicle(testDb.sql, VEH_B);
@@ -386,9 +386,8 @@ describe('fleet-wide fuel-stats pools per-vehicle distance by raw summation', ()
     const a = adv.vehicleRadar.find((r) => r.vehicleId === VEH_A.id);
     const b = adv.vehicleRadar.find((r) => r.vehicleId === VEH_B.id);
 
-    expect(b?.fuelEfficiency).toBe(100);
-    expect(a?.fuelEfficiency).toBe(10);
-    expect(a?.fuelEfficiency).not.toBe(100);
+    expect(a?.fuelEfficiencyValue).toBeCloseTo(30, 5);
+    expect(b?.fuelEfficiencyValue).toBeGreaterThan(a?.fuelEfficiencyValue ?? 0);
   });
 
   test('summary converts the same as the standalone getters on a MIXED fleet', async () => {
@@ -617,6 +616,6 @@ describe('one vehicle with a short top-up: every average is total distance over 
     const adv = await repo.getFuelAdvanced(USER.id, rangeAll());
     const a = adv.vehicleRadar.find((r) => r.vehicleId === VEH_A.id);
     const b = adv.vehicleRadar.find((r) => r.vehicleId === VEH_B.id);
-    expect(b?.fuelEfficiency ?? 0).toBeGreaterThan(a?.fuelEfficiency ?? 0);
+    expect(b?.fuelEfficiencyValue ?? 0).toBeGreaterThan(a?.fuelEfficiencyValue ?? 0);
   });
 });

@@ -5,16 +5,20 @@ import { ApiError, NetworkError } from '#lib/utils/error-handling.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { makeVehicle } from '../reminder-form/__tests__/reminder-form-fixtures.ts';
 
-const { create, update, queueReminder, online, goto } = vi.hoisted(() => ({
-	create: vi.fn(),
-	update: vi.fn(),
-	queueReminder: vi.fn(),
-	online: { current: true },
-	goto: vi.fn()
-}));
+const { create, update, queueReminder, forgetQueuedReminderUpdates, online, goto } = vi.hoisted(
+	() => ({
+		create: vi.fn(),
+		forgetQueuedReminderUpdates: vi.fn(),
+		update: vi.fn(),
+		queueReminder: vi.fn(),
+		online: { current: true },
+		goto: vi.fn()
+	})
+);
 vi.mock('#lib/services/reminder-api.ts', () => ({ reminderApi: { create, update } }));
 vi.mock('#lib/utils/sync/reminder-outbox.ts', async () => ({
 	queueReminder,
+	forgetQueuedReminderUpdates,
 	...(await import('#lib/utils/sync/may-queue.ts'))
 }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'user-a' } } }));
@@ -59,11 +63,24 @@ describe('ReminderForm opened from a refused reminder', () => {
 
 		expect(screen.getByLabelText('Name *')).toHaveValue('Oil');
 	});
+
+	test('a new form already being filled in keeps what was typed', async () => {
+		const props = { reminder: null, vehicles: [makeVehicle('v1')], returnTo: '/reminders' };
+		const { rerender } = render(ReminderForm, { props });
+		await fireEvent.input(screen.getByLabelText('Name *'), { target: { value: 'Tyres' } });
+
+		await rerender({ ...props, presetQuery: '?name=Oil' });
+
+		expect(screen.getByLabelText('Name *')).toHaveValue('Tyres');
+	});
 });
 
-function renderForm(reminder: ReminderWithVehicles | null = null) {
+function renderForm(
+	reminder: ReminderWithVehicles | null = null,
+	shownEdit?: { owner: string }
+) {
 	render(ReminderForm, {
-		props: { reminder, vehicles: [makeVehicle('v1')], returnTo: '/reminders' }
+		props: { reminder, vehicles: [makeVehicle('v1')], returnTo: '/reminders', shownEdit }
 	});
 }
 
@@ -78,6 +95,7 @@ beforeEach(() => {
 	create.mockResolvedValue({});
 	update.mockResolvedValue(existing);
 	queueReminder.mockResolvedValue(true);
+	forgetQueuedReminderUpdates.mockResolvedValue(undefined);
 	goto.mockResolvedValue(undefined);
 });
 
@@ -184,5 +202,29 @@ describe('ReminderForm while offline', () => {
 			})
 		);
 		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('online, saving over a shown queued edit drops that edit from the device', async () => {
+		renderForm(existing, { owner: 'user-a' });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }));
+
+		await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+		await waitFor(() =>
+			expect(forgetQueuedReminderUpdates).toHaveBeenCalledWith(
+				'user-a',
+				existing.reminder.id,
+				existing.reminder.updatedAt
+			)
+		);
+		expect(queueReminder).not.toHaveBeenCalled();
+	});
+
+	test('offline, saving over a shown queued edit keeps it to merge with', async () => {
+		online.current = false;
+		renderForm(existing, { owner: 'user-a' });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }));
+
+		await waitFor(() => expect(queueReminder).toHaveBeenCalledTimes(1));
+		expect(forgetQueuedReminderUpdates).not.toHaveBeenCalled();
 	});
 });

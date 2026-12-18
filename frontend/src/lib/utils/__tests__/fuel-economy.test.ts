@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import { bestEfficiency, lastTwelveMonths, monthOutlier } from '../fuel-economy.ts';
+import {
+	bestEfficiency,
+	lastTwelveMonths,
+	monthOutlier,
+	twelveMonthWindowStart
+} from '../fuel-economy.ts';
 
 const point = (y: number, m: number, d: number, efficiency: number) => ({
 	date: new Date(y, m, d, 12),
@@ -12,6 +17,18 @@ describe('lastTwelveMonths', () => {
 		const points = [point(2026, 10, 1, 30), point(2025, 11, 1, 31), point(2025, 9, 1, 32)];
 
 		expect(lastTwelveMonths(points, now).map(p => p.efficiency)).toEqual([30, 31]);
+	});
+});
+
+describe('twelveMonthWindowStart', () => {
+	test('is the UTC start of the same month a year back, so it covers the last 365 days', () => {
+		for (const iso of ['2026-12-14T09:00:00Z', '2028-03-01T00:30:00Z', '2028-02-29T23:59:00Z']) {
+			const now = new Date(iso);
+			const first = new Date(twelveMonthWindowStart(now) * 1000);
+			expect(first.getUTCDate(), iso).toBe(1);
+			expect(first.getUTCMonth(), iso).toBe(now.getUTCMonth());
+			expect(first.getTime(), iso).toBeLessThanOrEqual(now.getTime() - 365 * 86_400_000);
+		}
 	});
 });
 

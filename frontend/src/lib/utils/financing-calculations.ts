@@ -18,13 +18,6 @@ export interface AmortizationEntry {
 	isPaid: boolean;
 }
 
-export function showsPaymentSchedule(
-	financing: Pick<VehicleFinancing, 'financingType' | 'apr'> | undefined,
-	schedule: readonly AmortizationEntry[]
-): boolean {
-	return financing?.financingType === 'loan' && (financing.apr ?? 0) > 0 && schedule.length > 0;
-}
-
 interface LeaseMetrics {
 	monthsRemaining: number;
 	daysRemaining: number;
@@ -172,6 +165,12 @@ function calendarDay(date: Date): number {
 	);
 }
 
+function firstDueDay(financing: VehicleFinancing): CivilDay | null {
+	if (financing.interestMethod !== 'daily_simple' || !financing.firstPaymentDate) return null;
+	const first = civilDay(financing.firstPaymentDate);
+	return Number.isNaN(first.year) ? null : first;
+}
+
 function scheduledDueDate(financing: VehicleFinancing, start: Date, index: number): Date {
 	switch (financing.paymentFrequency) {
 		case 'bi-weekly':
@@ -181,10 +180,14 @@ function scheduledDueDate(financing: VehicleFinancing, start: Date, index: numbe
 			return due;
 		}
 		default: {
-			const anchorDay = financing.paymentDayOfMonth ?? start.getDate();
+			const first = firstDueDay(financing);
+			const anchorDay = first?.day ?? financing.paymentDayOfMonth ?? start.getDate();
 			const due = new Date(start);
-			due.setDate(1);
-			due.setMonth(due.getMonth() + index);
+			if (first) due.setFullYear(first.year, first.month + index - 1, 1);
+			else {
+				due.setDate(1);
+				due.setMonth(due.getMonth() + index);
+			}
 			const daysInMonth = new Date(due.getFullYear(), due.getMonth() + 1, 0).getDate();
 			due.setDate(Math.min(anchorDay, daysInMonth));
 			return due;
@@ -308,6 +311,11 @@ export function calculatePayoffDate(
 			return dueDateOfLastRemainingPayment(financing, paymentsRemaining, nextPayment);
 		}
 
+		if (financing.interestMethod === 'daily_simple') {
+			const last = projectedPayments(financing, nextPayment)?.at(-1)?.date;
+			if (last) return last;
+		}
+
 		const monthlyRate = financing.apr / 100 / 12;
 		let balance = remainingBalance(financing);
 		let paymentsRemaining = 0;
@@ -382,6 +390,10 @@ function calculateExtraPaymentImpactImpl(
 
 		const monthlyRate = financing.apr && financing.apr > 0 ? financing.apr / 100 / 12 : 0;
 		const newPaymentAmount = financing.paymentAmount + extraPaymentAmount;
+		if (financing.interestMethod === 'daily_simple' && monthlyRate > 0) {
+			const daily = dailyExtraPaymentImpact(financing, newPaymentAmount, nextPayment);
+			if (daily) return { extraPaymentAmount, ...daily, totalSavings: daily.interestSaved };
+		}
 		const balance = remainingBalance(financing);
 		const maxMonths = financing.termMonths * 2;
 
@@ -407,6 +419,31 @@ function calculateExtraPaymentImpactImpl(
 		if (DEV) console.error('Error calculating extra payment impact:', error);
 		return defaultResult;
 	}
+}
+
+function dailyExtraPaymentImpact(
+	financing: VehicleFinancing,
+	newPaymentAmount: number,
+	nextPayment: NextPaymentBasis
+): Pick<ExtraPaymentImpact, 'newPayoffDate' | 'monthsSaved' | 'interestSaved'> | null {
+	const original = projectedPayments(financing, nextPayment);
+	const accelerated = projectedPayments(
+		{ ...financing, paymentAmount: newPaymentAmount },
+		nextPayment
+	);
+	const before = original?.at(-1)?.date;
+	const after = accelerated?.at(-1)?.date;
+	if (!original || !accelerated || !before || !after) return null;
+	const monthsSaved =
+		(before.getFullYear() - after.getFullYear()) * MONTHS_PER_YEAR +
+		before.getMonth() -
+		after.getMonth();
+	const interestSaved = sumMinor(original, 'interest') - sumMinor(accelerated, 'interest');
+	return {
+		newPayoffDate: after,
+		monthsSaved: Math.max(0, monthsSaved),
+		interestSaved: fromMinor(Math.max(0, interestSaved))
+	};
 }
 
 export const calculateExtraPaymentImpact = memoizeMulti(calculateExtraPaymentImpactImpl);

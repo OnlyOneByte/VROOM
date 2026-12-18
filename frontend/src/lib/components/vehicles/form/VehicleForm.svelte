@@ -8,14 +8,14 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import { ArrowLeft, Trash2, LoaderCircle, Fuel, Zap, Leaf } from '@lucide/svelte';
+	import { ArrowLeft, ChevronDown, Trash2, LoaderCircle, Fuel, Zap, Leaf } from '@lucide/svelte';
 	import Button from '#lib/components/ui/button/button.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import MoneyInput from '#lib/components/common/MoneyInput.svelte';
 	import Label from '#lib/components/ui/label/label.svelte';
-	import { Switch } from '#lib/components/ui/switch/index.ts';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
 	import { FormFieldDescription, FormFieldError } from '#lib/components/ui/form-field/index.ts';
@@ -53,7 +53,13 @@
 		VolumeUnit,
 		ChargeUnit
 	} from '#lib/types/index.ts';
-	import { validateVehicleFields, validateFinancingFields } from './vehicle-form-validation';
+	import {
+		validateVehicleFields,
+		validateFinancingFields,
+		DETAIL_FIELDS,
+		detailsHaveValues,
+		trackingFor
+	} from './vehicle-form-validation';
 	import { VEHICLE_KINDS } from '#lib/types/vehicle.ts';
 	import { VEHICLE_KIND_LABELS } from '#lib/utils/vehicle-kind.ts';
 	import { maxVehicleYear } from '#lib/constants/limits.ts';
@@ -72,6 +78,7 @@
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import type { VehicleChanges } from '#lib/utils/sync/vehicle-outbox.ts';
+	import { saveOrQueue } from '#lib/utils/sync/may-queue.ts';
 
 	interface Props {
 		vehicleId?: string;
@@ -98,8 +105,6 @@
 			outbox.catch(() => (outbox = undefined));
 		});
 	}
-	const mayQueue = (error: unknown) =>
-		(outbox ?? loadOutbox()).then(outbox => outbox.mayQueue(error)).catch(() => false);
 	const NEEDS_CONNECTION =
 		'Changes to financing or units need a connection. Try again when online.';
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
@@ -157,6 +162,11 @@
 	let trackCharging = $state(false);
 
 	let unitPrefsOpen = $state(false);
+	let detailsOpen = $state(untrack(() => !!vehicleId));
+	let detailsMounted = $state(false);
+	$effect(() => {
+		if (detailsOpen) detailsMounted = true;
+	});
 	let distanceUnit = $state<DistanceUnit>(settingsStore.unitPreferences.distanceUnit);
 	let volumeUnit = $state<VolumeUnit>(settingsStore.unitPreferences.volumeUnit);
 	let chargeUnit = $state<ChargeUnit>(settingsStore.unitPreferences.chargeUnit);
@@ -258,16 +268,7 @@
 
 	function handleVehicleTypeChange(newType: string) {
 		vehicleForm.vehicleType = newType as VehicleType;
-		if (newType === 'gas') {
-			trackFuel = true;
-			trackCharging = false;
-		} else if (newType === 'electric') {
-			trackFuel = false;
-			trackCharging = true;
-		} else if (newType === 'hybrid') {
-			trackFuel = true;
-			trackCharging = true;
-		}
+		({ trackFuel, trackCharging } = trackingFor(newType as VehicleType));
 	}
 
 	let ownershipType = $state<'own' | 'lease' | 'finance'>('own');
@@ -313,6 +314,7 @@
 			unitsTouched = true;
 			({ distanceUnit, volumeUnit, chargeUnit } = draft.units);
 		}
+		if (draft.units || detailsHaveValues(draft.vehicle, draft)) detailsOpen = true;
 	}
 	const saving = () => isSubmitting;
 	let vehicleLoaded = () => {};
@@ -363,12 +365,12 @@
 	async function refreshUntouched() {
 		if (!vehicle || !untouched()) return;
 		const run = ++refreshes;
+		const id = vehicleId!;
 		const loaded = await vehicleApi
-			.getVehicle(vehicleId!)
+			.getVehicle(id)
 			.then(withQueuedEdit)
 			.catch(() => null);
-		const financing =
-			loaded && (await vehicleApi.getFinancing(vehicleId!).catch(() => undefined));
+		const financing = loaded && (await vehicleApi.getFinancing(id).catch(() => undefined));
 		if (!loaded || financing === undefined || run !== refreshes || !untouched()) return;
 		vehicle = financing ? { ...loaded, financing } : loaded;
 		populateForm();
@@ -376,6 +378,7 @@
 	}
 
 	async function loadVehicle() {
+		refreshes++;
 		isLoading = true;
 		loadError = null;
 		try {
@@ -457,7 +460,7 @@
 	}
 
 	function validateVehicleForm(): boolean {
-		errors = validateVehicleFields(vehicleForm);
+		errors = validateVehicleFields(vehicleForm, { requireMileage: !isEditMode });
 		return Object.keys(errors).length === 0;
 	}
 
@@ -502,7 +505,10 @@
 		const totalPayments = monthlyPayment * numPayments;
 		const totalInterest = totalPayments - principal;
 
-		const payoffDate = calculatePayoffDateFromStart(financingForm.startDate, numPayments);
+		const fromFirstPayment = interestMethod === 'daily_simple' && !!startDate && !!firstPaymentDate;
+		const payoffDate = fromFirstPayment
+			? calculatePayoffDateFromStart(firstPaymentDate, numPayments - 1)
+			: calculatePayoffDateFromStart(startDate, numPayments);
 
 		amortizationPreview = {
 			monthlyPayment: fromMinor(toMinor(monthlyPayment)),
@@ -587,7 +593,7 @@
 	$effect(() => {
 		const shownFieldErrors = Object.keys(errors).filter(key => key in vehicleForm);
 		if (shownFieldErrors.length === 0) return;
-		const stillInvalid = validateVehicleFields(vehicleForm);
+		const stillInvalid = validateVehicleFields(vehicleForm, { requireMileage: !isEditMode });
 		for (const key of shownFieldErrors) {
 			if (!(key in stillInvalid)) delete errors[key as keyof typeof errors];
 		}
@@ -599,6 +605,8 @@
 		event.preventDefault();
 		if (demo) return;
 		if (!validateVehicleForm() || !validateFinancingForm()) {
+			if (Object.keys(errors).some(field => (DETAIL_FIELDS as readonly string[]).includes(field)))
+				detailsOpen = true;
 			await focusFirstProblem(formEl);
 			return;
 		}
@@ -675,17 +683,17 @@
 					purchasePrice: price ?? null,
 					purchaseDate: pDate ?? null
 				};
-				if (!onlineStatus.current) return await saveOnDevice(changes);
-				try {
-					savedVehicle = await vehicleApi.updateVehicle(vehicleId!, {
-						...changes,
-						unitPreferences,
-						...(confirmUnitChange ? { confirmUnitChange: true } : {})
-					});
-				} catch (error) {
-					if (await mayQueue(error)) return await saveOnDevice(changes);
-					throw error;
-				}
+				const saved = await saveOrQueue(
+					() =>
+						vehicleApi.updateVehicle(vehicleId!, {
+							...changes,
+							unitPreferences,
+							...(confirmUnitChange ? { confirmUnitChange: true } : {})
+						}),
+					() => saveOnDevice(changes)
+				);
+				if (!saved) return;
+				savedVehicle = saved;
 			} else {
 				savedVehicle = await vehicleApi.createVehicle({
 					...base,
@@ -723,13 +731,13 @@
 				}
 
 				if (financingForm.financingType === 'lease') {
-					if (financingForm.residualValue !== undefined) {
+					if (financingForm.residualValue != null) {
 						financingData.residualValue = Number(financingForm.residualValue);
 					}
-					if (financingForm.mileageLimit !== undefined) {
+					if (financingForm.mileageLimit != null) {
 						financingData.mileageLimit = Number(financingForm.mileageLimit);
 					}
-					if (financingForm.excessMileageFee !== undefined) {
+					if (financingForm.excessMileageFee != null) {
 						financingData.excessMileageFee = Number(financingForm.excessMileageFee);
 					}
 				}
@@ -910,7 +918,7 @@
 					<div class="grid grid-cols-1 gap-x-5 gap-y-6 md:grid-cols-2">
 						<CatalogCombobox
 							id="make"
-							label="Make"
+							label="Make *"
 							placeholder="e.g., Toyota, Honda, Ford"
 							bind:value={vehicleForm.make}
 							suggestions={makeOptions}
@@ -921,7 +929,7 @@
 
 						<CatalogCombobox
 							id="model"
-							label="Model"
+							label="Model *"
 							placeholder="e.g., Camry, Civic, F-150"
 							bind:value={vehicleForm.model}
 							suggestions={modelOptions}
@@ -932,10 +940,11 @@
 						/>
 
 						<div class="space-y-2">
-							<Label for="year">Year</Label>
+							<Label for="year">Year *</Label>
 							<Input
 								id="year"
 								type="number"
+								inputmode="numeric"
 								min="1900"
 								max={maxVehicleYear()}
 								bind:value={vehicleForm.year}
@@ -948,48 +957,40 @@
 							{/if}
 						</div>
 
-						<div class="space-y-2">
-							<Label for="vehicleKind">Kind</Label>
-							<Select.Root
-								type="single"
-								value={vehicleForm.vehicleKind}
-								onValueChange={kind => (vehicleForm.vehicleKind = kind as VehicleKind)}
-							>
-								<Select.Trigger id="vehicleKind" class="w-full">
-									{VEHICLE_KIND_LABELS[vehicleForm.vehicleKind]}
-								</Select.Trigger>
-								<Select.Content>
-									{#each VEHICLE_KINDS as kind (kind)}
-										<Select.Item value={kind} label={VEHICLE_KIND_LABELS[kind]}>
-											{VEHICLE_KIND_LABELS[kind]}
-										</Select.Item>
-									{/each}
-								</Select.Content>
-							</Select.Root>
-						</div>
-
-						<div class="space-y-2">
-							<Label for="nickname">{@render optional('Nickname')}</Label>
-							<Input
-								id="nickname"
-								type="text"
-								placeholder="e.g., Daily Driver, Weekend Car"
-								bind:value={vehicleForm.nickname}
-								aria-invalid={!!errors['nickname']}
-								aria-describedby={errors['nickname'] ? 'nickname-error' : undefined}
-							/>
-							{#if errors['nickname']}
-								<FormFieldError id="nickname-error">{errors['nickname']}</FormFieldError>
-							{/if}
-						</div>
+						<fieldset class="space-y-2">
+							<legend class="mb-2 text-sm font-medium">Fuel *</legend>
+							<div class="flex flex-wrap gap-2">
+								{#each POWERTRAINS as option (option.value)}
+									<label
+										class="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-border-strong bg-surface px-4 text-sm font-semibold transition-colors has-checked:border-foreground has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-[3px] has-focus-visible:ring-ring"
+									>
+										<input
+											type="radio"
+											name="vehicleType"
+											class="sr-only"
+											value={option.value}
+											checked={vehicleForm.vehicleType === option.value}
+											onchange={() => handleVehicleTypeChange(option.value)}
+										/>
+										<option.icon class="size-4" aria-hidden="true" />
+										{option.label}
+									</label>
+								{/each}
+							</div>
+						</fieldset>
 
 						<div class="space-y-2">
 							<Label for="initialMileage">
-								{isEditMode ? 'Starting odometer' : 'Odometer today'}
+								{#if isEditMode}
+									{@render optional('Starting odometer')}
+								{:else}
+									Odometer today *
+								{/if}
 							</Label>
 							<Input
 								id="initialMileage"
 								type="number"
+								inputmode="numeric"
 								min="0"
 								placeholder={isEditMode ? 'Reading when you started' : 'Current odometer reading'}
 								bind:value={vehicleForm.initialMileage}
@@ -1019,188 +1020,239 @@
 								</FormFieldDescription>
 							{/if}
 						</div>
-
-						<div class="space-y-2">
-							<Label for="licensePlate">{@render optional('Plate')}</Label>
-							<Input
-								id="licensePlate"
-								type="text"
-								placeholder="e.g., ABC-1234"
-								bind:value={vehicleForm.licensePlate}
-								aria-invalid={!!errors['licensePlate']}
-								aria-describedby={errors['licensePlate'] ? 'licensePlate-error' : undefined}
-							/>
-							{#if errors['licensePlate']}
-								<FormFieldError id="licensePlate-error">{errors['licensePlate']}</FormFieldError>
-							{/if}
-						</div>
-
-						<div class="space-y-2">
-							<Label for="vin">{@render optional('VIN')}</Label>
-							<Input
-								id="vin"
-								type="text"
-								placeholder="e.g., 1HGBH41JXMN109186"
-								bind:value={vehicleForm.vin}
-								aria-invalid={!!errors['vin']}
-								aria-describedby={errors['vin'] ? 'vin-error' : undefined}
-							/>
-							{#if errors['vin']}
-								<FormFieldError id="vin-error">{errors['vin']}</FormFieldError>
-							{/if}
-						</div>
-
-						<div class="space-y-2">
-							<Label for="purchasePrice">{@render optional('Purchase price')}</Label>
-							<MoneyInput
-								id="purchasePrice"
-								bind:value={vehicleForm.purchasePrice}
-								aria-invalid={!!errors['purchasePrice']}
-								aria-describedby={errors['purchasePrice'] ? 'purchasePrice-error' : undefined}
-							/>
-							{#if errors['purchasePrice']}
-								<FormFieldError id="purchasePrice-error">
-									{errors['purchasePrice']}
-								</FormFieldError>
-							{/if}
-						</div>
-
-						<div class="space-y-2">
-							<Label for="purchaseDate">{@render optional('Purchase date')}</Label>
-							<DatePicker
-								id="purchaseDate"
-								bind:value={vehicleForm.purchaseDate}
-								placeholder="Select purchase date"
-								aria-invalid={!!errors['purchaseDate']}
-								aria-describedby={errors['purchaseDate'] ? 'purchaseDate-error' : undefined}
-							/>
-							{#if errors['purchaseDate']}
-								<FormFieldError id="purchaseDate-error">{errors['purchaseDate']}</FormFieldError>
-							{/if}
-						</div>
 					</div>
 
-					<fieldset class="space-y-2">
-						<legend class="mb-2 text-sm font-medium">Fuel</legend>
-						<div class="flex flex-wrap gap-2">
-							{#each POWERTRAINS as option (option.value)}
-								<label
-									class="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-border-strong bg-surface px-4 text-sm font-semibold transition-colors has-checked:border-foreground has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50"
-								>
-									<input
-										type="radio"
-										name="vehicleType"
-										class="sr-only"
-										value={option.value}
-										checked={vehicleForm.vehicleType === option.value}
-										onchange={() => handleVehicleTypeChange(option.value)}
-									/>
-									<option.icon class="size-4" aria-hidden="true" />
-									{option.label}
-								</label>
-							{/each}
-						</div>
-					</fieldset>
-
-					<fieldset class="space-y-2">
-						<legend class="mb-2 text-sm font-medium">Track</legend>
-						<div class="flex flex-wrap items-center gap-6">
-							<label for="trackFuel" class="flex cursor-pointer items-center gap-2 text-sm">
-								<Switch id="trackFuel" bind:checked={trackFuel} />
-								Fuel fill-ups
-							</label>
-							<label for="trackCharging" class="flex cursor-pointer items-center gap-2 text-sm">
-								<Switch id="trackCharging" bind:checked={trackCharging} />
-								Charging
-							</label>
-						</div>
-					</fieldset>
-				</section>
-
-				<Collapsible.Root bind:open={unitPrefsOpen} class="border-t border-border pt-6">
-					<div class="flex items-center justify-between gap-3">
-						<div>
-							<h2 class="font-semibold">Units</h2>
-							<p class="text-sm text-muted-foreground">
-								{distanceLabel} · {volumeLabel} · {chargeLabel}
-							</p>
-						</div>
+					<Collapsible.Root bind:open={detailsOpen}>
 						<Collapsible.Trigger
-							class="h-10 shrink-0 rounded-full border border-border-strong px-4 text-sm font-semibold outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50"
+							class="flex min-h-12 w-full items-center justify-between gap-3 rounded-md border bg-background px-3 text-left text-sm font-medium outline-none transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring"
 						>
-							{#if unitPrefsOpen}Done{:else}Change<span class="sr-only"> units</span>{/if}
+							<span class="shrink-0">More details</span>
+							<span
+								class="flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground"
+							>
+								<span class="truncate">Kind, nickname, plate, VIN, purchase, units</span>
+								<ChevronDown
+									class="size-4 shrink-0 transition-transform {detailsOpen ? 'rotate-180' : ''}"
+									aria-hidden="true"
+								/>
+							</span>
 						</Collapsible.Trigger>
-					</div>
-					<Collapsible.Content>
-						<div class="mt-6 grid grid-cols-1 gap-x-5 gap-y-6 md:grid-cols-3">
-							<div class="space-y-2">
-								<Label for="distanceUnit">Distance</Label>
-								<Select.Root
-									type="single"
-									value={distanceUnit}
-									onValueChange={v => {
-										if (v) {
-											distanceUnit = v as DistanceUnit;
-											unitsTouched = true;
-										}
-									}}
-								>
-									<Select.Trigger id="distanceUnit" class="w-full">
-										{distanceLabel}
-									</Select.Trigger>
-									<Select.Content>
-										<Select.Item value="miles" label="Miles">Miles</Select.Item>
-										<Select.Item value="kilometers" label="Kilometers">Kilometers</Select.Item>
-									</Select.Content>
-								</Select.Root>
-							</div>
+						<Collapsible.Content class="space-y-6 pt-6">
+							{#if detailsOpen || detailsMounted}
+								<div class="grid grid-cols-1 gap-x-5 gap-y-6 md:grid-cols-2">
+									<div class="space-y-2">
+										<Label for="vehicleKind">Kind</Label>
+										<Select.Root
+											type="single"
+											value={vehicleForm.vehicleKind}
+											onValueChange={kind => (vehicleForm.vehicleKind = kind as VehicleKind)}
+										>
+											<Select.Trigger id="vehicleKind" class="w-full">
+												{VEHICLE_KIND_LABELS[vehicleForm.vehicleKind]}
+											</Select.Trigger>
+											<Select.Content>
+												{#each VEHICLE_KINDS as kind (kind)}
+													<Select.Item value={kind} label={VEHICLE_KIND_LABELS[kind]}>
+														{VEHICLE_KIND_LABELS[kind]}
+													</Select.Item>
+												{/each}
+											</Select.Content>
+										</Select.Root>
+									</div>
 
-							<div class="space-y-2">
-								<Label for="volumeUnit">Fuel volume</Label>
-								<Select.Root
-									type="single"
-									value={volumeUnit}
-									onValueChange={v => {
-										if (v) {
-											volumeUnit = v as VolumeUnit;
-											unitsTouched = true;
-										}
-									}}
-								>
-									<Select.Trigger id="volumeUnit" class="w-full">
-										{volumeLabel}
-									</Select.Trigger>
-									<Select.Content>
-										<Select.Item value="gallons_us" label="Gallons (US)">Gallons (US)</Select.Item>
-										<Select.Item value="gallons_uk" label="Gallons (UK)">Gallons (UK)</Select.Item>
-										<Select.Item value="liters" label="Liters">Liters</Select.Item>
-									</Select.Content>
-								</Select.Root>
-							</div>
+									<div class="space-y-2">
+										<Label for="nickname">{@render optional('Nickname')}</Label>
+										<Input
+											id="nickname"
+											type="text"
+											placeholder="e.g., Daily Driver, Weekend Car"
+											bind:value={vehicleForm.nickname}
+											aria-invalid={!!errors['nickname']}
+											aria-describedby={errors['nickname'] ? 'nickname-error' : undefined}
+										/>
+										{#if errors['nickname']}
+											<FormFieldError id="nickname-error">{errors['nickname']}</FormFieldError>
+										{/if}
+									</div>
 
-							<div class="space-y-2">
-								<Label for="chargeUnit">Charge</Label>
-								<Select.Root
-									type="single"
-									value={chargeUnit}
-									onValueChange={v => {
-										if (v) {
-											chargeUnit = v as ChargeUnit;
-											unitsTouched = true;
-										}
-									}}
-								>
-									<Select.Trigger id="chargeUnit" class="w-full">
-										{chargeLabel}
-									</Select.Trigger>
-									<Select.Content>
-										<Select.Item value="kwh" label="kWh">kWh</Select.Item>
-									</Select.Content>
-								</Select.Root>
-							</div>
-						</div>
-					</Collapsible.Content>
-				</Collapsible.Root>
+									<div class="space-y-2">
+										<Label for="licensePlate">{@render optional('Plate')}</Label>
+										<Input
+											id="licensePlate"
+											type="text"
+											placeholder="e.g., ABC-1234"
+											bind:value={vehicleForm.licensePlate}
+											aria-invalid={!!errors['licensePlate']}
+											aria-describedby={errors['licensePlate'] ? 'licensePlate-error' : undefined}
+										/>
+										{#if errors['licensePlate']}
+											<FormFieldError id="licensePlate-error">
+												{errors['licensePlate']}
+											</FormFieldError>
+										{/if}
+									</div>
+
+									<div class="space-y-2">
+										<Label for="vin">{@render optional('VIN')}</Label>
+										<Input
+											id="vin"
+											type="text"
+											placeholder="e.g., 1HGBH41JXMN109186"
+											bind:value={vehicleForm.vin}
+											aria-invalid={!!errors['vin']}
+											aria-describedby={errors['vin'] ? 'vin-error' : undefined}
+										/>
+										{#if errors['vin']}
+											<FormFieldError id="vin-error">{errors['vin']}</FormFieldError>
+										{/if}
+									</div>
+
+									<div class="space-y-2">
+										<Label for="purchasePrice">{@render optional('Purchase price')}</Label>
+										<MoneyInput
+											id="purchasePrice"
+											bind:value={vehicleForm.purchasePrice}
+											aria-invalid={!!errors['purchasePrice']}
+											aria-describedby={errors['purchasePrice'] ? 'purchasePrice-error' : undefined}
+										/>
+										{#if errors['purchasePrice']}
+											<FormFieldError id="purchasePrice-error">
+												{errors['purchasePrice']}
+											</FormFieldError>
+										{/if}
+									</div>
+
+									<div class="space-y-2">
+										<Label for="purchaseDate">{@render optional('Purchase date')}</Label>
+										<DatePicker
+											id="purchaseDate"
+											bind:value={vehicleForm.purchaseDate}
+											placeholder="Select purchase date"
+											aria-invalid={!!errors['purchaseDate']}
+											aria-describedby={errors['purchaseDate'] ? 'purchaseDate-error' : undefined}
+										/>
+										{#if errors['purchaseDate']}
+											<FormFieldError id="purchaseDate-error">
+												{errors['purchaseDate']}
+											</FormFieldError>
+										{/if}
+									</div>
+								</div>
+
+								<fieldset class="space-y-2">
+									<legend class="mb-2 text-sm font-medium">Track</legend>
+									<div class="flex flex-wrap items-center gap-x-6">
+										<label
+											for="trackFuel"
+											class="flex min-h-10 cursor-pointer items-center gap-2 text-sm"
+										>
+											<Checkbox id="trackFuel" bind:checked={trackFuel} />
+											Fuel fill-ups
+										</label>
+										<label
+											for="trackCharging"
+											class="flex min-h-10 cursor-pointer items-center gap-2 text-sm"
+										>
+											<Checkbox id="trackCharging" bind:checked={trackCharging} />
+											Charging
+										</label>
+									</div>
+								</fieldset>
+
+								<Collapsible.Root bind:open={unitPrefsOpen} class="border-t border-border pt-6">
+									<div class="flex items-center justify-between gap-3">
+										<div>
+											<h2 class="font-semibold">Units</h2>
+											<p class="text-sm text-muted-foreground">
+												{distanceLabel} · {volumeLabel} · {chargeLabel}
+											</p>
+										</div>
+										<Collapsible.Trigger
+											class="h-10 shrink-0 rounded-full border border-border-strong px-4 text-sm font-semibold outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring"
+										>
+											{#if unitPrefsOpen}Done{:else}Change<span class="sr-only"> units</span>{/if}
+										</Collapsible.Trigger>
+									</div>
+									<Collapsible.Content>
+										<div class="mt-6 grid grid-cols-1 gap-x-5 gap-y-6 md:grid-cols-3">
+											<div class="space-y-2">
+												<Label for="distanceUnit">Distance</Label>
+												<Select.Root
+													type="single"
+													value={distanceUnit}
+													onValueChange={v => {
+														if (v) {
+															distanceUnit = v as DistanceUnit;
+															unitsTouched = true;
+														}
+													}}
+												>
+													<Select.Trigger id="distanceUnit" class="w-full">
+														{distanceLabel}
+													</Select.Trigger>
+													<Select.Content>
+														<Select.Item value="miles" label="Miles">Miles</Select.Item>
+														<Select.Item value="kilometers" label="Kilometers">
+															Kilometers
+														</Select.Item>
+													</Select.Content>
+												</Select.Root>
+											</div>
+
+											<div class="space-y-2">
+												<Label for="volumeUnit">Fuel volume</Label>
+												<Select.Root
+													type="single"
+													value={volumeUnit}
+													onValueChange={v => {
+														if (v) {
+															volumeUnit = v as VolumeUnit;
+															unitsTouched = true;
+														}
+													}}
+												>
+													<Select.Trigger id="volumeUnit" class="w-full">
+														{volumeLabel}
+													</Select.Trigger>
+													<Select.Content>
+														<Select.Item value="gallons_us" label="Gallons (US)">
+															Gallons (US)
+														</Select.Item>
+														<Select.Item value="gallons_uk" label="Gallons (UK)">
+															Gallons (UK)
+														</Select.Item>
+														<Select.Item value="liters" label="Liters">Liters</Select.Item>
+													</Select.Content>
+												</Select.Root>
+											</div>
+
+											<div class="space-y-2">
+												<Label for="chargeUnit">Charge</Label>
+												<Select.Root
+													type="single"
+													value={chargeUnit}
+													onValueChange={v => {
+														if (v) {
+															chargeUnit = v as ChargeUnit;
+															unitsTouched = true;
+														}
+													}}
+												>
+													<Select.Trigger id="chargeUnit" class="w-full">
+														{chargeLabel}
+													</Select.Trigger>
+													<Select.Content>
+														<Select.Item value="kwh" label="kWh">kWh</Select.Item>
+													</Select.Content>
+												</Select.Root>
+											</div>
+										</div>
+									</Collapsible.Content>
+								</Collapsible.Root>
+							{/if}
+						</Collapsible.Content>
+					</Collapsible.Root>
+				</section>
 
 				<FinancingFormSection
 					bind:ownershipType

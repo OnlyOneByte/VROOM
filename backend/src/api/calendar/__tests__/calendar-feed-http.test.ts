@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
-import { calendarFeeds, reminders, reminderVehicles, users, vehicles } from '../../../db/schema';
+import {
+  calendarFeeds,
+  reminders,
+  reminderVehicles,
+  users,
+  vehicleFinancing,
+  vehicles,
+} from '../../../db/schema';
 import { seedGarage } from '../../../db/seed';
 import { assignServerRole } from '../../../permissions/grants';
 import {
@@ -100,6 +107,32 @@ describe('the calendar feed link', () => {
     expect(ics).toContain('SUMMARY:Reminder: Oil change\r\n');
     expect(ics).toContain('SUMMARY:Insurance renews: State Farm\r\n');
     expect(ics).toContain('SUMMARY:Loan payment\r\n');
+  });
+
+  test('a daily-interest loan’s payments start on its first payment date', async () => {
+    await ownGarage(ctx.user.id);
+    const day = (offset: number) => {
+      const date = new Date();
+      date.setUTCHours(12, 0, 0, 0);
+      date.setUTCDate(date.getUTCDate() + offset);
+      return date;
+    };
+    const first = day(40);
+    await db()
+      .update(vehicleFinancing)
+      .set({
+        interestMethod: 'daily_simple',
+        startDate: day(-30),
+        firstPaymentDate: first,
+        paymentDayOfMonth: 1,
+        paymentFrequency: 'monthly',
+        endDate: null,
+      })
+      .where(eq(vehicleFinancing.isActive, true));
+    const ics = await (await fetchFeed(await createFeed())).text();
+    const dues = [...ics.matchAll(/UID:loan-.+-(\d{8})@vroom/g)].map((m) => m[1]);
+    expect(dues.length).toBeGreaterThan(0);
+    expect(dues.sort()[0]).toBe(first.toISOString().slice(0, 10).replace(/-/g, ''));
   });
 
   test('carries no vehicle name or amount unless the user opts in', async () => {

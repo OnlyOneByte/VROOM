@@ -50,7 +50,7 @@ describe('form fields share one look', () => {
 		const textarea = screen.getByRole('textbox', { name: 'focus' });
 		for (const cls of [
 			'focus-visible:border-foreground',
-			'focus-visible:ring-ring/50',
+			'focus-visible:ring-ring',
 			'focus-visible:ring-[3px]',
 			'aria-invalid:border-destructive'
 		]) {

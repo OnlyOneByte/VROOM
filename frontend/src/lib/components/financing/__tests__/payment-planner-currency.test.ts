@@ -39,3 +39,31 @@ describe('PaymentPlannerDialog currency', () => {
 		);
 	});
 });
+
+describe("PaymentPlannerDialog in the car owner's currency", () => {
+	test("fills the payment with the owner's decimal places", async () => {
+		render(PaymentPlannerDialog, {
+			props: { financing: LOAN, open: true, onPaymentAmountSaved: vi.fn(), currency: 'JPY' }
+		});
+
+		const input = await screen.findByLabelText('Monthly payment (¥)');
+		expect(input).toHaveValue(373);
+		expect((input as HTMLInputElement).value).toBe('373');
+		expect(input).toHaveAttribute('step', '1');
+	});
+
+	test('keeps Save off until the payment changes when the stored amount has extra decimals', async () => {
+		render(PaymentPlannerDialog, {
+			props: {
+				financing: { ...LOAN, paymentAmount: 373.4 },
+				open: true,
+				onPaymentAmountSaved: vi.fn(),
+				currency: 'JPY'
+			}
+		});
+
+		const input = await screen.findByLabelText('Monthly payment (¥)');
+		expect((input as HTMLInputElement).value).toBe('373');
+		expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled();
+	});
+});

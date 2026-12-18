@@ -2,18 +2,27 @@ import { offlineChangeQueue, offlineExpenseQueue } from '#lib/stores/offline.sve
 import { toBackendExpense } from '#lib/services/api-transformer.ts';
 import { browser } from '$app/env';
 import { fromMinor, toMinor } from '#lib/utils/formatters.ts';
-import type {
-	ChargerType,
-	Expense,
-	ExpenseCategory,
-	LocationPrecision,
-	Vehicle
-} from '#lib/types/index.ts';
+import type { ChargerType, ExpenseCategory, LocationPrecision } from '#lib/types/index.ts';
 import { hasOutboxDb, updateOutbox } from '#lib/utils/offline-outbox-db.ts';
+import { followOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
+import { CHANGE_FIELDS, applyExpenseChanges } from '#lib/utils/expense-changes.ts';
+
+export { applyExpenseChanges };
+export {
+	BACK_DRAFTS_KEY,
+	addCachedVehicle,
+	cacheVehicleHistory,
+	cacheVehicles,
+	clearOfflineCaches,
+	currentOfflineQueueOwner,
+	loadCachedVehicleHistory,
+	loadCachedVehicles,
+	removeCachedVehicle,
+	setOfflineQueueOwner,
+	updateCachedVehicle
+} from '#lib/utils/offline-owner.ts';
 
 const OFFLINE_STORAGE_KEY = 'vroom_offline_expenses';
-const VEHICLE_CACHE_KEY = 'vroom_offline_vehicles';
-const VEHICLE_HISTORY_CACHE_KEY = 'vroom_offline_vehicle_history';
 const OFFLINE_STORAGE_VERSION = '3.0';
 const PHOTO_DB_NAME = 'vroom_offline_photos';
 const PHOTO_STORE = 'photos';
@@ -99,25 +108,6 @@ export function isQueuedChange(entry: OutboxEntry): entry is OfflineExpenseChang
 	return entry.kind === 'update' || entry.kind === 'delete';
 }
 
-const CHANGE_FIELDS = [
-	'vehicleId',
-	'tags',
-	'category',
-	'amount',
-	'currency',
-	'date',
-	'mileage',
-	'volume',
-	'charge',
-	'fuelType',
-	'chargerType',
-	'missedFillup',
-	'description',
-	'location',
-	'latE6',
-	'lngE6'
-] as const satisfies readonly (keyof ExpenseChanges & keyof OfflineExpense)[];
-
 function withWholePoint(
 	changes: Record<string, unknown>,
 	source: Partial<Record<'latE6' | 'lngE6', number | null | undefined>>
@@ -128,17 +118,6 @@ function withWholePoint(
 	const cleared = lat === null || lng === null;
 	changes['latE6'] = cleared ? null : lat;
 	changes['lngE6'] = cleared ? null : lng;
-}
-
-export function applyExpenseChanges<T extends object>(base: T, changes: ExpenseChanges): T {
-	const next = { ...base } as Record<string, unknown>;
-	for (const field of CHANGE_FIELDS) {
-		if (!(field in changes)) continue;
-		const value = changes[field];
-		if (value === null) delete next[field];
-		else next[field] = value;
-	}
-	return next as T;
 }
 
 function editedFields(sent: OfflineExpense, now: OfflineExpense): ExpenseChanges | null {
@@ -234,7 +213,7 @@ function queueStorageKey(owner: string | null = queueOwner): string {
 	return owner ? `${OFFLINE_STORAGE_KEY}:${owner}` : OFFLINE_STORAGE_KEY;
 }
 
-export function setOfflineQueueOwner(userId: string | null): void {
+function followOwner(userId: string | null): void {
 	if (userId === queueOwner) return;
 	queueOwner = userId;
 	outboxOwner = null;
@@ -247,7 +226,7 @@ export function setOfflineQueueOwner(userId: string | null): void {
 	queueReady = Promise.resolve();
 	if (userId) adoptUnscopedQueue();
 	publishQueue(loadEntries());
-	if (userId) notifyQueueLoaded();
+	notifyQueueLoaded();
 }
 
 function publishQueue(entries: OutboxEntry[]): void {
@@ -368,103 +347,6 @@ function adoptUnscopedQueue(): void {
 		localStorage.removeItem(OFFLINE_STORAGE_KEY);
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to adopt the unscoped offline queue:', error);
-	}
-}
-
-export function currentOfflineQueueOwner(): string | null {
-	return queueOwner;
-}
-
-function writeOwnerCache(prefix: string, value: unknown, owner: string | null = queueOwner): void {
-	if (!browser || !queueOwner || owner !== queueOwner) return;
-	try {
-		localStorage.setItem(`${prefix}:${queueOwner}`, JSON.stringify(value));
-	} catch (error) {
-		if (import.meta.env.DEV) console.error(`Failed to write ${prefix}:`, error);
-	}
-}
-
-function readOwnerCache<T>(prefix: string): T[] | null {
-	if (!browser || !queueOwner) return null;
-	try {
-		const stored = localStorage.getItem(`${prefix}:${queueOwner}`);
-		return stored ? (JSON.parse(stored) as T[]) : null;
-	} catch (error) {
-		if (import.meta.env.DEV) console.error(`Failed to read ${prefix}:`, error);
-		return null;
-	}
-}
-
-export function cacheVehicles(vehicles: Vehicle[], requestedFor: string | null): void {
-	writeOwnerCache(VEHICLE_CACHE_KEY, vehicles, requestedFor);
-}
-
-export function loadCachedVehicles(): Vehicle[] {
-	return readOwnerCache<Vehicle>(VEHICLE_CACHE_KEY) ?? [];
-}
-
-export function addCachedVehicle(vehicle: Vehicle, requestedFor: string | null): void {
-	const cached = readOwnerCache<Vehicle>(VEHICLE_CACHE_KEY) ?? [];
-	if (cached.some(v => v.id === vehicle.id)) return;
-	writeOwnerCache(VEHICLE_CACHE_KEY, [...cached, vehicle], requestedFor);
-}
-
-export function updateCachedVehicle(vehicle: Vehicle, requestedFor: string | null): void {
-	const cached = readOwnerCache<Vehicle>(VEHICLE_CACHE_KEY);
-	if (!cached?.some(v => v.id === vehicle.id)) return;
-	writeOwnerCache(
-		VEHICLE_CACHE_KEY,
-		cached.map(v => (v.id === vehicle.id ? { ...v, ...vehicle } : v)),
-		requestedFor
-	);
-}
-
-export function removeCachedVehicle(vehicleId: string, requestedFor: string | null): void {
-	if (requestedFor !== queueOwner) return;
-	const cached = readOwnerCache<Vehicle>(VEHICLE_CACHE_KEY);
-	if (cached)
-		writeOwnerCache(
-			VEHICLE_CACHE_KEY,
-			cached.filter(v => v.id !== vehicleId)
-		);
-	if (!browser || !queueOwner) return;
-	try {
-		localStorage.removeItem(`${VEHICLE_HISTORY_CACHE_KEY}:${vehicleId}:${queueOwner}`);
-	} catch (error) {
-		if (import.meta.env.DEV) console.error('Failed to clear the vehicle history cache:', error);
-	}
-}
-
-export function cacheVehicleHistory(
-	vehicleId: string,
-	expenses: Expense[],
-	requestedFor: string | null
-): void {
-	writeOwnerCache(`${VEHICLE_HISTORY_CACHE_KEY}:${vehicleId}`, expenses, requestedFor);
-}
-
-export function loadCachedVehicleHistory(vehicleId: string): Expense[] | null {
-	return readOwnerCache<Expense>(`${VEHICLE_HISTORY_CACHE_KEY}:${vehicleId}`);
-}
-
-export const BACK_DRAFTS_KEY = 'vroom:back-drafts';
-
-export function clearOfflineCaches(owner: string | null = queueOwner): void {
-	if (!browser || !owner) return;
-	try {
-		sessionStorage.removeItem(BACK_DRAFTS_KEY);
-		const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
-		for (const key of keys) {
-			if (!key?.endsWith(`:${owner}`)) continue;
-			if (
-				key.startsWith(`${VEHICLE_CACHE_KEY}:`) ||
-				key.startsWith(`${VEHICLE_HISTORY_CACHE_KEY}:`)
-			) {
-				localStorage.removeItem(key);
-			}
-		}
-	} catch (error) {
-		if (import.meta.env.DEV) console.error('Failed to clear the offline caches:', error);
 	}
 }
 
@@ -1040,3 +922,5 @@ export function clearQueuedLocations(labels: boolean): Promise<boolean> {
 export function clearSyncedExpenses(): Promise<boolean> {
 	return changeQueue(entries => entries.filter(entry => isQueuedChange(entry) || !entry.synced));
 }
+
+followOfflineQueueOwner(followOwner);

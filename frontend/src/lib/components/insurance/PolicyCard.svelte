@@ -10,13 +10,17 @@
 		ChevronDown,
 		ChevronUp,
 		Building2,
-		Settings,
+		Ellipsis,
+		Pencil,
 		Plus,
 		RefreshCw,
+		Trash2,
 		Upload
 	} from '@lucide/svelte';
 	import { Card, CardContent } from '#lib/components/ui/card/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import * as Popover from '#lib/components/ui/popover/index.ts';
+	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import InsuranceTermCard from './PolicyTermCard.svelte';
 	import ExpirationAlert from './ExpirationAlert.svelte';
@@ -61,6 +65,14 @@
 	let documentCount = $state<number | null>(null);
 	let claimCount = $state<number | null>(null);
 	let uploadOpen = $state(false);
+	let menuOpen = $state(false);
+	let confirmDeleteTerm = $state(false);
+	let canDelete = $derived(!readOnly && authStore.user?.demo !== true);
+
+	function fromMenu(action: () => void) {
+		menuOpen = false;
+		action();
+	}
 	let claimFormOpen = $state(false);
 	let documentViewer = $state<ReturnType<typeof DocumentViewer>>();
 	let claimsSection = $state<ReturnType<typeof ClaimsSection>>();
@@ -167,16 +179,69 @@
 					<ExpirationAlert latestTermEnd={latestTerm?.endDate} />
 				{/if}
 				{#if !readOnly}
-					<Button
-						variant="ghost"
-						size="icon"
-						class="size-10"
-						onclick={() => onEdit(policy)}
-						title="Policy settings"
-						aria-label="Policy settings"
-					>
-						<Settings />
-					</Button>
+					<Popover.Root bind:open={menuOpen}>
+						<Popover.Trigger>
+							{#snippet child({ props })}
+								<Button
+									{...props}
+									variant="ghost"
+									size="icon"
+									class="size-10"
+									title="Policy actions"
+									aria-label="Policy actions"
+								>
+									<Ellipsis />
+								</Button>
+							{/snippet}
+						</Popover.Trigger>
+						<Popover.Content align="end" class="flex w-48 flex-col gap-1 p-1">
+							<Button
+								variant="ghost"
+								class="h-10 w-full justify-start"
+								onclick={() => fromMenu(() => onEdit(policy))}
+							>
+								<Pencil />
+								Edit policy
+							</Button>
+							{#if latestTerm}
+								{@const term = latestTerm}
+								<Button
+									variant="ghost"
+									class="h-10 w-full justify-start"
+									onclick={() => fromMenu(() => handleEditTerm(term))}
+								>
+									<Pencil />
+									Edit term
+								</Button>
+								<Button
+									variant="ghost"
+									class="h-10 w-full justify-start"
+									onclick={() => fromMenu(handleRenew)}
+								>
+									<RefreshCw />
+									Renew
+								</Button>
+							{/if}
+							<Button
+								variant="ghost"
+								class="h-10 w-full justify-start"
+								onclick={() => fromMenu(() => (uploadOpen = true))}
+							>
+								<Upload />
+								Upload document
+							</Button>
+							{#if latestTerm && canDelete}
+								<Button
+									variant="ghost"
+									class="h-10 w-full justify-start"
+									onclick={() => fromMenu(() => (confirmDeleteTerm = true))}
+								>
+									<Trash2 />
+									Delete term
+								</Button>
+							{/if}
+						</Popover.Content>
+					</Popover.Root>
 				{/if}
 			</div>
 		</div>
@@ -188,8 +253,6 @@
 					isCurrent={true}
 					vehicleNames={latestTermVehicleNames}
 					premiumShares={latestPremiumShares}
-					onEdit={readOnly ? undefined : handleEditTerm}
-					onDelete={readOnly || authStore.user?.demo === true ? undefined : handleDeleteTerm}
 				/>
 			</div>
 		{/if}
@@ -242,22 +305,10 @@
 					{attachmentSummary}
 				</p>
 				{#if !readOnly}
-					<div class="flex flex-wrap items-center gap-2">
-						<Button variant="outline" size="sm" class="h-10" onclick={() => (uploadOpen = true)}>
-							<Upload />
-							Upload
-						</Button>
-						<Button variant="outline" size="sm" class="h-10" onclick={() => (claimFormOpen = true)}>
-							<Plus />
-							File claim
-						</Button>
-						{#if latestTerm}
-							<Button variant="outline" size="sm" class="h-10" onclick={handleRenew}>
-								<RefreshCw />
-								Renew
-							</Button>
-						{/if}
-					</div>
+					<Button variant="outline" size="sm" class="h-10" onclick={() => (claimFormOpen = true)}>
+						<Plus />
+						File claim
+					</Button>
 				{/if}
 			</div>
 
@@ -301,3 +352,13 @@
 		</div>
 	</CardContent>
 </Card>
+
+{#if latestTerm && canDelete}
+	{@const term = latestTerm}
+	<ConfirmDialog
+		bind:open={confirmDeleteTerm}
+		title="Delete term?"
+		description="This term's auto-created premium expense(s) will also be permanently deleted. This cannot be undone."
+		onConfirm={() => handleDeleteTerm(term)}
+	/>
+{/if}

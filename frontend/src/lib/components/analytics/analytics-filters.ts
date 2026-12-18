@@ -109,7 +109,9 @@ export function filterDateRange(
 	const endDate = seconds(tomorrow);
 	if (range === 'ytd') return { startDate: ytdStart, endDate, ytdStart };
 	if (range === 'all') return { startDate: 1, endDate, ytdStart };
-	const start = new Date(year, month - PRESET_MONTHS[range], day);
+	const startMonth = month - PRESET_MONTHS[range];
+	const lastDay = new Date(year, startMonth + 1, 0).getDate();
+	const start = new Date(year, startMonth, Math.min(day, lastDay));
 	return { startDate: seconds(start), endDate, ytdStart };
 }
 

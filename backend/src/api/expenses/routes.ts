@@ -16,6 +16,7 @@ import {
   changeTracker,
   expenseAtCheck,
   heavyJobLimiter,
+  importPreviewJobLimiter,
   rateLimiter,
   requireAuth,
 } from '../../middleware';
@@ -898,9 +899,14 @@ const importPreviewLimiter = rateLimiter({
   keyGenerator: (c) => `importPreview:${c.get('user').id}`,
 });
 
-async function importLimits(c: Context, next: Next) {
+export async function importLimits(c: Context, next: Next) {
   const { dryRun } = await c.req.json<{ dryRun?: boolean }>();
-  if (dryRun) return importPreviewLimiter(c, next);
+  if (dryRun) {
+    return importPreviewLimiter(c, async () => {
+      const refused = await importPreviewJobLimiter(c, next);
+      if (refused) c.res = refused;
+    });
+  }
   return expenseImportLimiter(c, async () => {
     const refused = await heavyJobLimiter(c, next);
     if (refused) c.res = refused;
@@ -928,6 +934,7 @@ routes.post(
     let unmappedCategories: string[] = [];
     let rowErrors = new Map<number, string>();
     let notices: string[] = [];
+    let wallClockRows: Set<number> | undefined;
     if (mapping) {
       const targetUnitsFor = targetUnitsResolver(vehicles);
       try {
@@ -939,6 +946,7 @@ routes.post(
         unmappedCategories = result.unmappedCategories;
         rowErrors = result.rowErrors;
         notices = result.notices ?? [];
+        wallClockRows = result.wallClockRows;
       } catch (err) {
         if (err instanceof CsvMappingError) {
           throw new ValidationError(err.message);
@@ -949,7 +957,7 @@ routes.post(
 
     let plan: ReturnType<typeof buildImportPlan>;
     try {
-      plan = buildImportPlan(importCsv, ownCars, rowErrors, timeZone, scale);
+      plan = buildImportPlan(importCsv, ownCars, rowErrors, timeZone, scale, wallClockRows);
     } catch (err) {
       if (err instanceof CsvImportError) throw new ValidationError(err.message);
       throw err;
@@ -970,9 +978,11 @@ routes.post(
 
     const readyRows = plan.rows
       .filter((row) => row.status === 'ready' && row.expense)
-      .map(
-        (row) => ({ ...expenseFromApi(row.expense ?? {}, scale), userId: user.id }) as NewExpense
-      );
+      .map((row) => ({
+        ...(expenseFromApi(row.expense ?? {}, scale) as NewExpense),
+        userId: user.id,
+        legacyClientId: row.legacyClientId,
+      }));
     const { imported, duplicates } = await repos().preferences.writeAtScale(user.id, scale, () =>
       repos().expenses.importExpenses(readyRows, user.id)
     );
@@ -1005,6 +1015,7 @@ routes.post(
   (c) => {
     const { sample } = c.req.valid('json');
     const format = detectImportFormat(sample);
+    const defaults = format?.defaults?.(sample);
     return c.json({
       success: true,
       data: format
@@ -1012,6 +1023,7 @@ routes.post(
             id: format.id,
             label: format.label,
             ...(format.vehicleColumn && { vehicleColumn: format.vehicleColumn }),
+            ...(defaults && { defaults }),
           }
         : null,
     });

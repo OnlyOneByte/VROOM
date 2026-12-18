@@ -124,6 +124,58 @@ describe('AnnotationLane', () => {
 		expect(container.querySelector('[title="No trips"]')).toBeNull();
 	});
 
+	test('a visible key names the markers and the strip when the chart gives one', () => {
+		const keyed = { ...ANNOTATIONS, markerKey: 'Services', densityKey: 'Trips' };
+		const { container, unmount } = render(AnnotationLane, {
+			props: { annotations: keyed, context: CONTEXT }
+		});
+		const key = container.querySelector('[data-annotation-key]');
+		expect(key).toHaveTextContent('Services');
+		expect(key).toHaveTextContent('Trips');
+		unmount();
+		const bare = render(AnnotationLane, { props: { annotations: ANNOTATIONS, context: CONTEXT } });
+		expect(bare.container.querySelector('[data-annotation-key]')).toBeNull();
+	});
+
+	test('the density strip and its key swatch stay visible in forced colours', () => {
+		const keyed = { ...ANNOTATIONS, densityKey: 'Trips' };
+		const { container } = render(AnnotationLane, {
+			props: { annotations: keyed, context: CONTEXT }
+		});
+		const swatch = container.querySelector('[data-annotation-swatch]');
+		expect(swatch).not.toBeNull();
+		for (const mark of [container.querySelector('[title="1 trip, 20 mi"]'), swatch]) {
+			expect(mark).toHaveClass(
+				'forced-colors:bg-[CanvasText]',
+				'forced-colors:forced-color-adjust-none'
+			);
+		}
+	});
+
+	test('the strip key says darker means more, except in forced colours where every tick is equal', () => {
+		const { container } = render(AnnotationLane, {
+			props: {
+				annotations: { ...ANNOTATIONS, densityKey: 'Trips', densityHint: 'darker means more' },
+				context: CONTEXT
+			}
+		});
+		const key = container.querySelector('[data-annotation-key]');
+		expect(key).toHaveTextContent('Trips, darker means more');
+		expect(container.querySelector('[data-annotation-hint]')).toHaveClass('forced-colors:hidden');
+	});
+
+	test('in forced colours, a quiet density tick shows at full strength', () => {
+		const { container } = render(AnnotationLane, {
+			props: { annotations: { ...ANNOTATIONS, densityKey: 'Trips' }, context: CONTEXT }
+		});
+		const tick = container.querySelector('[title="1 trip, 20 mi"]') as HTMLElement;
+		expect(Number(tick.style.opacity)).toBeLessThan(1);
+		expect(tick).toHaveClass('forced-colors:opacity-100!');
+		expect(container.querySelector('[data-annotation-swatch]')).toHaveClass(
+			'forced-colors:opacity-100'
+		);
+	});
+
 	test('one tab stop; arrow keys step through markers and announce them', async () => {
 		render(AnnotationLane, { props: { annotations: ANNOTATIONS, context: CONTEXT } });
 		const lane = screen.getByRole('group', {

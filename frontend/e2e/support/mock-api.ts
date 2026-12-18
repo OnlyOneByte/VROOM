@@ -205,7 +205,6 @@ export const ANALYTICS_SUMMARY = {
 		seasonalEfficiency: [],
 		vehicleRadar: [],
 		dayOfWeekPatterns: [],
-		monthlyCostHeatmap: [],
 		fillupIntervals: []
 	}
 };

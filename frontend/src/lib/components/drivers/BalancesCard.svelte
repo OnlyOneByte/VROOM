@@ -25,6 +25,7 @@
 		to: Date;
 		description?: string;
 		phase?: CardPhase;
+		currency?: string | undefined;
 	}
 
 	let {
@@ -32,7 +33,8 @@
 		from,
 		to,
 		description = 'Last 30 days',
-		phase = $bindable('loading')
+		phase = $bindable('loading'),
+		currency
 	}: Props = $props();
 
 	let fromTime = $derived(from.getTime());
@@ -60,7 +62,7 @@
 		void load(vehicleId, fromTime, toTime);
 	});
 
-	const money = (n: number) => formatCurrency(n, undefined, 2);
+	const money = (n: number) => formatCurrency(n, currency, 2);
 	const standing = (balance: number) =>
 		Math.abs(balance) < 0.005
 			? 'Settled'
@@ -84,7 +86,7 @@
 	async function copyText() {
 		if (!data) return;
 		try {
-			await navigator.clipboard.writeText(balancesText(data, description));
+			await navigator.clipboard.writeText(balancesText(data, description, currency));
 			appStore.addNotification({ type: 'success', message: 'Copied who pays whom.' });
 		} catch {
 			appStore.showError("Couldn't copy. Your browser blocked the clipboard.");
@@ -129,7 +131,7 @@
 						<li class="py-2">
 							<div class="flex items-center gap-2">
 								<span
-									class="size-2.5 shrink-0 rounded-full"
+									class="size-2.5 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 									style:background-color={driverColor(driver)}
 									aria-hidden="true"
 								></span>
@@ -157,7 +159,7 @@
 							{#each data.transfers as t (`${t.fromDriverId}-${t.toDriverId}`)}
 								<li class="flex min-h-10 items-center gap-2">
 									<span
-										class="size-2.5 shrink-0 rounded-full"
+										class="size-2.5 shrink-0 rounded-full forced-colors:forced-color-adjust-none"
 										style:background-color={driverColor(
 											colorOf.get(t.fromDriverId) ?? { color: null }
 										)}

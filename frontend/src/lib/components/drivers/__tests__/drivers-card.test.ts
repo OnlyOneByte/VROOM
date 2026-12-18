@@ -86,6 +86,12 @@ describe('DriversCard', () => {
 		expect(screen.getByText('(you)')).toBeTruthy();
 		const segments = [...document.querySelectorAll('[data-slot="bar-segment"]')];
 		expect(segments.map(el => el.hasAttribute('data-remainder'))).toEqual([false, false, true]);
+		const rows = screen.getByRole('list', {
+			name: 'Distance and running costs paid by each driver'
+		});
+		const swatches = rows.querySelectorAll('span[aria-hidden="true"]');
+		expect(swatches).toHaveLength(2);
+		for (const swatch of swatches) expect(swatch).toHaveClass('forced-colors:bg-[CanvasText]!');
 	});
 
 	test('a driver sees only their own row, with no bar and no share', async () => {
@@ -102,6 +108,30 @@ describe('DriversCard', () => {
 		expect(screen.getByText('Your driving')).toBeTruthy();
 		expect(screen.queryByRole('img')).toBeNull();
 		expect(screen.queryByText(/Unattributed/)).toBeNull();
+	});
+
+	test("a shared car's figures use the owner's currency", async () => {
+		stats.mockResolvedValue({
+			scope: 'everyone',
+			estimates: true,
+			distance: { total: 1000, attributed: 1000, unattributed: 0 },
+			runningCosts: 300,
+			costPerDistance: 0.3,
+			drivers: [figures('Alex', 1000, { share: 1, runningCostsPaid: 84 })]
+		});
+		render(DriversCard, {
+			props: {
+				vehicleId: 'car',
+				distanceUnit: 'miles',
+				from: new Date(0),
+				to: new Date(),
+				currency: 'EUR'
+			}
+		});
+		await settle();
+		expect(document.body.textContent).toContain('€84.00 paid');
+		expect(document.body.textContent).toContain('€0.30 per');
+		expect(document.body.textContent).not.toContain('$');
 	});
 
 	test('without access the card stays out of the way', async () => {

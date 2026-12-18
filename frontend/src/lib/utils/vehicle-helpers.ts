@@ -17,3 +17,9 @@ export function getVehicleDisplayName(vehicle: VehicleLike | null | undefined): 
 export function getVehicleMetaName(vehicle: VehicleLike): string | null {
 	return vehicle.nickname ? getVehicleModelName(vehicle) : null;
 }
+
+const POWERTRAIN_LABELS = { gas: 'Gas', electric: 'Electric', hybrid: 'Hybrid' } as const;
+
+export function getPowertrainLabel(vehicleType: keyof typeof POWERTRAIN_LABELS | undefined): string {
+	return POWERTRAIN_LABELS[vehicleType ?? 'gas'];
+}

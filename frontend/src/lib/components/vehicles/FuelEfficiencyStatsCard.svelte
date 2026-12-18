@@ -33,6 +33,7 @@
 		vehicleType?: VehicleType | undefined;
 		trend?: EconomyPoint[];
 		chart?: Snippet<[number | null]>;
+		currency?: string | undefined;
 	}
 
 	let {
@@ -44,7 +45,8 @@
 		unitPreferences,
 		vehicleType,
 		trend = [],
-		chart
+		chart,
+		currency
 	}: Props = $props();
 
 	const headingId = $props.id();
@@ -113,7 +115,7 @@
 		},
 		{
 			label: `avg per ${perUnitLabel}`,
-			value: pricePerUnit !== null ? formatCurrency(pricePerUnit) : '—',
+			value: pricePerUnit !== null ? formatCurrency(pricePerUnit, currency) : '—',
 			loading: trendLoading && !yearStats
 		}
 	]);

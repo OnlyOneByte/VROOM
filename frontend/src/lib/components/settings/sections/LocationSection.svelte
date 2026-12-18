@@ -5,7 +5,6 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { locationApi } from '#lib/services/location-api.ts';
-	import { clearQueuedLocations } from '#lib/utils/offline-storage.ts';
 	import { loadActiveTrip } from '#lib/active-trip/events.ts';
 	import { markLocationsCleared } from '#lib/location/location-cleared.ts';
 	import { cadenceOf } from '#lib/active-trip/auto-checkin.ts';
@@ -63,18 +62,34 @@
 		}
 	}
 
+	async function clearReadingQueue(labels: boolean): Promise<boolean> {
+		const account = authStore.user?.id;
+		if (!account) return true;
+		return import('#lib/utils/sync/odometer-outbox.ts')
+			.then(({ clearQueuedReadingLocations }) => clearQueuedReadingLocations(account, labels))
+			.then(
+				() => true,
+				() => false
+			);
+	}
+
 	async function deleteAll(options: { labels: boolean }) {
 		const account = authStore.user?.id;
 		if (account) markLocationsCleared(account, options.labels);
-		const [outboxCleared, tripCleared] = await Promise.all([
-			clearQueuedLocations(options.labels),
-			clearTripQueue(options.labels)
+		const [outboxCleared, tripCleared, readingsCleared] = await Promise.all([
+			import('#lib/utils/offline-storage.ts').then(
+				({ clearQueuedLocations }) => clearQueuedLocations(options.labels),
+				() => false
+			),
+			clearTripQueue(options.labels),
+			clearReadingQueue(options.labels)
 		]);
-		const queueCleared = outboxCleared && tripCleared;
+		const queueCleared = outboxCleared && tripCleared && readingsCleared;
 		try {
 			const deleted = await locationApi.deleteAll(options);
 			if (account) markLocationsCleared(account, options.labels);
-			const total = deleted.expenses + deleted.odometer + deleted.trips;
+			const total =
+				deleted.expenses + deleted.odometer + deleted.trips + deleted.drafts + deleted.checkins;
 			if (!queueCleared) {
 				appStore.showError(
 					'Location data was deleted, but entries waiting to sync on this device still have it. Try again.'

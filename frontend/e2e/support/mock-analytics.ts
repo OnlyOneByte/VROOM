@@ -17,10 +17,11 @@ const QUERY_SERIES: Record<string, Array<{ key: string; label: string }>> = {
 	none: [{ key: 'total', label: 'Total cost' }]
 };
 
-function queryPayload(params: URLSearchParams) {
+export function queryPayload(params: URLSearchParams) {
 	const interval = params.get('interval') ?? 'month';
 	const groupBy = params.get('groupBy') ?? 'none';
-	const buckets = interval === 'none' ? ['total'] : ['08', '09', '10', '11'].map(m => `${MOCK_YEAR}-${m}`);
+	const buckets =
+		interval === 'none' ? ['total'] : ['08', '09', '10', '11'].map(m => `${MOCK_YEAR}-${m}`);
 	const series = (QUERY_SERIES[groupBy] ?? QUERY_SERIES['none'] ?? []).map((s, i) => ({
 		...s,
 		values: buckets.map((_, b) => 100 * (i + 1) + 10 * b)

@@ -116,7 +116,7 @@ function efficiencyLine(state: ExpenseFormState): string | undefined {
 }
 
 export function savedToast(state: ExpenseFormState): SavedToast {
-	const amount = formatCurrency(parseFloat(state.formData.amount), state.currencyUnit);
+	const amount = formatCurrency(parseFloat(state.formData.amount), state.moneyCurrency);
 	const vehicle = state.vehicles.find(v => v.id === state.formData.vehicleId);
 	const { category, description, tags, mileage, date } = state.formData;
 	const service: LoggedService = {

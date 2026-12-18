@@ -59,7 +59,7 @@
 	<CardContent>
 		<button
 			type="button"
-			class="flex min-h-10 w-full items-center justify-between gap-3 rounded-md text-left text-sm sm:hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+			class="flex min-h-10 w-full items-center justify-between gap-3 rounded-md text-left text-sm sm:hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 			aria-expanded={detailsOpen}
 			aria-controls={detailsId}
 			onclick={() => (detailsOpen = !detailsOpen)}
@@ -122,7 +122,9 @@
 			{#if vehicle.purchasePrice}
 				<div class="space-y-1">
 					<p class="text-sm font-medium text-muted-foreground">Purchase price</p>
-					<p class="text-base font-semibold">{formatCurrency(vehicle.purchasePrice)}</p>
+					<p class="text-base font-semibold">
+						{formatCurrency(vehicle.purchasePrice, vehicle.ownerCurrency)}
+					</p>
 				</div>
 			{/if}
 		</div>

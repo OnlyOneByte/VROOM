@@ -47,6 +47,18 @@ describe('LoanHero', () => {
 		expect([...remainders].map(el => el.getAttribute('data-part'))).toEqual(['left']);
 	});
 
+	test('legend dots stay visible in forced colours, the Left to pay one hollow like its bar', () => {
+		mount();
+
+		const dot = (key: string) => document.querySelector(`[data-legend-dot="${key}"]`);
+		for (const key of ['principal', 'interest']) {
+			expect(dot(key)).toHaveClass('forced-colors:forced-color-adjust-none');
+			expect(dot(key)).toHaveClass('forced-colors:bg-[CanvasText]!');
+		}
+		expect(dot('left')).toHaveClass('forced-colors:bg-[Canvas]!');
+		expect(dot('left')).toHaveClass('forced-colors:border-[CanvasText]');
+	});
+
 	test('without an APR it leaves out the interest still to go', () => {
 		mount({ apr: undefined });
 

@@ -9,6 +9,7 @@
 		ChevronDown,
 		LoaderCircle
 	} from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
 	import {
@@ -48,6 +49,7 @@
 		onUpdate: (_config: StorageConfig) => void;
 	} = $props();
 
+	const hintId = $props.id();
 	let showSyncGapDialog = $state(false);
 	let checkingCategory = $state<PhotoCategory | null>(null);
 	let advancedOpen = $state(false);
@@ -81,6 +83,14 @@
 			return cats?.[category]?.enabled === true;
 		});
 	}
+
+	let allTypeProviders = $derived(
+		providers.filter(p =>
+			CATEGORIES.every(c => storageConfig.providerCategories[p.id]?.[c]?.enabled === true)
+		)
+	);
+
+	let noAllTypeStorage = $derived(providers.length > 0 && allTypeProviders.length === 0);
 
 	function applyChange(category: PhotoCategory, providerId: string) {
 		const newDefaults = { ...storageConfig.defaults };
@@ -193,9 +203,20 @@
 
 	<div class="space-y-2">
 		<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4">
-			<p class="text-xs text-muted-foreground min-w-0">
-				Choose the storage that holds every type of photo.
-			</p>
+			{#if noAllTypeStorage}
+				<div class="min-w-0">
+					<p id={hintId} class="text-xs text-muted-foreground">
+						None of your storage takes every photo type, so there's nothing to pick here.
+					</p>
+					<Button variant="link" class="h-10 px-0 text-xs" onclick={() => (advancedOpen = true)}>
+						Pick one for each type
+					</Button>
+				</div>
+			{:else}
+				<p class="text-xs text-muted-foreground min-w-0">
+					Choose the storage that holds every type of photo.
+				</p>
+			{/if}
 			<div class="flex items-center gap-2">
 				{#if checkingCategory && !advancedOpen}
 					<LoaderCircle class="h-4 w-4 animate-spin text-muted-foreground shrink-0" />
@@ -207,7 +228,11 @@
 						if (val !== 'mixed') handleGlobalChange(val);
 					}}
 				>
-					<Select.Trigger aria-label="Default photo source" class="w-full sm:w-[220px]">
+					<Select.Trigger
+						aria-label="Default photo source"
+						aria-describedby={noAllTypeStorage ? hintId : undefined}
+						class="w-full sm:w-[220px]"
+					>
 						{#if hasPerCategoryOverrides}
 							<span class="text-muted-foreground">Mixed</span>
 						{:else if uniformDefault}
@@ -227,7 +252,7 @@
 					</Select.Trigger>
 					<Select.Content>
 						<Select.Item value="none">Not configured</Select.Item>
-						{#each providers as provider (provider.id)}
+						{#each allTypeProviders as provider (provider.id)}
 							{@const ProviderIcon = getProviderIcon(provider.providerType)}
 							<Select.Item value={provider.id}>
 								<ProviderIcon class="h-4 w-4 inline mr-1" />

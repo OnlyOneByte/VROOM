@@ -335,6 +335,33 @@ describe('FinanceTab loan summary', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
 
+	test('a saved payment goes back to the page and leaves the vehicle it was given alone', async () => {
+		const vehicle = makeVehicle(makeLoan());
+		const before = structuredClone(vehicle);
+		const onVehicleUpdated = vi.fn();
+		const { rerender } = render(FinanceTab, {
+			props: { vehicle, vehicleId: vehicle.id, vehicleStatsData: null, onVehicleUpdated }
+		});
+		await screen.findByText(/2 payments recorded/);
+		await fireEvent.click(screen.getByRole('button', { name: /Payment planner/ }));
+		const dialog = await screen.findByRole('dialog');
+		await fireEvent.input(within(dialog).getByLabelText(/Monthly payment/), {
+			target: { value: '450' }
+		});
+		await fireEvent.click(within(dialog).getByRole('button', { name: /Save/ }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(vehicle).toEqual(before);
+		expect(onVehicleUpdated).toHaveBeenCalledOnce();
+		expect(onVehicleUpdated).toHaveBeenCalledWith({
+			...before,
+			financing: { ...before.financing, paymentAmount: 450 }
+		});
+		const next = screen.getByRole('region', { name: 'Next payment' });
+		expect(next).not.toHaveTextContent('$450');
+		await rerender({ vehicle: onVehicleUpdated.mock.calls[0]?.[0] });
+		expect(next).toHaveTextContent('$450');
+	});
+
 	test('a zero-APR loan warns that interest features are unavailable', async () => {
 		mount(makeVehicle(makeLoan({ apr: 0 })));
 		await screen.findByText(/2 payments recorded/);
@@ -447,5 +474,25 @@ describe('FinanceTab heading outline', () => {
 		expect(headings[0]).toBe('h2 Financing');
 		expect(headings.filter(h => h.startsWith('h3')).length).toBeGreaterThan(0);
 		expectNoSkippedLevel(headings);
+	});
+});
+
+describe('FinanceTab on a car shared in another currency', () => {
+	test("shows every loan amount in the owner's currency", async () => {
+		mount(
+			makeVehicle(makeLoan(), {
+				ownerCurrency: 'EUR',
+				sharedAccess: { level: 'viewer', sharedBy: 'Sam' },
+				rules: [['vehicle.financing.read', 'all']]
+			}),
+			{ isOwner: false }
+		);
+		await screen.findByText(/2 payments recorded/);
+		const text = document.body.textContent ?? '';
+		expect(within(screen.getByTestId('loan-hero')).getByRole('list')).toHaveTextContent('€');
+		expect(
+			within(screen.getByRole('list', { name: 'Payment history' })).getAllByText(/€/).length
+		).toBeGreaterThan(0);
+		expect(text).not.toContain('$');
 	});
 });

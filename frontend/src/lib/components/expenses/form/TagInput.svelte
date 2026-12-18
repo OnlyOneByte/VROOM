@@ -90,8 +90,8 @@
 		data-slot="tag-box"
 		class="min-h-11.5 rounded-[var(--r-md)] bg-surface px-3.5 py-1.5 text-base transition-[color,box-shadow,border-color] focus-within:ring-[3px] has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-50 md:text-sm {touched &&
 		error
-			? 'border-2 border-destructive focus-within:ring-destructive/20 dark:focus-within:ring-destructive/40'
-			: 'border-[1.5px] border-border-strong focus-within:border-foreground focus-within:ring-ring/50'}"
+			? 'border-2 border-destructive focus-within:ring-destructive'
+			: 'border-[1.5px] border-border-strong focus-within:border-foreground focus-within:ring-ring'}"
 	>
 		<div class="flex flex-wrap gap-2 items-center">
 			{#each tags as tag (tag)}

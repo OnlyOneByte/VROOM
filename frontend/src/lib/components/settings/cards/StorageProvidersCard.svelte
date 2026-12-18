@@ -36,7 +36,8 @@
 		CategorySetting,
 		StorageConfig,
 		UserProviderInfo,
-		BackupConfig
+		BackupConfig,
+		ProviderBackupSettings
 	} from '#lib/types/index.ts';
 
 	interface Props {
@@ -190,7 +191,6 @@
 		try {
 			await providerApi.deleteProvider(provider.id, { force });
 			appStore.showSuccess(`${provider.displayName} removed`);
-			await Promise.all([loadData(), settingsStore.load()]);
 		} catch (error) {
 			if (photosOnlyOnProvider(error) !== null && error instanceof Error) {
 				photoLossConfirm = { provider, message: error.message };
@@ -198,7 +198,9 @@
 				return;
 			}
 			appStore.showError(`Couldn't remove the storage. ${userFacingErrorMessage(error)}`);
+			throw error;
 		}
+		await Promise.all([loadData(), settingsStore.load()]);
 	}
 
 	function getCategorySettings(providerId: string): Record<PhotoCategory, CategorySetting> {
@@ -237,52 +239,42 @@
 		});
 	});
 
-	async function handleBackupToggle(providerId: string, enabled: boolean) {
+	async function saveBackupSettings(
+		providerId: string,
+		change: Partial<ProviderBackupSettings>,
+		message: string
+	) {
 		const existing = backupConfig.providers[providerId] ?? {
 			enabled: false,
 			folderPath: 'Backups',
 			retentionCount: 10
 		};
 		const updatedConfig: BackupConfig = {
-			providers: {
-				...backupConfig.providers,
-				[providerId]: {
-					...existing,
-					enabled
-				}
-			}
+			providers: { [providerId]: { ...existing, ...change } }
 		};
 		try {
 			await settingsStore.update({ backupConfig: updatedConfig });
 			await fetchLastSyncTime();
-			appStore.showSuccess(enabled ? 'ZIP backup turned on' : 'ZIP backup turned off');
+			appStore.showSuccess(message);
 		} catch (e) {
 			appStore.showError(`Couldn't save the backup settings. ${userFacingErrorMessage(e)}`);
 		}
 	}
 
-	async function handleSheetsSyncToggle(providerId: string, enabled: boolean) {
-		const existing = backupConfig.providers[providerId] ?? {
-			enabled: false,
-			folderPath: 'Backups',
-			retentionCount: 10
-		};
-		const updatedConfig: BackupConfig = {
-			providers: {
-				...backupConfig.providers,
-				[providerId]: {
-					...existing,
-					sheetsSyncEnabled: enabled
-				}
-			}
-		};
-		try {
-			await settingsStore.update({ backupConfig: updatedConfig });
-			await fetchLastSyncTime();
-			appStore.showSuccess(enabled ? 'Sheets sync turned on' : 'Sheets sync turned off');
-		} catch (e) {
-			appStore.showError(`Couldn't save the backup settings. ${userFacingErrorMessage(e)}`);
-		}
+	function handleBackupToggle(providerId: string, enabled: boolean) {
+		return saveBackupSettings(
+			providerId,
+			{ enabled },
+			enabled ? 'ZIP backup turned on' : 'ZIP backup turned off'
+		);
+	}
+
+	function handleSheetsSyncToggle(providerId: string, enabled: boolean) {
+		return saveBackupSettings(
+			providerId,
+			{ sheetsSyncEnabled: enabled },
+			enabled ? 'Sheets sync turned on' : 'Sheets sync turned off'
+		);
 	}
 </script>
 
