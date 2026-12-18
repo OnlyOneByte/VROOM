@@ -1,5 +1,5 @@
 import { analyticsApi } from '#lib/services/analytics-api.ts';
-import { onSignOut } from '#lib/utils/sign-out-hooks.ts';
+import { onSignOut } from '#lib/stores/auth.svelte.ts';
 import type {
 	AnalyticsQueryCompare,
 	AnalyticsQueryEnergy,
