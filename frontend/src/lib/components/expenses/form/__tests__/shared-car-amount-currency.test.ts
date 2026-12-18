@@ -146,7 +146,7 @@ describe("a yen user logging on a friend's dollar car", () => {
 		await fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
 		await vi.waitFor(() => expect(loadOfflineChanges()).toHaveLength(1));
-		expect(loadOfflineChanges()[0]?.changes.amount).toBe(45.67);
+		expect(loadOfflineChanges()[0]?.changes?.amount).toBe(45.67);
 	});
 
 	test('when the car details fail to load, the amount still counts in dollars', async () => {
