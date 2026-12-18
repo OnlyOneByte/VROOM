@@ -69,10 +69,10 @@ function canQueueOffline(expense: Expense, error?: unknown): boolean {
 }
 
 async function queueOffline(key: string, expense: Expense, at: number): Promise<boolean> {
-	const owner = authStore.user?.id ?? null;
+	const madeBy = authStore.user?.id ?? null;
 	const queued = await import('#lib/utils/offline-storage.ts').then(
 		({ queueExpenseDelete }) =>
-			account() === at && queueExpenseDelete(syncedExpenseRef(expense), owner),
+			account() === at && queueExpenseDelete(syncedExpenseRef(expense), madeBy),
 		() => false
 	);
 	if (account() !== at) return true;

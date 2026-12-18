@@ -196,6 +196,22 @@ describe('pending changes are cancelled when the account changes', () => {
 		await vi.dynamicImportSettled();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(queueExpenseDelete).not.toHaveBeenCalled();
+		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
+		expect(messages()).not.toContain(QUEUED_DELETE_MESSAGE);
+	});
+
+	test('an offline delete saved while the account changes stays with its account quietly', async () => {
+		let save!: (saved: boolean) => void;
+		queueExpenseDelete.mockImplementationOnce(() => new Promise(done => (save = done)));
+		onlineStatus.current = false;
+		scheduleDelete(expense());
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		await vi.dynamicImportSettled();
+		expect(queueExpenseDelete.mock.calls[0]?.[1]).toBe('a');
+		authStore.setUser(person('b'));
+		save(true);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
 		expect(messages()).not.toContain(QUEUED_DELETE_MESSAGE);
 	});
 
