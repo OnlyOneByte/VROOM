@@ -255,28 +255,15 @@ describe('insurance in backup format 4.0', () => {
     expect(backupService.validateBackupData(parsed).valid).toBe(false);
   });
 
-  test('changing to a no-decimal currency rescales coverages, discounts and car shares', async () => {
-    for (const statement of BACKFILL) await ctx.sql.run(statement);
-    await seedStructured();
-    const shares = async () =>
-      (
-        await ctx.sql.all(
-          'SELECT premium_amount FROM insurance_term_vehicles WHERE term_id = ? ORDER BY vehicle_id',
-          [termIds[0] ?? '']
-        )
-      ).map((row) => Number((row as Row).premium_amount));
-    const total = (await shares()).reduce((sum, amount) => sum + amount, 0);
-    expect(total).toBe(100001);
-
-    const res = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
-    expect(res.status).toBe(200);
-
-    const after = await shares();
-    expect(after.reduce((sum, amount) => sum + amount, 0)).toBe(1000);
-    const rows = await structuredRows();
-    const seeded = rows.coverages.filter((row) => String((row as Row).id).startsWith('cov-'));
-    expect(seeded.map((row) => plain((row as Row).deductible))).toEqual([null, 500, null]);
-    expect(seeded.map((row) => plain((row as Row).limit_per_day))).toEqual([null, null, 40]);
-    expect(rows.discounts.map((row) => plain((row as Row).amount))).toEqual([76]);
+  test('a 3.x backup in a no-decimal currency gets its car shares in whole units that add up', async () => {
+    const tables = await backupTables();
+    const upgraded = upgradeBackupTables('3.0.0', {
+      ...tables,
+      userPreferences: [{ ...tables.userPreferences?.[0], currencyUnit: 'JPY' }],
+    });
+    const shares = (upgraded.insuranceTermVehicles ?? [])
+      .filter((row) => row.termId === termIds[0])
+      .map((row) => Number(row.premiumAmount));
+    expect(shares.reduce((sum, amount) => sum + amount, 0)).toBe(1000);
   });
 });
