@@ -15,6 +15,7 @@ import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
 import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 import { buildSplitConfig } from '#lib/utils/expense-helpers.ts';
 import { gotoDynamic } from '#lib/utils/navigation.ts';
+import { recordSavedExpense } from '#lib/utils/pwa-invite.ts';
 import { scheduleDelete } from '#lib/utils/pending-deletes.svelte.ts';
 import { scheduleEdit } from '#lib/utils/pending-edits.svelte.ts';
 import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -121,7 +122,10 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 	const isSplitCreate = state.isSplit && state.selectedVehicleIds.length >= 2;
 	const clientId = saveClientId(state);
 	const queueOwner = currentOfflineQueueOwner();
-	const rememberEntry = () => rememberQuickAdd(state.formData.vehicleId, state.formData.category);
+	const rememberEntry = () => {
+		rememberQuickAdd(state.formData.vehicleId, state.formData.category);
+		recordSavedExpense();
+	};
 
 	try {
 		if (state.isGroupEditMode && state.groupId) {
@@ -194,6 +198,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				await uploadPendingPhotos(state, firstSibling.id);
 			}
 
+			recordSavedExpense();
 			appStore.addNotification({
 				type: 'success',
 				message: 'Split expense created successfully'

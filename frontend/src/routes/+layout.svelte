@@ -10,7 +10,8 @@
 	import { cn } from '#lib/utils.ts';
 	import { toast } from 'svelte-sonner';
 	import OfflineIndicator from '#lib/components/sync/OfflineIndicator.svelte';
-	import PWAInstallPrompt from '#lib/components/layout/PWAInstallPrompt.svelte';
+	import { initializePWA } from '#lib/utils/pwa.ts';
+	import { dueInvite, recordVisit, type InviteKind } from '#lib/utils/pwa-invite.ts';
 	import { NOTIFICATION_LIMITS } from '#lib/constants/limits.ts';
 	import { syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
 	import { promptNewVersion } from '#lib/utils/sync/sync-loader.ts';
@@ -128,6 +129,19 @@
 		return () => clearTimeout(timeZoneTimer);
 	});
 
+	let PwaInvite =
+		$state<(typeof import('#lib/components/layout/PWAInstallPrompt.svelte'))['default']>();
+	let inviteKind = $state<InviteKind | null>(null);
+	let inviteClosed = $state(false);
+	let installEvents = $state(0);
+
+	onMount(() => {
+		initializePWA();
+		const onInstallable = () => installEvents++;
+		window.addEventListener('beforeinstallprompt', onInstallable);
+		return () => window.removeEventListener('beforeinstallprompt', onInstallable);
+	});
+
 	onMount(() => {
 		import('#lib/components/ui/sonner/index.ts').then(
 			module => (Toaster = module.Toaster),
@@ -191,6 +205,22 @@
 
 	$effect(() => {
 		if (updated.current) promptNewVersion();
+	});
+
+	$effect(() => {
+		void installEvents;
+		void currentPath;
+		if (!showNavigation || authState.user?.demo || inviteKind || inviteClosed) return;
+		recordVisit();
+		const kind = dueInvite();
+		if (!kind) return;
+		import('#lib/components/layout/PWAInstallPrompt.svelte').then(
+			module => {
+				PwaInvite = module.default;
+				inviteKind = kind;
+			},
+			error => logLoadFailure(error, "Couldn't load the install invite")
+		);
 	});
 
 	let tripAccount = $derived(
@@ -367,7 +397,15 @@
 	<OfflineIndicator />
 {/if}
 
-<PWAInstallPrompt />
+{#if PwaInvite && inviteKind && showNavigation && !isFormRoute(currentPath)}
+	<PwaInvite
+		kind={inviteKind}
+		onclose={() => {
+			inviteKind = null;
+			inviteClosed = true;
+		}}
+	/>
+{/if}
 
 {#if SyncConflictResolver}
 	<SyncConflictResolver />
