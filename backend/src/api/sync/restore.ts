@@ -7,6 +7,7 @@ import {
   isNotNull,
   max,
   ne,
+  type SQL,
   type Table,
 } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
@@ -1183,11 +1184,16 @@ class RestoreService {
     };
   }
 
+  private ownedAcceptedShares(tx: AsyncHandle, userId: string): SQL | undefined {
+    const owned = tx.select({ id: vehicles.id }).from(vehicles).where(ownedVehiclesScope(userId));
+    return and(inArray(vehicleShares.vehicleId, owned), eq(vehicleShares.status, 'accepted'));
+  }
+
   private async grantAcceptedShareRoles(tx: AsyncHandle, userId: string): Promise<void> {
     const accepted = await tx
       .select()
       .from(vehicleShares)
-      .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')));
+      .where(this.ownedAcceptedShares(tx, userId));
     for (const share of accepted) {
       if (!share.sharedWithId) continue;
       await changeShareRole(tx, {
@@ -1203,7 +1209,7 @@ class RestoreService {
     const rows = await tx
       .select({ vehicleId: vehicleShares.vehicleId, sharedWithId: vehicleShares.sharedWithId })
       .from(vehicleShares)
-      .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')));
+      .where(this.ownedAcceptedShares(tx, userId));
     return new Set(
       rows.flatMap((row) =>
         row.sharedWithId ? [shareConsentKey(row.vehicleId, row.sharedWithId)] : []

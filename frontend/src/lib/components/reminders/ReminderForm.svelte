@@ -49,6 +49,8 @@
 	onMount(() => trackPendingSave(() => form.isSubmitting));
 
 	const capture = () => $state.snapshot(form.values);
+	let lastKey = $state<string | null>(null);
+	let restored: ReturnType<typeof capture> | null = null;
 	function apply(draft: ReturnType<typeof capture>) {
 		const known = new Set(vehicles.map(v => v.id));
 		form.values = {
@@ -62,7 +64,10 @@
 			id: 'reminder-form',
 			capture,
 			saving: () => form.isSubmitting,
-			restore: apply
+			restore: draft => {
+				if (untrack(() => lastKey) === null) restored = draft;
+				apply(draft);
+			}
 		});
 	}
 	const reminderLoaded = untrack(() => !!reminder)
@@ -75,21 +80,31 @@
 			})
 		: () => {};
 
-	let lastKey = $state<string | null>(null);
 	let loaded = '';
 	const typed = () => untrack(() => JSON.stringify(capture()) !== loaded);
 	$effect(() => {
 		const key = reminder?.reminder.id ?? presetQuery;
 		if (key === lastKey) return;
-		const keep = !reminder && lastKey !== null && typed();
+		const keep = lastKey !== null && !reminder && typed();
 		lastKey = key;
-		if (keep) return;
+		if (keep) {
+			untrack(() =>
+				appStore.addNotification({
+					type: 'info',
+					message: 'Kept what you typed. Clear the form, then choose Start again.'
+				})
+			);
+			return;
+		}
 		form.load(
 			reminder,
 			vehicles,
 			reminder ? {} : draftPresetFromQuery(new URLSearchParams(presetQuery), vehicles)
 		);
 		loaded = untrack(() => JSON.stringify(capture()));
+		const draft = restored;
+		restored = null;
+		if (draft) untrack(() => apply(draft));
 		untrack(reminderLoaded);
 	});
 
