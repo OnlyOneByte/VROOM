@@ -26,7 +26,11 @@ describe('12-hour times in mapped imports', () => {
 
   test('an hour that cannot carry a marker is left for the row error', () => {
     expect(at('01/02/2026 13:15 PM')).toBe('01/02/2026 13:15 PM');
-    expect(at('01/02/2026 0:15 AM')).toBe('01/02/2026 0:15 AM');
+    expect(at('01/02/2026 0:15 PM')).toBe('01/02/2026 0:15 PM');
+  });
+
+  test('a zero hour with AM is still read as just after midnight', () => {
+    expect(at('01/02/2026 00:30 AM')).toBe('2026-01-02T00:30:00.000Z');
   });
 
   test('24-hour times are unchanged', () => {

@@ -504,7 +504,7 @@ describe('ImportExpensesForm: stale results', () => {
 		expect(form.isPreviewing).toBe(false);
 	});
 
-	test('a preview that resolves after a newer one is discarded', async () => {
+	test('a preview that a newer one replaced is discarded when it resolves', async () => {
 		mocks.detectImportSource.mockResolvedValue(FUELLY);
 		const form = new ImportExpensesForm(() => [CAMRY]);
 		await form.loadFile(new File([FUEL_CSV], 'fuel.csv'));
@@ -512,9 +512,9 @@ describe('ImportExpensesForm: stale results', () => {
 		mocks.importExpensesCsv.mockReturnValueOnce(slow.promise);
 		const first = form.runPreview();
 		mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ readyCount: 7 }));
-		await form.runPreview();
+		const second = form.runPreview();
 		slow.resolve(previewResult({ readyCount: 1 }));
-		await first;
+		await Promise.all([first, second]);
 
 		expect(form.preview?.readyCount).toBe(7);
 		expect(form.isPreviewing).toBe(false);

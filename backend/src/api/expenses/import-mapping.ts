@@ -216,8 +216,9 @@ function clockTime(timePart: string): [number, number, number] | null | undefine
   const meridiem = /\s*([ap])\.?m\.?$/i.exec(timePart);
   const clock = meridiem ? timePart.slice(0, meridiem.index) : timePart;
   const [hh = 0, mm = 0, ss = 0] = clock.split(':').map((t) => Number.parseInt(t, 10) || 0);
-  if (meridiem && (hh < 1 || hh > 12)) return null;
-  const hour = meridiem ? (hh % 12) + (meridiem[1]?.toLowerCase() === 'p' ? 12 : 0) : hh;
+  const pm = meridiem?.[1]?.toLowerCase() === 'p';
+  if (meridiem && (hh > 12 || (hh === 0 && pm))) return null;
+  const hour = meridiem ? (hh % 12) + (pm ? 12 : 0) : hh;
   return hour <= 23 && mm <= 59 && ss <= 59 ? [hour, mm, ss] : null;
 }
 
