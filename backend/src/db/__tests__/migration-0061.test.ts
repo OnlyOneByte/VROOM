@@ -31,15 +31,20 @@ beforeEach(async () => {
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
+const statements = (file: string) =>
+  read(file)
+    .split('--> statement-breakpoint')
+    .map((statement) => statement.trim())
+    .filter(Boolean);
+
 const switchOver = async () => {
-  for (const statement of read(SWITCH_OVER).split('--> statement-breakpoint')) {
-    if (statement.trim()) await ctx.sql.run(statement.trim());
-  }
+  for (const statement of statements(SWITCH_OVER)) await ctx.sql.run(statement);
 };
 
 describe('migration: switching insurance over to the structured fields', () => {
-  test('runs the same fill as the first structured migration', () => {
-    expect(read(SWITCH_OVER)).toBe(read(FIRST_FILL));
+  test('runs the same statements as the first structured fill, in a file of its own', () => {
+    expect([...statements(SWITCH_OVER)].sort()).toEqual([...statements(FIRST_FILL)].sort());
+    expect(read(SWITCH_OVER)).not.toBe(read(FIRST_FILL));
   });
 
   test('picks up edits made to the old fields before the switch-over', async () => {

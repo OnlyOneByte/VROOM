@@ -1,3 +1,24 @@
+DELETE FROM `insurance_coverages`
+WHERE `from_before` = 1
+	AND (
+		(`id` = 'legacy-ded-' || `term_id` AND `term_id` IN (SELECT `id` FROM `insurance_terms` WHERE `deductible_amount` IS NULL))
+		OR (`id` = 'legacy-lim-' || `term_id` AND `term_id` IN (SELECT `id` FROM `insurance_terms` WHERE `coverage_limit` IS NULL))
+	);
+--> statement-breakpoint
+INSERT INTO `insurance_coverages` (`id`, `term_id`, `vehicle_id`, `code`, `deductible`, `label`, `from_before`, `created_at`, `updated_at`)
+SELECT 'legacy-ded-' || `id`, `id`, NULL, 'other', `deductible_amount`, 'Deductible (from before)', 1, `created_at`, `updated_at`
+FROM `insurance_terms`
+WHERE `deductible_amount` IS NOT NULL
+ON CONFLICT (`id`) DO UPDATE SET `deductible` = `excluded`.`deductible`
+WHERE `insurance_coverages`.`from_before` = 1;
+--> statement-breakpoint
+INSERT INTO `insurance_coverages` (`id`, `term_id`, `vehicle_id`, `code`, `limit_amount`, `label`, `from_before`, `created_at`, `updated_at`)
+SELECT 'legacy-lim-' || `id`, `id`, NULL, 'other', `coverage_limit`, 'Coverage limit (from before)', 1, `created_at`, `updated_at`
+FROM `insurance_terms`
+WHERE `coverage_limit` IS NOT NULL
+ON CONFLICT (`id`) DO UPDATE SET `limit_amount` = `excluded`.`limit_amount`
+WHERE `insurance_coverages`.`from_before` = 1;
+--> statement-breakpoint
 UPDATE `insurance_terms`
 SET
 	`premium_total` = COALESCE(
@@ -64,24 +85,3 @@ SET `policy_number_override` = CASE
 	THEN `policy_number`
 	ELSE NULL
 END;
---> statement-breakpoint
-DELETE FROM `insurance_coverages`
-WHERE `from_before` = 1
-	AND (
-		(`id` = 'legacy-ded-' || `term_id` AND `term_id` IN (SELECT `id` FROM `insurance_terms` WHERE `deductible_amount` IS NULL))
-		OR (`id` = 'legacy-lim-' || `term_id` AND `term_id` IN (SELECT `id` FROM `insurance_terms` WHERE `coverage_limit` IS NULL))
-	);
---> statement-breakpoint
-INSERT INTO `insurance_coverages` (`id`, `term_id`, `vehicle_id`, `code`, `deductible`, `label`, `from_before`, `created_at`, `updated_at`)
-SELECT 'legacy-ded-' || `id`, `id`, NULL, 'other', `deductible_amount`, 'Deductible (from before)', 1, `created_at`, `updated_at`
-FROM `insurance_terms`
-WHERE `deductible_amount` IS NOT NULL
-ON CONFLICT (`id`) DO UPDATE SET `deductible` = `excluded`.`deductible`
-WHERE `insurance_coverages`.`from_before` = 1;
---> statement-breakpoint
-INSERT INTO `insurance_coverages` (`id`, `term_id`, `vehicle_id`, `code`, `limit_amount`, `label`, `from_before`, `created_at`, `updated_at`)
-SELECT 'legacy-lim-' || `id`, `id`, NULL, 'other', `coverage_limit`, 'Coverage limit (from before)', 1, `created_at`, `updated_at`
-FROM `insurance_terms`
-WHERE `coverage_limit` IS NOT NULL
-ON CONFLICT (`id`) DO UPDATE SET `limit_amount` = `excluded`.`limit_amount`
-WHERE `insurance_coverages`.`from_before` = 1;
