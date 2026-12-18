@@ -8,6 +8,7 @@ import {
   serverSettings,
   users,
   vehicleShares,
+  vehicles,
 } from '../../db/schema';
 import { ConflictError, NotFoundError } from '../../errors';
 import { assignServerRole, builtInRoleId } from '../../permissions/grants';
@@ -323,7 +324,8 @@ export async function hasShareInvite(db: AsyncHandle, email: string): Promise<bo
   const row = await db
     .select({ id: vehicleShares.id })
     .from(vehicleShares)
-    .innerJoin(users, eq(users.id, vehicleShares.ownerId))
+    .innerJoin(vehicles, eq(vehicles.id, vehicleShares.vehicleId))
+    .innerJoin(users, eq(users.id, vehicles.userId))
     .where(
       and(
         eq(vehicleShares.invitedEmail, email.toLowerCase()),

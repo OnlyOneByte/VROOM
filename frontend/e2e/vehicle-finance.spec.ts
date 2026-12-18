@@ -155,4 +155,31 @@ test.describe('Vehicle Finance tab', () => {
 		expect(params.get('amount')).toBe('745.5');
 		await expect(page.getByLabel('Amount *')).toHaveValue('745.5');
 	});
+
+	test('saving the recorded payment POSTs an expense linked to this loan', async ({ page }) => {
+		await mockFinanceTab(page);
+		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
+
+		await page
+			.getByRole('region', { name: 'Next payment' })
+			.getByRole('link', { name: 'Record payment' })
+			.click();
+		await expect(page.getByLabel('Amount *')).toHaveValue('745.5');
+		await expect(page.getByText('Financing payment')).toBeVisible();
+
+		const postRequest = page.waitForRequest(
+			request =>
+				new URL(request.url()).pathname === '/api/v1/expenses' && request.method() === 'POST'
+		);
+		await page.getByRole('button', { name: 'Save expense' }).click();
+
+		expect((await postRequest).postDataJSON()).toMatchObject({
+			vehicleId: VEHICLE_CAMRY.id,
+			category: 'financial',
+			expenseAmount: 745.5,
+			sourceType: 'financing',
+			sourceId: FINANCING_ID
+		});
+		await expect(page.getByText(/^Saved \$745\.50 for /)).toBeVisible();
+	});
 });
