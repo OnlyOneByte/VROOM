@@ -432,13 +432,13 @@
 	}
 
 	let rankingNames = $derived.by((): RankingName[] => {
-		const byId = new Map((cars ?? []).map(car => [car.id, car]));
-		const counts = new Map<string, number>();
-		for (const car of cars ?? []) counts.set(car.name, (counts.get(car.name) ?? 0) + 1);
+		const list = cars ?? [];
 		return allSeries.map(s => {
-			const car = response?.groupBy === 'vehicle' ? byId.get(s.sourceKey) : undefined;
+			const car =
+				response?.groupBy === 'vehicle' ? list.find(c => c.id === s.sourceKey) : undefined;
 			if (!car) return { name: s.label };
-			return { name: car.name, details: (counts.get(car.name) ?? 0) > 1 ? car.meta : undefined };
+			const shared = list.filter(c => c.name === car.name).length > 1;
+			return { name: car.name, details: shared ? car.meta : undefined };
 		});
 	});
 
