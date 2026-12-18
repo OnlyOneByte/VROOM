@@ -43,6 +43,7 @@ import {
   updateTermExpenses,
   vehicleIdsForTerm,
 } from './hooks';
+import { syncStructuredInsurance } from './structured-sync';
 import {
   keptTermSplit,
   requestedTermSplit,
@@ -315,6 +316,7 @@ routes.post('/', zValidator('json', createPolicySchema), authorize(ownAccount), 
         scale
       );
     }
+    await syncStructuredInsurance(policy);
   } catch (error) {
     for (const term of policy.terms) {
       await deleteTermExpenses(term.id, user.id);
@@ -440,6 +442,7 @@ routes.post(
         },
         scale
       );
+      await syncStructuredInsurance(policy);
     } catch (error) {
       await repos().insurancePolicies.deleteTerm(id, policy.newTermId, user.id);
       throw error;
@@ -506,6 +509,7 @@ routes.put(
         scale
       );
     }
+    await syncStructuredInsurance(policy);
 
     return c.json({
       success: true,
@@ -532,6 +536,7 @@ routes.delete(
       policy = await repos().insurancePolicies.deleteTerm(id, termId, user.id);
     });
     if (!policy) throw new NotFoundError('Term');
+    await syncStructuredInsurance(policy);
     return c.json({
       success: true,
       data: await ownPolicyToApi(policy, user.id, await ownScale(c)),
