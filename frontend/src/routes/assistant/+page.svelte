@@ -342,7 +342,7 @@
 					role="status"
 					data-testid="assistant-limit"
 				>
-					<p class="min-w-0 flex-1 text-sm">
+					<p class="min-w-60 flex-1 text-sm">
 						You've used this month's {serverAi.monthlyCap} requests on this server's AI provider. Add
 						your own AI provider to keep asking; requests on your own provider aren't capped.
 					</p>
