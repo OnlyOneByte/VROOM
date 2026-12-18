@@ -41,6 +41,8 @@ Thanks for helping. This page is the short version; the details live in the docs
 
 - `dev` is the default branch. Every feature, fix and Dependabot pull request targets it and
   is squash-merged. Only release, hotfix and merge-back PRs (below) differ.
+- Dependabot pull requests don't auto-merge. They are reviewed like any other PR, and a
+  maintainer merges them once CI passes.
 - `main` is what production runs. It moves only by a release PR or a hotfix. Images are
   published from `main`, and the deploy fires on a published release whose commit is on
   `main`.
