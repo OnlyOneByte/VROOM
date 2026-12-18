@@ -1,6 +1,7 @@
 export interface RankingName {
 	name: string;
 	details?: string | undefined;
+	rank?: number;
 }
 
 const PART = ' · ';
@@ -48,6 +49,12 @@ function fitTail(row: RankingName, clashes: RankingName[], rows: RankingName[], 
 	return named.length <= chars ? named : cut(`…${tail}`, chars);
 }
 
+function numbered(label: string, rank: number, chars: number): string {
+	const suffix = ` #${rank}`;
+	const room = chars - suffix.length;
+	return room >= 2 ? `${cut(label, room)}${suffix}` : `#${rank}`;
+}
+
 export function fitRankingLabels(rows: RankingName[], chars: number): string[] {
 	const first = rows.map(row => fitOne(row, rows, chars));
 	const fitted = rows.map((row, i) => {
@@ -55,7 +62,9 @@ export function fitRankingLabels(rows: RankingName[], chars: number): string[] {
 		return clashes.length > 0 && row.details ? fitTail(row, clashes, rows, chars) : first[i]!;
 	});
 	return fitted.map((label, i) =>
-		fitted.indexOf(label) === i ? label : `${cut(label, chars - 3)} #${i + 1}`
+		fitted.indexOf(label) === fitted.lastIndexOf(label)
+			? label
+			: numbered(rows[i]?.name ?? label, rows[i]?.rank ?? i + 1, chars)
 	);
 }
 

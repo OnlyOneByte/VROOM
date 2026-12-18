@@ -431,14 +431,25 @@
 		});
 	}
 
+	function byValue(a: { value: number | null }, b: { value: number | null }): number {
+		return a.value == null || b.value == null
+			? Number(a.value == null) - Number(b.value == null)
+			: b.value - a.value;
+	}
+
 	let rankingNames = $derived.by((): RankingName[] => {
 		const list = cars ?? [];
-		return allSeries.map(s => {
+		const order = allSeries
+			.map((s, i) => ({ i, value: s.values[0] ?? null }))
+			.sort(byValue)
+			.map(row => row.i);
+		return allSeries.map((s, i) => {
+			const rank = order.indexOf(i) + 1;
 			const car =
 				response?.groupBy === 'vehicle' ? list.find(c => c.id === s.sourceKey) : undefined;
-			if (!car) return { name: s.label };
+			if (!car) return { name: s.label, rank };
 			const shared = list.filter(c => c.name === car.name).length > 1;
-			return { name: car.name, details: shared ? car.meta : undefined };
+			return { name: car.name, details: shared ? car.meta : undefined, rank };
 		});
 	});
 
@@ -458,11 +469,7 @@
 				value: s.values[0] ?? null,
 				sourceKey: s.sourceKey
 			}))
-			.sort((a, b) =>
-				a.value == null || b.value == null
-					? Number(a.value == null) - Number(b.value == null)
-					: b.value - a.value
-			);
+			.sort(byValue);
 	});
 	let rankingSeries = $derived([
 		{ key: 'value', label: describeQuery(shown, distanceWord), color: 'var(--chart-1)' }

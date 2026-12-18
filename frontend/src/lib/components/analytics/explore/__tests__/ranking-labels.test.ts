@@ -83,3 +83,21 @@ describe('fitRankingLabels when the differing details start the same', () => {
 		expect(new Set(labels).size).toBe(2);
 	});
 });
+
+describe('fitRankingLabels numbered fallback', () => {
+	const clashing = [
+		{ name: 'Civic', details: 'Hatchback2020 · Sam', rank: 12 },
+		{ name: 'Civic', details: 'Hatchback2021 · Sam', rank: 3 },
+		{ name: 'Accord', rank: 1 }
+	];
+
+	it('numbers clashing labels by their rank and keeps the car name', () => {
+		expect(fitRankingLabels(clashing, 12)).toEqual(['Civic #12', 'Civic #3', 'Accord']);
+	});
+
+	it.each([6, 8, 12, 15])('stays within %i characters from rank 10 on', chars => {
+		const labels = fitRankingLabels(clashing, chars);
+		expect(new Set(labels).size).toBe(clashing.length);
+		expect(labels.every(label => label.length <= chars)).toBe(true);
+	});
+});

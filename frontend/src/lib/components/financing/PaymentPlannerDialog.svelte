@@ -115,7 +115,7 @@
 
 	$effect(() => {
 		if (open) {
-			inputValue = restoredInput ?? toAmountInput(financing.paymentAmount);
+			inputValue = restoredInput ?? toAmountInput(financing.paymentAmount, currency);
 			restoredInput = null;
 			savedAmount = financing.paymentAmount;
 			saveError = '';
