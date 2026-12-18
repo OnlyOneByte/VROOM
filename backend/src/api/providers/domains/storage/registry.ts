@@ -445,8 +445,14 @@ export class StorageProviderRegistry {
     return results;
   }
 
-  async getProvider(providerId: string, userId: string): Promise<StorageProvider> {
-    const providerRow = await this.findOwnedProvider(providerId, userId);
+  async getProvider(
+    providerId: string,
+    userId: string,
+    loaded?: UserProvider[]
+  ): Promise<StorageProvider> {
+    const providerRow = loaded
+      ? (loaded.find((row) => row.id === providerId && row.userId === userId) ?? null)
+      : await this.findOwnedProvider(providerId, userId);
     if (!providerRow) {
       throw new NotFoundError('Storage provider');
     }
