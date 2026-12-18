@@ -23,7 +23,7 @@ export interface ReminderDraft {
 	description: string;
 	triggerMode: TriggerMode;
 	intervalMileage: string;
-	lastServiceOdometer: string;
+	lastServiceOdometer: string | number | null;
 	frequency: Frequency;
 	intervalValue: string;
 	intervalUnit: IntervalUnit;

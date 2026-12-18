@@ -28,8 +28,9 @@ export function validateReminderDraft(
 	if (mileage) {
 		const m = parseInt(draft.intervalMileage, 10);
 		if (!Number.isInteger(m) || m < 1) e['intervalMileage'] = 'Enter a positive distance interval';
-		if (draft.lastServiceOdometer.trim() !== '') {
-			const last = parseInt(draft.lastServiceOdometer, 10);
+		const lastText = String(draft.lastServiceOdometer ?? '').trim();
+		if (lastText !== '') {
+			const last = parseInt(lastText, 10);
 			if (!Number.isInteger(last) || last < 0) {
 				e['lastServiceOdometer'] = 'Enter a valid odometer reading';
 			}

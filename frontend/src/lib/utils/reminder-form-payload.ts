@@ -16,15 +16,14 @@ export function buildReminderPayload(draft: ReminderDraft): ReminderPayload {
 	const timeZone = reminderTimeZone();
 	const timeAxis = hasTimeTrigger(draft.triggerMode);
 	const customInterval = timeAxis && draft.frequency === 'custom';
+	const lastService = String(draft.lastServiceOdometer ?? '').trim();
 	return {
 		name: draft.name.trim(),
 		description: draft.description.trim() || null,
 		type: draft.kind,
 		triggerMode: draft.triggerMode,
 		intervalMileage: mileage ? parseInt(draft.intervalMileage, 10) : null,
-		...(mileage && draft.lastServiceOdometer.trim() !== ''
-			? { lastServiceOdometer: parseInt(draft.lastServiceOdometer, 10) }
-			: {}),
+		...(mileage && lastService !== '' ? { lastServiceOdometer: parseInt(lastService, 10) } : {}),
 		frequency: draft.frequency,
 		intervalValue: customInterval ? parseInt(draft.intervalValue, 10) : null,
 		intervalUnit: customInterval ? draft.intervalUnit : null,
