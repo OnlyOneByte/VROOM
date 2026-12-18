@@ -349,7 +349,7 @@
 	});
 
 	async function loadTodayReading(id: string, initial: number | null) {
-		let reading: number | null = null;
+		let reading: number | null;
 		try {
 			const stats = await vehicleApi.getVehicleStats(id, '30d');
 			reading = resolveCurrentOdometer(stats.currentOdometer, stats.currentMileage, initial);
