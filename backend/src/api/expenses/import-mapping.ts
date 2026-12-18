@@ -76,6 +76,7 @@ interface ApplyMappingResult {
   csv: string;
   unmappedCategories: string[];
   rowErrors: Map<number, string>;
+  wallClockRows: Set<number>;
 }
 
 export type TargetUnitsResolver = (vehicle: string) => TargetUnits;
@@ -175,6 +176,12 @@ function epochToIso(n: number): string | null {
   return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
 }
 
+const ISO_WITH_OFFSET = /\d{4}-\d{2}-\d{2}t.*([z]|[+-]\d{2}:?\d{2})$/i;
+
+export function isWallClockForeignDate(raw: string, format: ImportDateFormat): boolean {
+  return format !== 'epoch' && !(format === 'iso' && ISO_WITH_OFFSET.test(raw.trim()));
+}
+
 export function normalizeForeignDate(
   raw: string,
   format: ImportDateFormat,
@@ -185,7 +192,7 @@ export function normalizeForeignDate(
 
   if (format === 'epoch') return epochToIso(Number(s)) ?? s;
 
-  if (format === 'iso' && /\d{4}-\d{2}-\d{2}t.*([z]|[+-]\d{2}:?\d{2})$/i.test(s)) {
+  if (format === 'iso' && ISO_WITH_OFFSET.test(s)) {
     const dt = new Date(s);
     return Number.isNaN(dt.getTime()) ? s : dt.toISOString();
   }
@@ -213,6 +220,7 @@ export function normalizeForeignDate(
 
 function clockTime(timePart: string): [number, number, number] | null | undefined {
   if (!timePart) return undefined;
+  if (/\d\s*[ap]\.?m\.?\s+\S/i.test(timePart)) return null;
   const meridiem = /\s*([ap])\.?m\.?$/i.exec(timePart);
   const clock = meridiem ? timePart.slice(0, meridiem.index) : timePart;
   const [hh = 0, mm = 0, ss = 0] = clock.split(':').map((t) => Number.parseInt(t, 10) || 0);
@@ -387,7 +395,10 @@ export function applyMapping(
   const decimals = columnDecimals(records, read);
   const unmapped = new Set<string>();
   const rowErrors = new Map<number, string>();
+  const wallClockRows = new Set<number>();
+  const dateFormat = parts ? 'iso' : mapping.dateFormat;
   const outRows = records.map((rec, i) => {
+    if (isWallClockForeignDate(readDate(rec), dateFormat)) wallClockRows.add(i);
     const category = mapCategory(
       read(rec, 'category'),
       mapping.categoryMap,
@@ -401,7 +412,7 @@ export function applyMapping(
     const vehicle = vehicleOf(rec);
     const target = targetUnitsFor(vehicle);
     return {
-      date: normalizeForeignDate(readDate(rec), parts ? 'iso' : mapping.dateFormat, timeZone),
+      date: normalizeForeignDate(readDate(rec), dateFormat, timeZone),
       vehicle,
       category: category.value,
       amount: normalizeDecimal(read(rec, 'amount'), decimals.amount.decimal),
@@ -430,5 +441,10 @@ export function applyMapping(
     } satisfies Record<NativeField, string>;
   });
 
-  return { csv: stringifyNative(outRows), unmappedCategories: [...unmapped].sort(), rowErrors };
+  return {
+    csv: stringifyNative(outRows),
+    unmappedCategories: [...unmapped].sort(),
+    rowErrors,
+    wallClockRows,
+  };
 }

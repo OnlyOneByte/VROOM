@@ -934,6 +934,7 @@ routes.post(
     let unmappedCategories: string[] = [];
     let rowErrors = new Map<number, string>();
     let notices: string[] = [];
+    let wallClockRows: Set<number> | undefined;
     if (mapping) {
       const targetUnitsFor = targetUnitsResolver(vehicles);
       try {
@@ -945,6 +946,7 @@ routes.post(
         unmappedCategories = result.unmappedCategories;
         rowErrors = result.rowErrors;
         notices = result.notices ?? [];
+        wallClockRows = result.wallClockRows;
       } catch (err) {
         if (err instanceof CsvMappingError) {
           throw new ValidationError(err.message);
@@ -955,7 +957,7 @@ routes.post(
 
     let plan: ReturnType<typeof buildImportPlan>;
     try {
-      plan = buildImportPlan(importCsv, ownCars, rowErrors, timeZone, scale);
+      plan = buildImportPlan(importCsv, ownCars, rowErrors, timeZone, scale, wallClockRows);
     } catch (err) {
       if (err instanceof CsvImportError) throw new ValidationError(err.message);
       throw err;
@@ -976,9 +978,11 @@ routes.post(
 
     const readyRows = plan.rows
       .filter((row) => row.status === 'ready' && row.expense)
-      .map(
-        (row) => ({ ...expenseFromApi(row.expense ?? {}, scale), userId: user.id }) as NewExpense
-      );
+      .map((row) => ({
+        ...(expenseFromApi(row.expense ?? {}, scale) as NewExpense),
+        userId: user.id,
+        legacyClientId: row.legacyClientId,
+      }));
     const { imported, duplicates } = await repos().preferences.writeAtScale(user.id, scale, () =>
       repos().expenses.importExpenses(readyRows, user.id)
     );

@@ -7,6 +7,7 @@ import {
   CSV_ACCEPT,
   CsvMappingError,
   type ImportDateFormat,
+  isWallClockForeignDate,
   mapMileage,
   mapVolume,
   type NativeField,
@@ -23,6 +24,7 @@ interface FuelioParseResult {
   csv: string;
   unmappedCategories: string[];
   rowErrors: Map<number, string>;
+  wallClockRows: Set<number>;
   notices: string[];
 }
 
@@ -227,7 +229,12 @@ function buildCostRows(
   opts: FuelioParseOptions,
   dateFormat: ImportDateFormat,
   distanceUnit: DistanceUnit | null
-): { rows: NativeRow[]; unmapped: Set<string>; skipped: Map<number, string> } {
+): {
+  rows: NativeRow[];
+  unmapped: Set<string>;
+  skipped: Map<number, string>;
+  wallClock: Set<number>;
+} {
   const catById = new Map<string, string>();
   for (const cat of parseBlock(sections.costcategories)) {
     const idKey = findKey(cat, /costtypeid|^id$/i);
@@ -246,7 +253,9 @@ function buildCostRows(
 
   const unmapped = new Set<string>();
   const skipped = new Map<number, string>();
+  const wallClock = new Set<number>();
   const rows = costRecords.map((rec, index) => {
+    if (isWallClockForeignDate(cell(rec, cDateKey), dateFormat)) wallClock.add(index);
     const skipReason = costSkipReason(rec);
     if (skipReason) skipped.set(index, skipReason);
     const typeId = cell(rec, cTypeKey).trim();
@@ -269,7 +278,7 @@ function buildCostRows(
       missedFillup: '',
     };
   });
-  return { rows, unmapped, skipped };
+  return { rows, unmapped, skipped, wallClock };
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -370,10 +379,21 @@ export function parseFuelioExport(text: string, opts: FuelioParseOptions): Fueli
     detectDistanceUnit(findKey(logRecords[0], /odo/i)) ?? vehicleDistanceUnit(vehicleRec);
   const costs = includeCosts
     ? buildCostRows(sections, opts, dateFormat, distanceUnit)
-    : { rows: [] as NativeRow[], unmapped: new Set<string>(), skipped: new Map<number, string>() };
+    : {
+        rows: [] as NativeRow[],
+        unmapped: new Set<string>(),
+        skipped: new Map<number, string>(),
+        wallClock: new Set<number>(),
+      };
 
   const rowErrors = new Map<number, string>();
   for (const [index, reason] of costs.skipped) rowErrors.set(logRows.length + index, reason);
+  const logDateKey = findKey(logRecords[0], /^data$|^date$/i);
+  const wallClockRows = new Set<number>();
+  logRecords.forEach((rec, i) => {
+    if (isWallClockForeignDate(cell(rec, logDateKey), dateFormat)) wallClockRows.add(i);
+  });
+  for (const index of costs.wallClock) wallClockRows.add(logRows.length + index);
 
   const rows = [...logRows, ...costs.rows];
   const shortened = fitDescriptions(rows, rowErrors);
@@ -382,6 +402,7 @@ export function parseFuelioExport(text: string, opts: FuelioParseOptions): Fueli
     csv: stringifyNative(rows),
     unmappedCategories: [...costs.unmapped].sort(),
     rowErrors,
+    wallClockRows,
     notices: sectionNotices(sections, logRecords, shortened),
   };
 }

@@ -33,6 +33,11 @@ describe('12-hour times in mapped imports', () => {
     expect(at('01/02/2026 00:30 AM')).toBe('2026-01-02T00:30:00.000Z');
   });
 
+  test('a time zone name after the marker is left for the row error, not read as the morning', () => {
+    expect(at('01/02/2026 3:15 PM EST')).toBe('01/02/2026 3:15 PM EST');
+    expect(at('01/02/2026 9:05 am PST')).toBe('01/02/2026 9:05 am PST');
+  });
+
   test('24-hour times are unchanged', () => {
     expect(at('2026-01-02 15:15', 'iso')).toBe('2026-01-02T15:15:00.000Z');
     expect(at('01/02/2026 03:15')).toBe('2026-01-02T03:15:00.000Z');
