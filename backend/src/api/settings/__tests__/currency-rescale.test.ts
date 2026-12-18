@@ -77,8 +77,8 @@ async function seedFinanceAndOtherUser(): Promise<void> {
     'Co',
   ]);
   await run(
-    'INSERT INTO insurance_terms (id, policy_id, start_date, end_date, total_cost, monthly_cost) VALUES (?, ?, ?, ?, ?, ?)',
-    ['t', 'p', 1700000000, 1730000000, 120000, 10050]
+    'INSERT INTO insurance_terms (id, policy_id, start_date, end_date, total_cost, monthly_cost, premium_total, fees_total, refund_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ['t', 'p', 1700000000, 1730000000, 120000, 10050, 120000, 1550, 4049]
   );
   await run(
     'INSERT INTO insurance_claims (id, policy_id, claim_date, claim_type, payout_amount) VALUES (?, ?, ?, ?, ?)',
@@ -110,10 +110,15 @@ describe('PUT /settings rescales stored money when the decimals change', () => {
       residual_value: 1,
     });
     expect(
-      await one("SELECT total_cost, monthly_cost FROM insurance_terms WHERE id = 't'")
+      await one(
+        "SELECT total_cost, monthly_cost, premium_total, fees_total, refund_total FROM insurance_terms WHERE id = 't'"
+      )
     ).toEqual({
       total_cost: 1200,
       monthly_cost: 101,
+      premium_total: 1200,
+      fees_total: 16,
+      refund_total: 40,
     });
     expect(await one("SELECT payout_amount FROM insurance_claims WHERE id = 'c'")).toEqual({
       payout_amount: -2,

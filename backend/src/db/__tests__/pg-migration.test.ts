@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
@@ -27,10 +27,11 @@ function latestSnapshot(): Parameters<typeof generateMigration>[0] {
   const journal = JSON.parse(readFileSync(join(PG_MIGRATIONS, 'meta/_journal.json'), 'utf-8')) as {
     entries: { idx: number }[];
   };
-  const last = journal.entries.at(-1);
-  if (!last) throw new Error('The Postgres migration journal is empty');
-  const file = `${String(last.idx).padStart(4, '0')}_snapshot.json`;
-  return JSON.parse(readFileSync(join(PG_MIGRATIONS, 'meta', file), 'utf-8'));
+  const snapshotFile = (idx: number) =>
+    join(PG_MIGRATIONS, 'meta', `${String(idx).padStart(4, '0')}_snapshot.json`);
+  const last = [...journal.entries].reverse().find((entry) => existsSync(snapshotFile(entry.idx)));
+  if (!last) throw new Error('The Postgres migration journal has no snapshot');
+  return JSON.parse(readFileSync(snapshotFile(last.idx), 'utf-8'));
 }
 
 async function applyEach(statements: string[]): Promise<string[]> {

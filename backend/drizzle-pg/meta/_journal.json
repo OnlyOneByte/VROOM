@@ -218,6 +218,20 @@
       "when": 1796907298210,
       "tag": "0030_reminder_client_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797619706861,
+      "tag": "0031_insurance_schema_b",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797619706862,
+      "tag": "0032_insurance_schema_b_backfill",
+      "breakpoints": true
     }
   ]
 }
