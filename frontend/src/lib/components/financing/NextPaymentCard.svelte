@@ -1,6 +1,13 @@
 <script lang="ts">
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { formatCurrency, formatDateWith, formatNumberUpTo } from '#lib/utils/formatters.ts';
+	import {
+		formatCurrency,
+		formatDateWith,
+		formatNumberUpTo,
+		fromMinor,
+		minorUnitScale,
+		toMinor
+	} from '#lib/utils/formatters.ts';
 	import {
 		calculateNextPaymentDate,
 		remainingBalance,
@@ -32,7 +39,7 @@
 		isOwner = true
 	}: Props = $props();
 
-	let minimumPayment = $derived(calculateMinimumPayment(financing));
+	let minimumPayment = $derived(calculateMinimumPayment(financing, currency));
 
 	let nextPaymentDate = $derived.by(() => {
 		try {
@@ -74,13 +81,17 @@
 
 	let split = $derived.by(() => {
 		if (!hasRate || financing.paymentFrequency !== 'monthly') return null;
-		const interest = Math.round(balance * ((financing.apr ?? 0) / 100 / 12) * 100) / 100;
+		const interest = fromMinor(
+			toMinor(balance * ((financing.apr ?? 0) / 100 / 12), currency),
+			currency
+		);
 		const principal = Math.max(0, Math.min(balance, financing.paymentAmount - interest));
 		return { principal, interest };
 	});
 
 	let showMinimum = $derived(
-		minimumPayment !== null && financing.paymentAmount > minimumPayment + 0.01
+		minimumPayment !== null &&
+			financing.paymentAmount > minimumPayment + 1 / minorUnitScale(currency)
 	);
 
 	let terms = $derived(

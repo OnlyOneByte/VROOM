@@ -95,7 +95,7 @@
 
 	function downloadCsv() {
 		if (!data) return;
-		const csv = '\uFEFF' + balancesCsv(data);
+		const csv = '\uFEFF' + balancesCsv(data, currency);
 		triggerBlobDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'balances.csv');
 	}
 </script>

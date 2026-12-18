@@ -1,10 +1,16 @@
 import { csvText } from '#lib/components/analytics/explore/explore-data';
 import type { DriverBalances } from '#lib/types/index.ts';
-import { formatCurrency, fromMinor, toMinor } from '#lib/utils/formatters.ts';
+import {
+	currencyFractionDigits,
+	formatCurrency,
+	fromMinor,
+	toMinor
+} from '#lib/utils/formatters.ts';
 
-const amount = (n: number) => String(fromMinor(toMinor(n)));
+const SHARE_DIGITS = 2;
 
-export function balancesCsv(data: DriverBalances): string {
+export function balancesCsv(data: DriverBalances, currency?: string): string {
+	const amount = (n: number) => String(fromMinor(toMinor(n, currency), currency));
 	const lines = [
 		['Driver', 'Owed', 'Paid', 'Balance'],
 		...data.drivers.map(d => [csvText(d.name), amount(d.owed), amount(d.paid), amount(d.balance)]),
@@ -19,7 +25,12 @@ export function balancesText(data: DriverBalances, period: string, currency?: st
 	if (data.transfers.length === 0) return `Everyone is settled up for ${period}.`;
 	return data.transfers
 		.map(
-			t => `${t.fromName} pays ${t.toName} ${formatCurrency(t.amount, currency, 2)} for ${period}.`
+			t =>
+				`${t.fromName} pays ${t.toName} ${formatCurrency(
+					t.amount,
+					currency,
+					Math.max(SHARE_DIGITS, currencyFractionDigits(currency))
+				)} for ${period}.`
 		)
 		.join('\n');
 }

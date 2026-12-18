@@ -59,7 +59,9 @@
 		projection && timeline ? Math.max(0, projection.totalInterest - timeline.interestToDate) : null
 	);
 	let payoffNow = $derived(
-		paymentsLoaded ? payoffToday(financing, payments.at(-1)?.expense.date) : null
+		paymentsLoaded
+			? payoffToday(financing, payments.at(-1)?.expense.date, new Date(), currency)
+			: null
 	);
 	let fullDate = $derived(
 		new Intl.DateTimeFormat(currentLocale(), { month: 'short', day: 'numeric', year: 'numeric' })
