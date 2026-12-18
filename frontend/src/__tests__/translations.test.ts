@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { messageKeyProblems } from '../../scripts/i18n.ts';
+import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
+import { getSyncStatusInfo } from '#lib/utils/sync/sync-status.ts';
 
 let dirs: string[] = [];
 
@@ -21,7 +23,10 @@ function project(messages: Record<string, Record<string, string>>): string {
 	return dir;
 }
 
+const englishLocale = getLocale;
+
 afterEach(() => {
+	overwriteGetLocale(englishLocale);
 	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 	dirs = [];
 });
@@ -42,5 +47,19 @@ describe('translations', () => {
 			'es: missing "back"',
 			'es: "extra" is not in en'
 		]);
+	});
+
+	it('shows shell text in the current locale', () => {
+		const status = (pendingCount: number) =>
+			getSyncStatusInfo({
+				isOnline: true,
+				syncStatus: 'idle',
+				pendingCount,
+				conflictsCount: 0,
+				serverReachable: true
+			}).text;
+		expect([status(0), status(1), status(3)]).toEqual(['Up to date', '1 pending', '3 pending']);
+		overwriteGetLocale(() => 'es');
+		expect([status(0), status(1), status(3)]).toEqual(['Al día', '1 pendiente', '3 pendientes']);
 	});
 });
