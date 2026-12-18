@@ -83,8 +83,16 @@
 	$effect(() => {
 		const key = reminder?.reminder.id ?? presetQuery;
 		if (key === lastKey) return;
-		const keep = lastKey === null ? restored : !reminder && typed();
+		const first = lastKey === null;
+		const keep = first ? restored : !reminder && typed();
 		lastKey = key;
+		if (keep && !first)
+			untrack(() =>
+				appStore.addNotification({
+					type: 'info',
+					message: 'Kept what you typed. Clear the form, then choose Start again.'
+				})
+			);
 		if (keep) return;
 		form.load(
 			reminder,

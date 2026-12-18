@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
+import { appStore } from '#lib/stores/app.svelte.ts';
 import { BACK_DRAFTS_KEY } from '#lib/utils/offline-owner.ts';
 import { emptyReminderDraft } from '#lib/utils/reminder-form-model.ts';
 import { makeVehicle } from '../reminder-form/__tests__/reminder-form-fixtures.ts';
@@ -34,5 +35,6 @@ describe('ReminderForm opened with Back', () => {
 		render(ReminderForm, { props: { reminder: null, vehicles, returnTo: '/reminders' } });
 
 		expect(screen.getByLabelText('Name *')).toHaveValue('Tyres');
+		expect(appStore.notifications).toEqual([]);
 	});
 });
