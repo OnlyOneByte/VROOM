@@ -37,7 +37,7 @@ const { listReminders, vehicleStats } = vi.hoisted(() => ({
 vi.mock('#lib/services/reminder-api.ts', () => ({ reminderApi: { list: listReminders } }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicleStats: vehicleStats } }));
 const auth = vi.hoisted(() => ({ user: null as { demo?: boolean } | null }));
-vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
+vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth, onSignOut: vi.fn() }));
 const scheduleDelete = vi.hoisted(() => vi.fn());
 vi.mock('#lib/utils/pending-deletes.svelte.ts', () => ({ scheduleDelete, UNDO_WINDOW_MS: 5000 }));
 const { loadOfflineExpenses, removeOfflineExpense, syncState } = vi.hoisted(() => ({
