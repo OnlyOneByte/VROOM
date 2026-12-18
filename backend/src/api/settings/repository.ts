@@ -287,7 +287,12 @@ async function rescaleOwnedMoney(
   from: number,
   to: number
 ): Promise<void> {
-  const rescaled = rescaleMoneyTables(await ownedMoneyRows(tx, userId), from, to);
+  const rescaled = rescaleMoneyTables(
+    await ownedMoneyRows(tx, userId),
+    from,
+    to,
+    OWNED_MONEY_TABLES
+  );
   for (const [key, table] of Object.entries(OWNED_MONEY_TABLES)) {
     const columns = Object.keys(getTableColumns(table)).filter(
       (name) => MONEY_CENTS_FIELDS.has(name) || name === 'expenseSplitConfig'

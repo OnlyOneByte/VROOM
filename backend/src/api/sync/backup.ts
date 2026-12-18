@@ -279,11 +279,16 @@ export function centsToMinorUnits(tables: BackupTables, accountCurrency = 'USD')
   return scale === 100 ? tables : rescaleMoneyTables(tables, 100, scale);
 }
 
-export function rescaleMoneyTables(tables: BackupTables, from: number, to: number): BackupTables {
+export function rescaleMoneyTables(
+  tables: BackupTables,
+  from: number,
+  to: number,
+  schemas: Record<string, Table> = TABLE_SCHEMA_MAP
+): BackupTables {
   const rescale = (amount: number) => roundHalfAway((amount * to) / from);
   const upgraded: BackupTables = { ...tables };
   for (const [key, rows] of Object.entries(tables)) {
-    const table = TABLE_SCHEMA_MAP[key];
+    const table = schemas[key];
     if (!table) continue;
     const columns = Object.keys(getTableColumns(table));
     const moneyColumns = columns.filter((name) => MONEY_CENTS_FIELDS.has(name));
