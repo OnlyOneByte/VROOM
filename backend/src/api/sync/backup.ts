@@ -22,7 +22,10 @@ import type { UserProvider } from '../../db/schema';
 import {
   expenses,
   insuranceClaims,
+  insuranceCoverages,
   insurancePolicies,
+  insurancePolicyDrivers,
+  insuranceTermDiscounts,
   insuranceTerms,
   insuranceTermVehicleSelectionOrder,
   insuranceTermVehicles,
@@ -70,6 +73,7 @@ import {
 } from '../providers/domains/storage/storage-provider';
 import { type PhotoExportReport, photoEntries } from './backup-photos';
 import { hasZipBackup } from './backup-strategy';
+import { structuredInsurance } from './insurance-upgrade';
 
 interface ValidationResult {
   valid: boolean;
@@ -90,6 +94,13 @@ export const MONEY_CENTS_FIELDS = new Set<string>([
   'premiumTotal',
   'feesTotal',
   'refundTotal',
+  'premiumAmount',
+  'limitPerPerson',
+  'limitPerAccident',
+  'limitAmount',
+  'limitPerDay',
+  'deductible',
+  'amount',
   'payoutAmount',
   'expenseAmount',
   'groupTotal',
@@ -286,14 +297,44 @@ export function rescaleMoneyTables(tables: BackupTables, from: number, to: numbe
         ? rescaleReminder(out, toNumberOrNull(row.expenseAmount), from, to)
         : out;
     });
-    upgraded[key] = key === 'expenses' ? rescaleSplitGroups(rescaled, rows, from, to) : rescaled;
+    upgraded[key] =
+      key === 'expenses'
+        ? rescaleSplitGroups(rescaled, rows, from, to)
+        : key === 'insuranceTermVehicles'
+          ? rescalePremiumShares(rescaled, rows, from, to)
+          : rescaled;
   }
   return upgraded;
+}
+
+function rescalePremiumShares(
+  rows: Record<string, unknown>[],
+  sourceRows: Record<string, unknown>[],
+  from: number,
+  to: number
+) {
+  const byTerm = new Map<string, number[]>();
+  sourceRows.forEach((row, index) => {
+    if (toNumberOrNull(row.premiumAmount) === null) return;
+    const term = String(row.termId);
+    byTerm.set(term, [...(byTerm.get(term) ?? []), index]);
+  });
+  for (const indexes of byTerm.values()) {
+    const amounts = indexes.map((i) => toNumberOrNull(sourceRows[i]?.premiumAmount) ?? 0);
+    const total = amounts.reduce((sum, amount) => sum + amount, 0);
+    const { parts } = rescaleParts(total, amounts, from, to);
+    indexes.forEach((rowIndex, i) => {
+      const row = rows[rowIndex];
+      if (row) row.premiumAmount = parts[i];
+    });
+  }
+  return rows;
 }
 
 const BACKUP_UPGRADE_STEPS: BackupUpgradeStep[] = [
   { to: '2.0.0', upgrade: dollarsToCents },
   { to: '3.1.0', upgrade: centsToMinorUnits },
+  { to: '4.0.0', upgrade: structuredInsurance },
 ];
 
 export function upgradeBackupTables(
@@ -699,6 +740,28 @@ class BackupService {
         insuranceClaims,
         db.select().from(insuranceClaims).where(sql`${insuranceClaims.policyId} in (${policyIds})`)
       ),
+      insuranceCoverages: owned(
+        insuranceCoverages,
+        db
+          .select()
+          .from(insuranceCoverages)
+          .where(sql`${insuranceCoverages.termId} in (${termIds})`)
+      ),
+      insurancePolicyDrivers: owned(
+        insurancePolicyDrivers,
+        db
+          .select()
+          .from(insurancePolicyDrivers)
+          .where(sql`${insurancePolicyDrivers.policyId} in (${policyIds})`),
+        sql`t.position`
+      ),
+      insuranceTermDiscounts: owned(
+        insuranceTermDiscounts,
+        db
+          .select()
+          .from(insuranceTermDiscounts)
+          .where(sql`${insuranceTermDiscounts.termId} in (${termIds})`)
+      ),
       photos: owned(photos, db.select().from(photos).where(eq(photos.userId, userId))),
       photoRefs: owned(
         photoRefs,
@@ -783,6 +846,9 @@ class BackupService {
       insuranceTerms: take(insuranceTerms, 'insuranceTerms'),
       insuranceTermVehicles: take(insuranceTermVehicles, 'insuranceTermVehicles'),
       insuranceClaims: take(insuranceClaims, 'insuranceClaims'),
+      insuranceCoverages: take(insuranceCoverages, 'insuranceCoverages'),
+      insurancePolicyDrivers: take(insurancePolicyDrivers, 'insurancePolicyDrivers'),
+      insuranceTermDiscounts: take(insuranceTermDiscounts, 'insuranceTermDiscounts'),
       odometer: take(odometerEntries, 'odometer'),
       photos: take(photos, 'photos'),
       photoRefs: take(photoRefs, 'photoRefs'),
@@ -860,6 +926,24 @@ class BackupService {
             .from(insuranceClaims)
             .where(inArray(insuranceClaims.policyId, policyIds))
         : [];
+    const userPolicyDrivers =
+      policyIds.length > 0
+        ? await db
+            .select()
+            .from(insurancePolicyDrivers)
+            .where(inArray(insurancePolicyDrivers.policyId, policyIds))
+            .orderBy(insurancePolicyDrivers.position)
+        : [];
+    const [userCoverages, userDiscounts] =
+      termIds.length > 0
+        ? await Promise.all([
+            db.select().from(insuranceCoverages).where(inArray(insuranceCoverages.termId, termIds)),
+            db
+              .select()
+              .from(insuranceTermDiscounts)
+              .where(inArray(insuranceTermDiscounts.termId, termIds)),
+          ])
+        : [[], []];
 
     const userPhotos = await db.select().from(photos).where(eq(photos.userId, userId));
 
@@ -931,6 +1015,9 @@ class BackupService {
       insuranceTerms: userInsuranceTerms,
       insuranceTermVehicles: userInsuranceTermVehicles,
       insuranceClaims: userInsuranceClaims,
+      insuranceCoverages: userCoverages,
+      insurancePolicyDrivers: userPolicyDrivers,
+      insuranceTermDiscounts: userDiscounts,
       odometer: userOdometer,
       photos: userPhotos,
       photoRefs: userPhotoRefs,
@@ -1250,6 +1337,13 @@ class BackupService {
         vehicleIds
       ),
       ...this.validateClaimRefs(backup.insuranceClaims ?? [], policyIds, termIds, vehicleIds),
+      ...this.validateCoverageRefs(
+        backup.insuranceCoverages,
+        termIds,
+        backup.insuranceTermVehicles
+      ),
+      ...this.validateParentRefs(backup.insurancePolicyDrivers, 'policyId', policyIds, 'driver'),
+      ...this.validateParentRefs(backup.insuranceTermDiscounts, 'termId', termIds, 'discount'),
       ...this.validateVehicleFkRefs(backup.odometer ?? [], vehicleIds, 'Odometer entry'),
       ...this.validateVehicleFkRefs(backup.trips ?? [], vehicleIds, 'Trip'),
       ...this.validateCheckinRefs(backup.tripCheckins, backup.trips),
@@ -1322,6 +1416,18 @@ class BackupService {
     dupCheck(backup.financing, ['vehicleId'], 'active financing vehicleId', (row) =>
       isTruthyFlag(row.isActive)
     );
+    dupCheck(
+      backup.insuranceCoverages,
+      ['termId', 'code'],
+      'term-wide coverage term+code',
+      (row) => row.vehicleId == null && row.code !== 'other'
+    );
+    dupCheck(
+      backup.insuranceCoverages,
+      ['termId', 'vehicleId', 'code'],
+      'car coverage term+car+code',
+      (row) => row.code !== 'other'
+    );
     return errors;
   }
 
@@ -1340,6 +1446,37 @@ class BackupService {
       }
     }
     return errors;
+  }
+
+  private validateParentRefs(
+    rows: Record<string, unknown>[] = [],
+    parentKey: 'policyId' | 'termId',
+    parentIds: Set<string>,
+    label: string
+  ): string[] {
+    const parent = parentKey === 'policyId' ? 'policy' : 'term';
+    return rows
+      .filter((row) => !parentIds.has(String(row[parentKey])))
+      .map(
+        (row) => `Insurance ${label} ${row.id} references non-existent ${parent} ${row[parentKey]}`
+      );
+  }
+
+  private validateCoverageRefs(
+    coverages: Record<string, unknown>[] = [],
+    termIds: Set<string>,
+    termVehicles: Record<string, unknown>[] = []
+  ): string[] {
+    const termCars = new Set(termVehicles.map((row) => `${row.termId}\u0000${row.vehicleId}`));
+    return coverages.flatMap((row) => {
+      if (!termIds.has(String(row.termId))) {
+        return [`Insurance coverage ${row.id} references non-existent term ${row.termId}`];
+      }
+      if (row.vehicleId != null && !termCars.has(`${row.termId}\u0000${row.vehicleId}`)) {
+        return [`Insurance coverage ${row.id} references a car its term doesn't cover`];
+      }
+      return [];
+    });
   }
 
   private validateCheckinRefs(

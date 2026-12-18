@@ -30,12 +30,6 @@ const EXCLUDED_BY_DESIGN = [
   'trip_drafts',
 ] as const;
 
-const DERIVED_UNTIL_BACKUP_4 = [
-  'insurance_coverages',
-  'insurance_policy_drivers',
-  'insurance_term_discounts',
-] as const;
-
 function allSchemaTableNames(): string[] {
   const names = new Set<string>();
   for (const value of Object.values(schema)) {
@@ -55,7 +49,7 @@ function registryTableNames(): Set<string> {
 ratchet({
   name: 'every schema table is either backed up or excluded by design',
   kind: 'exclusion',
-  tolerated: [...EXCLUDED_BY_DESIGN, ...DERIVED_UNTIL_BACKUP_4],
+  tolerated: EXCLUDED_BY_DESIGN,
   guidance:
     'Schema table(s) neither backed up nor excluded by design. Either add them to ' +
     'TABLE_SCHEMA_MAP + TABLE_FILENAME_MAP + createBackup() so user data survives a backup, or ' +
