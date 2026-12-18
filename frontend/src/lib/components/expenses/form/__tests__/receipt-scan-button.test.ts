@@ -165,6 +165,11 @@ describe('ReceiptScanButton: errors', () => {
 			'No receipt-scanning provider is set up yet. Add one in Settings → AI helpers.'
 		],
 		[
+			"the server provider's monthly cap (SERVER_AI_LIMIT)",
+			new ApiError('Cap reached', 429, { capability: 'ai.vision' }, 'SERVER_AI_LIMIT'),
+			"You've used this month's receipt scans on this server's AI provider. Add your own in Settings → AI helpers, or fill it in manually."
+		],
+		[
 			'another 400, such as an unreadable image',
 			new ApiError('No image file provided', 400),
 			"Couldn't read the receipt. No image file provided. Or fill it in manually."
