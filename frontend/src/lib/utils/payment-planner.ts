@@ -4,7 +4,13 @@ import {
 	type ExtraPaymentImpact,
 	type NextPaymentBasis
 } from '#lib/utils/financing-calculations.ts';
-import { formatCurrency } from '#lib/utils/formatters.ts';
+import { formatCurrency, minorUnitScale } from '#lib/utils/formatters.ts';
+
+const TWO_DECIMAL_SCALE = 100;
+
+function tolerance(currency: string | undefined): number {
+	return 1 / Math.max(TWO_DECIMAL_SCALE, minorUnitScale(currency));
+}
 
 interface SecondaryDelta {
 	monthsDelta: number;
@@ -27,16 +33,18 @@ export function computePlannerState(
 	inputAmount: number,
 	minimumPayment: number,
 	savedAmount: number,
-	nextPayment: NextPaymentBasis = {}
+	nextPayment: NextPaymentBasis = {},
+	currency?: string
 ): PlannerState {
-	if (inputAmount < minimumPayment - 0.01) {
+	const tol = tolerance(currency);
+	if (inputAmount < minimumPayment - tol) {
 		return {
 			state: 'below-minimum',
-			error: `Minimum payment is ${formatCurrency(minimumPayment)}`
+			error: `Minimum payment is ${formatCurrency(minimumPayment, currency)}`
 		};
 	}
 
-	if (Math.abs(inputAmount - minimumPayment) <= 0.01) {
+	if (Math.abs(inputAmount - minimumPayment) <= tol) {
 		return {
 			state: 'at-minimum',
 			message: 'This is the minimum payment. No extra savings.'
@@ -50,15 +58,17 @@ export function computePlannerState(
 	const primaryImpact = calculateExtraPaymentImpact(
 		financingAtMinimum,
 		extraVsMinimum,
-		nextPayment
+		nextPayment,
+		currency
 	);
 
-	if (Math.abs(inputAmount - savedAmount) > 0.01) {
+	if (Math.abs(inputAmount - savedAmount) > tol) {
 		const extraSavedVsMinimum = savedAmount - baselinePayment;
 		const savedImpact = calculateExtraPaymentImpact(
 			financingAtMinimum,
 			extraSavedVsMinimum,
-			nextPayment
+			nextPayment,
+			currency
 		);
 
 		const secondaryDelta: SecondaryDelta = {
@@ -83,31 +93,35 @@ export function buildSummary(
 	savedAmount: number,
 	minimumPayment: number,
 	primaryImpact: ExtraPaymentImpact,
-	secondaryDelta: SecondaryDelta | null
+	secondaryDelta: SecondaryDelta | null,
+	currency?: string
 ): string {
-	if (inputAmount <= minimumPayment + 0.01) {
+	const money = (amount: number) => formatCurrency(amount, currency);
+	if (inputAmount <= minimumPayment + tolerance(currency)) {
 		return 'This is the minimum payment. No extra savings.';
 	}
 
 	if (!secondaryDelta) {
-		return `Your current payment of ${formatCurrency(inputAmount)}/mo saves ${formatMonths(primaryImpact.monthsSaved)} and ${formatCurrency(primaryImpact.interestSaved)} vs the minimum.`;
+		return `Your current payment of ${money(inputAmount)}/mo saves ${formatMonths(primaryImpact.monthsSaved)} and ${money(primaryImpact.interestSaved)} vs the minimum.`;
 	}
 
-	const base = `Paying ${formatCurrency(inputAmount)}/mo saves ${formatMonths(primaryImpact.monthsSaved)} and ${formatCurrency(primaryImpact.interestSaved)} vs minimum.`;
+	const base = `Paying ${money(inputAmount)}/mo saves ${formatMonths(primaryImpact.monthsSaved)} and ${money(primaryImpact.interestSaved)} vs minimum.`;
 	const moreOrLess = secondaryDelta.direction === 'better' ? 'more' : 'less';
 	const deltaMonths = Math.abs(secondaryDelta.monthsDelta);
 	const deltaInterest = Math.abs(secondaryDelta.interestDelta);
 
-	return `${base} That's ${formatMonths(deltaMonths)} and ${formatCurrency(deltaInterest)} ${moreOrLess} than your current ${formatCurrency(savedAmount)}/mo.`;
+	return `${base} That's ${formatMonths(deltaMonths)} and ${money(deltaInterest)} ${moreOrLess} than your current ${money(savedAmount)}/mo.`;
 }
 
 export function canSave(
 	inputAmount: number,
 	minimumPayment: number,
 	savedAmount: number,
-	isSaving: boolean
+	isSaving: boolean,
+	currency?: string
 ): boolean {
+	const tol = tolerance(currency);
 	return (
-		inputAmount >= minimumPayment - 0.01 && Math.abs(inputAmount - savedAmount) > 0.01 && !isSaving
+		inputAmount >= minimumPayment - tol && Math.abs(inputAmount - savedAmount) > tol && !isSaving
 	);
 }

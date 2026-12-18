@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { ExpenseSplitService } from '../../api/expenses/split-service';
 import { amortizedBalance } from '../../api/financing/repository';
 import CASES from '../../test-helpers/money-parity-cases.json';
-import { dollarsToCents, minorUnitScale, parsedToMinor } from '../money';
+import { minorUnitScale, parsedToMinor, toParsedUnits } from '../money';
 
 function toStoredMinor(major: number, currency: string): number {
-  return parsedToMinor(dollarsToCents(major), minorUnitScale(currency));
+  return parsedToMinor(toParsedUnits(major), minorUnitScale(currency));
 }
 
 describe('money parity with the frontend (shared cases)', () => {

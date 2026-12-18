@@ -746,7 +746,7 @@ class BackupService {
               ),
           })
           .from(vehicleShares)
-          .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')))
+          .where(and(ownedCar(vehicleShares.vehicleId), eq(vehicleShares.status, 'accepted')))
       ),
     };
     const columns = Object.entries(parts).map(
@@ -792,6 +792,7 @@ class BackupService {
       tripCheckins: take(tripCheckins, 'tripCheckins'),
       vehicleShares: shares.map((share, i) => ({
         ...share,
+        ownerId: userId,
         invitedEmail: share.invitedEmail ?? inviteeEmails[i] ?? null,
       })),
       vehicleDrivers: take(vehicleDrivers, 'vehicleDrivers'),
@@ -906,11 +907,12 @@ class BackupService {
       await db
         .select({ share: vehicleShares, inviteeEmail: users.email })
         .from(vehicleShares)
+        .innerJoin(vehicles, eq(vehicles.id, vehicleShares.vehicleId))
         .leftJoin(users, eq(users.id, vehicleShares.sharedWithId))
-        // Scoped by ownerId so invitees' grants stay out of this user's backup.
-        .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')))
+        .where(and(ownedVehiclesScope(userId), eq(vehicleShares.status, 'accepted')))
     ).map(({ share, inviteeEmail }) => ({
       ...share,
+      ownerId: userId,
       invitedEmail: share.invitedEmail ?? inviteeEmail ?? null,
     }));
 

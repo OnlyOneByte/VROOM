@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authStore } from '../auth.svelte';
-import type { User } from '#lib/types/index.ts';
+import { appStore } from '../app.svelte';
+import type { User, Vehicle } from '#lib/types/index.ts';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -59,6 +60,21 @@ describe('authStore.recheckSession', () => {
 
 		expect(mockFetch).toHaveBeenCalledTimes(1);
 		expect(authStore.recheckingSession).toBe(false);
+	});
+
+	it('a recheck that finds another account starts it with nothing from the last one', async () => {
+		authStore.setUser(alice);
+		appStore.setVehicles([{ id: 'v1', make: 'Toyota', model: 'Camry', year: 2020 } as Vehicle]);
+		appStore.addNotification({ type: 'error', message: 'Not saved' });
+		appStore.clearToastDismissals();
+		mockFetch.mockResolvedValueOnce(meOk({ ...alice, id: 'bob', email: 'bob@example.com' }));
+
+		await authStore.recheckSession();
+
+		expect(authStore.user?.id).toBe('bob');
+		expect(appStore.vehicles).toEqual([]);
+		expect(appStore.notifications).toEqual([]);
+		expect(appStore.toastDismissals).toEqual([undefined]);
 	});
 
 	it('clears the in-flight flag when the recheck throws', async () => {
