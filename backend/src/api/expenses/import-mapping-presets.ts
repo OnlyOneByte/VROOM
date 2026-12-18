@@ -28,7 +28,7 @@ export interface NativeCsvResult {
   csv: string;
   unmappedCategories: string[];
   rowErrors: Map<number, string>;
-  wallClockRows: Set<number>;
+  wallClockRows: Map<number, number>;
   notices?: string[];
 }
 

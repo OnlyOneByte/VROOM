@@ -6,8 +6,8 @@ import { csvDelimiter } from '../../utils/csv-delimiter';
 import {
   CSV_ACCEPT,
   CsvMappingError,
+  foreignWallClockMs,
   type ImportDateFormat,
-  isWallClockForeignDate,
   mapMileage,
   mapVolume,
   type NativeField,
@@ -24,7 +24,7 @@ interface FuelioParseResult {
   csv: string;
   unmappedCategories: string[];
   rowErrors: Map<number, string>;
-  wallClockRows: Set<number>;
+  wallClockRows: Map<number, number>;
   notices: string[];
 }
 
@@ -176,7 +176,7 @@ function buildLogRows(
   logRecords: Record<string, string>[],
   opts: FuelioParseOptions,
   dateFormat: ImportDateFormat
-): NativeRow[] {
+): { rows: NativeRow[]; wallClock: Map<number, number> } {
   const first = logRecords[0];
   const odoKey = findKey(first, /odo/i);
   const fuelKey = findKey(first, /^fuel\b/i);
@@ -189,8 +189,9 @@ function buildLogRows(
   const fileDistanceUnit = detectDistanceUnit(odoKey);
   const fileVolumeUnit = detectVolumeUnit(fuelKey);
 
-  return logRecords.map((rec) => ({
-    date: normalizeForeignDate(cell(rec, dateKey), dateFormat, opts.timeZone),
+  const wallClock = new Map<number, number>();
+  const rows = logRecords.map((rec, index) => ({
+    date: logDate(cell(rec, dateKey), index, dateFormat, opts.timeZone, wallClock),
     vehicle: opts.targetVehicle,
     category: 'fuel',
     amount: fuelioAmount(cell(rec, priceKey), opts.scale ?? 100),
@@ -202,6 +203,19 @@ function buildLogRows(
     tags: cell(rec, fullKey).trim() === '0' ? FUELIO_PARTIAL_FILL_TAG : '',
     missedFillup: cell(rec, missedKey).trim() === '1' ? 'true' : '',
   }));
+  return { rows, wallClock };
+}
+
+function logDate(
+  raw: string,
+  index: number,
+  dateFormat: ImportDateFormat,
+  timeZone: string | undefined,
+  wallClock: Map<number, number>
+): string {
+  const wallMs = foreignWallClockMs(raw, dateFormat);
+  if (wallMs !== undefined) wallClock.set(index, wallMs);
+  return normalizeForeignDate(raw, dateFormat, timeZone);
 }
 
 function costSkipReason(rec: Record<string, string>): string | undefined {
@@ -233,7 +247,7 @@ function buildCostRows(
   rows: NativeRow[];
   unmapped: Set<string>;
   skipped: Map<number, string>;
-  wallClock: Set<number>;
+  wallClock: Map<number, number>;
 } {
   const catById = new Map<string, string>();
   for (const cat of parseBlock(sections.costcategories)) {
@@ -253,9 +267,8 @@ function buildCostRows(
 
   const unmapped = new Set<string>();
   const skipped = new Map<number, string>();
-  const wallClock = new Set<number>();
+  const wallClock = new Map<number, number>();
   const rows = costRecords.map((rec, index) => {
-    if (isWallClockForeignDate(cell(rec, cDateKey), dateFormat)) wallClock.add(index);
     const skipReason = costSkipReason(rec);
     if (skipReason) skipped.set(index, skipReason);
     const typeId = cell(rec, cTypeKey).trim();
@@ -266,7 +279,7 @@ function buildCostRows(
     const title = cell(rec, cTitleKey).trim();
     const note = cell(rec, cNotesKey).trim();
     return {
-      date: normalizeForeignDate(cell(rec, cDateKey), dateFormat, opts.timeZone),
+      date: logDate(cell(rec, cDateKey), index, dateFormat, opts.timeZone, wallClock),
       vehicle: opts.targetVehicle,
       category: mapped ?? 'misc',
       amount: fuelioAmount(cell(rec, cCostKey), opts.scale ?? 100),
@@ -374,7 +387,7 @@ export function parseFuelioExport(text: string, opts: FuelioParseOptions): Fueli
   const dateFormat = resolveDateFormat(dateFmtKey ? vehicleRec?.[dateFmtKey] : undefined);
 
   const logRecords = parseBlock(sections.log);
-  const logRows = buildLogRows(logRecords, opts, dateFormat);
+  const { rows: logRows, wallClock: logWallClock } = buildLogRows(logRecords, opts, dateFormat);
   const distanceUnit =
     detectDistanceUnit(findKey(logRecords[0], /odo/i)) ?? vehicleDistanceUnit(vehicleRec);
   const costs = includeCosts
@@ -383,17 +396,13 @@ export function parseFuelioExport(text: string, opts: FuelioParseOptions): Fueli
         rows: [] as NativeRow[],
         unmapped: new Set<string>(),
         skipped: new Map<number, string>(),
-        wallClock: new Set<number>(),
+        wallClock: new Map<number, number>(),
       };
 
   const rowErrors = new Map<number, string>();
   for (const [index, reason] of costs.skipped) rowErrors.set(logRows.length + index, reason);
-  const logDateKey = findKey(logRecords[0], /^data$|^date$/i);
-  const wallClockRows = new Set<number>();
-  logRecords.forEach((rec, i) => {
-    if (isWallClockForeignDate(cell(rec, logDateKey), dateFormat)) wallClockRows.add(i);
-  });
-  for (const index of costs.wallClock) wallClockRows.add(logRows.length + index);
+  const wallClockRows = new Map(logWallClock);
+  for (const [index, wallMs] of costs.wallClock) wallClockRows.set(logRows.length + index, wallMs);
 
   const rows = [...logRows, ...costs.rows];
   const shortened = fitDescriptions(rows, rowErrors);
