@@ -95,3 +95,28 @@ describe('ranking rows for cars that share a name', () => {
 		expect(new Set(ticks).size).toBe(3);
 	});
 });
+
+describe('ranking ticks that still match on a phone', () => {
+	test('are numbered by their place in the ranking', async () => {
+		state.mobile = true;
+		const original = { series: response.series, cars: [...cars] };
+		response.series = [
+			{ key: 'v1', label: 'Daily', values: [100] },
+			{ key: 'v2', label: 'Daily', values: [300] },
+			{ key: 'v3', label: 'Weekend car', values: [200] }
+		] as typeof response.series;
+		cars[0] = { ...cars[0]!, meta: 'Hatchbackfamilyedition2020' };
+		cars[1] = { ...cars[1]!, meta: 'Hatchbackfamilyedition2021' };
+		try {
+			const { data, yAxisFormat } = await chart();
+			expect(data.map(row => yAxisFormat(row.label))).toEqual([
+				'Daily #1',
+				'Weekend car',
+				'Daily #3'
+			]);
+		} finally {
+			response.series = original.series;
+			cars.splice(0, cars.length, ...original.cars);
+		}
+	});
+});
