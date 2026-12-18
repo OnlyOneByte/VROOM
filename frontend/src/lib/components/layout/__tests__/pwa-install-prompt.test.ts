@@ -7,7 +7,6 @@ const { pwa, invite } = vi.hoisted(() => ({
 	invite: {
 		closeInvite: vi.fn(),
 		snoozeInvite: vi.fn(),
-		recordInviteShown: vi.fn(),
 		recordInviteAccepted: vi.fn()
 	}
 }));
@@ -33,10 +32,9 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('PWAInstallPrompt', () => {
-	test('counts itself as shown and names the benefits', () => {
+	test('names the benefits', () => {
 		show('prompt');
 		expect(region()).toBeInTheDocument();
-		expect(invite.recordInviteShown).toHaveBeenCalledTimes(1);
 		expect(
 			screen.getByText('Opens full screen, works offline and starts faster.')
 		).toBeInTheDocument();

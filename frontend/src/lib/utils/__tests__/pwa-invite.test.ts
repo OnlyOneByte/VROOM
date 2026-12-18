@@ -92,6 +92,8 @@ describe('what each platform gets', () => {
 		expect(dueInvite()).toBe('ios-other');
 		expect(isIOSSafari(IPHONE_CHROME)).toBe(false);
 		expect(isIOSSafari(IPHONE_SAFARI)).toBe(true);
+		expect(isIOSSafari(`${IPHONE_SAFARI} [FBAN/FBIOS;FBAV/450.0]`)).toBe(false);
+		expect(isIOSSafari(`${IPHONE_SAFARI} Instagram 350.0`)).toBe(false);
 	});
 
 	test('a browser that cannot install gets nothing', () => {

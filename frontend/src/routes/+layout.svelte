@@ -190,6 +190,7 @@
 	let isAuthPage = $derived(currentPath.startsWith('/auth'));
 	let isSetupPage = $derived(currentPath === routes.setup);
 	let isHomePage = $derived(currentPath === '/');
+	let inAppShell = $derived(showNavigation && !isAuthPage && !isSetupPage && !isHomePage);
 	let mayBeSignedIn = $state(true);
 	let showSplash = $derived(
 		authState.isLoading &&
@@ -210,14 +211,15 @@
 	$effect(() => {
 		void installEvents;
 		void currentPath;
-		if (!showNavigation || authState.user?.demo || inviteKind || inviteClosed) return;
+		if (!inAppShell || authState.user?.demo || inviteKind || inviteClosed) return;
 		import('#lib/utils/pwa-invite.ts')
 			.then(async invite => {
 				invite.recordVisit();
 				const kind = invite.dueInvite();
 				if (!kind) return;
 				const module = await import('#lib/components/layout/PWAInstallPrompt.svelte');
-				if (inviteClosed) return;
+				if (inviteClosed || inviteKind) return;
+				invite.recordInviteShown();
 				PwaInvite = module.default;
 				inviteKind = kind;
 			})
@@ -398,7 +400,7 @@
 	<OfflineIndicator />
 {/if}
 
-{#if PwaInvite && inviteKind && showNavigation && !isFormRoute(currentPath)}
+{#if PwaInvite && inviteKind && inAppShell && !isFormRoute(currentPath)}
 	<PwaInvite
 		kind={inviteKind}
 		onclose={() => {

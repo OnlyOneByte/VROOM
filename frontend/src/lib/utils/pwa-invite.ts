@@ -96,7 +96,7 @@ export function closeInvite(now = Date.now()): void {
 }
 
 export function isIOSSafari(ua: string): boolean {
-	return !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|DuckDuckGo|YaBrowser/.test(ua);
+	return !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|DuckDuckGo|YaBrowser|FBAN|FBAV|Instagram|Line\//.test(ua);
 }
 
 export function installKind(): InviteKind | null {

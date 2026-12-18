@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { addSessionCookie, mockApi } from './support/mock-api';
+import { E2E_USER, addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 
 const IPHONE_SAFARI =
 	'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
@@ -78,6 +78,25 @@ test.describe('Install invite in a browser that can install', () => {
 		await expect(page).toHaveURL(/\/expenses$/);
 		await expect(invite(page)).toBeVisible();
 		expect((await stored(page)).saves).toBe(2);
+	});
+
+	test('never shows during setup, however much the app was used', async ({ page }) => {
+		await page.route(
+			url => url.pathname === '/api/v1/auth/me',
+			route =>
+				fulfillData(route, {
+					user: E2E_USER,
+					session: { id: 'e2e-session', expiresAt: '2099-01-01T00:00:00.000Z' },
+					setupPending: true
+				})
+		);
+		await presetInvite(page, { visits: 3, saves: 2 });
+		await page.goto('/setup');
+		await expect(page.getByRole('radio', { name: /Invite only/ })).toBeVisible();
+		await offerInstall(page, 'dismissed');
+		await page.waitForTimeout(1000);
+		await expect(invite(page)).toHaveCount(0);
+		expect(await stored(page)).toEqual({ visits: 3, saves: 2 });
 	});
 
 	test('Escape closes it and it stays closed after a reload', async ({ page }) => {

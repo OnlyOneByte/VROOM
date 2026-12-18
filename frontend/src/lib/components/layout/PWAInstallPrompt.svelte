@@ -1,10 +1,8 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { promptInstall } from '#lib/utils/pwa.ts';
 	import {
 		closeInvite,
 		recordInviteAccepted,
-		recordInviteShown,
 		snoozeInvite,
 		type InviteKind
 	} from '#lib/utils/pwa-invite.ts';
@@ -16,8 +14,6 @@
 
 	let installing = $state(false);
 	let root = $state<HTMLElement | null>(null);
-
-	onMount(() => recordInviteShown());
 
 	function leave(record: () => void) {
 		record();
