@@ -57,6 +57,7 @@
 		weeksNeedYear
 	} from './explore-data';
 	import { isInProgressPeriod, soFar } from '#lib/utils/chart-formatters.ts';
+	import { fitRankingLabels, fullRankingLabel, type RankingName } from './ranking-labels';
 
 	interface Props {
 		query: ExploreQuery;
@@ -74,6 +75,7 @@
 		driverSplit?: boolean;
 		filters?: Snippet;
 		carCount?: number;
+		cars?: Array<{ id: string; name: string; meta?: string | undefined }>;
 	}
 
 	let {
@@ -91,7 +93,8 @@
 		onApplyInsight,
 		driverSplit = false,
 		filters,
-		carCount
+		carCount,
+		cars
 	}: Props = $props();
 
 	let root = $state<HTMLElement | null>(null);
@@ -428,11 +431,30 @@
 		});
 	}
 
+	let rankingNames = $derived.by((): RankingName[] => {
+		const list = cars ?? [];
+		return allSeries.map(s => {
+			const car =
+				response?.groupBy === 'vehicle' ? list.find(c => c.id === s.sourceKey) : undefined;
+			if (!car) return { name: s.label };
+			const shared = list.filter(c => c.name === car.name).length > 1;
+			return { name: car.name, details: shared ? car.meta : undefined };
+		});
+	});
+
+	let rankingTicks = $derived.by(() => {
+		const full = distinctLabels(rankingNames.map(fullRankingLabel));
+		const fitted = fitRankingLabels(rankingNames, Math.floor((rankingGutter - 12) / 6.5));
+		return full.map((label, i) => ({
+			label,
+			tick: label === fullRankingLabel(rankingNames[i] as RankingName) ? fitted[i] : undefined
+		}));
+	});
+
 	let rankingRows = $derived.by(() => {
-		const names = distinctLabels(allSeries.map(s => s.label));
 		return allSeries
 			.map((s, i) => ({
-				label: names[i] ?? s.label,
+				label: rankingTicks[i]?.label ?? s.label,
 				value: s.values[0] ?? null,
 				sourceKey: s.sourceKey
 			}))
@@ -471,9 +493,13 @@
 			: `to-${plainDay(dateRange.endDate - 1)}`;
 		return `vroom-${metric}-by-${shown.per}-${range}.csv`;
 	});
-	let rankingGutter = $derived(isMobile.current ? 112 : 232);
+	let rankingGutter = $derived(
+		isMobile.current ? (rankingNames.some(n => n.details) ? 148 : 112) : 232
+	);
 
 	function fitLabel(label: string): string {
+		const fitted = rankingTicks.find(t => t.label === label)?.tick;
+		if (fitted !== undefined) return fitted;
 		const chars = Math.floor((rankingGutter - 12) / 6.5);
 		return label.length > chars ? `${label.slice(0, chars - 1).trimEnd()}…` : label;
 	}
@@ -688,7 +714,8 @@
 	function toggleSeries(seriesKey: string) {
 		const key = allSeries.find(s => s.key === seriesKey)?.sourceKey;
 		if (key === undefined) return;
-		const next = hidden.has(key) ? query.hide.filter(k => k !== key) : [...query.hide, key];
+		const current = [...hidden];
+		const next = hidden.has(key) ? current.filter(k => k !== key) : [...current, key];
 		onQueryChange({ ...query, hide: next, sel: undefined, seg: undefined });
 	}
 </script>
