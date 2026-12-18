@@ -25,9 +25,10 @@
 	interface Props {
 		vehicleId: string;
 		readOnly?: boolean;
+		currency?: string | undefined;
 	}
 
-	let { vehicleId, readOnly = false }: Props = $props();
+	let { vehicleId, readOnly = false, currency }: Props = $props();
 
 	let policies = $state<InsurancePolicy[]>([]);
 	let claims = $state<InsuranceClaim[]>([]);
@@ -98,7 +99,9 @@
 	function coverageText(term: InsuranceTerm | undefined): string {
 		return [
 			term?.coverageDescription?.trim() || null,
-			term?.deductibleAmount ? `${formatCurrency(term.deductibleAmount)} deductible` : null
+			term?.deductibleAmount
+				? `${formatCurrency(term.deductibleAmount, currency)} deductible`
+				: null
 		]
 			.filter(Boolean)
 			.join(' · ');
@@ -135,7 +138,7 @@
 
 	function costText(term: InsuranceTerm | undefined): string | null {
 		const total = term ? termFigures(term).total : null;
-		return total ? formatCurrency(total) : null;
+		return total ? formatCurrency(total, currency) : null;
 	}
 
 	function claimTitle(claim: InsuranceClaim): string {
@@ -321,7 +324,7 @@
 							</span>
 							{#if claim.payoutAmount != null}
 								<span class="shrink-0 font-semibold tabular-nums">
-									{formatCurrency(claim.payoutAmount)}
+									{formatCurrency(claim.payoutAmount, currency)}
 								</span>
 							{/if}
 						</li>

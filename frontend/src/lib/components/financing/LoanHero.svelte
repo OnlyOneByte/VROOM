@@ -16,9 +16,11 @@
 		paymentsLoading?: boolean;
 		payoffDate: Date;
 		timeline?: LoanTimeline | null;
+		currency?: string | undefined;
 	}
 
 	let {
+		currency,
 		financing,
 		payments,
 		paymentsLoaded,
@@ -84,7 +86,7 @@
 	<div class="space-y-3">
 		<HeroFigure
 			label="Loan left to pay{financing.provider ? ` · ${financing.provider}` : ''}"
-			value={formatCurrency(balance, undefined, 0)}
+			value={formatCurrency(balance, currency, 0)}
 		/>
 		{#if !paymentsLoading}
 			<p class="max-w-xl text-base leading-relaxed lg:text-lg" data-testid="loan-sentence">
@@ -93,17 +95,17 @@
 					is paid off.
 				{:else}
 					{#if paymentsLoaded}<strong>{made} of {financing.termMonths}</strong> payments made.{/if} At
-					{formatCurrency(financing.paymentAmount)}
+					{formatCurrency(financing.paymentAmount, currency)}
 					{PERIOD[financing.paymentFrequency]} it's paid off in
 					<strong>{payoff}</strong>{#if interestLeft !== null}, with <strong>
-							{formatCurrency(interestLeft, undefined, 0)}
+							{formatCurrency(interestLeft, currency, 0)}
 						</strong> of interest still to go{/if}.
 				{/if}
 			</p>
 			{#if payoffNow !== null}
 				<p class="text-sm text-muted-foreground" data-testid="loan-payoff-today">
 					Payoff today <strong class="text-base font-semibold text-foreground tabular-nums">
-						{formatCurrency(payoffNow)}
+						{formatCurrency(payoffNow, currency)}
 					</strong>, including daily interest since your last payment
 				</p>
 			{/if}
@@ -113,13 +115,13 @@
 						<div>
 							<dt class="text-sm text-muted-foreground">Total interest</dt>
 							<dd class="text-lg font-semibold tabular-nums">
-								{formatCurrency(projection.totalInterest, undefined, 0)}
+								{formatCurrency(projection.totalInterest, currency, 0)}
 							</dd>
 						</div>
 						<div>
 							<dt class="text-sm text-muted-foreground">Total paid</dt>
 							<dd class="text-lg font-semibold tabular-nums">
-								{formatCurrency(projection.totalPaid, undefined, 0)}
+								{formatCurrency(projection.totalPaid, currency, 0)}
 							</dd>
 						</div>
 						<div>
@@ -130,7 +132,10 @@
 						</div>
 					</dl>
 					<p class="mt-1 text-sm text-muted-foreground">
-						Projected: your payments so far, then {formatCurrency(financing.paymentAmount)}
+						Projected: your payments so far, then {formatCurrency(
+							financing.paymentAmount,
+							currency
+						)}
 						{PERIOD[financing.paymentFrequency]} from today
 					</p>
 				</div>
@@ -160,7 +165,7 @@
 							{part.label}
 						</span>
 						<span class="block text-xl font-semibold tabular-nums">
-							{formatCurrency(part.amount, undefined, 0)}
+							{formatCurrency(part.amount, currency, 0)}
 						</span>
 					</li>
 				{/each}

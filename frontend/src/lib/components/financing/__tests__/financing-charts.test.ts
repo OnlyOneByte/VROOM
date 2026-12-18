@@ -147,3 +147,16 @@ describe('FinancingCharts', () => {
 		expect(captured.props).toBeNull();
 	});
 });
+
+describe('FinancingCharts currency', () => {
+	test("formats the axis and tooltip in the car owner's currency", () => {
+		render(FinancingCharts, {
+			props: { financing: makeLoan(), timeline: TIMELINE, currency: 'EUR' }
+		});
+		const props = captured.props as unknown as {
+			props: { yAxis: { format: (v: number) => string } };
+		};
+		expect(props.props.yAxis.format(1500)).toContain('€');
+		expect(props.props.yAxis.format(1500)).not.toContain('$');
+	});
+});
