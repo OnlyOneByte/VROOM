@@ -63,7 +63,7 @@
     "drizzle-zod": "^0.8.3",
     "fflate": "0.8.4",
     "googleapis": "^191.0.0",
-    "hono": "^4.13.23",
+    "hono": "^5.0.1",
     "lucia": "^3.2.2",
     "oslo": "^1.2.1",
     "tesseract.js": "^7.0.0",
