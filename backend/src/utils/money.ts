@@ -104,6 +104,9 @@ const INSURANCE_TERM_MONEY_FIELDS = [
   'totalCost',
   'monthlyCost',
   'paymentAmount',
+  'premiumTotal',
+  'feesTotal',
+  'refundTotal',
 ] as const;
 const INSURANCE_CLAIM_MONEY_FIELDS = ['payoutAmount'] as const;
 const VEHICLE_MONEY_FIELDS = ['purchasePrice', 'salePrice'] as const;
