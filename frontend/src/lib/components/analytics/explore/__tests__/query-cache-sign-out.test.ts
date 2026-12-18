@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalyticsQueryResponse } from '#lib/types/analytics-query.ts';
+import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { queryCache } from '../query-state';
 
