@@ -38,6 +38,7 @@
 		exploreRequest,
 		parseExplore,
 		prefetchExplore,
+		queryCache,
 		writeExplore,
 		type ExploreQuery
 	} from '#lib/components/analytics/explore/query-state.ts';
@@ -238,6 +239,7 @@
 	let fuelAdvanced = $derived(summary?.fuelAdvanced ?? null);
 
 	onMount(() => {
+		queryCache.clear();
 		prefetchExplore(exploreRequest(explore, dateRange, vehicleIds));
 		void loadVehicles();
 		void loadOwnExpenseCount();

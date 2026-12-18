@@ -24,4 +24,15 @@ describe('ChartLegend', () => {
 		await fireEvent.click(misc);
 		expect(onToggle).toHaveBeenCalledWith('misc');
 	});
+
+	test('the last shown series cannot be hidden, so the chart never goes blank', async () => {
+		const onToggle = vi.fn();
+		render(ChartLegend, { items, hiddenKeys: ['misc'], onToggle });
+		const fuel = screen.getByRole('button', { name: 'Fuel' });
+		expect(fuel).toHaveAttribute('aria-disabled', 'true');
+		expect(fuel).toHaveAccessibleDescription('At least one series stays shown.');
+		await fireEvent.click(fuel);
+		expect(onToggle).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Misc' })).not.toHaveAttribute('aria-disabled');
+	});
 });
