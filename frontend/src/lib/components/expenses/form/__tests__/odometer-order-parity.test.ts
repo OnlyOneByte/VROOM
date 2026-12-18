@@ -89,7 +89,8 @@ describe('a queued entry that carries a plain date', () => {
 		process.env['TZ'] = 'America/Los_Angeles';
 	});
 	afterEach(() => {
-		process.env['TZ'] = zone;
+		if (zone === undefined) delete process.env['TZ'];
+		else process.env['TZ'] = zone;
 	});
 
 	test('stays on its own day west of UTC', () => {

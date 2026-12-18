@@ -43,7 +43,8 @@ Thanks for helping. This page is the short version; the details live in the docs
   is squash-merged. Only release, hotfix and merge-back PRs (below) differ.
 - `main` is what production runs. It moves only by a release PR or a hotfix. Images are
   published from `main`, and the deploy fires on a published release whose commit is on
-  `main`.
+  `main`. The owner merges every release and hotfix PR into `main`; agents never merge, arm
+  auto-merge on, or approve-merge a PR whose base is `main`.
 - **Release:** squash the cycle's migrations first (below), then open a "Release vX.Y.Z" PR
   from `dev` to `main` and merge it with a **merge commit**, never a squash. A squash gives
   `dev` and `main` different histories, so the next release PR conflicts, and Release Drafter

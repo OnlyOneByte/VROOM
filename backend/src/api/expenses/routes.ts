@@ -934,7 +934,7 @@ routes.post(
     let unmappedCategories: string[] = [];
     let rowErrors = new Map<number, string>();
     let notices: string[] = [];
-    let wallClockRows: Set<number> | undefined;
+    let wallClockRows: Map<number, number> | undefined;
     if (mapping) {
       const targetUnitsFor = targetUnitsResolver(vehicles);
       try {
@@ -982,6 +982,7 @@ routes.post(
         ...(row.expense as NewExpense),
         userId: user.id,
         legacyClientId: row.legacyClientId,
+        aliasClientId: row.aliasClientId,
       }));
     const { imported, duplicates } = await repos().preferences.writeAtScale(user.id, scale, () =>
       repos().expenses.importExpenses(readyRows, user.id)
