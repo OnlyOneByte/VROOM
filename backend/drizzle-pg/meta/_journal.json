@@ -218,6 +218,13 @@
       "when": 1796907298210,
       "tag": "0030_reminder_client_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797622777982,
+      "tag": "0031_vehicle_transfers",
+      "breakpoints": true
     }
   ]
 }

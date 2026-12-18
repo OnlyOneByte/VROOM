@@ -39,6 +39,27 @@ export type ChargerType = (typeof CHARGER_TYPES)[number];
 export const LOCATION_PRECISIONS = ['exact', 'approx', 'city'] as const;
 export type LocationPrecision = (typeof LOCATION_PRECISIONS)[number];
 
+export const SHARE_NOTIFICATION_KINDS = [
+  'invited',
+  'accepted',
+  'role_changed',
+  'removed',
+  'transfer_offered',
+  'transfer_declined',
+  'transfer_cancelled',
+] as const;
+
+export const TRANSFER_STATUSES = [
+  'pending',
+  'accepted',
+  'declined',
+  'cancelled',
+  'expired',
+] as const;
+export type TransferStatus = (typeof TRANSFER_STATUSES)[number];
+
+export const TRANSFER_REMINDER_MODES = ['copy', 'remove'] as const;
+
 export const CHECKIN_KINDS = ['manual', 'auto', 'resume', 'end'] as const;
 export type CheckinKind = (typeof CHECKIN_KINDS)[number];
 

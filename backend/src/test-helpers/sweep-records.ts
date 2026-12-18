@@ -149,6 +149,19 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
     );
   }
   await run(
+    "INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, 'Honda', 'Jazz', 2018)",
+    [`${id}-transfer`, owner]
+  );
+  for (const [transfer, from, to] of [
+    [`${id}-transfer`, owner, inviterId],
+    [`${id}-decline`, inviterId, owner],
+  ]) {
+    await run(
+      "INSERT INTO vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, expires_at) VALUES (?, ?, 'Sweep car', ?, ?, 4102444800)",
+      [transfer as string, transfer as string, from as string, to as string]
+    );
+  }
+  await run(
     "INSERT INTO roles (id, scope, name, built_in, owner_user_id) VALUES (?, 'vehicle', 'Sweep', FALSE, ?)",
     [id, owner]
   );
