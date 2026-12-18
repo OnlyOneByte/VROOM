@@ -122,7 +122,14 @@ export function buildDisplayRows(
 	for (const [groupId, children] of grouped) {
 		const first = children[0];
 		if (!first) continue;
-		const totalAmount = fromMinor(children.reduce((sum, c) => sum + toMinor(c.amount), 0));
+		const currency = sharedCurrency(
+			children.map(c => c.vehicleId),
+			vehicleMap
+		);
+		const totalAmount = fromMinor(
+			children.reduce((sum, c) => sum + toMinor(c.amount, currency), 0),
+			currency
+		);
 
 		const vehicleNameSet = new Set<string>();
 		for (const child of children) {

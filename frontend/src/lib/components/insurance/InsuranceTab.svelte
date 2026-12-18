@@ -137,7 +137,7 @@
 	}
 
 	function costText(term: InsuranceTerm | undefined): string | null {
-		const total = term ? termFigures(term).total : null;
+		const total = term ? termFigures(term, currency).total : null;
 		return total ? formatCurrency(total, currency) : null;
 	}
 
