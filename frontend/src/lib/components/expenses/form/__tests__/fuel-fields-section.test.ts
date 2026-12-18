@@ -21,6 +21,7 @@ interface Options {
 	touched?: Record<string, boolean>;
 	quick?: boolean;
 	distanceSinceLast?: number | null;
+	currency?: string;
 }
 
 function mount(options: Options = {}) {
@@ -71,6 +72,7 @@ function mount(options: Options = {}) {
 		touched: options.touched ?? {},
 		quick: options.quick ?? false,
 		distanceSinceLast: options.distanceSinceLast ?? null,
+		currency: options.currency,
 		onBlur,
 		onMileageChange
 	});
@@ -300,6 +302,14 @@ describe('quick add readout', () => {
 			'$3.67 a gallon·31.1 mi/gal·324 mi since last fill'
 		);
 		expect(document.querySelector('#volume')).toHaveAttribute('aria-describedby', 'energy-readout');
+	});
+
+	test("prices the fill in the car owner's currency", () => {
+		mount({ quick: true, amount: '4000', volume: '40', currency: 'JPY' });
+		expect(screen.getByTestId('energy-readout')).toHaveTextContent('¥100 a gallon');
+		cleanup();
+		mount({ amount: '4000', volume: '40', currency: 'JPY' });
+		expect(screen.getByTestId('energy-readout')).toHaveTextContent(/^¥100(\.0+)?\/gal$/);
 	});
 
 	test('a UK gallon says so, and a charge counts since the last charge', () => {

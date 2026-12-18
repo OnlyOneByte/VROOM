@@ -44,10 +44,22 @@ describe('ExpenseFormState — construction and derived flags', () => {
 			makeVehicle('yen1', { ownerCurrency: 'JPY' }),
 			makeVehicle('yen2', { ownerCurrency: 'JPY' })
 		];
+		state.formData.vehicleId = 'usd';
 		state.vehicle = makeVehicle('usd', { ownerCurrency: 'USD' });
 		expect(state.amountCurrency).toBe('USD');
+		state.formData.vehicleId = 'yen1';
+		expect(state.amountCurrency).toBe('JPY');
 		state.isSplit = true;
 		state.selectedVehicleIds = ['yen1', 'yen2'];
+		expect(state.amountCurrency).toBe('JPY');
+	});
+
+	test('a details record for a different car does not set the amount currency', () => {
+		const state = createState();
+		state.formData.vehicleId = 'yen1';
+		state.vehicle = makeVehicle('usd', { ownerCurrency: 'USD' });
+		expect(state.amountCurrency).toBeUndefined();
+		state.vehicle = makeVehicle('yen1', { ownerCurrency: 'JPY' });
 		expect(state.amountCurrency).toBe('JPY');
 	});
 

@@ -146,6 +146,17 @@ describe('toDateInputValue — LOCAL date → YYYY-MM-DD input value', () => {
 		expect(toDateInputValue(new Date(2025, 6, 9, 12))).toBe('2025-07-09');
 	});
 
+	test('keeps a plain calendar date as that day west of UTC', () => {
+		const zone = process.env['TZ'];
+		process.env['TZ'] = 'America/New_York';
+		try {
+			expect(toDateInputValue('2026-03-10')).toBe('2026-03-10');
+		} finally {
+			if (zone === undefined) delete process.env['TZ'];
+			else process.env['TZ'] = zone;
+		}
+	});
+
 	test('round-trips with dateOnlyToISO in EVERY timezone (the noon-local anchor)', () => {
 		for (const dateOnly of ['2024-03-15', '2024-01-01', '2024-12-31', '2024-02-29']) {
 			expect(toDateInputValue(dateOnlyToISO(dateOnly))).toBe(dateOnly);

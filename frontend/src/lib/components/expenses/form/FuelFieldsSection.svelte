@@ -108,6 +108,7 @@
 		odometer?: Snippet;
 		quick?: boolean;
 		distanceSinceLast?: number | null;
+		currency?: string | undefined;
 	}
 
 	let {
@@ -130,7 +131,8 @@
 		onMileageChange,
 		odometer,
 		quick = false,
-		distanceSinceLast = null
+		distanceSinceLast = null,
+		currency
 	}: Props = $props();
 
 	let quickReadout = $derived.by(() => {
@@ -143,7 +145,7 @@
 				: volumeUnit === 'gallons_uk'
 					? 'a UK gallon'
 					: `a ${getVolumeUnitName(volumeUnit).replace(/ \(.*\)$/, '')}`;
-			parts.push({ figure: formatCurrency(total / quantity), words: per });
+			parts.push({ figure: formatCurrency(total / quantity, currency), words: per });
 		}
 		const ratio = charging ? calculatedEfficiency : calculatedMpg;
 		if (efficiency && ratio) {
@@ -173,7 +175,7 @@
 		const unit = charging
 			? getChargeUnitLabel(chargeUnit, true)
 			: getVolumeUnitLabel(volumeUnit, true);
-		return `${formatCurrency(total / quantity, undefined, 3)}/${unit}`;
+		return `${formatCurrency(total / quantity, currency, 3)}/${unit}`;
 	});
 
 	let efficiency = $derived.by(() => {
