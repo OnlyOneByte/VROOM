@@ -19,10 +19,13 @@ import {
   CHARGER_TYPES,
   CHECKIN_KINDS,
   type CheckinSettings,
+  COVERAGE_CODES,
   DEFAULT_CHECKIN_SETTINGS,
   LOCATION_PRECISIONS,
+  PAYMENT_PLANS,
   SHARE_NOTIFICATION_KINDS,
   type SplitConfig,
+  TERM_STATUSES,
   TRANSFER_REMINDER_MODES,
   TRANSFER_STATUSES,
 } from '../types';
@@ -189,11 +192,40 @@ export const insurancePolicies = sqliteTable(
     company: text('company').notNull(),
     isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
     notes: text('notes'),
+    policyNumber: text('policy_number'),
+    agentName: text('agent_name'),
+    agentPhone: text('agent_phone'),
+    agentEmail: text('agent_email'),
+    claimsPhone: text('claims_phone'),
+    roadsidePhone: text('roadside_phone'),
+    portalUrl: text('portal_url'),
+    renewalReminder: integer('renewal_reminder', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
   (table) => ({
     userIdIdx: index('insurance_policies_user_id_idx').on(table.userId),
+  })
+);
+
+export const insurancePolicyDrivers = sqliteTable(
+  'insurance_policy_drivers',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    policyId: text('policy_id')
+      .notNull()
+      .references(() => insurancePolicies.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    relationship: text('relationship'),
+    excluded: integer('excluded', { mode: 'boolean' }).notNull().default(false),
+    position: integer('position').notNull().default(0),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+    updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    policyIdx: index('ipd_policy_idx').on(table.policyId),
   })
 );
 
@@ -219,6 +251,15 @@ export const insuranceTerms = sqliteTable(
     monthlyCost: integer('monthly_cost'),
     premiumFrequency: text('premium_frequency'),
     paymentAmount: integer('payment_amount'),
+    status: text('status', { enum: TERM_STATUSES }).notNull().default('active'),
+    cancelledOn: integer('cancelled_on', { mode: 'timestamp' }),
+    premiumTotal: integer('premium_total'),
+    paymentPlan: text('payment_plan', { enum: PAYMENT_PLANS }),
+    firstDueDate: integer('first_due_date', { mode: 'timestamp' }),
+    feesTotal: integer('fees_total'),
+    refundTotal: integer('refund_total').notNull().default(0),
+    policyNumberOverride: text('policy_number_override'),
+    coverageNotes: text('coverage_notes'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -238,11 +279,67 @@ export const insuranceTermVehicles = sqliteTable(
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
     position: integer('position').notNull().default(0),
+    premiumAmount: integer('premium_amount'),
+    addedOn: integer('added_on', { mode: 'timestamp' }),
+    removedOn: integer('removed_on', { mode: 'timestamp' }),
+    lienholder: text('lienholder'),
   },
   (table) => ({
     pk: primaryKey({ columns: [table.termId, table.vehicleId] }),
     vehicleIdx: index('itv_vehicle_idx').on(table.vehicleId),
     positionIdx: index('itv_position_idx').on(table.position),
+  })
+);
+
+export const insuranceCoverages = sqliteTable(
+  'insurance_coverages',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    termId: text('term_id')
+      .notNull()
+      .references(() => insuranceTerms.id, { onDelete: 'cascade' }),
+    vehicleId: text('vehicle_id').references(() => vehicles.id, { onDelete: 'cascade' }),
+    code: text('code', { enum: COVERAGE_CODES }).notNull(),
+    limitPerPerson: integer('limit_per_person'),
+    limitPerAccident: integer('limit_per_accident'),
+    limitAmount: integer('limit_amount'),
+    limitPerDay: integer('limit_per_day'),
+    deductible: integer('deductible'),
+    label: text('label'),
+    fromBefore: integer('from_before', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+    updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    termIdx: index('icov_term_idx').on(table.termId),
+    vehicleIdx: index('icov_vehicle_idx').on(table.vehicleId),
+    termCodeIdx: uniqueIndex('icov_term_code_idx')
+      .on(table.termId, table.code)
+      .where(sql`${table.vehicleId} IS NULL AND ${table.code} <> 'other'`),
+    termVehicleCodeIdx: uniqueIndex('icov_term_vehicle_code_idx')
+      .on(table.termId, table.vehicleId, table.code)
+      .where(sql`${table.vehicleId} IS NOT NULL AND ${table.code} <> 'other'`),
+  })
+);
+
+export const insuranceTermDiscounts = sqliteTable(
+  'insurance_term_discounts',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    termId: text('term_id')
+      .notNull()
+      .references(() => insuranceTerms.id, { onDelete: 'cascade' }),
+    label: text('label').notNull(),
+    amount: integer('amount'),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+    updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    termIdx: index('itd_term_idx').on(table.termId),
   })
 );
 

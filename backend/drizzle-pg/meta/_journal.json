@@ -222,8 +222,22 @@
     {
       "idx": 31,
       "version": "7",
-      "when": 1797622777982,
-      "tag": "0031_vehicle_transfers",
+      "when": 1797619706861,
+      "tag": "0031_insurance_schema_b",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797619706862,
+      "tag": "0032_insurance_schema_b_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797634351206,
+      "tag": "0033_vehicle_transfers",
       "breakpoints": true
     }
   ]
