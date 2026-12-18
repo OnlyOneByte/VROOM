@@ -50,7 +50,8 @@ routes.post(
     const user = c.get('user');
     const body = c.req.valid('json');
     const providerRow = await resolveProvider(user.id, 'ai.llm');
-    const provider = await loadAiProvider(() => getLlmProvider(providerRow));
+    const fromServer = providerRow.userId !== user.id;
+    const provider = await loadAiProvider(() => getLlmProvider(providerRow), fromServer);
     const history: ChatMessage[] = (body.history ?? []).map((m) => ({
       role: m.role,
       content: m.content,
@@ -68,7 +69,7 @@ routes.post(
         providerType: providerRow.providerType,
         error: message,
       });
-      throw aiFailure(err, 'The assistant provider could not be reached. Try again.');
+      throw aiFailure(err, 'The assistant provider could not be reached. Try again.', fromServer);
     }
   }
 );

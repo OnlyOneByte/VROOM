@@ -148,6 +148,18 @@ describe('server AI provider fallback', () => {
     expect(await usage(memberId)).toBe(1);
   });
 
+  test("a rejected server key tells the account it is the server's provider, not theirs", async () => {
+    await offerServerLlm();
+    globalThis.fetch = (async () =>
+      new Response('bad key', { status: 401 })) as unknown as typeof fetch;
+
+    const res = await chat(member);
+    expect(res.status).toBe(502);
+    const { message } = (await json<{ error: { message: string } }>(res)).error;
+    expect(message).toContain("The server's AI provider");
+    expect(message).not.toContain('Check it in Settings');
+  });
+
   test('SERVER_AI=off turns the fallback off and locks the setting', async () => {
     await offerServerLlm();
     serverAiConfig.allowed = false;
