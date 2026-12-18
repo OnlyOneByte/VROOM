@@ -180,4 +180,25 @@ describe('mileage-reminder trigger (whichever-comes-first, odometer axis)', () =
     expect(time.length).toBeGreaterThanOrEqual(1);
     expect(time.every((n) => n.due_odometer === null)).toBe(true);
   });
+
+  test('a later run on an already-notified milestone leaves the reminder version alone', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Subaru', model: 'Outback', year: 2020 });
+    await addOdometerReading(ctx, vehicleId, 36000);
+    await seedMileageReminder(ctx, 'rmSame', vehicleId, 35000);
+    await trigger();
+    await ctx.sql.run("UPDATE reminders SET updated_at = 1700000000 WHERE id = 'rmSame'");
+    const [before] = (await ctx.sql.all(
+      "SELECT updated_at FROM reminders WHERE id = 'rmSame'"
+    )) as {
+      updated_at: unknown;
+    }[];
+
+    await trigger();
+
+    const [after] = (await ctx.sql.all("SELECT updated_at FROM reminders WHERE id = 'rmSame'")) as {
+      updated_at: unknown;
+    }[];
+    expect(after?.updated_at).toEqual(before?.updated_at);
+    expect(await mileageNotifs('rmSame')).toHaveLength(1);
+  });
 });
