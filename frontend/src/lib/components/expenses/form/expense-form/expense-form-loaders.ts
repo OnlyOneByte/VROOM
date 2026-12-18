@@ -47,7 +47,15 @@ function ownerCurrency(state: ExpenseFormState, vehicleId: string): string | und
 	return state.vehicles.find(v => v.id === vehicleId)?.ownerCurrency;
 }
 
-function useVehicles(state: ExpenseFormState, vehicles: Vehicle[]): void {
+function revealExpenseVehicle(state: ExpenseFormState, vehicleId: string): void {
+	if (state.vehicles.some(v => v.id === vehicleId)) return;
+	const hidden = state.readOnlyVehicles.find(v => v.id === vehicleId);
+	if (hidden) state.vehicles = [...state.vehicles, hidden];
+}
+
+function useVehicles(state: ExpenseFormState, all: Vehicle[]): void {
+	const vehicles = all.filter(logsExpensesOn);
+	state.readOnlyVehicles = all.filter(v => !logsExpensesOn(v));
 	state.vehicles = vehicles;
 	state.vehiclesError = null;
 	if (!state.isEditMode && vehicles.length > 0 && !state.formData.vehicleId) {
@@ -60,10 +68,10 @@ function useVehicles(state: ExpenseFormState, vehicles: Vehicle[]): void {
 export async function loadVehicles(state: ExpenseFormState): Promise<void> {
 	try {
 		const vehicles = await vehicleApi.getVehicles({ includeShared: true });
-		useVehicles(state, vehicles.filter(logsExpensesOn));
+		useVehicles(state, vehicles);
 	} catch (error) {
-		const cached = loadCachedVehicles().filter(logsExpensesOn);
-		if (!onlineStatus.current && cached.length > 0) {
+		const cached = loadCachedVehicles();
+		if (!onlineStatus.current && cached.some(logsExpensesOn)) {
 			useVehicles(state, cached);
 			return;
 		}
@@ -181,6 +189,7 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 					return;
 				}
 				state.groupLegs = splitGroup.siblings;
+				for (const leg of splitGroup.siblings) revealExpenseVehicle(state, leg.vehicleId);
 
 				const isInsurance = first.tags?.includes('insurance') ?? false;
 				if (isInsurance) {
@@ -219,6 +228,7 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 			return;
 		}
 
+		revealExpenseVehicle(state, expense.vehicleId);
 		state.formData.vehicleId = expense.vehicleId;
 		state.formData.tags = expense.tags || [];
 		state.formData.category = expense.category;
@@ -278,7 +288,11 @@ function comesBefore(fillup: Expense, day: string, editing: Expense | null): boo
 	return fillup.id !== editing.id && laterFillup(fillup, editing) === editing;
 }
 
-function previousFillup(fillups: Expense[], before: string, editing: Expense | null): Expense | null {
+function previousFillup(
+	fillups: Expense[],
+	before: string,
+	editing: Expense | null
+): Expense | null {
 	const earlier = fillups.filter(fillup => comesBefore(fillup, before, editing));
 	const day = earlier.reduce((d, fillup) => {
 		const fillupDay = toDateInputValue(fillup.date);

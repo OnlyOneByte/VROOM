@@ -37,6 +37,7 @@ export class ExpenseFormState {
 	isDeleting = $state(false);
 	showDeleteConfirm = $state(false);
 	vehicles = $state<Vehicle[]>([]);
+	readOnlyVehicles: Vehicle[] = [];
 	vehiclesError = $state<string | null>(null);
 	expenseError = $state<string | null>(null);
 	expenseNeedsConnection = $state(false);
@@ -115,11 +116,18 @@ export class ExpenseFormState {
 		this.showFuelFields && this.lastFuelExpense?.mileage ? this.lastFuelExpense.mileage : null
 	);
 	asksForMileage = $derived(!this.isSplit || this.selectedVehicleIds.length < 2);
-	amountCurrency = $derived(
+	amountVehicleId = $derived(
 		this.isSplit
-			? this.vehicles.find(v => v.id === this.selectedVehicleIds[0])?.ownerCurrency
-			: this.vehicle?.ownerCurrency
+			? this.selectedVehicleIds[0]
+			: this.isInsuranceManaged
+				? this.groupLegs[0]?.vehicleId
+				: this.formData.vehicleId
 	);
+	amountCurrency = $derived(
+		this.vehicles.find(v => v.id === this.amountVehicleId)?.ownerCurrency ??
+			(this.vehicle?.id === this.amountVehicleId ? this.vehicle?.ownerCurrency : undefined)
+	);
+	moneyCurrency = $derived(this.amountCurrency ?? this.currencyUnit);
 	isFinancingPayment = $derived(
 		this.sourceType === 'financing' && !!this.sourceId && this.formData.category === 'financial'
 	);

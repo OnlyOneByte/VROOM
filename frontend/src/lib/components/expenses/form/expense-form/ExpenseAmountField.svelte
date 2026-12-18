@@ -3,7 +3,12 @@
 	import Label from '#lib/components/ui/label/label.svelte';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import MoneyInput from '#lib/components/common/MoneyInput.svelte';
-	import { amountPlaceholder, amountStep, getCurrencySymbol } from '#lib/utils/formatters.ts';
+	import {
+		amountPlaceholder,
+		amountStep,
+		currencyName,
+		getCurrencySymbol
+	} from '#lib/utils/formatters.ts';
 
 	interface Props {
 		amount: string;
@@ -45,6 +50,7 @@
 			>
 				{currencySymbol}
 			</span>
+			<span id="amount-currency" class="sr-only">Currency: {currencyName(currency)}</span>
 			<Input
 				bind:ref
 				id="amount"
@@ -57,7 +63,7 @@
 				class="h-auto min-w-[3ch] py-0 text-center text-7xl leading-none tabular-nums caret-needle placeholder:text-border-strong [field-sizing:content] sm:h-auto sm:text-8xl md:text-8xl {numberClass}"
 				onblur={onAmountBlur}
 				aria-invalid={!!amountError}
-				aria-describedby={amountError ? 'amount-error' : undefined}
+				aria-describedby={amountError ? 'amount-error amount-currency' : 'amount-currency'}
 			/>
 		</div>
 	{:else}
