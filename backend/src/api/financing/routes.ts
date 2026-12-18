@@ -41,7 +41,7 @@ const MILEAGE_LIMIT_TOO_HIGH_MESSAGE = schemaMessage('MILEAGE_LIMIT_TOO_HIGH', {
 const paymentAmountSchema = boundedDollarsToCents(
   'Payment amount',
   CONFIG.validation.expense.maxAmount,
-  (n) => n.min(0.01, 'Payment amount must be greater than 0')
+  (n) => n.gt(0, 'Payment amount must be greater than 0')
 );
 
 const baseFinancingSchema = createInsertSchema(vehicleFinancing, {
@@ -55,7 +55,7 @@ const baseFinancingSchema = createInsertSchema(vehicleFinancing, {
       `Provider must be ${CONFIG.validation.financing.providerMaxLength} characters or less`
     ),
   originalAmount: boundedDollarsToCents('Original amount', fin.maxOriginalAmount, (n) =>
-    n.min(0.01, 'Original amount must be greater than 0')
+    n.gt(0, 'Original amount must be greater than 0')
   ),
   apr: z
     .number()

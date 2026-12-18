@@ -9,6 +9,14 @@ import {
 
 const SHARE_DIGITS = 2;
 
+export function balanceDigits(currency?: string): number {
+	return Math.max(SHARE_DIGITS, currencyFractionDigits(currency));
+}
+
+export function settledBelow(currency?: string): number {
+	return 0.5 / 10 ** balanceDigits(currency);
+}
+
 export function balancesCsv(data: DriverBalances, currency?: string): string {
 	const amount = (n: number) => String(fromMinor(toMinor(n, currency), currency));
 	const lines = [
@@ -29,7 +37,7 @@ export function balancesText(data: DriverBalances, period: string, currency?: st
 				`${t.fromName} pays ${t.toName} ${formatCurrency(
 					t.amount,
 					currency,
-					Math.max(SHARE_DIGITS, currencyFractionDigits(currency))
+					balanceDigits(currency)
 				)} for ${period}.`
 		)
 		.join('\n');

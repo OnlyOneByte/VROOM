@@ -295,7 +295,7 @@ export function boundedDollarsToCents(
   return moneyDollarsToCents((n) =>
     build(n)
       .max(max, schemaMessage('AMOUNT_TOO_HIGH', { field: label, max }))
-      .refine(fitsParsedUnits, `${label} can have at most 3 decimal places`)
+      .refine(fitsParsedUnits, `${label} has too many decimal places for any currency`)
   );
 }
 
