@@ -11,6 +11,7 @@ export const CURRENCIES = [
 	'BAM',
 	'BBD',
 	'BDT',
+	'BHD',
 	'BIF',
 	'BMD',
 	'BND',
@@ -59,6 +60,7 @@ export const CURRENCIES = [
 	'IRR',
 	'ISK',
 	'JMD',
+	'JOD',
 	'JPY',
 	'KES',
 	'KGS',
@@ -66,6 +68,7 @@ export const CURRENCIES = [
 	'KMF',
 	'KPW',
 	'KRW',
+	'KWD',
 	'KYD',
 	'KZT',
 	'LAK',
@@ -93,6 +96,7 @@ export const CURRENCIES = [
 	'NOK',
 	'NPR',
 	'NZD',
+	'OMR',
 	'PAB',
 	'PEN',
 	'PGK',
@@ -123,6 +127,7 @@ export const CURRENCIES = [
 	'THB',
 	'TJS',
 	'TMT',
+	'TND',
 	'TOP',
 	'TRY',
 	'TTD',
@@ -180,4 +185,12 @@ export const NO_DECIMAL_CURRENCIES: ReadonlySet<string> = new Set([
 	'XOF',
 	'XPF',
 	'YER'
+]);
+
+export const THREE_DECIMAL_CURRENCIES: ReadonlySet<string> = new Set([
+	'BHD',
+	'JOD',
+	'KWD',
+	'OMR',
+	'TND'
 ]);

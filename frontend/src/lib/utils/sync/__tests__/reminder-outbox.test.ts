@@ -341,7 +341,7 @@ describe('sending reminder changes saved on this device', () => {
 			{ triggerMode: 'mileage' as const, intervalMileage: 5000, lastServiceOdometer: null },
 			'/reminders/new?name=Oil&vehicleId=vehicle-1&start=2026-11-01'
 		]
-	])('starting a refused %s reminder again keeps only its schedule', async (_, schedule, url) => {
+	])('starting a refused %s reminder again presets what the new form can hold', async (_, schedule, url) => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
 		await outbox.queueReminder('user-a', {
 			kind: 'create',

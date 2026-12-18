@@ -80,7 +80,7 @@
 	onMount(() => trackPendingSave(() => isSaving));
 
 	let inputAmount = $derived(parseFloat(inputValue) || 0);
-	let minimumPayment = $derived(calculateMinimumPayment(financing));
+	let minimumPayment = $derived(calculateMinimumPayment(financing, currency));
 
 	let debouncedInput = $state(0);
 	const updateDebounced = debounce((val: number) => {
@@ -126,10 +126,19 @@
 	});
 
 	let plannerState: PlannerState = $derived.by(() =>
-		computePlannerState(financing, debouncedInput, minimumPayment ?? 0, savedAmount, nextPayment)
+		computePlannerState(
+			financing,
+			debouncedInput,
+			minimumPayment ?? 0,
+			savedAmount,
+			nextPayment,
+			currency
+		)
 	);
 
-	let saveEnabled = $derived(canSaveCheck(inputAmount, minimumPayment ?? 0, savedAmount, isSaving));
+	let saveEnabled = $derived(
+		canSaveCheck(inputAmount, minimumPayment ?? 0, savedAmount, isSaving, currency)
+	);
 </script>
 
 <Dialog.Root bind:open>
@@ -241,7 +250,7 @@
 				{@const impact = plannerState.primaryImpact}
 				{@const delta = plannerState.state === 'with-delta' ? plannerState.secondaryDelta : null}
 				<div class="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
-					{buildSummary(debouncedInput, savedAmount, minimumPayment ?? 0, impact, delta)}
+					{buildSummary(debouncedInput, savedAmount, minimumPayment ?? 0, impact, delta, currency)}
 				</div>
 			{/if}
 

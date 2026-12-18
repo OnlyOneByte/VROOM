@@ -36,7 +36,7 @@ function currency(): HTMLElement {
 	return el;
 }
 
-async function pickCurrency(name: string) {
+async function pickCurrency(name: string | RegExp) {
 	await fireEvent.click(currency());
 	await settle();
 	await fireEvent.pointerUp(screen.getByRole('option', { name }));
@@ -111,7 +111,8 @@ describe('UnitPreferencesCard', () => {
 		expect(names).toHaveLength(CURRENCIES.length);
 		expect(names).toContain('JPY – Japanese Yen (¥)');
 		expect(names).toContain('INR – Indian Rupee (₹)');
-		for (const dropped of ['BHD', 'KWD', 'IQD', 'HRK', 'BGN', 'XDR', 'SLL']) {
+		expect(names.some(n => n?.startsWith('KWD – Kuwaiti Dinar'))).toBe(true);
+		for (const dropped of ['IQD', 'HRK', 'BGN', 'XDR', 'SLL']) {
 			expect(
 				names.some(n => n?.startsWith(dropped)),
 				dropped
@@ -120,7 +121,7 @@ describe('UnitPreferencesCard', () => {
 	});
 
 	test.each([
-		['BHD', 'BHD – Bahraini Dinar'],
+		['IQD', 'IQD – Iraqi Dinar'],
 		['HRK', 'HRK – Croatian Kuna']
 	])('a saved %s outside the list still shows and stays selectable', async (code, label) => {
 		mount({ currencyUnit: code });
@@ -167,6 +168,20 @@ describe('UnitPreferencesCard', () => {
 		await settle();
 		expect(onCurrencyChange).not.toHaveBeenCalled();
 		expect(currency()).toHaveTextContent('USD – US Dollar ($)');
+	});
+
+	test('leaving a 3-decimal currency for a 2-decimal one warns about the third digit', async () => {
+		mount({ currencyUnit: 'KWD' });
+		await pickCurrency('USD – US Dollar ($)');
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog).toHaveTextContent('rounded to 2 decimal places');
+		expect(dialog).not.toHaveTextContent('no cents');
+	});
+
+	test('moving up to a 3-decimal currency does not warn about rounding', async () => {
+		mount();
+		await pickCurrency(/^BHD – /);
+		expect(screen.getByRole('alertdialog')).not.toHaveTextContent('rounded');
 	});
 
 	test('switching to a currency without cents asks first, and Cancel keeps the old one', async () => {

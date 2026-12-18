@@ -250,31 +250,34 @@ describe('updateSplitSchema — shares the same refinement', () => {
   });
 });
 
-describe('split totalAmount is converted to integer cents', () => {
-  test('a dollar totalAmount with a sub-cent tail is rejected on create', () => {
+describe('split totalAmount is converted to integer thousandths', () => {
+  test('a totalAmount finer than a thousandth is rejected on create', () => {
     const r = createSplitExpenseSchema.safeParse({
       ...baseCreate,
       splitConfig: { method: 'even', vehicleIds: ['v1', 'v2'] },
-      totalAmount: 100.005,
+      totalAmount: 100.0005,
     });
     expect(r.success).toBe(false);
   });
 
-  test('a dollar totalAmount with a sub-cent tail is rejected on update too', () => {
+  test('a totalAmount finer than a thousandth is rejected on update too', () => {
     const r = updateSplitSchema.safeParse({
       splitConfig: { method: 'even', vehicleIds: ['v1', 'v2'] },
-      totalAmount: 49.999,
+      totalAmount: 49.9999,
     });
     expect(r.success).toBe(false);
   });
 
-  test('a clean 2-decimal dollar totalAmount converts to its exact cent value', () => {
+  test.each([
+    [100.0, 100_000],
+    [100.005, 100_005],
+  ])('a clean totalAmount %p converts to its exact thousandths %p', (totalAmount, parsed) => {
     const r = createSplitExpenseSchema.safeParse({
       ...baseCreate,
       splitConfig: { method: 'even', vehicleIds: ['v1', 'v2'] },
-      totalAmount: 100.0,
+      totalAmount,
     });
     expect(r.success).toBe(true);
-    if (r.success) expect(r.data.totalAmount).toBe(10000);
+    if (r.success) expect(r.data.totalAmount).toBe(parsed);
   });
 });
