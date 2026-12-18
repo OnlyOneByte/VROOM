@@ -166,11 +166,9 @@
 		});
 	});
 
-	onMount(async () => {
-		if (demo) {
-			isLoadingAccounts = false;
-			return;
-		}
+	let accountsError = $state<string | null>(null);
+
+	async function loadAccounts() {
 		try {
 			const [fetchedAccounts, fetchedProviders] = await Promise.all([
 				authApi.getLinkedAccounts(),
@@ -178,11 +176,35 @@
 			]);
 			accounts = fetchedAccounts;
 			providers = fetchedProviders;
-		} catch {
-			// The sign-in accounts list stays empty and no Link buttons show.
+			accountsError = null;
+		} catch (err) {
+			logLoadFailure(err, 'load the sign-in methods');
+			accountsError = userFacingErrorMessage(err);
 		} finally {
 			isLoadingAccounts = false;
 		}
+	}
+
+	function focusSignInMethods(recovered: Element[]) {
+		const button = recovered
+			.map(el => el.querySelector<HTMLElement>('button:not(:disabled)'))
+			.find(Boolean);
+		if (button) button.focus();
+		else document.getElementById('sign-in-methods-title')?.focus();
+	}
+
+	async function retryAccounts() {
+		isLoadingAccounts = true;
+		accountsError = null;
+		await loadAccounts();
+	}
+
+	onMount(() => {
+		if (demo) {
+			isLoadingAccounts = false;
+			return;
+		}
+		void loadAccounts();
 	});
 
 	function confirmUnlink(account: LinkedAuthProvider) {
@@ -326,7 +348,14 @@
 		{#if !demo}
 			<Card variant="section">
 				<CardHeader>
-					<CardTitle level={2} class="text-base">Sign-in methods</CardTitle>
+					<CardTitle
+						level={2}
+						id="sign-in-methods-title"
+						tabindex={-1}
+						class="text-base outline-none"
+					>
+						Sign-in methods
+					</CardTitle>
 					<CardDescription>The accounts you can sign in to VROOM with.</CardDescription>
 				</CardHeader>
 				<CardContent class="space-y-3">
@@ -344,6 +373,14 @@
 							<Skeleton class="h-14 w-full" />
 							<Skeleton class="h-14 w-full" />
 						</div>
+					{:else if accountsError}
+						<LoadErrorCard
+							compact
+							title="Couldn't load your sign-in methods"
+							message={accountsError}
+							onRetry={retryAccounts}
+							onRecovered={focusSignInMethods}
+						/>
 					{:else}
 						<ul class="divide-y">
 							{#each accounts as account (account.id)}

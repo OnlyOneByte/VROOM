@@ -52,8 +52,8 @@
 		backupWarning?: string;
 		onEdit: (_provider: UserProviderInfo) => void;
 		onDelete: (_provider: UserProviderInfo) => void;
-		onBackupToggle?: (_providerId: string, _enabled: boolean) => void;
-		onSheetsSyncToggle?: (_providerId: string, _enabled: boolean) => void;
+		onBackupToggle?: (_providerId: string, _enabled: boolean) => void | Promise<void>;
+		onSheetsSyncToggle?: (_providerId: string, _enabled: boolean) => void | Promise<void>;
 		onUpdated?: (_provider: UserProviderInfo) => void;
 		onReconnect?: (_provider: UserProviderInfo) => void;
 	} = $props();
@@ -65,6 +65,21 @@
 			: 'Backups include your data only. To add photos, edit this storage and turn on Include photos.';
 	});
 	let cleanupWarning = $derived(backupEnabled ? backupWarning : undefined);
+	let pendingBackup = $state<{ zip?: boolean; sheets?: boolean } | null>(null);
+
+	async function toggleBackup(
+		kind: 'zip' | 'sheets',
+		checked: boolean,
+		save: ((_providerId: string, _enabled: boolean) => void | Promise<void>) | undefined
+	) {
+		if (pendingBackup) return;
+		pendingBackup = { [kind]: checked };
+		try {
+			await save?.(provider.id, checked);
+		} finally {
+			pendingBackup = null;
+		}
+	}
 	let expanded = $state(false);
 	let syncStatus = $state<Record<string, { total: number; synced: number; failed: number }> | null>(
 		null
@@ -257,8 +272,11 @@
 						id="backup-{provider.id}"
 						aria-label="ZIP backup for {provider.displayName}"
 						aria-describedby={cleanupWarning ? `backup-warning-${provider.id}` : undefined}
-						checked={backupEnabled}
-						onCheckedChange={checked => onBackupToggle?.(provider.id, checked === true)}
+						disabled={pendingBackup !== null}
+						bind:checked={
+							() => pendingBackup?.zip ?? backupEnabled,
+							checked => toggleBackup('zip', checked, onBackupToggle)
+						}
 					/>
 				</div>
 				{#if backupEnabled}
@@ -281,8 +299,11 @@
 					<Switch
 						id="sheets-{provider.id}"
 						aria-label="Sheets sync for {provider.displayName}"
-						checked={sheetsSyncEnabled}
-						onCheckedChange={checked => onSheetsSyncToggle?.(provider.id, checked === true)}
+						disabled={pendingBackup !== null}
+						bind:checked={
+							() => pendingBackup?.sheets ?? sheetsSyncEnabled,
+							checked => toggleBackup('sheets', checked, onSheetsSyncToggle)
+						}
 					/>
 				</div>
 				{#if sheetsPaused}

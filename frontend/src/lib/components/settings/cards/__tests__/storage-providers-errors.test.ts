@@ -190,4 +190,78 @@ describe('Storage Providers card reads and writes settings through the store', (
 		);
 		expect(getSettings).toHaveBeenCalledTimes(1);
 	});
+
+	test('a backup toggle sends only its own storage, so it cannot undo another one', async () => {
+		const other = { enabled: true, folderPath: 'Old', retentionCount: 3 };
+		const start = { ...SETTINGS, backupConfig: { providers: { 'prov-2': other } } };
+		getSettings.mockResolvedValue(start);
+		updateSettings.mockResolvedValue(start);
+		providers.mockResolvedValue([DRIVE]);
+		await settingsStore.load();
+		render(StorageProvidersCard, { props: {} });
+
+		await fireEvent.click(
+			await screen.findByRole('switch', { name: 'ZIP backup for Family Drive' })
+		);
+
+		await waitFor(() => expect(updateSettings).toHaveBeenCalledOnce());
+		expect(updateSettings).toHaveBeenCalledWith({
+			backupConfig: {
+				providers: { 'prov-1': { enabled: true, folderPath: 'Backups', retentionCount: 10 } }
+			}
+		});
+	});
+
+	test('while a backup change saves, both switches wait, and the next one builds on it', async () => {
+		let finish: (value: unknown) => void = () => {};
+		const zipOn = {
+			providers: { 'prov-1': { enabled: true, folderPath: 'Backups', retentionCount: 10 } }
+		};
+		getSettings.mockResolvedValue(SETTINGS);
+		updateSettings.mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+		updateSettings.mockResolvedValue(SETTINGS);
+		providers.mockResolvedValue([DRIVE]);
+		await settingsStore.load();
+		render(StorageProvidersCard, { props: {} });
+
+		const zip = await screen.findByRole('switch', { name: 'ZIP backup for Family Drive' });
+		const sheets = screen.getByRole('switch', { name: 'Sheets sync for Family Drive' });
+		await fireEvent.click(zip);
+		expect(zip).toBeDisabled();
+		expect(sheets).toBeDisabled();
+		await fireEvent.click(sheets);
+		expect(updateSettings).toHaveBeenCalledOnce();
+
+		finish({ ...SETTINGS, backupConfig: zipOn });
+		await waitFor(() => expect(sheets).toBeEnabled());
+		await fireEvent.click(sheets);
+		await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(2));
+		expect(updateSettings).toHaveBeenLastCalledWith({
+			backupConfig: {
+				providers: {
+					'prov-1': {
+						enabled: true,
+						folderPath: 'Backups',
+						retentionCount: 10,
+						sheetsSyncEnabled: true
+					}
+				}
+			}
+		});
+	});
+
+	test('a failed backup save puts the switch back', async () => {
+		getSettings.mockResolvedValue(SETTINGS);
+		updateSettings.mockRejectedValue(new ApiError('boom', 500));
+		providers.mockResolvedValue([DRIVE]);
+		await settingsStore.load();
+		render(StorageProvidersCard, { props: {} });
+
+		const zip = await screen.findByRole('switch', { name: 'ZIP backup for Family Drive' });
+		await fireEvent.click(zip);
+
+		await waitFor(() => expect(showError).toHaveBeenCalled());
+		await waitFor(() => expect(zip).toHaveAttribute('aria-checked', 'false'));
+		expect(zip).toBeEnabled();
+	});
 });

@@ -82,6 +82,12 @@
 		});
 	}
 
+	let allTypeProviders = $derived(
+		providers.filter(p =>
+			CATEGORIES.every(c => storageConfig.providerCategories[p.id]?.[c]?.enabled === true)
+		)
+	);
+
 	function applyChange(category: PhotoCategory, providerId: string) {
 		const newDefaults = { ...storageConfig.defaults };
 		newDefaults[category] = providerId === 'none' ? null : providerId;
@@ -227,7 +233,7 @@
 					</Select.Trigger>
 					<Select.Content>
 						<Select.Item value="none">Not configured</Select.Item>
-						{#each providers as provider (provider.id)}
+						{#each allTypeProviders as provider (provider.id)}
 							{@const ProviderIcon = getProviderIcon(provider.providerType)}
 							<Select.Item value={provider.id}>
 								<ProviderIcon class="h-4 w-4 inline mr-1" />
