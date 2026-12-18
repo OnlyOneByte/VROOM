@@ -37,7 +37,7 @@ function announceImport(imported: number, duplicates: number): void {
 		});
 		return;
 	}
-	const skipped = duplicates > 0 ? `. Skipped ${duplicates} already imported.` : '';
+	const skipped = duplicates > 0 ? `, skipped ${duplicates} already imported` : '';
 	appStore.showSuccess(`Imported ${expenses(imported)}${skipped}`);
 }
 
@@ -149,7 +149,10 @@ export class ImportExpensesForm {
 	}
 
 	async handlePasteBlur() {
-		if (this.csvText === this.#detectedText) return;
+		if (this.csvText === this.#detectedText) {
+			if (!this.preview && !this.isPreviewing && !this.isDetecting) await this.runPreview();
+			return;
+		}
 		const flow = ++this.#detectFlow;
 		await this.#detect(flow);
 		if (flow === this.#detectFlow) await this.runPreview();
@@ -207,6 +210,7 @@ export class ImportExpensesForm {
 			}
 		} catch {
 			if (flow !== this.#detectFlow) return;
+			this.#detectedText = null;
 			this.detectedPreset = null;
 		} finally {
 			if (flow === this.#detectFlow) this.isDetecting = false;

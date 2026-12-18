@@ -83,6 +83,37 @@ describe('the import form keeps your work', () => {
 		expect(mocks.detectImportSource).toHaveBeenCalledTimes(2);
 	});
 
+	test('after a failed detection, leaving the paste box again tries again', async () => {
+		mocks.detectImportSource.mockRejectedValueOnce(new Error('offline'));
+		const form = new ImportExpensesForm(() => [CAMRY]);
+		form.csvText = FOREIGN_CSV;
+		await form.handlePasteBlur();
+
+		await form.handlePasteBlur();
+
+		expect(mocks.detectImportSource).toHaveBeenCalledTimes(2);
+		expect(form.manualColumns).toMatchObject({ amount: 'Spent' });
+	});
+
+	test('after a failed preview, leaving the paste box again previews again', async () => {
+		mocks.importExpensesCsv.mockRejectedValueOnce(new Error('offline'));
+		const form = new ImportExpensesForm(() => [CAMRY]);
+		form.csvText = FOREIGN_CSV;
+		await form.handlePasteBlur();
+		expect(form.preview).toBeNull();
+		form.setColumnField('Kind', 'category');
+		await Promise.resolve();
+		mocks.importExpensesCsv.mockRejectedValueOnce(new Error('offline'));
+		await form.runPreview();
+		expect(form.preview).toBeNull();
+
+		await form.handlePasteBlur();
+
+		expect(form.preview).not.toBeNull();
+		expect(form.manualColumns).toMatchObject({ category: 'Kind' });
+		expect(mocks.detectImportSource).toHaveBeenCalledTimes(1);
+	});
+
 	test('a file over the size limit is refused before it is read', async () => {
 		const form = new ImportExpensesForm(() => [CAMRY]);
 		const text = vi.fn(() => Promise.resolve(''));
@@ -118,7 +149,7 @@ describe('the import result names skipped duplicates', () => {
 	test('a partial import counts both the new and the skipped rows', async () => {
 		await commitWith(2, 1);
 
-		expect(messages()).toContain('Imported 2 expenses. Skipped 1 already imported.');
+		expect(messages()).toContain('Imported 2 expenses, skipped 1 already imported');
 	});
 
 	test('with no duplicates the message is unchanged', async () => {
