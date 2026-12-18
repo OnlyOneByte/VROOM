@@ -206,11 +206,10 @@ describe('deleting an expense while offline', () => {
 		await vi.dynamicImportSettled();
 
 		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
-		expect(queueExpenseDelete).toHaveBeenCalledExactlyOnceWith({
-			serverId: 'e1',
-			vehicleId: 'v1',
-			updatedAt: '2026-11-20T12:00:00.000Z'
-		});
+		expect(queueExpenseDelete).toHaveBeenCalledExactlyOnceWith(
+			{ serverId: 'e1', vehicleId: 'v1', updatedAt: '2026-11-20T12:00:00.000Z' },
+			null
+		);
 		expect(appStore.addNotification).toHaveBeenLastCalledWith(
 			expect.objectContaining({ message: QUEUED_DELETE_MESSAGE })
 		);
