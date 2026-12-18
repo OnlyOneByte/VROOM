@@ -455,10 +455,14 @@
 
 	let rankingTicks = $derived.by(() => {
 		const full = distinctLabels(rankingNames.map(fullRankingLabel));
-		const fitted = fitRankingLabels(rankingNames, Math.floor((rankingGutter - 12) / 6.5));
+		const chars = Math.floor((rankingGutter - 12) / 6.5);
+		const fitted = fitRankingLabels(rankingNames, chars);
 		return full.map((label, i) => ({
 			label,
-			tick: label === fullRankingLabel(rankingNames[i] as RankingName) ? fitted[i] : undefined
+			tick:
+				label === fullRankingLabel(rankingNames[i] as RankingName) || label.length > chars
+					? fitted[i]
+					: undefined
 		}));
 	});
 
