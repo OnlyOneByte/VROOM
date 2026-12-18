@@ -102,7 +102,9 @@ A green build is the floor, not "done".
   it moves by a release PR from `dev` or a hotfix (see `CONTRIBUTING.md`). An agent may merge
   its own PR once every required check passes and a reviewer other than the author has
   approved the latest commit with no unresolved blocking findings; a UI change carries
-  before/after screenshots or a GIF in the PR.
+  before/after screenshots or a GIF in the PR. That applies only to PRs into `dev`: an agent
+  never merges, arms auto-merge on, or approve-merges a PR whose base is `main`. The owner
+  merges every release PR and every hotfix into `main`.
 - Never edit, renumber or delete a migration that is on `main`: production has applied it.
   CI's migration guard fails on any change.
 - Never read or commit credential files. `.env` stays local.
