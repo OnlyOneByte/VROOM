@@ -495,10 +495,6 @@ function scheduleNext(delayMs: number, run: number): void {
   }, delayMs);
 }
 
-export function communityCollectorJobScheduled(): boolean {
-  return timer !== null;
-}
-
 export async function startCommunityCollectorJob(): Promise<void> {
   if (started || CONFIG.env === 'test') return;
   if (!(await collectorWorkPending()) || started) return;
