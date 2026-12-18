@@ -46,6 +46,8 @@
 	"devDependencies": {
 		"@axe-core/playwright": "^4.14.1",
 		"@eslint/js": "^10.0.1",
+		"@inlang/paraglide-js": "^3.5.1",
+		"@inlang/plugin-message-format": "^4.5.0",
 		"@internationalized/date": "^3.12.4",
 		"@lucide/svelte": "^1.87.0",
 		"@playwright/test": "^1.65.2",

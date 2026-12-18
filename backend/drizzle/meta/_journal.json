@@ -414,6 +414,13 @@
       "when": 1796907297247,
       "tag": "0058_reminder_client_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1797631489642,
+      "tag": "0059_user_language",
+      "breakpoints": true
     }
   ]
 }

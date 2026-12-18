@@ -45,6 +45,8 @@ import {
   storageConfigSchema,
 } from './validation';
 
+export const UI_LANGUAGES = ['en', 'es'] as const;
+
 async function assertProvidersOwned(providerIds: string[], userId: string): Promise<void> {
   if (providerIds.length === 0) return;
 
@@ -230,6 +232,7 @@ const updateSettingsSchema = baseSettingsSchema
     backupConfig: backupConfigSchema.optional(),
     providerDefaults: providerDefaultsSchema.optional(),
     themePreference: z.string().min(1).max(64).optional(),
+    language: z.enum(UI_LANGUAGES).nullable().optional(),
     businessMileageRate: z.number().min(0).max(MAX_BUSINESS_MILEAGE_RATE).optional(),
     communityStatsOptIn: z.boolean().optional(),
     communityRegion: communityRegionSchema.nullable().optional(),

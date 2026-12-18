@@ -9,7 +9,7 @@ vi.mock('$app/env', () => env);
 
 import { handle, HSTS, PAGE_SECURITY_HEADERS } from '../hooks.server';
 
-const event = {} as RequestEvent;
+const event = { request: new Request('http://localhost/') } as RequestEvent;
 
 async function run(response: Response): Promise<Headers> {
 	const res = await handle({ event, resolve: async () => response });
