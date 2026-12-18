@@ -172,8 +172,13 @@ interaction, with a valid manifest and a registered worker that has a `fetch` ha
 
 ## Icons
 
-`npm run generate-pwa-assets` regenerates the whole set from `static/favicon.svg` per
-`pwa-assets.config.ts` (`minimal2023Preset`): `pwa-64x64.png`, `pwa-192x192.png`,
-`pwa-512x512.png`, `maskable-icon-512x512.png`, `apple-touch-icon-180x180.png`,
-`favicon.ico`. Edit the SVG and rerun rather than hand-replacing PNGs — the manifest icon
-list in `vite.config.ts` and the links in `app.html` reference these exact names.
+`npm run generate-pwa-assets` regenerates the PNG set in two passes.
+`pwa-assets.config.ts` (`minimal2023Preset`) builds `pwa-64x64.png`, `pwa-192x192.png`,
+`pwa-512x512.png` and `favicon.ico` from `static/app-icon.svg`, the rounded tile.
+`pwa-assets.full-bleed.config.ts` builds `maskable-icon-512x512.png` and
+`apple-touch-icon-180x180.png` from `static/app-icon-full-bleed.svg`, the same art edge to edge,
+so the Android and iOS masks crop the art rather than a tile inside it. `static/favicon.svg` is
+the browser-tab icon, drawn by hand in a simpler form for 16px; no PNG comes from it, so keep it
+in step with the other two by hand. Edit the SVGs and rerun rather than hand-replacing PNGs —
+the manifest icon list in `vite.config.ts` and the links in `app.html` reference these exact
+names.

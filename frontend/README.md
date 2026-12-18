@@ -23,7 +23,7 @@ unrelated-looking reasons.
 | `npm run type-check`                   | Guarded svelte-check. See the [type-check limits](../docs/development.md#validation) |
 | `npm run lint`, `npm run format:check` | ESLint and Prettier, read-only                                                       |
 | `npm run all:fix && npm run validate`  | Auto-fix, then the full gate                                                         |
-| `npm run generate-pwa-assets`          | Regenerates the icon set from `static/favicon.svg`                                   |
+| `npm run generate-pwa-assets`          | Regenerates the PNG icons from `static/app-icon.svg` and `app-icon-full-bleed.svg`   |
 
 ## Layout
 

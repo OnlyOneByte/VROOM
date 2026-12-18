@@ -205,7 +205,12 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
   }
 
   findByOwner(ownerId: string): Promise<GrantedShare[]> {
-    return this.findGranted(eq(vehicleShares.ownerId, ownerId));
+    return this.findGranted(
+      inArray(
+        vehicleShares.vehicleId,
+        this.db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, ownerId))
+      )
+    );
   }
 
   findByVehicle(vehicleId: string): Promise<GrantedShare[]> {
@@ -254,17 +259,19 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
         make: vehicles.make,
         model: vehicles.model,
         year: vehicles.year,
+        ownerId: vehicles.userId,
         ownerName: users.displayName,
       })
       .from(vehicleShares)
       .innerJoin(vehicles, eq(vehicles.id, vehicleShares.vehicleId))
-      .innerJoin(users, eq(users.id, vehicleShares.ownerId))
+      .innerJoin(users, eq(users.id, vehicles.userId))
       .where(eq(vehicleShares.sharedWithId, sharedWithId))
       .orderBy(vehicleShares.createdAt, vehicleShares.id);
     return rows
       .filter((r) => isActiveShareStatus(r.share.status) && !isExpiredInvite(r.share))
       .map(({ share: { financialsShownBy: _shownBy, ...share }, ...r }) => ({
         ...share,
+        ownerId: r.ownerId,
         vehicleName: r.nickname ?? `${r.year} ${r.make} ${r.model}`,
         sharedBy: r.ownerName,
       }));
@@ -276,11 +283,12 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
         shareId: vehicleShares.id,
         vehicleId: vehicleShares.vehicleId,
         level: vehicleShares.level,
-        ownerId: vehicleShares.ownerId,
+        ownerId: vehicles.userId,
         ownerName: users.displayName,
       })
       .from(vehicleShares)
-      .innerJoin(users, eq(users.id, vehicleShares.ownerId))
+      .innerJoin(vehicles, eq(vehicles.id, vehicleShares.vehicleId))
+      .innerJoin(users, eq(users.id, vehicles.userId))
       .where(
         and(eq(vehicleShares.sharedWithId, sharedWithId), eq(vehicleShares.status, 'accepted'))
       );

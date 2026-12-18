@@ -69,4 +69,19 @@ describe('search by amount uses the owner’s minor unit', () => {
     expect(await found('12.34')).toEqual([12.34]);
     expect((await found('12')).sort()).toEqual([12.34, 12.99]);
   });
+
+  test('a dinar user finds a 3-decimal amount exactly, by dot or comma', async () => {
+    const settings = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'KWD' });
+    expect(settings.status).toBe(200);
+    await addExpense(12.345);
+    await addExpense(12.34);
+    await addExpense(12345);
+
+    const sorted = async (term: string) => (await found(term)).sort((x, y) => x - y);
+    expect(await sorted('12.345')).toEqual([12.345, 12345]);
+    expect(await sorted('12,345')).toEqual([12.345, 12345]);
+    expect(await found('12.340')).toEqual([12.34]);
+    expect(await found('12.34')).toEqual([12.34]);
+    expect(await sorted('12')).toEqual([12.34, 12.345]);
+  });
 });

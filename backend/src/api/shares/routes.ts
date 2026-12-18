@@ -153,7 +153,7 @@ async function recordInvite(
 
 function renewInvite(
   id: string,
-  change: { level?: string; financialsShownBy?: string | null },
+  change: { ownerId: string; level?: string; financialsShownBy?: string | null },
   pushes: PendingPush[],
   check?: Transition['check']
 ): Promise<VehicleShare> {
@@ -229,9 +229,10 @@ function refuseCoOwnerUnlessOwner(
 async function stillShowsFinancials(
   tx: AsyncHandle,
   share: VehicleShare,
-  shownBy: string
+  shownBy: string,
+  ownerId: string
 ): Promise<boolean> {
-  if (shownBy === share.ownerId) return true;
+  if (shownBy === ownerId) return true;
   const vehicle: Resource = { kind: 'vehicle', vehicleId: share.vehicleId };
   const setter = await resolverFor(shownBy, [vehicle], tx);
   return FINANCIAL_READS.every((permission) => setter.can(permission, vehicle).allow);
@@ -347,9 +348,14 @@ routes.post(
 
     const pushes: PendingPush[] = [];
     const created = await (existing
-      ? renewInvite(existing.id, { level, financialsShownBy }, pushes, async (_, before) => {
-          if (!isExpiredInvite(before)) throw alreadyShared;
-        })
+      ? renewInvite(
+          existing.id,
+          { ownerId: vehicle.userId, level, financialsShownBy },
+          pushes,
+          async (_, before) => {
+            if (!isExpiredInvite(before)) throw alreadyShared;
+          }
+        )
       : createInvite(
           {
             vehicleId,
@@ -658,14 +664,14 @@ routes.post(
       throw new ConflictError('Only a pending invitation can be sent again');
     }
     refuseUnheldLevel(c, share.vehicleId, share.level);
-    refuseCoOwnerUnlessOwner(c, await vehicleOwnerId(appContext().asyncDb, share.vehicleId), [
-      share.level,
-    ]);
+    const ownerId = await vehicleOwnerId(appContext().asyncDb, share.vehicleId);
+    if (!ownerId) throw new NotFoundError('Share');
+    refuseCoOwnerUnlessOwner(c, ownerId, [share.level]);
     if (isExpiredInvite(share)) {
       refuseOverOpenInvites(await repos().vehicleShares.countOpenInvites(share.vehicleId));
     }
     const pushes: PendingPush[] = [];
-    const renewed = await renewInvite(id, {}, pushes);
+    const renewed = await renewInvite(id, { ownerId }, pushes);
     sendPushes(pushes);
     return c.json({
       success: true,
@@ -737,18 +743,19 @@ routes.post(
           if (isExpiredInvite(before)) throw expired;
         },
         afterwards: async (tx, before, row) => {
+          const ownerId = (await vehicleOwnerId(tx, row.vehicleId)) ?? row.ownerId;
           await endVehicleMembership(tx, row.vehicleId, user.id);
           await grantShareRole(tx, {
             vehicleId: row.vehicleId,
             sharedWithId: user.id,
             level: row.level,
-            grantedBy: row.ownerId,
+            grantedBy: ownerId,
           });
           const shownBy = before.financialsShownBy;
           if (
             shownBy &&
             row.level !== 'co_owner' &&
-            (await stillShowsFinancials(tx, row, shownBy))
+            (await stillShowsFinancials(tx, row, shownBy, ownerId))
           ) {
             const member = { vehicleId: row.vehicleId, userId: user.id };
             await setShownFinancials(tx, { ...member, setBy: shownBy }, true);
@@ -759,7 +766,7 @@ routes.post(
           await settleInvitationNotices(tx, user.id, row.vehicleId);
           pushes.push(
             await recordShareEvent(tx, {
-              userId: (await vehicleOwnerId(tx, row.vehicleId)) ?? row.ownerId,
+              userId: ownerId,
               vehicleId: row.vehicleId,
               kind: 'accepted',
               personId: user.id,

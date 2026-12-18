@@ -16,7 +16,7 @@ import {
 } from '../../utils/coded-messages';
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { denormalizeCsvCell } from '../../utils/csv-safety';
-import { dollarsToCents, hasAtMostTwoDecimals } from '../../utils/money';
+import { fitsParsedUnits, PARSED_SCALE, toParsedUnits } from '../../utils/money';
 import { isValidTimeZone, zoneOffsetMs } from '../../utils/time-zone';
 import {
   DATE_OUT_OF_RANGE_MESSAGE,
@@ -62,6 +62,7 @@ export interface ImportRowResult {
   status: ImportRowStatus;
   expense?: ImportableExpense;
   legacyClientId?: string;
+  aliasClientId?: string;
   message?: string;
   messageCode?: MessageCode;
   values?: MessageValues;
@@ -114,10 +115,10 @@ function parseAmount(
   if (amount > EXP.maxAmount) {
     return rowError('AMOUNT_TOO_HIGH', { field: 'Amount', max: EXP.maxAmount });
   }
-  if (!hasAtMostTwoDecimals(amount) || (dollarsToCents(amount) * scale) % 100 !== 0) {
+  if (!fitsParsedUnits(amount) || (toParsedUnits(amount) * scale) % PARSED_SCALE !== 0) {
     return rowError('AMOUNT_TOO_PRECISE', { amount: raw, decimals: Math.log10(scale) });
   }
-  return { value: dollarsToCents(amount) };
+  return { value: (toParsedUnits(amount) * scale) / PARSED_SCALE };
 }
 
 function parseMileage(
@@ -167,7 +168,10 @@ function clockTime(
   return time[0] <= 23 && time[1] <= 59 && time[2] <= 59 ? time : null;
 }
 
-function parseDate(raw: string, timeZone?: string): { value: Date } | { error: string } {
+function parseDate(
+  raw: string,
+  timeZone?: string
+): { value: Date; wallMs?: number } | { error: string } {
   const invalid = { error: `Invalid date "${raw}". Use YYYY-MM-DD` };
   const match = ISO_DATE_TIME.exec(raw.trim());
   if (!match) return invalid;
@@ -180,7 +184,8 @@ function parseDate(raw: string, timeZone?: string): { value: Date } | { error: s
   // new Date("YYYY-MM-DD") parses as UTC and would shift the day west of UTC.
   if (!offset) {
     const date = buildImportDate(year, month, day, timeZone, time);
-    return date ? { value: date } : invalid;
+    const wallMs = Date.UTC(year, month - 1, day, ...(time ?? [12, 0, 0]));
+    return date ? { value: date, wallMs } : invalid;
   }
   const parsed = dateInput.safeParse(raw);
   if (parsed.success) return { value: parsed.data };
@@ -259,7 +264,7 @@ function parseRow(
   scale: number,
   timeZone?: string,
   decimalComma = false
-): { expense: ImportableExpense } | RowError {
+): ParsedRow | RowError {
   const get = makeCellGetter(record);
 
   const vehicleResult = resolveImportVehicleId(get('vehicle'), vehicleByName);
@@ -319,6 +324,7 @@ function parseRow(
       missedFillup,
       clientId: '',
     }),
+    wallMs: dateResult.wallMs,
   };
 }
 
@@ -344,14 +350,6 @@ export function deriveImportClientId(
   return `csv:${createHash('sha256').update(content).digest('hex').slice(0, 32)}`;
 }
 
-function hasUtcOffset(raw: string): boolean {
-  return ISO_DATE_TIME.exec(raw.trim())?.[7] !== undefined;
-}
-
-function wallClockDateKey(date: Date, timeZone = 'UTC'): string {
-  return `wall:${date.getTime() + zoneOffsetMs(date.getTime(), timeZone)}`;
-}
-
 function keyWithOccurrence(
   occurrences: Map<string, number>,
   expense: ImportableExpense,
@@ -363,17 +361,38 @@ function keyWithOccurrence(
   return deriveImportClientId(expense, occurrence, dateKey);
 }
 
+interface KeyCounters {
+  primary: Map<string, number>;
+  legacy: Map<string, number>;
+  alias: Map<string, number>;
+}
+
+const KEY_AMOUNT_SCALE = 100;
+
 function importKeys(
-  expense: ImportableExpense,
-  wallClock: boolean,
+  stored: ImportableExpense,
+  scale: number,
+  wallMs: number | undefined,
   timeZone: string | undefined,
-  occurrences: Map<string, number>,
-  legacyOccurrences: Map<string, number>
-): { clientId: string; legacy: { legacyClientId?: string } } {
-  const legacyClientId = keyWithOccurrence(legacyOccurrences, expense, undefined);
-  if (!wallClock) return { clientId: legacyClientId, legacy: {} };
-  const dateKey = wallClockDateKey(expense.date, timeZone);
-  return { clientId: keyWithOccurrence(occurrences, expense, dateKey), legacy: { legacyClientId } };
+  counters: KeyCounters
+): { clientId: string; extra: { legacyClientId?: string; aliasClientId?: string } } {
+  const expense = { ...stored, expenseAmount: (stored.expenseAmount * KEY_AMOUNT_SCALE) / scale };
+  const legacyClientId = keyWithOccurrence(counters.legacy, expense, undefined);
+  if (wallMs !== undefined) {
+    const clientId = keyWithOccurrence(counters.primary, expense, `wall:${wallMs}`);
+    return { clientId, extra: { legacyClientId } };
+  }
+  const clientId = keyWithOccurrence(counters.primary, expense, undefined);
+  const instant = expense.date.getTime();
+  const zoneWall = `wall:${instant + zoneOffsetMs(instant, timeZone ?? 'UTC')}`;
+  const aliasClientId = keyWithOccurrence(counters.alias, expense, zoneWall);
+  const legacy = clientId === legacyClientId ? {} : { legacyClientId };
+  return { clientId, extra: { ...legacy, aliasClientId } };
+}
+
+interface ParsedRow {
+  expense: ImportableExpense;
+  wallMs?: number;
 }
 
 export const importCsvSchema = z.object({
@@ -383,9 +402,9 @@ export const importCsvSchema = z.object({
 });
 
 function refuseArchived(
-  parsed: { expense: ImportableExpense } | RowError,
+  parsed: ParsedRow | RowError,
   archived: ReadonlySet<string>
-): { expense: ImportableExpense } | RowError {
+): ParsedRow | RowError {
   return 'expense' in parsed && archived.has(parsed.expense.vehicleId)
     ? { error: ARCHIVED_CAR_MESSAGE }
     : parsed;
@@ -397,7 +416,7 @@ export function buildImportPlan(
   rowErrors: ReadonlyMap<number, string> = new Map(),
   timeZone?: string,
   scale = 100,
-  wallClockRows?: ReadonlySet<number>
+  wallClockRows?: ReadonlyMap<number, number>
 ): ImportPlan {
   let records: Record<string, string>[];
   const delimiter = csvDelimiter(csv);
@@ -439,8 +458,7 @@ export function buildImportPlan(
   for (const v of vehicles) vehicleByName.set(vehicleNameKey(v.id), v.id);
   const archived = new Set(vehicles.filter((v) => v.archivedAt != null).map((v) => v.id));
 
-  const occurrences = new Map<string, number>();
-  const legacyOccurrences = new Map<string, number>();
+  const counters: KeyCounters = { primary: new Map(), legacy: new Map(), alias: new Map() };
 
   const rows: ImportRowResult[] = records.map((record, i) => {
     const raw = {
@@ -450,7 +468,7 @@ export function buildImportPlan(
       date: denormalizeCsvCell((record.date ?? '').trim()),
     };
     const preError = rowErrors.get(i);
-    const result: { expense: ImportableExpense } | RowError = preError
+    const result: ParsedRow | RowError = preError
       ? { error: preError }
       : refuseArchived(parseRow(record, vehicleByName, scale, timeZone, decimalComma), archived);
     const rowNum = i + 2;
@@ -460,15 +478,15 @@ export function buildImportPlan(
         : codeForText(result.error);
       return { row: rowNum, status: 'error' as const, message: result.error, ...coded, raw };
     }
-    const wallClock = wallClockRows ? wallClockRows.has(i) : !hasUtcOffset(raw.date);
-    const keys = importKeys(result.expense, wallClock, timeZone, occurrences, legacyOccurrences);
+    const wallMs = wallClockRows ? wallClockRows.get(i) : result.wallMs;
+    const keys = importKeys(result.expense, scale, wallMs, timeZone, counters);
     result.expense.clientId = keys.clientId;
     return {
       row: rowNum,
       status: 'ready' as const,
       expense: result.expense,
       raw,
-      ...keys.legacy,
+      ...keys.extra,
     };
   });
 
