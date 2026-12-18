@@ -17,7 +17,7 @@ import {
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { denormalizeCsvCell } from '../../utils/csv-safety';
 import { dollarsToCents, hasAtMostTwoDecimals } from '../../utils/money';
-import { isValidTimeZone, zoneOffsetMs } from '../../utils/time-zone';
+import { isValidTimeZone } from '../../utils/time-zone';
 import {
   DATE_OUT_OF_RANGE_MESSAGE,
   dateInput,
@@ -167,7 +167,10 @@ function clockTime(
   return time[0] <= 23 && time[1] <= 59 && time[2] <= 59 ? time : null;
 }
 
-function parseDate(raw: string, timeZone?: string): { value: Date } | { error: string } {
+function parseDate(
+  raw: string,
+  timeZone?: string
+): { value: Date; wallMs?: number } | { error: string } {
   const invalid = { error: `Invalid date "${raw}". Use YYYY-MM-DD` };
   const match = ISO_DATE_TIME.exec(raw.trim());
   if (!match) return invalid;
@@ -180,7 +183,8 @@ function parseDate(raw: string, timeZone?: string): { value: Date } | { error: s
   // new Date("YYYY-MM-DD") parses as UTC and would shift the day west of UTC.
   if (!offset) {
     const date = buildImportDate(year, month, day, timeZone, time);
-    return date ? { value: date } : invalid;
+    const wallMs = Date.UTC(year, month - 1, day, ...(time ?? [12, 0, 0]));
+    return date ? { value: date, wallMs } : invalid;
   }
   const parsed = dateInput.safeParse(raw);
   if (parsed.success) return { value: parsed.data };
@@ -259,7 +263,7 @@ function parseRow(
   scale: number,
   timeZone?: string,
   decimalComma = false
-): { expense: ImportableExpense } | RowError {
+): ParsedRow | RowError {
   const get = makeCellGetter(record);
 
   const vehicleResult = resolveImportVehicleId(get('vehicle'), vehicleByName);
@@ -319,6 +323,7 @@ function parseRow(
       missedFillup,
       clientId: '',
     }),
+    wallMs: dateResult.wallMs,
   };
 }
 
@@ -344,14 +349,6 @@ export function deriveImportClientId(
   return `csv:${createHash('sha256').update(content).digest('hex').slice(0, 32)}`;
 }
 
-function hasUtcOffset(raw: string): boolean {
-  return ISO_DATE_TIME.exec(raw.trim())?.[7] !== undefined;
-}
-
-function wallClockDateKey(date: Date, timeZone = 'UTC'): string {
-  return `wall:${date.getTime() + zoneOffsetMs(date.getTime(), timeZone)}`;
-}
-
 function keyWithOccurrence(
   occurrences: Map<string, number>,
   expense: ImportableExpense,
@@ -365,15 +362,19 @@ function keyWithOccurrence(
 
 function importKeys(
   expense: ImportableExpense,
-  wallClock: boolean,
-  timeZone: string | undefined,
+  wallMs: number | undefined,
   occurrences: Map<string, number>,
   legacyOccurrences: Map<string, number>
 ): { clientId: string; legacy: { legacyClientId?: string } } {
   const legacyClientId = keyWithOccurrence(legacyOccurrences, expense, undefined);
-  if (!wallClock) return { clientId: legacyClientId, legacy: {} };
-  const dateKey = wallClockDateKey(expense.date, timeZone);
-  return { clientId: keyWithOccurrence(occurrences, expense, dateKey), legacy: { legacyClientId } };
+  const dateKey = wallMs === undefined ? undefined : `wall:${wallMs}`;
+  const clientId = keyWithOccurrence(occurrences, expense, dateKey);
+  return { clientId, legacy: clientId === legacyClientId ? {} : { legacyClientId } };
+}
+
+interface ParsedRow {
+  expense: ImportableExpense;
+  wallMs?: number;
 }
 
 export const importCsvSchema = z.object({
@@ -383,9 +384,9 @@ export const importCsvSchema = z.object({
 });
 
 function refuseArchived(
-  parsed: { expense: ImportableExpense } | RowError,
+  parsed: ParsedRow | RowError,
   archived: ReadonlySet<string>
-): { expense: ImportableExpense } | RowError {
+): ParsedRow | RowError {
   return 'expense' in parsed && archived.has(parsed.expense.vehicleId)
     ? { error: ARCHIVED_CAR_MESSAGE }
     : parsed;
@@ -397,7 +398,7 @@ export function buildImportPlan(
   rowErrors: ReadonlyMap<number, string> = new Map(),
   timeZone?: string,
   scale = 100,
-  wallClockRows?: ReadonlySet<number>
+  wallClockRows?: ReadonlyMap<number, number>
 ): ImportPlan {
   let records: Record<string, string>[];
   const delimiter = csvDelimiter(csv);
@@ -450,7 +451,7 @@ export function buildImportPlan(
       date: denormalizeCsvCell((record.date ?? '').trim()),
     };
     const preError = rowErrors.get(i);
-    const result: { expense: ImportableExpense } | RowError = preError
+    const result: ParsedRow | RowError = preError
       ? { error: preError }
       : refuseArchived(parseRow(record, vehicleByName, scale, timeZone, decimalComma), archived);
     const rowNum = i + 2;
@@ -460,8 +461,8 @@ export function buildImportPlan(
         : codeForText(result.error);
       return { row: rowNum, status: 'error' as const, message: result.error, ...coded, raw };
     }
-    const wallClock = wallClockRows ? wallClockRows.has(i) : !hasUtcOffset(raw.date);
-    const keys = importKeys(result.expense, wallClock, timeZone, occurrences, legacyOccurrences);
+    const wallMs = wallClockRows ? wallClockRows.get(i) : result.wallMs;
+    const keys = importKeys(result.expense, wallMs, occurrences, legacyOccurrences);
     result.expense.clientId = keys.clientId;
     return {
       row: rowNum,

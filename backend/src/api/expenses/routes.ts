@@ -934,7 +934,7 @@ routes.post(
     let unmappedCategories: string[] = [];
     let rowErrors = new Map<number, string>();
     let notices: string[] = [];
-    let wallClockRows: Set<number> | undefined;
+    let wallClockRows: Map<number, number> | undefined;
     if (mapping) {
       const targetUnitsFor = targetUnitsResolver(vehicles);
       try {

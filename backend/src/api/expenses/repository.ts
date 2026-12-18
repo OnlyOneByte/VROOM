@@ -523,6 +523,23 @@ function isImportDuplicate(
   return (!!clientId && seen.has(clientId)) || (!!legacyClientId && stored.has(legacyClientId));
 }
 
+async function upgradeLegacyKey(
+  tx: AsyncHandle,
+  userId: string,
+  clientId: string | null | undefined,
+  legacyClientId: string | undefined,
+  keys: { seen: Set<string>; stored: Set<string> }
+): Promise<void> {
+  if (!clientId || !legacyClientId || keys.seen.has(clientId)) return;
+  const scope = and(eq(expenses.userId, userId), eq(expenses.clientId, legacyClientId));
+  await tx
+    .update(expenses)
+    .set({ clientId, updatedAt: await nextUpdatedAtFor(tx, scope) })
+    .where(scope);
+  keys.stored.delete(legacyClientId);
+  keys.seen.add(clientId);
+}
+
 export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   constructor(db: AsyncAppDatabase) {
     super(db, expenses);
@@ -777,6 +794,10 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         let duplicates = 0;
         for (const { legacyClientId, ...row } of rows) {
           if (isImportDuplicate(row.clientId, legacyClientId, seenClientIds, storedClientIds)) {
+            await upgradeLegacyKey(tx, userId, row.clientId, legacyClientId, {
+              seen: seenClientIds,
+              stored: storedClientIds,
+            });
             duplicates += 1;
             continue;
           }
