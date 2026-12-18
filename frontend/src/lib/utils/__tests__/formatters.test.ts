@@ -304,10 +304,12 @@ describe('locale and currency decimals', () => {
 		expect(currencyFractionDigits('USD')).toBe(2);
 		expect(currencyFractionDigits('JPY')).toBe(0);
 		expect(currencyFractionDigits('HUF')).toBe(0);
+		expect(currencyFractionDigits('KWD')).toBe(3);
 	});
 
 	test('the amount input step follows the currency', () => {
 		expect(amountStep('USD')).toBe('0.01');
+		expect(amountStep('BHD')).toBe('0.001');
 		expect(amountStep('JPY')).toBe('1');
 		expect(amountStep('IDR')).toBe('1');
 	});
@@ -409,6 +411,18 @@ describe('minor units', () => {
 			expect(toMinor(1234.4, code)).toBe(1234);
 			expect(fromMinor(1234, code)).toBe(1234);
 		}
+	});
+
+	test('3-decimal currencies store thousandths and show all three digits', () => {
+		for (const code of ['BHD', 'JOD', 'KWD', 'OMR', 'TND']) {
+			expect(minorUnitScale(code)).toBe(1000);
+			expect(toMinor(12.345, code)).toBe(12345);
+			expect(fromMinor(12345, code)).toBe(12.345);
+			expect(toAmountInput(1.5, code)).toBe('1.500');
+			expect(amountPlaceholder(code)).toBe('0.000');
+		}
+		expect(formatCurrency(12.345, 'KWD')).toContain('12.345');
+		expect(formatCurrency(1, 'BHD')).toContain('1.000');
 	});
 
 	test('input digits come from the pinned list even where the browser says 2 (Safari)', () => {

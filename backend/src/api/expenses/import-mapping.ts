@@ -76,7 +76,7 @@ interface ApplyMappingResult {
   csv: string;
   unmappedCategories: string[];
   rowErrors: Map<number, string>;
-  wallClockRows: Set<number>;
+  wallClockRows: Map<number, number>;
 }
 
 export type TargetUnitsResolver = (vehicle: string) => TargetUnits;
@@ -178,8 +178,42 @@ function epochToIso(n: number): string | null {
 
 const ISO_WITH_OFFSET = /\d{4}-\d{2}-\d{2}t.*([z]|[+-]\d{2}:?\d{2})$/i;
 
-export function isWallClockForeignDate(raw: string, format: ImportDateFormat): boolean {
-  return format !== 'epoch' && !(format === 'iso' && ISO_WITH_OFFSET.test(raw.trim()));
+interface ForeignDateParts {
+  year: number;
+  month: number;
+  day: number;
+  time: [number, number, number] | undefined;
+}
+
+function isAbsoluteForeignDate(s: string, format: ImportDateFormat): boolean {
+  return format === 'epoch' || (format === 'iso' && ISO_WITH_OFFSET.test(s));
+}
+
+function foreignDateParts(s: string, format: ImportDateFormat): ForeignDateParts | null {
+  const [datePart = '', ...timeParts] = s.split(/[ t]/i);
+  const timePart = timeParts.join(' ').trim();
+  const nums = datePart.split(/[/.-]/).map(Number);
+  if (nums.length < 3 || nums.some((n) => !Number.isInteger(n))) return null;
+
+  let year: number;
+  let month: number;
+  let day: number;
+  if (format === 'mdy') [month, day, year] = nums;
+  else if (format === 'dmy') [day, month, year] = nums;
+  else [year, month, day] = nums;
+  if (year < 100) year += 2000;
+
+  const time = clockTime(timePart);
+  return time === null ? null : { year, month, day, time };
+}
+
+export function foreignWallClockMs(raw: string, format: ImportDateFormat): number | undefined {
+  const s = raw.trim();
+  if (!s || isAbsoluteForeignDate(s, format)) return undefined;
+  const parts = foreignDateParts(s, format);
+  if (!parts) return undefined;
+  const [hh, mm, ss] = parts.time ?? [12, 0, 0];
+  return Date.UTC(parts.year, parts.month - 1, parts.day, hh, mm, ss);
 }
 
 export function normalizeForeignDate(
@@ -192,29 +226,16 @@ export function normalizeForeignDate(
 
   if (format === 'epoch') return epochToIso(Number(s)) ?? s;
 
-  if (format === 'iso' && ISO_WITH_OFFSET.test(s)) {
+  if (isAbsoluteForeignDate(s, format)) {
     const dt = new Date(s);
     return Number.isNaN(dt.getTime()) ? s : dt.toISOString();
   }
 
-  const [datePart = '', ...timeParts] = s.split(/[ t]/i);
-  const timePart = timeParts.join(' ').trim();
-  const nums = datePart.split(/[/.-]/).map(Number);
-  if (nums.length < 3 || nums.some((n) => !Number.isInteger(n))) return s;
-
-  let year: number;
-  let month: number;
-  let day: number;
-  if (format === 'mdy') [month, day, year] = nums;
-  else if (format === 'dmy') [day, month, year] = nums;
-  else [year, month, day] = nums;
-  if (year < 100) year += 2000;
-
-  const time = clockTime(timePart);
-  if (time === null) return s;
+  const parts = foreignDateParts(s, format);
+  if (!parts) return s;
 
   // new Date("YYYY-MM-DD") would shift the day; buildImportDate keeps the calendar day.
-  const dt = buildImportDate(year, month, day, timeZone, time);
+  const dt = buildImportDate(parts.year, parts.month, parts.day, timeZone, parts.time);
   return dt ? dt.toISOString() : s;
 }
 
@@ -395,10 +416,11 @@ export function applyMapping(
   const decimals = columnDecimals(records, read);
   const unmapped = new Set<string>();
   const rowErrors = new Map<number, string>();
-  const wallClockRows = new Set<number>();
+  const wallClockRows = new Map<number, number>();
   const dateFormat = parts ? 'iso' : mapping.dateFormat;
   const outRows = records.map((rec, i) => {
-    if (isWallClockForeignDate(readDate(rec), dateFormat)) wallClockRows.add(i);
+    const wallMs = foreignWallClockMs(readDate(rec), dateFormat);
+    if (wallMs !== undefined) wallClockRows.set(i, wallMs);
     const category = mapCategory(
       read(rec, 'category'),
       mapping.categoryMap,

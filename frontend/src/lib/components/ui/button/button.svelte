@@ -8,15 +8,15 @@
 		variants: {
 			variant: {
 				default:
-					'bg-primary text-primary-foreground hover:bg-primary/90 aria-disabled:bg-primary/50 forced-colors:border forced-colors:border-[ButtonText]',
+					'bg-primary text-primary-foreground hover:bg-primary/90 aria-disabled:bg-sunk forced-colors:border forced-colors:border-[ButtonText]',
 				accent:
-					'bg-accent-fill text-accent-fill-foreground hover:bg-accent-fill/90 aria-disabled:bg-accent-fill/50 forced-colors:border forced-colors:border-[ButtonText]',
+					'bg-accent-fill text-accent-fill-foreground hover:bg-accent-fill/90 aria-disabled:bg-sunk forced-colors:border forced-colors:border-[ButtonText]',
 				destructive:
-					'bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive aria-disabled:focus-visible:ring-destructive aria-disabled:bg-destructive/50 forced-colors:border forced-colors:border-[ButtonText]',
+					'bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive aria-disabled:focus-visible:ring-destructive aria-disabled:bg-sunk forced-colors:border forced-colors:border-[ButtonText]',
 				outline:
 					'border border-border-strong bg-transparent hover:bg-sunk aria-invalid:border-2 aria-disabled:border-border/50',
 				secondary:
-					'bg-sunk text-foreground hover:bg-sunk/70 aria-disabled:bg-sunk/50 forced-colors:border forced-colors:border-[ButtonText]',
+					'bg-sunk text-foreground hover:bg-sunk/70 aria-disabled:bg-sunk forced-colors:border forced-colors:border-[ButtonText]',
 				ghost: 'hover:bg-sunk',
 				link: 'text-accent-ink underline-offset-4 hover:underline'
 			},

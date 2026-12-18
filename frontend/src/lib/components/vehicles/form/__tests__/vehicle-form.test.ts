@@ -594,6 +594,23 @@ describe('VehicleForm edit mode', () => {
 		expect(screen.queryByText(/Today it reads/)).toBeNull();
 	});
 
+	test('a form moved to another vehicle shows only that vehicle reading today', async () => {
+		let answerFirst = (_: { currentOdometer: number }) => {};
+		getVehicleStats.mockImplementationOnce(() => new Promise(done => (answerFirst = done)));
+		getVehicleStats.mockRejectedValueOnce(new Error('no stats'));
+		getVehicle.mockResolvedValue(EXISTING);
+		const { rerender } = render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await vi.waitFor(() => expect(getVehicleStats).toHaveBeenCalledTimes(1));
+
+		getVehicle.mockResolvedValue({ ...EXISTING, id: 'veh-2' });
+		await rerender({ vehicleId: 'veh-2' });
+		await vi.waitFor(() => expect(getVehicleStats).toHaveBeenCalledWith('veh-2', '30d'));
+		answerFirst({ currentOdometer: 64360 });
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(screen.queryByText(/Today it reads/)).toBeNull();
+	});
+
 	test('when today reads the same as the start, the hint leaves today out', async () => {
 		getVehicleStats.mockResolvedValue({ currentOdometer: 42000 });
 		await renderEdit();

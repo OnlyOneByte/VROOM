@@ -7,7 +7,7 @@ import {
   type TestApp,
 } from '../../test-helpers/http-client';
 import { seedVehicle } from '../../test-helpers/seed';
-import { hasAtMostTwoDecimals } from '../money';
+import { fitsParsedUnits } from '../money';
 
 let ctx: TestApp;
 let vehicleId: string;
@@ -57,25 +57,39 @@ async function status(method: string, path: string, body: unknown): Promise<numb
   return res.status;
 }
 
-describe('hasAtMostTwoDecimals', () => {
-  test('accepts whole and two-decimal amounts despite binary rounding', () => {
-    for (const n of [1, 10.99, 0.1, 0.07, 12.34, 999_999.99, 0.1 + 0.2, 10_000_000.01, -4.2]) {
-      expect(hasAtMostTwoDecimals(n), String(n)).toBe(true);
-    }
-  });
-
-  test('accepts two-decimal amounts computed in floating point', () => {
-    const tenCentsHundredTimes = Array.from({ length: 100 }, () => 0.1).reduce((a, b) => a + b);
-    for (const n of [1234.56 - 1000.01, tenCentsHundredTimes, 19.99 * 3, 999_999.99 - 0.01]) {
-      expect(hasAtMostTwoDecimals(n), String(n)).toBe(true);
-    }
-  });
-
-  test('rejects sub-cent amounts, even within a millionth of a cent', () => {
+describe('fitsParsedUnits', () => {
+  test('accepts whole, two- and three-decimal amounts despite binary rounding', () => {
     for (const n of [
-      0.005, 10.999, 1.001, 1e-9, -1e-9, 1.999999999, 2.000000001, 1.0000001, 9_999_999.999, 5e-324,
+      1,
+      10.99,
+      0.1,
+      0.07,
+      12.34,
+      999_999.99,
+      0.1 + 0.2,
+      10_000_000.01,
+      -4.2,
+      0.005,
+      10.999,
+      1.001,
+      9_999_999.999,
     ]) {
-      expect(hasAtMostTwoDecimals(n), String(n)).toBe(false);
+      expect(fitsParsedUnits(n), String(n)).toBe(true);
+    }
+  });
+
+  test('accepts three-decimal amounts computed in floating point', () => {
+    const tenCentsHundredTimes = Array.from({ length: 100 }, () => 0.1).reduce((a, b) => a + b);
+    for (const n of [1234.56 - 1000.01, tenCentsHundredTimes, 19.99 * 3, 1.235 * 3, 0.001 * 7]) {
+      expect(fitsParsedUnits(n), String(n)).toBe(true);
+    }
+  });
+
+  test('rejects amounts finer than a thousandth, even within a millionth of one', () => {
+    for (const n of [
+      0.0005, 10.9999, 1e-9, -1e-9, 1.999999999, 2.000000001, 1.0000001, 9_999_999.9999, 5e-324,
+    ]) {
+      expect(fitsParsedUnits(n), String(n)).toBe(false);
     }
   });
 });
