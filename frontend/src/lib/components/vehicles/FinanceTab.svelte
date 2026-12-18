@@ -78,14 +78,16 @@
 	let timeline = $derived.by(() => {
 		const financing = vehicle?.financing;
 		if (!financing?.isActive || financing.financingType !== 'loan') return null;
-		return loanTimeline(financing, payments, nextPayment);
+		return loanTimeline(financing, payments, nextPayment, vehicle.ownerCurrency);
 	});
 
 	let estimatedPayoffDate = $derived.by(() => {
 		try {
 			const financing = vehicle?.financing;
 			if (!financing || !financing.isActive) return new Date();
-			return timeline?.payoffDate ?? calculatePayoffDate(financing, nextPayment);
+			return (
+				timeline?.payoffDate ?? calculatePayoffDate(financing, nextPayment, vehicle.ownerCurrency)
+			);
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Error calculating payoff date:', error);
 			return new Date();

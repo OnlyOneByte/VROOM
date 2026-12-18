@@ -127,7 +127,6 @@
   "backend/src/api/sync/backup.ts: CSV round-trips present booleans as true, 1, '1' or 'true'.",
   "backend/src/api/sync/backup.ts: Entry sizes are attacker-declared: check the compression ratio before inflating.",
   "backend/src/api/sync/backup.ts: SQLite treats NULLs as distinct in UNIQUE indexes, so null-keyed rows cannot collide.",
-  "backend/src/api/sync/backup.ts: Scoped by ownerId so invitees' grants stay out of this user's backup.",
   "backend/src/api/sync/backup.ts: Sheets exports grouped numbers such as \"12,345\"; parseInt would read them as 12.",
   "backend/src/api/sync/backup.ts: Sheets renders a raw object as [object Object].",
   "backend/src/api/sync/backup.ts: Sheets returns numeric-looking text such as license plates as numbers.",
