@@ -16,7 +16,7 @@ import {
 } from '../../utils/coded-messages';
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { denormalizeCsvCell } from '../../utils/csv-safety';
-import { dollarsToCents, hasAtMostTwoDecimals } from '../../utils/money';
+import { fitsParsedUnits, PARSED_SCALE, toParsedUnits } from '../../utils/money';
 import { isValidTimeZone, zoneOffsetMs } from '../../utils/time-zone';
 import {
   DATE_OUT_OF_RANGE_MESSAGE,
@@ -115,10 +115,10 @@ function parseAmount(
   if (amount > EXP.maxAmount) {
     return rowError('AMOUNT_TOO_HIGH', { field: 'Amount', max: EXP.maxAmount });
   }
-  if (!hasAtMostTwoDecimals(amount) || (dollarsToCents(amount) * scale) % 100 !== 0) {
+  if (!fitsParsedUnits(amount) || (toParsedUnits(amount) * scale) % PARSED_SCALE !== 0) {
     return rowError('AMOUNT_TOO_PRECISE', { amount: raw, decimals: Math.log10(scale) });
   }
-  return { value: dollarsToCents(amount) };
+  return { value: (toParsedUnits(amount) * scale) / PARSED_SCALE };
 }
 
 function parseMileage(
@@ -367,12 +367,16 @@ interface KeyCounters {
   alias: Map<string, number>;
 }
 
+const KEY_AMOUNT_SCALE = 100;
+
 function importKeys(
-  expense: ImportableExpense,
+  stored: ImportableExpense,
+  scale: number,
   wallMs: number | undefined,
   timeZone: string | undefined,
   counters: KeyCounters
 ): { clientId: string; extra: { legacyClientId?: string; aliasClientId?: string } } {
+  const expense = { ...stored, expenseAmount: (stored.expenseAmount * KEY_AMOUNT_SCALE) / scale };
   const legacyClientId = keyWithOccurrence(counters.legacy, expense, undefined);
   if (wallMs !== undefined) {
     const clientId = keyWithOccurrence(counters.primary, expense, `wall:${wallMs}`);
@@ -475,7 +479,7 @@ export function buildImportPlan(
       return { row: rowNum, status: 'error' as const, message: result.error, ...coded, raw };
     }
     const wallMs = wallClockRows ? wallClockRows.get(i) : result.wallMs;
-    const keys = importKeys(result.expense, wallMs, timeZone, counters);
+    const keys = importKeys(result.expense, scale, wallMs, timeZone, counters);
     result.expense.clientId = keys.clientId;
     return {
       row: rowNum,

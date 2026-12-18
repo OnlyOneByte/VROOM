@@ -66,7 +66,7 @@ export function validateReminderDraft(
 				e['split'] =
 					scale === 1
 						? 'Split amounts must be whole numbers'
-						: 'Split amounts can have at most 2 decimal places';
+						: `Split amounts can have at most ${Math.log10(scale)} decimal places`;
 			} else if (!splitAmountsMatchTotal(draft.splitAllocations, amt, currency)) {
 				e['split'] = 'Split amounts must total the expense amount';
 			}
