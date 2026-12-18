@@ -31,6 +31,17 @@ export function fitRankingLabels(rows: RankingName[], chars: number): string[] {
 		const room = chars - key.length - 3;
 		if (row.name.length <= room) return `${row.name} (${key})`;
 		if (room >= 3) return `${cut(row.name, room)} (${key})`;
-		return `(${cut(key, chars - 2)})`;
+		return cutParts(key, chars);
 	});
+}
+
+function cutParts(text: string, chars: number): string {
+	if (text.length <= chars) return text;
+	const parts = text.split(PART);
+	let kept = parts[0] ?? '';
+	for (const part of parts.slice(1)) {
+		if (`${kept}${PART}${part}`.length + 1 > chars) break;
+		kept = `${kept}${PART}${part}`;
+	}
+	return kept.length + 1 <= chars ? `${kept}…` : cut(text, chars);
 }

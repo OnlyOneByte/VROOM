@@ -32,8 +32,20 @@ describe('fitRankingLabels', () => {
 
 	it('falls back to the details when there is no room for the name', () => {
 		expect(fitRankingLabels([{ name: 'Daily', details: '2018 Toyota Corolla' }], 21)).toEqual([
-			'(2018 Toyota Corolla)'
+			'2018 Toyota Corolla'
 		]);
+	});
+
+	it('cuts long details at a part boundary', () => {
+		expect(
+			fitRankingLabels(
+				[
+					{ name: 'Daily runabout', details: '2019 Honda Civic' },
+					{ name: 'Daily runabout', details: '2020 Toyota Camry · Shared by Alex' }
+				],
+				20
+			)
+		).toEqual(['2019 Honda Civic', '2020 Toyota Camry…']);
 	});
 
 	it('cuts plain names that are too long', () => {
