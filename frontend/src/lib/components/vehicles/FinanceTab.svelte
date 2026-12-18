@@ -156,6 +156,7 @@
 		{#if vehicle.financing.financingType === 'loan' && vehicle.financing.paymentAmount > 0}
 			<LoanHero
 				financing={vehicle.financing}
+				currency={vehicle.ownerCurrency}
 				{payments}
 				{paymentsLoaded}
 				paymentsLoading={isLoadingPayments || !hasAttemptedPaymentLoad}
@@ -172,6 +173,7 @@
 				{#if hasNextPayment}
 					<NextPaymentCard
 						financing={vehicle.financing}
+						currency={vehicle.ownerCurrency}
 						lastPayment={payments.at(-1)}
 						{paymentsLoaded}
 						{isOwner}
@@ -180,13 +182,18 @@
 						onChangePayment={() => (showPaymentPlanner = true)}
 					/>
 				{/if}
-				<FinancingCharts financing={vehicle.financing} timeline={timeline?.rows} />
+				<FinancingCharts
+					financing={vehicle.financing}
+					timeline={timeline?.rows}
+					currency={vehicle.ownerCurrency}
+				/>
 			</div>
 		{/if}
 
 		{#if vehicle.financing.financingType !== 'loan' && vehicle.financing.paymentAmount && vehicle.financing.paymentAmount > 0}
 			<PaymentMetricsGrid
 				financing={vehicle.financing}
+				currency={vehicle.ownerCurrency}
 				{totalInterestPaid}
 				{totalPrincipalPaid}
 				{estimatedPayoffDate}
@@ -240,6 +247,7 @@
 	{#if vehicle.financing.financingType === 'loan'}
 		<PaymentPlannerDialog
 			financing={vehicle.financing}
+			currency={vehicle.ownerCurrency}
 			bind:open={showPaymentPlanner}
 			onPaymentAmountSaved={handlePaymentAmountChange}
 			{nextPayment}
@@ -277,7 +285,7 @@
 			}}
 		/>
 	{:else}
-		<PaymentHistory {payments} financing={vehicle.financing} />
+		<PaymentHistory {payments} financing={vehicle.financing} currency={vehicle.ownerCurrency} />
 	{/if}
 {:else if loanHidden}
 	<EmptyState>

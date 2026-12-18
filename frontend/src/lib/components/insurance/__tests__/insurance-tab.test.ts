@@ -434,3 +434,23 @@ describe('InsuranceTab claims', () => {
 		expect(screen.getByText('No claims for this car.')).toBeInTheDocument();
 	});
 });
+
+describe('InsuranceTab on a car shared in another currency', () => {
+	test("shows premiums, deductibles and payouts in the owner's currency", async () => {
+		getPoliciesForVehicle.mockResolvedValue([
+			makePolicy({
+				id: 'p1',
+				terms: [makeTerm({ policyId: 'p1', deductibleAmount: 500, coverageDescription: 'Full' })]
+			})
+		]);
+		getClaims.mockResolvedValue([
+			makeClaim({ vehicleId: 'v1', status: 'settled', payoutAmount: 120 })
+		]);
+		render(InsuranceTab, { props: { vehicleId: 'v1', readOnly: true, currency: 'EUR' } });
+		await settle();
+		expect(screen.getByText(/€500\.00 deductible/)).toBeInTheDocument();
+		const claims = screen.getByRole('region', { name: 'Claims' });
+		expect(claims).toHaveTextContent('€120.00');
+		expect(document.body.textContent).not.toContain('$');
+	});
+});

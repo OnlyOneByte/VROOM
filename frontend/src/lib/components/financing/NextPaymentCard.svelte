@@ -18,9 +18,11 @@
 		showProgress?: boolean;
 		onChangePayment?: () => void;
 		isOwner?: boolean;
+		currency?: string | undefined;
 	}
 
 	let {
+		currency,
 		financing,
 		lastPayment,
 		paymentsLoaded = true,
@@ -130,25 +132,28 @@
 				</p>
 				{#if split && split.principal > 0}
 					<p class="text-sm text-muted-foreground">
-						{formatCurrency(split.principal)} principal · {formatCurrency(split.interest)} interest
+						{formatCurrency(split.principal, currency)} principal · {formatCurrency(
+							split.interest,
+							currency
+						)} interest
 					</p>
 				{:else if split && financing.paymentAmount >= split.interest}
 					<p class="text-sm text-destructive">
-						Covers only this month's {formatCurrency(split.interest)} interest
+						Covers only this month's {formatCurrency(split.interest, currency)} interest
 					</p>
 				{:else if split}
 					<p class="text-sm text-destructive">
-						Doesn't cover this month's {formatCurrency(split.interest)} interest
+						Doesn't cover this month's {formatCurrency(split.interest, currency)} interest
 					</p>
 				{/if}
 			</div>
 			<div class="shrink-0 text-right">
 				<p class="font-semibold tabular-nums" data-testid="payment-amount">
-					{formatCurrency(financing.paymentAmount)}
+					{formatCurrency(financing.paymentAmount, currency)}
 				</p>
 				{#if showMinimum}
 					<p class="text-xs font-semibold text-muted-foreground tabular-nums">
-						Min: {formatCurrency(minimumPayment ?? 0)}
+						Min: {formatCurrency(minimumPayment ?? 0, currency)}
 					</p>
 				{/if}
 			</div>
@@ -162,9 +167,10 @@
 				<div class="min-w-0">
 					<p class="font-semibold">Paid so far</p>
 					<p class="text-sm text-muted-foreground">
-						{formatCurrency(amountPaid)} of {formatCurrency(financing.originalAmount)} · {formatCurrency(
-							balance
-						)} left
+						{formatCurrency(amountPaid, currency)} of {formatCurrency(
+							financing.originalAmount,
+							currency
+						)} · {formatCurrency(balance, currency)} left
 					</p>
 				</div>
 				<p

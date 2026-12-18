@@ -108,7 +108,13 @@ function createAuthStore() {
 		setReadCacheOwner(null);
 		forgetRecentlySynced();
 		forgetSeenExpenses();
-		signOutHooks.forEach(hook => hook());
+		for (const hook of signOutHooks) {
+			try {
+				hook();
+			} catch (hookError) {
+				console.error(hookError);
+			}
+		}
 	}
 
 	return {

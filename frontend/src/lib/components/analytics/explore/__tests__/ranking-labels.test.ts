@@ -52,3 +52,34 @@ describe('fitRankingLabels', () => {
 		expect(fitRankingLabels([{ name: 'A really long name' }], 10)).toEqual(['A really…']);
 	});
 });
+
+describe('fitRankingLabels when the differing details start the same', () => {
+	const rows = [
+		{ name: 'Civic', details: '2020' },
+		{ name: 'Civic', details: '2020 · Shared by Alexander Smith' },
+		{ name: 'Civic', details: '2020 · Shared by Alexander Smyth' }
+	];
+
+	it.each([12, 15, 20, 26])('keeps every label different at %i characters', chars => {
+		const labels = fitRankingLabels(rows, chars);
+		expect(new Set(labels).size).toBe(rows.length);
+		expect(labels.every(label => label.length <= chars)).toBe(true);
+	});
+
+	it('shows the words that differ instead of the shared start', () => {
+		expect(fitRankingLabels(rows, 15)).toEqual([
+			'Civic (2020)',
+			'Civic (…Smith)',
+			'Civic (…Smyth)'
+		]);
+	});
+
+	it('numbers labels that still match when nothing else fits', () => {
+		const same = [
+			{ name: 'Van', details: 'Shared by Pat Lee one' },
+			{ name: 'Van', details: 'Shared by Pat Lee two' }
+		];
+		const labels = fitRankingLabels(same, 4);
+		expect(new Set(labels).size).toBe(2);
+	});
+});

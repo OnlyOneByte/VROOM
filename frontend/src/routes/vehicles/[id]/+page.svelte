@@ -991,7 +991,7 @@
 						{#await loadInsuranceTab()}
 							{@render tabLoading()}
 						{:then { default: InsuranceTab }}
-							<InsuranceTab {vehicleId} readOnly={!isOwner} />
+							<InsuranceTab {vehicleId} readOnly={!isOwner} currency={vehicle.ownerCurrency} />
 						{:catch}
 							{@render tabLoadError()}
 						{/await}

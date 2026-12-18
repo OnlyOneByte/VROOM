@@ -2,15 +2,19 @@
 	import type { ChartConfig } from '#lib/components/ui/chart/index.ts';
 	import { AppBarChart } from '#lib/components/charts/index.ts';
 	import type { VehicleFinancing } from '#lib/types/index.ts';
-	import { currentLocale } from '#lib/utils/formatters.ts';
+	import { currentLocale, formatCurrency } from '#lib/utils/formatters.ts';
 	import type { LoanTimelineRow } from '#lib/utils/financing-calculations.ts';
 
 	interface Props {
 		financing: VehicleFinancing;
 		timeline?: LoanTimelineRow[];
+		currency?: string | undefined;
 	}
 
-	let { financing, timeline = [] }: Props = $props();
+	let { financing, timeline = [], currency }: Props = $props();
+
+	const axisFormat = (v: number) => formatCurrency(v, currency, 0);
+	const tooltipFormat = (v: number) => formatCurrency(v, currency);
 
 	const MAX_PROJECTED_BARS = 100;
 	const AXIS_TICKS = 6;
@@ -99,6 +103,8 @@
 		xAxisProps={{ ticks, format: tickFor }}
 		fitTicks
 		tooltipLabelFormat={labelFor}
+		yAxisFormat={axisFormat}
+		{tooltipFormat}
 	>
 		{#snippet footer()}
 			<p class="sr-only">

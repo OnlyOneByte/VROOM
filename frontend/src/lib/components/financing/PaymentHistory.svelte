@@ -6,9 +6,10 @@
 	interface Props {
 		payments: DerivedPaymentEntry[];
 		financing: VehicleFinancing;
+		currency?: string | undefined;
 	}
 
-	let { payments, financing }: Props = $props();
+	let { payments, financing, currency }: Props = $props();
 
 	const FIRST_ROWS = 6;
 
@@ -54,17 +55,17 @@
 						</p>
 						{#if splits}
 							<p class="text-sm text-muted-foreground" role="group" aria-label="Payment breakdown">
-								<span>{formatCurrency(payment.principalAmount)}</span> principal ·
-								<span>{formatCurrency(payment.interestAmount)}</span> interest
+								<span>{formatCurrency(payment.principalAmount, currency)}</span> principal ·
+								<span>{formatCurrency(payment.interestAmount, currency)}</span> interest
 							</p>
 						{/if}
 					</div>
 					<div class="shrink-0 text-right">
 						<p class="font-semibold tabular-nums" data-testid="payment-amount">
-							{formatCurrency(payment.expense.amount)}
+							{formatCurrency(payment.expense.amount, currency)}
 						</p>
 						<p class="text-xs font-semibold text-muted-foreground tabular-nums">
-							<span>{formatCurrency(payment.remainingBalance)}</span> left
+							<span>{formatCurrency(payment.remainingBalance, currency)}</span> left
 						</p>
 					</div>
 				</li>

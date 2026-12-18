@@ -476,3 +476,23 @@ describe('FinanceTab heading outline', () => {
 		expectNoSkippedLevel(headings);
 	});
 });
+
+describe('FinanceTab on a car shared in another currency', () => {
+	test("shows every loan amount in the owner's currency", async () => {
+		mount(
+			makeVehicle(makeLoan(), {
+				ownerCurrency: 'EUR',
+				sharedAccess: { level: 'viewer', sharedBy: 'Sam' },
+				rules: [['vehicle.financing.read', 'all']]
+			}),
+			{ isOwner: false }
+		);
+		await screen.findByText(/2 payments recorded/);
+		const text = document.body.textContent ?? '';
+		expect(within(screen.getByTestId('loan-hero')).getByRole('list')).toHaveTextContent('€');
+		expect(
+			within(screen.getByRole('list', { name: 'Payment history' })).getAllByText(/€/).length
+		).toBeGreaterThan(0);
+		expect(text).not.toContain('$');
+	});
+});
