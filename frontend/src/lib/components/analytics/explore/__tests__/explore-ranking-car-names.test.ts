@@ -119,4 +119,33 @@ describe('ranking ticks that still match on a phone', () => {
 			cars.splice(0, cars.length, ...original.cars);
 		}
 	});
+
+	test('stay different for two cars with the same name and details', async () => {
+		state.mobile = true;
+		const original = [...cars];
+		cars[1] = { ...cars[1]!, meta: '2020 Honda Civic' };
+		try {
+			const { data, yAxisFormat } = await chart();
+			const ticks = data.map(row => yAxisFormat(row.label));
+			expect(new Set(ticks).size).toBe(3);
+			expect(ticks.every(tick => tick.length <= 20)).toBe(true);
+			expect(ticks.slice(0, 2)).toEqual(['Daily #1', 'Daily #2']);
+		} finally {
+			cars.splice(0, cars.length, ...original);
+		}
+	});
+
+	test('keep the numbered full label on a wide screen when it fits', async () => {
+		const original = [...cars];
+		cars[1] = { ...cars[1]!, meta: '2020 Honda Civic' };
+		try {
+			const { data, yAxisFormat } = await chart();
+			expect(data.map(row => yAxisFormat(row.label)).slice(0, 2)).toEqual([
+				'Daily (2020 Honda Civic) (1)',
+				'Daily (2020 Honda Civic) (2)'
+			]);
+		} finally {
+			cars.splice(0, cars.length, ...original);
+		}
+	});
 });
