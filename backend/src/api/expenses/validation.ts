@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { CONFIG } from '../../config';
 import { EXPENSE_CATEGORIES, isElectricFuelType, type SplitConfig } from '../../db/types';
 import { type CodedMessage, codedMessage, schemaMessage } from '../../utils/coded-messages';
-import { dollarsToCents, expenseDollarsToCents } from '../../utils/money';
+import { expenseDollarsToCents, toParsedUnits } from '../../utils/money';
 import { DUPLICATE_VEHICLE_MESSAGE, dateInput, hasUniqueVehicleIds } from '../../utils/validation';
 
 export const MILEAGE_NOT_POSITIVE_MESSAGE = 'Mileage must be greater than 0';
@@ -233,7 +233,7 @@ export const updateSplitSchema = z
     if (data.splitConfig.method !== 'absolute' || data.totalAmount !== undefined) return;
     const total = data.splitConfig.allocations.reduce((acc, a) => acc + a.amount, 0);
     const max = CONFIG.validation.expense.maxAmount;
-    if (total <= 0 || total > dollarsToCents(max)) {
+    if (total <= 0 || total > toParsedUnits(max)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: SPLIT_TOTAL_OUT_OF_RANGE_MESSAGE,

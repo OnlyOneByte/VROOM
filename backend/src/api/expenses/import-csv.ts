@@ -16,7 +16,7 @@ import {
 } from '../../utils/coded-messages';
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { denormalizeCsvCell } from '../../utils/csv-safety';
-import { dollarsToCents, hasAtMostTwoDecimals } from '../../utils/money';
+import { fitsParsedUnits, PARSED_SCALE, toParsedUnits } from '../../utils/money';
 import { isValidTimeZone, zoneOffsetMs } from '../../utils/time-zone';
 import {
   DATE_OUT_OF_RANGE_MESSAGE,
@@ -114,10 +114,10 @@ function parseAmount(
   if (amount > EXP.maxAmount) {
     return rowError('AMOUNT_TOO_HIGH', { field: 'Amount', max: EXP.maxAmount });
   }
-  if (!hasAtMostTwoDecimals(amount) || (dollarsToCents(amount) * scale) % 100 !== 0) {
+  if (!fitsParsedUnits(amount) || (toParsedUnits(amount) * scale) % PARSED_SCALE !== 0) {
     return rowError('AMOUNT_TOO_PRECISE', { amount: raw, decimals: Math.log10(scale) });
   }
-  return { value: dollarsToCents(amount) };
+  return { value: (toParsedUnits(amount) * scale) / PARSED_SCALE };
 }
 
 function parseMileage(
@@ -363,13 +363,17 @@ function keyWithOccurrence(
   return deriveImportClientId(expense, occurrence, dateKey);
 }
 
+const KEY_AMOUNT_SCALE = 100;
+
 function importKeys(
-  expense: ImportableExpense,
+  stored: ImportableExpense,
+  scale: number,
   wallClock: boolean,
   timeZone: string | undefined,
   occurrences: Map<string, number>,
   legacyOccurrences: Map<string, number>
 ): { clientId: string; legacy: { legacyClientId?: string } } {
+  const expense = { ...stored, expenseAmount: (stored.expenseAmount * KEY_AMOUNT_SCALE) / scale };
   const legacyClientId = keyWithOccurrence(legacyOccurrences, expense, undefined);
   if (!wallClock) return { clientId: legacyClientId, legacy: {} };
   const dateKey = wallClockDateKey(expense.date, timeZone);
@@ -461,7 +465,14 @@ export function buildImportPlan(
       return { row: rowNum, status: 'error' as const, message: result.error, ...coded, raw };
     }
     const wallClock = wallClockRows ? wallClockRows.has(i) : !hasUtcOffset(raw.date);
-    const keys = importKeys(result.expense, wallClock, timeZone, occurrences, legacyOccurrences);
+    const keys = importKeys(
+      result.expense,
+      scale,
+      wallClock,
+      timeZone,
+      occurrences,
+      legacyOccurrences
+    );
     result.expense.clientId = keys.clientId;
     return {
       row: rowNum,
