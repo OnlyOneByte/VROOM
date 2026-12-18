@@ -15,6 +15,7 @@ import { expenseName } from '#lib/components/expenses/expense-delete-copy.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
 import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
+import { authStore, onSignOut } from '#lib/stores/auth.svelte.ts';
 
 export const UNDO_WINDOW_MS = 8000;
 
@@ -38,6 +39,24 @@ const keyOf = (expense: Pick<Expense, 'id' | 'groupId'>) => expense.groupId ?? e
 const toastId = (key: string) => `expense-delete-${key}`;
 
 const deletes = new SvelteMap<string, PendingDelete>();
+let owner: string | undefined;
+let epoch = 0;
+
+function account(): number {
+	const id = authStore.user?.id;
+	if (id !== owner) {
+		resetPendingDeletes();
+		owner = id;
+		epoch++;
+	}
+	return epoch;
+}
+
+onSignOut(() => {
+	resetPendingDeletes();
+	owner = undefined;
+	epoch++;
+});
 
 function update(key: string, change: Partial<PendingDelete>): void {
 	const entry = deletes.get(key);
@@ -62,6 +81,7 @@ async function queueOffline(key: string, expense: Expense): Promise<boolean> {
 }
 
 async function send(key: string): Promise<void> {
+	const at = account();
 	const entry = deletes.get(key);
 	if (!entry) return;
 	clearTimeout(entry.timer);
@@ -71,6 +91,7 @@ async function send(key: string): Promise<void> {
 	try {
 		await deleteExpenseRecord(entry.expense);
 	} catch (error) {
+		if (account() !== at) return;
 		if (canQueueOffline(entry.expense, error) && (await queueOffline(key, entry.expense))) {
 			return;
 		}
@@ -87,6 +108,7 @@ async function send(key: string): Promise<void> {
 		});
 		return;
 	}
+	if (account() !== at) return;
 	update(key, { status: 'deleted', deletedAt: Date.now() });
 	try {
 		await entry.onDeleted?.();
@@ -118,6 +140,7 @@ export function scheduleDelete(
 	vehicleType?: VehicleType
 ): void {
 	sendOnLeave();
+	account();
 	const key = keyOf(expense);
 	const existing = deletes.get(key);
 	if (existing && existing.status !== 'failed') return;

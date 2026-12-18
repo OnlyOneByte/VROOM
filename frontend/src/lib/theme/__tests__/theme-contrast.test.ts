@@ -173,6 +173,26 @@ describe('the accent presets change only accent, accent-ink and needle', () => {
 	});
 });
 
+describe('accents whose hue matches a dial arc use the foreground needle', () => {
+	test.each([
+		['racing-green', 'light'],
+		['electric', 'dark']
+	] as const)('%s %s needle is the foreground colour', (id, variant) => {
+		const tokens = THEME_REGISTRY[id]![variant];
+		expect(tokens.needle).toBe(tokens.foreground);
+	});
+
+	test.each([
+		['racing-green', 'dark'],
+		['electric', 'light'],
+		['vermilion', 'light'],
+		['vermilion', 'dark']
+	] as const)('%s %s keeps an accent needle', (id, variant) => {
+		const tokens = THEME_REGISTRY[id]![variant];
+		expect(tokens.needle).not.toBe(tokens.foreground);
+	});
+});
+
 const encodeSrgb = (x: number) => (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055);
 const decodeSrgb = (x: number) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
 

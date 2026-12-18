@@ -68,10 +68,28 @@ describe('ReminderForm opened from a refused reminder', () => {
 		const props = { reminder: null, vehicles: [makeVehicle('v1')], returnTo: '/reminders' };
 		const { rerender } = render(ReminderForm, { props });
 		await fireEvent.input(screen.getByLabelText('Name *'), { target: { value: 'Tyres' } });
+		appStore.clearNotifications();
 
 		await rerender({ ...props, presetQuery: '?name=Oil' });
 
 		expect(screen.getByLabelText('Name *')).toHaveValue('Tyres');
+		expect(appStore.notifications.map(n => n.message)).toEqual([
+			'Kept what you typed. Clear the form, then choose Start again.'
+		]);
+	});
+
+	test('a new form typed in and then cleared fills in from the refused reminder', async () => {
+		const props = { reminder: null, vehicles: [makeVehicle('v1')], returnTo: '/reminders' };
+		const { rerender } = render(ReminderForm, { props });
+		const name = screen.getByLabelText('Name *');
+		await fireEvent.input(name, { target: { value: 'Tyres' } });
+		await fireEvent.input(name, { target: { value: '' } });
+		appStore.clearNotifications();
+
+		await rerender({ ...props, presetQuery: '?name=Oil' });
+
+		expect(screen.getByLabelText('Name *')).toHaveValue('Oil');
+		expect(appStore.notifications).toEqual([]);
 	});
 });
 

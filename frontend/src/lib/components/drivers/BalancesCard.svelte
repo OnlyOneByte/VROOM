@@ -17,7 +17,7 @@
 	import { triggerBlobDownload } from '#lib/utils/download.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
-	import { balancesCsv, balancesText } from './balances-export';
+	import { balanceDigits, balancesCsv, balancesText, settledBelow } from './balances-export';
 
 	interface Props {
 		vehicleId: string;
@@ -62,9 +62,10 @@
 		void load(vehicleId, fromTime, toTime);
 	});
 
-	const money = (n: number) => formatCurrency(n, currency, 2);
+	const money = (n: number) => formatCurrency(n, currency, balanceDigits(currency));
+	const settled = (n: number) => Math.abs(n) < settledBelow(currency);
 	const standing = (balance: number) =>
-		Math.abs(balance) < 0.005
+		settled(balance)
 			? 'Settled'
 			: balance > 0
 				? `Owes ${money(balance)}`
@@ -73,10 +74,8 @@
 	let unpaid = $derived(data?.unpaid ?? 0);
 	let pending = $derived(
 		[
-			Math.abs(unassigned) > 0.005
-				? `${money(unassigned)} of costs isn't shared out to anyone yet`
-				: '',
-			Math.abs(unpaid) > 0.005 ? `${money(unpaid)} of costs has no payer recorded` : ''
+			!settled(unassigned) ? `${money(unassigned)} of costs isn't shared out to anyone yet` : '',
+			!settled(unpaid) ? `${money(unpaid)} of costs has no payer recorded` : ''
 		]
 			.filter(Boolean)
 			.join(', and ')
@@ -95,7 +94,7 @@
 
 	function downloadCsv() {
 		if (!data) return;
-		const csv = '\uFEFF' + balancesCsv(data);
+		const csv = '\uFEFF' + balancesCsv(data, currency);
 		triggerBlobDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'balances.csv');
 	}
 </script>
