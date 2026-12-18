@@ -8,7 +8,7 @@ import {
 	type CostBucket
 } from '#lib/utils/cost-bucket.ts';
 import { formatNumber } from '#lib/utils/formatters.ts';
-import { soonDistance } from '#lib/utils/reminder-helpers.ts';
+import { isReminderTimeDue, soonDistance } from '#lib/utils/reminder-helpers.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const REMINDER_WINDOW_DAYS = 14;
@@ -153,7 +153,7 @@ export function attentionItems(
 			id: `reminder-${reminder.id}`,
 			title,
 			detail: `${overdue ? 'Was due' : 'Due'} ${formatDay(new Date(dueAt))}`,
-			status: overdue ? 'overdue' : 'soon',
+			status: isReminderTimeDue(reminder, now) ? 'overdue' : 'soon',
 			dueAt,
 			href: 'reminders'
 		});
