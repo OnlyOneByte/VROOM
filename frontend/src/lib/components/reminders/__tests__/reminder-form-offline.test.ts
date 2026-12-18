@@ -73,6 +73,18 @@ describe('ReminderForm opened from a refused reminder', () => {
 
 		expect(screen.getByLabelText('Name *')).toHaveValue('Tyres');
 	});
+
+	test('a new form typed in and then cleared fills in from the refused reminder', async () => {
+		const props = { reminder: null, vehicles: [makeVehicle('v1')], returnTo: '/reminders' };
+		const { rerender } = render(ReminderForm, { props });
+		const name = screen.getByLabelText('Name *');
+		await fireEvent.input(name, { target: { value: 'Tyres' } });
+		await fireEvent.input(name, { target: { value: '' } });
+
+		await rerender({ ...props, presetQuery: '?name=Oil' });
+
+		expect(screen.getByLabelText('Name *')).toHaveValue('Oil');
+	});
 });
 
 function renderForm(

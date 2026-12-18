@@ -49,7 +49,9 @@
 	onMount(() => trackPendingSave(() => form.isSubmitting));
 
 	const capture = () => $state.snapshot(form.values);
+	let restored = false;
 	function apply(draft: ReturnType<typeof capture>) {
+		restored = true;
 		const known = new Set(vehicles.map(v => v.id));
 		form.values = {
 			...draft,
@@ -81,7 +83,7 @@
 	$effect(() => {
 		const key = reminder?.reminder.id ?? presetQuery;
 		if (key === lastKey) return;
-		const keep = !reminder && lastKey !== null && typed();
+		const keep = lastKey === null ? restored : !reminder && typed();
 		lastKey = key;
 		if (keep) return;
 		form.load(

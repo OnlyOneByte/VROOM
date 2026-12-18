@@ -372,7 +372,39 @@ describe('VehicleForm after a sync', () => {
 		await waitFor(() => expect(getFinancing).toHaveBeenCalledTimes(3));
 		await new Promise(r => setTimeout(r, 0));
 
+		expect(getFinancing).toHaveBeenLastCalledWith(EXISTING.id);
 		expect(screen.getByLabelText(/nickname/i)).toHaveValue('Other');
+	});
+
+	test('a form moved to another vehicle while the first still loads shows the second', async () => {
+		const other = { ...EXISTING, id: 'veh-2', nickname: 'Other' };
+		let answerFirst = (_: Vehicle) => {};
+		getVehicle.mockImplementationOnce(() => new Promise(done => (answerFirst = done)));
+		const { rerender } = render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await waitFor(() => expect(getVehicle).toHaveBeenCalledTimes(1));
+
+		getVehicle.mockResolvedValue(other);
+		await rerender({ vehicleId: 'veh-2' });
+		await waitFor(() => expect(screen.getByLabelText(/nickname/i)).toHaveValue('Other'));
+		answerFirst(synced);
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(getFinancing).toHaveBeenCalledTimes(1);
+		expect(screen.getByLabelText(/nickname/i)).toHaveValue('Other');
+	});
+
+	test('a sync heard while the form first loads is shown once it has loaded', async () => {
+		let answerFirst = (_: Vehicle) => {};
+		getVehicle.mockImplementationOnce(() => new Promise(done => (answerFirst = done)));
+		render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await waitFor(() => expect(getVehicle).toHaveBeenCalledTimes(1));
+
+		heard('vehiclessynced');
+		getVehicle.mockResolvedValue(synced);
+		answerFirst(EXISTING);
+
+		await waitFor(() => expect(screen.getByLabelText(/nickname/i)).toHaveValue('Weekend'));
+		expect(getVehicle).toHaveBeenCalledTimes(2);
 	});
 
 	test('a change typed while the sync answer loads is kept', async () => {
