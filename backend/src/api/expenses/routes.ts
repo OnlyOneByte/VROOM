@@ -16,6 +16,7 @@ import {
   changeTracker,
   expenseAtCheck,
   heavyJobLimiter,
+  importPreviewJobLimiter,
   rateLimiter,
   requireAuth,
 } from '../../middleware';
@@ -898,9 +899,14 @@ const importPreviewLimiter = rateLimiter({
   keyGenerator: (c) => `importPreview:${c.get('user').id}`,
 });
 
-async function importLimits(c: Context, next: Next) {
+export async function importLimits(c: Context, next: Next) {
   const { dryRun } = await c.req.json<{ dryRun?: boolean }>();
-  if (dryRun) return importPreviewLimiter(c, next);
+  if (dryRun) {
+    return importPreviewLimiter(c, async () => {
+      const refused = await importPreviewJobLimiter(c, next);
+      if (refused) c.res = refused;
+    });
+  }
   return expenseImportLimiter(c, async () => {
     const refused = await heavyJobLimiter(c, next);
     if (refused) c.res = refused;

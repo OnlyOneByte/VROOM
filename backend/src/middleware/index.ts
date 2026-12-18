@@ -9,4 +9,9 @@ export {
 export { bodyLimit } from './body-limit';
 export { errorHandler } from './error-handler';
 export { idempotency } from './idempotency';
-export { concurrencyLimiter, heavyJobLimiter, rateLimiter } from './rate-limit';
+export {
+  concurrencyLimiter,
+  heavyJobLimiter,
+  importPreviewJobLimiter,
+  rateLimiter,
+} from './rate-limit';

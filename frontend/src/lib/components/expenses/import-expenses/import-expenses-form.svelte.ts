@@ -68,6 +68,7 @@ export class ImportExpensesForm {
 	#detectedText: string | null = null;
 	#detectFlow = 0;
 	#previewFlow = 0;
+	#previewInFlight: Promise<void> | null = null;
 
 	targetVehicle = $derived(this.#findTargetVehicle());
 	mapping = $derived(
@@ -162,8 +163,20 @@ export class ImportExpensesForm {
 		return this.#detect(++this.#detectFlow);
 	}
 
-	runPreview() {
-		return this.#preview(++this.#previewFlow);
+	async runPreview() {
+		const flow = ++this.#previewFlow;
+		while (this.#previewInFlight) {
+			this.isPreviewing = true;
+			await this.#previewInFlight;
+			if (flow !== this.#previewFlow) return;
+		}
+		const run = this.#preview(flow);
+		this.#previewInFlight = run;
+		try {
+			await run;
+		} finally {
+			if (this.#previewInFlight === run) this.#previewInFlight = null;
+		}
 	}
 
 	async #detect(flow: number) {

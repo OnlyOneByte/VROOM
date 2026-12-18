@@ -133,6 +133,26 @@ export const heavyJobLimiter = (c: Context, next: Next) =>
     if (refused) c.res = refused;
   });
 
+const importPreviewsPerUser = concurrencyLimiter({
+  limit: 2,
+  keyGenerator: (c) => `import-previews:${c.get('user').id}`,
+  message: 'Wait for your other import preview to finish',
+  status: 429,
+});
+
+const importPreviewsOnServer = concurrencyLimiter({
+  limit: CONFIG.rateLimit.importPreviewsAtOnce,
+  keyGenerator: () => 'import-previews',
+  message: 'The server is busy with other imports. Try again in a moment.',
+  status: 503,
+});
+
+export const importPreviewJobLimiter = (c: Context, next: Next) =>
+  importPreviewsPerUser(c, async () => {
+    const refused = await importPreviewsOnServer(c, next);
+    if (refused) c.res = refused;
+  });
+
 const globalLimits = (times: number, keyGenerator: (c: Context) => string): RateLimitConfig => ({
   get windowMs() {
     return CONFIG.rateLimit.global.windowMs;
