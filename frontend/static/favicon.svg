@@ -1,4 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <circle cx="50" cy="50" r="50" fill="#1d1a17"/>
-  <circle cx="50" cy="50" r="26" fill="none" stroke="#faab3f" stroke-width="16"/>
+  <defs>
+    <clipPath id="c"><rect width="100" height="100" rx="22"/></clipPath>
+  </defs>
+  <rect width="100" height="100" rx="22" fill="#2c4636"/>
+  <path d="M12 108C26 74 64 72 60 48C57 30 68 8 90 -8" fill="none" stroke="#1d1a17" stroke-width="24" clip-path="url(#c)"/>
+  <circle cx="50" cy="50" r="28" fill="none" stroke="#faab3f" stroke-width="16"/>
 </svg>
