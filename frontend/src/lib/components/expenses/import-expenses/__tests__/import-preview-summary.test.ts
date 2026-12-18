@@ -87,6 +87,42 @@ describe('ImportPreviewSummary', () => {
 		expect(text(container)).toContain('only the 1 ready row will be imported.');
 	});
 
+	test("an error row shows the row's date and amount so it can be found in an app export", () => {
+		render(ImportPreviewSummary, {
+			...IDLE,
+			preview: preview(1, 1),
+			errorRows: [
+				{
+					row: 4,
+					status: 'error',
+					message: 'Amount is not a number',
+					raw: { vehicle: 'Golf', category: 'fuel', amount: 'abc', date: '2024-01-05' }
+				}
+			]
+		});
+
+		expect(screen.getByTestId('import-error-row')).toHaveTextContent(
+			/Row 4.*Amount is not a number.*2024-01-05 · abc/
+		);
+	});
+
+	test('an error row with no date or amount shows no extra line', () => {
+		render(ImportPreviewSummary, {
+			...IDLE,
+			preview: preview(1, 1),
+			errorRows: [
+				{
+					row: 4,
+					status: 'error',
+					message: 'Missing date',
+					raw: { vehicle: '', category: '', amount: '', date: '' }
+				}
+			]
+		});
+
+		expect(screen.getByTestId('import-error-row')).not.toHaveTextContent('·');
+	});
+
 	test('multiple errors use plural wording', () => {
 		const { container } = render(ImportPreviewSummary, {
 			...IDLE,
