@@ -38,7 +38,7 @@ export async function saveQueuedExpense(state: ExpenseFormState): Promise<void> 
 	state.isSubmitting = true;
 	try {
 		const expenseData = buildExpenseData(state.formData, {
-			currency: state.currencyUnit,
+			currency: state.moneyCurrency,
 			sourceType: state.sourceType,
 			sourceId: state.sourceId,
 			cleared: clearedSinceFormOpened(authStore.user?.id, state.openedAt)

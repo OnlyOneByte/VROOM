@@ -10,6 +10,7 @@
 	interface Props {
 		category: string;
 		amount: string;
+		currency?: string | undefined;
 		date: string;
 		description: string;
 		tags: string[];
@@ -22,6 +23,7 @@
 	let {
 		category,
 		amount,
+		currency,
 		date,
 		description,
 		tags,
@@ -59,7 +61,7 @@
 			<div>
 				<p class="text-muted-foreground">Total amount</p>
 				<p class="font-medium text-foreground">
-					{formatCurrency(parseFloat(amount) || 0)}
+					{formatCurrency(parseFloat(amount) || 0, currency)}
 				</p>
 			</div>
 			<div>
