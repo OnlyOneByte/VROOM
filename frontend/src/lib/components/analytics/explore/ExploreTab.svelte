@@ -57,6 +57,7 @@
 		weeksNeedYear
 	} from './explore-data';
 	import { isInProgressPeriod, soFar } from '#lib/utils/chart-formatters.ts';
+	import { fitRankingLabels, fullRankingLabel, type RankingName } from './ranking-labels';
 
 	interface Props {
 		query: ExploreQuery;
@@ -74,6 +75,7 @@
 		driverSplit?: boolean;
 		filters?: Snippet;
 		carCount?: number;
+		cars?: Array<{ id: string; name: string; meta?: string | undefined }>;
 	}
 
 	let {
@@ -91,7 +93,8 @@
 		onApplyInsight,
 		driverSplit = false,
 		filters,
-		carCount
+		carCount,
+		cars
 	}: Props = $props();
 
 	let root = $state<HTMLElement | null>(null);
@@ -428,11 +431,30 @@
 		});
 	}
 
+	let rankingNames = $derived.by((): RankingName[] => {
+		const byId = new Map((cars ?? []).map(car => [car.id, car]));
+		const counts = new Map<string, number>();
+		for (const car of cars ?? []) counts.set(car.name, (counts.get(car.name) ?? 0) + 1);
+		return allSeries.map(s => {
+			const car = response?.groupBy === 'vehicle' ? byId.get(s.sourceKey) : undefined;
+			if (!car) return { name: s.label };
+			return { name: car.name, details: (counts.get(car.name) ?? 0) > 1 ? car.meta : undefined };
+		});
+	});
+
+	let rankingTicks = $derived.by(() => {
+		const full = distinctLabels(rankingNames.map(fullRankingLabel));
+		const fitted = fitRankingLabels(rankingNames, Math.floor((rankingGutter - 12) / 6.5));
+		return full.map((label, i) => ({
+			label,
+			tick: label === fullRankingLabel(rankingNames[i] as RankingName) ? fitted[i] : undefined
+		}));
+	});
+
 	let rankingRows = $derived.by(() => {
-		const names = distinctLabels(allSeries.map(s => s.label));
 		return allSeries
 			.map((s, i) => ({
-				label: names[i] ?? s.label,
+				label: rankingTicks[i]?.label ?? s.label,
 				value: s.values[0] ?? null,
 				sourceKey: s.sourceKey
 			}))
@@ -471,9 +493,13 @@
 			: `to-${plainDay(dateRange.endDate - 1)}`;
 		return `vroom-${metric}-by-${shown.per}-${range}.csv`;
 	});
-	let rankingGutter = $derived(isMobile.current ? 112 : 232);
+	let rankingGutter = $derived(
+		isMobile.current ? (rankingNames.some(n => n.details) ? 148 : 112) : 232
+	);
 
 	function fitLabel(label: string): string {
+		const fitted = rankingTicks.find(t => t.label === label)?.tick;
+		if (fitted !== undefined) return fitted;
 		const chars = Math.floor((rankingGutter - 12) / 6.5);
 		return label.length > chars ? `${label.slice(0, chars - 1).trimEnd()}…` : label;
 	}
