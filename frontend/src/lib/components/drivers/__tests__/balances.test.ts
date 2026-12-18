@@ -182,4 +182,20 @@ describe('balances', () => {
 		expect(document.body.textContent).not.toContain('$');
 		expect(balancesText(data(), 'March', 'EUR')).toBe('=Sam pays Alex €20.00 for March.');
 	});
+
+	test('a 3-decimal owner sees thousandths, and a few fils still count', async () => {
+		balances.mockResolvedValue(data({ unassigned: 0.004 }));
+		render(BalancesCard, {
+			props: {
+				vehicleId: 'car',
+				from: new Date('2024-03-01'),
+				to: new Date('2024-03-31'),
+				description: 'March',
+				currency: 'KWD'
+			}
+		});
+		await settle();
+		expect(document.body.textContent).toMatch(/Is owed KWD\s?20\.000/);
+		expect(document.body.textContent).toMatch(/KWD\s?0\.004 of costs isn't shared out/);
+	});
 });

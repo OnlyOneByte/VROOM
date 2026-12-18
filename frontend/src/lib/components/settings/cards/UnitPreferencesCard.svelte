@@ -111,9 +111,11 @@
 	let pendingDescription = $derived.by(() => {
 		if (!pendingCurrency) return '';
 		const kept = `Amounts you've already logged keep their numbers and are shown in ${getCurrencySymbol(pendingCurrency)} from now on. VROOM doesn't convert them.`;
-		return pendingRounds
+		if (!pendingRounds) return kept;
+		const digits = Math.log10(minorUnitScale(pendingCurrency));
+		return digits === 0
 			? `${kept} This currency has no cents, so every amount you've recorded is rounded to a whole number. Switching back later won't bring the cents back.`
-			: kept;
+			: `${kept} This currency uses ${digits} decimal places, so every amount you've recorded is rounded to ${digits} decimal places. Switching back later won't bring the extra digits back.`;
 	});
 
 	function chooseCurrency(code: string) {
