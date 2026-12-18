@@ -1,4 +1,4 @@
-import { NO_DECIMAL_CURRENCIES } from '#lib/constants/currencies';
+import { NO_DECIMAL_CURRENCIES, THREE_DECIMAL_CURRENCIES } from '#lib/constants/currencies';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';
 
 export function currentLocale(): string {
@@ -63,7 +63,9 @@ export function amountPlaceholder(currency?: string): string {
 }
 
 export function minorUnitScale(currency?: string): number {
-	return NO_DECIMAL_CURRENCIES.has(userCurrency(currency)) ? 1 : 100;
+	const code = userCurrency(currency);
+	if (NO_DECIMAL_CURRENCIES.has(code)) return 1;
+	return THREE_DECIMAL_CURRENCIES.has(code) ? 1000 : 100;
 }
 
 export function toMinor(amount: number, currency?: string): number {

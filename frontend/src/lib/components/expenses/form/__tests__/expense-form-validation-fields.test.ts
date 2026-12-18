@@ -65,6 +65,14 @@ describe('validateExpenseField — amount bounds', () => {
 		expect(validateExpenseField('amount', ctx({ formData: { amount: '19.9' } }))).toBeNull();
 	});
 
+	test('a 3-decimal currency takes thousandths and refuses a fourth digit', () => {
+		const bhd = (amount: string) => ctx({ currency: 'BHD', formData: { amount } });
+		expect(validateExpenseField('amount', bhd('12.345'))).toBeNull();
+		expect(validateExpenseField('amount', bhd('12.3456'))).toBe(
+			'Amount can have at most 3 decimal places'
+		);
+	});
+
 	test("a shared car checks decimals in its owner's currency, not the viewer's", () => {
 		const yenCar = { id: 'v1', ownerCurrency: 'JPY' } as Vehicle;
 		const dollarCar = { id: 'v2', ownerCurrency: 'USD' } as Vehicle;
