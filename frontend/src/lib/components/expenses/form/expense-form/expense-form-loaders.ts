@@ -58,6 +58,9 @@ function useVehicles(state: ExpenseFormState, all: Vehicle[]): void {
 	state.readOnlyVehicles = all.filter(v => !logsExpensesOn(v));
 	state.vehicles = vehicles;
 	state.vehiclesError = null;
+	for (const id of [state.formData.vehicleId, ...state.selectedVehicleIds]) {
+		if (id) revealExpenseVehicle(state, id);
+	}
 	if (!state.isEditMode && vehicles.length > 0 && !state.formData.vehicleId) {
 		const lastUsedId = readQuickAddMemory().vehicleId;
 		const vehicle = vehicles.find(v => v.id === lastUsedId) ?? vehicles[0];

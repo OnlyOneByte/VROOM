@@ -116,7 +116,7 @@ function validateMileage(value: string, ctx: ValidationContext): string | null {
 	const readings = ctx.allVehicleExpenses.flatMap(e =>
 		e.id === ctx.expenseId || e.mileage == null
 			? []
-			: [{ day: toDateInputValue(new Date(e.date)), mileage: e.mileage }]
+			: [{ day: toDateInputValue(e.date), mileage: e.mileage }]
 	);
 	const from =
 		ctx.allVehicleExpenses.length >= HISTORY_LIMIT &&

@@ -167,7 +167,7 @@ export class ImportExpensesForm {
 		const flow = ++this.#previewFlow;
 		while (this.#previewInFlight) {
 			this.isPreviewing = true;
-			await this.#previewInFlight;
+			await this.#previewInFlight.catch(() => undefined);
 			if (flow !== this.#previewFlow) return;
 		}
 		const run = this.#preview(flow);
