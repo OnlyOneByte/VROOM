@@ -187,7 +187,9 @@ describe('mileage-reminder trigger (whichever-comes-first, odometer axis)', () =
     await seedMileageReminder(ctx, 'rmSame', vehicleId, 35000);
     await trigger();
     await ctx.sql.run("UPDATE reminders SET updated_at = 1700000000 WHERE id = 'rmSame'");
-    const [before] = (await ctx.sql.all("SELECT updated_at FROM reminders WHERE id = 'rmSame'")) as {
+    const [before] = (await ctx.sql.all(
+      "SELECT updated_at FROM reminders WHERE id = 'rmSame'"
+    )) as {
       updated_at: unknown;
     }[];
 

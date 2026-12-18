@@ -23,9 +23,7 @@ export function buildReminderPayload(draft: ReminderDraft): ReminderPayload {
 		type: draft.kind,
 		triggerMode: draft.triggerMode,
 		intervalMileage: mileage ? parseInt(draft.intervalMileage, 10) : null,
-		...(mileage && lastService !== ''
-			? { lastServiceOdometer: parseInt(lastService, 10) }
-			: {}),
+		...(mileage && lastService !== '' ? { lastServiceOdometer: parseInt(lastService, 10) } : {}),
 		frequency: draft.frequency,
 		intervalValue: customInterval ? parseInt(draft.intervalValue, 10) : null,
 		intervalUnit: customInterval ? draft.intervalUnit : null,
