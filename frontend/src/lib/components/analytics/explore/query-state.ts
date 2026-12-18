@@ -1,4 +1,5 @@
 import { analyticsApi } from '#lib/services/analytics-api.ts';
+import { onSignOut } from '#lib/utils/sign-out-hooks.ts';
 import type {
 	AnalyticsQueryCompare,
 	AnalyticsQueryEnergy,
@@ -196,6 +197,11 @@ let prefetched: {
 	pending: Promise<AnalyticsQueryResponse>;
 	controller: AbortController;
 } | null = null;
+
+onSignOut(() => {
+	cancelPrefetch();
+	queryCache.clear();
+});
 
 export function prefetchExplore(params: ReturnType<typeof exploreRequest>): void {
 	const key = JSON.stringify(params);

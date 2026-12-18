@@ -5,6 +5,7 @@ import { clearOfflineCaches, setOfflineQueueOwner } from '#lib/utils/offline-own
 import { forgetRecentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { forgetSeenExpenses } from '#lib/utils/sync/queued-changes.ts';
 import { isInstalledApp } from '#lib/utils/pwa.ts';
+import { runSignOutHooks } from '#lib/utils/sign-out-hooks.ts';
 import { browser } from '$app/env';
 import { appStore } from '#lib/stores/app.svelte.ts';
 
@@ -102,6 +103,7 @@ function createAuthStore() {
 		setReadCacheOwner(null);
 		forgetRecentlySynced();
 		forgetSeenExpenses();
+		runSignOutHooks();
 	}
 
 	return {
