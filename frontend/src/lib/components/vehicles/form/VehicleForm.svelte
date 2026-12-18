@@ -349,21 +349,25 @@
 	});
 
 	async function loadTodayReading(id: string, initial: number | null) {
+		let reading: number | null;
 		try {
 			const stats = await vehicleApi.getVehicleStats(id, '30d');
-			todayReading = resolveCurrentOdometer(stats.currentOdometer, stats.currentMileage, initial);
+			reading = resolveCurrentOdometer(stats.currentOdometer, stats.currentMileage, initial);
 		} catch {
-			todayReading = null;
+			reading = null;
 		}
+		if (id === vehicleId) todayReading = reading;
 	}
 
 	let loadedDraft = '';
 	const untouched = () => !isSubmitting && JSON.stringify(vehicleDraft()) === loadedDraft;
 
 	let refreshes = 0;
+	let syncedWhileLoading = false;
 
 	async function refreshUntouched() {
-		if (!vehicle || !untouched()) return;
+		if (isLoading) syncedWhileLoading = true;
+		if (isLoading || !vehicle || !untouched()) return;
 		const run = ++refreshes;
 		const id = vehicleId!;
 		const loaded = await vehicleApi
@@ -378,22 +382,25 @@
 	}
 
 	async function loadVehicle() {
-		refreshes++;
+		const run = ++refreshes;
+		const id = vehicleId!;
+		syncedWhileLoading = false;
 		isLoading = true;
 		loadError = null;
 		try {
-			vehicle = await withQueuedEdit(await vehicleApi.getVehicle(vehicleId!));
-			void loadTodayReading(vehicleId!, vehicle.initialMileage ?? null);
+			const loaded = await withQueuedEdit(await vehicleApi.getVehicle(id));
+			if (run !== refreshes) return;
+			void loadTodayReading(id, loaded.initialMileage ?? null);
 
-			const financingData = await vehicleApi.getFinancing(vehicleId!);
-			if (financingData && vehicle) {
-				vehicle.financing = financingData;
-			}
+			const financingData = await vehicleApi.getFinancing(id);
+			if (run !== refreshes) return;
+			vehicle = financingData ? { ...loaded, financing: financingData } : loaded;
 
 			populateForm();
 			loadedDraft = JSON.stringify(vehicleDraft());
 			vehicleLoaded();
 		} catch (error) {
+			if (run !== refreshes) return;
 			if (error instanceof ApiError && error.statusCode === 404) {
 				appStore.addNotification({ type: 'error', message: 'That vehicle no longer exists.' });
 				goto(resolve(routes.vehicles));
@@ -401,8 +408,9 @@
 			}
 			loadError = userFacingErrorMessage(error);
 		} finally {
-			isLoading = false;
+			if (run === refreshes) isLoading = false;
 		}
+		if (run === refreshes && syncedWhileLoading && !loadError) void refreshUntouched();
 	}
 
 	function populateForm() {
