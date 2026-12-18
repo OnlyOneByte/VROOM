@@ -95,9 +95,14 @@ describe('fitRankingLabels numbered fallback', () => {
 		expect(fitRankingLabels(clashing, 12)).toEqual(['Civic #12', 'Civic #3', 'Accord']);
 	});
 
-	it.each([6, 8, 12, 15])('stays within %i characters from rank 10 on', chars => {
-		const labels = fitRankingLabels(clashing, chars);
-		expect(new Set(labels).size).toBe(clashing.length);
+	it.each([6, 8, 12, 15])('stays within %i characters from row 10 on', chars => {
+		const rows = [
+			...Array.from({ length: 10 }, (_, i) => ({ name: `Car ${i}` })),
+			{ name: 'Civic', details: 'Hatchbackfamilyedition2020' },
+			{ name: 'Civic', details: 'Hatchbackfamilyedition2021' }
+		];
+		const labels = fitRankingLabels(rows, chars);
+		expect(new Set(labels).size).toBe(rows.length);
 		expect(labels.every(label => label.length <= chars)).toBe(true);
 	});
 });
