@@ -1,6 +1,6 @@
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { Photo, PhotoRef } from '../../db/schema';
+import type { Photo, PhotoRef, UserProvider } from '../../db/schema';
 import {
   NotFoundError,
   PayloadTooLargeError,
@@ -450,11 +450,12 @@ function groupActiveRefsByProvider(refs: PhotoRef[]): Map<string, PhotoRef[]> {
 async function deleteObjectsFromProvider(
   providerId: string,
   refs: PhotoRef[],
-  userId: string
+  userId: string,
+  loaded?: UserProvider[]
 ): Promise<PhotoRef[]> {
   let provider: StorageProvider;
   try {
-    provider = await storageProviderRegistry.getProvider(providerId, userId);
+    provider = await storageProviderRegistry.getProvider(providerId, userId, loaded);
   } catch (error) {
     logger.warn('Failed to get provider for photo delete', {
       providerId,
@@ -520,9 +521,13 @@ export async function storedPhotoObjects(
   return repos().photoRefs.findAllByPhotos(entityPhotos.map((p) => p.id));
 }
 
-export async function deleteStoredPhotoObjects(refs: PhotoRef[], userId: string): Promise<void> {
+export async function deleteStoredPhotoObjects(
+  refs: PhotoRef[],
+  userId: string,
+  providers?: UserProvider[]
+): Promise<void> {
   for (const [providerId, providerRefs] of groupActiveRefsByProvider(refs)) {
-    await deleteObjectsFromProvider(providerId, providerRefs, userId);
+    await deleteObjectsFromProvider(providerId, providerRefs, userId, providers);
   }
 }
 

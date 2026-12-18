@@ -409,6 +409,7 @@ src/api/vehicles/__tests__/stale-write.test.ts
 src/api/vehicles/__tests__/unit-change-confirm.test.ts
 src/api/vehicles/__tests__/vehicle-archive-http.test.ts
 src/api/vehicles/__tests__/vehicle-delete-cascade.test.ts
+src/api/vehicles/__tests__/vehicle-delete-storage-providers.test.ts
 src/api/vehicles/__tests__/vehicle-kind-http.test.ts
 src/api/vehicles/__tests__/vehicle-photo-routes-http.test.ts
 src/api/vehicles/__tests__/vehicle-reads-parity.test.ts
