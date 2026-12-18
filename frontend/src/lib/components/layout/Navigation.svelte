@@ -201,7 +201,9 @@
 					<Badge
 						variant="secondary"
 						class="absolute -top-2 -right-2 text-xs font-bold h-4 min-w-4 px-0.5 py-0 flex items-center justify-center"
-						aria-label={m.nav_pending_items({ count: pendingCount })}
+						aria-label={pendingCount === 1
+							? m.nav_pending_item_one()
+							: m.nav_pending_items({ count: pendingCount })}
 					>
 						{pendingCount > 9 ? '9+' : pendingCount}
 					</Badge>

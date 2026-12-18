@@ -5,7 +5,7 @@ import type { UserSettings } from '#lib/types/index.ts';
 const { getSettings, updateSettings, applyLanguage } = vi.hoisted(() => ({
 	getSettings: vi.fn<() => Promise<UserSettings>>(),
 	updateSettings: vi.fn<(updates: Partial<UserSettings>) => Promise<UserSettings>>(),
-	applyLanguage: vi.fn<(choice: string | null) => boolean>()
+	applyLanguage: vi.fn<(choice: string | null) => 'unchanged' | 'reloading' | 'blocked'>()
 }));
 
 vi.mock('#lib/services/settings-api.ts', () => ({
@@ -33,7 +33,7 @@ beforeEach(async () => {
 	settingsStore.reset();
 	getSettings.mockResolvedValue(settingsWith(null));
 	updateSettings.mockImplementation(async updates => settingsWith(updates.language ?? null));
-	applyLanguage.mockReturnValue(false);
+	applyLanguage.mockReturnValue('unchanged');
 	await settingsStore.load();
 });
 
@@ -82,6 +82,23 @@ describe('LanguageCard', () => {
 		await waitFor(() => expect(showError).toHaveBeenCalled());
 		expect(showError.mock.calls[0]?.[0]).toMatch(/^Couldn't change the language\./);
 		expect(applyLanguage).not.toHaveBeenCalled();
+		expect(screen.getByRole('radio', { name: 'Auto' })).toHaveAttribute('aria-checked', 'true');
+	});
+
+	test('a browser that blocks the language cookie says so', async () => {
+		const showError = vi.spyOn(appStore, 'showError');
+		applyLanguage.mockReturnValue('blocked');
+		render(LanguageCard);
+		await fireEvent.click(screen.getByRole('radio', { name: 'Español' }));
+		await waitFor(() => expect(showError).toHaveBeenCalled());
+		expect(showError.mock.calls[0]?.[0]).toMatch(/blocked the cookie/);
+		expect(screen.getByRole('radio', { name: 'Español' })).toHaveAttribute('aria-checked', 'true');
+	});
+
+	test('a saved language this app does not offer shows as Auto', async () => {
+		getSettings.mockResolvedValue({ ...settingsWith(null), language: 'fr' as never });
+		await settingsStore.load();
+		render(LanguageCard);
 		expect(screen.getByRole('radio', { name: 'Auto' })).toHaveAttribute('aria-checked', 'true');
 	});
 });

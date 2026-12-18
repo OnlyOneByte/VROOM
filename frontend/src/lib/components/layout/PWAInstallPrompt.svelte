@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { onMount } from 'svelte';
 	import { initializePWA, promptInstall, pwaInstallState } from '#lib/utils/pwa.ts';
 	import { Download, X, LoaderCircle } from '@lucide/svelte';
@@ -46,33 +47,33 @@
 				<div class="flex items-start justify-between mb-3">
 					<div class="flex items-center gap-2">
 						<Download size={20} class="text-primary" />
-						<h3 class="font-semibold">Install VROOM</h3>
+						<h3 class="font-semibold">{m.pwa_title()}</h3>
 					</div>
 					<button
 						onclick={dismissPrompt}
 						class="text-muted-foreground hover:text-foreground"
-						aria-label="Dismiss install prompt"
+						aria-label={m.pwa_dismiss()}
 					>
 						<X size={16} />
 					</button>
 				</div>
 
 				<p class="text-sm text-muted-foreground mb-4">
-					Install VROOM as an app for faster access and offline functionality.
+					{m.pwa_body()}
 				</p>
 
 				<div class="flex gap-2">
 					<Button onclick={handleInstall} disabled={installing} class="flex-1">
 						{#if installing}
 							<LoaderCircle class="w-4 h-4 animate-spin mr-2" />
-							Installing...
+							{m.pwa_installing()}
 						{:else}
 							<Download size={16} class="mr-2" />
-							Install
+							{m.pwa_install()}
 						{/if}
 					</Button>
 
-					<Button variant="ghost" onclick={dismissPrompt}>Later</Button>
+					<Button variant="ghost" onclick={dismissPrompt}>{m.pwa_later()}</Button>
 				</div>
 			</Card.Content>
 		</Card.Root>

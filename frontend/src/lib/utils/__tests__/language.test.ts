@@ -42,14 +42,26 @@ describe('language', () => {
 
 	test('applying the current locale does nothing', () => {
 		browserLanguages(['en-US']);
-		expect(applyLanguage(getLocale())).toBe(false);
+		expect(applyLanguage(getLocale())).toBe('unchanged');
 		expect(reload).not.toHaveBeenCalled();
 	});
 
 	test('applying another locale stores it in the cookie and reloads once', () => {
 		browserLanguages(['en-US']);
-		expect(applyLanguage('es')).toBe(true);
+		expect(applyLanguage('es')).toBe('reloading');
 		expect(document.cookie).toContain(`${cookieName}=es`);
 		expect(reload).toHaveBeenCalledTimes(1);
+	});
+
+	test('a browser that blocks the cookie is reported and never reloads', () => {
+		browserLanguages(['en-US']);
+		const cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+		Object.defineProperty(document, 'cookie', { configurable: true, get: () => '', set: () => {} });
+		try {
+			expect(applyLanguage('es')).toBe('blocked');
+		} finally {
+			if (cookie) Object.defineProperty(document, 'cookie', cookie);
+		}
+		expect(reload).not.toHaveBeenCalled();
 	});
 });

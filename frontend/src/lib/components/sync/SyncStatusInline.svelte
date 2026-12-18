@@ -17,13 +17,14 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { formatCompactRelativeTime } from '#lib/utils/formatters.ts';
 	import { getSyncStatusInfo } from '#lib/utils/sync/sync-status.ts';
-	import { OUTBOXES, OUTBOX_KINDS } from '#lib/utils/sync/outboxes.ts';
+	import { OUTBOX_KINDS, type OutboxKind } from '#lib/utils/sync/outboxes.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { countParked, countPendingSync } from '#lib/utils/sync/pending-expenses.ts';
 	import { routes } from '#lib/routes.ts';
 	import { resolve } from '$app/paths';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	let { isExpanded = true } = $props();
 
@@ -31,8 +32,8 @@
 	let parkedCount = $derived(countParked(offlineExpenseQueue.current));
 	let parkedLinkLabel = $derived(
 		parkedCount === 1
-			? '1 expense needs attention — open expenses'
-			: `${parkedCount} expenses need attention — open expenses`
+			? m.sync_panel_parked_link_one()
+			: m.sync_panel_parked_link({ count: parkedCount })
 	);
 
 	let statusInfo = $derived(
@@ -84,23 +85,31 @@
 			if (result.needsAttention > 0) {
 				appStore.showWarning(
 					result.needsAttention === 1
-						? '1 expense still needs attention — open expenses to fix it'
-						: `${result.needsAttention} expenses still need attention — open expenses to fix them`
+						? m.sync_still_attention_one()
+						: m.sync_still_attention({ count: result.needsAttention })
 				);
 			} else if (result.synced > 0) {
 				appStore.showSuccess(
-					result.synced === 1 ? '1 expense synced' : `${result.synced} expenses synced`
+					result.synced === 1
+						? m.sync_expenses_synced_one()
+						: m.sync_expenses_synced({ count: result.synced })
 				);
 			}
 		} catch (error) {
-			handleErrorWithNotification(error, 'Retry failed');
+			handleErrorWithNotification(error, m.sync_retry_failed());
 		} finally {
 			isRetryingParked = false;
 		}
 	}
 
-	function plural(count: number, noun: string): string {
-		return `${count} ${noun}${count === 1 ? '' : 's'}`;
+	const UNSENT: Record<OutboxKind, () => string> = {
+		readings: m.sync_unsent_readings,
+		reminders: m.sync_unsent_reminders,
+		vehicles: m.sync_unsent_vehicles
+	};
+
+	function counted(count: number, one: () => string, many: (_inputs: { count: number }) => string) {
+		return count === 1 ? one() : many({ count });
 	}
 
 	async function handleManualSync() {
@@ -108,29 +117,39 @@
 		try {
 			const result = await syncManager.syncAll();
 			if (result.failed > 0) {
-				appStore.showError(`${plural(result.failed, 'expense')} couldn't sync. VROOM will retry.`);
+				appStore.showError(
+					counted(result.failed, m.sync_expenses_failed_one, m.sync_expenses_failed)
+				);
 			}
 			for (const kind of OUTBOX_KINDS) {
 				if (result[`${kind}Unsent`]) {
-					appStore.showError(`${OUTBOXES[kind].noun} changes couldn't sync. VROOM will retry.`);
+					appStore.showError(UNSENT[kind]());
 				}
 			}
 			if (result.needsAttention > 0) {
 				appStore.showWarning(
-					`${plural(result.needsAttention, 'expense')} need${result.needsAttention === 1 ? 's' : ''} attention — open expenses to fix ${result.needsAttention === 1 ? 'it' : 'them'}`
+					counted(result.needsAttention, m.sync_needs_attention_one, m.sync_needs_attention)
 				);
 			}
 			if (result.conflicts.length > 0) {
-				appStore.showWarning(`${plural(result.conflicts.length, 'sync conflict')} to resolve`);
+				appStore.showWarning(
+					counted(
+						result.conflicts.length,
+						m.sync_conflicts_to_resolve_one,
+						m.sync_conflicts_to_resolve
+					)
+				);
 			}
 			if (
 				result.synced > 0 &&
 				result.failed + result.needsAttention + result.conflicts.length === 0
 			) {
-				appStore.showSuccess(`${plural(result.synced, 'expense')} synced`);
+				appStore.showSuccess(
+					counted(result.synced, m.sync_expenses_synced_one, m.sync_expenses_synced)
+				);
 			}
 		} catch (error) {
-			handleErrorWithNotification(error, 'Sync failed');
+			handleErrorWithNotification(error, m.sync_failed());
 		}
 	}
 </script>
@@ -139,7 +158,7 @@
 	bind:this={statusPanel}
 	tabindex="-1"
 	role="group"
-	aria-label="Sync status"
+	aria-label={m.nav_sync_status()}
 	class="py-1 space-y-2 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring"
 >
 	<span class="sr-only" role="status" aria-live="off">{statusInfo.text}</span>
@@ -160,7 +179,7 @@
 			</div>
 
 			<div class="flex items-center justify-between text-xs">
-				<span class="text-muted-foreground">Connection</span>
+				<span class="text-muted-foreground">{m.sync_connection()}</span>
 				{#snippet connectionStatusSnippet()}
 					{@const ConnectionIcon = onlineStatus.current ? Wifi : WifiOff}
 					<Badge
@@ -168,7 +187,7 @@
 						class="text-xs px-2 py-0.5 gap-1"
 					>
 						<ConnectionIcon class="h-3 w-3" />
-						<span>{onlineStatus.current ? 'Online' : 'Offline'}</span>
+						<span>{onlineStatus.current ? m.sync_online() : m.sync_offline()}</span>
 					</Badge>
 				{/snippet}
 				{@render connectionStatusSnippet()}
@@ -176,7 +195,7 @@
 
 			{#if pendingCount > 0}
 				<div class="flex items-center justify-between text-xs">
-					<span class="text-muted-foreground">Pending</span>
+					<span class="text-muted-foreground">{m.sync_panel_pending()}</span>
 					<Badge variant="secondary" class="text-xs px-2 py-0.5 gap-1">
 						<Clock class="h-3 w-3" />
 						<span>{pendingCount}</span>
@@ -186,7 +205,7 @@
 
 			{#if parkedCount > 0}
 				<div class="flex items-center justify-between text-xs">
-					<span class="text-muted-foreground">Needs attention</span>
+					<span class="text-muted-foreground">{m.sync_panel_needs_attention()}</span>
 					<a
 						href={resolve(routes.expenses)}
 						aria-label={parkedLinkLabel}
@@ -202,7 +221,7 @@
 
 			{#if syncConflicts.current.length > 0}
 				<div class="flex items-center justify-between text-xs">
-					<span class="text-muted-foreground">Conflicts</span>
+					<span class="text-muted-foreground">{m.sync_panel_conflicts()}</span>
 					<Badge variant="destructive" class="text-xs px-2 py-0.5 gap-1">
 						<CircleAlert class="h-3 w-3" />
 						<span>{syncConflicts.current.length}</span>
@@ -212,7 +231,7 @@
 
 			{#if backupEnabled.current || sheetsSyncEnabled.current}
 				<div class="flex items-center justify-between text-xs">
-					<span class="text-muted-foreground">Last backup</span>
+					<span class="text-muted-foreground">{m.sync_last_backup()}</span>
 					<span class="text-foreground">
 						{formatCompactRelativeTime(lastBackupTime.current ?? lastSheetsSync.current)}
 					</span>
@@ -224,13 +243,13 @@
 					href={resolve(routes.settingsStorage)}
 					class="block rounded-sm text-xs font-medium text-accent-ink underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				>
-					Fix it in Settings → Backups and storage
+					{m.sync_fix_storage()}
 				</a>
 			{/if}
 
 			{#if lastDataChangeTime.current}
 				<div class="flex items-center justify-between text-xs">
-					<span class="text-muted-foreground">Last change</span>
+					<span class="text-muted-foreground">{m.sync_last_change()}</span>
 					<span class="text-foreground">
 						{formatCompactRelativeTime(lastDataChangeTime.current)}
 					</span>
@@ -247,7 +266,7 @@
 					class="w-full h-7 text-xs max-lg:h-10"
 				>
 					<RefreshCw class="h-3 w-3 mr-1.5 {isRetryingParked ? 'animate-spin' : ''}" />
-					{isRetryingParked ? 'Retrying...' : `Retry ${parkedCount} needing attention`}
+					{isRetryingParked ? m.sync_retrying() : m.sync_retry_parked({ count: parkedCount })}
 				</Button>
 			{/if}
 		</div>
@@ -280,8 +299,8 @@
 					onclick={retrySession}
 					aria-disabled={authStore.recheckingSession}
 					aria-busy={authStore.recheckingSession}
-					aria-label={isExpanded ? undefined : 'Retry connection'}
-					title={isExpanded ? undefined : "Can't reach VROOM. Retry connection"}
+					aria-label={isExpanded ? undefined : m.sync_retry_connection()}
+					title={isExpanded ? undefined : m.sync_retry_connection_title()}
 					class={isExpanded ? 'w-full h-7 text-xs max-lg:h-10' : ''}
 				>
 					<RefreshCw
@@ -290,7 +309,7 @@
 							: ''}"
 					/>
 					{#if isExpanded}
-						{authStore.recheckingSession ? 'Checking...' : 'Retry connection'}
+						{authStore.recheckingSession ? m.sync_checking() : m.sync_retry_connection()}
 					{/if}
 				</Button>
 			{/if}
@@ -301,11 +320,11 @@
 					variant={isExpanded ? 'default' : 'ghost'}
 					onclick={handleManualSync}
 					disabled={syncState.current === 'syncing'}
-					aria-label={isExpanded ? undefined : 'Sync now'}
+					aria-label={isExpanded ? undefined : m.sync_now_label()}
 					aria-busy={syncState.current === 'syncing'}
 					title={isExpanded
 						? undefined
-						: `Sync ${pendingCount} pending ${pendingCount === 1 ? 'expense' : 'expenses'}`}
+						: counted(pendingCount, m.sync_pending_expenses_one, m.sync_pending_expenses)}
 					class={isExpanded ? 'w-full h-7 text-xs max-lg:h-10' : ''}
 				>
 					<RefreshCw
@@ -314,7 +333,7 @@
 							: ''}"
 					/>
 					{#if isExpanded}
-						{syncState.current === 'syncing' ? 'Syncing...' : 'Sync now'}
+						{syncState.current === 'syncing' ? m.sync_syncing() : m.sync_now_label()}
 					{/if}
 				</Button>
 			{/if}

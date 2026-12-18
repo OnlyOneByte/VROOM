@@ -200,9 +200,11 @@ function createAuthStore() {
 					...(result.setupPending ? { setupPending: true } : {}),
 					...(result.demo ? { demo: true } : {})
 				});
-				if (!result.demo) applyLanguage(result.language);
+				applyLanguage(result.demo ? null : result.language);
 			} catch (err) {
-				const cached = isSignedOutResponse(err) ? null : (user ?? lastKnownUser());
+				const signedOut = isSignedOutResponse(err);
+				if (signedOut) applyLanguage(null);
+				const cached = signedOut ? null : (user ?? lastKnownUser());
 				if (!cached) {
 					signOut();
 					return;

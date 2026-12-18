@@ -21,12 +21,14 @@ export function localeFor(choice: string | null | undefined): Locale {
 	return choice && isLocale(choice) ? choice : browserLocale();
 }
 
-export function applyLanguage(choice: string | null | undefined): boolean {
-	if (!browser) return false;
+export type LanguageSwitch = 'unchanged' | 'reloading' | 'blocked';
+
+export function applyLanguage(choice: string | null | undefined): LanguageSwitch {
+	if (!browser) return 'unchanged';
 	const next = localeFor(choice);
-	if (next === getLocale()) return false;
+	if (next === getLocale()) return 'unchanged';
 	setLocale(next, { reload: false });
-	if (extractLocaleFromCookie() !== next) return false;
+	if (extractLocaleFromCookie() !== next) return 'blocked';
 	location.reload();
-	return true;
+	return 'reloading';
 }

@@ -6,7 +6,8 @@ export const REPO_ROOT = join(import.meta.dir, '../../..');
 const SCAN_ROOTS = ['backend/src', 'frontend/src', 'frontend/e2e', 'frontend/scripts'];
 const CONFIG_DIRS = ['backend', 'frontend'];
 const CONFIG_FILE = /\.config\.(ts|js|mjs|cjs)$/;
-const SKIP_DIRS = new Set(['node_modules', '.svelte-kit', 'build', 'dist', 'paraglide']);
+const SKIP_DIRS = new Set(['node_modules', '.svelte-kit', 'build', 'dist']);
+const GENERATED_DIRS = new Set([join(REPO_ROOT, 'frontend/src/lib/paraglide')]);
 const SCRIPT_EXT = /\.(ts|js|mjs|cjs)$/;
 const DIRECTIVE =
   /^(biome-ignore|eslint-disable|eslint-enable|@ts-expect-error|@ts-ignore|@ts-nocheck|prettier-ignore|svelte-ignore|@vitest-environment|<reference|v8 ignore|c8 ignore|istanbul ignore)/;
@@ -191,7 +192,7 @@ function walk(dir: string, out: string[]): void {
   for (const entry of entries) {
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) {
-      if (!SKIP_DIRS.has(entry)) walk(full, out);
+      if (!SKIP_DIRS.has(entry) && !GENERATED_DIRS.has(full)) walk(full, out);
     } else if (/\.(ts|js|mjs|cjs|svelte|css|html)$/.test(entry)) {
       out.push(full);
     }

@@ -740,8 +740,9 @@ routes.get('/me', async (c) => {
     throw new HTTPException(401, { message: 'Invalid session' });
   }
   const { session, user } = found;
-  if (user.id !== DEMO_USER_ID) await markInstalledApp(c, sessionId);
-  const preferences = await repos().preferences.getByUserId(user.id);
+  const demo = user.id === DEMO_USER_ID;
+  if (!demo) await markInstalledApp(c, sessionId);
+  const language = demo ? null : await repos().preferences.language(user.id);
 
   return c.json({
     success: true,
@@ -750,10 +751,10 @@ routes.get('/me', async (c) => {
       session: {
         expiresAt: session.expiresAt,
       },
-      demo: user.id === DEMO_USER_ID,
+      demo,
       pendingApproval: user.pendingApprovalAt !== null,
       setupPending: await needsServerSetup(user.id),
-      language: preferences?.language ?? null,
+      language,
     },
   });
 });

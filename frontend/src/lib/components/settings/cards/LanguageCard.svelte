@@ -5,7 +5,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { applyLanguage, LANGUAGE_NAMES } from '#lib/utils/language.ts';
-	import { locales, type Locale } from '#lib/paraglide/runtime.js';
+	import { isLocale, locales, type Locale } from '#lib/paraglide/runtime.js';
 	import { m } from '#lib/paraglide/messages.js';
 
 	type Choice = Locale | 'auto';
@@ -16,7 +16,10 @@
 	];
 
 	let saving = $state<Choice | null>(null);
-	let saved = $derived<Choice>(settingsStore.settings?.language ?? 'auto');
+	let saved = $derived.by<Choice>(() => {
+		const language = settingsStore.settings?.language;
+		return isLocale(language) ? language : 'auto';
+	});
 	let value = $derived(saving ?? saved);
 
 	async function choose(next: Choice) {
@@ -24,7 +27,10 @@
 		const language = next === 'auto' ? null : next;
 		try {
 			await settingsStore.update({ language });
-			if (!applyLanguage(language)) saving = null;
+			const outcome = applyLanguage(language);
+			if (outcome === 'reloading') return;
+			saving = null;
+			if (outcome === 'blocked') appStore.showError(m.language_cookie_blocked());
 		} catch (error) {
 			saving = null;
 			appStore.showError(`${m.language_save_failed()}. ${userFacingErrorMessage(error)}`);

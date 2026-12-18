@@ -43,6 +43,34 @@ describe('server handle: page security headers', () => {
 	});
 });
 
+describe('server handle: page language', () => {
+	async function lang(headers: Record<string, string>): Promise<string> {
+		const request = {
+			url: 'http://localhost/',
+			method: 'GET',
+			headers: new Headers(headers),
+			clone: () => request
+		} as unknown as Request;
+		const res = await handle({
+			event: { request } as RequestEvent,
+			resolve: async (_event, options) => {
+				const html = '<html lang="%lang%"></html>';
+				const page = (await options?.transformPageChunk?.({ html, done: true })) ?? html;
+				return new Response(page);
+			}
+		});
+		return res.text();
+	}
+
+	test('the language cookie wins, then the browser language, then English', async () => {
+		expect(await lang({ cookie: 'PARAGLIDE_LOCALE=es', 'accept-language': 'en-US' })).toBe(
+			'<html lang="es"></html>'
+		);
+		expect(await lang({ 'accept-language': 'es-MX,es;q=0.9' })).toBe('<html lang="es"></html>');
+		expect(await lang({ 'accept-language': 'fr-FR' })).toBe('<html lang="en"></html>');
+	});
+});
+
 describe('content security policy', () => {
 	const here = dirname(fileURLToPath(import.meta.url));
 	const config = readFileSync(resolve(here, '../../vite.config.ts'), 'utf8');

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { applyLanguage } = vi.hoisted(() => ({
-	applyLanguage: vi.fn<(choice: string | null | undefined) => boolean>(() => false)
+	applyLanguage: vi.fn<(choice: string | null | undefined) => string>(() => 'unchanged')
 }));
 
 vi.mock('#lib/utils/language.ts', () => ({ applyLanguage }));
@@ -44,13 +44,24 @@ describe('authStore applies the account language', () => {
 		expect(applyLanguage).toHaveBeenCalledWith(language);
 	});
 
-	it('leaves the demo on the browser language', async () => {
+	it('puts the demo on the browser language', async () => {
 		mockFetch.mockResolvedValueOnce(me({ demo: true, language: 'es' }));
 		await authStore.initialize();
-		expect(applyLanguage).not.toHaveBeenCalled();
+		expect(applyLanguage).toHaveBeenCalledWith(null);
 	});
 
-	it('leaves the language alone when the session check fails', async () => {
+	it('puts a signed-out visitor on the browser language', async () => {
+		mockFetch.mockResolvedValueOnce(
+			new Response(JSON.stringify({ success: false, message: 'No session found' }), {
+				status: 401,
+				headers: { 'content-type': 'application/json' }
+			})
+		);
+		await authStore.initialize();
+		expect(applyLanguage).toHaveBeenCalledWith(null);
+	});
+
+	it('leaves the language alone when the server cannot be reached', async () => {
 		mockFetch.mockRejectedValueOnce(new TypeError('offline'));
 		await authStore.initialize();
 		expect(applyLanguage).not.toHaveBeenCalled();
