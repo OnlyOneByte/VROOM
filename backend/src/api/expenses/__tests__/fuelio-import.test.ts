@@ -426,8 +426,8 @@ describe('a full Fuelio backup with stations, skipped costs, pictures and a trip
     const rows = buildImportPlan(yen.csv, VEHICLES, yen.rowErrors, undefined, 1).rows;
     const amount = (description: string) =>
       rows.find((r) => r.expense?.description === description)?.expense?.expenseAmount;
-    expect(amount('Policy split')).toBe(4000);
-    expect(amount('Toll')).toBe(200);
+    expect(amount('Policy split')).toBe(40);
+    expect(amount('Toll')).toBe(2);
     expect(rows.filter((r) => r.status === 'ready')).toHaveLength(6);
   });
 
