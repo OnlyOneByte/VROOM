@@ -514,29 +514,41 @@ function replayFor(existing: Expense, vehicleId: string): Expense {
   return existing;
 }
 
-function isImportDuplicate(
-  clientId: string | null | undefined,
-  legacyClientId: string | undefined,
-  seen: ReadonlySet<string>,
-  stored: ReadonlySet<string>
-): boolean {
-  return (!!clientId && seen.has(clientId)) || (!!legacyClientId && stored.has(legacyClientId));
+interface ImportRowKeys {
+  clientId?: string | null;
+  legacyClientId?: string;
+  aliasClientId?: string;
+}
+
+interface ImportKeySets {
+  seen: Set<string>;
+  stored: Set<string>;
+}
+
+function isImportDuplicate(row: ImportRowKeys, keys: ImportKeySets): boolean {
+  const { clientId, legacyClientId, aliasClientId } = row;
+  if (clientId && keys.seen.has(clientId)) return true;
+  if (legacyClientId && keys.stored.has(legacyClientId)) return true;
+  return !!aliasClientId && keys.stored.has(aliasClientId);
 }
 
 async function upgradeLegacyKey(
   tx: AsyncHandle,
   userId: string,
-  clientId: string | null | undefined,
-  legacyClientId: string | undefined,
-  keys: { seen: Set<string>; stored: Set<string> }
+  row: ImportRowKeys,
+  keys: ImportKeySets
 ): Promise<void> {
+  const { clientId, legacyClientId } = row;
   if (!clientId || !legacyClientId || keys.seen.has(clientId)) return;
+  if (!keys.stored.has(legacyClientId)) return;
   const scope = and(eq(expenses.userId, userId), eq(expenses.clientId, legacyClientId));
   await tx
     .update(expenses)
     .set({ clientId, updatedAt: await nextUpdatedAtFor(tx, scope) })
     .where(scope);
   keys.stored.delete(legacyClientId);
+  keys.seen.delete(legacyClientId);
+  keys.stored.add(clientId);
   keys.seen.add(clientId);
 }
 
@@ -775,7 +787,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   }
 
   async importExpenses(
-    rows: Array<NewExpense & { legacyClientId?: string }>,
+    rows: Array<NewExpense & { legacyClientId?: string; aliasClientId?: string }>,
     userId: string
   ): Promise<{ imported: number; duplicates: number }> {
     if (rows.length === 0) return { imported: 0, duplicates: 0 };
@@ -789,20 +801,18 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         for (const row of present) {
           if (row.clientId) storedClientIds.add(row.clientId);
         }
-        const seenClientIds = new Set(storedClientIds);
+        const keys: ImportKeySets = { seen: new Set(storedClientIds), stored: storedClientIds };
         let imported = 0;
         let duplicates = 0;
-        for (const { legacyClientId, ...row } of rows) {
-          if (isImportDuplicate(row.clientId, legacyClientId, seenClientIds, storedClientIds)) {
-            await upgradeLegacyKey(tx, userId, row.clientId, legacyClientId, {
-              seen: seenClientIds,
-              stored: storedClientIds,
-            });
+        for (const { legacyClientId, aliasClientId, ...row } of rows) {
+          const rowKeys = { clientId: row.clientId, legacyClientId, aliasClientId };
+          if (isImportDuplicate(rowKeys, keys)) {
+            await upgradeLegacyKey(tx, userId, rowKeys, keys);
             duplicates += 1;
             continue;
           }
           await tx.insert(expenses).values({ ...row, userId });
-          if (row.clientId) seenClientIds.add(row.clientId);
+          if (row.clientId) keys.seen.add(row.clientId);
           imported += 1;
         }
         return { imported, duplicates };

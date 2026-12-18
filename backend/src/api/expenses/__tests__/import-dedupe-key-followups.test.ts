@@ -135,6 +135,83 @@ describe('rows stored under the old key', () => {
   });
 });
 
+describe('a file whose later row carries the old key that an earlier row upgraded', () => {
+  test('gives the same result on the first and the second import', async () => {
+    const vehicleId = await seedDaily();
+    const csv = [
+      header,
+      '2024-03-15,Daily,misc,12.50',
+      '2024-03-15T16:00:00Z,Daily,misc,12.50',
+    ].join('\n');
+    const plan = buildImportPlan(csv, [{ ...CAR, id: vehicleId }], new Map(), NEW_YORK);
+    const first = plan.rows[0]?.expense;
+    if (!first) throw new Error('row did not parse');
+    type ImportRows = Parameters<AppContext['repos']['expenses']['importExpenses']>[0];
+    const oldRow = [
+      { ...first, clientId: deriveImportClientId(first, 0) },
+    ] as unknown as ImportRows;
+    await repos().expenses.importExpenses(oldRow, ctx.user.id);
+
+    const once = await importFile({ csv, timeZone: NEW_YORK });
+    const twice = await importFile({ csv, timeZone: NEW_YORK });
+
+    expect(once).toMatchObject({ imported: 0, duplicates: 2 });
+    expect(twice).toMatchObject({ imported: 0, duplicates: 2 });
+  });
+});
+
+describe('the same moment written with and without an offset in separate files', () => {
+  test('re-importing the offset file after the wall-clock file adds nothing', async () => {
+    await seedDaily();
+    const offsetCsv = [header, '2024-03-15T08:30:00Z,Daily,misc,12.50'].join('\n');
+    const wallCsv = [header, '2024-03-15 08:30,Daily,misc,12.50'].join('\n');
+    const timeZone = 'UTC';
+
+    expect(await importFile({ csv: offsetCsv, timeZone })).toMatchObject({ imported: 1 });
+    expect(await importFile({ csv: wallCsv, timeZone })).toMatchObject({
+      imported: 0,
+      duplicates: 1,
+    });
+    expect(await importFile({ csv: offsetCsv, timeZone })).toMatchObject({
+      imported: 0,
+      duplicates: 1,
+    });
+    expect(await importFile({ csv: wallCsv, timeZone })).toMatchObject({
+      imported: 0,
+      duplicates: 1,
+    });
+  });
+
+  test('importing the wall-clock file first and the offset file second adds nothing', async () => {
+    await seedDaily();
+    const offsetCsv = [header, '2024-03-15T12:30:00Z,Daily,misc,12.50'].join('\n');
+    const wallCsv = [header, '2024-03-15 08:30,Daily,misc,12.50'].join('\n');
+
+    expect(await importFile({ csv: wallCsv, timeZone: NEW_YORK })).toMatchObject({
+      imported: 1,
+    });
+    expect(await importFile({ csv: offsetCsv, timeZone: NEW_YORK })).toMatchObject({
+      imported: 0,
+    });
+  });
+
+  test('the same holds when both files are imported in a named zone', async () => {
+    await seedDaily();
+    const offsetCsv = [header, '2024-03-15T12:30:00Z,Daily,misc,12.50'].join('\n');
+    const wallCsv = [header, '2024-03-15 08:30,Daily,misc,12.50'].join('\n');
+
+    expect(await importFile({ csv: offsetCsv, timeZone: NEW_YORK })).toMatchObject({
+      imported: 1,
+    });
+    expect(await importFile({ csv: wallCsv, timeZone: NEW_YORK })).toMatchObject({
+      imported: 0,
+    });
+    expect(await importFile({ csv: offsetCsv, timeZone: NEW_YORK })).toMatchObject({
+      imported: 0,
+    });
+  });
+});
+
 describe('a row with an offset next to a wall-clock row at the same moment', () => {
   test('keeps one key in every zone', async () => {
     await seedDaily();

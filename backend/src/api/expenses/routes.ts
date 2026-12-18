@@ -982,6 +982,7 @@ routes.post(
         ...(expenseFromApi(row.expense ?? {}, scale) as NewExpense),
         userId: user.id,
         legacyClientId: row.legacyClientId,
+        aliasClientId: row.aliasClientId,
       }));
     const { imported, duplicates } = await repos().preferences.writeAtScale(user.id, scale, () =>
       repos().expenses.importExpenses(readyRows, user.id)

@@ -17,7 +17,7 @@ import {
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { denormalizeCsvCell } from '../../utils/csv-safety';
 import { dollarsToCents, hasAtMostTwoDecimals } from '../../utils/money';
-import { isValidTimeZone } from '../../utils/time-zone';
+import { isValidTimeZone, zoneOffsetMs } from '../../utils/time-zone';
 import {
   DATE_OUT_OF_RANGE_MESSAGE,
   dateInput,
@@ -62,6 +62,7 @@ export interface ImportRowResult {
   status: ImportRowStatus;
   expense?: ImportableExpense;
   legacyClientId?: string;
+  aliasClientId?: string;
   message?: string;
   messageCode?: MessageCode;
   values?: MessageValues;
@@ -360,16 +361,29 @@ function keyWithOccurrence(
   return deriveImportClientId(expense, occurrence, dateKey);
 }
 
+interface KeyCounters {
+  primary: Map<string, number>;
+  legacy: Map<string, number>;
+  alias: Map<string, number>;
+}
+
 function importKeys(
   expense: ImportableExpense,
   wallMs: number | undefined,
-  occurrences: Map<string, number>,
-  legacyOccurrences: Map<string, number>
-): { clientId: string; legacy: { legacyClientId?: string } } {
-  const legacyClientId = keyWithOccurrence(legacyOccurrences, expense, undefined);
-  const dateKey = wallMs === undefined ? undefined : `wall:${wallMs}`;
-  const clientId = keyWithOccurrence(occurrences, expense, dateKey);
-  return { clientId, legacy: clientId === legacyClientId ? {} : { legacyClientId } };
+  timeZone: string | undefined,
+  counters: KeyCounters
+): { clientId: string; extra: { legacyClientId?: string; aliasClientId?: string } } {
+  const legacyClientId = keyWithOccurrence(counters.legacy, expense, undefined);
+  if (wallMs !== undefined) {
+    const clientId = keyWithOccurrence(counters.primary, expense, `wall:${wallMs}`);
+    return { clientId, extra: { legacyClientId } };
+  }
+  const clientId = keyWithOccurrence(counters.primary, expense, undefined);
+  const instant = expense.date.getTime();
+  const zoneWall = `wall:${instant + zoneOffsetMs(instant, timeZone ?? 'UTC')}`;
+  const aliasClientId = keyWithOccurrence(counters.alias, expense, zoneWall);
+  const legacy = clientId === legacyClientId ? {} : { legacyClientId };
+  return { clientId, extra: { ...legacy, aliasClientId } };
 }
 
 interface ParsedRow {
@@ -440,8 +454,7 @@ export function buildImportPlan(
   for (const v of vehicles) vehicleByName.set(vehicleNameKey(v.id), v.id);
   const archived = new Set(vehicles.filter((v) => v.archivedAt != null).map((v) => v.id));
 
-  const occurrences = new Map<string, number>();
-  const legacyOccurrences = new Map<string, number>();
+  const counters: KeyCounters = { primary: new Map(), legacy: new Map(), alias: new Map() };
 
   const rows: ImportRowResult[] = records.map((record, i) => {
     const raw = {
@@ -462,14 +475,14 @@ export function buildImportPlan(
       return { row: rowNum, status: 'error' as const, message: result.error, ...coded, raw };
     }
     const wallMs = wallClockRows ? wallClockRows.get(i) : result.wallMs;
-    const keys = importKeys(result.expense, wallMs, occurrences, legacyOccurrences);
+    const keys = importKeys(result.expense, wallMs, timeZone, counters);
     result.expense.clientId = keys.clientId;
     return {
       row: rowNum,
       status: 'ready' as const,
       expense: result.expense,
       raw,
-      ...keys.legacy,
+      ...keys.extra,
     };
   });
 
