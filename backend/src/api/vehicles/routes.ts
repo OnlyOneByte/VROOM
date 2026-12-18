@@ -674,7 +674,7 @@ routes.delete(
 
     const deleted = await repos().vehicles.deleteInOneStatement(id, user.id);
     if (deleted) {
-      await deleteStoredPhotoObjects(deleted.refs, user.id);
+      await deleteStoredPhotoObjects(deleted.refs, user.id, deleted.providers);
       try {
         await repos().vehicles.cleanUpAfterDeleteInOneStatement(id, user.id, deleted);
       } catch (error) {

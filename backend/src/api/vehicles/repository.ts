@@ -2,7 +2,13 @@ import { and, eq, inArray, isNotNull, ne, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertionOrder, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import type { NewVehicle, PhotoRef, Vehicle, VehicleWithFinancing } from '../../db/schema';
+import type {
+  NewVehicle,
+  PhotoRef,
+  UserProvider,
+  Vehicle,
+  VehicleWithFinancing,
+} from '../../db/schema';
 import {
   expenses,
   odometerEntries,
@@ -10,6 +16,7 @@ import {
   photos,
   reminders,
   reminderVehicles,
+  userProviders,
   vehicleFinancing,
   vehicles,
 } from '../../db/schema';
@@ -27,6 +34,7 @@ import { insertIfCurrency, ownerCurrencyIs } from '../settings/repository';
 
 export interface DeletedVehicle {
   refs: PhotoRef[];
+  providers: UserProvider[];
   groupIds: string[];
   latestLegUpdate: Date | null;
   splitReminders: { id: string; config: SplitConfig }[];
@@ -59,15 +67,23 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
         (select max(${expenses.updatedAt}) from ${expenses} where ${and(eq(expenses.userId, userId), ne(expenses.vehicleId, vehicleId))} and ${expenses.groupId} in (${groups})) as latest_leg,
         (select coalesce(json_agg(json_build_object('id', ${reminders.id}, 'config', ${reminders.expenseSplitConfig})), '[]') from ${reminders} where ${and(eq(reminders.userId, userId), isNotNull(reminders.expenseSplitConfig))}) as splits,
         (select coalesce(json_agg(${reminders.id}), '[]') from ${reminders} where ${and(eq(reminders.userId, userId), eq(reminders.isActive, true))} and not exists (${otherCars})) as orphans),
-      refs as (select ${aliasedColumns(photoRefs, 'r')} from doomed join ${photoRefs} on ${photoRefs.photoId} = doomed.id)
+      refs as (select ${aliasedColumns(photoRefs, 'r')}, ${aliasedColumns(userProviders, 'p')} from doomed join ${photoRefs} on ${photoRefs.photoId} = doomed.id
+        left join ${userProviders} on ${and(eq(userProviders.id, photoRefs.providerId), eq(userProviders.userId, userId))})
       select info.*, refs.* from info left join refs on true`
     );
     const info = rows[0];
     if (!info || Number(info.deleted) === 0) throw new NotFoundError('Resource');
+    const providers = new Map<string, UserProvider>();
+    for (const row of rows) {
+      if (row.p0 == null) continue;
+      const provider = decodeAliased<UserProvider>(userProviders, row, 'p');
+      providers.set(provider.id, provider);
+    }
     return {
       refs: rows.flatMap((row) =>
         row.r0 == null ? [] : [decodeAliased<PhotoRef>(photoRefs, row, 'r')]
       ),
+      providers: [...providers.values()],
       groupIds: jsonList<string>(info.group_ids),
       latestLegUpdate:
         info.latest_leg == null
