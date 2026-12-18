@@ -79,9 +79,13 @@ export function insetTimeTicks(ticks: unknown): TicksConfig | undefined {
 
 const Y_TICK_SPACING = 50;
 
-export function distinctYTicks(format: (_v: number) => string, plotHeight: number) {
+export function distinctYTicks(
+	format: (_v: number) => string,
+	plotHeight: number,
+	spacing = Y_TICK_SPACING
+) {
 	return (scale: AnyScale): number[] => {
-		for (let count = Math.max(2, Math.round(plotHeight / Y_TICK_SPACING)); count >= 2; count--) {
+		for (let count = Math.max(2, Math.round(plotHeight / spacing)); count >= 2; count--) {
 			const ticks: number[] = scale.ticks?.(count) ?? [];
 			if (new Set(ticks.map(format)).size === ticks.length) return ticks;
 		}

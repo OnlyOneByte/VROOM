@@ -331,6 +331,21 @@ describe('Explore: empty and error states', () => {
 		expect(changes.at(-1)).toEqual(DEFAULT_EXPLORE);
 	});
 
+	test('Reset chart moves focus to the chart options, so it is not lost with the empty state', async () => {
+		mocks.query.mockImplementation((request: Request) =>
+			Promise.resolve(response(request, request.metric === 'count' ? [0, 0] : [100, 50]))
+		);
+		mount({ ...DEFAULT_EXPLORE, metric: 'count', split: 'none' });
+		await settle();
+		const reset = screen.getByRole('button', { name: /Reset chart/ });
+		reset.focus();
+		await fireEvent.click(reset);
+		await settle();
+
+		const options = screen.getByRole('group', { name: 'Chart options' });
+		expect(options.contains(document.activeElement)).toBe(true);
+	});
+
 	test('a failed first load offers Retry, which draws the chart', async () => {
 		mocks.query.mockRejectedValueOnce(new Error('offline'));
 		mount();
@@ -540,6 +555,14 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		expect((await drawn('bar'))['hiddenKeys']).toEqual([]);
 	});
 
+	test('a link that hides every series still draws them all, never a blank chart', async () => {
+		mount({ ...DEFAULT_EXPLORE, hide: ['fuel', 'maintenance'] });
+		const chart = await drawn('bar');
+
+		expect(chart.series?.length).toBe(2);
+		expect(chart['hiddenKeys']).toEqual([]);
+	});
+
 	test('a series with no key, such as Untagged, can be hidden from the legend', async () => {
 		mocks.query.mockImplementation((request: Request) => {
 			const base = response(request);
@@ -572,9 +595,32 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		const ranking = await drawn('bar');
 
 		expect(ranking['data']).toEqual([
-			{ label: 'RAV4', value: 0.12 },
-			{ label: 'Civic', value: null }
+			{ label: 'RAV4', value: 0.12, sourceKey: 'rav4' },
+			{ label: 'Civic', value: null, sourceKey: 'civic' }
 		]);
+	});
+
+	test('two cars with the same name get their own rows, and selecting one drills into that car', async () => {
+		mocks.query.mockImplementation((request: Request) =>
+			Promise.resolve({
+				...response(request),
+				series: [
+					{ key: 'mine', label: '2020 Toyota Corolla', values: [0.2] },
+					{ key: 'shared', label: '2020 Toyota Corolla', values: [0.1] }
+				]
+			})
+		);
+		const { changes } = mount({ ...DEFAULT_EXPLORE, per: 'none', split: 'vehicle' });
+		const ranking = await drawn('bar');
+		const rows = ranking['data'] as Array<Record<string, unknown>>;
+		expect(rows.map(r => r['label'])).toEqual([
+			'2020 Toyota Corolla (1)',
+			'2020 Toyota Corolla (2)'
+		]);
+
+		(ranking.onSelect as (row: Record<string, unknown>) => void)(rows[1]!);
+		await settle();
+		expect(changes.at(-1)).toMatchObject({ sel: 'total', seg: 'shared' });
 	});
 
 	test('with a series hidden, a selected month is compared with the average of what is shown', async () => {
@@ -588,7 +634,10 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		const { changes } = mount({ ...DEFAULT_EXPLORE, per: 'none' });
 		await settle();
 		const ranking = await drawn('bar');
-		(ranking.onSelect as (row: Record<string, unknown>) => void)({ label: 'Maintenance' });
+		const rows = ranking['data'] as Array<Record<string, unknown>>;
+		(ranking.onSelect as (row: Record<string, unknown>) => void)(
+			rows.find(r => r['label'] === 'Maintenance')!
+		);
 		await settle();
 
 		expect(changes.at(-1)).toMatchObject({ sel: 'total', seg: 'maintenance' });
