@@ -23,16 +23,40 @@ function distinguishing(row: RankingName, rows: RankingName[]): string {
 	return kept.length > 0 ? kept.join(PART) : details;
 }
 
+function fitOne(row: RankingName, rows: RankingName[], chars: number): string {
+	const full = fullRankingLabel(row);
+	if (full.length <= chars || !row.details) return cut(full, chars);
+	const key = distinguishing(row, rows);
+	const room = chars - key.length - 3;
+	if (row.name.length <= room) return `${row.name} (${key})`;
+	if (room >= 3) return `${cut(row.name, room)} (${key})`;
+	return cutParts(key, chars);
+}
+
+function sharedStart(a: string, b: string): number {
+	let at = 0;
+	while (at < a.length && a[at] === b[at]) at++;
+	return at;
+}
+
+function fitTail(row: RankingName, clashes: RankingName[], rows: RankingName[], chars: number) {
+	const key = distinguishing(row, rows);
+	const differ = Math.min(...clashes.map(other => sharedStart(key, distinguishing(other, rows))));
+	const tail = key.slice(key.lastIndexOf(' ', differ - 1) + 1);
+	if (tail === key) return cut(key, chars);
+	const named = `${row.name} (…${tail})`;
+	return named.length <= chars ? named : cut(`…${tail}`, chars);
+}
+
 export function fitRankingLabels(rows: RankingName[], chars: number): string[] {
-	return rows.map(row => {
-		const full = fullRankingLabel(row);
-		if (full.length <= chars || !row.details) return cut(full, chars);
-		const key = distinguishing(row, rows);
-		const room = chars - key.length - 3;
-		if (row.name.length <= room) return `${row.name} (${key})`;
-		if (room >= 3) return `${cut(row.name, room)} (${key})`;
-		return cutParts(key, chars);
+	const first = rows.map(row => fitOne(row, rows, chars));
+	const fitted = rows.map((row, i) => {
+		const clashes = rows.filter((_, j) => j !== i && first[j] === first[i]);
+		return clashes.length > 0 && row.details ? fitTail(row, clashes, rows, chars) : first[i]!;
 	});
+	return fitted.map((label, i) =>
+		fitted.indexOf(label) === i ? label : `${cut(label, chars - 3)} #${i + 1}`
+	);
 }
 
 function cutParts(text: string, chars: number): string {
