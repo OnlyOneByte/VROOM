@@ -563,6 +563,16 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		expect(chart['hiddenKeys']).toEqual([]);
 	});
 
+	test('after a link that hides every series, a legend click hides just that one', async () => {
+		const { changes } = mount({ ...DEFAULT_EXPLORE, hide: ['fuel', 'maintenance'] });
+		const chart = await drawn('bar');
+		const fuel = chart.series!.find(s => s.sourceKey === 'fuel')!;
+		(chart['onToggleSeries'] as (key: string) => void)(fuel.key);
+		await settle();
+
+		expect(changes.at(-1)).toMatchObject({ hide: ['fuel'] });
+	});
+
 	test('a series with no key, such as Untagged, can be hidden from the legend', async () => {
 		mocks.query.mockImplementation((request: Request) => {
 			const base = response(request);

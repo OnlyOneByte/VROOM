@@ -688,7 +688,8 @@
 	function toggleSeries(seriesKey: string) {
 		const key = allSeries.find(s => s.key === seriesKey)?.sourceKey;
 		if (key === undefined) return;
-		const next = hidden.has(key) ? query.hide.filter(k => k !== key) : [...query.hide, key];
+		const current = [...hidden];
+		const next = hidden.has(key) ? current.filter(k => k !== key) : [...current, key];
 		onQueryChange({ ...query, hide: next, sel: undefined, seg: undefined });
 	}
 </script>
