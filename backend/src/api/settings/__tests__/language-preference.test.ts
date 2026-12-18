@@ -61,6 +61,6 @@ describe('PUT/GET /settings language', () => {
   test('the accepted languages are exactly the frontend locales', () => {
     const path = join(import.meta.dir, '../../../../../frontend/project.inlang/settings.json');
     const settings = JSON.parse(readFileSync(path, 'utf8')) as { locales: string[] };
-    expect([...UI_LANGUAGES]).toEqual(settings.locales);
+    expect(settings.locales).toEqual([...UI_LANGUAGES]);
   });
 });
