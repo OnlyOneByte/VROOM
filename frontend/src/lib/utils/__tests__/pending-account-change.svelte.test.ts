@@ -125,7 +125,11 @@ describe('pending changes are cancelled when the account changes', () => {
 		let land!: (saved: Expense) => void;
 		vi.mocked(expenseApi.updateExpense).mockReturnValueOnce(new Promise(resolve => (land = resolve)));
 		const before = expense();
-		scheduleEdit(before, { ...before, amount: 50 }, { amount: 50 });
+		scheduleEdit(
+			before,
+			{ ...before, amount: 50 },
+			{ vehicleId: before.vehicleId, category: before.category, amount: 50 }
+		);
 		undoEdit(before.id);
 		await vi.advanceTimersByTimeAsync(0);
 		authStore.setUser(person('b'));
@@ -141,7 +145,11 @@ describe('pending changes are cancelled when the account changes', () => {
 			new Promise((_, reject) => (fail = reject))
 		);
 		const before = expense();
-		scheduleEdit(before, { ...before, amount: 50 }, { amount: 50 });
+		scheduleEdit(
+			before,
+			{ ...before, amount: 50 },
+			{ vehicleId: before.vehicleId, category: before.category, amount: 50 }
+		);
 		await vi.advanceTimersByTimeAsync(0);
 		authStore.setUser(person('b'));
 		fail(new ApiError('down', 500));
