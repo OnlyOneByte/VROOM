@@ -1,4 +1,5 @@
 import type { OfflineExpense, OfflineExpenseChange } from '../offline-storage';
+import { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 
 export interface SyncConflict {
 	id: string;
@@ -125,3 +126,21 @@ export const providerNeedsAttention = {
 		_providerNeedsAttention = value;
 	}
 };
+
+let account = 0;
+
+export function syncAccount(): number {
+	return account;
+}
+
+onSignOut(() => {
+	account++;
+	_syncConflicts = [];
+	_lastSyncTime = null;
+	_lastBackupTime = null;
+	_lastSheetsSync = null;
+	_lastDataChangeTime = null;
+	_backupEnabled = false;
+	_sheetsSyncEnabled = false;
+	_providerNeedsAttention = false;
+});

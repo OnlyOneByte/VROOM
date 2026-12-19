@@ -9,6 +9,7 @@ import {
 	backupEnabled,
 	sheetsSyncEnabled,
 	providerNeedsAttention,
+	syncAccount,
 	type SyncConflict,
 	type SyncConfig
 } from './sync-state.svelte';
@@ -348,10 +349,12 @@ class SyncManager {
 					expense,
 					updatedAt: syncResult.serverUpdatedAt
 				});
-				rememberSynced({
-					...expense,
-					...(syncResult.serverId && { serverId: syncResult.serverId })
-				});
+				if (currentOfflineQueueOwner() === owner) {
+					rememberSynced({
+						...expense,
+						...(syncResult.serverId && { serverId: syncResult.serverId })
+					});
+				}
 				clearSaveFailure(expense.id);
 				this.retryCount.delete(expense.id);
 			} else if (syncResult.conflict) {
@@ -530,7 +533,9 @@ class SyncManager {
 					expense,
 					updatedAt: result.serverUpdatedAt
 				});
-				rememberSynced({ ...expense, ...(result.serverId && { serverId: result.serverId }) });
+				if (currentOfflineQueueOwner() === owner) {
+					rememberSynced({ ...expense, ...(result.serverId && { serverId: result.serverId }) });
+				}
 				clearSaveFailure(expense.id);
 				this.retryCount.delete(expense.id);
 				const currentExpenses = offlineExpenseQueue.current;
@@ -540,6 +545,7 @@ class SyncManager {
 				);
 			} else if (result.conflict) {
 				this.retryCount.delete(expense.id);
+				if (currentOfflineQueueOwner() !== owner) return;
 
 				const already = syncConflicts.current.some(
 					c => c.localExpense.id === result.conflict?.localExpense.id
@@ -637,9 +643,13 @@ class SyncManager {
 			if (owner) for (const kind of OUTBOX_KINDS) count(kind, owner);
 		};
 		checkPending();
+		let statusFor = syncAccount();
 		onOfflineQueueLoaded(() => {
 			if (currentOfflineQueueOwner()) checkPending();
 			else for (const kind of OUTBOX_KINDS) noteQueued(kind, 0);
+			if (statusFor === syncAccount() || !currentOfflineQueueOwner()) return;
+			statusFor = syncAccount();
+			if (onlineStatus.current) fetchLastSyncTime();
 		});
 
 		window.addEventListener('online', () => {

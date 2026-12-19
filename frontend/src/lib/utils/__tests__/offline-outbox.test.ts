@@ -74,18 +74,35 @@ afterEach(() => {
 });
 
 describe('the offline outbox in IndexedDB', () => {
-	it('moves the owner queue and the unscoped queue out of localStorage once', async () => {
+	it("moves the owner's localStorage queue into the outbox once and clears the unscoped one", async () => {
 		ls.setItem(scoped('alice'), JSON.stringify([row('a1'), row('shared')]));
 		ls.setItem(UNSCOPED, JSON.stringify([row('shared', { amount: 99 }), row('guest')]));
 
 		const { storage, queue } = await signIn('alice');
 
-		expect(ids(queue.current)).toEqual(['a1', 'shared', 'guest']);
+		expect(ids(queue.current)).toEqual(['a1', 'shared']);
 		expect(queue.current.find(entry => entry.id === 'shared')?.amount).toBe(12);
-		expect(ids(await storedOutbox('alice'))).toEqual(['a1', 'shared', 'guest']);
+		expect(ids(await storedOutbox('alice'))).toEqual(['a1', 'shared']);
 		expect(ls.getItem(scoped('alice'))).toBeNull();
 		expect(ls.getItem(UNSCOPED)).toBeNull();
-		expect(ids(storage.getPendingExpenses())).toEqual(['a1', 'shared', 'guest']);
+		expect(ids(storage.getPendingExpenses())).toEqual(['a1', 'shared']);
+	});
+
+	it('clearing the old queue keeps the photos another queue still needs', async () => {
+		ls.setItem(scoped('alice'), JSON.stringify([row('shared')]));
+		const { storage } = await signIn('alice');
+		const photo = new File([new Uint8Array(4)], 'a.jpg', { type: 'image/jpeg' });
+		await storage.savePendingPhotos('cid-shared', [photo]);
+		await storage.savePendingPhotos('cid-guest', [photo]);
+		ls.setItem(UNSCOPED, JSON.stringify([row('shared'), row('guest')]));
+
+		const bob = await signIn('bob');
+
+		await vi.waitFor(async () =>
+			expect(await bob.storage.loadPendingPhotos('cid-guest')).toEqual([])
+		);
+		expect(await bob.storage.loadPendingPhotos('cid-shared')).toHaveLength(1);
+		expect(ls.getItem(UNSCOPED)).toBeNull();
 	});
 
 	it('a tab closed after the copy but before localStorage was cleared loses and repeats nothing', async () => {

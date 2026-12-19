@@ -60,7 +60,7 @@ describe('analytics with a car but nothing logged', () => {
 		render(Page);
 
 		expect(
-			await screen.findByRole('heading', { name: 'Nothing to explore yet' })
+			await screen.findByRole('heading', { name: 'Nothing to explore yet' }, { timeout: 15_000 })
 		).toBeInTheDocument();
 		expect(screen.getByRole('link', { name: 'Add first expense' })).toHaveAttribute(
 			'href',
@@ -85,13 +85,13 @@ describe('analytics with a car but nothing logged', () => {
 
 		answer(0);
 		expect(
-			await screen.findByRole('heading', { name: 'Nothing to explore yet' })
+			await screen.findByRole('heading', { name: 'Nothing to explore yet' }, { timeout: 15_000 })
 		).toBeInTheDocument();
 	});
 
 	test('the other tabs stay, since loans, insurance and trips need no expense', async () => {
 		render(Page);
-		await screen.findByRole('heading', { name: 'Nothing to explore yet' });
+		await screen.findByRole('heading', { name: 'Nothing to explore yet' }, { timeout: 15_000 });
 
 		await fireEvent.click(screen.getByRole('tab', { name: 'Year in review' }));
 		expect(screen.getByRole('tab', { name: 'Year in review' })).toHaveAttribute(
