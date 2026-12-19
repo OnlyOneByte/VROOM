@@ -287,6 +287,7 @@ src/api/settings/__tests__/backup-config-merge.test.ts
 src/api/settings/__tests__/business-mileage-rate.test.ts
 src/api/settings/__tests__/checkin-settings.test.ts
 src/api/settings/__tests__/community-stats-consent.test.ts
+src/api/settings/__tests__/currency-rescale-parity.test.ts
 src/api/settings/__tests__/currency-rescale.test.ts
 src/api/settings/__tests__/currency-unit.test.ts
 src/api/settings/__tests__/currency-write-race.test.ts

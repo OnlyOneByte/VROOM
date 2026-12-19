@@ -1,6 +1,23 @@
-import { and, eq, getTableColumns, inArray, type SQL, sql, type Table } from 'drizzle-orm';
+import {
+  and,
+  type Column,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  type SQL,
+  type SQLWrapper,
+  sql,
+  type Table,
+} from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { insertSelectFields, jsonAddMissingEntries, jsonMergePatch } from '../../db/dialect';
+import {
+  insertSelectFields,
+  jsonAddMissingEntries,
+  jsonMergePatch,
+  rawAll,
+} from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import {
@@ -22,8 +39,8 @@ import {
 import { ConflictError, DatabaseError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES } from '../../types';
 import { minorUnitScale } from '../../utils/money';
-import { nextUpdatedAt } from '../expenses/updated-at';
-import { type BackupTables, MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../sync/backup';
+import { UPDATED_AT_STEP_MS } from '../expenses/updated-at';
+import { MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../sync/backup';
 
 export const DEFAULT_CURRENCY = 'USD';
 
@@ -213,72 +230,107 @@ export class PreferencesRepository {
   }
 }
 
-const OWNED_MONEY_TABLES = {
-  vehicles,
-  expenses,
-  financing: vehicleFinancing,
-  insuranceTerms,
-  insuranceClaims,
-  insuranceTermVehicles,
-  insuranceCoverages,
-  insuranceTermDiscounts,
-  reminders,
-} as const;
+const sqlInt = (value: number): SQL => sql.raw(String(Math.trunc(value)));
 
-const rowKey = (table: Table, row: Record<string, unknown>): SQL | undefined =>
-  table === insuranceTermVehicles
-    ? and(
-        eq(insuranceTermVehicles.termId, String(row.termId)),
-        eq(insuranceTermVehicles.vehicleId, String(row.vehicleId))
-      )
-    : eq((table as typeof expenses).id, String(row.id));
+function rescaledMoney(value: SQLWrapper, from: number, to: number): SQL {
+  const [twiceTo, half, twiceFrom] = [sqlInt(2 * to), sqlInt(from), sqlInt(2 * from)];
+  return sql`case when ${value} < 0 then -((-(${value}) * ${twiceTo} + ${half}) / ${twiceFrom}) else (${value} * ${twiceTo} + ${half}) / ${twiceFrom} end`;
+}
 
-async function ownedMoneyRows(tx: AsyncHandle, userId: string): Promise<BackupTables> {
-  const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
-  const vehicleIds = ids(
-    await tx.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, userId))
+function moneyColumns(table: Table, except: Column[] = []): [string, Column][] {
+  return Object.entries(getTableColumns(table)).filter(
+    ([name, column]) => MONEY_CENTS_FIELDS.has(name) && !except.includes(column)
   );
-  const policyIds = ids(
-    await tx
-      .select({ id: insurancePolicies.id })
-      .from(insurancePolicies)
-      .where(eq(insurancePolicies.userId, userId))
+}
+
+function rescaledSet(table: Table, from: number, to: number): Record<string, SQL> {
+  return Object.fromEntries(
+    moneyColumns(table).map(([name, column]) => [name, rescaledMoney(column, from, to)])
   );
-  const termIds = ids(
-    await tx
-      .select({ id: insuranceTerms.id })
-      .from(insuranceTerms)
-      .where(inArray(insuranceTerms.policyId, policyIds))
+}
+
+function rescaledAssignments(table: Table, from: number, to: number, except: Column): SQL[] {
+  return moneyColumns(table, [except]).map(
+    ([, column]) => sql`${sql.identifier(column.name)} = ${rescaledMoney(column, from, to)}`
   );
-  return {
-    insuranceTermVehicles: await tx
-      .select()
-      .from(insuranceTermVehicles)
-      .where(inArray(insuranceTermVehicles.termId, termIds)),
-    insuranceCoverages: await tx
-      .select()
-      .from(insuranceCoverages)
-      .where(inArray(insuranceCoverages.termId, termIds)),
-    insuranceTermDiscounts: await tx
-      .select()
-      .from(insuranceTermDiscounts)
-      .where(inArray(insuranceTermDiscounts.termId, termIds)),
-    vehicles: await tx.select().from(vehicles).where(eq(vehicles.userId, userId)),
-    expenses: await tx.select().from(expenses).where(eq(expenses.userId, userId)),
-    financing: await tx
-      .select()
-      .from(vehicleFinancing)
-      .where(inArray(vehicleFinancing.vehicleId, vehicleIds)),
-    insuranceTerms: await tx
-      .select()
-      .from(insuranceTerms)
-      .where(inArray(insuranceTerms.policyId, policyIds)),
-    insuranceClaims: await tx
-      .select()
-      .from(insuranceClaims)
-      .where(inArray(insuranceClaims.policyId, policyIds)),
-    reminders: await tx.select().from(reminders).where(eq(reminders.userId, userId)),
+}
+
+function sharesOfTotal(source: SQL, from: number, to: number): SQL {
+  const [scaleTo, scaleFrom] = [sqlInt(to), sqlInt(from)];
+  const floored = sql`(part * ${scaleTo} - remainder) / ${scaleFrom}`;
+  const top = sql`case when share_rank <= ${rescaledMoney(sql`total`, from, to)} - floored_sum then 1 else 0 end`;
+  return sql`select grp, ord, case when total is null then ${rescaledMoney(sql`part`, from, to)} else floored + ${top} end as amount
+    from (select grp, ord, part, total, ${floored} as floored,
+      row_number() over (partition by grp order by remainder desc, ord) as share_rank,
+      cast(sum(${floored}) over (partition by grp) as bigint) as floored_sum
+      from (select grp, ord, part, total, ((part * ${scaleTo}) % ${scaleFrom} + ${scaleFrom}) % ${scaleFrom} as remainder
+        from (${source}) as source) as remainders) as shares`;
+}
+
+async function rescaleExpenses(tx: AsyncHandle, userId: string, from: number, to: number) {
+  const now = Math.floor(Date.now() / 1000);
+  const step = sqlInt(UPDATED_AT_STEP_MS / 1000);
+  const bumped = sql`${expenses.updatedAt} + ${step}`;
+  const legs = sql`select ${expenses.groupId} as grp, ${expenses.id} as ord, ${expenses.expenseAmount} as part,
+    case when ${expenses.groupId} is null then null else max(${expenses.groupTotal}) over (partition by ${expenses.groupId}) end as total
+    from ${expenses} where ${expenses.userId} = ${userId}`;
+  const assignments = [
+    sql`${sql.identifier(expenses.expenseAmount.name)} = shares.amount`,
+    ...rescaledAssignments(expenses, from, to, expenses.expenseAmount),
+    sql`${sql.identifier(expenses.updatedAt.name)} = case when ${bumped} > ${sqlInt(now)} then ${bumped} else ${sqlInt(now)} end`,
+  ];
+  await rawAll(
+    tx,
+    sql`update ${expenses} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${expenses.id} = shares.ord`
+  );
+}
+
+async function rescalePremiumShares(tx: AsyncHandle, owned: SQL, from: number, to: number) {
+  const shares = insuranceTermVehicles;
+  const legs = sql`select ${shares.termId} as grp, ${shares.vehicleId} as ord, ${shares.premiumAmount} as part,
+    cast(sum(${shares.premiumAmount}) over (partition by ${shares.termId}) as bigint) as total
+    from ${shares} where ${shares.premiumAmount} is not null and ${owned}`;
+  const assignments = [
+    sql`${sql.identifier(shares.premiumAmount.name)} = shares.amount`,
+    ...rescaledAssignments(shares, from, to, shares.premiumAmount),
+  ];
+  await rawAll(
+    tx,
+    sql`update ${shares} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${shares.termId} = shares.grp and ${shares.vehicleId} = shares.ord`
+  );
+}
+
+async function rescaleReminders(tx: AsyncHandle, userId: string, from: number, to: number) {
+  const owned = eq(reminders.userId, userId);
+  const splits = await tx
+    .select({
+      id: reminders.id,
+      expenseAmount: reminders.expenseAmount,
+      expenseSplitConfig: reminders.expenseSplitConfig,
+    })
+    .from(reminders)
+    .where(and(owned, isNotNull(reminders.expenseSplitConfig)));
+  const rescaled =
+    rescaleMoneyTables({ reminders: splits }, from, to, { reminders }).reminders ?? [];
+  const changed = rescaled.filter(
+    (row, i) => row.expenseSplitConfig !== splits[i]?.expenseSplitConfig
+  );
+  const config = (value: unknown) => {
+    const param = sql.param(value, reminders.expenseSplitConfig);
+    return ACTIVE_DIALECT === 'pg' ? sql`cast(${param} as jsonb)` : param;
   };
+  const splitConfig = changed.length
+    ? {
+        expenseSplitConfig: sql`case ${reminders.id} ${sql.join(
+          changed.map((row) => sql`when ${String(row.id)} then ${config(row.expenseSplitConfig)}`),
+          sql` `
+        )} else ${reminders.expenseSplitConfig} end`,
+      }
+    : {};
+  await tx
+    .update(reminders)
+    .set({ ...rescaledSet(reminders, from, to), ...splitConfig })
+    .where(owned);
 }
 
 async function rescaleOwnedMoney(
@@ -287,25 +339,40 @@ async function rescaleOwnedMoney(
   from: number,
   to: number
 ): Promise<void> {
-  const rescaled = rescaleMoneyTables(
-    await ownedMoneyRows(tx, userId),
-    from,
-    to,
-    OWNED_MONEY_TABLES
-  );
-  for (const [key, table] of Object.entries(OWNED_MONEY_TABLES)) {
-    const columns = Object.keys(getTableColumns(table)).filter(
-      (name) => MONEY_CENTS_FIELDS.has(name) || name === 'expenseSplitConfig'
-    );
-    for (const row of rescaled[key] ?? []) {
-      const stamp = row.updatedAt instanceof Date ? row.updatedAt : null;
-      const set = {
-        ...Object.fromEntries(columns.map((name) => [name, row[name]])),
-        ...(table === expenses && { updatedAt: nextUpdatedAt([stamp]) }),
-      };
-      await tx.update(table).set(set).where(rowKey(table, row));
-    }
+  const ownedVehicles = tx
+    .select({ id: vehicles.id })
+    .from(vehicles)
+    .where(eq(vehicles.userId, userId));
+  const ownedPolicies = tx
+    .select({ id: insurancePolicies.id })
+    .from(insurancePolicies)
+    .where(eq(insurancePolicies.userId, userId));
+  const ownedTerms = tx
+    .select({ id: insuranceTerms.id })
+    .from(insuranceTerms)
+    .where(inArray(insuranceTerms.policyId, ownedPolicies));
+  const plain: [Table, SQL | undefined][] = [
+    [vehicles, eq(vehicles.userId, userId)],
+    [vehicleFinancing, inArray(vehicleFinancing.vehicleId, ownedVehicles)],
+    [insuranceTerms, inArray(insuranceTerms.policyId, ownedPolicies)],
+    [insuranceClaims, inArray(insuranceClaims.policyId, ownedPolicies)],
+    [insuranceCoverages, inArray(insuranceCoverages.termId, ownedTerms)],
+    [insuranceTermDiscounts, inArray(insuranceTermDiscounts.termId, ownedTerms)],
+  ];
+  for (const [table, owned] of plain) {
+    await tx
+      .update(table)
+      .set(rescaledSet(table, from, to))
+      .where(owned);
   }
+  await rescaleExpenses(tx, userId, from, to);
+  await rescalePremiumShares(
+    tx,
+    inArray(insuranceTermVehicles.termId, ownedTerms) as SQL,
+    from,
+    to
+  );
+  await rescaleReminders(tx, userId, from, to);
 }
 
 export function updatePreferencesWithCurrency(

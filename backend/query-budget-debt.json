@@ -64,6 +64,10 @@
       "issue": "#3318",
       "postgres": 16
     },
+    "PUT /api/v1/settings (currency change)": {
+      "issue": "#3338",
+      "postgres": 16
+    },
     "PUT /api/v1/trips/:id": {
       "issue": "#3319",
       "postgres": 8
