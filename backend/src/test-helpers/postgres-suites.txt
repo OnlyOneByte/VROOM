@@ -157,6 +157,7 @@ src/api/insurance/__tests__/insurance-term-rules.test.ts
 src/api/insurance/__tests__/policy-delete-cascade.test.ts
 src/api/insurance/__tests__/shared-insurance-read.test.ts
 src/api/insurance/__tests__/structured-fields-hidden.test.ts
+src/api/insurance/__tests__/structured-sync.test.ts
 src/api/insurance/__tests__/term-delete-photos.test.ts
 src/api/insurance/__tests__/term-delete-wrong-policy.test.ts
 src/api/insurance/__tests__/term-expense-lifecycle.test.ts
@@ -428,6 +429,7 @@ src/db/__tests__/caught-statement-failure.test.ts
 src/db/__tests__/database-startup.test.ts
 src/db/__tests__/migration-0044.test.ts
 src/db/__tests__/migration-0060.test.ts
+src/db/__tests__/migration-0063.test.ts
 src/db/__tests__/postgres-move-smoke.test.ts
 src/middleware/__tests__/activity-sheets-only-sync.test.ts
 src/middleware/__tests__/auth-session-reuse.test.ts
