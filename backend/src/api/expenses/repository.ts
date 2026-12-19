@@ -613,13 +613,12 @@ async function storedImportKeys(
   return stored;
 }
 
-// Each upgrade binds its two keys in the CASE plus one in the IN list.
-export const IMPORT_UPGRADES_PER_UPDATE = rowsPerInsert(3);
+const BIND_PARAMS_PER_UPGRADE = 3;
+export const IMPORT_UPGRADES_PER_UPDATE = rowsPerInsert(BIND_PARAMS_PER_UPGRADE);
 
-// One UPDATE renames its rows all at once, so an upgrade that takes a key another upgrade in
-// the same statement frees would hit the unique index. Keep plan order and start a new
-// statement whenever an upgrade touches a key the current one already names.
-function upgradeBatches(upgrades: readonly LegacyKeyUpgrade[]): LegacyKeyUpgrade[][] {
+function upgradeBatchesWithoutKeyChains(
+  upgrades: readonly LegacyKeyUpgrade[]
+): LegacyKeyUpgrade[][] {
   const batches: LegacyKeyUpgrade[][] = [];
   let batch: LegacyKeyUpgrade[] = [];
   let keys = new Set<string>();
@@ -939,7 +938,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     try {
       const plan = planImport(rows, userId, await storedImportKeys(this.db, userId, rows));
       const batches = chunk(plan.inserts, IMPORT_ROWS_PER_INSERT);
-      const upgrades = upgradeBatches(plan.upgrades);
+      const upgrades = upgradeBatchesWithoutKeyChains(plan.upgrades);
       const write = async (db: AsyncHandle) => {
         for (const batch of upgrades) await upgradeLegacyKeys(db, userId, batch);
         let imported = 0;
@@ -947,9 +946,6 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
           imported += await insertImportBatch(db, batch, userId, currency);
         return { imported, duplicates: rows.length - imported };
       };
-      // One statement is atomic without a transaction. The key read above is outside it, so
-      // two concurrent imports of one file can both insert a row whose stored copy only
-      // matches an alias key; ON CONFLICT still dedupes rows sharing a clientId.
       if (batches.length <= 1 && upgrades.length === 0) return await write(this.db);
       return await this.db.transaction((tx) => write(tx));
     } catch (error) {
