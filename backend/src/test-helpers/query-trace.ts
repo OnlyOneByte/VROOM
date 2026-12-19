@@ -102,11 +102,13 @@ export async function traceRequest(
     .filter(([, n]) => n > 1)
     .map(([text, n]) => ({ sql: text, times: n }))
     .sort((a, b) => b.times - a.times);
+  const ridersBefore = live.riders.filter((index) => index < responsePath).length;
+  const ridersAfter = live.riders.length - ridersBefore;
   return {
     status: result,
     statements: sql.filter((text) => !isControl(text)).length,
-    roundTrips: sql.length,
-    detached: all.length - sql.length,
+    roundTrips: sql.length - ridersBefore,
+    detached: all.length - sql.length - ridersAfter,
     repeated,
     sql,
     detachedSql: all.slice(responsePath),
