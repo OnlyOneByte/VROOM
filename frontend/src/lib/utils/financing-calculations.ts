@@ -1,12 +1,20 @@
 import type {
 	DerivedPaymentEntry,
 	Expense,
-	InterestMethod,
 	PaymentScheduleEntry,
 	VehicleFinancing
 } from '#lib/types/index.ts';
 import { dateOnlyToISO, fromMinor, toMinor } from './formatters';
 import { memoizeMulti } from './memoize';
+import {
+	addMonthsClamped,
+	civilDay,
+	dayNumber,
+	DAYS_PER_YEAR,
+	MS_PER_DAY,
+	type CivilDay
+} from './financing-days';
+import { loanPayment } from './loan-payments';
 
 export interface AmortizationEntry {
 	paymentNumber: number;
@@ -18,17 +26,6 @@ export interface AmortizationEntry {
 	isPaid: boolean;
 }
 
-interface LeaseMetrics {
-	monthsRemaining: number;
-	daysRemaining: number;
-	mileageUsed: number;
-	mileageRemaining: number;
-	projectedFinalMileage: number;
-	projectedExcessMiles: number;
-	projectedExcessFee: number;
-	isOverMileage: boolean;
-}
-
 export interface ExtraPaymentImpact {
 	extraPaymentAmount: number;
 	newPayoffDate: Date;
@@ -38,16 +35,6 @@ export interface ExtraPaymentImpact {
 }
 
 const DEV = import.meta.env.DEV;
-
-function addMonthsClamped(date: Date, months: number): Date {
-	const result = new Date(date);
-	const targetDay = result.getDate();
-	result.setMonth(result.getMonth() + months);
-	if (result.getDate() !== targetDay) {
-		result.setDate(0);
-	}
-	return result;
-}
 
 function calculateAmortizationScheduleImpl(
 	financing: VehicleFinancing,
@@ -460,102 +447,17 @@ function dailyExtraPaymentImpact(
 export const calculateExtraPaymentImpact = memoizeMulti(calculateExtraPaymentImpactImpl);
 
 export { resolveCurrentOdometer } from './current-odometer';
-
-export function leaseTotalMileageAllowance(financing: VehicleFinancing): number {
-	const leaseYears = financing.termMonths > 0 ? financing.termMonths / 12 : 1;
-	return (financing.mileageLimit || 0) * leaseYears;
-}
-
-export function calculateLeaseOverage(
-	financing: VehicleFinancing,
-	mileageUsed: number
-): { excessMiles: number; overageCost: number } {
-	if (financing.financingType !== 'lease' || !financing.mileageLimit) {
-		return { excessMiles: 0, overageCost: 0 };
-	}
-	const excessMiles = Math.max(0, mileageUsed - leaseTotalMileageAllowance(financing));
-	return { excessMiles, overageCost: excessMiles * (financing.excessMileageFee ?? 0) };
-}
-
-export function calculateLeaseMetrics(
-	financing: VehicleFinancing,
-	currentMileage: number | null,
-	initialMileage: number | null
-): LeaseMetrics | null {
-	try {
-		if (!financing) {
-			if (DEV) console.warn('calculateLeaseMetrics: financing is null or undefined');
-			return null;
-		}
-
-		if (financing.financingType !== 'lease') {
-			return null;
-		}
-
-		if (!financing.startDate) {
-			if (DEV) console.warn('calculateLeaseMetrics: missing startDate');
-			return null;
-		}
-
-		const startDate = new Date(financing.startDate);
-
-		if (isNaN(startDate.getTime())) {
-			if (DEV) console.warn('calculateLeaseMetrics: invalid startDate');
-			return null;
-		}
-
-		const endDate = financing.endDate
-			? new Date(financing.endDate)
-			: addMonthsClamped(startDate, financing.termMonths);
-
-		if (isNaN(endDate.getTime())) {
-			if (DEV) console.warn('calculateLeaseMetrics: invalid endDate');
-			return null;
-		}
-
-		const now = new Date();
-
-		const totalDays = Math.floor((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
-		const daysElapsed = Math.floor((now.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
-		const daysRemaining = Math.max(0, totalDays - daysElapsed);
-		const monthsRemaining = Math.max(0, Math.ceil(daysRemaining / 30));
-
-		const totalMileageAllowance = leaseTotalMileageAllowance(financing);
-
-		let mileageUsed = 0;
-		let mileageRemaining = totalMileageAllowance;
-		let projectedFinalMileage = currentMileage || 0;
-		let projectedExcessMiles = 0;
-		let projectedExcessFee = 0;
-		let isOverMileage = false;
-
-		const startMileage = initialMileage ?? 0;
-		if (currentMileage !== null && financing.mileageLimit) {
-			mileageUsed = Math.max(0, currentMileage - startMileage);
-			const milesPerDay = daysElapsed > 0 ? mileageUsed / daysElapsed : 0;
-			projectedFinalMileage = currentMileage + milesPerDay * daysRemaining;
-			const projectedDrivenMiles = Math.max(0, projectedFinalMileage - startMileage);
-			projectedExcessMiles = Math.max(0, projectedDrivenMiles - totalMileageAllowance);
-			projectedExcessFee = projectedExcessMiles * (financing.excessMileageFee || 0);
-			isOverMileage = projectedExcessMiles > 0;
-			mileageRemaining = Math.max(0, totalMileageAllowance - mileageUsed);
-		}
-
-		return {
-			monthsRemaining,
-			daysRemaining,
-			mileageUsed,
-			mileageRemaining,
-			projectedFinalMileage,
-			projectedExcessMiles,
-			projectedExcessFee,
-			isOverMileage
-		};
-	} catch (error) {
-		if (DEV) console.error('Error calculating lease metrics:', error);
-		return null;
-	}
-}
+export {
+	annuityPayment,
+	dailySimplePayment,
+	loanPayment,
+	type LoanPaymentTerms
+} from './loan-payments';
+export {
+	calculateLeaseMetrics,
+	calculateLeaseOverage,
+	leaseTotalMileageAllowance
+} from './lease-calculations';
 
 export function formatPaymentFrequency(frequency: string): string {
 	const frequencyMap: Record<string, string> = {
@@ -597,88 +499,6 @@ export function calculateMinimumPayment(
 		firstPaymentDate: financing.firstPaymentDate,
 		currency
 	});
-}
-
-export interface LoanPaymentTerms {
-	principal: number;
-	apr: number;
-	termMonths: number;
-	interestMethod?: InterestMethod;
-	startDate?: string;
-	firstPaymentDate?: string | null;
-	currency?: string;
-}
-
-export function loanPayment(terms: LoanPaymentTerms): number {
-	const start = terms.startDate ? civilDay(terms.startDate) : null;
-	const firstDue = terms.firstPaymentDate ? civilDay(terms.firstPaymentDate) : null;
-	if (terms.interestMethod === 'daily_simple' && start !== null && firstDue !== null) {
-		const exact = dailySimplePayment(terms.principal, terms.apr, terms.termMonths, start, firstDue);
-		return fromMinor(
-			Math.ceil(exact * toMinor(1, terms.currency) - ROUNDING_TOLERANCE),
-			terms.currency
-		);
-	}
-	const payment = annuityPayment(terms.principal, terms.apr, terms.termMonths);
-	return fromMinor(toMinor(payment, terms.currency), terms.currency);
-}
-
-const DAYS_PER_YEAR = 365;
-const PAYMENT_SEARCH_STEPS = 100;
-const ROUNDING_TOLERANCE = 1e-6;
-
-interface CivilDay {
-	year: number;
-	month: number;
-	day: number;
-}
-
-function civilDay(value: string | Date): CivilDay {
-	const bare = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
-	if (bare) return { year: Number(bare[1]), month: Number(bare[2]) - 1, day: Number(bare[3]) };
-	const date = new Date(value);
-	return { year: date.getFullYear(), month: date.getMonth(), day: date.getDate() };
-}
-
-function dayNumber({ year, month, day }: CivilDay): number {
-	return Date.UTC(year, month, day) / MS_PER_DAY;
-}
-
-function monthsAfter({ year, month, day }: CivilDay, months: number): number {
-	const lastDay = new Date(Date.UTC(year, month + months + 1, 0)).getUTCDate();
-	return Date.UTC(year, month + months, Math.min(day, lastDay)) / MS_PER_DAY;
-}
-
-export function dailySimplePayment(
-	principal: number,
-	apr: number,
-	termMonths: number,
-	startDate: CivilDay,
-	firstPaymentDate: CivilDay
-): number {
-	const dailyRate = apr / 100 / DAYS_PER_YEAR;
-	const start = dayNumber(startDate);
-	const dueDays = Array.from({ length: termMonths }, (_, k) => monthsAfter(firstPaymentDate, k));
-	const balanceAfter = (payment: number) => {
-		let owed = principal;
-		let unpaid = 0;
-		let previous = start;
-		for (const due of dueDays) {
-			const interest = unpaid + owed * dailyRate * Math.max(0, due - previous);
-			unpaid = Math.max(0, interest - payment);
-			owed -= Math.max(0, payment - interest);
-			previous = Math.max(previous, due);
-		}
-		return owed + unpaid;
-	};
-	let low = 0;
-	let high = principal * (1 + dailyRate * DAYS_PER_YEAR) * 2;
-	for (let step = 0; step < PAYMENT_SEARCH_STEPS; step++) {
-		const mid = (low + high) / 2;
-		if (balanceAfter(mid) > 0) low = mid;
-		else high = mid;
-	}
-	return high;
 }
 
 export function payoffToday(
@@ -816,15 +636,6 @@ export function loanTimeline(
 		payoffDate: rows.at(-1)?.date ?? null
 	};
 }
-
-export function annuityPayment(principal: number, apr: number, termMonths: number): number {
-	const monthlyRate = apr / 100 / 12;
-	if (monthlyRate === 0) return principal / termMonths;
-	const factor = Math.pow(1 + monthlyRate, termMonths);
-	return (principal * (monthlyRate * factor)) / (factor - 1);
-}
-
-const MS_PER_DAY = 86_400_000;
 
 export function paymentEntriesFromSchedule(
 	schedule: PaymentScheduleEntry[],
