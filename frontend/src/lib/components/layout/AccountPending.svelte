@@ -10,6 +10,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { routes } from '#lib/routes.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	let signingOut = $state(false);
 
@@ -17,9 +18,9 @@
 		if (authStore.recheckingSession) return;
 		await authStore.recheckSession();
 		if (authStore.sessionUnverified) {
-			appStore.showError("Couldn't check with the server. Try again in a moment.");
+			appStore.showError(m.pending_check_failed());
 		} else if (authStore.user?.pendingApproval) {
-			appStore.showInfo('Still waiting for an admin.');
+			appStore.showInfo(m.pending_still_waiting());
 		}
 	}
 
@@ -29,7 +30,7 @@
 			await authStore.logout();
 			await goto(resolve(routes.auth));
 		} catch (e) {
-			appStore.showError(`Couldn't sign out. ${userFacingErrorMessage(e)}`);
+			appStore.showError(`${m.sign_out_failed()}. ${userFacingErrorMessage(e)}`);
 		} finally {
 			signingOut = false;
 		}
@@ -37,7 +38,7 @@
 </script>
 
 <svelte:head>
-	<title>Waiting for approval - VROOM Car Tracker</title>
+	<title>{m.pending_page_title()}</title>
 </svelte:head>
 
 <div class="flex min-h-screen items-center justify-center p-4">
@@ -46,13 +47,13 @@
 		<Card.Root>
 			<Card.Content class="space-y-5 pt-6">
 				<Hourglass class="h-8 w-8 text-muted-foreground" />
-				<PageHeader title="Waiting for approval">
+				<PageHeader title={m.pending_title()}>
 					{#snippet description()}
-						An admin of this server needs to approve
+						{m.pending_body_start()}
 						<span class="font-medium text-foreground">
-							{authStore.user?.email ?? 'your account'}
+							{authStore.user?.email ?? m.pending_your_account()}
 						</span>
-						before you can use VROOM. Check back after they do.
+						{m.pending_body_end()}
 					{/snippet}
 				</PageHeader>
 				<div class="flex flex-col gap-2 sm:flex-row">
@@ -62,11 +63,11 @@
 						aria-busy={authStore.recheckingSession}
 					>
 						{#if authStore.recheckingSession}<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />{/if}
-						Check again
+						{m.pending_check_again()}
 					</Button>
 					<Button variant="outline" class="h-10" onclick={signOut} disabled={signingOut}>
 						{#if signingOut}<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />{/if}
-						Sign out
+						{m.sign_out()}
 					</Button>
 				</div>
 			</Card.Content>
