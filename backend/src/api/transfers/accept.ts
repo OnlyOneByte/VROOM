@@ -43,7 +43,9 @@ const flag = (condition: SQL) => sql`case when ${condition} then 1 else 0 end`;
 const ids = (value: unknown) => (typeof value === 'string' && value ? value.split(',') : []);
 
 function listOf(value: SQL): SQL {
-  return ACTIVE_DIALECT === 'pg' ? sql`string_agg(${value}, ',')` : sql`group_concat(${value}, ',')`;
+  return ACTIVE_DIALECT === 'pg'
+    ? sql`string_agg(${value}, ',')`
+    : sql`group_concat(${value}, ',')`;
 }
 
 function notMovableYet(car: SQL | string): SQL {
@@ -267,8 +269,9 @@ async function runMove(db: AsyncHandle, m: Move): Promise<void> {
   }
   await db.transaction(async (tx) => {
     const accepted = await rawAll(tx, sql`${acceptOffer(m)} returning id`);
-    const moved = accepted.length === 1 && (await rawAll(tx, sql`${moveCar(m, sql`1 = 1`)} returning id`));
-    if (!moved || moved.length !== 1) throw new ConflictError(CHANGED);
+    if (accepted.length !== 1) throw new ConflictError(CHANGED);
+    const moved = await rawAll(tx, sql`${moveCar(m, sql`1 = 1`)} returning id`);
+    if (moved.length !== 1) throw new ConflictError(CHANGED);
     for (const write of gatedWrites(m, sql`1 = 1`)) await rawAll(tx, write);
   });
 }
@@ -299,7 +302,11 @@ export async function acceptTransfer(
     noticeId: createId(),
   };
   await runMove(db, move);
-  const accepted: VehicleTransfer = { ...transfer, status: 'accepted', decidedAt: now };
+  const accepted: VehicleTransfer = {
+    ...transfer,
+    status: 'accepted',
+    decidedAt: now,
+  };
   return {
     transfer: accepted,
     push: sharePush(
