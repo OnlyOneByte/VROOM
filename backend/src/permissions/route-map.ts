@@ -153,6 +153,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
 
   'POST /api/v1/receipts/parse': 'account.assistant.use',
   'POST /api/v1/assistant/chat': 'account.assistant.use',
+  'GET /api/v1/assistant/server-ai': 'account.assistant.use',
 
   'GET /api/v1/settings': 'account.settings.read',
   'PUT /api/v1/settings': 'account.settings.write',
@@ -231,6 +232,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'POST /api/v1/transfers': 'vehicle.transfer',
   'DELETE /api/v1/transfers/:id': 'account.share.manage',
   'POST /api/v1/transfers/:id/decline': 'account.share.manage',
+  'POST /api/v1/transfers/:id/accept': 'account.share.manage',
 
   'GET /api/v1/vehicles/:id/people': 'vehicle.share.read',
   'GET /api/v1/roles': 'account.roles.manage',
@@ -260,6 +262,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'GET /api/v1/admin/server-settings': 'server.settings.read',
   'PUT /api/v1/admin/server-settings': 'server.settings.write',
   'PUT /api/v1/admin/server-settings/private-network': 'server.settings.write',
+  'PUT /api/v1/admin/server-settings/ai': 'server.settings.write',
   'POST /api/v1/admin/users/:id/disable': 'server.users.manage',
   'POST /api/v1/admin/users/:id/enable': 'server.users.manage',
   'POST /api/v1/admin/users/:id/sessions/end': 'server.users.manage',

@@ -137,6 +137,7 @@ function transitionShare(
 async function recordInvite(
   tx: AsyncTransaction,
   share: VehicleShare,
+  ownerId: string,
   pushes: PendingPush[]
 ): Promise<void> {
   if (!share.sharedWithId) return;
@@ -145,7 +146,7 @@ async function recordInvite(
       userId: share.sharedWithId,
       vehicleId: share.vehicleId,
       kind: 'invited',
-      personId: share.ownerId,
+      personId: ownerId,
       level: share.level,
     })
   );
@@ -161,7 +162,7 @@ function renewInvite(
     id,
     ['pending'],
     { ...change, expiresAt: inviteExpiry() },
-    { check, afterwards: (tx, _before, after) => recordInvite(tx, after, pushes) }
+    { check, afterwards: (tx, _before, after) => recordInvite(tx, after, change.ownerId, pushes) }
   );
 }
 
@@ -170,7 +171,7 @@ function createInvite(values: NewVehicleShare, pushes: PendingPush[]): Promise<V
   return appContext().asyncDb.transaction(async (tx) => {
     const [row] = await tx.insert(vehicleShares).values(values).returning();
     if (!row) throw new Error('Invitation insert returned no row');
-    await recordInvite(tx, row, pushes);
+    await recordInvite(tx, row, values.ownerId, pushes);
     return row;
   });
 }
@@ -377,7 +378,7 @@ routes.post(
 
     const response: ApiResponse<GrantedShare> = {
       success: true,
-      data: withoutShareOwner(c, toOwnerView(created)),
+      data: withoutShareOwner(c, toOwnerView(created), vehicle.userId),
       message: 'Invitation sent. They will see it when they sign in to VROOM with that email.',
     };
     return c.json(response, 201);
@@ -388,8 +389,12 @@ function withoutShownBy({ financialsShownBy: _shownBy, ...share }: VehicleShare)
   return share;
 }
 
-function withoutShareOwner<T extends { ownerId: string }>(c: Context, share: T): T {
-  if (share.ownerId === c.get('user').id) return share;
+function withoutShareOwner<T extends { ownerId: string }>(
+  c: Context,
+  share: T,
+  ownerId: string | null
+): T {
+  if (ownerId !== null && ownerId === c.get('user').id) return share;
   const { ownerId: _ownerId, ...rest } = share;
   return rest as T;
 }
@@ -447,7 +452,7 @@ routes.get(
     const listed = await withFinancialsAll(shares);
     return c.json({
       success: true,
-      data: listed.map(({ invitedEmail: _invited, ...s }) => withoutShareOwner(c, s)),
+      data: listed.map(({ invitedEmail: _invited, ...s }) => withoutShareOwner(c, s, ownerId)),
     });
   }
 );
@@ -515,7 +520,7 @@ routes.put(
     sendPushes(pushes);
     return c.json({
       success: true,
-      data: withoutShareOwner(c, await withFinancials(toOwnerView(updated))),
+      data: withoutShareOwner(c, await withFinancials(toOwnerView(updated)), ownerId),
       message: 'Share level updated',
     });
   }
@@ -675,7 +680,7 @@ routes.post(
     sendPushes(pushes);
     return c.json({
       success: true,
-      data: withoutShareOwner(c, toOwnerView(renewed)),
+      data: withoutShareOwner(c, toOwnerView(renewed), ownerId),
       message: 'Invitation sent again',
     });
   }
@@ -707,7 +712,7 @@ routes.get('/received', authorize(ownAccount), async (c) => {
   const shares = await repos().vehicleShares.findReceivedByUser(user.id);
   const response: ApiResponse<ReceivedShare[]> = {
     success: true,
-    data: shares.map((share) => withoutShareOwner(c, share)),
+    data: shares.map((share) => withoutShareOwner(c, share, null)),
     message: `Found ${shares.length} share${shares.length !== 1 ? 's' : ''}`,
   };
   return c.json(response);
@@ -743,7 +748,8 @@ routes.post(
           if (isExpiredInvite(before)) throw expired;
         },
         afterwards: async (tx, before, row) => {
-          const ownerId = (await vehicleOwnerId(tx, row.vehicleId)) ?? row.ownerId;
+          const ownerId = await vehicleOwnerId(tx, row.vehicleId);
+          if (!ownerId) throw new NotFoundError('Share');
           await endVehicleMembership(tx, row.vehicleId, user.id);
           await grantShareRole(tx, {
             vehicleId: row.vehicleId,
@@ -779,7 +785,7 @@ routes.post(
     sendPushes(pushes);
     return c.json({
       success: true,
-      data: withoutShareOwner(c, withoutShownBy(updated)),
+      data: withoutShareOwner(c, withoutShownBy(updated), null),
       message: 'Invitation accepted',
     });
   }

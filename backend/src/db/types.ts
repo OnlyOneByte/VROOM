@@ -47,6 +47,7 @@ export const SHARE_NOTIFICATION_KINDS = [
   'transfer_offered',
   'transfer_declined',
   'transfer_cancelled',
+  'transfer_accepted',
 ] as const;
 
 export const TRANSFER_STATUSES = [

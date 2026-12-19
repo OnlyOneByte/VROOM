@@ -1,10 +1,10 @@
-import { eq, getTableColumns, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
-import { auditEvents, serverSettings } from '../../db/schema';
+import { auditEvents, serverSettings, userProviders } from '../../db/schema';
 import { ConflictError, ValidationError } from '../../errors';
 import { extractErrorMessage } from '../../utils/error-handling';
 import {
@@ -54,6 +54,29 @@ function asMode(value: string | null | undefined): CommunityStatsMode | null {
   return value === 'off' || value === 'local' ? value : null;
 }
 
+export const DEFAULT_SERVER_AI_MONTHLY_CAP = 200;
+export const MAX_SERVER_AI_MONTHLY_CAP = 100_000;
+
+export interface ServerAi {
+  llmProviderId: string | null;
+  visionProviderId: string | null;
+  monthlyCap: number;
+}
+
+export type ServerAiChange = Partial<{
+  llmProviderId: string | null;
+  visionProviderId: string | null;
+  monthlyCap: number;
+}>;
+
+const NO_SERVER_AI: ServerAi = {
+  llmProviderId: null,
+  visionProviderId: null,
+  monthlyCap: DEFAULT_SERVER_AI_MONTHLY_CAP,
+};
+
+let storedAi: ServerAi = { ...NO_SERVER_AI };
+
 export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
   const row = await db
     .select({
@@ -62,6 +85,9 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
       privateNetworkAllowlist: serverSettings.privateNetworkAllowlist,
       communityCollectorEnabled: serverSettings.communityCollectorEnabled,
       communityCollectorUrl: serverSettings.communityCollectorUrl,
+      aiLlmProviderId: serverSettings.aiLlmProviderId,
+      aiVisionProviderId: serverSettings.aiVisionProviderId,
+      aiMonthlyCap: serverSettings.aiMonthlyCap,
     })
     .from(serverSettings)
     .where(eq(serverSettings.id, SETTINGS_ROW))
@@ -72,13 +98,100 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
     communityCollectorUrl: row?.communityCollectorUrl ?? null,
     demoGarage: row?.demoGarage ?? null,
   };
+  storedAi = {
+    llmProviderId: row?.aiLlmProviderId ?? null,
+    visionProviderId: row?.aiVisionProviderId ?? null,
+    monthlyCap: row?.aiMonthlyCap ?? DEFAULT_SERVER_AI_MONTHLY_CAP,
+  };
   const allowlist = row?.privateNetworkAllowlist;
   useStoredPrivateAllowlist(typeof allowlist === 'string' ? allowlist.split(',') : null);
 }
 
 export function forgetServerFeaturesForTests(): void {
   stored = { ...NOTHING_STORED };
+  storedAi = { ...NO_SERVER_AI };
   useStoredPrivateAllowlist(null);
+}
+
+export function serverAi(): ServerAi & { allowed: boolean } {
+  return { ...storedAi, allowed: CONFIG.serverAi.allowed };
+}
+
+export function serverAiProviderId(domain: 'llm' | 'vlm'): string | null {
+  if (!CONFIG.serverAi.allowed) return null;
+  return domain === 'llm' ? storedAi.llmProviderId : storedAi.visionProviderId;
+}
+
+async function assertOwnAiProvider(
+  db: AsyncHandle,
+  id: string | null | undefined,
+  domain: 'llm' | 'vlm',
+  actorId: string
+): Promise<void> {
+  if (!id) return;
+  const row = await db
+    .select({ id: userProviders.id })
+    .from(userProviders)
+    .where(
+      and(
+        eq(userProviders.id, id),
+        eq(userProviders.userId, actorId),
+        eq(userProviders.domain, domain),
+        ne(userProviders.status, 'disabled')
+      )
+    )
+    .then(firstRow);
+  if (!row) throw new ValidationError('Pick one of your own AI providers');
+}
+
+function aiChanges(change: ServerAiChange): ServerAiChange {
+  const applied: ServerAiChange = {};
+  for (const key of ['llmProviderId', 'visionProviderId', 'monthlyCap'] as const) {
+    if (change[key] !== undefined && change[key] !== storedAi[key]) {
+      Object.assign(applied, { [key]: change[key] });
+    }
+  }
+  return applied;
+}
+
+export async function saveServerAi(
+  db: AsyncHandle,
+  change: ServerAiChange,
+  actorId: string
+): Promise<ServerAiChange> {
+  if (!CONFIG.serverAi.allowed) {
+    throw new ConflictError('The server AI provider is turned off by SERVER_AI on the server');
+  }
+  await assertOwnAiProvider(db, change.llmProviderId, 'llm', actorId);
+  await assertOwnAiProvider(db, change.visionProviderId, 'vlm', actorId);
+  return oneAtATime(async () => {
+    const applied = aiChanges(change);
+    if (Object.keys(applied).length === 0) return applied;
+    await writeSettingsWithAudit(
+      db,
+      {
+        ...(applied.llmProviderId !== undefined && { aiLlmProviderId: applied.llmProviderId }),
+        ...(applied.visionProviderId !== undefined && {
+          aiVisionProviderId: applied.visionProviderId,
+        }),
+        ...(applied.monthlyCap !== undefined && { aiMonthlyCap: applied.monthlyCap }),
+      },
+      {
+        action: 'server.ai_changed',
+        actorUserId: actorId,
+        targetType: 'server',
+        targetId: null,
+        details: {
+          llm: applied.llmProviderId === undefined ? undefined : applied.llmProviderId !== null,
+          vision:
+            applied.visionProviderId === undefined ? undefined : applied.visionProviderId !== null,
+          monthlyCap: applied.monthlyCap,
+        },
+      }
+    );
+    storedAi = { ...storedAi, ...applied };
+    return applied;
+  });
 }
 
 export interface PrivateNetworkView {

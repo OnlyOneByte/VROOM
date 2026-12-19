@@ -195,4 +195,5 @@ export const communityReleaseMembers = pgTwin(sqlite.communityReleaseMembers);
 export const communityCollector = pgTwin(sqlite.communityCollector);
 export const moneyUnitMigrations = pgTwin(sqlite.moneyUnitMigrations);
 export const serverSettings = pgTwin(sqlite.serverSettings);
+export const serverAiUsage = pgTwin(sqlite.serverAiUsage);
 export const serverInvites = pgTwin(sqlite.serverInvites);
