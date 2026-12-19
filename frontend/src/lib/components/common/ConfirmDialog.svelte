@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import {
 		AlertDialog,
 		AlertDialogAction,
@@ -30,8 +31,8 @@
 		open = $bindable(),
 		title,
 		description,
-		confirmLabel = 'Delete',
-		cancelLabel = 'Cancel',
+		confirmLabel = m.common_delete(),
+		cancelLabel = m.common_cancel(),
 		destructive = true,
 		onConfirm,
 		onCloseAutoFocus,

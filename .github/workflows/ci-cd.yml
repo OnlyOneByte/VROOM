@@ -93,6 +93,22 @@ jobs:
     name: Backend Tests (Postgres)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The row-lock test needs two real connections, so it runs against a Postgres service
+    # container. It is only reachable on the runner's loopback; its password is throwaway.
+    services:
+      postgres:
+        image: postgres:17.6-alpine
+        env:
+          POSTGRES_USER: vroom
+          POSTGRES_DB: vroom
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vroom -d vroom"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     defaults:
       run:
         working-directory: ./backend
@@ -121,6 +137,10 @@ jobs:
         run: bun run test:postgres
       - name: Run the backend suites that already pass on Postgres
         run: bun run test:postgres-suites
+      - name: Run the two-connection row-lock test on a Postgres server
+        env:
+          POSTGRES_LOCK_TEST_URL: postgres://vroom:ci-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/vroom
+        run: bun run test:postgres-locks
 
   postgres-move-smoke:
     # Optional: boots the real backend on SQLite, then on a Postgres service container, and moves

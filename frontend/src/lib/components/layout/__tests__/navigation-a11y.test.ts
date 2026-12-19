@@ -221,7 +221,7 @@ describe('pending badge', () => {
 		offlineExpenseQueue.current = [row({ id: 'pending' })];
 		render(Navigation);
 
-		expect(screen.getByLabelText('1 pending items')).toBeInTheDocument();
+		expect(screen.getByLabelText('1 pending item')).toBeInTheDocument();
 	});
 
 	it('sits in a status region that does not announce every change', () => {

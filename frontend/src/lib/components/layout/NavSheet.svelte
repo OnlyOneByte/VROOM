@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { Sheet, SheetContent, SheetHeader, SheetTitle } from '#lib/components/ui/sheet/index.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	let { open = $bindable(false), children }: { open: boolean; children: Snippet } = $props();
 </script>
@@ -14,7 +15,7 @@
 			<SheetTitle
 				class="font-(family-name:--font-fig) text-[30px] leading-none font-bold uppercase tracking-[0.02em]"
 			>
-				More
+				{m.nav_more()}
 			</SheetTitle>
 		</SheetHeader>
 		{@render children()}

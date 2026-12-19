@@ -7,7 +7,7 @@ import { traceStatements } from '../../../db/statement-count';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { zonedDayWindow } from '../../../utils/time-zone';
-import { assertOdometerInOrder, clearlyInOrder } from '../repository';
+import { assertOdometerInOrderLocked, clearlyInOrder } from '../repository';
 
 type Reading = { id: string; at: number; value: number };
 
@@ -98,7 +98,7 @@ function reference(date: Date, timeZone: string, excludeId?: string) {
 
 async function refusal(mileage: number, date: Date, timeZone: string, excludeId?: string) {
   try {
-    await assertOdometerInOrder(appContext().asyncDb, {
+    await assertOdometerInOrderLocked(appContext().asyncDb, {
       vehicleId: car,
       mileage,
       date,
@@ -163,7 +163,7 @@ describe('odometer neighbours', () => {
 
   test('take one statement', async () => {
     const { live } = await traceStatements(() =>
-      assertOdometerInOrder(appContext().asyncDb, {
+      assertOdometerInOrderLocked(appContext().asyncDb, {
         vehicleId: car,
         mileage: 1100,
         date: new Date(START + 100 * HOUR),

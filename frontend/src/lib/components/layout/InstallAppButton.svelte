@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { ChevronRight, Download } from '@lucide/svelte';
 	import { promptInstall, pwaInstallState } from '#lib/utils/pwa.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
@@ -27,7 +28,7 @@
 		onclick={install}
 	>
 		<Download class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-		<span class="flex-1">Install app</span>
+		<span class="flex-1">{m.nav_install_app()}</span>
 		<ChevronRight class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
 	</button>
 {:else}
@@ -37,6 +38,6 @@
 		onclick={install}
 	>
 		<Download class="h-5 w-5" aria-hidden="true" />
-		Install app
+		{m.nav_install_app()}
 	</button>
 {/if}
