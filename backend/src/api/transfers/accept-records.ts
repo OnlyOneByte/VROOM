@@ -120,11 +120,11 @@ export function sameReminders(p: ReminderPlan, car: string, from: string): SQL {
   const unchanged = p.seen.map(
     (r) => sql` and exists (select 1 from reminders q where q.id = ${r.id} and q.user_id = ${from}
       and coalesce(cast(q.expense_split_config as text), '') = ${r.config ?? ''}
-      and coalesce(q.expense_amount, -1) = ${sql.raw(String(r.amount ?? -1))}
-      and (select count(*) from reminder_vehicles y where y.reminder_id = q.id) = ${sql.raw(String(r.links))})`
+      and coalesce(q.expense_amount, -1) = ${intParam(r.amount ?? -1)}
+      and (select count(*) from reminder_vehicles y where y.reminder_id = q.id) = ${intParam(r.links)})`
   );
   return sql` and not exists (select 1 from reminder_vehicles x join reminders xr on xr.id = x.reminder_id where x.vehicle_id = ${car} and xr.user_id = ${from}${unknown})
-    and (select count(*) from reminders c where c.id in ${current}) = ${sql.raw(String(known.length))}${sql.join(unchanged, sql``)}`;
+    and (select count(*) from reminders c where c.id in ${current}) = ${intParam(known.length)}${sql.join(unchanged, sql``)}`;
 }
 
 const pick = <T>(rows: T[], key: (row: T) => string, value: (row: T) => SQL) =>
@@ -140,7 +140,7 @@ interface Parties {
   now: Date;
 }
 
-const amountParam = (amount: number | null) =>
+const intParam = (amount: number | null) =>
   sql`cast(${sql.param(amount, reminders.expenseAmount)} as integer)`;
 const configParam = (config: SplitConfig | null) =>
   config === null ? sql`null` : sql`${sql.param(config, reminders.expenseSplitConfig)}`;
@@ -154,7 +154,7 @@ export function reminderWrites(p: ReminderPlan, m: Parties, gate: SQL): SQL[] {
     const amount = pick(
       p.moved,
       (r) => r.id,
-      (r) => amountParam(r.amount)
+      (r) => intParam(r.amount)
     );
     writes.push(
       sql`update reminders set user_id = ${to}, created_by = coalesce(created_by, ${from}), client_id = null,
@@ -173,7 +173,7 @@ export function reminderWrites(p: ReminderPlan, m: Parties, gate: SQL): SQL[] {
     const amount = pick(
       p.pruned,
       (r) => r.id,
-      (r) => amountParam(r.amount)
+      (r) => intParam(r.amount)
     );
     writes.push(
       sql`update reminders set expense_split_config = ${config}, expense_amount = ${amount}, updated_at = ${now} where id in (${pruned}) and ${gate}`,
@@ -186,26 +186,35 @@ export function reminderWrites(p: ReminderPlan, m: Parties, gate: SQL): SQL[] {
       sql.raw(`r."${column.name}"`),
     ])
   );
-  for (const { oldId, newId, amount } of p.copies) {
-    writes.push(
-      insertSelect(
-        reminders,
-        {
-          ...copied,
-          id: newId,
-          userId: to,
-          createdBy: sql`coalesce(r.created_by, ${from})`,
-          clientId: null,
-          expenseSplitConfig: sql`null`,
-          expenseAmount: amount,
-          createdAt: m.now,
-          updatedAt: m.now,
-        },
-        sql`from reminders r where r.id = ${oldId} and ${gate}`
-      ),
-      insertSelect(reminderVehicles, { reminderId: newId, vehicleId: car }, sql`where ${gate}`)
-    );
-  }
+  if (p.copies.length === 0) return writes;
+  const copies = sql`(values ${sql.join(
+    p.copies.map(
+      (c) => sql`(cast(${c.oldId} as text), cast(${c.newId} as text), ${intParam(c.amount)})`
+    ),
+    sql`, `
+  )}) c`;
+  writes.push(
+    insertSelect(
+      reminders,
+      {
+        ...copied,
+        id: sql`c.column2`,
+        userId: to,
+        createdBy: sql`coalesce(r.created_by, ${from})`,
+        clientId: null,
+        expenseSplitConfig: sql`null`,
+        expenseAmount: sql`c.column3`,
+        createdAt: m.now,
+        updatedAt: m.now,
+      },
+      sql`from reminders r join ${copies} on c.column1 = r.id where ${gate}`
+    ),
+    insertSelect(
+      reminderVehicles,
+      { reminderId: sql`c.column2`, vehicleId: car },
+      sql`from ${copies} where ${gate}`
+    )
+  );
   return writes;
 }
 

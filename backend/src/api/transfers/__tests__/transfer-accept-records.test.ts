@@ -139,6 +139,28 @@ describe('reminders on the handed-over car', () => {
     ]);
   });
 
+  test('several shared reminders are each copied for this car', async () => {
+    const first = await reminder([car, other]);
+    const second = await reminder([car, other], { name: 'Tyres', expenseAmount: 40 });
+    await accepted();
+    const copies = await rows(
+      'SELECT r.name, r.expense_amount, rv.vehicle_id FROM reminders r JOIN reminder_vehicles rv ON rv.reminder_id = r.id WHERE r.user_id = ? ORDER BY r.name',
+      [member.id]
+    );
+    expect(copies).toEqual([
+      { name: 'Oil change', expense_amount: 10000, vehicle_id: car },
+      { name: 'Tyres', expense_amount: 4000, vehicle_id: car },
+    ]);
+    expect(
+      await rows('SELECT reminder_id FROM reminder_vehicles WHERE reminder_id IN (?, ?)', [
+        first,
+        second,
+      ])
+    ).toHaveLength(2);
+    await restores(member.id);
+    await restores(ctx.user.id);
+  });
+
   test('a shared reminder can just let go of this car', async () => {
     const third = await seedVehicle(ctx, { nickname: 'Third' });
     const id = await reminder([car, other, third], {
