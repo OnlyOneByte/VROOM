@@ -385,6 +385,7 @@
 		const run = ++refreshes;
 		const id = vehicleId!;
 		syncedWhileLoading = false;
+		todayReading = null;
 		isLoading = true;
 		loadError = null;
 		try {

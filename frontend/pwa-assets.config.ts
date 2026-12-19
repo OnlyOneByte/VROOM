@@ -6,10 +6,12 @@ export default defineConfig({
 	},
 	preset: {
 		...minimal2023Preset,
+		maskable: { sizes: [] },
+		apple: { sizes: [] },
 		favicon: {
 			sizes: [48],
 			resizeOptions: { background: 'transparent' }
 		}
 	},
-	images: ['static/favicon.svg']
+	images: ['static/app-icon.svg']
 });

@@ -59,12 +59,41 @@ import {
 
 const routes = new Hono();
 
+const STRUCTURED_POLICY_FIELDS = [
+  'policyNumber',
+  'agentName',
+  'agentPhone',
+  'agentEmail',
+  'claimsPhone',
+  'roadsidePhone',
+  'portalUrl',
+  'renewalReminder',
+] as const;
+const STRUCTURED_TERM_FIELDS = [
+  'status',
+  'cancelledOn',
+  'premiumTotal',
+  'paymentPlan',
+  'firstDueDate',
+  'feesTotal',
+  'refundTotal',
+  'policyNumberOverride',
+  'coverageNotes',
+] as const;
+
+function without<T extends Record<string, unknown>>(row: T, fields: readonly string[]): T {
+  return Object.fromEntries(Object.entries(row).filter(([key]) => !fields.includes(key))) as T;
+}
+
 function policyToApi<T extends Record<string, unknown>>(policy: T, scale: number): T {
   const terms = policy.terms;
-  if (!Array.isArray(terms)) return policy;
+  const legacy = without(policy, STRUCTURED_POLICY_FIELDS);
+  if (!Array.isArray(terms)) return legacy;
   return {
-    ...policy,
-    terms: terms.map((t) => insuranceTermToApi(t as Record<string, unknown>, scale)),
+    ...legacy,
+    terms: terms.map((t) =>
+      without(insuranceTermToApi(t as Record<string, unknown>, scale), STRUCTURED_TERM_FIELDS)
+    ),
   };
 }
 

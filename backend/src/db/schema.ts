@@ -56,6 +56,7 @@ export type {
   VehicleDriver,
   VehicleFinancing,
   VehicleShare,
+  VehicleTransfer,
   VehicleWithFinancing,
 } from './sqlite/schema';
 
@@ -68,6 +69,15 @@ export const insurancePolicies = active(sqlite.insurancePolicies, pg.insurancePo
 export const insuranceTerms = active(sqlite.insuranceTerms, pg.insuranceTerms);
 export const insuranceTermVehicles = active(sqlite.insuranceTermVehicles, pg.insuranceTermVehicles);
 export const insuranceClaims = active(sqlite.insuranceClaims, pg.insuranceClaims);
+export const insuranceCoverages = active(sqlite.insuranceCoverages, pg.insuranceCoverages);
+export const insurancePolicyDrivers = active(
+  sqlite.insurancePolicyDrivers,
+  pg.insurancePolicyDrivers
+);
+export const insuranceTermDiscounts = active(
+  sqlite.insuranceTermDiscounts,
+  pg.insuranceTermDiscounts
+);
 export const expenses = active(sqlite.expenses, pg.expenses);
 export const userProviders = active(sqlite.userProviders, pg.userProviders);
 export const userPreferences = active(sqlite.userPreferences, pg.userPreferences);
@@ -86,6 +96,7 @@ export const reminderVehicles = active(sqlite.reminderVehicles, pg.reminderVehic
 export const reminderNotifications = active(sqlite.reminderNotifications, pg.reminderNotifications);
 export const vehicleShares = active(sqlite.vehicleShares, pg.vehicleShares);
 export const shareNotifications = active(sqlite.shareNotifications, pg.shareNotifications);
+export const vehicleTransfers = active(sqlite.vehicleTransfers, pg.vehicleTransfers);
 export const roles = active(sqlite.roles, pg.roles);
 export const rolePermissions = active(sqlite.rolePermissions, pg.rolePermissions);
 export const roleAssignments = active(sqlite.roleAssignments, pg.roleAssignments);

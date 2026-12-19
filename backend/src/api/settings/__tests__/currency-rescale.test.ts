@@ -77,8 +77,8 @@ async function seedFinanceAndOtherUser(): Promise<void> {
     'Co',
   ]);
   await run(
-    'INSERT INTO insurance_terms (id, policy_id, start_date, end_date, total_cost, monthly_cost) VALUES (?, ?, ?, ?, ?, ?)',
-    ['t', 'p', 1700000000, 1730000000, 120000, 10050]
+    'INSERT INTO insurance_terms (id, policy_id, start_date, end_date, total_cost, monthly_cost, premium_total, fees_total, refund_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ['t', 'p', 1700000000, 1730000000, 120000, 10050, 120000, 1550, 4049]
   );
   await run(
     'INSERT INTO insurance_claims (id, policy_id, claim_date, claim_type, payout_amount) VALUES (?, ?, ?, ?, ?)',
@@ -95,7 +95,68 @@ async function seedFinanceAndOtherUser(): Promise<void> {
   );
 }
 
+async function seedStructuredInsurance(): Promise<string> {
+  const run = (sql: string, params: (string | number)[]) => ctx.sql.run(sql, params);
+  const second = await seedVehicle(ctx, { make: 'Two', model: 'Car', year: 2022 });
+  await run('INSERT INTO insurance_policies (id, user_id, company) VALUES (?, ?, ?)', [
+    'sp',
+    ctx.user.id,
+    'Co',
+  ]);
+  await run(
+    'INSERT INTO insurance_terms (id, policy_id, start_date, end_date, premium_total) VALUES (?, ?, ?, ?, ?)',
+    ['st', 'sp', 1700000000, 1730000000, 100001]
+  );
+  for (const [car, share, position] of [
+    [vehicleId, 50001, 1],
+    [second, 50000, 2],
+  ] as const) {
+    await run(
+      'INSERT INTO insurance_term_vehicles (term_id, vehicle_id, position, premium_amount) VALUES (?, ?, ?, ?)',
+      ['st', car, position, share]
+    );
+  }
+  await run(
+    "INSERT INTO insurance_coverages (id, term_id, vehicle_id, code, limit_per_person, limit_per_accident, limit_amount, limit_per_day, deductible) VALUES ('sc', 'st', ?, 'rental', 10000050, 30000049, 2500050, 4050, 50049)",
+    [vehicleId]
+  );
+  await run(
+    "INSERT INTO insurance_term_discounts (id, term_id, label, amount) VALUES ('sd', 'st', 'Multi-car', 7550)",
+    []
+  );
+  return second;
+}
+
 describe('PUT /settings rescales stored money when the decimals change', () => {
+  test('rescales per-car premium shares, coverage amounts and discounts, keeping the shares whole', async () => {
+    const second = await seedStructuredInsurance();
+    await setCurrency('JPY');
+    const one = (sql: string) => ctx.sql.get(sql);
+
+    const shares = (await ctx.sql.all(
+      "SELECT vehicle_id, premium_amount FROM insurance_term_vehicles WHERE term_id = 'st'"
+    )) as { vehicle_id: string; premium_amount: number }[];
+    const byCar = Object.fromEntries(shares.map((row) => [row.vehicle_id, row.premium_amount]));
+    expect(byCar).toEqual({ [vehicleId]: 500, [second]: 500 });
+    expect(await one("SELECT premium_total FROM insurance_terms WHERE id = 'st'")).toEqual({
+      premium_total: 1000,
+    });
+    expect(
+      await one(
+        "SELECT limit_per_person, limit_per_accident, limit_amount, limit_per_day, deductible FROM insurance_coverages WHERE id = 'sc'"
+      )
+    ).toEqual({
+      limit_per_person: 100001,
+      limit_per_accident: 300000,
+      limit_amount: 25001,
+      limit_per_day: 41,
+      deductible: 500,
+    });
+    expect(await one("SELECT amount FROM insurance_term_discounts WHERE id = 'sd'")).toEqual({
+      amount: 76,
+    });
+  });
+
   test('rescales financing and insurance, and leaves another user’s rows alone', async () => {
     await seedFinanceAndOtherUser();
     await setCurrency('JPY');
@@ -110,10 +171,15 @@ describe('PUT /settings rescales stored money when the decimals change', () => {
       residual_value: 1,
     });
     expect(
-      await one("SELECT total_cost, monthly_cost FROM insurance_terms WHERE id = 't'")
+      await one(
+        "SELECT total_cost, monthly_cost, premium_total, fees_total, refund_total FROM insurance_terms WHERE id = 't'"
+      )
     ).toEqual({
       total_cost: 1200,
       monthly_cost: 101,
+      premium_total: 1200,
+      fees_total: 16,
+      refund_total: 40,
     });
     expect(await one("SELECT payout_amount FROM insurance_claims WHERE id = 'c'")).toEqual({
       payout_amount: -2,
