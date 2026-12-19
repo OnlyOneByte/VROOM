@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { lineCoverage } from '../coverage-floor';
+import { lineCoverage, meetsFloor } from '../coverage-floor';
 
 describe('lineCoverage', () => {
   test('weights every file by its line count', () => {
@@ -22,5 +22,18 @@ describe('lineCoverage', () => {
 
   test('an empty report has no lines and zero coverage', () => {
     expect(lineCoverage('')).toEqual({ found: 0, hit: 0, percent: 0 });
+  });
+});
+
+describe('meetsFloor', () => {
+  test('passes at or above the floor and fails below it', () => {
+    expect(meetsFloor({ found: 100, percent: 95 }, 95)).toBe(true);
+    expect(meetsFloor({ found: 100, percent: 94.99 }, 95)).toBe(false);
+  });
+
+  test('fails closed on an empty or unreadable report, or a bad floor', () => {
+    expect(meetsFloor({ found: 0, percent: 0 }, 0)).toBe(false);
+    expect(meetsFloor(lineCoverage('LF:abc\nLH:5'), 95)).toBe(false);
+    expect(meetsFloor({ found: 100, percent: 99 }, Number.NaN)).toBe(false);
   });
 });

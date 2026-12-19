@@ -12,15 +12,21 @@ export function lineCoverage(lcov: string): { found: number; hit: number; percen
   return { found, hit, percent: found === 0 ? 0 : (hit / found) * 100 };
 }
 
+export function meetsFloor(coverage: { found: number; percent: number }, floor: number): boolean {
+  return coverage.found > 0 && Number.isFinite(coverage.percent) && coverage.percent >= floor;
+}
+
 if (import.meta.main) {
   const [file = 'coverage/lcov.info', floorArg = '95'] = Bun.argv.slice(2);
   const floor = Number(floorArg);
-  const { found, hit, percent } = lineCoverage(readFileSync(file, 'utf8'));
-  const shown = Math.floor(percent * 100) / 100;
-  console.log(`Line coverage: ${shown.toFixed(2)}% (${hit} of ${found} lines). Floor: ${floor}%.`);
-  if (found === 0 || Number.isNaN(floor) || percent < floor) {
+  const coverage = lineCoverage(readFileSync(file, 'utf8'));
+  const shown = Math.floor(coverage.percent * 100) / 100;
+  console.log(
+    `Line coverage: ${shown.toFixed(2)}% (${coverage.hit} of ${coverage.found} lines). Floor: ${floor}%.`
+  );
+  if (!meetsFloor(coverage, floor)) {
     console.error(
-      `coverage-floor: backend line coverage is below the ${floorArg}% floor. Add tests for the lines this change left uncovered.`
+      `coverage-floor: backend line coverage is below the ${floorArg}% floor, or the report is unreadable. Add tests for the lines this change left uncovered.`
     );
     process.exit(1);
   }
