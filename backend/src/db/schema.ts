@@ -59,6 +59,7 @@ export type {
   VehicleDriver,
   VehicleFinancing,
   VehicleShare,
+  VehicleTransfer,
   VehicleWithFinancing,
 } from './sqlite/schema';
 
@@ -98,6 +99,7 @@ export const reminderVehicles = active(sqlite.reminderVehicles, pg.reminderVehic
 export const reminderNotifications = active(sqlite.reminderNotifications, pg.reminderNotifications);
 export const vehicleShares = active(sqlite.vehicleShares, pg.vehicleShares);
 export const shareNotifications = active(sqlite.shareNotifications, pg.shareNotifications);
+export const vehicleTransfers = active(sqlite.vehicleTransfers, pg.vehicleTransfers);
 export const roles = active(sqlite.roles, pg.roles);
 export const rolePermissions = active(sqlite.rolePermissions, pg.rolePermissions);
 export const roleAssignments = active(sqlite.roleAssignments, pg.roleAssignments);

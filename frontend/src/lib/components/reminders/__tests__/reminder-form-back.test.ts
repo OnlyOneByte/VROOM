@@ -47,9 +47,10 @@ describe('ReminderForm opened with Back', () => {
 		expect(appStore.notifications).toEqual([]);
 	});
 
-	test('a kept draft cleared by the user takes Start again', async () => {
+	test('a kept draft from today cleared by the user takes Start again', async () => {
 		const vehicles = [makeVehicle('v1')];
-		keep(vehicles, { name: 'Tyres' });
+		const today = emptyReminderDraft(vehicles, new Date()).startDate;
+		keep(vehicles, { name: 'Tyres', startDate: today });
 		const props = { reminder: null, vehicles, returnTo: '/reminders' };
 		const { rerender } = render(ReminderForm, { props });
 		await fireEvent.input(screen.getByLabelText('Name *'), { target: { value: '' } });
@@ -58,6 +59,21 @@ describe('ReminderForm opened with Back', () => {
 
 		expect(screen.getByLabelText('Name *')).toHaveValue('Oil');
 		expect(appStore.notifications).toEqual([]);
+	});
+
+	test('a kept draft from an earlier day still holds its date after the name is cleared', async () => {
+		const vehicles = [makeVehicle('v1')];
+		keep(vehicles, { name: 'Tyres', startDate: '2020-01-06' });
+		const props = { reminder: null, vehicles, returnTo: '/reminders' };
+		const { rerender } = render(ReminderForm, { props });
+		await fireEvent.input(screen.getByLabelText('Name *'), { target: { value: '' } });
+
+		await rerender({ ...props, presetQuery: '?name=Oil' });
+
+		expect(screen.getByLabelText('Name *')).toHaveValue('');
+		expect(appStore.notifications.map(n => n.message)).toEqual([
+			'Kept what you typed. Clear the form, then choose Start again.'
+		]);
 	});
 
 	test('a kept expense draft uses its car currency', () => {
