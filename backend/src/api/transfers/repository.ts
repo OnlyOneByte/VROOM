@@ -48,7 +48,7 @@ export interface TransferTarget {
   ownerCurrency: string;
   plateTaken: boolean;
   pendingId: string | null;
-  pendingExpired: boolean;
+  pendingClosed: boolean;
 }
 
 export interface TransferView extends TransferChoices {
@@ -82,15 +82,19 @@ export function vehicleLabel(vehicle: Pick<Vehicle, 'nickname' | 'year' | 'make'
   return vehicle.nickname ?? `${vehicle.year} ${vehicle.make} ${vehicle.model}`;
 }
 
-function currencyOf(userId: SQL | string): SQL {
+export function currencyOf(userId: SQL | string): SQL {
   return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${userId}), ${DEFAULT_CURRENCY})`;
+}
+
+export function blockedAccount(userId: SQL | string): SQL {
+  return sql`(${userId} = ${DEMO_USER_ID} or exists (select 1 from ${users} where ${users.id} = ${userId} and (${users.disabledAt} is not null or ${users.pendingApprovalAt} is not null)) or exists (select 1 from ${roleAssignments} where ${roleAssignments.userId} = ${userId} and ${roleAssignments.scopeId} is null and ${roleAssignments.roleId} = ${builtInRoleId(DEMO_ROLE_KEY)}))`;
 }
 
 const partiesStillHold = sql.raw(
   `exists (select 1 from vehicle_shares s where s.vehicle_id = "vehicle_transfers"."vehicle_id" and s.shared_with_id = "vehicle_transfers"."to_user_id" and s.status = 'accepted' and coalesce(s.created_at <= "vehicle_transfers"."created_at", true)) and exists (select 1 from vehicles v where v.id = "vehicle_transfers"."vehicle_id" and v.user_id = "vehicle_transfers"."from_user_id")`
 );
 
-function liveTransfer(): SQL | undefined {
+export function liveTransfer(): SQL | undefined {
   return and(
     eq(vehicleTransfers.status, 'pending'),
     gt(vehicleTransfers.expiresAt, new Date()),
@@ -103,7 +107,6 @@ export async function transferTarget(
   vehicle: Pick<Vehicle, 'id' | 'userId' | 'licensePlate'>,
   toUserId: string
 ): Promise<TransferTarget | null> {
-  const demo = sql`exists (select 1 from ${roleAssignments} where ${roleAssignments.userId} = ${toUserId} and ${roleAssignments.scopeId} is null and ${roleAssignments.roleId} = ${builtInRoleId(DEMO_ROLE_KEY)})`;
   const member = sql`exists (select 1 from ${vehicleShares} where ${vehicleShares.vehicleId} = ${vehicle.id} and ${vehicleShares.sharedWithId} = ${toUserId} and ${vehicleShares.status} = 'accepted')`;
   const plate = vehicle.licensePlate
     ? sql`exists (select 1 from ${vehicles} where ${vehicles.userId} = ${toUserId} and ${vehicles.licensePlate} = ${vehicle.licensePlate})`
@@ -113,7 +116,7 @@ export async function transferTarget(
   const [row] = await db
     .select({
       name: users.displayName,
-      disabled: sql`${users.disabledAt} is not null or ${users.pendingApprovalAt} is not null or ${users.id} = ${DEMO_USER_ID} or ${demo}`,
+      disabled: blockedAccount(toUserId),
       member,
       currency: currencyOf(toUserId),
       ownerCurrency: currencyOf(vehicle.userId),
@@ -134,7 +137,7 @@ export async function transferTarget(
     ownerCurrency: String(row.ownerCurrency),
     plateTaken: truthy(row.plate),
     pendingId: (row.pendingId as string | null) ?? null,
-    pendingExpired: (expires !== null && expires * 1000 <= Date.now()) || truthy(row.pendingLapsed),
+    pendingClosed: (expires !== null && expires * 1000 <= Date.now()) || truthy(row.pendingLapsed),
   };
 }
 

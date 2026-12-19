@@ -151,6 +151,7 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
   for (const [transfer, from, to] of [
     [`${id}-transfer`, owner, inviterId],
     [`${id}-offered`, inviterId, owner],
+    [`${id}-handover`, inviterId, owner],
   ]) {
     await run(
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, 'Honda', 'Jazz', 2018)",
