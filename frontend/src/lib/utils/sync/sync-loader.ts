@@ -8,10 +8,12 @@ import {
 	lastSheetsSync,
 	lastSyncTime,
 	providerNeedsAttention,
-	sheetsSyncEnabled
+	sheetsSyncEnabled,
+	syncAccount
 } from './sync-state.svelte';
 
 export async function fetchLastSyncTime(): Promise<void> {
+	const requestedFor = syncAccount();
 	try {
 		const result = await apiClient.get<{
 			lastSyncDate?: string;
@@ -22,7 +24,7 @@ export async function fetchLastSyncTime(): Promise<void> {
 			backupEnabled?: boolean;
 		}>('/sync/status');
 
-		if (result) {
+		if (result && requestedFor === syncAccount()) {
 			const syncDate = result.lastSyncDate ? new Date(result.lastSyncDate) : null;
 			const backupDate = result.lastBackupDate ? new Date(result.lastBackupDate) : null;
 			const changeDate = result.lastDataChangeDate ? new Date(result.lastDataChangeDate) : null;

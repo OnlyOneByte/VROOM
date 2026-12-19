@@ -1,6 +1,7 @@
 import type { PhotoCategory } from '#lib/types/index.ts';
 import { providerApi } from '#lib/services/provider-api.ts';
 import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+import { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 
 export interface ProviderFieldSpec {
 	key: string;
@@ -77,28 +78,32 @@ export interface ImportCatalogEntry extends CatalogEntryBase {
 }
 
 export type CatalogEntry =
-	| StorageCatalogEntry
-	| ModelCatalogEntry
-	| GeoCatalogEntry
-	| AuthCatalogEntry
-	| ImportCatalogEntry;
+	StorageCatalogEntry | ModelCatalogEntry | GeoCatalogEntry | AuthCatalogEntry | ImportCatalogEntry;
 
 function createProviderCatalogStore() {
 	let entries = $state<CatalogEntry[] | null>(null);
 	let error = $state<string | null>(null);
 	let inFlight: Promise<CatalogEntry[]> | null = null;
 
+	let account = 0;
+
 	async function ensureLoaded(): Promise<CatalogEntry[]> {
 		if (entries) return entries;
-		inFlight ??= providerApi.getCatalog().finally(() => {
-			inFlight = null;
-		});
+		const requestedFor = account;
+		if (!inFlight) {
+			const request: Promise<CatalogEntry[]> = providerApi.getCatalog().finally(() => {
+				if (inFlight === request) inFlight = null;
+			});
+			inFlight = request;
+		}
 		try {
-			entries = await inFlight;
+			const loaded = await inFlight;
+			if (requestedFor !== account) return loaded;
+			entries = loaded;
 			error = null;
-			return entries;
+			return loaded;
 		} catch (err) {
-			error = userFacingErrorMessage(err);
+			if (requestedFor === account) error = userFacingErrorMessage(err);
 			throw err;
 		}
 	}
@@ -124,6 +129,12 @@ function createProviderCatalogStore() {
 			return storageEntries().find(e => e.id === providerType) ?? null;
 		},
 		ensureLoaded,
+		reset() {
+			account++;
+			entries = null;
+			error = null;
+			inFlight = null;
+		},
 		load(): Promise<void> {
 			return ensureLoaded().then(
 				() => undefined,
@@ -134,3 +145,5 @@ function createProviderCatalogStore() {
 }
 
 export const providerCatalog = createProviderCatalogStore();
+
+onSignOut(() => providerCatalog.reset());

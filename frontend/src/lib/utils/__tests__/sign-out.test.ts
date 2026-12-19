@@ -13,7 +13,7 @@ const queue = vi.hoisted(() => {
 	};
 });
 
-vi.mock('#lib/utils/offline-storage.ts', () => ({ offlineQueueReady: () => queue.ready }));
+vi.mock('#lib/utils/sync/expense-outbox.ts', () => ({ offlineQueueReady: () => queue.ready }));
 vi.mock('#lib/utils/device-data.ts', () => ({ countUnsyncedItems: () => queue.count }));
 const online = vi.hoisted(() => ({ current: false }));
 const sending = vi.hoisted(() => ({

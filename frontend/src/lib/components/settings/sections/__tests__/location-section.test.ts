@@ -20,7 +20,7 @@ const {
 }));
 
 vi.mock('#lib/location/location-cleared.ts', () => ({ markLocationsCleared: mark }));
-vi.mock('#lib/utils/offline-storage.ts', () => ({ clearQueuedLocations }));
+vi.mock('#lib/utils/sync/expense-outbox.ts', () => ({ clearQueuedLocations }));
 vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({ clearQueuedReadingLocations }));
 vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { deleteAll } }));
 vi.mock('#lib/active-trip/events.ts', () => ({

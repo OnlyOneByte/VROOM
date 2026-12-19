@@ -6,7 +6,7 @@
 		photoFailureCause,
 		queuedEditHref
 	} from '#lib/utils/sync/announce-failure.ts';
-	import { removeOfflineExpense } from '#lib/utils/offline-storage.ts';
+	import { removeOfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 	import { retryDelete } from '#lib/utils/pending-deletes.svelte.ts';

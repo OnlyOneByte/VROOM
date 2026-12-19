@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { authStore } from '../auth.svelte';
 import { recentlySynced, rememberSynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { rememberSeenExpenses, seenExpense } from '#lib/utils/sync/queued-changes.ts';
-import { BACK_DRAFTS_KEY } from '#lib/utils/offline-storage.ts';
+import { BACK_DRAFTS_KEY } from '#lib/utils/offline-owner.ts';
 import type { Expense, User } from '../../types/index.js';
 
 const releasePushForSignOut = vi.hoisted(() => vi.fn(() => Promise.resolve<string | null>(null)));

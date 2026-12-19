@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { OfflineExpense, OfflineExpenseChange } from '../../offline-storage';
+import type { OfflineExpense, OfflineExpenseChange } from '#lib/utils/sync/expense-outbox.ts';
 import { handleOp, inSendOrder, toOutboxOp, type OutboxHandlers } from '../outbox-ops';
 
 const create: OfflineExpense = {
