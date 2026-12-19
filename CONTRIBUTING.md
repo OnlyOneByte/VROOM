@@ -34,8 +34,9 @@ Thanks for helping. This page is the short version; the details live in the docs
 - UI changes need before/after screenshots at desktop and mobile width, or a GIF for motion,
   checked against [`docs/conventions/UIQuality.md`](docs/conventions/UIQuality.md).
 - Target `dev`. CI must pass: `dev` and `main` both require Backend Tests, Backend Tests
-  (Postgres), Frontend Tests and Web Vitals. Project policy is that someone other than the
-  author reviews the PR before it merges; GitHub doesn't enforce that part.
+  (Postgres), Frontend Tests and Web Vitals. Frontend Tests includes the Accessibility (axe)
+  job, and Backend Tests the 95% backend line-coverage floor. Project policy is that someone
+  other than the author reviews the PR before it merges; GitHub doesn't enforce that part.
 
 ## Branches and releases
 

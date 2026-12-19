@@ -48,8 +48,8 @@ The jobs are in `.github/workflows/ci-cd.yml`:
 - **`frontend-e2e-quarantine`** (`Quarantined E2E`) runs only the tests tagged `@quarantine`, when
   there are any. It is not required; see `docs/conventions/Flaky-Tests.md`.
 - **`frontend-test`** (`Frontend Tests`, the required check) runs no E2E tests. It passes when
-  `frontend-checks`, the unit-test shards and `frontend-e2e` passed (E2E may be skipped on a
-  backend-only change), and it merges the unit-test coverage shards.
+  `frontend-checks`, the unit-test shards, `frontend-e2e` and `accessibility` passed (E2E may be
+  skipped on a backend-only change), and it merges the unit-test coverage shards.
 
 Each E2E job lists the tests that passed only on retry, and uploads `playwright-report/` as an
 artifact (`playwright-report-1`, `-2`, `-preview` or `-quarantine`) with the axe violation JSON
@@ -237,8 +237,8 @@ It needs a built frontend served on `http://127.0.0.1:4173` and a backend on
 `http://127.0.0.1:3001` started with `DEMO_MODE=true` (CI also sets `DISABLE_RATE_LIMIT=true`).
 `A11Y_BASE_URL` and `A11Y_API_URL` point it elsewhere, and `A11Y_CHROMIUM` sets the browser
 binary. The `Accessibility (axe)` CI job starts both servers the same way, runs
-`npm run test:a11y` and uploads the report as `accessibility`. It is not one of the jobs
-`Frontend Tests` waits on, so it is not a required check.
+`npm run test:a11y` and uploads the report as `accessibility`. `Frontend Tests` waits on it
+and fails when it fails, so a serious or critical violation blocks the merge.
 
 ## Conventions
 
