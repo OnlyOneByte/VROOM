@@ -6,7 +6,8 @@
 |---|---|---|---|
 | Backend unit/integration | `bun:test` | `bun run test` (`bun test --timeout 30000`, then the trips, odometer and expense tests again under `TZ=Pacific/Auckland`) | `backend/src/**/__tests__/` |
 | Frontend unit/component | Vitest + `@testing-library/svelte` | `npm run test` (`vitest --run`, then the date-sensitive suites again under `TZ=Pacific/Auckland`) | `frontend/src/**/__tests__/` |
-| Frontend coverage floor | Vitest v8 coverage | `npm run test:coverage` (CI runs the same tests in two shards and checks the merged coverage in the `Frontend Tests` job; fails below `coverage.thresholds` in `vite.config.ts`) | all `frontend/src/**/*.{ts,svelte}` except `ui/` |
+| Backend coverage floor | `bun test --coverage` (lcov) | `bun run test:coverage` (the full suite with coverage, then `src/test-helpers/coverage-floor.ts`; Backend Tests runs it and fails below 95% of lines covered, counted as covered lines over all lines in `coverage/lcov.info`) | every backend file the tests load, except `src/test-helpers/` (`coveragePathIgnorePatterns` in `bunfig.toml`); a file no test imports is not counted |
+| Frontend coverage floor | Vitest v8 coverage | `npm run test:coverage` (CI runs the same tests in two shards and checks the merged coverage in the `Frontend Tests` job; fails below `coverage.thresholds` in `vite.config.ts`, set about 1 point under the measured coverage: raise them as coverage grows) | all `frontend/src/**/*.{ts,svelte}` except `ui/` |
 | Frontend e2e | Playwright | `npm run test:e2e` | `frontend/e2e/` (config `frontend/playwright.config.ts`) |
 | Frontend a11y (real backend) | Playwright + `@axe-core/playwright` | `npm run test:a11y` (needs the built frontend and a demo-mode backend; see `frontend/e2e/README.md`) | `frontend/e2e-a11y/` |
 

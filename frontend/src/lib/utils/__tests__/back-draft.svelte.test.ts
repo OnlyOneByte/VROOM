@@ -17,7 +17,7 @@ vi.mock('$app/navigation', () => ({
 
 const { keepDraftOnBack } = await import('../back-draft.svelte');
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
-const { clearOfflineCaches } = await import('../offline-storage');
+const { clearOfflineCaches } = await import('#lib/utils/offline-owner.ts');
 
 const user = (id: string) => ({
 	id,

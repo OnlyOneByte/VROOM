@@ -9,7 +9,7 @@ vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
 	}
 }));
 const removeOfflineExpense = vi.hoisted(() => vi.fn());
-vi.mock('#lib/utils/offline-storage.ts', () => ({ removeOfflineExpense }));
+vi.mock('#lib/utils/sync/expense-outbox.ts', () => ({ removeOfflineExpense }));
 
 const PendingSyncNote = (await import('../PendingSyncNote.svelte')).default;
 

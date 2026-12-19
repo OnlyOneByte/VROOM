@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { ApiError } from '#lib/utils/error-handling.ts';
-import { loadOfflineExpenses } from '#lib/utils/offline-storage.ts';
+import { loadOfflineExpenses } from '#lib/utils/sync/expense-outbox.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 
 const goto = vi.fn(() => Promise.resolve());

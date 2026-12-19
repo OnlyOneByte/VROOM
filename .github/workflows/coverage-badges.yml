@@ -61,7 +61,8 @@ jobs:
         # a run nobody was told had failed.
         shell: bash
         run: |
-          bun test --coverage --timeout 30000 2>&1 | tee coverage-output.txt
+          bun test --coverage --coverage-reporter=text --coverage-reporter=lcov --timeout 30000 2>&1 | tee coverage-output.txt
+          bun src/test-helpers/coverage-floor.ts coverage/lcov.info 0 | tee -a coverage-output.txt
 
       - name: Generate badge data
         run: |
@@ -70,22 +71,22 @@ jobs:
           if [ -f frontend/coverage/coverage-summary.json ]; then
             FE_PCT=$(node -e "
               const data = require('./frontend/coverage/coverage-summary.json');
-              const t = data.total;
-              const avg = (t.lines.pct + t.statements.pct + t.functions.pct + t.branches.pct) / 4;
-              console.log(Math.round(avg * 10) / 10);
+              console.log(Math.round(data.total.lines.pct * 10) / 10);
             ")
           else
             FE_PCT="0"
           fi
 
+          # Both badges show line coverage. The backend number is the one Backend Tests gates on:
+          # covered lines over all lines from lcov, not bun's "All files" row (a per-file mean).
           if [ -f backend/coverage-output.txt ]; then
-            BE_PCT=$(grep "^All files" backend/coverage-output.txt | awk -F'|' '{gsub(/ /,"",$2); print $2}')
+            BE_PCT=$(sed -nE 's/^Line coverage: ([0-9.]+)%.*/\1/p' backend/coverage-output.txt | tail -1)
           else
             BE_PCT="0"
           fi
 
-          # A table bun no longer prints in this shape yields an empty match, which would render
-          # as a bare "%" badge. Say so and fall back to the same 0 the missing-file branch uses.
+          # Output in another shape yields an empty match, which would render as a bare "%"
+          # badge. Say so and fall back to the same 0 the missing-file branch uses.
           if ! printf '%s' "$BE_PCT" | grep -qE '^[0-9]+(\.[0-9]+)?$'; then
             echo "::warning::could not parse backend coverage from backend/coverage-output.txt"
             BE_PCT="0"

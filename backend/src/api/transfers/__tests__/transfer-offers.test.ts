@@ -279,16 +279,6 @@ describe('answering or withdrawing an offer', () => {
     ]);
   });
 
-  test('accepting is not available yet and nothing moves', async () => {
-    const sent = await offered();
-    expect((await member.request('POST', `/api/v1/transfers/${sent.id}/accept`)).status).toBe(404);
-    const car = await ctx.sql.get<{ user_id: string }>(
-      'SELECT user_id FROM vehicles WHERE id = ?',
-      [vehicleId]
-    );
-    expect(car?.user_id).toBe(ctx.user.id);
-  });
-
   test('an offer disappears with its car', async () => {
     await offered();
     expect((await ctx.authed('DELETE', `/api/v1/vehicles/${vehicleId}`)).status).toBe(200);

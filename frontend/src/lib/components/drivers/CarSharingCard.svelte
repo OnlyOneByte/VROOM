@@ -25,7 +25,7 @@
 		currentOfflineQueueOwner,
 		loadCachedVehicles,
 		updateCachedVehicle
-	} from '#lib/utils/offline-storage.ts';
+	} from '#lib/utils/offline-owner.ts';
 
 	interface Props {
 		vehicleId: string;

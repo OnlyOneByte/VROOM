@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { ApiError } from '#lib/utils/error-handling.ts';
-import { BACK_DRAFTS_KEY } from '#lib/utils/offline-storage.ts';
+import { BACK_DRAFTS_KEY } from '#lib/utils/offline-owner.ts';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';

@@ -118,9 +118,10 @@ describe('loadVehicles', () => {
 		});
 
 		test('offline, lists the saved shared cars this person may log on', async () => {
-			const storage = await import('#lib/utils/offline-storage.ts');
+			const storage = await import('#lib/utils/sync/expense-outbox.ts');
+			const ownerCache = await import('#lib/utils/offline-owner.ts');
 			storage.setOfflineQueueOwner('u-shared');
-			storage.cacheVehicles([makeVehicle('v1'), driving, viewing], 'u-shared');
+			ownerCache.cacheVehicles([makeVehicle('v1'), driving, viewing], 'u-shared');
 			vehicleApiMock.getVehicles.mockRejectedValue(new NetworkError('offline'));
 			onlineStatus.current = false;
 			try {

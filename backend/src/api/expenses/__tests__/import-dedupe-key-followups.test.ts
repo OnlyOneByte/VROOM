@@ -42,6 +42,7 @@ const seedDaily = () =>
 
 const CAR = { id: 'car', make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily' };
 const header = 'date,vehicle,category,amount';
+const USD = { seen: 'USD', fallback: 'USD' };
 
 describe('a time that a daylight-saving change skips', () => {
   test('a native row gets the same key in zones with different rules', async () => {
@@ -119,7 +120,7 @@ describe('rows stored under the old key', () => {
       if (!expense) throw new Error('row did not parse');
       return { ...expense, clientId: deriveImportClientId(expense, i) };
     }) as unknown as ImportRows;
-    await repos().expenses.importExpenses(oldRows, ctx.user.id);
+    await repos().expenses.importExpenses(oldRows, ctx.user.id, USD);
 
     expect(await importFile({ csv, timeZone: NEW_YORK })).toMatchObject({
       imported: 0,
@@ -150,7 +151,7 @@ describe('a file whose later row carries the old key that an earlier row upgrade
     const oldRow = [
       { ...first, clientId: deriveImportClientId(first, 0) },
     ] as unknown as ImportRows;
-    await repos().expenses.importExpenses(oldRow, ctx.user.id);
+    await repos().expenses.importExpenses(oldRow, ctx.user.id, USD);
 
     const once = await importFile({ csv, timeZone: NEW_YORK });
     const twice = await importFile({ csv, timeZone: NEW_YORK });

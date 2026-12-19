@@ -226,6 +226,9 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     'POST /api/v1/transfers/:id/decline': {
       path: `/api/v1/transfers/${vehicleId}-offered/decline`,
     },
+    'POST /api/v1/transfers/:id/accept': {
+      path: `/api/v1/transfers/${vehicleId}-handover/accept`,
+    },
     'DELETE /api/v1/overrides': {
       path: `/api/v1/overrides?userId=${memberId}&scope=vehicle&scopeId=${vehicleId}&permission=vehicle.read`,
     },

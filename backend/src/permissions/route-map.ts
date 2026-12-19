@@ -232,6 +232,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'POST /api/v1/transfers': 'vehicle.transfer',
   'DELETE /api/v1/transfers/:id': 'account.share.manage',
   'POST /api/v1/transfers/:id/decline': 'account.share.manage',
+  'POST /api/v1/transfers/:id/accept': 'account.share.manage',
 
   'GET /api/v1/vehicles/:id/people': 'vehicle.share.read',
   'GET /api/v1/roles': 'account.roles.manage',

@@ -2,7 +2,7 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
-import { replaceParkedExpense, type ReplaceParkedResult } from '#lib/utils/offline-storage.ts';
+import { replaceParkedExpense, type ReplaceParkedResult } from '#lib/utils/sync/expense-outbox.ts';
 import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 import { gotoDynamic } from '#lib/utils/navigation.ts';
 import { toOfflineExpense } from '../offline-expense';
