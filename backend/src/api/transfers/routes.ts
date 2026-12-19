@@ -158,6 +158,19 @@ routes.post(
   }
 );
 
+function mentionsPlate(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 5; depth += 1) {
+    const { message, constraint_name, cause } = current as {
+      message?: unknown;
+      constraint_name?: unknown;
+      cause?: unknown;
+    };
+    if (/license_plate/.test(`${message ?? ''} ${constraint_name ?? ''}`)) return true;
+    current = cause;
+  }
+  return false;
+}
+
 routes.post(
   '/:id/accept',
   zValidator('param', commonSchemas.idParam),
@@ -170,7 +183,7 @@ routes.post(
       user.id,
       user.displayName
     ).catch((error: unknown) => {
-      if (isUniqueConstraintError(error)) {
+      if (isUniqueConstraintError(error) && mentionsPlate(error)) {
         throw new ConflictError('You already have a car with this license plate');
       }
       throw error;
@@ -180,7 +193,7 @@ routes.post(
     }
     return c.json({
       success: true,
-      data: settled(accepted, user.id, null),
+      data: settled(accepted, user.id, accepted.fromName),
       message: `You now own ${accepted.transfer.vehicleName}`,
     });
   }

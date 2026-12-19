@@ -124,7 +124,14 @@ describe('accepting an ownership offer', () => {
   });
 
   test('makes the recipient the owner and ends their membership', async () => {
-    await accepted();
+    const res = await accept(await offer());
+    const body = await json<DataEnvelope<{ personName: string | null }>>(res);
+    const owner = await ctx.sql.get<{ display_name: string }>(
+      'SELECT display_name FROM users WHERE id = ?',
+      [ctx.user.id]
+    );
+    expect(res.status).toBe(200);
+    expect(body.data.personName).toBe(String(owner?.display_name));
     expect((await member.request('GET', `/api/v1/vehicles/${car}`)).status).toBe(200);
     expect(
       await rows('SELECT id FROM vehicle_shares WHERE shared_with_id = ?', [member.id])
@@ -188,19 +195,61 @@ describe('accepting an ownership offer', () => {
   });
 
   describe('custom roles on the car', () => {
-    async function customRole(person: Invitee) {
+    async function libraryRole(id: string, name: string, ownerId: string) {
       await ctx.sql.run(
-        "INSERT INTO roles (id, scope, name, built_in, owner_user_id) VALUES ('mine-1', 'vehicle', 'Mechanic', FALSE, ?)",
-        [ctx.user.id]
+        "INSERT INTO roles (id, scope, name, built_in, owner_user_id) VALUES (?, 'vehicle', ?, FALSE, ?)",
+        [id, name, ownerId]
       );
       await ctx.sql.run(
-        "INSERT INTO role_permissions (role_id, permission) VALUES ('mine-1', 'vehicle.read'), ('mine-1', 'expense.read')"
-      );
-      await ctx.sql.run(
-        "INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES ('ra-1', ?, 'mine-1', ?, ?)",
-        [person.id, car, ctx.user.id]
+        "INSERT INTO role_permissions (role_id, permission) VALUES (?, 'vehicle.read'), (?, 'expense.read')",
+        [id, id]
       );
     }
+
+    async function assign(id: string, roleId: string, person: Invitee) {
+      await ctx.sql.run(
+        'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, ?, ?)',
+        [id, person.id, roleId, car, ctx.user.id]
+      );
+    }
+
+    async function customRole(person: Invitee) {
+      await libraryRole('mine-1', 'Mechanic', ctx.user.id);
+      await assign('ra-1', 'mine-1', person);
+    }
+
+    test('copies get names that are free in the new owner library', async () => {
+      const viewer = await addPerson('accept-mechanic', 'viewer');
+      await libraryRole('theirs-1', 'mechanic', member.id);
+      await customRole(viewer);
+      await libraryRole('mine-2', 'Mechanic (copy)', ctx.user.id);
+      await assign('ra-2', 'mine-2', viewer);
+      await accepted();
+      const names = await rows(
+        'SELECT r.name FROM role_assignments a JOIN roles r ON r.id = a.role_id WHERE a.id IN (?, ?) ORDER BY a.id',
+        ['ra-1', 'ra-2']
+      );
+      expect(names).toEqual([{ name: 'Mechanic (copy 2)' }, { name: 'Mechanic (copy)' }]);
+    });
+
+    test('a role assigned while the offer is being accepted stops the hand-over', async () => {
+      const { appContext } = await import('../../../app-context');
+      const { completeAcceptance, planAcceptance } = await import('../accept');
+      const viewer = await addPerson('accept-mechanic', 'viewer');
+      await customRole(viewer);
+      const id = await offer();
+      const plan = await planAcceptance(appContext().asyncDb, id, member.id);
+      await libraryRole('mine-2', 'Inspector', ctx.user.id);
+      await assign('ra-2', 'mine-2', viewer);
+      await expect(completeAcceptance(appContext().asyncDb, plan, 'Sam')).rejects.toThrow(
+        'changed in the meantime'
+      );
+      expect(await ownerOf(car)).toBe(ctx.user.id);
+      expect(await rows('SELECT status FROM vehicle_transfers WHERE id = ?', [id])).toEqual([
+        { status: 'pending' },
+      ]);
+      expect(await rows('SELECT id FROM roles WHERE owner_user_id = ?', [member.id])).toEqual([]);
+    });
 
     test('are copied into the new owner library by default', async () => {
       const viewer = await addPerson('accept-mechanic', 'viewer');

@@ -23,7 +23,14 @@ import { blockedAccount, currencyOf, liveTransfer } from './repository';
 
 export interface AcceptedTransfer {
   transfer: VehicleTransfer;
+  fromName: string | null;
   push: PendingPush | null;
+}
+
+interface Clone {
+  oldId: string;
+  newId: string;
+  name: string;
 }
 
 interface Move {
@@ -31,7 +38,7 @@ interface Move {
   vehicleId: string;
   from: string;
   to: string;
-  clones: [string, string][];
+  clones: Clone[];
   legsAt: Date;
   now: Date;
   noticeId: string;
@@ -40,12 +47,61 @@ interface Move {
 const offer = (column: string) => sql.raw(`"vehicle_transfers"."${column}"`);
 const truthy = (value: unknown) => value === true || Number(value) === 1;
 const flag = (condition: SQL) => sql`case when ${condition} then 1 else 0 end`;
-const ids = (value: unknown) => (typeof value === 'string' && value ? value.split(',') : []);
+const NAME_LIMIT = 50;
 
-function listOf(value: SQL): SQL {
+interface NamedRole {
+  id?: string;
+  name: string;
+  scope: string;
+}
+
+function jsonRows(fields: Record<string, SQL>): SQL {
+  const pairs = sql.join(
+    Object.entries(fields).map(([key, value]) => sql`${sql.raw(`'${key}'`)}, ${value}`),
+    sql`, `
+  );
   return ACTIVE_DIALECT === 'pg'
-    ? sql`string_agg(${value}, ',')`
-    : sql`group_concat(${value}, ',')`;
+    ? sql`json_agg(json_build_object(${pairs}))`
+    : sql`json_group_array(json_object(${pairs}))`;
+}
+
+function parsedRows(value: unknown): NamedRole[] {
+  if (value == null) return [];
+  return (typeof value === 'string' ? JSON.parse(value) : value) as NamedRole[];
+}
+
+function freeName(name: string, taken: Set<string>): string {
+  for (let n = 1; ; n += 1) {
+    const suffix = n === 1 ? '' : n === 2 ? ' (copy)' : ` (copy ${n - 1})`;
+    const candidate = `${name.slice(0, NAME_LIMIT - suffix.length).trimEnd()}${suffix}`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
+function cloneNames(sources: NamedRole[], library: NamedRole[]): Clone[] {
+  const taken = new Map<string, Set<string>>();
+  const namesIn = (scope: string) => {
+    const names = taken.get(scope) ?? new Set<string>();
+    taken.set(scope, names);
+    return names;
+  };
+  for (const role of library) namesIn(role.scope).add(role.name.toLowerCase());
+  const chosen = new Map<NamedRole, string>();
+  for (const role of sources) {
+    const names = namesIn(role.scope);
+    if (names.has(role.name.toLowerCase())) continue;
+    names.add(role.name.toLowerCase());
+    chosen.set(role, role.name);
+  }
+  return sources.map((role) => {
+    let name = chosen.get(role);
+    if (name === undefined) {
+      const names = namesIn(role.scope);
+      name = freeName(role.name, names);
+      names.add(name.toLowerCase());
+    }
+    return { oldId: role.id as string, newId: createId(), name };
+  });
 }
 
 function notMovableYet(car: SQL | string): SQL {
@@ -86,7 +142,8 @@ async function loadAcceptance(db: AsyncHandle, transferId: string, userId: strin
         sql`exists (select 1 from vehicles other where other.user_id = ${to} and other.license_plate = "vehicles"."license_plate" and other.id <> "vehicles"."id")`
       ),
       notYet: flag(notMovableYet(car)),
-      roleIds: sql`(select ${listOf(sql`d.id`)} from ${ownerRoles(car, from, to)} d)`,
+      sourceRoles: sql`(select ${jsonRows({ id: sql`s.id`, name: sql`s.name`, scope: sql`s.scope` })} from roles s where s.id in ${ownerRoles(car, from, to)})`,
+      library: sql`(select ${jsonRows({ name: sql`lib.name`, scope: sql`lib.scope` })} from roles lib where lib.built_in or lib.owner_user_id = ${to})`,
       latestLeg: sql`(select max(l.updated_at) from expenses l where l.group_id in (select g.group_id from expenses g where g.vehicle_id = ${car} and g.group_id is not null))`,
     })
     .from(vehicleTransfers)
@@ -133,7 +190,7 @@ function gatedWrites(m: Move, gate: SQL): SQL[] {
   const attributed = sql`created_by = coalesce(created_by, ${from})`;
   const writes: SQL[] = [];
 
-  for (const [oldId, newId] of m.clones) {
+  for (const { oldId, newId, name } of m.clones) {
     writes.push(
       insertSelect(
         roles,
@@ -141,7 +198,7 @@ function gatedWrites(m: Move, gate: SQL): SQL[] {
           id: newId,
           scope: sql`r.scope`,
           key: null,
-          name: sql`r.name || case when exists (select 1 from roles taken where lower(taken.name) = lower(r.name) and (taken.built_in or taken.owner_user_id = ${to})) then ' (copy)' else '' end`,
+          name,
           color: sql`r.color`,
           builtIn: false,
           ownerUserId: to,
@@ -162,7 +219,7 @@ function gatedWrites(m: Move, gate: SQL): SQL[] {
     m.clones.length === 0
       ? sql``
       : sql`, role_id = case role_id ${sql.join(
-          m.clones.map(([oldId, newId]) => sql`when ${oldId} then ${newId}`),
+          m.clones.map(({ oldId, newId }) => sql`when ${oldId} then ${newId}`),
           sql` `
         )} else role_id end`;
   writes.push(
@@ -238,13 +295,27 @@ function gatedWrites(m: Move, gate: SQL): SQL[] {
   return writes;
 }
 
+function sameRoles(m: Move): SQL {
+  if (!m.transfer.copyRoles) return sql``;
+  const current = ownerRoles(sql`${m.vehicleId}`, sql`${m.from}`, sql`${m.to}`);
+  const unknown =
+    m.clones.length === 0
+      ? sql``
+      : sql` and cr.id not in (${sql.join(
+          m.clones.map(({ oldId }) => sql`${oldId}`),
+          sql`, `
+        )})`;
+  return sql` and not exists (select 1 from roles cr where cr.id in ${current}${unknown})
+    and (select count(*) from roles cn where cn.id in ${current}) = ${sql.raw(String(m.clones.length))}`;
+}
+
 function acceptOffer(m: Move): SQL {
   return sql`update vehicle_transfers set status = 'accepted', decided_at = ${timestamp(m.now)}
     where id = ${m.transfer.id} and to_user_id = ${m.to} and ${liveTransfer()}
     and not ${blockedAccount(offer('to_user_id'))}
     and ${currencyOf(offer('from_user_id'))} = ${currencyOf(offer('to_user_id'))}
     and not ${notMovableYet(m.vehicleId)}
-    and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.archived_at is null)`;
+    and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.archived_at is null)${sameRoles(m)}`;
 }
 
 function moveCar(m: Move, gate: SQL): SQL {
@@ -276,49 +347,69 @@ async function runMove(db: AsyncHandle, m: Move): Promise<void> {
   });
 }
 
+export interface AcceptancePlan {
+  move: Move;
+  fromName: string | null;
+}
+
+export async function planAcceptance(
+  db: AsyncHandle,
+  transferId: string,
+  userId: string
+): Promise<AcceptancePlan> {
+  const row = await loadAcceptance(db, transferId, userId);
+  refuseUnlessMovable(row);
+  const { transfer } = row;
+  return {
+    fromName: row.fromName,
+    move: {
+      transfer,
+      vehicleId: row.vehicle.id,
+      from: transfer.fromUserId as string,
+      to: userId,
+      clones: transfer.copyRoles
+        ? cloneNames(parsedRows(row.sourceRoles), parsedRows(row.library))
+        : [],
+      legsAt: nextUpdatedAt([
+        row.latestLeg == null
+          ? null
+          : (expenses.updatedAt.mapFromDriverValue(row.latestLeg as never) as Date),
+      ]),
+      now: new Date(),
+      noticeId: createId(),
+    },
+  };
+}
+
+export async function completeAcceptance(
+  db: AsyncHandle,
+  plan: AcceptancePlan,
+  personName: string
+): Promise<AcceptedTransfer> {
+  const { move } = plan;
+  await runMove(db, move);
+  return {
+    transfer: { ...move.transfer, status: 'accepted', decidedAt: move.now },
+    fromName: plan.fromName,
+    push: sharePush(
+      {
+        id: move.noticeId,
+        userId: move.from,
+        kind: 'transfer_accepted',
+        vehicleId: move.vehicleId,
+        vehicleName: move.transfer.vehicleName,
+        level: null,
+      },
+      personName
+    ),
+  };
+}
+
 export async function acceptTransfer(
   db: AsyncHandle,
   transferId: string,
   userId: string,
   personName: string
 ): Promise<AcceptedTransfer> {
-  const row = await loadAcceptance(db, transferId, userId);
-  refuseUnlessMovable(row);
-  const { transfer } = row;
-  const from = transfer.fromUserId as string;
-  const now = new Date();
-  const move: Move = {
-    transfer,
-    vehicleId: row.vehicle.id,
-    from,
-    to: userId,
-    clones: transfer.copyRoles ? ids(row.roleIds).map((id) => [id, createId()]) : [],
-    legsAt: nextUpdatedAt([
-      row.latestLeg == null
-        ? null
-        : (expenses.updatedAt.mapFromDriverValue(row.latestLeg as never) as Date),
-    ]),
-    now,
-    noticeId: createId(),
-  };
-  await runMove(db, move);
-  const accepted: VehicleTransfer = {
-    ...transfer,
-    status: 'accepted',
-    decidedAt: now,
-  };
-  return {
-    transfer: accepted,
-    push: sharePush(
-      {
-        id: move.noticeId,
-        userId: from,
-        kind: 'transfer_accepted',
-        vehicleId: move.vehicleId,
-        vehicleName: transfer.vehicleName,
-        level: null,
-      },
-      personName
-    ),
-  };
+  return completeAcceptance(db, await planAcceptance(db, transferId, userId), personName);
 }
