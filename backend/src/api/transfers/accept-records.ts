@@ -280,6 +280,12 @@ export function storesPhotos(user: SQL): SQL {
   return sql`exists (select 1 from user_providers sp where sp.user_id = ${user} and sp.domain = 'storage' and sp.status <> 'disabled')`;
 }
 
+export function stillHandingOver(car: SQL | string, to: SQL): SQL {
+  return sql`exists (select 1 from photo_hand_overs ho join photo_refs ht on ht.id = ho.ref_id
+    join user_providers hs on hs.id = ht.provider_id
+    where ht.photo_id in (${photosOnCar(car)}) and hs.user_id <> ${to})`;
+}
+
 interface PhotoMove {
   vehicleId: string;
   from: string;
@@ -296,7 +302,9 @@ export function photoWrites(m: PhotoMove, doomed: SQL | null, gate: SQL): SQL[] 
     insertSelect(
       photoHandOvers,
       { refId: sql`hr.id`, transferId: m.transferId, createdAt: m.now },
-      sql`from photo_refs hr where hr.photo_id in (${moving}) and hr.status = 'active' and ${gate}`
+      sql`from photo_refs hr join user_providers hp on hp.id = hr.provider_id
+        where hr.photo_id in (${moving}) and hr.status = 'active' and hp.user_id = ${m.from}
+          and not exists (select 1 from photo_hand_overs hx where hx.ref_id = hr.id) and ${gate}`
     ),
     sql`delete from photo_refs where photo_id in (${moving}) and status <> 'active' and ${gate}`,
   ];

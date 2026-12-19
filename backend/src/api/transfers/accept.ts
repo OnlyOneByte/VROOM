@@ -35,6 +35,7 @@ import {
   reminderReads,
   reminderWrites,
   sameReminders,
+  stillHandingOver,
   storesPhotos,
 } from './accept-records';
 import { type HandOverRules, handOverRules } from './hand-over-rules';
@@ -140,6 +141,7 @@ async function loadAcceptance(db: AsyncHandle, transferId: string, userId: strin
       ),
       hasPhotos: flag(sql`exists (${photosOnCar(car)})`),
       storesPhotos: flag(storesPhotos(to)),
+      handingOver: flag(stillHandingOver(car, to)),
       ...reminderReads(car, from),
       sourceRoles: sql`(select ${jsonRows({ id: sql`s.id`, name: sql`s.name`, scope: sql`s.scope` })} from roles s where s.id in ${ownerRoles(car, from, to)})`,
       library: sql`(select ${jsonRows({ name: sql`lib.name`, scope: sql`lib.scope` })} from roles lib where lib.built_in or lib.owner_user_id = ${to})`,
@@ -167,6 +169,11 @@ function refuseUnlessMovable(row: Loaded | undefined): asserts row is Loaded {
   }
   if (row.vehicle.archivedAt) {
     throw new ConflictError('This car is archived. Ask the owner to restore it first.');
+  }
+  if (truthy(row.handingOver)) {
+    throw new ConflictError(
+      "This car's photos are still being copied from an earlier hand-over. Try again once that finishes."
+    );
   }
   if (row.transfer.copyPhotos && truthy(row.hasPhotos) && !truthy(row.storesPhotos)) {
     throw new ConflictError(
@@ -334,7 +341,8 @@ function acceptOffer(m: Move): SQL {
     where id = ${m.transfer.id} and to_user_id = ${m.to} and ${liveTransfer()}
     and not ${blockedAccount(offer('to_user_id'))}
     and ${currencyOf(offer('from_user_id'))} = ${currencyOf(offer('to_user_id'))}
-    and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.archived_at is null)${
+    and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.archived_at is null)
+    and not ${stillHandingOver(m.vehicleId, sql`${m.to}`)}${
       m.transfer.copyPhotos
         ? sql` and (${storesPhotos(sql`${m.to}`)} or not exists (${photosOnCar(m.vehicleId)}))`
         : sql``

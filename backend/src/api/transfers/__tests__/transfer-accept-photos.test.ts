@@ -199,6 +199,75 @@ describe('copying handed-over photos', () => {
     const later = await ctx.authed('DELETE', `/api/v1/providers/${mine}?force=true`);
     expect(later.status, await later.clone().text()).toBe(204);
   });
+
+  test('a copy goes to other storage when the new owner has no default for it', async () => {
+    await ctx.sql.run('UPDATE user_preferences SET storage_config = ? WHERE user_id = ?', [
+      JSON.stringify({ defaults: {}, providerCategories: {} }),
+      member.id,
+    ]);
+    await accepted();
+    await processBatch();
+    expect(await refsOf()).toEqual([
+      { id: expect.any(String), provider_id: theirs, status: 'active' },
+    ]);
+    expect(await handOvers()).toEqual([]);
+  });
+
+  test('the old storage can be removed with force once a copy can no longer happen', async () => {
+    await accepted();
+    await ctx.sql.run("UPDATE user_providers SET status = 'disabled' WHERE id = ?", [theirs]);
+    await processBatch();
+    expect((await ctx.authed('DELETE', `/api/v1/providers/${mine}`)).status).toBe(409);
+    expect((await ctx.authed('DELETE', `/api/v1/providers/${mine}?force=true`)).status).toBe(204);
+  });
+
+  test('a hand-over that no longer applies is cleared', async () => {
+    await accepted();
+    const other = await seedVehicle(ctx, { nickname: 'Other' });
+    await ctx.sql.run('UPDATE photos SET entity_id = ? WHERE id = ?', [other, 'ph-1']);
+    await processBatch();
+    expect(await handOvers()).toEqual([]);
+    expect((await ctx.authed('DELETE', `/api/v1/providers/${mine}?force=true`)).status).toBe(204);
+  });
+});
+
+describe('handing the car on again', () => {
+  async function offerFrom(from: Invitee, to: string): Promise<string> {
+    const res = await from.request('POST', '/api/v1/transfers', {
+      vehicleId: car,
+      toUserId: to,
+      copyPhotos: true,
+    });
+    const body = await json<DataEnvelope<{ id: string }>>(res);
+    expect(res.status, JSON.stringify(body)).toBe(201);
+    return body.data.id;
+  }
+
+  test('back to the previous owner before the copy finishes', async () => {
+    await accepted({ oldOwnerStays: true });
+    const id = await offerFrom(member, ctx.user.id);
+    const res = await ctx.authed('POST', `/api/v1/transfers/${id}/accept`);
+    expect(res.status, await res.clone().text()).toBe(200);
+    await processBatch();
+    expect(await ctx.sql.all('SELECT user_id FROM photos WHERE id = ?', ['ph-1'])).toEqual([
+      { user_id: ctx.user.id },
+    ]);
+    expect(await handOvers()).toEqual([]);
+    expect(await (await thumbnail(ctx.authed)).text()).toBe(BYTES);
+  });
+
+  test('to someone else waits until the copy finishes', async () => {
+    const next = await createInvitee(ctx, 'photo-next', 'Ana');
+    await shareCar(ctx, car, next, 'editor');
+    await connectStorage(next.id, `pv-next-${crypto.randomUUID()}`);
+    await accepted();
+    const id = await offerFrom(member, next.id);
+    expect((await next.request('POST', `/api/v1/transfers/${id}/accept`)).status).toBe(409);
+    await processBatch();
+    const res = await next.request('POST', `/api/v1/transfers/${id}/accept`);
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await (await thumbnail(next.request)).text()).toBe(BYTES);
+  });
 });
 
 describe('backups while photos are being copied', () => {

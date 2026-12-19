@@ -71,7 +71,8 @@ export async function putBackHandOvers(
       insertSelect(
         photoHandOvers,
         { refId: row.ref_id, transferId: row.transfer_id },
-        sql`where exists (select 1 from photo_refs r where r.id = ${row.ref_id} and r.photo_id = ${row.photo_id})
+        sql`where exists (select 1 from photo_refs r where r.id = ${row.ref_id}
+            and r.photo_id = ${row.photo_id} and r.provider_id = ${row.provider_id})
           and not exists (select 1 from photo_hand_overs h where h.ref_id = ${row.ref_id})`
       )
     );
