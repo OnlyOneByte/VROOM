@@ -44,7 +44,7 @@ export async function lockAll(db: AsyncHandle, targets: readonly LockTarget[]): 
 }
 
 interface Pipelining {
-  pipeline(queries: readonly SQL[]): Promise<Record<string, unknown>[][]>;
+  pipeline(lock: SQL, write: SQL): Promise<Record<string, unknown>[]>;
 }
 
 export async function writeUnderLocks<T>(
@@ -57,8 +57,7 @@ export async function writeUnderLocks<T>(
     await lockAll(db, targets);
     return rawAll<T>(db, write);
   }
-  const [, rows] = await (db as unknown as Pipelining).pipeline([lockStatement(targets), write]);
-  return (rows ?? []) as T[];
+  return (await (db as unknown as Pipelining).pipeline(lockStatement(targets), write)) as T[];
 }
 
 export function vehicleRow(vehicleId: string): SQL {

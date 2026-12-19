@@ -16,6 +16,8 @@ import { rawAll } from '../dialect';
 import { ACTIVE_DIALECT } from '../dialect/active';
 import { lockVehicles, vehicleLocks, writeUnderLocks } from '../row-locks';
 import {
+  reminders,
+  reminderVehicles,
   roleAssignments,
   shareNotifications,
   userPreferences,
@@ -283,6 +285,55 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         );
         const results = await Promise.allSettled([share, accept]);
         expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled']);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      "an accept's locks wait for an edit to one of the car's reminders",
+      async () => {
+        const [reminder] = await first
+          .insert(reminders)
+          .values({
+            userId,
+            name: 'Oil',
+            type: 'expense',
+            frequency: 'monthly',
+            startDate: new Date(),
+            nextDueDate: new Date(Date.now() + 864e6),
+            expenseAmount: 4500,
+            expenseCategory: 'maintenance',
+          })
+          .returning();
+        const reminderId = reminder?.id as string;
+        await first.insert(reminderVehicles).values({ reminderId, vehicleId });
+        let editDone = false;
+        let held: () => void = () => undefined;
+        const editing = new Promise<void>((resolve) => {
+          held = resolve;
+        });
+        const edit = first.transaction(async (tx) => {
+          await tx
+            .update(reminders)
+            .set({ name: 'Oil change' })
+            .where(eq(reminders.id, reminderId));
+          held();
+          await sleep(HOLD_MS);
+          editDone = true;
+        });
+        await editing;
+        let sawEditDone = false;
+        const accept = second.transaction(async (tx) => {
+          await lockForMove(tx, {
+            transfer: { id: 'none' },
+            vehicleId,
+            from: userId,
+            to: 'lock-sharee',
+          });
+          sawEditDone = editDone;
+        });
+        await Promise.all([edit, accept]);
+        expect(sawEditDone).toBe(true);
       },
       TEST_TIMEOUT_MS
     );

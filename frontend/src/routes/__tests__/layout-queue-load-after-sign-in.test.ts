@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import type { User } from '#lib/types/index.ts';
 
 const LAYOUT_SRC = readFileSync(`${process.cwd()}/src/routes/+layout.svelte`, 'utf8');

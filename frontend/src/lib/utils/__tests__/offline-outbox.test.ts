@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfflineExpense } from '../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 type LocalStorageMock = Storage & { __reset: () => void };
 
@@ -32,7 +32,7 @@ const input = {
 
 async function openApp() {
 	vi.resetModules();
-	const storage = await import('../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	const { offlineExpenseQueue } = await import('#lib/stores/offline.svelte.ts');
 	return { storage, queue: offlineExpenseQueue };
 }
@@ -62,7 +62,7 @@ function storedOutbox(owner: string): Promise<OfflineExpense[] | undefined> {
 
 const ids = (rows: OfflineExpense[] | undefined) => (rows ?? []).map(entry => entry.id);
 
-await import('../offline-storage');
+await import('#lib/utils/sync/expense-outbox.ts');
 
 beforeEach(() => {
 	ls.__reset();
@@ -90,18 +90,20 @@ describe('the offline outbox in IndexedDB', () => {
 
 	it('clearing the old queue keeps the photos another queue still needs', async () => {
 		ls.setItem(scoped('alice'), JSON.stringify([row('shared')]));
-		const { storage } = await signIn('alice');
+		await signIn('alice');
+		const photos = await import('#lib/utils/sync/outbox-photos.ts');
 		const photo = new File([new Uint8Array(4)], 'a.jpg', { type: 'image/jpeg' });
-		await storage.savePendingPhotos('cid-shared', [photo]);
-		await storage.savePendingPhotos('cid-guest', [photo]);
+		await photos.savePendingPhotos('cid-shared', [photo]);
+		await photos.savePendingPhotos('cid-guest', [photo]);
 		ls.setItem(UNSCOPED, JSON.stringify([row('shared'), row('guest')]));
 
-		const bob = await signIn('bob');
+		await signIn('bob');
+		const queuedPhotos = await import('#lib/utils/sync/outbox-photos.ts');
 
 		await vi.waitFor(async () =>
-			expect(await bob.storage.loadPendingPhotos('cid-guest')).toEqual([])
+			expect(await queuedPhotos.loadPendingPhotos('cid-guest')).toEqual([])
 		);
-		expect(await bob.storage.loadPendingPhotos('cid-shared')).toHaveLength(1);
+		expect(await queuedPhotos.loadPendingPhotos('cid-shared')).toHaveLength(1);
 		expect(ls.getItem(UNSCOPED)).toBeNull();
 	});
 

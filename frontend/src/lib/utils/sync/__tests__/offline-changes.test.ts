@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ExpenseChanges } from '../../offline-storage';
+import type { ExpenseChanges } from '#lib/utils/sync/expense-outbox.ts';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -63,7 +63,7 @@ const writes = () => requests().filter(call => call.method !== 'GET');
 
 async function openTab(owner = 'alice') {
 	vi.resetModules();
-	const storage = await import('../../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	const { onlineStatus } = await import('../../../stores/offline.svelte');
 	const { syncManager, syncConflicts } = await import('../sync-manager');
 	const { appStore } = await import('#lib/stores/app.svelte.ts');

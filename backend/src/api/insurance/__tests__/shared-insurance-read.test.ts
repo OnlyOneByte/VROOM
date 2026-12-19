@@ -216,6 +216,22 @@ function expectDetails(policy: DetailedPolicy, who: string): void {
   expect(term.totalCost, `${who} total`).toBe(1200);
 }
 
+function expectCarDetails(policy: DetailedPolicy, vehicleId: string, who: string): void {
+  expect(policy.notes ?? null, `${who} notes`).toBeNull();
+  expect(policy.userId ?? null, `${who} owner`).toBeNull();
+  expect(policy.policyNumber, `${who} policy number`).toBe('DM-1');
+  const term = policy.terms[0];
+  expect(term.policyNumber, `${who} number`).toBe('DM-1');
+  expect(term.premiumShares, `${who} share`).toEqual([{ vehicleId, amount: 1200 }]);
+  expect(term.coverages, `${who} coverages`).toEqual([
+    expect.objectContaining({ code: 'other', deductible: 500, vehicleId: null }),
+    expect.objectContaining({ code: 'other', limitAmount: 100000, vehicleId: null }),
+  ]);
+  for (const field of DETAIL_TERM_FIELDS.filter((f) => f !== 'policyNumber')) {
+    expect(term[field] ?? null, `${who} ${field}`).toBeNull();
+  }
+}
+
 describe('insurance details on a shared vehicle follow the share level', () => {
   test('the owner sees every detail', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Own', model: 'Car', year: 2021 });
@@ -233,22 +249,20 @@ describe('insurance details on a shared vehicle follow the share level', () => {
       expectSummaryOnly(await readPolicy(b.request, vehicleId), level);
     });
 
-    test(`the ${level} role granted insurance access sees the details`, async () => {
+    test(`the ${level} role granted insurance access sees this car's details only`, async () => {
       const vehicleId = await seedVehicle(ctx, { make: 'Granted', model: level, year: 2021 });
       await createDetailedPolicy(vehicleId);
       await b.acceptShare(vehicleId, level);
       await overrideOn(ctx, vehicleId, b, 'vehicle.insurance.read', 'allow');
-      const policy = await readPolicy(b.request, vehicleId);
-      expectDetails(policy, level);
-      expect(policy.userId ?? null, `${level} owner`).toBeNull();
+      expectCarDetails(await readPolicy(b.request, vehicleId), vehicleId, level);
     });
   }
 
-  test('a co-owner sees the details', async () => {
+  test("a co-owner sees this car's details only", async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'CoOwn', model: 'Car', year: 2021 });
     await createDetailedPolicy(vehicleId);
     await b.acceptShare(vehicleId, 'co_owner');
-    expectDetails(await readPolicy(b.request, vehicleId), 'co_owner');
+    expectCarDetails(await readPolicy(b.request, vehicleId), vehicleId, 'co_owner');
   });
 
   test('a co-owner with insurance access turned off sees only the carrier and term dates', async () => {

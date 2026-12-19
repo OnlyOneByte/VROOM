@@ -166,6 +166,21 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
       [transfer as string, transfer as string, from as string, to as string]
     );
   }
+  for (const [reminder, cars] of [
+    [`${id}-handover-own`, [`${id}-handover`]],
+    [`${id}-handover-shared`, [`${id}-handover`, `${id}-offered`]],
+  ] as const) {
+    await run(
+      "INSERT INTO reminders (id, user_id, name, type, frequency, start_date) VALUES (?, ?, 'Sweep', 'notification', 'monthly', ?)",
+      [reminder, inviterId, JUNE_2024]
+    );
+    for (const car of cars) {
+      await run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
+        reminder,
+        car,
+      ]);
+    }
+  }
   await run(
     "INSERT INTO roles (id, scope, name, built_in, owner_user_id) VALUES (?, 'vehicle', 'Sweep', FALSE, ?)",
     [id, owner]

@@ -12,7 +12,7 @@ const ls = (global as unknown as { localStorageMock: { clear: () => void } }).lo
 
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const { offlineExpenseQueue, onlineStatus } = await import('#lib/stores/offline.svelte.ts');
-const { loadOfflineExpenses } = await import('#lib/utils/offline-storage.ts');
+const { loadOfflineExpenses } = await import('#lib/utils/sync/expense-outbox.ts');
 const { ExpenseFormState } = await import('../expense-form-state.svelte');
 const { submitExpense } = await import('../expense-form-actions');
 

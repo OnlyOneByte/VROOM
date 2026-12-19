@@ -1,6 +1,6 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { Expense } from '#lib/types/index.ts';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import { pendingExpenseRow } from './pending-rows.ts';
 
 const LIMIT = 20;

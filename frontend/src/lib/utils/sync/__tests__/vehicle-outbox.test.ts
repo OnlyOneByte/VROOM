@@ -37,7 +37,7 @@ const edit = (nickname: string, expectedUpdatedAt = 'v1') => ({
 
 async function signIn(owner: string) {
 	vi.resetModules();
-	const storage = await import('../../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
 	const outbox = await import('../vehicle-outbox');

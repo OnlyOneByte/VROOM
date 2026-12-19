@@ -1,0 +1,213 @@
+{
+  "overBudget": {
+    "GET /api/v1/vehicles/:vehicleId/drivers/stats": {
+      "issue": "#3326",
+      "postgres": 9
+    },
+    "GET /api/v1/vehicles/:vehicleId/drivers/rules": {
+      "issue": "#3326",
+      "postgres": 5
+    },
+    "GET /api/v1/vehicles/:vehicleId/drivers/balances": {
+      "issue": "#3326",
+      "postgres": 13
+    },
+    "GET /api/v1/financing/:financingId/payments": {
+      "issue": "#3320",
+      "postgres": 8
+    },
+    "GET /api/v1/financing/vehicles/:vehicleId/financing": {
+      "issue": "#3320",
+      "postgres": 6
+    },
+    "GET /api/v1/insurance/:id/claims": {
+      "issue": "#3317",
+      "postgres": 8
+    },
+    "GET /api/v1/reminders/notifications": {
+      "issue": "#3318",
+      "postgres": 5
+    },
+    "POST /api/v1/insurance": {
+      "issue": "#3317",
+      "postgres": 21
+    },
+    "POST /api/v1/insurance/:id/terms": {
+      "issue": "#3317",
+      "postgres": 28
+    },
+    "POST /api/v1/reminders/:id/mark-serviced": {
+      "issue": "#3318",
+      "postgres": 9
+    },
+    "PUT /api/v1/insurance/:id": {
+      "issue": "#3317",
+      "postgres": 12
+    },
+    "PUT /api/v1/insurance/:id/terms/:termId": {
+      "issue": "#3317",
+      "postgres": 27
+    },
+    "PUT /api/v1/insurance/:id/claims/:claimId": {
+      "issue": "#3317",
+      "postgres": 11
+    },
+    "PUT /api/v1/odometer/:id": {
+      "issue": "#3319",
+      "postgres": 9
+    },
+    "PUT /api/v1/reminders/:id": {
+      "issue": "#3318",
+      "postgres": 16
+    },
+    "PUT /api/v1/trips/:id": {
+      "issue": "#3319",
+      "postgres": 8
+    },
+    "DELETE /api/v1/insurance/:id/terms/:termId": {
+      "issue": "#3317",
+      "postgres": 26
+    },
+    "DELETE /api/v1/insurance/:id/claims/:claimId": {
+      "issue": "#3317",
+      "postgres": 11
+    },
+    "DELETE /api/v1/insurance/:id": {
+      "issue": "#3317",
+      "postgres": 20
+    },
+    "DELETE /api/v1/expenses/:id": {
+      "issue": "#3320",
+      "postgres": 7
+    },
+    "DELETE /api/v1/odometer/:id": {
+      "issue": "#3319",
+      "postgres": 10
+    },
+    "DELETE /api/v1/reminders/:id": {
+      "issue": "#3318",
+      "postgres": 11
+    },
+    "DELETE /api/v1/trips/:id": {
+      "issue": "#3319",
+      "postgres": 11
+    }
+  },
+  "unbudgeted": [
+    "GET /api/v1/auth/link/:authProvider",
+    "GET /api/v1/auth/callback/link/:authProvider",
+    "GET /api/v1/auth/capabilities",
+    "GET /api/v1/auth/sessions",
+    "GET /api/v1/auth/events",
+    "GET /api/v1/auth/accounts",
+    "GET /api/v1/auth/providers/connect/google",
+    "GET /api/v1/auth/callback/provider/google",
+    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail",
+    "GET /api/v1/expenses/count",
+    "GET /api/v1/expenses/monthly-totals",
+    "GET /api/v1/expenses/import/formats",
+    "GET /api/v1/expenses/split/:id",
+    "GET /api/v1/odometer/entry/:id",
+    "GET /api/v1/photos/receipt-drafts",
+    "GET /api/v1/photos/orphans",
+    "GET /api/v1/photos/:entityType/:entityId",
+    "GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail",
+    "GET /api/v1/providers",
+    "GET /api/v1/providers/catalog",
+    "GET /api/v1/providers/pending/:nonce",
+    "GET /api/v1/providers/:id/sync-status",
+    "GET /api/v1/assistant/server-ai",
+    "GET /api/v1/sync/backups/providers",
+    "GET /api/v1/sync/restore/providers",
+    "GET /api/v1/sync/restore/photos",
+    "GET /api/v1/sync/restore/jobs/:jobId",
+    "GET /api/v1/analytics/query/items",
+    "GET /api/v1/analytics/quick-stats",
+    "GET /api/v1/analytics/vehicle-health",
+    "GET /api/v1/analytics/vehicle-tco",
+    "GET /api/v1/analytics/vehicle-expenses",
+    "GET /api/v1/community/compare",
+    "GET /api/v1/reminders/recurring-cost",
+    "GET /api/v1/reminders/:id/expenses",
+    "GET /api/v1/shares/received",
+    "GET /api/v1/roles",
+    "GET /api/v1/roles/:id/permissions",
+    "GET /api/v1/overrides",
+    "GET /api/v1/admin/signup",
+    "GET /api/v1/admin/invites",
+    "GET /api/v1/admin/pending-accounts",
+    "GET /api/v1/push/vapid-public-key",
+    "POST /api/v1/auth/logout",
+    "POST /api/v1/auth/refresh",
+    "POST /api/v1/vehicles/:vehicleId/photos",
+    "POST /api/v1/vehicles/:vehicleId/drivers",
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview",
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill",
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/:batchId/undo",
+    "POST /api/v1/expenses/import/detect",
+    "POST /api/v1/photos/:entityType/:entityId",
+    "POST /api/v1/providers",
+    "POST /api/v1/providers/:id/test",
+    "POST /api/v1/providers/:id/backfill",
+    "POST /api/v1/receipts/parse",
+    "POST /api/v1/assistant/chat",
+    "POST /api/v1/sync/sheets/:providerId/resume",
+    "POST /api/v1/sync/restore/from-provider",
+    "POST /api/v1/sync/restore/from-backup",
+    "POST /api/v1/sync/restore/uploads",
+    "POST /api/v1/sync/restore/uploads/:uploadId/restore",
+    "POST /api/v1/shares/:id/resend",
+    "POST /api/v1/shares/:id/accept",
+    "POST /api/v1/shares/:id/decline",
+    "POST /api/v1/roles",
+    "POST /api/v1/role-assignments",
+    "POST /api/v1/admin/setup",
+    "POST /api/v1/admin/invites",
+    "POST /api/v1/admin/pending-accounts/:id/approve",
+    "POST /api/v1/admin/users/:id/disable",
+    "POST /api/v1/admin/users/:id/enable",
+    "POST /api/v1/admin/users/:id/sessions/end",
+    "POST /api/v1/push/subscribe",
+    "POST /api/v1/calendar/feed",
+    "PUT /api/v1/vehicles/:id",
+    "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover",
+    "PUT /api/v1/vehicles/:vehicleId/drivers/rules",
+    "PUT /api/v1/financing/:financingId/payoff",
+    "PUT /api/v1/expenses/split/:id",
+    "PUT /api/v1/providers/:id",
+    "PUT /api/v1/settings",
+    "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
+    "PUT /api/v1/reminders/notifications/:id/read",
+    "PUT /api/v1/shares/:id",
+    "PUT /api/v1/shares/:id/financials",
+    "PUT /api/v1/shares/notifications/read",
+    "PUT /api/v1/shares/notifications/:id/read",
+    "PUT /api/v1/roles/:id/permissions",
+    "PUT /api/v1/overrides",
+    "PUT /api/v1/admin/signup",
+    "PUT /api/v1/admin/server-settings/ai",
+    "PUT /api/v1/calendar/feed",
+    "PATCH /api/v1/auth/me",
+    "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId",
+    "PATCH /api/v1/financing/:financingId/payment-amount",
+    "PATCH /api/v1/roles/:id",
+    "DELETE /api/v1/vehicles/:vehicleId/photos/:photoId",
+    "DELETE /api/v1/photos/:entityType/:entityId/:photoId",
+    "DELETE /api/v1/sync/restore/uploads/:uploadId",
+    "DELETE /api/v1/auth/sessions/:id",
+    "DELETE /api/v1/auth/accounts/:id",
+    "DELETE /api/v1/expenses/split/:id",
+    "DELETE /api/v1/admin/invites/:id",
+    "DELETE /api/v1/admin/pending-accounts/:id",
+    "DELETE /api/v1/auth/sessions",
+    "DELETE /api/v1/financing/:financingId",
+    "DELETE /api/v1/photos/orphans",
+    "DELETE /api/v1/providers/:id",
+    "DELETE /api/v1/shares/:id",
+    "DELETE /api/v1/roles/:id",
+    "DELETE /api/v1/push/subscribe",
+    "DELETE /api/v1/calendar/feed",
+    "DELETE /api/v1/role-assignments",
+    "DELETE /api/v1/overrides"
+  ]
+}

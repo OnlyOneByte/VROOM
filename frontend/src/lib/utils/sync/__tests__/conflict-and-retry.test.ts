@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfflineExpense } from '../../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import type { SyncConflict } from '../sync-state.svelte';
 import { ApiError, userFacingErrorMessage } from '../../error-handling';
 
@@ -8,7 +8,7 @@ vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { clearUser: vi.fn() } }));
 
 type SyncModule = typeof import('../sync-manager');
-type StorageModule = typeof import('../../offline-storage');
+type StorageModule = typeof import('#lib/utils/sync/expense-outbox.ts');
 type OfflineStoreModule = typeof import('../../../stores/offline.svelte');
 
 let sync: SyncModule;
@@ -91,7 +91,7 @@ const writes = () => calls.filter(call => call.method !== 'GET');
 beforeEach(async () => {
 	vi.resetModules();
 	sync = await import('../sync-manager');
-	storage = await import('../../offline-storage');
+	storage = await import('#lib/utils/sync/expense-outbox.ts');
 	offline = await import('../../../stores/offline.svelte');
 	ls.clear();
 	calls.length = 0;

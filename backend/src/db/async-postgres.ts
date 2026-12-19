@@ -284,6 +284,20 @@ export function openAsyncPostgres(connection: PgConnection) {
     return run;
   }
 
+  function rootScope(): Scope {
+    const scope = {
+      depth: 0,
+      ended: false,
+      sealed: false,
+      aborted: false,
+      failedDepth: null,
+      queue: Promise.resolve(),
+      nested: null,
+    } as Omit<Scope, 'root'> as Scope;
+    scope.root = scope;
+    return scope;
+  }
+
   async function transaction<T>(
     callback: (tx: Db) => Promise<T>,
     config: { behavior?: Behavior } = {}
@@ -298,16 +312,7 @@ export function openAsyncPostgres(connection: PgConnection) {
     closed = new Promise((resolve) => {
       close = resolve;
     });
-    const scope = {
-      depth: 0,
-      ended: false,
-      sealed: false,
-      aborted: false,
-      failedDepth: null,
-      queue: Promise.resolve(),
-      nested: null,
-    } as Omit<Scope, 'root'> as Scope;
-    scope.root = scope;
+    const scope = rootScope();
     open = scope;
     try {
       const snapshot = config.behavior === 'deferred';
@@ -351,19 +356,18 @@ export function openAsyncPostgres(connection: PgConnection) {
     ]);
   }
 
-  async function pipeline(queries: readonly SQL[]): Promise<Rows[]> {
+  async function pipeline(lock: SQL, write: SQL): Promise<Rows> {
     if (!outside.getStore() && scopes.getStore()) {
       throw new Error('A pipeline is its own transaction; run it outside one');
     }
-    const steps = queries.map((query) => dialect.sqlToQuery(query));
+    const steps = [lock, write].map((query) => dialect.sqlToQuery(query));
     for (const step of steps) refuseRaw(step.sql);
     while (open) await closed;
     let close: () => void = () => undefined;
     closed = new Promise((resolve) => {
       close = resolve;
     });
-    const scope = { ended: false } as Scope;
-    scope.root = scope;
+    const scope = rootScope();
     open = scope;
     try {
       const replies = await serial(() => tracedStatement(() => sendTogether(steps)));
@@ -374,9 +378,7 @@ export function openAsyncPostgres(connection: PgConnection) {
         }
         throw failure.reason;
       }
-      return replies
-        .slice(1, -1)
-        .map((reply) => (reply as PromiseFulfilledResult<unknown[]>).value as Rows);
+      return (replies[2] as PromiseFulfilledResult<unknown[]>).value as Rows;
     } finally {
       scope.ended = true;
       open = null;

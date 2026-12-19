@@ -373,55 +373,75 @@ describe('a pipeline', () => {
     return { watched, sent };
   }
 
-  test('sends BEGIN, every statement and COMMIT before any reply, as one round trip', async () => {
+  test('sends BEGIN, the lock, the write and COMMIT before any reply, as one round trip', async () => {
     const { watched, sent } = watching();
     const { result, live } = await traceStatements(() =>
-      watched.pipeline([
-        sql`insert into users (id, email, display_name) values ('a', 'a@x.test', 'a') returning id`,
+      watched.pipeline(
         sql`select count(*)::int as n from users`,
-      ])
+        sql`insert into users (id, email, display_name) values ('a', 'a@x.test', 'a') returning id`
+      )
     );
-    expect(result).toEqual([[{ id: 'a' }], [{ n: 1 }]]);
-    expect(sent.map((s) => s.text.split(' ')[0])).toEqual(['BEGIN', 'insert', 'select', 'COMMIT']);
+    expect(result).toEqual([{ id: 'a' }]);
+    expect(sent.map((s) => s.text.split(' ')[0])).toEqual(['BEGIN', 'select', 'insert', 'COMMIT']);
     expect(sent.every((s) => s.answeredBefore === 0)).toBe(true);
     expect(live.sent).toHaveLength(4);
     expect(live.riders).toEqual([1, 2, 3]);
     expect(await ids()).toEqual(['a']);
   });
 
-  test('a failed statement rolls back the statements before it and rejects', async () => {
+  test('a failed lock statement stops the write, and the pipeline rejects', async () => {
+    const { watched } = watching();
+    const error = await watched
+      .pipeline(
+        sql`select 1 / 0`,
+        sql`insert into users (id, email, display_name) values ('a', 'a@x.test', 'a')`
+      )
+      .catch((e: unknown) => e);
+    expect(String(error)).toContain('division by zero');
+    expect(await ids()).toEqual([]);
+  });
+
+  test('a failed write rolls back and rejects, and the session stays usable', async () => {
     await db.insert(users).values(user('b'));
     const { watched } = watching();
     const error = await watched
-      .pipeline([
-        sql`insert into users (id, email, display_name) values ('a', 'a@x.test', 'a')`,
-        sql`insert into users (id, email, display_name) values ('b', 'b@x.test', 'b')`,
-      ])
+      .pipeline(
+        sql`select 1`,
+        sql`insert into users (id, email, display_name) values ('b', 'b@x.test', 'b')`
+      )
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
+    expect(await watched.pipeline(sql`select 1`, sql`select 2 as two`)).toEqual([{ two: 2 }]);
     expect(await ids()).toEqual(['b']);
   });
 
   test('is refused inside a transaction', async () => {
     const error = await session
-      .transaction(() => session.pipeline([sql`select 1`]))
+      .transaction(() => session.pipeline(sql`select 1`, sql`select 2`))
       .catch((e: unknown) => e);
     expect(String(error)).toContain('outside');
   });
 
   test('a query sent during a pipeline runs after its COMMIT, not inside it', async () => {
     const { watched, sent } = watching();
-    const running = watched.pipeline([sql`select 1`]);
+    const running = watched.pipeline(sql`select 1`, sql`select 3`);
     const outside = watched.db.execute(sql`select 2 as two`);
     await Promise.all([running, outside]);
-    expect(sent.map((s) => s.text)).toEqual(['BEGIN', 'select 1', 'COMMIT', 'select 2 as two']);
+    expect(sent.map((s) => s.text)).toEqual([
+      'BEGIN',
+      'select 1',
+      'select 3',
+      'COMMIT',
+      'select 2 as two',
+    ]);
   });
 
   test('raw transaction control and second statements are refused', async () => {
-    expect(String(await session.pipeline([sql`commit`]).catch((e: unknown) => e))).toContain(
-      'transaction'
-    );
-    const two = await session.pipeline([sql`select 1; select 2`]).catch((e: unknown) => e);
+    const control = await session.pipeline(sql`commit`, sql`select 1`).catch((e: unknown) => e);
+    expect(control).toBeInstanceOf(RawTransactionControlError);
+    const two = await session
+      .pipeline(sql`select 1`, sql`select 1; select 2`)
+      .catch((e: unknown) => e);
     expect(two).toBeInstanceOf(MultipleStatementsError);
   });
 });
