@@ -428,6 +428,13 @@
       "when": 1797619705718,
       "tag": "0060_insurance_schema_b_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1797634346550,
+      "tag": "0061_vehicle_transfers",
+      "breakpoints": true
     }
   ]
 }
