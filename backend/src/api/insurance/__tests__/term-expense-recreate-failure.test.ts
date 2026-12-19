@@ -88,8 +88,12 @@ describe('insurance term update premium recreate failure', () => {
       expect(rows[0]?.expense_amount).toBe(120_000);
       expect(res.status, JSON.stringify(body)).toBe(500);
       expect(body.success).toBe(false);
-      expect(body.error?.message).toContain('premium expense could not be updated');
+      expect(body.error?.message).toContain('could not be updated, so nothing was saved');
       expect(await receiptCount(), 'the kept premium keeps its photo').toBe(1);
+      const term = (await ctx.sql.get('SELECT total_cost AS t FROM insurance_terms WHERE id = ?', [
+        termId,
+      ])) as { t: number };
+      expect(term.t, 'the term change rolls back with its premium').toBe(120_000);
     } finally {
       spy.mockRestore();
     }
@@ -115,7 +119,7 @@ describe('insurance term update premium recreate failure', () => {
     let calls = 0;
     const spy = spyOn(preferences, 'moneyScale').mockImplementation(async (userId: string) => {
       calls++;
-      return calls === 3 ? 1 : read(userId);
+      return calls === 2 ? 1 : read(userId);
     });
     try {
       const res = await ctx.authed('PUT', `/api/v1/insurance/${policyId}/terms/${termId}`, {
@@ -128,7 +132,7 @@ describe('insurance term update premium recreate failure', () => {
     const saved = (await ctx.sql.get('SELECT total_cost AS t FROM insurance_terms WHERE id = ?', [
       termId,
     ])) as { t: number };
-    expect(saved.t, 'the term itself was saved before the premium step').toBe(150_000);
+    expect(saved.t, 'the term and its premium are saved together or not at all').toBe(120_000);
     expect((await premiumRows(termId)).map((r) => r.expense_amount)).toEqual([120_000]);
     expect(await receiptCount()).toBe(1);
   });
