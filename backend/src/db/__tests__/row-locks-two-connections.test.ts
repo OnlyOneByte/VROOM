@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
 import { eq, sql } from 'drizzle-orm';
+import { PhotoRepository } from '../../api/photos/photo-repository';
 import {
   PreferencesRepository,
   updatePreferencesWithCurrency,
 } from '../../api/settings/repository';
+import { lockForMove } from '../../api/transfers/accept';
 import { ConflictError } from '../../errors';
 import { bunSqlConnection, openAsyncPostgres } from '../async-postgres';
 import type { AsyncAppDatabase } from '../async-sqlite';
@@ -12,7 +14,7 @@ import { bunSqlStart } from '../connection';
 import { rawAll } from '../dialect';
 import { ACTIVE_DIALECT } from '../dialect/active';
 import { lockVehicles } from '../row-locks';
-import { userPreferences, users, vehicles } from '../schema';
+import { shareNotifications, userPreferences, users, vehicleShares, vehicles } from '../schema';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const HOLD_MS = 300;
@@ -163,7 +165,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     test(
       'a second writer on the same car waits until the first commits',
       async () => {
-        const order: string[] = [];
+        let firstDone = false;
         let held: () => void = () => undefined;
         const locked = new Promise<void>((resolve) => {
           held = resolve;
@@ -172,15 +174,101 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           await lockVehicles(tx, [vehicleId]);
           held();
           await sleep(HOLD_MS);
-          order.push('first commits');
+          firstDone = true;
         });
         await locked;
+        const started = performance.now();
+        let sawFirstDone = false;
         const waiter = second.transaction(async (tx) => {
           await lockVehicles(tx, [vehicleId]);
-          order.push('second locks');
+          sawFirstDone = firstDone;
         });
         await Promise.all([holder, waiter]);
-        expect(order).toEqual(['first commits', 'second locks']);
+        expect(sawFirstDone).toBe(true);
+        expect(performance.now() - started).toBeGreaterThan(HOLD_MS / 2);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a share change and a hand-over accept on the same car do not deadlock',
+      async () => {
+        await first.insert(users).values({
+          id: 'lock-sharee',
+          email: 'lock-sharee@vroom.test',
+          displayName: 'Sharee',
+        });
+        await first.insert(vehicleShares).values({
+          id: 'lock-share',
+          vehicleId,
+          ownerId: userId,
+          sharedWithId: 'lock-sharee',
+          level: 'viewer',
+          status: 'accepted',
+        });
+        let held: () => void = () => undefined;
+        const updated = new Promise<void>((resolve) => {
+          held = resolve;
+        });
+        const share = first.transaction(async (tx) => {
+          await tx
+            .update(vehicleShares)
+            .set({ level: 'editor' })
+            .where(eq(vehicleShares.id, 'lock-share'));
+          held();
+          await sleep(HOLD_MS);
+          await tx.insert(shareNotifications).values({
+            userId: 'lock-sharee',
+            vehicleId,
+            kind: 'role_changed',
+            vehicleName: 'Lock Car',
+            level: 'editor',
+          });
+        });
+        await updated;
+        const accept = second.transaction((tx) =>
+          lockForMove(tx, { transfer: { id: 'none' }, vehicleId, from: userId, to: 'lock-sharee' })
+        );
+        const results = await Promise.allSettled([share, accept]);
+        expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled']);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a photo saved while the car changes owner is refused instead of landing on the new owner',
+      async () => {
+        await first.insert(users).values({
+          id: 'lock-new-owner',
+          email: 'lock-new@vroom.test',
+          displayName: 'New',
+        });
+        let held: () => void = () => undefined;
+        const locked = new Promise<void>((resolve) => {
+          held = resolve;
+        });
+        const handOver = second.transaction(async (tx) => {
+          await lockVehicles(tx, [vehicleId]);
+          held();
+          await sleep(HOLD_MS);
+          await tx
+            .update(vehicles)
+            .set({ userId: 'lock-new-owner' })
+            .where(eq(vehicles.id, vehicleId));
+        });
+        await locked;
+        const photo = new PhotoRepository(first).create({
+          userId,
+          entityType: 'vehicle',
+          entityId: vehicleId,
+          fileName: 'p.jpg',
+          mimeType: 'image/jpeg',
+          fileSize: 1,
+        });
+        await expect(photo).rejects.toBeInstanceOf(ConflictError);
+        await handOver;
+        const saved = await rawAll(first, sql`select 1 from photos where entity_id = ${vehicleId}`);
+        expect(saved).toEqual([]);
       },
       TEST_TIMEOUT_MS
     );

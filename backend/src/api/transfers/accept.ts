@@ -329,7 +329,9 @@ function moveCar(m: Move, gate: SQL): SQL {
 
 const CHANGED = 'This offer changed in the meantime. Reload and try again.';
 
-function rowsReadByMove(m: Move): SQL[] {
+function rowsReadByMove(
+  m: Pick<Move, 'vehicleId' | 'from' | 'to'> & { transfer: Pick<VehicleTransfer, 'id'> }
+): SQL[] {
   const { vehicleId: car, from, to } = m;
   return [
     sql`select 1 from vehicle_transfers where id = ${m.transfer.id}`,
@@ -341,6 +343,16 @@ function rowsReadByMove(m: Move): SQL[] {
   ];
 }
 
+export async function lockForMove(
+  tx: AsyncHandle,
+  m: Pick<Move, 'vehicleId' | 'from' | 'to'> & { transfer: Pick<VehicleTransfer, 'id'> }
+): Promise<void> {
+  await lockRows(tx, 'key share', [
+    sql`select 1 from user_preferences where user_id in (${m.from}, ${m.to})`,
+  ]);
+  await lockRows(tx, 'no key update', rowsReadByMove(m));
+}
+
 async function runMove(db: AsyncHandle, m: Move): Promise<void> {
   if (ACTIVE_DIALECT === 'pg') {
     const moved = sql`exists (select 1 from moved)`;
@@ -348,10 +360,7 @@ async function runMove(db: AsyncHandle, m: Move): Promise<void> {
       (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`
     );
     await db.transaction(async (tx) => {
-      await lockRows(tx, 'key share', [
-        sql`select 1 from user_preferences where user_id in (${m.from}, ${m.to})`,
-      ]);
-      await lockRows(tx, 'update', rowsReadByMove(m));
+      await lockForMove(tx, m);
       const [row] = await rawAll<{ moved: unknown }>(
         tx,
         sql`with acc as (${acceptOffer(m)} returning id), moved as (${moveCar(m, sql`exists (select 1 from acc)`)} returning id), ${sql.join(ctes, sql`, `)} select count(*) as moved from moved`

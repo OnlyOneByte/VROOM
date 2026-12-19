@@ -1,7 +1,8 @@
 import { and, asc, eq, inArray, notExists, or, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
-import { countNum, sumNum } from '../../db/dialect';
-import { underRowLocks } from '../../db/row-locks';
+import { countNum, rawAll, sumNum } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { rowLock } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -12,7 +13,7 @@ import {
   photos,
   vehicles,
 } from '../../db/schema';
-import { NotFoundError } from '../../errors';
+import { ConflictError, NotFoundError } from '../../errors';
 import { chunk } from '../../utils/chunk';
 import type { PaginatedResult } from '../../utils/pagination';
 
@@ -30,11 +31,6 @@ const PHOTO_CAR: Record<string, (entityId: string) => SQL> = {
   odometer_entry: (entityId) =>
     sql`(select vehicle_id from odometer_entries where id = ${entityId})`,
 };
-
-function photoCarRows(data: NewPhoto): SQL[] {
-  const car = PHOTO_CAR[data.entityType]?.(data.entityId);
-  return car ? [sql`select 1 from vehicles where id = ${car}`] : [];
-}
 
 export class PhotoRepository {
   constructor(private db: AsyncAppDatabase) {}
@@ -129,10 +125,22 @@ export class PhotoRepository {
   }
 
   async create(data: NewPhoto): Promise<Photo> {
-    const result = await underRowLocks(this.db, 'key share', photoCarRows(data), (db) =>
-      db.insert(photos).values(data).returning()
-    );
-    return result[0];
+    const car = PHOTO_CAR[data.entityType]?.(data.entityId);
+    if (!car || ACTIVE_DIALECT !== 'pg') {
+      const result = await this.db.insert(photos).values(data).returning();
+      return result[0];
+    }
+    return this.db.transaction(async (tx) => {
+      const [locked] = await rawAll<{ owner: string }>(
+        tx,
+        sql`select user_id as owner from vehicles where id = ${car}${rowLock('share')}`
+      );
+      if (locked && locked.owner !== data.userId) {
+        throw new ConflictError('This car changed while the photo was uploading. Try again.');
+      }
+      const result = await tx.insert(photos).values(data).returning();
+      return result[0];
+    });
   }
 
   async setCoverPhoto(entityType: string, entityId: string, photoId: string): Promise<Photo> {
