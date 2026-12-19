@@ -5,7 +5,7 @@ import { traceStatements } from '../../../db/statement-count';
 import { ConflictError } from '../../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { IMPORT_ROWS_PER_INSERT } from '../repository';
+import { IMPORT_ROWS_PER_INSERT, IMPORT_UPGRADES_PER_UPDATE } from '../repository';
 
 type ImportRows = Parameters<AppContext['repos']['expenses']['importExpenses']>[0];
 
@@ -21,6 +21,13 @@ afterEach(() => ctx.close());
 async function expenseCount(): Promise<number> {
   const r = await ctx.sql.get<{ n: number | string }>('SELECT COUNT(*) as n FROM expenses');
   return Number(r?.n);
+}
+
+async function clientIds(): Promise<string[]> {
+  const rows = await ctx.sql.all<{ client_id: string }>(
+    'SELECT client_id FROM expenses ORDER BY client_id'
+  );
+  return rows.map((row) => row.client_id);
 }
 
 function rowsFor(vehicleId: string, count: number, prefix = 'row'): ImportRows {
@@ -48,24 +55,43 @@ async function importFails(rows: ImportRows, currency = USD): Promise<unknown> {
 }
 
 describe('importExpenses atomicity', () => {
-  test('a mid-batch FK failure rolls back the rows that already inserted', async () => {
+  test('an FK failure on one row of a single-batch file keeps none of its rows', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     expect(await expenseCount()).toBe(0);
 
     const error = await importFails(poisoned(rowsFor(vehicleId, 5), 4));
 
     expect(error, 'the FK violation should surface as a throw').not.toBeNull();
-    expect(await expenseCount(), 'the whole batch rolled back — no half-imported file').toBe(0);
+    expect(await expenseCount(), 'the one statement wrote nothing').toBe(0);
   });
 
   test('a failure in a later batch rolls back the batches that already inserted', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     const rows = rowsFor(vehicleId, IMPORT_ROWS_PER_INSERT * 2 + 10);
 
-    const error = await importFails(poisoned(rows, IMPORT_ROWS_PER_INSERT + 3));
+    const { result: error, live } = await traceStatements(() =>
+      importFails(poisoned(rows, IMPORT_ROWS_PER_INSERT * 2 + 3))
+    );
+    const inserts = live.sent.filter((text) => /^\s*insert into "expenses"/i.test(text));
 
     expect(error).not.toBeNull();
+    expect(inserts, 'batches 1 and 2 were sent before batch 3 failed').toHaveLength(3);
     expect(await expenseCount()).toBe(0);
+  });
+
+  test('a later batch failure also undoes the legacy-key upgrades', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    await repos().expenses.importExpenses(rowsFor(vehicleId, 3, 'legacy'), ctx.user.id, USD);
+    const upgrades = rowsFor(vehicleId, 3, 'current').map((row, i) => ({
+      ...row,
+      legacyClientId: `legacy-${i}`,
+    }));
+    const fresh = poisoned(rowsFor(vehicleId, IMPORT_ROWS_PER_INSERT + 5, 'fresh'), 2);
+
+    const error = await importFails([...upgrades, ...fresh] as ImportRows);
+
+    expect(error).not.toBeNull();
+    expect(await clientIds()).toEqual(['legacy-0', 'legacy-1', 'legacy-2']);
   });
 
   test('a clientId repeated WITHIN one file is counted as a duplicate, not inserted twice', async () => {
@@ -132,6 +158,27 @@ describe('importExpenses batching', () => {
     expect(inserts).toHaveLength(4);
     expect(reads).toHaveLength(1);
     expect(await expenseCount()).toBe(count);
+  }, 60_000);
+
+  test('upgrades legacy keys with one update per batch of upgrades', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const count = IMPORT_UPGRADES_PER_UPDATE + 7;
+    await repos().expenses.importExpenses(rowsFor(vehicleId, count, 'legacy'), ctx.user.id, USD);
+    const rows = rowsFor(vehicleId, count, 'current').map((row, i) => ({
+      ...row,
+      legacyClientId: `legacy-${i}`,
+    })) as ImportRows;
+
+    const { result, live } = await traceStatements(() =>
+      repos().expenses.importExpenses(rows, ctx.user.id, USD)
+    );
+    const updates = live.sent.filter((text) => /^\s*update "expenses"/i.test(text));
+
+    expect(result).toEqual({ imported: 0, duplicates: count });
+    expect(updates).toHaveLength(2);
+    const ids = await clientIds();
+    expect(ids).toHaveLength(count);
+    expect(ids.every((id) => id.startsWith('current-'))).toBe(true);
   }, 60_000);
 
   test('a single batch needs only the key read and the insert', async () => {

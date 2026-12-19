@@ -613,15 +613,26 @@ async function storedImportKeys(
   return stored;
 }
 
-async function upgradeLegacyKey(
+// Each upgrade binds its two keys in the CASE plus one in the IN list.
+export const IMPORT_UPGRADES_PER_UPDATE = rowsPerInsert(3);
+
+async function upgradeLegacyKeys(
   tx: AsyncHandle,
   userId: string,
-  upgrade: LegacyKeyUpgrade
+  batch: readonly LegacyKeyUpgrade[]
 ): Promise<void> {
-  const scope = and(eq(expenses.userId, userId), eq(expenses.clientId, upgrade.from));
+  const froms = batch.map((upgrade) => upgrade.from);
+  const scope = and(eq(expenses.userId, userId), inArray(expenses.clientId, froms));
+  const renamed = sql.join(
+    batch.map((upgrade) => sql`when ${upgrade.from} then ${upgrade.to}`),
+    sql` `
+  );
   await tx
     .update(expenses)
-    .set({ clientId: upgrade.to, updatedAt: await nextUpdatedAtFor(tx, scope) })
+    .set({
+      clientId: sql`case ${expenses.clientId} ${renamed} end`,
+      updatedAt: await nextUpdatedAtFor(tx, scope),
+    })
     .where(scope);
 }
 
@@ -651,7 +662,7 @@ async function insertImportBatch(
   const ownerCurrency = ownerCurrencyOf(userId, currency.fallback);
   const inserted = await rawAll<{ id: string }>(
     db,
-    sql`insert into ${expenses} (${columns}) select * from (values ${values}) as v where ${ownerCurrency} = ${currency.seen} on conflict do nothing returning ${sql.identifier('id')}`
+    sql`insert into ${expenses} (${columns}) select * from (values ${values}) as v where ${ownerCurrency} = ${currency.seen} on conflict (${sql.identifier('user_id')}, ${sql.identifier('client_id')}) where ${sql.identifier('client_id')} is not null do nothing returning ${sql.identifier('id')}`
   );
   if (inserted.length === 0) {
     const [now] = await rawAll<{ currency: string }>(db, sql`select ${ownerCurrency} as currency`);
@@ -907,14 +918,18 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     try {
       const plan = planImport(rows, userId, await storedImportKeys(this.db, userId, rows));
       const batches = chunk(plan.inserts, IMPORT_ROWS_PER_INSERT);
+      const upgrades = chunk(plan.upgrades, IMPORT_UPGRADES_PER_UPDATE);
       const write = async (db: AsyncHandle) => {
-        for (const upgrade of plan.upgrades) await upgradeLegacyKey(db, userId, upgrade);
+        for (const batch of upgrades) await upgradeLegacyKeys(db, userId, batch);
         let imported = 0;
         for (const batch of batches)
           imported += await insertImportBatch(db, batch, userId, currency);
         return { imported, duplicates: rows.length - imported };
       };
-      if (batches.length <= 1 && plan.upgrades.length === 0) return await write(this.db);
+      // One statement is atomic without a transaction. The key read above is outside it, so
+      // two concurrent imports of one file can both insert a row whose stored copy only
+      // matches an alias key; ON CONFLICT still dedupes rows sharing a clientId.
+      if (batches.length <= 1 && upgrades.length === 0) return await write(this.db);
       return await this.db.transaction((tx) => write(tx));
     } catch (error) {
       if (error instanceof ConflictError) throw error;
