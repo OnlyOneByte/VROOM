@@ -1,10 +1,13 @@
 import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
-import { hashStoredSessionIds } from './api/auth/session-id';
-import { awaitsListedAdmin, ensureServerAdmin } from './api/signup/store';
-import { CONFIG } from './config';
-import { openAsyncPostgres, type PgConnection } from './db/async-postgres';
-import { type AsyncAppDatabase, openAsyncDatabase } from './db/async-sqlite';
+import { hashStoredSessionIds } from '../api/auth/session-id';
+import { awaitsListedAdmin, ensureServerAdmin } from '../api/signup/store';
+import { CONFIG } from '../config';
+import { syncBuiltInRoles } from '../permissions/grants';
+import { extractErrorMessage } from '../utils/error-handling';
+import { logger } from '../utils/logger';
+import { openAsyncPostgres, type PgConnection } from './async-postgres';
+import { type AsyncAppDatabase, openAsyncDatabase } from './async-sqlite';
 import {
   bunSqlStart,
   databaseTarget,
@@ -14,12 +17,9 @@ import {
   getDb,
   type PostgresStart,
   upkeep,
-} from './db/connection';
-import { rawAll, refreshPlannerStats, UPKEEP_QUERIES } from './db/dialect';
-import { ACTIVE_DIALECT } from './db/dialect/active';
-import { syncBuiltInRoles } from './permissions/grants';
-import { extractErrorMessage } from './utils/error-handling';
-import { logger } from './utils/logger';
+} from './connection';
+import { rawAll, refreshPlannerStats, UPKEEP_QUERIES } from './dialect';
+import { ACTIVE_DIALECT } from './dialect/active';
 
 export interface SetupOptions {
   chooseFirstAdmin?: boolean;
@@ -53,7 +53,7 @@ export async function startPostgres(
       `Could not connect to ${where}: ${driverReason(error)}. Check DATABASE_URL and that the database server is running and reachable.`
     );
   }
-  const { createPostgresAppContext, useAppContext } = await import('./app-context');
+  const { createPostgresAppContext, useAppContext } = await import('../app-context');
   const context = createPostgresAppContext(openAsyncPostgres(connection).db);
   useAppContext(context);
   await refreshPlannerStats(context.asyncDb).catch((error: unknown) => {
@@ -89,7 +89,7 @@ export async function runMigrations(
 export async function checkDatabaseHealth(): Promise<boolean> {
   try {
     if (ACTIVE_DIALECT === 'pg') {
-      const { appContext } = await import('./app-context');
+      const { appContext } = await import('../app-context');
       const rows = await rawAll<{ health: number }>(
         appContext().asyncDb,
         sql.raw(UPKEEP_QUERIES.health)

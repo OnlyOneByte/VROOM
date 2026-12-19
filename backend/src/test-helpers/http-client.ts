@@ -175,7 +175,7 @@ export async function createTestApp(seedUser: Partial<TestUser> = {}): Promise<T
   (await import('../api/admin/server-features')).forgetServerFeaturesForTests();
   if (ON_POSTGRES) return createPostgresTestApp(seedUser);
   const { getDb } = await import('../db/connection');
-  const { runMigrations } = await import('../boot');
+  const { runMigrations } = await import('../db/boot');
   const { openAsyncDatabase } = await import('../db/async-sqlite');
   const db = getDb();
   const schema = await import('../db/schema');
