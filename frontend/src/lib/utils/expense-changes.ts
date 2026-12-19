@@ -1,4 +1,4 @@
-import type { ExpenseChanges, OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { ExpenseChanges, OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 export const CHANGE_FIELDS = [
 	'vehicleId',

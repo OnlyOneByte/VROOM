@@ -1,13 +1,15 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { syncManager, syncConfig, syncConflicts, type SyncConflict } from '../sync/sync-manager';
 import { onlineStatus, syncState } from '../../stores/offline.svelte';
-import type { OfflineExpense } from '../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
 
-vi.mock('../offline-storage', async () => {
-	const actual = await vi.importActual<typeof import('../offline-storage')>('../offline-storage');
+vi.mock('#lib/utils/sync/expense-outbox.ts', async () => {
+	const actual = await vi.importActual<typeof import('#lib/utils/sync/expense-outbox.ts')>(
+		'#lib/utils/sync/expense-outbox.ts'
+	);
 	const loadOfflineExpenses = vi.fn();
 	return {
 		offlineExpenseToBackend: actual.offlineExpenseToBackend,
@@ -46,7 +48,7 @@ import {
 	loadOfflineExpenses,
 	markExpenseAsSynced,
 	markExpenseNeedsAttention
-} from '../offline-storage';
+} from '#lib/utils/sync/expense-outbox.ts';
 import { loadPendingPhotos, savePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { loadServerMessages } from '#lib/utils/error-handling.ts';

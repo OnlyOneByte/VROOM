@@ -55,7 +55,7 @@ const STORED: Record<OutboxKind, { key: string; row: Record<string, unknown> }> 
 
 async function signIn(owner: string) {
 	vi.resetModules();
-	const storage = await import('../../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
 	const { updateOutbox } = await import('#lib/utils/offline-outbox-db.ts');

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../error-handling';
-import type { OfflineExpense } from '../../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import { classifySyncFailure } from '../classify-failure';
 
 const navigation = vi.hoisted(() => ({ onGoto: () => {} }));
@@ -14,7 +14,7 @@ vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { clearUser: vi.fn() } }));
 
 type SyncModule = typeof import('../sync-manager');
-type StorageModule = typeof import('../../offline-storage');
+type StorageModule = typeof import('#lib/utils/sync/expense-outbox.ts');
 type OfflineStoreModule = typeof import('../../../stores/offline.svelte');
 
 let syncManager: SyncModule['syncManager'];
@@ -29,7 +29,8 @@ const MODULE_LOAD_TIMEOUT_MS = 60_000;
 beforeEach(async () => {
 	vi.resetModules();
 	({ syncManager, syncConfig } = await import('../sync-manager'));
-	({ loadOfflineExpenses, saveOfflineExpenses } = await import('../../offline-storage'));
+	({ loadOfflineExpenses, saveOfflineExpenses } =
+		await import('#lib/utils/sync/expense-outbox.ts'));
 	({ onlineStatus, syncState } = await import('../../../stores/offline.svelte'));
 }, MODULE_LOAD_TIMEOUT_MS);
 
@@ -319,7 +320,7 @@ describe('SyncManager.syncAll — delivery', () => {
 	});
 
 	it('queued rows are sent for the account that saved them, and other requests are not marked', async () => {
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		storage.setOfflineQueueOwner('user-a');
 		saveOfflineExpenses([pending('mine')]);
 		mockFetch.mockImplementation(() => Promise.resolve(apiOk([])));
@@ -338,7 +339,7 @@ describe('SyncManager.syncAll — delivery', () => {
 	});
 
 	it('a run cut short by another sign-in reports nothing about the earlier account', async () => {
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		storage.setOfflineQueueOwner('user-a');
 		saveOfflineExpenses([pending('fails')]);
 		mockFetch.mockImplementation((_url: string, init?: { method?: string }) => {
@@ -361,7 +362,7 @@ describe('SyncManager.syncAll — delivery', () => {
 	});
 
 	it("a sign-in during the expense sends does not send the new account's expense changes in the old run", async () => {
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		storage.setOfflineQueueOwner('user-b');
 		await storage.offlineQueueReady();
 		await storage.queueExpenseDelete({ serverId: 'exp-b', vehicleId: 'v1', updatedAt: 'v1' });
@@ -382,7 +383,7 @@ describe('SyncManager.syncAll — delivery', () => {
 	});
 
 	it('a request made while queued rows are sending is not marked as queued', async () => {
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		storage.setOfflineQueueOwner('user-a');
 		saveOfflineExpenses([pending('slow')]);
 		let release = () => {};
@@ -405,7 +406,7 @@ describe('SyncManager.syncAll — delivery', () => {
 	});
 
 	it('a conflict is resolved for the account that saved the row, even after another signs in', async () => {
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		storage.setOfflineQueueOwner('user-a');
 		saveOfflineExpenses([pending('both')]);
 		mockFetch.mockImplementation(() =>

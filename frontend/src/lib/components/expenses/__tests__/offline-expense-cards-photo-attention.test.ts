@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const OfflineExpenseCards = (await import('../OfflineExpenseCards.svelte')).default;
 

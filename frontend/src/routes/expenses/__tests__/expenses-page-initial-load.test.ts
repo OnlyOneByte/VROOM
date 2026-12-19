@@ -43,7 +43,7 @@ import Page from '../+page.svelte';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { offlineExpenseQueue, onlineStatus } from '#lib/stores/offline.svelte.ts';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const VEHICLE: Vehicle = {
 	id: 'v1',
@@ -200,14 +200,19 @@ describe('/expenses initial load', () => {
 	});
 
 	test('offline, the saved list uses your own cars, as it does online, not shared ones', async () => {
-		const storage = await import('#lib/utils/offline-storage.ts');
-		const viewing = { ...VEHICLE, id: 'v-view', sharedAccess: { level: 'viewer', sharedBy: 'Sam' } };
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
+		const ownerCache = await import('#lib/utils/offline-owner.ts');
+		const viewing = {
+			...VEHICLE,
+			id: 'v-view',
+			sharedAccess: { level: 'viewer', sharedBy: 'Sam' }
+		};
 		const online = render(Page);
 		await waitFor(() => expect(rowsGivenToTable()).toHaveLength(1));
 		online.unmount();
 
 		storage.setOfflineQueueOwner('u1');
-		storage.cacheVehicles([VEHICLE, viewing as Vehicle], 'u1');
+		ownerCache.cacheVehicles([VEHICLE, viewing as Vehicle], 'u1');
 		onlineStatus.current = false;
 		getVehicles.mockRejectedValue(new TypeError('Failed to fetch'));
 		try {

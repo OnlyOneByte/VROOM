@@ -29,10 +29,10 @@ import {
 	getParkedChanges,
 	getPendingChanges,
 	loadOfflineChanges,
-	currentOfflineQueueOwner,
 	type OfflineExpense,
 	type OfflineExpenseChange
-} from '../offline-storage';
+} from '#lib/utils/sync/expense-outbox.ts';
+import { currentOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { loadPendingPhotos, savePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import {

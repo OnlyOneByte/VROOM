@@ -5,7 +5,6 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import type { Expense } from '#lib/types/index.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import {
-	applyExpenseChanges,
 	dropUnsentDeletes,
 	markExpenseNeedsAttention,
 	noteSyncError,
@@ -15,7 +14,8 @@ import {
 	type ExpenseChanges,
 	type OfflineExpense,
 	type OfflineExpenseChange
-} from '../offline-storage';
+} from '#lib/utils/sync/expense-outbox.ts';
+import { applyExpenseChanges } from '#lib/utils/expense-changes.ts';
 import { clearSaveFailure, saveFailureToastId } from './announce-failure';
 import {
 	handleOp,

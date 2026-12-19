@@ -4,11 +4,8 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
-import {
-	addOfflineExpense,
-	currentOfflineQueueOwner,
-	queueExpenseEdit
-} from '#lib/utils/offline-storage.ts';
+import { addOfflineExpense, queueExpenseEdit } from '#lib/utils/sync/expense-outbox.ts';
+import { currentOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { hasRoomForQueuedPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
 import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';

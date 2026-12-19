@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 import { makeVehicle } from './expense-form-fixtures';
 
@@ -28,7 +28,7 @@ vi.mock('#lib/stores/offline.svelte.ts', () => ({
 	offlineExpenseQueue: { current: [] }
 }));
 vi.mock('#lib/utils/sync/sync-manager.ts', () => ({ syncManager: { requestAutoSync, syncAll } }));
-vi.mock('#lib/utils/offline-storage.ts', () => ({
+vi.mock('#lib/utils/sync/expense-outbox.ts', () => ({
 	...storage,
 	cacheVehicleHistory: vi.fn(),
 	cacheVehicles: vi.fn(),
@@ -36,7 +36,9 @@ vi.mock('#lib/utils/offline-storage.ts', () => ({
 	loadCachedVehicles: vi.fn(() => []),
 	setOfflineQueueOwner: vi.fn()
 }));
-vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({ loadPendingPhotos: storage.loadPendingPhotos }));
+vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({
+	loadPendingPhotos: storage.loadPendingPhotos
+}));
 
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const { markLocationsCleared } = await import('#lib/location/location-cleared.ts');

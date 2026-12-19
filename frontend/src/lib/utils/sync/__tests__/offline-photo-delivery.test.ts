@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfflineExpense } from '../../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import type { SyncConflict } from '../sync-state.svelte';
 
 const { uploadPhoto } = vi.hoisted(() => ({ uploadPhoto: vi.fn() }));
@@ -113,7 +113,7 @@ function posts(): Array<Record<string, unknown>> {
 
 const MODULE_LOAD_TIMEOUT_MS = 60_000;
 
-let storage: typeof import('../../offline-storage');
+let storage: typeof import('#lib/utils/sync/expense-outbox.ts');
 let queuedPhotos: typeof import('../outbox-photos');
 let syncManager: (typeof import('../sync-manager'))['syncManager'];
 
@@ -123,7 +123,7 @@ describe('offline photo delivery', () => {
 		ls.clear();
 		vi.stubGlobal('indexedDB', inMemoryIndexedDB());
 		vi.resetModules();
-		storage = await import('../../offline-storage');
+		storage = await import('#lib/utils/sync/expense-outbox.ts');
 		queuedPhotos = await import('../outbox-photos');
 		({ syncManager } = await import('../sync-manager'));
 		const { onlineStatus, syncState } = await import('../../../stores/offline.svelte');
@@ -261,7 +261,7 @@ describe('conflicts the day-window lookup cannot see', () => {
 		vi.clearAllMocks();
 		ls.clear();
 		vi.resetModules();
-		storage = await import('../../offline-storage');
+		storage = await import('#lib/utils/sync/expense-outbox.ts');
 		queuedPhotos = await import('../outbox-photos');
 		({ syncManager } = await import('../sync-manager'));
 		const { onlineStatus, syncState } = await import('../../../stores/offline.svelte');

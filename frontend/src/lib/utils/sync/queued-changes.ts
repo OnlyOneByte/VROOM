@@ -5,7 +5,7 @@ import type {
 	ExpenseChanges,
 	OfflineExpenseChange,
 	SyncedExpenseRef
-} from '#lib/utils/offline-storage.ts';
+} from '#lib/utils/sync/expense-outbox.ts';
 import type { Expense } from '#lib/types/index.ts';
 import type { PendingRowState } from './pending-rows';
 

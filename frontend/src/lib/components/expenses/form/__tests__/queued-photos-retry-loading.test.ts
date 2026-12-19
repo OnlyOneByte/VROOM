@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const { previewChunk } = vi.hoisted(() => {
 	let release: () => void = () => {};
@@ -53,8 +53,8 @@ const PARKED: OfflineExpense = {
 };
 
 const loadPendingPhotos = vi.fn<(clientId: string) => Promise<File[]>>();
-vi.mock('#lib/utils/offline-storage.ts', async importOriginal => ({
-	...(await importOriginal<typeof import('#lib/utils/offline-storage.ts')>()),
+vi.mock('#lib/utils/sync/expense-outbox.ts', async importOriginal => ({
+	...(await importOriginal<typeof import('#lib/utils/sync/expense-outbox.ts')>()),
 	findParkedExpense: vi.fn(() => PARKED)
 }));
 vi.mock('#lib/utils/sync/outbox-photos.ts', async importOriginal => ({

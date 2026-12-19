@@ -53,13 +53,13 @@ const shrinkPhotos = vi.hoisted(() =>
 const keepDeviceDataOnce = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('#lib/utils/shrink-photo.ts', () => ({ shrinkPhotos }));
 vi.mock('#lib/utils/device-storage.ts', () => ({ keepDeviceDataOnce }));
-vi.mock('#lib/utils/offline-storage.ts', () => ({
+vi.mock('#lib/utils/sync/expense-outbox.ts', () => ({
 	queueExpenseEdit,
 	addOfflineExpense,
 	loadOfflineExpenses,
-	removeOfflineExpense,
-	currentOfflineQueueOwner: () => 'alice'
+	removeOfflineExpense
 }));
+vi.mock('#lib/utils/offline-owner.ts', () => ({ currentOfflineQueueOwner: () => 'alice' }));
 vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({ hasRoomForQueuedPhotos }));
 vi.mock('#lib/stores/offline.svelte.ts', () => ({ onlineStatus: online, syncState }));
 vi.mock('#lib/utils/sync/sync-manager.ts', () => ({

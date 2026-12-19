@@ -1,4 +1,4 @@
-import type { OfflineExpense, OfflineExpenseChange } from '../offline-storage';
+import type { OfflineExpense, OfflineExpenseChange } from '#lib/utils/sync/expense-outbox.ts';
 
 export interface SyncConflict {
 	id: string;

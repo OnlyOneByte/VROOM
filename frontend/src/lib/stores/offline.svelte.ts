@@ -1,5 +1,5 @@
 import { browser } from '$app/env';
-import type { OfflineExpense, OfflineExpenseChange } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense, OfflineExpenseChange } from '#lib/utils/sync/expense-outbox.ts';
 
 let _isOnline = $state(browser ? navigator.onLine : true);
 

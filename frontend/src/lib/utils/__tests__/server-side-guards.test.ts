@@ -3,12 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('$app/env', () => ({ browser: false }));
 
 import {
-	currentOfflineQueueOwner,
 	loadOfflineExpenses,
 	saveOfflineExpenses,
-	setOfflineQueueOwner,
 	type OfflineExpense
-} from '../offline-storage';
+} from '#lib/utils/sync/expense-outbox.ts';
+import { currentOfflineQueueOwner, setOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { getPlatformInfo, initializePWA, pwaInstallState } from '../pwa';
 
 const ls = (global as unknown as { localStorageMock: { __reset: () => void } }).localStorageMock;

@@ -19,7 +19,8 @@
 	import { cachedReads, offlineExpenseQueue, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
-	import { loadCachedVehicles, removeOfflineExpense } from '#lib/utils/offline-storage.ts';
+	import { removeOfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
+	import { loadCachedVehicles } from '#lib/utils/offline-owner.ts';
 	import {
 		listedPage,
 		queuedListChanges,

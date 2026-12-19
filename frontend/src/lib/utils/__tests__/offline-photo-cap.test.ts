@@ -12,7 +12,7 @@ function photo(bytes: number, name = 'receipt.jpg'): File {
 
 async function signIn(owner: string) {
 	vi.resetModules();
-	const storage = await import('../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
 	const queuedPhotos = await import('../sync/outbox-photos');

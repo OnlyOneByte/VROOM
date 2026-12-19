@@ -2,7 +2,7 @@ import { flushSync } from 'svelte';
 import { describe, expect, test } from 'vitest';
 import { offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 import type { ExpenseSummary } from '#lib/types/index.ts';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 import {
 	fitsFirstPage,

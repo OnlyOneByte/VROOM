@@ -27,7 +27,7 @@ function photo(name: string): File {
 
 async function signIn(owner: string) {
 	vi.resetModules();
-	const storage = await import('../../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
 	const outbox = await import('../odometer-outbox');
@@ -123,7 +123,9 @@ describe('sending odometer readings saved on this device', () => {
 
 	it('photos past the device limit are refused before anything is stored', async () => {
 		const { outbox, queuedPhotos } = await signIn('user-a');
-		const many = Array.from({ length: queuedPhotos.MAX_QUEUED_PHOTOS + 1 }, (_, i) => photo(`${i}.jpg`));
+		const many = Array.from({ length: queuedPhotos.MAX_QUEUED_PHOTOS + 1 }, (_, i) =>
+			photo(`${i}.jpg`)
+		);
 
 		expect(await outbox.queueReading('user-a', reading('r1'), many, { shrink: false })).toMatch(
 			/^This device is already holding as many photos as it can until they upload\. Remove this reading's photos/
@@ -1136,7 +1138,7 @@ describe('the sync run and queued odometer readings', () => {
 		await first.outbox.queueReading('user-a', reading('r1'), [], { shrink: false });
 
 		vi.resetModules();
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		const { onlineStatus } = await import('#lib/stores/offline.svelte.ts');
 		const { syncManager } = await import('../sync-manager');
 		onlineStatus.current = true;

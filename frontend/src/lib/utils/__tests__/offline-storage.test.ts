@@ -13,6 +13,11 @@ import {
 	markExpenseAsSynced,
 	clearSyncedExpenses,
 	offlineExpenseToBackend,
+	findParkedExpense,
+	replaceParkedExpense,
+	type OfflineExpense
+} from '#lib/utils/sync/expense-outbox.ts';
+import {
 	setOfflineQueueOwner,
 	currentOfflineQueueOwner,
 	cacheVehicles,
@@ -21,11 +26,8 @@ import {
 	loadCachedVehicleHistory,
 	updateCachedVehicle,
 	addCachedVehicle,
-	removeCachedVehicle,
-	findParkedExpense,
-	replaceParkedExpense,
-	type OfflineExpense
-} from '../offline-storage';
+	removeCachedVehicle
+} from '#lib/utils/offline-owner.ts';
 import {
 	savePendingPhotos,
 	loadPendingPhotos,

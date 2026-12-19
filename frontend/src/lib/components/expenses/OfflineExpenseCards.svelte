@@ -5,7 +5,7 @@
 	import * as CardNs from '#lib/components/ui/card/index.ts';
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
-	import { INCOMPLETE_FUEL_REASON, type OfflineExpense } from '#lib/utils/offline-storage.ts';
+	import { INCOMPLETE_FUEL_REASON, type OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 	import { DISPLAY_LIMITS } from '#lib/constants/limits.ts';
 	import { EXPENSE_MESSAGES } from '#lib/constants/messages.ts';
 	import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';

@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfflineExpense } from '../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 type LocalStorageMock = Storage & { __reset: () => void };
 
@@ -32,7 +32,7 @@ const input = {
 
 async function openApp() {
 	vi.resetModules();
-	const storage = await import('../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	const { offlineExpenseQueue } = await import('#lib/stores/offline.svelte.ts');
 	return { storage, queue: offlineExpenseQueue };
 }
@@ -62,7 +62,7 @@ function storedOutbox(owner: string): Promise<OfflineExpense[] | undefined> {
 
 const ids = (rows: OfflineExpense[] | undefined) => (rows ?? []).map(entry => entry.id);
 
-await import('../offline-storage');
+await import('#lib/utils/sync/expense-outbox.ts');
 
 beforeEach(() => {
 	ls.__reset();
