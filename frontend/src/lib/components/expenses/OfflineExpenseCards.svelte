@@ -120,7 +120,9 @@
 		<CardNs.Header>
 			<div class="flex items-center justify-between">
 				<div>
-					<CardNs.Title>{m.exp_needs_attention_count({ count: needsAttentionExpenses.length })}</CardNs.Title>
+					<CardNs.Title>
+						{m.exp_needs_attention_count({ count: needsAttentionExpenses.length })}
+					</CardNs.Title>
 					<CardNs.Description>
 						{m.exp_needs_attention_body()}
 					</CardNs.Description>

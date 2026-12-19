@@ -115,7 +115,9 @@
 		class="max-h-[85vh] overflow-y-auto sm:max-h-none sm:w-[26rem] sm:max-w-full"
 	>
 		<Sheet.Header>
-			<Sheet.Title class="font-(family-name:--font-fig) text-3xl uppercase">{m.exp_filters()}</Sheet.Title>
+			<Sheet.Title class="font-(family-name:--font-fig) text-3xl uppercase">
+				{m.exp_filters()}
+			</Sheet.Title>
 			<Sheet.Description>
 				{m.exp_vehicle_filters_body()}
 			</Sheet.Description>

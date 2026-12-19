@@ -74,7 +74,8 @@
 							</p>
 							{#if expense.syncNote}
 								<p
-									class="text-xs font-medium {expense.syncNote !== pendingSyncNote({ status: 'saving' })
+									class="text-xs font-medium {expense.syncNote !==
+									pendingSyncNote({ status: 'saving' })
 										? 'text-destructive'
 										: 'text-muted-foreground'}"
 								>

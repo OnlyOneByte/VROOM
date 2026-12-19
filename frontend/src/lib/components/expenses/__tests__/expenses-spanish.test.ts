@@ -68,7 +68,9 @@ describe('expenses list in Spanish', () => {
 			}
 		});
 		expect(screen.getByText('No guardado: Sin red')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Reintentar guardar 4,50 € Peaje' })).toBeInTheDocument();
+		expect(
+			screen.getByRole('button', { name: 'Reintentar guardar 4,50 € Peaje' })
+		).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Descartar 4,50 € Peaje' })).toBeInTheDocument();
 	});
 });

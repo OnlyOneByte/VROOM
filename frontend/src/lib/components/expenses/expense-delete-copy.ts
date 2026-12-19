@@ -30,10 +30,6 @@ export function deleteDescription(
 			? m.exp_delete_lead_vehicle({ ...parts, vehicle: getVehicleDisplayName(vehicle) })
 			: m.exp_delete_lead(parts);
 	const scope =
-		kind === 'insurance'
-			? m.exp_delete_insurance()
-			: kind === 'split'
-				? m.exp_delete_split()
-				: '';
+		kind === 'insurance' ? m.exp_delete_insurance() : kind === 'split' ? m.exp_delete_split() : '';
 	return [lead, scope, m.exp_delete_tail()].filter(Boolean).join(' ');
 }

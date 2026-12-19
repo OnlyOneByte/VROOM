@@ -43,9 +43,7 @@
 			{hasActiveFilters ? m.exp_no_matching() : emptyTitle}
 		</EmptyTitle>
 		<EmptyDescription>
-			{hasActiveFilters
-				? m.exp_no_matching_body()
-				: emptyDescription}
+			{hasActiveFilters ? m.exp_no_matching_body() : emptyDescription}
 		</EmptyDescription>
 	</EmptyHeader>
 	<EmptyContent>

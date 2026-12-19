@@ -757,11 +757,7 @@
 	</div>
 {:else if loadError}
 	<div class="space-y-6">
-		<PageHeader
-			variant="display"
-			title={m.exp_title()}
-			description={m.exp_subtitle()}
-		/>
+		<PageHeader variant="display" title={m.exp_title()} description={m.exp_subtitle()} />
 		<LoadErrorCard
 			data-testid="expenses-load-error"
 			title={m.exp_load_failed()}
@@ -772,11 +768,7 @@
 	</div>
 {:else if offlineLoad}
 	<div class="space-y-6">
-		<PageHeader
-			variant="display"
-			title={m.exp_title()}
-			description={m.exp_subtitle()}
-		>
+		<PageHeader variant="display" title={m.exp_title()} description={m.exp_subtitle()}>
 			{#snippet actions()}
 				{@render addExpenseHeaderAction()}
 			{/snippet}
@@ -785,9 +777,7 @@
 			<WifiOff class="h-4 w-4" />
 			<AlertTitle>{m.exp_offline_title()}</AlertTitle>
 			<AlertDescription>
-				{expenses.length > 0
-					? m.exp_offline_cached()
-					: m.exp_offline_empty()}
+				{expenses.length > 0 ? m.exp_offline_cached() : m.exp_offline_empty()}
 			</AlertDescription>
 		</Alert>
 		{#if queuedExpenses.length + needsAttentionExpenses.length + syncedExpenses.length > 0}
@@ -813,14 +803,8 @@
 	</div>
 {:else if vehicles.length === 0 && expenseCount === 0}
 	<div class="space-y-6">
-		<PageHeader
-			variant="display"
-			title={m.exp_title()}
-			description={m.exp_subtitle()}
-		/>
-		<NoVehiclesEmptyState
-			description={m.exp_no_vehicles_body()}
-		/>
+		<PageHeader variant="display" title={m.exp_title()} description={m.exp_subtitle()} />
+		<NoVehiclesEmptyState description={m.exp_no_vehicles_body()} />
 	</div>
 {:else}
 	<div class="space-y-6">
@@ -876,7 +860,9 @@
 					onclick={() => (filtersSheetOpen = true)}
 				>
 					<SlidersHorizontal class="h-4 w-4" />
-					{sheetFilterCount > 0 ? m.exp_filters_count({ count: sheetFilterCount }) : m.exp_filters()}
+					{sheetFilterCount > 0
+						? m.exp_filters_count({ count: sheetFilterCount })
+						: m.exp_filters()}
 				</Button>
 			</div>
 
@@ -955,7 +941,9 @@
 			class="max-h-[85vh] overflow-y-auto sm:max-h-none sm:w-[26rem] sm:max-w-full"
 		>
 			<Sheet.Header>
-				<Sheet.Title class="font-(family-name:--font-fig) text-3xl uppercase">{m.exp_filters()}</Sheet.Title>
+				<Sheet.Title class="font-(family-name:--font-fig) text-3xl uppercase">
+					{m.exp_filters()}
+				</Sheet.Title>
 				<Sheet.Description>
 					{m.exp_list_filters_body()}
 				</Sheet.Description>

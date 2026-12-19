@@ -38,7 +38,9 @@
 	</span>
 {:else if pending.kind === 'delete'}
 	<div class="flex flex-wrap items-center gap-2 whitespace-normal" data-testid="delete-failed-note">
-		<span class="text-xs text-destructive">{m.exp_not_deleted({ error: pending.error ?? '' })}</span>
+		<span class="text-xs text-destructive">
+			{m.exp_not_deleted({ error: pending.error ?? '' })}
+		</span>
 		{#if writable}
 			<Button
 				variant="outline"
@@ -117,7 +119,9 @@
 	</div>
 {:else if pending.kind === 'edit'}
 	<div class="flex flex-wrap items-center gap-2 whitespace-normal" data-testid="edit-failed-note">
-		<span class="text-xs text-destructive">{m.exp_changes_not_saved({ error: pending.error ?? '' })}</span>
+		<span class="text-xs text-destructive">
+			{m.exp_changes_not_saved({ error: pending.error ?? '' })}
+		</span>
 		{#if writable}
 			<Button
 				variant="outline"
@@ -185,9 +189,7 @@
 	</div>
 	<ConfirmDialog
 		bind:open={confirmDiscard}
-		title={pending.reachedServer
-			? m.exp_discard_photos_title()
-			: m.exp_discard_unsynced_title()}
+		title={pending.reachedServer ? m.exp_discard_photos_title() : m.exp_discard_unsynced_title()}
 		description={pending.reachedServer
 			? m.exp_discard_photos_body({ label })
 			: m.exp_discard_unsynced_body({ label })}
