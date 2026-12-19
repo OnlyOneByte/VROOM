@@ -23,8 +23,11 @@ import {
   DEFAULT_CHECKIN_SETTINGS,
   LOCATION_PRECISIONS,
   PAYMENT_PLANS,
+  SHARE_NOTIFICATION_KINDS,
   type SplitConfig,
   TERM_STATUSES,
+  TRANSFER_REMINDER_MODES,
+  TRANSFER_STATUSES,
 } from '../types';
 
 export const users = sqliteTable(
@@ -919,7 +922,7 @@ export const shareNotifications = sqliteTable(
     vehicleId: text('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
-    kind: text('kind', { enum: ['invited', 'accepted', 'role_changed', 'removed'] }).notNull(),
+    kind: text('kind', { enum: SHARE_NOTIFICATION_KINDS }).notNull(),
     vehicleName: text('vehicle_name').notNull(),
     personId: text('person_id').references(() => users.id, { onDelete: 'set null' }),
     level: text('level'),
@@ -931,6 +934,37 @@ export const shareNotifications = sqliteTable(
   (table) => ({
     userUnreadIdx: index('share_notifications_user_unread_idx').on(table.userId, table.isRead),
     vehicleIdx: index('share_notifications_vehicle_idx').on(table.vehicleId),
+  })
+);
+
+export const vehicleTransfers = sqliteTable(
+  'vehicle_transfers',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    vehicleId: text('vehicle_id').references(() => vehicles.id, { onDelete: 'set null' }),
+    vehicleName: text('vehicle_name').notNull(),
+    fromUserId: text('from_user_id').references(() => users.id, { onDelete: 'set null' }),
+    toUserId: text('to_user_id').references(() => users.id, { onDelete: 'set null' }),
+    status: text('status', { enum: TRANSFER_STATUSES }).notNull().default('pending'),
+    oldOwnerStays: integer('old_owner_stays', { mode: 'boolean' }).notNull().default(false),
+    copyRoles: integer('copy_roles', { mode: 'boolean' }).notNull().default(true),
+    reminders: text('reminders', { enum: TRANSFER_REMINDER_MODES }).notNull().default('copy'),
+    copyInsuranceCosts: integer('copy_insurance_costs', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    copyPhotos: integer('copy_photos', { mode: 'boolean' }).notNull().default(false),
+    expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
+    decidedAt: integer('decided_at', { mode: 'timestamp' }),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    pendingIdx: uniqueIndex('vehicle_transfers_pending_idx')
+      .on(table.vehicleId)
+      .where(sql`status = 'pending'`),
+    toIdx: index('vehicle_transfers_to_idx').on(table.toUserId, table.status),
+    fromIdx: index('vehicle_transfers_from_idx').on(table.fromUserId, table.status),
   })
 );
 
@@ -1251,6 +1285,8 @@ export type VehicleShare = typeof vehicleShares.$inferSelect;
 export type NewVehicleShare = typeof vehicleShares.$inferInsert;
 
 export type ShareNotification = typeof shareNotifications.$inferSelect;
+
+export type VehicleTransfer = typeof vehicleTransfers.$inferSelect;
 
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;
 export type NewPushSubscription = typeof pushSubscriptions.$inferInsert;
