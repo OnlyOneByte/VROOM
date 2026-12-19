@@ -2,7 +2,7 @@ import { stringify } from 'csv-stringify/sync';
 import { createInsertSchema } from 'drizzle-zod';
 import { type Context, Hono, type Next } from 'hono';
 import { z } from 'zod';
-import { type AppContext, repos } from '../../app-context';
+import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import {
   type Expense,
@@ -25,12 +25,19 @@ import {
   bodyCarIds,
   deferrable,
   ownAccount,
+  ownAccountWithCars,
   queryVehicleOrOwnAccount,
   type ResourceOf,
   requireCan,
   withActions,
 } from '../../permissions/authorize';
-import { carAtCheck, loadResolver, vehicleResources } from '../../permissions/grants';
+import {
+  byCreatedThenInserted,
+  carAtCheck,
+  loadResolver,
+  readableCarsAtCheck,
+  vehicleResources,
+} from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import { neutralizeCsvRow } from '../../utils/csv-safety';
 import {
@@ -870,9 +877,21 @@ const importBodySchema = importCsvSchema.extend({
   mapping: columnMappingSchema.optional(),
 });
 
-function targetUnitsResolver(
-  vehicles: Awaited<ReturnType<AppContext['repos']['vehicles']['findByUserId']>>
-): TargetUnitsResolver {
+async function importAccount(
+  c: Context,
+  userId: string
+): Promise<{ ownCars: Vehicle[]; accountCurrency: string }> {
+  const loaded = readableCarsAtCheck(c)?.filter((car) => car.vehicle.userId === userId);
+  const ownCars = loaded
+    ? loaded.sort(byCreatedThenInserted).map((car) => car.vehicle)
+    : await repos().vehicles.findByUserId(userId);
+  const accountCurrency =
+    currencyAtCheck(c, userId, ownCars[0]?.id) ??
+    (await repos().preferences.getOrCreate(userId)).currencyUnit;
+  return { ownCars, accountCurrency };
+}
+
+function targetUnitsResolver(vehicles: readonly Vehicle[]): TargetUnitsResolver {
   return (vehicleName) => {
     const wanted = vehicleNameKey(vehicleName);
     const match =
@@ -916,18 +935,17 @@ export async function importLimits(c: Context, next: Next) {
 routes.post(
   '/import',
   zValidator('json', importBodySchema),
-  authorize(ownAccount),
+  authorize(ownAccountWithCars),
   importLimits,
   async (c) => {
     const user = c.get('user');
     const { csv, dryRun, mapping, timeZone } = c.req.valid('json');
 
-    const ownCars = await repos().vehicles.findByUserId(user.id);
+    const { ownCars, accountCurrency } = await importAccount(c, user.id);
     const vehicles = ownCars.filter((v) => v.archivedAt == null);
     if (vehicles.length === 0) {
       throw new ValidationError('Add a vehicle before importing expenses');
     }
-    const { currencyUnit: accountCurrency } = await repos().preferences.getOrCreate(user.id);
     const scale = minorUnitScale(accountCurrency);
 
     let importCsv = csv;
@@ -984,9 +1002,10 @@ routes.post(
         legacyClientId: row.legacyClientId,
         aliasClientId: row.aliasClientId,
       }));
-    const { imported, duplicates } = await repos().preferences.writeAtScale(user.id, scale, () =>
-      repos().expenses.importExpenses(readyRows, user.id)
-    );
+    const { imported, duplicates } = await repos().expenses.importExpenses(readyRows, user.id, {
+      seen: accountCurrency,
+      fallback: DEFAULT_CURRENCY,
+    });
 
     return c.json({
       success: true,
