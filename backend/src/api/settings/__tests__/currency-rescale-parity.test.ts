@@ -123,6 +123,10 @@ async function seedInsurance(int: Int, cars: string[]): Promise<void> {
     'INSERT INTO vehicle_financing (id, vehicle_id, provider, original_amount, term_months, start_date, payment_amount, residual_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     ['fin', cars[0] as string, 'Bank', int(0, 9_999_999), 36, DAY, int(0, 99_999), int(-500, 500)]
   );
+  await run(
+    'INSERT INTO vehicle_financing (id, vehicle_id, provider, original_amount, term_months, start_date, payment_amount, residual_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ['other-fin', 'other-car', 'Bank', 1000050, 36, DAY, 37286, 149]
+  );
   for (const [policy, owner] of [
     ['policy', ctx.user.id],
     ['other-policy', OTHER],
@@ -181,6 +185,10 @@ async function seedInsurance(int: Int, cars: string[]): Promise<void> {
   await run(
     'INSERT INTO insurance_claims (id, policy_id, claim_date, claim_type, payout_amount) VALUES (?, ?, ?, ?, ?)',
     ['claim', 'policy', DAY, 'collision', int(-999, 999_999)]
+  );
+  await run(
+    'INSERT INTO insurance_claims (id, policy_id, claim_date, claim_type, payout_amount) VALUES (?, ?, ?, ?, ?)',
+    ['other-claim', 'other-policy', DAY, 'collision', 123457]
   );
 }
 
