@@ -245,7 +245,9 @@
 									<span class="block text-sm text-foreground tabular-nums">{share}</span>
 								{/if}
 								{#if coverage}
-									<span class="block text-sm text-muted-foreground">{coverage}</span>
+									<span class="line-clamp-3 text-sm text-muted-foreground sm:line-clamp-none">
+										{coverage}
+									</span>
 								{/if}
 							</span>
 							<span class="max-w-[40%] shrink-0 text-right">
