@@ -2,7 +2,7 @@ import { createId } from '@paralleldrive/cuid2';
 import { getTableColumns, type SQL, sql } from 'drizzle-orm';
 import { insertSelect, rawJsonValue } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { type PhotoRef, reminders, reminderVehicles } from '../../db/schema';
+import { type PhotoRef, photoHandOvers, reminders, reminderVehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { expenseSplitService } from '../expenses/split-service';
 import {
@@ -274,6 +274,34 @@ export function photosLeaving(
   const copyCosts = offer.copyInsuranceCosts;
   if (!offer.copyPhotos && rules.photosNotCopied === 'delete') return photosOnCar(car);
   return copyCosts ? null : photosOnCar(car, true);
+}
+
+export function storesPhotos(user: SQL): SQL {
+  return sql`exists (select 1 from user_providers sp where sp.user_id = ${user} and sp.domain = 'storage' and sp.status <> 'disabled')`;
+}
+
+interface PhotoMove {
+  vehicleId: string;
+  from: string;
+  to: string;
+  transferId: string;
+  now: Date;
+}
+
+export function photoWrites(m: PhotoMove, doomed: SQL | null, gate: SQL): SQL[] {
+  const kept = doomed ? sql` where mp.id not in (${doomed})` : sql``;
+  const moving = sql`select mp.id from (${photosOnCar(m.vehicleId)}) mp${kept}`;
+  return [
+    sql`update photos set user_id = ${m.to}, created_by = coalesce(created_by, ${m.from}) where id in (${moving}) and ${gate}`,
+    insertSelect(
+      photoHandOvers,
+      { refId: sql`hr.id`, transferId: m.transferId, createdAt: m.now },
+      sql`from photo_refs hr join user_providers hp on hp.id = hr.provider_id
+        where hr.photo_id in (${moving}) and hr.status = 'active' and hp.user_id = ${m.from}
+          and not exists (select 1 from photo_hand_overs hx where hx.ref_id = hr.id) and ${gate}`
+    ),
+    sql`delete from photo_refs where photo_id in (${moving}) and status <> 'active' and ${gate}`,
+  ];
 }
 
 export function leavingRefs(doomed: SQL): SQL {

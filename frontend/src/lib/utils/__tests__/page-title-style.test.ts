@@ -16,6 +16,7 @@ const TOP_LEVEL_PAGES = [
 	'routes/analytics/+page.svelte',
 	'routes/reminders/+page.svelte',
 	'routes/insurance/+page.svelte',
+	'routes/insurance/[id]/+page.svelte',
 	'routes/trips/+page.svelte',
 	'routes/assistant/+page.svelte',
 	'routes/settings/+layout.svelte',

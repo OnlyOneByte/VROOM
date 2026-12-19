@@ -1,27 +1,15 @@
 <script lang="ts">
-	import PolicyCard from './PolicyCard.svelte';
+	import PolicySummaryCard from './PolicySummaryCard.svelte';
 	import { groupPoliciesByActive } from '#lib/utils/insurance.ts';
-	import type { InsurancePolicy, Vehicle } from '#lib/types/index.ts';
+	import type { InsurancePolicy } from '#lib/types/index.ts';
 
 	interface Props {
 		policies: InsurancePolicy[];
 		vehicleNameMap?: Map<string, string>;
-		vehicles?: Vehicle[];
-		onEdit: (_policy: InsurancePolicy) => void;
-		onRefresh: () => Promise<void>;
-		readOnly?: boolean;
 		level?: 2 | 3;
 	}
 
-	let {
-		policies,
-		vehicleNameMap = new Map(),
-		vehicles = [],
-		onEdit,
-		onRefresh,
-		readOnly = false,
-		level = 2
-	}: Props = $props();
+	let { policies, vehicleNameMap = new Map(), level = 2 }: Props = $props();
 
 	let grouped = $derived(groupPoliciesByActive(policies));
 
@@ -34,41 +22,20 @@
 </script>
 
 <div class="space-y-6">
-	{#if grouped.active.length > 0}
-		<div class="space-y-3">
-			<svelte:element this={`h${level}`} class="text-sm font-medium text-muted-foreground">
-				Active policies
-			</svelte:element>
-			{#each grouped.active as policy (policy.id)}
-				<PolicyCard
-					{policy}
-					vehicleNames={getVehicleNames(policy)}
-					{vehicles}
-					{onEdit}
-					{onRefresh}
-					{readOnly}
-					level={level === 2 ? 3 : 4}
-				/>
-			{/each}
-		</div>
-	{/if}
-
-	{#if grouped.inactive.length > 0}
-		<div class="space-y-3">
-			<svelte:element this={`h${level}`} class="text-sm font-medium text-muted-foreground">
-				Inactive policies
-			</svelte:element>
-			{#each grouped.inactive as policy (policy.id)}
-				<PolicyCard
-					{policy}
-					vehicleNames={getVehicleNames(policy)}
-					{vehicles}
-					{onEdit}
-					{onRefresh}
-					{readOnly}
-					level={level === 2 ? 3 : 4}
-				/>
-			{/each}
-		</div>
-	{/if}
+	{#each [{ label: 'Active policies', items: grouped.active }, { label: 'Inactive policies', items: grouped.inactive }] as group (group.label)}
+		{#if group.items.length > 0}
+			<div class="space-y-3">
+				<svelte:element this={`h${level}`} class="text-sm font-medium text-muted-foreground">
+					{group.label}
+				</svelte:element>
+				{#each group.items as policy (policy.id)}
+					<PolicySummaryCard
+						{policy}
+						vehicleNames={getVehicleNames(policy)}
+						level={level === 2 ? 3 : 4}
+					/>
+				{/each}
+			</div>
+		{/if}
+	{/each}
 </div>

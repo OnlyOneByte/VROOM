@@ -75,6 +75,14 @@ describe('TermHistory', () => {
 		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t-new/edit');
 	});
 
+	test('an edit handler replaces the default navigation', async () => {
+		const onEditTerm = vi.fn<(t: InsuranceTerm) => void>();
+		render(TermHistory, { props: { terms: [NEWER], policyId: 'p1', onEditTerm } });
+		await chooseTermAction('Edit term');
+		expect(onEditTerm).toHaveBeenCalledWith(NEWER);
+		expect(goto).not.toHaveBeenCalled();
+	});
+
 	test('delete is offered only when a delete handler is provided', async () => {
 		const onDeleteTerm = vi.fn<(t: InsuranceTerm) => void>();
 		const { unmount } = render(TermHistory, { props: { terms: [NEWER], policyId: 'p1' } });

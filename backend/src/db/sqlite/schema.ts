@@ -968,6 +968,22 @@ export const vehicleTransfers = sqliteTable(
   })
 );
 
+export const photoHandOvers = sqliteTable(
+  'photo_hand_overs',
+  {
+    refId: text('ref_id')
+      .primaryKey()
+      .references(() => photoRefs.id, { onDelete: 'cascade' }),
+    transferId: text('transfer_id')
+      .notNull()
+      .references(() => vehicleTransfers.id, { onDelete: 'cascade' }),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    transferIdx: index('photo_hand_overs_transfer_idx').on(table.transferId),
+  })
+);
+
 export const roles = sqliteTable(
   'roles',
   {
