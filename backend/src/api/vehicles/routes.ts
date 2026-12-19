@@ -33,8 +33,8 @@ import {
   vehicleParam,
 } from '../../permissions/authorize';
 import {
+  byCreatedThenInserted,
   carAtCheck,
-  type LoadedCar,
   loadResolver,
   readableCarsAtCheck,
   requestResolver,
@@ -337,9 +337,6 @@ const listVehiclesQuerySchema = z.object({
   archived: z.enum(['include']).optional(),
   timeZone: timeZoneSchema,
 });
-const byCreatedThenInserted = (a: LoadedCar, b: LoadedCar): number =>
-  (a.vehicle.createdAt?.getTime() ?? 0) - (b.vehicle.createdAt?.getTime() ?? 0) ||
-  (a.insertionOrder < b.insertionOrder ? -1 : a.insertionOrder > b.insertionOrder ? 1 : 0);
 
 routes.get(
   '/',
