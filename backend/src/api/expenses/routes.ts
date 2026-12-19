@@ -1240,13 +1240,23 @@ function oneStatementEdit(
     expectedUpdatedAt: Date | undefined;
     currency: string | null;
   }
-): { updatedAt: Date | null; currency: string; fallbackCurrency: string } | null {
+): {
+  updatedAt: Date | null;
+  ownerId: string;
+  currency: string;
+  fallbackCurrency: string;
+} | null {
   const { odometer, expectedUpdatedAt, currency } = edit;
   if (currency === null || odometer !== null || existing.groupId !== null) return null;
   if (expectedUpdatedAt && expectedUpdatedAt.getTime() !== existing.updatedAt?.getTime()) {
     return null;
   }
-  return { updatedAt: existing.updatedAt, currency, fallbackCurrency: DEFAULT_CURRENCY };
+  return {
+    updatedAt: existing.updatedAt,
+    ownerId: existing.userId,
+    currency,
+    fallbackCurrency: DEFAULT_CURRENCY,
+  };
 }
 
 async function payerChange(
@@ -1343,7 +1353,13 @@ routes.put(
     const updatedExpense =
       (seen && (await repos().expenses.updateIfUnchanged(id, normalizedUpdate, seen))) ||
       (await repos().preferences.writeAtScale(existingExpense.userId, scale, () =>
-        repos().expenses.update(id, normalizedUpdate, odometer, expectedUpdatedAt)
+        repos().expenses.update(
+          id,
+          normalizedUpdate,
+          odometer,
+          expectedUpdatedAt,
+          existingExpense.userId
+        )
       ));
 
     if (updatedExpense.mileage != null) {

@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
 import { eq, sql } from 'drizzle-orm';
+import { ExpenseRepository } from '../../api/expenses/repository';
+import { InsurancePolicyRepository } from '../../api/insurance/repository';
+import { OdometerRepository } from '../../api/odometer/repository';
 import { PhotoRepository } from '../../api/photos/photo-repository';
+import { ReminderRepository } from '../../api/reminders/repository';
 import {
   PreferencesRepository,
   updatePreferencesWithCurrency,
@@ -16,6 +20,7 @@ import { rawAll } from '../dialect';
 import { ACTIVE_DIALECT } from '../dialect/active';
 import { lockVehicles, vehicleLocks, writeUnderLocks } from '../row-locks';
 import {
+  expenses,
   reminders,
   reminderVehicles,
   roleAssignments,
@@ -375,5 +380,164 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TEST_TIMEOUT_MS
     );
+
+    async function duringHandOver(write: () => Promise<unknown>) {
+      await first
+        .insert(users)
+        .values({ id: 'lock-new-owner', email: 'lock-new@vroom.test', displayName: 'New' })
+        .onConflictDoNothing();
+      await first.update(vehicles).set({ userId }).where(eq(vehicles.id, vehicleId));
+      let held: () => void = () => undefined;
+      const locked = new Promise<void>((resolve) => {
+        held = resolve;
+      });
+      const handOver = second.transaction(async (tx) => {
+        await lockVehicles(tx, [vehicleId]);
+        held();
+        await sleep(HOLD_MS);
+        await tx
+          .update(vehicles)
+          .set({ userId: 'lock-new-owner' })
+          .where(eq(vehicles.id, vehicleId));
+      });
+      await locked;
+      const [outcome] = await Promise.allSettled([write()]);
+      await handOver;
+      return outcome;
+    }
+
+    const expenseRow = () => ({
+      vehicleId,
+      userId,
+      category: 'fuel',
+      expenseAmount: 100,
+      date: new Date(),
+    });
+
+    async function seededExpense() {
+      const [row] = await first.insert(expenses).values(expenseRow()).returning();
+      if (!row) throw new Error('seed failed');
+      return row;
+    }
+
+    const reminderRow = () => ({
+      userId,
+      name: 'Oil',
+      type: 'expense' as const,
+      frequency: 'monthly' as const,
+      startDate: new Date(),
+      nextDueDate: new Date(Date.now() + 864e6),
+      expenseAmount: 4500,
+      expenseCategory: 'maintenance',
+    });
+
+    type WriteCase = [string, () => Promise<unknown>];
+
+    const skippedDuringHandOver: WriteCase[] = [
+      [
+        'a one-statement expense save',
+        () => new ExpenseRepository(first).createIfCurrency(expenseRow(), 'USD', 'USD'),
+      ],
+      [
+        'a one-statement expense edit',
+        async () => {
+          const row = await seededExpense();
+          const seen = {
+            updatedAt: row.updatedAt,
+            ownerId: userId,
+            currency: 'USD',
+            fallbackCurrency: 'USD',
+          };
+          return new ExpenseRepository(first).updateIfUnchanged(row.id, { description: 'x' }, seen);
+        },
+      ],
+      [
+        'a one-statement odometer reading',
+        () =>
+          new OdometerRepository(first).createIfClearlyInOrder(
+            { vehicleId, userId, odometer: 1000, recordedAt: new Date() },
+            { vehicleId, mileage: 1000, date: new Date(), timeZone: 'UTC' }
+          ),
+      ],
+      [
+        'a one-statement reminder save',
+        () =>
+          new ReminderRepository(first).createWithVehiclesIfCurrency(
+            reminderRow(),
+            [vehicleId],
+            userId,
+            'USD'
+          ),
+      ],
+    ];
+
+    for (const [name, write] of skippedDuringHandOver) {
+      test(
+        `${name} that runs while the car changes owner saves nothing`,
+        async () => {
+          const outcome = await duringHandOver(write);
+          expect(outcome).toEqual({ status: 'fulfilled', value: null });
+        },
+        TEST_TIMEOUT_MS
+      );
+    }
+
+    const refusedDuringHandOver: WriteCase[] = [
+      ['an expense save', () => new ExpenseRepository(first).createIdempotent(expenseRow())],
+      [
+        'an expense edit',
+        async () => {
+          const row = await seededExpense();
+          return new ExpenseRepository(first).update(
+            row.id,
+            { description: 'x' },
+            null,
+            undefined,
+            userId
+          );
+        },
+      ],
+      [
+        'an odometer reading',
+        () =>
+          new OdometerRepository(first).createChecked(
+            { vehicleId, userId, odometer: 1000, recordedAt: new Date() },
+            async () => undefined
+          ),
+      ],
+      [
+        'a reminder link',
+        () => new ReminderRepository(first).createWithVehicles(reminderRow(), [vehicleId]),
+      ],
+      [
+        'an insurance term link',
+        () =>
+          new InsurancePolicyRepository(first).create(
+            {
+              company: 'Lock',
+              terms: [
+                {
+                  startDate: new Date('2026-01-01'),
+                  endDate: new Date('2026-07-01'),
+                  vehicleCoverage: { vehicleIds: [vehicleId] },
+                },
+              ],
+            },
+            userId
+          ),
+      ],
+    ];
+
+    for (const [name, write] of refusedDuringHandOver) {
+      test(
+        `${name} that runs while the car changes owner is refused`,
+        async () => {
+          const outcome = await duringHandOver(write);
+          expect(outcome.status).toBe('rejected');
+          expect((outcome as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError);
+        },
+        TEST_TIMEOUT_MS
+      );
+    }
   }
 );

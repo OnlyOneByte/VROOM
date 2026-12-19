@@ -23,6 +23,7 @@ import {
   countNum,
   decodeAliased,
   formatYearMonth,
+  insertSelect,
   insertSelectFields,
   jsonArraySome,
   rawAll,
@@ -31,7 +32,12 @@ import {
   sumNum,
   writerLock,
 } from '../../db/dialect';
-import { ownerCurrency as currencyOfOwner, lockVehicles } from '../../db/row-locks';
+import {
+  carChangedHands,
+  ownerCurrency as currencyOfOwner,
+  lockVehicles,
+  ownsCar,
+} from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, odometerEntries, photos, users, vehicles } from '../../db/schema';
 import {
@@ -700,6 +706,18 @@ async function insertImportBatch(
   return inserted.length;
 }
 
+function stillOwnedBy(ownerId: string, vehicleId: string | undefined): SQL | undefined {
+  return and(eq(expenses.userId, ownerId), ownsCar(vehicleId ?? expenses.vehicleId, ownerId));
+}
+
+function refusedEdit(now: { updatedAt: Date | null } | undefined, expected?: Date): Error {
+  if (!now) return new NotFoundError('Resource');
+  if (expected && now.updatedAt?.getTime() !== expected.getTime()) {
+    return new ExpenseChangedError(now.updatedAt);
+  }
+  return carChangedHands();
+}
+
 export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   constructor(db: AsyncAppDatabase) {
     super(db, expenses);
@@ -812,14 +830,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<Expense> {
     const create = async () => {
       await assertOdometerInOrder(this.db, odometer);
-      const [created] = await this.db
-        .insert(expenses)
-        .values(data)
-        .onConflictDoNothing()
-        .returning();
-      if (created) return created;
+      const [created] = await rawAll<Record<string, unknown>>(
+        this.db,
+        sql`${insertSelect(expenses, data, sql`where ${ownsCar(data.vehicleId, data.userId)}`)} on conflict do nothing returning ${aliasedColumns(expenses, 'e')}`
+      );
+      if (created) return decodeAliased<Expense>(expenses, created, 'e');
       const existing = data.clientId && (await this.findByClientId(data.clientId, data.userId));
-      if (!existing) throw new Error('Expense insert returned no row');
+      if (!existing) throw carChangedHands();
       return replayFor(existing, data.vehicleId);
     };
     return inAsyncTransaction() ? create() : this.db.transaction(create);
@@ -838,7 +855,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
           qb
             .select(insertSelectFields(expenses, data))
             .from(users)
-            .where(and(eq(users.id, data.userId), sql`${ownerCurrency} = ${currency}`)) as never
+            .where(
+              and(
+                eq(users.id, data.userId),
+                sql`${ownerCurrency} = ${currency}`,
+                ownsCar(data.vehicleId, data.userId)
+              )
+            ) as never
       )
       .onConflictDoNothing()
       .returning();
@@ -848,7 +871,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   async updateIfUnchanged(
     id: string,
     data: Partial<WithStoredLocation<NewExpense>>,
-    seen: { updatedAt: Date | null; currency: string; fallbackCurrency: string }
+    seen: { updatedAt: Date | null; ownerId: string; currency: string; fallbackCurrency: string }
   ): Promise<Expense | null> {
     const ownerCurrency = currencyOfOwner(expenses.userId, seen.fallbackCurrency);
     const [updated] = await this.db
@@ -859,7 +882,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
           eq(expenses.id, id),
           seen.updatedAt ? eq(expenses.updatedAt, seen.updatedAt) : isNull(expenses.updatedAt),
           isNull(expenses.groupId),
-          sql`${ownerCurrency} = ${seen.currency}`
+          sql`${ownerCurrency} = ${seen.currency}`,
+          stillOwnedBy(seen.ownerId, data.vehicleId)
         )
       )
       .returning();
@@ -870,7 +894,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     id: string,
     data: Partial<WithStoredLocation<NewExpense>>,
     odometer: OdometerCheck | null = null,
-    expectedUpdatedAt?: Date
+    expectedUpdatedAt?: Date,
+    ownerId?: string
   ): Promise<Expense> {
     return this.db.transaction(async (tx) => {
       const storedVersion = async () => {
@@ -902,15 +927,12 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         .where(
           and(
             eq(expenses.id, id),
-            expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined
+            expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined,
+            ownerId ? stillOwnedBy(ownerId, data.vehicleId) : undefined
           )
         )
         .returning();
-      if (!updated) {
-        const now = await storedVersion();
-        if (!now) throw new NotFoundError('Resource');
-        throw new ExpenseChangedError(now.updatedAt);
-      }
+      if (!updated) throw refusedEdit(await storedVersion(), expectedUpdatedAt);
       return updated;
     });
   }
@@ -1211,7 +1233,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         });
       });
     } catch (error) {
-      if (error instanceof NotFoundError) throw error;
+      if (error instanceof NotFoundError || error instanceof ConflictError) throw error;
       logger.error('Failed to create split expense', {
         ownerId,
         error: error instanceof Error ? error.message : String(error),
@@ -1243,7 +1265,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     });
     if (rows.length === 0) return null;
     const ownerCurrency = currencyOfOwner(users.id, fallbackCurrency);
-    const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`)}`;
+    const cars = [...new Set(rows.map((row) => row.vehicleId))].sort();
+    const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`, ...cars.map((car) => ownsCar(car, owner.ownerId)))}`;
     const columns = sql.join(
       Object.values(getTableColumns(expenses)).map((column) => sql.identifier(column.name)),
       sql`, `
@@ -1346,7 +1369,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         });
       });
     } catch (error) {
-      if (error instanceof NotFoundError || error instanceof ExpenseChangedError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ExpenseChangedError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to update split expense', {
         groupId,
         error: error instanceof Error ? error.message : String(error),

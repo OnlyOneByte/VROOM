@@ -1,6 +1,8 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { AsyncHandle } from '../../db/async-sqlite';
+import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
+import { carChangedHands, ownsCar } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos } from '../../db/schema';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
@@ -105,9 +107,12 @@ export class ExpenseSplitService {
     const siblings: Expense[] = [];
 
     for (const newExpense of this.siblingRows(params)) {
-      const [inserted] = await tx.insert(expenses).values(newExpense).returning();
-      if (!inserted) throw new Error('Expense insert returned no row');
-      siblings.push(inserted);
+      const [inserted] = await rawAll<Record<string, unknown>>(
+        tx,
+        sql`${insertSelect(expenses, newExpense, sql`where ${ownsCar(newExpense.vehicleId, params.userId)}`)} returning ${aliasedColumns(expenses, 'e')}`
+      );
+      if (!inserted) throw carChangedHands();
+      siblings.push(decodeAliased<Expense>(expenses, inserted, 'e'));
     }
 
     return siblings;

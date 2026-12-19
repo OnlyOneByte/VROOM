@@ -25,6 +25,7 @@ import {
   typedParam,
 } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { carChangedHands, ownsCar } from '../../db/row-locks';
 import type {
   NewReminder,
   NewReminderNotification,
@@ -39,6 +40,7 @@ import {
   vehicles,
 } from '../../db/schema';
 import {
+  ConflictError,
   DatabaseError,
   isUniqueConstraintError,
   NotFoundError,
@@ -119,11 +121,15 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
 
   private async insertVehicleJunctions(
     tx: AsyncHandle,
-    reminderId: string,
+    link: { reminderId: string; ownerId: string },
     vehicleIds: string[]
   ): Promise<void> {
     for (const vehicleId of vehicleIds) {
-      await tx.insert(reminderVehicles).values({ reminderId, vehicleId });
+      const linked = await rawAll(
+        tx,
+        sql`${insertSelect(reminderVehicles, { reminderId: link.reminderId, vehicleId }, sql`where ${ownsCar(vehicleId, link.ownerId)}`)} returning 1`
+      );
+      if (linked.length === 0) throw carChangedHands();
     }
   }
 
@@ -360,7 +366,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     const insertReminder = insertSelect(
       reminders,
       { ...data, id: reminderId },
-      sql`from ${users} where ${and(eq(users.id, ownerId), ownerCurrencyIs(ownerId, currency))}`
+      sql`from ${users} where ${and(eq(users.id, ownerId), ownerCurrencyIs(ownerId, currency), ...[...vehicleIds].sort().map((car) => ownsCar(car, ownerId)))}`
     );
     const created = sql.identifier('created_reminder');
     const cars = sql.join(
@@ -385,11 +391,15 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       return await this.db.transaction(async (tx) => {
         const [reminder] = await tx.insert(reminders).values(data).returning();
         if (!reminder) throw new Error('Reminder insert returned no row');
-        await this.insertVehicleJunctions(tx, reminder.id, vehicleIds);
+        await this.insertVehicleJunctions(
+          tx,
+          { reminderId: reminder.id, ownerId: reminder.userId },
+          vehicleIds
+        );
         return { reminder, vehicleIds };
       });
     } catch (error) {
-      if (error instanceof NotFoundError) throw error;
+      if (error instanceof NotFoundError || error instanceof ConflictError) throw error;
       logCreateFailure(error);
       throw new DatabaseError('Failed to create reminder with vehicles', error);
     }
@@ -419,13 +429,19 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
 
         if (vehicleIds) {
           await tx.delete(reminderVehicles).where(eq(reminderVehicles.reminderId, id));
-          await this.insertVehicleJunctions(tx, id, vehicleIds);
+          await this.insertVehicleJunctions(tx, { reminderId: id, ownerId: userId }, vehicleIds);
         }
 
         return { reminder, vehicleIds: vehicleIds ?? (await this.getVehicleIds(tx, id)) };
       });
     } catch (error) {
-      if (error instanceof NotFoundError || error instanceof ReminderChangedError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ReminderChangedError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to update reminder with vehicles', {
         id,
         error: error instanceof Error ? error.message : String(error),

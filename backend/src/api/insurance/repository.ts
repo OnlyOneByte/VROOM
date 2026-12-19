@@ -1,8 +1,9 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { insertionOrder } from '../../db/dialect';
+import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
+import { carChangedHands, ownsCar } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -12,7 +13,7 @@ import {
   nextInsuranceTermVehiclePosition,
   vehicles,
 } from '../../db/schema';
-import { DatabaseError, NotFoundError, ValidationError } from '../../errors';
+import { ConflictError, DatabaseError, NotFoundError, ValidationError } from '../../errors';
 import { termBillingMonths } from '../../utils/calculations';
 import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
@@ -88,13 +89,16 @@ export class InsurancePolicyRepository {
 
   private async insertJunctionRows(
     tx: AsyncHandle,
-    termId: string,
+    term: { termId: string; ownerId: string },
     vehicleIds: string[]
   ): Promise<void> {
     for (const vehicleId of vehicleIds) {
-      await tx
-        .insert(insuranceTermVehicles)
-        .values({ termId, vehicleId, position: nextInsuranceTermVehiclePosition });
+      const row = { termId: term.termId, vehicleId, position: nextInsuranceTermVehiclePosition };
+      const linked = await rawAll(
+        tx,
+        sql`${insertSelect(insuranceTermVehicles, row, sql`where ${ownsCar(vehicleId, term.ownerId)}`)} returning 1`
+      );
+      if (linked.length === 0) throw carChangedHands();
     }
   }
 
@@ -267,7 +271,11 @@ export class InsurancePolicyRepository {
 
           insertedTerms.push(insertedTerm);
 
-          await this.insertJunctionRows(tx, termId, term.vehicleCoverage.vehicleIds);
+          await this.insertJunctionRows(
+            tx,
+            { termId, ownerId: userId },
+            term.vehicleCoverage.vehicleIds
+          );
           for (const vid of term.vehicleCoverage.vehicleIds) {
             termCoverage.push({ termId, vehicleId: vid });
           }
@@ -281,7 +289,13 @@ export class InsurancePolicyRepository {
         };
       });
     } catch (error) {
-      if (error instanceof NotFoundError || error instanceof ValidationError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ValidationError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to create insurance policy', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -462,7 +476,11 @@ export class InsurancePolicyRepository {
           updatedAt: now,
         });
 
-        await this.insertJunctionRows(tx, termId, term.vehicleCoverage.vehicleIds);
+        await this.insertJunctionRows(
+          tx,
+          { termId, ownerId: userId },
+          term.vehicleCoverage.vehicleIds
+        );
 
         await tx
           .update(insurancePolicies)
@@ -480,7 +498,13 @@ export class InsurancePolicyRepository {
 
       return { ...updatedPolicy[0], ...coverage, newTermId: termId };
     } catch (error) {
-      if (error instanceof NotFoundError || error instanceof ValidationError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ValidationError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to add term to insurance policy', {
         policyId,
         error: error instanceof Error ? error.message : String(error),
@@ -580,7 +604,11 @@ export class InsurancePolicyRepository {
 
         if (vehicleCoverage) {
           await tx.delete(insuranceTermVehicles).where(eq(insuranceTermVehicles.termId, termId));
-          await this.insertJunctionRows(tx, termId, vehicleCoverage.vehicleIds);
+          await this.insertJunctionRows(
+            tx,
+            { termId, ownerId: userId },
+            vehicleCoverage.vehicleIds
+          );
         }
 
         await tx
@@ -599,7 +627,13 @@ export class InsurancePolicyRepository {
 
       return { ...updatedPolicy[0], ...coverage };
     } catch (error) {
-      if (error instanceof NotFoundError || error instanceof ValidationError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ValidationError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to update term in insurance policy', {
         policyId,
         termId,
