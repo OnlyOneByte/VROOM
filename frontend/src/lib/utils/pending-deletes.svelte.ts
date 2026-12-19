@@ -68,11 +68,14 @@ function canQueueOffline(expense: Expense, error?: unknown): boolean {
 	return error === undefined ? !onlineStatus.current : error instanceof NetworkError;
 }
 
-async function queueOffline(key: string, expense: Expense): Promise<boolean> {
+async function queueOffline(key: string, expense: Expense, at: number): Promise<boolean> {
+	const madeBy = authStore.user?.id ?? null;
 	const queued = await import('#lib/utils/offline-storage.ts').then(
-		({ queueExpenseDelete }) => queueExpenseDelete(syncedExpenseRef(expense)),
+		({ queueExpenseDelete }) =>
+			account() === at && queueExpenseDelete(syncedExpenseRef(expense), madeBy),
 		() => false
 	);
+	if (account() !== at) return true;
 	if (!queued) return false;
 	deletes.delete(key);
 	appStore.addNotification({ type: 'info', message: QUEUED_DELETE_MESSAGE });
@@ -87,12 +90,12 @@ async function send(key: string): Promise<void> {
 	clearTimeout(entry.timer);
 	appStore.dismissToast(toastId(key));
 	update(key, { status: 'sending', timer: undefined });
-	if (canQueueOffline(entry.expense) && (await queueOffline(key, entry.expense))) return;
+	if (canQueueOffline(entry.expense) && (await queueOffline(key, entry.expense, at))) return;
 	try {
 		await deleteExpenseRecord(entry.expense);
 	} catch (error) {
 		if (account() !== at) return;
-		if (canQueueOffline(entry.expense, error) && (await queueOffline(key, entry.expense))) {
+		if (canQueueOffline(entry.expense, error) && (await queueOffline(key, entry.expense, at))) {
 			return;
 		}
 		const reason = userFacingErrorMessage(error);
