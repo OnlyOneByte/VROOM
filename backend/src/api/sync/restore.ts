@@ -84,6 +84,7 @@ import {
   upgradeBackupTables,
 } from './backup';
 import { type RegrantReport, reapplyVehicleGrants } from './restore-grants';
+import { type HandedOverCar, handedOverCars, withoutCars } from './restore-handed-over';
 import { type PhotoRestoreStatus, stagePhotoRestore } from './restore-photos';
 
 export interface ImportSummary {
@@ -122,7 +123,7 @@ export interface RestoreResponse {
   merge?: MergeCounts;
   imported?: ImportSummary;
   kept?: ImportSummary;
-  skipped?: { photos?: number; trips?: number };
+  skipped?: { photos?: number; trips?: number; handedOverCars?: HandedOverCar[] };
   grants?: RegrantReport;
   photos?: PhotoRestoreStatus;
 }
@@ -340,8 +341,12 @@ class RestoreService {
   ): Promise<RestoreResponse> {
     const summary = summarizeBackup(data);
     const skips = { photos: skippedPhotos, trips: 0 };
+    const handedOver: HandedOverCar[] = [];
     const skippedRows = () => {
-      const counts = Object.fromEntries(Object.entries(skips).filter(([, count]) => count > 0));
+      const counts: NonNullable<RestoreResponse['skipped']> = Object.fromEntries(
+        Object.entries(skips).filter(([, count]) => count > 0)
+      );
+      if (handedOver.length > 0) counts.handedOverCars = handedOver;
       return Object.keys(counts).length > 0 ? { skipped: counts } : {};
     };
 
@@ -361,16 +366,17 @@ class RestoreService {
             'The currency changed while this backup was being read. Reload and try again.'
           );
         }
+        const restorable = await this.withoutHandedOverCars(tx, userId, data, handedOver);
         // Read before the wipe: deleteUserData cascades vehicle_shares.
         const consented = await this.consentedShareKeys(tx, userId);
         const currentPrefs = await this.currentProviderPrefs(tx, userId);
         const live = mode === 'replace' ? await perPersonVehicleGrants(tx, userId) : undefined;
         const handOvers =
-          mode === 'replace' ? await this.wipeForReplace(tx, userId, data) : undefined;
+          mode === 'replace' ? await this.wipeForReplace(tx, userId, restorable) : undefined;
         const merge = mode !== 'replace';
         imported = await this.insertBackupData(
           tx,
-          data,
+          restorable,
           userId,
           consented,
           currentPrefs,
@@ -537,6 +543,16 @@ class RestoreService {
     return this.applyRestore(userId, sheetData, mode, skippedPhotos, currency, signal);
   }
 
+  private async withoutHandedOverCars(
+    tx: AsyncHandle,
+    userId: string,
+    data: ParsedBackupData,
+    found: HandedOverCar[]
+  ): Promise<ParsedBackupData> {
+    found.push(...(await handedOverCars(tx, userId, data)));
+    return withoutCars(data, new Set(found.map((car) => car.id)));
+  }
+
   private async wipeForReplace(
     tx: AsyncHandle,
     userId: string,
@@ -612,7 +628,18 @@ class RestoreService {
           ne(vehicles.userId, userId)
         )
       );
-    return [...onExpenses, ...onOdometer].map((p) => p.id);
+    const onCars = await tx
+      .select({ id: photos.id })
+      .from(photos)
+      .innerJoin(vehicles, eq(vehicles.id, photos.entityId))
+      .where(
+        and(
+          eq(photos.userId, userId),
+          eq(photos.entityType, 'vehicle'),
+          ne(vehicles.userId, userId)
+        )
+      );
+    return [...onExpenses, ...onOdometer, ...onCars].map((p) => p.id);
   }
 
   // Backup files are untrusted; this is the chokepoint against cross-tenant writes.

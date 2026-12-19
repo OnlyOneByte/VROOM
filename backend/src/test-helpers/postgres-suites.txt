@@ -343,6 +343,7 @@ src/api/sync/__tests__/claims-roundtrip.test.ts
 src/api/sync/__tests__/community-consent-roundtrip.test.ts
 src/api/sync/__tests__/created-by-roundtrip.test.ts
 src/api/sync/__tests__/csv-special-chars-roundtrip.test.ts
+src/api/sync/__tests__/handed-over-car-restore.test.ts
 src/api/sync/__tests__/insurance-backup-4.test.ts
 src/api/sync/__tests__/maintenance-fields-roundtrip.test.ts
 src/api/sync/__tests__/money-cents-fields-guard.test.ts
