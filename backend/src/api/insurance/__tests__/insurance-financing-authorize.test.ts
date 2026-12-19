@@ -21,7 +21,10 @@ const PRIVATE = 'ins-private-car';
 
 interface PolicyView {
   vehicleIds: string[];
-  terms: { totalCost?: number | null }[];
+  terms: {
+    totalCost?: number | null;
+    premiumShares?: { vehicleId: string; amount: number }[];
+  }[];
 }
 
 beforeEach(async () => {
@@ -45,6 +48,10 @@ beforeEach(async () => {
       'term-1',
       vehicleId,
     ]);
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, source_type, source_id) VALUES (?, ?, ?, 'financial', 1704067200, 60000, 'insurance_term', 'term-1')",
+      [`prem-${vehicleId}`, vehicleId, ctx.user.id]
+    );
   }
   await ctx.sql.run(
     "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES ('pol-doc', ?, 'insurance_policy', 'pol-1', 'p.pdf', 'application/pdf', 10)",
@@ -107,12 +114,15 @@ describe('insurance resolves through can() for every role', () => {
     expect((await policies(ctx.authed))[0]?.vehicleIds.sort()).toEqual([PRIVATE, CAR].sort());
     const coOwners = (await policies(m.coOwner.request))[0];
     expect(coOwners?.vehicleIds).toEqual([CAR]);
-    expect(coOwners?.terms[0]?.totalCost).toBeTruthy();
+    expect(coOwners?.terms[0]?.totalCost).toBeUndefined();
+    expect(coOwners?.terms[0]?.premiumShares).toEqual([{ vehicleId: CAR, amount: 600 }]);
     const viewers = (await policies(m.viewer.request))[0];
     expect(viewers?.vehicleIds).toEqual([CAR]);
-    expect(viewers?.terms[0]?.totalCost).toBeUndefined();
+    expect(viewers?.terms[0]?.premiumShares).toBeUndefined();
     await overrideOn(ctx, CAR, m.viewer, 'vehicle.insurance.read', 'allow');
-    expect((await policies(m.viewer.request))[0]?.terms[0]?.totalCost).toBeTruthy();
+    expect((await policies(m.viewer.request))[0]?.terms[0]?.premiumShares).toEqual([
+      { vehicleId: CAR, amount: 600 },
+    ]);
     expect(
       await status(m.stranger.request, 'GET', `/api/v1/insurance/vehicles/${CAR}/policies`)
     ).toBe(404);
