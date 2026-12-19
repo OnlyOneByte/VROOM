@@ -20,18 +20,6 @@
       "issue": "#3320",
       "postgres": 6
     },
-    "GET /api/v1/insurance": {
-      "issue": "#3317",
-      "postgres": 7
-    },
-    "GET /api/v1/insurance/vehicles/:vehicleId/policies": {
-      "issue": "#3317",
-      "postgres": 7
-    },
-    "GET /api/v1/insurance/:id": {
-      "issue": "#3317",
-      "postgres": 8
-    },
     "GET /api/v1/insurance/:id/claims": {
       "issue": "#3317",
       "postgres": 8
@@ -46,7 +34,7 @@
     },
     "POST /api/v1/insurance/:id/terms": {
       "issue": "#3317",
-      "postgres": 30
+      "postgres": 28
     },
     "POST /api/v1/reminders/:id/mark-serviced": {
       "issue": "#3318",
@@ -54,15 +42,15 @@
     },
     "PUT /api/v1/insurance/:id": {
       "issue": "#3317",
-      "postgres": 14
+      "postgres": 12
     },
     "PUT /api/v1/insurance/:id/terms/:termId": {
       "issue": "#3317",
-      "postgres": 29
+      "postgres": 27
     },
     "PUT /api/v1/insurance/:id/claims/:claimId": {
       "issue": "#3317",
-      "postgres": 12
+      "postgres": 11
     },
     "PUT /api/v1/odometer/:id": {
       "issue": "#3319",
@@ -78,15 +66,15 @@
     },
     "DELETE /api/v1/insurance/:id/terms/:termId": {
       "issue": "#3317",
-      "postgres": 27
+      "postgres": 26
     },
     "DELETE /api/v1/insurance/:id/claims/:claimId": {
       "issue": "#3317",
-      "postgres": 12
+      "postgres": 11
     },
     "DELETE /api/v1/insurance/:id": {
       "issue": "#3317",
-      "postgres": 21
+      "postgres": 20
     },
     "DELETE /api/v1/expenses/:id": {
       "issue": "#3320",
