@@ -111,12 +111,14 @@ describe('insurance term update premium recreate failure', () => {
     const { policyId, termId } = await seedCostedTerm();
     await attachReceipt(termId);
     const preferences = repos().preferences;
-    const read = preferences.moneyScale.bind(preferences);
+    const read = preferences.lockedMoneyScale.bind(preferences);
     let calls = 0;
-    const spy = spyOn(preferences, 'moneyScale').mockImplementation(async (userId: string) => {
-      calls++;
-      return calls === 3 ? 1 : read(userId);
-    });
+    const spy = spyOn(preferences, 'lockedMoneyScale').mockImplementation(
+      async (userId: string) => {
+        calls++;
+        return calls === 2 ? 1 : read(userId);
+      }
+    );
     try {
       const res = await ctx.authed('PUT', `/api/v1/insurance/${policyId}/terms/${termId}`, {
         totalCost: 1500,
