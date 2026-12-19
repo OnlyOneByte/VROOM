@@ -169,7 +169,7 @@ describe('SyncManager.syncAll — HTTP failure classification', () => {
 	])(
 		'a %i on a car it can no longer log on parks the row and says what to do',
 		async (status, message) => {
-			const { CAR_NOT_AVAILABLE } = await import('../sync-manager');
+			const { CAR_NOT_AVAILABLE } = await import('../expense-delivery');
 			saveOfflineExpenses([pending('lost-car')]);
 			postFailsWith(status, message);
 

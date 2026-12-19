@@ -22,6 +22,21 @@ vi.mock('#lib/utils/read-cache.ts', () => ({ clearReadCache: vi.fn(async () => {
 const AS = { headers: { 'X-Queued-For': 'user-a' } };
 
 const STORED: Record<OutboxKind, { key: string; row: Record<string, unknown> }> = {
+	expenses: {
+		key: 'user-a',
+		row: {
+			id: 'x1',
+			clientId: 'c1',
+			vehicleId: 'car-1',
+			tags: [],
+			category: 'misc',
+			amount: 12,
+			date: '2026-11-10',
+			timestamp: 0,
+			synced: false,
+			version: '3.0'
+		}
+	},
 	readings: {
 		key: 'odometer:user-a',
 		row: {
@@ -55,14 +70,15 @@ const STORED: Record<OutboxKind, { key: string; row: Record<string, unknown> }> 
 
 async function signIn(owner: string) {
 	vi.resetModules();
+	const { updateOutbox } = await import('#lib/utils/offline-outbox-db.ts');
+	for (const { key, row } of Object.values(STORED)) await updateOutbox(key, () => [row]);
 	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
-	const { updateOutbox } = await import('#lib/utils/offline-outbox-db.ts');
-	for (const { key, row } of Object.values(STORED)) await updateOutbox(key, () => [row]);
 	const data = await import('../../device-data');
 	const { OUTBOXES, OUTBOX_KINDS } = await import('../outboxes');
-	return { data, updateOutbox, OUTBOXES, OUTBOX_KINDS };
+	const { emptyResult } = await import('../outboxes');
+	return { storage, data, updateOutbox, OUTBOXES, OUTBOX_KINDS, emptyResult };
 }
 
 beforeEach(() => {
@@ -101,11 +117,20 @@ describe('every offline outbox', () => {
 	});
 
 	it('sends the items an earlier version queued on this device', async () => {
-		const { updateOutbox, OUTBOXES, OUTBOX_KINDS } = await signIn('user-a');
+		const { storage, updateOutbox, OUTBOXES, OUTBOX_KINDS, emptyResult } = await signIn('user-a');
+		const saved = { id: 's1', clientId: 'c1', createdAt: 't', updatedAt: 't' };
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => Response.json({ success: true, data: saved }, { status: 201 }))
+		);
+		const run = { result: emptyResult(), skipConflicted: false, owner: 'user-a' };
 
 		for (const kind of OUTBOX_KINDS) {
-			expect(await (await OUTBOXES[kind].queue()).send()).toBe(true);
+			expect(await (await OUTBOXES[kind].queue()).send(run)).toBe(true);
 		}
+
+		expect(run.result.synced).toBe(1);
+		expect(storage.getPendingExpenses()).toEqual([]);
 
 		expect(createReading).toHaveBeenCalledWith(
 			'car-1',
@@ -118,8 +143,8 @@ describe('every offline outbox', () => {
 			{ nickname: 'Daily', expectedUpdatedAt: 'v1' },
 			AS
 		);
-		for (const { key } of Object.values(STORED)) {
-			expect(await updateOutbox(key, () => null)).toEqual([]);
+		for (const kind of OUTBOX_KINDS.filter(kind => kind !== 'expenses')) {
+			expect(await updateOutbox(STORED[kind].key, () => null)).toEqual([]);
 		}
 	});
 });

@@ -24,6 +24,7 @@ export interface Outbox<Row> extends OutboxQueue {
 	load(owner: string): Promise<Row[]>;
 	update(owner: string, change: (stored: Row[]) => Row[] | null): Promise<Row[]>;
 	forget(owner: string, clientId: string): Promise<void>;
+	send(): Promise<boolean>;
 }
 
 export function defineOutbox<Row extends { clientId: string }, Saved>(

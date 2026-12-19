@@ -1,10 +1,5 @@
-import {
-	loadOfflineChanges,
-	loadOfflineExpenses,
-	takeOfflineQueue
-} from '#lib/utils/sync/expense-outbox.ts';
+import { loadOfflineChanges, loadOfflineExpenses } from '#lib/utils/sync/expense-outbox.ts';
 import { clearOfflineCaches } from '#lib/utils/offline-owner.ts';
-import { deletePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { quickAddMemoryKey } from '#lib/components/expenses/form/expense-form/quick-add-memory.ts';
 import { PROVIDER_FORM_STATE_KEY } from '#lib/components/settings/storage-provider/provider-form-state.ts';
 import { clearedKey } from '#lib/location/location-cleared.ts';
@@ -26,25 +21,25 @@ async function hasUnsentTrip(owner: string): Promise<boolean> {
 	return step === 'start' || step === 'checkins' || step === 'end';
 }
 
+const outboxKinds = () => OUTBOX_KINDS.filter(kind => !OUTBOXES[kind].counted || hasOutboxDb());
+
 export async function countUnsyncedItems(owner: string | null): Promise<number> {
-	const queued =
-		loadOfflineExpenses().filter(expense => !expense.synced).length + loadOfflineChanges().length;
-	if (!owner) return queued;
-	let outboxes = 0;
-	for (const kind of hasOutboxDb() ? OUTBOX_KINDS : []) {
-		outboxes += (await (await OUTBOXES[kind].queue()).load(owner)).length;
+	if (!owner) {
+		return (
+			loadOfflineExpenses().filter(expense => !expense.synced).length + loadOfflineChanges().length
+		);
 	}
-	return queued + outboxes + ((await hasUnsentTrip(owner)) ? 1 : 0);
+	let queued = 0;
+	for (const kind of outboxKinds()) {
+		queued += (await (await OUTBOXES[kind].queue()).load(owner)).length;
+	}
+	return queued + ((await hasUnsentTrip(owner)) ? 1 : 0);
 }
 
 export async function clearOfflineQueue(owner: string): Promise<void> {
-	const photos = await takeOfflineQueue(owner);
 	await Promise.allSettled([
-		...photos.map(deletePendingPhotos),
 		hasTripQueueDb() ? tripQueueStore(owner).update(() => null) : undefined,
-		...(hasOutboxDb() ? OUTBOX_KINDS : []).map(kind =>
-			OUTBOXES[kind].queue().then(outbox => outbox.clear(owner))
-		)
+		...outboxKinds().map(kind => OUTBOXES[kind].queue().then(outbox => outbox.clear(owner)))
 	]);
 }
 
