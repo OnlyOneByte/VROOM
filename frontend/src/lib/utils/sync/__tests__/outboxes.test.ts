@@ -118,6 +118,7 @@ describe('every offline outbox', () => {
 
 	it('sends the items an earlier version queued on this device', async () => {
 		const { storage, updateOutbox, OUTBOXES, OUTBOX_KINDS, emptyResult } = await signIn('user-a');
+		await import('../sync-manager');
 		const saved = { id: 's1', clientId: 'c1', createdAt: 't', updatedAt: 't' };
 		vi.stubGlobal(
 			'fetch',
@@ -146,5 +147,19 @@ describe('every offline outbox', () => {
 		for (const kind of OUTBOX_KINDS.filter(kind => kind !== 'expenses')) {
 			expect(await updateOutbox(STORED[kind].key, () => null)).toEqual([]);
 		}
+	});
+
+	it('sends no expenses for a run started before the account changed', async () => {
+		const { storage, OUTBOXES, emptyResult } = await signIn('user-a');
+		await import('../sync-manager');
+		const fetch = vi.fn(async () => Response.json({ success: true, data: {} }, { status: 201 }));
+		vi.stubGlobal('fetch', fetch);
+		const run = { result: emptyResult(), skipConflicted: false, owner: 'user-b' };
+
+		expect(await (await OUTBOXES.expenses.queue()).send(run)).toBe(true);
+
+		expect(fetch).not.toHaveBeenCalled();
+		expect(run.result.synced).toBe(0);
+		expect(storage.getPendingExpenses()).toHaveLength(1);
 	});
 });

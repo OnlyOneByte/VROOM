@@ -4,7 +4,13 @@ import {
 	takeOfflineQueue
 } from '#lib/utils/sync/expense-outbox.ts';
 import { deletePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
-import type { OutboxQueue } from './outboxes';
+import type { OutboxQueue, SyncRun } from './outboxes';
+
+let sender: (run: SyncRun) => Promise<boolean> = async () => false;
+
+export function sendExpensesWith(send: (run: SyncRun) => Promise<boolean>): void {
+	sender = send;
+}
 
 export const outbox: OutboxQueue = {
 	load: async owner => [
@@ -15,5 +21,5 @@ export const outbox: OutboxQueue = {
 		const photos = await takeOfflineQueue(owner);
 		await Promise.allSettled(photos.map(deletePendingPhotos));
 	},
-	send: run => import('./sync-manager').then(module => module.syncManager.sendExpenses(run))
+	send: run => sender(run)
 };

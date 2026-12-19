@@ -142,6 +142,7 @@ class ExpenseDelivery {
 	private sending = new Set<string>();
 
 	async send({ result, skipConflicted, owner }: SyncRun): Promise<boolean> {
+		if (currentOfflineQueueOwner() !== owner) return true;
 		const pending = skipConflicted ? retryableExpenses() : getPendingExpenses();
 		await this.syncExpenses(pending, result, owner);
 		await this.syncChanges(result, skipConflicted, owner);

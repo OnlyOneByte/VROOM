@@ -28,6 +28,7 @@ import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import { browser } from '$app/env';
 import { clearSaveFailure } from './announce-failure';
 import { expenseDelivery, retryableExpenses, sendableChanges } from './expense-delivery';
+import { sendExpensesWith } from './expense-queue';
 import { fetchLastSyncTime } from './sync-loader';
 import {
 	COUNTED_KINDS,
@@ -38,8 +39,7 @@ import {
 	queuedCount,
 	queuedRows,
 	type OutboxKind,
-	type SyncResult,
-	type SyncRun
+	type SyncResult
 } from './outboxes';
 
 export type { SyncConflict, SyncConfig };
@@ -239,10 +239,6 @@ class SyncManager {
 		});
 	}
 
-	sendExpenses(run: SyncRun): Promise<boolean> {
-		return expenseDelivery.send(run);
-	}
-
 	retryEntry(id: string): void {
 		clearSaveFailure(id);
 		expenseDelivery.forgetRetries(id);
@@ -281,3 +277,4 @@ class SyncManager {
 
 export const syncManager = new SyncManager();
 expenseDelivery.retry = id => syncManager.retryEntry(id);
+sendExpensesWith(run => expenseDelivery.send(run));

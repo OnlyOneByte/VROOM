@@ -103,8 +103,10 @@ The odometer, reminder and vehicle outboxes share that database through `defineO
 (`sync/outbox.ts`), each under its own `kind:account` key. `sync/outboxes.ts` lists all four
 kinds with a lazy loader for each. `syncAll` sends them in that order, the pending counts sum
 them, and clearing device data empties each one with its `clear()`. A new kind of offline
-write registers there rather than in `sync-manager.ts`. The expense entry loads
-`expense-delivery.ts` only when it sends.
+write registers there rather than in `sync-manager.ts`. The expense entry
+(`sync/expense-queue.ts`) loads and clears the queue without `expense-delivery.ts`;
+`sync-manager.ts` hands it the sender when it loads, so signing out and clearing device data
+don't load the delivery code.
 
 Every save path builds its outbox entry with `toOfflineExpense()`
 (`components/expenses/form/offline-expense.ts`). There are three: the offline-first save and

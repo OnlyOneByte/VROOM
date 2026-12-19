@@ -40,7 +40,6 @@ async function freshGraph() {
 	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	const { onlineStatus, syncState } = await import('../../../stores/offline.svelte');
 	const { syncConfig, syncManager } = await import('../sync-manager');
-	await import('../expense-queue');
 	syncState.current = 'idle';
 	syncConfig.current = {
 		maxRetries: 3,
