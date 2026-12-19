@@ -74,14 +74,19 @@ describe('PwaInstallCard', () => {
 		expect(screen.getByText(/You're using the installed app/)).toBeInTheDocument();
 	});
 
-	test('a dismissed install keeps the Install button available', async () => {
+	test('a dismissed install swaps the spent Install button for the browser-menu steps', async () => {
 		pwa.state.canInstall = true;
-		pwa.promptInstall.mockResolvedValue(false);
+		pwa.getPlatformInfo.mockReturnValue(platform({ isChromium: true }));
+		pwa.promptInstall.mockImplementation(async () => {
+			pwa.state.canInstall = false;
+			return false;
+		});
 		await mount();
 		await fireEvent.click(screen.getByRole('button', { name: 'Install' }));
 		await vi.advanceTimersByTimeAsync(0);
 
-		expect(screen.getByRole('button', { name: 'Install' })).toBeEnabled();
+		expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
+		expect(screen.getByText(/in the browser/)).toBeInTheDocument();
 		expect(screen.queryByText(/installed app/)).toBeNull();
 	});
 
