@@ -6,7 +6,7 @@ import {
 	hasRoomForQueuedPhotos,
 	loadPendingPhotos,
 	savePendingPhotos
-} from '#lib/utils/offline-storage.ts';
+} from '#lib/utils/sync/outbox-photos.ts';
 import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
 import { defineOutbox, type Settled } from './outbox';

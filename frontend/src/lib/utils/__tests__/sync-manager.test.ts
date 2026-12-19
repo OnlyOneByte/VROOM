@@ -1,14 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { syncManager, syncConfig, syncConflicts, type SyncConflict } from '../sync/sync-manager';
 import { onlineStatus, syncState } from '../../stores/offline.svelte';
-import type { OfflineExpense } from '../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
 const queueOwner = vi.hoisted(() => ({ current: null as string | null }));
 
-vi.mock('../offline-storage', async () => {
-	const actual = await vi.importActual<typeof import('../offline-storage')>('../offline-storage');
+vi.mock('#lib/utils/sync/expense-outbox.ts', async () => {
+	const actual = await vi.importActual<typeof import('#lib/utils/sync/expense-outbox.ts')>(
+		'#lib/utils/sync/expense-outbox.ts'
+	);
 	const loadOfflineExpenses = vi.fn();
 	return {
 		offlineExpenseToBackend: actual.offlineExpenseToBackend,
@@ -24,8 +26,6 @@ vi.mock('../offline-storage', async () => {
 		noteSyncError: vi.fn(),
 		clearNeedsAttention: vi.fn(),
 		clearSyncedExpenses: vi.fn(),
-		loadPendingPhotos: vi.fn(async () => []),
-		savePendingPhotos: vi.fn(async () => true),
 		loadOfflineChanges: () => [],
 		getPendingChanges: () => [],
 		getParkedChanges: () => [],
@@ -36,17 +36,26 @@ vi.mock('../offline-storage', async () => {
 	};
 });
 
+vi.mock('#lib/utils/offline-owner.ts', async importActual => ({
+	...(await importActual<typeof import('#lib/utils/offline-owner.ts')>()),
+	currentOfflineQueueOwner: () => queueOwner.current
+}));
+
+vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({
+	loadPendingPhotos: vi.fn(async () => []),
+	savePendingPhotos: vi.fn(async () => true),
+	deletePendingPhotos: vi.fn(async () => undefined)
+}));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { uploadPhoto: vi.fn(async () => ({ id: 'photo-1' })) }
 }));
 
 import {
 	loadOfflineExpenses,
-	loadPendingPhotos,
 	markExpenseAsSynced,
-	markExpenseNeedsAttention,
-	savePendingPhotos
-} from '../offline-storage';
+	markExpenseNeedsAttention
+} from '#lib/utils/sync/expense-outbox.ts';
+import { loadPendingPhotos, savePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { loadServerMessages } from '#lib/utils/error-handling.ts';
 

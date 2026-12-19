@@ -44,7 +44,8 @@ vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
 
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
 const { onlineStatus } = await import('#lib/stores/offline.svelte.ts');
-const { loadOfflineChanges, loadOfflineExpenses } = await import('#lib/utils/offline-storage.ts');
+const { loadOfflineChanges, loadOfflineExpenses } =
+	await import('#lib/utils/sync/expense-outbox.ts');
 
 const SHARED_USD_CAR = {
 	id: 'v9',

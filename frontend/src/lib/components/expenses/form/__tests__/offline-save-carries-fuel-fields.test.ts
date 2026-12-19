@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { offlineExpenseToBackend, type OfflineExpense } from '#lib/utils/offline-storage.ts';
+import { offlineExpenseToBackend, type OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import type { Expense } from '#lib/types/index.ts';
 import { offlineEditChanges, toOfflineExpense, type ParsedExpenseForm } from '../offline-expense';
 
@@ -75,7 +75,11 @@ describe('toOfflineExpense', () => {
 			lngE6: -122_330_000,
 			locPrecision: 'approx'
 		});
-		expect(queued).toMatchObject({ latE6: 47_610_000, lngE6: -122_330_000, locPrecision: 'approx' });
+		expect(queued).toMatchObject({
+			latE6: 47_610_000,
+			lngE6: -122_330_000,
+			locPrecision: 'approx'
+		});
 		const stored: OfflineExpense = { ...queued, id: 'o1', timestamp: 0, synced: false };
 		const sent = offlineExpenseToBackend(stored);
 		expect(sent.latE6).toBe(47_610_000);

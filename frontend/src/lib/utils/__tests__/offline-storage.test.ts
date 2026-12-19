@@ -13,9 +13,11 @@ import {
 	markExpenseAsSynced,
 	clearSyncedExpenses,
 	offlineExpenseToBackend,
-	savePendingPhotos,
-	loadPendingPhotos,
-	deletePendingPhotos,
+	findParkedExpense,
+	replaceParkedExpense,
+	type OfflineExpense
+} from '#lib/utils/sync/expense-outbox.ts';
+import {
 	setOfflineQueueOwner,
 	currentOfflineQueueOwner,
 	cacheVehicles,
@@ -24,11 +26,13 @@ import {
 	loadCachedVehicleHistory,
 	updateCachedVehicle,
 	addCachedVehicle,
-	removeCachedVehicle,
-	findParkedExpense,
-	replaceParkedExpense,
-	type OfflineExpense
-} from '../offline-storage';
+	removeCachedVehicle
+} from '#lib/utils/offline-owner.ts';
+import {
+	savePendingPhotos,
+	loadPendingPhotos,
+	deletePendingPhotos
+} from '#lib/utils/sync/outbox-photos.ts';
 import type { Vehicle } from '#lib/types/index.ts';
 import { offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 

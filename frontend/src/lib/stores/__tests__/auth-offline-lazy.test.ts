@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import type { User } from '#lib/types/index.ts';
 
 const mockFetch = vi.fn();
@@ -52,7 +52,7 @@ describe('the offline storage code loads on demand', () => {
 		ls.clear();
 		sessionStorage.clear();
 		mockFetch.mockReset();
-		vi.doUnmock('#lib/utils/offline-storage.ts');
+		vi.doUnmock('#lib/utils/sync/expense-outbox.ts');
 	});
 
 	it("the first sign-in loads it and shows that user's queue", async () => {
@@ -62,7 +62,7 @@ describe('the offline storage code loads on demand', () => {
 		authStore.setUser(alice);
 
 		await vi.waitFor(() => expect(loadedIds(offlineExpenseQueue)).toEqual(['alice-1']));
-		const storage = await import('#lib/utils/offline-storage.ts');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		expect(storage.currentOfflineQueueOwner()).toBe('alice');
 	});
 
@@ -86,13 +86,13 @@ describe('the offline storage code loads on demand', () => {
 		authStore.clearUser();
 		await vi.dynamicImportSettled();
 
-		const storage = await import('#lib/utils/offline-storage.ts');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		expect(storage.currentOfflineQueueOwner()).toBeNull();
 		expect(offlineExpenseQueue.current).toEqual([]);
 	});
 
 	it('signing out wipes cached cars and drafts even when the offline code cannot load', async () => {
-		vi.doMock('#lib/utils/offline-storage.ts', () => {
+		vi.doMock('#lib/utils/sync/expense-outbox.ts', () => {
 			throw new Error('chunk unavailable');
 		});
 		localStorage.setItem('vroom_offline_vehicles:alice', '[]');
