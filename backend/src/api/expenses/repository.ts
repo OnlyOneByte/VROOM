@@ -19,6 +19,7 @@ import {
 import { type AsyncAppDatabase, type AsyncHandle, inAsyncTransaction } from '../../db/async-sqlite';
 import {
   aliasedColumns,
+  classifyDbError,
   countNum,
   decodeAliased,
   formatYearMonth,
@@ -28,6 +29,7 @@ import {
   sqlFalse,
   sqlTrue,
   sumNum,
+  writerLock,
 } from '../../db/dialect';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import {
@@ -936,20 +938,27 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<{ imported: number; duplicates: number }> {
     if (rows.length === 0) return { imported: 0, duplicates: 0 };
     try {
-      const plan = planImport(rows, userId, await storedImportKeys(this.db, userId, rows));
-      const batches = chunk(plan.inserts, IMPORT_ROWS_PER_INSERT);
-      const upgrades = upgradeBatchesWithoutKeyChains(plan.upgrades);
-      const write = async (db: AsyncHandle) => {
-        for (const batch of upgrades) await upgradeLegacyKeys(db, userId, batch);
+      return await this.db.transaction(async (tx) => {
+        const lock = writerLock(`expense-import:${userId}`);
+        if (lock) await rawAll(tx, lock);
+        const plan = planImport(rows, userId, await storedImportKeys(tx, userId, rows));
+        for (const batch of upgradeBatchesWithoutKeyChains(plan.upgrades))
+          await upgradeLegacyKeys(tx, userId, batch);
         let imported = 0;
-        for (const batch of batches)
-          imported += await insertImportBatch(db, batch, userId, currency);
+        for (const batch of chunk(plan.inserts, IMPORT_ROWS_PER_INSERT))
+          imported += await insertImportBatch(tx, batch, userId, currency);
         return { imported, duplicates: rows.length - imported };
-      };
-      if (batches.length <= 1 && upgrades.length === 0) return await write(this.db);
-      return await this.db.transaction((tx) => write(tx));
+      });
     } catch (error) {
       if (error instanceof ConflictError) throw error;
+      if (classifyDbError(error) === 'unique') {
+        logger.warn('Import hit a unique index', {
+          userId,
+          rowCount: rows.length,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw new ConflictError('These expenses changed during the import. Try the import again');
+      }
       logger.error('Failed to import expenses', {
         userId,
         rowCount: rows.length,
