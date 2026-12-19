@@ -96,6 +96,10 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
   );
   await run('INSERT INTO insurance_term_vehicles (term_id, vehicle_id) VALUES (?, ?)', [id, id]);
   await run(
+    "INSERT INTO insurance_coverages (id, term_id, code, deductible, label, from_before) VALUES (?, ?, 'other', 50000, 'Deductible (from before)', true)",
+    [`legacy-ded-${id}`, id]
+  );
+  await run(
     "INSERT INTO insurance_claims (id, policy_id, term_id, vehicle_id, claim_date, claim_type) VALUES (?, ?, ?, ?, ?, 'collision')",
     [id, id, id, id, JUNE_2024]
   );

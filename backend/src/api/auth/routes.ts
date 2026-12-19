@@ -432,7 +432,7 @@ export async function resolveNewUser(
         await grantNewUserAccess(tx, newUser, decision, invite, now);
         return { userId: newUser.id };
       },
-      { behavior: 'immediate' }
+      { mode: 'write' }
     );
     return result;
   } catch (txErr) {

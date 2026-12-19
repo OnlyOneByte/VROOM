@@ -44,8 +44,7 @@ async function openPool(size: number) {
 
 type Handle = Pick<AsyncPgDatabase, 'execute'>;
 
-const insert = (db: Handle, id: string) =>
-  db.execute(sql`insert into items (id) values (${id})`);
+const insert = (db: Handle, id: string) => db.execute(sql`insert into items (id) values (${id})`);
 
 async function itemCount(db: Handle): Promise<number> {
   const rows = (await db.execute(sql`select count(*)::int as n from items`)) as unknown as {
