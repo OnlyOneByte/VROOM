@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import XIcon from '@lucide/svelte/icons/x';
 	import type { Snippet } from 'svelte';
@@ -36,7 +37,7 @@
 				class="text-muted-foreground hover:text-foreground hover:bg-sunk focus-visible:ring-ring focus-visible:outline-hidden absolute end-3 top-3 grid size-10 place-items-center rounded-full transition-colors focus-visible:ring-[3px] disabled:pointer-events-none [&_svg:not([class*='size-'])]:size-[18px] [&_svg]:pointer-events-none [&_svg]:shrink-0"
 			>
 				<XIcon />
-				<span class="sr-only">Close</span>
+				<span class="sr-only">{m.common_close()}</span>
 			</DialogPrimitive.Close>
 		{/if}
 	</DialogPrimitive.Content>

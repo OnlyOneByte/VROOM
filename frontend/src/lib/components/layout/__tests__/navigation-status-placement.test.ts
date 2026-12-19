@@ -139,7 +139,7 @@ describe('the sync status indicator lives in the navigation, never floating over
 			];
 			render(Navigation);
 
-			expect(screen.getByLabelText('1 pending items')).toHaveTextContent('1');
+			expect(screen.getByLabelText('1 pending item')).toHaveTextContent('1');
 			const panel = await openSyncPanel();
 			await fireEvent.click(await within(panel).findByRole('button', { name: 'Sync now' }));
 			const { syncManager } = await import('#lib/utils/sync/sync-manager.ts');

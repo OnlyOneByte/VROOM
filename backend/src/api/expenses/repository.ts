@@ -31,15 +31,9 @@ import {
   sumNum,
   writerLock,
 } from '../../db/dialect';
+import { ownerCurrency as currencyOfOwner, lockVehicles } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import {
-  expenses,
-  odometerEntries,
-  photos,
-  userPreferences,
-  users,
-  vehicles,
-} from '../../db/schema';
+import { expenses, odometerEntries, photos, users, vehicles } from '../../db/schema';
 import {
   ConflictError,
   DatabaseError,
@@ -208,6 +202,15 @@ async function odometerNeighbours(
 }
 
 export async function assertOdometerInOrder(
+  tx: AsyncHandle,
+  check: OdometerCheck | null
+): Promise<void> {
+  if (!check) return;
+  await lockVehicles(tx, [check.vehicleId]);
+  await assertOdometerInOrderLocked(tx, check);
+}
+
+export async function assertOdometerInOrderLocked(
   tx: AsyncHandle,
   check: OdometerCheck | null
 ): Promise<void> {
@@ -662,7 +665,7 @@ const EXPENSE_COLUMNS = Object.values(getTableColumns(expenses));
 export const IMPORT_ROWS_PER_INSERT = rowsPerInsert(EXPENSE_COLUMNS.length + 1);
 
 function ownerCurrencyOf(userId: string, fallbackCurrency: string): SQL {
-  return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${userId}), ${fallbackCurrency})`;
+  return currencyOfOwner(userId, fallbackCurrency);
 }
 
 async function insertImportBatch(
@@ -827,7 +830,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     currency: string,
     fallbackCurrency: string
   ): Promise<Expense | null> {
-    const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${users.id}), ${fallbackCurrency})`;
+    const ownerCurrency = currencyOfOwner(users.id, fallbackCurrency);
     const [created] = await this.db
       .insert(expenses)
       .select(
@@ -847,7 +850,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     data: Partial<WithStoredLocation<NewExpense>>,
     seen: { updatedAt: Date | null; currency: string; fallbackCurrency: string }
   ): Promise<Expense | null> {
-    const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${expenses.userId}), ${seen.fallbackCurrency})`;
+    const ownerCurrency = currencyOfOwner(expenses.userId, seen.fallbackCurrency);
     const [updated] = await this.db
       .update(expenses)
       .set({ ...data, updatedAt: nextUpdatedAt([seen.updatedAt]) })
@@ -1239,7 +1242,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
       payerFor: owner.payerFor,
     });
     if (rows.length === 0) return null;
-    const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${users.id}), ${fallbackCurrency})`;
+    const ownerCurrency = currencyOfOwner(users.id, fallbackCurrency);
     const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`)}`;
     const columns = sql.join(
       Object.values(getTableColumns(expenses)).map((column) => sql.identifier(column.name)),

@@ -24,7 +24,9 @@ export default [
 			'node_modules/**',
 			'playwright-report/**',
 			'test-results/**',
-			'static/sw.js'
+			'static/sw.js',
+			'src/lib/paraglide/**',
+			'project.inlang/cache/**'
 		]
 	},
 	{

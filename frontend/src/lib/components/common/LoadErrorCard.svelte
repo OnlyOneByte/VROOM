@@ -4,6 +4,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { focusFirstButton, focusLeftOn, focusMainHeading } from '#lib/utils/focus.ts';
 	import { loadErrorScope } from './load-error-scope.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	interface Props {
 		title: string;
@@ -99,9 +100,9 @@
 	<Button size="lg" onclick={retry} aria-disabled={isRetrying}>
 		{#if isRetrying}
 			<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-			Retrying…
+			{m.common_retrying()}
 		{:else}
-			Retry
+			{m.common_retry()}
 		{/if}
 	</Button>
 </div>

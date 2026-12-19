@@ -15,51 +15,43 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { LoaderCircle, TriangleAlert } from '@lucide/svelte';
 	import { authProviderIcon } from '#lib/constants/auth-providers.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
-	const authErrorMessages: Record<string, { title: string; body: string }> = {
+	const authErrorMessages: Record<string, { title: () => string; body: () => string }> = {
 		invalid_state: {
-			title: 'Your sign-in expired',
-			body: 'It took too long to come back from the provider. Please try again.'
+			title: m.auth_error_invalid_state_title,
+			body: m.auth_error_invalid_state_body
 		},
-		email_exists: {
-			title: 'That email already has an account',
-			body: 'Sign in with your existing account and link this provider from settings.'
-		},
+		email_exists: { title: m.auth_error_email_exists_title, body: m.auth_error_email_exists_body },
 		provider_unavailable: {
-			title: 'That sign-in option is unavailable',
-			body: 'The provider is temporarily unavailable. Please try again.'
+			title: m.auth_error_provider_unavailable_title,
+			body: m.auth_error_provider_unavailable_body
 		},
-		no_email: {
-			title: 'We couldn’t get your email',
-			body: 'Check your provider’s privacy settings, then try again.'
-		},
+		no_email: { title: m.auth_error_no_email_title, body: m.auth_error_no_email_body },
 		unknown_provider: {
-			title: 'That sign-in option isn’t supported',
-			body: 'Pick one of the options below.'
+			title: m.auth_error_unknown_provider_title,
+			body: m.auth_error_unknown_provider_body
 		},
 		provider_error: {
-			title: 'The sign-in provider refused the request',
-			body: 'This is usually a setup problem on this server. Try again later, or ask its admin to check the sign-in settings.'
+			title: m.auth_error_provider_error_title,
+			body: m.auth_error_provider_error_body
 		},
-		cancelled: {
-			title: 'Sign-in was cancelled',
-			body: 'The provider didn’t finish signing you in. Try again, or pick another option.'
-		},
+		cancelled: { title: m.auth_error_cancelled_title, body: m.auth_error_cancelled_body },
 		account_disabled: {
-			title: 'This account is turned off',
-			body: 'An admin of this server has turned off this account. Ask them to turn it back on.'
+			title: m.auth_error_account_disabled_title,
+			body: m.auth_error_account_disabled_body
 		},
 		signup_closed: {
-			title: 'This server isn’t taking new accounts',
-			body: 'Ask its admin if you think you should have one.'
+			title: m.auth_error_signup_closed_title,
+			body: m.auth_error_signup_closed_body
 		},
 		signup_invite_required: {
-			title: 'This server is invite only',
-			body: 'Ask its admin for an invite, or someone who wants to share a vehicle with you. Then sign in with the email they invited.'
+			title: m.auth_error_signup_invite_required_title,
+			body: m.auth_error_signup_invite_required_body
 		},
 		signup_domain_not_allowed: {
-			title: 'Your email domain can’t join this server',
-			body: 'This server only takes accounts from certain email domains. Try another account, or ask its admin.'
+			title: m.auth_error_signup_domain_not_allowed_title,
+			body: m.auth_error_signup_domain_not_allowed_body
 		}
 	};
 
@@ -79,17 +71,17 @@
 
 	const newHereLine = $derived.by(() => {
 		if (!signupInfo) return null;
-		const allowedEmail = signupInfo.domainRestricted ? ' with an allowed email' : '';
-		const newHere = isFirstVisit ? '' : 'New here? ';
+		const allowedEmail = signupInfo.domainRestricted ? m.auth_with_allowed_email() : '';
+		const newHere = isFirstVisit ? '' : m.auth_new_here();
 		switch (signupInfo.mode) {
 			case 'open':
-				return `${newHere}Signing in${allowedEmail} creates your garage.`;
+				return m.auth_signup_open({ newHere, allowedEmail });
 			case 'approval':
-				return `${newHere}Sign in${allowedEmail} to ask for an account. An admin approves it first, unless they invited you.`;
+				return m.auth_signup_approval({ newHere, allowedEmail });
 			case 'invite':
-				return `${newHere}You need an invite, from this server’s admin or from someone who wants to share a vehicle with you.`;
+				return m.auth_signup_invite({ newHere });
 			case 'closed':
-				return 'This server isn’t taking new accounts.';
+				return m.auth_signup_closed();
 		}
 	});
 
@@ -147,8 +139,8 @@
 </script>
 
 <svelte:head>
-	<title>Sign in - VROOM Car Tracker</title>
-	<meta name="description" content="Sign in to track your vehicle expenses" />
+	<title>{m.auth_page_title()}</title>
+	<meta name="description" content={m.auth_page_description()} />
 </svelte:head>
 
 <div class="min-h-screen bg-background px-[18px] pt-4 pb-10 lg:px-10">
@@ -162,24 +154,22 @@
 			>
 				<TriangleAlert class="size-6 text-destructive" aria-hidden="true" />
 				<div class="min-w-0">
-					<p class="font-[650]">{authErrorMessage.title}</p>
-					<p class="text-sm">{authErrorMessage.body}</p>
+					<p class="font-[650]">{authErrorMessage.title()}</p>
+					<p class="text-sm">{authErrorMessage.body()}</p>
 				</div>
 			</div>
 		{/if}
 
 		<p class="text-[13px] font-medium text-muted-foreground">
-			{isFirstVisit ? 'Get started' : 'Sign in'}
+			{isFirstVisit ? m.auth_eyebrow_start() : m.auth_eyebrow_sign_in()}
 		</p>
 		<h1
 			class="font-(family-name:--font-fig) text-5xl leading-[0.9] font-bold uppercase sm:text-[64px]"
 		>
-			{isFirstVisit ? 'Let’s go' : 'Welcome back'}
+			{isFirstVisit ? m.auth_heading_start() : m.auth_heading_back()}
 		</h1>
 		<p class="text-muted-foreground">
-			{isFirstVisit
-				? 'Pick how to sign in. There’s no separate sign-up, and VROOM never sees your password.'
-				: 'Use the account you signed up with. VROOM never sees your password.'}
+			{isFirstVisit ? m.auth_intro_start() : m.auth_intro_back()}
 		</p>
 
 		<div bind:this={optionsCard} class="mt-3 grid gap-3">
@@ -189,14 +179,14 @@
 			{:else if fetchError}
 				<LoadErrorCard
 					compact
-					title="Couldn't load the sign-in options"
+					title={m.auth_options_failed()}
 					message={fetchError}
 					onRetry={loadProviders}
 					onRecovered={() => focusFirstButton(optionsCard)}
 				/>
 			{:else if providers.length === 0}
 				<p class="text-sm text-muted-foreground" role="status">
-					Sign-in is currently unavailable. No providers are enabled.
+					{m.auth_no_providers()}
 				</p>
 			{:else}
 				{#each providers as provider (provider.id)}
@@ -209,10 +199,10 @@
 					>
 						{#if signingInProvider === provider.id}
 							<LoaderCircle class="size-5 motion-safe:animate-spin" aria-hidden="true" />
-							Signing in...
+							{m.auth_signing_in()}
 						{:else}
 							<IconComponent class="size-5" />
-							Continue with {provider.displayName}
+							{m.auth_continue_with({ provider: provider.displayName })}
 						{/if}
 					</Button>
 				{/each}

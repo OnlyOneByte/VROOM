@@ -36,6 +36,7 @@
 	import { cn } from '#lib/utils.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 	import { initialsOf } from '#lib/utils/initials.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	const wide = new MediaQuery('min-width: 64rem');
 	let moreOpen = $state(false);
@@ -57,7 +58,7 @@
 	function loadOverlays() {
 		overlays ??= import('./nav-overlays.ts').catch(error => {
 			overlays = undefined;
-			if (moreOpen || syncOpen) handleErrorWithNotification(error, "Couldn't open this menu");
+			if (moreOpen || syncOpen) handleErrorWithNotification(error, m.nav_menu_failed());
 			moreOpen = false;
 			syncOpen = false;
 			throw error;
@@ -116,21 +117,21 @@
 
 	let currentPath = $derived(page.url.pathname);
 
-	const home = { name: 'Home', href: routes.dashboard, icon: House } as const;
-	const log = { name: 'Log', href: routes.expenses, icon: List } as const;
-	const garage = { name: 'Garage', href: routes.vehicles, icon: Car } as const;
-	const explore = { name: 'Explore', href: routes.analytics, icon: ChartColumn } as const;
-	const reminders = { name: 'Reminders', href: routes.reminders, icon: Bell } as const;
+	const home = { name: m.nav_home(), href: routes.dashboard, icon: House } as const;
+	const log = { name: m.nav_log(), href: routes.expenses, icon: List } as const;
+	const garage = { name: m.nav_garage(), href: routes.vehicles, icon: Car } as const;
+	const explore = { name: m.nav_explore(), href: routes.analytics, icon: ChartColumn } as const;
+	const reminders = { name: m.nav_reminders(), href: routes.reminders, icon: Bell } as const;
 	const primary = [home, log, garage, explore, reminders] as const;
 
 	const baseMore = [
-		{ name: 'Insurance', href: routes.insurance, icon: Shield },
-		{ name: 'Trips', href: routes.trips, icon: MapPin },
-		{ name: 'Assistant', href: routes.assistant, icon: Bot },
-		{ name: 'Settings', href: routes.settings, icon: Settings },
-		{ name: 'Account', href: routes.settingsAccount, icon: User }
+		{ name: m.nav_insurance(), href: routes.insurance, icon: Shield },
+		{ name: m.nav_trips(), href: routes.trips, icon: MapPin },
+		{ name: m.nav_assistant(), href: routes.assistant, icon: Bot },
+		{ name: m.nav_settings(), href: routes.settings, icon: Settings },
+		{ name: m.nav_account(), href: routes.settingsAccount, icon: User }
 	] as const;
-	const adminItem = { name: 'Admin', href: routes.admin, icon: UserCog } as const;
+	const adminItem = { name: m.nav_admin(), href: routes.admin, icon: UserCog } as const;
 
 	let more = $derived(showAdmin ? [...baseMore, adminItem] : baseMore);
 	let sheetItems = $derived([explore, reminders, ...more]);
@@ -198,7 +199,7 @@
 			bind:this={syncTrigger}
 			type="button"
 			class="inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-			aria-label="Sync status: {syncStatusInfo.text}"
+			aria-label={m.nav_sync_status_label({ status: syncStatusInfo.text })}
 			aria-haspopup="dialog"
 			aria-expanded={syncOpen}
 			onpointerenter={prefetchSyncStatus}
@@ -211,7 +212,9 @@
 					<Badge
 						variant="secondary"
 						class="absolute -top-2 -right-2 text-xs font-bold h-4 min-w-4 px-0.5 py-0 flex items-center justify-center"
-						aria-label="{pendingCount} pending items"
+						aria-label={pendingCount === 1
+							? m.nav_pending_item_one()
+							: m.nav_pending_items({ count: pendingCount })}
 					>
 						{pendingCount > 9 ? '9+' : pendingCount}
 					</Badge>
@@ -224,20 +227,20 @@
 				<NavPopover
 					bind:open={syncOpen}
 					trigger={syncTrigger}
-					title="Sync status"
+					title={m.nav_sync_status()}
 					class={panelClass}
 				>
 					{#await loadSyncStatus()}
 						<p class="px-3 py-2 text-sm text-muted-foreground" role="status">
-							Loading sync status…
+							{m.nav_sync_loading()}
 						</p>
 					{:then { default: SyncStatusInline }}
 						<SyncStatusInline />
 					{:catch}
 						<LoadErrorCard
 							compact
-							title="Couldn't load sync status"
-							message="Check your connection, then reload the page."
+							title={m.nav_sync_load_failed()}
+							message={m.nav_sync_load_failed_hint()}
 							onRetry={() => location.reload()}
 						/>
 					{/await}
@@ -251,13 +254,13 @@
 	<a
 		href={resolve(routes.settingsAccount)}
 		class="grid size-10 place-items-center rounded-full bg-surface text-[13px] font-semibold text-foreground ring-1 ring-inset ring-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-		title="Account"
+		title={m.nav_account()}
 	>
 		{#if initials}
-			{initials}<span class="sr-only"> Account</span>
+			{initials}<span class="sr-only"> {m.nav_account()}</span>
 		{:else}
 			<User class="h-4 w-4" aria-hidden="true" />
-			<span class="sr-only">Account</span>
+			<span class="sr-only">{m.nav_account()}</span>
 		{/if}
 	</a>
 {/snippet}
@@ -267,7 +270,7 @@
 		{@render wordmark()}
 
 		<nav
-			aria-label="Main"
+			aria-label={m.nav_main()}
 			class="inline-flex gap-0.5 rounded-full bg-surface p-1 ring-1 ring-inset ring-border"
 		>
 			{#each primary as item (item.href)}
@@ -302,12 +305,17 @@
 					onfocusin={prefetchOverlays}
 					onclick={toggleMore}
 				>
-					More
+					{m.nav_more()}
 					<ChevronDown class="h-4 w-4" aria-hidden="true" />
 				</button>
 				{#if overlays}
 					{#await overlays then { NavPopover, SignOutButton, InstallAppButton }}
-						<NavPopover bind:open={moreOpen} trigger={moreTrigger} title="More" class={panelClass}>
+						<NavPopover
+							bind:open={moreOpen}
+							trigger={moreTrigger}
+							title={m.nav_more()}
+							class={panelClass}
+						>
 							<ul class="space-y-0.5">
 								{#each more as item (item.href)}
 									{@const IconComponent = item.icon}
@@ -362,7 +370,7 @@
 				>
 					<Plus class="h-4 w-4" />
 				</span>
-				Add expense
+				{m.nav_add_expense()}
 			</a>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			{@render avatar()}
@@ -385,7 +393,7 @@
 
 	{#if showBottomBar}
 		<nav
-			aria-label="Main"
+			aria-label={m.nav_main()}
 			class="fixed short:static bottom-0 left-0 right-0 z-40 grid grid-cols-5 items-end bg-bar dark:border-t dark:border-border px-1.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-bar-fg"
 		>
 			{#snippet tab(item: typeof home | typeof log | typeof garage)}
@@ -409,7 +417,7 @@
 			<a
 				href={`${resolve(routes.expenseNew)}${appStore.addExpenseQuery}`}
 				class="group flex min-h-12 flex-col items-center justify-end gap-0.5 rounded-md font-(family-name:--font-fig) text-xs font-bold uppercase tracking-[0.12em] focus-visible:outline-none"
-				aria-label="Add expense"
+				aria-label={m.nav_add_expense()}
 			>
 				<span
 					class="-mt-[26px] grid size-[58px] place-items-center short:mt-0 short:size-11 rounded-full bg-accent-fill text-accent-fill-foreground shadow-[0_0_0_4px_var(--bar),var(--shadow-pop)] group-focus-visible:ring-2 group-focus-visible:ring-bar-on group-focus-visible:ring-offset-4 group-focus-visible:ring-offset-bar group-focus-visible:outline-2 group-focus-visible:outline-offset-[6px] group-focus-visible:outline-foreground"
@@ -417,7 +425,7 @@
 				>
 					<Plus class="h-[26px] w-[26px]" />
 				</span>
-				<span aria-hidden="true">Add</span>
+				<span aria-hidden="true">{m.nav_add()}</span>
 			</a>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			{@render tab(garage)}
@@ -435,7 +443,7 @@
 				onclick={toggleMore}
 			>
 				<Ellipsis class="h-[22px] w-[22px]" aria-hidden="true" />
-				More
+				{m.nav_more()}
 			</button>
 		</nav>
 	{/if}
