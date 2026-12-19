@@ -13,7 +13,10 @@ vi.mock('#lib/services/provider-api.ts', () => ({
 	providerApi: { getProviders: (domain?: string) => getProviders(domain) }
 }));
 vi.mock('#lib/services/assistant-api.ts', () => ({
-	assistantApi: { sendMessage: (text: string, history: Turn[]) => sendMessage(text, history) }
+	assistantApi: {
+		sendMessage: (text: string, history: Turn[]) => sendMessage(text, history),
+		serverAi: () => Promise.resolve({ llm: false, vision: false, monthlyCap: 200, used: 0 })
+	}
 }));
 
 const Page = (await import('../+page.svelte')).default;

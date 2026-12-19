@@ -8,16 +8,19 @@ import {
 
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
-const { getProviders, sendMessage } = vi.hoisted(() => ({
+const NOTHING_OFFERED = { llm: false, vision: false, monthlyCap: 200, used: 0 };
+const { getProviders, sendMessage, serverAi } = vi.hoisted(() => ({
 	getProviders: vi.fn<(domain?: string) => Promise<unknown[]>>(),
-	sendMessage: vi.fn<(text: string, history: unknown[]) => Promise<unknown>>()
+	sendMessage: vi.fn<(text: string, history: unknown[]) => Promise<unknown>>(),
+	serverAi: vi.fn<() => Promise<unknown>>()
 }));
 vi.mock('#lib/services/provider-api.ts', () => ({
 	providerApi: { getProviders: (domain?: string) => getProviders(domain) }
 }));
 vi.mock('#lib/services/assistant-api.ts', () => ({
 	assistantApi: {
-		sendMessage: (text: string, history: unknown[]) => sendMessage(text, history)
+		sendMessage: (text: string, history: unknown[]) => sendMessage(text, history),
+		serverAi: () => serverAi()
 	}
 }));
 
@@ -33,6 +36,7 @@ async function ask(text: string) {
 beforeEach(() => {
 	getProviders.mockReset().mockResolvedValue([{ id: 'p1' }]);
 	sendMessage.mockReset();
+	serverAi.mockReset().mockResolvedValue(NOTHING_OFFERED);
 	localStorage.setItem('vroom.llm.assistant-disclosed', '1');
 });
 
@@ -198,5 +202,55 @@ describe('assistant page errors', () => {
 
 		expect(await screen.findByText(message)).toBeInTheDocument();
 		expect(screen.queryByText(/TypeError/)).toBeNull();
+	});
+});
+
+describe("assistant page on the server's provider", () => {
+	const OFFERED = { llm: true, vision: false, monthlyCap: 200, used: 198 };
+
+	test('an account without a provider uses the server one and sees what is left', async () => {
+		getProviders.mockResolvedValue([]);
+		serverAi.mockResolvedValue(OFFERED);
+		sendMessage.mockResolvedValue({ reply: 'You spent $120.', toolsUsed: [] });
+		await ask('How much did I spend?');
+
+		expect(await screen.findByText('You spent $120.')).toBeInTheDocument();
+		expect(screen.getByTestId('assistant-provider')).toHaveTextContent(
+			'1 of 200 requests left this month'
+		);
+		expect(screen.getByRole('link', { name: 'Add your own' })).toBeInTheDocument();
+	});
+
+	test('reaching the cap explains it, offers adding a key, and stops sending', async () => {
+		getProviders.mockResolvedValue([]);
+		serverAi.mockResolvedValue(OFFERED);
+		sendMessage.mockRejectedValue(
+			new ApiError('Cap reached', 429, { capability: 'ai.llm' }, 'SERVER_AI_LIMIT')
+		);
+		await ask('How much did I spend?');
+
+		expect(await screen.findByTestId('assistant-limit')).toHaveTextContent(
+			"You've used this month's 200 requests on this server's AI provider."
+		);
+		expect(screen.getByRole('link', { name: 'Add your own provider' })).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Your question' })).toBeDisabled();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	test('an account already at the cap sees the message on load', async () => {
+		getProviders.mockResolvedValue([]);
+		serverAi.mockResolvedValue({ ...OFFERED, used: 200 });
+		render(Page);
+
+		expect(await screen.findByTestId('assistant-limit')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+	});
+
+	test("an account's own provider hides the server line", async () => {
+		serverAi.mockResolvedValue(OFFERED);
+		render(Page);
+
+		await screen.findByPlaceholderText('Ask about your vehicles and costs…');
+		expect(screen.queryByTestId('assistant-provider')).toBeNull();
 	});
 });

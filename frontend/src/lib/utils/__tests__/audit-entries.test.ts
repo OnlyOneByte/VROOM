@@ -40,6 +40,16 @@ describe('audit log wording', () => {
 		);
 	});
 
+	test('server AI changes say what is offered and the cap, never which provider', () => {
+		const changed = (details: Record<string, unknown>) =>
+			auditSentence(event('server.ai_changed', { targetType: 'server', details }));
+		expect(changed({ llm: true, monthlyCap: 200 })).toBe(
+			'Server AI for assistant set, monthly cap set to 200 requests'
+		);
+		expect(changed({ vision: false })).toBe('Server AI for receipt scanning turned off');
+		expect(changed({})).toBe('Server AI provider changed');
+	});
+
 	test('private network changes say how many addresses, never which', () => {
 		const changed = (details: Record<string, unknown>) =>
 			auditSentence(event('server.private_network_changed', { targetType: 'server', details }));

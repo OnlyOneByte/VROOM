@@ -24,7 +24,8 @@
 	function loadCards() {
 		return Promise.all([
 			import('#lib/components/admin/FeaturesCard.svelte'),
-			import('#lib/components/admin/PrivateNetworkCard.svelte')
+			import('#lib/components/admin/PrivateNetworkCard.svelte'),
+			import('#lib/components/admin/ServerAiCard.svelte')
 		]);
 	}
 
@@ -76,7 +77,7 @@
 	{#if cards}
 		{#await cards}
 			{@render featuresLoading()}
-		{:then [{ default: FeaturesCard }, { default: PrivateNetworkCard }]}
+		{:then [{ default: FeaturesCard }, { default: PrivateNetworkCard }, { default: ServerAiCard }]}
 			{#if view}
 				<FeaturesCard
 					features={view.features}
@@ -91,6 +92,13 @@
 					)}
 					onChange={next => view && (view = { ...view, privateNetwork: next })}
 				/>
+				{#if view.ai}
+					<ServerAiCard
+						ai={view.ai}
+						canChange={changesSettings}
+						onChange={next => view && (view = { ...view, ai: next })}
+					/>
+				{/if}
 			{:else if !viewError}
 				{@render featuresLoading()}
 			{/if}
