@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import type { InsurancePolicy, InsuranceTerm, Vehicle } from '#lib/types/index.ts';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
+import { fakePage } from './fake-page.svelte.ts';
 
 interface PolicyCardProps {
 	policy: InsurancePolicy;
@@ -10,21 +11,36 @@ interface PolicyCardProps {
 	returnTo?: string;
 }
 
-const { goto, getPolicy, getVehicles, policyCard } = vi.hoisted(() => ({
-	goto: vi.fn<(url: string) => Promise<void>>(),
-	getPolicy: vi.fn<(id: string) => Promise<InsurancePolicy>>(),
-	getVehicles: vi.fn<() => Promise<Vehicle[]>>(),
-	policyCard: { latest: null as PolicyCardProps | null }
-}));
+const { goto, getPolicy, getVehicles, confirmCarriedOver, notifyError, policyCard } = vi.hoisted(
+	() => ({
+		goto: vi.fn<(url: string) => Promise<void>>(),
+		getPolicy: vi.fn<(id: string) => Promise<InsurancePolicy>>(),
+		getVehicles: vi.fn<() => Promise<Vehicle[]>>(),
+		confirmCarriedOver: vi.fn<(id: string) => Promise<InsurancePolicy>>(),
+		notifyError: vi.fn<(error: unknown, context?: string) => void>(),
+		policyCard: { latest: null as PolicyCardProps | null }
+	})
+);
 
 vi.mock('$app/navigation', () => ({ goto: (url: string) => goto(url) }));
-vi.mock('$app/state', () => ({ page: { params: { id: 'p1' } } }));
+vi.mock('$app/state', () => ({
+	get page() {
+		return fakePage;
+	}
+}));
+vi.mock('#lib/utils/error-handling.ts', async importOriginal => ({
+	...(await importOriginal<typeof import('#lib/utils/error-handling.ts')>()),
+	handleErrorWithNotification: (error: unknown, context?: string) => notifyError(error, context)
+}));
 vi.mock('$app/paths', () => ({
 	resolve: (path: string, params?: Record<string, string>) =>
 		params ? path.replace(/\[(\w+)\]/g, (_m, key: string) => params[key] ?? '') : path
 }));
 vi.mock('#lib/services/insurance-api.ts', () => ({
-	insuranceApi: { getPolicy: (id: string) => getPolicy(id) }
+	insuranceApi: {
+		getPolicy: (id: string) => getPolicy(id),
+		confirmCarriedOverCoverages: (id: string) => confirmCarriedOver(id)
+	}
 }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: { getVehicles: () => getVehicles() }
@@ -114,13 +130,49 @@ function policy(overrides: Partial<InsurancePolicy> = {}): InsurancePolicy {
 	};
 }
 
+async function settle() {
+	for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+}
+
 async function mount() {
 	render(Page);
-	for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+	await settle();
+}
+
+function carriedOverTerm(): InsuranceTerm {
+	const legacy = {
+		vehicleId: null,
+		code: 'other',
+		limitPerPerson: null,
+		limitPerAccident: null,
+		limitPerDay: null,
+		fromBefore: true
+	};
+	return {
+		...term,
+		coverages: [
+			...(term.coverages ?? []),
+			{
+				...legacy,
+				id: 'd',
+				label: 'Deductible (from before)',
+				limitAmount: null,
+				deductible: 500
+			},
+			{
+				...legacy,
+				id: 'l',
+				label: 'Coverage limit (from before)',
+				limitAmount: 100000,
+				deductible: null
+			}
+		]
+	};
 }
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	fakePage.params = { id: 'p1' };
 	policyCard.latest = null;
 	goto.mockResolvedValue();
 	getPolicy.mockResolvedValue(policy());
@@ -224,5 +276,65 @@ describe('policy page', () => {
 		for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
 		expect(getPolicy).toHaveBeenCalledTimes(2);
 		expect(policyCard.latest?.policy.id).toBe('p1');
+	});
+
+	test('moving to another policy loads it, and a late reply for the old one is ignored', async () => {
+		let answerOld: (p: InsurancePolicy) => void = () => {};
+		getPolicy.mockImplementation(id =>
+			id === 'p1'
+				? new Promise(r => (answerOld = r))
+				: Promise.resolve(policy({ id: 'p2', company: 'Bay Insurance' }))
+		);
+		render(Page);
+		await settle();
+
+		fakePage.params = { id: 'p2' };
+		await settle();
+		answerOld(policy());
+		await settle();
+
+		expect(getPolicy.mock.calls.map(([id]) => id)).toEqual(['p1', 'p2']);
+		expect(screen.getByRole('heading', { level: 1, name: 'Bay Insurance' })).toBeInTheDocument();
+		expect(policyCard.latest?.policy.id).toBe('p2');
+	});
+});
+
+describe('coverage carried over from the old fields', () => {
+	test('asks once, and confirming saves and hides the prompt', async () => {
+		getPolicy.mockResolvedValue(policy({ terms: [carriedOverTerm()] }));
+		confirmCarriedOver.mockResolvedValue(policy());
+		await mount();
+
+		const prompt = screen.getByRole('note');
+		expect(prompt).toHaveTextContent('Check the coverage we carried over');
+		expect(prompt).toHaveTextContent('$500.00 deductible · up to $100,000.00');
+
+		await fireEvent.click(within(prompt).getByRole('button', { name: 'Looks right' }));
+		await settle();
+		expect(confirmCarriedOver).toHaveBeenCalledWith('p1');
+		expect(screen.queryByRole('note')).toBeNull();
+	});
+
+	test('a failed confirm keeps the prompt and reports the error', async () => {
+		getPolicy.mockResolvedValue(policy({ terms: [carriedOverTerm()] }));
+		confirmCarriedOver.mockRejectedValue(new ApiError('Gateway timeout', 504));
+		await mount();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Looks right' }));
+		await settle();
+		expect(notifyError).toHaveBeenCalledWith(expect.any(ApiError), "Couldn't confirm the coverage");
+		expect(screen.getByRole('button', { name: 'Looks right' })).toBeEnabled();
+	});
+
+	test('Edit term opens the latest term and returns here', async () => {
+		getPolicy.mockResolvedValue(policy({ terms: [carriedOverTerm()] }));
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit term' }));
+		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t1/edit?returnTo=%2Finsurance%2Fp1');
+	});
+
+	test('no prompt once nothing is carried over', async () => {
+		await mount();
+		expect(screen.queryByRole('note')).toBeNull();
 	});
 });

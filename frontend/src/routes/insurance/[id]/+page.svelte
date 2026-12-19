@@ -4,7 +4,9 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { cachedReads } from '#lib/stores/offline.svelte.ts';
 	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
-	import { ArrowLeft, Phone } from '@lucide/svelte';
+	import { ArrowLeft, Phone, ShieldCheck } from '@lucide/svelte';
+	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
+	import { coverageValue } from '#lib/utils/insurance-coverage.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
@@ -14,7 +16,12 @@
 	import { paramRoutes, routes } from '#lib/routes.ts';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
-	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import {
+		handleErrorWithNotification,
+		logLoadFailure,
+		userFacingErrorMessage
+	} from '#lib/utils/error-handling.ts';
+	import { telHref } from '#lib/utils/phone.ts';
 	import { getLatestTerm } from '#lib/utils/insurance.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
@@ -48,14 +55,29 @@
 						phone: policy.agentPhone
 					}
 				]
-					.map(c => ({ label: c.label, dial: dialString(c.phone) }))
-					.filter(c => /\d/.test(c.dial))
+					.map(c => ({ label: c.label, href: telHref(c.phone) }))
+					.filter((c): c is { label: string; href: string } => c.href !== null)
 			: []
 	);
+	let carriedOver = $derived(latestTerm?.coverages?.filter(c => c.fromBefore) ?? []);
+	let confirming = $state(false);
 
-	function dialString(phone: string | null | undefined): string {
-		const main = (phone ?? '').split(/\s*(?:ext\.?|x|#|,|;)/i)[0] ?? '';
-		return main.replace(/[^\d+]/g, '');
+	async function confirmCarriedOver() {
+		if (!policy) return;
+		confirming = true;
+		try {
+			policy = await insuranceApi.confirmCarriedOverCoverages(policy.id);
+		} catch (err) {
+			handleErrorWithNotification(err, "Couldn't confirm the coverage");
+		} finally {
+			confirming = false;
+		}
+	}
+
+	function editLatestTerm() {
+		if (!latestTerm) return;
+		const edit = resolve(paramRoutes.insuranceTermEdit, { id: policyId, termId: latestTerm.id });
+		gotoDynamic(`${edit}?returnTo=${encodeURIComponent(returnTo)}`);
 	}
 
 	function vehicleName(id: string): string {
@@ -132,12 +154,31 @@
 		{#if contacts.length > 0}
 			<nav aria-label="Call" class="flex flex-wrap gap-2">
 				{#each contacts as contact (contact.label)}
-					<Button variant="outline" class="h-11" href={`tel:${contact.dial}`}>
+					<Button variant="outline" class="h-11" href={contact.href}>
 						<Phone />
 						{contact.label}
 					</Button>
 				{/each}
 			</nav>
+		{/if}
+
+		{#if carriedOver.length > 0}
+			<Alert role="note">
+				<ShieldCheck aria-hidden="true" />
+				<AlertTitle class="line-clamp-none">Check the coverage we carried over</AlertTitle>
+				<AlertDescription class="text-foreground!">
+					<p>
+						Your earlier entry came across as {carriedOver.map(coverageValue).join(' · ')}. Confirm
+						it if it's right, or edit the term to change it.
+					</p>
+					<div class="mt-2 flex flex-wrap gap-2">
+						<Button class="h-10" disabled={confirming} onclick={confirmCarriedOver}>
+							{confirming ? 'Confirming…' : 'Looks right'}
+						</Button>
+						<Button class="h-10" variant="outline" onclick={editLatestTerm}>Edit term</Button>
+					</div>
+				</AlertDescription>
+			</Alert>
 		{/if}
 
 		<section aria-labelledby="policy-details-heading">

@@ -1,5 +1,9 @@
-import type { InsuranceCoverage } from '#lib/types/index.ts';
-import { formatCurrency } from '#lib/utils/formatters.ts';
+import type { InsuranceCoverage, TermCar } from '#lib/types/index.ts';
+import { formatCurrency, toDateInputValue } from '#lib/utils/formatters.ts';
+
+export function stillOnTerm(car: Pick<TermCar, 'removedOn'>, today = new Date()): boolean {
+	return !car.removedOn || toDateInputValue(car.removedOn) > toDateInputValue(today);
+}
 
 const LABELS: Record<string, string> = {
 	bi: 'Bodily injury liability',

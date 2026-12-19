@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { coverageLabel, coverageRows, coverageValue } from '#lib/utils/insurance-coverage.ts';
+import {
+	coverageLabel,
+	coverageRows,
+	coverageValue,
+	stillOnTerm
+} from '#lib/utils/insurance-coverage.ts';
 import type { InsuranceCoverage } from '#lib/types/index.ts';
 
 const coverage = (overrides: Partial<InsuranceCoverage>): InsuranceCoverage => ({
@@ -14,6 +19,21 @@ const coverage = (overrides: Partial<InsuranceCoverage>): InsuranceCoverage => (
 	deductible: null,
 	fromBefore: false,
 	...overrides
+});
+
+describe('stillOnTerm', () => {
+	const today = new Date(2026, 11, 19, 12);
+
+	it('keeps a car with no removal date, even when the field is missing', () => {
+		expect(stillOnTerm({ removedOn: null }, today)).toBe(true);
+		expect(stillOnTerm({} as { removedOn: string | null }, today)).toBe(true);
+	});
+
+	it('keeps a car until its local removal day', () => {
+		expect(stillOnTerm({ removedOn: '2026-12-20' }, today)).toBe(true);
+		expect(stillOnTerm({ removedOn: '2026-12-19' }, today)).toBe(false);
+		expect(stillOnTerm({ removedOn: '2026-01-01' }, today)).toBe(false);
+	});
 });
 
 describe('coverageLabel', () => {
