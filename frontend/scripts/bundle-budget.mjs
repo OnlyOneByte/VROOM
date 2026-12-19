@@ -128,6 +128,17 @@ for (const [name, view] of Object.entries(budgets.views ?? {})) {
 const unknown = Object.keys(budgets.routes).filter(id => !rows.some(row => row.route === id));
 const over = rows.filter(row => row.size > row.budget);
 
+const HEADROOM_KB = 2;
+const baseFile = process.env['BUNDLE_BUDGET_BASE'];
+const base = baseFile ? JSON.parse(readFileSync(baseFile, 'utf8')) : undefined;
+const changedBudget = row =>
+	row === rows[0]
+		? base.shared !== budgets.shared
+		: row.route in budgets.routes && base.routes?.[row.route] !== budgets.routes[row.route];
+const tight = base
+	? rows.filter(row => row.size <= row.budget && changedBudget(row) && row.budget - row.size < HEADROOM_KB)
+	: [];
+
 mkdirSync(join(root, 'test-results'), { recursive: true });
 writeFileSync(join(root, 'test-results/bundle-budget.json'), `${JSON.stringify(rows, null, '\t')}\n`);
 
@@ -151,4 +162,9 @@ if (over.length > 0) {
 		`\nbundle-budget: ${over.length} route(s) over budget. Shrink the route, or raise its budget in bundle-budgets.json and say why in the PR.`
 	);
 }
-if (unknown.length > 0 || over.length > 0) process.exit(1);
+if (tight.length > 0) {
+	console.error(
+		`\nbundle-budget: a budget changed here leaves under ${HEADROOM_KB} KB of room: ${tight.map(row => `${row.route} (${row.size.toFixed(1)}/${row.budget})`).join(', ')}. Set it to its size plus about ${HEADROOM_KB} KB, rounded up.`
+	);
+}
+if (unknown.length > 0 || over.length > 0 || tight.length > 0) process.exit(1);
