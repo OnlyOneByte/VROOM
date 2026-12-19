@@ -38,9 +38,14 @@ export async function storedTermSplit(
   return (await storedTermPremium(termId, userId)).split;
 }
 
-type TermRows = Awaited<ReturnType<ReturnType<typeof repos>['expenses']['findBySource']>>;
+type TermRows = {
+  vehicleId: string;
+  expenseAmount: number;
+  splitMethod: string | null;
+  groupTotal: number | null;
+}[];
 
-function splitFromRows(rows: TermRows): TermSplit | undefined {
+export function splitFromRows(rows: TermRows): TermSplit | undefined {
   const method = rows[0]?.splitMethod;
   const total = rows[0]?.groupTotal ?? 0;
   if (method === 'absolute') {

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ce3888c4-34c0-433c-9d03-528efea8a39e",
+  "id": "6dde8fca-47df-4daa-a0ec-cdb0adba8f1b",
   "prevId": "157023b8-abd0-4276-bffc-52396bdf8f31",
   "tables": {
     "account_events": {
@@ -2371,6 +2371,72 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "photo_hand_overs": {
+      "name": "photo_hand_overs",
+      "columns": {
+        "ref_id": {
+          "name": "ref_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "transfer_id": {
+          "name": "transfer_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "photo_hand_overs_transfer_idx": {
+          "name": "photo_hand_overs_transfer_idx",
+          "columns": [
+            "transfer_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "photo_hand_overs_ref_id_photo_refs_id_fk": {
+          "name": "photo_hand_overs_ref_id_photo_refs_id_fk",
+          "tableFrom": "photo_hand_overs",
+          "tableTo": "photo_refs",
+          "columnsFrom": [
+            "ref_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "photo_hand_overs_transfer_id_vehicle_transfers_id_fk": {
+          "name": "photo_hand_overs_transfer_id_vehicle_transfers_id_fk",
+          "tableFrom": "photo_hand_overs",
+          "tableTo": "vehicle_transfers",
+          "columnsFrom": [
+            "transfer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "photo_refs": {
       "name": "photo_refs",
       "columns": {
@@ -4643,13 +4709,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'default'"
-        },
-        "language": {
-          "name": "language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         },
         "business_mileage_rate": {
           "name": "business_mileage_rate",

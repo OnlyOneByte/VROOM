@@ -36,6 +36,7 @@ export const routes = {
 
 export const paramRoutes = {
 	expenseEdit: '/expenses/[id]/edit',
+	insurancePolicy: '/insurance/[id]',
 	insurancePolicyEdit: '/insurance/[id]/edit',
 	insuranceTermEdit: '/insurance/[id]/terms/[termId]/edit',
 	insuranceTermNew: '/insurance/[id]/terms/new',

@@ -18,8 +18,53 @@ export interface InsuranceTerm {
 	paymentAmount?: number;
 	premiumSplit?: SplitConfig | null;
 	premiumShares?: Array<{ vehicleId: string; amount: number }>;
+	status?: 'active' | 'cancelled';
+	cancelledOn?: string | null;
+	paymentPlan?: PaymentPlan | null;
+	firstDueDate?: string | null;
+	premiumTotal?: number | null;
+	vehicles?: TermCar[];
+	coverages?: InsuranceCoverage[];
+	discounts?: TermDiscount[];
 	createdAt: string;
 	updatedAt: string;
+}
+
+export type PaymentPlan = 'full' | 'two_pay' | 'quarterly' | 'monthly';
+
+export interface TermCar {
+	vehicleId: string;
+	premiumAmount: number | null;
+	addedOn: string | null;
+	removedOn: string | null;
+	lienholder?: string | null;
+}
+
+export interface InsuranceCoverage {
+	id: string;
+	vehicleId: string | null;
+	code: string;
+	label: string | null;
+	limitPerPerson: number | null;
+	limitPerAccident: number | null;
+	limitAmount: number | null;
+	limitPerDay: number | null;
+	deductible: number | null;
+	fromBefore: boolean;
+}
+
+export interface TermDiscount {
+	id: string;
+	label: string;
+	amount: number | null;
+}
+
+export interface PolicyDriver {
+	id: string;
+	name: string;
+	relationship: string | null;
+	excluded: boolean;
+	position: number;
 }
 
 interface TermVehicleCoverage {
@@ -36,6 +81,13 @@ export interface InsurancePolicy {
 	company: string;
 	isActive: boolean;
 	notes?: string;
+	policyNumber?: string | null;
+	claimsPhone?: string | null;
+	roadsidePhone?: string | null;
+	agentName?: string | null;
+	agentPhone?: string | null;
+	agentEmail?: string | null;
+	drivers?: PolicyDriver[];
 	vehicleIds: string[];
 	terms: InsuranceTerm[];
 	termVehicleCoverage: TermCoverageRow[];

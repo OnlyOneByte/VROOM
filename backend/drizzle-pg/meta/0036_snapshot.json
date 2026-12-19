@@ -1,5 +1,5 @@
 {
-  "id": "dd159249-e3cd-470c-b868-63ace7dc92af",
+  "id": "8362c085-3f41-4488-aa1c-8a77dac6f683",
   "prevId": "c28d9df7-dced-4c4f-8173-0c7db261215f",
   "version": "7",
   "dialect": "postgresql",
@@ -2697,6 +2697,80 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.photo_hand_overs": {
+      "name": "photo_hand_overs",
+      "schema": "",
+      "columns": {
+        "ref_id": {
+          "name": "ref_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "transfer_id": {
+          "name": "transfer_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "photo_hand_overs_transfer_idx": {
+          "name": "photo_hand_overs_transfer_idx",
+          "columns": [
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "photo_hand_overs_ref_id_photo_refs_id_fk": {
+          "name": "photo_hand_overs_ref_id_photo_refs_id_fk",
+          "tableFrom": "photo_hand_overs",
+          "tableTo": "photo_refs",
+          "columnsFrom": [
+            "ref_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "photo_hand_overs_transfer_id_vehicle_transfers_id_fk": {
+          "name": "photo_hand_overs_transfer_id_vehicle_transfers_id_fk",
+          "tableFrom": "photo_hand_overs",
+          "tableTo": "vehicle_transfers",
+          "columnsFrom": [
+            "transfer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.photo_refs": {
       "name": "photo_refs",
       "schema": "",
@@ -5183,12 +5257,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'default'"
-        },
-        "language": {
-          "name": "language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "business_mileage_rate": {
           "name": "business_mileage_rate",
