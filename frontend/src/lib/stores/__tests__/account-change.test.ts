@@ -167,6 +167,57 @@ describe('a different account signing in within the same tab', () => {
 		expect(providerCatalog.loaded).toBe(false);
 	});
 
+	it('ignores failures that arrive for the previous account', async () => {
+		authStore.setUser(alice);
+		let failProviders: (reason: Error) => void = () => {};
+		getRestoreProviders.mockReturnValueOnce(new Promise((_, reject) => (failProviders = reject)));
+		const providers = settingsStore.loadRestoreProviders();
+
+		authStore.setUser(bob);
+		failProviders(new Error('Request failed'));
+
+		await expect(providers).rejects.toThrow('Request failed');
+		expect(settingsStore.error).toBeNull();
+	});
+
+	it('ignores a sync status answer for the previous account and clears the sync state', async () => {
+		const { fetchLastSyncTime } = await import('#lib/utils/sync/sync-loader.ts');
+		const { syncState } = await import('../offline.svelte');
+		authStore.setUser(alice);
+		syncState.current = 'error';
+		let answer: (value: Response) => void = () => {};
+		mockFetch.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+		const fetching = fetchLastSyncTime();
+
+		authStore.setUser(bob);
+		answer(
+			new Response(
+				JSON.stringify({
+					success: true,
+					data: { backupEnabled: true, lastBackupDate: '2024-05-01T00:00:00Z' }
+				}),
+				{ status: 200, headers: { 'content-type': 'application/json' } }
+			)
+		);
+		await fetching;
+
+		expect(sync.backupEnabled.current).toBe(false);
+		expect(sync.lastBackupTime.current).toBeNull();
+		expect(syncState.current).toBe('idle');
+	});
+
+	it('reports a settings load that was dropped for the previous account as an error', async () => {
+		authStore.setUser(alice);
+		let answer: (value: UserSettings) => void = () => {};
+		getSettings.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+		const loading = settingsStore.ensureLoaded();
+
+		authStore.setUser(bob);
+		answer(settingsFor('alice', 'EUR'));
+
+		await expect(loading).rejects.toThrow('Settings did not load');
+	});
+
 	it('the same account signing in again keeps what it already loaded', async () => {
 		await signInAliceWithEverything();
 		const key = authStore.accountKey;

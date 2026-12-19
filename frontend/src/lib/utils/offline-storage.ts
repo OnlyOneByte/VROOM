@@ -3,7 +3,7 @@ import { toBackendExpense } from '#lib/services/api-transformer.ts';
 import { browser } from '$app/env';
 import { fromMinor, toMinor } from '#lib/utils/formatters.ts';
 import type { ChargerType, ExpenseCategory, LocationPrecision } from '#lib/types/index.ts';
-import { hasOutboxDb, updateOutbox } from '#lib/utils/offline-outbox-db.ts';
+import { allOutboxRows, hasOutboxDb, updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import { followOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { CHANGE_FIELDS, applyExpenseChanges } from '#lib/utils/expense-changes.ts';
 
@@ -332,12 +332,33 @@ function discardUnscopedQueue(): void {
 		const unscoped = localStorage.getItem(OFFLINE_STORAGE_KEY);
 		if (!unscoped) return;
 		localStorage.removeItem(OFFLINE_STORAGE_KEY);
-		for (const entry of parseQueue(unscoped) ?? []) {
-			const clientId = createClientId(entry);
-			if (clientId) void deletePendingPhotos(clientId).catch(() => undefined);
-		}
+		const clientIds = (parseQueue(unscoped) ?? []).flatMap(entry => createClientId(entry) ?? []);
+		if (clientIds.length > 0) void deleteUnqueuedPhotos(clientIds);
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to clear the unscoped offline queue:', error);
+	}
+}
+
+function queuedClientIds(rows: unknown[], into: Set<unknown>): void {
+	for (const row of rows) {
+		if (row && typeof row === 'object' && 'clientId' in row) into.add(row.clientId);
+	}
+}
+
+async function deleteUnqueuedPhotos(clientIds: string[]): Promise<void> {
+	const queued = new Set<unknown>();
+	try {
+		for (let index = 0; index < localStorage.length; index++) {
+			const key = localStorage.key(index);
+			if (!key?.startsWith(`${OFFLINE_STORAGE_KEY}:`)) continue;
+			queuedClientIds(parseQueue(localStorage.getItem(key) ?? '') ?? [], queued);
+		}
+		if (hasOutboxDb()) queuedClientIds(await allOutboxRows(), queued);
+	} catch {
+		return;
+	}
+	for (const clientId of clientIds) {
+		if (!queued.has(clientId)) await deletePendingPhotos(clientId).catch(() => undefined);
 	}
 }
 

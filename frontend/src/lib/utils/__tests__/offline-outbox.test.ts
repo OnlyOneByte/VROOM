@@ -88,6 +88,23 @@ describe('the offline outbox in IndexedDB', () => {
 		expect(ids(storage.getPendingExpenses())).toEqual(['a1', 'shared']);
 	});
 
+	it('clearing the old queue keeps the photos another queue still needs', async () => {
+		ls.setItem(scoped('alice'), JSON.stringify([row('shared')]));
+		const { storage } = await signIn('alice');
+		const photo = new File([new Uint8Array(4)], 'a.jpg', { type: 'image/jpeg' });
+		await storage.savePendingPhotos('cid-shared', [photo]);
+		await storage.savePendingPhotos('cid-guest', [photo]);
+		ls.setItem(UNSCOPED, JSON.stringify([row('shared'), row('guest')]));
+
+		const bob = await signIn('bob');
+
+		await vi.waitFor(async () =>
+			expect(await bob.storage.loadPendingPhotos('cid-guest')).toEqual([])
+		);
+		expect(await bob.storage.loadPendingPhotos('cid-shared')).toHaveLength(1);
+		expect(ls.getItem(UNSCOPED)).toBeNull();
+	});
+
 	it('a tab closed after the copy but before localStorage was cleared loses and repeats nothing', async () => {
 		const legacy = JSON.stringify([row('a1'), row('a2')]);
 		ls.setItem(scoped('alice'), legacy);

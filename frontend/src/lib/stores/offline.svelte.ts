@@ -49,7 +49,10 @@ export const cachedReads = {
 	}
 };
 
-onSignOut(() => cachedReads.reset());
+onSignOut(() => {
+	cachedReads.reset();
+	_syncStatus = 'idle';
+});
 
 let _offlineExpenses = $state<OfflineExpense[]>([]);
 

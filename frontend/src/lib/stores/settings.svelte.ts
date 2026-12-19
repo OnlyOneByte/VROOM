@@ -61,7 +61,7 @@ function createSettingsStore() {
 	async function ensureLoaded(): Promise<UserSettings> {
 		if (!settings) await load();
 		if (settings) return settings;
-		throw loadFailure;
+		throw loadFailure ?? new Error('Settings did not load');
 	}
 
 	async function deleteOnceIdle(uploadId: string, stillSending: Promise<unknown> | null) {
@@ -185,8 +185,10 @@ function createSettingsStore() {
 				isLoading = false;
 				return saved;
 			} catch (err) {
-				error = userFacingErrorMessage(err);
-				isLoading = false;
+				if (requestedFor === account) {
+					error = userFacingErrorMessage(err);
+					isLoading = false;
+				}
 				throw err;
 			}
 		},
@@ -300,7 +302,7 @@ function createSettingsStore() {
 				if (requestedFor === account) restoreProviders = providers;
 				return providers;
 			} catch (err) {
-				error = userFacingErrorMessage(err);
+				if (requestedFor === account) error = userFacingErrorMessage(err);
 				throw err;
 			}
 		},

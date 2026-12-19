@@ -86,7 +86,8 @@ transaction, run one at a time, so concurrent changes and other tabs don't overw
 other. On sign-in, `setOfflineQueueOwner()` copies the account's localStorage queue into the
 account's record, merging by entry id, and removes the localStorage key only after that
 transaction commits, and only if it still holds what was copied. A queue left under the old key
-that names no account is cleared, with its photos, rather than copied. A tab closed in between
+that names no account is cleared rather than copied, along with any of its photos that no other
+queue still lists. A tab closed in between
 repeats the
 merge on the next start without duplicating anything; a corrupt localStorage queue is kept
 aside under `.corrupt`. Code that reads the queue at startup awaits `offlineQueueReady()`.

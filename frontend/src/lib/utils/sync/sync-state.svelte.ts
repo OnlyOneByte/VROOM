@@ -127,7 +127,14 @@ export const providerNeedsAttention = {
 	}
 };
 
+let account = 0;
+
+export function syncAccount(): number {
+	return account;
+}
+
 onSignOut(() => {
+	account++;
 	_syncConflicts = [];
 	_lastSyncTime = null;
 	_lastBackupTime = null;

@@ -420,7 +420,9 @@
 {/if}
 
 {#if SyncConflictResolver}
-	<SyncConflictResolver />
+	{#key authState.accountKey}
+		<SyncConflictResolver />
+	{/key}
 {/if}
 
 {#if Toaster}

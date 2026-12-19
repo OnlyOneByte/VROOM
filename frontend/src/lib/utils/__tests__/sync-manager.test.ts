@@ -5,6 +5,7 @@ import type { OfflineExpense } from '../offline-storage';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
+const queueOwner = vi.hoisted(() => ({ current: null as string | null }));
 
 vi.mock('../offline-storage', async () => {
 	const actual = await vi.importActual<typeof import('../offline-storage')>('../offline-storage');
@@ -15,7 +16,7 @@ vi.mock('../offline-storage', async () => {
 		INCOMPLETE_FUEL_REASON: actual.INCOMPLETE_FUEL_REASON,
 		loadOfflineExpenses,
 		refreshOfflineQueue: async () => undefined,
-		currentOfflineQueueOwner: () => null,
+		currentOfflineQueueOwner: () => queueOwner.current,
 		onOfflineQueueLoaded: () => () => undefined,
 		saveOfflineExpenses: vi.fn(),
 		markExpenseAsSynced: vi.fn(),
@@ -640,6 +641,35 @@ describe('Sync Manager', () => {
 				expect(syncConflicts.current[0]?.localExpense.id).toBe('retry-conf-1');
 			} finally {
 				vi.useRealTimers();
+				syncConflicts.current = [];
+			}
+		});
+
+		it('drops a conflict from a scheduled retry once another account has signed in', async () => {
+			syncConfig.update(config => ({ ...config, maxRetries: 3, retryDelay: 100 }));
+			vi.mocked(loadOfflineExpenses).mockReturnValue([failingExpense('retry-switch-1')]);
+			syncConflicts.current = [];
+			queueOwner.current = 'alice';
+
+			vi.useFakeTimers();
+			try {
+				mockFetch.mockResolvedValueOnce(apiError(500, 'boom'));
+				await syncManager.syncAll();
+
+				queueOwner.current = 'bob';
+				mockFetch.mockResolvedValueOnce(
+					apiOk({
+						...serverRow('server-x', 'cid-retry-switch-1'),
+						expenseAmount: 75,
+						updatedAt: '2024-01-02T00:00:00.000Z'
+					})
+				);
+				await vi.advanceTimersByTimeAsync(200);
+
+				expect(syncConflicts.current).toHaveLength(0);
+			} finally {
+				vi.useRealTimers();
+				queueOwner.current = null;
 				syncConflicts.current = [];
 			}
 		});
