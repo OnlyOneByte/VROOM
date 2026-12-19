@@ -46,7 +46,7 @@
 	import { amountStep, dateOnlyToISO, getCurrencySymbol } from '#lib/utils/formatters.ts';
 	import { effectiveTermCost, enteredAmount, getCurrentTerm } from '#lib/utils/insurance.ts';
 	import { resolve } from '$app/paths';
-	import { paramRoutes } from '#lib/routes.ts';
+	import { paramRoutes, routes } from '#lib/routes.ts';
 	import type { InsurancePolicy, Vehicle, CreateTermRequest } from '#lib/types/index.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import {
@@ -352,7 +352,8 @@
 		try {
 			await insuranceApi.deletePolicy(policy.id);
 			appStore.showSuccess('Policy deleted successfully');
-			gotoDynamic(returnTo);
+			const ownPage = resolve(paramRoutes.insurancePolicy, { id: policy.id });
+			gotoDynamic(returnTo.split('?')[0] === ownPage ? resolve(routes.insurance) : returnTo);
 		} catch (err) {
 			appStore.showError(`Couldn't delete the policy. ${userFacingErrorMessage(err)}`);
 		} finally {

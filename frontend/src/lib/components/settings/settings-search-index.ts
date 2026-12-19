@@ -44,6 +44,14 @@ export const SETTINGS_INDEX: readonly SettingsEntry[] = [
 		keywords: 'accent color colour theme amber vermilion electric racing green'
 	},
 	{
+		id: 'language',
+		label: 'Language',
+		section: LOOK,
+		path: routes.settingsDisplay,
+		hash: 'language',
+		keywords: 'language translation english spanish español idioma'
+	},
+	{
 		id: 'units',
 		label: 'Distance and fuel units',
 		section: LOOK,

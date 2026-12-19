@@ -111,6 +111,7 @@ src/api/expenses/__tests__/financing-link-guards.test.ts
 src/api/expenses/__tests__/generic-edit-guards.test.ts
 src/api/expenses/__tests__/idempotent-create.test.ts
 src/api/expenses/__tests__/import-atomicity.test.ts
+src/api/expenses/__tests__/import-concurrency.test.ts
 src/api/expenses/__tests__/import-csv.test.ts
 src/api/expenses/__tests__/import-mapping-route.test.ts
 src/api/expenses/__tests__/import-time-zone.test.ts
@@ -154,9 +155,10 @@ src/api/insurance/__tests__/claims-http.test.ts
 src/api/insurance/__tests__/insurance-financing-authorize.test.ts
 src/api/insurance/__tests__/insurance-repository.property.test.ts
 src/api/insurance/__tests__/insurance-term-rules.test.ts
+src/api/insurance/__tests__/one-statement-read.test.ts
 src/api/insurance/__tests__/policy-delete-cascade.test.ts
+src/api/insurance/__tests__/policy-visibility.test.ts
 src/api/insurance/__tests__/shared-insurance-read.test.ts
-src/api/insurance/__tests__/structured-fields-hidden.test.ts
 src/api/insurance/__tests__/structured-sync.test.ts
 src/api/insurance/__tests__/term-delete-photos.test.ts
 src/api/insurance/__tests__/term-delete-wrong-policy.test.ts
@@ -289,6 +291,7 @@ src/api/settings/__tests__/currency-rescale.test.ts
 src/api/settings/__tests__/currency-unit.test.ts
 src/api/settings/__tests__/currency-write-race.test.ts
 src/api/settings/__tests__/get-or-create-race.test.ts
+src/api/settings/__tests__/language-preference.test.ts
 src/api/settings/__tests__/prefs-atomic-merge.test.ts
 src/api/settings/__tests__/settings-repository.property.test.ts
 src/api/settings/__tests__/settings-route-errors.test.ts
@@ -393,6 +396,9 @@ src/api/sync/__tests__/unified-restore.test.ts
 src/api/sync/__tests__/vehicle-archive-roundtrip.test.ts
 src/api/sync/__tests__/vehicle-kind-roundtrip.test.ts
 src/api/sync/__tests__/vehicle-shares-roundtrip.test.ts
+src/api/transfers/__tests__/transfer-accept-photos.test.ts
+src/api/transfers/__tests__/transfer-accept-records.test.ts
+src/api/transfers/__tests__/transfer-accept.test.ts
 src/api/transfers/__tests__/transfer-offers.test.ts
 src/api/trips/__tests__/entry-actions-parity.test.ts
 src/api/trips/__tests__/repository.test.ts

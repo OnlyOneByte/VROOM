@@ -4,6 +4,8 @@ import { withPwa } from '@vite-pwa/sveltekit';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vitest/config';
 import { defaultClientConditions } from 'vite';
+import { paraglideVitePlugin } from '@inlang/paraglide-js';
+import { messageKeysPlugin, paraglideOptions } from './scripts/i18n.ts';
 
 const apiProxy = {
 	'/api': {
@@ -14,6 +16,8 @@ const apiProxy = {
 
 export default defineConfig({
 	plugins: [
+		messageKeysPlugin(),
+		paraglideVitePlugin({ ...paraglideOptions, emitTsDeclarations: true }),
 		tailwindcss(),
 		withPwa(
 			{
@@ -110,10 +114,10 @@ export default defineConfig({
 				'src/lib/components/ui/**'
 			],
 			thresholds: {
-				lines: 76,
-				statements: 74,
-				functions: 74,
-				branches: 70
+				lines: 93,
+				statements: 91,
+				functions: 90,
+				branches: 84
 			}
 		},
 		alias: {

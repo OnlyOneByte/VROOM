@@ -4,7 +4,7 @@ import {
 	loadOfflineExpenses,
 	type OfflineExpense,
 	saveOfflineExpenses
-} from '../../offline-storage';
+} from '#lib/utils/sync/expense-outbox.ts';
 import { syncManager } from '../sync-manager';
 
 const mockFetch = vi.fn();

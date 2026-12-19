@@ -72,18 +72,46 @@ function createPremiumExpenses(params: TermExpenseParams, totalCost: number) {
   );
 }
 
-function atScale<T>(userId: string, scale: number | undefined, write: () => Promise<T>) {
-  return scale === undefined
-    ? appContext().asyncDb.transaction(write)
-    : repos().preferences.writeAtScale(userId, scale, write);
+export type PhotoObjects = Awaited<ReturnType<typeof storedPhotoObjects>>;
+
+export async function insuranceWrite<T>(
+  userId: string,
+  scale: number | undefined,
+  write: (removedPhotos: PhotoObjects) => Promise<T>
+): Promise<T> {
+  const removedPhotos: PhotoObjects = [];
+  const run = () => write(removedPhotos);
+  const result = await (scale === undefined
+    ? appContext().asyncDb.transaction(run)
+    : repos().preferences.writeAtScale(userId, scale, run));
+  await deleteStoredPhotoObjects(removedPhotos, userId);
+  return result;
 }
 
-async function materializeTermExpenses(
-  params: TermExpenseParams,
-  totalCost: number,
-  scale?: number
-): Promise<void> {
-  await atScale(params.userId, scale, () => createPremiumExpenses(params, totalCost));
+async function premiumStep(termId: string, message: string, step: () => Promise<unknown>) {
+  try {
+    await step();
+  } catch (error) {
+    if (error instanceof ConflictError) throw error;
+    logger.error('Failed to write insurance premium expenses', {
+      termId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw new AppError(message, 500);
+  }
+}
+
+export async function createTermExpenses(params: TermExpenseParams): Promise<void> {
+  const totalCost = effectiveTermCost(params);
+
+  if (totalCost <= 0 || params.vehicleIds.length === 0) return;
+
+  await premiumStep(
+    params.termId,
+    'The premium expense for this insurance term could not be created, so nothing was saved. ' +
+      'Try again.',
+    () => createPremiumExpenses(params, totalCost)
+  );
   logger.info('Auto-created insurance expenses for term', {
     termId: params.termId,
     vehicleCount: params.vehicleIds.length,
@@ -91,44 +119,25 @@ async function materializeTermExpenses(
   });
 }
 
-export async function createTermExpenses(params: TermExpenseParams, scale?: number): Promise<void> {
-  const totalCost = effectiveTermCost(params);
-
-  if (totalCost <= 0 || params.vehicleIds.length === 0) return;
-
-  try {
-    await materializeTermExpenses(params, totalCost, scale);
-  } catch (error) {
-    if (error instanceof ConflictError) throw error;
-    logger.error('Failed to auto-create insurance expenses', {
-      termId: params.termId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    throw new AppError(
-      'The premium expense for this insurance term could not be created, so nothing was saved. ' +
-        'Try again.',
-      500
-    );
-  }
-}
-
-export async function deleteTermExpenses(
+export async function removeTermExpenses(
   termId: string,
   userId: string,
-  first?: () => Promise<unknown>
+  removedPhotos: PhotoObjects
 ): Promise<number> {
-  let photoObjects: Awaited<ReturnType<typeof storedPhotoObjects>> = [];
-  const removed = await appContext().asyncDb.transaction(async () => {
-    await first?.();
-    const linked = await repos().expenses.findBySource('insurance_term', termId, userId);
-    photoObjects = await storedPhotoObjects(
+  const linked = await repos().expenses.findBySource('insurance_term', termId, userId);
+  removedPhotos.push(
+    ...(await storedPhotoObjects(
       'expense',
       linked.map((expense) => expense.id)
-    );
-    return repos().expenses.deleteBySource('insurance_term', termId, userId);
-  });
-  await deleteStoredPhotoObjects(photoObjects, userId);
-  return removed;
+    ))
+  );
+  return repos().expenses.deleteBySource('insurance_term', termId, userId);
+}
+
+export function deleteTermExpenses(termId: string, userId: string): Promise<number> {
+  return insuranceWrite(userId, undefined, (removedPhotos) =>
+    removeTermExpenses(termId, userId, removedPhotos)
+  );
 }
 
 function sameTime(a: Date | null | undefined, b: Date | null | undefined): boolean {
@@ -158,8 +167,8 @@ async function termExpensesInSync(params: TermExpenseParams): Promise<boolean> {
 
 export async function updateTermExpenses(
   params: TermExpenseParams,
-  previous?: TermExpenseParams,
-  scale?: number
+  previous: TermExpenseParams | undefined,
+  removedPhotos: PhotoObjects
 ): Promise<void> {
   if (
     previous &&
@@ -171,31 +180,14 @@ export async function updateTermExpenses(
 
   const { termId, vehicleIds, userId } = params;
   const totalCost = effectiveTermCost(params);
-  let photoObjects: Awaited<ReturnType<typeof storedPhotoObjects>> = [];
-
-  try {
-    const deleted = await atScale(userId, scale, async () => {
-      const linked = await repos().expenses.findBySource('insurance_term', termId, userId);
-      photoObjects = await storedPhotoObjects(
-        'expense',
-        linked.map((expense) => expense.id)
-      );
-      const removed = await repos().expenses.deleteBySource('insurance_term', termId, userId);
+  await premiumStep(
+    termId,
+    'The premium expense for this insurance term could not be updated, so nothing was saved. ' +
+      'Try again.',
+    async () => {
+      const deleted = await removeTermExpenses(termId, userId, removedPhotos);
       if (totalCost > 0 && vehicleIds.length > 0) await createPremiumExpenses(params, totalCost);
-      return removed;
-    });
-    logger.info('Replaced insurance expenses for term update', { termId, deleted });
-  } catch (error) {
-    if (error instanceof ConflictError) throw error;
-    logger.error('Failed to replace insurance expenses for term update', {
-      termId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    throw new AppError(
-      'The insurance term was saved, but its premium expense could not be updated. ' +
-        'Re-save the term to retry.',
-      500
-    );
-  }
-  await deleteStoredPhotoObjects(photoObjects, userId);
+      logger.info('Replaced insurance expenses for term update', { termId, deleted });
+    }
+  );
 }

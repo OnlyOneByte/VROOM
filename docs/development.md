@@ -122,7 +122,14 @@ it in Frontend Tests. Each JS budget, `shared` included, is its size when last s
 rounded up; `fonts` and `default` are caps, not sizes. When a change has to go over, raise that
 route's budget in the same PR and say in the PR description why the extra weight is worth it; when
 a route shrinks for good, lower its budget to its new size plus about 2 KB in the same PR, so the
-room it freed stays guarded.
+room it freed stays guarded. On a PR or merge-queue run CI passes the base branch's budgets in
+(`BUNDLE_BUDGET_BASE`), and the script fails when a budget the change sets or moves (a route's or
+`shared`) leaves under 2 KB of room. Budgets that stay put are not checked for room.
+
+Two PRs that each pass can still go over together, since each was measured without the other.
+Only a check on the merged result closes that: `ci-cd.yml` runs every job on `merge_group`, so
+with the merge queue on (or "Require branches to be up to date before merging") on `dev`, the
+budget is checked against what actually lands.
 
 E2E tests are separate, and need neither a backend nor a database. Playwright starts the
 frontend dev server itself and mocks every `/api/v1` call in the browser. One-time setup is

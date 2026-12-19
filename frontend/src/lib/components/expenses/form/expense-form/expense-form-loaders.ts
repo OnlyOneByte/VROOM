@@ -4,15 +4,14 @@ import { logsExpensesOn } from '#lib/utils/vehicle-rules.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { gotoDynamic } from '#lib/utils/navigation.ts';
 import { offlineExpenseQueue, onlineStatus } from '#lib/stores/offline.svelte.ts';
+import { findParkedExpense, refreshOfflineQueue } from '#lib/utils/sync/expense-outbox.ts';
 import {
 	cacheVehicleHistory,
 	currentOfflineQueueOwner,
-	findParkedExpense,
-	refreshOfflineQueue,
 	loadCachedVehicleHistory,
-	loadCachedVehicles,
-	loadPendingPhotos
-} from '#lib/utils/offline-storage.ts';
+	loadCachedVehicles
+} from '#lib/utils/offline-owner.ts';
+import { loadPendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
 import {
 	ApiError,
@@ -31,6 +30,7 @@ import { shownExpense } from '#lib/utils/pending-edits.svelte.ts';
 import {
 	isQueuedForDelete,
 	rememberSeenExpenses,
+	seenAccount,
 	seenExpense,
 	withQueuedEdit
 } from '#lib/utils/sync/queued-changes.ts';
@@ -158,10 +158,11 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 	const { expenseId } = state.ctx;
 	state.isLoading = true;
 	state.expenseError = null;
+	const requestedFor = seenAccount();
 	try {
 		const loaded = await expenseApi.getExpense(expenseId!).then(
 			fetched => {
-				rememberSeenExpenses([fetched]);
+				rememberSeenExpenses([fetched], requestedFor);
 				return fetched;
 			},
 			(error: unknown) => {

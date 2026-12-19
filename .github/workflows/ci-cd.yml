@@ -78,8 +78,13 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/main ] && [ "$EVENT" = push ]; then shipped="${base:-origin/main}"; fi
           bun run db:check-migrations --shipped "$shipped" ${base:+--base "$base"}
 
-      - name: Run unit tests
-        run: bun run test
+      - name: Run unit tests and check the line coverage floor
+        # The floor is total covered lines over total lines, from lcov (coverage-floor.ts).
+        # bunfig's coverageThreshold is per file, so it is not used.
+        run: bun run test:coverage
+
+      - name: Run the time-zone tests
+        run: bun run test:tz
 
       - name: Build application
         run: bun run build
@@ -88,6 +93,22 @@ jobs:
     name: Backend Tests (Postgres)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The row-lock test needs two real connections, so it runs against a Postgres service
+    # container. It is only reachable on the runner's loopback; its password is throwaway.
+    services:
+      postgres:
+        image: postgres:17.6-alpine
+        env:
+          POSTGRES_USER: vroom
+          POSTGRES_DB: vroom
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vroom -d vroom"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     defaults:
       run:
         working-directory: ./backend
@@ -116,6 +137,10 @@ jobs:
         run: bun run test:postgres
       - name: Run the backend suites that already pass on Postgres
         run: bun run test:postgres-suites
+      - name: Run the two-connection row-lock test on a Postgres server
+        env:
+          POSTGRES_LOCK_TEST_URL: postgres://vroom:ci-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/vroom
+        run: bun run test:postgres-locks
 
   postgres-move-smoke:
     # Optional: boots the real backend on SQLite, then on a Postgres service container, and moves
@@ -325,7 +350,17 @@ jobs:
         run: npm run build
 
       - name: Check per-route bundle budgets
-        run: npm run bundle-budget
+        # On a PR or merge-queue run the base's budgets are passed in, so a budget this change
+        # sets or moves must leave about 2 KB of room (docs/development.md).
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            git show "$BASE_SHA:frontend/bundle-budgets.json" > "$RUNNER_TEMP/base-budgets.json"
+            export BUNDLE_BUDGET_BASE="$RUNNER_TEMP/base-budgets.json"
+          fi
+          npm run bundle-budget
 
       - name: Cache Playwright browsers
         id: playwright-cache
@@ -544,11 +579,11 @@ jobs:
           retention-days: 7
 
   frontend-test:
-    # The required check. It passes when every frontend job passed, with E2E allowed to be
-    # skipped on a backend-only change, and the merged unit-test coverage meets the thresholds
-    # in vite.config.ts; anything else fails it.
+    # The required check. It passes when every frontend job passed, Accessibility (axe)
+    # included, with E2E allowed to be skipped on a backend-only change, and the merged
+    # unit-test coverage meets the thresholds in vite.config.ts; anything else fails it.
     name: Frontend Tests
-    needs: [changes, frontend-checks, frontend-unit, frontend-e2e]
+    needs: [changes, frontend-checks, frontend-unit, frontend-e2e, accessibility]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     defaults:
@@ -561,11 +596,11 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           FRONTEND: ${{ needs.changes.outputs.frontend }}
           E2E: ${{ needs.frontend-e2e.result }}
-          RESULTS: ${{ needs.frontend-checks.result }} ${{ needs.frontend-unit.result }}
+          RESULTS: ${{ needs.frontend-checks.result }} ${{ needs.frontend-unit.result }} ${{ needs.accessibility.result }}
         run: |
           for result in $CHANGES $RESULTS; do
             if [ "$result" != success ]; then
-              echo "Detect changes: $CHANGES. Checks, unit tests: $RESULTS."
+              echo "Detect changes: $CHANGES. Checks, unit tests, axe: $RESULTS."
               exit 1
             fi
           done

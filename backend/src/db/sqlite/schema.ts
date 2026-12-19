@@ -476,6 +476,7 @@ export const userPreferences = sqliteTable('user_preferences', {
     .default(DEFAULT_UNIT_PREFERENCES),
   currencyUnit: text('currency_unit').notNull().default('USD'),
   themePreference: text('theme_preference').notNull().default('default'),
+  language: text('language'),
   businessMileageRate: real('business_mileage_rate').notNull().default(0),
   autoBackupEnabled: integer('auto_backup_enabled', { mode: 'boolean' }).notNull().default(false),
   backupFrequency: text('backup_frequency').notNull().default('weekly'),
@@ -965,6 +966,22 @@ export const vehicleTransfers = sqliteTable(
       .where(sql`status = 'pending'`),
     toIdx: index('vehicle_transfers_to_idx').on(table.toUserId, table.status),
     fromIdx: index('vehicle_transfers_from_idx').on(table.fromUserId, table.status),
+  })
+);
+
+export const photoHandOvers = sqliteTable(
+  'photo_hand_overs',
+  {
+    refId: text('ref_id')
+      .primaryKey()
+      .references(() => photoRefs.id, { onDelete: 'cascade' }),
+    transferId: text('transfer_id')
+      .notNull()
+      .references(() => vehicleTransfers.id, { onDelete: 'cascade' }),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    transferIdx: index('photo_hand_overs_transfer_idx').on(table.transferId),
   })
 );
 

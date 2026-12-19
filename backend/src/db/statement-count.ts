@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 export interface LiveTrace {
   sent: string[];
+  riders: number[];
   pending: number;
 }
 
@@ -31,6 +32,15 @@ export function noteSent(text: string): void {
   counters.getStore()?.live?.sent.push(text);
 }
 
+export function noteSentTogether(texts: readonly string[]): void {
+  const live = counters.getStore()?.live;
+  if (!live) return;
+  for (const [i, text] of texts.entries()) {
+    if (i > 0) live.riders.push(live.sent.length);
+    live.sent.push(text);
+  }
+}
+
 export async function countStatements<T>(
   run: () => Promise<T>
 ): Promise<{ result: T; statements: number }> {
@@ -42,7 +52,7 @@ export async function countStatements<T>(
 export async function traceStatements<T>(
   run: () => Promise<T>
 ): Promise<{ result: T; live: LiveTrace }> {
-  const counter: Counter = { count: 0, live: { sent: [], pending: 0 } };
+  const counter: Counter = { count: 0, live: { sent: [], riders: [], pending: 0 } };
   const result = await counters.run(counter, run);
   return { result, live: counter.live as LiveTrace };
 }

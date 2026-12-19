@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { authStore } from '../auth.svelte';
 import { offlineExpenseQueue } from '../offline.svelte';
-import { saveOfflineExpenses, type OfflineExpense } from '#lib/utils/offline-storage.ts';
+import { saveOfflineExpenses, type OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import type { User } from '#lib/types/index.ts';
 
 const mockFetch = vi.fn();
@@ -137,13 +137,31 @@ describe('the offline queue follows the signed-in user', () => {
 		expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['alice-1']);
 	});
 
-	it('hands entries queued before the queue was scoped to the first user who signs in', async () => {
+	it('clears the queue an older version saved, without showing it to the user who signs in', async () => {
 		localStorage.setItem('vroom_offline_expenses', JSON.stringify([queued('legacy-1')]));
 
 		await signInOnline(alice);
 
-		expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['legacy-1']);
+		expect(offlineExpenseQueue.current).toEqual([]);
 		expect(localStorage.getItem('vroom_offline_expenses')).toBeNull();
+		expect(localStorage.getItem('vroom_offline_expenses:alice')).toBeNull();
+	});
+
+	it("keeps the user's queue on an offline start while the server is still answering", async () => {
+		await signInOnline(alice);
+		saveOfflineExpenses([queued('alice-1')]);
+		authStore.clearUser();
+		localStorage.setItem('vroom_last_user', JSON.stringify(alice));
+		let answer: (response: Response) => void = () => {};
+		mockFetch.mockReturnValueOnce(new Promise<Response>(resolve => (answer = resolve)));
+
+		const starting = authStore.initialize({ fromCache: true });
+		await saveOfflineExpenses([queued('alice-1'), queued('alice-2')]);
+		answer(meOk(alice));
+		await starting;
+
+		expect(localStorage.getItem('vroom_offline_expenses')).toBeNull();
+		expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['alice-1', 'alice-2']);
 	});
 
 	it("restores the user's queue on an offline start", async () => {
@@ -166,25 +184,5 @@ describe('the offline queue follows the signed-in user', () => {
 
 		expect(offlineExpenseQueue.current).toEqual([]);
 		expect(localStorage.getItem('vroom_offline_expenses:alice.corrupt')).toBe('{not json');
-	});
-
-	it('keeps the unscoped queue when copying it to the user fails', async () => {
-		localStorage.setItem('vroom_offline_expenses', JSON.stringify([queued('legacy-1')]));
-		const setItem = vi.mocked(window.localStorage.setItem);
-		const writeThrough = setItem.getMockImplementation()!;
-		setItem.mockImplementation((key, value) => {
-			if (key === 'vroom_offline_expenses:alice') {
-				throw new DOMException('exceeded the quota', 'QuotaExceededError');
-			}
-			writeThrough(key, value);
-		});
-
-		try {
-			await signInOnline(alice);
-		} finally {
-			setItem.mockImplementation(writeThrough);
-		}
-
-		expect(localStorage.getItem('vroom_offline_expenses')).not.toBeNull();
 	});
 });

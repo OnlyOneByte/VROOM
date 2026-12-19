@@ -231,6 +231,7 @@ export const SHEET_HEADERS = {
     'unitPreferences',
     'currencyUnit',
     'themePreference',
+    'language',
     'businessMileageRate',
     'autoBackupEnabled',
     'backupFrequency',

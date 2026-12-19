@@ -11,9 +11,13 @@ import {
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, deferrable, ownAccount, type ResourceOf } from '../../permissions/authorize';
 import { carAtCheck } from '../../permissions/grants';
+import { logger } from '../../utils/logger';
 import { commonSchemas, zValidator } from '../../utils/validation';
+import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { sendPushes } from '../shares/notifications';
 import { inviteExpiry } from '../shares/repository';
+import { activityTracker } from '../sync/activity-tracker';
+import { acceptTransfer } from './accept';
 import {
   cancelTransfer,
   createTransfer,
@@ -80,7 +84,7 @@ routes.post('/', zValidator('json', offerSchema), authorize(fromOfferVehicle), a
   const alreadyOffered = new ConflictError(
     'This car already has an open ownership offer. Cancel it first.'
   );
-  if (target.pendingId && !target.pendingExpired) throw alreadyOffered;
+  if (target.pendingId && !target.pendingClosed) throw alreadyOffered;
   if (target.pendingId) await expireTransfer(db, target.pendingId);
 
   const offered = await createTransfer(
@@ -152,6 +156,54 @@ routes.post(
       success: true,
       data: settled(declined, user.id, null),
       message: 'Offer declined',
+    });
+  }
+);
+
+function mentionsPlate(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 5; depth += 1) {
+    const { message, constraint_name, cause } = current as {
+      message?: unknown;
+      constraint_name?: unknown;
+      cause?: unknown;
+    };
+    if (/license_plate/.test(`${message ?? ''} ${constraint_name ?? ''}`)) return true;
+    current = cause;
+  }
+  return false;
+}
+
+routes.post(
+  '/:id/accept',
+  zValidator('param', commonSchemas.idParam),
+  authorize(ownAccount),
+  async (c) => {
+    const user = c.get('user');
+    const accepted = await acceptTransfer(
+      appContext().asyncDb,
+      c.req.valid('param').id,
+      user.id,
+      user.displayName
+    ).catch((error: unknown) => {
+      if (isUniqueConstraintError(error) && mentionsPlate(error)) {
+        throw new ConflictError('You already have a car with this license plate');
+      }
+      throw error;
+    });
+    const formerOwner = accepted.transfer.fromUserId;
+    if (formerOwner) {
+      activityTracker.markDataChanged(formerOwner).catch(() => undefined);
+      deleteStoredPhotoObjects(accepted.leftPhotos, formerOwner).catch((error: unknown) => {
+        logger.error('Photo cleanup after hand-over failed', {
+          transferId: accepted.transfer.id,
+          error,
+        });
+      });
+    }
+    return c.json({
+      success: true,
+      data: settled(accepted, user.id, accepted.fromName),
+      message: `You now own ${accepted.transfer.vehicleName}`,
     });
   }
 );

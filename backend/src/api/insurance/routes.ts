@@ -15,10 +15,8 @@ import {
   insuranceClaimFromApi,
   insuranceClaimToApi,
   insuranceTermFromApi,
-  insuranceTermToApi,
   minorUnitScale,
   splitConfigFromApi,
-  splitConfigToApi,
 } from '../../utils/money';
 import { validateInsuranceOwnership, zValidator } from '../../utils/validation';
 import {
@@ -32,25 +30,23 @@ import {
   fromPolicyOwner,
   fromPolicyOwnerWithBodyCar,
   fromPolicyReaders,
+  loadedPolicyAtCheck,
   policyAtCheck,
 } from './access';
 import { createClaimSchema, updateClaimSchema } from './claims-validation';
 import {
   assertTermPremiumWithinCap,
   createTermExpenses,
-  deleteTermExpenses,
   effectiveTermCost,
+  insuranceWrite,
+  removeTermExpenses,
   updateTermExpenses,
   vehicleIdsForTerm,
 } from './hooks';
+import { ownerPolicyToApi, sharedPolicyToApi } from './payload';
+import { readPolicies } from './read';
 import { syncStructuredInsurance } from './structured-sync';
-import {
-  keptTermSplit,
-  requestedTermSplit,
-  storedTermPremium,
-  storedTermSplit,
-  type TermSplit,
-} from './term-split';
+import { keptTermSplit, requestedTermSplit, storedTermSplit, type TermSplit } from './term-split';
 import {
   addTermSchema,
   createPolicySchema,
@@ -60,70 +56,13 @@ import {
 
 const routes = new Hono();
 
-const STRUCTURED_POLICY_FIELDS = [
-  'policyNumber',
-  'agentName',
-  'agentPhone',
-  'agentEmail',
-  'claimsPhone',
-  'roadsidePhone',
-  'portalUrl',
-  'renewalReminder',
-] as const;
-const STRUCTURED_TERM_FIELDS = [
-  'status',
-  'cancelledOn',
-  'premiumTotal',
-  'paymentPlan',
-  'firstDueDate',
-  'feesTotal',
-  'refundTotal',
-  'policyNumberOverride',
-  'coverageNotes',
-] as const;
-
-function without<T extends Record<string, unknown>>(row: T, fields: readonly string[]): T {
-  return Object.fromEntries(Object.entries(row).filter(([key]) => !fields.includes(key))) as T;
-}
-
-function policyToApi<T extends Record<string, unknown>>(policy: T, scale: number): T {
-  const terms = policy.terms;
-  const legacy = without(policy, STRUCTURED_POLICY_FIELDS);
-  if (!Array.isArray(terms)) return legacy;
-  return {
-    ...legacy,
-    terms: terms.map((t) =>
-      without(insuranceTermToApi(t as Record<string, unknown>, scale), STRUCTURED_TERM_FIELDS)
-    ),
-  };
-}
-
 const ownScale = (c: Context) => repos().preferences.moneyScale(c.get('user').id);
 
-async function withPremiumSplits<T extends { terms: Array<{ id: string }> }>(
-  policy: T,
-  userId: string,
-  scale: number
-): Promise<T> {
-  const terms = await Promise.all(
-    policy.terms.map(async (term) => {
-      const { split, shares } = await storedTermPremium(term.id, userId);
-      return {
-        ...term,
-        premiumSplit: split ? splitConfigToApi(split, scale) : null,
-        premiumShares: shares.map((s) => ({ ...s, amount: s.amount / scale })),
-      };
-    })
-  );
-  return { ...policy, terms };
-}
-
-async function ownPolicyToApi<T extends { terms: Array<{ id: string }> }>(
-  policy: T,
-  userId: string,
-  scale: number
-): Promise<T> {
-  return policyToApi(await withPremiumSplits(policy, userId, scale), scale);
+async function ownPolicyResponse(policyId: string, scale: number) {
+  const { policies } = await readPolicies({ policyId });
+  const policy = policies[0];
+  if (!policy) throw new NotFoundError('Insurance policy');
+  return ownerPolicyToApi(policy, scale);
 }
 
 function withoutSplit<T extends { splitConfig?: SplitConfig }>(
@@ -132,50 +71,6 @@ function withoutSplit<T extends { splitConfig?: SplitConfig }>(
 ): { term: Omit<T, 'splitConfig'>; split?: SplitConfig } {
   const { splitConfig, ...rest } = term;
   return { term: rest, split: splitConfig && splitConfigFromApi(splitConfig, scale) };
-}
-
-interface SharedPolicyInput {
-  id: string;
-  userId?: string;
-  company: string;
-  isActive: boolean;
-  createdAt: Date | null;
-  updatedAt: Date | null;
-  terms: Array<{ id: string; policyId: string; startDate: Date; endDate: Date }>;
-  termVehicleCoverage: Array<{ termId: string; vehicleId: string }>;
-  vehicleIds: string[];
-}
-
-function sharedPolicyView<T extends SharedPolicyInput>(
-  policy: T,
-  vehicleId: string,
-  seesDetails: boolean
-) {
-  const coveredTermIds = new Set(
-    policy.termVehicleCoverage.filter((c) => c.vehicleId === vehicleId).map((c) => c.termId)
-  );
-  const terms = policy.terms.filter((t) => coveredTermIds.has(t.id));
-  const termVehicleCoverage = policy.termVehicleCoverage.filter((c) => c.vehicleId === vehicleId);
-  const vehicleIds = policy.vehicleIds.filter((v) => v === vehicleId);
-  if (seesDetails) {
-    const { userId: _userId, ...shared } = policy;
-    return { ...shared, terms, termVehicleCoverage, vehicleIds };
-  }
-  return {
-    id: policy.id,
-    company: policy.company,
-    isActive: policy.isActive,
-    createdAt: policy.createdAt,
-    updatedAt: policy.updatedAt,
-    terms: terms.map((t) => ({
-      id: t.id,
-      policyId: t.policyId,
-      startDate: t.startDate,
-      endDate: t.endDate,
-    })),
-    termVehicleCoverage,
-    vehicleIds,
-  };
 }
 
 function termExpenseParams(
@@ -199,6 +94,43 @@ function termExpenseParams(
     carrier: policy.company,
     userId,
   };
+}
+
+async function termBeforeUpdate(
+  target: { policyId: string; termId: string; userId: string; scale: number },
+  updates: {
+    totalCost?: number | null;
+    monthlyCost?: number | null;
+    startDate?: Date;
+    endDate?: Date;
+    vehicleCoverage?: { vehicleIds: string[] };
+  },
+  split: SplitConfig | undefined
+): Promise<{
+  previous?: ReturnType<typeof termExpenseParams> & { splitConfig?: TermSplit };
+  splitConfig?: TermSplit;
+}> {
+  const { policyId, termId, userId, scale } = target;
+  const existing = await repos().insurancePolicies.findById(policyId);
+  const previousTerm = existing?.terms.find((t) => t.id === termId);
+  if (!existing || !previousTerm) return {};
+  const previous = {
+    ...termExpenseParams(existing, previousTerm, userId),
+    splitConfig: await storedTermSplit(termId, userId),
+  };
+  const next = {
+    totalCost: (updates.totalCost === undefined ? previous.totalCost : updates.totalCost) ?? 0,
+    monthlyCost: updates.monthlyCost === undefined ? previous.monthlyCost : updates.monthlyCost,
+    startDate: updates.startDate ?? previous.startDate,
+    endDate: updates.endDate ?? previous.endDate,
+  };
+  assertTermPremiumWithinCap(next, scale);
+  const vehicleIds = updates.vehicleCoverage?.vehicleIds ?? previous.vehicleIds;
+  const total = effectiveTermCost(next);
+  const splitConfig = split
+    ? requestedTermSplit(split, vehicleIds, total)
+    : keptTermSplit(previous.splitConfig, vehicleIds, total);
+  return { previous, splitConfig };
 }
 
 const idParamSchema = z.object({
@@ -252,11 +184,11 @@ routes.use('*', changeTracker);
 
 routes.get('/', authorize(ownAccount), async (c) => {
   const user = c.get('user');
-  const policies = await repos().insurancePolicies.findByUserId(user.id);
-  const scale = await ownScale(c);
+  const { policies, scaleOf } = await readPolicies({ userId: user.id });
+  const scale = scaleOf(user.id);
   return c.json({
     success: true,
-    data: await Promise.all(policies.map((p) => ownPolicyToApi(p, user.id, scale))),
+    data: policies.map((p) => ownerPolicyToApi(p, scale)),
     count: policies.length,
   });
 });
@@ -266,28 +198,20 @@ routes.get(
   zValidator('param', vehiclePoliciesParamSchema),
   authorize(vehicleParam('vehicleId')),
   async (c) => {
-    const user = c.get('user');
     const { vehicleId } = c.req.valid('param');
     const access = await vehicleAccess(c, vehicleId);
     const seesDetails = requestResolver(c).can('vehicle.insurance.read', {
       kind: 'vehicle',
       vehicleId,
     }).allow;
-    const policies = await repos().insurancePolicies.findByVehicleId(vehicleId);
-    const scoped =
+    const { policies, scaleOf } = await readPolicies({ vehicleId });
+    const scale = scaleOf(access.ownerId);
+    const data = policies.map((p) =>
       access.role === 'owner'
-        ? policies
-        : policies.map((p) => sharedPolicyView(p, vehicleId, seesDetails));
-    const scale = await repos().preferences.moneyScale(access.ownerId);
-    const data =
-      access.role === 'owner'
-        ? await Promise.all(policies.map((p) => ownPolicyToApi(p, user.id, scale)))
-        : scoped.map((p) => policyToApi(p, scale));
-    return c.json({
-      success: true,
-      data,
-      count: scoped.length,
-    });
+        ? ownerPolicyToApi(p, scale)
+        : sharedPolicyToApi(p, vehicleId, seesDetails, scale)
+    );
+    return c.json({ success: true, data, count: data.length });
   }
 );
 
@@ -305,30 +229,22 @@ routes.post('/', zValidator('json', createPolicySchema), authorize(ownAccount), 
       effectiveTermCost({ ...term, totalCost: term.totalCost ?? 0 })
     );
   });
-  const policy = await repos().preferences.writeAtScale(user.id, scale, () =>
-    repos().insurancePolicies.create(data, user.id)
-  );
-
-  try {
-    for (const [index, term] of policy.terms.entries()) {
-      await createTermExpenses(
-        { ...termExpenseParams(policy, term, user.id), splitConfig: splits[index] },
-        scale
-      );
+  const policy = await insuranceWrite(user.id, scale, async () => {
+    const created = await repos().insurancePolicies.create(data, user.id);
+    for (const [index, term] of created.terms.entries()) {
+      await createTermExpenses({
+        ...termExpenseParams(created, term, user.id),
+        splitConfig: splits[index],
+      });
     }
-    await syncStructuredInsurance(policy);
-  } catch (error) {
-    for (const term of policy.terms) {
-      await deleteTermExpenses(term.id, user.id);
-    }
-    await repos().insurancePolicies.delete(policy.id, user.id);
-    throw error;
-  }
+    await syncStructuredInsurance(created);
+    return created;
+  });
 
   return c.json(
     {
       success: true,
-      data: await ownPolicyToApi(policy, user.id, scale),
+      data: await ownPolicyResponse(policy.id, scale),
       message: 'Insurance policy created successfully',
     },
     201
@@ -336,12 +252,10 @@ routes.post('/', zValidator('json', createPolicySchema), authorize(ownAccount), 
 });
 
 routes.get('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOwner), async (c) => {
-  const user = c.get('user');
   const { id } = c.req.valid('param');
-  await validateInsuranceOwnership(id, user.id);
-  const policy = await repos().insurancePolicies.findById(id);
-  if (!policy) throw new NotFoundError('Insurance policy');
-  return c.json({ success: true, data: await ownPolicyToApi(policy, user.id, await ownScale(c)) });
+  const { policy, scale } = await loadedPolicyAtCheck(c, id);
+  if (policy.userId !== c.get('user').id) throw new NotFoundError('Insurance policy');
+  return c.json({ success: true, data: ownerPolicyToApi(policy, scale) });
 });
 
 routes.put(
@@ -357,7 +271,7 @@ routes.put(
     const policy = await repos().insurancePolicies.update(id, data, user.id);
     return c.json({
       success: true,
-      data: await ownPolicyToApi(policy, user.id, await ownScale(c)),
+      data: await ownPolicyResponse(policy.id, await ownScale(c)),
       message: 'Insurance policy updated successfully',
     });
   }
@@ -368,30 +282,33 @@ routes.delete('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOw
   const { id } = c.req.valid('param');
   await validateInsuranceOwnership(id, user.id);
 
-  const termIds = ((await repos().insurancePolicies.findById(id))?.terms ?? []).map((t) => t.id);
+  let termIds: string[] = [];
 
   // Photos have no FK, so they must be removed before the policy cascade orphans them.
   await deleteWithPhotos(
     user.id,
-    async () => [
-      { entityType: 'insurance_policy', entityIds: [id] },
-      {
-        entityType: 'insurance_claim',
-        entityIds: (await repos().insuranceClaims.findByPolicyId(id)).map((claim) => claim.id),
-      },
-      {
-        entityType: 'expense',
-        entityIds: (
-          await Promise.all(
-            termIds.map((termId) =>
-              repos().expenses.findBySource('insurance_term', termId, user.id)
+    async () => {
+      termIds = ((await repos().insurancePolicies.findById(id))?.terms ?? []).map((t) => t.id);
+      return [
+        { entityType: 'insurance_policy', entityIds: [id] },
+        {
+          entityType: 'insurance_claim',
+          entityIds: (await repos().insuranceClaims.findByPolicyId(id)).map((claim) => claim.id),
+        },
+        {
+          entityType: 'expense',
+          entityIds: (
+            await Promise.all(
+              termIds.map((termId) =>
+                repos().expenses.findBySource('insurance_term', termId, user.id)
+              )
             )
           )
-        )
-          .flat()
-          .map((expense) => expense.id),
-      },
-    ],
+            .flat()
+            .map((expense) => expense.id),
+        },
+      ];
+    },
     async () => {
       await repos().insurancePolicies.delete(id, user.id);
       for (const termId of termIds) {
@@ -422,38 +339,27 @@ routes.post(
       termData.vehicleCoverage.vehicleIds,
       effectiveTermCost({ ...termData, totalCost: termData.totalCost ?? 0 })
     );
-    const policy = await repos().preferences.writeAtScale(user.id, scale, () =>
-      repos().insurancePolicies.addTerm(id, termData, user.id)
-    );
-
-    const termVehicleIds = vehicleIdsForTerm(policy.termVehicleCoverage, policy.newTermId);
-    try {
-      await createTermExpenses(
-        {
-          termId: policy.newTermId,
-          vehicleIds: termVehicleIds,
-          totalCost: termData.totalCost ?? 0,
-          monthlyCost: termData.monthlyCost,
-          startDate: termData.startDate,
-          endDate: termData.endDate,
-          carrier: policy.company,
-          userId: user.id,
-          splitConfig,
-        },
-        scale
-      );
-      await syncStructuredInsurance(policy);
-    } catch (error) {
-      await deleteTermExpenses(policy.newTermId, user.id, () =>
-        repos().insurancePolicies.deleteTerm(id, policy.newTermId, user.id)
-      );
-      throw error;
-    }
+    const policy = await insuranceWrite(user.id, scale, async () => {
+      const added = await repos().insurancePolicies.addTerm(id, termData, user.id);
+      await createTermExpenses({
+        termId: added.newTermId,
+        vehicleIds: vehicleIdsForTerm(added.termVehicleCoverage, added.newTermId),
+        totalCost: termData.totalCost ?? 0,
+        monthlyCost: termData.monthlyCost,
+        startDate: termData.startDate,
+        endDate: termData.endDate,
+        carrier: added.company,
+        userId: user.id,
+        splitConfig,
+      });
+      await syncStructuredInsurance(added);
+      return added;
+    });
 
     return c.json(
       {
         success: true,
-        data: await ownPolicyToApi(policy, user.id, scale),
+        data: await ownPolicyResponse(policy.id, scale),
         message: 'Term added successfully',
       },
       201
@@ -475,47 +381,28 @@ routes.put(
       insuranceTermFromApi(c.req.valid('json'), scale),
       scale
     );
-    const existing = await repos().insurancePolicies.findById(id);
-    const previousTerm = existing?.terms.find((t) => t.id === termId);
-    const previous =
-      existing && previousTerm
-        ? {
-            ...termExpenseParams(existing, previousTerm, user.id),
-            splitConfig: await storedTermSplit(termId, user.id),
-          }
-        : undefined;
-    let splitConfig: TermSplit | undefined;
-    if (previous) {
-      const next = {
-        totalCost: (updates.totalCost === undefined ? previous.totalCost : updates.totalCost) ?? 0,
-        monthlyCost: updates.monthlyCost === undefined ? previous.monthlyCost : updates.monthlyCost,
-        startDate: updates.startDate ?? previous.startDate,
-        endDate: updates.endDate ?? previous.endDate,
-      };
-      assertTermPremiumWithinCap(next, scale);
-      const vehicleIds = updates.vehicleCoverage?.vehicleIds ?? previous.vehicleIds;
-      const total = effectiveTermCost(next);
-      splitConfig = split
-        ? requestedTermSplit(split, vehicleIds, total)
-        : keptTermSplit(previous.splitConfig, vehicleIds, total);
-    }
-    const policy = await repos().preferences.writeAtScale(user.id, scale, () =>
-      repos().insurancePolicies.updateTerm(id, termId, updates, user.id)
-    );
-
-    const updatedTerm = policy.terms.find((t) => t.id === termId);
-    if (updatedTerm) {
-      await updateTermExpenses(
-        { ...termExpenseParams(policy, updatedTerm, user.id), splitConfig },
-        previous,
-        scale
+    const policy = await insuranceWrite(user.id, scale, async (removedPhotos) => {
+      const { previous, splitConfig } = await termBeforeUpdate(
+        { policyId: id, termId, userId: user.id, scale },
+        updates,
+        split
       );
-    }
-    await syncStructuredInsurance(policy);
+      const updated = await repos().insurancePolicies.updateTerm(id, termId, updates, user.id);
+      const updatedTerm = updated.terms.find((t) => t.id === termId);
+      if (updatedTerm) {
+        await updateTermExpenses(
+          { ...termExpenseParams(updated, updatedTerm, user.id), splitConfig },
+          previous,
+          removedPhotos
+        );
+      }
+      await syncStructuredInsurance(updated);
+      return updated;
+    });
 
     return c.json({
       success: true,
-      data: await ownPolicyToApi(policy, user.id, scale),
+      data: await ownPolicyResponse(policy.id, scale),
       message: 'Term updated successfully',
     });
   }
@@ -531,17 +418,16 @@ routes.delete(
     await validateInsuranceOwnership(id, user.id);
 
     // Premium expenses link to terms by text, not FK, so they must be deleted explicitly.
-    let policy:
-      | Awaited<ReturnType<ReturnType<typeof repos>['insurancePolicies']['deleteTerm']>>
-      | undefined;
-    await deleteTermExpenses(termId, user.id, async () => {
-      policy = await repos().insurancePolicies.deleteTerm(id, termId, user.id);
+    const policy = await insuranceWrite(user.id, undefined, async (removedPhotos) => {
+      const remaining = await repos().insurancePolicies.deleteTerm(id, termId, user.id);
+      if (!remaining) throw new NotFoundError('Term');
+      await removeTermExpenses(termId, user.id, removedPhotos);
+      await syncStructuredInsurance(remaining);
+      return remaining;
     });
-    if (!policy) throw new NotFoundError('Term');
-    await syncStructuredInsurance(policy);
     return c.json({
       success: true,
-      data: await ownPolicyToApi(policy, user.id, await ownScale(c)),
+      data: await ownPolicyResponse(policy.id, await ownScale(c)),
       message: 'Term deleted successfully',
     });
   }
