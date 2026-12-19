@@ -58,7 +58,36 @@ function describe(
         body: `You no longer have access to ${n.vehicleName}`,
         url: null,
       };
+    case 'transfer_offered':
+      return {
+        title: 'Ownership offered',
+        body: `${person} wants to make you the owner of ${n.vehicleName}`,
+        url: '/dashboard',
+      };
+    case 'transfer_declined':
+      return {
+        title: 'Ownership declined',
+        body: `${person} won't take over ${n.vehicleName}`,
+        url: `/vehicles/${n.vehicleId}?tab=people`,
+      };
+    case 'transfer_cancelled':
+      return {
+        title: 'Ownership offer withdrawn',
+        body: `${person} withdrew the offer to make you the owner of ${n.vehicleName}`,
+        url: null,
+      };
   }
+}
+
+export function sharePush(
+  n: Pick<ShareNotification, 'id' | 'userId' | 'kind' | 'vehicleId' | 'vehicleName' | 'level'>,
+  personName: string | null
+): PendingPush {
+  const { title, body, url } = describe(n, personName);
+  return {
+    userId: n.userId,
+    payload: { title, body, tag: `share-${n.id}`, ...(url ? { url } : {}) },
+  };
 }
 
 function toNotificationView(
@@ -96,11 +125,7 @@ export async function recordShareEvent(tx: AsyncHandle, event: ShareEvent): Prom
     })
     .returning();
   if (!row) throw new Error('Notification insert returned no row');
-  const { title, body, url } = describe(row, vehicle.personName ?? null);
-  return {
-    userId: row.userId,
-    payload: { title, body, tag: `share-${row.id}`, ...(url ? { url } : {}) },
-  };
+  return sharePush(row, vehicle.personName ?? null);
 }
 
 export function sendPushes(pending: readonly PendingPush[]): void {
