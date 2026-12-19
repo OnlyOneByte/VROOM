@@ -1,0 +1,217 @@
+import { expect } from 'bun:test';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, posix, relative } from 'node:path';
+import { ratchet } from '../test-helpers/debt-ratchet';
+import CYCLE_ALLOWLIST from './import-cycles.allowlist.json';
+
+const REPO_ROOT = join(import.meta.dir, '../../../');
+
+interface TreeSpec {
+  root: string;
+  extensions: string[];
+  skipDirs: string[];
+  keepUnusedImports: boolean;
+  lib?: string;
+}
+
+const BACKEND: TreeSpec = {
+  root: 'backend/src',
+  extensions: ['.ts'],
+  skipDirs: ['__tests__', 'test-helpers', 'node_modules'],
+  keepUnusedImports: false,
+};
+
+const FRONTEND: TreeSpec = {
+  root: 'frontend/src',
+  extensions: ['.ts', '.svelte'],
+  skipDirs: ['__tests__', 'node_modules'],
+  keepUnusedImports: true,
+  lib: 'frontend/src/lib',
+};
+
+function sourceFiles(tree: TreeSpec, dir = join(REPO_ROOT, tree.root)): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) {
+      if (!tree.skipDirs.includes(entry)) out.push(...sourceFiles(tree, full));
+    } else if (
+      tree.extensions.some((ext) => entry.endsWith(ext)) &&
+      !entry.endsWith('.d.ts') &&
+      !/\.(?:test|spec)\./.test(entry)
+    ) {
+      out.push(relative(REPO_ROOT, full).split('\\').join('/'));
+    }
+  }
+  return out;
+}
+
+function scriptOf(path: string, src: string): string {
+  const code = path.endsWith('.svelte')
+    ? [...src.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n')
+    : src;
+  return code.replace(/^#![^\n]*/, '');
+}
+
+function resolveImport(
+  tree: TreeSpec,
+  from: string,
+  spec: string,
+  known: Set<string>
+): string | null {
+  let base: string;
+  if (tree.lib && (spec === '$lib' || spec.startsWith('$lib/'))) {
+    base = posix.join(tree.lib, spec.slice(4));
+  } else if (spec.startsWith('.')) {
+    base = posix.join(posix.dirname(from), spec);
+  } else {
+    return null;
+  }
+  const candidates = [
+    base,
+    `${base}.ts`,
+    posix.join(base, 'index.ts'),
+    base.replace(/\.js$/, '.ts'),
+  ];
+  return candidates.find((c) => known.has(c)) ?? null;
+}
+
+function importGraph(tree: TreeSpec, sources: Map<string, string>): Map<string, Set<string>> {
+  const transpiler = new Bun.Transpiler({
+    loader: 'ts',
+    trimUnusedImports: !tree.keepUnusedImports,
+  });
+  const known = new Set(sources.keys());
+  const graph = new Map<string, Set<string>>();
+  for (const [path, src] of sources) {
+    const targets = new Set<string>();
+    for (const { path: spec } of transpiler.scanImports(scriptOf(path, src))) {
+      const target = resolveImport(tree, path, spec, known);
+      if (target && target !== path) targets.add(target);
+    }
+    graph.set(path, targets);
+  }
+  return graph;
+}
+
+function stronglyConnected(graph: Map<string, Set<string>>): Map<string, number> {
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const component = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  let next = 0;
+  let components = 0;
+  const lower = (v: string, to: number | undefined): void => {
+    low.set(v, Math.min(low.get(v) ?? next, to ?? next));
+  };
+  const visit = (v: string): void => {
+    index.set(v, next);
+    low.set(v, next);
+    next++;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of graph.get(v) ?? []) {
+      if (!index.has(w)) {
+        visit(w);
+        lower(v, low.get(w));
+      } else if (onStack.has(w)) {
+        lower(v, index.get(w));
+      }
+    }
+    if (low.get(v) !== index.get(v)) return;
+    let w: string | undefined;
+    do {
+      w = stack.pop();
+      if (w === undefined) break;
+      onStack.delete(w);
+      component.set(w, components);
+    } while (w !== v);
+    components++;
+  };
+  for (const v of graph.keys()) if (!index.has(v)) visit(v);
+  return component;
+}
+
+function cycleEdges(tree: TreeSpec, sources: Map<string, string>): string[] {
+  const graph = importGraph(tree, sources);
+  const component = stronglyConnected(graph);
+  const edges: string[] = [];
+  for (const [from, targets] of graph) {
+    for (const to of targets) {
+      if (component.get(from) === component.get(to)) edges.push(`${from} -> ${to}`);
+    }
+  }
+  return edges;
+}
+
+function liveSources(tree: TreeSpec): Map<string, string> {
+  return new Map(
+    sourceFiles(tree).map((path) => [path, readFileSync(join(REPO_ROOT, path), 'utf-8')])
+  );
+}
+
+function fixture(files: Record<string, string>): Map<string, string> {
+  return new Map(Object.entries(files));
+}
+
+ratchet({
+  name: 'no new import cycle',
+  tolerated: CYCLE_ALLOWLIST,
+  guidance:
+    'These imports close a module cycle (static or lazy import(), type-only imports excluded). ' +
+    'Move the shared code down into a module both sides can import, or invert the dependency by ' +
+    'passing it in. Do not add the edge to backend/src/__tests__/import-cycles.allowlist.json; ' +
+    'that list only shrinks. New edges inside a cycle:',
+  scan: () => [
+    ...cycleEdges(BACKEND, liveSources(BACKEND)),
+    ...cycleEdges(FRONTEND, liveSources(FRONTEND)),
+  ],
+  probe: () => {
+    expect(
+      cycleEdges(
+        BACKEND,
+        fixture({
+          'backend/src/a.ts': "import { b } from './b';\nexport const a = () => b;",
+          'backend/src/b.ts': "import { c } from './dir';\nexport const b = () => c;",
+          'backend/src/dir/index.ts': "export const c = async () => (await import('../a.ts')).a;",
+          'backend/src/leaf.ts': "import { a } from './a';\nexport const leaf = a;",
+        })
+      ).sort()
+    ).toEqual([
+      'backend/src/a.ts -> backend/src/b.ts',
+      'backend/src/b.ts -> backend/src/dir/index.ts',
+      'backend/src/dir/index.ts -> backend/src/a.ts',
+    ]);
+    expect(
+      cycleEdges(
+        BACKEND,
+        fixture({
+          'backend/src/a.ts': "import type { B } from './b';\nexport const a = (b: B) => b;",
+          'backend/src/b.ts': "import { a } from './a';\nexport const b = a;\nexport type B = 1;",
+          'backend/src/c.ts': "import { D } from './d';\nexport const c = (d: D) => d;",
+          'backend/src/d.ts': "import { c } from './c';\nexport const d = c;\nexport type D = 1;",
+        })
+      )
+    ).toEqual([]);
+    expect(
+      cycleEdges(
+        FRONTEND,
+        fixture({
+          'frontend/src/lib/x/index.ts': "export { default as View } from './view.svelte';",
+          'frontend/src/lib/x/view.svelte':
+            '<script lang="ts">\n  import { Item } from "$lib/x";\n</script>\n<Item />',
+          'frontend/src/lib/s.svelte.ts': "import { t } from './t';\nexport const s = t;",
+          'frontend/src/lib/t.ts': "import { s } from './s.svelte';\nexport const t = s;",
+        })
+      ).sort()
+    ).toEqual([
+      'frontend/src/lib/s.svelte.ts -> frontend/src/lib/t.ts',
+      'frontend/src/lib/t.ts -> frontend/src/lib/s.svelte.ts',
+      'frontend/src/lib/x/index.ts -> frontend/src/lib/x/view.svelte',
+      'frontend/src/lib/x/view.svelte -> frontend/src/lib/x/index.ts',
+    ]);
+    expect(sourceFiles(BACKEND).length).toBeGreaterThan(200);
+    expect(sourceFiles(FRONTEND).length).toBeGreaterThan(500);
+  },
+});
