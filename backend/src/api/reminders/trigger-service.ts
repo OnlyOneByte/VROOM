@@ -310,9 +310,11 @@ async function createExpenseFromReminder(
     return [expense];
   }
 
-  const allocations = expenseSplitService
-    .computeAllocations(splitConfig, amount)
-    .filter((allocation) => !archived.has(allocation.vehicleId));
+  const computed = expenseSplitService.computeAllocations(splitConfig, amount);
+  if (computed.some((allocation) => !vehicleIds.includes(allocation.vehicleId))) {
+    throw new ValidationError('Reminder split names a vehicle the reminder does not cover');
+  }
+  const allocations = computed.filter((allocation) => !archived.has(allocation.vehicleId));
   if (allocations.length === 0) {
     throw new ValidationError('Reminder has no linked vehicle to create an expense for');
   }

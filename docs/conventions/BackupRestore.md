@@ -148,7 +148,14 @@ car out in both full and merge mode. It finds those cars by looking for an accep
   coverages.
 - It also drops the photos on the car or on its expenses and readings, a reminder whose only car
   was this one, and that reminder's notifications.
-- A reminder that also covers another car keeps that car. A claim stays on its policy, with no car.
+- A reminder that also covers another car keeps that car. Its expense split drops the car, and a
+  split with fixed amounts drops that car's amount from the reminder's total. A claim stays on its
+  policy, with no car.
+- A split expense that loses a leg gets a group total equal to the legs that come back.
+- Every restored reminder's expense split is narrowed to the cars the reminder covers, so a split
+  can't name a car the reminder doesn't cover.
+- A car the new owner has since deleted has no car row to match, so the restore brings it back
+  for the person restoring.
 - The result names each car left out in `skipped.handedOverCars` (`id`, and the name the offer
   used).
 - A car that was handed back to the person restoring is theirs again and is restored as usual.

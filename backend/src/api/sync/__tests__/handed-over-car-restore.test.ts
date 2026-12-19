@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { rawJsonValue } from '../../../db/dialect';
 import {
   createTestApp,
   type DataEnvelope,
@@ -9,6 +10,7 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { shareCar } from '../../../test-helpers/members';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { reminderTriggerService } from '../../reminders/trigger-service';
 import { backupService } from '../backup';
 import { restoreService } from '../restore';
 
@@ -152,6 +154,134 @@ describe('restoring a backup taken before a car was handed over', () => {
         [me]
       )
     ).toEqual([{ vehicle_id: kept }]);
+  });
+
+  test('a shared reminder restored from the backup only books onto the cars it still covers', async () => {
+    const me = ctx.user.id;
+    const created = await ctx.authed('POST', '/api/v1/reminders', {
+      name: 'Shared insurance',
+      type: 'expense',
+      expenseCategory: 'financial',
+      frequency: 'monthly',
+      startDate: '2026-01-01T00:00:00.000Z',
+      vehicleIds: [given, kept],
+      expenseAmount: 100,
+      expenseSplitConfig: {
+        method: 'absolute',
+        allocations: [
+          { vehicleId: given, amount: 60.25 },
+          { vehicleId: kept, amount: 39.75 },
+        ],
+      },
+    });
+    const body = await json<DataEnvelope<{ reminder: { id: string } }>>(created);
+    expect(created.status, JSON.stringify(body)).toBe(201);
+    const id = body.data.reminder.id;
+    const zip = await backupService.exportAsZip(me);
+    await handOver();
+
+    const result = await restoreService.restoreFromBackup(me, zip, 'replace');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    await reminderTriggerService.processOverdueReminders(
+      me,
+      'UTC',
+      new Date('2026-03-15T00:00:00Z')
+    );
+
+    const stored = (await ctx.sql.get(
+      'SELECT expense_amount, expense_split_config FROM reminders WHERE id = ?',
+      [id]
+    )) as { expense_amount: number; expense_split_config: unknown };
+    expect(stored.expense_amount).toBe(3975);
+    expect(rawJsonValue(stored.expense_split_config)).toBeNull();
+    expect(
+      await ctx.sql.all('SELECT id FROM expenses WHERE vehicle_id = ? AND user_id = ?', [given, me])
+    ).toEqual([]);
+    const booked = await ctx.sql.all('SELECT id FROM expenses WHERE vehicle_id = ?', [kept]);
+    expect(booked.length).toBeGreaterThan(0);
+  });
+
+  test('a split naming a car the reminder does not cover is narrowed on restore', async () => {
+    const me = ctx.user.id;
+    const split = JSON.stringify({ method: 'even', vehicleIds: [given, kept] });
+    await ctx.sql.run(
+      "INSERT INTO reminders (id, user_id, name, type, frequency, start_date, expense_amount, expense_split_config) VALUES ('rem-wide', ?, 'Wash', 'expense', 'monthly', 1717200000, 2000, ?)",
+      [me, split]
+    );
+    await ctx.sql.run(
+      "INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES ('rem-wide', ?)",
+      [kept]
+    );
+    const zip = await backupService.exportAsZip(me);
+
+    const result = await restoreService.restoreFromBackup(me, zip, 'replace');
+
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    const stored = (await ctx.sql.get(
+      "SELECT expense_split_config FROM reminders WHERE id = 'rem-wide'"
+    )) as { expense_split_config: unknown };
+    expect(rawJsonValue(stored.expense_split_config)).toBeNull();
+  });
+
+  test('a reminder whose split names a car it does not cover books nothing', async () => {
+    const me = ctx.user.id;
+    const split = JSON.stringify({ method: 'even', vehicleIds: [given, kept] });
+    await ctx.sql.run(
+      "INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode, start_date, next_due_date, is_active, expense_category, expense_amount, expense_split_config) VALUES ('rem-off', ?, 'Wash', 'expense', 'automatic', 'monthly', 'time', 1767225600, 1767225600, TRUE, 'misc', 2000, ?)",
+      [me, split]
+    );
+    await ctx.sql.run(
+      "INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES ('rem-off', ?)",
+      [kept]
+    );
+
+    await reminderTriggerService.processOverdueReminders(
+      me,
+      'UTC',
+      new Date('2026-01-15T00:00:00Z')
+    );
+
+    expect(await ctx.sql.all("SELECT id FROM expenses WHERE source_id = 'rem-off'")).toEqual([]);
+  });
+
+  test('a split expense keeps a total that matches the legs that come back', async () => {
+    const me = ctx.user.id;
+    for (const [leg, car] of [
+      ['leg-given', given],
+      ['leg-kept', kept],
+    ] as const) {
+      await ctx.sql.run(
+        `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, missed_fillup, group_id, group_total, split_method)
+         VALUES (?, ?, ?, 'maintenance', 1600000000, 5000, FALSE, 'restore-group', 10000, 'even')`,
+        [leg, car, me]
+      );
+    }
+    const zip = await backupService.exportAsZip(me);
+    await handOver();
+
+    const result = await restoreService.restoreFromBackup(me, zip, 'replace');
+
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    expect(
+      await ctx.sql.all("SELECT id, group_total FROM expenses WHERE group_id = 'restore-group'")
+    ).toEqual([{ id: 'leg-kept', group_total: 5000 }]);
+  });
+
+  test("the old owner's photo left on a handed-over car survives a full restore", async () => {
+    const me = ctx.user.id;
+    const zip = await backupService.exportAsZip(me);
+    await handOver();
+    await ctx.sql.run(
+      "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES ('ph-left', ?, 'vehicle', ?, 'b.jpg', 'image/jpeg', 4)",
+      [me, given]
+    );
+
+    const result = await restoreService.restoreFromBackup(me, zip, 'replace');
+
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    expect(await ctx.sql.all("SELECT user_id FROM photos WHERE id = 'ph-left'")).toEqual([
+      { user_id: me },
+    ]);
   });
 
   test('a car handed over and handed back is restored', async () => {

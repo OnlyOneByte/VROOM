@@ -84,7 +84,12 @@ import {
   upgradeBackupTables,
 } from './backup';
 import { type RegrantReport, reapplyVehicleGrants } from './restore-grants';
-import { type HandedOverCar, handedOverCars, withoutCars } from './restore-handed-over';
+import {
+  type HandedOverCar,
+  handedOverCars,
+  splitWithinLinks,
+  withoutCars,
+} from './restore-handed-over';
 import { type PhotoRestoreStatus, stagePhotoRestore } from './restore-photos';
 
 export interface ImportSummary {
@@ -976,10 +981,15 @@ class RestoreService {
       reminderVehicleIds.set(id, [...(reminderVehicleIds.get(id) ?? []), String(link.vehicleId)]);
     }
     const reminderRows = this.keepMemberAuthors(
-      gate(this.stampUserId(data.reminders, userId), (row) => {
-        const ids = reminderVehicleIds.get(String(row.id)) ?? [];
-        return ids.every((id) => carOwned.has(id)) && (ids.length === 0 || ids.some(ownCar));
-      }),
+      gate(
+        this.stampUserId(data.reminders, userId).map((row) =>
+          splitWithinLinks(row, reminderVehicleIds.get(String(row.id)) ?? [])
+        ),
+        (row) => {
+          const ids = reminderVehicleIds.get(String(row.id)) ?? [];
+          return ids.every((id) => carOwned.has(id)) && (ids.length === 0 || ids.some(ownCar));
+        }
+      ),
       consentedShares,
       (row) => reminderVehicleIds.get(String(row.id)) ?? ['']
     );

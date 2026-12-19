@@ -1,10 +1,54 @@
 import { sql } from 'drizzle-orm';
 import type { AsyncHandle } from '../../db/async-sqlite';
-import { rawAll } from '../../db/dialect';
+import { rawAll, rawJsonValue } from '../../db/dialect';
+import type { SplitConfig } from '../../db/types';
 import type { ParsedBackupData } from '../../types';
 import { chunk } from '../../utils/chunk';
+import {
+  absoluteTotalAfterPrune,
+  pruneVehicleFromSplitConfig,
+} from '../reminders/split-config-helpers';
 
 type Row = Record<string, unknown>;
+
+function splitCars(config: SplitConfig): string[] {
+  return config.method === 'even'
+    ? config.vehicleIds
+    : config.allocations.map((allocation) => allocation.vehicleId);
+}
+
+export function splitWithinLinks<T extends Row>(row: T, links: string[]): T {
+  let config = rawJsonValue<SplitConfig>(row.expenseSplitConfig);
+  if (!config) return row;
+  let amount = row.expenseAmount;
+  for (const car of splitCars(config).filter((id) => !links.includes(id))) {
+    if (!config) break;
+    amount = absoluteTotalAfterPrune(config, car) ?? amount;
+    config = pruneVehicleFromSplitConfig(config, car);
+  }
+  const original = rawJsonValue<SplitConfig>(row.expenseSplitConfig);
+  if (JSON.stringify(config) === JSON.stringify(original)) return row;
+  const stored =
+    config && typeof row.expenseSplitConfig === 'string' ? JSON.stringify(config) : config;
+  return { ...row, expenseSplitConfig: stored, expenseAmount: amount };
+}
+
+function groupsWithoutLegs(expenses: Row[], gone: (row: Row) => boolean): Row[] {
+  const shrunk = new Set(
+    expenses.filter((row) => gone(row) && row.groupId).map((row) => String(row.groupId))
+  );
+  const kept = expenses.filter((row) => !gone(row));
+  const totals = new Map<string, number>();
+  for (const row of kept) {
+    const group = row.groupId == null ? '' : String(row.groupId);
+    if (!shrunk.has(group)) continue;
+    totals.set(group, (totals.get(group) ?? 0) + Number(row.expenseAmount ?? 0));
+  }
+  return kept.map((row) => {
+    const total = totals.get(String(row.groupId));
+    return total === undefined ? row : { ...row, groupTotal: total };
+  });
+}
 
 export interface HandedOverCar {
   id: string;
@@ -71,7 +115,7 @@ export function withoutCars(data: ParsedBackupData, cars: Set<string>): ParsedBa
     vehicles: drop(data.vehicles, (row) => has(cars, row.id)),
     vehicleDrivers: drop(data.vehicleDrivers, onCar),
     financing: drop(data.financing, onCar),
-    expenses: drop(data.expenses, onCar),
+    expenses: groupsWithoutLegs(data.expenses, onCar),
     odometer: drop(data.odometer, onCar),
     trips: drop(data.trips, onCar),
     tripCheckins: drop(data.tripCheckins, (row) => onCar(row) || has(trips, row.tripId)),
