@@ -348,6 +348,9 @@ async function runMove(db: AsyncHandle, m: Move): Promise<void> {
       (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`
     );
     await db.transaction(async (tx) => {
+      await lockRows(tx, 'key share', [
+        sql`select 1 from user_preferences where user_id in (${m.from}, ${m.to})`,
+      ]);
       await lockRows(tx, 'update', rowsReadByMove(m));
       const [row] = await rawAll<{ moved: unknown }>(
         tx,

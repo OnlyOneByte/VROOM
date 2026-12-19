@@ -6,7 +6,6 @@ import {
   jsonMergePatch,
   rawAll,
 } from '../../db/dialect';
-import { firstRow } from '../../db/first-row';
 import { ownerCurrency, rowLock } from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import {

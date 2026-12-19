@@ -31,14 +31,7 @@ import {
 } from '../../db/dialect';
 import { ownerCurrency as currencyOfOwner, lockVehicles } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import {
-  expenses,
-  odometerEntries,
-  photos,
-  userPreferences,
-  users,
-  vehicles,
-} from '../../db/schema';
+import { expenses, odometerEntries, photos, users, vehicles } from '../../db/schema';
 import {
   ConflictError,
   DatabaseError,

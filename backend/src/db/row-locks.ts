@@ -1,5 +1,5 @@
 import { type SQL, type SQLWrapper, sql } from 'drizzle-orm';
-import { type AsyncHandle, inAsyncTransaction } from './async-sqlite';
+import { type AsyncAppDatabase, type AsyncHandle, inAsyncTransaction } from './async-sqlite';
 import { rawAll } from './dialect';
 import { ACTIVE_DIALECT } from './dialect/active';
 import { userPreferences, vehicles } from './schema';
@@ -34,4 +34,26 @@ export function lockVehicles(db: AsyncHandle, vehicleIds: readonly string[]): Pr
 
 export function ownerCurrency(userId: SQLWrapper | string, fallback: string): SQL {
   return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('key share')}), ${fallback})`;
+}
+
+export function underRowLocks<T>(
+  db: AsyncAppDatabase,
+  strength: LockStrength,
+  queries: readonly SQL[],
+  write: (handle: AsyncHandle) => Promise<T>
+): Promise<T> {
+  if (ACTIVE_DIALECT !== 'pg' || queries.length === 0) return write(db);
+  return db.transaction(async (tx) => {
+    await lockRows(tx, strength, queries);
+    return write(tx);
+  });
+}
+
+export function underVehicleLock<T>(
+  db: AsyncAppDatabase,
+  vehicleIds: readonly string[],
+  write: (handle: AsyncHandle) => Promise<T>
+): Promise<T> {
+  const ids = [...new Set(vehicleIds)].sort();
+  return underRowLocks(db, 'no key update', ids.map(vehicleRow), write);
 }

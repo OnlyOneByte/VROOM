@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { ReservedSQL } from 'bun';
 import { eq, sql } from 'drizzle-orm';
 import {
   PreferencesRepository,
   updatePreferencesWithCurrency,
 } from '../../api/settings/repository';
 import { ConflictError } from '../../errors';
-import { openAsyncPostgres } from '../async-postgres';
+import { bunSqlConnection, openAsyncPostgres } from '../async-postgres';
 import type { AsyncAppDatabase } from '../async-sqlite';
 import { bunSqlStart } from '../connection';
 import { rawAll } from '../dialect';
@@ -43,9 +44,16 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const userId = 'lock-user';
     const vehicleId = 'lock-car';
 
+    const clients: InstanceType<typeof Bun.SQL>[] = [];
+    const reservations: ReservedSQL[] = [];
+
     async function open(): Promise<AsyncAppDatabase> {
-      const start = bunSqlStart(databaseUrl(SERVER_URL ?? '', name));
-      return openAsyncPostgres(await start.connect()).db as unknown as AsyncAppDatabase;
+      const client = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: 1 });
+      clients.push(client);
+      const reserved = await client.reserve();
+      reservations.push(reserved);
+      const connection = bunSqlConnection(reserved);
+      return openAsyncPostgres(connection).db as unknown as AsyncAppDatabase;
     }
 
     beforeAll(async () => {
@@ -57,19 +65,19 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         .insert(users)
         .values({ id: userId, email: 'lock@vroom.test', displayName: 'Lock' });
       await first.insert(userPreferences).values({ userId, currencyUnit: 'USD' });
-      await first
-        .insert(vehicles)
-        .values({
-          id: vehicleId,
-          userId,
-          make: 'Lock',
-          model: 'Car',
-          year: 2020,
-          purchasePrice: 3000,
-        });
+      await first.insert(vehicles).values({
+        id: vehicleId,
+        userId,
+        make: 'Lock',
+        model: 'Car',
+        year: 2020,
+        purchasePrice: 3000,
+      });
     }, TEST_TIMEOUT_MS);
 
     afterAll(async () => {
+      for (const reserved of reservations) reserved.release();
+      await Promise.all(clients.map((client) => client.close()));
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await admin.close();
     });
@@ -112,12 +120,17 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             .where(eq(userPreferences.userId, userId));
         });
         await locked;
+        const started = performance.now();
         const write = new PreferencesRepository(first).writeAtScale(userId, 100, async () => {
           wrote = true;
         });
         await expect(write).rejects.toBeInstanceOf(ConflictError);
+        const waited = performance.now() - started;
         await change;
         expect(wrote).toBe(false);
+        expect(waited, 'the scale check waited for the currency change').toBeGreaterThan(
+          HOLD_MS / 2
+        );
       },
       TEST_TIMEOUT_MS
     );

@@ -1,6 +1,7 @@
-import { and, asc, eq, inArray, notExists, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, notExists, or, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { countNum, sumNum } from '../../db/dialect';
+import { underRowLocks } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -22,6 +23,18 @@ export const PHOTO_ENTITY_TABLES = {
   insurance_policy: insurancePolicies,
   insurance_claim: insuranceClaims,
 } as const;
+
+const PHOTO_CAR: Record<string, (entityId: string) => SQL> = {
+  vehicle: (entityId) => sql`${entityId}`,
+  expense: (entityId) => sql`(select vehicle_id from expenses where id = ${entityId})`,
+  odometer_entry: (entityId) =>
+    sql`(select vehicle_id from odometer_entries where id = ${entityId})`,
+};
+
+function photoCarRows(data: NewPhoto): SQL[] {
+  const car = PHOTO_CAR[data.entityType]?.(data.entityId);
+  return car ? [sql`select 1 from vehicles where id = ${car}`] : [];
+}
 
 export class PhotoRepository {
   constructor(private db: AsyncAppDatabase) {}
@@ -116,7 +129,9 @@ export class PhotoRepository {
   }
 
   async create(data: NewPhoto): Promise<Photo> {
-    const result = await this.db.insert(photos).values(data).returning();
+    const result = await underRowLocks(this.db, 'key share', photoCarRows(data), (db) =>
+      db.insert(photos).values(data).returning()
+    );
     return result[0];
   }
 
