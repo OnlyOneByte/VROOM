@@ -10,6 +10,7 @@ import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { shareCar } from '../../../test-helpers/members';
 import { seedVehicle } from '../../../test-helpers/seed';
 import type { SqlParam } from '../../../test-helpers/test-sql';
+import { handOverRules } from '../hand-over-rules';
 
 let ctx: TestApp;
 let car: string;
@@ -342,8 +343,8 @@ describe('photos and pending invites', () => {
     );
     const id = await offer();
     const plan = await planAcceptance(appContext().asyncDb, id, member.id, {
+      ...handOverRules(),
       photosNotCopied: 'delete',
-      pendingInvites: 'move',
     });
     const done = await completeAcceptance(appContext().asyncDb, plan, 'Sam');
     expect(done.leftPhotos).toEqual([
@@ -373,7 +374,7 @@ describe('photos and pending invites', () => {
     await pendingInvite();
     const id = await offer();
     const plan = await planAcceptance(appContext().asyncDb, id, member.id, {
-      photosNotCopied: 'keep',
+      ...handOverRules(),
       pendingInvites: 'cancel',
     });
     await completeAcceptance(appContext().asyncDb, plan, 'Sam');

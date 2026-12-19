@@ -1,7 +1,13 @@
 import { and, asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { countNum } from '../../db/dialect';
-import { type NewPhotoRef, type PhotoRef, photoRefs, userProviders } from '../../db/schema';
+import {
+  type NewPhotoRef,
+  type PhotoRef,
+  photoHandOvers,
+  photoRefs,
+  userProviders,
+} from '../../db/schema';
 import { chunk } from '../../utils/chunk';
 
 export interface UpdateStatusOptions {
@@ -132,6 +138,15 @@ export class PhotoRefRepository {
           )`
         )
       );
+    return Number(row?.count ?? 0);
+  }
+
+  async countHandedOverOnProvider(providerId: string): Promise<number> {
+    const [row] = await this.db
+      .select({ count: countNum() })
+      .from(photoRefs)
+      .innerJoin(photoHandOvers, eq(photoHandOvers.refId, photoRefs.id))
+      .where(eq(photoRefs.providerId, providerId));
     return Number(row?.count ?? 0);
   }
 

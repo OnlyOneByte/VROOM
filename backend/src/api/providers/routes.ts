@@ -483,6 +483,13 @@ async function cleanupProviderDefaults(userId: string, providerId: string): Prom
 }
 
 async function assertNoPhotosOnlyHere(providerId: string, force: boolean): Promise<void> {
+  if ((await repos().photoRefs.countHandedOverOnProvider(providerId)) > 0) {
+    throw new AppError(
+      'Photos from a car you handed over are still being copied from this storage. Try again once the copy finishes.',
+      409,
+      true
+    );
+  }
   if (force) return;
   const photosOnlyHere = await repos().photoRefs.countPhotosOnlyOnProvider(providerId);
   if (photosOnlyHere === 0) return;
