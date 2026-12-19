@@ -20,12 +20,14 @@
 	let latestTerm = $derived(getLatestTerm(policy.terms));
 	let policyNumber = $derived(policy.policyNumber ?? latestTerm?.policyNumber ?? null);
 	let monthly = $derived(latestTerm ? termFigures(latestTerm).monthly : null);
-	let href = $derived(resolve(paramRoutes.insurancePolicy, { id: policy.id }));
 </script>
 
 <Card class="py-0 transition-colors hover:bg-accent/40" data-in-force={isPolicyInForce(policy)}>
 	<CardContent class="p-0">
-		<a {href} class="flex min-h-11 items-center gap-3 rounded-xl p-4 focus-visible:outline-2">
+		<a
+			href={resolve(paramRoutes.insurancePolicy, { id: policy.id })}
+			class="flex min-h-11 items-center gap-3 rounded-xl p-4 focus-visible:outline-2"
+		>
 			<Building2 class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
 			<div class="min-w-0 flex-1">
 				<svelte:element this={`h${level}`} class="truncate text-base font-semibold text-foreground">

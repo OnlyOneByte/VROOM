@@ -33,7 +33,11 @@
 
 {#if rows.length > 0}
 	<section aria-labelledby={headingId} class="space-y-2">
-		<svelte:element this={`h${level}`} id={headingId} class="text-base font-semibold text-foreground">
+		<svelte:element
+			this={`h${level}`}
+			id={headingId}
+			class="text-base font-semibold text-foreground"
+		>
 			Coverage
 		</svelte:element>
 		<Table.Root aria-labelledby={headingId}>

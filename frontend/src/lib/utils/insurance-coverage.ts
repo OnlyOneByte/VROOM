@@ -38,12 +38,16 @@ export function coverageValue(coverage: InsuranceCoverage): string {
 }
 
 export function coverageRows(coverages: InsuranceCoverage[], vehicleIds: string[]) {
-	const rows = new Map<string, { label: string; shared: string | null; byCar: Map<string, string> }>();
+	const rows = new Map<
+		string,
+		{ label: string; shared: string | null; byCar: Map<string, string> }
+	>();
 	for (const coverage of coverages) {
 		const key = `${coverage.code}:${coverage.label ?? ''}`;
 		const row = rows.get(key) ?? { label: coverageLabel(coverage), shared: null, byCar: new Map() };
 		if (coverage.vehicleId === null) row.shared = coverageValue(coverage);
-		else if (vehicleIds.includes(coverage.vehicleId)) row.byCar.set(coverage.vehicleId, coverageValue(coverage));
+		else if (vehicleIds.includes(coverage.vehicleId))
+			row.byCar.set(coverage.vehicleId, coverageValue(coverage));
 		rows.set(key, row);
 	}
 	return [...rows.values()].filter(row => row.shared !== null || row.byCar.size > 0);

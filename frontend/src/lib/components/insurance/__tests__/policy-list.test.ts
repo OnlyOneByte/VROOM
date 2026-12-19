@@ -147,7 +147,13 @@ describe('PolicyList vehicle names', () => {
 
 describe('PolicyList cards', () => {
 	test('each card opens its policy page', async () => {
-		mount([makePolicy({ id: 'p-9', company: 'Acme Mutual', terms: [makeTerm({ endDate: '2030-01-01' })] })]);
+		mount([
+			makePolicy({
+				id: 'p-9',
+				company: 'Acme Mutual',
+				terms: [makeTerm({ endDate: '2030-01-01' })]
+			})
+		]);
 		await settle();
 		expect(screen.getByRole('link', { name: /Acme Mutual/ })).toHaveAttribute(
 			'href',

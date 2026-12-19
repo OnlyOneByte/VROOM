@@ -38,7 +38,10 @@
 			? [
 					{ label: 'Claims', phone: policy.claimsPhone },
 					{ label: 'Roadside', phone: policy.roadsidePhone },
-					{ label: policy.agentName ? `Agent · ${policy.agentName}` : 'Agent', phone: policy.agentPhone }
+					{
+						label: policy.agentName ? `Agent · ${policy.agentName}` : 'Agent',
+						phone: policy.agentPhone
+					}
 				].filter((c): c is { label: string; phone: string } => Boolean(c.phone?.trim()))
 			: []
 	);
@@ -79,7 +82,7 @@
 </svelte:head>
 
 <div class="mx-auto max-w-5xl space-y-6">
-	<PageHeader title={policy?.company ?? 'Insurance policy'}>
+	<PageHeader variant="display" title={policy?.company ?? 'Insurance policy'}>
 		{#snippet back()}
 			<Button
 				variant="outline"
@@ -104,7 +107,11 @@
 		{#if contacts.length > 0}
 			<nav aria-label="Call" class="flex flex-wrap gap-2">
 				{#each contacts as contact (contact.label)}
-					<Button variant="outline" class="h-11" href={`tel:${contact.phone.replace(/[^\d+]/g, '')}`}>
+					<Button
+						variant="outline"
+						class="h-11"
+						href={`tel:${contact.phone.replace(/[^\d+]/g, '')}`}
+					>
 						<Phone />
 						{contact.label}
 					</Button>
