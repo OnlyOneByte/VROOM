@@ -1,11 +1,13 @@
 import { type AppContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { PhotoRef } from '../../db/schema';
-import { isSyncError, PayloadTooLargeError, SyncErrorCode } from '../../errors';
+import { isSyncError, NotFoundError, PayloadTooLargeError, SyncErrorCode } from '../../errors';
 import { extractErrorMessage } from '../../utils/error-handling';
 import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-status';
 import { logger } from '../../utils/logger';
 import { OPERATION_TIMEOUTS, withTimeout } from '../../utils/timeout';
+import { handOverSourceOwner } from '../photos/hand-over-source';
+import { finishHandOvers, queueHandOverCopies } from '../photos/hand-overs';
 import { MAX_FILE_SIZE } from '../photos/photo-service';
 import { storageProviderRegistry } from './domains/storage/registry';
 import type { PhotoCategory, StorageProvider } from './domains/storage/storage-provider';
@@ -25,6 +27,11 @@ export interface SyncWorkerDeps {
   >;
   photoRepository: Pick<AppContext['repos']['photos'], 'findById'>;
   registry: Pick<typeof storageProviderRegistry, 'getProvider' | 'resolveProviderFolderPath'>;
+  handOvers?: {
+    queue: (limit: number) => Promise<void>;
+    finish: (limit: number) => Promise<void>;
+    sourceOwner: (refId: string, photoUserId: string) => Promise<string | null>;
+  };
 }
 
 function defaultDeps(): SyncWorkerDeps {
@@ -32,6 +39,11 @@ function defaultDeps(): SyncWorkerDeps {
     photoRefRepository: repos().photoRefs,
     photoRepository: repos().photos,
     registry: storageProviderRegistry,
+    handOvers: {
+      queue: queueHandOverCopies,
+      finish: finishHandOvers,
+      sourceOwner: handOverSourceOwner,
+    },
   };
 }
 
@@ -157,9 +169,9 @@ export async function processBatch(deps: SyncWorkerDeps = defaultDeps()): Promis
   processingSince = startedAt;
 
   try {
-    const pendingRefs = await deps.photoRefRepository.findPendingOrFailed(
-      CONFIG.syncWorker.batchSize
-    );
+    const limit = CONFIG.syncWorker.batchSize;
+    if (deps.handOvers) await deps.handOvers.queue(limit);
+    const pendingRefs = await deps.photoRefRepository.findPendingOrFailed(limit);
     if (pendingRefs.length > 0) {
       logger.debug(`Sync worker: processing ${pendingRefs.length} pending refs`);
       const nowMs = Date.now();
@@ -168,6 +180,7 @@ export async function processBatch(deps: SyncWorkerDeps = defaultDeps()): Promis
 
       await processRefs(pendingRefs, startedAt, now, deps);
     }
+    if (deps.handOvers) await deps.handOvers.finish(limit);
     markJobRun('photo_sync', true);
   } catch (error) {
     markJobRun('photo_sync', false);
@@ -192,6 +205,22 @@ async function getCachedProvider(
   const provider = await registry.getProvider(providerId, ownerId);
   cache.set(key, provider);
   return provider;
+}
+
+async function getSourceProvider(
+  sourceRef: PhotoRef,
+  photoUserId: string,
+  cache: Map<string, StorageProvider>,
+  deps: SyncWorkerDeps
+): Promise<StorageProvider> {
+  try {
+    return await getCachedProvider(sourceRef.providerId, photoUserId, cache, deps.registry);
+  } catch (error) {
+    if (!(error instanceof NotFoundError) || !deps.handOvers) throw error;
+    const owner = await deps.handOvers.sourceOwner(sourceRef.id, photoUserId);
+    if (!owner) throw error;
+    return getCachedProvider(sourceRef.providerId, owner, cache, deps.registry);
+  }
 }
 
 // Every skipped ref must record a failure: findPendingOrFailed is ordered by created_at, so untouched rows starve newer ones.
@@ -257,12 +286,7 @@ async function processSingleRef(
   }
 
   try {
-    const sourceProvider = await getCachedProvider(
-      sourceRef.providerId,
-      photo.userId,
-      providerCache,
-      deps.registry
-    );
+    const sourceProvider = await getSourceProvider(sourceRef, photo.userId, providerCache, deps);
     const buffer = await withHealth(
       sourceRef.providerId,
       withTimeout(

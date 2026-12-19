@@ -27,6 +27,7 @@ import {
 import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { shareRoleId } from '../../permissions/grants';
 import { nextUpdatedAt } from '../expenses/updated-at';
+import { MAX_RETRY_COUNT } from '../providers/sync-worker';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { type PendingPush, sharePush } from '../shares/notifications';
 import {
@@ -37,6 +38,7 @@ import {
   parsedRows,
   photosLeaving,
   photosOnCar,
+  photoWrites,
   planReminders,
   type ReminderPlan,
   refsOf,
@@ -44,8 +46,10 @@ import {
   remindersOnCar,
   reminderWrites,
   sameReminders,
+  storesPhotos,
 } from './accept-records';
 import { type HandOverRules, handOverRules } from './hand-over-rules';
+import { stillHandingOver } from './hand-over-sql';
 import { blockedAccount, currencyOf, liveTransfer } from './repository';
 
 export interface AcceptedTransfer {
@@ -147,6 +151,8 @@ async function loadAcceptance(db: AsyncHandle, transferId: string, userId: strin
         sql`exists (select 1 from vehicles other where other.user_id = ${to} and other.license_plate = "vehicles"."license_plate" and other.id <> "vehicles"."id")`
       ),
       hasPhotos: flag(sql`exists (${photosOnCar(car)})`),
+      storesPhotos: flag(storesPhotos(to)),
+      handingOver: flag(stillHandingOver(car, to, new Date(), MAX_RETRY_COUNT)),
       ...reminderReads(car, from),
       sourceRoles: sql`(select ${jsonRows({ id: sql`s.id`, name: sql`s.name`, scope: sql`s.scope` })} from roles s where s.id in ${ownerRoles(car, from, to)})`,
       library: sql`(select ${jsonRows({ name: sql`lib.name`, scope: sql`lib.scope` })} from roles lib where lib.built_in or lib.owner_user_id = ${to})`,
@@ -175,9 +181,14 @@ function refuseUnlessMovable(row: Loaded | undefined): asserts row is Loaded {
   if (row.vehicle.archivedAt) {
     throw new ConflictError('This car is archived. Ask the owner to restore it first.');
   }
-  if (row.transfer.copyPhotos && truthy(row.hasPhotos)) {
+  if (row.transfer.copyPhotos && truthy(row.handingOver)) {
     throw new ConflictError(
-      "This offer copies the car's photos, and that isn't available yet. Ask the owner to send it without photos."
+      "This car's photos are still being copied from an earlier hand-over. Try again once that finishes."
+    );
+  }
+  if (row.transfer.copyPhotos && truthy(row.hasPhotos) && !truthy(row.storesPhotos)) {
+    throw new ConflictError(
+      "This offer copies the car's photos. Connect photo storage in Settings first, then accept."
     );
   }
 }
@@ -250,6 +261,9 @@ function gatedWrites(m: Move, gate: SQL): SQL[] {
     );
   }
   writes.push(...reminderWrites(m.reminders, m, gate));
+  if (t.copyPhotos) {
+    writes.push(...photoWrites({ ...m, transferId: t.id }, m.doomed, gate));
+  }
   if (t.oldOwnerStays) {
     writes.push(
       insertSelect(
@@ -339,7 +353,10 @@ function acceptOffer(m: Move): SQL {
     and not ${blockedAccount(offer('to_user_id'))}
     and ${ownerCurrency(offer('from_user_id'), DEFAULT_CURRENCY)} = ${ownerCurrency(offer('to_user_id'), DEFAULT_CURRENCY)}
     and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.user_id = ${m.from} and av.archived_at is null)${
-      m.transfer.copyPhotos ? sql` and not exists (${photosOnCar(m.vehicleId)})` : sql``
+      m.transfer.copyPhotos
+        ? sql` and (${storesPhotos(sql`${m.to}`)} or not exists (${photosOnCar(m.vehicleId)}))
+          and not ${stillHandingOver(m.vehicleId, sql`${m.to}`, m.now, MAX_RETRY_COUNT)}`
+        : sql``
     }${sameRoles(m)}${sameReminders(m.reminders, m.vehicleId, m.from)}`;
 }
 

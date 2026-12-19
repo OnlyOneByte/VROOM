@@ -14,6 +14,7 @@
 		termVehicleCoverage?: TermCoverageRow[];
 		onRefresh?: () => Promise<void>;
 		onDeleteTerm?: (_term: InsuranceTerm) => void;
+		onEditTerm?: (_term: InsuranceTerm) => void;
 		readOnly?: boolean;
 		level?: 4 | 5;
 	}
@@ -25,6 +26,7 @@
 		termVehicleCoverage = [],
 		onRefresh: _onRefresh,
 		onDeleteTerm,
+		onEditTerm,
 		readOnly = false,
 		level = 4
 	}: Props = $props();
@@ -32,6 +34,7 @@
 	let sortedTerms = $derived(sortTermsByEndDateDesc(terms));
 
 	function handleEdit(term: InsuranceTerm) {
+		if (onEditTerm) return onEditTerm(term);
 		goto(resolve(paramRoutes.insuranceTermEdit, { id: policyId, termId: term.id }));
 	}
 

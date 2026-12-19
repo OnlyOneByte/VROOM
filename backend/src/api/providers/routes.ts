@@ -21,6 +21,7 @@ import {
 } from '../../utils/outbound-url';
 import { consumePending, getPendingEmail } from '../../utils/pending-credentials';
 import { commonSchemas, zValidator } from '../../utils/validation';
+import { copyingFromProvider } from '../photos/hand-over-source';
 import {
   type AnyProviderDescriptor,
   assertSecretsReentered,
@@ -42,6 +43,7 @@ import {
   recordProviderHealth,
 } from './provider-status';
 import { providerCatalog, userRowDescriptors } from './registries';
+import { MAX_RETRY_COUNT } from './sync-worker';
 
 function isPhotoCategory(value: string): value is PhotoCategory {
   return (PHOTO_CATEGORIES as readonly string[]).includes(value);
@@ -483,6 +485,13 @@ async function cleanupProviderDefaults(userId: string, providerId: string): Prom
 }
 
 async function assertNoPhotosOnlyHere(providerId: string, force: boolean): Promise<void> {
+  if (await copyingFromProvider(providerId, new Date(), MAX_RETRY_COUNT)) {
+    throw new AppError(
+      'Photos from a car you handed over are still being copied from this storage. Try again once the copy finishes.',
+      409,
+      true
+    );
+  }
   if (force) return;
   const photosOnlyHere = await repos().photoRefs.countPhotosOnlyOnProvider(providerId);
   if (photosOnlyHere === 0) return;
