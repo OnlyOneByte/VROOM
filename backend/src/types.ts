@@ -143,6 +143,9 @@ export interface BackupData {
   insuranceTerms: import('./db/schema').InsuranceTerm[];
   insuranceTermVehicles: import('./db/schema').InsuranceTermVehicle[];
   insuranceClaims?: import('./db/schema').InsuranceClaim[];
+  insuranceCoverages?: import('./db/schema').InsuranceCoverage[];
+  insurancePolicyDrivers?: import('./db/schema').InsurancePolicyDriver[];
+  insuranceTermDiscounts?: import('./db/schema').InsuranceTermDiscount[];
   photos: import('./db/schema').Photo[];
   odometer: import('./db/schema').OdometerEntry[];
   photoRefs: import('./db/schema').PhotoRef[];
@@ -166,6 +169,9 @@ export interface ParsedBackupData {
   insuranceTerms: Record<string, unknown>[];
   insuranceTermVehicles: Record<string, unknown>[];
   insuranceClaims?: Record<string, unknown>[];
+  insuranceCoverages?: Record<string, unknown>[];
+  insurancePolicyDrivers?: Record<string, unknown>[];
+  insuranceTermDiscounts?: Record<string, unknown>[];
   photos: Record<string, unknown>[];
   odometer: Record<string, unknown>[];
   photoRefs: Record<string, unknown>[];

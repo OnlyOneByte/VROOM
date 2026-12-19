@@ -317,6 +317,7 @@ src/api/sync/__tests__/backup-checkins-fixture.test.ts
 src/api/sync/__tests__/backup-chosen-providers.test.ts
 src/api/sync/__tests__/backup-createbackup-keys.test.ts
 src/api/sync/__tests__/backup-format-fixture.test.ts
+src/api/sync/__tests__/backup-insurance-fixture.test.ts
 src/api/sync/__tests__/backup-minor-units.test.ts
 src/api/sync/__tests__/backup-one-statement-parity.test.ts
 src/api/sync/__tests__/backup-orchestrator-config-merge.test.ts
@@ -340,6 +341,7 @@ src/api/sync/__tests__/claims-roundtrip.test.ts
 src/api/sync/__tests__/community-consent-roundtrip.test.ts
 src/api/sync/__tests__/created-by-roundtrip.test.ts
 src/api/sync/__tests__/csv-special-chars-roundtrip.test.ts
+src/api/sync/__tests__/insurance-backup-4.test.ts
 src/api/sync/__tests__/maintenance-fields-roundtrip.test.ts
 src/api/sync/__tests__/money-cents-fields-guard.test.ts
 src/api/sync/__tests__/photo-entity-type-allowlist-sync.test.ts
