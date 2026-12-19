@@ -243,8 +243,15 @@
     {
       "idx": 34,
       "version": "7",
-      "when": 1797649887023,
-      "tag": "0034_user_language",
+      "when": 1797647409784,
+      "tag": "0034_server_ai",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797662231842,
+      "tag": "0036_user_language",
       "breakpoints": true
     }
   ]

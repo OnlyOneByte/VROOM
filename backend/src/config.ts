@@ -252,6 +252,7 @@ const envSchema = z.object({
   SHARE_OPEN_INVITES_PER_VEHICLE: z.string().optional().transform(parseShareOpenInvitesPerVehicle),
   COMMUNITY_STATS: z.enum(['off', 'local']).default('local'),
   LOCAL_OCR: z.enum(['on', 'off']).default('on'),
+  SERVER_AI: z.enum(['on', 'off']).default('on'),
   COMMUNITY_STATS_MIN_GROUP: z
     .string()
     .default(String(COMMUNITY_STATS_MIN_GROUP_DEFAULT))
@@ -460,6 +461,7 @@ export const CONFIG = {
     maxInviteTtlDays: 90,
   },
   localOcr: { enabled: env.LOCAL_OCR === 'on' },
+  serverAi: { allowed: env.SERVER_AI === 'on' },
   communityStats: {
     mode: env.COMMUNITY_STATS,
     modeLocked: isPresent(process.env.COMMUNITY_STATS),

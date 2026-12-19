@@ -1,5 +1,5 @@
 {
-  "id": "50aeb7f0-de93-4b31-8bf1-37342463ba45",
+  "id": "c28d9df7-dced-4c4f-8173-0c7db261215f",
   "prevId": "3b4eb094-2527-4812-a3e1-3ec3816d5891",
   "version": "7",
   "dialect": "postgresql",
@@ -3959,6 +3959,60 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.server_ai_usage": {
+      "name": "server_ai_usage",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "month": {
+          "name": "month",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requests": {
+          "name": "requests",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "server_ai_usage_user_id_users_id_fk": {
+          "name": "server_ai_usage_user_id_users_id_fk",
+          "tableFrom": "server_ai_usage",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "server_ai_usage_user_id_month_pk": {
+          "name": "server_ai_usage_user_id_month_pk",
+          "columns": [
+            "user_id",
+            "month"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.server_invites": {
       "name": "server_invites",
       "schema": "",
@@ -4157,6 +4211,24 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "ai_llm_provider_id": {
+          "name": "ai_llm_provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ai_vision_provider_id": {
+          "name": "ai_vision_provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ai_monthly_cap": {
+          "name": "ai_monthly_cap",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -4180,6 +4252,32 @@
           "tableTo": "users",
           "columnsFrom": [
             "community_collector_url_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "server_settings_ai_llm_provider_id_user_providers_id_fk": {
+          "name": "server_settings_ai_llm_provider_id_user_providers_id_fk",
+          "tableFrom": "server_settings",
+          "tableTo": "user_providers",
+          "columnsFrom": [
+            "ai_llm_provider_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "server_settings_ai_vision_provider_id_user_providers_id_fk": {
+          "name": "server_settings_ai_vision_provider_id_user_providers_id_fk",
+          "tableFrom": "server_settings",
+          "tableTo": "user_providers",
+          "columnsFrom": [
+            "ai_vision_provider_id"
           ],
           "columnsTo": [
             "id"
@@ -5085,12 +5183,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'default'"
-        },
-        "language": {
-          "name": "language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "business_mileage_rate": {
           "name": "business_mileage_rate",

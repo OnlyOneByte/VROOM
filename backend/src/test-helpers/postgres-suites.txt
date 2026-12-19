@@ -14,6 +14,7 @@ src/api/__tests__/one-statement-writes-parity.test.ts
 src/api/admin/__tests__/admin-private-network.test.ts
 src/api/admin/__tests__/admin-server-settings.test.ts
 src/api/admin/__tests__/admin-users.test.ts
+src/api/admin/__tests__/server-ai.test.ts
 src/api/analytics/__tests__/analytics-assistant-authorize.test.ts
 src/api/analytics/__tests__/analytics-insights-parity.test.ts
 src/api/analytics/__tests__/analytics-insights.test.ts

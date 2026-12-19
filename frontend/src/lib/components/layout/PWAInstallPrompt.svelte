@@ -29,7 +29,7 @@
 		installing = true;
 		const accepted = await promptInstall();
 		installing = false;
-		if (accepted) leave(recordInviteAccepted);
+		leave(accepted ? recordInviteAccepted : snoozeInvite);
 	}
 
 	function onKeydown(event: KeyboardEvent) {

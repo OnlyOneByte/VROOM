@@ -295,6 +295,17 @@ describe('PWA Utils', () => {
 			const result = await promptInstall();
 
 			expect(result).toBe(false);
+			expect(pwaInstallState.canInstall).toBe(false);
+		});
+
+		it('uses a browser prompt only once, since the browser allows no second call', async () => {
+			const handler = captureBeforeInstallHandler();
+			const promptFn = vi.fn().mockResolvedValue(undefined);
+			handler(makePromptEvent('dismissed', promptFn));
+
+			await promptInstall();
+			expect(await promptInstall()).toBe(false);
+			expect(promptFn).toHaveBeenCalledTimes(1);
 		});
 
 		it('prompts, returns true, and clears canInstall when the user accepts', async () => {

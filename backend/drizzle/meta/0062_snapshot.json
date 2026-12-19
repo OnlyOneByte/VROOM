@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "85427006-5d3a-4d09-98d2-f529a9e1e2c5",
+  "id": "157023b8-abd0-4276-bffc-52396bdf8f31",
   "prevId": "e8cfc935-bc78-4130-b63f-3029a35ad33f",
   "tables": {
     "account_events": {
@@ -3449,6 +3449,60 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "server_ai_usage": {
+      "name": "server_ai_usage",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "month": {
+          "name": "month",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "requests": {
+          "name": "requests",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "server_ai_usage_user_id_users_id_fk": {
+          "name": "server_ai_usage_user_id_users_id_fk",
+          "tableFrom": "server_ai_usage",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "server_ai_usage_user_id_month_pk": {
+          "columns": [
+            "user_id",
+            "month"
+          ],
+          "name": "server_ai_usage_user_id_month_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "server_invites": {
       "name": "server_invites",
       "columns": {
@@ -3645,6 +3699,27 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "ai_llm_provider_id": {
+          "name": "ai_llm_provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "ai_vision_provider_id": {
+          "name": "ai_vision_provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "ai_monthly_cap": {
+          "name": "ai_monthly_cap",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {},
@@ -3668,6 +3743,32 @@
           "tableTo": "users",
           "columnsFrom": [
             "community_collector_url_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "server_settings_ai_llm_provider_id_user_providers_id_fk": {
+          "name": "server_settings_ai_llm_provider_id_user_providers_id_fk",
+          "tableFrom": "server_settings",
+          "tableTo": "user_providers",
+          "columnsFrom": [
+            "ai_llm_provider_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "server_settings_ai_vision_provider_id_user_providers_id_fk": {
+          "name": "server_settings_ai_vision_provider_id_user_providers_id_fk",
+          "tableFrom": "server_settings",
+          "tableTo": "user_providers",
+          "columnsFrom": [
+            "ai_vision_provider_id"
           ],
           "columnsTo": [
             "id"
@@ -4542,13 +4643,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'default'"
-        },
-        "language": {
-          "name": "language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         },
         "business_mileage_rate": {
           "name": "business_mileage_rate",
