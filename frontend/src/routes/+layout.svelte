@@ -134,6 +134,7 @@
 	let inviteKind = $state<InviteKind | null>(null);
 	let inviteClosed = $state(false);
 	let installEvents = $state(0);
+	let inviteRecheck = $state(0);
 
 	onMount(() => {
 		initializePWA();
@@ -210,12 +211,16 @@
 
 	$effect(() => {
 		void installEvents;
-		void currentPath;
-		if (!inAppShell || authState.user?.demo || inviteKind || inviteClosed) return;
+		void inviteRecheck;
+		if (!inAppShell || isFormRoute(currentPath) || authState.user?.demo) return;
+		if (inviteKind || inviteClosed) return;
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		import('#lib/utils/pwa-invite.ts')
 			.then(async invite => {
 				invite.recordVisit();
 				const kind = invite.dueInvite();
+				const wait = invite.settlingFor();
+				if (!kind && wait > 0) timer = setTimeout(() => inviteRecheck++, wait);
 				if (!kind) return;
 				const module = await import('#lib/components/layout/PWAInstallPrompt.svelte');
 				if (inviteClosed || inviteKind) return;
@@ -224,6 +229,7 @@
 				inviteKind = kind;
 			})
 			.catch(error => logLoadFailure(error, "Couldn't load the install invite"));
+		return () => clearTimeout(timer);
 	});
 
 	let tripAccount = $derived(

@@ -11,6 +11,8 @@ export interface InviteRecord {
 	shown: number;
 	accepted: number;
 	dismissed: number;
+	ready: number;
+	lastSaveAt: number;
 }
 
 export const INVITE_KEY = 'vroom-pwa-invite';
@@ -21,6 +23,7 @@ export const CLOSES_BEFORE_STOP = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const NOT_NOW_SNOOZE_MS = 30 * DAY_MS;
 export const CLOSE_SNOOZE_MS = 7 * DAY_MS;
+export const SAVE_SETTLE_MS = 10_000;
 
 const EMPTY: InviteRecord = {
 	visits: 0,
@@ -29,7 +32,9 @@ const EMPTY: InviteRecord = {
 	closes: 0,
 	shown: 0,
 	accepted: 0,
-	dismissed: 0
+	dismissed: 0,
+	ready: 0,
+	lastSaveAt: 0
 };
 
 const count = (value: unknown): number =>
@@ -69,8 +74,19 @@ export function recordVisit(): void {
 	update(record => record.visits++);
 }
 
-export function recordSavedExpense(): void {
-	update(record => record.saves++);
+export function recordSavedExpense(now = Date.now()): void {
+	update(record => {
+		record.saves++;
+		record.lastSaveAt = now;
+	});
+}
+
+export function undoSavedExpense(): void {
+	update(record => (record.saves = Math.max(0, record.saves - 1)));
+}
+
+export function recordAccountReady(ready: boolean): void {
+	update(record => (record.ready = ready ? 1 : 0));
 }
 
 export function recordInviteShown(): void {
@@ -112,6 +128,12 @@ export function dueInvite(now = Date.now()): InviteKind | null {
 	const record = readInvite();
 	if (record.accepted > 0 || record.closes >= CLOSES_BEFORE_STOP) return null;
 	if (now < record.snoozedUntil) return null;
-	const used = record.visits >= VISITS_BEFORE_INVITE || record.saves >= SAVES_BEFORE_INVITE;
-	return used ? kind : null;
+	const visited = record.visits >= VISITS_BEFORE_INVITE && record.ready > 0;
+	const saved = record.saves >= SAVES_BEFORE_INVITE && settlingFor(now, record) === 0;
+	return visited || saved ? kind : null;
+}
+
+export function settlingFor(now = Date.now(), record = readInvite()): number {
+	if (record.saves < SAVES_BEFORE_INVITE) return 0;
+	return Math.min(SAVE_SETTLE_MS, Math.max(0, record.lastSaveAt + SAVE_SETTLE_MS - now));
 }
