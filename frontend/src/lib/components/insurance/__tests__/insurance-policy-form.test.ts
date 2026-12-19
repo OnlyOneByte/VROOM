@@ -555,6 +555,15 @@ describe('InsurancePolicyForm edit mode', () => {
 		expect(gotoDynamic).toHaveBeenCalledWith('/vehicles/v1?tab=insurance');
 	});
 
+	test('deleting from the policy page goes to the insurance list', async () => {
+		await mount({ policyId: 'p9', returnTo: '/insurance/p9' });
+		await fireEvent.click(screen.getByRole('button', { name: /^Delete$/ }));
+		await settle();
+		await fireEvent.click(await screen.findByRole('button', { name: /Delete policy/ }));
+		await settle();
+		expect(gotoDynamic).toHaveBeenCalledWith('/insurance');
+	});
+
 	test('the delete confirmation pluralises the covered-vehicle count', async () => {
 		getPolicy.mockResolvedValue({ ...existing, vehicleIds: ['v1', 'v2'] });
 		await mount({ policyId: 'p9' });
