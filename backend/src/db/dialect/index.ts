@@ -33,6 +33,7 @@ export interface DialectSql {
     parent: string,
     entries: Record<string, Record<string, unknown>>
   ): SQL;
+  writerLock(key: string): SQL | null;
 }
 
 function checkedParam(value: string | number, type: SqlType): string | number {
@@ -79,6 +80,7 @@ const sqliteSql: DialectSql = {
       sql`coalesce(${object}, '{}')`
     );
   },
+  writerLock: () => null,
 };
 
 const utc = (column: Column) => sql`(to_timestamp(${column}) AT TIME ZONE 'UTC')`;
@@ -179,6 +181,7 @@ const pgSql: DialectSql = {
   jsonMergePatch: (object, patch) =>
     pgMergePatch(sql`${jsonb(object)}`, patch, aliasesAfter(object)),
   jsonAddMissingEntries: pgAddMissing,
+  writerLock: (key) => sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
 };
 
 export const DIALECT_SQL: Record<DialectName, DialectSql> = { sqlite: sqliteSql, pg: pgSql };
@@ -195,6 +198,7 @@ export const {
   typedParam,
   jsonMergePatch,
   jsonAddMissingEntries,
+  writerLock,
 } = active;
 
 export function insertionOrder(table: Table, id: Column): SQL {
