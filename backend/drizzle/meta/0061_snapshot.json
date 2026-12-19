@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b15fdd63-5371-4078-a167-f195fc2f6730",
+  "id": "e8cfc935-bc78-4130-b63f-3029a35ad33f",
   "prevId": "47482289-f447-424c-ab9f-da4f48c5dec6",
   "tables": {
     "account_events": {
@@ -4543,13 +4543,6 @@
           "autoincrement": false,
           "default": "'default'"
         },
-        "language": {
-          "name": "language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "business_mileage_rate": {
           "name": "business_mileage_rate",
           "type": "real",
@@ -5433,6 +5426,185 @@
           "tableTo": "users",
           "columnsFrom": [
             "financials_shown_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "vehicle_transfers": {
+      "name": "vehicle_transfers",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "vehicle_id": {
+          "name": "vehicle_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "vehicle_name": {
+          "name": "vehicle_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "from_user_id": {
+          "name": "from_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "to_user_id": {
+          "name": "to_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'pending'"
+        },
+        "old_owner_stays": {
+          "name": "old_owner_stays",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "copy_roles": {
+          "name": "copy_roles",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
+        "reminders": {
+          "name": "reminders",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'copy'"
+        },
+        "copy_insurance_costs": {
+          "name": "copy_insurance_costs",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "copy_photos": {
+          "name": "copy_photos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "vehicle_transfers_pending_idx": {
+          "name": "vehicle_transfers_pending_idx",
+          "columns": [
+            "vehicle_id"
+          ],
+          "isUnique": true,
+          "where": "status = 'pending'"
+        },
+        "vehicle_transfers_to_idx": {
+          "name": "vehicle_transfers_to_idx",
+          "columns": [
+            "to_user_id",
+            "status"
+          ],
+          "isUnique": false
+        },
+        "vehicle_transfers_from_idx": {
+          "name": "vehicle_transfers_from_idx",
+          "columns": [
+            "from_user_id",
+            "status"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "vehicle_transfers_vehicle_id_vehicles_id_fk": {
+          "name": "vehicle_transfers_vehicle_id_vehicles_id_fk",
+          "tableFrom": "vehicle_transfers",
+          "tableTo": "vehicles",
+          "columnsFrom": [
+            "vehicle_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "vehicle_transfers_from_user_id_users_id_fk": {
+          "name": "vehicle_transfers_from_user_id_users_id_fk",
+          "tableFrom": "vehicle_transfers",
+          "tableTo": "users",
+          "columnsFrom": [
+            "from_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "vehicle_transfers_to_user_id_users_id_fk": {
+          "name": "vehicle_transfers_to_user_id_users_id_fk",
+          "tableFrom": "vehicle_transfers",
+          "tableTo": "users",
+          "columnsFrom": [
+            "to_user_id"
           ],
           "columnsTo": [
             "id"

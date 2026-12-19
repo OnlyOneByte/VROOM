@@ -38,6 +38,7 @@ import {
   restorePartBodyLimit,
 } from './api/sync/restore-body-limit';
 import { routes as syncRoutes } from './api/sync/routes';
+import { routes as transferRoutes } from './api/transfers/routes';
 import { tripDraftRoutes } from './api/trips/draft-routes';
 import { routes as tripRoutes } from './api/trips/routes';
 import { routes as vehicleRoutes } from './api/vehicles/routes';
@@ -194,6 +195,7 @@ app.route('/api/v1/trips/active', tripDraftRoutes);
 app.route('/api/v1/trips', tripRoutes);
 app.route('/api/v1/location', locationRoutes);
 app.route('/api/v1/shares', shareRoutes);
+app.route('/api/v1/transfers', transferRoutes);
 app.route('/api/v1/roles', roleRoutes);
 app.route('/api/v1/role-assignments', assignmentRoutes);
 app.route('/api/v1/overrides', overrideRoutes);

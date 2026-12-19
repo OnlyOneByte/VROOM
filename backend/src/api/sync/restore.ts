@@ -20,7 +20,10 @@ import { firstRow } from '../../db/first-row';
 import {
   expenses,
   insuranceClaims,
+  insuranceCoverages,
   insurancePolicies,
+  insurancePolicyDrivers,
+  insuranceTermDiscounts,
   insuranceTerms,
   insuranceTermVehicles,
   odometerEntries,
@@ -90,6 +93,9 @@ export interface ImportSummary {
   insuranceTerms: number;
   insuranceTermVehicles: number;
   insuranceClaims: number;
+  insuranceCoverages: number;
+  insurancePolicyDrivers: number;
+  insuranceTermDiscounts: number;
   reminders: number;
   reminderVehicles: number;
   reminderNotifications: number;
@@ -189,6 +195,18 @@ type ProviderScopedPrefs = Pick<
   | 'checkinSettings'
 >;
 
+const INSURANCE_DETAIL_KEYS = [
+  'insuranceCoverages',
+  'insurancePolicyDrivers',
+  'insuranceTermDiscounts',
+] as const;
+
+function insuranceDetailCounts(data: ParsedBackupData) {
+  return Object.fromEntries(
+    INSURANCE_DETAIL_KEYS.map((key) => [key, data[key]?.length ?? 0])
+  ) as Record<(typeof INSURANCE_DETAIL_KEYS)[number], number>;
+}
+
 function summarizeBackup(data: ParsedBackupData): ImportSummary {
   return {
     vehicles: data.vehicles.length,
@@ -198,6 +216,7 @@ function summarizeBackup(data: ParsedBackupData): ImportSummary {
     insuranceTerms: data.insuranceTerms?.length ?? 0,
     insuranceTermVehicles: data.insuranceTermVehicles?.length ?? 0,
     insuranceClaims: data.insuranceClaims?.length ?? 0,
+    ...insuranceDetailCounts(data),
     reminders: data.reminders?.length ?? 0,
     reminderVehicles: data.reminderVehicles?.length ?? 0,
     reminderNotifications: data.reminderNotifications?.length ?? 0,
@@ -483,6 +502,15 @@ class RestoreService {
         TABLE_SCHEMA_MAP.insuranceTermVehicles
       ),
       insuranceClaims: coerceRows(sheet.insuranceClaims, TABLE_SCHEMA_MAP.insuranceClaims),
+      insuranceCoverages: coerceRows(sheet.insuranceCoverages, TABLE_SCHEMA_MAP.insuranceCoverages),
+      insurancePolicyDrivers: coerceRows(
+        sheet.insurancePolicyDrivers,
+        TABLE_SCHEMA_MAP.insurancePolicyDrivers
+      ),
+      insuranceTermDiscounts: coerceRows(
+        sheet.insuranceTermDiscounts,
+        TABLE_SCHEMA_MAP.insuranceTermDiscounts
+      ),
       photos: coerceRows(sheet.photos, TABLE_SCHEMA_MAP.photos),
       odometer: coerceRows(sheet.odometer, TABLE_SCHEMA_MAP.odometer),
       photoRefs: coerceRows(sheet.photoRefs, TABLE_SCHEMA_MAP.photoRefs),
@@ -654,6 +682,21 @@ class RestoreService {
     return Number(row?.last ?? 0);
   }
 
+  private async termCarPairs(tx: AsyncHandle, termIds: Set<string>): Promise<Set<string>> {
+    const pairs = new Set<string>();
+    for (const batch of chunk([...termIds])) {
+      const rows = await tx
+        .select({
+          termId: insuranceTermVehicles.termId,
+          vehicleId: insuranceTermVehicles.vehicleId,
+        })
+        .from(insuranceTermVehicles)
+        .where(inArray(insuranceTermVehicles.termId, batch));
+      for (const row of rows) pairs.add(`${row.termId}:${row.vehicleId}`);
+    }
+    return pairs;
+  }
+
   private async ownersAmong(
     tx: AsyncHandle,
     table: SQLiteTable,
@@ -719,6 +762,37 @@ class RestoreService {
       });
     }
     return ids;
+  }
+
+  private async insertInsuranceDetails(
+    data: ParsedBackupData,
+    kept: {
+      policies: Set<string>;
+      terms: Set<string>;
+      cars: Set<string>;
+      termCars: Set<string>;
+    } | null,
+    insert: (table: SQLiteTable, rows: Record<string, unknown>[]) => Promise<unknown[]>
+  ): Promise<Record<(typeof INSURANCE_DETAIL_KEYS)[number], number>> {
+    const within = (ids: Set<string> | undefined, value: unknown) => !ids || ids.has(String(value));
+    const coverages = (data.insuranceCoverages ?? []).filter(
+      (row) =>
+        within(kept?.terms, row.termId) &&
+        (row.vehicleId == null ||
+          (within(kept?.cars, row.vehicleId) &&
+            within(kept?.termCars, `${row.termId}:${row.vehicleId}`)))
+    );
+    const drivers = (data.insurancePolicyDrivers ?? []).filter((row) =>
+      within(kept?.policies, row.policyId)
+    );
+    const discounts = (data.insuranceTermDiscounts ?? []).filter((row) =>
+      within(kept?.terms, row.termId)
+    );
+    return {
+      insuranceCoverages: (await insert(insuranceCoverages, coverages)).length,
+      insurancePolicyDrivers: (await insert(insurancePolicyDrivers, drivers)).length,
+      insuranceTermDiscounts: (await insert(insuranceTermDiscounts, discounts)).length,
+    };
   }
 
   private async insertBackupData(
@@ -844,6 +918,18 @@ class RestoreService {
       insuranceClaims.policyId,
       claimRows,
       (owner) => policyOk.has(owner)
+    );
+    const detailCounts = await this.insertInsuranceDetails(
+      data,
+      merge
+        ? {
+            policies: policyOk,
+            terms: termOk,
+            cars: carOk,
+            termCars: await this.termCarPairs(tx, termOk),
+          }
+        : null,
+      insert
     );
 
     const reminderVehicleIds = new Map<string, string[]>();
@@ -1002,6 +1088,7 @@ class RestoreService {
       insuranceTerms: addedTerms.length,
       insuranceTermVehicles: addedTermVehicles.length,
       insuranceClaims: addedClaims.length,
+      ...detailCounts,
       reminders: addedReminders.length,
       reminderVehicles: addedReminderVehicles.length,
       reminderNotifications: addedNotifications.length,

@@ -1,0 +1,5 @@
+"id","termId","vehicleId","code","limitPerPerson","limitPerAccident","limitAmount","limitPerDay","deductible","label","fromBefore","createdAt","updatedAt"
+"cov-bi","term-1",,"bi","10000000","30000000",,,,,"0","2026-01-01T12:00:00.000Z","2026-01-01T12:00:00.000Z"
+"cov-col","term-1","veh-1","collision",,,,,"50000",,"0","2026-01-01T12:00:00.000Z","2026-01-01T12:00:00.000Z"
+"cov-rent","term-1","veh-2","rental",,,,"4000",,,"0","2026-01-01T12:00:00.000Z","2026-01-01T12:00:00.000Z"
+"legacy-ded-term-1","term-1",,"other",,,,,"25000","Deductible (from before)","1","2026-01-01T12:00:00.000Z","2026-01-01T12:00:00.000Z"

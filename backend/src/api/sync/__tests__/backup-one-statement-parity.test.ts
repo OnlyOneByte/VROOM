@@ -75,6 +75,22 @@ function checkinOn(tripId: string, vehicleId: string, userId: string, id: string
   };
 }
 
+async function seedInsuranceDetails(prefix: string, policyId: string, termId: string) {
+  await ctx.sql.run(
+    "INSERT INTO insurance_coverages (id, term_id, code, deductible) VALUES (?, ?, 'collision', 50000)",
+    [`${prefix}-coverage`, termId]
+  );
+  await ctx.sql.run(
+    'INSERT INTO insurance_policy_drivers (id, policy_id, name, position) VALUES (?, ?, ?, 0)',
+    [`${prefix}-named-driver`, policyId, 'Named']
+  );
+  await ctx.sql.run(
+    "INSERT INTO insurance_term_discounts (id, term_id, label, amount) VALUES (?, ?, 'Multi-car', 2000)",
+    [`${prefix}-discount`, termId]
+  );
+  return [`${prefix}-coverage`, `${prefix}-named-driver`, `${prefix}-discount`];
+}
+
 async function seedAnotherAccount(otherId: string, otherCar: string): Promise<string[]> {
   const db = appContext().asyncDb;
   await db.insert(vehicleFinancing).values({
@@ -104,6 +120,7 @@ async function seedAnotherAccount(otherId: string, otherCar: string): Promise<st
     claimDate: new Date('2024-07-01T00:00:00Z'),
     claimType: 'glass',
   });
+  const details = await seedInsuranceDetails('leak', policy.id, policy.terms[0]?.id as string);
   await db.insert(odometerEntries).values({
     id: 'leak-odometer',
     vehicleId: otherCar,
@@ -165,6 +182,7 @@ async function seedAnotherAccount(otherId: string, otherCar: string): Promise<st
     policy.id,
     ...policy.terms.map((term) => term.id),
     claim.id,
+    ...details,
     'leak-odometer',
     'leak-trip',
     'leak-checkin',
@@ -232,6 +250,7 @@ describe.skipIf(!ON_POSTGRES)('the one-statement backup read', () => {
       claimDate: new Date('2024-06-01T00:00:00Z'),
       claimType: 'collision',
     });
+    await seedInsuranceDetails('own', policy.id, policy.terms[0]?.id as string);
     const { reminder } = await repos().reminders.createWithVehicles(
       {
         userId: ctx.user.id,
