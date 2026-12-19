@@ -31,7 +31,7 @@ const ids = (list: string[]) =>
     sql`, `
   );
 
-function remindersOnCar(car: SQL, from: SQL): SQL {
+export function remindersOnCar(car: SQL, from: SQL): SQL {
   return sql`(select rv.reminder_id from reminder_vehicles rv join reminders rr on rr.id = rv.reminder_id where rv.vehicle_id = ${car} and rr.user_id = ${from})`;
 }
 

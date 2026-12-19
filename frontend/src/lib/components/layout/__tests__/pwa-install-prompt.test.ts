@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import type { InviteKind } from '#lib/utils/pwa-invite.ts';
+import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
+
+const englishLocale = getLocale;
 
 const { pwa, invite } = vi.hoisted(() => ({
 	pwa: { promptInstall: vi.fn<() => Promise<boolean>>() },
@@ -122,5 +125,22 @@ describe('PWAInstallPrompt', () => {
 		);
 		expect(screen.queryByTestId('pwa-invite-ios-steps')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
+	});
+
+	test('Spanish keeps each step a whole sentence around the icons', () => {
+		overwriteGetLocale(() => 'es');
+		try {
+			show('ios-safari');
+			const steps = screen.getByTestId('pwa-invite-ios-steps');
+			expect(steps).toHaveTextContent('Toca Compartir en la barra de Safari.');
+			expect(steps).toHaveTextContent('Elige Añadir a pantalla de inicio y luego Añadir.');
+			cleanup();
+			show('ios-other');
+			expect(screen.getByRole('dialog', { name: 'Instala VROOM' })).toHaveTextContent(
+				'Abre VROOM en Safari y toca Compartir → Añadir a pantalla de inicio.'
+			);
+		} finally {
+			overwriteGetLocale(englishLocale);
+		}
 	});
 });

@@ -1,6 +1,8 @@
-import { and, asc, eq, inArray, notExists, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, notExists, or, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
-import { countNum, sumNum } from '../../db/dialect';
+import { aliasedColumns, countNum, decodeAliased, insertSelect, sumNum } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { lockTargets, writeUnderLocks } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -11,7 +13,7 @@ import {
   photos,
   vehicles,
 } from '../../db/schema';
-import { NotFoundError } from '../../errors';
+import { ConflictError, NotFoundError } from '../../errors';
 import { chunk } from '../../utils/chunk';
 import type { PaginatedResult } from '../../utils/pagination';
 
@@ -22,6 +24,13 @@ export const PHOTO_ENTITY_TABLES = {
   insurance_policy: insurancePolicies,
   insurance_claim: insuranceClaims,
 } as const;
+
+const PHOTO_CAR: Record<string, (entityId: string) => SQL> = {
+  vehicle: (entityId) => sql`${entityId}`,
+  expense: (entityId) => sql`(select vehicle_id from expenses where id = ${entityId})`,
+  odometer_entry: (entityId) =>
+    sql`(select vehicle_id from odometer_entries where id = ${entityId})`,
+};
 
 export class PhotoRepository {
   constructor(private db: AsyncAppDatabase) {}
@@ -116,8 +125,18 @@ export class PhotoRepository {
   }
 
   async create(data: NewPhoto): Promise<Photo> {
-    const result = await this.db.insert(photos).values(data).returning();
-    return result[0];
+    const car = PHOTO_CAR[data.entityType]?.(data.entityId);
+    if (!car || ACTIVE_DIALECT !== 'pg') {
+      const result = await this.db.insert(photos).values(data).returning();
+      return result[0];
+    }
+    const [row] = await writeUnderLocks<Record<string, unknown>>(
+      this.db,
+      lockTargets('share', [sql`select 1 from ${vehicles} where ${vehicles.id} = ${car}`]),
+      sql`${insertSelect(photos, data, sql`where not exists (select 1 from ${vehicles} where ${vehicles.id} = ${car} and ${vehicles.userId} <> ${data.userId})`)} returning ${aliasedColumns(photos, 'p')}`
+    );
+    if (!row) throw new ConflictError('This car changed while the photo was uploading. Try again.');
+    return decodeAliased<Photo>(photos, row, 'p');
   }
 
   async setCoverPhoto(entityType: string, entityId: string, photoId: string): Promise<Photo> {
