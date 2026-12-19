@@ -105,11 +105,11 @@ async function seedStructuredInsurance(): Promise<string> {
   ]);
   await run(
     'INSERT INTO insurance_terms (id, policy_id, start_date, end_date, premium_total) VALUES (?, ?, ?, ?, ?)',
-    ['st', 'sp', 1700000000, 1730000000, 100001]
+    ['st', 'sp', 1700000000, 1730000000, 100100]
   );
   for (const [car, share, position] of [
-    [vehicleId, 50001, 1],
-    [second, 50000, 2],
+    [vehicleId, 50050, 1],
+    [second, 50050, 2],
   ] as const) {
     await run(
       'INSERT INTO insurance_term_vehicles (term_id, vehicle_id, position, premium_amount) VALUES (?, ?, ?, ?)',
@@ -137,9 +137,10 @@ describe('PUT /settings rescales stored money when the decimals change', () => {
       "SELECT vehicle_id, premium_amount FROM insurance_term_vehicles WHERE term_id = 'st'"
     )) as { vehicle_id: string; premium_amount: number }[];
     const byCar = Object.fromEntries(shares.map((row) => [row.vehicle_id, row.premium_amount]));
-    expect(byCar).toEqual({ [vehicleId]: 500, [second]: 500 });
+    const [first, last] = [vehicleId, second].sort((a, b) => a.localeCompare(b));
+    expect(byCar).toEqual({ [first as string]: 501, [last as string]: 500 });
     expect(await one("SELECT premium_total FROM insurance_terms WHERE id = 'st'")).toEqual({
-      premium_total: 1000,
+      premium_total: 1001,
     });
     expect(
       await one(

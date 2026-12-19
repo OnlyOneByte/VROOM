@@ -1,0 +1,1 @@
+id,vehicleId,financingType,provider,originalAmount,apr,termMonths,startDate,paymentAmount,paymentFrequency,paymentDayOfMonth,paymentDayOfWeek,residualValue,mileageLimit,excessMileageFee,isActive,endDate,createdAt,updatedAt
