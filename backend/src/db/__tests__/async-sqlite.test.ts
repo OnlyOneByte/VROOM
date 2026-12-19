@@ -12,6 +12,7 @@ import {
   TransactionRolledBackError,
 } from '../async-sqlite';
 import * as schema from '../schema';
+import { traceStatements } from '../statement-count';
 import { applyMigrationsUpTo, loadMigrations } from './migration-helpers';
 
 const { users } = schema;
@@ -36,6 +37,19 @@ function gate() {
 }
 
 describe('async transactions over bun:sqlite', () => {
+  test('a read transaction begins deferred; a write or default one begins immediate', async () => {
+    const { transaction } = setup();
+    const begin = async (mode?: 'read' | 'write') => {
+      const { live } = await traceStatements(() =>
+        transaction(async (tx) => tx.select().from(users), mode ? { mode } : {})
+      );
+      return live.sent[0]?.toLowerCase();
+    };
+    expect(await begin('read')).toBe('begin deferred');
+    expect(await begin('write')).toBe('begin immediate');
+    expect(await begin()).toBe('begin immediate');
+  });
+
   test('writes on both sides of an await commit together', async () => {
     const { db, transaction } = setup();
     await transaction(async (tx) => {
