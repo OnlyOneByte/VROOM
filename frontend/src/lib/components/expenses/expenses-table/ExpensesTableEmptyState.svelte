@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { DollarSign, Search } from '@lucide/svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import {
 		Empty,
@@ -39,17 +40,17 @@
 			{/if}
 		</EmptyMedia>
 		<EmptyTitle>
-			{hasActiveFilters ? 'No matching expenses' : emptyTitle}
+			{hasActiveFilters ? m.exp_no_matching() : emptyTitle}
 		</EmptyTitle>
 		<EmptyDescription>
 			{hasActiveFilters
-				? "Try adjusting your search or filters to find what you're looking for."
+				? m.exp_no_matching_body()
 				: emptyDescription}
 		</EmptyDescription>
 	</EmptyHeader>
 	<EmptyContent>
 		{#if hasActiveFilters && onClearFilters}
-			<Button onclick={onClearFilters} variant="outline">Clear filters</Button>
+			<Button onclick={onClearFilters} variant="outline">{m.exp_clear_filters()}</Button>
 		{:else}
 			<Button href={emptyActionHref} class="inline-flex items-center gap-2">
 				{emptyActionLabel}

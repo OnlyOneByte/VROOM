@@ -2,8 +2,9 @@ import { categoryShortLabel } from '#lib/constants/expense-categories.ts';
 import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 import type { Expense, Vehicle, VehicleType } from '#lib/types/index.ts';
+import { m } from '#lib/paraglide/messages.js';
 
-export const DELETE_TITLE = 'Delete expense?';
+export const deleteTitle = (): string => m.exp_delete_title();
 
 export function expenseName(
 	expense: Pick<Expense, 'description' | 'category'>,
@@ -17,15 +18,22 @@ export function deleteDescription(
 	vehicle: Vehicle | null | undefined,
 	kind: 'single' | 'split' | 'insurance' = 'single'
 ): string {
-	const owner = vehicle && kind === 'single' ? ` for ${getVehicleDisplayName(vehicle)}` : '';
 	const day = formatDate(new Date(expense.date));
 	const amount = kind === 'single' ? expense.amount : (expense.groupTotal ?? expense.amount);
-	const lead = `“${expenseName(expense, vehicle?.vehicleType)}”${owner}, ${formatCurrency(amount, expense.currency)} on ${day}.`;
+	const parts = {
+		name: expenseName(expense, vehicle?.vehicleType),
+		amount: formatCurrency(amount, expense.currency),
+		date: day
+	};
+	const lead =
+		vehicle && kind === 'single'
+			? m.exp_delete_lead_vehicle({ ...parts, vehicle: getVehicleDisplayName(vehicle) })
+			: m.exp_delete_lead(parts);
 	const scope =
 		kind === 'insurance'
-			? ' This deletes the whole insurance group and every expense in it.'
+			? m.exp_delete_insurance()
 			: kind === 'split'
-				? " It's a split expense, so every vehicle's share is deleted."
+				? m.exp_delete_split()
 				: '';
-	return `${lead}${scope} Its photos and receipts go too. You can undo it for 8 seconds.`;
+	return [lead, scope, m.exp_delete_tail()].filter(Boolean).join(' ');
 }

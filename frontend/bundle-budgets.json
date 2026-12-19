@@ -15,7 +15,7 @@
 		"/auth": 122,
 		"/dashboard": 156,
 		"/dev/gallery": 331,
-		"/expenses": 194,
+		"/expenses": 197,
 		"/expenses/new": 211,
 		"/expenses/[id]/edit": 211,
 		"/insurance": 128,

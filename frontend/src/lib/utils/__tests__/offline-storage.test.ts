@@ -479,9 +479,11 @@ describe('Offline Storage', () => {
 				`${process.cwd()}/src/lib/components/expenses/OfflineExpenseCards.svelte`,
 				'utf8'
 			);
-			const start = src.indexOf('Needs attention ({needsAttentionExpenses.length})');
-			expect(start, 'the Needs-attention section exists').toBeGreaterThan(-1);
-			const descSlice = src.slice(start, start + 400);
+			expect(src, 'the Needs-attention card shows the description').toContain(
+				'{m.exp_needs_attention_body()}'
+			);
+			const messages = JSON.parse(readFileSync(`${process.cwd()}/messages/en.json`, 'utf8'));
+			const descSlice: string = messages.exp_needs_attention_body;
 			expect(descSlice).toMatch(/volume/i);
 			expect(descSlice).toMatch(/charge/i);
 			expect(descSlice).toMatch(/mileage/i);

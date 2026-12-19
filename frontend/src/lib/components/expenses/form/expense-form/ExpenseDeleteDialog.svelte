@@ -1,7 +1,7 @@
 <script lang="ts">
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import type { Expense, Vehicle } from '#lib/types/index.ts';
-	import { DELETE_TITLE, deleteDescription } from '../../expense-delete-copy';
+	import { deleteDescription, deleteTitle } from '../../expense-delete-copy';
 
 	interface Props {
 		open: boolean;
@@ -30,7 +30,7 @@
 
 <ConfirmDialog
 	bind:open
-	title={DELETE_TITLE}
+	title={deleteTitle()}
 	description={originalExpense ? deleteDescription(originalExpense, vehicle, kind) : ''}
 	{onConfirm}
 />

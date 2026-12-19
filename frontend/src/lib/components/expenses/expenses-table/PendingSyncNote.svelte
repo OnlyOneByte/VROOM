@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import { m } from '#lib/paraglide/messages.js';
 	import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 	import {
 		clearSaveFailure,
@@ -33,38 +34,38 @@
 		class="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"
 		data-testid="pending-sync-note"
 	>
-		Unsynced
+		{m.exp_sync_unsynced()}
 	</span>
 {:else if pending.kind === 'delete'}
 	<div class="flex flex-wrap items-center gap-2 whitespace-normal" data-testid="delete-failed-note">
-		<span class="text-xs text-destructive">Not deleted: {pending.error}</span>
+		<span class="text-xs text-destructive">{m.exp_not_deleted({ error: pending.error ?? '' })}</span>
 		{#if writable}
 			<Button
 				variant="outline"
 				size="sm"
 				class="h-7"
-				aria-label="Retry deleting {label}"
+				aria-label={m.exp_retry_deleting_label({ label })}
 				onclick={event => {
 					event.stopPropagation();
 					const { changeId } = pending;
-					if (changeId) withSyncManager(m => m.retryEntry(changeId));
+					if (changeId) withSyncManager(manager => manager.retryEntry(changeId));
 					else retryDelete(deleteKey);
 				}}
 			>
-				Retry
+				{m.common_retry()}
 			</Button>
 			{#if pending.changeId}
 				<Button
 					variant="ghost"
 					size="sm"
 					class="h-7"
-					aria-label="Keep expense {label} and drop the offline delete"
+					aria-label={m.exp_keep_label({ label })}
 					onclick={event => {
 						event.stopPropagation();
 						confirmKeep = true;
 					}}
 				>
-					Keep expense
+					{m.exp_keep()}
 				</Button>
 			{/if}
 		{/if}
@@ -72,9 +73,9 @@
 	{#if pending.changeId}
 		<ConfirmDialog
 			bind:open={confirmKeep}
-			title="Keep this expense?"
-			description="{label} stays as it is. The delete you made offline is dropped from this device and won't be sent again."
-			confirmLabel="Keep expense"
+			title={m.exp_keep_title()}
+			description={m.exp_keep_body({ label })}
+			confirmLabel={m.exp_keep()}
 			destructive={false}
 			onConfirm={() => {
 				const changeId = pending.changeId;
@@ -92,54 +93,54 @@
 				variant="outline"
 				size="sm"
 				class="h-7"
-				aria-label="Apply my changes to {label}"
+				aria-label={m.exp_apply_label({ label })}
 				onclick={event => {
 					event.stopPropagation();
 					applyMyChanges(entryId);
 				}}
 			>
-				Apply my changes
+				{m.exp_apply()}
 			</Button>
 		{/if}
 		<Button
 			variant="ghost"
 			size="sm"
 			class="h-7"
-			aria-label="Reload {label} without my changes"
+			aria-label={m.exp_reload_label({ label })}
 			onclick={event => {
 				event.stopPropagation();
 				void reloadLatest(entryId);
 			}}
 		>
-			Reload
+			{m.exp_reload()}
 		</Button>
 	</div>
 {:else if pending.kind === 'edit'}
 	<div class="flex flex-wrap items-center gap-2 whitespace-normal" data-testid="edit-failed-note">
-		<span class="text-xs text-destructive">Changes not saved: {pending.error}</span>
+		<span class="text-xs text-destructive">{m.exp_changes_not_saved({ error: pending.error ?? '' })}</span>
 		{#if writable}
 			<Button
 				variant="outline"
 				size="sm"
 				class="h-7"
-				aria-label="Retry saving changes to {label}"
+				aria-label={m.exp_retry_changes_label({ label })}
 				onclick={event => {
 					event.stopPropagation();
 					const { changeId } = pending;
-					if (changeId) withSyncManager(m => m.retryEntry(changeId));
+					if (changeId) withSyncManager(manager => manager.retryEntry(changeId));
 					else retryEdit(entryId);
 				}}
 			>
-				Retry
+				{m.common_retry()}
 			</Button>
 			<Button
 				variant="ghost"
 				size="sm"
 				class="h-7"
-				aria-label="Edit {label}"
+				aria-label={m.exp_edit_label({ label })}
 				href={expenseEditHref(entryId, returnTo)}
 			>
-				Edit
+				{m.exp_edit()}
 			</Button>
 		{/if}
 	</div>
@@ -147,50 +148,50 @@
 	<div class="flex flex-wrap items-center gap-2 whitespace-normal" data-testid="pending-sync-error">
 		<span class="text-xs text-destructive">
 			{pending.reachedServer
-				? `Saved, but the receipt didn't upload: ${photoFailureCause(pending.error ?? '')}`
-				: `Not saved: ${pending.error}`}
+				? m.exp_receipt_not_uploaded({ cause: photoFailureCause(pending.error ?? '') })
+				: m.exp_not_saved_error({ error: pending.error ?? '' })}
 		</span>
 		<Button
 			variant="outline"
 			size="sm"
 			class="h-7"
 			aria-label={pending.reachedServer
-				? `Retry uploading the receipt for ${label}`
-				: `Retry saving ${label}`}
-			onclick={() => withSyncManager(m => m.retryEntry(entryId))}
+				? m.exp_retry_receipt_label({ label })
+				: m.exp_retry_saving_label({ label })}
+			onclick={() => withSyncManager(manager => manager.retryEntry(entryId))}
 		>
-			Retry
+			{m.common_retry()}
 		</Button>
 		{#if pending.editable}
 			<Button
 				variant="ghost"
 				size="sm"
 				class="h-7"
-				aria-label="Edit {label}"
+				aria-label={m.exp_edit_label({ label })}
 				href={queuedEditHref(entryId, returnTo)}
 			>
-				Edit
+				{m.exp_edit()}
 			</Button>
 		{/if}
 		<Button
 			variant="ghost"
 			size="sm"
 			class="h-7 text-destructive hover:text-destructive"
-			aria-label="Discard {label}"
+			aria-label={m.exp_discard_label({ label })}
 			onclick={() => (confirmDiscard = true)}
 		>
-			Discard
+			{m.exp_discard()}
 		</Button>
 	</div>
 	<ConfirmDialog
 		bind:open={confirmDiscard}
 		title={pending.reachedServer
-			? "Discard the photos that didn't upload?"
-			: 'Discard this unsynced expense?'}
+			? m.exp_discard_photos_title()
+			: m.exp_discard_unsynced_title()}
 		description={pending.reachedServer
-			? `${label} reached the server and stays there. Discarding removes the photos that didn't upload, which are only on this device.`
-			: `${label} was never synced to the server. Discarding it deletes it and any photos attached to it from this device for good.`}
-		confirmLabel={pending.reachedServer ? 'Discard photos' : 'Discard'}
+			? m.exp_discard_photos_body({ label })
+			: m.exp_discard_unsynced_body({ label })}
+		confirmLabel={pending.reachedServer ? m.exp_discard_photos() : m.exp_discard()}
 		onConfirm={() => {
 			removeOfflineExpense(entryId);
 			clearSaveFailure(entryId);
