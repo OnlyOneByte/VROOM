@@ -28,6 +28,10 @@
       "issue": "#3318",
       "postgres": 5
     },
+    "POST /api/v1/expenses/import": {
+      "issue": "#3328",
+      "postgres": 6
+    },
     "POST /api/v1/insurance": {
       "issue": "#3317",
       "postgres": 21
