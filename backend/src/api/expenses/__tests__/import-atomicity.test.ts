@@ -5,6 +5,7 @@ import { traceStatements } from '../../../db/statement-count';
 import { ConflictError } from '../../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { buildImportPlan } from '../import-csv';
 import { IMPORT_ROWS_PER_INSERT, IMPORT_UPGRADES_PER_UPDATE } from '../repository';
 
 type ImportRows = Parameters<AppContext['repos']['expenses']['importExpenses']>[0];
@@ -28,6 +29,13 @@ async function clientIds(): Promise<string[]> {
     'SELECT client_id FROM expenses ORDER BY client_id'
   );
   return rows.map((row) => row.client_id);
+}
+
+async function updatedAts(): Promise<string[]> {
+  const rows = await ctx.sql.all<{ updated_at: unknown }>(
+    'SELECT updated_at FROM expenses ORDER BY client_id'
+  );
+  return rows.map((row) => String(row.updated_at));
 }
 
 function rowsFor(vehicleId: string, count: number, prefix = 'row'): ImportRows {
@@ -79,7 +87,7 @@ describe('importExpenses atomicity', () => {
     expect(await expenseCount()).toBe(0);
   });
 
-  test('a later batch failure also undoes the legacy-key upgrades', async () => {
+  test('an insert failure after the upgrades undoes the legacy-key upgrades', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     await repos().expenses.importExpenses(rowsFor(vehicleId, 3, 'legacy'), ctx.user.id, USD);
     const upgrades = rowsFor(vehicleId, 3, 'current').map((row, i) => ({
@@ -87,11 +95,13 @@ describe('importExpenses atomicity', () => {
       legacyClientId: `legacy-${i}`,
     }));
     const fresh = poisoned(rowsFor(vehicleId, IMPORT_ROWS_PER_INSERT + 5, 'fresh'), 2);
+    const before = await updatedAts();
 
     const error = await importFails([...upgrades, ...fresh] as ImportRows);
 
     expect(error).not.toBeNull();
     expect(await clientIds()).toEqual(['legacy-0', 'legacy-1', 'legacy-2']);
+    expect(await updatedAts()).toEqual(before);
   });
 
   test('a clientId repeated WITHIN one file is counted as a duplicate, not inserted twice', async () => {
@@ -180,6 +190,51 @@ describe('importExpenses batching', () => {
     expect(ids).toHaveLength(count);
     expect(ids.every((id) => id.startsWith('current-'))).toBe(true);
   }, 60_000);
+
+  for (const storedOrder of [
+    ['k0', 'k1'],
+    ['k1', 'k0'],
+  ]) {
+    test(`an upgrade that takes a key another upgrade frees still lands (stored ${storedOrder})`, async () => {
+      const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+      const [a, b] = rowsFor(vehicleId, 2) as [ImportRows[number], ImportRows[number]];
+      for (const key of storedOrder) {
+        const row = { ...(key === 'k0' ? a : b), clientId: key };
+        await repos().expenses.importExpenses([row] as ImportRows, ctx.user.id, USD);
+      }
+      const chained = [
+        { ...a, clientId: 'w0', legacyClientId: 'k0' },
+        { ...b, clientId: 'k0', legacyClientId: 'k1' },
+      ] as ImportRows;
+
+      const result = await repos().expenses.importExpenses(chained, ctx.user.id, USD);
+
+      expect(result).toEqual({ imported: 0, duplicates: 2 });
+      expect(await clientIds()).toEqual(['k0', 'w0']);
+    });
+  }
+
+  test('re-imports a wall-clock and offset pair stored under their legacy keys', async () => {
+    const fields = { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily' };
+    const car = { ...fields, id: await seedVehicle(ctx, fields) };
+    const csv = [
+      'date,vehicle,category,amount',
+      '2024-03-15,Daily,misc,12.50',
+      '2024-03-15T16:00:00Z,Daily,misc,12.50',
+    ].join('\n');
+    const timeZone = 'America/New_York';
+    for (const row of buildImportPlan(csv, [car], new Map(), timeZone).rows) {
+      const stored = { ...row.expense, clientId: row.legacyClientId ?? row.expense?.clientId };
+      await repos().expenses.importExpenses([stored] as ImportRows, ctx.user.id, USD);
+    }
+
+    const res = await ctx.authed('POST', '/api/v1/expenses/import', { csv, timeZone });
+    const body = (await res.json()) as { data: { imported: number; duplicates: number } };
+
+    expect(res.status).toBe(200);
+    expect(body.data).toMatchObject({ imported: 0, duplicates: 2 });
+    expect(await expenseCount()).toBe(2);
+  });
 
   test('a single batch needs only the key read and the insert', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
