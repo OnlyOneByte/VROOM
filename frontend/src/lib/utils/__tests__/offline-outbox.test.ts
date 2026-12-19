@@ -74,18 +74,18 @@ afterEach(() => {
 });
 
 describe('the offline outbox in IndexedDB', () => {
-	it('moves the owner queue and the unscoped queue out of localStorage once', async () => {
+	it("moves the owner's localStorage queue into the outbox once and clears the unscoped one", async () => {
 		ls.setItem(scoped('alice'), JSON.stringify([row('a1'), row('shared')]));
 		ls.setItem(UNSCOPED, JSON.stringify([row('shared', { amount: 99 }), row('guest')]));
 
 		const { storage, queue } = await signIn('alice');
 
-		expect(ids(queue.current)).toEqual(['a1', 'shared', 'guest']);
+		expect(ids(queue.current)).toEqual(['a1', 'shared']);
 		expect(queue.current.find(entry => entry.id === 'shared')?.amount).toBe(12);
-		expect(ids(await storedOutbox('alice'))).toEqual(['a1', 'shared', 'guest']);
+		expect(ids(await storedOutbox('alice'))).toEqual(['a1', 'shared']);
 		expect(ls.getItem(scoped('alice'))).toBeNull();
 		expect(ls.getItem(UNSCOPED)).toBeNull();
-		expect(ids(storage.getPendingExpenses())).toEqual(['a1', 'shared', 'guest']);
+		expect(ids(storage.getPendingExpenses())).toEqual(['a1', 'shared']);
 	});
 
 	it('a tab closed after the copy but before localStorage was cleared loses and repeats nothing', async () => {

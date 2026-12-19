@@ -72,14 +72,15 @@
 		}
 	}
 
-	let settingsLoaded = $state(false);
+	let settingsLoadedFor = $state<string | null>(null);
 	let recurringTriggeredFor = $state<string | null>(null);
 
 	async function loadUserSettings() {
-		if (settingsLoaded) return;
+		const userId = authState.user?.id ?? null;
+		if (!userId || settingsLoadedFor === userId) return;
 		try {
 			await settingsStore.load();
-			settingsLoaded = true;
+			if (authState.user?.id === userId) settingsLoadedFor = userId;
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Failed to load settings:', error);
 		}
@@ -313,94 +314,96 @@
 	{@html webManifestLink}
 </svelte:head>
 
-{#if showSplash}
-	<div class="min-h-screen bg-background flex items-center justify-center">
-		<div class="text-center">
-			<BrandMark class="h-14 w-14 mx-auto mb-4" />
-			<LoaderCircle class="h-8 w-8 animate-spin text-primary mx-auto mb-4" />
-			<p class="text-muted-foreground">Loading VROOM...</p>
+{#key authState.accountKey}
+	{#if showSplash}
+		<div class="min-h-screen bg-background flex items-center justify-center">
+			<div class="text-center">
+				<BrandMark class="h-14 w-14 mx-auto mb-4" />
+				<LoaderCircle class="h-8 w-8 animate-spin text-primary mx-auto mb-4" />
+				<p class="text-muted-foreground">Loading VROOM...</p>
+			</div>
 		</div>
-	</div>
-{:else if isPending && !isPublicRoute(currentPath)}
-	<main class="min-h-screen bg-background">
-		{#await import('#lib/components/layout/AccountPending.svelte')}
-			<div class="flex min-h-screen items-center justify-center" aria-busy="true" role="status">
-				<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" aria-hidden="true" />
-				<span class="sr-only">Loading</span>
-			</div>
-		{:then { default: AccountPending }}
-			<AccountPending />
-		{:catch}
-			<div class="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 p-4">
-				<LoadErrorCard
-					title="Couldn't load this page"
-					message="Your account is waiting for an admin to approve it. Check your connection, then reload the page."
-					onRetry={() => location.reload()}
-				/>
-				<Button
-					variant="ghost"
-					class="h-10 self-center"
-					disabled={signingOutWaiting}
-					onclick={() => void signOutWaiting()}
-				>
-					{#if signingOutWaiting}
-						<LoaderCircle class="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-					{/if}
-					Sign out
-				</Button>
-			</div>
-		{/await}
-	</main>
-{:else if isAuthPage || isHomePage || isSetupPage}
-	<main class="min-h-screen bg-background">
-		{@render children?.()}
-	</main>
-{:else if showNavigation}
-	<div class="min-h-screen bg-background">
-		<a
-			href="#main"
-			onclick={skipToContent}
-			class="sr-only rounded-md border bg-background text-sm font-medium text-foreground shadow-md outline-none focus-visible:not-sr-only focus-visible:px-4 focus-visible:py-2 focus-visible:fixed focus-visible:left-4 focus-visible:top-4 focus-visible:z-[100] focus-visible:ring-[3px] focus-visible:ring-ring"
-		>
-			Skip to content
-		</a>
-		<Navigation />
-		{#if authStore.user?.demo}
-			{#await import('#lib/components/layout/DemoBanner.svelte') then { default: DemoBanner }}
-				<DemoBanner />
-			{:catch}{/await}
-		{/if}
-
-		<main
-			bind:this={mainEl}
-			id="main"
-			tabindex="-1"
-			class={cn(
-				'outline-none',
-				!isFormRoute(currentPath) &&
-					'pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-0 short:pb-0',
-				tripBannerShown && 'max-lg:pb-[calc(12rem+env(safe-area-inset-bottom))] short:pb-0'
-			)}
-		>
-			<div class="px-4 sm:px-6 lg:px-10 py-6">
-				{#if ActiveTripHost && authState.user && !authState.user.demo}
-					<div class="mx-auto max-w-5xl">
-						<ActiveTripHost
-							owner={authState.user.id}
-							formRoute={isFormRoute(currentPath)}
-							onShown={shown => (tripBannerShown = shown)}
-						/>
-					</div>
-				{/if}
-				{@render children?.()}
-			</div>
+	{:else if isPending && !isPublicRoute(currentPath)}
+		<main class="min-h-screen bg-background">
+			{#await import('#lib/components/layout/AccountPending.svelte')}
+				<div class="flex min-h-screen items-center justify-center" aria-busy="true" role="status">
+					<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" aria-hidden="true" />
+					<span class="sr-only">Loading</span>
+				</div>
+			{:then { default: AccountPending }}
+				<AccountPending />
+			{:catch}
+				<div class="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 p-4">
+					<LoadErrorCard
+						title="Couldn't load this page"
+						message="Your account is waiting for an admin to approve it. Check your connection, then reload the page."
+						onRetry={() => location.reload()}
+					/>
+					<Button
+						variant="ghost"
+						class="h-10 self-center"
+						disabled={signingOutWaiting}
+						onclick={() => void signOutWaiting()}
+					>
+						{#if signingOutWaiting}
+							<LoaderCircle class="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+						{/if}
+						Sign out
+					</Button>
+				</div>
+			{/await}
 		</main>
-	</div>
-{:else}
-	<main class="min-h-screen bg-background">
-		{@render children?.()}
-	</main>
-{/if}
+	{:else if isAuthPage || isHomePage || isSetupPage}
+		<main class="min-h-screen bg-background">
+			{@render children?.()}
+		</main>
+	{:else if showNavigation}
+		<div class="min-h-screen bg-background">
+			<a
+				href="#main"
+				onclick={skipToContent}
+				class="sr-only rounded-md border bg-background text-sm font-medium text-foreground shadow-md outline-none focus-visible:not-sr-only focus-visible:px-4 focus-visible:py-2 focus-visible:fixed focus-visible:left-4 focus-visible:top-4 focus-visible:z-[100] focus-visible:ring-[3px] focus-visible:ring-ring"
+			>
+				Skip to content
+			</a>
+			<Navigation />
+			{#if authStore.user?.demo}
+				{#await import('#lib/components/layout/DemoBanner.svelte') then { default: DemoBanner }}
+					<DemoBanner />
+				{:catch}{/await}
+			{/if}
+
+			<main
+				bind:this={mainEl}
+				id="main"
+				tabindex="-1"
+				class={cn(
+					'outline-none',
+					!isFormRoute(currentPath) &&
+						'pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-0 short:pb-0',
+					tripBannerShown && 'max-lg:pb-[calc(12rem+env(safe-area-inset-bottom))] short:pb-0'
+				)}
+			>
+				<div class="px-4 sm:px-6 lg:px-10 py-6">
+					{#if ActiveTripHost && authState.user && !authState.user.demo}
+						<div class="mx-auto max-w-5xl">
+							<ActiveTripHost
+								owner={authState.user.id}
+								formRoute={isFormRoute(currentPath)}
+								onShown={shown => (tripBannerShown = shown)}
+							/>
+						</div>
+					{/if}
+					{@render children?.()}
+				</div>
+			</main>
+		</div>
+	{:else}
+		<main class="min-h-screen bg-background">
+			{@render children?.()}
+		</main>
+	{/if}
+{/key}
 
 {#if !showNavigation}
 	<OfflineIndicator />

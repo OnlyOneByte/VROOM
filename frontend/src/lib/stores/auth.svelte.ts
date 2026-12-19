@@ -1,18 +1,21 @@
 import type { User } from '../types/index.js';
 import { apiClient, getApiBaseUrl, setReadCacheOwner } from '#lib/services/api-client.ts';
 import { ApiError, extractErrorMessage } from '#lib/utils/error-handling.ts';
-import { clearOfflineCaches, setOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
+import {
+	clearOfflineCaches,
+	forgetTabDrafts,
+	setOfflineQueueOwner
+} from '#lib/utils/offline-owner.ts';
+import { cachedReads } from '#lib/stores/offline.svelte.ts';
 import { forgetRecentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { forgetSeenExpenses } from '#lib/utils/sync/queued-changes.ts';
 import { isInstalledApp } from '#lib/utils/pwa.ts';
 import { browser } from '$app/env';
 import { appStore } from '#lib/stores/app.svelte.ts';
 
-const signOutHooks: Array<() => void> = [];
+import { runSignOutHooks } from '#lib/stores/sign-out-hooks.ts';
 
-export function onSignOut(hook: () => void): void {
-	signOutHooks.push(hook);
-}
+export { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 
 const LAST_USER_KEY = 'vroom_last_user';
 
@@ -82,9 +85,13 @@ function createAuthStore() {
 	let token = $state<string | null>(null);
 	let sessionUnverified = $state(false);
 	let recheckingSession = $state(false);
+	let accountKey = $state(0);
 
 	function signIn(nextUser: User): void {
-		if (user && user.id !== nextUser.id) signOut();
+		if (user && user.id !== nextUser.id) {
+			signOut();
+			accountKey++;
+		}
 		user = nextUser;
 		isAuthenticated = true;
 		isLoading = false;
@@ -108,13 +115,9 @@ function createAuthStore() {
 		setReadCacheOwner(null);
 		forgetRecentlySynced();
 		forgetSeenExpenses();
-		for (const hook of signOutHooks) {
-			try {
-				hook();
-			} catch (hookError) {
-				console.error(hookError);
-			}
-		}
+		forgetTabDrafts();
+		cachedReads.reset();
+		runSignOutHooks();
 	}
 
 	return {
@@ -138,6 +141,9 @@ function createAuthStore() {
 		},
 		get recheckingSession() {
 			return recheckingSession;
+		},
+		get accountKey() {
+			return accountKey;
 		},
 
 		remembersUser() {
@@ -181,6 +187,7 @@ function createAuthStore() {
 			if (!user) {
 				user = fromCache ? lastKnownUser() : null;
 				setReadCacheOwner(user?.id ?? null, false);
+				if (user) setOfflineQueueOwner(user.id);
 				isAuthenticated = user !== null;
 				isLoading = user === null;
 			}

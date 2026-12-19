@@ -56,8 +56,6 @@ describe('the offline queue is loaded only once the signed-in user is known', ()
 
 		authStore.setUser(alice);
 
-		await vi.waitFor(() =>
-			expect(offlineExpenseQueue.current.map(e => e.id).sort()).toEqual(['alice-1', 'shared-1'])
-		);
+		await vi.waitFor(() => expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['alice-1']));
 	});
 });

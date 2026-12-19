@@ -217,6 +217,7 @@ function followOwner(userId: string | null): void {
 	if (userId === queueOwner) return;
 	queueOwner = userId;
 	outboxOwner = null;
+	if (userId) discardUnscopedQueue();
 	if (userId && browser && hasOutboxDb()) {
 		outboxBroken = false;
 		publishQueue([]);
@@ -224,7 +225,6 @@ function followOwner(userId: string | null): void {
 		return;
 	}
 	queueReady = Promise.resolve();
-	if (userId) adoptUnscopedQueue();
 	publishQueue(loadEntries());
 	notifyQueueLoaded();
 }
@@ -290,7 +290,6 @@ async function loadOutbox(owner: string): Promise<void> {
 		outboxOwner = owner;
 		publishQueue(loaded);
 	} else {
-		adoptUnscopedQueue();
 		publishQueue(loadEntries());
 	}
 	notifyQueueLoaded();
@@ -314,39 +313,31 @@ function readLocalQueue(key: string): OutboxEntry[] | null {
 }
 
 async function moveLocalQueueToOutbox(owner: string): Promise<OutboxEntry[]> {
-	const sources = [queueStorageKey(owner), OFFLINE_STORAGE_KEY].map(key => ({
-		key,
-		raw: localStorage.getItem(key),
-		rows: readLocalQueue(key)
-	}));
-	const legacy = sources.flatMap(source => source.rows ?? []);
+	const key = queueStorageKey(owner);
+	const raw = localStorage.getItem(key);
+	const legacy = readLocalQueue(key);
 	const stored = await updateOutbox(owner, rows => {
-		if (legacy.length === 0) return null;
+		if (!legacy?.length) return null;
 		const ids = new Set(rows.map(row => row.id));
 		const added = legacy.filter(row => !ids.has(row.id) && ids.add(row.id));
 		return [...rows, ...added].map(normalizeEntry);
 	});
-	for (const source of sources) {
-		if (source.rows && localStorage.getItem(source.key) === source.raw) {
-			localStorage.removeItem(source.key);
-		}
-	}
+	if (legacy && localStorage.getItem(key) === raw) localStorage.removeItem(key);
 	return stored.map(normalizeEntry);
 }
 
-function adoptUnscopedQueue(): void {
+function discardUnscopedQueue(): void {
 	if (!browser) return;
 	try {
 		const unscoped = localStorage.getItem(OFFLINE_STORAGE_KEY);
 		if (!unscoped) return;
-		const adopted: OutboxEntry[] = JSON.parse(unscoped);
-		const owned = loadEntries();
-		const ownedIds = new Set(owned.map(expense => expense.id));
-		const merged = [...owned, ...adopted.filter(expense => !ownedIds.has(expense.id))];
-		localStorage.setItem(queueStorageKey(), JSON.stringify(merged));
 		localStorage.removeItem(OFFLINE_STORAGE_KEY);
+		for (const entry of parseQueue(unscoped) ?? []) {
+			const clientId = createClientId(entry);
+			if (clientId) void deletePendingPhotos(clientId).catch(() => undefined);
+		}
 	} catch (error) {
-		if (import.meta.env.DEV) console.error('Failed to adopt the unscoped offline queue:', error);
+		if (import.meta.env.DEV) console.error('Failed to clear the unscoped offline queue:', error);
 	}
 }
 
