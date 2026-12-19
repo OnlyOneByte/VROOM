@@ -1,7 +1,13 @@
 import { and, eq, getTableColumns, inArray, type SQL, sql, type Table } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { insertSelectFields, jsonAddMissingEntries, jsonMergePatch } from '../../db/dialect';
+import {
+  insertSelectFields,
+  jsonAddMissingEntries,
+  jsonMergePatch,
+  rawAll,
+} from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
+import { ownerCurrency, rowLock } from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import {
   expenses,
@@ -28,7 +34,7 @@ import { type BackupTables, MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../sy
 export const DEFAULT_CURRENCY = 'USD';
 
 export function ownerCurrencyIs(ownerId: string, currency: string): SQL {
-  return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${ownerId}), ${DEFAULT_CURRENCY}) = ${currency}`;
+  return sql`${ownerCurrency(ownerId, DEFAULT_CURRENCY)} = ${currency}`;
 }
 
 export async function insertIfCurrency<R>(
@@ -78,9 +84,17 @@ export class PreferencesRepository {
     return minorUnitScale(prefs?.currencyUnit ?? DEFAULT_CURRENCY);
   }
 
+  async lockedMoneyScale(userId: string): Promise<number> {
+    const [row] = await rawAll<{ currency: string }>(
+      this.db,
+      sql`select ${ownerCurrency(userId, DEFAULT_CURRENCY)} as currency`
+    );
+    return minorUnitScale(row?.currency ?? DEFAULT_CURRENCY);
+  }
+
   writeAtScale<T>(userId: string, scale: number, write: () => Promise<T>): Promise<T> {
     return this.db.transaction(async () => {
-      if ((await this.moneyScale(userId)) !== scale) {
+      if ((await this.lockedMoneyScale(userId)) !== scale) {
         throw new ConflictError(
           'The currency changed while this was being saved. Reload and try again'
         );
@@ -94,7 +108,7 @@ export class PreferencesRepository {
     write: (scale: number) => Promise<T>
   ): Promise<{ result: T; scale: number }> {
     return this.db.transaction(async () => {
-      const scale = await this.moneyScale(userId);
+      const scale = await this.lockedMoneyScale(userId);
       return { result: await write(scale), scale };
     });
   }
@@ -314,11 +328,10 @@ export function updatePreferencesWithCurrency(
   updates: Partial<NewUserPreferences> & { currencyUnit: string }
 ): Promise<UserPreferences> {
   return db.transaction(async (tx) => {
-    const current = await tx
-      .select({ currency: userPreferences.currencyUnit })
-      .from(userPreferences)
-      .where(eq(userPreferences.userId, userId))
-      .then(firstRow);
+    const [current] = await rawAll<{ currency: string }>(
+      tx,
+      sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`
+    );
     const from = minorUnitScale(current?.currency ?? DEFAULT_CURRENCY);
     const to = minorUnitScale(updates.currencyUnit);
     if (from !== to) await rescaleOwnedMoney(tx, userId, from, to);

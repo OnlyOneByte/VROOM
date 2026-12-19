@@ -4,7 +4,7 @@ import { expenses } from '../../../db/schema';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import RAW_CASES from '../../../test-helpers/odometer-parity-cases.json';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { assertOdometerInOrder } from '../repository';
+import { assertOdometerInOrderLocked } from '../repository';
 
 const midday = (day: string) => new Date(`${day}T12:00:00.000Z`);
 
@@ -30,7 +30,7 @@ afterEach(() => ctx.close());
 
 async function verdict(mileage: number, day: string) {
   try {
-    await assertOdometerInOrder(appContext().asyncDb, {
+    await assertOdometerInOrderLocked(appContext().asyncDb, {
       vehicleId: car,
       mileage,
       date: midday(day),
