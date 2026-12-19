@@ -21,11 +21,9 @@
 		Ellipsis,
 		ChevronDown,
 		ChevronRight,
-		Plus,
-		Download
+		Plus
 	} from '@lucide/svelte';
-	import { isInstalledApp, promptInstall, pwaInstallState } from '#lib/utils/pwa.ts';
-	import { gotoDynamic } from '#lib/utils/navigation.ts';
+	import { isInstalledApp, pwaInstallState } from '#lib/utils/pwa.ts';
 	import OfflineIndicator from '../sync/OfflineIndicator.svelte';
 	import { syncState, onlineStatus, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 	import { providerNeedsAttention, syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
@@ -86,14 +84,7 @@
 		prefetchOverlays();
 	}
 
-	async function installApp() {
-		moreOpen = false;
-		if (pwaInstallState.canInstall) {
-			if (await promptInstall()) appInstalled = true;
-			return;
-		}
-		await gotoDynamic(`${routes.settingsConnections}#install`);
-	}
+	const markInstalled = () => (appInstalled = true);
 
 	let syncStatusModule: Promise<typeof import('../sync/SyncStatusInline.svelte')> | undefined;
 
@@ -315,7 +306,7 @@
 					<ChevronDown class="h-4 w-4" aria-hidden="true" />
 				</button>
 				{#if overlays}
-					{#await overlays then { NavPopover, SignOutButton }}
+					{#await overlays then { NavPopover, SignOutButton, InstallAppButton }}
 						<NavPopover bind:open={moreOpen} trigger={moreTrigger} title="More" class={panelClass}>
 							<ul class="space-y-0.5">
 								{#each more as item (item.href)}
@@ -340,14 +331,7 @@
 								{/each}
 								{#if !appInstalled}
 									<li>
-										<button
-											type="button"
-											class="flex w-full items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-sunk hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-											onclick={installApp}
-										>
-											<Download class="h-5 w-5" aria-hidden="true" />
-											Install app
-										</button>
+										<InstallAppButton onclose={closeMenu} oninstalled={markInstalled} />
 									</li>
 								{/if}
 							</ul>
@@ -457,7 +441,7 @@
 	{/if}
 
 	{#if overlays}
-		{#await overlays then { NavSheet, SignOutButton }}
+		{#await overlays then { NavSheet, SignOutButton, InstallAppButton }}
 			<NavSheet bind:open={moreOpen}>
 				<ul class="overflow-y-auto">
 					{#each sheetItems as item (item.href)}
@@ -477,15 +461,7 @@
 					{/each}
 					{#if !appInstalled}
 						<li class="border-b border-border">
-							<button
-								type="button"
-								class="flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-left text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-								onclick={installApp}
-							>
-								<Download class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-								<span class="flex-1">Install app</span>
-								<ChevronRight class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-							</button>
+							<InstallAppButton sheet onclose={closeMenu} oninstalled={markInstalled} />
 						</li>
 					{/if}
 					<li>
