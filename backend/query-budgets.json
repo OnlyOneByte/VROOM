@@ -62,7 +62,7 @@
     "POST /api/v1/transfers": { "sqlite": 6, "postgres": 3, "detached": 4 },
     "DELETE /api/v1/transfers/:id": { "sqlite": 5, "postgres": 2, "detached": 4 },
     "POST /api/v1/transfers/:id/decline": { "sqlite": 5, "postgres": 2, "detached": 4 },
-    "POST /api/v1/transfers/:id/accept": { "sqlite": 21, "postgres": 3, "detached": 5 },
+    "POST /api/v1/transfers/:id/accept": { "sqlite": 27, "postgres": 3, "detached": 5 },
     "POST /api/v1/sync": { "sqlite": 3, "postgres": 3, "detached": 3 },
     "PUT /api/v1/vehicles/:id/archive": { "sqlite": 2, "postgres": 2, "detached": 3 },
     "DELETE /api/v1/vehicles/:id/archive": { "sqlite": 3, "postgres": 3, "detached": 3 },

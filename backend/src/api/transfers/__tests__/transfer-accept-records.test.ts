@@ -147,9 +147,9 @@ describe('reminders on the handed-over car', () => {
     expect(
       await rows('SELECT vehicle_id FROM reminder_vehicles WHERE vehicle_id = ?', [car])
     ).toEqual([]);
-    expect(await rows('SELECT source_type, source_id FROM expenses WHERE id = ?', [expense])).toEqual(
-      [{ source_type: null, source_id: null }]
-    );
+    expect(
+      await rows('SELECT source_type, source_id FROM expenses WHERE id = ?', [expense])
+    ).toEqual([{ source_type: null, source_id: null }]);
   });
 
   test('a reminder linked while the offer is being accepted stops the hand-over', async () => {
@@ -200,9 +200,9 @@ describe('insurance on the handed-over car', () => {
   test('the car leaves the policy and its past costs stay behind', async () => {
     const legs = await insured();
     await accepted();
-    expect(await rows("SELECT vehicle_id FROM insurance_term_vehicles WHERE term_id = 'term-1'")).toEqual(
-      [{ vehicle_id: other }]
-    );
+    expect(
+      await rows("SELECT vehicle_id FROM insurance_term_vehicles WHERE term_id = 'term-1'")
+    ).toEqual([{ vehicle_id: other }]);
     expect(await rows("SELECT id FROM insurance_coverages WHERE id = 'cov-1'")).toEqual([]);
     expect(await rows("SELECT vehicle_id FROM insurance_claims WHERE id = 'claim-1'")).toEqual([
       { vehicle_id: null },
@@ -222,10 +222,9 @@ describe('insurance on the handed-over car', () => {
     const legs = await insured();
     await accepted({ copyInsuranceCosts: true });
     expect(
-      await rows(
-        'SELECT user_id, group_id, source_type, source_id FROM expenses WHERE id = ?',
-        [legs.mine]
-      )
+      await rows('SELECT user_id, group_id, source_type, source_id FROM expenses WHERE id = ?', [
+        legs.mine,
+      ])
     ).toEqual([{ user_id: member.id, group_id: null, source_type: null, source_id: null }]);
     await restores(member.id);
   });
