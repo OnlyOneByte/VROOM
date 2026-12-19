@@ -7,11 +7,12 @@ import { logger } from '../../utils/logger';
 import { isValidTimeZone } from '../../utils/time-zone';
 import { withoutIdleTimeout } from '../../utils/timeout';
 import { zValidator } from '../../utils/validation';
+import { serverAi } from '../admin/server-features';
 import { aiFailure, loadAiProvider } from '../providers/ai-failure';
 import type { ChatMessage } from '../providers/domains/llm/llm-provider';
 import { runAssistant } from '../providers/domains/llm/orchestrator';
 import { getLlmProvider } from '../providers/domains/llm/registry';
-import { resolveProvider } from '../providers/resolve';
+import { resolveProvider, serverAiStatusOf } from '../providers/resolve';
 
 const routes = new Hono();
 
@@ -49,7 +50,8 @@ routes.post(
     const user = c.get('user');
     const body = c.req.valid('json');
     const providerRow = await resolveProvider(user.id, 'ai.llm');
-    const provider = await loadAiProvider(() => getLlmProvider(providerRow));
+    const fromServer = providerRow.userId !== user.id;
+    const provider = await loadAiProvider(() => getLlmProvider(providerRow), fromServer);
     const history: ChatMessage[] = (body.history ?? []).map((m) => ({
       role: m.role,
       content: m.content,
@@ -67,9 +69,14 @@ routes.post(
         providerType: providerRow.providerType,
         error: message,
       });
-      throw aiFailure(err, 'The assistant provider could not be reached. Try again.');
+      throw aiFailure(err, 'The assistant provider could not be reached. Try again.', fromServer);
     }
   }
 );
+
+routes.get('/server-ai', authorize(ownAccount), async (c) => {
+  const status = await serverAiStatusOf(c.get('user').id);
+  return c.json({ success: true, data: { ...status, monthlyCap: serverAi().monthlyCap } });
+});
 
 export { routes };

@@ -116,6 +116,7 @@ export const communityReleaseMembers = active(
 export const communityCollector = active(sqlite.communityCollector, pg.communityCollector);
 export const moneyUnitMigrations = active(sqlite.moneyUnitMigrations, pg.moneyUnitMigrations);
 export const serverSettings = active(sqlite.serverSettings, pg.serverSettings);
+export const serverAiUsage = active(sqlite.serverAiUsage, pg.serverAiUsage);
 export const serverInvites = active(sqlite.serverInvites, pg.serverInvites);
 
 export const insuranceTermVehicleSelectionOrder = insuranceTermVehicles.position;

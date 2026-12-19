@@ -64,10 +64,13 @@ beforeEach(async () => {
       },
     ],
   });
-  const body = await json<DataEnvelope<{ id: string; terms: { id: string }[] }>>(res);
+  const body =
+    await json<DataEnvelope<{ id: string; terms: { id: string; startDate: string }[] }>>(res);
   expect(res.status, JSON.stringify(body)).toBe(201);
   policyId = body.data.id;
-  termIds = body.data.terms.map((term) => term.id);
+  termIds = [...body.data.terms]
+    .sort((a, b) => a.startDate.localeCompare(b.startDate))
+    .map((term) => term.id);
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
@@ -191,7 +194,7 @@ describe('insurance in backup format 4.0', () => {
     const result = await restore(zip);
 
     expect(result.imported).toMatchObject({
-      insuranceCoverages: 3,
+      insuranceCoverages: before.coverages.length,
       insurancePolicyDrivers: 1,
       insuranceTermDiscounts: 1,
     });

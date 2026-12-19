@@ -143,6 +143,10 @@ async function syncSettled(): Promise<void> {
 }
 
 export async function undoAdd(added: AddedExpense): Promise<void> {
+	void import('#lib/utils/pwa-invite.ts').then(
+		invite => invite.undoSavedExpense(),
+		() => undefined
+	);
 	try {
 		const remove = (expense: Expense) => scheduleDelete(expense, undefined, added.vehicleType);
 		if (added.created) {

@@ -4,14 +4,18 @@ import {
 	CLOSE_SNOOZE_MS,
 	INVITE_KEY,
 	NOT_NOW_SNOOZE_MS,
+	SAVE_SETTLE_MS,
 	closeInvite,
 	dueInvite,
 	isIOSSafari,
 	readInvite,
+	recordAccountReady,
 	recordInviteAccepted,
 	recordSavedExpense,
 	recordVisit,
-	snoozeInvite
+	settlingFor,
+	snoozeInvite,
+	undoSavedExpense
 } from '../pwa-invite';
 
 const IPHONE_SAFARI =
@@ -26,8 +30,8 @@ function setUserAgent(ua: string) {
 }
 
 function used() {
-	recordSavedExpense();
-	recordSavedExpense();
+	recordSavedExpense(0);
+	recordSavedExpense(0);
 }
 
 beforeEach(() => {
@@ -51,11 +55,33 @@ describe('when the invite becomes due', () => {
 		expect(dueInvite()).toBeNull();
 	});
 
-	test('after the second saved expense', () => {
-		recordSavedExpense();
-		expect(dueInvite()).toBeNull();
-		recordSavedExpense();
-		expect(dueInvite()).toBe('prompt');
+	test('after the second saved expense, once its undo window has passed', () => {
+		const now = 1_000_000;
+		recordSavedExpense(now);
+		expect(dueInvite(now + SAVE_SETTLE_MS)).toBeNull();
+		expect(settlingFor(now)).toBe(0);
+		recordSavedExpense(now);
+		expect(dueInvite(now + 1)).toBeNull();
+		expect(settlingFor(now + 1)).toBe(SAVE_SETTLE_MS - 1);
+		expect(dueInvite(now + SAVE_SETTLE_MS)).toBe('prompt');
+		expect(settlingFor(now + SAVE_SETTLE_MS)).toBe(0);
+	});
+
+	test('the settle wait outlasts the undo toast', async () => {
+		const { UNDO_WINDOW_MS } = await import('../pending-deletes.svelte');
+		expect(SAVE_SETTLE_MS).toBeGreaterThan(UNDO_WINDOW_MS);
+	});
+
+	test('an undone save does not count', () => {
+		const now = 1_000_000;
+		recordSavedExpense(now);
+		recordSavedExpense(now);
+		undoSavedExpense();
+		expect(readInvite().saves).toBe(1);
+		expect(dueInvite(now + SAVE_SETTLE_MS)).toBeNull();
+		undoSavedExpense();
+		undoSavedExpense();
+		expect(readInvite().saves).toBe(0);
 	});
 
 	test('on the third visit, counting each browser session once', () => {
@@ -65,10 +91,23 @@ describe('when the invite becomes due', () => {
 		sessionStorage.clear();
 		recordVisit();
 		sessionStorage.clear();
+		recordAccountReady(true);
 		expect(dueInvite()).toBeNull();
 		recordVisit();
 		expect(readInvite().visits).toBe(3);
 		expect(dueInvite()).toBe('prompt');
+	});
+
+	test('visits alone wait until the account has a car and an expense', () => {
+		for (let visit = 0; visit < 3; visit++) {
+			sessionStorage.clear();
+			recordVisit();
+		}
+		expect(dueInvite()).toBeNull();
+		recordAccountReady(true);
+		expect(dueInvite()).toBe('prompt');
+		recordAccountReady(false);
+		expect(dueInvite()).toBeNull();
 	});
 });
 

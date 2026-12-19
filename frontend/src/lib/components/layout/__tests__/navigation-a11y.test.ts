@@ -167,14 +167,14 @@ describe('More opens a focus-trapping layer that Escape closes', () => {
 	describe('at lg and up', () => {
 		onWideScreen();
 
-		it('at lg and up, a menu of Insurance, Trips, Assistant, Settings, Account and Sign out', async () => {
+		it('at lg and up, a menu of Insurance, Trips, Assistant, Settings, Account, Install app and Sign out', async () => {
 			render(Navigation);
 			const trigger = screen.getByRole('button', { name: 'More' });
 
 			await fireEvent.click(trigger);
 			const menu = await screen.findByRole('dialog', { name: 'More' });
 			expect([...menu.querySelectorAll('a, button')].map(item => item.textContent?.trim())).toEqual(
-				['Insurance', 'Trips', 'Assistant', 'Settings', 'Account', 'Sign out']
+				['Insurance', 'Trips', 'Assistant', 'Settings', 'Account', 'Install app', 'Sign out']
 			);
 			await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
 
@@ -199,6 +199,7 @@ describe('More opens a focus-trapping layer that Escape closes', () => {
 			'Assistant',
 			'Settings',
 			'Account',
+			'Install app',
 			'Sign out'
 		]);
 		await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
