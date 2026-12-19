@@ -13,6 +13,7 @@ import {
   TRANSACTION_CONTROL,
   TransactionRolledBackError,
 } from './async-sqlite';
+import type { TxMode } from './handle';
 import * as schema from './pg/schema';
 import { noteSent, noteSentTogether, noteStatement, tracedStatement } from './statement-count';
 
@@ -61,8 +62,6 @@ export class MultipleStatementsError extends Error {
 function hasSecondStatement(text: string): boolean {
   return /;\s*\S/.test(text.replace(QUOTED_OR_COMMENT, ''));
 }
-
-type Behavior = 'deferred' | 'immediate' | 'exclusive';
 
 interface Scope {
   root: Scope;
@@ -300,7 +299,7 @@ export function openAsyncPostgres(connection: PgConnection) {
 
   async function transaction<T>(
     callback: (tx: Db) => Promise<T>,
-    config: { behavior?: Behavior } = {}
+    config: { mode?: TxMode } = {}
   ): Promise<T> {
     const outer = outside.getStore() ? undefined : scopes.getStore();
     if (outer) {
@@ -315,7 +314,7 @@ export function openAsyncPostgres(connection: PgConnection) {
     const scope = rootScope();
     open = scope;
     try {
-      const snapshot = config.behavior === 'deferred';
+      const snapshot = config.mode === 'read';
       await serial(() =>
         control(snapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
       );

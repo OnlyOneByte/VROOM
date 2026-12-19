@@ -208,8 +208,8 @@ describe('the async Postgres session', () => {
     }
   });
 
-  test('a deferred transaction reads one snapshot; a write transaction uses read committed', async () => {
-    const level = async (behavior?: 'deferred') =>
+  test('a read transaction reads one snapshot; a write transaction uses read committed', async () => {
+    const level = async (mode?: 'read' | 'write') =>
       session.transaction(
         async (tx) =>
           (
@@ -217,9 +217,10 @@ describe('the async Postgres session', () => {
               transaction_isolation: string;
             }[]
           )[0] ?? { transaction_isolation: 'none' },
-        behavior ? { behavior } : {}
+        mode ? { mode } : {}
       );
-    expect((await level('deferred')).transaction_isolation).toBe('repeatable read');
+    expect((await level('read')).transaction_isolation).toBe('repeatable read');
+    expect((await level('write')).transaction_isolation).toBe('read committed');
     expect((await level()).transaction_isolation).toBe('read committed');
   });
 
