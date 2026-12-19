@@ -1,27 +1,109 @@
 {
   "overBudget": {
-    "GET /api/v1/financing/vehicles/:vehicleId/financing": "#3320",
-    "GET /api/v1/insurance": "#3317",
-    "GET /api/v1/insurance/vehicles/:vehicleId/policies": "#3317",
-    "GET /api/v1/insurance/:id": "#3317",
-    "GET /api/v1/insurance/:id/claims": "#3317",
-    "GET /api/v1/reminders/notifications": "#3318",
-    "POST /api/v1/insurance": "#3317",
-    "POST /api/v1/insurance/:id/terms": "#3317",
-    "POST /api/v1/reminders/:id/mark-serviced": "#3318",
-    "PUT /api/v1/insurance/:id": "#3317",
-    "PUT /api/v1/insurance/:id/terms/:termId": "#3317",
-    "PUT /api/v1/insurance/:id/claims/:claimId": "#3317",
-    "PUT /api/v1/odometer/:id": "#3319",
-    "PUT /api/v1/reminders/:id": "#3318",
-    "PUT /api/v1/trips/:id": "#3319",
-    "DELETE /api/v1/insurance/:id/terms/:termId": "#3317",
-    "DELETE /api/v1/insurance/:id/claims/:claimId": "#3317",
-    "DELETE /api/v1/insurance/:id": "#3317",
-    "DELETE /api/v1/expenses/:id": "#3320",
-    "DELETE /api/v1/odometer/:id": "#3319",
-    "DELETE /api/v1/reminders/:id": "#3318",
-    "DELETE /api/v1/trips/:id": "#3319"
+    "GET /api/v1/vehicles/:vehicleId/drivers/stats": {
+      "issue": "#3326",
+      "postgres": 9
+    },
+    "GET /api/v1/vehicles/:vehicleId/drivers/rules": {
+      "issue": "#3326",
+      "postgres": 5
+    },
+    "GET /api/v1/vehicles/:vehicleId/drivers/balances": {
+      "issue": "#3326",
+      "postgres": 13
+    },
+    "GET /api/v1/financing/:financingId/payments": {
+      "issue": "#3320",
+      "postgres": 8
+    },
+    "GET /api/v1/financing/vehicles/:vehicleId/financing": {
+      "issue": "#3320",
+      "postgres": 6
+    },
+    "GET /api/v1/insurance": {
+      "issue": "#3317",
+      "postgres": 7
+    },
+    "GET /api/v1/insurance/vehicles/:vehicleId/policies": {
+      "issue": "#3317",
+      "postgres": 7
+    },
+    "GET /api/v1/insurance/:id": {
+      "issue": "#3317",
+      "postgres": 8
+    },
+    "GET /api/v1/insurance/:id/claims": {
+      "issue": "#3317",
+      "postgres": 8
+    },
+    "GET /api/v1/reminders/notifications": {
+      "issue": "#3318",
+      "postgres": 5
+    },
+    "POST /api/v1/insurance": {
+      "issue": "#3317",
+      "postgres": 21
+    },
+    "POST /api/v1/insurance/:id/terms": {
+      "issue": "#3317",
+      "postgres": 30
+    },
+    "POST /api/v1/reminders/:id/mark-serviced": {
+      "issue": "#3318",
+      "postgres": 9
+    },
+    "PUT /api/v1/insurance/:id": {
+      "issue": "#3317",
+      "postgres": 14
+    },
+    "PUT /api/v1/insurance/:id/terms/:termId": {
+      "issue": "#3317",
+      "postgres": 29
+    },
+    "PUT /api/v1/insurance/:id/claims/:claimId": {
+      "issue": "#3317",
+      "postgres": 12
+    },
+    "PUT /api/v1/odometer/:id": {
+      "issue": "#3319",
+      "postgres": 9
+    },
+    "PUT /api/v1/reminders/:id": {
+      "issue": "#3318",
+      "postgres": 16
+    },
+    "PUT /api/v1/trips/:id": {
+      "issue": "#3319",
+      "postgres": 8
+    },
+    "DELETE /api/v1/insurance/:id/terms/:termId": {
+      "issue": "#3317",
+      "postgres": 27
+    },
+    "DELETE /api/v1/insurance/:id/claims/:claimId": {
+      "issue": "#3317",
+      "postgres": 12
+    },
+    "DELETE /api/v1/insurance/:id": {
+      "issue": "#3317",
+      "postgres": 21
+    },
+    "DELETE /api/v1/expenses/:id": {
+      "issue": "#3320",
+      "postgres": 7
+    },
+    "DELETE /api/v1/odometer/:id": {
+      "issue": "#3319",
+      "postgres": 10
+    },
+    "DELETE /api/v1/reminders/:id": {
+      "issue": "#3318",
+      "postgres": 11
+    },
+    "DELETE /api/v1/trips/:id": {
+      "issue": "#3319",
+      "postgres": 11
+    }
   },
   "unbudgeted": [
     "GET /api/v1/auth/link/:authProvider",
@@ -33,11 +115,6 @@
     "GET /api/v1/auth/providers/connect/google",
     "GET /api/v1/auth/callback/provider/google",
     "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail",
-    "GET /api/v1/vehicles/:vehicleId/drivers/stats",
-    "GET /api/v1/vehicles/:vehicleId/drivers/rules",
-    "GET /api/v1/vehicles/:vehicleId/drivers/balances",
-    "GET /api/v1/vehicles/:vehicleId/drivers/backfill",
-    "GET /api/v1/financing/:financingId/payments",
     "GET /api/v1/expenses/count",
     "GET /api/v1/expenses/monthly-totals",
     "GET /api/v1/expenses/import/formats",

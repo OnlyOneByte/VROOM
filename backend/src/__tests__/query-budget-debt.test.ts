@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ratchet } from '../test-helpers/debt-ratchet';
+import { countRatchet, ratchet } from '../test-helpers/debt-ratchet';
 import { SWEPT_KEYS } from '../test-helpers/route-sweep';
 
 type Budget = { sqlite: number; postgres: number; detached: number };
@@ -10,17 +10,20 @@ const POSTGRES_LIMIT = 3;
 const { routes }: { routes: Routes } = await Bun.file(
   `${import.meta.dir}/../../query-budgets.json`
 ).json();
-const debt: { overBudget: Record<string, string>; unbudgeted: string[] } = await Bun.file(
-  `${import.meta.dir}/../../query-budget-debt.json`
-).json();
+const debt: {
+  overBudget: Record<string, { issue: string; postgres: number }>;
+  unbudgeted: string[];
+} = await Bun.file(`${import.meta.dir}/../../query-budget-debt.json`).json();
 
 const unbudgeted = (keys: readonly string[], budgeted: Routes) =>
   keys.filter((key) => !budgeted[key]);
 
 const overLimit = (budgeted: Routes) =>
-  Object.entries(budgeted)
-    .filter(([, budget]) => budget.postgres > POSTGRES_LIMIT)
-    .map(([key]) => key);
+  new Map(
+    Object.entries(budgeted)
+      .filter(([, budget]) => budget.postgres > POSTGRES_LIMIT)
+      .map(([key, budget]) => [key, budget.postgres])
+  );
 
 const fixture = (postgres: number): Budget => ({ sqlite: postgres, postgres, detached: 0 });
 
@@ -36,21 +39,24 @@ ratchet({
   },
 });
 
-ratchet({
+countRatchet({
   name: `Postgres round-trip budgets stay at ${POSTGRES_LIMIT} or fewer`,
   scan: () => overLimit(routes),
-  tolerated: Object.keys(debt.overBudget),
+  tolerated: Object.fromEntries(
+    Object.entries(debt.overBudget).map(([key, { postgres }]) => [key, postgres])
+  ),
   guidance:
-    `These budgets allow more than ${POSTGRES_LIMIT} Postgres round trips. Cut the route's round trips ` +
-    '(docs/conventions/QueryPerformance.md) instead of raising the budget:',
+    `These budgets allow more than ${POSTGRES_LIMIT} Postgres round trips, or more than the ceiling in ` +
+    "backend/query-budget-debt.json. Cut the route's round trips (docs/conventions/QueryPerformance.md) " +
+    'instead of raising the budget:',
   probe: () => {
-    expect(overLimit({ 'GET /a': fixture(3), 'PUT /b': fixture(4) })).toEqual(['PUT /b']);
+    expect([...overLimit({ 'GET /a': fixture(3), 'PUT /b': fixture(4) })]).toEqual([['PUT /b', 4]]);
   },
 });
 
 test('every route over the limit names the issue that plans its fix', () => {
   const missing = Object.entries(debt.overBudget)
-    .filter(([, issue]) => !/^#\d+$/.test(issue))
+    .filter(([, { issue }]) => !/^#\d+$/.test(issue))
     .map(([key]) => key);
   expect(missing).toEqual([]);
 });
