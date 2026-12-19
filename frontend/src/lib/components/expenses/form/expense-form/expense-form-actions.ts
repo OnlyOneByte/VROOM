@@ -7,9 +7,9 @@ import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import {
 	addOfflineExpense,
 	currentOfflineQueueOwner,
-	hasRoomForQueuedPhotos,
 	queueExpenseEdit
 } from '#lib/utils/offline-storage.ts';
+import { hasRoomForQueuedPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
 import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
 import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';

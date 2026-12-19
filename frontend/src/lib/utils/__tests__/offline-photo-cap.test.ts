@@ -15,7 +15,8 @@ async function signIn(owner: string) {
 	const storage = await import('../offline-storage');
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
-	return storage;
+	const queuedPhotos = await import('../sync/outbox-photos');
+	return { storage, queuedPhotos };
 }
 
 function memoryPhotoDb() {
@@ -62,29 +63,29 @@ afterEach(() => {
 
 describe('photos waiting to upload', () => {
 	it('counts every queued photo and its size', async () => {
-		const storage = await signIn('user-a');
+		const { storage, queuedPhotos } = await signIn('user-a');
 		await storage.addOfflineExpense(input, [photo(100), photo(200)]);
 		await storage.addOfflineExpense(input, [photo(50)]);
 
-		expect(await storage.queuedPhotoTotals()).toEqual({ count: 3, bytes: 350 });
+		expect(await queuedPhotos.queuedPhotoTotals()).toEqual({ count: 3, bytes: 350 });
 	});
 
 	it('refuses an expense whose photos would go past the photo count cap', async () => {
-		const storage = await signIn('user-a');
-		const many = Array.from({ length: storage.MAX_QUEUED_PHOTOS - 1 }, () => photo(10));
+		const { storage, queuedPhotos } = await signIn('user-a');
+		const many = Array.from({ length: queuedPhotos.MAX_QUEUED_PHOTOS - 1 }, () => photo(10));
 		expect(await storage.addOfflineExpense(input, many)).toBe(true);
 
-		expect(await storage.hasRoomForQueuedPhotos([photo(10)])).toBe(true);
+		expect(await queuedPhotos.hasRoomForQueuedPhotos([photo(10)])).toBe(true);
 		expect(await storage.addOfflineExpense(input, [photo(10), photo(10)])).toBe(false);
 		expect(storage.loadOfflineExpenses()).toHaveLength(1);
-		expect((await storage.queuedPhotoTotals()).count).toBe(storage.MAX_QUEUED_PHOTOS - 1);
+		expect((await queuedPhotos.queuedPhotoTotals()).count).toBe(queuedPhotos.MAX_QUEUED_PHOTOS - 1);
 	});
 
 	it('refuses photos that would go past the size cap, and still queues an expense with none', async () => {
-		const storage = await signIn('user-a');
-		const tooBig = { size: storage.MAX_QUEUED_PHOTO_BYTES + 1 } as File;
+		const { storage, queuedPhotos } = await signIn('user-a');
+		const tooBig = { size: queuedPhotos.MAX_QUEUED_PHOTO_BYTES + 1 } as File;
 
-		expect(await storage.hasRoomForQueuedPhotos([tooBig])).toBe(false);
+		expect(await queuedPhotos.hasRoomForQueuedPhotos([tooBig])).toBe(false);
 		expect(await storage.addOfflineExpense(input, [])).toBe(true);
 	});
 });

@@ -23,8 +23,6 @@ vi.mock('../offline-storage', async () => {
 		noteSyncError: vi.fn(),
 		clearNeedsAttention: vi.fn(),
 		clearSyncedExpenses: vi.fn(),
-		loadPendingPhotos: vi.fn(async () => []),
-		savePendingPhotos: vi.fn(async () => true),
 		loadOfflineChanges: () => [],
 		getPendingChanges: () => [],
 		getParkedChanges: () => [],
@@ -35,17 +33,21 @@ vi.mock('../offline-storage', async () => {
 	};
 });
 
+vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({
+	loadPendingPhotos: vi.fn(async () => []),
+	savePendingPhotos: vi.fn(async () => true),
+	deletePendingPhotos: vi.fn(async () => undefined)
+}));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { uploadPhoto: vi.fn(async () => ({ id: 'photo-1' })) }
 }));
 
 import {
 	loadOfflineExpenses,
-	loadPendingPhotos,
 	markExpenseAsSynced,
-	markExpenseNeedsAttention,
-	savePendingPhotos
+	markExpenseNeedsAttention
 } from '../offline-storage';
+import { loadPendingPhotos, savePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { loadServerMessages } from '#lib/utils/error-handling.ts';
 

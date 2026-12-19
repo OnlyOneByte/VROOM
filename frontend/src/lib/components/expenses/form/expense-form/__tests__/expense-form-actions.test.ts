@@ -56,11 +56,11 @@ vi.mock('#lib/utils/device-storage.ts', () => ({ keepDeviceDataOnce }));
 vi.mock('#lib/utils/offline-storage.ts', () => ({
 	queueExpenseEdit,
 	addOfflineExpense,
-	hasRoomForQueuedPhotos,
 	loadOfflineExpenses,
 	removeOfflineExpense,
 	currentOfflineQueueOwner: () => 'alice'
 }));
+vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({ hasRoomForQueuedPhotos }));
 vi.mock('#lib/stores/offline.svelte.ts', () => ({ onlineStatus: online, syncState }));
 vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
 	syncManager: { syncSoon, requestAutoSync: vi.fn() }

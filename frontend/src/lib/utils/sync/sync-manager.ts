@@ -23,11 +23,9 @@ import {
 	loadOfflineExpenses,
 	refreshOfflineQueue,
 	onOfflineQueueLoaded,
-	loadPendingPhotos,
 	markExpenseAsSynced,
 	markExpenseNeedsAttention,
 	offlineExpenseToBackend,
-	savePendingPhotos,
 	getParkedChanges,
 	getPendingChanges,
 	loadOfflineChanges,
@@ -35,6 +33,7 @@ import {
 	type OfflineExpense,
 	type OfflineExpenseChange
 } from '../offline-storage';
+import { loadPendingPhotos, savePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import {
 	ApiError,

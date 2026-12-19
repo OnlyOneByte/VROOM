@@ -36,6 +36,7 @@ vi.mock('#lib/utils/offline-storage.ts', () => ({
 	loadCachedVehicles: vi.fn(() => []),
 	setOfflineQueueOwner: vi.fn()
 }));
+vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({ loadPendingPhotos: storage.loadPendingPhotos }));
 
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const { markLocationsCleared } = await import('#lib/location/location-cleared.ts');

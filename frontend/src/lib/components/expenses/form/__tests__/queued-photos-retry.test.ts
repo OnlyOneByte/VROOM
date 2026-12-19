@@ -51,7 +51,10 @@ const PARKED: OfflineExpense = {
 const loadPendingPhotos = vi.fn<(clientId: string) => Promise<File[]>>();
 vi.mock('#lib/utils/offline-storage.ts', async importOriginal => ({
 	...(await importOriginal<typeof import('#lib/utils/offline-storage.ts')>()),
-	findParkedExpense: vi.fn(() => PARKED),
+	findParkedExpense: vi.fn(() => PARKED)
+}));
+vi.mock('#lib/utils/sync/outbox-photos.ts', async importOriginal => ({
+	...(await importOriginal<typeof import('#lib/utils/sync/outbox-photos.ts')>()),
 	loadPendingPhotos
 }));
 

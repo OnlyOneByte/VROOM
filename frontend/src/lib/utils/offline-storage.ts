@@ -6,6 +6,12 @@ import type { ChargerType, ExpenseCategory, LocationPrecision } from '#lib/types
 import { hasOutboxDb, updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import { followOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { CHANGE_FIELDS, applyExpenseChanges } from '#lib/utils/expense-changes.ts';
+import {
+	deletePendingPhotos,
+	hasRoomForQueuedPhotos,
+	loadPendingPhotos,
+	savePendingPhotos
+} from '#lib/utils/sync/outbox-photos.ts';
 
 export { applyExpenseChanges };
 export {
@@ -24,8 +30,6 @@ export {
 
 const OFFLINE_STORAGE_KEY = 'vroom_offline_expenses';
 const OFFLINE_STORAGE_VERSION = '3.0';
-const PHOTO_DB_NAME = 'vroom_offline_photos';
-const PHOTO_STORE = 'photos';
 
 export interface OfflineExpense {
 	id: string;
@@ -250,7 +254,7 @@ export async function refreshOfflineQueue(): Promise<void> {
 	const owner = outboxOwner;
 	if (!owner) return;
 	try {
-		const stored = await updateOutbox(owner, () => null);
+		const stored = await updateOutbox<OutboxEntry>(owner, () => null);
 		if (owner === outboxOwner) publishQueue(stored.map(normalizeEntry));
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to read the offline outbox:', error);
@@ -320,7 +324,7 @@ async function moveLocalQueueToOutbox(owner: string): Promise<OutboxEntry[]> {
 		rows: readLocalQueue(key)
 	}));
 	const legacy = sources.flatMap(source => source.rows ?? []);
-	const stored = await updateOutbox(owner, rows => {
+	const stored = await updateOutbox<OutboxEntry>(owner, rows => {
 		if (legacy.length === 0) return null;
 		const ids = new Set(rows.map(row => row.id));
 		const added = legacy.filter(row => !ids.has(row.id) && ids.add(row.id));
@@ -429,7 +433,7 @@ async function changeOutbox(change: QueueChange, owner: string): Promise<boolean
 	if (owner === queueOwner) await queueReady;
 	if (owner === queueOwner && outboxOwner !== owner) return changeLocalQueue(change, owner);
 	try {
-		const stored = await updateOutbox(owner, rows => change(rows.map(normalizeEntry)));
+		const stored = await updateOutbox<OutboxEntry>(owner, rows => change(rows.map(normalizeEntry)));
 		if (owner === outboxOwner) publishQueue(stored.map(normalizeEntry));
 		outboxChannel?.postMessage(owner);
 		return true;
@@ -730,88 +734,6 @@ export function dropUnsentDeletes(sending: ReadonlySet<string>): Promise<boolean
 		);
 		return kept.length === entries.length ? null : kept;
 	});
-}
-
-function hasPhotoStore(): boolean {
-	return browser && typeof indexedDB !== 'undefined';
-}
-
-function openPhotoDb(): Promise<IDBDatabase> {
-	return new Promise((resolve, reject) => {
-		const request = indexedDB.open(PHOTO_DB_NAME, 1);
-		request.onupgradeneeded = () => request.result.createObjectStore(PHOTO_STORE);
-		request.onsuccess = () => resolve(request.result);
-		request.onerror = () => reject(request.error);
-	});
-}
-
-async function runPhotoStore<T>(
-	mode: 'readonly' | 'readwrite',
-	operation: (store: IDBObjectStore) => IDBRequest<T>
-): Promise<T> {
-	const db = await openPhotoDb();
-	try {
-		return await new Promise<T>((resolve, reject) => {
-			const transaction = db.transaction(PHOTO_STORE, mode);
-			const request = operation(transaction.objectStore(PHOTO_STORE));
-			transaction.oncomplete = () => resolve(request.result);
-			transaction.onerror = () => reject(transaction.error);
-			transaction.onabort = () => reject(transaction.error);
-		});
-	} finally {
-		db.close();
-	}
-}
-
-export async function savePendingPhotos(clientId: string, photos: File[]): Promise<boolean> {
-	if (photos.length === 0) {
-		if (hasPhotoStore()) void deletePendingPhotos(clientId).catch(() => undefined);
-		return true;
-	}
-	if (!hasPhotoStore()) return false;
-	try {
-		await runPhotoStore('readwrite', store => store.put(photos, clientId));
-		return true;
-	} catch (error) {
-		if (import.meta.env.DEV) console.error('Failed to save offline photos:', error);
-		return false;
-	}
-}
-
-export const MAX_QUEUED_PHOTOS = 30;
-export const MAX_QUEUED_PHOTO_BYTES = 150 * 1024 * 1024;
-
-export interface QueuedPhotoTotals {
-	count: number;
-	bytes: number;
-}
-
-export async function queuedPhotoTotals(): Promise<QueuedPhotoTotals> {
-	if (!hasPhotoStore()) return { count: 0, bytes: 0 };
-	const entries = await runPhotoStore<unknown[]>('readonly', store => store.getAll());
-	const photos = entries.flatMap(entry => (Array.isArray(entry) ? (entry as File[]) : []));
-	return { count: photos.length, bytes: photos.reduce((sum, photo) => sum + photo.size, 0) };
-}
-
-export async function hasRoomForQueuedPhotos(photos: File[]): Promise<boolean> {
-	if (photos.length === 0) return true;
-	const queued = await queuedPhotoTotals().catch(() => ({ count: 0, bytes: 0 }));
-	const adding = photos.reduce((sum, photo) => sum + photo.size, 0);
-	return (
-		queued.count + photos.length <= MAX_QUEUED_PHOTOS &&
-		queued.bytes + adding <= MAX_QUEUED_PHOTO_BYTES
-	);
-}
-
-export async function loadPendingPhotos(clientId: string): Promise<File[]> {
-	if (!hasPhotoStore()) return [];
-	const photos = await runPhotoStore<unknown>('readonly', store => store.get(clientId));
-	return Array.isArray(photos) ? photos : [];
-}
-
-export async function deletePendingPhotos(clientId: string): Promise<void> {
-	if (!hasPhotoStore()) return;
-	await runPhotoStore('readwrite', store => store.delete(clientId));
 }
 
 export function getPendingExpenses(): OfflineExpense[] {

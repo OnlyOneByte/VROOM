@@ -1,10 +1,10 @@
 import {
 	clearOfflineCaches,
-	deletePendingPhotos,
 	loadOfflineChanges,
 	loadOfflineExpenses,
 	takeOfflineQueue
 } from '#lib/utils/offline-storage.ts';
+import { deletePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { quickAddMemoryKey } from '#lib/components/expenses/form/expense-form/quick-add-memory.ts';
 import { PROVIDER_FORM_STATE_KEY } from '#lib/components/settings/storage-provider/provider-form-state.ts';
 import { clearedKey } from '#lib/location/location-cleared.ts';

@@ -10,9 +10,9 @@ import {
 	findParkedExpense,
 	refreshOfflineQueue,
 	loadCachedVehicleHistory,
-	loadCachedVehicles,
-	loadPendingPhotos
+	loadCachedVehicles
 } from '#lib/utils/offline-storage.ts';
+import { loadPendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
 import {
 	ApiError,
