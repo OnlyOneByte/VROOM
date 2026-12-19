@@ -395,17 +395,18 @@ describe('when an offer cannot be accepted', () => {
     );
     expect((await accept(id)).status).toBe(409);
     await ctx.sql.run("DELETE FROM vehicles WHERE id = 'their-car'");
+    expect(await ownerOf(car)).toBe(ctx.user.id);
+  });
 
+  test('an offer that copies photos waits while the car has any', async () => {
+    const id = await offer({ copyPhotos: true });
     await ctx.sql.run(
-      "INSERT INTO reminders (id, user_id, name, type, frequency, start_date) VALUES ('rem-1', ?, 'Oil', 'maintenance', 'monthly', 1700000000)",
-      [ctx.user.id]
-    );
-    await ctx.sql.run(
-      "INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES ('rem-1', ?)",
-      [car]
+      "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES ('ph-1', ?, 'vehicle', ?, 'a.jpg', 'image/jpeg', 10)",
+      [ctx.user.id, car]
     );
     expect((await accept(id)).status).toBe(409);
-    expect(await ownerOf(car)).toBe(ctx.user.id);
+    await ctx.sql.run("DELETE FROM photos WHERE id = 'ph-1'");
+    expect((await accept(id)).status).toBe(200);
   });
 
   test('nothing moves if any step fails', async () => {
