@@ -4,6 +4,7 @@ import { createRawSnippet } from 'svelte';
 import { toast } from 'svelte-sonner';
 import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import type { User } from '#lib/types/index.ts';
+import type { SyncConflict } from '#lib/utils/sync/sync-state.svelte.ts';
 
 const location = vi.hoisted(() => ({ path: '/dashboard' }));
 const goto = vi.hoisted(() => vi.fn());
@@ -21,7 +22,8 @@ const maybeTriggerRecurringExpenses = vi.hoisted(() =>
 	vi.fn((_options: { userId: string }) => Promise.resolve())
 );
 vi.mock('#lib/utils/reminder-helpers.ts', () => ({ maybeTriggerRecurringExpenses }));
-vi.mock('#lib/utils/sync/sync-manager.ts', () => {
+vi.mock('#lib/utils/sync/sync-manager.ts', async () => {
+	const { syncConflicts } = await import('#lib/utils/sync/sync-state.svelte.ts');
 	const store = <T>(value: T) => ({
 		get current() {
 			return value;
@@ -30,7 +32,7 @@ vi.mock('#lib/utils/sync/sync-manager.ts', () => {
 	return {
 		syncManager: { setupAutoSync: vi.fn(), syncAll: vi.fn(), retryParked: vi.fn() },
 		fetchLastSyncTime: vi.fn(),
-		syncConflicts: store<unknown[]>([]),
+		syncConflicts,
 		lastBackupTime: store<Date | null>(null),
 		lastSheetsSync: store<Date | null>(null),
 		lastDataChangeTime: store<Date | null>(null),
@@ -48,6 +50,8 @@ const ls = (global as unknown as { localStorageMock: { clear: () => void } }).lo
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const { offlineExpenseQueue } = await import('#lib/stores/offline.svelte.ts');
 const { appStore } = await import('#lib/stores/app.svelte.ts');
+const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
+const { syncConflicts } = await import('#lib/utils/sync/sync-state.svelte.ts');
 const Layout = (await import('../+layout.svelte')).default;
 
 const alice: User = {
@@ -269,6 +273,7 @@ describe('the root layout paints the app shell without waiting on /auth/me', () 
 		expect(screen.getByText('Page content')).toBeInTheDocument();
 		expect(screen.getByRole('link', { name: 'Skip to content' })).toBeInTheDocument();
 		expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['alice-1']);
+		await waitFor(() => expect(settingsStore.error).not.toBeNull());
 	});
 
 	it.each([
@@ -351,6 +356,103 @@ describe('the root layout paints the app shell without waiting on /auth/me', () 
 
 		expect(screen.getByText('Loading VROOM...')).toBeInTheDocument();
 		expect(screen.queryByText('Page content')).toBeNull();
+	});
+});
+
+describe('the root layout when another account signs in within the tab', () => {
+	function serve(user: () => User, currency: () => string) {
+		mockFetch.mockImplementation((url: string) => {
+			const body = String(url).includes('/settings')
+				? {
+						success: true,
+						data: {
+							id: `s-${user().id}`,
+							userId: user().id,
+							unitPreferences: {
+								distanceUnit: 'miles',
+								volumeUnit: 'gallons_us',
+								chargeUnit: 'kwh'
+							},
+							currencyUnit: currency(),
+							autoBackupEnabled: false,
+							backupFrequency: 'daily',
+							createdAt: '2024-01-01T00:00:00Z',
+							updatedAt: '2024-01-01T00:00:00Z'
+						}
+					}
+				: { success: true, data: { user: user(), session: { expiresAt: '2099-01-01' } } };
+			return Promise.resolve(
+				new Response(JSON.stringify(body), {
+					status: 200,
+					headers: { 'content-type': 'application/json' }
+				})
+			);
+		});
+	}
+
+	it('draws the page again and loads that account settings after a session recheck', async () => {
+		let signedIn = alice;
+		serve(
+			() => signedIn,
+			() => (signedIn.id === 'alice' ? 'EUR' : 'JPY')
+		);
+		let mounts = 0;
+		const countedPage = createRawSnippet(() => ({
+			render: () => '<p>Page content</p>',
+			setup: () => {
+				mounts++;
+			}
+		}));
+		render(Layout, { children: countedPage });
+		await waitFor(() => expect(settingsStore.settings?.currencyUnit).toBe('EUR'));
+		const before = mounts;
+
+		signedIn = bob;
+		await authStore.recheckSession();
+
+		await waitFor(() => expect(settingsStore.settings?.currencyUnit).toBe('JPY'));
+		expect(authStore.user?.id).toBe('bob');
+		expect(mounts).toBe(before + 1);
+		expect(screen.getByText('Page content')).toBeInTheDocument();
+	});
+
+	it('closes a conflict that was open for the previous account', async () => {
+		let signedIn = alice;
+		serve(
+			() => signedIn,
+			() => 'EUR'
+		);
+		const conflict: SyncConflict = {
+			id: 'c1',
+			owner: 'alice',
+			localExpense: {
+				id: 'c1',
+				vehicleId: 'v1',
+				category: 'fuel',
+				amount: 40,
+				date: '2024-05-01',
+				description: 'Corner station fill-up',
+				tags: [],
+				timestamp: 0,
+				synced: false
+			},
+			serverExpense: { id: 's1', amount: 41, date: '2024-05-01', tags: [] }
+		};
+		syncConflicts.current = [conflict];
+		try {
+			render(Layout, { children: pageContent });
+			expect(await screen.findByText('Corner station fill-up')).toBeInTheDocument();
+
+			signedIn = bob;
+			await authStore.recheckSession();
+
+			await waitFor(() => expect(authStore.user?.id).toBe('bob'));
+			await waitFor(() =>
+				expect(screen.queryByText('Corner station fill-up')).not.toBeInTheDocument()
+			);
+		} finally {
+			syncConflicts.current = [];
+		}
 	});
 });
 

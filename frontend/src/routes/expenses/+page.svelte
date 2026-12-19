@@ -23,7 +23,8 @@
 	import {
 		listedPage,
 		queuedListChanges,
-		rememberListedPage
+		rememberListedPage,
+		seenAccount
 	} from '#lib/utils/sync/queued-changes.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
@@ -429,15 +430,19 @@
 		pageResult: PaginatedResponse<Expense>,
 		params: ReturnType<typeof buildListParams>,
 		requestedAt: number,
-		filtered: boolean
+		filtered: boolean,
+		requestedFor: number
 	) {
 		const { offset } = params;
 		expenses = pageResult.data;
-		rememberListedPage({
-			key: JSON.stringify(params),
-			rows: pageResult.data,
-			totalCount: pageResult.pagination.totalCount
-		});
+		rememberListedPage(
+			{
+				key: JSON.stringify(params),
+				rows: pageResult.data,
+				totalCount: pageResult.pagination.totalCount
+			},
+			requestedFor
+		);
 		listRequestedAt = requestedAt;
 		listOrder = { sortBy: params.sortBy, sortDir: params.sortDir };
 		totalCount = pageResult.pagination.totalCount;
@@ -466,6 +471,7 @@
 		const isCurrent = nextListRequest();
 		const filtered = filtersActive;
 		const requestedAt = Date.now();
+		const requestedFor = seenAccount();
 		const params = buildListParams(offset);
 		isLoadingPage = true;
 		try {
@@ -476,7 +482,7 @@
 			if (pageResult.data.length === 0 && lastOffset < offset) {
 				return await fetchPage(lastOffset, throwOnFailure);
 			}
-			applyPage(pageResult, params, requestedAt, filtered);
+			applyPage(pageResult, params, requestedAt, filtered, requestedFor);
 		} catch (error) {
 			if (throwOnFailure) throw error;
 			if (isCurrent()) failPage(error, offset);
