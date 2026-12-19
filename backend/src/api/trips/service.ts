@@ -3,8 +3,9 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
+import { aliasedColumns, decodeAliased, insertSelect } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { lockVehicles, vehicleLocks, writeUnderLocks } from '../../db/row-locks';
 import {
   type Trip,
   tripCheckins,
@@ -17,7 +18,11 @@ import type { LocationPrecision } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { requireVehicleOwner } from '../../utils/vehicle-access';
-import { assertOdometerInOrder, belowInitialMileage, clearlyInOrder } from '../expenses/repository';
+import {
+  assertOdometerInOrderLocked,
+  belowInitialMileage,
+  clearlyInOrder,
+} from '../expenses/repository';
 import type { OdometerCheck } from '../expenses/validation';
 import {
   type StoredCoordinates,
@@ -186,8 +191,9 @@ async function createTripInOneStatement(
   const ended = draft
     ? sql`, ended_draft as (delete from ${tripDrafts} where ${eq(tripDrafts.id, draft.id)} and exists (select 1 from ${created}) returning 1)`
     : sql``;
-  const rows = await rawAll<Record<string, unknown>>(
+  const rows = await writeUnderLocks<Record<string, unknown>>(
     db,
+    vehicleLocks([data.vehicleId]),
     sql`with ${created} as (${insertTrip} returning ${aliasedColumns(trips, 't')}), linked_entry as (${entry.link} returning 1), new_entry as (${entry.insert} returning 1)${ended} select *, ${hasMileageTracking(userId)} as ${sql.identifier('recheck')} from ${created}`
   );
   const row = rows[0];
@@ -236,7 +242,8 @@ async function createTripInTransaction(
   draft?: EndedDraft
 ): Promise<Trip> {
   return db.transaction(async (tx) => {
-    await assertOdometerInOrder(tx, check);
+    await lockVehicles(tx, [data.vehicleId]);
+    await assertOdometerInOrderLocked(tx, check);
     await assertNoOverlap(tx, {
       vehicleId: data.vehicleId,
       userId,
@@ -295,6 +302,7 @@ export async function updateTrip(
   const check = resync ? await readingCheck(vehicleId, end, tripDate, timeZone) : null;
   const spanChanged = start !== existing.startOdometer || end !== existing.endOdometer;
   const { updated, removedEntryIds } = await db.transaction(async (tx) => {
+    if (spanChanged || resync) await lockVehicles(tx, [vehicleId]);
     if (spanChanged) {
       await assertNoOverlap(tx, { vehicleId, userId, start, end, excludeTripId: id });
     }
@@ -361,13 +369,13 @@ async function resyncLinkedEntry(
         tx
       );
   if (movedId) {
-    await assertOdometerInOrder(tx, check && { ...check, excludeId: movedId });
+    await assertOdometerInOrderLocked(tx, check && { ...check, excludeId: movedId });
     return [];
   }
   let removed: string[] = [];
   if (otherAtOld) await repos().odometer.handOverLinkedTripEntry(oldKey, otherAtOld, tx);
   else removed = await repos().odometer.deleteLinkedTripEntry(oldKey, tx);
-  await assertOdometerInOrder(tx, check);
+  await assertOdometerInOrderLocked(tx, check);
   await repos().odometer.createFromTrip(
     {
       tripId: id,
@@ -401,6 +409,7 @@ export async function deleteTrip(
   };
 
   const { removedEntryIds, handedOver } = await db.transaction(async (tx) => {
+    await lockVehicles(tx, [vehicleId]);
     const [row] = await tx
       .delete(trips)
       .where(and(eq(trips.id, id), eq(trips.userId, userId)))

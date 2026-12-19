@@ -1,3 +1,4 @@
+import type { Locale } from '#lib/paraglide/runtime.js';
 import type { FormCapability } from '#lib/stores/provider-catalog.svelte.ts';
 
 export type VolumeUnit = 'gallons_us' | 'gallons_uk' | 'liters';
@@ -128,6 +129,7 @@ export interface UserSettings {
 	currencyUnit: string;
 	businessMileageRate?: number;
 	themePreference?: string;
+	language?: Locale | null;
 	autoBackupEnabled: boolean;
 	backupFrequency: 'daily' | 'weekly' | 'monthly';
 	lastBackupDate?: string;

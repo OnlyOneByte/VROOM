@@ -292,6 +292,7 @@ src/api/settings/__tests__/currency-rescale.test.ts
 src/api/settings/__tests__/currency-unit.test.ts
 src/api/settings/__tests__/currency-write-race.test.ts
 src/api/settings/__tests__/get-or-create-race.test.ts
+src/api/settings/__tests__/language-preference.test.ts
 src/api/settings/__tests__/prefs-atomic-merge.test.ts
 src/api/settings/__tests__/settings-repository.property.test.ts
 src/api/settings/__tests__/settings-route-errors.test.ts
