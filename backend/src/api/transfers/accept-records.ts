@@ -280,12 +280,6 @@ export function storesPhotos(user: SQL): SQL {
   return sql`exists (select 1 from user_providers sp where sp.user_id = ${user} and sp.domain = 'storage' and sp.status <> 'disabled')`;
 }
 
-export function stillHandingOver(car: SQL | string, to: SQL): SQL {
-  return sql`exists (select 1 from photo_hand_overs ho join photo_refs ht on ht.id = ho.ref_id
-    join user_providers hs on hs.id = ht.provider_id
-    where ht.photo_id in (${photosOnCar(car)}) and hs.user_id <> ${to})`;
-}
-
 interface PhotoMove {
   vehicleId: string;
   from: string;

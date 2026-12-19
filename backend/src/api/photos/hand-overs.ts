@@ -14,7 +14,8 @@ import {
   isImageMimeType,
 } from '../providers/domains/storage/storage-provider';
 import { handOverRules } from '../transfers/hand-over-rules';
-import { copiedToOwner, dropStaleHandOvers, handedOver, stillValid } from './hand-over-source';
+import { copiedToOwner, handedOver, stillValid } from '../transfers/hand-over-sql';
+import { dropStaleHandOvers } from './hand-over-source';
 import { addPendingBackupRefs } from './photo-service';
 
 interface Waiting {

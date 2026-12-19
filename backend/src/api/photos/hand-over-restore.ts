@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelect, rawAll } from '../../db/dialect';
 import { photoHandOvers, photoRefs } from '../../db/schema';
-import { handedOver, stillValid } from './hand-over-source';
+import { handedOver, stillValid } from '../transfers/hand-over-sql';
 
 interface CarLink {
   id: string;

@@ -19,6 +19,7 @@ import {
 import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { shareRoleId } from '../../permissions/grants';
 import { nextUpdatedAt } from '../expenses/updated-at';
+import { MAX_RETRY_COUNT } from '../providers/sync-worker';
 import { type PendingPush, sharePush } from '../shares/notifications';
 import {
   expenseSources,
@@ -35,10 +36,10 @@ import {
   reminderReads,
   reminderWrites,
   sameReminders,
-  stillHandingOver,
   storesPhotos,
 } from './accept-records';
 import { type HandOverRules, handOverRules } from './hand-over-rules';
+import { stillHandingOver } from './hand-over-sql';
 import { blockedAccount, currencyOf, liveTransfer } from './repository';
 
 export interface AcceptedTransfer {
@@ -141,7 +142,7 @@ async function loadAcceptance(db: AsyncHandle, transferId: string, userId: strin
       ),
       hasPhotos: flag(sql`exists (${photosOnCar(car)})`),
       storesPhotos: flag(storesPhotos(to)),
-      handingOver: flag(stillHandingOver(car, to)),
+      handingOver: flag(stillHandingOver(car, to, new Date(), MAX_RETRY_COUNT)),
       ...reminderReads(car, from),
       sourceRoles: sql`(select ${jsonRows({ id: sql`s.id`, name: sql`s.name`, scope: sql`s.scope` })} from roles s where s.id in ${ownerRoles(car, from, to)})`,
       library: sql`(select ${jsonRows({ name: sql`lib.name`, scope: sql`lib.scope` })} from roles lib where lib.built_in or lib.owner_user_id = ${to})`,
@@ -170,7 +171,7 @@ function refuseUnlessMovable(row: Loaded | undefined): asserts row is Loaded {
   if (row.vehicle.archivedAt) {
     throw new ConflictError('This car is archived. Ask the owner to restore it first.');
   }
-  if (truthy(row.handingOver)) {
+  if (row.transfer.copyPhotos && truthy(row.handingOver)) {
     throw new ConflictError(
       "This car's photos are still being copied from an earlier hand-over. Try again once that finishes."
     );
@@ -341,10 +342,10 @@ function acceptOffer(m: Move): SQL {
     where id = ${m.transfer.id} and to_user_id = ${m.to} and ${liveTransfer()}
     and not ${blockedAccount(offer('to_user_id'))}
     and ${currencyOf(offer('from_user_id'))} = ${currencyOf(offer('to_user_id'))}
-    and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.archived_at is null)
-    and not ${stillHandingOver(m.vehicleId, sql`${m.to}`)}${
+    and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.archived_at is null)${
       m.transfer.copyPhotos
-        ? sql` and (${storesPhotos(sql`${m.to}`)} or not exists (${photosOnCar(m.vehicleId)}))`
+        ? sql` and (${storesPhotos(sql`${m.to}`)} or not exists (${photosOnCar(m.vehicleId)}))
+          and not ${stillHandingOver(m.vehicleId, sql`${m.to}`, m.now, MAX_RETRY_COUNT)}`
         : sql``
     }${sameRoles(m)}${sameReminders(m.reminders, m.vehicleId, m.from)}`;
 }

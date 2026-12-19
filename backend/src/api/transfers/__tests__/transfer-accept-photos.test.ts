@@ -13,7 +13,7 @@ import { shareCar } from '../../../test-helpers/members';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { handOverSourceOwner, providerForRef } from '../../photos/hand-over-source';
 import { storageProviderRegistry } from '../../providers/domains/storage/registry';
-import { processBatch } from '../../providers/sync-worker';
+import { MAX_RETRY_COUNT, processBatch } from '../../providers/sync-worker';
 import * as rules from '../hand-over-rules';
 
 const config = CONFIG as { allowFakeStorageProvider: boolean };
@@ -232,11 +232,11 @@ describe('copying handed-over photos', () => {
 });
 
 describe('handing the car on again', () => {
-  async function offerFrom(from: Invitee, to: string): Promise<string> {
+  async function offerFrom(from: Invitee, to: string, copyPhotos = true): Promise<string> {
     const res = await from.request('POST', '/api/v1/transfers', {
       vehicleId: car,
       toUserId: to,
-      copyPhotos: true,
+      copyPhotos,
     });
     const body = await json<DataEnvelope<{ id: string }>>(res);
     expect(res.status, JSON.stringify(body)).toBe(201);
@@ -267,6 +267,38 @@ describe('handing the car on again', () => {
     const res = await next.request('POST', `/api/v1/transfers/${id}/accept`);
     expect(res.status, await res.clone().text()).toBe(200);
     expect(await (await thumbnail(next.request)).text()).toBe(BYTES);
+  });
+
+  async function nextPerson(): Promise<Invitee> {
+    const next = await createInvitee(ctx, 'photo-next', 'Ana');
+    await shareCar(ctx, car, next, 'editor');
+    await connectStorage(next.id, `pv-next-${crypto.randomUUID()}`);
+    return next;
+  }
+
+  test('to someone else goes ahead once the copy can no longer finish', async () => {
+    const next = await nextPerson();
+    await accepted();
+    const original = await storageProviderRegistry.getProvider(mine, ctx.user.id);
+    for (const file of await original.list('VROOM')) {
+      await original.delete({ providerType: 'fake', externalId: file.key });
+    }
+    await processBatch();
+    await ctx.sql.run(
+      "UPDATE photo_refs SET status = 'failed', retry_count = ? WHERE provider_id = ?",
+      [MAX_RETRY_COUNT, theirs]
+    );
+    const id = await offerFrom(member, next.id);
+    const res = await next.request('POST', `/api/v1/transfers/${id}/accept`);
+    expect(res.status, await res.clone().text()).toBe(200);
+  });
+
+  test('to someone else without the photos does not wait for the copy', async () => {
+    const next = await nextPerson();
+    await accepted();
+    const id = await offerFrom(member, next.id, false);
+    const res = await next.request('POST', `/api/v1/transfers/${id}/accept`);
+    expect(res.status, await res.clone().text()).toBe(200);
   });
 });
 
