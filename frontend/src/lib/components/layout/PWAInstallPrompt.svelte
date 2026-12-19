@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { promptInstall } from '#lib/utils/pwa.ts';
 	import {
 		closeInvite,
@@ -34,6 +35,13 @@
 	function onKeydown(event: KeyboardEvent) {
 		if (event.key === 'Escape') close();
 	}
+
+	const SLOT = '\u0001';
+	const tapShare = $derived(m.pwa_ios_tap_share({ share: SLOT }).split(SLOT));
+	const chooseAdd = $derived(m.pwa_ios_choose_add({ addToHome: SLOT, add: SLOT }).split(SLOT));
+	const openInSafari = $derived(
+		m.pwa_ios_open_in_safari({ safari: SLOT, share: SLOT, addToHome: SLOT }).split(SLOT)
+	);
 </script>
 
 <div
@@ -51,16 +59,14 @@
 			<div class="flex items-start gap-3">
 				<img src="/pwa-64x64.png" alt="" width="44" height="44" class="shrink-0 rounded-[22%]" />
 				<div class="min-w-0 flex-1">
-					<h2 id="pwa-invite-title" class="font-semibold">Install VROOM</h2>
-					<p class="text-sm text-muted-foreground">
-						Opens full screen, works offline and starts faster.
-					</p>
+					<h2 id="pwa-invite-title" class="font-semibold">{m.pwa_title()}</h2>
+					<p class="text-sm text-muted-foreground">{m.pwa_body()}</p>
 				</div>
 				<Button
 					variant="ghost"
 					size="icon"
 					class="-mr-2 -mt-2 shrink-0"
-					aria-label="Close"
+					aria-label={m.common_close()}
 					onclick={close}
 				>
 					<X class="h-4 w-4" aria-hidden="true" />
@@ -76,8 +82,11 @@
 							1
 						</span>
 						<span>
-							Tap <Share class="inline h-4 w-4 align-text-bottom text-primary" aria-hidden="true" />
-							<span class="font-medium">Share</span> in Safari's toolbar.
+							{tapShare[0]}<Share
+								class="inline h-4 w-4 align-text-bottom text-primary"
+								aria-hidden="true"
+							/>
+							<span class="font-medium">{m.pwa_ios_share()}</span>{tapShare[1]}
 						</span>
 					</li>
 					<li class="flex items-center gap-2">
@@ -87,20 +96,27 @@
 							2
 						</span>
 						<span>
-							Choose <SquarePlus
+							{chooseAdd[0]}<SquarePlus
 								class="inline h-4 w-4 align-text-bottom text-primary"
 								aria-hidden="true"
 							/>
-							<span class="font-medium">Add to Home Screen</span>, then
-							<span class="font-medium">Add</span>.
+							<span class="font-medium">{m.pwa_ios_add_to_home()}</span>{chooseAdd[1]}<span
+								class="font-medium"
+							>
+								{m.pwa_ios_add()}
+							</span>{chooseAdd[2]}
 						</span>
 					</li>
 				</ol>
 			{:else if kind === 'ios-other'}
 				<p class="mt-3 text-sm">
-					Open VROOM in <span class="font-medium">Safari</span>, then tap
-					<span class="font-medium">Share</span> →
-					<span class="font-medium">Add to Home Screen</span>.
+					{openInSafari[0]}<span class="font-medium">Safari</span>{openInSafari[1]}<span
+						class="font-medium"
+					>
+						{m.pwa_ios_share()}
+					</span>{openInSafari[2]}<span class="font-medium">
+						{m.pwa_ios_add_to_home()}
+					</span>{openInSafari[3]}
 				</p>
 			{/if}
 
@@ -109,9 +125,9 @@
 					<Button onclick={handleInstall} disabled={installing} class="flex-1">
 						{#if installing}
 							<LoaderCircle class="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-							Installing…
+							{m.pwa_installing()}
 						{:else}
-							Install
+							{m.pwa_install()}
 						{/if}
 					</Button>
 				{/if}
@@ -120,7 +136,7 @@
 					class={kind === 'prompt' ? '' : 'flex-1'}
 					onclick={notNow}
 				>
-					Not now
+					{m.pwa_not_now()}
 				</Button>
 			</div>
 		</Card.Content>
