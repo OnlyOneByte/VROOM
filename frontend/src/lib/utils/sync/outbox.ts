@@ -1,8 +1,7 @@
 import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
-import { currentOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
+import { currentOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { classifySyncFailure } from './classify-failure';
-import { OUTBOXES, type OutboxKind, type OutboxQueue } from './outboxes';
-import { noteQueued } from './sync-manager';
+import { OUTBOXES, noteQueued, type OutboxKind, type OutboxQueue } from './outboxes';
 
 export type Refused = { kind: 'refused'; error: unknown; gone: boolean };
 export type Outcome<Saved> = { kind: 'sent'; saved?: Saved } | Refused | { kind: 'stop' };

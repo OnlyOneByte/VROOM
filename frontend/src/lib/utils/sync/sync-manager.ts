@@ -52,7 +52,15 @@ import { announceSaveFailure, clearSaveFailure, PHOTO_UPLOAD_FAILED } from './an
 import { handleOp, toOutboxOp, type OutboxHandlers } from './outbox-ops';
 import { rememberSynced } from './recently-synced.svelte';
 import { fetchLastSyncTime } from './sync-loader';
-import { OUTBOXES, OUTBOX_KINDS, type OutboxKind, type UnsentFlags } from './outboxes';
+import {
+	OUTBOXES,
+	OUTBOX_KINDS,
+	noteQueued,
+	queuedCount,
+	queuedRows,
+	type OutboxKind,
+	type UnsentFlags
+} from './outboxes';
 
 export type { SyncConflict, SyncConfig };
 export {
@@ -186,16 +194,6 @@ function hasRetryableWork(): boolean {
 	return retryableExpenses().length > 0 || sendableChanges().length > 0 || queuedRows() > 0;
 }
 
-const queued = Object.fromEntries(OUTBOX_KINDS.map(kind => [kind, 0])) as Record<
-	OutboxKind,
-	number
->;
-const queuedRows = () => OUTBOX_KINDS.reduce((sum, kind) => sum + queued[kind], 0);
-
-export function noteQueued(kind: OutboxKind, count: number): void {
-	queued[kind] = count;
-}
-
 const emptyResult = (): SyncResult => ({
 	success: true,
 	synced: 0,
@@ -233,7 +231,7 @@ class SyncManager {
 			const result = await this.syncExpenses(pendingExpenses, owner);
 			await this.syncChanges(result, options.skipConflicted ?? false, owner);
 			for (const kind of OUTBOX_KINDS) {
-				if (queued[kind] > 0 && !(await (await OUTBOXES[kind].queue()).send())) {
+				if (queuedCount(kind) > 0 && !(await (await OUTBOXES[kind].queue()).send())) {
 					result[`${kind}Unsent`] = true;
 				}
 			}

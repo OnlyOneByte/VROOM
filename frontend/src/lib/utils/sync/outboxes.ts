@@ -33,3 +33,20 @@ export const OUTBOXES: Record<OutboxKind, OutboxEntry> = {
 export const OUTBOX_KINDS = Object.keys(OUTBOXES) as OutboxKind[];
 
 export type UnsentFlags = Partial<Record<`${OutboxKind}Unsent`, boolean>>;
+
+const queued = Object.fromEntries(OUTBOX_KINDS.map(kind => [kind, 0])) as Record<
+	OutboxKind,
+	number
+>;
+
+export function noteQueued(kind: OutboxKind, count: number): void {
+	queued[kind] = count;
+}
+
+export function queuedCount(kind: OutboxKind): number {
+	return queued[kind];
+}
+
+export function queuedRows(): number {
+	return OUTBOX_KINDS.reduce((sum, kind) => sum + queued[kind], 0);
+}
