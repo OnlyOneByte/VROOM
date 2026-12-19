@@ -11,7 +11,9 @@
 | `frontend/src/service-worker/index.ts` | Service worker source — precaches the injected manifest, caches pages for offline navigation, handles Web Push. Type-checked by `frontend/src/service-worker/tsconfig.json` (extends `$app/tsconfig/service-worker`) |
 | `frontend/src/lib/utils/pwa.ts` | `getPlatformInfo()`, `pwaInstallState`, `initializePWA()`, `promptInstall()` |
 | `frontend/src/lib/utils/push.ts` | Web Push browser lifecycle (permission, subscribe, persist server-side) plus the pure `derivePushStatus()` state machine |
-| `frontend/src/lib/utils/offline-storage.ts` | The offline expense outbox: one IndexedDB record per account (`offline-outbox-db.ts`), with localStorage as the fallback |
+| `frontend/src/lib/utils/sync/outboxes.ts` | The registry of offline outboxes (expenses, odometer readings, reminders, vehicles) that `syncAll`, the pending counts and device-data clearing walk |
+| `frontend/src/lib/utils/sync/expense-outbox.ts` | The offline expense outbox: one IndexedDB record per account (`offline-outbox-db.ts`), with localStorage (`offline-storage.ts`) as the fallback |
+| `frontend/src/lib/utils/sync/expense-delivery.ts` | Sends queued expenses, their edits and deletes, and their photos (`outbox-photos.ts`) to the server |
 | `frontend/src/lib/components/layout/PWAInstallPrompt.svelte` | Install banner |
 | `frontend/src/lib/components/settings/cards/PwaInstallCard.svelte` | Settings install card, including the iOS Share → Add to Home Screen branch |
 | `frontend/src/app.html` | Theme color, apple-mobile-web-app meta tags, favicon and apple-touch-icon links |
@@ -60,7 +62,7 @@ When editing it:
 - `self.__WB_MANIFEST` must appear **verbatim**. Workbox string-matches the built output,
   so routing it through an alias breaks the precache silently.
 - There is **no `sync` listener**, and nothing registers Background Sync. Offline expenses
-  sync from the page via `sync/sync-manager.ts`.
+  sync from the page via `sync/sync-manager.ts`, which sends each outbox in `sync/outboxes.ts`.
 - The page cache holds rendered page shells only. Pages fetch their data through
   `api-client.ts` after load, so `vroom-pages` stores no user data.
 - `src/lib/utils/__tests__/sw-push-handlers.test.ts` scans this source and `vite.config.ts`
@@ -83,10 +85,12 @@ The outbox lives in the `vroom_offline` IndexedDB database, in an `outbox` store
 the account id, so each account on a browser has its own queue. Reads come from the in-memory
 copy (`offlineExpenseQueue`); every change is a read-modify-write inside one IndexedDB
 transaction, run one at a time, so concurrent changes and other tabs don't overwrite each
-other. On sign-in, `setOfflineQueueOwner()` copies any localStorage queue (the account's key and
-the old unscoped key) into the account's record, merging by entry id, and removes the
-localStorage keys only after that transaction commits, and only if they still hold what was
-copied. A tab closed in between repeats the
+other. On sign-in, `setOfflineQueueOwner()` copies the account's localStorage queue into the
+account's record, merging by entry id, and removes the localStorage key only after that
+transaction commits, and only if it still holds what was copied. A queue left under the old key
+that names no account is cleared rather than copied, along with any of its photos that no other
+queue still lists. A tab closed in between
+repeats the
 merge on the next start without duplicating anything; a corrupt localStorage queue is kept
 aside under `.corrupt`. Code that reads the queue at startup awaits `offlineQueueReady()`.
 Because other tabs write the same record, `syncAll`, the retry path and the parked-entry form
@@ -94,6 +98,15 @@ re-read it first with `refreshOfflineQueue()`, and every write posts on the
 `vroom_offline_outbox` `BroadcastChannel` so other tabs on the account refresh their list.
 Each write stores a plain JSON copy, because IndexedDB can't clone Svelte's reactive proxies. When
 IndexedDB is missing or won't open, the queue stays in localStorage as before.
+
+The odometer, reminder and vehicle outboxes share that database through `defineOutbox()`
+(`sync/outbox.ts`), each under its own `kind:account` key. `sync/outboxes.ts` lists all four
+kinds with a lazy loader for each. `syncAll` sends them in that order, the pending counts sum
+them, and clearing device data empties each one with its `clear()`. A new kind of offline
+write registers there rather than in `sync-manager.ts`. The expense entry
+(`sync/expense-queue.ts`) loads and clears the queue without `expense-delivery.ts`;
+`sync-manager.ts` hands it the sender when it loads, so signing out and clearing device data
+don't load the delivery code.
 
 Every save path builds its outbox entry with `toOfflineExpense()`
 (`components/expenses/form/offline-expense.ts`). There are three: the offline-first save and
@@ -104,7 +117,7 @@ carried through `toOfflineExpense()` AND `offlineExpenseToBackend()`, or it vani
 
 ### Parked entries: edit and requeue
 
-`sync-manager.ts` parks an entry with `markExpenseNeedsAttention()` when the server refuses
+`expense-delivery.ts` parks an entry with `markExpenseNeedsAttention()` when the server refuses
 it for good, or when a fuel entry is missing its volume/charge or mileage. A parked entry
 stays in the outbox with its reason, and auto-sync skips it. The sync panel's retry
 (`syncManager.retryParked()`) clears the mark on every parked entry and sends them again,

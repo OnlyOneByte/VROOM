@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
-import { INCOMPLETE_FUEL_REASON, type OfflineExpense } from '#lib/utils/offline-storage.ts';
+import { INCOMPLETE_FUEL_REASON, type OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const OfflineExpenseCards = (await import('../OfflineExpenseCards.svelte')).default;
 

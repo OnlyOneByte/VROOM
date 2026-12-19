@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';
-import { loadOfflineExpenses } from '#lib/utils/offline-storage.ts';
+import { loadOfflineExpenses } from '#lib/utils/sync/expense-outbox.ts';
 import type { UserSettings } from '#lib/types/index.ts';
 import { markLocationsCleared } from '#lib/location/location-cleared.ts';
 import { snapshot } from '$app/navigation';

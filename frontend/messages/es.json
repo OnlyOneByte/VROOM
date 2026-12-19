@@ -80,6 +80,7 @@
 	"sync_retry_failed": "No se pudo reintentar",
 	"sync_expenses_failed_one": "1 gasto no se pudo sincronizar. VROOM lo volverá a intentar.",
 	"sync_expenses_failed": "{count} gastos no se pudieron sincronizar. VROOM lo volverá a intentar.",
+	"sync_unsent_expenses": "Los cambios de los gastos no se pudieron sincronizar. VROOM lo volverá a intentar.",
 	"sync_unsent_readings": "Los cambios del cuentakilómetros no se pudieron sincronizar. VROOM lo volverá a intentar.",
 	"sync_unsent_reminders": "Los cambios de los avisos no se pudieron sincronizar. VROOM lo volverá a intentar.",
 	"sync_unsent_vehicles": "Los cambios de los vehículos no se pudieron sincronizar. VROOM lo volverá a intentar.",

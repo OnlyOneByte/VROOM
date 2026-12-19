@@ -1,5 +1,5 @@
 import type { Expense, ExpenseCategory, ExpenseSummary } from '#lib/types/index.ts';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import { toDateInputValue } from '#lib/utils/formatters.ts';
 
 export interface PendingRowState {

@@ -80,6 +80,7 @@
 	"sync_retry_failed": "Retry failed",
 	"sync_expenses_failed_one": "1 expense couldn't sync. VROOM will retry.",
 	"sync_expenses_failed": "{count} expenses couldn't sync. VROOM will retry.",
+	"sync_unsent_expenses": "Expense changes couldn't sync. VROOM will retry.",
 	"sync_unsent_readings": "Odometer changes couldn't sync. VROOM will retry.",
 	"sync_unsent_reminders": "Reminder changes couldn't sync. VROOM will retry.",
 	"sync_unsent_vehicles": "Vehicle changes couldn't sync. VROOM will retry.",

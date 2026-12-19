@@ -103,6 +103,7 @@
 	}
 
 	const UNSENT: Record<OutboxKind, () => string> = {
+		expenses: m.sync_unsent_expenses,
 		readings: m.sync_unsent_readings,
 		reminders: m.sync_unsent_reminders,
 		vehicles: m.sync_unsent_vehicles

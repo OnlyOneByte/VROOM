@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Expense } from '#lib/types/index.ts';
 import { offlineChangeQueue } from '#lib/stores/offline.svelte.ts';
-import type { OfflineExpenseChange } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpenseChange } from '#lib/utils/sync/expense-outbox.ts';
 import { offlineEditChanges } from '#lib/components/expenses/form/offline-expense.ts';
 import {
 	isQueuedForDelete,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const appStore = vi.hoisted(() => ({ addNotification: vi.fn(), dismissToast: vi.fn() }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore }));
@@ -8,7 +8,7 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 }));
 const scheduleDelete = vi.hoisted(() => vi.fn());
 vi.mock('#lib/utils/pending-deletes.svelte.ts', () => ({ scheduleDelete, UNDO_WINDOW_MS: 5000 }));
-vi.mock('#lib/utils/offline-storage.ts', () => ({
+vi.mock('#lib/utils/sync/expense-outbox.ts', () => ({
 	loadOfflineExpenses: () => [],
 	removeOfflineExpense: vi.fn()
 }));

@@ -88,8 +88,9 @@ vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
 }));
 
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
-const { loadOfflineExpenses, cacheVehicleHistory, setOfflineQueueOwner } =
-	await import('#lib/utils/offline-storage.ts');
+const { loadOfflineExpenses, setOfflineQueueOwner } =
+	await import('#lib/utils/sync/expense-outbox.ts');
+const { cacheVehicleHistory } = await import('#lib/utils/offline-owner.ts');
 const { isDeleteHidden, resetPendingDeletes } =
 	await import('#lib/utils/pending-deletes.svelte.ts');
 const { resetPendingEdits, scheduleEdit } = await import('#lib/utils/pending-edits.svelte.ts');

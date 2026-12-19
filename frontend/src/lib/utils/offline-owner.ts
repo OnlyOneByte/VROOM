@@ -1,5 +1,6 @@
 import { browser } from '$app/env';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
+import { PROVIDER_FORM_STATE_KEY } from '#lib/components/settings/storage-provider/provider-form-state.ts';
 
 const VEHICLE_CACHE_KEY = 'vroom_offline_vehicles';
 const VEHICLE_HISTORY_CACHE_KEY = 'vroom_offline_vehicle_history';
@@ -11,7 +12,7 @@ let follower: ((userId: string | null) => void) | null = null;
 export function setOfflineQueueOwner(userId: string | null): void {
 	owner = userId;
 	if (follower) follower(userId);
-	else if (userId && browser) void import('./offline-storage.ts').catch(() => {});
+	else if (userId && browser) void import('#lib/utils/sync/expense-outbox.ts').catch(() => {});
 }
 
 export function followOfflineQueueOwner(follow: (userId: string | null) => void): void {
@@ -96,10 +97,20 @@ export function loadCachedVehicleHistory(vehicleId: string): Expense[] | null {
 	return readOwnerCache<Expense>(`${VEHICLE_HISTORY_CACHE_KEY}:${vehicleId}`);
 }
 
-export function clearOfflineCaches(userId: string | null = owner): void {
-	if (!browser || !userId) return;
+export function forgetTabDrafts(): void {
+	if (!browser) return;
 	try {
 		sessionStorage.removeItem(BACK_DRAFTS_KEY);
+		sessionStorage.removeItem(PROVIDER_FORM_STATE_KEY);
+	} catch (error) {
+		if (import.meta.env.DEV) console.error('Failed to clear the tab drafts:', error);
+	}
+}
+
+export function clearOfflineCaches(userId: string | null = owner): void {
+	if (!browser || !userId) return;
+	forgetTabDrafts();
+	try {
 		const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
 		for (const key of keys) {
 			if (!key?.endsWith(`:${userId}`)) continue;

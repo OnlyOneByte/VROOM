@@ -16,7 +16,7 @@ vi.mock('#lib/utils/device-storage.ts', () => ({
 	readDeviceStorage: () => device.read(),
 	keepDeviceData: () => device.keep()
 }));
-vi.mock('#lib/utils/offline-storage.ts', () => ({
+vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({
 	queuedPhotoTotals: () => device.photos()
 }));
 vi.mock('#lib/utils/device-data.ts', () => ({

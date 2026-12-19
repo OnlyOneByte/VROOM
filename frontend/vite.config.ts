@@ -114,10 +114,10 @@ export default defineConfig({
 				'src/lib/components/ui/**'
 			],
 			thresholds: {
-				lines: 76,
-				statements: 74,
-				functions: 74,
-				branches: 70
+				lines: 93,
+				statements: 91,
+				functions: 90,
+				branches: 84
 			}
 		},
 		alias: {
