@@ -11,7 +11,9 @@ import {
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, deferrable, ownAccount, type ResourceOf } from '../../permissions/authorize';
 import { carAtCheck } from '../../permissions/grants';
+import { logger } from '../../utils/logger';
 import { commonSchemas, zValidator } from '../../utils/validation';
+import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { sendPushes } from '../shares/notifications';
 import { inviteExpiry } from '../shares/repository';
 import { activityTracker } from '../sync/activity-tracker';
@@ -188,8 +190,15 @@ routes.post(
       }
       throw error;
     });
-    if (accepted.transfer.fromUserId) {
-      activityTracker.markDataChanged(accepted.transfer.fromUserId).catch(() => undefined);
+    const formerOwner = accepted.transfer.fromUserId;
+    if (formerOwner) {
+      activityTracker.markDataChanged(formerOwner).catch(() => undefined);
+      deleteStoredPhotoObjects(accepted.leftPhotos, formerOwner).catch((error: unknown) => {
+        logger.error('Photo cleanup after hand-over failed', {
+          transferId: accepted.transfer.id,
+          error,
+        });
+      });
     }
     return c.json({
       success: true,
