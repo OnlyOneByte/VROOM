@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { authStore } from '#lib/stores/auth.svelte.ts';
-import { loadOfflineExpenses } from '#lib/utils/offline-storage.ts';
+import { loadOfflineExpenses } from '#lib/utils/sync/expense-outbox.ts';
 
 vi.mock('$app/navigation', () => ({
 	snapshot: vi.fn(),

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { authStore } from '../auth.svelte';
 import { offlineExpenseQueue } from '../offline.svelte';
-import { saveOfflineExpenses, type OfflineExpense } from '#lib/utils/offline-storage.ts';
+import { saveOfflineExpenses, type OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import type { User } from '#lib/types/index.ts';
 
 const mockFetch = vi.fn();

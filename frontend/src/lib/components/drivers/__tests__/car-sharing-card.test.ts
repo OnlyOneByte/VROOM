@@ -6,7 +6,7 @@ import {
 	currentOfflineQueueOwner,
 	loadCachedVehicles,
 	setOfflineQueueOwner
-} from '#lib/utils/offline-storage.ts';
+} from '#lib/utils/offline-owner.ts';
 
 const list = vi.fn<(vehicleId: string) => Promise<Driver[] | null>>();
 const setCarShare = vi.fn<(vehicleId: string, enabled: boolean) => Promise<unknown>>();

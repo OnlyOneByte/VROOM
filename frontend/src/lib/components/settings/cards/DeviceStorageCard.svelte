@@ -2,8 +2,12 @@
 	import { onMount } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { formatBytes } from '#lib/utils/formatters.ts';
-	import { keepDeviceData, readDeviceStorage, type DeviceStorage } from '#lib/utils/device-storage.ts';
-	import { queuedPhotoTotals, type QueuedPhotoTotals } from '#lib/utils/offline-storage.ts';
+	import {
+		keepDeviceData,
+		readDeviceStorage,
+		type DeviceStorage
+	} from '#lib/utils/device-storage.ts';
+	import { queuedPhotoTotals, type QueuedPhotoTotals } from '#lib/utils/sync/outbox-photos.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { removeDeviceData } from '#lib/utils/device-data.ts';
@@ -82,8 +86,7 @@
 					data-testid="device-storage-usage"
 				>
 					{#if storage.usage !== null && storage.quota}
-						VROOM uses {formatBytes(storage.usage)} of the {formatBytes(storage.quota)} this browser
-						allows.
+						VROOM uses {formatBytes(storage.usage)} of the {formatBytes(storage.quota)} this browser allows.
 					{:else}
 						This browser doesn't report how much space VROOM uses.
 					{/if}
@@ -95,8 +98,9 @@
 				</p>
 				{#if photos.count > 0}
 					<p class="text-sm text-muted-foreground" data-testid="device-storage-photos">
-						{photos.count === 1 ? '1 photo' : `${photos.count} photos`} ({formatBytes(photos.bytes)})
-						waiting to upload.
+						{photos.count === 1 ? '1 photo' : `${photos.count} photos`} ({formatBytes(
+							photos.bytes
+						)}) waiting to upload.
 					</p>
 				{/if}
 				{#if declined}
@@ -120,9 +124,7 @@
 	</div>
 	<div class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 		{#if removed}
-			<p class="min-w-0 text-sm text-muted-foreground" role="status">
-				Removed this device's data.
-			</p>
+			<p class="min-w-0 text-sm text-muted-foreground" role="status">Removed this device's data.</p>
 		{:else}
 			<p class="min-w-0 text-sm text-muted-foreground">
 				Removes the pages and data saved here for offline use, and unsaved drafts.

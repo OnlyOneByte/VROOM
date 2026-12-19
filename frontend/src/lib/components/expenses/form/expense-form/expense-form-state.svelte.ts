@@ -5,7 +5,7 @@ import { extractUniqueTags } from '#lib/utils/expense-filters.ts';
 import { resetSplitAllocations, type SplitAllocationDraft } from '#lib/utils/expense-helpers.ts';
 import { getDistanceUnitLabel, isElectricFuelType } from '#lib/utils/units.ts';
 import { latest } from '#lib/utils/latest-request.ts';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import { hasMileageEntry, validateExpenseField } from '../expense-form-validation';
 import { calculateMileageEfficiency } from './mileage-efficiency';
 import { loadLastFuelExpense, previousFillDay } from './expense-form-loaders';

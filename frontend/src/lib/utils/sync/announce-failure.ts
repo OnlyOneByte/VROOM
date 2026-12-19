@@ -5,7 +5,7 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import { gotoDynamic } from '#lib/utils/navigation.ts';
 import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 import { getCategoryLabel } from '#lib/utils/chart-colors.ts';
-import type { OfflineExpense } from '../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 export const PHOTO_UPLOAD_FAILED = "A photo couldn't be uploaded";
 export const SAVED_BUT_PHOTO_FAILED = "Saved the expense, but the receipt didn't upload.";

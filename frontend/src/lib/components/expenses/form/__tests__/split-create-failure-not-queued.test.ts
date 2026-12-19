@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
-import { loadOfflineExpenses } from '#lib/utils/offline-storage.ts';
+import { loadOfflineExpenses } from '#lib/utils/sync/expense-outbox.ts';
 
 const goto = vi.fn(() => Promise.resolve());
 vi.mock('$app/navigation', () => ({

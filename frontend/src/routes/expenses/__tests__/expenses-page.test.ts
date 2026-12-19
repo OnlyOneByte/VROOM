@@ -3,7 +3,7 @@ import { warmCalendars } from '../../../test-utils/date-picker';
 import { UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { Expense, UserSettings, Vehicle } from '#lib/types/index.ts';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { offlineChangeQueue, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 import { pendingAmountsByMonth } from '#lib/utils/sync/pending-rows.ts';
