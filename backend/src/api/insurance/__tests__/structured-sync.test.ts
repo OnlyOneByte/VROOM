@@ -17,8 +17,8 @@ const FILL = readFileSync(
   join(
     import.meta.dir,
     ON_POSTGRES
-      ? '../../../../drizzle-pg/0033_insurance_switch_over.sql'
-      : '../../../../drizzle/0061_insurance_switch_over.sql'
+      ? '../../../../drizzle-pg/0035_insurance_switch_over.sql'
+      : '../../../../drizzle/0063_insurance_switch_over.sql'
   ),
   'utf8'
 )
