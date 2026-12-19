@@ -73,6 +73,15 @@ export class PreferencesRepository {
     }
   }
 
+  async language(userId: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ language: userPreferences.language })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId))
+      .limit(1);
+    return row?.language ?? null;
+  }
+
   async moneyScale(userId: string): Promise<number> {
     const prefs = await this.getByUserId(userId);
     return minorUnitScale(prefs?.currencyUnit ?? DEFAULT_CURRENCY);

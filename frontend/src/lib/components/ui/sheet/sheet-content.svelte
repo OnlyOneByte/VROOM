@@ -21,6 +21,7 @@
 </script>
 
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { Dialog as SheetPrimitive } from 'bits-ui';
 	import XIcon from '@lucide/svelte/icons/x';
 	import type { Snippet } from 'svelte';
@@ -54,7 +55,7 @@
 			class="text-muted-foreground hover:text-foreground hover:bg-sunk focus-visible:ring-ring focus-visible:outline-hidden absolute right-2 top-2 inline-flex size-11 items-center justify-center rounded-full transition-colors focus-visible:ring-[3px] disabled:pointer-events-none"
 		>
 			<XIcon class="size-[18px]" />
-			<span class="sr-only">Close</span>
+			<span class="sr-only">{m.common_close()}</span>
 		</SheetPrimitive.Close>
 	</SheetPrimitive.Content>
 </SheetPrimitive.Portal>

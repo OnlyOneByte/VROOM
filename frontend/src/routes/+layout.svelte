@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { onMount, type Component } from 'svelte';
 	import { page, updated } from '$app/state';
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
@@ -67,7 +68,7 @@
 			await authStore.logout();
 			location.assign(resolve(routes.auth));
 		} catch (e) {
-			appStore.showError(`Couldn’t sign out. ${userFacingErrorMessage(e)}`);
+			appStore.showError(`${m.sign_out_failed()}. ${userFacingErrorMessage(e)}`);
 			signingOutWaiting = false;
 		}
 	}
@@ -318,7 +319,7 @@
 		<div class="text-center">
 			<BrandMark class="h-14 w-14 mx-auto mb-4" />
 			<LoaderCircle class="h-8 w-8 animate-spin text-primary mx-auto mb-4" />
-			<p class="text-muted-foreground">Loading VROOM...</p>
+			<p class="text-muted-foreground">{m.layout_loading()}</p>
 		</div>
 	</div>
 {:else if isPending && !isPublicRoute(currentPath)}
@@ -326,15 +327,15 @@
 		{#await import('#lib/components/layout/AccountPending.svelte')}
 			<div class="flex min-h-screen items-center justify-center" aria-busy="true" role="status">
 				<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" aria-hidden="true" />
-				<span class="sr-only">Loading</span>
+				<span class="sr-only">{m.common_loading()}</span>
 			</div>
 		{:then { default: AccountPending }}
 			<AccountPending />
 		{:catch}
 			<div class="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 p-4">
 				<LoadErrorCard
-					title="Couldn't load this page"
-					message="Your account is waiting for an admin to approve it. Check your connection, then reload the page."
+					title={m.layout_page_failed()}
+					message={m.layout_pending_failed_body()}
 					onRetry={() => location.reload()}
 				/>
 				<Button
@@ -346,7 +347,7 @@
 					{#if signingOutWaiting}
 						<LoaderCircle class="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
 					{/if}
-					Sign out
+					{m.sign_out()}
 				</Button>
 			</div>
 		{/await}
@@ -362,7 +363,7 @@
 			onclick={skipToContent}
 			class="sr-only rounded-md border bg-background text-sm font-medium text-foreground shadow-md outline-none focus-visible:not-sr-only focus-visible:px-4 focus-visible:py-2 focus-visible:fixed focus-visible:left-4 focus-visible:top-4 focus-visible:z-[100] focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
-			Skip to content
+			{m.layout_skip()}
 		</a>
 		<Navigation />
 		{#if authStore.user?.demo}

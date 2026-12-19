@@ -253,6 +253,13 @@
       "when": 1797650000001,
       "tag": "0035_insurance_switch_over",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797676632923,
+      "tag": "0036_user_language",
+      "breakpoints": true
     }
   ]
 }
