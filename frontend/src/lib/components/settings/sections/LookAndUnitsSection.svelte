@@ -7,6 +7,7 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { fetchLastSyncTime } from '#lib/utils/sync/sync-loader.ts';
 	import ThemeCard from '#lib/components/settings/cards/ThemeCard.svelte';
+	import LanguageCard from '#lib/components/settings/cards/LanguageCard.svelte';
 	import ThemePickerCard from '#lib/components/settings/cards/ThemePickerCard.svelte';
 	import UnitPreferencesCard from '#lib/components/settings/cards/UnitPreferencesCard.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
@@ -107,6 +108,9 @@
 		</div>
 		<div id="accent" tabindex="-1" class="scroll-mt-24 outline-none">
 			<ThemePickerCard />
+		</div>
+		<div id="language" tabindex="-1" class="scroll-mt-24 outline-none">
+			<LanguageCard />
 		</div>
 		<div id="units" tabindex="-1" class="scroll-mt-24 outline-none">
 			<UnitPreferencesCard
