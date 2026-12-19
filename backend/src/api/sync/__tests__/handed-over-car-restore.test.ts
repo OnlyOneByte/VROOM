@@ -13,6 +13,7 @@ import { seedVehicle } from '../../../test-helpers/seed';
 import { reminderTriggerService } from '../../reminders/trigger-service';
 import { backupService } from '../backup';
 import { restoreService } from '../restore';
+import { splitWithinLinks } from '../restore-handed-over';
 
 let ctx: TestApp;
 let given: string;
@@ -199,6 +200,46 @@ describe('restoring a backup taken before a car was handed over', () => {
     ).toEqual([]);
     const booked = await ctx.sql.all('SELECT id FROM expenses WHERE vehicle_id = ?', [kept]);
     expect(booked.length).toBeGreaterThan(0);
+  });
+
+  test('a reminder whose split is unreadable is restored without the split', async () => {
+    const me = ctx.user.id;
+    await ctx.sql.run(
+      "INSERT INTO reminders (id, user_id, name, type, frequency, start_date, expense_amount, expense_split_config) VALUES ('rem-bad', ?, 'Wash', 'expense', 'monthly', 1717200000, 2000, ?)",
+      [me, JSON.stringify({ method: 'even' })]
+    );
+    await ctx.sql.run(
+      "INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES ('rem-bad', ?)",
+      [kept]
+    );
+    const zip = await backupService.exportAsZip(me);
+
+    const result = await restoreService.restoreFromBackup(me, zip, 'replace');
+
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    const stored = (await ctx.sql.get(
+      "SELECT expense_amount, expense_split_config FROM reminders WHERE id = 'rem-bad'"
+    )) as { expense_amount: number; expense_split_config: unknown };
+    expect(stored.expense_amount).toBe(2000);
+    expect(rawJsonValue(stored.expense_split_config)).toBeNull();
+  });
+
+  test('every unreadable split shape is dropped and the rest of the row kept', () => {
+    const splits: unknown[] = [
+      '{not json',
+      '{"method":"even"}',
+      '{"method":"absolute"}',
+      '{"method":"weird","vehicleIds":["a","b"]}',
+      { method: 'percentage', allocations: 'a' },
+    ];
+    for (const split of splits) {
+      const row = { id: 'r', expenseAmount: 500, expenseSplitConfig: split };
+      expect(splitWithinLinks(row, ['a', 'b']), JSON.stringify(split)).toEqual({
+        id: 'r',
+        expenseAmount: 500,
+        expenseSplitConfig: null,
+      });
+    }
   });
 
   test('a split naming a car the reminder does not cover is narrowed on restore', async () => {

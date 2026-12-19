@@ -4,6 +4,7 @@ import { rawAll, rawJsonValue } from '../../db/dialect';
 import type { SplitConfig } from '../../db/types';
 import type { ParsedBackupData } from '../../types';
 import { chunk } from '../../utils/chunk';
+import { splitConfigStructuralSchema } from '../expenses/validation';
 import {
   absoluteTotalAfterPrune,
   pruneVehicleFromSplitConfig,
@@ -17,16 +18,29 @@ function splitCars(config: SplitConfig): string[] {
     : config.allocations.map((allocation) => allocation.vehicleId);
 }
 
+function storedSplit(value: unknown): SplitConfig | null | undefined {
+  let raw: unknown;
+  try {
+    raw = rawJsonValue<unknown>(value);
+  } catch {
+    return undefined;
+  }
+  if (raw == null) return null;
+  const parsed = splitConfigStructuralSchema.safeParse(raw);
+  return parsed.success ? (parsed.data as SplitConfig) : undefined;
+}
+
 export function splitWithinLinks<T extends Row>(row: T, links: string[]): T {
-  let config = rawJsonValue<SplitConfig>(row.expenseSplitConfig);
-  if (!config) return row;
+  const original = storedSplit(row.expenseSplitConfig);
+  if (original === null) return row;
+  if (original === undefined) return { ...row, expenseSplitConfig: null };
+  let config: SplitConfig | null = original;
   let amount = row.expenseAmount;
   for (const car of splitCars(config).filter((id) => !links.includes(id))) {
     if (!config) break;
     amount = absoluteTotalAfterPrune(config, car) ?? amount;
     config = pruneVehicleFromSplitConfig(config, car);
   }
-  const original = rawJsonValue<SplitConfig>(row.expenseSplitConfig);
   if (JSON.stringify(config) === JSON.stringify(original)) return row;
   const stored =
     config && typeof row.expenseSplitConfig === 'string' ? JSON.stringify(config) : config;
