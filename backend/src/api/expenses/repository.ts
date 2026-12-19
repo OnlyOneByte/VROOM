@@ -952,6 +952,11 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     } catch (error) {
       if (error instanceof ConflictError) throw error;
       if (classifyDbError(error) === 'unique') {
+        logger.warn('Import hit a unique index', {
+          userId,
+          rowCount: rows.length,
+          error: error instanceof Error ? error.message : String(error),
+        });
         throw new ConflictError('These expenses changed during the import. Try the import again');
       }
       logger.error('Failed to import expenses', {
