@@ -37,6 +37,7 @@ import {
   ownerCurrency as currencyOfOwner,
   lockVehicles,
   ownsCar,
+  ownsCars,
 } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, odometerEntries, photos, users, vehicles } from '../../db/schema';
@@ -1265,8 +1266,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     });
     if (rows.length === 0) return null;
     const ownerCurrency = currencyOfOwner(users.id, fallbackCurrency);
-    const cars = [...new Set(rows.map((row) => row.vehicleId))].sort();
-    const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`, ...cars.map((car) => ownsCar(car, owner.ownerId)))}`;
+    const cars = rows.map((row) => row.vehicleId);
+    const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`, ownsCars(cars, owner.ownerId))}`;
     const columns = sql.join(
       Object.values(getTableColumns(expenses)).map((column) => sql.identifier(column.name)),
       sql`, `

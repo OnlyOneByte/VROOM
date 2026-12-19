@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
-import { eq, sql } from 'drizzle-orm';
+import { eq, type SQL, sql } from 'drizzle-orm';
 import { ExpenseRepository } from '../../api/expenses/repository';
 import { InsurancePolicyRepository } from '../../api/insurance/repository';
 import { OdometerRepository } from '../../api/odometer/repository';
@@ -58,6 +58,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const admin = new Bun.SQL(SERVER_URL ?? '', { max: 1 });
     let first: AsyncAppDatabase;
     let second: AsyncAppDatabase;
+    let third: AsyncAppDatabase;
     const userId = 'lock-user';
     const vehicleId = 'lock-car';
 
@@ -78,6 +79,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       await bunSqlStart(databaseUrl(SERVER_URL ?? '', name)).migrate();
       first = await open();
       second = await open();
+      third = await open();
       await first
         .insert(users)
         .values({ id: userId, email: 'lock@vroom.test', displayName: 'Lock' });
@@ -431,6 +433,19 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       expenseCategory: 'maintenance',
     });
 
+    const splitRow = () => ({
+      splitConfig: { method: 'even' as const, vehicleIds: [vehicleId] },
+      category: 'fuel',
+      date: new Date(),
+      totalAmount: 100,
+    });
+
+    const termOn = (car: string) => ({
+      startDate: new Date('2027-01-01'),
+      endDate: new Date('2027-07-01'),
+      vehicleCoverage: { vehicleIds: [car] },
+    });
+
     type WriteCase = [string, () => Promise<unknown>];
 
     const skippedDuringHandOver: WriteCase[] = [
@@ -466,6 +481,16 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             reminderRow(),
             [vehicleId],
             userId,
+            'USD'
+          ),
+      ],
+      [
+        'a one-statement split expense save',
+        () =>
+          new ExpenseRepository(first).createSplitExpenseIfCurrency(
+            splitRow(),
+            { ownerId: userId, createdBy: null },
+            'USD',
             'USD'
           ),
       ],
@@ -526,6 +551,22 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             userId
           ),
       ],
+      [
+        'a split expense save',
+        () =>
+          new ExpenseRepository(first).createSplitExpense(splitRow(), {
+            ownerId: userId,
+            createdBy: null,
+          }),
+      ],
+      [
+        'an added insurance term',
+        async () => {
+          const policies = new InsurancePolicyRepository(first);
+          const policy = await policies.create({ company: 'Added', terms: [] }, userId);
+          return policies.addTerm(policy.id, termOn(vehicleId), userId);
+        },
+      ],
     ];
 
     for (const [name, write] of refusedDuringHandOver) {
@@ -539,5 +580,96 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         TEST_TIMEOUT_MS
       );
     }
+
+    async function editThenHandOver(blocker: SQL, edit: () => Promise<unknown>, extra?: SQL) {
+      let held: () => void = () => undefined;
+      const locked = new Promise<void>((resolve) => {
+        held = resolve;
+      });
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const block = third.transaction(async (tx) => {
+        await rawAll(tx, blocker);
+        held();
+        await released;
+      });
+      await locked;
+      const editing = edit();
+      await sleep(HOLD_MS);
+      const handOver = second.transaction(async (tx) => {
+        await lockForMove(tx, {
+          transfer: { id: 'none' },
+          vehicleId,
+          from: userId,
+          to: 'lock-new-owner',
+        });
+        if (extra) await rawAll(tx, extra);
+        await tx
+          .update(vehicles)
+          .set({ userId: 'lock-new-owner' })
+          .where(eq(vehicles.id, vehicleId));
+      });
+      await sleep(HOLD_MS);
+      release();
+      await block;
+      const outcomes = await Promise.allSettled([editing, handOver]);
+      return outcomes.map((outcome) => outcome.status);
+    }
+
+    test(
+      'a reminder edit that relinks the car and a hand-over of that car do not deadlock',
+      async () => {
+        await first.update(vehicles).set({ userId }).where(eq(vehicles.id, vehicleId));
+        const [reminder] = await first.insert(reminders).values(reminderRow()).returning();
+        const reminderId = reminder?.id as string;
+        await first.insert(reminderVehicles).values({ reminderId, vehicleId });
+        const statuses = await editThenHandOver(
+          sql`select 1 from reminder_vehicles where reminder_id = ${reminderId} for update`,
+          () =>
+            new ReminderRepository(first).updateWithVehicles(reminderId, userId, { name: 'x' }, [
+              vehicleId,
+            ])
+        );
+        expect(statuses).toEqual(['fulfilled', 'fulfilled']);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'an insurance term edit that relinks the car and a hand-over of that car do not deadlock',
+      async () => {
+        await first.update(vehicles).set({ userId }).where(eq(vehicles.id, vehicleId));
+        const policies = new InsurancePolicyRepository(first);
+        const policy = await policies.create(
+          {
+            company: 'Relink',
+            terms: [
+              {
+                startDate: new Date('2026-01-01'),
+                endDate: new Date('2026-07-01'),
+                vehicleCoverage: { vehicleIds: [vehicleId] },
+              },
+            ],
+          },
+          userId
+        );
+        const termId = policy.terms[0]?.id as string;
+        const statuses = await editThenHandOver(
+          sql`select 1 from insurance_term_vehicles where term_id = ${termId} for update`,
+          () =>
+            policies.updateTerm(
+              policy.id,
+              termId,
+              { vehicleCoverage: { vehicleIds: [vehicleId] } },
+              userId
+            ),
+          sql`delete from insurance_term_vehicles where vehicle_id = ${vehicleId}`
+        );
+        expect(statuses).toEqual(['fulfilled', 'fulfilled']);
+      },
+      TEST_TIMEOUT_MS
+    );
   }
 );

@@ -1,4 +1,4 @@
-import { type SQL, type SQLWrapper, sql } from 'drizzle-orm';
+import { and, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { ConflictError } from '../errors';
 import { type AsyncHandle, inAsyncTransaction } from './async-sqlite';
 import { rawAll } from './dialect';
@@ -78,8 +78,14 @@ export function ownsCar(vehicleId: SQLWrapper | string, ownerId: SQLWrapper | st
   return sql`exists (select 1 from ${vehicles} where ${vehicles.id} = ${vehicleId} and ${vehicles.userId} = ${ownerId}${rowLock('share')})`;
 }
 
+export function ownsCars(vehicleIds: readonly string[], ownerId: string): SQL | undefined {
+  return and(...[...new Set(vehicleIds)].sort().map((car) => ownsCar(car, ownerId)));
+}
+
 export function carChangedHands(): ConflictError {
-  return new ConflictError('This car changed owners while saving. Reload and try again.');
+  return new ConflictError(
+    'This car changed owners or was removed while saving. Reload and try again.'
+  );
 }
 
 export function ownerCurrency(userId: SQLWrapper | string, fallback: string): SQL {

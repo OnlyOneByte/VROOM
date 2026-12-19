@@ -3,7 +3,7 @@ import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizz
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
-import { carChangedHands, ownsCar } from '../../db/row-locks';
+import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -600,7 +600,13 @@ export class InsurancePolicyRepository {
         if (termFields.paymentAmount !== undefined)
           setFields.paymentAmount = termFields.paymentAmount;
 
-        await tx.update(insuranceTerms).set(setFields).where(eq(insuranceTerms.id, termId));
+        const covered = vehicleCoverage && ownsCars(vehicleCoverage.vehicleIds, userId);
+        const saved = await tx
+          .update(insuranceTerms)
+          .set(setFields)
+          .where(and(eq(insuranceTerms.id, termId), covered))
+          .returning({ id: insuranceTerms.id });
+        if (saved.length === 0) throw carChangedHands();
 
         if (vehicleCoverage) {
           await tx.delete(insuranceTermVehicles).where(eq(insuranceTermVehicles.termId, termId));

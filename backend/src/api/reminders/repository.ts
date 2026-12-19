@@ -25,7 +25,7 @@ import {
   typedParam,
 } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { carChangedHands, ownsCar } from '../../db/row-locks';
+import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type {
   NewReminder,
   NewReminderNotification,
@@ -366,7 +366,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     const insertReminder = insertSelect(
       reminders,
       { ...data, id: reminderId },
-      sql`from ${users} where ${and(eq(users.id, ownerId), ownerCurrencyIs(ownerId, currency), ...[...vehicleIds].sort().map((car) => ownsCar(car, ownerId)))}`
+      sql`from ${users} where ${and(eq(users.id, ownerId), ownerCurrencyIs(ownerId, currency), ownsCars(vehicleIds, ownerId))}`
     );
     const created = sql.identifier('created_reminder');
     const cars = sql.join(
@@ -421,11 +421,12 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
             and(
               eq(reminders.id, id),
               eq(reminders.userId, userId),
-              this.unchangedSince(version.expected)
+              this.unchangedSince(version.expected),
+              vehicleIds && ownsCars(vehicleIds, userId)
             )
           )
           .returning();
-        if (!reminder) return this.throwChangedOrGone(id, userId, tx);
+        if (!reminder) return this.throwRefusedEdit(id, userId, version.expected, tx);
 
         if (vehicleIds) {
           await tx.delete(reminderVehicles).where(eq(reminderVehicles.reminderId, id));
@@ -579,6 +580,23 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       .where(and(eq(reminders.id, id), eq(reminders.userId, userId)));
     if (!now) throw new NotFoundError('Reminder');
     throw new ReminderChangedError(now.updatedAt);
+  }
+
+  private async throwRefusedEdit(
+    id: string,
+    userId: string,
+    expected: Date | undefined,
+    db: AsyncHandle
+  ): Promise<never> {
+    const [now] = await db
+      .select({ updatedAt: reminders.updatedAt })
+      .from(reminders)
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId)));
+    if (!now) throw new NotFoundError('Reminder');
+    if (expected && now.updatedAt?.getTime() !== expected.getTime()) {
+      throw new ReminderChangedError(now.updatedAt);
+    }
+    throw carChangedHands();
   }
 
   async deactivateVehicleless(userId: string): Promise<number> {
