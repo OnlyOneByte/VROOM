@@ -10,6 +10,7 @@ interface TreeSpec {
   root: string;
   extensions: string[];
   skipDirs: string[];
+  skipFiles: string[];
   keepUnusedImports: boolean;
   lib?: string;
 }
@@ -18,13 +19,15 @@ const BACKEND: TreeSpec = {
   root: 'backend/src',
   extensions: ['.ts'],
   skipDirs: ['__tests__', 'test-helpers', 'node_modules'],
+  skipFiles: [],
   keepUnusedImports: false,
 };
 
 const FRONTEND: TreeSpec = {
   root: 'frontend/src',
   extensions: ['.ts', '.svelte'],
-  skipDirs: ['__tests__', 'node_modules'],
+  skipDirs: ['__tests__', '__mocks__', 'test-utils', 'node_modules'],
+  skipFiles: ['frontend/src/test-setup.ts', 'frontend/src/test-env-mock.ts'],
   keepUnusedImports: true,
   lib: 'frontend/src/lib',
 };
@@ -45,14 +48,28 @@ function sourceFiles(tree: TreeSpec, dir = join(REPO_ROOT, tree.root)): string[]
       out.push(relative(REPO_ROOT, full).split('\\').join('/'));
     }
   }
-  return out;
+  return out.filter((path) => !tree.skipFiles.includes(path));
 }
 
-function scriptOf(path: string, src: string): string {
+const NAMED_IMPORT = /\bimport\s*\{([^}]*)\}\s*from\s*(['"][^'"]+['"])/g;
+
+function keepInlineTypeImports(code: string): string {
+  return code.replace(NAMED_IMPORT, (statement, names: string, spec: string) => {
+    const specifiers = names
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean);
+    const typeOnly = specifiers.length > 0 && specifiers.every((name) => /^type\s/.test(name));
+    return typeOnly ? `import ${spec}` : statement;
+  });
+}
+
+function scriptOf(tree: TreeSpec, path: string, src: string): string {
   const code = path.endsWith('.svelte')
     ? [...src.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n')
     : src;
-  return code.replace(/^#![^\n]*/, '');
+  const script = code.replace(/^#![^\n]*/, '');
+  return tree.keepUnusedImports ? keepInlineTypeImports(script) : script;
 }
 
 function resolveImport(
@@ -90,7 +107,7 @@ function importGraph(tree: TreeSpec, sources: Map<string, string>): Map<string, 
   const graph = new Map<string, Set<string>>();
   for (const [path, src] of sources) {
     const targets = new Set<string>();
-    for (const { path: spec } of transpiler.scanImports(scriptOf(path, src))) {
+    for (const { path: spec } of transpiler.scanImports(scriptOf(tree, path, src))) {
       const target = resolveImport(tree, path, spec, known);
       if (target && target !== path) targets.add(target);
     }
@@ -110,6 +127,16 @@ function stronglyConnected(graph: Map<string, Set<string>>): Map<string, number>
   const lower = (v: string, to: number | undefined): void => {
     low.set(v, Math.min(low.get(v) ?? next, to ?? next));
   };
+  const closeComponent = (root: string): void => {
+    let w: string | undefined;
+    do {
+      w = stack.pop();
+      if (w === undefined) break;
+      onStack.delete(w);
+      component.set(w, components);
+    } while (w !== root);
+    components++;
+  };
   const visit = (v: string): void => {
     index.set(v, next);
     low.set(v, next);
@@ -124,15 +151,7 @@ function stronglyConnected(graph: Map<string, Set<string>>): Map<string, number>
         lower(v, index.get(w));
       }
     }
-    if (low.get(v) !== index.get(v)) return;
-    let w: string | undefined;
-    do {
-      w = stack.pop();
-      if (w === undefined) break;
-      onStack.delete(w);
-      component.set(w, components);
-    } while (w !== v);
-    components++;
+    if (low.get(v) === index.get(v)) closeComponent(v);
   };
   for (const v of graph.keys()) if (!index.has(v)) visit(v);
   return component;
@@ -214,11 +233,16 @@ ratchet({
             '<script lang="ts">\n  import { Item } from "$lib/x";\n</script>\n<Item />',
           'frontend/src/lib/s.svelte.ts': "import { t } from '#lib/t.js';\nexport const s = t;",
           'frontend/src/lib/t.ts': "import { s } from './s.svelte';\nexport const t = s;",
+          'frontend/src/lib/u.ts': "import { type V } from './v';\nexport const u = (v: V) => v;",
+          'frontend/src/lib/v.ts':
+            "import { u } from './u';\nexport const v = u;\nexport type V = 1;",
         })
       ).sort()
     ).toEqual([
       'frontend/src/lib/s.svelte.ts -> frontend/src/lib/t.ts',
       'frontend/src/lib/t.ts -> frontend/src/lib/s.svelte.ts',
+      'frontend/src/lib/u.ts -> frontend/src/lib/v.ts',
+      'frontend/src/lib/v.ts -> frontend/src/lib/u.ts',
       'frontend/src/lib/x/index.ts -> frontend/src/lib/x/view.svelte',
       'frontend/src/lib/x/view.svelte -> frontend/src/lib/x/index.ts',
     ]);
