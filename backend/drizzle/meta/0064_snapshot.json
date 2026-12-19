@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "12206fa1-4bc8-4abc-9455-3a70d7a25e89",
+  "id": "ce3888c4-34c0-433c-9d03-528efea8a39e",
   "prevId": "157023b8-abd0-4276-bffc-52396bdf8f31",
   "tables": {
     "account_events": {

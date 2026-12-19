@@ -53,12 +53,29 @@ function countServerAiRequest(userId: string, month: string): void {
   void write.finally(() => inFlight.delete(write));
 }
 
-export async function serverAiUsageOf(userId: string): Promise<number> {
+function offered(id: string | null, domain: 'llm' | 'vlm') {
+  if (!id) return sql<boolean>`false`;
+  return sql<boolean>`exists (select 1 from ${userProviders} where ${userProviders.id} = ${id} and ${userProviders.domain} = ${domain} and ${userProviders.status} <> 'disabled')`.mapWith(
+    Boolean
+  );
+}
+
+export async function serverAiStatusOf(
+  userId: string
+): Promise<{ llm: boolean; vision: boolean; used: number }> {
+  const llmId = serverAiProviderId('llm');
+  const visionId = serverAiProviderId('vlm');
+  if (!llmId && !visionId) return { llm: false, vision: false, used: 0 };
   const rows = await appContext()
-    .asyncDb.select({ used: usedThisMonth(userId, usageMonth()) })
+    .asyncDb.select({
+      llm: offered(llmId, 'llm'),
+      vision: offered(visionId, 'vlm'),
+      used: usedThisMonth(userId, usageMonth()),
+    })
     .from(users)
     .where(eq(users.id, userId));
-  return rows[0]?.used ?? 0;
+  const row = rows[0];
+  return { llm: !!row?.llm, vision: !!row?.vision, used: row?.used ?? 0 };
 }
 
 interface ResolveOptions {

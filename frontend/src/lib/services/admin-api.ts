@@ -70,10 +70,23 @@ export interface PrivateNetworkList {
 	entries?: string[];
 }
 
+export interface ServerAiSettings {
+	llmProviderId: string | null;
+	visionProviderId: string | null;
+	monthlyCap: number;
+	defaultMonthlyCap: number;
+	allowed: boolean;
+}
+
+export type ServerAiChange = Partial<
+	Pick<ServerAiSettings, 'llmProviderId' | 'visionProviderId' | 'monthlyCap'>
+>;
+
 export interface ServerSettingsView {
 	environment: { name: string; state: EnvState }[];
 	features: ServerFeatures;
 	privateNetwork: PrivateNetworkList;
+	ai: ServerAiSettings;
 }
 
 export const adminApi = {
@@ -93,6 +106,10 @@ export const adminApi = {
 		return apiClient.put<ServerSettingsView>('/admin/server-settings/private-network', {
 			entries
 		});
+	},
+
+	changeServerAi(change: ServerAiChange): Promise<ServerSettingsView> {
+		return apiClient.put<ServerSettingsView>('/admin/server-settings/ai', change);
 	},
 
 	listAccounts(): Promise<ServerAccount[]> {

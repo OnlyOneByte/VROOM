@@ -191,7 +191,7 @@ describe('insurance in backup format 4.0', () => {
     const result = await restore(zip);
 
     expect(result.imported).toMatchObject({
-      insuranceCoverages: 3,
+      insuranceCoverages: before.coverages.length,
       insurancePolicyDrivers: 1,
       insuranceTermDiscounts: 1,
     });

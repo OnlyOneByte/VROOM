@@ -14,6 +14,7 @@ describe('Migration 0064: user language', () => {
   const position = migrations.findIndex((migration) => migration.idx === 64);
 
   beforeEach(() => {
+    expect(migrations[position]?.tag).toBe('0064_user_language');
     db = new Database(':memory:');
     db.run('PRAGMA foreign_keys = ON');
     applyMigrationsUpTo(db, migrations, position - 1);

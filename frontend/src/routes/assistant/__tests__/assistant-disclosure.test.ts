@@ -7,7 +7,10 @@ vi.mock('#lib/services/provider-api.ts', () => ({
 	providerApi: { getProviders: () => Promise.resolve([{ id: 'p1' }]) }
 }));
 vi.mock('#lib/services/assistant-api.ts', () => ({
-	assistantApi: { sendMessage: vi.fn() }
+	assistantApi: {
+		sendMessage: vi.fn(),
+		serverAi: () => Promise.resolve({ llm: false, vision: false, monthlyCap: 200, used: 0 })
+	}
 }));
 
 const Page = (await import('../+page.svelte')).default;
