@@ -99,7 +99,7 @@ routes.get(
         'Connect Google Photos in Settings to import receipts from your VROOM photo album.'
       );
     }
-    const vlmRow = await resolveProvider(user.id, 'ai.vision');
+    const vlmRow = await resolveProvider(user.id, 'ai.vision', { serverFallback: false });
 
     const photosService = photosServiceBuilder(photosRow);
     const vlmProvider = await getVlmProvider(vlmRow);
