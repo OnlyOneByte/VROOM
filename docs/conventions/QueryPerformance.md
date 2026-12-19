@@ -19,7 +19,9 @@ Fewer round trips outrank keeping the current structure. A bigger change, such a
 11. **Lock what a check reads, on Postgres.** Postgres runs with several backend instances, and READ COMMITTED doesn't stop two transactions from passing the same check. Lock rows with the helpers in `src/db/row-locks.ts`; on SQLite they do nothing, because its single writer already serializes writes.
     - A check that compares against the locked row itself costs nothing extra: put `ownerCurrency()` (`FOR KEY SHARE`) in the write's own statement, and the currency change takes `FOR UPDATE` first.
     - A check over other rows, such as trip overlap or odometer order, needs `lockVehicles()` as its own earlier statement in the transaction. The statement after the lock then reads a fresh snapshot. A lock in the same statement would not help, because the statement keeps the snapshot it started with.
-    - That costs the lock statement, plus BEGIN and COMMIT for a write that used to be a single statement. `src/db/__tests__/row-locks-two-connections.test.ts` proves the locks on a real server (`bun run test:postgres-locks` with `POSTGRES_LOCK_TEST_URL` set).
+    - For a write that is a single statement, use `writeUnderLocks()`. Outside a transaction it sends BEGIN, the lock, the write and COMMIT together in one pipeline, so they cost one round trip, the same as the write alone. Inside a transaction it runs the lock and then the write.
+    - The pipeline relies on Bun pipelining prepared statements. Bun prepares a statement the first time a connection runs it, so the first call on a connection takes a few round trips and later calls take one. The guard can't stop the write partway, so the write must check its own conditions and change nothing when they fail.
+    - `src/db/__tests__/row-locks-two-connections.test.ts` proves the locks on a real server (`bun run test:postgres-locks` with `POSTGRES_LOCK_TEST_URL` set).
 
 ## Measuring
 

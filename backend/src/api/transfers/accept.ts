@@ -3,7 +3,14 @@ import { aliasedTable, and, eq, type SQL, sql } from 'drizzle-orm';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { lockRows, ownerCurrency, vehicleRow } from '../../db/row-locks';
+import {
+  type LockTarget,
+  lockAll,
+  lockTargets,
+  ownerCurrency,
+  vehicleRow,
+  writeUnderLocks,
+} from '../../db/row-locks';
 import {
   expenses,
   roleAssignments,
@@ -319,7 +326,7 @@ function acceptOffer(m: Move): SQL {
     and not ${blockedAccount(offer('to_user_id'))}
     and ${ownerCurrency(offer('from_user_id'), DEFAULT_CURRENCY)} = ${ownerCurrency(offer('to_user_id'), DEFAULT_CURRENCY)}
     and not ${notMovableYet(m.vehicleId)}
-    and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.archived_at is null)${sameRoles(m)}`;
+    and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.user_id = ${m.from} and av.archived_at is null)${sameRoles(m)}`;
 }
 
 function moveCar(m: Move, gate: SQL): SQL {
@@ -343,14 +350,22 @@ function rowsReadByMove(
   ];
 }
 
-export async function lockForMove(
+function moveLocks(
+  m: Pick<Move, 'vehicleId' | 'from' | 'to'> & { transfer: Pick<VehicleTransfer, 'id'> }
+): LockTarget[] {
+  return [
+    ...lockTargets('key share', [
+      sql`select 1 from user_preferences where user_id in (${m.from}, ${m.to})`,
+    ]),
+    ...lockTargets('no key update', rowsReadByMove(m)),
+  ];
+}
+
+export function lockForMove(
   tx: AsyncHandle,
   m: Pick<Move, 'vehicleId' | 'from' | 'to'> & { transfer: Pick<VehicleTransfer, 'id'> }
 ): Promise<void> {
-  await lockRows(tx, 'key share', [
-    sql`select 1 from user_preferences where user_id in (${m.from}, ${m.to})`,
-  ]);
-  await lockRows(tx, 'no key update', rowsReadByMove(m));
+  return lockAll(tx, moveLocks(m));
 }
 
 async function runMove(db: AsyncHandle, m: Move): Promise<void> {
@@ -359,14 +374,12 @@ async function runMove(db: AsyncHandle, m: Move): Promise<void> {
     const ctes = gatedWrites(m, moved).map(
       (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`
     );
-    await db.transaction(async (tx) => {
-      await lockForMove(tx, m);
-      const [row] = await rawAll<{ moved: unknown }>(
-        tx,
-        sql`with acc as (${acceptOffer(m)} returning id), moved as (${moveCar(m, sql`exists (select 1 from acc)`)} returning id), ${sql.join(ctes, sql`, `)} select count(*) as moved from moved`
-      );
-      if (Number(row?.moved) !== 1) throw new ConflictError(CHANGED);
-    });
+    const [row] = await writeUnderLocks<{ moved: unknown }>(
+      db,
+      moveLocks(m),
+      sql`with acc as (${acceptOffer(m)} returning id), moved as (${moveCar(m, sql`exists (select 1 from acc)`)} returning id), ${sql.join(ctes, sql`, `)} select count(*) as moved from moved`
+    );
+    if (Number(row?.moved) !== 1) throw new ConflictError(CHANGED);
     return;
   }
   await db.transaction(async (tx) => {

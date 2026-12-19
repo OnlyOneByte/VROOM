@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { PGlite } from '@electric-sql/pglite';
 import type { ReservedSQL } from 'bun';
+import type { SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pg-proxy';
 import {
   type AsyncAppDatabase,
@@ -13,7 +14,7 @@ import {
   TransactionRolledBackError,
 } from './async-sqlite';
 import * as schema from './pg/schema';
-import { noteSent, noteStatement, tracedStatement } from './statement-count';
+import { noteSent, noteSentTogether, noteStatement, tracedStatement } from './statement-count';
 
 type RowMode = 'array' | 'object';
 
@@ -29,11 +30,19 @@ export function pgliteConnection(client: PGlite): PgConnection {
   };
 }
 
-type BunReservedSql = Pick<ReservedSQL, 'unsafe'>;
+type BunReservedSql = Pick<ReservedSQL, 'unsafe'> &
+  ((strings: TemplateStringsArray) => PromiseLike<unknown[]>);
+
+const PREPARED_CONTROL = new Map<string, (reserved: BunReservedSql) => PromiseLike<unknown[]>>([
+  ['BEGIN', (reserved) => reserved`BEGIN`],
+  ['COMMIT', (reserved) => reserved`COMMIT`],
+]);
 
 export function bunSqlConnection(reserved: BunReservedSql): PgConnection {
   return {
     async query(text, params, rowMode) {
+      const control = params.length === 0 ? PREPARED_CONTROL.get(text) : undefined;
+      if (control) return control(reserved);
       const query = reserved.unsafe(text, params);
       return rowMode === 'array' ? query.values() : query;
     },
@@ -327,16 +336,65 @@ export function openAsyncPostgres(connection: PgConnection) {
     }
   }
 
+  type Rows = Record<string, unknown>[];
+  const dialect = (db as unknown as { dialect: { sqlToQuery(query: SQL): Compiled } }).dialect;
+  type Compiled = { sql: string; params: unknown[] };
+
+  function sendTogether(steps: readonly Compiled[]) {
+    const texts = ['BEGIN', ...steps.map((step) => step.sql), 'COMMIT'];
+    noteSentTogether(texts);
+    for (const _ of steps) noteStatement();
+    return Promise.allSettled([
+      connection.query('BEGIN', [], 'object'),
+      ...steps.map((step) => connection.query(step.sql, step.params, 'object')),
+      connection.query('COMMIT', [], 'object'),
+    ]);
+  }
+
+  async function pipeline(queries: readonly SQL[]): Promise<Rows[]> {
+    if (!outside.getStore() && scopes.getStore()) {
+      throw new Error('A pipeline is its own transaction; run it outside one');
+    }
+    const steps = queries.map((query) => dialect.sqlToQuery(query));
+    for (const step of steps) refuseRaw(step.sql);
+    while (open) await closed;
+    let close: () => void = () => undefined;
+    closed = new Promise((resolve) => {
+      close = resolve;
+    });
+    const scope = { ended: false } as Scope;
+    scope.root = scope;
+    open = scope;
+    try {
+      const replies = await serial(() => tracedStatement(() => sendTogether(steps)));
+      const failure = replies.find((reply) => reply.status === 'rejected');
+      if (failure) {
+        if (replies.at(-1)?.status === 'rejected') {
+          await serial(() => control('ROLLBACK')).catch(() => undefined);
+        }
+        throw failure.reason;
+      }
+      return replies
+        .slice(1, -1)
+        .map((reply) => (reply as PromiseFulfilledResult<unknown[]>).value as Rows);
+    } finally {
+      scope.ended = true;
+      open = null;
+      close();
+    }
+  }
+
   function outsideTransaction<T>(fn: () => T | PromiseLike<T>): Promise<T> {
     return insideAny.run(false, () =>
       scopes.exit(() => outside.run(true, () => Promise.resolve().then(fn)))
     );
   }
 
-  Object.assign(db, { transaction });
+  Object.assign(db, { transaction, pipeline });
   return {
-    db: db as Db & { transaction: typeof transaction },
+    db: db as Db & { transaction: typeof transaction; pipeline: typeof pipeline },
     transaction,
+    pipeline,
     outsideTransaction,
   };
 }

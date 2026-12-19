@@ -24,6 +24,7 @@ import {
   TransactionRolledBackError,
 } from '../async-sqlite';
 import { roles, sessions, users } from '../pg/schema';
+import { traceStatements } from '../statement-count';
 
 const MIGRATIONS = join(import.meta.dir, '../../../drizzle-pg');
 
@@ -354,6 +355,77 @@ describe('round trips in a transaction', () => {
   });
 });
 
+describe('a pipeline', () => {
+  function watching() {
+    const real = pgliteConnection(client);
+    const sent: { text: string; answeredBefore: number }[] = [];
+    let answered = 0;
+    const watched = openAsyncPostgres({
+      async query(text, params, rowMode) {
+        sent.push({ text, answeredBefore: answered });
+        try {
+          return await real.query(text, params, rowMode);
+        } finally {
+          answered++;
+        }
+      },
+    });
+    return { watched, sent };
+  }
+
+  test('sends BEGIN, every statement and COMMIT before any reply, as one round trip', async () => {
+    const { watched, sent } = watching();
+    const { result, live } = await traceStatements(() =>
+      watched.pipeline([
+        sql`insert into users (id, email, display_name) values ('a', 'a@x.test', 'a') returning id`,
+        sql`select count(*)::int as n from users`,
+      ])
+    );
+    expect(result).toEqual([[{ id: 'a' }], [{ n: 1 }]]);
+    expect(sent.map((s) => s.text.split(' ')[0])).toEqual(['BEGIN', 'insert', 'select', 'COMMIT']);
+    expect(sent.every((s) => s.answeredBefore === 0)).toBe(true);
+    expect(live.sent).toHaveLength(4);
+    expect(live.riders).toEqual([1, 2, 3]);
+    expect(await ids()).toEqual(['a']);
+  });
+
+  test('a failed statement rolls back the statements before it and rejects', async () => {
+    await db.insert(users).values(user('b'));
+    const { watched } = watching();
+    const error = await watched
+      .pipeline([
+        sql`insert into users (id, email, display_name) values ('a', 'a@x.test', 'a')`,
+        sql`insert into users (id, email, display_name) values ('b', 'b@x.test', 'b')`,
+      ])
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(await ids()).toEqual(['b']);
+  });
+
+  test('is refused inside a transaction', async () => {
+    const error = await session
+      .transaction(() => session.pipeline([sql`select 1`]))
+      .catch((e: unknown) => e);
+    expect(String(error)).toContain('outside');
+  });
+
+  test('a query sent during a pipeline runs after its COMMIT, not inside it', async () => {
+    const { watched, sent } = watching();
+    const running = watched.pipeline([sql`select 1`]);
+    const outside = watched.db.execute(sql`select 2 as two`);
+    await Promise.all([running, outside]);
+    expect(sent.map((s) => s.text)).toEqual(['BEGIN', 'select 1', 'COMMIT', 'select 2 as two']);
+  });
+
+  test('raw transaction control and second statements are refused', async () => {
+    expect(String(await session.pipeline([sql`commit`]).catch((e: unknown) => e))).toContain(
+      'transaction'
+    );
+    const two = await session.pipeline([sql`select 1; select 2`]).catch((e: unknown) => e);
+    expect(two).toBeInstanceOf(MultipleStatementsError);
+  });
+});
+
 describe('a failed savepoint control', () => {
   test('rolls the transaction back and rejects, instead of committing', async () => {
     const real = pgliteConnection(client);
@@ -437,6 +509,25 @@ describe('the Bun.sql connection', () => {
     expect(await connection.query('select $1', [1], 'array')).toEqual([['a']]);
     expect(await connection.query('select $1', [2], 'object')).toEqual([{ id: 'a' }]);
     expect(calls).toEqual(['select $1 [1]', 'select $1 [2]']);
+  });
+
+  test('sends BEGIN and COMMIT as tagged queries, which Bun prepares and so can pipeline', async () => {
+    const calls: string[] = [];
+    const tagged = (strings: TemplateStringsArray) => {
+      calls.push(`tagged ${strings.join('')}`);
+      return Promise.resolve([]);
+    };
+    const reserved = Object.assign(tagged, {
+      unsafe(text: string) {
+        calls.push(`unsafe ${text}`);
+        return Object.assign(Promise.resolve([]), { values: () => Promise.resolve([]) });
+      },
+    });
+    const connection = bunSqlConnection(reserved as never);
+    for (const text of ['BEGIN', 'select 1', 'COMMIT', 'ROLLBACK']) {
+      await connection.query(text, [], 'object');
+    }
+    expect(calls).toEqual(['tagged BEGIN', 'unsafe select 1', 'tagged COMMIT', 'unsafe ROLLBACK']);
   });
 });
 

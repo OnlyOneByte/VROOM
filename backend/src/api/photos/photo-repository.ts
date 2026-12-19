@@ -1,8 +1,8 @@
 import { and, asc, eq, inArray, notExists, or, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
-import { countNum, rawAll, sumNum } from '../../db/dialect';
+import { aliasedColumns, countNum, decodeAliased, insertSelect, sumNum } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { rowLock } from '../../db/row-locks';
+import { lockTargets, writeUnderLocks } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -130,17 +130,13 @@ export class PhotoRepository {
       const result = await this.db.insert(photos).values(data).returning();
       return result[0];
     }
-    return this.db.transaction(async (tx) => {
-      const [locked] = await rawAll<{ owner: string }>(
-        tx,
-        sql`select user_id as owner from vehicles where id = ${car}${rowLock('share')}`
-      );
-      if (locked && locked.owner !== data.userId) {
-        throw new ConflictError('This car changed while the photo was uploading. Try again.');
-      }
-      const result = await tx.insert(photos).values(data).returning();
-      return result[0];
-    });
+    const [row] = await writeUnderLocks<Record<string, unknown>>(
+      this.db,
+      lockTargets('share', [sql`select 1 from ${vehicles} where ${vehicles.id} = ${car}`]),
+      sql`${insertSelect(photos, data, sql`where not exists (select 1 from ${vehicles} where ${vehicles.id} = ${car} and ${vehicles.userId} <> ${data.userId})`)} returning ${aliasedColumns(photos, 'p')}`
+    );
+    if (!row) throw new ConflictError('This car changed while the photo was uploading. Try again.');
+    return decodeAliased<Photo>(photos, row, 'p');
   }
 
   async setCoverPhoto(entityType: string, entityId: string, photoId: string): Promise<Photo> {

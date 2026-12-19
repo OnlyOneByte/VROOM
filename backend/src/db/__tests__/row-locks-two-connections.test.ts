@@ -14,7 +14,7 @@ import type { AsyncAppDatabase } from '../async-sqlite';
 import { bunSqlStart } from '../connection';
 import { rawAll } from '../dialect';
 import { ACTIVE_DIALECT } from '../dialect/active';
-import { lockVehicles } from '../row-locks';
+import { lockVehicles, vehicleLocks, writeUnderLocks } from '../row-locks';
 import {
   roleAssignments,
   shareNotifications,
@@ -194,6 +194,38 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         await Promise.all([holder, waiter]);
         expect(sawFirstDone).toBe(true);
         expect(performance.now() - started).toBeGreaterThan(HOLD_MS / 2);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a statement sent in one pipeline with its lock waits for the lock, then reads what the holder committed',
+      async () => {
+        await resetCurrency();
+        let held: () => void = () => undefined;
+        const locked = new Promise<void>((resolve) => {
+          held = resolve;
+        });
+        const holder = first.transaction(async (tx) => {
+          await lockVehicles(tx, [vehicleId]);
+          held();
+          await sleep(HOLD_MS);
+          await tx
+            .update(userPreferences)
+            .set({ currencyUnit: 'EUR' })
+            .where(eq(userPreferences.userId, userId));
+        });
+        await locked;
+        const started = performance.now();
+        const [row] = await writeUnderLocks<{ currency: string }>(
+          second,
+          vehicleLocks([vehicleId]),
+          sql`select currency_unit as currency from user_preferences where user_id = ${userId}`
+        );
+        await holder;
+        expect(performance.now() - started).toBeGreaterThan(HOLD_MS / 2);
+        expect(row?.currency).toBe('EUR');
+        await resetCurrency();
       },
       TEST_TIMEOUT_MS
     );

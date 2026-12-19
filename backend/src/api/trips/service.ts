@@ -3,9 +3,9 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
+import { aliasedColumns, decodeAliased, insertSelect } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { lockVehicles } from '../../db/row-locks';
+import { lockVehicles, vehicleLocks, writeUnderLocks } from '../../db/row-locks';
 import {
   type Trip,
   tripCheckins,
@@ -191,13 +191,11 @@ async function createTripInOneStatement(
   const ended = draft
     ? sql`, ended_draft as (delete from ${tripDrafts} where ${eq(tripDrafts.id, draft.id)} and exists (select 1 from ${created}) returning 1)`
     : sql``;
-  const rows = await db.transaction(async (tx) => {
-    await lockVehicles(tx, [data.vehicleId]);
-    return rawAll<Record<string, unknown>>(
-      tx,
-      sql`with ${created} as (${insertTrip} returning ${aliasedColumns(trips, 't')}), linked_entry as (${entry.link} returning 1), new_entry as (${entry.insert} returning 1)${ended} select *, ${hasMileageTracking(userId)} as ${sql.identifier('recheck')} from ${created}`
-    );
-  });
+  const rows = await writeUnderLocks<Record<string, unknown>>(
+    db,
+    vehicleLocks([data.vehicleId]),
+    sql`with ${created} as (${insertTrip} returning ${aliasedColumns(trips, 't')}), linked_entry as (${entry.link} returning 1), new_entry as (${entry.insert} returning 1)${ended} select *, ${hasMileageTracking(userId)} as ${sql.identifier('recheck')} from ${created}`
+  );
   const row = rows[0];
   if (!row) return null;
   const { recheck, ...columns } = row;
