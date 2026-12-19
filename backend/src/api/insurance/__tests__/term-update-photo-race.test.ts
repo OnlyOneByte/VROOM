@@ -73,7 +73,7 @@ describe('insurance term update and a photo attached as it starts', () => {
     const atScale = spyOn(preferences, 'writeAtScale').mockImplementation(
       async (userId, scale, run) => {
         writes++;
-        if (writes === 2) {
+        if (writes === 1) {
           attached = true;
           await attachReceipt(expenseId);
         }
@@ -92,7 +92,7 @@ describe('insurance term update and a photo attached as it starts', () => {
         totalCost: 1500,
       });
       expect(res.status, await res.text()).toBe(200);
-      expect(writes, 'the term save, then the premium replace').toBe(2);
+      expect(writes, 'the term and its premium are saved in one write').toBe(1);
       expect(attached, 'the photo must be attached as the replace starts').toBe(true);
     } finally {
       atScale.mockRestore();
