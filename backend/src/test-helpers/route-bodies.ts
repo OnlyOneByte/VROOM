@@ -283,6 +283,7 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     },
     'PUT /api/v1/admin/server-settings': { body: { communityStats: 'off' } },
     'PUT /api/v1/admin/server-settings/private-network': { body: { entries: ['10.0.0.5'] } },
+    'PUT /api/v1/admin/server-settings/ai': { body: { monthlyCap: 150 } },
     'POST /api/v1/calendar/feed': { body: {} },
     'PUT /api/v1/calendar/feed': { body: { options: {} } },
   };

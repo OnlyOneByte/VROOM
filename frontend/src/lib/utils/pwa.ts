@@ -72,21 +72,17 @@ export function initializePWA(): void {
 }
 
 export async function promptInstall(): Promise<boolean> {
-	if (!deferredPrompt) {
+	const installPrompt = deferredPrompt;
+	if (!installPrompt) {
 		return false;
 	}
+	deferredPrompt = null;
+	pwaInstallState.canInstall = false;
 
 	try {
-		await deferredPrompt.prompt();
-		const choiceResult = await deferredPrompt.userChoice;
-
-		if (choiceResult.outcome === 'accepted') {
-			pwaInstallState.canInstall = false;
-			deferredPrompt = null;
-			return true;
-		}
-
-		return false;
+		await installPrompt.prompt();
+		const choiceResult = await installPrompt.userChoice;
+		return choiceResult.outcome === 'accepted';
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Error prompting PWA install:', error);
 		return false;

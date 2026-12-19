@@ -47,7 +47,6 @@ const scansAtOnce = concurrencyLimiter({
 
 routes.post('/parse', receiptScanLimiter, scansAtOnce, authorize(ownAccount), async (c) => {
   const user = c.get('user');
-  const providerRow = await resolveProvider(user.id, 'ai.vision');
 
   const body = await c.req.parseBody().catch(() => {
     throw new ValidationError('Upload the receipt image as multipart/form-data');
@@ -65,7 +64,9 @@ routes.post('/parse', receiptScanLimiter, scansAtOnce, authorize(ownAccount), as
     throw new PayloadTooLargeError('Receipt image exceeds the 8MB limit');
   }
 
-  const provider = await loadAiProvider(() => getVlmProvider(providerRow));
+  const providerRow = await resolveProvider(user.id, 'ai.vision');
+  const fromServer = providerRow.userId !== user.id;
+  const provider = await loadAiProvider(() => getVlmProvider(providerRow), fromServer);
   let raw: Awaited<ReturnType<typeof provider.extractReceipt>>;
   try {
     raw = await withoutIdleTimeout(c, () =>
@@ -83,7 +84,11 @@ routes.post('/parse', receiptScanLimiter, scansAtOnce, authorize(ownAccount), as
     if (providerRow.id === LOCAL_OCR_PROVIDER_ID) {
       throw new UnprocessableEntityError('No readable text found. Try a sharper, well-lit photo.');
     }
-    throw aiFailure(err, 'The receipt-parsing provider could not be reached. Try again.');
+    throw aiFailure(
+      err,
+      'The receipt-parsing provider could not be reached. Try again.',
+      fromServer
+    );
   }
 
   // Draft amounts are dollars; cents conversion happens at POST /expenses.

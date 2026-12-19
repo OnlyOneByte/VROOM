@@ -184,6 +184,21 @@ export class NoProviderError extends AppError {
   }
 }
 
+export class ServerAiLimitError extends AppError {
+  constructor(capability: string, monthlyCap: number) {
+    super(
+      `You've used this month's ${monthlyCap} AI requests on the server's provider. Add your own AI provider in Settings to keep going.`,
+      429,
+      true,
+      { capability, monthlyCap }
+    );
+  }
+
+  override get code(): string {
+    return 'SERVER_AI_LIMIT';
+  }
+}
+
 export class UnprocessableEntityError extends AppError {
   constructor(message: string) {
     super(message, 422, true);

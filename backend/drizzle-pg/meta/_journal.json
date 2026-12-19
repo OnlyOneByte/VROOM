@@ -239,6 +239,20 @@
       "when": 1797634351206,
       "tag": "0033_vehicle_transfers",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797647409784,
+      "tag": "0034_server_ai",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797650000001,
+      "tag": "0035_insurance_switch_over",
+      "breakpoints": true
     }
   ]
 }
