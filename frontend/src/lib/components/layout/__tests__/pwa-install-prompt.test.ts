@@ -55,12 +55,13 @@ describe('PWAInstallPrompt', () => {
 		expect(invite.snoozeInvite).not.toHaveBeenCalled();
 	});
 
-	test('a declined install keeps the card with Install enabled again', async () => {
+	test('a declined browser dialog counts as Not now and closes the card', async () => {
 		pwa.promptInstall.mockResolvedValue(false);
 		const onclose = show('prompt');
 		await fireEvent.click(screen.getByRole('button', { name: 'Install' }));
-		await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Install' })).toBeEnabled());
-		expect(onclose).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(onclose).toHaveBeenCalledTimes(1));
+		expect(invite.snoozeInvite).toHaveBeenCalledTimes(1);
+		expect(invite.recordInviteAccepted).not.toHaveBeenCalled();
 	});
 
 	test('shows an installing state while the browser dialog is open', async () => {

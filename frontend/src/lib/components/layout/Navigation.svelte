@@ -21,8 +21,11 @@
 		Ellipsis,
 		ChevronDown,
 		ChevronRight,
-		Plus
+		Plus,
+		Download
 	} from '@lucide/svelte';
+	import { isInstalledApp, promptInstall, pwaInstallState } from '#lib/utils/pwa.ts';
+	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import OfflineIndicator from '../sync/OfflineIndicator.svelte';
 	import { syncState, onlineStatus, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 	import { providerNeedsAttention, syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
@@ -74,9 +77,22 @@
 		prefetchOverlays();
 	}
 
+	let appInstalled = $state(false);
+	const checkInstalled = () => (appInstalled ||= isInstalledApp() || pwaInstallState.isInstalled);
+
 	function toggleMore() {
+		checkInstalled();
 		moreOpen = !moreOpen;
 		prefetchOverlays();
+	}
+
+	async function installApp() {
+		moreOpen = false;
+		if (pwaInstallState.canInstall) {
+			if (await promptInstall()) appInstalled = true;
+			return;
+		}
+		await gotoDynamic(`${routes.settingsConnections}#install`);
 	}
 
 	let syncStatusModule: Promise<typeof import('../sync/SyncStatusInline.svelte')> | undefined;
@@ -95,6 +111,7 @@
 	}
 
 	onMount(() => {
+		checkInstalled();
 		const stopAutoSync = startAutoSync();
 		const interval = setInterval(() => {
 			if (onlineStatus.current) fetchLastSyncTime();
@@ -127,11 +144,14 @@
 	let more = $derived(showAdmin ? [...baseMore, adminItem] : baseMore);
 	let sheetItems = $derived([explore, reminders, ...more]);
 
+	const navHrefs: string[] = [...primary, ...baseMore, adminItem].map(item => item.href);
+	const isUnder = (href: string) => currentPath === href || currentPath.startsWith(`${href}/`);
+
 	function isActive(href: string): boolean {
 		if (href === routes.dashboard) {
 			return currentPath === '/' || currentPath === routes.dashboard;
 		}
-		return currentPath.startsWith(href);
+		return isUnder(href) && !navHrefs.some(other => other.length > href.length && isUnder(other));
 	}
 
 	let moreActive = $derived(more.some(item => isActive(item.href)));
@@ -318,6 +338,18 @@
 										</a>
 									</li>
 								{/each}
+								{#if !appInstalled}
+									<li>
+										<button
+											type="button"
+											class="flex w-full items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-sunk hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+											onclick={installApp}
+										>
+											<Download class="h-5 w-5" aria-hidden="true" />
+											Install app
+										</button>
+									</li>
+								{/if}
 							</ul>
 							<div class="mt-1 border-t border-border pt-1">
 								<SignOutButton
@@ -443,6 +475,19 @@
 							</a>
 						</li>
 					{/each}
+					{#if !appInstalled}
+						<li class="border-b border-border">
+							<button
+								type="button"
+								class="flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-left text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								onclick={installApp}
+							>
+								<Download class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+								<span class="flex-1">Install app</span>
+								<ChevronRight class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+							</button>
+						</li>
+					{/if}
 					<li>
 						<SignOutButton
 							class="flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
