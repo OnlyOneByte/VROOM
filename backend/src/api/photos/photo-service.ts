@@ -18,6 +18,7 @@ import {
   type StorageProvider,
   type StorageRef,
 } from '../providers/domains/storage/storage-provider';
+import { providerForRef } from './hand-over-source';
 import { validateEntityOwnership } from './helpers';
 
 export const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
@@ -275,7 +276,7 @@ interface PhotoServeMetadata {
   mimeType: string;
 }
 
-async function addPendingBackupRefs(
+export async function addPendingBackupRefs(
   photoId: string,
   ownerId: string,
   category: PhotoCategory,
@@ -384,7 +385,7 @@ export async function readPhotoBytes(
     );
   }
 
-  const provider = await storageProviderRegistry.getProvider(ref.providerId, photo.userId);
+  const provider = await providerForRef(ref, photo.userId);
   return provider.download(
     { providerType: provider.type, externalId: ref.storageRef },
     { maxBytes: MAX_FILE_SIZE }

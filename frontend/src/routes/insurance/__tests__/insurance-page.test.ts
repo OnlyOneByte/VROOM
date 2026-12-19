@@ -11,9 +11,6 @@ import {
 interface PolicyListProps {
 	policies: InsurancePolicy[];
 	vehicleNameMap: Map<string, string>;
-	vehicles: Vehicle[];
-	onEdit: (policy: InsurancePolicy) => void;
-	onRefresh: () => Promise<void>;
 }
 
 const { goto, getAllPolicies, getVehicles, notifyError, policyList } = vi.hoisted(() => ({
@@ -199,13 +196,12 @@ describe('insurance page empty state', () => {
 });
 
 describe('insurance page with policies', () => {
-	test('passes policies, vehicles and display names to the policy list', async () => {
+	test('passes policies and vehicle display names to the policy list', async () => {
 		await mount();
 
 		expect(screen.getByRole('heading', { name: 'Insurance' })).toBeInTheDocument();
 		const props = policyList.latest;
 		expect(props?.policies).toEqual([policy()]);
-		expect(props?.vehicles.map(v => v.id)).toEqual(['v1', 'v2']);
 		expect(props?.vehicleNameMap.get('v1')).toBe('2021 Honda Civic');
 		expect(props?.vehicleNameMap.get('v2')).toBe('Beater');
 	});
@@ -220,24 +216,6 @@ describe('insurance page with policies', () => {
 		]);
 		await mount();
 		expect(screen.getByText('2 in force · 1 inactive')).toBeInTheDocument();
-	});
-
-	test('editing a policy navigates to its edit page', async () => {
-		await mount();
-		policyList.latest?.onEdit(policy({ id: 'p42' }));
-		expect(goto).toHaveBeenCalledWith('/insurance/p42/edit');
-	});
-
-	test('a refresh from the list reloads policies and vehicles', async () => {
-		await mount();
-		getAllPolicies.mockResolvedValue([policy(), policy({ id: 'p2', company: 'Other' })]);
-
-		await policyList.latest?.onRefresh();
-		await settle();
-
-		expect(getAllPolicies).toHaveBeenCalledTimes(2);
-		expect(getVehicles).toHaveBeenCalledTimes(2);
-		expect(policyList.latest?.policies.map(p => p.id)).toEqual(['p1', 'p2']);
 	});
 
 	test('policies left with no vehicles still list, with no Add policy button', async () => {

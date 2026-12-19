@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { routes, paramRoutes } from '#lib/routes.ts';
+	import { routes } from '#lib/routes.ts';
 	import { onDestroy, onMount } from 'svelte';
 	import { Shield, Plus } from '@lucide/svelte';
 	import { cachedReads } from '#lib/stores/offline.svelte.ts';
@@ -68,10 +68,6 @@
 	function handleAddPolicy() {
 		goto(resolve(routes.insuranceNew));
 	}
-
-	function handleEditPolicy(policy: InsurancePolicy) {
-		goto(resolve(paramRoutes.insurancePolicyEdit, { id: policy.id }));
-	}
 </script>
 
 <svelte:head>
@@ -125,12 +121,6 @@
 			{/snippet}
 		</EmptyState>
 	{:else}
-		<PolicyList
-			{policies}
-			{vehicleNameMap}
-			{vehicles}
-			onEdit={handleEditPolicy}
-			onRefresh={loadData}
-		/>
+		<PolicyList {policies} {vehicleNameMap} />
 	{/if}
 </div>
