@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { Clock } from '@lucide/svelte';
@@ -28,7 +29,7 @@
 		currency?: string | undefined;
 	}
 
-	let { expenses, title = 'Recent', totalCount, onSeeAll, currency }: Props = $props();
+	let { expenses, title = m.dash_recent(), totalCount, onSeeAll, currency }: Props = $props();
 
 	const seeAllClass =
 		'inline-flex min-h-10 items-center rounded-sm text-sm font-semibold text-accent-ink underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring sm:min-h-0';
@@ -46,10 +47,16 @@
 		{#if expenses.length > 0}
 			{#if onSeeAll}
 				<button type="button" class={seeAllClass} onclick={onSeeAll}>
-					See all{totalCount ? ` ${totalCount}` : ''}<span class="sr-only"> expenses</span>
+					{#if totalCount}
+						{m.dash_see_all_count({ count: totalCount })}<span class="sr-only"
+							>{m.dash_see_all_count_expenses()}</span
+						>
+					{:else}
+						{m.dash_see_all()}<span class="sr-only">{m.dash_see_all_expenses()}</span>
+					{/if}
 				</button>
 			{:else}
-				<a href={resolve(routes.expenses)} class={seeAllClass}>All expenses</a>
+				<a href={resolve(routes.expenses)} class={seeAllClass}>{m.dash_all_expenses()}</a>
 			{/if}
 		{/if}
 	</Card.Header>
@@ -93,10 +100,10 @@
 					<Clock class="mb-4 h-12 w-12 text-muted-foreground" />
 				{/snippet}
 				{#snippet title()}
-					No expenses yet
+					{m.dash_no_expenses()}
 				{/snippet}
 				{#snippet description()}
-					Log a fill-up or any cost and it shows here.
+					{m.dash_no_expenses_body()}
 				{/snippet}
 			</EmptyState>
 		{/if}

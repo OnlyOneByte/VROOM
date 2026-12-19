@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { resolve } from '$app/paths';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
@@ -11,12 +12,17 @@
 		showAll?: boolean;
 	}
 
-	let { items, title = 'Needs you', showAll = false }: Props = $props();
+	let { items, title = m.dash_needs_you(), showAll = false }: Props = $props();
 
 	let dueCount = $derived(items.filter(item => item.status === 'overdue').length);
 	let soonCount = $derived(items.length - dueCount);
+	const counted = (count: number, one: () => string, many: (_inputs: { count: number }) => string) =>
+		count === 0 ? null : count === 1 ? one() : many({ count });
 	let summary = $derived(
-		[dueCount > 0 ? `${dueCount} due` : null, soonCount > 0 ? `${soonCount} soon` : null]
+		[
+			counted(dueCount, m.dash_due_count_one, m.dash_due_count),
+			counted(soonCount, m.dash_soon_count_one, m.dash_soon_count)
+		]
 			.filter(Boolean)
 			.join(', ')
 	);
@@ -36,7 +42,7 @@
 					href={resolve(routes.reminders)}
 					class="rounded-sm text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 				>
-					All<span class="sr-only"> reminders</span>
+					{m.dash_all()}<span class="sr-only">{m.dash_all_reminders()}</span>
 				</a>
 			{/if}
 		</Card.Header>
@@ -59,7 +65,7 @@
 									? 'text-warning'
 									: 'text-muted-foreground'}"
 							>
-								{item.status === 'overdue' ? 'Overdue' : 'Soon'}
+								{item.status === 'overdue' ? m.dash_overdue() : m.dash_soon()}
 							</span>
 							{#if item.action}
 								<Button
