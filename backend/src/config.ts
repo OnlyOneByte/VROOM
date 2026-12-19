@@ -126,6 +126,12 @@ export function parseShareInvitesPerHour(raw: string | undefined): number {
   return wholeNumberSetting('SHARE_INVITES_PER_HOUR', raw, 20, [1, 10_000]);
 }
 
+export const DEFAULT_DATABASE_POOL_SIZE = 4;
+
+export function parseDatabasePoolSize(raw: string | undefined): number {
+  return wholeNumberSetting('DATABASE_POOL_SIZE', raw, DEFAULT_DATABASE_POOL_SIZE, [1, 64]);
+}
+
 export function parseShareOpenInvitesPerVehicle(raw: string | undefined): number {
   return wholeNumberSetting('SHARE_OPEN_INVITES_PER_VEHICLE', raw, 10, [1, 10_000]);
 }
@@ -166,6 +172,7 @@ const envSchema = z.object({
   HOST: z.string().default('127.0.0.1'),
   DATABASE_URL: z.string().default('./data/vroom.db'),
   WAL_CHECKPOINTS: z.enum(['on', 'off']).default('on'),
+  DATABASE_POOL_SIZE: z.string().optional().transform(parseDatabasePoolSize),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z.string().default('http://localhost:3001/api/v1/auth/callback/google'),
@@ -415,6 +422,7 @@ export const CONFIG = {
     checkpointIntervalDev: 5 * 60 * 1000,
     checkpointIntervalProd: 15 * 60 * 1000,
     queryTimeout: 30_000,
+    poolSize: env.DATABASE_POOL_SIZE,
   },
   auth: {
     googleClientId: env.GOOGLE_CLIENT_ID,

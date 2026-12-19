@@ -119,21 +119,22 @@ export function foldUserEmailCase(database: AppDatabase): void {
 
 export interface PostgresStart {
   migrate(): Promise<void>;
-  connect(): Promise<PgConnection>;
+  connect(): Promise<PgConnection | PgConnection[]>;
 }
 
-export function bunSqlStart(url: string): PostgresStart {
+export function bunSqlStart(url: string, poolSize = CONFIG.database.poolSize): PostgresStart {
   const client = new Bun.SQL(url, {
-    max: 1,
+    max: poolSize,
     connectionTimeout: POSTGRES_CONNECT_TIMEOUT_SECONDS,
   });
+  const reserveOne = async () => {
+    const reserved = await client.reserve();
+    await reserved.unsafe(`SET statement_timeout = ${CONFIG.database.queryTimeout}`);
+    return bunSqlConnection(reserved);
+  };
   return {
     migrate: () => migratePostgres(bunSqlDrizzle({ client }), { migrationsFolder: './drizzle-pg' }),
-    async connect() {
-      const reserved = await client.reserve();
-      await reserved.unsafe(`SET statement_timeout = ${CONFIG.database.queryTimeout}`);
-      return bunSqlConnection(reserved);
-    },
+    connect: () => Promise.all(Array.from({ length: poolSize }, reserveOne)),
   };
 }
 
@@ -171,7 +172,7 @@ export async function startPostgres(
   where: string,
   setup: SetupOptions = {}
 ): Promise<void> {
-  let connection: PgConnection;
+  let connection: PgConnection | PgConnection[];
   try {
     await start.migrate();
     connection = await start.connect();
