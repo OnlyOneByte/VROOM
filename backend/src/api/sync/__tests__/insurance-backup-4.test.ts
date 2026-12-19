@@ -64,10 +64,13 @@ beforeEach(async () => {
       },
     ],
   });
-  const body = await json<DataEnvelope<{ id: string; terms: { id: string }[] }>>(res);
+  const body =
+    await json<DataEnvelope<{ id: string; terms: { id: string; startDate: string }[] }>>(res);
   expect(res.status, JSON.stringify(body)).toBe(201);
   policyId = body.data.id;
-  termIds = body.data.terms.map((term) => term.id);
+  termIds = body.data.terms
+    .toSorted((a, b) => a.startDate.localeCompare(b.startDate))
+    .map((term) => term.id);
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
