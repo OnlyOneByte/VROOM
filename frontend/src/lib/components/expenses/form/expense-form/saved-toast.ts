@@ -2,7 +2,7 @@ import { resolve } from '$app/paths';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { syncState } from '#lib/stores/offline.svelte.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
-import { loadOfflineExpenses, removeOfflineExpense } from '#lib/utils/offline-storage.ts';
+import { loadOfflineExpenses, removeOfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import { scheduleDelete, UNDO_WINDOW_MS } from '#lib/utils/pending-deletes.svelte.ts';
 import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import {

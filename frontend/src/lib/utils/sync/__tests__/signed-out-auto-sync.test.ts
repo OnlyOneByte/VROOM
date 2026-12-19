@@ -25,7 +25,7 @@ const flush = async () => {
 
 async function signedInWithQueuedEdit() {
 	vi.resetModules();
-	const storage = await import('../../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	const { onlineStatus, syncState } = await import('../../../stores/offline.svelte');
 	onlineStatus.current = false;
 	storage.setOfflineQueueOwner('user-a');

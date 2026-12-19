@@ -31,7 +31,21 @@ const FORM_SAVE: Record<string, (call: SweepCall, plainCarId: string) => SweepCa
       clientId: 'query-budget-form-save',
     },
   }),
+  'POST /api/v1/expenses/import': (call, plainCarId) => ({
+    ...call,
+    body: { csv: importFile(plainCarId, IMPORT_ROWS) },
+  }),
 };
+
+const IMPORT_ROWS = 20;
+
+function importFile(carId: string, rows: number): string {
+  const lines = Array.from(
+    { length: rows },
+    (_, i) => `2024-06-${String(i + 1).padStart(2, '0')},${carId},misc,${10 + i}`
+  );
+  return ['date,vehicle,category,amount', ...lines].join('\n');
+}
 
 const MEMBER_SAVE = 'POST /api/v1/expenses (car-share member)';
 const LANDING = 'GET /api/v1/analytics/query';

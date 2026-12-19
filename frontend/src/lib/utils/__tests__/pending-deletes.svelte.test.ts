@@ -9,8 +9,8 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 }));
 
 const queueExpenseDelete = vi.hoisted(() => vi.fn(async () => true));
-vi.mock('#lib/utils/offline-storage.ts', async importActual => ({
-	...(await importActual<typeof import('#lib/utils/offline-storage.ts')>()),
+vi.mock('#lib/utils/sync/expense-outbox.ts', async importActual => ({
+	...(await importActual<typeof import('#lib/utils/sync/expense-outbox.ts')>()),
 	queueExpenseDelete
 }));
 

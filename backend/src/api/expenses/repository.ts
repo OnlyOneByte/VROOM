@@ -11,8 +11,6 @@ import {
   isNull,
   lt,
   lte,
-  max,
-  min,
   ne,
   type SQL,
   type SQLWrapper,
@@ -31,7 +29,6 @@ import {
   sqlTrue,
   sumNum,
 } from '../../db/dialect';
-import { firstRow } from '../../db/first-row';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import {
   expenses,
@@ -50,6 +47,7 @@ import {
 } from '../../errors';
 import { zonedCalendar } from '../../utils/analytics-charts';
 import { getPeriodStartDate, maxOf, minOf } from '../../utils/calculations';
+import { chunk, MAX_BIND_PARAMS, rowsPerInsert } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { clampPagination, type PaginatedResult } from '../../utils/pagination';
 import { BaseRepository } from '../../utils/repository';
@@ -552,24 +550,149 @@ function isImportDuplicate(row: ImportRowKeys, keys: ImportKeySets): boolean {
   return !!aliasClientId && keys.stored.has(aliasClientId);
 }
 
-async function upgradeLegacyKey(
-  tx: AsyncHandle,
-  userId: string,
-  row: ImportRowKeys,
-  keys: ImportKeySets
-): Promise<void> {
+type ImportRow = NewExpense & { legacyClientId?: string; aliasClientId?: string };
+
+interface LegacyKeyUpgrade {
+  from: string;
+  to: string;
+}
+
+interface ImportPlan {
+  inserts: NewExpense[];
+  upgrades: LegacyKeyUpgrade[];
+}
+
+function planLegacyUpgrade(row: ImportRowKeys, keys: ImportKeySets): LegacyKeyUpgrade | null {
   const { clientId, legacyClientId } = row;
-  if (!clientId || !legacyClientId || keys.seen.has(clientId)) return;
-  if (!keys.stored.has(legacyClientId)) return;
-  const scope = and(eq(expenses.userId, userId), eq(expenses.clientId, legacyClientId));
-  await tx
-    .update(expenses)
-    .set({ clientId, updatedAt: await nextUpdatedAtFor(tx, scope) })
-    .where(scope);
+  if (!clientId || !legacyClientId || keys.seen.has(clientId)) return null;
+  if (!keys.stored.has(legacyClientId)) return null;
   keys.stored.delete(legacyClientId);
   keys.seen.delete(legacyClientId);
   keys.stored.add(clientId);
   keys.seen.add(clientId);
+  return { from: legacyClientId, to: clientId };
+}
+
+function planImport(rows: readonly ImportRow[], userId: string, stored: Set<string>): ImportPlan {
+  const keys: ImportKeySets = { seen: new Set(stored), stored };
+  const plan: ImportPlan = { inserts: [], upgrades: [] };
+  for (const { legacyClientId, aliasClientId, ...row } of rows) {
+    const rowKeys = { clientId: row.clientId, legacyClientId, aliasClientId };
+    if (isImportDuplicate(rowKeys, keys)) {
+      const upgrade = planLegacyUpgrade(rowKeys, keys);
+      if (upgrade) plan.upgrades.push(upgrade);
+      continue;
+    }
+    plan.inserts.push({ ...row, userId });
+    if (row.clientId) keys.seen.add(row.clientId);
+  }
+  return plan;
+}
+
+function importKeysOf(rows: readonly ImportRow[]): string[] {
+  const wanted = new Set<string>();
+  for (const { clientId, legacyClientId, aliasClientId } of rows) {
+    for (const key of [clientId, legacyClientId, aliasClientId]) if (key) wanted.add(key);
+  }
+  return [...wanted];
+}
+
+async function storedImportKeys(
+  db: AsyncHandle,
+  userId: string,
+  rows: readonly ImportRow[]
+): Promise<Set<string>> {
+  const stored = new Set<string>();
+  for (const batch of chunk(importKeysOf(rows), MAX_BIND_PARAMS - 1)) {
+    const found = await db
+      .select({ clientId: expenses.clientId })
+      .from(expenses)
+      .where(and(eq(expenses.userId, userId), inArray(expenses.clientId, batch)));
+    for (const row of found) if (row.clientId) stored.add(row.clientId);
+  }
+  return stored;
+}
+
+const BIND_PARAMS_PER_UPGRADE = 3;
+export const IMPORT_UPGRADES_PER_UPDATE = rowsPerInsert(BIND_PARAMS_PER_UPGRADE);
+
+function upgradeBatchesWithoutKeyChains(
+  upgrades: readonly LegacyKeyUpgrade[]
+): LegacyKeyUpgrade[][] {
+  const batches: LegacyKeyUpgrade[][] = [];
+  let batch: LegacyKeyUpgrade[] = [];
+  let keys = new Set<string>();
+  for (const upgrade of upgrades) {
+    const overlaps = keys.has(upgrade.from) || keys.has(upgrade.to);
+    if (overlaps || batch.length === IMPORT_UPGRADES_PER_UPDATE) {
+      batches.push(batch);
+      batch = [];
+      keys = new Set();
+    }
+    batch.push(upgrade);
+    keys.add(upgrade.from).add(upgrade.to);
+  }
+  if (batch.length > 0) batches.push(batch);
+  return batches;
+}
+
+async function upgradeLegacyKeys(
+  tx: AsyncHandle,
+  userId: string,
+  batch: readonly LegacyKeyUpgrade[]
+): Promise<void> {
+  const froms = batch.map((upgrade) => upgrade.from);
+  const scope = and(eq(expenses.userId, userId), inArray(expenses.clientId, froms));
+  const renamed = sql.join(
+    batch.map((upgrade) => sql`when ${upgrade.from} then ${upgrade.to}`),
+    sql` `
+  );
+  await tx
+    .update(expenses)
+    .set({
+      clientId: sql`case ${expenses.clientId} ${renamed} end`,
+      updatedAt: await nextUpdatedAtFor(tx, scope),
+    })
+    .where(scope);
+}
+
+const EXPENSE_COLUMNS = Object.values(getTableColumns(expenses));
+export const IMPORT_ROWS_PER_INSERT = rowsPerInsert(EXPENSE_COLUMNS.length + 1);
+
+function ownerCurrencyOf(userId: string, fallbackCurrency: string): SQL {
+  return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${userId}), ${fallbackCurrency})`;
+}
+
+async function insertImportBatch(
+  db: AsyncHandle,
+  batch: readonly NewExpense[],
+  userId: string,
+  currency: { seen: string; fallback: string }
+): Promise<number> {
+  const columns = sql.join(
+    EXPENSE_COLUMNS.map((column) => sql.identifier(column.name)),
+    sql`, `
+  );
+  const values = sql.join(
+    batch.map(
+      (row) => sql`(${sql.join(Object.values(insertSelectFields(expenses, row)), sql`, `)})`
+    ),
+    sql`, `
+  );
+  const ownerCurrency = ownerCurrencyOf(userId, currency.fallback);
+  const inserted = await rawAll<{ id: string }>(
+    db,
+    sql`insert into ${expenses} (${columns}) select * from (values ${values}) as v where ${ownerCurrency} = ${currency.seen} on conflict (${sql.identifier('user_id')}, ${sql.identifier('client_id')}) where ${sql.identifier('client_id')} is not null do nothing returning ${sql.identifier('id')}`
+  );
+  if (inserted.length === 0) {
+    const [now] = await rawAll<{ currency: string }>(db, sql`select ${ownerCurrency} as currency`);
+    if (now?.currency !== currency.seen) {
+      throw new ConflictError(
+        'The currency changed while this was being saved. Reload and try again'
+      );
+    }
+  }
+  return inserted.length;
 }
 
 export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
@@ -807,37 +930,26 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   }
 
   async importExpenses(
-    rows: Array<NewExpense & { legacyClientId?: string; aliasClientId?: string }>,
-    userId: string
+    rows: ImportRow[],
+    userId: string,
+    currency: { seen: string; fallback: string }
   ): Promise<{ imported: number; duplicates: number }> {
     if (rows.length === 0) return { imported: 0, duplicates: 0 };
     try {
-      return await this.db.transaction(async (tx) => {
-        const present = await tx
-          .select({ clientId: expenses.clientId })
-          .from(expenses)
-          .where(and(eq(expenses.userId, userId), isNotNull(expenses.clientId)));
-        const storedClientIds = new Set<string>();
-        for (const row of present) {
-          if (row.clientId) storedClientIds.add(row.clientId);
-        }
-        const keys: ImportKeySets = { seen: new Set(storedClientIds), stored: storedClientIds };
+      const plan = planImport(rows, userId, await storedImportKeys(this.db, userId, rows));
+      const batches = chunk(plan.inserts, IMPORT_ROWS_PER_INSERT);
+      const upgrades = upgradeBatchesWithoutKeyChains(plan.upgrades);
+      const write = async (db: AsyncHandle) => {
+        for (const batch of upgrades) await upgradeLegacyKeys(db, userId, batch);
         let imported = 0;
-        let duplicates = 0;
-        for (const { legacyClientId, aliasClientId, ...row } of rows) {
-          const rowKeys = { clientId: row.clientId, legacyClientId, aliasClientId };
-          if (isImportDuplicate(rowKeys, keys)) {
-            await upgradeLegacyKey(tx, userId, rowKeys, keys);
-            duplicates += 1;
-            continue;
-          }
-          await tx.insert(expenses).values({ ...row, userId });
-          if (row.clientId) keys.seen.add(row.clientId);
-          imported += 1;
-        }
-        return { imported, duplicates };
-      });
+        for (const batch of batches)
+          imported += await insertImportBatch(db, batch, userId, currency);
+        return { imported, duplicates: rows.length - imported };
+      };
+      if (batches.length <= 1 && upgrades.length === 0) return await write(this.db);
+      return await this.db.transaction((tx) => write(tx));
     } catch (error) {
+      if (error instanceof ConflictError) throw error;
       logger.error('Failed to import expenses', {
         userId,
         rowCount: rows.length,

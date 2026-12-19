@@ -1,7 +1,8 @@
 export const SQLITE_BATCH_SIZE = 500;
 
 // bun-sqlite stores the bind count in 16 bits, so a larger statement fails with a misleading error.
-export const SQLITE_MAX_BIND_PARAMS = 65_535;
+export const MAX_BIND_PARAMS = 65_535;
+export const SQLITE_MAX_BIND_PARAMS = MAX_BIND_PARAMS;
 
 export function rowsPerInsert(columnCount: number): number {
   if (columnCount < 1) throw new RangeError(`columnCount must be >= 1, got ${columnCount}`);

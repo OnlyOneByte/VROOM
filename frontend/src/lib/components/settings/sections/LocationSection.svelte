@@ -77,7 +77,7 @@
 		const account = authStore.user?.id;
 		if (account) markLocationsCleared(account, options.labels);
 		const [outboxCleared, tripCleared, readingsCleared] = await Promise.all([
-			import('#lib/utils/offline-storage.ts').then(
+			import('#lib/utils/sync/expense-outbox.ts').then(
 				({ clearQueuedLocations }) => clearQueuedLocations(options.labels),
 				() => false
 			),

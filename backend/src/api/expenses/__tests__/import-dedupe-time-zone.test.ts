@@ -12,6 +12,7 @@ import { buildImportPlan, deriveImportClientId } from '../import-csv';
 
 const NEW_YORK = 'America/New_York';
 const LOS_ANGELES = 'America/Los_Angeles';
+const USD = { seen: 'USD', fallback: 'USD' };
 
 let ctx: TestApp;
 
@@ -117,7 +118,7 @@ describe('files imported before the time-zone-stable key', () => {
       if (!expense) throw new Error('row did not parse');
       return { ...expense, clientId: deriveImportClientId(expense, i) };
     }) as unknown as ImportRows;
-    await repos().expenses.importExpenses(oldRows, ctx.user.id);
+    await repos().expenses.importExpenses(oldRows, ctx.user.id, USD);
     expect(await expenseCount()).toBe(2);
 
     expect(await importFile({ csv, timeZone: NEW_YORK })).toMatchObject({

@@ -10,7 +10,7 @@ vi.mock('$app/state', () => ({
 	page: { url: { pathname: '/expenses/new' } }
 }));
 
-vi.mock('#lib/utils/offline-storage.ts', () => ({
+vi.mock('#lib/utils/sync/expense-outbox.ts', () => ({
 	addOfflineExpense: vi.fn(),
 	cacheVehicles: vi.fn(),
 	currentOfflineQueueOwner: vi.fn(() => null),

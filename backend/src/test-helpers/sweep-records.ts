@@ -151,6 +151,7 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
   for (const [transfer, from, to] of [
     [`${id}-transfer`, owner, inviterId],
     [`${id}-offered`, inviterId, owner],
+    [`${id}-handover`, inviterId, owner],
   ]) {
     await run(
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, 'Honda', 'Jazz', 2018)",
@@ -164,6 +165,21 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
       "INSERT INTO vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, expires_at) VALUES (?, ?, 'Sweep car', ?, ?, 4102444800)",
       [transfer as string, transfer as string, from as string, to as string]
     );
+  }
+  for (const [reminder, cars] of [
+    [`${id}-handover-own`, [`${id}-handover`]],
+    [`${id}-handover-shared`, [`${id}-handover`, `${id}-offered`]],
+  ] as const) {
+    await run(
+      "INSERT INTO reminders (id, user_id, name, type, frequency, start_date) VALUES (?, ?, 'Sweep', 'notification', 'monthly', ?)",
+      [reminder, inviterId, JUNE_2024]
+    );
+    for (const car of cars) {
+      await run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
+        reminder,
+        car,
+      ]);
+    }
   }
   await run(
     "INSERT INTO roles (id, scope, name, built_in, owner_user_id) VALUES (?, 'vehicle', 'Sweep', FALSE, ?)",

@@ -1,5 +1,5 @@
 import type { ChargerType, Expense, LocationPrecision } from '#lib/types/index.ts';
-import type { ExpenseChanges, OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { ExpenseChanges, OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const EDITABLE_OFFLINE = [
 	'vehicleId',

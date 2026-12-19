@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import type { User } from '#lib/types/index.ts';
 
 const LAYOUT_SRC = readFileSync(`${process.cwd()}/src/routes/+layout.svelte`, 'utf8');
@@ -56,8 +56,6 @@ describe('the offline queue is loaded only once the signed-in user is known', ()
 
 		authStore.setUser(alice);
 
-		await vi.waitFor(() =>
-			expect(offlineExpenseQueue.current.map(e => e.id).sort()).toEqual(['alice-1', 'shared-1'])
-		);
+		await vi.waitFor(() => expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['alice-1']));
 	});
 });

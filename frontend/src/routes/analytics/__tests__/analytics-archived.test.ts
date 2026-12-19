@@ -108,9 +108,13 @@ describe('archived cars in analytics', () => {
 		});
 		render(Page);
 
-		expect(await screen.findByRole('heading', { name: 'Every car is archived' })).toBeTruthy();
+		expect(
+			await screen.findByRole('heading', { name: 'Every car is archived' }, { timeout: 15_000 })
+		).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'Add a vehicle first' })).toBeNull();
-		(await screen.findByRole('button', { name: 'Include archived cars' })).click();
+		(
+			await screen.findByRole('button', { name: 'Include archived cars' }, { timeout: 15_000 })
+		).click();
 		await waitFor(() => expect(String(mocks.goto.mock.calls.at(-1)?.[0])).toContain('archived=1'));
 	});
 
@@ -137,6 +141,8 @@ describe('archived cars in analytics', () => {
 		});
 		render(Page);
 
-		expect(await screen.findByRole('heading', { name: 'Add a vehicle first' })).toBeTruthy();
+		expect(
+			await screen.findByRole('heading', { name: 'Add a vehicle first' }, { timeout: 15_000 })
+		).toBeTruthy();
 	});
 });

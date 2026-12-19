@@ -9,7 +9,7 @@ import {
 	loadOfflineExpenses,
 	type OfflineExpense,
 	saveOfflineExpenses
-} from '../../offline-storage';
+} from '#lib/utils/sync/expense-outbox.ts';
 import { syncConfig } from '../sync-state.svelte';
 import { syncManager } from '../sync-manager';
 import { announceSaveFailure } from '../announce-failure';

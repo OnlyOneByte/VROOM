@@ -32,7 +32,7 @@ function deliveries(): number {
 
 async function openTab() {
 	vi.resetModules();
-	const storage = await import('../../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	const { onlineStatus } = await import('../../../stores/offline.svelte');
 	const { syncManager } = await import('../sync-manager');
 	onlineStatus.current = true;

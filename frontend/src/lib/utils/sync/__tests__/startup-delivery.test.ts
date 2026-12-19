@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfflineExpense } from '../../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -37,7 +37,7 @@ function deliveries(): number {
 
 async function freshGraph() {
 	vi.resetModules();
-	const storage = await import('../../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	const { onlineStatus, syncState } = await import('../../../stores/offline.svelte');
 	const { syncConfig, syncManager } = await import('../sync-manager');
 	syncState.current = 'idle';
