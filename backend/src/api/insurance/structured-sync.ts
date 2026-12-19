@@ -177,6 +177,37 @@ async function syncLegacyCoverage(
     });
 }
 
+const FROM_BEFORE_SUFFIX = ' (from before)';
+
+export async function confirmFromBefore<
+  P extends { terms: { coverages: { id: string; label: string | null; fromBefore: boolean }[] }[] },
+>(policy: P): Promise<P> {
+  const ids = policy.terms.flatMap((t) => t.coverages.filter((c) => c.fromBefore).map((c) => c.id));
+  if (ids.length === 0) return policy;
+  const now = new Date();
+  await appContext()
+    .asyncDb.update(insuranceCoverages)
+    .set({
+      fromBefore: false,
+      label: sql`replace(${insuranceCoverages.label}, ${FROM_BEFORE_SUFFIX}, '')`,
+      updatedAt: now,
+    })
+    .where(and(inArray(insuranceCoverages.id, ids), eq(insuranceCoverages.fromBefore, true)));
+  const confirmed = (c: P['terms'][number]['coverages'][number]) =>
+    c.fromBefore
+      ? {
+          ...c,
+          fromBefore: false,
+          label: c.label?.replaceAll(FROM_BEFORE_SUFFIX, '') ?? null,
+          updatedAt: now,
+        }
+      : c;
+  return {
+    ...policy,
+    terms: policy.terms.map((t) => ({ ...t, coverages: t.coverages.map(confirmed) })),
+  };
+}
+
 type SyncedPolicy = InsurancePolicy & { terms: InsuranceTerm[] };
 
 export async function syncStructuredInsurance(policy: SyncedPolicy): Promise<void> {
