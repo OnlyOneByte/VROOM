@@ -321,6 +321,28 @@ describe('accepting an ownership offer', () => {
     expect(await rows('SELECT * FROM vehicles WHERE id = ?', [other])).toEqual(carsBefore);
   });
 
+  test("the new owner's backup restores after the hand-over", async () => {
+    await ctx.sql.run(
+      "INSERT INTO reminders (id, user_id, name, type, frequency, start_date) VALUES ('rem-p', ?, 'Oil', 'expense', 'monthly', 1700000000)",
+      [ctx.user.id]
+    );
+    const expense = await addExpense(ctx.authed);
+    await ctx.sql.run(
+      "UPDATE expenses SET source_type = 'reminder', source_id = 'rem-p' WHERE id = ?",
+      [expense]
+    );
+    await accepted();
+    expect(
+      await rows('SELECT source_type, source_id FROM expenses WHERE id = ?', [expense])
+    ).toEqual([{ source_type: null, source_id: null }]);
+    const { backupService } = await import('../../sync/backup');
+    const { restoreService } = await import('../../sync/restore');
+    const zip = await backupService.exportAsZip(member.id);
+    const result = await restoreService.restoreFromBackup(member.id, zip, 'replace');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    expect(await ownerOf(car)).toBe(member.id);
+  });
+
   test('keeps the car with its new owner when the previous account goes away', async () => {
     const viewer = await addPerson('accept-stays', 'viewer');
     await accepted();

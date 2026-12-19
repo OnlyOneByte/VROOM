@@ -264,6 +264,8 @@ function gatedWrites(m: Move, gate: SQL): SQL[] {
     sql`update expenses set group_total = (select sum(l.expense_amount) from expenses l where l.group_id = "expenses"."group_id" and l.vehicle_id <> ${car}), updated_at = ${legsAt}
       where vehicle_id <> ${car} and group_id in (select g.group_id from expenses g where g.vehicle_id = ${car} and g.group_id is not null) and ${gate}`,
     sql`update expenses set user_id = ${to}, ${attributed}, client_id = null,
+      source_id = case when source_type = 'reminder' then null else source_id end,
+      source_type = case when source_type = 'reminder' then null else source_type end,
       group_id = case when ${split} then null else group_id end,
       group_total = case when ${split} then null else group_total end,
       split_method = case when ${split} then null else split_method end,
