@@ -501,4 +501,38 @@ describe('InsuranceTab on a car shared in another currency', () => {
 		expect(claims).toHaveTextContent('€120.00');
 		expect(document.body.textContent).not.toContain('$');
 	});
+
+	test("shows this car's coverage amounts in the owner's currency", async () => {
+		getPoliciesForVehicle.mockResolvedValue([
+			makePolicy({
+				id: 'p1',
+				terms: [
+					makeTerm({
+						policyId: 'p1',
+						premiumShares: [{ vehicleId: 'v1', amount: 72000 }],
+						coverages: [
+							{
+								id: 'c1',
+								vehicleId: 'v1',
+								code: 'collision',
+								label: null,
+								limitPerPerson: null,
+								limitPerAccident: null,
+								limitAmount: 5000000,
+								limitPerDay: null,
+								deductible: 50000,
+								fromBefore: false
+							}
+						]
+					})
+				]
+			})
+		]);
+		render(InsuranceTab, { props: { vehicleId: 'v1', readOnly: true, currency: 'JPY' } });
+		await settle();
+		const policies = screen.getByRole('region', { name: 'Policies' });
+		expect(policies).toHaveTextContent('Collision: up to ¥5,000,000 · ¥50,000 deductible');
+		expect(policies).toHaveTextContent("This car's share ¥72,000");
+		expect(document.body.textContent).not.toContain('$');
+	});
 });

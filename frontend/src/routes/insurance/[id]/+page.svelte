@@ -64,9 +64,11 @@
 
 	async function confirmCarriedOver() {
 		if (!policy) return;
+		const id = policy.id;
 		confirming = true;
 		try {
-			policy = await insuranceApi.confirmCarriedOverCoverages(policy.id);
+			const confirmed = await insuranceApi.confirmCarriedOverCoverages(id);
+			if (policyId === id) policy = confirmed;
 		} catch (err) {
 			handleErrorWithNotification(err, "Couldn't confirm the coverage");
 		} finally {
@@ -168,8 +170,8 @@
 				<AlertTitle class="line-clamp-none">Check the coverage we carried over</AlertTitle>
 				<AlertDescription class="text-foreground!">
 					<p>
-						Your earlier entry came across as {carriedOver.map(coverageValue).join(' · ')}. Confirm
-						it if it's right, or edit the term to change it.
+						Your earlier entry came across as {carriedOver.map(c => coverageValue(c)).join(' · ')}.
+						Confirm it if it's right, or edit the term to change it.
 					</p>
 					<div class="mt-2 flex flex-wrap gap-2">
 						<Button class="h-10" disabled={confirming} onclick={confirmCarriedOver}>

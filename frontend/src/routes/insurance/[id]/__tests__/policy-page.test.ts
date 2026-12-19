@@ -326,6 +326,28 @@ describe('coverage carried over from the old fields', () => {
 		expect(screen.getByRole('button', { name: 'Looks right' })).toBeEnabled();
 	});
 
+	test('a confirm that answers after moving to another policy is ignored', async () => {
+		let answerConfirm: (p: InsurancePolicy) => void = () => {};
+		getPolicy.mockImplementation(id =>
+			Promise.resolve(
+				id === 'p1'
+					? policy({ terms: [carriedOverTerm()] })
+					: policy({ id: 'p2', company: 'Bay Insurance' })
+			)
+		);
+		confirmCarriedOver.mockImplementation(() => new Promise(r => (answerConfirm = r)));
+		await mount();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Looks right' }));
+		fakePage.params = { id: 'p2' };
+		await settle();
+		answerConfirm(policy());
+		await settle();
+
+		expect(screen.getByRole('heading', { level: 1, name: 'Bay Insurance' })).toBeInTheDocument();
+		expect(policyCard.latest?.policy.id).toBe('p2');
+	});
+
 	test('Edit term opens the latest term and returns here', async () => {
 		getPolicy.mockResolvedValue(policy({ terms: [carriedOverTerm()] }));
 		await mount();

@@ -115,7 +115,7 @@
 			c => c.vehicleId === null || c.vehicleId === vehicleId
 		);
 		if (own.length > 0) {
-			return own.map(c => `${coverageLabel(c)}: ${coverageValue(c)}`).join(' · ');
+			return own.map(c => `${coverageLabel(c)}: ${coverageValue(c, currency)}`).join(' · ');
 		}
 		return [
 			term?.coverageDescription?.trim() || null,

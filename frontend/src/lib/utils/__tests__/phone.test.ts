@@ -17,6 +17,7 @@ describe('telHref', () => {
 	it('dials lettered numbers on the keypad', () => {
 		expect(telHref('1-800-TAXI-NOW')).toBe('tel:18008294669');
 		expect(telHref('1-800-TEXT-NOW')).toBe('tel:18008398669');
+		expect(telHref('1-800-BOX9-111')).toBe('tel:18002699111');
 	});
 
 	it('gives no link when nothing can be dialled', () => {

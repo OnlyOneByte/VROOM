@@ -29,15 +29,16 @@ export function coverageLabel(coverage: Pick<InsuranceCoverage, 'code' | 'label'
 	return coverage.label?.trim() || LABELS[coverage.code] || LABELS['other'] || coverage.code;
 }
 
-export function coverageValue(coverage: InsuranceCoverage): string {
+export function coverageValue(coverage: InsuranceCoverage, currency?: string): string {
+	const money = (value: number) => formatCurrency(value, currency);
 	const parts: string[] = [];
 	const limits = [coverage.limitPerPerson, coverage.limitPerAccident].filter(
 		(value): value is number => value !== null
 	);
-	if (limits.length > 0) parts.push(limits.map(value => formatCurrency(value)).join(' / '));
-	if (coverage.limitPerDay !== null) parts.push(`${formatCurrency(coverage.limitPerDay)}/day`);
-	if (coverage.limitAmount !== null) parts.push(`up to ${formatCurrency(coverage.limitAmount)}`);
-	if (coverage.deductible !== null) parts.push(`${formatCurrency(coverage.deductible)} deductible`);
+	if (limits.length > 0) parts.push(limits.map(money).join(' / '));
+	if (coverage.limitPerDay !== null) parts.push(`${money(coverage.limitPerDay)}/day`);
+	if (coverage.limitAmount !== null) parts.push(`up to ${money(coverage.limitAmount)}`);
+	if (coverage.deductible !== null) parts.push(`${money(coverage.deductible)} deductible`);
 	return parts.length > 0 ? parts.join(' · ') : 'Included';
 }
 
