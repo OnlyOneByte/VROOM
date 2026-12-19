@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfflineExpense } from '../../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -52,7 +52,7 @@ const MODULE_LOAD_TIMEOUT_MS = 60_000;
 
 async function freshGraph() {
 	vi.resetModules();
-	const storage = await import('../../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	const { onlineStatus, syncState } = await import('../../../stores/offline.svelte');
 	const { syncConfig, syncManager } = await import('../sync-manager');
 	syncState.current = 'idle';
@@ -115,6 +115,29 @@ describe('auto-sync triggers', () => {
 		await vi.advanceTimersByTimeAsync(2500);
 		expect(deliveries()).toBe(1);
 		expect(storage.getPendingExpenses()).toHaveLength(0);
+	});
+
+	it('loads the sync status again when another account signs in', async () => {
+		const { storage, syncManager } = graph;
+		const { runSignOutHooks } = await import('#lib/stores/sign-out-hooks.ts');
+		const statusLoads = () =>
+			mockFetch.mock.calls.filter(([url]) => String(url).includes('/sync/status')).length;
+		storage.setOfflineQueueOwner('alice');
+		await storage.offlineQueueReady();
+		syncManager.setupAutoSync();
+		await vi.advanceTimersByTimeAsync(0);
+		const before = statusLoads();
+
+		storage.setOfflineQueueOwner('alice');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(statusLoads()).toBe(before);
+
+		runSignOutHooks();
+		storage.setOfflineQueueOwner('bob');
+		await storage.offlineQueueReady();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(statusLoads()).toBe(before + 1);
 	});
 
 	it('keeps retrying a failed queue on a growing interval until it delivers', async () => {

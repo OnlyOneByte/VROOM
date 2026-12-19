@@ -6,7 +6,7 @@ import {
 	saveOfflineExpenses,
 	type OfflineExpense,
 	type OfflineExpenseChange
-} from '../offline-storage';
+} from '#lib/utils/sync/expense-outbox.ts';
 
 const CREATE: OfflineExpense = {
 	id: 'q1',

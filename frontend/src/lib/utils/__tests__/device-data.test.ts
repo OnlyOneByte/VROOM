@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BACK_DRAFTS_KEY } from '#lib/utils/offline-owner.ts';
 
 type LocalStorageMock = Storage & { __reset: () => void };
 const ls = window.localStorage as LocalStorageMock;
@@ -15,11 +16,18 @@ function photo(bytes: number): File {
 
 async function signIn(owner: string) {
 	vi.resetModules();
-	const storage = await import('../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
 	const data = await import('../device-data');
-	return { storage, data, removeDeviceData: data.removeDeviceData, PAGE_CACHE: data.PAGE_CACHE };
+	const queuedPhotos = await import('../sync/outbox-photos');
+	return {
+		storage,
+		queuedPhotos,
+		data,
+		removeDeviceData: data.removeDeviceData,
+		PAGE_CACHE: data.PAGE_CACHE
+	};
 }
 
 const deleteCache = vi.fn(async (_name: string) => true);
@@ -38,32 +46,32 @@ afterEach(() => {
 
 describe("removing this device's data", () => {
 	it('removes the saved pages, reads, vehicles, Back drafts, unsynced items and their photos', async () => {
-		const { storage, data, removeDeviceData, PAGE_CACHE } = await signIn('user-a');
+		const { storage, data, removeDeviceData, PAGE_CACHE, queuedPhotos } = await signIn('user-a');
 		await storage.addOfflineExpense(input, [photo(100)]);
 		localStorage.setItem('vroom_offline_vehicles:user-a', '[]');
-		sessionStorage.setItem(storage.BACK_DRAFTS_KEY, '{}');
+		sessionStorage.setItem(BACK_DRAFTS_KEY, '{}');
 
 		await removeDeviceData('user-a', { keepUnsynced: false });
 
 		expect(clearReadCache).toHaveBeenCalledWith('user-a');
 		expect(deleteCache).toHaveBeenCalledWith(PAGE_CACHE);
 		expect(localStorage.getItem('vroom_offline_vehicles:user-a')).toBeNull();
-		expect(sessionStorage.getItem(storage.BACK_DRAFTS_KEY)).toBeNull();
+		expect(sessionStorage.getItem(BACK_DRAFTS_KEY)).toBeNull();
 		expect(storage.loadOfflineExpenses()).toEqual([]);
 		expect(await data.countUnsyncedItems('user-a')).toBe(0);
-		expect((await storage.queuedPhotoTotals()).count).toBe(0);
+		expect((await queuedPhotos.queuedPhotoTotals()).count).toBe(0);
 	});
 
 	it('keeps the unsynced items and their photos when asked to, but not the Back drafts', async () => {
-		const { storage, data, removeDeviceData } = await signIn('user-a');
+		const { storage, data, removeDeviceData, queuedPhotos } = await signIn('user-a');
 		await storage.addOfflineExpense(input, [photo(100)]);
-		sessionStorage.setItem(storage.BACK_DRAFTS_KEY, '{}');
+		sessionStorage.setItem(BACK_DRAFTS_KEY, '{}');
 
 		await removeDeviceData('user-a', { keepUnsynced: true });
 
 		expect(await data.countUnsyncedItems('user-a')).toBe(1);
-		expect((await storage.queuedPhotoTotals()).count).toBe(1);
-		expect(sessionStorage.getItem(storage.BACK_DRAFTS_KEY)).toBeNull();
+		expect((await queuedPhotos.queuedPhotoTotals()).count).toBe(1);
+		expect(sessionStorage.getItem(BACK_DRAFTS_KEY)).toBeNull();
 	});
 
 	it("leaves another account's unsynced items on this device alone", async () => {
@@ -218,17 +226,17 @@ describe('an odometer reading saved on this device', () => {
 	});
 
 	it('is removed with its photos alongside the unsynced items, and kept when they are kept', async () => {
-		const { storage, data, removeDeviceData } = await signIn('user-a');
+		const { data, removeDeviceData, queuedPhotos } = await signIn('user-a');
 		const outbox = await import('#lib/utils/sync/odometer-outbox.ts');
 		await outbox.queueReading('user-a', reading, [photo(100)], { shrink: false });
 
 		await removeDeviceData('user-a', { keepUnsynced: true });
 		expect(await data.countUnsyncedItems('user-a')).toBe(1);
-		expect((await storage.queuedPhotoTotals()).count).toBe(1);
+		expect((await queuedPhotos.queuedPhotoTotals()).count).toBe(1);
 
 		await removeDeviceData('user-a', { keepUnsynced: false });
 		expect(await data.countUnsyncedItems('user-a')).toBe(0);
-		expect((await storage.queuedPhotoTotals()).count).toBe(0);
+		expect((await queuedPhotos.queuedPhotoTotals()).count).toBe(0);
 	});
 });
 

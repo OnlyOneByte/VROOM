@@ -1,4 +1,8 @@
-import type { OfflineExpense, OfflineExpenseChange, OutboxEntry } from '../offline-storage';
+import type {
+	OfflineExpense,
+	OfflineExpenseChange,
+	OutboxEntry
+} from '#lib/utils/sync/expense-outbox.ts';
 
 export interface OpAttention {
 	parked: boolean;

@@ -4,17 +4,13 @@
 	import { seesFinancials } from '#lib/utils/vehicle-rules.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
-	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { cachedReads } from '#lib/stores/offline.svelte.ts';
 	import { replaceQuery, replaceUrl } from '#lib/utils/url-state.ts';
 	import { page } from '$app/state';
-	import { resolve } from '$app/paths';
-	import { Archive, ChartColumn, LoaderCircle, Plus } from '@lucide/svelte';
-	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
-	import EmptyState from '#lib/components/common/empty-state.svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { routes } from '#lib/routes.ts';
+	import { LoaderCircle } from '@lucide/svelte';
+	import type { ComponentProps } from 'svelte';
+	import type AnalyticsEmptyState from '#lib/components/analytics/AnalyticsEmptyState.svelte';
 	import * as Tabs from '#lib/components/ui/tabs/index.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -283,6 +279,20 @@
 	</div>
 {/snippet}
 
+{#snippet emptyState(props: ComponentProps<typeof AnalyticsEmptyState>)}
+	{#await import('#lib/components/analytics/AnalyticsEmptyState.svelte')}
+		<Skeleton class="h-64 w-full rounded-lg" />
+	{:then { default: EmptyStateView }}
+		<EmptyStateView {...props} />
+	{:catch}
+		<LoadErrorCard
+			title="Couldn't load this page"
+			message="Check your connection, then reload the page."
+			onRetry={() => location.reload()}
+		/>
+	{/await}
+{/snippet}
+
 {#snippet tabLoadError(name: string)}
 	<LoadErrorCard
 		wholeTab
@@ -341,26 +351,13 @@
 	{:else if noVehicles && vehiclesError}
 		<LoadErrorCard title="Couldn't load your cars" message={vehiclesError} onRetry={loadVehicles} />
 	{:else if noVehicles && archivedCount > 0}
-		<EmptyState level={2}>
-			{#snippet icon()}
-				<Archive class="mb-4 h-12 w-12 text-muted-foreground" aria-hidden="true" />
-			{/snippet}
-			{#snippet title()}Every car is archived{/snippet}
-			{#snippet description()}
-				Analytics show active cars. Include your {archivedCount === 1
-					? 'archived car to look back at what it'
-					: 'archived cars to look back at what they'} cost.
-			{/snippet}
-			{#snippet action()}
-				<Button size="lg" onclick={() => setFilters({ ...filters, archived: true })}>
-					Include archived cars
-				</Button>
-			{/snippet}
-		</EmptyState>
+		{@render emptyState({
+			kind: 'archived',
+			archivedCount,
+			onIncludeArchived: () => setFilters({ ...filters, archived: true })
+		})}
 	{:else if noVehicles}
-		<NoVehiclesEmptyState
-			description="Analytics compare what your vehicles cost over time. Add one and log a few expenses to see them."
-		/>
+		{@render emptyState({ kind: 'no-vehicles' })}
 	{/if}
 
 	{#if showTabs}
@@ -386,25 +383,7 @@
 						{#if activeTab === 'explore'}
 							<Tabs.Content value="explore">
 								{#if nothingLogged}
-									<EmptyState level={2}>
-										{#snippet icon()}
-											<ChartColumn
-												class="mb-4 h-12 w-12 text-muted-foreground"
-												aria-hidden="true"
-											/>
-										{/snippet}
-										{#snippet title()}Nothing to explore yet{/snippet}
-										{#snippet description()}
-											Log a fill-up or an expense and your costs show up here, by month, category
-											and car.
-										{/snippet}
-										{#snippet action()}
-											<Button size="lg" href={resolve(routes.expenseNew)}>
-												<Plus class="mr-2 h-4 w-4" aria-hidden="true" />
-												{COMMON_MESSAGES.ADD_FIRST_EXPENSE}
-											</Button>
-										{/snippet}
-									</EmptyState>
+									{@render emptyState({ kind: 'nothing-logged' })}
 								{:else if checkingForExpenses}
 									{@render explorePlaceholder()}
 								{:else}

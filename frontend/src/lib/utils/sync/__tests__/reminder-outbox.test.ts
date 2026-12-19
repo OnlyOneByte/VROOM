@@ -66,7 +66,7 @@ const deletion = (expectedUpdatedAt = 'v1') => ({
 
 async function signIn(owner: string) {
 	vi.resetModules();
-	const storage = await import('../../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
 	const outbox = await import('../reminder-outbox');
@@ -224,7 +224,7 @@ describe('sending reminder changes saved on this device', () => {
 
 	it('stops sending when someone else signs in part way through', async () => {
 		const { outbox } = await signIn('user-a');
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		await outbox.queueReminder('user-a', edit('Oil'));
 		await outbox.queueReminder('user-a', {
 			kind: 'create',
@@ -247,7 +247,7 @@ describe('sending reminder changes saved on this device', () => {
 
 	it('a refusal that arrives after someone else signed in is kept, not looked up', async () => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		await outbox.queueReminder('user-a', edit('Oil'));
 		update.mockImplementationOnce(async () => {
 			storage.setOfflineQueueOwner('user-b');
@@ -341,22 +341,25 @@ describe('sending reminder changes saved on this device', () => {
 			{ triggerMode: 'mileage' as const, intervalMileage: 5000, lastServiceOdometer: null },
 			'/reminders/new?name=Oil&vehicleId=vehicle-1&start=2026-11-01'
 		]
-	])('starting a refused %s reminder again presets what the new form can hold', async (_, schedule, url) => {
-		const { outbox, notify, ApiError } = await signIn('user-a');
-		await outbox.queueReminder('user-a', {
-			kind: 'create',
-			clientId: 'c1',
-			name: 'Oil',
-			payload: { ...payload('Oil'), ...schedule }
-		});
-		create.mockRejectedValueOnce(new ApiError('Name is required', 400));
-		notify.mockClear();
+	])(
+		'starting a refused %s reminder again presets what the new form can hold',
+		async (_, schedule, url) => {
+			const { outbox, notify, ApiError } = await signIn('user-a');
+			await outbox.queueReminder('user-a', {
+				kind: 'create',
+				clientId: 'c1',
+				name: 'Oil',
+				payload: { ...payload('Oil'), ...schedule }
+			});
+			create.mockRejectedValueOnce(new ApiError('Name is required', 400));
+			notify.mockClear();
 
-		await outbox.sendReminders();
-		notify.mock.calls[0]?.[0].action?.onClick();
+			await outbox.sendReminders();
+			notify.mock.calls[0]?.[0].action?.onClick();
 
-		expect(goto).toHaveBeenCalledWith(url);
-	});
+			expect(goto).toHaveBeenCalledWith(url);
+		}
+	);
 
 	it('start again does nothing once another account is signed in', async () => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
@@ -370,7 +373,7 @@ describe('sending reminder changes saved on this device', () => {
 		notify.mockClear();
 		await outbox.sendReminders();
 
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		storage.setOfflineQueueOwner('user-b');
 		notify.mock.calls[0]?.[0].action?.onClick();
 
@@ -789,7 +792,7 @@ describe('sending reminder changes saved on this device', () => {
 
 	it('a page is not told about a run cut short by another sign-in', async () => {
 		const { outbox } = await signIn('user-a');
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		await outbox.queueReminder('user-a', edit('Oil'));
 		update.mockImplementationOnce(async () => {
 			storage.setOfflineQueueOwner('user-b');
@@ -843,7 +846,7 @@ describe('sending reminder changes saved on this device', () => {
 
 	it("a send cut short by another sign-in leaves the new account's changes to be sent", async () => {
 		const { outbox, onlineStatus, syncManager } = await signIn('user-a');
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		onlineStatus.current = true;
 		await outbox.queueReminder('user-b', deletion());
 		await outbox.queueReminder('user-a', edit('Oil'));
@@ -870,7 +873,7 @@ describe('sending reminder changes saved on this device', () => {
 describe('the sync run and queued reminders', () => {
 	it('a run stopped by another sign-in is neither a success nor a failure', async () => {
 		const { outbox, onlineStatus, syncManager } = await signIn('user-a');
-		const storage = await import('../../offline-storage');
+		const storage = await import('#lib/utils/sync/expense-outbox.ts');
 		const state = await import('../sync-state.svelte');
 		const { syncState } = await import('#lib/stores/offline.svelte.ts');
 		onlineStatus.current = true;

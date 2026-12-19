@@ -1,6 +1,6 @@
 import { reminderApi } from '#lib/services/reminder-api.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
-import { currentOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
+import { currentOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import type { ReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 import { buildReminderPayload } from '#lib/utils/reminder-form-payload.ts';

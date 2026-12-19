@@ -42,7 +42,7 @@ describe('analytics with no vehicles', () => {
 		vehicleCount.value = 0;
 		const { container } = render(Page);
 
-		await screen.findByRole('heading', { name: 'Add a vehicle first' });
+		await screen.findByRole('heading', { name: 'Add a vehicle first' }, { timeout: 15_000 });
 		expect(screen.getByRole('link', { name: 'Add vehicle' })).toHaveAttribute(
 			'href',
 			'/vehicles/new'

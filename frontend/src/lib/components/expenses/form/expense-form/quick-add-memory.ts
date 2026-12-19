@@ -1,6 +1,6 @@
 import { browser } from '$app/env';
 import { EXPENSE_CATEGORIES } from '#lib/constants/expense-categories.ts';
-import { currentOfflineQueueOwner, loadCachedVehicleHistory } from '#lib/utils/offline-storage.ts';
+import { currentOfflineQueueOwner, loadCachedVehicleHistory } from '#lib/utils/offline-owner.ts';
 
 const STORAGE_KEY = 'vroom.expense.quick-add';
 
