@@ -432,7 +432,7 @@ export async function resolveNewUser(
         await grantNewUserAccess(tx, newUser, decision, invite, now);
         return { userId: newUser.id };
       },
-      { behavior: 'immediate' }
+      { mode: 'write' }
     );
     return result;
   } catch (txErr) {
@@ -740,7 +740,9 @@ routes.get('/me', async (c) => {
     throw new HTTPException(401, { message: 'Invalid session' });
   }
   const { session, user } = found;
-  if (user.id !== DEMO_USER_ID) await markInstalledApp(c, sessionId);
+  const demo = user.id === DEMO_USER_ID;
+  if (!demo) await markInstalledApp(c, sessionId);
+  const language = demo ? null : await repos().preferences.language(user.id);
 
   return c.json({
     success: true,
@@ -749,9 +751,10 @@ routes.get('/me', async (c) => {
       session: {
         expiresAt: session.expiresAt,
       },
-      demo: user.id === DEMO_USER_ID,
+      demo,
       pendingApproval: user.pendingApprovalAt !== null,
       setupPending: await needsServerSetup(user.id),
+      language,
     },
   });
 });

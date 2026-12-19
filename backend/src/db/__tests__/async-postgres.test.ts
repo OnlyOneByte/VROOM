@@ -24,6 +24,7 @@ import {
   TransactionRolledBackError,
 } from '../async-sqlite';
 import { roles, sessions, users } from '../pg/schema';
+import { traceStatements } from '../statement-count';
 
 const MIGRATIONS = join(import.meta.dir, '../../../drizzle-pg');
 
@@ -207,8 +208,8 @@ describe('the async Postgres session', () => {
     }
   });
 
-  test('a deferred transaction reads one snapshot; a write transaction uses read committed', async () => {
-    const level = async (behavior?: 'deferred') =>
+  test('a read transaction reads one snapshot; a write transaction uses read committed', async () => {
+    const level = async (mode?: 'read' | 'write') =>
       session.transaction(
         async (tx) =>
           (
@@ -216,9 +217,10 @@ describe('the async Postgres session', () => {
               transaction_isolation: string;
             }[]
           )[0] ?? { transaction_isolation: 'none' },
-        behavior ? { behavior } : {}
+        mode ? { mode } : {}
       );
-    expect((await level('deferred')).transaction_isolation).toBe('repeatable read');
+    expect((await level('read')).transaction_isolation).toBe('repeatable read');
+    expect((await level('write')).transaction_isolation).toBe('read committed');
     expect((await level()).transaction_isolation).toBe('read committed');
   });
 
@@ -354,6 +356,97 @@ describe('round trips in a transaction', () => {
   });
 });
 
+describe('a pipeline', () => {
+  function watching() {
+    const real = pgliteConnection(client);
+    const sent: { text: string; answeredBefore: number }[] = [];
+    let answered = 0;
+    const watched = openAsyncPostgres({
+      async query(text, params, rowMode) {
+        sent.push({ text, answeredBefore: answered });
+        try {
+          return await real.query(text, params, rowMode);
+        } finally {
+          answered++;
+        }
+      },
+    });
+    return { watched, sent };
+  }
+
+  test('sends BEGIN, the lock, the write and COMMIT before any reply, as one round trip', async () => {
+    const { watched, sent } = watching();
+    const { result, live } = await traceStatements(() =>
+      watched.pipeline(
+        sql`select count(*)::int as n from users`,
+        sql`insert into users (id, email, display_name) values ('a', 'a@x.test', 'a') returning id`
+      )
+    );
+    expect(result).toEqual([{ id: 'a' }]);
+    expect(sent.map((s) => s.text.split(' ')[0])).toEqual(['BEGIN', 'select', 'insert', 'COMMIT']);
+    expect(sent.every((s) => s.answeredBefore === 0)).toBe(true);
+    expect(live.sent).toHaveLength(4);
+    expect(live.riders).toEqual([1, 2, 3]);
+    expect(await ids()).toEqual(['a']);
+  });
+
+  test('a failed lock statement stops the write, and the pipeline rejects', async () => {
+    const { watched } = watching();
+    const error = await watched
+      .pipeline(
+        sql`select 1 / 0`,
+        sql`insert into users (id, email, display_name) values ('a', 'a@x.test', 'a')`
+      )
+      .catch((e: unknown) => e);
+    expect(String(error)).toContain('division by zero');
+    expect(await ids()).toEqual([]);
+  });
+
+  test('a failed write rolls back and rejects, and the session stays usable', async () => {
+    await db.insert(users).values(user('b'));
+    const { watched } = watching();
+    const error = await watched
+      .pipeline(
+        sql`select 1`,
+        sql`insert into users (id, email, display_name) values ('b', 'b@x.test', 'b')`
+      )
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(await watched.pipeline(sql`select 1`, sql`select 2 as two`)).toEqual([{ two: 2 }]);
+    expect(await ids()).toEqual(['b']);
+  });
+
+  test('is refused inside a transaction', async () => {
+    const error = await session
+      .transaction(() => session.pipeline(sql`select 1`, sql`select 2`))
+      .catch((e: unknown) => e);
+    expect(String(error)).toContain('outside');
+  });
+
+  test('a query sent during a pipeline runs after its COMMIT, not inside it', async () => {
+    const { watched, sent } = watching();
+    const running = watched.pipeline(sql`select 1`, sql`select 3`);
+    const outside = watched.db.execute(sql`select 2 as two`);
+    await Promise.all([running, outside]);
+    expect(sent.map((s) => s.text)).toEqual([
+      'BEGIN',
+      'select 1',
+      'select 3',
+      'COMMIT',
+      'select 2 as two',
+    ]);
+  });
+
+  test('raw transaction control and second statements are refused', async () => {
+    const control = await session.pipeline(sql`commit`, sql`select 1`).catch((e: unknown) => e);
+    expect(control).toBeInstanceOf(RawTransactionControlError);
+    const two = await session
+      .pipeline(sql`select 1`, sql`select 1; select 2`)
+      .catch((e: unknown) => e);
+    expect(two).toBeInstanceOf(MultipleStatementsError);
+  });
+});
+
 describe('a failed savepoint control', () => {
   test('rolls the transaction back and rejects, instead of committing', async () => {
     const real = pgliteConnection(client);
@@ -437,6 +530,25 @@ describe('the Bun.sql connection', () => {
     expect(await connection.query('select $1', [1], 'array')).toEqual([['a']]);
     expect(await connection.query('select $1', [2], 'object')).toEqual([{ id: 'a' }]);
     expect(calls).toEqual(['select $1 [1]', 'select $1 [2]']);
+  });
+
+  test('sends BEGIN and COMMIT as tagged queries, which Bun prepares and so can pipeline', async () => {
+    const calls: string[] = [];
+    const tagged = (strings: TemplateStringsArray) => {
+      calls.push(`tagged ${strings.join('')}`);
+      return Promise.resolve([]);
+    };
+    const reserved = Object.assign(tagged, {
+      unsafe(text: string) {
+        calls.push(`unsafe ${text}`);
+        return Object.assign(Promise.resolve([]), { values: () => Promise.resolve([]) });
+      },
+    });
+    const connection = bunSqlConnection(reserved as never);
+    for (const text of ['BEGIN', 'select 1', 'COMMIT', 'ROLLBACK']) {
+      await connection.query(text, [], 'object');
+    }
+    expect(calls).toEqual(['tagged BEGIN', 'unsafe select 1', 'tagged COMMIT', 'unsafe ROLLBACK']);
   });
 });
 

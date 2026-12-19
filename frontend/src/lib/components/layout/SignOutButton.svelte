@@ -7,6 +7,7 @@
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	interface Props {
 		class: string;
@@ -25,10 +26,7 @@
 			const signedOut = await signOutOfDevice({ beforeAsk: onclose, beforeSignOut: onclose });
 			if (signedOut && leavingDemo) location.assign(resolve(routes.home));
 		} catch (error) {
-			handleErrorWithNotification(
-				error,
-				leavingDemo ? 'Couldn’t leave the demo' : "Couldn't sign out"
-			);
+			handleErrorWithNotification(error, leavingDemo ? m.leave_demo_failed() : m.sign_out_failed());
 		} finally {
 			onclose();
 			busy = false;
@@ -43,10 +41,13 @@
 	aria-disabled={busy}
 >
 	{#if busy}
-		<LoaderCircle class="h-5 w-5 text-muted-foreground motion-safe:animate-spin" aria-hidden="true" />
-		{demo ? 'Leaving the demo…' : 'Signing out…'}
+		<LoaderCircle
+			class="h-5 w-5 text-muted-foreground motion-safe:animate-spin"
+			aria-hidden="true"
+		/>
+		{demo ? m.leaving_demo() : m.signing_out()}
 	{:else}
 		<LogOut class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-		{demo ? 'Leave the demo' : 'Sign out'}
+		{demo ? m.leave_demo() : m.sign_out()}
 	{/if}
 </button>

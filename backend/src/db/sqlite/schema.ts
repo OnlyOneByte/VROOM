@@ -476,6 +476,7 @@ export const userPreferences = sqliteTable('user_preferences', {
     .default(DEFAULT_UNIT_PREFERENCES),
   currencyUnit: text('currency_unit').notNull().default('USD'),
   themePreference: text('theme_preference').notNull().default('default'),
+  language: text('language'),
   businessMileageRate: real('business_mileage_rate').notNull().default(0),
   autoBackupEnabled: integer('auto_backup_enabled', { mode: 'boolean' }).notNull().default(false),
   backupFrequency: text('backup_frequency').notNull().default('weekly'),

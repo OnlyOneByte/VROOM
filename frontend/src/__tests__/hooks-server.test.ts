@@ -9,7 +9,7 @@ vi.mock('$app/env', () => env);
 
 import { handle, HSTS, PAGE_SECURITY_HEADERS } from '../hooks.server';
 
-const event = {} as RequestEvent;
+const event = { request: new Request('http://localhost/') } as RequestEvent;
 
 async function run(response: Response): Promise<Headers> {
 	const res = await handle({ event, resolve: async () => response });
@@ -40,6 +40,34 @@ describe('server handle: page security headers', () => {
 			new Response('ok', { headers: { 'Referrer-Policy': 'no-referrer' } })
 		);
 		expect(headers.get('Referrer-Policy')).toBe('no-referrer');
+	});
+});
+
+describe('server handle: page language', () => {
+	async function lang(headers: Record<string, string>): Promise<string> {
+		const request = {
+			url: 'http://localhost/',
+			method: 'GET',
+			headers: new Headers(headers),
+			clone: () => request
+		} as unknown as Request;
+		const res = await handle({
+			event: { request } as RequestEvent,
+			resolve: async (_event, options) => {
+				const html = '<html lang="%lang%"></html>';
+				const page = (await options?.transformPageChunk?.({ html, done: true })) ?? html;
+				return new Response(page);
+			}
+		});
+		return res.text();
+	}
+
+	test('the language cookie wins, then the browser language, then English', async () => {
+		expect(await lang({ cookie: 'PARAGLIDE_LOCALE=es', 'accept-language': 'en-US' })).toBe(
+			'<html lang="es"></html>'
+		);
+		expect(await lang({ 'accept-language': 'es-MX,es;q=0.9' })).toBe('<html lang="es"></html>');
+		expect(await lang({ 'accept-language': 'fr-FR' })).toBe('<html lang="en"></html>');
 	});
 });
 
