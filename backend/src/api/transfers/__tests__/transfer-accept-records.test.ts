@@ -140,10 +140,38 @@ describe('reminders on the handed-over car', () => {
   });
 
   test('a shared reminder can just let go of this car', async () => {
-    const id = await reminder([car, other, await seedVehicle(ctx, { nickname: 'Third' })]);
+    const third = await seedVehicle(ctx, { nickname: 'Third' });
+    const id = await reminder([car, other, third], {
+      expenseSplitConfig: {
+        method: 'absolute',
+        allocations: [
+          { vehicleId: car, amount: 50 },
+          { vehicleId: other, amount: 30 },
+          { vehicleId: third, amount: 20 },
+        ],
+      },
+    });
     const expense = await expenseFrom('reminder', id);
     await accepted({ reminders: 'remove' });
     expect(await rows('SELECT id FROM reminders WHERE user_id = ?', [member.id])).toEqual([]);
+    const [kept] = await rows(
+      'SELECT expense_amount, expense_split_config FROM reminders WHERE id = ?',
+      [id]
+    );
+    const config = kept?.expense_split_config;
+    expect({
+      amount: kept?.expense_amount,
+      config: typeof config === 'string' ? JSON.parse(config) : config,
+    }).toEqual({
+      amount: 5000,
+      config: {
+        method: 'absolute',
+        allocations: [
+          { vehicleId: other, amount: 3000 },
+          { vehicleId: third, amount: 2000 },
+        ],
+      },
+    });
     expect(
       await rows('SELECT vehicle_id FROM reminder_vehicles WHERE vehicle_id = ?', [car])
     ).toEqual([]);
@@ -165,6 +193,36 @@ describe('reminders on the handed-over car', () => {
     expect(await rows('SELECT user_id FROM vehicles WHERE id = ?', [car])).toEqual([
       { user_id: ctx.user.id },
     ]);
+  });
+
+  test('a reminder edited while the offer is being accepted stops the hand-over', async () => {
+    const { appContext } = await import('../../../app-context');
+    const { completeAcceptance, planAcceptance } = await import('../accept');
+    const rid = await reminder([car, other]);
+    const id = await offer();
+    const plan = await planAcceptance(appContext().asyncDb, id, member.id);
+    await ctx.sql.run('UPDATE reminders SET expense_amount = 20000 WHERE id = ?', [rid]);
+    await expect(completeAcceptance(appContext().asyncDb, plan, 'Sam')).rejects.toThrow(
+      'changed in the meantime'
+    );
+    expect(await rows('SELECT expense_amount FROM reminders WHERE id = ?', [rid])).toEqual([
+      { expense_amount: 20000 },
+    ]);
+  });
+
+  test("both owners' backups restore when a moving reminder once covered other cars", async () => {
+    const id = await reminder([car]);
+    const left = await expenseFrom('reminder', id, other);
+    const moved = await expenseFrom('reminder', id);
+    await accepted();
+    expect(await rows('SELECT source_id FROM expenses WHERE id = ?', [left])).toEqual([
+      { source_id: null },
+    ]);
+    expect(await rows('SELECT source_id FROM expenses WHERE id = ?', [moved])).toEqual([
+      { source_id: id },
+    ]);
+    await restores(ctx.user.id);
+    await restores(member.id);
   });
 });
 

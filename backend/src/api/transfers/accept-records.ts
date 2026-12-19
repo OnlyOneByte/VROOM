@@ -41,10 +41,9 @@ export function reminderReads(car: SQL, from: SQL) {
     reminderRows: sql`(select ${jsonRows({
       id: sql`rm.id`,
       links: sql`(select count(*) from reminder_vehicles l where l.reminder_id = rm.id)`,
-      config: sql`rm.expense_split_config`,
+      config: sql`cast(rm.expense_split_config as text)`,
       amount: sql`rm.expense_amount`,
     })} from reminders rm where rm.id in ${onCar})`,
-    reminderLatest: sql`(select coalesce(max(rm.updated_at), 0) from reminders rm where rm.id in ${onCar})`,
   };
 }
 
@@ -55,10 +54,15 @@ interface ReminderRow {
   amount: unknown;
 }
 
-export interface ReminderPlan {
-  ids: string[];
+interface SeenReminder {
+  id: string;
   links: number;
-  latest: number;
+  config: string | null;
+  amount: number | null;
+}
+
+export interface ReminderPlan {
+  seen: SeenReminder[];
   moved: { id: string; amount: number | null }[];
   pruned: { id: string; config: SplitConfig | null; amount: number | null }[];
   copies: { oldId: string; newId: string; amount: number | null }[];
@@ -72,26 +76,22 @@ function amountFor(config: SplitConfig | null, amount: number | null, car: strin
   return share?.amount ?? amount;
 }
 
-export function planReminders(
-  rows: unknown,
-  latest: unknown,
-  car: string,
-  mode: 'copy' | 'remove'
-): ReminderPlan {
-  const plan: ReminderPlan = {
-    ids: [],
-    links: 0,
-    latest: Number(latest ?? 0),
-    moved: [],
-    pruned: [],
-    copies: [],
+function seenReminder(row: ReminderRow): SeenReminder {
+  return {
+    id: row.id,
+    links: Number(row.links),
+    config: row.config == null ? null : String(row.config),
+    amount: row.amount == null ? null : Number(row.amount),
   };
+}
+
+export function planReminders(rows: unknown, car: string, mode: 'copy' | 'remove'): ReminderPlan {
+  const plan: ReminderPlan = { seen: [], moved: [], pruned: [], copies: [] };
   for (const row of parsedRows<ReminderRow>(rows)) {
-    const config = rawJsonValue<SplitConfig>(row.config);
-    const amount = row.amount == null ? null : Number(row.amount);
-    const links = Number(row.links);
-    plan.ids.push(row.id);
-    plan.links += links;
+    const seen = seenReminder(row);
+    const { amount, links } = seen;
+    const config = seen.config === null ? null : rawJsonValue<SplitConfig>(seen.config);
+    plan.seen.push(seen);
     if (links <= 1) {
       plan.moved.push({ id: row.id, amount: amountFor(config, amount, car) });
       continue;
@@ -115,12 +115,23 @@ export function planReminders(
 
 export function sameReminders(p: ReminderPlan, car: string, from: string): SQL {
   const current = remindersOnCar(sql`${car}`, sql`${from}`);
-  const unknown = p.ids.length === 0 ? sql`` : sql` and x.reminder_id not in (${ids(p.ids)})`;
+  const known = p.seen.map((r) => r.id);
+  const unknown = known.length === 0 ? sql`` : sql` and x.reminder_id not in (${ids(known)})`;
+  const unchanged = p.seen.map(
+    (r) => sql` and exists (select 1 from reminders q where q.id = ${r.id} and q.user_id = ${from}
+      and coalesce(cast(q.expense_split_config as text), '') = ${r.config ?? ''}
+      and coalesce(q.expense_amount, -1) = ${sql.raw(String(r.amount ?? -1))}
+      and (select count(*) from reminder_vehicles y where y.reminder_id = q.id) = ${sql.raw(String(r.links))})`
+  );
   return sql` and not exists (select 1 from reminder_vehicles x join reminders xr on xr.id = x.reminder_id where x.vehicle_id = ${car} and xr.user_id = ${from}${unknown})
-    and (select count(*) from reminders c where c.id in ${current}) = ${sql.raw(String(p.ids.length))}
-    and (select count(*) from reminder_vehicles y where y.reminder_id in ${current}) = ${sql.raw(String(p.links))}
-    and (select coalesce(max(z.updated_at), 0) from reminders z where z.id in ${current}) = ${sql.raw(String(p.latest))}`;
+    and (select count(*) from reminders c where c.id in ${current}) = ${sql.raw(String(known.length))}${sql.join(unchanged, sql``)}`;
 }
+
+const pick = <T>(rows: T[], key: (row: T) => string, value: (row: T) => SQL) =>
+  sql`case id ${sql.join(
+    rows.map((row) => sql`when ${key(row)} then ${value(row)}`),
+    sql` `
+  )} end`;
 
 interface Parties {
   vehicleId: string;
@@ -129,7 +140,8 @@ interface Parties {
   now: Date;
 }
 
-const amountParam = (amount: number | null) => sql`${sql.param(amount, reminders.expenseAmount)}`;
+const amountParam = (amount: number | null) =>
+  sql`cast(${sql.param(amount, reminders.expenseAmount)} as integer)`;
 const configParam = (config: SplitConfig | null) =>
   config === null ? sql`null` : sql`${sql.param(config, reminders.expenseSplitConfig)}`;
 
@@ -137,19 +149,35 @@ export function reminderWrites(p: ReminderPlan, m: Parties, gate: SQL): SQL[] {
   const { vehicleId: car, from, to } = m;
   const now = sql`${sql.param(m.now, reminders.updatedAt)}`;
   const writes: SQL[] = [];
-  for (const { id, amount } of p.moved) {
-    writes.push(sql`update reminders set user_id = ${to}, created_by = coalesce(created_by, ${from}), client_id = null,
-      expense_split_config = null, expense_amount = ${amountParam(amount)}, updated_at = ${now} where id = ${id} and ${gate}`);
-  }
   if (p.moved.length > 0) {
+    const moved = ids(p.moved.map((r) => r.id));
+    const amount = pick(
+      p.moved,
+      (r) => r.id,
+      (r) => amountParam(r.amount)
+    );
     writes.push(
-      sql`delete from reminder_notifications where reminder_id in (${ids(p.moved.map((r) => r.id))}) and ${gate}`
+      sql`update reminders set user_id = ${to}, created_by = coalesce(created_by, ${from}), client_id = null,
+      expense_split_config = null, expense_amount = ${amount}, updated_at = ${now} where id in (${moved}) and ${gate}`,
+      sql`delete from reminder_notifications where reminder_id in (${moved}) and ${gate}`
     );
   }
-  for (const { id, config, amount } of p.pruned) {
+  if (p.pruned.length > 0) {
+    const pruned = ids(p.pruned.map((r) => r.id));
+    const chosen = pick(
+      p.pruned,
+      (r) => r.id,
+      (r) => configParam(r.config)
+    );
+    const config = ACTIVE_DIALECT === 'pg' ? sql`cast(${chosen} as jsonb)` : chosen;
+    const amount = pick(
+      p.pruned,
+      (r) => r.id,
+      (r) => amountParam(r.amount)
+    );
     writes.push(
-      sql`update reminders set expense_split_config = ${configParam(config)}, expense_amount = ${amountParam(amount)}, updated_at = ${now} where id = ${id} and ${gate}`,
-      sql`delete from reminder_vehicles where reminder_id = ${id} and vehicle_id = ${car} and ${gate}`
+      sql`update reminders set expense_split_config = ${config}, expense_amount = ${amount}, updated_at = ${now} where id in (${pruned}) and ${gate}`,
+      sql`delete from reminder_vehicles where reminder_id in (${pruned}) and vehicle_id = ${car} and ${gate}`
     );
   }
   const copied = Object.fromEntries(
@@ -194,8 +222,13 @@ export function expenseSources(p: ReminderPlan, copyCosts: boolean) {
   const repointed = p.copies.map(
     ({ oldId, newId }) => sql` when ${sourceIs('reminder')} and source_id = ${oldId} then ${newId}`
   );
+  const strayed =
+    p.moved.length === 0
+      ? sql`1 = 0`
+      : sql`(${sourceIs('reminder')} and source_id in (${ids(p.moved.map((r) => r.id))}))`;
   return {
     premium,
+    strayed,
     kept: copyCosts ? sql`` : sql` and not ${sourceIs('insurance_term')}`,
     sourceId: sql`case when ${detached} then null${sql.join(repointed, sql``)} else source_id end`,
     sourceType: sql`case when ${detached} then null else source_type end`,

@@ -186,6 +186,7 @@ function gatedWrites(m: Move, gate: SQL): SQL[] {
   const attributed = sql`created_by = coalesce(created_by, ${from})`;
   const sources = expenseSources(m.reminders, t.copyInsuranceCosts);
   const detach = sql`((${split}) or ${sources.premium})`;
+  const sharedLeg = sql`group_id in (select g.group_id from expenses g where g.vehicle_id = ${car} and g.group_id is not null)`;
   const cancelInvites = m.rules.pendingInvites === 'cancel';
   const writes: SQL[] = m.doomed
     ? [sql`delete from photos where id in (${m.doomed}) and ${gate}`]
@@ -268,8 +269,12 @@ function gatedWrites(m: Move, gate: SQL): SQL[] {
     );
   }
   writes.push(
-    sql`update expenses set group_total = (select sum(l.expense_amount) from expenses l where l.group_id = "expenses"."group_id" and l.vehicle_id <> ${car}), updated_at = ${legsAt}
-      where vehicle_id <> ${car} and group_id in (select g.group_id from expenses g where g.vehicle_id = ${car} and g.group_id is not null) and ${gate}`,
+    sql`update expenses set
+      group_total = case when ${sharedLeg} then (select sum(l.expense_amount) from expenses l where l.group_id = "expenses"."group_id" and l.vehicle_id <> ${car}) else group_total end,
+      updated_at = case when ${sharedLeg} then ${legsAt} else updated_at end,
+      source_id = case when ${sources.strayed} then null else source_id end,
+      source_type = case when ${sources.strayed} then null else source_type end
+      where vehicle_id <> ${car} and (${sharedLeg} or (user_id = ${from} and ${sources.strayed})) and ${gate}`,
     sql`update expenses set user_id = ${to}, ${attributed}, client_id = null,
       source_id = ${sources.sourceId}, source_type = ${sources.sourceType},
       group_id = case when ${detach} then null else group_id end,
@@ -387,7 +392,7 @@ export async function planAcceptance(
       clones: transfer.copyRoles
         ? cloneNames(parsedRows<NamedRole>(row.sourceRoles), parsedRows<NamedRole>(row.library))
         : [],
-      reminders: planReminders(row.reminderRows, row.reminderLatest, car, transfer.reminders),
+      reminders: planReminders(row.reminderRows, car, transfer.reminders),
       rules,
       doomed: photosLeaving(car, transfer, rules),
       legsAt: nextUpdatedAt([
