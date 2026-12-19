@@ -11,17 +11,20 @@ interface Tree {
   root: string;
   extensions: string[];
   skipDirs: string[];
+  skipFiles: string[];
 }
 
 const BACKEND: Tree = {
   root: 'backend/src',
   extensions: ['.ts'],
   skipDirs: ['__tests__', 'test-helpers'],
+  skipFiles: [],
 };
 const FRONTEND: Tree = {
   root: 'frontend/src',
   extensions: ['.ts', '.svelte'],
-  skipDirs: ['__tests__'],
+  skipDirs: ['__tests__', '__mocks__', 'test-utils'],
+  skipFiles: ['frontend/src/test-setup.ts', 'frontend/src/test-env-mock.ts'],
 };
 const TREES = [BACKEND, FRONTEND];
 
@@ -41,7 +44,7 @@ function sourceFiles(tree: Tree, dir: string = join(REPO_ROOT, tree.root)): stri
       out.push(relative(REPO_ROOT, full).split('\\').join('/'));
     }
   }
-  return out;
+  return out.filter((path) => !tree.skipFiles.includes(path));
 }
 
 function lineCount(src: string): number {
@@ -64,8 +67,8 @@ countRatchet({
   guidance:
     `Production files in backend/src and frontend/src are capped at ${LINE_CAP} lines. Split the ` +
     'file by responsibility (a helper module, a child component, a domain service) instead of ' +
-    'raising its entry in backend/src/__tests__/file-size.allowlist.json; that list only shrinks. ' +
-    'New or grown files (path: lines):',
+    'raising its entry in backend/src/__tests__/file-size.allowlist.json; that list only ' +
+    'shrinks. New or grown files:',
   scan: () => {
     const files = new Map<string, string>();
     for (const tree of TREES) {
