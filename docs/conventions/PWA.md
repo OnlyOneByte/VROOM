@@ -85,10 +85,12 @@ The outbox lives in the `vroom_offline` IndexedDB database, in an `outbox` store
 the account id, so each account on a browser has its own queue. Reads come from the in-memory
 copy (`offlineExpenseQueue`); every change is a read-modify-write inside one IndexedDB
 transaction, run one at a time, so concurrent changes and other tabs don't overwrite each
-other. On sign-in, `setOfflineQueueOwner()` copies any localStorage queue (the account's key and
-the old unscoped key) into the account's record, merging by entry id, and removes the
-localStorage keys only after that transaction commits, and only if they still hold what was
-copied. A tab closed in between repeats the
+other. On sign-in, `setOfflineQueueOwner()` copies the account's localStorage queue into the
+account's record, merging by entry id, and removes the localStorage key only after that
+transaction commits, and only if it still holds what was copied. A queue left under the old key
+that names no account is cleared rather than copied, along with any of its photos that no other
+queue still lists. A tab closed in between
+repeats the
 merge on the next start without duplicating anything; a corrupt localStorage queue is kept
 aside under `.corrupt`. Code that reads the queue at startup awaits `offlineQueueReady()`.
 Because other tabs write the same record, `syncAll`, the retry path and the parked-entry form

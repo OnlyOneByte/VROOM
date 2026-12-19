@@ -55,6 +55,7 @@ async function freshGraph() {
 	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	const { onlineStatus, syncState } = await import('../../../stores/offline.svelte');
 	const { syncConfig, syncManager } = await import('../sync-manager');
+	await import('../expense-queue');
 	syncState.current = 'idle';
 	syncConfig.current = {
 		maxRetries: 0,
@@ -115,6 +116,29 @@ describe('auto-sync triggers', () => {
 		await vi.advanceTimersByTimeAsync(2500);
 		expect(deliveries()).toBe(1);
 		expect(storage.getPendingExpenses()).toHaveLength(0);
+	});
+
+	it('loads the sync status again when another account signs in', async () => {
+		const { storage, syncManager } = graph;
+		const { runSignOutHooks } = await import('#lib/stores/sign-out-hooks.ts');
+		const statusLoads = () =>
+			mockFetch.mock.calls.filter(([url]) => String(url).includes('/sync/status')).length;
+		storage.setOfflineQueueOwner('alice');
+		await storage.offlineQueueReady();
+		syncManager.setupAutoSync();
+		await vi.advanceTimersByTimeAsync(0);
+		const before = statusLoads();
+
+		storage.setOfflineQueueOwner('alice');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(statusLoads()).toBe(before);
+
+		runSignOutHooks();
+		storage.setOfflineQueueOwner('bob');
+		await storage.offlineQueueReady();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(statusLoads()).toBe(before + 1);
 	});
 
 	it('keeps retrying a failed queue on a growing interval until it delivers', async () => {

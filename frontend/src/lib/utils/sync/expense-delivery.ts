@@ -209,10 +209,12 @@ class ExpenseDelivery {
 					expense,
 					updatedAt: syncResult.serverUpdatedAt
 				});
-				rememberSynced({
-					...expense,
-					...(syncResult.serverId && { serverId: syncResult.serverId })
-				});
+				if (currentOfflineQueueOwner() === owner) {
+					rememberSynced({
+						...expense,
+						...(syncResult.serverId && { serverId: syncResult.serverId })
+					});
+				}
 				clearSaveFailure(expense.id);
 				this.retryCount.delete(expense.id);
 			} else if (syncResult.conflict) {
@@ -391,7 +393,9 @@ class ExpenseDelivery {
 					expense,
 					updatedAt: result.serverUpdatedAt
 				});
-				rememberSynced({ ...expense, ...(result.serverId && { serverId: result.serverId }) });
+				if (currentOfflineQueueOwner() === owner) {
+					rememberSynced({ ...expense, ...(result.serverId && { serverId: result.serverId }) });
+				}
 				clearSaveFailure(expense.id);
 				this.retryCount.delete(expense.id);
 				const currentExpenses = offlineExpenseQueue.current;
@@ -401,6 +405,7 @@ class ExpenseDelivery {
 				);
 			} else if (result.conflict) {
 				this.retryCount.delete(expense.id);
+				if (currentOfflineQueueOwner() !== owner) return;
 
 				const already = syncConflicts.current.some(
 					c => c.localExpense.id === result.conflict?.localExpense.id

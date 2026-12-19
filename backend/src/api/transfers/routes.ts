@@ -14,6 +14,8 @@ import { carAtCheck } from '../../permissions/grants';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { sendPushes } from '../shares/notifications';
 import { inviteExpiry } from '../shares/repository';
+import { activityTracker } from '../sync/activity-tracker';
+import { acceptTransfer } from './accept';
 import {
   cancelTransfer,
   createTransfer,
@@ -80,7 +82,7 @@ routes.post('/', zValidator('json', offerSchema), authorize(fromOfferVehicle), a
   const alreadyOffered = new ConflictError(
     'This car already has an open ownership offer. Cancel it first.'
   );
-  if (target.pendingId && !target.pendingExpired) throw alreadyOffered;
+  if (target.pendingId && !target.pendingClosed) throw alreadyOffered;
   if (target.pendingId) await expireTransfer(db, target.pendingId);
 
   const offered = await createTransfer(
@@ -152,6 +154,47 @@ routes.post(
       success: true,
       data: settled(declined, user.id, null),
       message: 'Offer declined',
+    });
+  }
+);
+
+function mentionsPlate(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 5; depth += 1) {
+    const { message, constraint_name, cause } = current as {
+      message?: unknown;
+      constraint_name?: unknown;
+      cause?: unknown;
+    };
+    if (/license_plate/.test(`${message ?? ''} ${constraint_name ?? ''}`)) return true;
+    current = cause;
+  }
+  return false;
+}
+
+routes.post(
+  '/:id/accept',
+  zValidator('param', commonSchemas.idParam),
+  authorize(ownAccount),
+  async (c) => {
+    const user = c.get('user');
+    const accepted = await acceptTransfer(
+      appContext().asyncDb,
+      c.req.valid('param').id,
+      user.id,
+      user.displayName
+    ).catch((error: unknown) => {
+      if (isUniqueConstraintError(error) && mentionsPlate(error)) {
+        throw new ConflictError('You already have a car with this license plate');
+      }
+      throw error;
+    });
+    if (accepted.transfer.fromUserId) {
+      activityTracker.markDataChanged(accepted.transfer.fromUserId).catch(() => undefined);
+    }
+    return c.json({
+      success: true,
+      data: settled(accepted, user.id, accepted.fromName),
+      message: `You now own ${accepted.transfer.vehicleName}`,
     });
   }
 );

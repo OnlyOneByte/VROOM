@@ -1142,22 +1142,19 @@ describe('queue owner scoping', () => {
 		return store;
 	}
 
-	it('signing in adopts the unscoped queue into the owner key, skipping ids it already has', () => {
+	it('signing in clears the older unscoped queue and keeps only the owner key', () => {
+		const owned = JSON.stringify([queuedRow({ id: 'shared', amount: 99 })]);
 		const store = useStore({
 			[UNSCOPED]: JSON.stringify([queuedRow({ id: 'shared' }), queuedRow({ id: 'guest-only' })]),
-			[scoped('user-1')]: JSON.stringify([queuedRow({ id: 'shared', amount: 99 })])
+			[scoped('user-1')]: owned
 		});
 
 		setOfflineQueueOwner('user-1');
 
 		expect(currentOfflineQueueOwner()).toBe('user-1');
 		expect(store.has(UNSCOPED)).toBe(false);
-		const owned = JSON.parse(store.get(scoped('user-1'))!) as OfflineExpense[];
-		expect(owned.map(e => [e.id, e.amount])).toEqual([
-			['shared', 99],
-			['guest-only', 12]
-		]);
-		expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['shared', 'guest-only']);
+		expect(store.get(scoped('user-1'))).toBe(owned);
+		expect(offlineExpenseQueue.current.map(e => [e.id, e.amount])).toEqual([['shared', 99]]);
 	});
 
 	it('signing in with no unscoped queue writes nothing', () => {
@@ -1169,12 +1166,12 @@ describe('queue owner scoping', () => {
 		expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['mine']);
 	});
 
-	it('a corrupt unscoped queue is left in place rather than adopted', () => {
+	it('a corrupt unscoped queue is cleared too, and nothing is written for the owner', () => {
 		const store = useStore({ [UNSCOPED]: '{broken' });
 
 		setOfflineQueueOwner('user-3');
 
-		expect(store.get(UNSCOPED)).toBe('{broken');
+		expect(store.has(UNSCOPED)).toBe(false);
 		expect(store.has(scoped('user-3'))).toBe(false);
 		expect(offlineExpenseQueue.current).toEqual([]);
 	});

@@ -43,3 +43,17 @@ export async function updateOutbox<T>(
 		db.close();
 	}
 }
+
+export async function allOutboxRows(): Promise<unknown[]> {
+	const db = await openStoreDb(OUTBOX_DB_NAME, OUTBOX_STORE);
+	try {
+		return await new Promise((resolve, reject) => {
+			const read = db.transaction(OUTBOX_STORE, 'readonly').objectStore(OUTBOX_STORE).getAll();
+			read.onsuccess = () =>
+				resolve(read.result.flatMap((rows: unknown) => (Array.isArray(rows) ? rows : [])));
+			read.onerror = () => reject(read.error);
+		});
+	} finally {
+		db.close();
+	}
+}

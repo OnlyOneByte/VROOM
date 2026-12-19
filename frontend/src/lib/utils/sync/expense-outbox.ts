@@ -3,14 +3,15 @@ import { toBackendExpense } from '#lib/services/api-transformer.ts';
 import { browser } from '$app/env';
 import { fromMinor, toMinor } from '#lib/utils/formatters.ts';
 import type { ChargerType, ExpenseCategory, LocationPrecision } from '#lib/types/index.ts';
-import { hasOutboxDb, updateOutbox } from '#lib/utils/offline-outbox-db.ts';
+import { allOutboxRows, hasOutboxDb, updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import { followOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import {
-	adoptUnscopedQueue,
+	discardUnscopedQueue,
 	loadLocalQueue,
 	moveLocalQueueToOutbox,
 	removeLocalQueue,
-	saveLocalQueue
+	saveLocalQueue,
+	scopedLocalRows
 } from '#lib/utils/offline-storage.ts';
 import { CHANGE_FIELDS, applyExpenseChanges } from '#lib/utils/expense-changes.ts';
 import {
@@ -210,6 +211,7 @@ function followOwner(userId: string | null): void {
 	if (userId === queueOwner) return;
 	queueOwner = userId;
 	outboxOwner = null;
+	if (userId) discardUnscoped();
 	if (userId && browser && hasOutboxDb()) {
 		outboxBroken = false;
 		publishQueue([]);
@@ -217,9 +219,34 @@ function followOwner(userId: string | null): void {
 		return;
 	}
 	queueReady = Promise.resolve();
-	if (userId) adoptUnscopedQueue(userId, normalizeEntry);
 	publishQueue(loadEntries());
 	notifyQueueLoaded();
+}
+
+function discardUnscoped(): void {
+	const clientIds = discardUnscopedQueue<OutboxEntry>().flatMap(
+		entry => createClientId(entry) ?? []
+	);
+	if (clientIds.length > 0) void deleteUnqueuedPhotos(clientIds);
+}
+
+function queuedClientIds(rows: unknown[], into: Set<unknown>): void {
+	for (const row of rows) {
+		if (row && typeof row === 'object' && 'clientId' in row) into.add(row.clientId);
+	}
+}
+
+async function deleteUnqueuedPhotos(clientIds: string[]): Promise<void> {
+	const queued = new Set<unknown>();
+	try {
+		queuedClientIds(scopedLocalRows(), queued);
+		if (hasOutboxDb()) queuedClientIds(await allOutboxRows(), queued);
+	} catch {
+		return;
+	}
+	for (const clientId of clientIds) {
+		if (!queued.has(clientId)) await deletePendingPhotos(clientId).catch(() => undefined);
+	}
 }
 
 function publishQueue(entries: OutboxEntry[]): void {
@@ -283,7 +310,6 @@ async function loadOutbox(owner: string): Promise<void> {
 		outboxOwner = owner;
 		publishQueue(loaded);
 	} else {
-		adoptUnscopedQueue(owner, normalizeEntry);
 		publishQueue(loadEntries());
 	}
 	notifyQueueLoaded();

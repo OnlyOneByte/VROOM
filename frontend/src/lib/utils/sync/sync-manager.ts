@@ -9,6 +9,7 @@ import {
 	backupEnabled,
 	sheetsSyncEnabled,
 	providerNeedsAttention,
+	syncAccount,
 	type SyncConflict,
 	type SyncConfig
 } from './sync-state.svelte';
@@ -191,9 +192,13 @@ class SyncManager {
 			if (owner) for (const kind of COUNTED_KINDS) count(kind, owner);
 		};
 		checkPending();
+		let statusFor = syncAccount();
 		onOfflineQueueLoaded(() => {
 			if (currentOfflineQueueOwner()) checkPending();
 			else for (const kind of OUTBOX_KINDS) noteQueued(kind, 0);
+			if (statusFor === syncAccount() || !currentOfflineQueueOwner()) return;
+			statusFor = syncAccount();
+			if (onlineStatus.current) fetchLastSyncTime();
 		});
 
 		window.addEventListener('online', () => {

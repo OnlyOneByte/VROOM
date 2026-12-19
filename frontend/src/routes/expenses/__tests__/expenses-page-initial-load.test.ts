@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { Expense, UserSettings, Vehicle } from '#lib/types/index.ts';
+import type { Expense, User, UserSettings, Vehicle } from '#lib/types/index.ts';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 
 vi.mock('$app/navigation', () => ({
@@ -197,6 +197,37 @@ describe('/expenses initial load', () => {
 			'/expenses/new'
 		);
 		expect(appStore.notifications.filter(n => n.type === 'error')).toHaveLength(0);
+	});
+
+	test('offline, a list that arrived after another account signed in is not shown', async () => {
+		const { authStore } = await import('#lib/stores/auth.svelte.ts');
+		const user = (id: string) =>
+			({ id, email: `${id}@example.com`, displayName: id }) as unknown as User;
+		let answer: (page: unknown) => void = () => {};
+		getAllExpenses.mockImplementationOnce(() => new Promise(resolve => (answer = resolve)));
+		authStore.setUser(user('alice'));
+		const first = render(Page);
+		await waitFor(() => expect(getAllExpenses).toHaveBeenCalled());
+		first.unmount();
+
+		authStore.setUser(user('bob'));
+		answer({
+			data: SERVER_PAGE,
+			pagination: { totalCount: 1, limit: 20, offset: 0, hasMore: false }
+		});
+		await new Promise(resolve => setTimeout(resolve, 0));
+		onlineStatus.current = false;
+		const offline = new TypeError('Failed to fetch');
+		getVehicles.mockRejectedValue(offline);
+		getAllExpenses.mockRejectedValue(offline);
+		getExpenseCount.mockRejectedValue(offline);
+		try {
+			render(Page);
+			await screen.findByText("You're offline");
+			expect(rowsGivenToTable().map(row => row.id)).toEqual([]);
+		} finally {
+			authStore.clearUser();
+		}
 	});
 
 	test('offline, the saved list uses your own cars, as it does online, not shared ones', async () => {

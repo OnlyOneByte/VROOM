@@ -69,41 +69,38 @@ export async function moveLocalQueueToOutbox<T extends { id: string }>(
 	owner: string,
 	normalize: (row: T) => T
 ): Promise<T[]> {
-	const sources = [localQueueKey(owner), LOCAL_QUEUE_KEY].map(key => ({
-		key,
-		raw: localStorage.getItem(key),
-		rows: readLocalQueue<T>(key)
-	}));
-	const legacy = sources.flatMap(source => source.rows ?? []);
+	const key = localQueueKey(owner);
+	const raw = localStorage.getItem(key);
+	const legacy = readLocalQueue<T>(key);
 	const stored = await updateOutbox<T>(owner, rows => {
-		if (legacy.length === 0) return null;
+		if (!legacy?.length) return null;
 		const ids = new Set(rows.map(row => row.id));
 		const added = legacy.filter(row => !ids.has(row.id) && ids.add(row.id));
 		return [...rows, ...added].map(normalize);
 	});
-	for (const source of sources) {
-		if (source.rows && localStorage.getItem(source.key) === source.raw) {
-			localStorage.removeItem(source.key);
-		}
-	}
+	if (legacy && localStorage.getItem(key) === raw) localStorage.removeItem(key);
 	return stored.map(normalize);
 }
 
-export function adoptUnscopedQueue<T extends { id: string }>(
-	owner: string | null,
-	normalize: (row: T) => T
-): void {
-	if (!browser) return;
+export function discardUnscopedQueue<T>(): T[] {
+	if (!browser) return [];
 	try {
 		const unscoped = localStorage.getItem(LOCAL_QUEUE_KEY);
-		if (!unscoped) return;
-		const adopted: T[] = JSON.parse(unscoped);
-		const owned = loadLocalQueue(owner, normalize);
-		const ownedIds = new Set(owned.map(expense => expense.id));
-		const merged = [...owned, ...adopted.filter(expense => !ownedIds.has(expense.id))];
-		localStorage.setItem(localQueueKey(owner), JSON.stringify(merged));
+		if (!unscoped) return [];
 		localStorage.removeItem(LOCAL_QUEUE_KEY);
+		return parseQueue<T>(unscoped) ?? [];
 	} catch (error) {
-		if (import.meta.env.DEV) console.error('Failed to adopt the unscoped offline queue:', error);
+		if (import.meta.env.DEV) console.error('Failed to clear the unscoped offline queue:', error);
+		return [];
 	}
+}
+
+export function scopedLocalRows(): unknown[] {
+	const rows: unknown[] = [];
+	for (let index = 0; index < localStorage.length; index++) {
+		const key = localStorage.key(index);
+		if (!key?.startsWith(`${LOCAL_QUEUE_KEY}:`)) continue;
+		rows.push(...(parseQueue<unknown>(localStorage.getItem(key) ?? '') ?? []));
+	}
+	return rows;
 }

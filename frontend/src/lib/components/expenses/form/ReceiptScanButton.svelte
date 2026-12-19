@@ -68,7 +68,7 @@
 			} else if (
 				err instanceof ApiError &&
 				err.code !== 'API_ERROR' &&
-				[413, 422, 502, 503].includes(err.statusCode ?? 0)
+				[413, 422, 429, 502, 503].includes(err.statusCode ?? 0)
 			) {
 				errorMessage = `${err.message} Or fill it in manually.`;
 			} else if (err instanceof ApiError && err.statusCode === 502) {

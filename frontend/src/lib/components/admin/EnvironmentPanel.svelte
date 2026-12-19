@@ -18,7 +18,8 @@
 		PRIVATE_PROVIDER_ENDPOINTS: 'Private network addresses allowed',
 		BLOCK_PRIVATE_PROVIDER_ENDPOINTS: 'Private network addresses blocked',
 		VAPID_PUBLIC_KEY: 'Push notifications',
-		LOCAL_OCR: 'Receipt text reading on this server'
+		LOCAL_OCR: 'Receipt text reading on this server',
+		SERVER_AI: 'Server AI provider for accounts without one'
 	};
 
 	const STATE_WORDS: Record<EnvState, string> = {

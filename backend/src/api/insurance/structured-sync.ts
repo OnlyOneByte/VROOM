@@ -1,0 +1,218 @@
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { appContext } from '../../app-context';
+import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
+import {
+  expenses,
+  insuranceCoverages,
+  insurancePolicies,
+  insuranceTerms,
+  insuranceTermVehicles,
+} from '../../db/schema';
+import type { PaymentPlan } from '../../db/types';
+
+const TWO_PAY_MIN_SECONDS = 200 * 86400;
+
+export function paymentPlanFor(
+  frequency: string | null,
+  startDate: Date,
+  endDate: Date
+): PaymentPlan | null {
+  switch ((frequency ?? '').replace(/^ +| +$/g, '').toLowerCase()) {
+    case 'monthly':
+      return 'monthly';
+    case 'quarterly':
+      return 'quarterly';
+    case 'annual':
+    case 'one-time':
+      return 'full';
+    case 'semi-annual':
+      return (endDate.getTime() - startDate.getTime()) / 1000 > TWO_PAY_MIN_SECONDS
+        ? 'two_pay'
+        : 'full';
+    default:
+      return null;
+  }
+}
+
+const POLICY_FIELDS = ['policyNumber', 'agentName', 'agentPhone', 'agentEmail'] as const;
+
+function newestFirst(terms: InsuranceTerm[]): InsuranceTerm[] {
+  return [...terms].sort((a, b) => {
+    const byEnd = b.endDate.getTime() - a.endDate.getTime();
+    if (byEnd !== 0) return byEnd;
+    if (a.id === b.id) return 0;
+    return a.id < b.id ? 1 : -1;
+  });
+}
+
+function policyFields(terms: InsuranceTerm[]) {
+  const ordered = newestFirst(terms);
+  return Object.fromEntries(
+    POLICY_FIELDS.map((field) => [
+      field,
+      ordered.find((t) => (t[field] ?? '') !== '')?.[field] ?? null,
+    ])
+  ) as Record<(typeof POLICY_FIELDS)[number], string | null>;
+}
+
+async function premiumsByTerm(termIds: string[], userId: string) {
+  if (termIds.length === 0) return [];
+  const rows = await appContext()
+    .asyncDb.select({
+      termId: expenses.sourceId,
+      vehicleId: expenses.vehicleId,
+      amount: sql<number | string>`sum(${expenses.expenseAmount})`,
+    })
+    .from(expenses)
+    .where(
+      and(
+        eq(expenses.sourceType, 'insurance_term'),
+        inArray(expenses.sourceId, termIds),
+        eq(expenses.userId, userId)
+      )
+    )
+    .groupBy(expenses.sourceId, expenses.vehicleId);
+  return rows.map((row) => ({ ...row, amount: Number(row.amount) }));
+}
+
+function termValues(
+  term: InsuranceTerm,
+  premiums: { termId: string | null; amount: number }[],
+  policyNumber: string | null
+) {
+  const own = premiums.filter((p) => p.termId === term.id);
+  const number = term.policyNumber ?? '';
+  return {
+    premiumTotal: own.length > 0 ? own.reduce((sum, p) => sum + p.amount, 0) : term.totalCost,
+    paymentPlan: paymentPlanFor(term.premiumFrequency, term.startDate, term.endDate),
+    firstDueDate: term.startDate,
+    coverageNotes: term.coverageDescription,
+    policyNumberOverride: number !== '' && number !== policyNumber ? number : null,
+  };
+}
+
+const sameValue = (a: unknown, b: unknown) =>
+  a instanceof Date || b instanceof Date
+    ? (a as Date | null)?.getTime() === (b as Date | null)?.getTime()
+    : (a ?? null) === (b ?? null);
+
+function changed<T extends Record<string, unknown>>(row: Record<string, unknown>, next: T) {
+  return Object.entries(next).some(([key, value]) => !sameValue(row[key], value));
+}
+
+type LegacyRow = { id: string; deductible: number | null; limitAmount: number | null };
+
+async function currentRows(termIds: string[]) {
+  if (termIds.length === 0) return { legacy: [], shares: [] };
+  const db = appContext().asyncDb;
+  const [legacy, shares] = await Promise.all([
+    db
+      .select({
+        id: insuranceCoverages.id,
+        deductible: insuranceCoverages.deductible,
+        limitAmount: insuranceCoverages.limitAmount,
+        fromBefore: insuranceCoverages.fromBefore,
+      })
+      .from(insuranceCoverages)
+      .where(
+        and(inArray(insuranceCoverages.termId, termIds), eq(insuranceCoverages.code, 'other'))
+      ),
+    db
+      .select({
+        termId: insuranceTermVehicles.termId,
+        vehicleId: insuranceTermVehicles.vehicleId,
+        premiumAmount: insuranceTermVehicles.premiumAmount,
+      })
+      .from(insuranceTermVehicles)
+      .where(inArray(insuranceTermVehicles.termId, termIds)),
+  ]);
+  return { legacy, shares };
+}
+
+function legacyInSync(
+  rows: (LegacyRow & { fromBefore: boolean })[],
+  id: string,
+  kind: 'ded' | 'lim',
+  value: number | null
+) {
+  const row = rows.find((r) => r.id === id);
+  if (!row) return value === null;
+  if (!row.fromBefore) return true;
+  return value !== null && (kind === 'ded' ? row.deductible : row.limitAmount) === value;
+}
+
+async function syncLegacyCoverage(
+  term: InsuranceTerm,
+  kind: 'ded' | 'lim',
+  value: number | null,
+  rows: (LegacyRow & { fromBefore: boolean })[]
+): Promise<void> {
+  const db = appContext().asyncDb;
+  const id = `legacy-${kind}-${term.id}`;
+  if (legacyInSync(rows, id, kind, value)) return;
+  if (value === null) {
+    await db
+      .delete(insuranceCoverages)
+      .where(and(eq(insuranceCoverages.id, id), eq(insuranceCoverages.fromBefore, true)));
+    return;
+  }
+  const amount = kind === 'ded' ? { deductible: value } : { limitAmount: value };
+  await db
+    .insert(insuranceCoverages)
+    .values({
+      id,
+      termId: term.id,
+      vehicleId: null,
+      code: 'other',
+      label: kind === 'ded' ? 'Deductible (from before)' : 'Coverage limit (from before)',
+      fromBefore: true,
+      createdAt: term.createdAt,
+      updatedAt: term.updatedAt,
+      ...amount,
+    })
+    .onConflictDoUpdate({
+      target: insuranceCoverages.id,
+      set: amount,
+      setWhere: eq(insuranceCoverages.fromBefore, true),
+    });
+}
+
+type SyncedPolicy = InsurancePolicy & { terms: InsuranceTerm[] };
+
+export async function syncStructuredInsurance(policy: SyncedPolicy): Promise<void> {
+  const db = appContext().asyncDb;
+  const termIds = policy.terms.map((t) => t.id);
+  const [premiums, current] = await Promise.all([
+    premiumsByTerm(termIds, policy.userId),
+    currentRows(termIds),
+  ]);
+  const lifted = policyFields(policy.terms);
+  await db.transaction(async () => {
+    if (changed(policy, lifted)) {
+      await db.update(insurancePolicies).set(lifted).where(eq(insurancePolicies.id, policy.id));
+    }
+    for (const term of policy.terms) {
+      const next = termValues(term, premiums, lifted.policyNumber);
+      if (changed(term, next)) {
+        await db.update(insuranceTerms).set(next).where(eq(insuranceTerms.id, term.id));
+      }
+      await syncLegacyCoverage(term, 'ded', term.deductibleAmount, current.legacy);
+      await syncLegacyCoverage(term, 'lim', term.coverageLimit, current.legacy);
+    }
+    for (const link of current.shares) {
+      const share = premiums.find(
+        (p) => p.termId === link.termId && p.vehicleId === link.vehicleId
+      );
+      if ((share?.amount ?? null) === link.premiumAmount) continue;
+      await db
+        .update(insuranceTermVehicles)
+        .set({ premiumAmount: share?.amount ?? null })
+        .where(
+          and(
+            eq(insuranceTermVehicles.termId, link.termId),
+            eq(insuranceTermVehicles.vehicleId, link.vehicleId)
+          )
+        );
+    }
+  });
+}

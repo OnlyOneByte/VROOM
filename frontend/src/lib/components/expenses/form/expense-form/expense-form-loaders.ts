@@ -30,6 +30,7 @@ import { shownExpense } from '#lib/utils/pending-edits.svelte.ts';
 import {
 	isQueuedForDelete,
 	rememberSeenExpenses,
+	seenAccount,
 	seenExpense,
 	withQueuedEdit
 } from '#lib/utils/sync/queued-changes.ts';
@@ -157,10 +158,11 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 	const { expenseId } = state.ctx;
 	state.isLoading = true;
 	state.expenseError = null;
+	const requestedFor = seenAccount();
 	try {
 		const loaded = await expenseApi.getExpense(expenseId!).then(
 			fetched => {
-				rememberSeenExpenses([fetched]);
+				rememberSeenExpenses([fetched], requestedFor);
 				return fetched;
 			},
 			(error: unknown) => {
