@@ -16,6 +16,7 @@ import { repos } from '../../app-context';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { insertSelect, insertSelectFields, rawAll, sqlFalse } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
+import { underVehicleLock } from '../../db/row-locks';
 import type { NewOdometerEntry, OdometerEntry, Vehicle } from '../../db/schema';
 import { odometerEntries, vehicles } from '../../db/schema';
 import { DatabaseError, NotFoundError, OdometerChangedError } from '../../errors';
@@ -119,17 +120,19 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     check: OdometerCheck
   ): Promise<OdometerEntry | null> {
     if (belowInitialMileage(check)) return null;
-    const [created] = await this.db
-      .insert(odometerEntries)
-      .select(
-        (qb) =>
-          qb
-            .select(insertSelectFields(odometerEntries, data))
-            .from(vehicles)
-            .where(and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check))) as never
-      )
-      .onConflictDoNothing()
-      .returning();
+    const [created] = await underVehicleLock(this.db, [data.vehicleId], (db) =>
+      db
+        .insert(odometerEntries)
+        .select(
+          (qb) =>
+            qb
+              .select(insertSelectFields(odometerEntries, data))
+              .from(vehicles)
+              .where(and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check))) as never
+        )
+        .onConflictDoNothing()
+        .returning()
+    );
     return created ?? null;
   }
 

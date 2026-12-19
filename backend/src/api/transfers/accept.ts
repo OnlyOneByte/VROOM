@@ -3,6 +3,7 @@ import { aliasedTable, and, eq, type SQL, sql } from 'drizzle-orm';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { lockRows, ownerCurrency, vehicleRow } from '../../db/row-locks';
 import {
   expenses,
   roleAssignments,
@@ -18,6 +19,7 @@ import {
 import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { shareRoleId } from '../../permissions/grants';
 import { nextUpdatedAt } from '../expenses/updated-at';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import { type PendingPush, sharePush } from '../shares/notifications';
 import { blockedAccount, currencyOf, liveTransfer } from './repository';
 
@@ -315,7 +317,7 @@ function acceptOffer(m: Move): SQL {
   return sql`update vehicle_transfers set status = 'accepted', decided_at = ${timestamp(m.now)}
     where id = ${m.transfer.id} and to_user_id = ${m.to} and ${liveTransfer()}
     and not ${blockedAccount(offer('to_user_id'))}
-    and ${currencyOf(offer('from_user_id'))} = ${currencyOf(offer('to_user_id'))}
+    and ${ownerCurrency(offer('from_user_id'), DEFAULT_CURRENCY)} = ${ownerCurrency(offer('to_user_id'), DEFAULT_CURRENCY)}
     and not ${notMovableYet(m.vehicleId)}
     and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.archived_at is null)${sameRoles(m)}`;
 }
@@ -327,17 +329,35 @@ function moveCar(m: Move, gate: SQL): SQL {
 
 const CHANGED = 'This offer changed in the meantime. Reload and try again.';
 
+function rowsReadByMove(m: Move): SQL[] {
+  const { vehicleId: car, from, to } = m;
+  return [
+    sql`select 1 from vehicle_transfers where id = ${m.transfer.id}`,
+    vehicleRow(car),
+    sql`select 1 from roles where id in ${ownerRoles(sql`${car}`, sql`${from}`, sql`${to}`)}`,
+    sql`select 1 from role_assignments where scope_id = ${car}`,
+    sql`select 1 from permission_overrides where scope = 'vehicle' and scope_id = ${car}`,
+    sql`select 1 from vehicle_shares where vehicle_id = ${car}`,
+  ];
+}
+
 async function runMove(db: AsyncHandle, m: Move): Promise<void> {
   if (ACTIVE_DIALECT === 'pg') {
     const moved = sql`exists (select 1 from moved)`;
     const ctes = gatedWrites(m, moved).map(
       (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`
     );
-    const [row] = await rawAll<{ moved: unknown }>(
-      db,
-      sql`with acc as (${acceptOffer(m)} returning id), moved as (${moveCar(m, sql`exists (select 1 from acc)`)} returning id), ${sql.join(ctes, sql`, `)} select count(*) as moved from moved`
-    );
-    if (Number(row?.moved) !== 1) throw new ConflictError(CHANGED);
+    await db.transaction(async (tx) => {
+      await lockRows(tx, 'key share', [
+        sql`select 1 from user_preferences where user_id in (${m.from}, ${m.to})`,
+      ]);
+      await lockRows(tx, 'update', rowsReadByMove(m));
+      const [row] = await rawAll<{ moved: unknown }>(
+        tx,
+        sql`with acc as (${acceptOffer(m)} returning id), moved as (${moveCar(m, sql`exists (select 1 from acc)`)} returning id), ${sql.join(ctes, sql`, `)} select count(*) as moved from moved`
+      );
+      if (Number(row?.moved) !== 1) throw new ConflictError(CHANGED);
+    });
     return;
   }
   await db.transaction(async (tx) => {

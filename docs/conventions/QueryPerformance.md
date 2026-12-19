@@ -16,6 +16,10 @@ Fewer round trips outrank keeping the current structure. A bigger change, such a
 8. **Non-critical work after the response.** Sync bumps, activity tracking, push sends and cache refreshes must not hold the response. Start them without awaiting them in the handler, and make sure they catch their own errors.
 9. **Same behaviour on SQLite and Postgres.** Use the portable helpers in `src/db/dialect/`. Run the change's tests on both (`TEST_DB=postgres`, see `Testing.md`), and check the plan on both.
 10. **Transactions only as wide as needed.** A transaction holds the one SQLite connection. Do reads that don't need its consistency before it, and network calls and file I/O outside it. Use a nested transaction (savepoint) only where a failing statement is caught.
+11. **Lock what a check reads, on Postgres.** Postgres runs with several backend instances, and READ COMMITTED doesn't stop two transactions from passing the same check. Lock rows with the helpers in `src/db/row-locks.ts`; on SQLite they do nothing, because its single writer already serializes writes.
+    - A check that compares against the locked row itself costs nothing extra: put `ownerCurrency()` (`FOR KEY SHARE`) in the write's own statement, and the currency change takes `FOR UPDATE` first.
+    - A check over other rows, such as trip overlap or odometer order, needs `lockVehicles()` as its own earlier statement in the transaction. The statement after the lock then reads a fresh snapshot. A lock in the same statement would not help, because the statement keeps the snapshot it started with.
+    - That costs the lock statement, plus BEGIN and COMMIT for a write that used to be a single statement. `src/db/__tests__/row-locks-two-connections.test.ts` proves the locks on a real server (`bun run test:postgres-locks` with `POSTGRES_LOCK_TEST_URL` set).
 
 ## Measuring
 

@@ -983,6 +983,7 @@ One backend process keeps its rate-limit counts and its `Idempotency-Key` replay
 - **Special characters in the password** must be percent-encoded (`/` as `%2F`, `@` as `%40`); a URL that does not parse stops the backend at startup without printing it.
 - **When it stops answering**, the call that notices waits at most 500 ms, then the instance enforces the same limits from its own memory, leaves the store alone for 5 seconds before trying it again, and logs one warning a minute until the store answers, when it switches back by itself. During that time limits are per instance again and a retry that lands on another instance can run twice; nobody is locked out.
 - The "at once" limits on heavy jobs stay per instance.
+- **On Postgres, checks before a save hold across instances.** A write that checks something first, such as the currency's money scale or a car's trip and odometer order, locks the rows it checks before it saves. A second instance then waits for it instead of saving at the same time. On SQLite there is one backend process with one writer, so it needs no row locks.
 
 ### Backups with photos
 
