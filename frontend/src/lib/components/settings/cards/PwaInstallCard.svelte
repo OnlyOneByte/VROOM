@@ -40,10 +40,8 @@
 	async function handleInstall() {
 		installing = true;
 		const success = await promptInstall();
-		if (success) {
-			isStandalone = true;
-			canInstall = false;
-		}
+		if (success) isStandalone = true;
+		canInstall = pwaInstallState.canInstall;
 		installing = false;
 	}
 </script>

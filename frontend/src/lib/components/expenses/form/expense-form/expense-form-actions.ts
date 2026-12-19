@@ -33,6 +33,12 @@ import {
 } from './expense-submit-outcome';
 import type { ExpenseFormState } from './expense-form-state.svelte';
 
+const recordSavedExpense = () =>
+	import('#lib/utils/pwa-invite.ts').then(
+		invite => invite.recordSavedExpense(),
+		() => undefined
+	);
+
 export const OFFLINE_EDIT_QUEUED = "Changes saved offline. They'll sync when you're back online.";
 export const OFFLINE_EDIT_NOT_SAVED =
 	"Your changes couldn't be saved on this device. Try again, or wait until you're online.";
@@ -121,7 +127,10 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 	const isSplitCreate = state.isSplit && state.selectedVehicleIds.length >= 2;
 	const clientId = saveClientId(state);
 	const queueOwner = currentOfflineQueueOwner();
-	const rememberEntry = () => rememberQuickAdd(state.formData.vehicleId, state.formData.category);
+	const rememberEntry = () => {
+		rememberQuickAdd(state.formData.vehicleId, state.formData.category);
+		void recordSavedExpense();
+	};
 
 	try {
 		if (state.isGroupEditMode && state.groupId) {
@@ -194,6 +203,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				await uploadPendingPhotos(state, firstSibling.id);
 			}
 
+			void recordSavedExpense();
 			appStore.addNotification({
 				type: 'success',
 				message: 'Split expense created successfully'

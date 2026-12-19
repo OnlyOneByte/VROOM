@@ -1267,6 +1267,12 @@ export type InsuranceTermVehicle = typeof insuranceTermVehicles.$inferSelect;
 
 export type InsuranceClaim = typeof insuranceClaims.$inferSelect;
 
+export type InsuranceCoverage = typeof insuranceCoverages.$inferSelect;
+
+export type InsurancePolicyDriver = typeof insurancePolicyDrivers.$inferSelect;
+
+export type InsuranceTermDiscount = typeof insuranceTermDiscounts.$inferSelect;
+
 export type Expense = typeof expenses.$inferSelect;
 export type NewExpense = typeof expenses.$inferInsert;
 
