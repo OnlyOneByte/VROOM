@@ -8,7 +8,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import { ArrowLeft, ChevronDown, Trash2, LoaderCircle, Fuel, Zap, Leaf } from '@lucide/svelte';
+	import { ArrowLeft, ChevronDown, Trash2, LoaderCircle } from '@lucide/svelte';
 	import Button from '#lib/components/ui/button/button.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
@@ -32,23 +32,15 @@
 	} from '#lib/utils/vehicle-catalog.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getDistanceUnitLabel, getLongFormLabel } from '#lib/utils/units.ts';
-	import {
-		dateOnlyToISO,
-		formatNumber,
-		fromMinor,
-		toDateInputValue,
-		toMinor
-	} from '#lib/utils/formatters.ts';
+	import { formatNumber } from '#lib/utils/formatters.ts';
 	import type {
 		Vehicle,
 		VehicleFinancing,
 		VehicleKind,
 		VehicleType,
 		VehicleFormData,
-		FinancingPaymentConfig,
 		VehicleFormErrors,
 		FinancingFormErrors,
-		InterestMethod,
 		DistanceUnit,
 		VolumeUnit,
 		ChargeUnit
@@ -63,12 +55,22 @@
 	import { VEHICLE_KINDS } from '#lib/types/vehicle.ts';
 	import { VEHICLE_KIND_LABELS } from '#lib/utils/vehicle-kind.ts';
 	import { maxVehicleYear } from '#lib/constants/limits.ts';
+	import { resolveCurrentOdometer } from '#lib/utils/financing-calculations.ts';
 	import {
-		annuityPayment,
-		calculatePayoffDateFromStart,
-		loanPayment,
-		resolveCurrentOdometer
-	} from '#lib/utils/financing-calculations.ts';
+		POWERTRAINS,
+		amortizationFor,
+		emptyFinancingForm,
+		emptyVehicleForm,
+		financingFormFrom,
+		financingPayload,
+		loanTermsDiffer,
+		optionalVehicleFields,
+		payoffConfirmCopyFor,
+		unitChangeDescription as describeUnitChange,
+		vehicleFormFrom,
+		type AmortizationPreview,
+		type OwnershipType
+	} from './vehicle-form-model.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import FormActionBar from '#lib/components/common/form-action-bar.svelte';
 	import DemoSaveNote, { DEMO_SAVE_NOTE_ID } from '#lib/components/common/demo-save-note.svelte';
@@ -184,49 +186,15 @@
 	let volumeLabel = $derived(getLongFormLabel(volumeUnit));
 	let chargeLabel = $derived(getLongFormLabel(chargeUnit));
 
-	let unitChangeDescription = $derived.by(() => {
-		const saved = vehicle?.unitPreferences;
-		if (!saved) return '';
-		const changes = [
-			['distance', saved.distanceUnit, distanceUnit],
-			['fuel volume', saved.volumeUnit, volumeUnit],
-			['charge', saved.chargeUnit, chargeUnit]
-		] as const;
-		const changed = changes.filter(([, from, to]) => from !== to);
-		const summary = changed
-			.map(
-				([name, from, to]) => `${name} from ${getLongFormLabel(from)} to ${getLongFormLabel(to)}`
-			)
-			.join(' and ');
-		const [, fromUnit, toUnit] = changed[0] ?? [];
-		const inSentence = (unit: DistanceUnit | VolumeUnit | ChargeUnit) => {
-			const label = getLongFormLabel(unit);
-			return label.charAt(0).toLowerCase() + label.slice(1);
-		};
-		const example =
-			fromUnit && toUnit
-				? ` For example, a saved 100 ${inSentence(fromUnit)} would read 100 ${inSentence(toUnit)}.`
-				: '';
-		return `You're changing ${summary}. Readings already saved for this vehicle, such as its initial mileage, odometer entries, trips and fill-ups, are not converted: each number stays the same and is shown in the new units.${example} Only change units if they were set wrong.`;
-	});
+	let unitChangeDescription = $derived(
+		describeUnitChange(vehicle?.unitPreferences, { distanceUnit, volumeUnit, chargeUnit })
+	);
 
 	function needsUnitChangeConfirmation(error: unknown): boolean {
 		return error instanceof ApiError && error.details?.['requiresUnitChangeConfirmation'] === true;
 	}
 
-	let vehicleForm = $state<VehicleFormData>({
-		make: '',
-		model: '',
-		year: new Date().getFullYear(),
-		vehicleType: 'gas',
-		vehicleKind: 'car',
-		licensePlate: '',
-		nickname: '',
-		vin: '',
-		initialMileage: undefined,
-		purchasePrice: undefined,
-		purchaseDate: ''
-	});
+	let vehicleForm = $state<VehicleFormData>(emptyVehicleForm());
 
 	let catalog = $state<VehicleCatalog | null>(null);
 	let catalogModelId = $state<string | null>(null);
@@ -271,25 +239,9 @@
 		({ trackFuel, trackCharging } = trackingFor(newType as VehicleType));
 	}
 
-	let ownershipType = $state<'own' | 'lease' | 'finance'>('own');
+	let ownershipType = $state<OwnershipType>('own');
 
-	let financingForm = $state({
-		financingType: 'loan' as 'loan' | 'lease' | 'own',
-		provider: '',
-		originalAmount: 0,
-		apr: 0,
-		termMonths: 60,
-		startDate: undefined as string | undefined,
-		paymentAmount: 0,
-		frequency: 'monthly' as FinancingPaymentConfig['frequency'],
-		dayOfMonth: 1,
-		residualValue: undefined as number | undefined,
-		mileageLimit: undefined as number | undefined,
-		excessMileageFee: undefined as number | undefined,
-		interestMethod: 'daily_simple' as InterestMethod,
-		firstPaymentDate: undefined as string | undefined,
-		lenderPayment: undefined as number | undefined
-	});
+	let financingForm = $state(emptyFinancingForm());
 
 	let errors = $state<VehicleFormErrors & FinancingFormErrors>({});
 
@@ -335,12 +287,7 @@
 		});
 	}
 
-	let amortizationPreview = $state<{
-		monthlyPayment: number;
-		totalInterest: number;
-		totalPayments: number;
-		payoffDate: Date;
-	} | null>(null);
+	let amortizationPreview = $state<AmortizationPreview | null>(null);
 
 	$effect(() => {
 		if (isEditMode && vehicleId) {
@@ -417,19 +364,7 @@
 	function populateForm() {
 		if (!vehicle) return;
 
-		vehicleForm = {
-			make: vehicle.make,
-			model: vehicle.model,
-			year: vehicle.year,
-			vehicleType: vehicle.vehicleType,
-			vehicleKind: vehicle.vehicleKind ?? 'car',
-			licensePlate: vehicle.licensePlate || '',
-			nickname: vehicle.nickname || '',
-			vin: vehicle.vin || '',
-			initialMileage: vehicle.initialMileage,
-			purchasePrice: vehicle.purchasePrice,
-			purchaseDate: vehicle.purchaseDate ? toDateInputValue(vehicle.purchaseDate) : ''
-		};
+		vehicleForm = vehicleFormFrom(vehicle);
 		setCatalogModel(vehicle.catalogModelId ?? null);
 
 		trackFuel = vehicle.trackFuel;
@@ -444,25 +379,7 @@
 			const type = vehicle.financing.financingType;
 			ownershipType = type === 'loan' ? 'finance' : type;
 
-			financingForm = {
-				financingType: vehicle.financing.financingType,
-				provider: vehicle.financing.provider,
-				originalAmount: vehicle.financing.originalAmount,
-				apr: vehicle.financing.apr || 0,
-				termMonths: vehicle.financing.termMonths,
-				startDate: toDateInputValue(vehicle.financing.startDate),
-				paymentAmount: vehicle.financing.paymentAmount,
-				frequency: vehicle.financing.paymentFrequency,
-				dayOfMonth: vehicle.financing.paymentDayOfMonth || 1,
-				residualValue: vehicle.financing.residualValue,
-				mileageLimit: vehicle.financing.mileageLimit,
-				excessMileageFee: vehicle.financing.excessMileageFee,
-				interestMethod: vehicle.financing.interestMethod ?? 'monthly',
-				firstPaymentDate: vehicle.financing.firstPaymentDate
-					? toDateInputValue(vehicle.financing.firstPaymentDate)
-					: undefined,
-				lenderPayment: undefined
-			};
+			financingForm = financingFormFrom(vehicle.financing);
 		}
 		savedFinancing = financingNow();
 		savedUnits = unitsNow();
@@ -483,50 +400,6 @@
 		return Object.keys(financingErrors).length === 0;
 	}
 
-	function calculateAmortization() {
-		if (
-			ownershipType !== 'finance' ||
-			financingForm.financingType !== 'loan' ||
-			financingForm.originalAmount <= 0 ||
-			!Number.isFinite(financingForm.apr) ||
-			financingForm.apr < 0 ||
-			financingForm.termMonths <= 0
-		) {
-			amortizationPreview = null;
-			return;
-		}
-
-		const principal = financingForm.originalAmount;
-		const numPayments = financingForm.termMonths;
-		const { apr, interestMethod, startDate, firstPaymentDate } = financingForm;
-		const monthlyPayment =
-			interestMethod === 'daily_simple'
-				? loanPayment({
-						principal,
-						apr,
-						termMonths: numPayments,
-						interestMethod,
-						startDate,
-						firstPaymentDate
-					})
-				: annuityPayment(principal, apr, numPayments);
-
-		const totalPayments = monthlyPayment * numPayments;
-		const totalInterest = totalPayments - principal;
-
-		const fromFirstPayment = interestMethod === 'daily_simple' && !!startDate && !!firstPaymentDate;
-		const payoffDate = fromFirstPayment
-			? calculatePayoffDateFromStart(firstPaymentDate, numPayments - 1)
-			: calculatePayoffDateFromStart(startDate, numPayments);
-
-		amortizationPreview = {
-			monthlyPayment: fromMinor(toMinor(monthlyPayment)),
-			totalInterest: fromMinor(toMinor(totalInterest)),
-			totalPayments: fromMinor(toMinor(totalPayments)),
-			payoffDate
-		};
-	}
-
 	$effect(() => {
 		const amount = financingForm.originalAmount;
 		const apr = financingForm.apr;
@@ -539,7 +412,7 @@
 		void financingForm.firstPaymentDate;
 
 		if (ownership === 'finance' && type === 'loan' && amount > 0 && apr >= 0 && term > 0) {
-			calculateAmortization();
+			amortizationPreview = amortizationFor(ownership, financingForm);
 		} else {
 			amortizationPreview = null;
 		}
@@ -548,17 +421,7 @@
 	let loanTermsChanged = $derived.by(() => {
 		const saved = vehicle?.financing;
 		if (!isEditMode || !saved?.isActive) return true;
-		return (
-			saved.financingType !== financingForm.financingType ||
-			saved.originalAmount !== Number(financingForm.originalAmount) ||
-			(saved.apr ?? 0) !== Number(financingForm.apr) ||
-			saved.termMonths !== Number(financingForm.termMonths) ||
-			(saved.interestMethod ?? 'monthly') !== financingForm.interestMethod ||
-			(financingForm.interestMethod === 'daily_simple' &&
-				(toDateInputValue(saved.startDate) !== financingForm.startDate ||
-					(saved.firstPaymentDate ? toDateInputValue(saved.firstPaymentDate) : undefined) !==
-						financingForm.firstPaymentDate))
-		);
+		return loanTermsDiffer(saved, financingForm);
 	});
 
 	let lenderPaymentSet = $derived(
@@ -569,23 +432,7 @@
 		isEditMode && ownershipType === 'own' && vehicle?.financing?.isActive ? vehicle.financing : null
 	);
 
-	let payoffConfirmCopy = $derived.by(() => {
-		const financing = financingBeingEnded;
-		if (!financing) return { title: '', description: '', confirmLabel: '' };
-		const lender = financing.provider ? ` with ${financing.provider}` : '';
-		if (financing.financingType === 'lease') {
-			return {
-				title: 'End the lease?',
-				description: `Switching to Own ends the lease${lender}. It will no longer show on the Finance tab. Lease payments you already logged stay in your expenses.`,
-				confirmLabel: 'End lease'
-			};
-		}
-		return {
-			title: 'Mark the loan as paid off?',
-			description: `Switching to Own marks the loan${lender} as paid off. It will no longer show on the Finance tab. Loan payments you already logged stay in your expenses.`,
-			confirmLabel: 'Mark paid off'
-		};
-	});
+	let payoffConfirmCopy = $derived(payoffConfirmCopyFor(financingBeingEnded));
 
 	let paymentToSave = $derived(
 		lenderPaymentSet
@@ -672,12 +519,7 @@
 					chargeUnit
 				}
 			};
-			const plate = vehicleForm.licensePlate || undefined;
-			const nick = vehicleForm.nickname || undefined;
-			const vinVal = vehicleForm.vin ? vehicleForm.vin.toUpperCase() : undefined;
-			const mileage = vehicleForm.initialMileage ?? undefined;
-			const price = vehicleForm.purchasePrice ?? undefined;
-			const pDate = vehicleForm.purchaseDate ? dateOnlyToISO(vehicleForm.purchaseDate) : undefined;
+			const optional = optionalVehicleFields(vehicleForm);
 
 			let savedVehicle: Vehicle;
 			if (isEditMode) {
@@ -685,12 +527,12 @@
 				// JSON drops undefined; send null to clear an emptied optional.
 				const changes: VehicleChanges = {
 					...fields,
-					licensePlate: plate ?? null,
-					nickname: nick ?? null,
-					vin: vinVal ?? null,
-					initialMileage: mileage ?? null,
-					purchasePrice: price ?? null,
-					purchaseDate: pDate ?? null
+					licensePlate: optional.licensePlate ?? null,
+					nickname: optional.nickname ?? null,
+					vin: optional.vin ?? null,
+					initialMileage: optional.initialMileage ?? null,
+					purchasePrice: optional.purchasePrice ?? null,
+					purchaseDate: optional.purchaseDate ?? null
 				};
 				const saved = await saveOrQueue(
 					() =>
@@ -704,52 +546,17 @@
 				if (!saved) return;
 				savedVehicle = saved;
 			} else {
-				savedVehicle = await vehicleApi.createVehicle({
-					...base,
-					licensePlate: plate,
-					nickname: nick,
-					vin: vinVal,
-					initialMileage: mileage,
-					purchasePrice: price,
-					purchaseDate: pDate
-				});
+				savedVehicle = await vehicleApi.createVehicle({ ...base, ...optional });
 			}
 
 			const finalVehicleId = isEditMode ? vehicleId! : savedVehicle.id;
 
 			if (ownershipType !== 'own' && financingForm.provider.trim() && financingForm.startDate) {
-				const financingData: Partial<
-					Omit<VehicleFinancing, 'id' | 'vehicleId' | 'createdAt' | 'updatedAt'>
-				> = {
-					financingType: financingForm.financingType,
-					provider: financingForm.provider,
-					originalAmount: Number(financingForm.originalAmount),
-					termMonths: Number(financingForm.termMonths),
-					startDate: dateOnlyToISO(financingForm.startDate),
-					paymentAmount: paymentToSave,
-					paymentFrequency: financingForm.frequency,
-					paymentDayOfMonth: Number(financingForm.dayOfMonth)
-				};
-
-				if (financingForm.financingType === 'loan') {
-					financingData.apr = Number(financingForm.apr);
-					if (financingForm.interestMethod === 'daily_simple' && financingForm.firstPaymentDate) {
-						financingData.interestMethod = 'daily_simple';
-						financingData.firstPaymentDate = dateOnlyToISO(financingForm.firstPaymentDate);
-					}
-				}
-
-				if (financingForm.financingType === 'lease') {
-					if (financingForm.residualValue != null) {
-						financingData.residualValue = Number(financingForm.residualValue);
-					}
-					if (financingForm.mileageLimit != null) {
-						financingData.mileageLimit = Number(financingForm.mileageLimit);
-					}
-					if (financingForm.excessMileageFee != null) {
-						financingData.excessMileageFee = Number(financingForm.excessMileageFee);
-					}
-				}
+				const financingData = financingPayload(
+					financingForm,
+					financingForm.startDate,
+					paymentToSave
+				);
 
 				try {
 					await vehicleApi.createFinancing(finalVehicleId, financingData);
@@ -854,12 +661,6 @@
 			goto(resolve(routes.vehicles));
 		}
 	}
-
-	const POWERTRAINS = [
-		{ value: 'gas', label: 'Gas', icon: Fuel },
-		{ value: 'electric', label: 'Electric', icon: Zap },
-		{ value: 'hybrid', label: 'Hybrid', icon: Leaf }
-	] as const;
 </script>
 
 <svelte:window onvehiclessynced={refreshUntouched} />
