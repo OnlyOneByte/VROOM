@@ -1,0 +1,56 @@
+import { expect, test } from 'bun:test';
+import { ratchet } from '../test-helpers/debt-ratchet';
+import { SWEPT_KEYS } from '../test-helpers/route-sweep';
+
+type Budget = { sqlite: number; postgres: number; detached: number };
+type Routes = Record<string, Budget>;
+
+const POSTGRES_LIMIT = 3;
+
+const { routes }: { routes: Routes } = await Bun.file(
+  `${import.meta.dir}/../../query-budgets.json`
+).json();
+const debt: { overBudget: Record<string, string>; unbudgeted: string[] } = await Bun.file(
+  `${import.meta.dir}/../../query-budget-debt.json`
+).json();
+
+const unbudgeted = (keys: readonly string[], budgeted: Routes) =>
+  keys.filter((key) => !budgeted[key]);
+
+const overLimit = (budgeted: Routes) =>
+  Object.entries(budgeted)
+    .filter(([, budget]) => budget.postgres > POSTGRES_LIMIT)
+    .map(([key]) => key);
+
+const fixture = (postgres: number): Budget => ({ sqlite: postgres, postgres, detached: 0 });
+
+ratchet({
+  name: 'every signed-in route has a round-trip budget',
+  scan: () => unbudgeted(SWEPT_KEYS, routes),
+  tolerated: debt.unbudgeted,
+  guidance:
+    'These routes have no entry in backend/query-budgets.json. Measure them and add a budget ' +
+    '(docs/conventions/QueryPerformance.md); the unbudgeted list in backend/query-budget-debt.json only shrinks:',
+  probe: () => {
+    expect(unbudgeted(['GET /a', 'GET /b'], { 'GET /a': fixture(2) })).toEqual(['GET /b']);
+  },
+});
+
+ratchet({
+  name: `Postgres round-trip budgets stay at ${POSTGRES_LIMIT} or fewer`,
+  scan: () => overLimit(routes),
+  tolerated: Object.keys(debt.overBudget),
+  guidance:
+    `These budgets allow more than ${POSTGRES_LIMIT} Postgres round trips. Cut the route's round trips ` +
+    '(docs/conventions/QueryPerformance.md) instead of raising the budget:',
+  probe: () => {
+    expect(overLimit({ 'GET /a': fixture(3), 'PUT /b': fixture(4) })).toEqual(['PUT /b']);
+  },
+});
+
+test('every route over the limit names the issue that plans its fix', () => {
+  const missing = Object.entries(debt.overBudget)
+    .filter(([, issue]) => !/^#\d+$/.test(issue))
+    .map(([key]) => key);
+  expect(missing).toEqual([]);
+});
