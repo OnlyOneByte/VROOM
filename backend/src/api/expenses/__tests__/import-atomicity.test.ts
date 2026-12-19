@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { AppContext } from '../../../app-context';
 import { repos } from '../../../app-context';
+import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { traceStatements } from '../../../db/statement-count';
 import { ConflictError } from '../../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
@@ -163,7 +164,7 @@ describe('importExpenses batching', () => {
       repos().expenses.importExpenses(rowsFor(vehicleId, count), ctx.user.id, USD)
     );
     const inserts = live.sent.filter((text) => /^\s*insert into "expenses"/i.test(text));
-    const reads = live.sent.filter((text) => /^\s*select\b/i.test(text));
+    const reads = live.sent.filter((text) => /^\s*select "client_id"/i.test(text));
 
     expect(inserts).toHaveLength(4);
     expect(reads).toHaveLength(1);
@@ -236,13 +237,33 @@ describe('importExpenses batching', () => {
     expect(await expenseCount()).toBe(2);
   });
 
-  test('a single batch needs only the key read and the insert', async () => {
+  test('a unique index the insert does not target fails as a conflict and keeps nothing', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const [first, ...rest] = rowsFor(vehicleId, 3, 'taken') as ImportRows;
+    await repos().expenses.importExpenses(
+      [{ ...first, id: 'taken-id' }] as ImportRows,
+      ctx.user.id,
+      USD
+    );
+    const clash = rest.map((row, i) => (i === 1 ? { ...row, id: 'taken-id' } : row));
+
+    const error = await importFails(clash as ImportRows);
+
+    expect(error).toBeInstanceOf(ConflictError);
+    expect(await expenseCount()).toBe(1);
+  });
+
+  test('a single batch reads the keys and inserts inside one locked transaction', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     const { live } = await traceStatements(() =>
       repos().expenses.importExpenses(rowsFor(vehicleId, 20), ctx.user.id, USD)
     );
+    const steps = live.sent.map((text) =>
+      /pg_advisory_xact_lock/.test(text) ? 'lock' : text.trim().split(/\s/)[0]?.toLowerCase()
+    );
+    const lock = ACTIVE_DIALECT === 'pg' ? ['lock'] : [];
 
-    expect(live.sent).toHaveLength(2);
+    expect(steps).toEqual(['begin', ...lock, 'select', 'insert', 'commit']);
     expect(await expenseCount()).toBe(20);
   });
 });

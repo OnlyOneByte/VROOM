@@ -111,6 +111,33 @@ describe('insurance term premium expense lifecycle', () => {
     }
   });
 
+  test('a failure after the premium is written rolls back the added term and its premium', async () => {
+    const { policyId } = await seedCostedTerm();
+    const vehicleId = await seedVehicle(ctx, { nickname: 'Second' });
+    const sync = await import('../structured-sync');
+    const spy = spyOn(sync, 'syncStructuredInsurance').mockImplementation(async () => {
+      throw new Error('forced sync failure');
+    });
+
+    try {
+      const res = await ctx.authed('POST', `/api/v1/insurance/${policyId}/terms`, {
+        startDate: '2025-01-01T00:00:00.000Z',
+        endDate: '2026-01-01T00:00:00.000Z',
+        totalCost: 1300,
+        vehicleCoverage: { vehicleIds: [vehicleId] },
+      });
+      expect(res.status, await res.text()).toBe(500);
+    } finally {
+      spy.mockRestore();
+    }
+    const counts = (await ctx.sql.get(
+      `SELECT (SELECT COUNT(*) FROM insurance_terms WHERE policy_id = ?) AS terms,
+              (SELECT COUNT(*) FROM expenses WHERE source_type = 'insurance_term') AS premiums`,
+      [policyId]
+    )) as { terms: number; premiums: number };
+    expect(counts).toEqual({ terms: 1, premiums: 1 });
+  });
+
   test('a failed premium create on an added term removes that term', async () => {
     const { policyId } = await seedCostedTerm();
     const vehicleId = await seedVehicle(ctx, { nickname: 'Second' });
