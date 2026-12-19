@@ -193,11 +193,7 @@
 							</li>
 						{/each}
 					</ul>
-					<div
-						class="flex h-2 w-full gap-1"
-						aria-hidden="true"
-						data-testid="dashboard-split-bar"
-					>
+					<div class="flex h-2 w-full gap-1" aria-hidden="true" data-testid="dashboard-split-bar">
 						{#each segments as segment (segment.bucket)}
 							<span
 								data-slot="bar-segment"

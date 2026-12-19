@@ -16,8 +16,11 @@
 
 	let dueCount = $derived(items.filter(item => item.status === 'overdue').length);
 	let soonCount = $derived(items.length - dueCount);
-	const counted = (count: number, one: () => string, many: (_inputs: { count: number }) => string) =>
-		count === 0 ? null : count === 1 ? one() : many({ count });
+	const counted = (
+		count: number,
+		one: () => string,
+		many: (_inputs: { count: number }) => string
+	) => (count === 0 ? null : count === 1 ? one() : many({ count }));
 	let summary = $derived(
 		[
 			counted(dueCount, m.dash_due_count_one, m.dash_due_count),

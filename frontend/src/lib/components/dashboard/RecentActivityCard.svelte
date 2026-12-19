@@ -48,9 +48,9 @@
 			{#if onSeeAll}
 				<button type="button" class={seeAllClass} onclick={onSeeAll}>
 					{#if totalCount}
-						{m.dash_see_all_count({ count: totalCount })}<span class="sr-only"
-							>{m.dash_see_all_count_expenses()}</span
-						>
+						{m.dash_see_all_count({ count: totalCount })}<span class="sr-only">
+							{m.dash_see_all_count_expenses()}
+						</span>
 					{:else}
 						{m.dash_see_all()}<span class="sr-only">{m.dash_see_all_expenses()}</span>
 					{/if}

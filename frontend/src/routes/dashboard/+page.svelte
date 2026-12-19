@@ -202,7 +202,9 @@
 		trendData.map(m => m.month).filter((_, i) => (trendData.length - 1 - i) % 2 === 0)
 	);
 	const shortMonth = (v: Date) => formatDateWith(v, { month: 'short' });
-	const trendSeries = [{ key: 'amount', label: m.dash_trend_series(), color: costBucketColor('energy') }];
+	const trendSeries = [
+		{ key: 'amount', label: m.dash_trend_series(), color: costBucketColor('energy') }
+	];
 	const trendConfig = buildChartConfig(trendSeries);
 	let trendInsight = $derived(
 		peakMonth
@@ -623,11 +625,7 @@
 	{/if}
 
 	{#if loadError && !isLoading}
-		<LoadErrorCard
-			title={m.dash_load_failed()}
-			message={loadError}
-			onRetry={loadDashboardData}
-		/>
+		<LoadErrorCard title={m.dash_load_failed()} message={loadError} onRetry={loadDashboardData} />
 	{:else if noVehicles}
 		{@render sharedWithMe()}
 		{@render checklist()}
