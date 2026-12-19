@@ -76,8 +76,51 @@ test.describe('Install invite in a browser that can install', () => {
 		await page.getByRole('button', { name: 'Save expense' }).click();
 
 		await expect(page).toHaveURL(/\/expenses$/);
-		await expect(invite(page)).toBeVisible();
+		await expect(invite(page)).toHaveCount(0);
+		await expect(invite(page)).toBeVisible({ timeout: 20_000 });
 		expect((await stored(page)).saves).toBe(2);
+	});
+
+	test('a save that is undone does not count toward it', async ({ page }) => {
+		await presetInvite(page, { saves: 1 });
+		await page.goto('/expenses/new');
+		await expect(page.getByLabel('Amount *')).toBeVisible();
+		await offerInstall(page, 'dismissed');
+
+		await page.getByRole('radio', { name: 'Maintenance' }).click();
+		await page.getByLabel('Amount *').fill('25');
+		await page.getByRole('button', { name: 'Save expense' }).click();
+		await expect(page).toHaveURL(/\/expenses$/);
+		await page.getByRole('button', { name: 'Undo' }).click();
+
+		await expect.poll(async () => (await stored(page)).saves).toBe(1);
+		await page.waitForTimeout(11_000);
+		await expect(invite(page)).toHaveCount(0);
+	});
+
+	test('an account with nothing in it gets the getting-started steps, not the invite', async ({
+		page
+	}) => {
+		await mockApi(page, { vehicles: [], expenses: [] });
+		await presetInvite(page, { visits: 3 });
+		await page.goto('/dashboard');
+		await expect(page.getByRole('list', { name: 'Getting started' })).toBeVisible();
+		await offerInstall(page, 'dismissed');
+		await expect.poll(async () => (await stored(page)).visits).toBe(4);
+		await page.waitForTimeout(1000);
+		await expect(invite(page)).toHaveCount(0);
+		expect((await stored(page)).ready).toBe(0);
+	});
+
+	test('declining the browser dialog counts as Not now', async ({ page }) => {
+		await presetInvite(page, { saves: 2 });
+		await page.goto('/dashboard');
+		await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+		await offerInstall(page, 'dismissed');
+
+		await invite(page).getByRole('button', { name: 'Install' }).click();
+		await expect(invite(page)).toHaveCount(0);
+		expect(await stored(page)).toMatchObject({ dismissed: 1, accepted: 0 });
 	});
 
 	test('never shows during setup, however much the app was used', async ({ page }) => {
@@ -100,7 +143,7 @@ test.describe('Install invite in a browser that can install', () => {
 	});
 
 	test('Escape closes it and it stays closed after a reload', async ({ page }) => {
-		await presetInvite(page, { visits: 3 });
+		await presetInvite(page, { visits: 3, ready: 1 });
 		await page.goto('/dashboard');
 		await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
 		await offerInstall(page, 'dismissed');
@@ -140,7 +183,7 @@ test.describe('Install invite on an iPhone in Safari', () => {
 	test('shows the Share then Add to Home Screen steps', async ({ page, context }) => {
 		await addSessionCookie(context);
 		await mockApi(page);
-		await presetInvite(page, { visits: 3 });
+		await presetInvite(page, { visits: 3, ready: 1 });
 		await page.goto('/dashboard');
 
 		const steps = invite(page).getByTestId('pwa-invite-ios-steps');
@@ -152,7 +195,7 @@ test.describe('Install invite on an iPhone in Safari', () => {
 	test('never shows once VROOM runs from the Home Screen', async ({ page, context }) => {
 		await addSessionCookie(context);
 		await mockApi(page);
-		await presetInvite(page, { visits: 3 });
+		await presetInvite(page, { visits: 3, ready: 1 });
 		await page.addInitScript(() =>
 			Object.defineProperty(navigator, 'standalone', { get: () => true })
 		);
@@ -169,10 +212,35 @@ test.describe('Install invite on an iPhone in another browser', () => {
 	test('says Safari is needed', async ({ page, context }) => {
 		await addSessionCookie(context);
 		await mockApi(page);
-		await presetInvite(page, { visits: 3 });
+		await presetInvite(page, { visits: 3, ready: 1 });
 		await page.goto('/dashboard');
 
 		await expect(invite(page)).toContainText('Open VROOM in Safari');
 		await expect(invite(page).getByTestId('pwa-invite-ios-steps')).toHaveCount(0);
+	});
+});
+
+test.describe('Install app in the menu', () => {
+	test.use({ viewport: { width: 1280, height: 800 } });
+
+	test('without a browser prompt it opens the install steps in Settings', async ({
+		page,
+		context
+	}) => {
+		await addSessionCookie(context);
+		await mockApi(page);
+		await page.goto('/dashboard');
+		await page.getByRole('button', { name: 'More' }).click();
+		await page
+			.getByRole('dialog', { name: 'More' })
+			.getByRole('button', { name: 'Install app' })
+			.click();
+
+		await expect(page).toHaveURL(/\/settings\/connections#install$/);
+		await expect(page.getByTestId('pwa-install')).toBeVisible();
+		const more = page.getByRole('button', { name: 'More' });
+		await more.click();
+		const menu = page.getByRole('dialog', { name: 'More' });
+		await expect(menu.locator('[aria-current="page"]')).toHaveText(['Settings']);
 	});
 });
