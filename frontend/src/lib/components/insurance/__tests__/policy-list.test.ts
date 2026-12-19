@@ -40,14 +40,7 @@ const VEHICLE_NAMES = new Map([
 ]);
 
 function mount(policies: InsurancePolicy[], vehicleNameMap?: Map<string, string>) {
-	return render(PolicyList, {
-		props: {
-			policies,
-			vehicleNameMap,
-			onEdit: vi.fn(),
-			onRefresh: vi.fn(() => Promise.resolve())
-		}
-	});
+	return render(PolicyList, { props: { policies, vehicleNameMap } });
 }
 
 function sectionHeadings(): string[] {
@@ -152,6 +145,17 @@ describe('PolicyList vehicle names', () => {
 	});
 });
 
+describe('PolicyList cards', () => {
+	test('each card opens its policy page', async () => {
+		mount([makePolicy({ id: 'p-9', company: 'Acme Mutual', terms: [makeTerm({ endDate: '2030-01-01' })] })]);
+		await settle();
+		expect(screen.getByRole('link', { name: /Acme Mutual/ })).toHaveAttribute(
+			'href',
+			'/insurance/p-9'
+		);
+	});
+});
+
 describe('PolicyList heading levels', () => {
 	test('on its own page sections are h2, each company h3 and its parts h4', async () => {
 		mount([makePolicy({ company: 'Acme Mutual', terms: [makeTerm({ endDate: '2030-01-01' })] })]);
@@ -169,9 +173,7 @@ describe('PolicyList heading levels', () => {
 				policies: [
 					makePolicy({ company: 'Acme Mutual', terms: [makeTerm({ endDate: '2030-01-01' })] })
 				],
-				level: 3,
-				onEdit: vi.fn(),
-				onRefresh: vi.fn(() => Promise.resolve())
+				level: 3
 			}
 		});
 		await settle();

@@ -22,7 +22,7 @@ const LABELS: Record<string, string> = {
 };
 
 export function coverageLabel(coverage: Pick<InsuranceCoverage, 'code' | 'label'>): string {
-	return coverage.label?.trim() || LABELS[coverage.code] || LABELS.other || coverage.code;
+	return coverage.label?.trim() || LABELS[coverage.code] || LABELS['other'] || coverage.code;
 }
 
 export function coverageValue(coverage: InsuranceCoverage): string {
