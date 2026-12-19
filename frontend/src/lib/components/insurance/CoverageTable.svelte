@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as Table from '#lib/components/ui/table/index.ts';
-	import { formatCurrency } from '#lib/utils/formatters.ts';
+	import { formatCurrency, toDateInputValue } from '#lib/utils/formatters.ts';
 	import { coverageRows } from '#lib/utils/insurance-coverage.ts';
 	import type { InsuranceTerm } from '#lib/types/index.ts';
 
@@ -12,10 +12,11 @@
 
 	let { term, vehicleName, level = 2 }: Props = $props();
 
+	const today = toDateInputValue(new Date());
 	let headingId = $derived(`coverage-${term.id}`);
 	let cars = $derived(
 		(term.vehicles ?? [])
-			.filter(car => car.removedOn === null || new Date(car.removedOn).getTime() > Date.now())
+			.filter(car => car.removedOn === null || toDateInputValue(car.removedOn) > today)
 			.map(car => ({
 				id: car.vehicleId,
 				share:

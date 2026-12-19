@@ -150,6 +150,16 @@ describe('policy page', () => {
 		expect(calls.queryByRole('link', { name: 'Roadside' })).toBeNull();
 	});
 
+	test('dials the number before an extension and skips numbers with no digits', async () => {
+		getPolicy.mockResolvedValue(
+			policy({ claimsPhone: 'call the app', agentPhone: '(555) 0199 ext. 42' })
+		);
+		await mount();
+		const calls = within(screen.getByRole('navigation', { name: 'Call' }));
+		expect(calls.getByRole('link', { name: 'Agent · Pat' })).toHaveAttribute('href', 'tel:5550199');
+		expect(calls.queryByRole('link', { name: 'Claims' })).toBeNull();
+	});
+
 	test('shows no call row when the policy has no numbers', async () => {
 		getPolicy.mockResolvedValue(policy({ claimsPhone: null, agentPhone: null }));
 		await mount();

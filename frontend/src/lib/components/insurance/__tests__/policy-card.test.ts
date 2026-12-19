@@ -409,6 +409,9 @@ describe('PolicyCard term actions', () => {
 		expect(goto).toHaveBeenCalledWith(
 			'/insurance/p1/terms/new?renewFrom=t-current&returnTo=%2Finsurance%2Fp1'
 		);
+		await fireEvent.click(screen.getByRole('button', { name: '1 past term' }));
+		await chooseTermAction('Edit term');
+		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t-past/edit?returnTo=%2Finsurance%2Fp1');
 	});
 
 	test('deleting the current term calls the API then refreshes', async () => {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import type { InsurancePolicy } from '#lib/types/index.ts';
+import { toDateInputValue } from '#lib/utils/formatters.ts';
 import { makePolicy, makeTerm } from './insurance-fixtures.ts';
 
 vi.mock('$app/paths', async () => ({
@@ -36,6 +37,15 @@ describe('PolicySummaryCard', () => {
 	test('an inactive policy shows the Inactive badge', () => {
 		mount(makePolicy({ isActive: false, terms: [current] }));
 		expect(screen.getByText('Inactive')).toBeInTheDocument();
+	});
+
+	test('an active policy ending soon shows the expiry badge', () => {
+		const soon = new Date();
+		soon.setDate(soon.getDate() + 10);
+		const endDate = toDateInputValue(soon);
+		mount(makePolicy({ terms: [makeTerm({ endDate, monthlyCost: 150 })] }));
+		expect(screen.getByText('10 days left')).toBeInTheDocument();
+		expect(screen.queryByText('Inactive')).toBeNull();
 	});
 
 	test('a policy with no terms shows no cost and no detail line text', () => {

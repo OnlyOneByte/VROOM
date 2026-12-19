@@ -302,6 +302,7 @@
 					termVehicleCoverage={policy.termVehicleCoverage}
 					{onRefresh}
 					onDeleteTerm={readOnly || authStore.user?.demo === true ? undefined : handleDeleteTerm}
+					onEditTerm={handleEditTerm}
 					{readOnly}
 					level={childLevel}
 				/>

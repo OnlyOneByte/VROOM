@@ -19,7 +19,7 @@
 		"/expenses/new": 206,
 		"/expenses/[id]/edit": 206,
 		"/insurance": 125,
-		"/insurance/[id]": 188,
+		"/insurance/[id]": 190,
 		"/insurance/new": 172,
 		"/insurance/[id]/edit": 172,
 		"/insurance/[id]/terms/new": 159,

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { cachedReads } from '#lib/stores/offline.svelte.ts';
 	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { ArrowLeft, Phone } from '@lucide/svelte';
@@ -47,33 +47,45 @@
 						label: policy.agentName ? `Agent · ${policy.agentName}` : 'Agent',
 						phone: policy.agentPhone
 					}
-				].filter((c): c is { label: string; phone: string } => Boolean(c.phone?.trim()))
+				]
+					.map(c => ({ label: c.label, dial: dialString(c.phone) }))
+					.filter(c => /\d/.test(c.dial))
 			: []
 	);
+
+	function dialString(phone: string | null | undefined): string {
+		const main = (phone ?? '').split(/\s*(?:ext\.?|x|#|,|;)/i)[0] ?? '';
+		return main.replace(/[^\d+]/g, '');
+	}
 
 	function vehicleName(id: string): string {
 		const vehicle = vehicles.find(v => v.id === id);
 		return vehicle ? getVehicleDisplayName(vehicle) : id;
 	}
 
-	onMount(loadData);
+	$effect(() => {
+		if (policyId) untrack(loadData);
+	});
 
 	async function loadData() {
+		const id = policyId;
 		isLoading = true;
 		error = null;
 		cachedReads.reset();
 		try {
 			const [policyData, vehiclesData] = await Promise.all([
-				insuranceApi.getPolicy(policyId),
+				insuranceApi.getPolicy(id),
 				vehicleApi.getVehicles()
 			]);
+			if (id !== policyId) return;
 			policy = policyData;
 			vehicles = vehiclesData;
 		} catch (err) {
+			if (id !== policyId) return;
 			error = userFacingErrorMessage(err);
 			logLoadFailure(err, "Couldn't load the policy");
 		} finally {
-			isLoading = false;
+			if (id === policyId) isLoading = false;
 		}
 	}
 
@@ -120,11 +132,7 @@
 		{#if contacts.length > 0}
 			<nav aria-label="Call" class="flex flex-wrap gap-2">
 				{#each contacts as contact (contact.label)}
-					<Button
-						variant="outline"
-						class="h-11"
-						href={`tel:${contact.phone.replace(/[^\d+]/g, '')}`}
-					>
+					<Button variant="outline" class="h-11" href={`tel:${contact.dial}`}>
 						<Phone />
 						{contact.label}
 					</Button>
