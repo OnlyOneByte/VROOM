@@ -7,6 +7,7 @@ interface PolicyCardProps {
 	policy: InsurancePolicy;
 	onEdit: (policy: InsurancePolicy) => void;
 	onRefresh: () => Promise<void>;
+	returnTo?: string;
 }
 
 const { goto, getPolicy, getVehicles, policyCard } = vi.hoisted(() => ({
@@ -51,11 +52,13 @@ function vehicle(id: string, nickname: string): Vehicle {
 	};
 }
 
-const term = {
+const term: InsuranceTerm = {
 	id: 't1',
 	policyId: 'p1',
 	startDate: '2026-01-01',
 	endDate: '2099-01-01',
+	createdAt: '2026-01-01T00:00:00.000Z',
+	updatedAt: '2026-01-01T00:00:00.000Z',
 	totalCost: 1200,
 	premiumShares: [
 		{ vehicleId: 'v1', amount: 700 },
@@ -91,7 +94,7 @@ const term = {
 			fromBefore: false
 		}
 	]
-} as unknown as InsuranceTerm;
+};
 
 function policy(overrides: Partial<InsurancePolicy> = {}): InsurancePolicy {
 	return {
@@ -163,12 +166,43 @@ describe('policy page', () => {
 		const collision = within(table).getByRole('row', { name: /Collision/ });
 		expect(collision).toHaveTextContent('$500.00 deductible');
 		expect(collision).toHaveTextContent('Not covered');
+		const injury = within(table).getByRole('row', { name: /Bodily injury/ });
+		expect(within(injury).getAllByText('Same')).toHaveLength(2);
 	});
 
-	test('editing from the card opens the edit page', async () => {
+	test('keeps a car removed later in the term and drops one already removed', async () => {
+		const cars = [
+			{ vehicleId: 'v1', premiumAmount: 700, addedOn: null, removedOn: '2099-01-01' },
+			{ vehicleId: 'v2', premiumAmount: 500, addedOn: null, removedOn: '2020-01-01' }
+		];
+		getPolicy.mockResolvedValue(policy({ terms: [{ ...term, vehicles: cars }] }));
 		await mount();
+		const headers = within(screen.getByRole('table', { name: 'Coverage' }))
+			.getAllByRole('columnheader')
+			.map(h => h.textContent?.replace(/\s+/g, ' ').trim());
+		expect(headers).toEqual(['Coverage', 'All cars', 'Daily $700.00']);
+	});
+
+	test('a term with no cars, coverages or shares shows the card without a table', async () => {
+		const bare: InsuranceTerm = {
+			id: 't1',
+			policyId: 'p1',
+			startDate: '2026-01-01',
+			endDate: '2099-01-01',
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		};
+		getPolicy.mockResolvedValue(policy({ terms: [bare] }));
+		await mount();
+		expect(policyCard.latest?.policy.id).toBe('p1');
+		expect(screen.queryByRole('table')).toBeNull();
+	});
+
+	test('editing from the card opens the edit page and returns here', async () => {
+		await mount();
+		expect(policyCard.latest?.returnTo).toBe('/insurance/p1');
 		policyCard.latest?.onEdit(policy());
-		expect(goto).toHaveBeenCalledWith('/insurance/p1/edit');
+		expect(goto).toHaveBeenCalledWith('/insurance/p1/edit?returnTo=%2Finsurance%2Fp1');
 	});
 
 	test('a load failure shows an inline error and Retry loads again', async () => {

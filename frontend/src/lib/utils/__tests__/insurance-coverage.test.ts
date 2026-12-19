@@ -63,6 +63,21 @@ describe('coverageRows', () => {
 		});
 	});
 
+	it('gives rows with the same shown label distinct keys and ignores label spacing', () => {
+		const rows = coverageRows(
+			[
+				coverage({ id: '1', code: 'collision', deductible: 500 }),
+				coverage({ id: '2', code: 'other', label: 'Collision' }),
+				coverage({ id: '3', code: 'other', label: 'Pet', vehicleId: 'a' }),
+				coverage({ id: '4', code: 'other', label: 'Pet ', vehicleId: 'b' })
+			],
+			['a', 'b']
+		);
+		expect(rows.map(r => r.label)).toEqual(['Collision', 'Collision', 'Pet']);
+		expect(new Set(rows.map(r => r.key)).size).toBe(3);
+		expect(rows[2]?.byCar.size).toBe(2);
+	});
+
 	it('leaves out coverages for cars not on the term', () => {
 		const rows = coverageRows([coverage({ code: 'collision', vehicleId: 'gone' })], ['a']);
 		expect(rows).toEqual([]);

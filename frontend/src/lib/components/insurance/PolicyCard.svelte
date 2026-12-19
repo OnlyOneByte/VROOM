@@ -42,6 +42,7 @@
 		onRefresh: () => Promise<void>;
 		readOnly?: boolean;
 		level?: 3 | 4;
+		returnTo?: string;
 	}
 
 	let {
@@ -51,7 +52,8 @@
 		onEdit,
 		onRefresh,
 		readOnly = false,
-		level = 3
+		level = 3,
+		returnTo
 	}: Props = $props();
 
 	let childLevel: 4 | 5 = $derived(level === 3 ? 4 : 5);
@@ -132,14 +134,21 @@
 		};
 	});
 
+	function withReturn(params: Record<string, string>): string {
+		const query = new URLSearchParams(returnTo ? { ...params, returnTo } : params).toString();
+		return query ? `?${query}` : '';
+	}
+
 	function handleEditTerm(term: import('#lib/types/index.ts').InsuranceTerm) {
-		goto(resolve(paramRoutes.insuranceTermEdit, { id: policy.id, termId: term.id }));
+		const base = resolve(paramRoutes.insuranceTermEdit, { id: policy.id, termId: term.id });
+		if (returnTo) gotoDynamic(`${base}${withReturn({})}`);
+		else goto(base);
 	}
 
 	function handleRenew() {
 		if (!latestTerm) return;
 		const base = resolve(paramRoutes.insuranceTermNew, { id: policy.id });
-		gotoDynamic(`${base}?renewFrom=${latestTerm.id}`);
+		gotoDynamic(`${base}${withReturn({ renewFrom: latestTerm.id })}`);
 	}
 
 	async function handleDeleteTerm(term: import('#lib/types/index.ts').InsuranceTerm) {

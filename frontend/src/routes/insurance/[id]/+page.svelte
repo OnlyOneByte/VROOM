@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { cachedReads } from '#lib/stores/offline.svelte.ts';
+	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { ArrowLeft, Phone } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -15,6 +16,7 @@
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { getLatestTerm } from '#lib/utils/insurance.ts';
+	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { InsurancePolicy, Vehicle } from '#lib/types/index.ts';
 
@@ -23,6 +25,9 @@
 	let vehicles = $state<Vehicle[]>([]);
 	let isLoading = $state(true);
 	let error = $state<string | null>(null);
+
+	let cachedSince = $derived(isLoading || error ? null : cachedReads.since);
+	onDestroy(cachedReads.show());
 
 	let latestTerm = $derived(policy ? getLatestTerm(policy.terms) : null);
 	let vehicleNames = $derived(
@@ -56,6 +61,7 @@
 	async function loadData() {
 		isLoading = true;
 		error = null;
+		cachedReads.reset();
 		try {
 			const [policyData, vehiclesData] = await Promise.all([
 				insuranceApi.getPolicy(policyId),
@@ -71,8 +77,11 @@
 		}
 	}
 
+	let returnTo = $derived(resolve(paramRoutes.insurancePolicy, { id: policyId }));
+
 	function handleEdit(p: InsurancePolicy) {
-		goto(resolve(paramRoutes.insurancePolicyEdit, { id: p.id }));
+		const edit = resolve(paramRoutes.insurancePolicyEdit, { id: p.id });
+		gotoDynamic(`${edit}?returnTo=${encodeURIComponent(returnTo)}`);
 	}
 </script>
 
@@ -95,6 +104,10 @@
 			</Button>
 		{/snippet}
 	</PageHeader>
+
+	{#if cachedSince !== null}
+		<CachedDataNotice savedAt={cachedSince} onRetry={loadData} />
+	{/if}
 
 	{#if isLoading}
 		<div class="space-y-3" aria-hidden="true">
@@ -126,6 +139,7 @@
 				{vehicles}
 				{vehicleNames}
 				level={3}
+				{returnTo}
 				onEdit={handleEdit}
 				onRefresh={loadData}
 			/>

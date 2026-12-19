@@ -15,7 +15,7 @@
 	let headingId = $derived(`coverage-${term.id}`);
 	let cars = $derived(
 		(term.vehicles ?? [])
-			.filter(car => car.removedOn === null)
+			.filter(car => car.removedOn === null || new Date(car.removedOn).getTime() > Date.now())
 			.map(car => ({
 				id: car.vehicleId,
 				share:
@@ -58,7 +58,7 @@
 				</Table.Row>
 			</Table.Header>
 			<Table.Body>
-				{#each rows as row (row.label)}
+				{#each rows as row (row.key)}
 					<Table.Row>
 						<Table.Head scope="row" class="font-normal whitespace-normal text-foreground">
 							{row.label}
