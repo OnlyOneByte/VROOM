@@ -89,7 +89,14 @@ export function queuedChangeStates(expenses: readonly Expense[]): [string, Pendi
 	});
 }
 
-export function rememberSeenExpenses(expenses: readonly Expense[]): void {
+let seenFor = 0;
+
+export function seenAccount(): number {
+	return seenFor;
+}
+
+export function rememberSeenExpenses(expenses: readonly Expense[], requestedFor = seenFor): void {
+	if (requestedFor !== seenFor) return;
 	for (const expense of expenses) seenExpenses.set(expense.id, expense);
 }
 
@@ -105,8 +112,8 @@ interface ListedPage {
 
 let lastListedPage: ListedPage | null = null;
 
-export function rememberListedPage(page: ListedPage): void {
-	lastListedPage = page;
+export function rememberListedPage(page: ListedPage, requestedFor = seenFor): void {
+	if (requestedFor === seenFor) lastListedPage = page;
 }
 
 export function listedPage(key: string): ListedPage | null {
@@ -114,6 +121,7 @@ export function listedPage(key: string): ListedPage | null {
 }
 
 export function forgetSeenExpenses(): void {
+	seenFor++;
 	seenExpenses.clear();
 	delivered.clear();
 	lastListedPage = null;

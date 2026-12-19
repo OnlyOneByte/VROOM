@@ -674,6 +674,60 @@ describe('Sync Manager', () => {
 			}
 		});
 
+		it('does not list an entry as just synced once another account has signed in', async () => {
+			const { recentlySynced, forgetRecentlySynced } =
+				await import('../sync/recently-synced.svelte');
+			syncConfig.update(config => ({ ...config, maxRetries: 3, retryDelay: 100 }));
+			vi.mocked(loadOfflineExpenses).mockReturnValue([failingExpense('late-1')]);
+			queueOwner.current = 'alice';
+			let answer: (response: Response) => void = () => {};
+			mockFetch.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+			try {
+				const syncing = syncManager.syncAll();
+				await vi.waitFor(() => expect(mockFetch).toHaveBeenCalled());
+
+				queueOwner.current = 'bob';
+				forgetRecentlySynced();
+				answer(
+					new Response(JSON.stringify({ success: true, data: serverRow('s-late', 'cid-late-1') }), {
+						status: 201,
+						headers: { 'content-type': 'application/json' }
+					})
+				);
+				await syncing;
+
+				expect(recentlySynced()).toEqual([]);
+			} finally {
+				queueOwner.current = null;
+				forgetRecentlySynced();
+			}
+		});
+
+		it('does not list a retried entry as just synced once another account has signed in', async () => {
+			const { recentlySynced, forgetRecentlySynced } =
+				await import('../sync/recently-synced.svelte');
+			syncConfig.update(config => ({ ...config, maxRetries: 3, retryDelay: 100 }));
+			vi.mocked(loadOfflineExpenses).mockReturnValue([failingExpense('late-2')]);
+			queueOwner.current = 'alice';
+
+			vi.useFakeTimers();
+			try {
+				mockFetch.mockResolvedValueOnce(apiError(500, 'boom'));
+				await syncManager.syncAll();
+
+				queueOwner.current = 'bob';
+				forgetRecentlySynced();
+				mockFetch.mockResolvedValueOnce(apiOk(serverRow('s-late-2', 'cid-late-2')));
+				await vi.advanceTimersByTimeAsync(200);
+
+				expect(recentlySynced()).toEqual([]);
+			} finally {
+				vi.useRealTimers();
+				queueOwner.current = null;
+				forgetRecentlySynced();
+			}
+		});
+
 		it('an orphaned retry does NOT resurrect a conflict already resolved+synced between schedule and fire', async () => {
 			syncConfig.update(config => ({ ...config, maxRetries: 3, retryDelay: 100 }));
 			const exp = failingExpense('resurrect-1');

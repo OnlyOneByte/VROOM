@@ -90,9 +90,12 @@ function createProviderCatalogStore() {
 	async function ensureLoaded(): Promise<CatalogEntry[]> {
 		if (entries) return entries;
 		const requestedFor = account;
-		inFlight ??= providerApi.getCatalog().finally(() => {
-			inFlight = null;
-		});
+		if (!inFlight) {
+			const request: Promise<CatalogEntry[]> = providerApi.getCatalog().finally(() => {
+				if (inFlight === request) inFlight = null;
+			});
+			inFlight = request;
+		}
 		try {
 			const loaded = await inFlight;
 			if (requestedFor !== account) return loaded;
