@@ -209,7 +209,8 @@ describe('backups while photos are being copied', () => {
     for (const userId of [member.id, ctx.user.id]) {
       const zip = await backupService.exportAsZip(userId);
       const result = await restoreService.restoreFromBackup(userId, zip, 'replace');
-      expect(result.success, JSON.stringify(result)).toBe(true);    }
+      expect(result.success, JSON.stringify(result)).toBe(true);
+    }
     expect(await ctx.sql.all('SELECT user_id FROM photos WHERE id = ?', ['ph-1'])).toEqual([
       { user_id: member.id },
     ]);
@@ -244,9 +245,9 @@ describe("reading a stored copy on another person's storage", () => {
     await accepted();
     const outsider = await createInvitee(ctx, 'photo-other', 'Kim');
     await ctx.sql.run("UPDATE photos SET user_id = ? WHERE id = 'ph-1'", [outsider.id]);
-    await expect(
-      providerForRef({ id: 'ref-ph-1', providerId: mine }, outsider.id)
-    ).rejects.toThrow(NotFoundError);
+    await expect(providerForRef({ id: 'ref-ph-1', providerId: mine }, outsider.id)).rejects.toThrow(
+      NotFoundError
+    );
     await ctx.sql.run("UPDATE photos SET user_id = ? WHERE id = 'ph-1'", [member.id]);
     await ctx.sql.run('UPDATE user_providers SET user_id = ? WHERE id = ?', [outsider.id, mine]);
     expect(await handOverSourceOwner('ref-ph-1', member.id)).toBeNull();

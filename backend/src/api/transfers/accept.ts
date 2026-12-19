@@ -33,9 +33,9 @@ import {
   type ReminderPlan,
   refsOf,
   reminderReads,
-  storesPhotos,
   reminderWrites,
   sameReminders,
+  storesPhotos,
 } from './accept-records';
 import { type HandOverRules, handOverRules } from './hand-over-rules';
 import { blockedAccount, currencyOf, liveTransfer } from './repository';

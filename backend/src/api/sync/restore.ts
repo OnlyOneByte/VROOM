@@ -68,8 +68,8 @@ import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake } from '../../utils/vehicle-catalog';
 import { isReservedAccount } from '../auth/demo-account';
 import { DRIVER_COLORS } from '../drivers/repository';
-import { holdHandOvers, putBackHandOvers } from '../photos/hand-over-restore';
 import { ENTRY_POINT_PAIRS, restoredLocation, TRIP_POINT_PAIRS } from '../location/point';
+import { type HeldHandOvers, holdHandOvers, putBackHandOvers } from '../photos/hand-over-restore';
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { DEFAULT_CURRENCY } from '../settings/repository';
@@ -365,10 +365,8 @@ class RestoreService {
         const consented = await this.consentedShareKeys(tx, userId);
         const currentPrefs = await this.currentProviderPrefs(tx, userId);
         const live = mode === 'replace' ? await perPersonVehicleGrants(tx, userId) : undefined;
-        const handOvers = mode === 'replace' ? await holdHandOvers(tx, userId) : undefined;
-        if (mode === 'replace') {
-          await this.deleteUserData(tx, userId, { keepPreferences: !data.userPreferences?.length });
-        }
+        const handOvers =
+          mode === 'replace' ? await this.wipeForReplace(tx, userId, data) : undefined;
         const merge = mode !== 'replace';
         imported = await this.insertBackupData(
           tx,
@@ -537,6 +535,16 @@ class RestoreService {
     }
 
     return this.applyRestore(userId, sheetData, mode, skippedPhotos, currency, signal);
+  }
+
+  private async wipeForReplace(
+    tx: AsyncHandle,
+    userId: string,
+    data: ParsedBackupData
+  ): Promise<HeldHandOvers> {
+    const held = await holdHandOvers(tx, userId);
+    await this.deleteUserData(tx, userId, { keepPreferences: !data.userPreferences?.length });
+    return held;
   }
 
   private async deleteUserData(
