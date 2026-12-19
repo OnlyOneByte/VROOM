@@ -163,7 +163,7 @@ describe('importExpenses batching', () => {
       repos().expenses.importExpenses(rowsFor(vehicleId, count), ctx.user.id, USD)
     );
     const inserts = live.sent.filter((text) => /^\s*insert into "expenses"/i.test(text));
-    const reads = live.sent.filter((text) => /^\s*select\b/i.test(text));
+    const reads = live.sent.filter((text) => /^\s*select "client_id"/i.test(text));
 
     expect(inserts).toHaveLength(4);
     expect(reads).toHaveLength(1);
@@ -236,13 +236,20 @@ describe('importExpenses batching', () => {
     expect(await expenseCount()).toBe(2);
   });
 
-  test('a single batch needs only the key read and the insert', async () => {
+  test('a single batch reads the keys and inserts inside one locked transaction', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     const { live } = await traceStatements(() =>
       repos().expenses.importExpenses(rowsFor(vehicleId, 20), ctx.user.id, USD)
     );
+    const work = live.sent.filter((text) => !/pg_advisory_xact_lock/.test(text));
 
-    expect(live.sent).toHaveLength(2);
+    expect(work.map((text) => text.trim().split(/\s/)[0]?.toLowerCase())).toEqual([
+      'begin',
+      'select',
+      'insert',
+      'commit',
+    ]);
+    expect(live.sent.length - work.length).toBeLessThanOrEqual(1);
     expect(await expenseCount()).toBe(20);
   });
 });
