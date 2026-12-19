@@ -18,10 +18,14 @@ import {
 } from '../community/collector';
 import {
   communityCollectorTarget,
+  DEFAULT_SERVER_AI_MONTHLY_CAP,
+  MAX_SERVER_AI_MONTHLY_CAP,
   privateNetworkView,
   type ServerFeatureChange,
   savePrivateAllowlist,
+  saveServerAi,
   saveServerFeatures,
+  serverAi,
   serverFeatures,
 } from './server-features';
 
@@ -63,6 +67,7 @@ export function environmentStates(): { name: string; state: EnvState }[] {
     },
     { name: 'VAPID_PUBLIC_KEY', state: isOn(CONFIG.push.enabled) },
     { name: 'LOCAL_OCR', state: isOn(CONFIG.localOcr.enabled) },
+    { name: 'SERVER_AI', state: isOn(CONFIG.serverAi.allowed) },
   ];
 }
 
@@ -101,6 +106,17 @@ const privateNetworkSchema = z
   })
   .strict();
 
+const providerIdSchema = z.string().trim().min(1).max(64).nullable().optional();
+
+const serverAiSchema = z
+  .object({
+    llmProviderId: providerIdSchema,
+    visionProviderId: providerIdSchema,
+    monthlyCap: z.number().int().min(1).max(MAX_SERVER_AI_MONTHLY_CAP).optional(),
+  })
+  .strict()
+  .refine((change) => Object.keys(change).length > 0, 'Send at least one setting to change');
+
 const SIGNUP_SETTINGS = new Set(['SIGNUP_MODE', 'SIGNUP_ALLOWED_DOMAINS']);
 
 function settingsView(c: Context) {
@@ -113,6 +129,7 @@ function settingsView(c: Context) {
     environment: environmentStates().filter((row) => showSignup || !SIGNUP_SETTINGS.has(row.name)),
     features: serverFeatures(),
     privateNetwork: privateNetworkView(showEntries),
+    ai: { ...serverAi(), defaultMonthlyCap: DEFAULT_SERVER_AI_MONTHLY_CAP },
   };
 }
 
@@ -163,6 +180,17 @@ adminServerSettingsRoutes.put(
     const actorId = c.get('user').id;
     const { entries } = c.req.valid('json');
     await savePrivateAllowlist(appContext().asyncDb, entries, actorId);
+    return c.json({ success: true, data: settingsView(c) });
+  }
+);
+
+adminServerSettingsRoutes.put(
+  '/server-settings/ai',
+  authorize(serverResource),
+  zValidator('json', serverAiSchema),
+  async (c) => {
+    const actorId = c.get('user').id;
+    await saveServerAi(appContext().asyncDb, c.req.valid('json'), actorId);
     return c.json({ success: true, data: settingsView(c) });
   }
 );

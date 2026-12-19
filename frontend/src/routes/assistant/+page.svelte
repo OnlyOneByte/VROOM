@@ -16,7 +16,11 @@
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import { providerApi } from '#lib/services/provider-api.ts';
 	import { settingsApi } from '#lib/services/settings-api.ts';
-	import { assistantApi, type AssistantTurn } from '#lib/services/assistant-api.ts';
+	import {
+		assistantApi,
+		type AssistantTurn,
+		type ServerAiStatus
+	} from '#lib/services/assistant-api.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { oldestFirst } from '#lib/utils/provider-order.ts';
 	import { readFlag, setFlag } from '#lib/utils/local-flag.ts';
@@ -35,6 +39,9 @@
 	let loadError = $state<string | null>(null);
 	let hasProvider = $state(false);
 	let providerName = $state<string | null>(null);
+	let serverAi = $state<ServerAiStatus | null>(null);
+	let limitReached = $state(false);
+	const requestsLeft = $derived(serverAi ? Math.max(0, serverAi.monthlyCap - serverAi.used) : 0);
 
 	let messages = $state<ChatMessage[]>([]);
 	let input = $state('');
@@ -59,13 +66,16 @@
 	async function loadProviders() {
 		isLoading = true;
 		try {
-			const [providers, settings] = await Promise.all([
+			const [providers, settings, server] = await Promise.all([
 				providerApi.getProviders('llm'),
-				settingsApi.getSettings().catch(() => null)
+				settingsApi.getSettings().catch(() => null),
+				assistantApi.serverAi().catch(() => null)
 			]);
 			const usable = providers.filter(p => p.status !== 'disabled').sort(oldestFirst);
 			const savedId = settings?.providerDefaults?.['ai.llm'];
-			hasProvider = usable.length > 0;
+			serverAi = usable.length === 0 && server?.llm ? server : null;
+			limitReached = !!serverAi && serverAi.used >= serverAi.monthlyCap;
+			hasProvider = usable.length > 0 || !!serverAi;
 			providerName = settings
 				? ((usable.find(p => p.id === savedId) ?? usable[0])?.displayName ?? null)
 				: null;
@@ -105,7 +115,7 @@
 
 	async function send() {
 		const text = input.trim();
-		if (!text || isSending) return;
+		if (!text || isSending || limitReached) return;
 		if (!readFlag(DISCLOSURE_KEY)) {
 			disclosureDialog.open(() => {
 				disclosureLoaded = true;
@@ -127,6 +137,7 @@
 				...messages,
 				{ role: 'assistant', content: reply.reply, toolsUsed: reply.toolsUsed }
 			];
+			if (serverAi) serverAi = { ...serverAi, used: serverAi.used + 1 };
 		} catch (err) {
 			sendError = errorMessageFor(err);
 		} finally {
@@ -147,6 +158,7 @@
 				...messages,
 				{ role: 'assistant', content: reply.reply, toolsUsed: reply.toolsUsed }
 			];
+			if (serverAi) serverAi = { ...serverAi, used: serverAi.used + 1 };
 		} catch (err) {
 			sendError = errorMessageFor(err);
 		} finally {
@@ -158,6 +170,11 @@
 	function errorMessageFor(err: unknown): string | null {
 		if (err instanceof ApiError && err.code === 'NO_PROVIDER') {
 			hasProvider = false;
+			return null;
+		}
+		if (err instanceof ApiError && err.code === 'SERVER_AI_LIMIT') {
+			limitReached = true;
+			if (serverAi) serverAi = { ...serverAi, used: serverAi.monthlyCap };
 			return null;
 		}
 		if (
@@ -223,7 +240,18 @@
 		</EmptyState>
 	{:else}
 		<div class="flex flex-col gap-4" data-testid="assistant-chat">
-			{#if providerName}
+			{#if serverAi}
+				<p class="text-sm text-muted-foreground" data-testid="assistant-provider">
+					Using <span class="font-medium text-foreground">this server's AI provider</span> ·
+					{requestsLeft} of {serverAi.monthlyCap} requests left this month ·
+					<a
+						href="{resolve(routes.settingsAi)}#assistant-providers"
+						class="underline underline-offset-2 hover:text-foreground rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					>
+						Add your own
+					</a>
+				</p>
+			{:else if providerName}
 				<p class="text-sm text-muted-foreground" data-testid="assistant-provider">
 					Using <span class="font-medium text-foreground">{providerName}</span> ·
 					<a
@@ -308,7 +336,21 @@
 				{/if}
 			</div>
 
-			{#if sendError}
+			{#if limitReached && serverAi}
+				<div
+					class="flex flex-wrap items-center justify-between gap-3 rounded-(--r-md) bg-due-tint p-3"
+					role="status"
+					data-testid="assistant-limit"
+				>
+					<p class="min-w-60 flex-1 text-sm">
+						You've used this month's {serverAi.monthlyCap} requests on this server's AI provider. Add
+						your own AI provider to keep asking; requests on your own provider aren't capped.
+					</p>
+					<Button href="{resolve(routes.settingsAi)}#assistant-providers">
+						Add your own provider
+					</Button>
+				</div>
+			{:else if sendError}
 				<div
 					class="flex flex-wrap items-center justify-between gap-3 rounded-(--r-md) bg-due-tint p-3"
 					role="alert"
@@ -331,13 +373,13 @@
 					rows={1}
 					maxlength={MAX_MESSAGE_CHARS}
 					class="min-h-10 resize-none py-1.5"
-					disabled={isSending}
+					disabled={isSending || limitReached}
 					onkeydown={onKeydown}
 					data-testid="assistant-input"
 				/>
 				<Button
 					onclick={send}
-					disabled={isSending || input.trim().length === 0}
+					disabled={isSending || limitReached || input.trim().length === 0}
 					size="icon"
 					class="shrink-0"
 					aria-label="Send message"

@@ -1,114 +1,126 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import type { InviteKind } from '#lib/utils/pwa-invite.ts';
 
-const { pwa } = vi.hoisted(() => ({
-	pwa: {
-		state: { canInstall: false, isInstalled: false, isStandalone: false },
-		initializePWA: vi.fn<() => void>(),
-		promptInstall: vi.fn<() => Promise<boolean>>()
+const { pwa, invite } = vi.hoisted(() => ({
+	pwa: { promptInstall: vi.fn<() => Promise<boolean>>() },
+	invite: {
+		closeInvite: vi.fn(),
+		snoozeInvite: vi.fn(),
+		recordInviteAccepted: vi.fn()
 	}
 }));
 
-vi.mock('#lib/utils/pwa.ts', () => ({
-	pwaInstallState: pwa.state,
-	initializePWA: () => pwa.initializePWA(),
-	promptInstall: () => pwa.promptInstall()
-}));
+vi.mock('#lib/utils/pwa.ts', () => ({ promptInstall: () => pwa.promptInstall() }));
+vi.mock('#lib/utils/pwa-invite.ts', () => invite);
 
 const PWAInstallPrompt = (await import('../PWAInstallPrompt.svelte')).default;
 
-async function mountAndWaitForPrompt() {
-	const view = render(PWAInstallPrompt);
-	await vi.advanceTimersByTimeAsync(1000);
-	return view;
+function show(kind: InviteKind) {
+	const onclose = vi.fn();
+	render(PWAInstallPrompt, { kind, onclose });
+	return onclose;
 }
 
-function heading() {
-	return screen.queryByRole('heading', { name: 'Install VROOM' });
-}
+const region = () => screen.queryByRole('dialog', { name: 'Install VROOM' });
 
 beforeEach(() => {
-	vi.useFakeTimers();
 	vi.clearAllMocks();
-	pwa.state.canInstall = true;
-	pwa.state.isInstalled = false;
-	pwa.state.isStandalone = false;
 	pwa.promptInstall.mockResolvedValue(true);
 });
 
-afterEach(() => {
-	cleanup();
-	vi.useRealTimers();
-});
+afterEach(() => cleanup());
 
 describe('PWAInstallPrompt', () => {
-	test('is hidden before the first availability check', async () => {
-		render(PWAInstallPrompt);
-		await vi.advanceTimersByTimeAsync(0);
-		expect(pwa.initializePWA).toHaveBeenCalledTimes(1);
-		expect(heading()).toBeNull();
+	test('names the benefits', () => {
+		show('prompt');
+		expect(region()).toBeInTheDocument();
+		expect(
+			screen.getByText('Opens full screen, works offline and starts faster.')
+		).toBeInTheDocument();
 	});
 
-	test('appears once the browser can install and the app is not installed', async () => {
-		await mountAndWaitForPrompt();
-		expect(heading()).toBeInTheDocument();
-		expect(screen.getByText(/faster access and offline functionality/)).toBeInTheDocument();
+	test('uses the app icon', () => {
+		show('prompt');
+		const icon = region()!.querySelector('img');
+		expect(icon).toHaveAttribute('src', '/pwa-64x64.png');
+		expect(icon).toHaveAttribute('alt', '');
 	});
 
-	test('stays hidden when the app is already installed', async () => {
-		pwa.state.isInstalled = true;
-		await mountAndWaitForPrompt();
-		expect(heading()).toBeNull();
-	});
-
-	test('stays hidden if install never becomes available within ten seconds', async () => {
-		pwa.state.canInstall = false;
-		render(PWAInstallPrompt);
-		await vi.advanceTimersByTimeAsync(10000);
-
-		pwa.state.canInstall = true;
-		await vi.advanceTimersByTimeAsync(2000);
-
-		expect(heading()).toBeNull();
-	});
-
-	test('Later dismisses the prompt', async () => {
-		await mountAndWaitForPrompt();
-		await fireEvent.click(screen.getByRole('button', { name: 'Later' }));
-		expect(heading()).toBeNull();
-	});
-
-	test('the close button dismisses the prompt', async () => {
-		await mountAndWaitForPrompt();
-		await fireEvent.click(screen.getByRole('button', { name: 'Dismiss install prompt' }));
-		expect(heading()).toBeNull();
-	});
-
-	test('an accepted install hides the prompt', async () => {
-		await mountAndWaitForPrompt();
+	test('an accepted install records it and closes', async () => {
+		const onclose = show('prompt');
 		await fireEvent.click(screen.getByRole('button', { name: 'Install' }));
-		await vi.advanceTimersByTimeAsync(0);
-
-		expect(pwa.promptInstall).toHaveBeenCalledTimes(1);
-		expect(heading()).toBeNull();
+		await vi.waitFor(() => expect(onclose).toHaveBeenCalledTimes(1));
+		expect(invite.recordInviteAccepted).toHaveBeenCalledTimes(1);
+		expect(invite.snoozeInvite).not.toHaveBeenCalled();
 	});
 
-	test('a declined install keeps the prompt with Install re-enabled', async () => {
+	test('a declined browser dialog counts as Not now and closes the card', async () => {
 		pwa.promptInstall.mockResolvedValue(false);
-		await mountAndWaitForPrompt();
+		const onclose = show('prompt');
 		await fireEvent.click(screen.getByRole('button', { name: 'Install' }));
-		await vi.advanceTimersByTimeAsync(0);
-
-		expect(heading()).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Install' })).toBeEnabled();
+		await vi.waitFor(() => expect(onclose).toHaveBeenCalledTimes(1));
+		expect(invite.snoozeInvite).toHaveBeenCalledTimes(1);
+		expect(invite.recordInviteAccepted).not.toHaveBeenCalled();
 	});
 
-	test('shows an installing state while the prompt is open', async () => {
+	test('shows an installing state while the browser dialog is open', async () => {
 		pwa.promptInstall.mockReturnValue(new Promise(() => {}));
-		await mountAndWaitForPrompt();
+		show('prompt');
 		await fireEvent.click(screen.getByRole('button', { name: 'Install' }));
-		await vi.advanceTimersByTimeAsync(0);
+		expect(await screen.findByRole('button', { name: /Installing/ })).toBeDisabled();
+	});
 
-		expect(screen.getByRole('button', { name: /Installing/ })).toBeDisabled();
+	test('Not now snoozes and closes', async () => {
+		const onclose = show('prompt');
+		await fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+		expect(invite.snoozeInvite).toHaveBeenCalledTimes(1);
+		expect(invite.closeInvite).not.toHaveBeenCalled();
+		expect(onclose).toHaveBeenCalledTimes(1);
+	});
+
+	test('the close button counts a close', async () => {
+		const onclose = show('prompt');
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		expect(invite.closeInvite).toHaveBeenCalledTimes(1);
+		expect(onclose).toHaveBeenCalledTimes(1);
+	});
+
+	test('Escape closes it while focus is inside, and focus moves to the page', async () => {
+		const main = document.createElement('main');
+		main.id = 'main';
+		main.tabIndex = -1;
+		document.body.append(main);
+		const onclose = show('prompt');
+
+		await fireEvent.keyDown(window, { key: 'Escape' });
+		expect(onclose).not.toHaveBeenCalled();
+
+		const notNow = screen.getByRole('button', { name: 'Not now' });
+		notNow.focus();
+		expect(document.activeElement).toBe(notNow);
+		await fireEvent.keyDown(notNow, { key: 'Escape' });
+		expect(invite.closeInvite).toHaveBeenCalledTimes(1);
+		expect(onclose).toHaveBeenCalledTimes(1);
+		expect(document.activeElement).toBe(main);
+		main.remove();
+	});
+
+	test('iPhone Safari gets the Share and Add to Home Screen steps, no Install button', () => {
+		show('ios-safari');
+		const steps = screen.getByTestId('pwa-invite-ios-steps');
+		expect(steps).toHaveTextContent("Tap Share in Safari's toolbar.");
+		expect(steps).toHaveTextContent('Choose Add to Home Screen, then Add.');
+		expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Not now' })).toBeInTheDocument();
+	});
+
+	test('other iPhone browsers are told to open Safari', () => {
+		show('ios-other');
+		expect(region()).toHaveTextContent(
+			'Open VROOM in Safari, then tap Share → Add to Home Screen.'
+		);
+		expect(screen.queryByTestId('pwa-invite-ios-steps')).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
 	});
 });

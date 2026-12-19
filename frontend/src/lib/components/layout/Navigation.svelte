@@ -23,6 +23,7 @@
 		ChevronRight,
 		Plus
 	} from '@lucide/svelte';
+	import { isInstalledApp, pwaInstallState } from '#lib/utils/pwa.ts';
 	import OfflineIndicator from '../sync/OfflineIndicator.svelte';
 	import { syncState, onlineStatus, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 	import { providerNeedsAttention, syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
@@ -74,10 +75,16 @@
 		prefetchOverlays();
 	}
 
+	let appInstalled = $state(false);
+	const checkInstalled = () => (appInstalled ||= isInstalledApp() || pwaInstallState.isInstalled);
+
 	function toggleMore() {
+		checkInstalled();
 		moreOpen = !moreOpen;
 		prefetchOverlays();
 	}
+
+	const markInstalled = () => (appInstalled = true);
 
 	let syncStatusModule: Promise<typeof import('../sync/SyncStatusInline.svelte')> | undefined;
 
@@ -95,6 +102,7 @@
 	}
 
 	onMount(() => {
+		checkInstalled();
 		const stopAutoSync = startAutoSync();
 		const interval = setInterval(() => {
 			if (onlineStatus.current) fetchLastSyncTime();
@@ -127,11 +135,14 @@
 	let more = $derived(showAdmin ? [...baseMore, adminItem] : baseMore);
 	let sheetItems = $derived([explore, reminders, ...more]);
 
+	const navHrefs: string[] = [...primary, ...baseMore, adminItem].map(item => item.href);
+	const isUnder = (href: string) => currentPath === href || currentPath.startsWith(`${href}/`);
+
 	function isActive(href: string): boolean {
 		if (href === routes.dashboard) {
 			return currentPath === '/' || currentPath === routes.dashboard;
 		}
-		return currentPath.startsWith(href);
+		return isUnder(href) && !navHrefs.some(other => other.length > href.length && isUnder(other));
 	}
 
 	let moreActive = $derived(more.some(item => isActive(item.href)));
@@ -295,7 +306,7 @@
 					<ChevronDown class="h-4 w-4" aria-hidden="true" />
 				</button>
 				{#if overlays}
-					{#await overlays then { NavPopover, SignOutButton }}
+					{#await overlays then { NavPopover, SignOutButton, InstallAppButton }}
 						<NavPopover bind:open={moreOpen} trigger={moreTrigger} title="More" class={panelClass}>
 							<ul class="space-y-0.5">
 								{#each more as item (item.href)}
@@ -318,6 +329,11 @@
 										</a>
 									</li>
 								{/each}
+								{#if !appInstalled}
+									<li>
+										<InstallAppButton onclose={closeMenu} oninstalled={markInstalled} />
+									</li>
+								{/if}
 							</ul>
 							<div class="mt-1 border-t border-border pt-1">
 								<SignOutButton
@@ -425,7 +441,7 @@
 	{/if}
 
 	{#if overlays}
-		{#await overlays then { NavSheet, SignOutButton }}
+		{#await overlays then { NavSheet, SignOutButton, InstallAppButton }}
 			<NavSheet bind:open={moreOpen}>
 				<ul class="overflow-y-auto">
 					{#each sheetItems as item (item.href)}
@@ -443,6 +459,11 @@
 							</a>
 						</li>
 					{/each}
+					{#if !appInstalled}
+						<li class="border-b border-border">
+							<InstallAppButton sheet onclose={closeMenu} oninstalled={markInstalled} />
+						</li>
+					{/if}
 					<li>
 						<SignOutButton
 							class="flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

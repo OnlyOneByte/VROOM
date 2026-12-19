@@ -31,8 +31,18 @@ describe('every page loads the navigation, so its menus load on first use', () =
 			'#lib/utils/admin-access.ts',
 			'./NavPopover.svelte',
 			'./NavSheet.svelte',
-			'./SignOutButton.svelte'
+			'./SignOutButton.svelte',
+			'./InstallAppButton.svelte'
 		]);
+	});
+
+	test('the install action and its icon load with the menus', () => {
+		const imports = staticImports('Navigation.svelte');
+		expect(imports).not.toContain('./InstallAppButton.svelte');
+		expect(imports).not.toContain('#lib/utils/navigation.ts');
+		expect(readFileSync(join(LAYOUT, 'Navigation.svelte'), 'utf8')).not.toMatch(
+			/Download|promptInstall/
+		);
 	});
 
 	test('the sign-out button and its busy state load with the menus', () => {

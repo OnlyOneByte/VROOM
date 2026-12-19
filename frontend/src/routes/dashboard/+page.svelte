@@ -136,6 +136,14 @@
 		{ label: 'See what it costs', done: false }
 	]);
 	let currentStep = $derived(onboardingSteps.findIndex(step => !step.done));
+	$effect(() => {
+		if (!hasLoaded || loadError) return;
+		const ready = !noVehicles && !needsFirstExpense;
+		void import('#lib/utils/pwa-invite.ts').then(
+			invite => invite.recordAccountReady(ready),
+			() => undefined
+		);
+	});
 	let hasPhotoStorage = $state<boolean | null>(null);
 	$effect(() => {
 		if (!noVehicles && !needsFirstExpense) return;

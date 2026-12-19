@@ -55,6 +55,7 @@ describe('server settings set by the environment', () => {
     expect(raw).not.toContain(secret);
     expect(raw).not.toContain('invite');
     expect(Object.keys(JSON.parse(raw).data).sort()).toEqual([
+      'ai',
       'environment',
       'features',
       'privateNetwork',

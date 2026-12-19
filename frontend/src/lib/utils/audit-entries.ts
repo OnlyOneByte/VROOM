@@ -27,6 +27,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	'server.setup_completed': 'Server set up',
 	'server.features_changed': 'Server features changed',
 	'server.private_network_changed': 'Private network list changed',
+	'server.ai_changed': 'Server AI provider changed',
 	'admin.recovered': 'Admin recovered from the host'
 };
 
@@ -81,6 +82,22 @@ function privateNetworkSentence(event: AuditEvent): string {
 	return `Private network limited to ${count === 1 ? '1 address' : `${count} addresses`}`;
 }
 
+function serverAiSentence(event: AuditEvent): string {
+	const parts: string[] = [];
+	for (const [key, name] of [
+		['llm', 'assistant'],
+		['vision', 'receipt scanning']
+	] as const) {
+		const offered = detail(event, key);
+		if (typeof offered === 'boolean') {
+			parts.push(`server AI for ${name} ${offered ? 'set' : 'turned off'}`);
+		}
+	}
+	const cap = Number(detail(event, 'monthlyCap'));
+	if (Number.isInteger(cap) && cap > 0) parts.push(`monthly cap set to ${cap} requests`);
+	return parts.length > 0 ? capitalized(parts.join(', ')) : 'Server AI provider changed';
+}
+
 export function auditSentence(event: AuditEvent): string {
 	const target = targetOf(event);
 	const mode = MODE_NAMES[String(detail(event, 'mode'))];
@@ -93,6 +110,8 @@ export function auditSentence(event: AuditEvent): string {
 			return featuresSentence(event);
 		case 'server.private_network_changed':
 			return privateNetworkSentence(event);
+		case 'server.ai_changed':
+			return serverAiSentence(event);
 		case 'account.approved':
 			return `${capitalized(target)} approved`;
 		case 'account.rejected':

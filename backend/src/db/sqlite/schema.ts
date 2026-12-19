@@ -1205,7 +1205,28 @@ export const serverSettings = sqliteTable('server_settings', {
   communityCollectorUrlBy: text('community_collector_url_by').references(() => users.id, {
     onDelete: 'set null',
   }),
+  aiLlmProviderId: text('ai_llm_provider_id').references(() => userProviders.id, {
+    onDelete: 'set null',
+  }),
+  aiVisionProviderId: text('ai_vision_provider_id').references(() => userProviders.id, {
+    onDelete: 'set null',
+  }),
+  aiMonthlyCap: integer('ai_monthly_cap'),
 });
+
+export const serverAiUsage = sqliteTable(
+  'server_ai_usage',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    month: text('month').notNull(),
+    requests: integer('requests').notNull().default(0),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userId, table.month] }),
+  })
+);
 
 export const serverInvites = sqliteTable(
   'server_invites',
@@ -1245,6 +1266,12 @@ export type InsuranceTerm = typeof insuranceTerms.$inferSelect;
 export type InsuranceTermVehicle = typeof insuranceTermVehicles.$inferSelect;
 
 export type InsuranceClaim = typeof insuranceClaims.$inferSelect;
+
+export type InsuranceCoverage = typeof insuranceCoverages.$inferSelect;
+
+export type InsurancePolicyDriver = typeof insurancePolicyDrivers.$inferSelect;
+
+export type InsuranceTermDiscount = typeof insuranceTermDiscounts.$inferSelect;
 
 export type Expense = typeof expenses.$inferSelect;
 export type NewExpense = typeof expenses.$inferInsert;

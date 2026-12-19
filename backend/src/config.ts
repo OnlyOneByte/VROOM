@@ -4,7 +4,10 @@ import packageJson from '../package.json';
 import {
   expenses,
   insuranceClaims,
+  insuranceCoverages,
   insurancePolicies,
+  insurancePolicyDrivers,
+  insuranceTermDiscounts,
   insuranceTerms,
   insuranceTermVehicles,
   odometerEntries,
@@ -249,6 +252,7 @@ const envSchema = z.object({
   SHARE_OPEN_INVITES_PER_VEHICLE: z.string().optional().transform(parseShareOpenInvitesPerVehicle),
   COMMUNITY_STATS: z.enum(['off', 'local']).default('local'),
   LOCAL_OCR: z.enum(['on', 'off']).default('on'),
+  SERVER_AI: z.enum(['on', 'off']).default('on'),
   COMMUNITY_STATS_MIN_GROUP: z
     .string()
     .default(String(COMMUNITY_STATS_MIN_GROUP_DEFAULT))
@@ -457,6 +461,7 @@ export const CONFIG = {
     maxInviteTtlDays: 90,
   },
   localOcr: { enabled: env.LOCAL_OCR === 'on' },
+  serverAi: { allowed: env.SERVER_AI === 'on' },
   communityStats: {
     mode: env.COMMUNITY_STATS,
     modeLocked: isPresent(process.env.COMMUNITY_STATS),
@@ -531,7 +536,7 @@ export const CONFIG = {
     maxUncompressedSize: 200 * 1024 * 1024,
     // Measured from the real compressed size: the ZIP directory's declared size is attacker-controlled.
     maxCompressionRatio: 1000,
-    currentVersion: '3.3.0',
+    currentVersion: '4.0.0',
     maxPhotoBytes: env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     maxUploadSize: 50 * 1024 * 1024 + env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     supportedModes: ['preview', 'replace', 'merge'] as const,
@@ -620,6 +625,9 @@ export const TABLE_SCHEMA_MAP: Record<string, Table> = {
   insuranceTerms: insuranceTerms,
   insuranceTermVehicles: insuranceTermVehicles,
   insuranceClaims: insuranceClaims,
+  insuranceCoverages: insuranceCoverages,
+  insurancePolicyDrivers: insurancePolicyDrivers,
+  insuranceTermDiscounts: insuranceTermDiscounts,
   photos: photos,
   odometer: odometerEntries,
   photoRefs: photoRefs,
@@ -642,6 +650,9 @@ export const TABLE_FILENAME_MAP: Record<string, string> = {
   insuranceTerms: 'insurance_terms.csv',
   insuranceTermVehicles: 'insurance_term_vehicles.csv',
   insuranceClaims: 'insurance_claims.csv',
+  insuranceCoverages: 'insurance_coverages.csv',
+  insurancePolicyDrivers: 'insurance_policy_drivers.csv',
+  insuranceTermDiscounts: 'insurance_term_discounts.csv',
   photos: 'photos.csv',
   odometer: 'odometer_entries.csv',
   photoRefs: 'photo_refs.csv',
@@ -664,6 +675,9 @@ export const OPTIONAL_BACKUP_FILES = new Set([
   'insurance_terms.csv',
   'insurance_term_vehicles.csv',
   'insurance_claims.csv',
+  'insurance_coverages.csv',
+  'insurance_policy_drivers.csv',
+  'insurance_term_discounts.csv',
   'photos.csv',
   'odometer_entries.csv',
   'photo_refs.csv',
