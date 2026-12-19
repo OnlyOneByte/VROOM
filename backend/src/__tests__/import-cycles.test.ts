@@ -29,6 +29,8 @@ const FRONTEND: TreeSpec = {
   lib: 'frontend/src/lib',
 };
 
+const LIB_ALIASES = ['#lib', '$lib'];
+
 function sourceFiles(tree: TreeSpec, dir = join(REPO_ROOT, tree.root)): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir)) {
@@ -60,8 +62,11 @@ function resolveImport(
   known: Set<string>
 ): string | null {
   let base: string;
-  if (tree.lib && (spec === '$lib' || spec.startsWith('$lib/'))) {
-    base = posix.join(tree.lib, spec.slice(4));
+  const alias = tree.lib
+    ? LIB_ALIASES.find((a) => spec === a || spec.startsWith(`${a}/`))
+    : undefined;
+  if (tree.lib && alias) {
+    base = posix.join(tree.lib, spec.slice(alias.length));
   } else if (spec.startsWith('.')) {
     base = posix.join(posix.dirname(from), spec);
   } else {
@@ -151,6 +156,12 @@ function liveSources(tree: TreeSpec): Map<string, string> {
   );
 }
 
+function importEdgeCount(tree: TreeSpec): number {
+  let edges = 0;
+  for (const targets of importGraph(tree, liveSources(tree)).values()) edges += targets.size;
+  return edges;
+}
+
 function fixture(files: Record<string, string>): Map<string, string> {
   return new Map(Object.entries(files));
 }
@@ -201,7 +212,7 @@ ratchet({
           'frontend/src/lib/x/index.ts': "export { default as View } from './view.svelte';",
           'frontend/src/lib/x/view.svelte':
             '<script lang="ts">\n  import { Item } from "$lib/x";\n</script>\n<Item />',
-          'frontend/src/lib/s.svelte.ts': "import { t } from './t';\nexport const s = t;",
+          'frontend/src/lib/s.svelte.ts': "import { t } from '#lib/t.js';\nexport const s = t;",
           'frontend/src/lib/t.ts': "import { s } from './s.svelte';\nexport const t = s;",
         })
       ).sort()
@@ -211,6 +222,8 @@ ratchet({
       'frontend/src/lib/x/index.ts -> frontend/src/lib/x/view.svelte',
       'frontend/src/lib/x/view.svelte -> frontend/src/lib/x/index.ts',
     ]);
+    expect(importEdgeCount(BACKEND)).toBeGreaterThan(1000);
+    expect(importEdgeCount(FRONTEND)).toBeGreaterThan(2000);
     expect(sourceFiles(BACKEND).length).toBeGreaterThan(200);
     expect(sourceFiles(FRONTEND).length).toBeGreaterThan(500);
   },
