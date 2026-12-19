@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { checkDatabaseHealth, runMigrations } from './connection.js';
+import { checkDatabaseHealth, runMigrations } from '../boot.js';
 import { seedDatabase } from './seed.js';
 
 async function initializeDatabase() {

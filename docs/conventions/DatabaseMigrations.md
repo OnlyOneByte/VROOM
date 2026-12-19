@@ -24,7 +24,7 @@ Review the generated SQL before committing:
   the chain intact, `db:generate` on an unchanged schema writes nothing and prints "No schema
   changes, nothing to migrate".
 
-`runMigrations()` in `backend/src/db/connection.ts` applies pending migrations at every startup —
+`runMigrations()` in `backend/src/boot.ts` applies pending migrations at every startup —
 local `bun run dev`, prod, and `createTestApp()`. There is no manual apply step; `bun run db:init`
 just invokes it standalone (plus `--seed` via `bun run db:seed`).
 

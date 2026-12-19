@@ -5,8 +5,9 @@ import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { storedSessionId } from '../../api/auth/session-id';
 import { appContext } from '../../app-context';
+import { runMigrations } from '../../boot';
 import { createTestApp } from '../../test-helpers/http-client';
-import { foldUserEmailCase, runMigrations } from '../connection';
+import { foldUserEmailCase } from '../connection';
 import * as schema from '../schema';
 import { applyMigration, countRows, getTables, loadMigrations } from './migration-helpers';
 
