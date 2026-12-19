@@ -26,7 +26,7 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicles, getV
 vi.mock('#lib/services/expense-api.ts', () => ({ expenseApi: { getExpensesByVehicle } }));
 
 const { onlineStatus } = await import('#lib/stores/offline.svelte.ts');
-const { setOfflineQueueOwner } = await import('#lib/utils/offline-storage.ts');
+const { setOfflineQueueOwner } = await import('#lib/utils/sync/expense-outbox.ts');
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
 const { offlineExpenseQueue } = await import('#lib/stores/offline.svelte.ts');
 const { loadAllVehicleExpenses, loadVehicleContext } =

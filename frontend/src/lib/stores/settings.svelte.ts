@@ -9,6 +9,7 @@ import type {
 } from '../types/index.js';
 import { RESTORE_PART_BYTES, type RestorePhase, settingsApi } from '#lib/services/settings-api.ts';
 import { themeStore } from '#lib/stores/theme.svelte.ts';
+import { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 import { triggerBlobDownload } from '#lib/utils/download.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
@@ -36,15 +37,21 @@ function createSettingsStore() {
 	let sending: AbortController | null = null;
 	let sendingDone: Promise<unknown> | null = null;
 
+	let account = 0;
+
 	async function fetchSettings(): Promise<void> {
+		const requestedFor = account;
 		isLoading = true;
 		error = null;
 		loadFailure = null;
 		try {
-			settings = await settingsApi.getSettings();
-			themeStore.reconcileServerTheme(settings.themePreference);
+			const loaded = await settingsApi.getSettings();
+			if (requestedFor !== account) return;
+			settings = loaded;
+			themeStore.reconcileServerTheme(loaded.themePreference);
 			isLoading = false;
 		} catch (err) {
+			if (requestedFor !== account) return;
 			loadFailure = err;
 			error = userFacingErrorMessage(err);
 			isLoading = false;
@@ -54,7 +61,7 @@ function createSettingsStore() {
 	async function ensureLoaded(): Promise<UserSettings> {
 		if (!settings) await load();
 		if (settings) return settings;
-		throw loadFailure;
+		throw loadFailure ?? new Error('Settings did not load');
 	}
 
 	async function deleteOnceIdle(uploadId: string, stillSending: Promise<unknown> | null) {
@@ -168,15 +175,20 @@ function createSettingsStore() {
 		ensureLoaded,
 
 		async update(updates: Partial<UserSettings>) {
+			const requestedFor = account;
 			isLoading = true;
 			error = null;
 			try {
-				settings = await settingsApi.updateSettings(updates);
+				const saved = await settingsApi.updateSettings(updates);
+				if (requestedFor !== account) return saved;
+				settings = saved;
 				isLoading = false;
-				return settings;
+				return saved;
 			} catch (err) {
-				error = userFacingErrorMessage(err);
-				isLoading = false;
+				if (requestedFor === account) {
+					error = userFacingErrorMessage(err);
+					isLoading = false;
+				}
 				throw err;
 			}
 		},
@@ -284,16 +296,19 @@ function createSettingsStore() {
 
 		async loadRestoreProviders(): Promise<RestoreProviderInfo[]> {
 			error = null;
+			const requestedFor = account;
 			try {
-				restoreProviders = await settingsApi.getRestoreProviders();
-				return restoreProviders;
+				const providers = await settingsApi.getRestoreProviders();
+				if (requestedFor === account) restoreProviders = providers;
+				return providers;
 			} catch (err) {
-				error = userFacingErrorMessage(err);
+				if (requestedFor === account) error = userFacingErrorMessage(err);
 				throw err;
 			}
 		},
 
 		reset() {
+			account++;
 			settings = null;
 			isLoading = false;
 			error = null;
@@ -308,3 +323,5 @@ function createSettingsStore() {
 }
 
 export const settingsStore = createSettingsStore();
+
+onSignOut(() => settingsStore.reset());

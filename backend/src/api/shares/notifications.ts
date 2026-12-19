@@ -76,6 +76,12 @@ function describe(
         body: `${person} withdrew the offer to make you the owner of ${n.vehicleName}`,
         url: null,
       };
+    case 'transfer_accepted':
+      return {
+        title: 'Ownership handed over',
+        body: `${person} is now the owner of ${n.vehicleName}`,
+        url: null,
+      };
   }
 }
 

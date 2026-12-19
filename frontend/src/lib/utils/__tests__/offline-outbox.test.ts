@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfflineExpense } from '../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 type LocalStorageMock = Storage & { __reset: () => void };
 
@@ -32,7 +32,7 @@ const input = {
 
 async function openApp() {
 	vi.resetModules();
-	const storage = await import('../offline-storage');
+	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	const { offlineExpenseQueue } = await import('#lib/stores/offline.svelte.ts');
 	return { storage, queue: offlineExpenseQueue };
 }
@@ -62,7 +62,7 @@ function storedOutbox(owner: string): Promise<OfflineExpense[] | undefined> {
 
 const ids = (rows: OfflineExpense[] | undefined) => (rows ?? []).map(entry => entry.id);
 
-await import('../offline-storage');
+await import('#lib/utils/sync/expense-outbox.ts');
 
 beforeEach(() => {
 	ls.__reset();
@@ -74,18 +74,37 @@ afterEach(() => {
 });
 
 describe('the offline outbox in IndexedDB', () => {
-	it('moves the owner queue and the unscoped queue out of localStorage once', async () => {
+	it("moves the owner's localStorage queue into the outbox once and clears the unscoped one", async () => {
 		ls.setItem(scoped('alice'), JSON.stringify([row('a1'), row('shared')]));
 		ls.setItem(UNSCOPED, JSON.stringify([row('shared', { amount: 99 }), row('guest')]));
 
 		const { storage, queue } = await signIn('alice');
 
-		expect(ids(queue.current)).toEqual(['a1', 'shared', 'guest']);
+		expect(ids(queue.current)).toEqual(['a1', 'shared']);
 		expect(queue.current.find(entry => entry.id === 'shared')?.amount).toBe(12);
-		expect(ids(await storedOutbox('alice'))).toEqual(['a1', 'shared', 'guest']);
+		expect(ids(await storedOutbox('alice'))).toEqual(['a1', 'shared']);
 		expect(ls.getItem(scoped('alice'))).toBeNull();
 		expect(ls.getItem(UNSCOPED)).toBeNull();
-		expect(ids(storage.getPendingExpenses())).toEqual(['a1', 'shared', 'guest']);
+		expect(ids(storage.getPendingExpenses())).toEqual(['a1', 'shared']);
+	});
+
+	it('clearing the old queue keeps the photos another queue still needs', async () => {
+		ls.setItem(scoped('alice'), JSON.stringify([row('shared')]));
+		await signIn('alice');
+		const photos = await import('#lib/utils/sync/outbox-photos.ts');
+		const photo = new File([new Uint8Array(4)], 'a.jpg', { type: 'image/jpeg' });
+		await photos.savePendingPhotos('cid-shared', [photo]);
+		await photos.savePendingPhotos('cid-guest', [photo]);
+		ls.setItem(UNSCOPED, JSON.stringify([row('shared'), row('guest')]));
+
+		await signIn('bob');
+		const queuedPhotos = await import('#lib/utils/sync/outbox-photos.ts');
+
+		await vi.waitFor(async () =>
+			expect(await queuedPhotos.loadPendingPhotos('cid-guest')).toEqual([])
+		);
+		expect(await queuedPhotos.loadPendingPhotos('cid-shared')).toHaveLength(1);
+		expect(ls.getItem(UNSCOPED)).toBeNull();
 	});
 
 	it('a tab closed after the copy but before localStorage was cleared loses and repeats nothing', async () => {

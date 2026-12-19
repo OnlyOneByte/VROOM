@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfflineExpense } from '../../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 import type { SyncConflict } from '../sync-state.svelte';
 
 const { uploadPhoto } = vi.hoisted(() => ({ uploadPhoto: vi.fn() }));
@@ -113,7 +113,8 @@ function posts(): Array<Record<string, unknown>> {
 
 const MODULE_LOAD_TIMEOUT_MS = 60_000;
 
-let storage: typeof import('../../offline-storage');
+let storage: typeof import('#lib/utils/sync/expense-outbox.ts');
+let queuedPhotos: typeof import('../outbox-photos');
 let syncManager: (typeof import('../sync-manager'))['syncManager'];
 
 describe('offline photo delivery', () => {
@@ -122,7 +123,8 @@ describe('offline photo delivery', () => {
 		ls.clear();
 		vi.stubGlobal('indexedDB', inMemoryIndexedDB());
 		vi.resetModules();
-		storage = await import('../../offline-storage');
+		storage = await import('#lib/utils/sync/expense-outbox.ts');
+		queuedPhotos = await import('../outbox-photos');
 		({ syncManager } = await import('../sync-manager'));
 		const { onlineStatus, syncState } = await import('../../../stores/offline.svelte');
 		const { syncConfig } = await import('../sync-state.svelte');
@@ -143,15 +145,15 @@ describe('offline photo delivery', () => {
 	it('stores, reads back and clears queued photos in IndexedDB', async () => {
 		const first = photo('a.jpg');
 
-		expect(await storage.savePendingPhotos('cid-1', [first])).toBe(true);
-		expect(await storage.loadPendingPhotos('cid-1')).toEqual([first]);
+		expect(await queuedPhotos.savePendingPhotos('cid-1', [first])).toBe(true);
+		expect(await queuedPhotos.loadPendingPhotos('cid-1')).toEqual([first]);
 
-		expect(await storage.savePendingPhotos('cid-1', [])).toBe(true);
-		expect(await storage.loadPendingPhotos('cid-1')).toEqual([]);
+		expect(await queuedPhotos.savePendingPhotos('cid-1', [])).toBe(true);
+		expect(await queuedPhotos.loadPendingPhotos('cid-1')).toEqual([]);
 
-		await storage.savePendingPhotos('cid-2', [first]);
-		await storage.deletePendingPhotos('cid-2');
-		expect(await storage.loadPendingPhotos('cid-2')).toEqual([]);
+		await queuedPhotos.savePendingPhotos('cid-2', [first]);
+		await queuedPhotos.deletePendingPhotos('cid-2');
+		expect(await queuedPhotos.loadPendingPhotos('cid-2')).toEqual([]);
 	});
 
 	it('queues an expense with its photos under the same clientId', async () => {
@@ -166,13 +168,13 @@ describe('offline photo delivery', () => {
 		).toBe(true);
 
 		expect(storage.loadOfflineExpenses()[0]?.clientId).toBe('cid-9');
-		expect(await storage.loadPendingPhotos('cid-9')).toEqual([first]);
+		expect(await queuedPhotos.loadPendingPhotos('cid-9')).toEqual([first]);
 	});
 
 	it('keeps only the photo that failed, and sends just that one on the next sync', async () => {
 		const [first, second] = [photo('a.jpg'), photo('b.jpg')];
 		storage.saveOfflineExpenses([queued()]);
-		await storage.savePendingPhotos('cid-1', [first, second]);
+		await queuedPhotos.savePendingPhotos('cid-1', [first, second]);
 		mockFetch.mockImplementation((_url: string, init?: { method?: string }) =>
 			Promise.resolve(
 				(init?.method ?? 'GET') === 'GET' ? respond(200, []) : respond(201, serverRow())
@@ -185,7 +187,7 @@ describe('offline photo delivery', () => {
 		const firstRun = await syncManager.syncAll();
 
 		expect(firstRun.failed).toBe(1);
-		expect(await storage.loadPendingPhotos('cid-1')).toEqual([second]);
+		expect(await queuedPhotos.loadPendingPhotos('cid-1')).toEqual([second]);
 
 		mockFetch.mockImplementation(() => Promise.resolve(respond(200, serverRow())));
 		const secondRun = await syncManager.syncAll();
@@ -200,12 +202,12 @@ describe('offline photo delivery', () => {
 			'b.jpg',
 			'b.jpg'
 		]);
-		expect(await storage.loadPendingPhotos('cid-1')).toEqual([]);
+		expect(await queuedPhotos.loadPendingPhotos('cid-1')).toEqual([]);
 	});
 
 	it('parks a photo the server rejects without treating the saved expense as unsynced', async () => {
 		storage.saveOfflineExpenses([queued()]);
-		await storage.savePendingPhotos('cid-1', [photo('huge.jpg')]);
+		await queuedPhotos.savePendingPhotos('cid-1', [photo('huge.jpg')]);
 		mockFetch.mockImplementation((_url: string, init?: { method?: string }) =>
 			Promise.resolve(
 				(init?.method ?? 'GET') === 'GET' ? respond(200, []) : respond(201, serverRow())
@@ -230,7 +232,7 @@ describe('offline photo delivery', () => {
 
 	it('uploads each photo once when two resolutions of the same entry run at the same time', async () => {
 		storage.saveOfflineExpenses([queued()]);
-		await storage.savePendingPhotos('cid-1', [photo('a.jpg')]);
+		await queuedPhotos.savePendingPhotos('cid-1', [photo('a.jpg')]);
 		let release!: () => void;
 		const gate = new Promise<void>(resolve => {
 			release = resolve;
@@ -259,7 +261,8 @@ describe('conflicts the day-window lookup cannot see', () => {
 		vi.clearAllMocks();
 		ls.clear();
 		vi.resetModules();
-		storage = await import('../../offline-storage');
+		storage = await import('#lib/utils/sync/expense-outbox.ts');
+		queuedPhotos = await import('../outbox-photos');
 		({ syncManager } = await import('../sync-manager'));
 		const { onlineStatus, syncState } = await import('../../../stores/offline.svelte');
 		onlineStatus.current = true;
@@ -316,7 +319,7 @@ describe('conflicts the day-window lookup cannot see', () => {
 	it('parks a photo the server rejects while a conflict is resolved, and still resolves it', async () => {
 		storage.saveOfflineExpenses([queued()]);
 		vi.stubGlobal('indexedDB', inMemoryIndexedDB());
-		await storage.savePendingPhotos('cid-1', [photo('huge.jpg')]);
+		await queuedPhotos.savePendingPhotos('cid-1', [photo('huge.jpg')]);
 		const { ApiError } = await import('../../error-handling');
 		uploadPhoto.mockRejectedValueOnce(new ApiError('File too large', 413));
 		const conflict: SyncConflict = {

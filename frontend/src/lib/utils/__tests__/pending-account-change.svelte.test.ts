@@ -18,8 +18,8 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 }));
 
 const queueExpenseDelete = vi.hoisted(() => vi.fn(async (..._: unknown[]) => true));
-vi.mock('#lib/utils/offline-storage.ts', async importActual => ({
-	...(await importActual<typeof import('#lib/utils/offline-storage.ts')>()),
+vi.mock('#lib/utils/sync/expense-outbox.ts', async importActual => ({
+	...(await importActual<typeof import('#lib/utils/sync/expense-outbox.ts')>()),
 	queueExpenseDelete
 }));
 
@@ -103,7 +103,9 @@ describe('pending changes are cancelled when the account changes', () => {
 
 	test('a delete that fails after the switch shows no error', async () => {
 		let fail!: (error: unknown) => void;
-		vi.mocked(expenseApi.deleteExpense).mockReturnValue(new Promise((_, reject) => (fail = reject)));
+		vi.mocked(expenseApi.deleteExpense).mockReturnValue(
+			new Promise((_, reject) => (fail = reject))
+		);
 		scheduleDelete(expense());
 		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
 		authStore.setUser(person('b'));
@@ -132,7 +134,9 @@ describe('pending changes are cancelled when the account changes', () => {
 
 	test('an Undo queued behind an edit is not sent after the switch', async () => {
 		let land!: (saved: Expense) => void;
-		vi.mocked(expenseApi.updateExpense).mockReturnValueOnce(new Promise(resolve => (land = resolve)));
+		vi.mocked(expenseApi.updateExpense).mockReturnValueOnce(
+			new Promise(resolve => (land = resolve))
+		);
 		const before = expense();
 		scheduleEdit(
 			before,

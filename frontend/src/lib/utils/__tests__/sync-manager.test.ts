@@ -1,13 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { syncManager, syncConfig, syncConflicts, type SyncConflict } from '../sync/sync-manager';
 import { onlineStatus, syncState } from '../../stores/offline.svelte';
-import type { OfflineExpense } from '../offline-storage';
+import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
+const queueOwner = vi.hoisted(() => ({ current: null as string | null }));
 
-vi.mock('../offline-storage', async () => {
-	const actual = await vi.importActual<typeof import('../offline-storage')>('../offline-storage');
+vi.mock('#lib/utils/sync/expense-outbox.ts', async () => {
+	const actual = await vi.importActual<typeof import('#lib/utils/sync/expense-outbox.ts')>(
+		'#lib/utils/sync/expense-outbox.ts'
+	);
 	const loadOfflineExpenses = vi.fn();
 	return {
 		offlineExpenseToBackend: actual.offlineExpenseToBackend,
@@ -15,7 +18,7 @@ vi.mock('../offline-storage', async () => {
 		INCOMPLETE_FUEL_REASON: actual.INCOMPLETE_FUEL_REASON,
 		loadOfflineExpenses,
 		refreshOfflineQueue: async () => undefined,
-		currentOfflineQueueOwner: () => null,
+		currentOfflineQueueOwner: () => queueOwner.current,
 		onOfflineQueueLoaded: () => () => undefined,
 		saveOfflineExpenses: vi.fn(),
 		markExpenseAsSynced: vi.fn(),
@@ -23,8 +26,6 @@ vi.mock('../offline-storage', async () => {
 		noteSyncError: vi.fn(),
 		clearNeedsAttention: vi.fn(),
 		clearSyncedExpenses: vi.fn(),
-		loadPendingPhotos: vi.fn(async () => []),
-		savePendingPhotos: vi.fn(async () => true),
 		loadOfflineChanges: () => [],
 		getPendingChanges: () => [],
 		getParkedChanges: () => [],
@@ -35,17 +36,26 @@ vi.mock('../offline-storage', async () => {
 	};
 });
 
+vi.mock('#lib/utils/offline-owner.ts', async importActual => ({
+	...(await importActual<typeof import('#lib/utils/offline-owner.ts')>()),
+	currentOfflineQueueOwner: () => queueOwner.current
+}));
+
+vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({
+	loadPendingPhotos: vi.fn(async () => []),
+	savePendingPhotos: vi.fn(async () => true),
+	deletePendingPhotos: vi.fn(async () => undefined)
+}));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { uploadPhoto: vi.fn(async () => ({ id: 'photo-1' })) }
 }));
 
 import {
 	loadOfflineExpenses,
-	loadPendingPhotos,
 	markExpenseAsSynced,
-	markExpenseNeedsAttention,
-	savePendingPhotos
-} from '../offline-storage';
+	markExpenseNeedsAttention
+} from '#lib/utils/sync/expense-outbox.ts';
+import { loadPendingPhotos, savePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { loadServerMessages } from '#lib/utils/error-handling.ts';
 
@@ -641,6 +651,89 @@ describe('Sync Manager', () => {
 			} finally {
 				vi.useRealTimers();
 				syncConflicts.current = [];
+			}
+		});
+
+		it('drops a conflict from a scheduled retry once another account has signed in', async () => {
+			syncConfig.update(config => ({ ...config, maxRetries: 3, retryDelay: 100 }));
+			vi.mocked(loadOfflineExpenses).mockReturnValue([failingExpense('retry-switch-1')]);
+			syncConflicts.current = [];
+			queueOwner.current = 'alice';
+
+			vi.useFakeTimers();
+			try {
+				mockFetch.mockResolvedValueOnce(apiError(500, 'boom'));
+				await syncManager.syncAll();
+
+				queueOwner.current = 'bob';
+				mockFetch.mockResolvedValueOnce(
+					apiOk({
+						...serverRow('server-x', 'cid-retry-switch-1'),
+						expenseAmount: 75,
+						updatedAt: '2024-01-02T00:00:00.000Z'
+					})
+				);
+				await vi.advanceTimersByTimeAsync(200);
+
+				expect(syncConflicts.current).toHaveLength(0);
+			} finally {
+				vi.useRealTimers();
+				queueOwner.current = null;
+				syncConflicts.current = [];
+			}
+		});
+
+		it('does not list an entry as just synced once another account has signed in', async () => {
+			const { recentlySynced, forgetRecentlySynced } =
+				await import('../sync/recently-synced.svelte');
+			syncConfig.update(config => ({ ...config, maxRetries: 3, retryDelay: 100 }));
+			vi.mocked(loadOfflineExpenses).mockReturnValue([failingExpense('late-1')]);
+			queueOwner.current = 'alice';
+			let answer: (response: Response) => void = () => {};
+			mockFetch.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+			try {
+				const syncing = syncManager.syncAll();
+				await vi.waitFor(() => expect(mockFetch).toHaveBeenCalled());
+
+				queueOwner.current = 'bob';
+				forgetRecentlySynced();
+				answer(
+					new Response(JSON.stringify({ success: true, data: serverRow('s-late', 'cid-late-1') }), {
+						status: 201,
+						headers: { 'content-type': 'application/json' }
+					})
+				);
+				await syncing;
+
+				expect(recentlySynced()).toEqual([]);
+			} finally {
+				queueOwner.current = null;
+				forgetRecentlySynced();
+			}
+		});
+
+		it('does not list a retried entry as just synced once another account has signed in', async () => {
+			const { recentlySynced, forgetRecentlySynced } =
+				await import('../sync/recently-synced.svelte');
+			syncConfig.update(config => ({ ...config, maxRetries: 3, retryDelay: 100 }));
+			vi.mocked(loadOfflineExpenses).mockReturnValue([failingExpense('late-2')]);
+			queueOwner.current = 'alice';
+
+			vi.useFakeTimers();
+			try {
+				mockFetch.mockResolvedValueOnce(apiError(500, 'boom'));
+				await syncManager.syncAll();
+
+				queueOwner.current = 'bob';
+				forgetRecentlySynced();
+				mockFetch.mockResolvedValueOnce(apiOk(serverRow('s-late-2', 'cid-late-2')));
+				await vi.advanceTimersByTimeAsync(200);
+
+				expect(recentlySynced()).toEqual([]);
+			} finally {
+				vi.useRealTimers();
+				queueOwner.current = null;
+				forgetRecentlySynced();
 			}
 		});
 
