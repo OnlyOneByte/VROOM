@@ -25,7 +25,7 @@ Branches key on Drizzle's runtime `columnType`, each set listing both SQLite and
 ## Backup Versions
 
 `metadata.version` records the format a backup was written in (`CONFIG.backup.currentVersion`,
-`3.3.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
+`4.0.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
 older version, and the current major with a minor at or below the current one. It refuses a newer
 major or minor with a message telling the user to update VROOM, and a version that isn't a number.
 
@@ -34,7 +34,7 @@ An older backup reaches the current shape through `BACKUP_UPGRADE_STEPS`, an ord
 backup, on the raw rows, before `coerceRow`. Both restore paths call it: `parseZipBackup`, and
 `restoreFromSheets` with the mirror's version.
 
-There are two steps:
+There are three steps:
 
 - **`2.0.0`, to cents:** a pre-2.0.0 backup stored dollar floats, so this step multiplies the
   `MONEY_CENTS_FIELDS` columns by 100. `coerceRow` then rounds them, since float products such as
@@ -47,6 +47,12 @@ There are two steps:
   - An absolute reminder split without an allocations list is left as it is.
   - A two-decimal currency is left as it is.
   - Migration `0028_money_minor_units` applies the same rules to stored data, once (`money_unit_migrations` records it). `migration-0028.test.ts` checks that it and this step agree for a forint user.
+- **`4.0.0`, structured insurance** (`structuredInsurance` in `insurance-upgrade.ts`). It fills the 4.0 fields from each term's 3.x values, with the same rules as the `0060` (SQLite) and `0032` (Postgres) backfill:
+  - The premium total and each car's share come from the backup's premium expenses, falling back to the term's total cost.
+  - The payment plan comes from the free-text frequency.
+  - The newest non-empty policy number and agent details move up to the policy. An older term with a different number keeps it as an override.
+  - The old Deductible and Coverage limit become `other` coverages marked `fromBefore`.
+  - `insurance-backup-4.test.ts` checks on both databases that this step and the backfill agree.
 
 ### Rollback and old backups
 
@@ -119,6 +125,17 @@ still in progress are left out, as the trip in progress is. Older backups lack t
   is off, no check-ins are restored, and the trips come back without their points.
 - The frozen `fixtures/backup-3.3.0-checkins/` fixture pins this format
   (`backup-checkins-fixture.test.ts`).
+
+## Insurance in a Backup
+
+`4.0.0` adds `insurance_coverages.csv`, `insurance_policy_drivers.csv` and
+`insurance_term_discounts.csv`, plus the new policy, term and covered-car columns. Each file has a Sheets tab of its own. Older backups go through the `4.0.0` step above.
+
+- Validation refuses a coverage whose term isn't in the backup, or whose car its term doesn't cover. It also refuses a repeated coverage kind on one term or car (`other` may repeat), a driver whose policy is missing, and a discount whose term is missing.
+- Restore adds them only under policies and terms the same restore kept, and a car coverage only on a kept car.
+- A currency change rescales coverage limits and deductibles, discount amounts and each car's premium share. The shares of one term are rescaled together with `rescaleParts`, so they still add up.
+- The frozen `fixtures/backup-4.0.0-insurance/` fixture pins this format
+  (`backup-insurance-fixture.test.ts`).
 
 ## Validation Pipeline
 

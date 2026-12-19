@@ -236,8 +236,15 @@
     {
       "idx": 33,
       "version": "7",
-      "when": 1797619706863,
-      "tag": "0033_insurance_switch_over",
+      "when": 1797634351206,
+      "tag": "0033_vehicle_transfers",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797650000001,
+      "tag": "0035_insurance_switch_over",
       "breakpoints": true
     }
   ]
