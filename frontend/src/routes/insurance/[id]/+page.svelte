@@ -1,0 +1,131 @@
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import { ArrowLeft, Phone } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import PageHeader from '#lib/components/common/page-header.svelte';
+	import CoverageTable from '#lib/components/insurance/CoverageTable.svelte';
+	import PolicyCard from '#lib/components/insurance/PolicyCard.svelte';
+	import { paramRoutes, routes } from '#lib/routes.ts';
+	import { insuranceApi } from '#lib/services/insurance-api.ts';
+	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { getLatestTerm } from '#lib/utils/insurance.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
+	import type { InsurancePolicy, Vehicle } from '#lib/types/index.ts';
+
+	let policyId = $derived(page.params.id ?? '');
+	let policy = $state<InsurancePolicy | null>(null);
+	let vehicles = $state<Vehicle[]>([]);
+	let isLoading = $state(true);
+	let error = $state<string | null>(null);
+
+	let latestTerm = $derived(policy ? getLatestTerm(policy.terms) : null);
+	let vehicleNames = $derived(
+		policy
+			? policy.vehicleIds.map(id => {
+					const vehicle = vehicles.find(v => v.id === id);
+					return vehicle ? getVehicleDisplayName(vehicle) : id;
+				})
+			: []
+	);
+	let contacts = $derived(
+		policy
+			? [
+					{ label: 'Claims', phone: policy.claimsPhone },
+					{ label: 'Roadside', phone: policy.roadsidePhone },
+					{ label: policy.agentName ? `Agent · ${policy.agentName}` : 'Agent', phone: policy.agentPhone }
+				].filter((c): c is { label: string; phone: string } => Boolean(c.phone?.trim()))
+			: []
+	);
+
+	function vehicleName(id: string): string {
+		const vehicle = vehicles.find(v => v.id === id);
+		return vehicle ? getVehicleDisplayName(vehicle) : id;
+	}
+
+	onMount(loadData);
+
+	async function loadData() {
+		isLoading = true;
+		error = null;
+		try {
+			const [policyData, vehiclesData] = await Promise.all([
+				insuranceApi.getPolicy(policyId),
+				vehicleApi.getVehicles()
+			]);
+			policy = policyData;
+			vehicles = vehiclesData;
+		} catch (err) {
+			error = userFacingErrorMessage(err);
+			logLoadFailure(err, "Couldn't load the policy");
+		} finally {
+			isLoading = false;
+		}
+	}
+
+	function handleEdit(p: InsurancePolicy) {
+		goto(resolve(paramRoutes.insurancePolicyEdit, { id: p.id }));
+	}
+</script>
+
+<svelte:head>
+	<title>{policy?.company ?? 'Insurance policy'} - VROOM Car Tracker</title>
+	<meta name="description" content="Coverage, costs and documents for an insurance policy" />
+</svelte:head>
+
+<div class="mx-auto max-w-5xl space-y-6">
+	<PageHeader title={policy?.company ?? 'Insurance policy'}>
+		{#snippet back()}
+			<Button
+				variant="outline"
+				size="icon-lg"
+				class="shrink-0 rounded-full"
+				aria-label="Back to insurance"
+				href={resolve(routes.insurance)}
+			>
+				<ArrowLeft class="size-5" />
+			</Button>
+		{/snippet}
+	</PageHeader>
+
+	{#if isLoading}
+		<div class="space-y-3" aria-hidden="true">
+			<Skeleton class="h-12 w-full" />
+			<Skeleton class="h-48 w-full" />
+		</div>
+	{:else if error || !policy}
+		<LoadErrorCard title="Couldn't load the policy" message={error ?? ''} onRetry={loadData} />
+	{:else}
+		{#if contacts.length > 0}
+			<nav aria-label="Call" class="flex flex-wrap gap-2">
+				{#each contacts as contact (contact.label)}
+					<Button variant="outline" class="h-11" href={`tel:${contact.phone.replace(/[^\d+]/g, '')}`}>
+						<Phone />
+						{contact.label}
+					</Button>
+				{/each}
+			</nav>
+		{/if}
+
+		<section aria-labelledby="policy-details-heading">
+			<h2 id="policy-details-heading" class="sr-only">Policy details</h2>
+			<PolicyCard
+				{policy}
+				{vehicles}
+				{vehicleNames}
+				level={3}
+				onEdit={handleEdit}
+				onRefresh={loadData}
+			/>
+		</section>
+
+		{#if latestTerm}
+			<CoverageTable term={latestTerm} {vehicleName} level={2} />
+		{/if}
+	{/if}
+</div>
