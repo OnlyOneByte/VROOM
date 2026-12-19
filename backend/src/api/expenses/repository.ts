@@ -47,7 +47,7 @@ import {
 } from '../../errors';
 import { zonedCalendar } from '../../utils/analytics-charts';
 import { getPeriodStartDate, maxOf, minOf } from '../../utils/calculations';
-import { chunk, rowsPerInsert, SQLITE_MAX_BIND_PARAMS } from '../../utils/chunk';
+import { chunk, MAX_BIND_PARAMS, rowsPerInsert } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { clampPagination, type PaginatedResult } from '../../utils/pagination';
 import { BaseRepository } from '../../utils/repository';
@@ -603,7 +603,7 @@ async function storedImportKeys(
   rows: readonly ImportRow[]
 ): Promise<Set<string>> {
   const stored = new Set<string>();
-  for (const batch of chunk(importKeysOf(rows), SQLITE_MAX_BIND_PARAMS - 1)) {
+  for (const batch of chunk(importKeysOf(rows), MAX_BIND_PARAMS - 1)) {
     const found = await db
       .select({ clientId: expenses.clientId })
       .from(expenses)
