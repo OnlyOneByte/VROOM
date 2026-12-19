@@ -1,5 +1,6 @@
 import { browser } from '$app/env';
 import type { OfflineExpense, OfflineExpenseChange } from '#lib/utils/offline-storage.ts';
+import { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 
 let _isOnline = $state(browser ? navigator.onLine : true);
 
@@ -47,6 +48,8 @@ export const cachedReads = {
 		_cachedReadsSince = null;
 	}
 };
+
+onSignOut(() => cachedReads.reset());
 
 let _offlineExpenses = $state<OfflineExpense[]>([]);
 

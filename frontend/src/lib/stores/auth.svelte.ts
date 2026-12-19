@@ -6,7 +6,6 @@ import {
 	forgetTabDrafts,
 	setOfflineQueueOwner
 } from '#lib/utils/offline-owner.ts';
-import { cachedReads } from '#lib/stores/offline.svelte.ts';
 import { forgetRecentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { forgetSeenExpenses } from '#lib/utils/sync/queued-changes.ts';
 import { isInstalledApp } from '#lib/utils/pwa.ts';
@@ -116,7 +115,6 @@ function createAuthStore() {
 		forgetRecentlySynced();
 		forgetSeenExpenses();
 		forgetTabDrafts();
-		cachedReads.reset();
 		runSignOutHooks();
 	}
 
