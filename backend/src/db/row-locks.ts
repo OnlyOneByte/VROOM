@@ -18,7 +18,10 @@ export async function lockRows(
   if (ACTIVE_DIALECT !== 'pg' || queries.length === 0) return;
   if (!inAsyncTransaction()) throw new Error('Row locks last only inside a transaction');
   const names = queries.map((_, i) => sql.identifier(`locked_${i}`));
-  const ctes = queries.map((query, i) => sql`${names[i]} as (${query}${rowLock(strength)})`);
+  const ctes = queries.map((query, i) => {
+    const prior = i === 0 ? sql`` : sql` and (select count(*) from ${names[i - 1]}) >= 0`;
+    return sql`${names[i]} as (${query}${prior}${rowLock(strength)})`;
+  });
   const counts = names.map((name) => sql`(select count(*) from ${name})`);
   await rawAll(db, sql`with ${sql.join(ctes, sql`, `)} select ${sql.join(counts, sql`, `)}`);
 }

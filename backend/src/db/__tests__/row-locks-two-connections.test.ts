@@ -8,13 +8,21 @@ import {
 } from '../../api/settings/repository';
 import { lockForMove } from '../../api/transfers/accept';
 import { ConflictError } from '../../errors';
+import { changeShareRole, shareRoleId, syncBuiltInRoles } from '../../permissions/grants';
 import { bunSqlConnection, openAsyncPostgres } from '../async-postgres';
 import type { AsyncAppDatabase } from '../async-sqlite';
 import { bunSqlStart } from '../connection';
 import { rawAll } from '../dialect';
 import { ACTIVE_DIALECT } from '../dialect/active';
 import { lockVehicles } from '../row-locks';
-import { shareNotifications, userPreferences, users, vehicleShares, vehicles } from '../schema';
+import {
+  roleAssignments,
+  shareNotifications,
+  userPreferences,
+  users,
+  vehicleShares,
+  vehicles,
+} from '../schema';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const HOLD_MS = 300;
@@ -206,6 +214,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           level: 'viewer',
           status: 'accepted',
         });
+        await syncBuiltInRoles(first);
+        await first.insert(roleAssignments).values({
+          userId: 'lock-sharee',
+          roleId: shareRoleId('viewer'),
+          scopeId: vehicleId,
+          grantedBy: userId,
+        });
         let held: () => void = () => undefined;
         const updated = new Promise<void>((resolve) => {
           held = resolve;
@@ -217,6 +232,11 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             .where(eq(vehicleShares.id, 'lock-share'));
           held();
           await sleep(HOLD_MS);
+          await changeShareRole(
+            tx,
+            { vehicleId, sharedWithId: 'lock-sharee', level: 'editor', grantedBy: userId },
+            'viewer'
+          );
           await tx.insert(shareNotifications).values({
             userId: 'lock-sharee',
             vehicleId,
