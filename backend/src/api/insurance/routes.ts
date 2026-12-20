@@ -45,7 +45,7 @@ import {
 } from './hooks';
 import { ownerPolicyToApi, sharedPolicyToApi } from './payload';
 import { readPolicies } from './read';
-import { syncStructuredInsurance } from './structured-sync';
+import { confirmFromBefore, syncStructuredInsurance } from './structured-sync';
 import { keptTermSplit, requestedTermSplit, storedTermSplit, type TermSplit } from './term-split';
 import {
   addTermSchema,
@@ -257,6 +257,19 @@ routes.get('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOwner
   if (policy.userId !== c.get('user').id) throw new NotFoundError('Insurance policy');
   return c.json({ success: true, data: ownerPolicyToApi(policy, scale) });
 });
+
+routes.post(
+  '/:id/coverages/confirm',
+  zValidator('param', idParamSchema),
+  authorize(fromPolicyOwner),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const { policy, scale } = await loadedPolicyAtCheck(c, id);
+    if (policy.userId !== c.get('user').id) throw new NotFoundError('Insurance policy');
+    const confirmed = await confirmFromBefore(policy);
+    return c.json({ success: true, data: ownerPolicyToApi(confirmed, scale) });
+  }
+);
 
 routes.put(
   '/:id',

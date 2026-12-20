@@ -26,6 +26,10 @@ export const insuranceApi = {
 		return apiClient.get<InsurancePolicy>(`/insurance/${policyId}`);
 	},
 
+	async confirmCarriedOverCoverages(policyId: string): Promise<InsurancePolicy> {
+		return apiClient.post<InsurancePolicy>(`/insurance/${policyId}/coverages/confirm`);
+	},
+
 	async createPolicy(data: CreatePolicyRequest): Promise<InsurancePolicy> {
 		return apiClient.post<InsurancePolicy>('/insurance', data);
 	},

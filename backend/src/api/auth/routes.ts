@@ -6,7 +6,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { type AppContext, appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
+import type { AppHandle } from '../../db/handle';
 import { sessions, userProviders, users } from '../../db/schema';
 import { createErrorResponse, isUniqueConstraintError, NotFoundError } from '../../errors';
 import { rateLimiter, requireAuth, sessionFor } from '../../middleware';
@@ -355,7 +355,7 @@ export async function attachPendingInvitesOnSignIn(userId: string): Promise<void
 }
 
 async function grantNewUserAccess(
-  tx: AsyncHandle,
+  tx: AppHandle,
   user: { id: string; email: string },
   decision: Extract<ReturnType<typeof decideSignup>, { allow: true }>,
   invite: Awaited<ReturnType<typeof activeInviteFor>>,
@@ -432,7 +432,7 @@ export async function resolveNewUser(
         await grantNewUserAccess(tx, newUser, decision, invite, now);
         return { userId: newUser.id };
       },
-      { behavior: 'immediate' }
+      { mode: 'write' }
     );
     return result;
   } catch (txErr) {

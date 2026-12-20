@@ -1,12 +1,13 @@
 import { Database } from 'bun:sqlite';
 import { applyMigrationsUpTo, loadMigrations } from '../db/__tests__/migration-helpers';
-import { type AsyncAppDatabase, openAsyncDatabase } from '../db/async-sqlite';
+import { openAsyncDatabase } from '../db/async-sqlite';
+import type { AppDb } from '../db/handle';
 import { ON_POSTGRES, openPostgresTestDatabase } from './http-client';
 import { pgliteTestSql, sqliteTestSql, type TestSql } from './test-sql';
 
 export interface TestDatabase {
   sql: TestSql;
-  asyncDb: AsyncAppDatabase;
+  asyncDb: AppDb;
   close: () => void;
 }
 

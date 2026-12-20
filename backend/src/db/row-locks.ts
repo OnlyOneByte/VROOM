@@ -1,7 +1,8 @@
 import { type SQL, type SQLWrapper, sql } from 'drizzle-orm';
-import { type AsyncHandle, inAsyncTransaction } from './async-sqlite';
+import { inAsyncTransaction } from './async-sqlite';
 import { rawAll } from './dialect';
 import { ACTIVE_DIALECT } from './dialect/active';
+import type { AppHandle } from './handle';
 import { userPreferences, vehicles } from './schema';
 
 export type LockStrength = 'update' | 'no key update' | 'share' | 'key share';
@@ -30,14 +31,14 @@ export function lockTargets(strength: LockStrength, queries: readonly SQL[]): Lo
 }
 
 export async function lockRows(
-  db: AsyncHandle,
+  db: AppHandle,
   strength: LockStrength,
   queries: readonly SQL[]
 ): Promise<void> {
   await lockAll(db, lockTargets(strength, queries));
 }
 
-export async function lockAll(db: AsyncHandle, targets: readonly LockTarget[]): Promise<void> {
+export async function lockAll(db: AppHandle, targets: readonly LockTarget[]): Promise<void> {
   if (ACTIVE_DIALECT !== 'pg' || targets.length === 0) return;
   if (!inAsyncTransaction()) throw new Error('Row locks last only inside a transaction');
   await rawAll(db, lockStatement(targets));
@@ -48,7 +49,7 @@ interface Pipelining {
 }
 
 export async function writeUnderLocks<T>(
-  db: AsyncHandle,
+  db: AppHandle,
   targets: readonly LockTarget[],
   write: SQL
 ): Promise<T[]> {
@@ -69,7 +70,7 @@ export function vehicleLocks(vehicleIds: readonly string[]): LockTarget[] {
   return lockTargets('no key update', ids.map(vehicleRow));
 }
 
-export function lockVehicles(db: AsyncHandle, vehicleIds: readonly string[]): Promise<void> {
+export function lockVehicles(db: AppHandle, vehicleIds: readonly string[]): Promise<void> {
   return lockAll(db, vehicleLocks(vehicleIds));
 }
 
