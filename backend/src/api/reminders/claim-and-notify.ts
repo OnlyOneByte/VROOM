@@ -12,6 +12,7 @@ import { reminderNotifications, reminders } from '../../db/schema';
 
 export interface PeriodClaim {
   id: string;
+  ownerId: string;
   due: Date;
   nextDueDate: Date;
   active: boolean;
@@ -36,6 +37,7 @@ export async function claimAndNotify(
     .where(
       and(
         eq(reminders.id, claim.id),
+        eq(reminders.userId, claim.ownerId),
         eq(reminders.nextDueDate, claim.due),
         eq(reminders.isActive, true)
       )
