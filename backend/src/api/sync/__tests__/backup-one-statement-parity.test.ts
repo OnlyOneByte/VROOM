@@ -296,7 +296,7 @@ describe.skipIf(!ON_POSTGRES)('the one-statement backup read', () => {
       readBackup: (db: unknown, userId: string) => Promise<Backup>;
     };
     const viaTransaction = await db.transaction((tx) => service.readBackup(tx, ctx.user.id), {
-      behavior: 'deferred',
+      mode: 'read',
     });
     const { result: viaOne, statements } = await countStatements(() =>
       backupService.createBackup(ctx.user.id)

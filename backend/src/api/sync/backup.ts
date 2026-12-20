@@ -694,7 +694,7 @@ class BackupService {
   createBackup(userId: string): Promise<BackupData> {
     if (ACTIVE_DIALECT === 'pg') return this.readBackupInOneStatement(appContext().asyncDb, userId);
     return appContext().asyncDb.transaction((tx) => this.readBackup(tx, userId), {
-      behavior: 'deferred',
+      mode: 'read',
     });
   }
 

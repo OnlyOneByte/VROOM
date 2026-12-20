@@ -15,10 +15,10 @@ import { lockForMove } from '../../api/transfers/accept';
 import { ConflictError } from '../../errors';
 import { changeShareRole, shareRoleId, syncBuiltInRoles } from '../../permissions/grants';
 import { bunSqlConnection, openAsyncPostgres } from '../async-postgres';
-import type { AsyncAppDatabase } from '../async-sqlite';
 import { bunSqlStart } from '../connection';
 import { rawAll } from '../dialect';
 import { ACTIVE_DIALECT } from '../dialect/active';
+import type { AppDb } from '../handle';
 import { lockVehicles, vehicleLocks, writeUnderLocks } from '../row-locks';
 import {
   expenses,
@@ -57,22 +57,22 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
   () => {
     const name = `vroom_locks_${crypto.randomUUID().replaceAll('-', '')}`;
     const admin = new Bun.SQL(SERVER_URL ?? '', { max: 1 });
-    let first: AsyncAppDatabase;
-    let second: AsyncAppDatabase;
-    let third: AsyncAppDatabase;
+    let first: AppDb;
+    let second: AppDb;
+    let third: AppDb;
     const userId = 'lock-user';
     const vehicleId = 'lock-car';
 
     const clients: InstanceType<typeof Bun.SQL>[] = [];
     const reservations: ReservedSQL[] = [];
 
-    async function open(): Promise<AsyncAppDatabase> {
+    async function open(): Promise<AppDb> {
       const client = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: 1 });
       clients.push(client);
       const reserved = await client.reserve();
       reservations.push(reserved);
       const connection = bunSqlConnection(reserved);
-      return openAsyncPostgres(connection).db as unknown as AsyncAppDatabase;
+      return openAsyncPostgres(connection).db as unknown as AppDb;
     }
 
     beforeAll(async () => {

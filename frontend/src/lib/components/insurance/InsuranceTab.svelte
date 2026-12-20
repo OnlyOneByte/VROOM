@@ -4,7 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { gotoWithQuery } from '#lib/utils/navigation.ts';
-	import { Shield, Plus } from '@lucide/svelte';
+	import { Phone, Shield, Plus } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
@@ -17,8 +17,11 @@
 		getDaysRemaining,
 		groupPoliciesByActive,
 		splitTermsByToday,
+		termBillingMonths,
 		termFigures
 	} from '#lib/utils/insurance.ts';
+	import { coverageLabel, coverageValue } from '#lib/utils/insurance-coverage.ts';
+	import { telHref } from '#lib/utils/phone.ts';
 	import { cn } from '#lib/utils.js';
 	import type { InsuranceClaim, InsurancePolicy, InsuranceTerm } from '#lib/types/index.ts';
 
@@ -92,11 +95,28 @@
 	}
 
 	function policyHref(policy: InsurancePolicy): string {
-		const edit = resolve(paramRoutes.insurancePolicyEdit, { id: policy.id });
-		return `${edit}?returnTo=${encodeURIComponent(returnTo)}`;
+		return resolve(paramRoutes.insurancePolicy, { id: policy.id });
+	}
+
+	function shareText(term: InsuranceTerm | undefined): string | null {
+		if (!term) return null;
+		const share =
+			term.premiumShares?.find(s => s.vehicleId === vehicleId)?.amount ??
+			term.vehicles?.find(car => car.vehicleId === vehicleId)?.premiumAmount ??
+			null;
+		if (share === null) return null;
+		const months = termBillingMonths(new Date(term.startDate), new Date(term.endDate));
+		const monthly = months > 0 ? ` · ${formatCurrency(share / months, currency)}/mo` : '';
+		return `This car's share ${formatCurrency(share, currency)}${monthly}`;
 	}
 
 	function coverageText(term: InsuranceTerm | undefined): string {
+		const own = (term?.coverages ?? []).filter(
+			c => c.vehicleId === null || c.vehicleId === vehicleId
+		);
+		if (own.length > 0) {
+			return own.map(c => `${coverageLabel(c)}: ${coverageValue(c, currency)}`).join(' · ');
+		}
 		return [
 			term?.coverageDescription?.trim() || null,
 			term?.deductibleAmount
@@ -204,6 +224,8 @@
 					{@const cost = costText(term)}
 					{@const days = term ? getDaysRemaining(term.endDate) : null}
 					{@const coverage = coverageText(term)}
+					{@const share = shareText(term)}
+					{@const roadside = telHref(policy.roadsidePhone)}
 					<li class="flex flex-col">
 						<svelte:element
 							this={readOnly ? 'div' : 'a'}
@@ -219,8 +241,13 @@
 									{policy.company}
 								</span>
 								<span class="block text-sm text-muted-foreground">{policyMeta(policy, term)}</span>
+								{#if share}
+									<span class="block text-sm text-foreground tabular-nums">{share}</span>
+								{/if}
 								{#if coverage}
-									<span class="block text-sm text-muted-foreground">{coverage}</span>
+									<span class="line-clamp-3 text-sm text-muted-foreground sm:line-clamp-none">
+										{coverage}
+									</span>
 								{/if}
 							</span>
 							<span class="max-w-[40%] shrink-0 text-right">
@@ -243,6 +270,15 @@
 								{/if}
 							</span>
 						</svelte:element>
+						{#if roadside && policy.isActive}
+							<div class="pb-3">
+								<Button variant="outline" class="h-11" href={roadside}>
+									<Phone aria-hidden="true" />
+									Call roadside
+									<span class="sr-only">for {policy.company}</span>
+								</Button>
+							</div>
+						{/if}
 						{#if policy.notes?.trim()}
 							<p class="-mt-1 pb-3 text-sm break-words text-muted-foreground">{policy.notes}</p>
 						{/if}
