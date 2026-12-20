@@ -64,7 +64,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           ],
           50
         );
-        expect(outcomes[1]).toBe('1');
+        expect(outcomes).toEqual(['refused', '1']);
         const left = await server.query('select id from photos where entity_id = ?', [expenseId]);
         expect(left).toEqual([]);
       },

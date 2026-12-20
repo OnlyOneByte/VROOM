@@ -3,7 +3,7 @@ import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizz
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { carChangedHands, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
+import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -19,6 +19,7 @@ import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { ARCHIVED_CAR_MESSAGE, requireVehiclesOwner } from '../../utils/vehicle-access';
 import { ownsCoveredCars } from './owner-scope';
+import { lockCoveredCars, lockOwnedPolicy } from './policy-locks';
 import type {
   CreatePolicyData,
   CreateTermInput,
@@ -34,14 +35,6 @@ export type { TermCoverageRow } from './policy-types';
 // Owner-scoped lookups keep writes safe even if a caller skips the route ownership check.
 function ownedPolicy(policyId: string, userId: string) {
   return and(eq(insurancePolicies.id, policyId), eq(insurancePolicies.userId, userId));
-}
-
-async function lockOwnedPolicy(tx: AppHandle, policyId: string, userId: string): Promise<void> {
-  const rows = await rawAll(
-    tx,
-    sql`select 1 as found from ${insurancePolicies} where ${ownedPolicy(policyId, userId)}${rowLock('no key update')}`
-  );
-  if (rows.length === 0) throw new NotFoundError('Insurance policy');
 }
 
 export class InsurancePolicyRepository {
@@ -474,6 +467,8 @@ export class InsurancePolicyRepository {
       await this.db.transaction(async (tx) => {
         if (vehicleCoverage) {
           await requireVehiclesOwner(vehicleCoverage.vehicleIds, userId, tx);
+        } else {
+          await lockCoveredCars(tx, termId);
         }
         await lockOwnedPolicy(tx, policyId, userId);
 

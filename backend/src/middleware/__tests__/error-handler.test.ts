@@ -55,6 +55,10 @@ describe('errorHandler — application error branches', () => {
       new DatabaseBusyError(),
       new PoolBusyError(wait),
       new Error('Failed query', { cause: new PoolBusyError(wait) }),
+      new DatabaseError(
+        'Failed to save',
+        new Error('Failed query', { cause: new PoolBusyError(wait) })
+      ),
     ]) {
       const res = await appThatThrows(err).request('/boom');
       expect(res.status).toBe(503);

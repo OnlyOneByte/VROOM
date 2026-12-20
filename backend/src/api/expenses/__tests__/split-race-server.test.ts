@@ -72,5 +72,30 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      'a whole-split edit and a one-leg edit on the same car both land',
+      async () => {
+        const { groupId, legIds } = await split([cars[0] ?? '', cars[1] ?? '']);
+        const [leg] = await server.query<{ id: string }>(
+          'select id from expenses where group_id = ? and vehicle_id = ?',
+          [groupId, cars[0] ?? '']
+        );
+        const body = { splitConfig: { method: 'even', vehicleIds: cars }, totalAmount: 30 };
+        const statuses = await server.whileHolding(
+          'select 1 from vehicles where id = ? for update',
+          [cars[0] ?? ''],
+          [
+            () =>
+              owner('PUT', `/api/v1/expenses/${leg?.id}`, { mileage: 12345 }).then((r) => r.status),
+            () => owner('PUT', `/api/v1/expenses/split/${groupId}`, body).then((r) => r.status),
+          ],
+          150
+        );
+        expect(statuses).toEqual([200, 200]);
+        expect(legIds.length).toBe(2);
+      },
+      TIMEOUT_MS
+    );
   }
 );

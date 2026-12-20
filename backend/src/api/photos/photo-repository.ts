@@ -140,8 +140,8 @@ export class PhotoRepository {
     const [row] = await writeUnderLocks<Record<string, unknown>>(
       this.db,
       [
-        ...lockTargets('key share', parent ? [parent] : []),
         ...lockTargets('share', [sql`select 1 from ${vehicles} where ${vehicles.id} = ${car}`]),
+        ...lockTargets('key share', parent ? [parent] : []),
       ],
       sql`${insertSelect(photos, data, sql`where not exists (select 1 from ${vehicles} where ${vehicles.id} = ${car} and ${vehicles.userId} <> ${data.userId})${parent ? sql` and exists (${parent})` : sql``}`)} returning ${aliasedColumns(photos, 'p')}`
     );

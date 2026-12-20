@@ -107,5 +107,52 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      'a date edit and an added term on the same car both land',
+      async () => {
+        const vehicleId = await car();
+        const policyId = await policy(vehicleId);
+        const [term] = await server.query<{ id: string }>(
+          'select id from insurance_terms where policy_id = ?',
+          [policyId]
+        );
+        const settle = (work: Promise<unknown>) =>
+          work.then(
+            () => 'saved',
+            (error: unknown) => String(error)
+          );
+        const outcomes = await server.whileHolding(
+          'select 1 from vehicles where id = ? for update',
+          [vehicleId],
+          [
+            () =>
+              settle(
+                repos().insurancePolicies.addTerm(
+                  policyId,
+                  {
+                    startDate: new Date('2026-01-01T00:00:00.000Z'),
+                    endDate: new Date('2027-01-01T00:00:00.000Z'),
+                    vehicleCoverage: { vehicleIds: [vehicleId] },
+                  },
+                  'term-owner'
+                )
+              ),
+            () =>
+              settle(
+                repos().insurancePolicies.updateTerm(
+                  policyId,
+                  term?.id ?? '',
+                  { endDate: new Date('2025-02-01T00:00:00.000Z') },
+                  'term-owner'
+                )
+              ),
+          ],
+          150
+        );
+        expect(outcomes).toEqual(['saved', 'saved']);
+      },
+      TIMEOUT_MS
+    );
   }
 );

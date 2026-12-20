@@ -28,14 +28,17 @@ import {
   sumNum,
   writerLock,
 } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { inAsyncTransaction } from '../../db/handle';
 import {
   carChangedHands,
   ownerCurrency as currencyOfOwner,
-  lockRows,
+  lockAll,
+  lockTargets,
   ownsCar,
   ownsCars,
+  vehicleRow,
 } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, users } from '../../db/schema';
@@ -557,9 +560,23 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     return and(eq(expenses.groupId, groupId), eq(expenses.userId, userId));
   }
 
-  private lockGroup(tx: AppHandle, groupId: string, userId: string): Promise<void> {
+  private async lockGroup(
+    tx: AppHandle,
+    groupId: string,
+    userId: string,
+    addedCars: readonly string[] = []
+  ): Promise<void> {
+    if (ACTIVE_DIALECT !== 'pg') return;
+    const current = await tx
+      .select({ vehicleId: expenses.vehicleId })
+      .from(expenses)
+      .where(this.groupOwnedBy(groupId, userId));
+    const cars = [...new Set([...current.map((leg) => leg.vehicleId), ...addedCars])].sort();
     const legs = sql`select 1 from ${expenses} where ${this.groupOwnedBy(groupId, userId)}`;
-    return lockRows(tx, 'update', [legs]);
+    await lockAll(tx, [
+      ...lockTargets('share', cars.map(vehicleRow)),
+      ...lockTargets('update', [legs]),
+    ]);
   }
 
   async findIdsByGroupId(groupId: string, userId: string): Promise<string[]> {
@@ -1148,7 +1165,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<Expense[]> {
     try {
       return await this.db.transaction(async (tx) => {
-        await this.lockGroup(tx, groupId, userId);
+        await this.lockGroup(tx, groupId, userId, splitCars(data.splitConfig));
         const owned = ownsCars(splitCars(data.splitConfig), userId);
         const rows = await tx
           .select({ leg: expenses, owned: sql<number>`case when ${owned} then 1 else 0 end` })
