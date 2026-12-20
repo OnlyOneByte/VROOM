@@ -18,12 +18,11 @@ import {
   pgliteConnection,
 } from '../async-postgres';
 import {
-  inAsyncTransaction,
   RawTransactionControlError,
   TransactionEndedError,
   TransactionRolledBackError,
 } from '../async-sqlite';
-import { UnsupportedTransactionOptionError } from '../handle';
+import { inAsyncTransaction, UnsupportedTransactionOptionError } from '../handle';
 import { roles, sessions, users } from '../pg/schema';
 import { traceStatements } from '../statement-count';
 

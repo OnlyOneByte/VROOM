@@ -1,8 +1,9 @@
-import { type SQL, type SQLWrapper, sql } from 'drizzle-orm';
-import { inAsyncTransaction } from './async-sqlite';
+import { and, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
+import { ConflictError } from '../errors';
 import { rawAll } from './dialect';
 import { ACTIVE_DIALECT } from './dialect/active';
 import type { AppHandle } from './handle';
+import { inAsyncTransaction } from './handle';
 import { userPreferences, vehicles } from './schema';
 
 export type LockStrength = 'update' | 'no key update' | 'share' | 'key share';
@@ -72,6 +73,23 @@ export function vehicleLocks(vehicleIds: readonly string[]): LockTarget[] {
 
 export function lockVehicles(db: AppHandle, vehicleIds: readonly string[]): Promise<void> {
   return lockAll(db, vehicleLocks(vehicleIds));
+}
+
+export function ownsCar(vehicleId: SQLWrapper | string, ownerId: SQLWrapper | string): SQL {
+  return sql`exists (select 1 from ${vehicles} where ${vehicles.id} = ${vehicleId} and ${vehicles.userId} = ${ownerId}${rowLock('share')})`;
+}
+
+export function ownsCars(
+  vehicleIds: readonly string[],
+  ownerId: SQLWrapper | string
+): SQL | undefined {
+  return and(...[...new Set(vehicleIds)].sort().map((car) => ownsCar(car, ownerId)));
+}
+
+export function carChangedHands(): ConflictError {
+  return new ConflictError(
+    'This car changed owners or was removed while saving. Reload and try again.'
+  );
 }
 
 export function ownerCurrency(userId: SQLWrapper | string, fallback: string): SQL {

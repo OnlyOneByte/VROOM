@@ -6,6 +6,7 @@ import {
   type CatalogEntry,
   toCatalogEntries,
 } from './descriptor';
+import { DATABASE_PROVIDERS } from './domains/database/registry';
 import { GEO_PROVIDERS } from './domains/geo/registry';
 import { LLM_PROVIDERS } from './domains/llm/registry';
 import { STORAGE_PROVIDERS } from './domains/storage/registry';
@@ -29,6 +30,7 @@ export const PROVIDER_REGISTRIES: Record<Capability, KindRegistry> = {
   },
   import: { descriptors: IMPORT_PROVIDERS },
   geo: { descriptors: GEO_PROVIDERS, userRows: GEO_PROVIDERS },
+  database: { descriptors: DATABASE_PROVIDERS },
 };
 
 const CAPABILITIES = Object.keys(PROVIDER_KINDS) as Capability[];

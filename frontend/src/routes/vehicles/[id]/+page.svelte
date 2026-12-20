@@ -9,30 +9,15 @@
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import {
-		Plus,
-		FileText,
-		CircleAlert,
-		Users,
-		LoaderCircle,
-		WifiOff,
-		Ellipsis,
-		Pencil,
-		Bell,
-		ArrowLeft,
-		Archive
-	} from '@lucide/svelte';
+	import { FileText, CircleAlert, LoaderCircle, WifiOff, ArrowLeft } from '@lucide/svelte';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
-	import VehicleHeader from '#lib/components/vehicles/VehicleHeader.svelte';
 	import VehicleInfoCard from '#lib/components/vehicles/VehicleInfoCard.svelte';
-	import CostPerMileHero from '#lib/components/vehicles/CostPerMileHero.svelte';
 	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
 	import type { AttentionItem } from '#lib/components/dashboard/dashboard-data.ts';
-	import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
+	import { formatDate } from '#lib/utils/formatters.ts';
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
 	import { recentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
@@ -61,7 +46,7 @@
 	} from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
 	import { twelveMonthWindowStart } from '#lib/utils/fuel-economy.ts';
-	import { focusInView, focusMainHeading } from '#lib/utils/focus.ts';
+	import { focusInView } from '#lib/utils/focus.ts';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
@@ -79,6 +64,14 @@
 		loadSpendCharts,
 		openedListFilters
 	} from './VehicleExpensesTab.svelte';
+	import VehicleTopBar, { loadActionsMenu } from './VehicleTopBar.svelte';
+	import VehicleArchivedNotice, { ARCHIVED_NOTICE_ID } from './VehicleArchivedNotice.svelte';
+	import VehicleMoreTabs, {
+		loadFinanceTab,
+		loadInsuranceTab,
+		loadOdometerTab
+	} from './VehicleMoreTabs.svelte';
+	import VehiclePageSkeleton from './VehiclePageSkeleton.svelte';
 
 	let { data }: { data: PageData } = $props();
 	let vehicleId = $derived(data.vehicleId);
@@ -167,7 +160,6 @@
 
 	let archiveOpen = $state(false);
 	let hasOpenedArchive = $state(false);
-	let isUnarchiving = $state(false);
 
 	function openArchive() {
 		archiveDialog.open(() => {
@@ -183,66 +175,16 @@
 		});
 	}
 
-	const ARCHIVED_NOTICE_ID = 'vehicle-archived-notice';
-
 	async function afterArchived() {
 		await loadVehicle();
 		await tick();
 		focusInView(document.getElementById(ARCHIVED_NOTICE_ID));
 	}
 
-	async function unarchive() {
-		if (isUnarchiving) return;
-		isUnarchiving = true;
-		try {
-			await vehicleApi.unarchiveVehicle(vehicleId);
-			await loadVehicle();
-			await tick();
-			focusMainHeading();
-			appStore.addNotification({
-				type: 'success',
-				message: `${vehicleDisplayName} is back in your garage.`
-			});
-		} catch (error) {
-			appStore.addNotification({
-				type: 'error',
-				message: `Couldn't unarchive ${vehicleDisplayName}. ${userFacingErrorMessage(error)}`
-			});
-		} finally {
-			isUnarchiving = false;
-		}
-	}
-	let moreMenuOpen = $state(false);
-	let hasOpenedMoreMenu = $state(false);
-	let moreMenuTrigger = $state<HTMLElement | null>(null);
-	let actionsMenuLoading: Promise<void> | null = null;
-	const MORE_MENU_ID = 'vehicle-actions-menu';
 	const moreMenuHidden = new MediaQuery('min-width: 64rem');
-
-	function toggleMoreMenu() {
-		moreMenuOpen = !moreMenuOpen;
-		if (!moreMenuOpen || hasOpenedMoreMenu || actionsMenuLoading) return;
-		actionsMenuLoading = loadActionsMenu()
-			.then(() => {
-				hasOpenedMoreMenu = true;
-			})
-			.catch(error => {
-				moreMenuOpen = false;
-				handleErrorWithNotification(error, "Couldn't open the actions menu");
-			})
-			.finally(() => {
-				actionsMenuLoading = null;
-			});
-	}
 	let hasOpenedUpload = $state(false);
 
 	const fuelChartLoading = import('#lib/components/charts/FuelEfficiencyTrendChart.svelte');
-	const loadOdometerTab = () => import('#lib/components/vehicles/OdometerTab.svelte');
-	const loadFinanceTab = () => import('#lib/components/vehicles/FinanceTab.svelte');
-	const loadInsuranceTab = () => import('#lib/components/insurance/InsuranceTab.svelte');
-	const loadTripsTab = () => import('#lib/components/vehicles/VehicleTripsTab.svelte');
-	const loadPeopleTab = () => import('#lib/components/vehicles/PeopleTab.svelte');
-	const loadActionsMenu = () => import('#lib/components/vehicles/VehicleActionsMenu.svelte');
 	let distanceUnit = $derived(
 		vehicle?.unitPreferences?.distanceUnit ?? settingsStore.unitPreferences.distanceUnit
 	);
@@ -271,19 +213,6 @@
 	let isArchived = $derived(Boolean(vehicle?.archivedAt));
 	let canArchive = $derived(canOnVehicle(vehicle, 'vehicle.archive'));
 	let offersArchive = $derived(canArchive && !isArchived);
-	let archivedSummary = $derived.by(() => {
-		if (!vehicle?.archivedAt) return '';
-		const price =
-			vehicle.salePrice != null
-				? ` for ${formatCurrency(vehicle.salePrice, vehicle.ownerCurrency)}`
-				: '';
-		const sale = vehicle.soldAt ? `Sold on ${formatDate(vehicle.soldAt)}${price}. ` : '';
-		const next = canArchive ? ' Unarchive it to log expenses or make changes.' : '';
-		return `${sale}Its history stays here, read-only.${next}`;
-	});
-	let newReminderHref = $derived(
-		`${resolve(routes.reminderNew)}?${new URLSearchParams({ vehicleId })}`
-	);
 	let showAddExpenseAction = $derived(canWrite && activeTab !== 'odometer');
 	let addExpenseHref = $derived(
 		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}${activeTab === 'loan' ? `&category=financial${vehicle?.financing?.isActive ? `&financingId=${vehicle.financing.id}` : ''}` : ''}&returnTo=${returnToValue(returnHere)}`
@@ -608,41 +537,7 @@
 </svelte:head>
 
 {#if isLoading}
-	<div class="space-y-6" data-testid="vehicle-page-skeleton">
-		<PageHeader variant="display" title="Loading vehicle">
-			{#snippet back()}
-				<Button
-					variant="outline"
-					size="icon-lg"
-					class="shrink-0"
-					aria-label="Back to garage"
-					href={resolve(routes.vehicles)}
-				>
-					<ArrowLeft class="h-4 w-4" />
-				</Button>
-			{/snippet}
-			{#snippet description()}
-				<span class="block min-h-12 sm:min-h-6" aria-hidden="true"></span>
-			{/snippet}
-		</PageHeader>
-		<Skeleton class="mb-8 h-[2.875rem] w-full sm:h-9" />
-		<CostPerMileHero
-			summary={null}
-			distance={null}
-			distanceUnit={settingsStore.unitPreferences.distanceUnit}
-		/>
-		<div class="divide-y rounded-xl border bg-card">
-			{#each Array(3) as _, i (i)}
-				<div class="flex items-center justify-between gap-3 p-4">
-					<div class="space-y-1">
-						<Skeleton class="h-4 w-32" />
-						<Skeleton class="h-3 w-48" />
-					</div>
-					<Skeleton class="h-5 w-16" />
-				</div>
-			{/each}
-		</div>
-	</div>
+	<VehiclePageSkeleton />
 {:else if vehicleLoadError}
 	<div class="space-y-6">
 		<PageHeader variant="display" title="Vehicle">
@@ -666,152 +561,24 @@
 	</div>
 {:else if vehicle}
 	<div class="space-y-6">
-		<div class="flex items-start justify-between gap-4 sm:flex-wrap">
-			<div class="min-w-0 grow basis-[min-content]">
-				<VehicleHeader
-					{vehicle}
-					displayName={vehicleDisplayName}
-					coverPhotoUrl={photos.coverPhotoUrl}
-					odometer={vehicleStatsData ? currentOdometer : null}
-					odometerLoading={isLoadingVehicleStats && vehicleStatsData === null}
-					{distanceUnit}
-				/>
-			</div>
-			<div class="flex shrink-0 items-center gap-2">
-				{#if (canEditVehicle || offersShare || canAddReminder || offersArchive) && !savedOnly}
-					{#if canEditVehicle}
-						<Button
-							variant="outline"
-							size="sm"
-							href={resolve(paramRoutes.vehicleEdit, { id: vehicleId })}
-							class="hidden h-10 shrink-0 lg:inline-flex"
-						>
-							<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
-							Edit
-						</Button>
-					{/if}
-					{#if canAddReminder}
-						<Button
-							variant="outline"
-							size="sm"
-							href={newReminderHref}
-							aria-label="New reminder"
-							title="New reminder"
-							class="hidden h-10 shrink-0 lg:inline-flex lg:max-xl:w-10 lg:max-xl:px-0"
-						>
-							<Bell class="h-4 w-4 xl:mr-2" aria-hidden="true" />
-							<span class="hidden xl:inline">New reminder</span>
-						</Button>
-					{/if}
-					{#if offersShare}
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={openShare}
-							class="hidden h-10 shrink-0 lg:inline-flex"
-						>
-							<Users class="h-4 w-4 mr-2" aria-hidden="true" />
-							Share
-						</Button>
-					{/if}
-					{#if offersArchive}
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={openArchive}
-							aria-label="Archive"
-							title="Sold it? Archive it"
-							class="hidden h-10 shrink-0 lg:inline-flex lg:max-xl:w-10 lg:max-xl:px-0"
-						>
-							<Archive class="h-4 w-4 xl:mr-2" aria-hidden="true" />
-							<span class="hidden xl:inline">Archive</span>
-						</Button>
-					{/if}
-					<div class="lg:hidden">
-						<Button
-							bind:ref={moreMenuTrigger}
-							variant="outline"
-							size="icon-lg"
-							aria-label="More actions"
-							aria-haspopup="dialog"
-							aria-expanded={moreMenuOpen}
-							aria-controls={moreMenuOpen && hasOpenedMoreMenu ? MORE_MENU_ID : undefined}
-							onpointerenter={() => void loadActionsMenu().catch(() => {})}
-							onclick={toggleMoreMenu}
-						>
-							<Ellipsis class="h-4 w-4" />
-						</Button>
-						{#if hasOpenedMoreMenu}
-							{#await loadActionsMenu() then { default: VehicleActionsMenu }}
-								<VehicleActionsMenu
-									bind:open={moreMenuOpen}
-									trigger={moreMenuTrigger}
-									id={MORE_MENU_ID}
-								>
-									{#if canEditVehicle}
-										<Button
-											variant="ghost"
-											class="h-10 w-full justify-start"
-											href={resolve(paramRoutes.vehicleEdit, { id: vehicleId })}
-										>
-											<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
-											Edit
-										</Button>
-									{/if}
-									{#if canAddReminder}
-										<Button
-											variant="ghost"
-											class="h-10 w-full justify-start"
-											href={newReminderHref}
-										>
-											<Bell class="mr-2 h-4 w-4" aria-hidden="true" />
-											New reminder
-										</Button>
-									{/if}
-									{#if offersShare}
-										<Button
-											variant="ghost"
-											class="h-10 w-full justify-start"
-											onclick={() => {
-												moreMenuOpen = false;
-												openShare();
-											}}
-										>
-											<Users class="mr-2 h-4 w-4" aria-hidden="true" />
-											Share
-										</Button>
-									{/if}
-									{#if offersArchive}
-										<Button
-											variant="ghost"
-											class="h-10 w-full justify-start"
-											onclick={() => {
-												moreMenuOpen = false;
-												openArchive();
-											}}
-										>
-											<Archive class="mr-2 h-4 w-4" aria-hidden="true" />
-											Archive
-										</Button>
-									{/if}
-								</VehicleActionsMenu>
-							{:catch}{/await}
-						{/if}
-					</div>
-				{/if}
-				{#if showAddExpenseAction}
-					<Button
-						size="lg"
-						class="max-sm:w-10 max-sm:has-[>svg]:px-0 lg:hidden"
-						href={addExpenseHref}
-						aria-label="Add expense"
-					>
-						<Plus class="h-4 w-4 sm:mr-2" aria-hidden="true" />
-						<span class="hidden sm:inline">Add expense</span>
-					</Button>
-				{/if}
-			</div>
-		</div>
+		<VehicleTopBar
+			{vehicle}
+			{vehicleId}
+			displayName={vehicleDisplayName}
+			coverPhotoUrl={photos.coverPhotoUrl}
+			odometer={vehicleStatsData ? currentOdometer : null}
+			odometerLoading={isLoadingVehicleStats && vehicleStatsData === null}
+			{distanceUnit}
+			{canEditVehicle}
+			{offersShare}
+			{canAddReminder}
+			{offersArchive}
+			{savedOnly}
+			{showAddExpenseAction}
+			{addExpenseHref}
+			onShare={openShare}
+			onArchive={openArchive}
+		/>
 		{#if managesSharing && !savedOnly && hasOpenedShare}
 			{#await shareDialog.promise then { default: ShareVehicleDialog }}
 				<ShareVehicleDialog
@@ -838,36 +605,13 @@
 		{/if}
 
 		{#if vehicle.archivedAt}
-			<Alert
-				role="note"
-				id={ARCHIVED_NOTICE_ID}
-				tabindex={-1}
-				class="outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
-				data-testid="vehicle-archived-notice"
-			>
-				<Archive class="h-4 w-4" />
-				<AlertTitle>Archived on {formatDate(vehicle.archivedAt)}</AlertTitle>
-				<AlertDescription class="space-y-3">
-					<p>{archivedSummary}</p>
-					{#if vehicle.archiveNote}
-						<p class="whitespace-pre-line">{vehicle.archiveNote}</p>
-					{/if}
-					{#if canArchive}
-						<Button
-							variant="outline"
-							size="sm"
-							class="h-10"
-							onclick={unarchive}
-							disabled={isUnarchiving}
-						>
-							{#if isUnarchiving}
-								<LoaderCircle class="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-							{/if}
-							Unarchive
-						</Button>
-					{/if}
-				</AlertDescription>
-			</Alert>
+			<VehicleArchivedNotice
+				{vehicle}
+				archivedAt={vehicle.archivedAt}
+				{vehicleDisplayName}
+				{canArchive}
+				reload={loadVehicle}
+			/>
 		{/if}
 
 		{#if cachedSince !== null}
@@ -970,84 +714,22 @@
 					{/if}
 				</TabsContent>
 
-				<TabsContent value="odometer" class="space-y-6">
-					{#if visitedTabs['odometer']}
-						{#await loadOdometerTab()}
-							{@render tabLoading()}
-						{:then { default: OdometerTab }}
-							<OdometerTab
-								{vehicleId}
-								canWrite={canLogMileage}
-								unitPreferences={vehicle?.unitPreferences}
-							/>
-						{:catch}
-							{@render tabLoadError()}
-						{/await}
-					{/if}
-				</TabsContent>
-
-				<TabsContent value="insurance" class="space-y-6">
-					{#if visitedTabs['insurance']}
-						{#await loadInsuranceTab()}
-							{@render tabLoading()}
-						{:then { default: InsuranceTab }}
-							<InsuranceTab {vehicleId} readOnly={!isOwner} currency={vehicle.ownerCurrency} />
-						{:catch}
-							{@render tabLoadError()}
-						{/await}
-					{/if}
-				</TabsContent>
-
-				<TabsContent value="trips" class="space-y-6">
-					{#if visitedTabs['trips']}
-						{#await loadTripsTab()}
-							{@render tabLoading()}
-						{:then { default: VehicleTripsTab }}
-							<VehicleTripsTab {vehicleId} {distanceUnit} />
-						{:catch}
-							{@render tabLoadError()}
-						{/await}
-					{/if}
-				</TabsContent>
-
-				<TabsContent value="people" class="space-y-6">
-					{#if visitedTabs['people']}
-						{#await loadPeopleTab()}
-							{@render tabLoading()}
-						{:then { default: PeopleTab }}
-							<PeopleTab
-								{vehicleId}
-								vehicleName={vehicleDisplayName}
-								sharedAccess={vehicle.sharedAccess}
-								{managesSharing}
-								seesFinancials={seesFinancials(vehicle)}
-								onShare={openShare}
-								{shareOpen}
-								onLeft={() => goto(resolve(routes.vehicles))}
-							/>
-						{:catch}
-							{@render tabLoadError()}
-						{/await}
-					{/if}
-				</TabsContent>
-
-				<TabsContent value="loan" class="space-y-4 sm:space-y-6">
-					{#if visitedTabs['loan']}
-						{#await loadFinanceTab()}
-							{@render tabLoading()}
-						{:then { default: FinanceTab }}
-							<FinanceTab
-								{vehicle}
-								{vehicleId}
-								isOwner={canOnVehicle(vehicle, 'vehicle.financing.write')}
-								{vehicleStatsData}
-								{onVehicleUpdated}
-							/>
-						{:catch}
-							{@render tabLoadError()}
-						{/await}
-					{/if}
-				</TabsContent>
+				<VehicleMoreTabs
+					{visitedTabs}
+					{vehicle}
+					{vehicleId}
+					{vehicleDisplayName}
+					{isOwner}
+					{canLogMileage}
+					{managesSharing}
+					{distanceUnit}
+					{shareOpen}
+					{vehicleStatsData}
+					onShare={openShare}
+					{onVehicleUpdated}
+					loading={tabLoading}
+					loadError={tabLoadError}
+				/>
 			</Tabs>
 		{/if}
 

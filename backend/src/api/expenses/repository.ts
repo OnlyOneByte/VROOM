@@ -16,13 +16,13 @@ import {
   type SQLWrapper,
   sql,
 } from 'drizzle-orm';
-import { inAsyncTransaction } from '../../db/async-sqlite';
 import {
   aliasedColumns,
   classifyDbError,
   countNum,
   decodeAliased,
   formatYearMonth,
+  insertSelect,
   insertSelectFields,
   jsonArraySome,
   rawAll,
@@ -32,9 +32,16 @@ import {
   writerLock,
 } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { ownerCurrency as currencyOfOwner, lockVehicles } from '../../db/row-locks';
+import { inAsyncTransaction } from '../../db/handle';
+import {
+  carChangedHands,
+  ownerCurrency as currencyOfOwner,
+  lockVehicles,
+  ownsCar,
+  ownsCars,
+} from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import { expenses, odometerEntries, photos, users, vehicles } from '../../db/schema';
+import { expenses, odometerEntries, photos, users } from '../../db/schema';
 import {
   ConflictError,
   DatabaseError,
@@ -51,6 +58,7 @@ import { BaseRepository } from '../../utils/repository';
 import { zonedDayWindow, zonedMidnight } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { WithStoredLocation } from '../location/point';
+import { searchCondition } from './expense-search';
 import { expenseSplitService } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import {
@@ -285,73 +293,6 @@ function buildExpenseConditions(filters: ExpenseFilters): SQL[] {
   if (filters.hideFinancials) conditions.push(hiddenFinancialsScope());
 
   return conditions;
-}
-
-const CURRENCY_AROUND = /^\p{Sc}?\s*(.*?)\s*\p{Sc}?$/u;
-const DECIMAL_TAIL = /^(.*\d)[.,](\d{1,2})$/;
-const GROUPED_WHOLE = /^\d{1,3}(?<sep>[.,\s])\d{3}(?:\k<sep>\d{3})*$/;
-
-function parseWhole(digits: string, decimalMark?: string): number | null {
-  if (/^\d+$/.test(digits)) return Number(digits);
-  const grouped = GROUPED_WHOLE.exec(digits);
-  if (!grouped || grouped.groups?.sep === decimalMark) return null;
-  return Number(digits.replace(/\D/g, ''));
-}
-
-export function parseAmountTerm(term: string): { whole: number; cents?: number } | null {
-  const core = CURRENCY_AROUND.exec(term)?.[1] ?? '';
-  const decimal = DECIMAL_TAIL.exec(core);
-  if (decimal) {
-    const whole = parseWhole(decimal[1] ?? '', core.charAt(decimal[1]?.length ?? 0));
-    if (whole !== null) return { whole, cents: Number((decimal[2] ?? '').padEnd(2, '0')) };
-  }
-  const whole = parseWhole(core);
-  return whole === null ? null : { whole };
-}
-
-const THOUSANDTHS_TAIL = /^(.*\d)[.,](\d{3})$/;
-const THOUSANDTHS_SCALE = 1000;
-
-function thousandthsCondition(term: string, scale: number): SQL | undefined {
-  if (scale !== THOUSANDTHS_SCALE) return undefined;
-  const core = CURRENCY_AROUND.exec(term)?.[1] ?? '';
-  const tail = THOUSANDTHS_TAIL.exec(core);
-  if (!tail) return undefined;
-  const whole = parseWhole(tail[1] ?? '', core.charAt(tail[1]?.length ?? 0));
-  if (whole === null) return undefined;
-  return eq(expenses.expenseAmount, whole * scale + Number(tail[2]));
-}
-
-function parsedAmountCondition(term: string, scale: number): SQL | undefined {
-  const amount = parseAmountTerm(term);
-  if (!amount) return undefined;
-  const whole = amount.whole * scale;
-  if (amount.cents === undefined) {
-    return sql`(${expenses.expenseAmount} >= ${whole} AND ${expenses.expenseAmount} < ${whole + scale})`;
-  }
-  const minor = (amount.cents * scale) / 100;
-  return Number.isInteger(minor) ? eq(expenses.expenseAmount, whole + minor) : undefined;
-}
-
-function amountCondition(term: string, scale: number): SQL | undefined {
-  const parsed = parsedAmountCondition(term, scale);
-  const thousandths = thousandthsCondition(term, scale);
-  if (parsed && thousandths) return sql`(${parsed} OR ${thousandths})`;
-  return parsed ?? thousandths;
-}
-
-function searchCondition(search: string, scale: number): SQL {
-  const escaped = search.toLowerCase().replace(/[\\%_]/g, (ch) => `\\${ch}`);
-  const pattern = `%${escaped}%`;
-  const like = (column: SQL) => sql`lower(${column}) LIKE ${pattern} ESCAPE '\\'`;
-  const amount = amountCondition(search, scale);
-  return sql`(${like(sql`${expenses.description}`)}
-    OR ${like(sql`${expenses.category}`)}
-    OR ${like(sql`${expenses.location}`)}
-    OR ${jsonArraySome(expenses.tags, like)}
-    OR EXISTS (SELECT 1 FROM ${vehicles} WHERE ${vehicles.id} = ${expenses.vehicleId}
-      AND (${like(sql`${vehicles.nickname}`)} OR ${like(sql`${vehicles.make}`)} OR ${like(sql`${vehicles.model}`)}))
-    ${amount ? sql`OR ${amount}` : sql``})`;
 }
 
 export type { PaginatedResult } from '../../utils/pagination';
@@ -701,6 +642,24 @@ async function insertImportBatch(
   return inserted.length;
 }
 
+function splitCars(config: SplitConfig): string[] {
+  return config.method === 'even'
+    ? config.vehicleIds
+    : config.allocations.map((allocation) => allocation.vehicleId);
+}
+
+function stillOwnedBy(ownerId: string, vehicleId: string | undefined): SQL | undefined {
+  return and(eq(expenses.userId, ownerId), ownsCar(vehicleId ?? expenses.vehicleId, ownerId));
+}
+
+function refusedEdit(now: { updatedAt: Date | null } | undefined, expected?: Date): Error {
+  if (!now) return new NotFoundError('Resource');
+  if (expected && now.updatedAt?.getTime() !== expected.getTime()) {
+    return new ExpenseChangedError(now.updatedAt);
+  }
+  return carChangedHands();
+}
+
 export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   constructor(db: AppDb) {
     super(db, expenses);
@@ -813,14 +772,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<Expense> {
     const create = async () => {
       await assertOdometerInOrder(this.db, odometer);
-      const [created] = await this.db
-        .insert(expenses)
-        .values(data)
-        .onConflictDoNothing()
-        .returning();
-      if (created) return created;
+      const [created] = await rawAll<Record<string, unknown>>(
+        this.db,
+        sql`${insertSelect(expenses, data, sql`where ${ownsCar(data.vehicleId, data.userId)}`)} on conflict do nothing returning ${aliasedColumns(expenses, 'e')}`
+      );
+      if (created) return decodeAliased<Expense>(expenses, created, 'e');
       const existing = data.clientId && (await this.findByClientId(data.clientId, data.userId));
-      if (!existing) throw new Error('Expense insert returned no row');
+      if (!existing) throw carChangedHands();
       return replayFor(existing, data.vehicleId);
     };
     return inAsyncTransaction() ? create() : this.db.transaction(create);
@@ -839,7 +797,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
           qb
             .select(insertSelectFields(expenses, data))
             .from(users)
-            .where(and(eq(users.id, data.userId), sql`${ownerCurrency} = ${currency}`)) as never
+            .where(
+              and(
+                eq(users.id, data.userId),
+                sql`${ownerCurrency} = ${currency}`,
+                ownsCar(data.vehicleId, data.userId)
+              )
+            ) as never
       )
       .onConflictDoNothing()
       .returning();
@@ -849,7 +813,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   async updateIfUnchanged(
     id: string,
     data: Partial<WithStoredLocation<NewExpense>>,
-    seen: { updatedAt: Date | null; currency: string; fallbackCurrency: string }
+    seen: { updatedAt: Date | null; ownerId: string; currency: string; fallbackCurrency: string }
   ): Promise<Expense | null> {
     const ownerCurrency = currencyOfOwner(expenses.userId, seen.fallbackCurrency);
     const [updated] = await this.db
@@ -860,7 +824,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
           eq(expenses.id, id),
           seen.updatedAt ? eq(expenses.updatedAt, seen.updatedAt) : isNull(expenses.updatedAt),
           isNull(expenses.groupId),
-          sql`${ownerCurrency} = ${seen.currency}`
+          sql`${ownerCurrency} = ${seen.currency}`,
+          stillOwnedBy(seen.ownerId, data.vehicleId)
         )
       )
       .returning();
@@ -871,7 +836,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     id: string,
     data: Partial<WithStoredLocation<NewExpense>>,
     odometer: OdometerCheck | null = null,
-    expectedUpdatedAt?: Date
+    expectedUpdatedAt?: Date,
+    ownerId?: string
   ): Promise<Expense> {
     return this.db.transaction(async (tx) => {
       const storedVersion = async () => {
@@ -903,15 +869,12 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         .where(
           and(
             eq(expenses.id, id),
-            expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined
+            expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined,
+            ownerId ? stillOwnedBy(ownerId, data.vehicleId) : undefined
           )
         )
         .returning();
-      if (!updated) {
-        const now = await storedVersion();
-        if (!now) throw new NotFoundError('Resource');
-        throw new ExpenseChangedError(now.updatedAt);
-      }
+      if (!updated) throw refusedEdit(await storedVersion(), expectedUpdatedAt);
       return updated;
     });
   }
@@ -1212,7 +1175,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         });
       });
     } catch (error) {
-      if (error instanceof NotFoundError) throw error;
+      if (error instanceof NotFoundError || error instanceof ConflictError) throw error;
       logger.error('Failed to create split expense', {
         ownerId,
         error: error instanceof Error ? error.message : String(error),
@@ -1244,7 +1207,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     });
     if (rows.length === 0) return null;
     const ownerCurrency = currencyOfOwner(users.id, fallbackCurrency);
-    const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`)}`;
+    const cars = rows.map((row) => row.vehicleId);
+    const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`, ownsCars(cars, owner.ownerId))}`;
     const columns = sql.join(
       Object.values(getTableColumns(expenses)).map((column) => sql.identifier(column.name)),
       sql`, `
@@ -1320,16 +1284,19 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<Expense[]> {
     try {
       return await this.db.transaction(async (tx) => {
-        const [firstOld, ...restOld] = await tx
-          .select()
+        const owned = ownsCars(splitCars(data.splitConfig), userId);
+        const rows = await tx
+          .select({ leg: expenses, owned: sql<number>`case when ${owned} then 1 else 0 end` })
           .from(expenses)
           .where(this.groupOwnedBy(groupId, userId))
           .orderBy(asc(expenses.createdAt), asc(expenses.id));
+        const [firstOld, ...restOld] = rows.map((row) => row.leg);
         if (!firstOld) {
           throw new NotFoundError('Split expense');
         }
         const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
         assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
+        if (Number(rows[0]?.owned) !== 1) throw carChangedHands();
 
         const totalAmount =
           data.splitConfig.method === 'absolute'
@@ -1347,7 +1314,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         });
       });
     } catch (error) {
-      if (error instanceof NotFoundError || error instanceof ExpenseChangedError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ExpenseChangedError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to update split expense', {
         groupId,
         error: error instanceof Error ? error.message : String(error),
