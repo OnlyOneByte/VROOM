@@ -89,8 +89,9 @@ schema directly and will offer to drop columns.
 Each database is a descriptor in `DATABASES` (`src/db/dialect/registry.ts`): how its URL is
 read, its SQL helpers, its upkeep queries, its error codes and its capability flags. Startup,
 the health check and WAL checkpoints go through it. Code outside `src/db/` branches on
-`dbCapabilities()`, never on the dialect name, and a ratchet in `db-handle-imports.test.ts`
-holds that line. The registry also backs the hidden `database` provider kind, and the
+`dbCapabilities()` rather than the dialect name. A ratchet in `db-handle-imports.test.ts`
+tolerates the five files that still name it (the Lucia adapter choice and four JSON SQL sites
+waiting on #3297), and it allows no new ones. The registry also backs the hidden `database` provider kind, and the
 database contract kit runs on SQLite and Postgres alike. [Adding a database](conventions/AddingADatabase.md)
 lists what a third one needs.
 

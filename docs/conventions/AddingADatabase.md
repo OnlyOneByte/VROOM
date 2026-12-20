@@ -2,9 +2,10 @@
 
 VROOM runs on SQLite by default, or on Postgres when `DATABASE_URL` is a `postgres://` URL.
 Each database is one entry in `DATABASES` (`backend/src/db/dialect/registry.ts`). Code outside
-`backend/src/db/` never asks which database is running. It asks what the database can do,
-through `dbCapabilities()` and `ACTIVE_DATABASE` in `backend/src/db/dialect/active.ts`, and it
-writes SQL through the helpers in `backend/src/db/dialect/`.
+`backend/src/db/` asks what the database can do, through `dbCapabilities()` and
+`ACTIVE_DATABASE` in `backend/src/db/dialect/active.ts`, and writes SQL through the helpers in
+`backend/src/db/dialect/`. Five files outside `db/` still ask which database is running. The
+ratchet tolerates them, and row 10 of the checklist lists them.
 
 A third database is a bounded job, not a free one. Drizzle has no query builder that works on
 every database, so the repositories are written against one builder type and each database
@@ -20,14 +21,15 @@ the contract kit and the Postgres-style CI lane, not from the type checker.
 | 2 | `db/dialect/registry.ts` | A `DATABASES` entry: `label`, `description`, `urlHint`, `schemes`, `target`, `describe`, `sql`, `upkeep`, `errorCodes` and `capabilities`. Setting every capability flag is covered [below](#capability-flags). |
 | 3 | `db/dialect/sql.ts` | A `DialectSql` implementation: dates in UTC, JSON arrays, typed parameters, JSON merge patch, adding missing JSON entries, and `writerLock` (return `null` if the database needs none). |
 | 4 | `db/<name>/schema.ts` | The table twins, built from `db/sqlite/schema.ts` the way `db/pg/schema.ts` builds the Postgres ones. |
-| 5 | `drizzle-<name>/` and `drizzle.<name>.config.ts` | A migration folder and its drizzle config, next to `drizzle/` and `drizzle-pg/`. |
+| 5 | `drizzle-<name>/`, `drizzle.<name>.config.ts`, `package.json` | A migration folder and its drizzle config, next to `drizzle/` and `drizzle-pg/`, and a `db:generate:<name>` script like `db:generate:pg`. `test-helpers/migration-guard.ts` checks only `drizzle/` and `drizzle-pg/`, so teach it the new folder too. |
 | 6 | `db/async-<name>.ts` | A connection adapter with the same transaction contract as `db/async-postgres.ts`: `mode: 'read' \| 'write'`, nested transactions as savepoints, raw `BEGIN`/`COMMIT` refused, and late queries refused and reported. |
-| 7 | `db/boot.ts` | A `STARTUP` entry: `start` (open, migrate, finish setup) and `healthy`. The type requires one per database. |
-| 8 | `db/` dialect branches | Each of these picks between SQLite and Postgres today, and a third database would silently get SQLite's branch. Give it its own: `schema.ts` (which table twins), `dialect/index.ts` (`rawAll`, `typed`, column defaults, `refreshPlannerStats`), `connection.ts` (the SQLite handle guard) and `app-context.ts` (`createPostgresAppContext`). |
-| 9 | Ratchet-tolerated sites | `api/auth/lucia.ts` picks the Lucia adapter and session table. The JSON aggregation in `reminders/repository.ts`, `sync/status-read.ts` and `transfers/accept-records.ts`, and the JSON equality in `reminders/claim-expectation.ts`, test for Postgres. Each needs the new database's form until the JSON helpers in #3297 replace them. |
-| 10 | `test-helpers/provider-contracts/database-subjects.ts` | A contract subject that opens a fresh, migrated database. `DATABASE_SUBJECTS` is typed per database, so type-checking fails until it exists. |
-| 11 | CI | A lane like Backend Tests (Postgres), running `test-helpers/postgres-suites.txt` against the new database. |
-| 12 | Docs | `docs/deployment.md` (the `DATABASE_URL` form and an example compose file), `architecture.md` and the README. |
+| 7 | `db/boot.ts` | A `STARTUP` entry: `start` (open, migrate, finish setup) and `healthy`. The type requires one per database. `start` gets a Postgres driver factory today, so the new database needs its own way for tests to inject a driver. |
+| 8 | `db/` dialect branches | Each of these picks between SQLite and Postgres today. Give the new database its own branch: `schema.ts` (which table twins) and `dialect/index.ts` (`rawAll`, `typed`, column defaults, `refreshPlannerStats`), where it would otherwise get SQLite's branch. `connection.ts` refuses the SQLite handle with a message that names Postgres. `app-context.ts` needs a sibling of `createPostgresAppContext`. |
+| 9 | `db/dialect/index.ts` error codes | `codeOf()` accepts only `SQLITE_*` codes and five-character SQLSTATEs, and `looksLikeDriverError()` knows only `SQLITE_` and `ERR_POSTGRES`. A driver with other codes, such as MySQL's `ER_DUP_ENTRY` (errno 1062), needs both taught to read them. Otherwise `classifyDbError` returns null and a constraint violation becomes a 500, whatever `errorCodes` says. |
+| 10 | Ratchet-tolerated sites | `api/auth/lucia.ts` picks the Lucia adapter and session table, and its `sessionFromRow` call fails type-checking until the new name is handled. The JSON aggregation in `reminders/repository.ts`, `sync/status-read.ts` and `transfers/accept-records.ts`, and the JSON equality in `reminders/claim-expectation.ts`, test for Postgres. Each needs the new database's form until the JSON helpers in #3297 replace them. |
+| 11 | `test-helpers/provider-contracts/database-subjects.ts` | A contract subject that opens a fresh, migrated database. `DATABASE_SUBJECTS` is typed per database, so type-checking fails until it exists. |
+| 12 | Test harness and CI | The Postgres lane hangs on `TEST_DB=postgres`: `test-helpers/preload.ts` picks the test `DATABASE_URL` from it, and `ON_POSTGRES` in `test-helpers/http-client.ts` and `test-helpers/test-db.ts` picks the test database and its migrations. Add a `TEST_DB` value for the new database there, a script like `test:postgres-suites`, and a CI lane like Backend Tests (Postgres) that runs `test-helpers/postgres-suites.txt` against it. |
+| 13 | Docs | `docs/deployment.md` (the `DATABASE_URL` form and an example compose file), `architecture.md` and the README. |
 
 The hidden `database` provider descriptors (`api/providers/domains/database/registry.ts`)
 and `DIALECT_SQL` are built from `DATABASES`, so they need no edit.
@@ -62,7 +64,7 @@ each one against behaviour where it can.
 sends `label.toLowerCase()` as `database`. The frontend types that field as
 `'sqlite' | 'postgres'` (`frontend/src/lib/services/admin-api.ts`). Renaming an existing label
 breaks that value without a type error. `api/admin/__tests__/admin-health.test.ts` catches it. When you add a
-database, add its lowercase label to that frontend type.
+database, add its lowercase label to that frontend type and to the list in that test.
 
 ## Rules outside `db/`
 
