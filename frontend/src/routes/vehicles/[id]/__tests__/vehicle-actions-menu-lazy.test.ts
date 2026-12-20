@@ -3,11 +3,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 
-const PAGE = join(dirname(fileURLToPath(import.meta.url)), '..', '+page.svelte');
+const HERE = dirname(fileURLToPath(import.meta.url));
 
 describe("the vehicle page's More actions menu loads on first use", () => {
 	test('the page imports no popover code up front', () => {
-		const source = readFileSync(PAGE, 'utf8');
+		const source = ['+page.svelte', 'VehicleTopBar.svelte']
+			.map(file => readFileSync(join(HERE, '..', file), 'utf8'))
+			.join('\n');
 		const staticImports = [
 			...source.matchAll(/^\s*import\s+(?!type\s)[^;]*?from\s+['"]([^'"]+)['"]/gm)
 		].map(match => match[1] ?? '');

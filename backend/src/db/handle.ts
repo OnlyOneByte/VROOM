@@ -1,5 +1,12 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { AsyncAppDatabase, AsyncHandle, AsyncTransaction } from './async-sqlite';
+
+export const insideAny = new AsyncLocalStorage<boolean>();
+
+export function inAsyncTransaction(): boolean {
+  return insideAny.getStore() === true;
+}
 
 export type TxMode = 'read' | 'write';
 

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { NewExpense } from '../../../db/schema';
 import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
+import { parseAmountTerm } from '../expense-search';
 import { ExpenseRepository } from '../repository';
-import { parseAmountTerm } from '../search-condition';
 
 let testDb: TestDatabase;
 let repo: ExpenseRepository;

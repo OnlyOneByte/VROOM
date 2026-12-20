@@ -5,7 +5,8 @@ import {
   takeTransactionViolations,
 } from '../../test-helpers/transaction-guard';
 import { outboundResolver } from '../../utils/outbound-url';
-import { inAsyncTransaction, openAsyncDatabase } from '../async-sqlite';
+import { openAsyncDatabase } from '../async-sqlite';
+import { inAsyncTransaction } from '../handle';
 
 function setup() {
   return openAsyncDatabase(new Database(':memory:'));

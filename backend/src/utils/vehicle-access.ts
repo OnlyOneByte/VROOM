@@ -1,10 +1,10 @@
 import { and, eq, inArray, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { appContext } from '../app-context';
-import { inAsyncTransaction } from '../db/async-sqlite';
 import { rawAll, sqlFalse } from '../db/dialect';
 import { ACTIVE_DIALECT } from '../db/dialect/active';
 import type { AppHandle } from '../db/handle';
+import { inAsyncTransaction } from '../db/handle';
 import { expenses, users, vehicleShares, vehicles } from '../db/schema';
 import { NotFoundError, ValidationError } from '../errors';
 import {

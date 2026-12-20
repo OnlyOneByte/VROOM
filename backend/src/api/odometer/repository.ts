@@ -24,14 +24,14 @@ import {
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { vehicleLocks, writeUnderLocks } from '../../db/row-locks';
+import { carChangedHands, ownsCar, vehicleLocks, writeUnderLocks } from '../../db/row-locks';
 import type { NewOdometerEntry, OdometerEntry, Vehicle } from '../../db/schema';
 import { odometerEntries, vehicles } from '../../db/schema';
 import { DatabaseError, NotFoundError, OdometerChangedError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
-import { belowInitialMileage, clearlyInOrder } from '../expenses/repository';
+import { belowInitialMileage, clearlyInOrder } from '../expenses/odometer-order';
 import { nextUpdatedAt } from '../expenses/updated-at';
 import type { OdometerCheck } from '../expenses/validation';
 import type { WithStoredLocation } from '../location/point';
@@ -90,14 +90,13 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
   ): Promise<OdometerEntry> {
     return this.db.transaction(async (tx) => {
       await check(tx);
-      const [created] = await tx
-        .insert(odometerEntries)
-        .values(data)
-        .onConflictDoNothing()
-        .returning();
-      if (created) return created;
+      const [created] = await rawAll<Record<string, unknown>>(
+        tx,
+        sql`${insertSelect(odometerEntries, data, sql`where ${ownsCar(data.vehicleId, data.userId)}`)} on conflict do nothing returning ${aliasedColumns(odometerEntries, 'o')}`
+      );
+      if (created) return decodeAliased<OdometerEntry>(odometerEntries, created, 'o');
       const existing = data.clientId && (await this.findReplay(data.clientId, data.userId));
-      if (!existing) throw new Error('Odometer insert returned no row');
+      if (!existing) throw carChangedHands();
       return existing;
     });
   }
@@ -116,7 +115,11 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     check: OdometerCheck
   ): Promise<OdometerEntry | null> {
     if (belowInitialMileage(check)) return null;
-    const inOrder = and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check));
+    const inOrder = and(
+      eq(vehicles.id, data.vehicleId),
+      eq(vehicles.userId, data.userId),
+      clearlyInOrder(check)
+    );
     if (ACTIVE_DIALECT === 'pg') {
       const [row] = await writeUnderLocks<Record<string, unknown>>(
         this.db,

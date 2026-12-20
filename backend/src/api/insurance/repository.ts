@@ -1,9 +1,9 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
-import { insertionOrder, rawAll } from '../../db/dialect';
+import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { rowLock } from '../../db/row-locks';
+import { carChangedHands, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -13,71 +13,23 @@ import {
   nextInsuranceTermVehiclePosition,
   vehicles,
 } from '../../db/schema';
-import { DatabaseError, NotFoundError, ValidationError } from '../../errors';
+import { ConflictError, DatabaseError, NotFoundError, ValidationError } from '../../errors';
 import { termBillingMonths } from '../../utils/calculations';
 import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { ARCHIVED_CAR_MESSAGE, requireVehiclesOwner } from '../../utils/vehicle-access';
+import { ownsCoveredCars } from './owner-scope';
+import type {
+  CreatePolicyData,
+  CreateTermInput,
+  InsurancePolicyWithVehicles,
+  PolicyCoverage,
+  TermCoverageRow,
+  UpdatePolicyData,
+  UpdateTermInput,
+} from './policy-types';
 
-interface CreateTermInput {
-  startDate: Date;
-  endDate: Date;
-  policyNumber?: string;
-  coverageDescription?: string;
-  deductibleAmount?: number;
-  coverageLimit?: number;
-  agentName?: string;
-  agentPhone?: string;
-  agentEmail?: string;
-  totalCost?: number;
-  monthlyCost?: number;
-  premiumFrequency?: string;
-  paymentAmount?: number;
-  vehicleCoverage: { vehicleIds: string[] };
-}
-
-interface UpdateTermInput {
-  startDate?: Date;
-  endDate?: Date;
-  policyNumber?: string | null;
-  coverageDescription?: string | null;
-  deductibleAmount?: number | null;
-  coverageLimit?: number | null;
-  agentName?: string | null;
-  agentPhone?: string | null;
-  agentEmail?: string | null;
-  totalCost?: number | null;
-  monthlyCost?: number | null;
-  premiumFrequency?: string | null;
-  paymentAmount?: number | null;
-  vehicleCoverage?: { vehicleIds: string[] };
-}
-
-interface CreatePolicyData {
-  company: string;
-  terms: CreateTermInput[];
-  notes?: string;
-  isActive?: boolean;
-}
-
-interface UpdatePolicyData {
-  company?: string;
-  notes?: string | null;
-  isActive?: boolean;
-}
-
-export interface TermCoverageRow {
-  termId: string;
-  vehicleId: string;
-}
-
-type PolicyCoverage = {
-  terms: InsuranceTerm[];
-  termVehicleCoverage: TermCoverageRow[];
-  vehicleIds: string[];
-};
-
-type InsurancePolicyWithVehicles = InsurancePolicy & PolicyCoverage;
+export type { TermCoverageRow } from './policy-types';
 
 // Owner-scoped lookups keep writes safe even if a caller skips the route ownership check.
 function ownedPolicy(policyId: string, userId: string) {
@@ -97,13 +49,16 @@ export class InsurancePolicyRepository {
 
   private async insertJunctionRows(
     tx: AppHandle,
-    termId: string,
+    term: { termId: string; ownerId: string },
     vehicleIds: string[]
   ): Promise<void> {
     for (const vehicleId of vehicleIds) {
-      await tx
-        .insert(insuranceTermVehicles)
-        .values({ termId, vehicleId, position: nextInsuranceTermVehiclePosition });
+      const row = { termId: term.termId, vehicleId, position: nextInsuranceTermVehiclePosition };
+      const linked = await rawAll(
+        tx,
+        sql`${insertSelect(insuranceTermVehicles, row, sql`where ${ownsCar(vehicleId, term.ownerId)}`)} returning 1`
+      );
+      if (linked.length === 0) throw carChangedHands();
     }
   }
 
@@ -273,7 +228,11 @@ export class InsurancePolicyRepository {
 
           insertedTerms.push(insertedTerm);
 
-          await this.insertJunctionRows(tx, termId, term.vehicleCoverage.vehicleIds);
+          await this.insertJunctionRows(
+            tx,
+            { termId, ownerId: userId },
+            term.vehicleCoverage.vehicleIds
+          );
           for (const vid of term.vehicleCoverage.vehicleIds) {
             termCoverage.push({ termId, vehicleId: vid });
           }
@@ -287,7 +246,13 @@ export class InsurancePolicyRepository {
         };
       });
     } catch (error) {
-      if (error instanceof NotFoundError || error instanceof ValidationError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ValidationError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to create insurance policy', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -460,7 +425,11 @@ export class InsurancePolicyRepository {
           updatedAt: now,
         });
 
-        await this.insertJunctionRows(tx, termId, term.vehicleCoverage.vehicleIds);
+        await this.insertJunctionRows(
+          tx,
+          { termId, ownerId: userId },
+          term.vehicleCoverage.vehicleIds
+        );
 
         await tx
           .update(insurancePolicies)
@@ -478,7 +447,13 @@ export class InsurancePolicyRepository {
 
       return { ...updatedPolicy[0], ...coverage, newTermId: termId };
     } catch (error) {
-      if (error instanceof NotFoundError || error instanceof ValidationError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ValidationError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to add term to insurance policy', {
         policyId,
         error: error instanceof Error ? error.message : String(error),
@@ -566,11 +541,29 @@ export class InsurancePolicyRepository {
         if (termFields.paymentAmount !== undefined)
           setFields.paymentAmount = termFields.paymentAmount;
 
-        await tx.update(insuranceTerms).set(setFields).where(eq(insuranceTerms.id, termId));
+        const covered = vehicleCoverage
+          ? ownsCars(vehicleCoverage.vehicleIds, userId)
+          : ownsCoveredCars(termId, userId);
+        const saved = await tx
+          .update(insuranceTerms)
+          .set(setFields)
+          .where(and(eq(insuranceTerms.id, termId), covered))
+          .returning({ id: insuranceTerms.id });
+        if (saved.length === 0) {
+          const [still] = await tx
+            .select({ id: insuranceTerms.id })
+            .from(insuranceTerms)
+            .where(eq(insuranceTerms.id, termId));
+          throw still ? carChangedHands() : new NotFoundError('Term');
+        }
 
         if (vehicleCoverage) {
           await tx.delete(insuranceTermVehicles).where(eq(insuranceTermVehicles.termId, termId));
-          await this.insertJunctionRows(tx, termId, vehicleCoverage.vehicleIds);
+          await this.insertJunctionRows(
+            tx,
+            { termId, ownerId: userId },
+            vehicleCoverage.vehicleIds
+          );
         }
 
         await tx
@@ -589,7 +582,13 @@ export class InsurancePolicyRepository {
 
       return { ...updatedPolicy[0], ...coverage };
     } catch (error) {
-      if (error instanceof NotFoundError || error instanceof ValidationError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ValidationError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to update term in insurance policy', {
         policyId,
         termId,

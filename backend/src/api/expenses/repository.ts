@@ -7,22 +7,19 @@ import {
   getTableColumns,
   gte,
   inArray,
-  isNotNull,
   isNull,
   lt,
   lte,
-  ne,
   type SQL,
-  type SQLWrapper,
   sql,
 } from 'drizzle-orm';
-import { inAsyncTransaction } from '../../db/async-sqlite';
 import {
   aliasedColumns,
   classifyDbError,
   countNum,
   decodeAliased,
   formatYearMonth,
+  insertSelect,
   insertSelectFields,
   jsonArraySome,
   rawAll,
@@ -32,34 +29,31 @@ import {
   writerLock,
 } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { ownerCurrency as currencyOfOwner, lockRows, lockVehicles } from '../../db/row-locks';
-import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import { expenses, odometerEntries, photos, users } from '../../db/schema';
+import { inAsyncTransaction } from '../../db/handle';
 import {
-  ConflictError,
-  DatabaseError,
-  ExpenseChangedError,
-  NotFoundError,
-  ValidationError,
-} from '../../errors';
+  carChangedHands,
+  ownerCurrency as currencyOfOwner,
+  lockRows,
+  ownsCar,
+  ownsCars,
+} from '../../db/row-locks';
+import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
+import { expenses, photos, users } from '../../db/schema';
+import { ConflictError, DatabaseError, ExpenseChangedError, NotFoundError } from '../../errors';
 import { zonedCalendar } from '../../utils/analytics-charts';
-import { getPeriodStartDate, maxOf, minOf } from '../../utils/calculations';
+import { getPeriodStartDate } from '../../utils/calculations';
 import { chunk, MAX_BIND_PARAMS, rowsPerInsert } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { clampPagination, type PaginatedResult } from '../../utils/pagination';
 import { BaseRepository } from '../../utils/repository';
-import { zonedDayWindow, zonedMidnight } from '../../utils/time-zone';
+import { zonedMidnight } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { WithStoredLocation } from '../location/point';
-import { searchCondition } from './search-condition';
+import { searchCondition } from './expense-search';
+import { assertOdometerInOrder } from './odometer-order';
 import { expenseSplitService } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
-import {
-  type OdometerCheck,
-  type OdometerNeighbours,
-  odometerOrderError,
-  type SplitConfig,
-} from './validation';
+import type { OdometerCheck, SplitConfig } from './validation';
 
 export interface ExpenseFilters {
   vehicleId?: string;
@@ -96,134 +90,6 @@ const EXPENSE_SORT_COLUMNS = {
 function assertNotChanged(stored: Date | null, expected: Date | undefined): void {
   if (expected && stored?.getTime() !== expected.getTime()) {
     throw new ExpenseChangedError(stored);
-  }
-}
-
-const NEIGHBOUR_SPAN_SECONDS = 72 * 60 * 60;
-
-interface ReadingSource {
-  table: typeof expenses | typeof odometerEntries;
-  at: SQLWrapper;
-  value: SQLWrapper;
-  base: SQL | undefined;
-}
-
-function readingSources(vehicleId: string, excludeId?: string): ReadingSource[] {
-  return [
-    {
-      table: expenses,
-      at: expenses.date,
-      value: expenses.mileage,
-      base: and(
-        eq(expenses.vehicleId, vehicleId),
-        isNotNull(expenses.mileage),
-        excludeId ? ne(expenses.id, excludeId) : undefined
-      ),
-    },
-    {
-      table: odometerEntries,
-      at: odometerEntries.recordedAt,
-      value: odometerEntries.odometer,
-      base: and(
-        eq(odometerEntries.vehicleId, vehicleId),
-        excludeId ? ne(odometerEntries.id, excludeId) : undefined
-      ),
-    },
-  ];
-}
-
-function readingsNear(source: ReadingSource, side: 'before' | 'after', edge: Date): SQL {
-  const { table, at, value, base } = source;
-  const onSide = side === 'before' ? lt(at as never, edge) : gte(at as never, edge);
-  const nearest = sql`(select ${sql.raw(side === 'before' ? 'max' : 'min')}(${at}) from ${table} where ${and(base, onSide)})`;
-  const within =
-    side === 'before'
-      ? sql`${at} >= ${nearest} - ${sql.raw(String(NEIGHBOUR_SPAN_SECONDS))}`
-      : sql`${at} < ${nearest} + ${sql.raw(String(NEIGHBOUR_SPAN_SECONDS))}`;
-  return sql`select ${sql.raw(`'${side}'`)} as side, ${at} as at, ${value} as value from ${table} where ${and(base, onSide, within)}`;
-}
-
-type NearbyReading = { side: 'before' | 'after'; at: number; value: number };
-
-function nearbyReadingsQuery(
-  check: Pick<OdometerCheck, 'vehicleId' | 'date' | 'timeZone' | 'excludeId'>
-): SQL {
-  const day = zonedDayWindow(check.date, check.timeZone);
-  const parts = readingSources(check.vehicleId, check.excludeId).flatMap((source) => [
-    readingsNear(source, 'before', day.dayStart),
-    readingsNear(source, 'after', day.nextDay),
-  ]);
-  return sql.join(parts, sql` union all `);
-}
-
-export function clearlyInOrder(check: OdometerCheck): SQL {
-  return sql`not exists (select 1 from (${nearbyReadingsQuery(check)}) nearby where (nearby.side = 'before' and nearby.value >= ${check.mileage}) or (nearby.side = 'after' and nearby.value <= ${check.mileage}))`;
-}
-
-export function belowInitialMileage(check: OdometerCheck): boolean {
-  return Boolean(check.initialMileage && check.mileage < check.initialMileage);
-}
-
-async function nearbyReadings(tx: AppHandle, check: OdometerCheck): Promise<NearbyReading[]> {
-  const rows = await rawAll<{ side: 'before' | 'after'; at: unknown; value: unknown }>(
-    tx,
-    nearbyReadingsQuery(check)
-  );
-  return rows.map((row) => ({
-    side: row.side,
-    at: Number(row.at) * 1000,
-    value: Number(row.value),
-  }));
-}
-
-async function odometerNeighbours(
-  tx: AppHandle,
-  check: OdometerCheck
-): Promise<OdometerNeighbours> {
-  const day = zonedDayWindow(check.date, check.timeZone);
-  const rows = await nearbyReadings(tx, check);
-  const earlier = rows.filter((row) => row.side === 'before');
-  const later = rows.filter((row) => row.side === 'after');
-  const earlierDay = earlier.length
-    ? zonedDayWindow(new Date(maxOf(earlier.map((row) => row.at))), check.timeZone)
-    : null;
-  const laterDay = later.length
-    ? zonedDayWindow(new Date(minOf(later.map((row) => row.at))), check.timeZone)
-    : null;
-  const inEarlierDay = earlier.filter(
-    (row) =>
-      earlierDay && row.at >= earlierDay.dayStart.getTime() && row.at < day.dayStart.getTime()
-  );
-  const inLaterDay = later.filter(
-    (row) => laterDay && row.at >= day.nextDay.getTime() && row.at < laterDay.nextDay.getTime()
-  );
-  return {
-    before: inEarlierDay.length ? maxOf(inEarlierDay.map((row) => row.value)) : null,
-    after: inLaterDay.length ? minOf(inLaterDay.map((row) => row.value)) : null,
-  };
-}
-
-export async function assertOdometerInOrder(
-  tx: AppHandle,
-  check: OdometerCheck | null
-): Promise<void> {
-  if (!check) return;
-  await lockVehicles(tx, [check.vehicleId]);
-  await assertOdometerInOrderLocked(tx, check);
-}
-
-export async function assertOdometerInOrderLocked(
-  tx: AppHandle,
-  check: OdometerCheck | null
-): Promise<void> {
-  if (!check) return;
-  const neighbours = await odometerNeighbours(tx, check);
-  const error = odometerOrderError(check.mileage, neighbours, check.initialMileage);
-  if (error) {
-    throw new ValidationError(error.message, {
-      messageCode: error.messageCode,
-      values: error.values,
-    });
   }
 }
 
@@ -635,6 +501,24 @@ async function insertImportBatch(
   return inserted.length;
 }
 
+function splitCars(config: SplitConfig): string[] {
+  return config.method === 'even'
+    ? config.vehicleIds
+    : config.allocations.map((allocation) => allocation.vehicleId);
+}
+
+function stillOwnedBy(ownerId: string, vehicleId: string | undefined): SQL | undefined {
+  return and(eq(expenses.userId, ownerId), ownsCar(vehicleId ?? expenses.vehicleId, ownerId));
+}
+
+function refusedEdit(now: { updatedAt: Date | null } | undefined, expected?: Date): Error {
+  if (!now) return new NotFoundError('Resource');
+  if (expected && now.updatedAt?.getTime() !== expected.getTime()) {
+    return new ExpenseChangedError(now.updatedAt);
+  }
+  return carChangedHands();
+}
+
 export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   constructor(db: AppDb) {
     super(db, expenses);
@@ -752,14 +636,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<Expense> {
     const create = async () => {
       await assertOdometerInOrder(this.db, odometer);
-      const [created] = await this.db
-        .insert(expenses)
-        .values(data)
-        .onConflictDoNothing()
-        .returning();
-      if (created) return created;
+      const [created] = await rawAll<Record<string, unknown>>(
+        this.db,
+        sql`${insertSelect(expenses, data, sql`where ${ownsCar(data.vehicleId, data.userId)}`)} on conflict do nothing returning ${aliasedColumns(expenses, 'e')}`
+      );
+      if (created) return decodeAliased<Expense>(expenses, created, 'e');
       const existing = data.clientId && (await this.findByClientId(data.clientId, data.userId));
-      if (!existing) throw new Error('Expense insert returned no row');
+      if (!existing) throw carChangedHands();
       return replayFor(existing, data.vehicleId);
     };
     return inAsyncTransaction() ? create() : this.db.transaction(create);
@@ -778,7 +661,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
           qb
             .select(insertSelectFields(expenses, data))
             .from(users)
-            .where(and(eq(users.id, data.userId), sql`${ownerCurrency} = ${currency}`)) as never
+            .where(
+              and(
+                eq(users.id, data.userId),
+                sql`${ownerCurrency} = ${currency}`,
+                ownsCar(data.vehicleId, data.userId)
+              )
+            ) as never
       )
       .onConflictDoNothing()
       .returning();
@@ -788,7 +677,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   async updateIfUnchanged(
     id: string,
     data: Partial<WithStoredLocation<NewExpense>>,
-    seen: { updatedAt: Date | null; currency: string; fallbackCurrency: string }
+    seen: { updatedAt: Date | null; ownerId: string; currency: string; fallbackCurrency: string }
   ): Promise<Expense | null> {
     const ownerCurrency = currencyOfOwner(expenses.userId, seen.fallbackCurrency);
     const [updated] = await this.db
@@ -799,7 +688,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
           eq(expenses.id, id),
           seen.updatedAt ? eq(expenses.updatedAt, seen.updatedAt) : isNull(expenses.updatedAt),
           isNull(expenses.groupId),
-          sql`${ownerCurrency} = ${seen.currency}`
+          sql`${ownerCurrency} = ${seen.currency}`,
+          stillOwnedBy(seen.ownerId, data.vehicleId)
         )
       )
       .returning();
@@ -810,7 +700,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     id: string,
     data: Partial<WithStoredLocation<NewExpense>>,
     odometer: OdometerCheck | null = null,
-    expectedUpdatedAt?: Date
+    expectedUpdatedAt?: Date,
+    ownerId?: string
   ): Promise<Expense> {
     return this.db.transaction(async (tx) => {
       const storedVersion = async () => {
@@ -842,15 +733,12 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         .where(
           and(
             eq(expenses.id, id),
-            expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined
+            expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined,
+            ownerId ? stillOwnedBy(ownerId, data.vehicleId) : undefined
           )
         )
         .returning();
-      if (!updated) {
-        const now = await storedVersion();
-        if (!now) throw new NotFoundError('Resource');
-        throw new ExpenseChangedError(now.updatedAt);
-      }
+      if (!updated) throw refusedEdit(await storedVersion(), expectedUpdatedAt);
       return updated;
     });
   }
@@ -1151,7 +1039,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         });
       });
     } catch (error) {
-      if (error instanceof NotFoundError) throw error;
+      if (error instanceof NotFoundError || error instanceof ConflictError) throw error;
       logger.error('Failed to create split expense', {
         ownerId,
         error: error instanceof Error ? error.message : String(error),
@@ -1183,7 +1071,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     });
     if (rows.length === 0) return null;
     const ownerCurrency = currencyOfOwner(users.id, fallbackCurrency);
-    const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`)}`;
+    const cars = rows.map((row) => row.vehicleId);
+    const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`, ownsCars(cars, owner.ownerId))}`;
     const columns = sql.join(
       Object.values(getTableColumns(expenses)).map((column) => sql.identifier(column.name)),
       sql`, `
@@ -1261,16 +1150,19 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     try {
       return await this.db.transaction(async (tx) => {
         await this.lockGroup(tx, groupId, userId);
-        const [firstOld, ...restOld] = await tx
-          .select()
+        const owned = ownsCars(splitCars(data.splitConfig), userId);
+        const rows = await tx
+          .select({ leg: expenses, owned: sql<number>`case when ${owned} then 1 else 0 end` })
           .from(expenses)
           .where(this.groupOwnedBy(groupId, userId))
           .orderBy(asc(expenses.createdAt), asc(expenses.id));
+        const [firstOld, ...restOld] = rows.map((row) => row.leg);
         if (!firstOld) {
           throw new NotFoundError('Split expense');
         }
         const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
         assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
+        if (Number(rows[0]?.owned) !== 1) throw carChangedHands();
 
         const totalAmount =
           data.splitConfig.method === 'absolute'
@@ -1288,7 +1180,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         });
       });
     } catch (error) {
-      if (error instanceof NotFoundError || error instanceof ExpenseChangedError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ExpenseChangedError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to update split expense', {
         groupId,
         error: error instanceof Error ? error.message : String(error),
