@@ -13,7 +13,8 @@ const SQLITE_HANDLE_TYPE =
 
 const TOLERATED = ['api/auth/lucia.ts'];
 
-const SQLITE_ADAPTER_IMPORT = /\bfrom\s+'(?:\.{1,2}\/)+(?:db\/)?async-sqlite'/;
+const SQLITE_ADAPTER_IMPORT =
+  /(?:\bfrom\s+|\bimport\s*\(\s*)(['"])(?:\.{1,2}\/)+(?:db\/)?async-sqlite(?:\.ts)?\1/;
 
 const ADAPTER_IMPORT_TOLERATED = [
   'api/auth/lucia.ts',
@@ -67,6 +68,10 @@ ratchet({
     expect(importsSqliteAdapter("import { openAsyncDatabase } from '../../db/async-sqlite';")).toBe(
       true
     );
+    expect(importsSqliteAdapter('import { openAsyncDatabase } from "../db/async-sqlite";')).toBe(
+      true
+    );
+    expect(importsSqliteAdapter("const m = await import('./async-sqlite.ts');")).toBe(true);
     expect(importsSqliteAdapter("import { inAsyncTransaction } from '../../db/handle';")).toBe(
       false
     );

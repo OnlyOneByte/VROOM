@@ -2,10 +2,16 @@ import { createId } from '@paralleldrive/cuid2';
 import { and, eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
-import { aliasedColumns, decodeAliased, insertSelect } from '../../db/dialect';
+import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { lockVehicles, vehicleLocks, writeUnderLocks } from '../../db/row-locks';
+import {
+  carChangedHands,
+  lockVehicles,
+  ownsCar,
+  vehicleLocks,
+  writeUnderLocks,
+} from '../../db/row-locks';
 import {
   type Trip,
   tripCheckins,
@@ -172,7 +178,7 @@ async function createTripInOneStatement(
   const insertTrip = insertSelect(
     trips,
     { ...tripValues(userId, data, createdBy, draft), id: tripId },
-    sql`from ${vehicles} where ${and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check), noOverlap, draftOpen)}`
+    sql`from ${vehicles} where ${and(eq(vehicles.id, data.vehicleId), eq(vehicles.userId, userId), clearlyInOrder(check), noOverlap, draftOpen)}`
   );
   const created = sql`${sql.identifier('created_trip')}`;
   const entry = repos().odometer.tripEntryStatements(
@@ -257,11 +263,16 @@ async function createTripInTransaction(
         .returning({ id: tripDrafts.id });
       if (ended.length === 0) throw new NotFoundError('Trip in progress');
     }
-    const [created] = await tx
-      .insert(trips)
-      .values({ ...tripValues(userId, data, createdBy, draft), ...(draft && { id: draft.id }) })
-      .returning();
-    if (!created) throw new Error('Trip insert returned no row');
+    const values = {
+      ...tripValues(userId, data, createdBy, draft),
+      ...(draft && { id: draft.id }),
+    };
+    const [row] = await rawAll<Record<string, unknown>>(
+      tx,
+      sql`${insertSelect(trips, values, sql`where ${ownsCar(data.vehicleId, userId)}`)} returning ${aliasedColumns(trips, 't')}`
+    );
+    if (!row) throw carChangedHands();
+    const created = decodeAliased<Trip>(trips, row, 't');
     await repos().odometer.createFromTrip(
       {
         tripId: created.id,
