@@ -228,6 +228,7 @@ async function refuseTakenName(
   name: string,
   exceptId?: string
 ): Promise<void> {
+  await lockKey(db, `role-name:${scope}:${ownerUserId ?? ''}:${name.toLowerCase()}`);
   const library =
     scope === 'vehicle' && ownerUserId
       ? or(eq(roles.builtIn, true), eq(roles.ownerUserId, ownerUserId))

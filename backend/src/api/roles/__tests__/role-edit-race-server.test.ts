@@ -93,5 +93,27 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      'two roles with one name made at once: one is made, the other is refused',
+      async () => {
+        const create = () =>
+          owner('POST', '/api/v1/roles', {
+            scope: 'vehicle',
+            name: 'Twin',
+            permissions: ['vehicle.trip.write'],
+          }).then((r) => r.status);
+        const statuses = await server.whileHolding(
+          'select 1 from users where id = ? for update',
+          ['role-owner'],
+          [create, create],
+          100
+        );
+        expect([...statuses].sort()).toEqual([201, 409]);
+        const rows = await server.query("select id from roles where lower(name) = 'twin'");
+        expect(rows.length).toBe(1);
+      },
+      TIMEOUT_MS
+    );
   }
 );
