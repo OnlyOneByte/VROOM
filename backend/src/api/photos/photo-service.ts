@@ -75,7 +75,7 @@ async function persistUploadedPhotoOrCleanup(
     });
     photoId = photo.id;
 
-    await repos().photoRefs.create({
+    await repos().photoRefs.createOnOwnedCar(meta, {
       photoId: photo.id,
       providerId,
       storageRef: storageRef.externalId,
@@ -413,8 +413,7 @@ export async function deletePhotoForEntity(
 
   const refs = await appContext().asyncDb.transaction(async () => {
     const photoRefs = await repos().photoRefs.findAllByPhotos([photoId]);
-    await repos().photoRefs.deleteByPhotos([photoId]);
-    await repos().photos.delete(photoId);
+    await repos().photos.deleteOwned(photo);
     if (photo.isCover) {
       const remaining = await repos().photos.findByEntity(entityType, entityId);
       if (remaining.length > 0) {
