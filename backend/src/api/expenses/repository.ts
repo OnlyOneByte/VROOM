@@ -943,15 +943,14 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     try {
       return await this.db.transaction(async (tx) => {
         const linked = await tx
-          .select({ id: expenses.id })
-          .from(expenses)
-          .where(this.sourceScope(sourceType, sourceId, userId));
+          .delete(expenses)
+          .where(this.sourceScope(sourceType, sourceId, userId))
+          .returning({ id: expenses.id });
         if (linked.length === 0) return 0;
         const linkedIds = linked.map((e) => e.id);
         await tx
           .delete(photos)
           .where(and(eq(photos.entityType, 'expense'), inArray(photos.entityId, linkedIds)));
-        await tx.delete(expenses).where(this.sourceScope(sourceType, sourceId, userId));
         return linked.length;
       });
     } catch (error) {

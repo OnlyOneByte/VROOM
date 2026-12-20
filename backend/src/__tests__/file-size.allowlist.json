@@ -10,7 +10,7 @@
   "backend/src/api/community/aggregator.ts": 561,
   "backend/src/api/community/collector.ts": 514,
   "backend/src/api/expenses/import-csv.ts": 527,
-  "backend/src/api/expenses/repository.ts": 1197,
+  "backend/src/api/expenses/repository.ts": 1196,
   "backend/src/api/expenses/routes.ts": 1361,
   "backend/src/api/insurance/repository.ts": 654,
   "backend/src/api/insurance/routes.ts": 570,
