@@ -35,7 +35,6 @@
 	import { buildDuplicateQuery } from './expense-form/expense-navigation';
 	import ExpenseFormHeader from './expense-form/ExpenseFormHeader.svelte';
 	import ExpenseFormSkeleton from './expense-form/ExpenseFormSkeleton.svelte';
-	import ExpenseEditActions from './expense-form/ExpenseEditActions.svelte';
 	import ExpenseEntryForm from './expense-form/ExpenseEntryForm.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import ExpenseFormSubtitle from './expense-form/ExpenseFormSubtitle.svelte';
@@ -83,6 +82,11 @@
 		"Couldn't open the delete confirmation"
 	);
 	let deleteDialogLoaded = $state(false);
+	const editActionsChunk = lazyChunk(
+		() => import('./expense-form/ExpenseEditActions.svelte'),
+		"Couldn't load duplicate and delete"
+	);
+	if (form.isEditMode) void editActionsChunk.promise;
 
 	const drafts = keepExpenseDrafts(
 		form,
@@ -324,14 +328,16 @@
 {/snippet}
 
 {#snippet editActions()}
-	<ExpenseEditActions
-		canDuplicate={form.canDuplicate && mayEdit}
-		{mayDelete}
-		busy={form.isSubmitting || form.isDeleting}
-		{demo}
-		onDuplicate={handleDuplicate}
-		onDelete={confirmDelete}
-	/>
+	{#await editActionsChunk.promise then { default: ExpenseEditActions }}
+		<ExpenseEditActions
+			canDuplicate={form.canDuplicate && mayEdit}
+			{mayDelete}
+			busy={form.isSubmitting || form.isDeleting}
+			{demo}
+			onDuplicate={handleDuplicate}
+			onDelete={confirmDelete}
+		/>
+	{:catch}{/await}
 {/snippet}
 
 {#snippet createHeader()}

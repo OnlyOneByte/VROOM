@@ -4,9 +4,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { cachedReads } from '#lib/stores/offline.svelte.ts';
 	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
-	import { ArrowLeft, Phone, ShieldCheck } from '@lucide/svelte';
-	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
-	import { coverageValue } from '#lib/utils/insurance-coverage.ts';
+	import { ArrowLeft, Phone } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
@@ -16,11 +14,7 @@
 	import { paramRoutes, routes } from '#lib/routes.ts';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
-	import {
-		handleErrorWithNotification,
-		logLoadFailure,
-		userFacingErrorMessage
-	} from '#lib/utils/error-handling.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { telHref } from '#lib/utils/phone.ts';
 	import { getLatestTerm } from '#lib/utils/insurance.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
@@ -37,14 +31,7 @@
 	onDestroy(cachedReads.show());
 
 	let latestTerm = $derived(policy ? getLatestTerm(policy.terms) : null);
-	let vehicleNames = $derived(
-		policy
-			? policy.vehicleIds.map(id => {
-					const vehicle = vehicles.find(v => v.id === id);
-					return vehicle ? getVehicleDisplayName(vehicle) : id;
-				})
-			: []
-	);
+	let vehicleNames = $derived(policy ? policy.vehicleIds.map(vehicleName) : []);
 	let contacts = $derived(
 		policy
 			? [
@@ -60,20 +47,11 @@
 			: []
 	);
 	let carriedOver = $derived(latestTerm?.coverages?.filter(c => c.fromBefore) ?? []);
-	let confirming = $state(false);
+	let carriedOverNotice: Promise<typeof import('./CarriedOverNotice.svelte')> | undefined;
+	const loadCarriedOverNotice = () => (carriedOverNotice ??= import('./CarriedOverNotice.svelte'));
 
-	async function confirmCarriedOver() {
-		if (!policy) return;
-		const id = policy.id;
-		confirming = true;
-		try {
-			const confirmed = await insuranceApi.confirmCarriedOverCoverages(id);
-			if (policyId === id) policy = confirmed;
-		} catch (err) {
-			handleErrorWithNotification(err, "Couldn't confirm the coverage");
-		} finally {
-			confirming = false;
-		}
+	function handleConfirmed(confirmed: InsurancePolicy) {
+		if (policyId === confirmed.id) policy = confirmed;
 	}
 
 	function editLatestTerm() {
@@ -165,22 +143,14 @@
 		{/if}
 
 		{#if carriedOver.length > 0}
-			<Alert role="note">
-				<ShieldCheck aria-hidden="true" />
-				<AlertTitle class="line-clamp-none">Check the coverage we carried over</AlertTitle>
-				<AlertDescription class="text-foreground!">
-					<p>
-						Your earlier entry came across as {carriedOver.map(c => coverageValue(c)).join(' · ')}.
-						Confirm it if it's right, or edit the term to change it.
-					</p>
-					<div class="mt-2 flex flex-wrap gap-2">
-						<Button class="h-10" disabled={confirming} onclick={confirmCarriedOver}>
-							{confirming ? 'Confirming…' : 'Looks right'}
-						</Button>
-						<Button class="h-10" variant="outline" onclick={editLatestTerm}>Edit term</Button>
-					</div>
-				</AlertDescription>
-			</Alert>
+			{#await loadCarriedOverNotice() then { default: CarriedOverNotice }}
+				<CarriedOverNotice
+					{policyId}
+					{carriedOver}
+					onConfirmed={handleConfirmed}
+					onEditTerm={editLatestTerm}
+				/>
+			{:catch}{/await}
 		{/if}
 
 		<section aria-labelledby="policy-details-heading">
