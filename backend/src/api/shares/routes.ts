@@ -126,7 +126,7 @@ function transitionShare(
     const [after] = await tx
       .update(vehicleShares)
       .set({ ...change, updatedAt: new Date() })
-      .where(eq(vehicleShares.id, id))
+      .where(and(eq(vehicleShares.id, id), eq(vehicleShares.status, before.status)))
       .returning();
     if (!after) throw new ConflictError('This share changed in the meantime. Reload and try again');
     await afterwards(tx, before, after);
