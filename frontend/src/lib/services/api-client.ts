@@ -31,6 +31,11 @@ export const UNSAVED_ON_EXPIRY_MESSAGE =
 	'Your session expired while your changes were saving, so they may not have been saved. Sign in again and check them.';
 
 let sessionExpiry: Promise<void> | null = null;
+let clearSignedInUser: () => void = () => {};
+
+export function onSessionExpired(clear: () => void): void {
+	clearSignedInUser = clear;
+}
 
 function handleSessionExpiry(url: string): Promise<void> {
 	if (!browser) return Promise.resolve();
@@ -48,12 +53,8 @@ function handleSessionExpiry(url: string): Promise<void> {
 async function endSession(): Promise<void> {
 	const changesLost = hasPendingSave();
 	try {
-		// Dynamic import: auth.svelte.ts imports this module, so a static import of it is circular.
-		const [{ authStore }, { appStore }] = await Promise.all([
-			import('#lib/stores/auth.svelte.ts'),
-			import('#lib/stores/app.svelte.ts')
-		]);
-		authStore.clearUser();
+		const { appStore } = await import('#lib/stores/app.svelte.ts');
+		clearSignedInUser();
 		appStore.addNotification(
 			changesLost
 				? { type: 'error', message: UNSAVED_ON_EXPIRY_MESSAGE, duration: 15000, urgent: true }

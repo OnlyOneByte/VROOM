@@ -1,5 +1,10 @@
 import type { User } from '../types/index.js';
-import { apiClient, getApiBaseUrl, setReadCacheOwner } from '#lib/services/api-client.ts';
+import {
+	apiClient,
+	getApiBaseUrl,
+	onSessionExpired,
+	setReadCacheOwner
+} from '#lib/services/api-client.ts';
 import { ApiError, extractErrorMessage } from '#lib/utils/error-handling.ts';
 import {
 	clearOfflineCaches,
@@ -282,3 +287,5 @@ function createAuthStore() {
 }
 
 export const authStore = createAuthStore();
+
+onSessionExpired(() => authStore.clearUser());
