@@ -99,6 +99,27 @@ function linked(rows: Array<{ reminder: Reminder; vehicleIds: unknown }>): Remin
   }));
 }
 
+export interface ClaimExpectation {
+  ownerId: string;
+  splitConfig?: Reminder['expenseSplitConfig'];
+  cars?: readonly string[];
+}
+
+function sameSplitConfig(config: Reminder['expenseSplitConfig']): SQL {
+  const value = config == null ? null : JSON.stringify(config);
+  return ACTIVE_DIALECT === 'pg'
+    ? sql`${reminders.expenseSplitConfig} is not distinct from cast(${value} as jsonb)`
+    : sql`json(${reminders.expenseSplitConfig}) is json(${value})`;
+}
+
+function unchangedSince({ ownerId, splitConfig, cars = [] }: ClaimExpectation): SQL | undefined {
+  return and(
+    eq(reminders.userId, ownerId),
+    splitConfig === undefined ? undefined : sameSplitConfig(splitConfig),
+    ownsCars(cars, ownerId)
+  );
+}
+
 function logCreateFailure(error: unknown): void {
   if (isUniqueConstraintError(error)) return;
   logger.error('Failed to create reminder with vehicles', {
@@ -468,7 +489,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     expectedCurrentDueDate: Date,
     nextDueDate: Date,
     lastTriggeredAt: Date,
-    cars: readonly string[] = []
+    expected: ClaimExpectation
   ): Promise<Reminder | null> {
     const [claimed] = await tx
       .update(reminders)
@@ -478,7 +499,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
           eq(reminders.id, id),
           eq(reminders.nextDueDate, expectedCurrentDueDate),
           eq(reminders.isActive, true),
-          ownsCars(cars, reminders.userId)
+          unchangedSince(expected)
         )
       )
       .returning();
@@ -486,7 +507,14 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   }
 
   async claimAndNotify(
-    claim: { id: string; due: Date; nextDueDate: Date; active: boolean; now: Date },
+    claim: {
+      id: string;
+      ownerId: string;
+      due: Date;
+      nextDueDate: Date;
+      active: boolean;
+      now: Date;
+    },
     owner: NewReminderNotification[],
     members: NewReminderNotification[]
   ): Promise<{ created: ReminderNotification[]; memberIds: string[] } | null> {
@@ -502,6 +530,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       .where(
         and(
           eq(reminders.id, claim.id),
+          eq(reminders.userId, claim.ownerId),
           eq(reminders.nextDueDate, claim.due),
           eq(reminders.isActive, true)
         )
@@ -654,22 +683,16 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     });
   }
 
-  async stillDueAt(
-    id: string,
-    userId: string,
-    dueOdometer: number,
-    cars: readonly string[] = []
-  ): Promise<boolean> {
+  async stillDueAt(id: string, dueOdometer: number, expected: ClaimExpectation): Promise<boolean> {
     const rows = await this.db
       .update(reminders)
       .set({ updatedAt: sql`${reminders.updatedAt}` })
       .where(
         and(
           eq(reminders.id, id),
-          eq(reminders.userId, userId),
           eq(reminders.nextDueOdometer, dueOdometer),
           eq(reminders.isActive, true),
-          ownsCars(cars, userId)
+          unchangedSince(expected)
         )
       )
       .returning({ id: reminders.id });
