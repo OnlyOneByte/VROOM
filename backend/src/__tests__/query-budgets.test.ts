@@ -48,6 +48,7 @@ function importFile(carId: string, rows: number): string {
 }
 
 const MEMBER_SAVE = 'POST /api/v1/expenses (car-share member)';
+const CURRENCY_CHANGE = 'PUT /api/v1/settings (currency change)';
 const LANDING = 'GET /api/v1/analytics/query';
 const LANDING_CHART = `${LANDING} (landing chart)`;
 const LANDING_PARAMS = '&compare=prevPeriod&annotations=services,trips';
@@ -91,6 +92,13 @@ beforeAll(async () => {
       true
     );
   }
+  const { cookie } = await requestAs(ctx, ctx.user.id);
+  await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
+  traces[CURRENCY_CHANGE] = await traceRequest(
+    () =>
+      sendSweepCall(ctx.app, cookie, 'PUT', '/api/v1/settings', { body: { currencyUnit: 'BHD' } }),
+    false
+  );
   await settlePushDeliveries();
 }, 120_000);
 

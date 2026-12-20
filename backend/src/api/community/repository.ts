@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { and, eq, getTableColumns, gte, inArray, isNull, lte, min, ne, or } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppDb } from '../../db/handle';
 import {
   type CommunityStat,
   communityNoiseKeys,
@@ -57,7 +57,7 @@ const VEHICLE_COLUMNS = {
 export type Contribution = 'opted_out' | 'awaiting_refresh' | 'included';
 
 export class CommunityStatsRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async loadOptedIn(windowStart: Date, windowEnd: Date): Promise<CommunityInput> {
     const owners = await this.db

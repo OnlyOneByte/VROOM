@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, lt, type SQL, sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import { tripCheckins, tripDrafts, trips, userPreferences } from '../../db/schema';
 
 export const DEFAULT_RETENTION_DAYS = 90;
@@ -31,7 +31,7 @@ export interface PurgedTripLocations {
 
 export async function purgeExpiredTripLocations(
   now: Date = new Date(),
-  db: AsyncAppDatabase = appContext().asyncDb
+  db: AppDb = appContext().asyncDb
 ): Promise<PurgedTripLocations> {
   const chosen = await db
     .selectDistinct({ days: userPreferences.locationRetentionDays })

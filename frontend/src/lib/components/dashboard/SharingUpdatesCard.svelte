@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { resolve } from '$app/paths';
 	import { Check } from '@lucide/svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
@@ -33,7 +34,7 @@
 			await request();
 		} catch (error) {
 			readIds = readIds.filter(id => !ids.includes(id));
-			appStore.showError(`Couldn't mark as read. ${userFacingErrorMessage(error)}`);
+			appStore.showError(`${m.dash_mark_read_failed()}. ${userFacingErrorMessage(error)}`);
 		}
 	}
 
@@ -50,20 +51,20 @@
 </script>
 
 {#if loadError}
-	<LoadErrorCard compact title="Couldn't load your sharing updates" message={loadError} {onRetry} />
+	<LoadErrorCard compact title={m.dash_sharing_updates_failed()} message={loadError} {onRetry} />
 {:else if unread.length > 0}
 	<Card.Root class="gap-3 py-5" data-testid="sharing-updates">
 		<Card.Header class="flex flex-row flex-wrap items-center justify-between gap-2 px-5">
-			<Card.Title level={2} class="text-lg">Sharing updates</Card.Title>
+			<Card.Title level={2} class="text-lg">{m.dash_sharing_updates()}</Card.Title>
 			{#if unread.length > 1}
 				<Button variant="ghost" size="sm" class="h-10" onclick={markAll}>
 					<Check class="h-4 w-4" />
-					Mark all read
+					{m.dash_mark_all_read()}
 				</Button>
 			{/if}
 		</Card.Header>
 		<Card.Content class="px-5">
-			<ul class="divide-y" role="list" aria-label="Sharing updates">
+			<ul class="divide-y" role="list" aria-label={m.dash_sharing_updates()}>
 				{#each unread as n (n.id)}
 					{@const tab = LINKED_TABS[n.kind]}
 					<li class="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
@@ -87,7 +88,7 @@
 							variant="ghost"
 							size="icon-lg"
 							onclick={() => markOne(n)}
-							aria-label="Mark as read: {n.body}"
+							aria-label={m.dash_mark_read_label({ item: n.body })}
 						>
 							<Check class="h-4 w-4" />
 						</Button>

@@ -23,6 +23,7 @@ import {
   TransactionEndedError,
   TransactionRolledBackError,
 } from '../async-sqlite';
+import { UnsupportedTransactionOptionError } from '../handle';
 import { roles, sessions, users } from '../pg/schema';
 import { traceStatements } from '../statement-count';
 
@@ -208,8 +209,8 @@ describe('the async Postgres session', () => {
     }
   });
 
-  test('a deferred transaction reads one snapshot; a write transaction uses read committed', async () => {
-    const level = async (behavior?: 'deferred') =>
+  test('a read transaction reads one snapshot; a write transaction uses read committed', async () => {
+    const level = async (mode?: 'read' | 'write') =>
       session.transaction(
         async (tx) =>
           (
@@ -217,10 +218,31 @@ describe('the async Postgres session', () => {
               transaction_isolation: string;
             }[]
           )[0] ?? { transaction_isolation: 'none' },
-        behavior ? { behavior } : {}
+        mode ? { mode } : {}
       );
-    expect((await level('deferred')).transaction_isolation).toBe('repeatable read');
+    expect((await level('read')).transaction_isolation).toBe('repeatable read');
+    expect((await level('write')).transaction_isolation).toBe('read committed');
     expect((await level()).transaction_isolation).toBe('read committed');
+  });
+
+  test('a transaction option other than mode is refused before anything is sent', async () => {
+    const { result, live } = await traceStatements(() =>
+      session
+        .transaction(async () => 'ran', { isolationLevel: 'serializable' } as never)
+        .catch((e: unknown) => e)
+    );
+    expect(result).toBeInstanceOf(UnsupportedTransactionOptionError);
+    expect(live.sent).toEqual([]);
+  });
+
+  test('a transaction mode other than read or write is refused before anything is sent', async () => {
+    const { result, live } = await traceStatements(() =>
+      session
+        .transaction(async () => 'ran', { mode: 'serializable' } as never)
+        .catch((e: unknown) => e)
+    );
+    expect(result).toBeInstanceOf(UnsupportedTransactionOptionError);
+    expect(live.sent).toEqual([]);
   });
 
   test('a boolean column round-trips through the session', async () => {

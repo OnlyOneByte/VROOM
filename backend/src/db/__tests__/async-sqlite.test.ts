@@ -11,7 +11,9 @@ import {
   TransactionEndedError,
   TransactionRolledBackError,
 } from '../async-sqlite';
+import { UnsupportedTransactionOptionError } from '../handle';
 import * as schema from '../schema';
+import { traceStatements } from '../statement-count';
 import { applyMigrationsUpTo, loadMigrations } from './migration-helpers';
 
 const { users } = schema;
@@ -36,6 +38,37 @@ function gate() {
 }
 
 describe('async transactions over bun:sqlite', () => {
+  test('a read transaction begins deferred; a write or default one begins immediate', async () => {
+    const { transaction } = setup();
+    const begin = async (mode?: 'read' | 'write') => {
+      const { live } = await traceStatements(() =>
+        transaction(async (tx) => tx.select().from(users), mode ? { mode } : {})
+      );
+      return live.sent[0]?.toLowerCase();
+    };
+    expect(await begin('read')).toBe('begin deferred');
+    expect(await begin('write')).toBe('begin immediate');
+    expect(await begin()).toBe('begin immediate');
+  });
+
+  test('a transaction option other than mode is refused before anything is sent', async () => {
+    const { db } = setup();
+    const { result, live } = await traceStatements(() =>
+      db.transaction(async () => 'ran', { behavior: 'exclusive' }).catch((e: unknown) => e)
+    );
+    expect(result).toBeInstanceOf(UnsupportedTransactionOptionError);
+    expect(live.sent).toEqual([]);
+  });
+
+  test('a transaction mode other than read or write is refused before anything is sent', async () => {
+    const { db } = setup();
+    const { result, live } = await traceStatements(() =>
+      db.transaction(async () => 'ran', { mode: 'exclusive' } as never).catch((e: unknown) => e)
+    );
+    expect(result).toBeInstanceOf(UnsupportedTransactionOptionError);
+    expect(live.sent).toEqual([]);
+  });
+
   test('writes on both sides of an await commit together', async () => {
     const { db, transaction } = setup();
     await transaction(async (tx) => {

@@ -2,6 +2,7 @@
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
 	import { pendingSyncNote } from '#lib/utils/sync/pending-rows.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import { onDestroy, onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
@@ -82,9 +83,11 @@
 	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { replaceQuery } from '#lib/utils/url-state.ts';
 
-	const TREND_TITLE = 'Running cost by month';
-	const TREND_DESCRIPTION = 'Last 12 months';
+	const TREND_TITLE = m.dash_trend_title();
+	const TREND_DESCRIPTION = m.dash_trend_description();
 	const RECENT_COUNT = 4;
+	const SLOT = '\u0001';
+	const photoHint = m.dash_photo_hint({ link: SLOT }).split(SLOT);
 
 	const chartModules = import('#lib/components/charts/index.ts');
 	chartModules.catch(() => undefined);
@@ -131,9 +134,9 @@
 		hasLoaded && !loadError && ownedVehicles.length > 0 && ownExpenseCount === 0
 	);
 	let onboardingSteps = $derived([
-		{ label: 'Add a vehicle', done: ownedVehicles.length > 0 },
-		{ label: 'Log an expense or fill-up', done: false },
-		{ label: 'See what it costs', done: false }
+		{ label: m.dash_step_add_vehicle(), done: ownedVehicles.length > 0 },
+		{ label: m.dash_step_log_expense(), done: false },
+		{ label: m.dash_step_see_cost(), done: false }
 	]);
 	let currentStep = $derived(onboardingSteps.findIndex(step => !step.done));
 	$effect(() => {
@@ -173,8 +176,8 @@
 				vehicleKindNote(v.vehicleKind),
 				getVehicleMetaName(v),
 				getPowertrainLabel(v.vehicleType),
-				v.financing?.isActive ? 'Financed' : null,
-				v.sharedAccess ? `Shared by ${v.sharedAccess.sharedBy}` : null
+				v.financing?.isActive ? m.dash_financed() : null,
+				v.sharedAccess ? m.dash_shared_by({ name: v.sharedAccess.sharedBy }) : null
 			].filter(Boolean);
 			return {
 				id: v.id,
@@ -199,11 +202,16 @@
 		trendData.map(m => m.month).filter((_, i) => (trendData.length - 1 - i) % 2 === 0)
 	);
 	const shortMonth = (v: Date) => formatDateWith(v, { month: 'short' });
-	const trendSeries = [{ key: 'amount', label: 'Running costs', color: costBucketColor('energy') }];
+	const trendSeries = [
+		{ key: 'amount', label: m.dash_trend_series(), color: costBucketColor('energy') }
+	];
 	const trendConfig = buildChartConfig(trendSeries);
 	let trendInsight = $derived(
 		peakMonth
-			? `Highest: ${formatDateWith(peakMonth.date, { month: 'long', year: 'numeric' })}, ${formatCurrency(peakMonth.amount)}.`
+			? m.dash_trend_highest({
+					month: formatDateWith(peakMonth.date, { month: 'long', year: 'numeric' }),
+					amount: formatCurrency(peakMonth.amount)
+				})
 			: ''
 	);
 
@@ -232,7 +240,7 @@
 				date: new Date(e.date),
 				description: e.description,
 				location: e.location,
-				vehicleName: names.get(e.vehicleId) || 'Unknown vehicle',
+				vehicleName: names.get(e.vehicleId) || m.dash_unknown_vehicle(),
 				currency: currencies.get(e.vehicleId),
 				...(sync && { syncNote: pendingSyncNote(sync), syncFailed: sync.status === 'failed' })
 			};
@@ -405,7 +413,7 @@
 			if (!isCurrent()) return;
 			period = shownPeriod;
 			writePeriod(shownPeriod);
-			handleErrorWithNotification(error, "Couldn't load the expense summary");
+			handleErrorWithNotification(error, m.dash_summary_failed());
 		} finally {
 			if (isCurrent()) isUpdatingPeriod = false;
 		}
@@ -442,7 +450,7 @@
 		previousTotal={spend.previousTotal}
 		buckets={spend.buckets}
 		runningPerDistance={periodData.perDistance?.totals.perDistance ?? null}
-		runningScope={sharedVehicles.length > 0 ? 'on your vehicles' : null}
+		runningScope={sharedVehicles.length > 0 ? m.dash_running_scope_yours() : null}
 		{distanceLabel}
 		isLoading={!hasLoaded}
 		isUpdating={isUpdatingPeriod}
@@ -458,12 +466,12 @@
 	{#if canLogFillup}
 		<Button size="lg" variant="outline" onclick={handleLogFillup}>
 			<Plus class="mr-2 h-4 w-4" />
-			Log fill-up
+			{m.dash_log_fillup()}
 		</Button>
 	{:else if showActions && !noVehicles}
 		<Button size="lg" variant="outline" href={resolve(routes.vehicleNew)}>
 			<Plus class="mr-2 h-4 w-4" />
-			Add vehicle
+			{m.dash_add_vehicle()}
 		</Button>
 	{:else if isLoading && !hasLoaded}
 		<Skeleton class="h-10 w-36" data-testid="primary-action-placeholder" />
@@ -501,7 +509,7 @@
 			partial={trendPartial}
 			yAxisFormat={formatCurrencyAxis}
 			xAxisProps={{ ticks: trendTicks, format: shortMonth }}
-			error={trendFailed ? "Couldn't load the monthly running costs." : null}
+			error={trendFailed ? m.dash_trend_failed() : null}
 		>
 			{#snippet footer()}
 				{#if trendInsight}
@@ -516,7 +524,7 @@
 			title={TREND_TITLE}
 			level={2}
 			description={TREND_DESCRIPTION}
-			error="Charts couldn't be loaded. Check your connection and reload."
+			error={m.dash_charts_failed()}
 		>
 			{null}
 		</ChartCard>
@@ -548,13 +556,13 @@
 			<ListChecks class="mb-4 h-12 w-12 text-muted-foreground" />
 		{/snippet}
 		{#snippet title()}
-			{ownedVehicles.length === 0 ? 'Add your first vehicle' : 'Log your first expense'}
+			{ownedVehicles.length === 0 ? m.dash_first_vehicle() : m.dash_first_expense()}
 		{/snippet}
 		{#snippet description()}
-			Three steps to see what your vehicles really cost.
+			{m.dash_steps_intro()}
 		{/snippet}
 		{#snippet action()}
-			<ol role="list" class="w-full max-w-sm space-y-3" aria-label="Getting started">
+			<ol role="list" class="w-full max-w-sm space-y-3" aria-label={m.dash_getting_started()}>
 				{#each onboardingSteps as step, i (step.label)}
 					<li class="flex items-center gap-3" aria-current={i === currentStep ? 'step' : undefined}>
 						<span
@@ -569,7 +577,7 @@
 						</span>
 						{#if step.done}
 							<span class="text-sm text-muted-foreground line-through">{step.label}</span>
-							<span class="sr-only">(done)</span>
+							<span class="sr-only">{m.dash_step_done()}</span>
 						{:else if i === currentStep && i === 0}
 							<Button size="lg" aria-current="step" href={resolve(routes.vehicleNew)}>
 								{step.label}
@@ -588,14 +596,14 @@
 			</ol>
 			{#if hasPhotoStorage === false}
 				<p class="mt-6 max-w-sm text-sm text-muted-foreground" data-testid="photo-storage-hint">
-					Photos of receipts and your car need somewhere to live.
+					{photoHint[0]}
 					<a
 						href={resolve(routes.settingsStorage)}
 						class="font-medium text-accent-ink underline underline-offset-4 hover:decoration-2"
 					>
-						Set up storage
+						{m.dash_photo_hint_link()}
 					</a>
-					to add them.
+					{photoHint[1]}
 				</p>
 			{/if}
 		{/snippet}
@@ -603,13 +611,13 @@
 {/snippet}
 
 <svelte:head>
-	<title>Dashboard - VROOM Car Tracker</title>
-	<meta name="description" content="Your vehicle expense dashboard" />
+	<title>{m.dash_page_title()}</title>
+	<meta name="description" content={m.dash_page_description()} />
 </svelte:head>
 
 <div class="mx-auto max-w-6xl space-y-10">
 	<div class="mb-2!" data-testid="dashboard-header">
-		<PageHeader variant="display" title="Dashboard" />
+		<PageHeader variant="display" title={m.dash_title()} />
 	</div>
 
 	{#if cachedSince !== null}
@@ -617,11 +625,7 @@
 	{/if}
 
 	{#if loadError && !isLoading}
-		<LoadErrorCard
-			title="Couldn't load the dashboard"
-			message={loadError}
-			onRetry={loadDashboardData}
-		/>
+		<LoadErrorCard title={m.dash_load_failed()} message={loadError} onRetry={loadDashboardData} />
 	{:else if noVehicles}
 		{@render sharedWithMe()}
 		{@render checklist()}

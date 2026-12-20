@@ -6,6 +6,7 @@
 		EXPENSE_CATEGORY_INFO,
 		categoryShortLabel
 	} from '#lib/constants/expense-categories.ts';
+	import { categoryDescription } from '#lib/constants/expense-category-descriptions.ts';
 	import type { VehicleType } from '#lib/types/vehicle.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { RadioGroup } from '#lib/components/ui/radio-group/index.ts';
@@ -41,6 +42,7 @@
 		EXPENSE_CATEGORIES.map(value => ({
 			value,
 			...EXPENSE_CATEGORY_INFO[value],
+			description: categoryDescription(value),
 			shortLabel: categoryShortLabel(value, vehicleType)
 		}))
 	);

@@ -1,6 +1,6 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, eq, inArray } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
+import type { AppHandle } from '../../db/handle';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos } from '../../db/schema';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
@@ -101,7 +101,7 @@ export class ExpenseSplitService {
     }));
   }
 
-  async createSiblings(tx: AsyncHandle, params: SiblingParams): Promise<Expense[]> {
+  async createSiblings(tx: AppHandle, params: SiblingParams): Promise<Expense[]> {
     const siblings: Expense[] = [];
 
     for (const newExpense of this.siblingRows(params)) {
@@ -114,7 +114,7 @@ export class ExpenseSplitService {
   }
 
   async updateSiblings(
-    tx: AsyncHandle,
+    tx: AppHandle,
     params: {
       groupId: string;
       existing: [Expense, ...Expense[]];
