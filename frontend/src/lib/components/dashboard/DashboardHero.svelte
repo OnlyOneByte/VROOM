@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { onMount, type Snippet } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -41,9 +42,9 @@
 	}: Props = $props();
 
 	const BUCKET_LABELS: Record<CostBucket, string> = {
-		ownership: 'Ownership',
-		energy: 'Fuel & charging',
-		upkeep: 'Upkeep'
+		ownership: m.dash_bucket_ownership(),
+		energy: m.dash_bucket_energy(),
+		upkeep: m.dash_bucket_upkeep()
 	};
 
 	let phrases = $derived(PERIOD_PHRASES[period]);
@@ -100,7 +101,7 @@
 			role="combobox"
 			aria-expanded="false"
 			aria-haspopup="listbox"
-			aria-label="Period: {phrases.chip}"
+			aria-label={m.dash_period_label({ period: phrases.chip })}
 			data-slot="select-trigger"
 			data-size="default"
 			disabled={isUpdating || isLoading}
@@ -140,8 +141,10 @@
 							<span>
 								<span class="font-medium text-foreground">
 									{change === 0
-										? 'The same as'
-										: `${Math.abs(change)}% ${change < 0 ? 'less' : 'more'} than`}
+										? m.dash_change_same()
+										: (change < 0 ? m.dash_change_less : m.dash_change_more)({
+												percent: Math.abs(change)
+											})}
 								</span>
 								{phrases.previous}
 							</span>
@@ -151,7 +154,7 @@
 								<span class="font-medium text-foreground">
 									{formatCurrency(runningPerDistance)}/{distanceLabel}
 								</span>
-								running cost{runningScope ? ` ${runningScope}` : ''}
+								{m.dash_running_cost()}{runningScope ? ` ${runningScope}` : ''}
 							</span>
 						{/if}
 					{/if}
@@ -190,11 +193,7 @@
 							</li>
 						{/each}
 					</ul>
-					<div
-						class="flex h-2 w-full gap-1"
-						aria-hidden="true"
-						data-testid="dashboard-split-bar"
-					>
+					<div class="flex h-2 w-full gap-1" aria-hidden="true" data-testid="dashboard-split-bar">
 						{#each segments as segment (segment.bucket)}
 							<span
 								data-slot="bar-segment"

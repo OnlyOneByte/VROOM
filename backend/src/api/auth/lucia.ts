@@ -5,9 +5,10 @@ import { bigint, boolean, pgTable, text } from 'drizzle-orm/pg-core';
 import { type Adapter, type DatabaseSession, type DatabaseUser, Lucia, TimeSpan } from 'lucia';
 import { CONFIG } from '../../config';
 import type { AsyncPgDatabase } from '../../db/async-postgres';
-import type { AsyncHandle, SqliteAppDatabase } from '../../db/async-sqlite';
+import type { SqliteAppDatabase } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, rawAll, sqlTrue } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppHandle } from '../../db/handle';
 import * as pg from '../../db/pg/schema';
 import type { Expense, User, UserPreferences } from '../../db/schema';
 import * as sqlite from '../../db/sqlite/schema';
@@ -189,7 +190,7 @@ function sessionFromRow(dialect: 'sqlite' | 'pg', row: Record<string, unknown>):
 }
 
 export async function sessionWithGrants(
-  db: AsyncHandle,
+  db: AppHandle,
   sessionId: string,
   vehicleIds: SnapshotCars
 ): Promise<PrefetchedSession> {
