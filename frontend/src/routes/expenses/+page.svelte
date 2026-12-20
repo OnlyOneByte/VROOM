@@ -565,7 +565,7 @@
 	let photosDialog = $state<Promise<PhotosDialogModule | null> | null>(null);
 
 	function dialogLoadFailed(error: unknown) {
-		appStore.showError(`${m.exp_dialog_failed()}. ${userFacingErrorMessage(error)}`);
+		appStore.showError(m.exp_dialog_failed({ detail: userFacingErrorMessage(error) }));
 	}
 
 	function openImport() {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { tick, type Snippet } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -52,14 +53,14 @@
 	const detailsSummary = $derived.by(() => {
 		const lead = form.showFuelFields
 			? energyMode === 'charging'
-				? 'Charging type'
-				: 'Fuel type'
+				? m.expf_sum_charging_type()
+				: m.expf_sum_fuel_type()
 			: form.asksForMileage
-				? 'Odometer'
-				: 'Where';
-		const rest = form.showFuelFields || form.asksForMileage ? ['where'] : [];
-		const photos = form.isEditMode ? [] : ['receipt'];
-		return [lead, ...rest, 'note', 'tags', ...photos].join(', ');
+				? m.expf_sum_odometer()
+				: m.expf_sum_where();
+		const rest = form.showFuelFields || form.asksForMileage ? [m.expf_sum_where_lower()] : [];
+		const photos = form.isEditMode ? [] : [m.expf_sum_receipt()];
+		return [lead, ...rest, m.expf_sum_note(), m.expf_sum_tags(), ...photos].join(', ');
 	});
 
 	async function retryQueuedPhotos(clientId: string) {
@@ -99,7 +100,7 @@
 				<LoadErrorCard
 					compact
 					data-testid="fuel-type-fields-load-error"
-					title="Couldn't load the fuel type"
+					title={m.expf_fuel_type_failed()}
 					message={fuelTypeFields.message}
 					onRetry={fuelTypeFields.retry}
 				/>
@@ -119,7 +120,7 @@
 			<LoadErrorCard
 				compact
 				data-testid="notes-fields-load-error"
-				title="Couldn't load notes and tags"
+				title={m.expf_notes_failed()}
 				message={notesFields.message}
 				onRetry={notesFields.retry}
 				onRecovered={() => document.getElementById('description')?.focus()}
@@ -130,10 +131,9 @@
 	{#if !form.isEditMode && form.queuedPhotosUnreadable && form.queuedExpense?.clientId}
 		{@const clientId = form.queuedExpense.clientId}
 		<div class="space-y-2" data-testid="queued-photos-unreadable">
-			<h2 class="text-sm font-medium text-foreground">Photos & receipts</h2>
+			<h2 class="text-sm font-medium text-foreground">{m.expf_photos_receipts()}</h2>
 			<p id="queued-photos-message" class="text-sm text-muted-foreground">
-				Couldn't load this entry's photos, so they can't be changed here. They stay saved with it
-				and will sync as they are.
+				{m.expf_queued_photos_unreadable()}
 			</p>
 			<Button
 				variant="outline"
@@ -142,17 +142,17 @@
 				aria-disabled={isRetrying}
 				onclick={() => retryQueuedPhotos(clientId)}
 			>
-				Retry
+				{m.common_retry()}
 			</Button>
 			<p role="status" class="min-h-5 text-sm text-muted-foreground">
-				{#if photosRetryFailed}Still couldn't load them. Try again in a moment.{/if}
+				{#if photosRetryFailed}{m.expf_queued_photos_still()}{/if}
 			</p>
 		</div>
 	{:else if !form.isEditMode}
 		<div
 			bind:this={photoPicker}
 			role="group"
-			aria-label="Photos & receipts"
+			aria-label={m.expf_photos_receipts()}
 			tabindex="-1"
 			class="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
@@ -166,7 +166,7 @@
 				<LoadErrorCard
 					compact
 					data-testid="photo-preview-load-error"
-					title="Couldn't load photos and receipts"
+					title={m.expf_photos_failed()}
 					message={photoPreview.message}
 					onRetry={photoPreview.retry}
 					onRecovered={() => focusFirstButton(photoPicker)}
@@ -185,7 +185,7 @@
 				? 'border-y px-0 hover:underline'
 				: 'rounded-md border bg-background px-3 text-sm hover:bg-muted'}"
 		>
-			<span class="shrink-0">More details</span>
+			<span class="shrink-0">{m.expf_more_details()}</span>
 			<span class="flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground">
 				<span class="truncate">{detailsSummary}</span>
 				<ChevronDown

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ApiError } from '#lib/utils/error-handling.ts';
 import {
-	QUEUED_PHOTOS_FULL_MESSAGE,
-	UNQUEUED_AFTER_SESSION_END_MESSAGE,
-	UNQUEUED_SAVE_MESSAGE
+	queuedPhotosFullMessage,
+	unqueuedAfterSessionEndMessage,
+	unqueuedSaveMessage
 } from '../expense-submit-outcome';
 import { makeExpense, makeSplitGroup, makeVehicle } from './expense-form-fixtures';
 
@@ -70,10 +70,16 @@ const { ExpenseFormState } = await import('../expense-form-state.svelte');
 const {
 	submitExpense,
 	deleteExpense,
-	OFFLINE_EDIT_NEEDS_CONNECTION,
-	OFFLINE_EDIT_NOT_SAVED,
-	OFFLINE_EDIT_QUEUED
+	offlineEditNeedsConnection,
+	offlineEditNotSaved,
+	offlineEditQueued
 } = await import('../expense-form-actions');
+const OFFLINE_EDIT_NEEDS_CONNECTION = offlineEditNeedsConnection();
+const OFFLINE_EDIT_NOT_SAVED = offlineEditNotSaved();
+const OFFLINE_EDIT_QUEUED = offlineEditQueued();
+const QUEUED_PHOTOS_FULL_MESSAGE = queuedPhotosFullMessage();
+const UNQUEUED_AFTER_SESSION_END_MESSAGE = unqueuedAfterSessionEndMessage();
+const UNQUEUED_SAVE_MESSAGE = unqueuedSaveMessage();
 
 function createState(expenseId?: string) {
 	const state = new ExpenseFormState({ expenseId, returnTo: '/expenses' }, false);
