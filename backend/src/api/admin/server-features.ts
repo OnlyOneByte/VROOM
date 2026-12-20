@@ -1,9 +1,9 @@
 import { and, eq, getTableColumns, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle } from '../../db/handle';
 import { auditEvents, serverSettings, userProviders } from '../../db/schema';
 import { ConflictError, ValidationError } from '../../errors';
 import { extractErrorMessage } from '../../utils/error-handling';
@@ -77,7 +77,7 @@ const NO_SERVER_AI: ServerAi = {
 
 let storedAi: ServerAi = { ...NO_SERVER_AI };
 
-export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
+export async function loadServerFeatures(db: AppHandle): Promise<void> {
   const row = await db
     .select({
       communityStatsMode: serverSettings.communityStatsMode,
@@ -123,7 +123,7 @@ export function serverAiProviderId(domain: 'llm' | 'vlm'): string | null {
 }
 
 async function assertOwnAiProvider(
-  db: AsyncHandle,
+  db: AppHandle,
   id: string | null | undefined,
   domain: 'llm' | 'vlm',
   actorId: string
@@ -155,7 +155,7 @@ function aiChanges(change: ServerAiChange): ServerAiChange {
 }
 
 export async function saveServerAi(
-  db: AsyncHandle,
+  db: AppHandle,
   change: ServerAiChange,
   actorId: string
 ): Promise<ServerAiChange> {
@@ -218,7 +218,7 @@ function sameEntries(a: readonly string[] | null, b: readonly string[] | null): 
 }
 
 export async function savePrivateAllowlist(
-  db: AsyncHandle,
+  db: AppHandle,
   entries: readonly string[] | null,
   actorId: string
 ): Promise<{ changed: boolean }> {
@@ -262,7 +262,7 @@ function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
 type SettingsChange = Partial<Omit<typeof serverSettings.$inferInsert, 'id'>>;
 
 async function writeSettingsWithAudit(
-  db: AsyncHandle,
+  db: AppHandle,
   change: SettingsChange,
   audit: AuditEntry
 ): Promise<void> {
@@ -371,7 +371,7 @@ function collectorChanges(change: ServerFeatureChange): ServerFeatureChange {
 }
 
 export async function saveServerFeatures(
-  db: AsyncHandle,
+  db: AppHandle,
   requested: ServerFeatureChange,
   actorId: string
 ): Promise<ServerFeatureChange> {

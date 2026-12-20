@@ -11,6 +11,7 @@ import {
   TransactionEndedError,
   TransactionRolledBackError,
 } from '../async-sqlite';
+import { UnsupportedTransactionOptionError } from '../handle';
 import * as schema from '../schema';
 import { traceStatements } from '../statement-count';
 import { applyMigrationsUpTo, loadMigrations } from './migration-helpers';
@@ -48,6 +49,15 @@ describe('async transactions over bun:sqlite', () => {
     expect(await begin('read')).toBe('begin deferred');
     expect(await begin('write')).toBe('begin immediate');
     expect(await begin()).toBe('begin immediate');
+  });
+
+  test('a transaction option other than mode is refused before anything is sent', async () => {
+    const { db } = setup();
+    const { result, live } = await traceStatements(() =>
+      db.transaction(async () => 'ran', { behavior: 'exclusive' }).catch((e: unknown) => e)
+    );
+    expect(result).toBeInstanceOf(UnsupportedTransactionOptionError);
+    expect(live.sent).toEqual([]);
   });
 
   test('writes on both sides of an await commit together', async () => {
