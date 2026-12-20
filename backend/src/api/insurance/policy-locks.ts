@@ -1,9 +1,8 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
-import { lockRows, rowLock, vehicleRow } from '../../db/row-locks';
-import { insurancePolicies, insuranceTermVehicles } from '../../db/schema';
+import { lockRows, rowLock } from '../../db/row-locks';
+import { insurancePolicies, insuranceTermVehicles, vehicles } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 
 export async function lockOwnedPolicy(
@@ -19,12 +18,9 @@ export async function lockOwnedPolicy(
   if (rows.length === 0) throw new NotFoundError('Insurance policy');
 }
 
-export async function lockCoveredCars(tx: AppHandle, termId: string): Promise<void> {
-  if (ACTIVE_DIALECT !== 'pg') return;
-  const covered = await tx
-    .select({ vehicleId: insuranceTermVehicles.vehicleId })
-    .from(insuranceTermVehicles)
-    .where(eq(insuranceTermVehicles.termId, termId));
-  const cars = [...new Set(covered.map((row) => row.vehicleId))].sort();
-  await lockRows(tx, 'share', cars.map(vehicleRow));
+export function lockCoveredCars(tx: AppHandle, termId: string): Promise<void> {
+  const covered = sql`select ${insuranceTermVehicles.vehicleId} from ${insuranceTermVehicles} where ${eq(insuranceTermVehicles.termId, termId)}`;
+  return lockRows(tx, 'share', [
+    sql`select 1 from ${vehicles} where ${vehicles.id} in (${covered})`,
+  ]);
 }
