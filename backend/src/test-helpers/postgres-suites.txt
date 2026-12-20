@@ -271,6 +271,7 @@ src/api/reminders/__tests__/shared-reminder-read.test.ts
 src/api/reminders/__tests__/shared-reminder-write.test.ts
 src/api/reminders/__tests__/stale-write.test.ts
 src/api/reminders/__tests__/trigger-bad-interval-unit.test.ts
+src/api/reminders/__tests__/trigger-claim-recheck.test.ts
 src/api/reminders/__tests__/trigger-concurrent.test.ts
 src/api/reminders/__tests__/trigger-due-today.test.ts
 src/api/reminders/__tests__/trigger-expense.test.ts

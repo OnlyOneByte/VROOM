@@ -208,7 +208,7 @@ async function storePhoto(
     fileSize: file.size,
   });
 
-  await addPendingBackupRefs(photo.id, ownerId, category, file.type);
+  await addPendingBackupRefs(photo, category);
 
   const existingPhotos = await repos().photos.findByEntity(entityType, entityId);
   if (existingPhotos.length === 1) {
@@ -276,21 +276,17 @@ interface PhotoServeMetadata {
   mimeType: string;
 }
 
-export async function addPendingBackupRefs(
-  photoId: string,
-  ownerId: string,
-  category: PhotoCategory,
-  mimeType: string
-): Promise<void> {
-  const backups = await storageProviderRegistry.getBackupProviders(ownerId, category);
+type BackedUpPhoto = Pick<Photo, 'id' | 'userId' | 'entityType' | 'entityId' | 'mimeType'>;
+
+export async function addPendingBackupRefs(photo: BackedUpPhoto, category: PhotoCategory) {
+  const backups = await storageProviderRegistry.getBackupProviders(photo.userId, category);
   for (const backup of backups) {
-    if (!capabilitiesOf(backup.provider).arbitraryFiles && !isImageMimeType(mimeType)) continue;
-    await repos().photoRefs.create({
-      photoId,
-      providerId: backup.providerId,
-      storageRef: '',
-      status: 'pending',
-    });
+    if (!capabilitiesOf(backup.provider).arbitraryFiles && !isImageMimeType(photo.mimeType)) {
+      continue;
+    }
+    const ref = { photoId: photo.id, providerId: backup.providerId, storageRef: '' };
+    const queued = await repos().photoRefs.createIfCarOwned(photo, { ...ref, status: 'pending' });
+    if (!queued) return;
   }
 }
 
@@ -331,7 +327,7 @@ export async function storeRestoredPhoto(photo: Photo, buffer: Buffer): Promise<
     await removeFailedUpload(provider, providerId, storageRef, undefined);
     throw error;
   }
-  await addPendingBackupRefs(photo.id, photo.userId, category, photo.mimeType);
+  await addPendingBackupRefs(photo, category);
 }
 
 export async function getPhotoServeMetadataForEntity(

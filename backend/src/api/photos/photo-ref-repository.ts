@@ -54,17 +54,21 @@ export class PhotoRefRepository {
   }
 
   async createOnOwnedCar(photo: PhotoOnCar, data: NewPhotoRef): Promise<void> {
+    if (!(await this.createIfCarOwned(photo, data))) throw carChangedHands();
+  }
+
+  async createIfCarOwned(photo: PhotoOnCar, data: NewPhotoRef): Promise<boolean> {
     const guard = photoCarGuard(photo.entityType, photo.entityId, photo.userId);
     if (!guard) {
       await this.create(data);
-      return;
+      return true;
     }
     const rows = await writeUnderLocks(
       this.db,
       guard.locks,
       sql`${insertSelect(photoRefs, data, sql`where ${guard.owned}`)} returning ${sql.identifier('id')}`
     );
-    if (rows.length === 0) throw carChangedHands();
+    return rows.length > 0;
   }
 
   async updateStatus(id: string, options: UpdateStatusOptions): Promise<void> {

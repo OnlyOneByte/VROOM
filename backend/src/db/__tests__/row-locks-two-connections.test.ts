@@ -625,6 +625,38 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       );
     }
 
+    test(
+      'a queued photo ref that runs while the car changes owner is not written',
+      async () => {
+        let photoId = '';
+        await first
+          .insert(userProviders)
+          .values({
+            id: 'lock-store',
+            userId,
+            domain: 'storage',
+            providerType: 's3',
+            displayName: 'Lock',
+            credentials: '{}',
+          })
+          .onConflictDoNothing();
+        const outcome = await duringHandOver(async () => {
+          const photo = await seededPhoto();
+          photoId = photo.id;
+          return new PhotoRefRepository(first).createIfCarOwned(photo, {
+            photoId,
+            providerId: 'lock-store',
+            storageRef: '',
+            status: 'pending',
+          });
+        });
+        expect(outcome).toEqual({ status: 'fulfilled', value: false });
+        const refs = await rawAll(first, sql`select 1 from photo_refs where photo_id = ${photoId}`);
+        expect(refs).toEqual([]);
+      },
+      TEST_TIMEOUT_MS
+    );
+
     async function editThenHandOver(blocker: SQL, edit: () => Promise<unknown>, extra?: SQL) {
       let held: () => void = () => undefined;
       const locked = new Promise<void>((resolve) => {
