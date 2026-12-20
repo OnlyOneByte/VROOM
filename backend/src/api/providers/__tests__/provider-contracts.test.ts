@@ -409,7 +409,8 @@ for (const format of IMPORT_FORMATS) {
 }
 
 describe('provider contract coverage', () => {
-  const CAPABILITY_SUBJECTS: Record<Capability, string[]> = {
+  type KitCapability = Exclude<Capability, 'database'>;
+  const CAPABILITY_SUBJECTS: Record<KitCapability, string[]> = {
     storage: [...Object.keys(IN_PROCESS_STORAGE), 's3'],
     auth: Object.keys(AUTH_SUBJECTS),
     'ai.llm': Object.keys(LLM_SUBJECTS),
@@ -418,12 +419,18 @@ describe('provider contract coverage', () => {
     geo: Object.keys(GEO_SUBJECTS),
   };
 
-  const vendorIds = (capability: Capability) =>
+  const vendorIds = (capability: KitCapability) =>
     Object.keys(
       capability === 'auth' ? AUTH_PROVIDERS : PROVIDER_REGISTRIES[capability].descriptors
     ).sort();
 
-  test.each(Object.keys(PROVIDER_KINDS) as Capability[])(
+  test('the database kind is the only one still waiting for its capability contract', () => {
+    expect(Object.keys(PROVIDER_KINDS).filter((c) => !(c in CAPABILITY_SUBJECTS))).toEqual([
+      'database',
+    ]);
+  });
+
+  test.each(Object.keys(CAPABILITY_SUBJECTS) as KitCapability[])(
     'every %s vendor has a capability contract subject',
     (capability) => {
       expect(CAPABILITY_SUBJECTS[capability].sort()).toEqual(vendorIds(capability));

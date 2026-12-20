@@ -34,6 +34,7 @@ export const PROVIDER_KINDS = {
     noProviderMessage:
       'No place finder is configured. Add one in Settings › Location to name places.',
   },
+  database: { domain: null, label: 'Database' },
 } as const satisfies Record<Capability, KindSpec>;
 
 type Kinds = typeof PROVIDER_KINDS;

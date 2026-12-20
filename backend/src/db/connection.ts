@@ -15,41 +15,16 @@ import { logger } from '../utils/logger';
 import { bunSqlConnection, openAsyncPostgres, type PgConnection } from './async-postgres';
 import { openAsyncDatabase } from './async-sqlite';
 import { rawAll, refreshPlannerStats, UPKEEP_QUERIES } from './dialect';
-import { ACTIVE_DIALECT, POSTGRES_URL } from './dialect/active';
+import { ACTIVE_DIALECT } from './dialect/active';
+import { databaseTarget, describeDatabase } from './dialect/registry';
 import type { AppDb } from './handle';
 import * as schema from './sqlite/schema';
 
+export { type DatabaseTarget, databaseTarget, describeDatabase } from './dialect/registry';
+
 const POSTGRES_CONNECT_TIMEOUT_SECONDS = 10;
 
-export type DatabaseTarget = { kind: 'sqlite'; path: string } | { kind: 'pg'; url: string };
-
-const SCHEME = /^([a-z][a-z0-9+.-]+):/i;
 const MAX_CAUSE_DEPTH = 10;
-
-export function databaseTarget(raw: string): DatabaseTarget {
-  const url = raw.trim();
-  const scheme = SCHEME.exec(url)?.[1]?.toLowerCase();
-  if (scheme === undefined) return { kind: 'sqlite', path: url };
-  if (POSTGRES_URL.test(url)) return { kind: 'pg', url };
-  if (scheme === 'sqlite') return { kind: 'sqlite', path: url.replace(/^sqlite:(\/\/)?/i, '') };
-  const unsupported =
-    scheme === 'postgres' || scheme === 'postgresql'
-      ? `DATABASE_URL starts with "${scheme}:" but not "${scheme}://".`
-      : `DATABASE_URL uses the unsupported scheme "${scheme}:".`;
-  throw new Error(
-    `${unsupported} Use a SQLite file path (or sqlite:<path>), or postgres://user:password@host:5432/database.`
-  );
-}
-
-export function describeDatabase(target: DatabaseTarget): string {
-  if (target.kind === 'sqlite') return `SQLite at ${target.path}`;
-  try {
-    const { hostname, port, pathname } = new URL(target.url);
-    return `Postgres at ${hostname}:${port || '5432'}${pathname}`;
-  } catch {
-    return 'Postgres';
-  }
-}
 
 function openDatabase(url: string) {
   if (ACTIVE_DIALECT !== 'sqlite') {

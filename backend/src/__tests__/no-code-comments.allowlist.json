@@ -167,7 +167,7 @@
   "backend/src/db/__tests__/migration-general.test.ts: Frozen: the migrator replays entries whose `when` exceeds the newest recorded one, so shipped rows must not change.",
   "backend/src/db/__tests__/migration-general.test.ts: Type drift makes drizzle-kit emit a table rebuild that drops rows; index drift emits a CREATE INDEX that fails on existing installs.",
   "backend/src/db/__tests__/migration-helpers.ts: drizzle-kit sorts snapshot names and diffs against the last one, so this order is load-bearing.",
-  "backend/src/db/dialect/index.ts: Timestamp columns store Unix seconds. 'unixepoch' is required, or SQLite reads the value as a Julian day.",
+  "backend/src/db/dialect/sql.ts: Timestamp columns store Unix seconds. 'unixepoch' is required, or SQLite reads the value as a Julian day.",
   "backend/src/db/dialect/index.ts: bun:sqlite and PGlite set `code`, Bun.sql sets `errno`; drizzle may wrap the driver error, so the cause chain is walked too.",
   "backend/src/db/sqlite/schema.ts: Every route that reads a shared vehicle must go through utils/vehicle-access.ts.",
   "backend/src/db/sqlite/schema.ts: PRAGMA foreign_keys is a no-op inside the migrator's transaction, so table rebuilds must go child-first.",
