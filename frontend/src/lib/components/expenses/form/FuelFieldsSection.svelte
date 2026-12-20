@@ -1,11 +1,10 @@
 <script module lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { isElectricFuelType } from '#lib/utils/units.ts';
 
 	export type EnergyMode = 'fuel' | 'charging';
 
 	export const DEFAULT_CHARGING_FUEL_TYPE = 'Electric';
-
-	export const ODOMETER_CHECK = "That's more than almost any car gets. Check the odometer?";
 
 	export interface EnergyCapabilities {
 		canFuel: boolean;
@@ -141,10 +140,10 @@
 		const total = parseFloat(amount);
 		if (quantity > 0 && total > 0) {
 			const per = charging
-				? `per ${getChargeUnitLabel(chargeUnit, true)}`
+				? m.expf_per_unit({ unit: getChargeUnitLabel(chargeUnit, true) })
 				: volumeUnit === 'gallons_uk'
-					? 'a UK gallon'
-					: `a ${getVolumeUnitName(volumeUnit).replace(/ \(.*\)$/, '')}`;
+					? m.expf_per_uk_gallon()
+					: m.expf_per_named({ unit: getVolumeUnitName(volumeUnit).replace(/ \(.*\)$/, '') });
 			parts.push({ figure: formatCurrency(total / quantity, currency), words: per });
 		}
 		const ratio = charging ? calculatedEfficiency : calculatedMpg;
@@ -157,7 +156,9 @@
 		if (distanceSinceLast) {
 			parts.push({
 				figure: formatNumber(distanceSinceLast, 0),
-				words: `${getDistanceUnitLabel(distanceUnit, true)} since last ${charging ? 'charge' : 'fill'}`
+				words: (charging ? m.expf_since_last_charge : m.expf_since_last_fill)({
+					unit: getDistanceUnitLabel(distanceUnit, true)
+				})
 			});
 		}
 		return parts;
@@ -185,23 +186,23 @@
 			return {
 				text: `${calculatedMpg} ${getFuelEfficiencyLabel(distanceUnit, volumeUnit)}`,
 				rating: rating === 'check' && trackCharging ? 'excellent' : rating,
-				low: 'Low fuel efficiency - consider a maintenance check.',
-				excellent: 'Excellent fuel efficiency!'
+				low: m.expf_fuel_low(),
+				excellent: m.expf_fuel_excellent()
 			};
 		}
 		if (charging && calculatedEfficiency) {
 			return {
 				text: `${calculatedEfficiency} ${getElectricEfficiencyLabel(distanceUnit, chargeUnit)}`,
 				rating: rateChargeEfficiency(calculatedEfficiency, distanceUnit),
-				low: 'Low efficiency - check driving conditions.',
-				excellent: 'Excellent efficiency!'
+				low: m.expf_charge_low(),
+				excellent: m.expf_charge_excellent()
 			};
 		}
 		return null;
 	});
 
 	let readout = $derived(
-		[pricePerUnit, efficiency ? `${efficiency.text} since last fill-up` : null]
+		[pricePerUnit, efficiency ? m.expf_since_last_fillup({ value: efficiency.text }) : null]
 			.filter(Boolean)
 			.join(' · ')
 	);
@@ -247,7 +248,7 @@
 </script>
 
 <div class={quick ? 'space-y-5' : 'space-y-3'}>
-	<h2 class="sr-only">{charging ? 'Charging details' : 'Fuel details'}</h2>
+	<h2 class="sr-only">{charging ? m.expf_charging_details() : m.expf_fuel_details()}</h2>
 	{#if showToggle}
 		<div class="flex gap-1 rounded-lg bg-muted p-1">
 			<Button
@@ -258,7 +259,7 @@
 				onclick={() => handleModeSwitch('fuel')}
 			>
 				<Fuel class="h-4 w-4" />
-				Fuel
+				{m.expf_mode_fuel()}
 			</Button>
 			<Button
 				variant={energyMode === 'charging' ? 'default' : 'ghost'}
@@ -268,7 +269,7 @@
 				onclick={() => handleModeSwitch('charging')}
 			>
 				<Zap class="h-4 w-4" />
-				Charging
+				{m.expf_mode_charging()}
 			</Button>
 		</div>
 	{/if}
@@ -335,7 +336,9 @@
 			{#if efficiency?.rating === 'low'}
 				<p class="text-sm text-foreground">{efficiency.low}</p>
 			{:else if efficiency?.rating === 'check'}
-				<p class="text-sm text-foreground" data-testid="efficiency-check">{ODOMETER_CHECK}</p>
+				<p class="text-sm text-foreground" data-testid="efficiency-check">
+					{m.expf_odometer_check()}
+				</p>
 			{:else if efficiency?.rating === 'excellent'}
 				<p class="text-sm text-foreground">{efficiency.excellent}</p>
 			{/if}
@@ -350,7 +353,7 @@
 			{#if efficiency?.rating === 'low'}
 				<p class="text-foreground">{efficiency.low}</p>
 			{:else if efficiency?.rating === 'check'}
-				<p class="text-foreground" data-testid="efficiency-check">{ODOMETER_CHECK}</p>
+				<p class="text-foreground" data-testid="efficiency-check">{m.expf_odometer_check()}</p>
 			{:else if efficiency?.rating === 'excellent'}
 				<p class="text-foreground">{efficiency.excellent}</p>
 			{/if}

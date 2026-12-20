@@ -23,6 +23,7 @@ import { reminderApi } from '#lib/services/reminder-api.ts';
 import { vehicleApi } from '#lib/services/vehicle-api.ts';
 import { routes } from '#lib/routes.ts';
 import type { DistanceUnit, Expense, ExpenseCategory, VehicleType } from '#lib/types/index.ts';
+import { m } from '#lib/paraglide/messages.js';
 import { hasMileageEntry } from '../expense-form-validation';
 import type { ExpenseFormState } from './expense-form-state.svelte';
 
@@ -47,7 +48,6 @@ export interface SavedToast {
 	remind?: ReminderOffer | undefined;
 }
 
-export const REMIND_NEXT_TIME = 'Remind me next time';
 export const DUPLICATE_CHECK_MS = 1500;
 
 const normalName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -108,11 +108,13 @@ function efficiencyLine(state: ExpenseFormState): string | undefined {
 	if (state.showChargeField) {
 		if (!state.calculatedEfficiency) return undefined;
 		const unit = getElectricEfficiencyLabel(distance, state.effectiveChargeUnit);
-		return `${formatNumberUpTo(state.calculatedEfficiency, 1)} ${unit} since last charge`;
+		return m.expf_since_last_charge({
+			unit: `${formatNumberUpTo(state.calculatedEfficiency, 1)} ${unit}`
+		});
 	}
 	if (!state.calculatedMpg) return undefined;
 	const unit = getFuelEfficiencyLabel(distance, state.effectiveVolumeUnit);
-	return `${formatNumberUpTo(state.calculatedMpg, 1)} ${unit} since last fill-up`;
+	return m.expf_since_last_fillup({ value: `${formatNumberUpTo(state.calculatedMpg, 1)} ${unit}` });
 }
 
 export function savedToast(state: ExpenseFormState): SavedToast {
@@ -130,7 +132,9 @@ export function savedToast(state: ExpenseFormState): SavedToast {
 	const distanceUnit = state.effectiveDistanceUnit;
 	const suggestion = suggestReminder(service, distanceUnit);
 	return {
-		message: vehicle ? `Saved ${amount} for ${getVehicleDisplayName(vehicle)}` : `Saved ${amount}`,
+		message: vehicle
+			? m.expf_saved_for({ amount, vehicle: getVehicleDisplayName(vehicle) })
+			: m.expf_saved_amount({ amount }),
 		description: efficiencyLine(state),
 		remind: suggestion ? { service, distanceUnit, name: suggestion.name } : undefined
 	};
@@ -157,7 +161,7 @@ export async function undoAdd(added: AddedExpense): Promise<void> {
 		const local = loadOfflineExpenses().find(entry => entry.clientId === added.clientId);
 		if (local) await removeOfflineExpense(local.id);
 		if (local && !local.synced && !local.serverId) {
-			appStore.addNotification({ type: 'success', message: 'Expense removed' });
+			appStore.addNotification({ type: 'success', message: m.expf_expense_removed() });
 			return;
 		}
 		const synced = syncedExpenseByClientId(added.clientId);
@@ -170,10 +174,10 @@ export async function undoAdd(added: AddedExpense): Promise<void> {
 	} catch (error) {
 		appStore.addNotification({
 			type: 'error',
-			message: "Couldn't undo the expense",
+			message: m.expf_undo_failed(),
 			description: userFacingErrorMessage(error),
 			duration: Number.POSITIVE_INFINITY,
-			action: { label: 'Retry', onClick: () => void undoAdd(added) }
+			action: { label: m.common_retry(), onClick: () => void undoAdd(added) }
 		});
 	}
 }
@@ -184,9 +188,12 @@ export function announceAdded(toast: SavedToast, added: AddedExpense): void {
 		type: 'success',
 		...shown,
 		duration: UNDO_WINDOW_MS,
-		action: { label: 'Undo', onClick: () => void undoAdd(added) },
+		action: { label: m.expf_undo(), onClick: () => void undoAdd(added) },
 		...(remind !== undefined && {
-			secondaryAction: { label: REMIND_NEXT_TIME, onClick: () => void openReminderOffer(remind) }
+			secondaryAction: {
+				label: m.expf_remind_next_time(),
+				onClick: () => void openReminderOffer(remind)
+			}
 		})
 	});
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import Label from '#lib/components/ui/label/label.svelte';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
@@ -34,7 +35,7 @@
 </script>
 
 <div class="min-w-0 {quick ? 'space-y-1 text-center' : 'space-y-2'}">
-	<Label for="amount" class={quick ? 'sr-only' : ''}>Amount *</Label>
+	<Label for="amount" class={quick ? 'sr-only' : ''}>{m.expf_amount_required()}</Label>
 	{#if quick}
 		<div
 			class="inline-flex max-w-full items-start justify-center gap-1 border-b-2 font-(family-name:--font-fig) font-bold transition-colors {amountError
@@ -50,7 +51,9 @@
 			>
 				{currencySymbol}
 			</span>
-			<span id="amount-currency" class="sr-only">Currency: {currencyName(currency)}</span>
+			<span id="amount-currency" class="sr-only">
+				{m.expf_currency({ name: currencyName(currency) })}
+			</span>
 			<Input
 				bind:ref
 				id="amount"

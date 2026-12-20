@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { onMount, tick, untrack } from 'svelte';
 	import {
 		focusFirstButton,
@@ -67,7 +68,7 @@
 	} from '#lib/constants/expense-categories.ts';
 	import {
 		ExpenseFormState,
-		FUEL_NEEDS_VEHICLE_MESSAGE,
+		fuelNeedsVehicleMessage,
 		type ExpenseFormContext
 	} from './expense-form/expense-form-state.svelte';
 	import {
@@ -129,7 +130,7 @@
 
 	const deleteDialog = lazyChunk(
 		() => import('./expense-form/ExpenseDeleteDialog.svelte'),
-		"Couldn't open the delete confirmation"
+		m.expf_delete_dialog_failed()
 	);
 	let deleteDialogLoaded = $state(false);
 
@@ -274,21 +275,21 @@
 	let amountInput = $state<HTMLInputElement | null>(null);
 	const notesFields = lazyChunk(
 		() => import('./expense-form/ExpenseNotesFields.svelte'),
-		"Couldn't load notes and tags"
+		m.expf_notes_failed()
 	);
 	void notesFields.promise;
 	const fuelTypeFields = lazyChunk(
 		() => import('./FuelTypeFields.svelte'),
-		"Couldn't load the fuel type"
+		m.expf_fuel_type_failed()
 	);
 	void fuelTypeFields.promise;
 	const splitPicker = lazyChunk(
 		() => import('./expense-form/SplitVehiclePicker.svelte'),
-		"Couldn't load the vehicle picker"
+		m.expf_vehicle_picker_failed()
 	);
 	const locationChip = lazyChunk(
 		() => import('#lib/location/LocationChip.svelte'),
-		"Couldn't load the location picker"
+		m.expf_location_failed()
 	);
 	const locationPrecision = $derived(settingsStore.settings?.locationPrecision ?? 'exact');
 	const showsLocation = $derived(
@@ -313,7 +314,7 @@
 	}
 	const photoPreview = lazyChunk(
 		() => import('./PendingPhotoPreview.svelte'),
-		"Couldn't load photos and receipts"
+		m.expf_photos_failed()
 	);
 	if (!form.isEditMode) void photoPreview.promise;
 	let energyMode = $state<EnergyMode>('fuel');
@@ -350,7 +351,7 @@
 	const showsSubtitle = $derived(form.isEditMode || !!form.queuedExpense || !onlineStatus.current);
 	const dateLabel = $derived(
 		form.formData.date === toDateInputValue(new Date())
-			? 'Today'
+			? m.expf_today()
 			: form.formData.date
 				? formatDate(dateOnlyToISO(form.formData.date))
 				: undefined
@@ -370,14 +371,14 @@
 	const detailsSummary = $derived.by(() => {
 		const lead = form.showFuelFields
 			? energyMode === 'charging'
-				? 'Charging type'
-				: 'Fuel type'
+				? m.expf_sum_charging_type()
+				: m.expf_sum_fuel_type()
 			: form.asksForMileage
-				? 'Odometer'
-				: 'Where';
-		const rest = form.showFuelFields || form.asksForMileage ? ['where'] : [];
-		const photos = form.isEditMode ? [] : ['receipt'];
-		return [lead, ...rest, 'note', 'tags', ...photos].join(', ');
+				? m.expf_sum_odometer()
+				: m.expf_sum_where();
+		const rest = form.showFuelFields || form.asksForMileage ? [m.expf_sum_where_lower()] : [];
+		const photos = form.isEditMode ? [] : [m.expf_sum_receipt()];
+		return [lead, ...rest, m.expf_sum_note(), m.expf_sum_tags(), ...photos].join(', ');
 	});
 
 	function handleAmountBlur() {
@@ -408,16 +409,16 @@
 	const editTitle = $derived(
 		form.originalExpense?.description?.trim() ||
 			categoryLabel ||
-			(form.isGroupEditMode ? 'Split expense' : 'Expense')
+			(form.isGroupEditMode ? m.expf_split_expense() : m.expf_expense())
 	);
 	const plainTitle = $derived(
 		form.isGroupEditMode
-			? 'Edit split expense'
+			? m.expf_edit_split()
 			: form.isEditMode
-				? 'Edit expense'
+				? m.expf_edit_expense()
 				: form.queuedExpense
-					? 'Edit queued expense'
-					: 'New expense'
+					? m.expf_edit_queued()
+					: m.expf_new_expense()
 	);
 	const formTitle = $derived(form.isEditMode ? editTitle : plainTitle);
 	const editDate = $derived(
@@ -425,7 +426,7 @@
 			? formatDateWith(new Date(`${form.formData.date}T00:00`), { month: 'short', day: 'numeric' })
 			: null
 	);
-	const backLabel = $derived(returnTo.startsWith('/expenses') ? 'Expenses' : 'Back');
+	const backLabel = $derived(returnTo.startsWith('/expenses') ? m.exp_title() : undefined);
 
 	const demo = $derived(authStore.user?.demo === true);
 	const shownEntry = $derived(form.groupId ? form.groupLegs[0] : form.originalExpense);
@@ -503,7 +504,7 @@
 		}
 		form.pendingFiles = [...form.pendingFiles, image];
 		detailsOpen = true;
-		appStore.showSuccess('Receipt scanned — review the details and save.');
+		appStore.showSuccess(m.expf_receipt_scanned());
 	}
 
 	function handleBack() {
@@ -536,7 +537,7 @@
 			<ExpensePhotoSection entityType="expense" entityId={form.originalExpense.id} />
 		{:catch}
 			<p class="text-sm text-destructive" role="alert" data-testid="photo-section-load-error">
-				Couldn't load photos. Check your connection and reload.
+				{m.expf_edit_photos_failed()}
 			</p>
 		{/await}
 	{/if}
@@ -566,7 +567,7 @@
 				<LoadErrorCard
 					compact
 					data-testid="fuel-type-fields-load-error"
-					title="Couldn't load the fuel type"
+					title={m.expf_fuel_type_failed()}
 					message={fuelTypeFields.message}
 					onRetry={fuelTypeFields.retry}
 				/>
@@ -586,7 +587,7 @@
 			<LoadErrorCard
 				compact
 				data-testid="notes-fields-load-error"
-				title="Couldn't load notes and tags"
+				title={m.expf_notes_failed()}
 				message={notesFields.message}
 				onRetry={notesFields.retry}
 				onRecovered={() => document.getElementById('description')?.focus()}
@@ -597,10 +598,9 @@
 	{#if !form.isEditMode && form.queuedPhotosUnreadable && form.queuedExpense?.clientId}
 		{@const clientId = form.queuedExpense.clientId}
 		<div class="space-y-2" data-testid="queued-photos-unreadable">
-			<h2 class="text-sm font-medium text-foreground">Photos & receipts</h2>
+			<h2 class="text-sm font-medium text-foreground">{m.expf_photos_receipts()}</h2>
 			<p id="queued-photos-message" class="text-sm text-muted-foreground">
-				Couldn't load this entry's photos, so they can't be changed here. They stay saved with it
-				and will sync as they are.
+				{m.expf_queued_photos_unreadable()}
 			</p>
 			<Button
 				variant="outline"
@@ -609,17 +609,17 @@
 				aria-disabled={isRetrying}
 				onclick={() => retryQueuedPhotos(clientId)}
 			>
-				Retry
+				{m.common_retry()}
 			</Button>
 			<p role="status" class="min-h-5 text-sm text-muted-foreground">
-				{#if photosRetryFailed}Still couldn't load them. Try again in a moment.{/if}
+				{#if photosRetryFailed}{m.expf_queued_photos_still()}{/if}
 			</p>
 		</div>
 	{:else if !form.isEditMode}
 		<div
 			bind:this={photoPicker}
 			role="group"
-			aria-label="Photos & receipts"
+			aria-label={m.expf_photos_receipts()}
 			tabindex="-1"
 			class="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
@@ -633,7 +633,7 @@
 				<LoadErrorCard
 					compact
 					data-testid="photo-preview-load-error"
-					title="Couldn't load photos and receipts"
+					title={m.expf_photos_failed()}
 					message={photoPreview.message}
 					onRetry={photoPreview.retry}
 					onRecovered={() => focusFirstButton(photoPicker)}
@@ -663,7 +663,7 @@
 
 {#snippet formSubtitle()}
 	{#if form.queuedExpense}
-		Saved on this device, waiting to sync
+		{m.expf_queued_subtitle()}
 	{:else}
 		<ExpenseFormSubtitle
 			isEditMode={form.isEditMode}
@@ -692,10 +692,10 @@
 		variant="ghost"
 		class="h-10 shrink-0 rounded-full px-3"
 		onclick={() => form.handleSplitToggle(true)}
-		aria-label="Split cost across vehicles"
+		aria-label={m.expf_split_label()}
 	>
 		<Split class="h-4 w-4" aria-hidden="true" />
-		Split
+		{m.expf_split_button()}
 	</Button>
 {/snippet}
 
@@ -703,7 +703,7 @@
 	<DatePicker
 		id="date"
 		bind:value={() => form.formData.date, form.setDate}
-		placeholder="Select date"
+		placeholder={m.expf_select_date()}
 		label={dateLabel}
 		disabled={form.isGroupEditMode}
 		class={className}
@@ -716,7 +716,7 @@
 	{#if showsPayer}
 		<DriverChip
 			id="expense-paid-by"
-			label="Paid by"
+			label={m.expf_paid_by()}
 			vehicleId={form.formData.vehicleId}
 			bind:value={form.paidByDriverId}
 			sharing={showsDriverChip(form.vehicles.find(v => v.id === form.formData.vehicleId)) ?? false}
@@ -749,7 +749,7 @@
 				disabled={form.isSubmitting || form.isDeleting}
 			>
 				<Copy aria-hidden="true" />
-				Duplicate
+				{m.expf_duplicate()}
 			</Button>
 		{/if}
 		{#if mayDelete}
@@ -762,7 +762,7 @@
 				disabled={demo || form.isSubmitting || form.isDeleting}
 			>
 				<Trash2 aria-hidden="true" />
-				Delete
+				{m.common_delete()}
 			</Button>
 		{/if}
 	</div>
@@ -839,12 +839,14 @@
 		</div>
 	{:else if form.expenseError}
 		<div class="space-y-6">
-			<ExpenseFormHeader title="Edit expense" onBack={handleBack} />
+			<ExpenseFormHeader title={m.expf_edit_expense()} onBack={handleBack} />
 			<LoadErrorCard
 				data-testid="expense-load-error"
 				title={form.expenseNeedsConnection
-					? 'Needs a connection to open this expense'
-					: `Couldn't load this ${form.groupId ? 'split expense' : 'expense'}`}
+					? m.expf_needs_connection()
+					: form.groupId
+						? m.expf_load_split_failed()
+						: m.expf_load_failed()}
 				message={form.expenseError}
 				onRetry={() => retry(reloadExpense)}
 			/>
@@ -867,11 +869,11 @@
 			/>
 		{:catch}
 			<div class="space-y-6">
-				<ExpenseFormHeader title="Edit expense" onBack={handleBack} />
+				<ExpenseFormHeader title={m.expf_edit_expense()} onBack={handleBack} />
 				<LoadErrorCard
 					data-testid="insurance-view-load-error"
-					title="Couldn't open this insurance expense"
-					message="Check your connection and try again."
+					title={m.expf_insurance_failed()}
+					message={m.expf_check_connection()}
 					onRetry={() => location.reload()}
 				/>
 			</div>
@@ -885,7 +887,7 @@
 			/>
 			<LoadErrorCard
 				data-testid="vehicles-load-error"
-				title="Couldn't load your vehicles"
+				title={m.expf_vehicles_failed()}
 				message={form.vehiclesError}
 				onRetry={() => retry(() => loadVehicles(form))}
 			/>
@@ -893,9 +895,7 @@
 	{:else if needsVehicle}
 		<div class="space-y-6">
 			{@render createHeader()}
-			<NoVehiclesEmptyState
-				description="Every expense belongs to a vehicle. Add one, then log what you spend on it."
-			/>
+			<NoVehiclesEmptyState description={m.expf_no_vehicles_body()} />
 		</div>
 	{:else}
 		<div
@@ -927,7 +927,7 @@
 						data-testid="read-only-note"
 					>
 						<Info class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-						You can see this expense, but not edit it.
+						{m.expf_read_only()}
 					</p>
 				{/if}
 				<fieldset
@@ -947,12 +947,12 @@
 						>
 							<TriangleAlert class="mt-0.5 h-4 w-4 shrink-0 text-warning" />
 							<div class="space-y-1 text-sm text-foreground">
-								<p class="font-medium">This entry couldn't sync.</p>
+								<p class="font-medium">{m.expf_queued_failed()}</p>
 								{#if form.queuedExpense.attentionReason}
 									<p>{form.queuedExpense.attentionReason}</p>
 								{/if}
 								<p class="text-muted-foreground">
-									Fix it here and save, and it goes back in the queue to sync.
+									{m.expf_queued_fix()}
 								</p>
 							</div>
 						</div>
@@ -965,8 +965,7 @@
 						>
 							<Info class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
 							<p class="text-sm text-foreground">
-								You can change the vehicles and amounts of a split here. To change its date,
-								category, mileage, description, location or tags, delete the split and add it again.
+								{m.expf_split_edit_note()}
 							</p>
 						</div>
 					{/if}
@@ -984,7 +983,7 @@
 							<LoadErrorCard
 								compact
 								data-testid="split-picker-load-error"
-								title="Couldn't load the vehicle picker"
+								title={m.expf_vehicle_picker_failed()}
 								message={splitPicker.message}
 								onRetry={splitPicker.retry}
 							/>
@@ -995,7 +994,7 @@
 						<div class="grid gap-x-3 gap-y-5 sm:grid-cols-2" data-testid="expense-edit-grid">
 							{@render amountField()}
 							<div class="min-w-0 space-y-2">
-								<Label for="date">Date *</Label>
+								<Label for="date">{m.expf_date_required()}</Label>
 								{@render dateField('w-full')}
 							</div>
 							<fieldset disabled={form.isGroupEditMode} class="contents">
@@ -1017,7 +1016,7 @@
 								{#if !form.isSplit}
 									{@render vehicleField(false)}
 								{/if}
-								<Label for="date" class="sr-only">Date *</Label>
+								<Label for="date" class="sr-only">{m.expf_date_required()}</Label>
 								{@render dateField('h-10 w-auto rounded-full px-3.5')}
 								{@render driverChip()}
 							</div>
@@ -1037,7 +1036,7 @@
 									class="text-xs text-muted-foreground"
 									data-testid="fuel-split-hint"
 								>
-									Fill-ups can't be split across vehicles. Log each one on the vehicle you filled.
+									{m.expf_fuel_split_hint()}
 								</p>
 							{/if}
 							{#if showsOdometerCheckDeferred}
@@ -1046,9 +1045,7 @@
 									class="text-xs text-muted-foreground"
 									data-testid="odometer-check-deferred"
 								>
-									This vehicle's past entries aren't on this device, so the odometer reading is
-									checked when this entry syncs. If it doesn't fit, the entry waits under Needs
-									attention for you to fix.
+									{m.expf_odometer_deferred()}
 								</p>
 							{/if}
 							{#if form.vehicleError}
@@ -1057,8 +1054,8 @@
 										<CircleAlert class="mt-0.5 h-4 w-4 shrink-0" />
 										<span>
 											{form.showFuelFields
-												? FUEL_NEEDS_VEHICLE_MESSAGE
-												: "Couldn't load this vehicle's details."}
+												? fuelNeedsVehicleMessage()
+												: m.expf_vehicle_details_failed()}
 											{form.vehicleError}
 										</span>
 									</p>
@@ -1070,7 +1067,7 @@
 										aria-disabled={isRetrying}
 										onclick={retryVehicleContext}
 									>
-										Retry
+										{m.common_retry()}
 									</Button>
 								</div>
 							{/if}
@@ -1099,7 +1096,7 @@
 								role="alert"
 								data-testid="split-breakdown-load-error"
 							>
-								Couldn't load the split breakdown. Check your connection and reload.
+								{m.expf_split_breakdown_failed()}
 							</p>
 						{/await}
 					{/if}
@@ -1129,7 +1126,7 @@
 							<div class="flex items-center gap-3 rounded-lg border bg-muted/50 p-4">
 								<CreditCard class="h-4 w-4 text-chart-3" />
 								<span class="text-sm font-medium leading-none text-foreground">
-									Financing payment
+									{m.expf_financing_payment()}
 								</span>
 							</div>
 						{/if}
@@ -1185,14 +1182,14 @@
 							<LoadErrorCard
 								compact
 								data-testid="location-chip-load-error"
-								title="Couldn't load the location picker"
+								title={m.expf_location_failed()}
 								message={locationChip.message}
 								onRetry={locationChip.retry}
 							/>
 						{/await}
 					{:else if form.isSplit && form.formData.point}
 						<p class="text-sm text-muted-foreground" data-testid="split-drops-location">
-							Split expenses don't keep a location, so your pin won't be saved.
+							{m.expf_split_drops_location()}
 						</p>
 					{/if}
 
@@ -1205,7 +1202,7 @@
 									? 'border-y px-0 hover:underline'
 									: 'rounded-md border bg-background px-3 text-sm hover:bg-muted'}"
 							>
-								<span class="shrink-0">More details</span>
+								<span class="shrink-0">{m.expf_more_details()}</span>
 								<span
 									class="flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground"
 								>

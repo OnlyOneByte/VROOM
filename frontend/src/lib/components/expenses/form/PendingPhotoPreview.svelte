@@ -3,12 +3,13 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 	import type { PhotoCategory } from '#lib/types/index.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	interface Props {
 		files: File[];
 		onAdd: (_file: File) => void;
 		onRemove: (_index: number) => void;
-		entityNoun?: string;
+		entityNoun?: 'expense' | 'reading';
 		category?: PhotoCategory;
 	}
 
@@ -31,7 +32,7 @@
 			() => (showUploadDialog = true),
 			error => {
 				mediaDialog = null;
-				handleErrorWithNotification(error, "Couldn't open the upload dialog");
+				handleErrorWithNotification(error, m.expf_upload_dialog_failed());
 			}
 		);
 	}
@@ -57,10 +58,10 @@
 
 <div class="space-y-3">
 	<div class="flex items-center justify-between">
-		<h2 class="text-sm font-medium text-foreground">Photos & receipts</h2>
+		<h2 class="text-sm font-medium text-foreground">{m.expf_photos_receipts()}</h2>
 		<Button variant="outline" size="sm" class="h-10 text-xs" onclick={openUploadDialog}>
 			<Upload class="mr-1 h-3 w-3" />
-			Add
+			{m.expf_add()}
 		</Button>
 	</div>
 
@@ -68,7 +69,7 @@
 		<div class="flex flex-col items-center py-4 text-center">
 			<ImagePlus class="mb-2 h-6 w-6 text-muted-foreground" />
 			<p class="text-xs text-muted-foreground">
-				Add photos or receipts. They'll upload when you save.
+				{m.expf_pending_photos_empty()}
 			</p>
 		</div>
 	{:else}
@@ -89,7 +90,7 @@
 						type="button"
 						onclick={() => onRemove(i)}
 						class="absolute right-1 top-1 rounded-full bg-background/80 p-1 text-muted-foreground opacity-100 transition-opacity hover:text-foreground lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 after:absolute after:-top-1 after:-right-1 after:-bottom-4 after:-left-4 after:content-['']"
-						aria-label="Remove {preview.name}"
+						aria-label={m.expf_remove_file({ name: preview.name })}
 					>
 						<X class="h-3 w-3" />
 					</button>
@@ -97,7 +98,9 @@
 			{/each}
 		</div>
 		<p class="text-xs text-muted-foreground">
-			{files.length} file{files.length !== 1 ? 's' : ''} queued. Will upload on save.
+			{files.length === 1
+				? m.expf_files_queued_one({ count: files.length })
+				: m.expf_files_queued({ count: files.length })}
 		</p>
 	{/if}
 </div>
@@ -106,8 +109,10 @@
 	{#await mediaDialog then { default: MediaCaptureDialog }}
 		<MediaCaptureDialog
 			bind:open={showUploadDialog}
-			title="Add photos & receipts"
-			description="Select photos or receipts to attach to this {entityNoun}"
+			title={m.expf_add_photos_title()}
+			description={entityNoun === 'reading'
+				? m.expf_attach_photos_reading()
+				: m.expf_attach_photos_expense()}
 			{category}
 			deferred
 			acceptedTypes={['image/jpeg', 'image/png', 'image/webp', 'application/pdf']}

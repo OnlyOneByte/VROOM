@@ -234,7 +234,7 @@
 				location: e.location,
 				vehicleName: names.get(e.vehicleId) || 'Unknown vehicle',
 				currency: currencies.get(e.vehicleId),
-				...(sync && { syncNote: pendingSyncNote(sync) })
+				...(sync && { syncNote: pendingSyncNote(sync), syncFailed: sync.status === 'failed' })
 			};
 		});
 	});

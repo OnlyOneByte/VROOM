@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import DemoSaveNote, { DEMO_SAVE_NOTE_ID } from '#lib/components/common/demo-save-note.svelte';
@@ -33,16 +34,16 @@
 {#snippet saveLabel()}
 	{#if isSubmitting}
 		<LoaderCircle class="h-5 w-5 animate-spin" />
-		Saving...
+		{m.expf_saving()}
 	{:else}
-		{edit ? 'Save changes' : 'Save expense'}
+		{edit ? m.expf_save_changes() : m.expf_save_expense()}
 	{/if}
 {/snippet}
 
 {#if readOnly}
 	<div class="flex justify-end">
 		<Button type="button" variant="outline" onclick={onCancel} class="h-10 w-full px-5 sm:w-auto">
-			Back
+			{m.expf_back()}
 		</Button>
 	</div>
 {:else if quick}
@@ -72,7 +73,7 @@
 			disabled={isSubmitting}
 			class="mt-1 h-11 w-full rounded-full text-base max-sm:group-data-[keyboard-open]:hidden"
 		>
-			Cancel
+			{m.common_cancel()}
 		</Button>
 	</div>
 {:else}
@@ -89,7 +90,7 @@
 			disabled={isSubmitting || disabled}
 			class="hidden h-10 px-5 sm:inline-flex"
 		>
-			Cancel
+			{m.common_cancel()}
 		</Button>
 		<Button
 			type="submit"
