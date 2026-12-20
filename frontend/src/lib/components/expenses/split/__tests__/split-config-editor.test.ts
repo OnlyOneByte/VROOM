@@ -94,10 +94,10 @@ describe('SplitConfigEditor: even split', () => {
 	});
 
 	test('splits a yen total into whole yen, as the API stores it', async () => {
-		const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
+		const { settingsState } = await import('#lib/stores/settings-state.svelte.ts');
 		const spy = vi
-			.spyOn(settingsStore, 'settings', 'get')
-			.mockReturnValue({ currencyUnit: 'JPY' } as NonNullable<typeof settingsStore.settings>);
+			.spyOn(settingsState, 'current', 'get')
+			.mockReturnValue({ currencyUnit: 'JPY' } as NonNullable<typeof settingsState.current>);
 		try {
 			renderEditor('even');
 			expect(rowText('2020 Toyota Camry')).toBe('2020 Toyota Camry ¥34');

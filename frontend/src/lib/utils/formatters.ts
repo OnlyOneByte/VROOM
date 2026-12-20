@@ -1,12 +1,12 @@
 import { NO_DECIMAL_CURRENCIES, THREE_DECIMAL_CURRENCIES } from '#lib/constants/currencies';
-import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { settingsState } from '#lib/stores/settings-state.svelte.ts';
 
 export function currentLocale(): string {
 	return (typeof navigator !== 'undefined' && navigator.language) || 'en-US';
 }
 
 function userCurrency(currency?: string): string {
-	return currency || settingsStore.settings?.currencyUnit || 'USD';
+	return currency || settingsState.current?.currencyUnit || 'USD';
 }
 
 const numberFormats = new Map<string, Intl.NumberFormat>();

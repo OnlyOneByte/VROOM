@@ -376,10 +376,10 @@ describe('byVehicleMonth', () => {
 
 describe('formatCentsAxis currency decimals', () => {
 	test('a currency without minor units gets no decimals on the axis', async () => {
-		const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
+		const { settingsState } = await import('#lib/stores/settings-state.svelte.ts');
 		const spy = vi
-			.spyOn(settingsStore, 'settings', 'get')
-			.mockReturnValue({ currencyUnit: 'JPY' } as NonNullable<typeof settingsStore.settings>);
+			.spyOn(settingsState, 'current', 'get')
+			.mockReturnValue({ currencyUnit: 'JPY' } as NonNullable<typeof settingsState.current>);
 		try {
 			expect(formatCentsAxis(12)).toBe('¥12');
 		} finally {

@@ -16,6 +16,17 @@ import {
 } from '#lib/utils/error-handling.ts';
 
 const currency = vi.hoisted(() => ({ unit: 'USD' }));
+vi.mock('#lib/stores/settings-state.svelte.ts', async () => {
+	const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
+	return {
+		settingsState: {
+			get current() {
+				return settingsStore.settings;
+			}
+		}
+	};
+});
+
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
 		get settings() {

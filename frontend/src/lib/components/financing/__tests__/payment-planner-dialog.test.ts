@@ -9,6 +9,17 @@ import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 
 const store = vi.hoisted(() => ({ currencyUnit: 'USD' }));
 
+vi.mock('#lib/stores/settings-state.svelte.ts', async () => {
+	const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
+	return {
+		settingsState: {
+			get current() {
+				return settingsStore.settings;
+			}
+		}
+	};
+});
+
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
 		get settings() {

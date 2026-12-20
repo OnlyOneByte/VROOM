@@ -21,6 +21,17 @@ vi.mock('$app/paths', async () => ({
 }));
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: vi.fn() }));
 const currency = vi.hoisted(() => ({ unit: 'USD' }));
+vi.mock('#lib/stores/settings-state.svelte.ts', async () => {
+	const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
+	return {
+		settingsState: {
+			get current() {
+				return settingsStore.settings;
+			}
+		}
+	};
+});
+
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
 		get settings() {
