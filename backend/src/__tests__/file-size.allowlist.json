@@ -24,7 +24,7 @@
   "backend/src/api/roles/routes.ts": 750,
   "backend/src/api/shares/routes.ts": 826,
   "backend/src/api/sync/backup.ts": 1619,
-  "backend/src/api/sync/restore.ts": 1443,
+  "backend/src/api/sync/restore.ts": 1430,
   "backend/src/api/sync/routes.ts": 548,
   "backend/src/api/vehicles/routes.ts": 853,
   "backend/src/config.ts": 804,
@@ -50,6 +50,5 @@
   "frontend/src/routes/expenses/+page.svelte": 1012,
   "frontend/src/routes/reminders/+page.svelte": 516,
   "frontend/src/routes/settings/account/+page.svelte": 517,
-  "frontend/src/routes/vehicles/[id]/+page.svelte": 767,
   "frontend/src/routes/vehicles/[id]/odometer/[entryId]/edit/+page.svelte": 641
 }

@@ -129,6 +129,15 @@ describe('backup types parity with the backend', () => {
 		);
 	});
 
+	it('HandedOverCar matches the backend restore-handed-over.ts exactly', () => {
+		const backend = fields(
+			readFileSync(`${BACKEND_SYNC}/restore-handed-over.ts`, 'utf8'),
+			'HandedOverCar'
+		);
+		expect(backend.length).toBeGreaterThan(0);
+		expect(fields(frontendSrc, 'HandedOverCar')).toEqual(backend);
+	});
+
 	it('RestoreDroppedReason lists the backend DroppedGrantReason values', () => {
 		const grantsSrc = readFileSync(`${BACKEND_SYNC}/restore-grants.ts`, 'utf8');
 		const union = (src: string, name: string) => {

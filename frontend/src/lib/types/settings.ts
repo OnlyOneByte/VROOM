@@ -95,7 +95,7 @@ export interface RestoreResult {
 	merge?: { imported: Record<string, number>; kept: Record<string, number> };
 	imported?: Record<string, number>;
 	kept?: Record<string, number>;
-	skipped?: { photos?: number; trips?: number };
+	skipped?: { photos?: number; trips?: number; handedOverCars?: HandedOverCar[] };
 	grants?: {
 		reapplied: number;
 		dropped: Array<{
@@ -105,6 +105,11 @@ export interface RestoreResult {
 		}>;
 	};
 	photos?: PhotoRestoreStatus;
+}
+
+export interface HandedOverCar {
+	id: string;
+	name: string;
 }
 
 export interface PhotoRestoreStatus {

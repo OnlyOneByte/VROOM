@@ -10,6 +10,7 @@ import { openAsyncPostgres, type PgConnection } from './async-postgres';
 import { openAsyncDatabase } from './async-sqlite';
 import {
   bunSqlStart,
+  type DatabaseTarget,
   databaseTarget,
   describeDatabase,
   driverReason,
@@ -18,8 +19,9 @@ import {
   type PostgresStart,
   upkeep,
 } from './connection';
-import { rawAll, refreshPlannerStats, UPKEEP_QUERIES } from './dialect';
+import { rawAll, refreshPlannerStats } from './dialect';
 import { ACTIVE_DIALECT } from './dialect/active';
+import { DATABASES, type DialectName } from './dialect/registry';
 import type { AppDb } from './handle';
 
 export interface SetupOptions {
@@ -63,6 +65,43 @@ export async function startPostgres(
   await finishSetup(context.asyncDb, setup);
 }
 
+interface DatabaseStartup<Target extends DatabaseTarget> {
+  start(
+    target: Target,
+    postgres: (url: string) => PostgresStart,
+    setup: SetupOptions
+  ): Promise<void>;
+  healthy(): Promise<boolean>;
+}
+
+const STARTUP: { [Name in DialectName]: DatabaseStartup<Extract<DatabaseTarget, { kind: Name }>> } =
+  {
+    sqlite: {
+      async start(_target, _postgres, setup) {
+        const db = getDb();
+        migrate(db, { migrationsFolder: './drizzle' });
+        foldUserEmailCase(db);
+        await finishSetup(openAsyncDatabase(db.$client).db, setup);
+      },
+      async healthy() {
+        const result = upkeep('health') as { health: number } | null;
+        return result?.health === 1;
+      },
+    },
+    pg: {
+      start: (target, postgres, setup) =>
+        startPostgres(postgres(target.url), describeDatabase(target), setup),
+      async healthy() {
+        const { appContext } = await import('../app-context');
+        const rows = await rawAll<{ health: number }>(
+          appContext().asyncDb,
+          sql.raw(DATABASES.pg.upkeep.health)
+        );
+        return Number(rows[0]?.health) === 1;
+      },
+    },
+  };
+
 export async function runMigrations(
   postgres: (url: string) => PostgresStart = bunSqlStart,
   setup: SetupOptions = {}
@@ -70,14 +109,7 @@ export async function runMigrations(
   try {
     logger.info('Running database migrations...');
     const target = databaseTarget(CONFIG.database.url);
-    if (target.kind === 'pg') {
-      await startPostgres(postgres(target.url), describeDatabase(target), setup);
-    } else {
-      const db = getDb();
-      migrate(db, { migrationsFolder: './drizzle' });
-      foldUserEmailCase(db);
-      await finishSetup(openAsyncDatabase(db.$client).db, setup);
-    }
+    await (STARTUP[target.kind] as DatabaseStartup<DatabaseTarget>).start(target, postgres, setup);
     logger.info('Database migrations completed successfully');
   } catch (error) {
     const message = extractErrorMessage(error);
@@ -89,16 +121,7 @@ export async function runMigrations(
 
 export async function checkDatabaseHealth(): Promise<boolean> {
   try {
-    if (ACTIVE_DIALECT === 'pg') {
-      const { appContext } = await import('../app-context');
-      const rows = await rawAll<{ health: number }>(
-        appContext().asyncDb,
-        sql.raw(UPKEEP_QUERIES.health)
-      );
-      return Number(rows[0]?.health) === 1;
-    }
-    const result = upkeep('health') as { health: number } | null;
-    return result?.health === 1;
+    return await STARTUP[ACTIVE_DIALECT].healthy();
   } catch (error) {
     logger.error('Database health check failed', { error });
     return false;

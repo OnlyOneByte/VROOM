@@ -55,6 +55,18 @@ const normalize = (rows: unknown[], json: string[] = []) =>
 
 const causeOf = (error: unknown) => (error as { cause?: unknown }).cause ?? error;
 
+function ownErrorKind(descriptor: DatabaseDescriptor, error: unknown): string | null {
+  for (let e: unknown = error; e instanceof Error; e = e.cause) {
+    const { code, errno } = e as Error & { code?: unknown; errno?: unknown };
+    for (const value of [code, errno]) {
+      if (typeof value === 'string' && value in descriptor.errorCodes) {
+        return descriptor.errorCodes[value] ?? null;
+      }
+    }
+  }
+  return null;
+}
+
 export function describeDialectContract(name: string, subject: DialectContractSubject): void {
   const d = subject.descriptor.sql;
 
@@ -94,9 +106,8 @@ export function describeDialectContract(name: string, subject: DialectContractSu
 
     test('the migrations build every table of the SQLite reference schema', async () => {
       const rows = await opened.raw<{ name: string }>(opened.db, sql.raw(opened.listTables));
-      expect(rows.map((row) => row.name).sort()).toEqual(
-        [...REFERENCE_TABLES, 'contract_probe'].sort()
-      );
+      const migrated = rows.map((row) => row.name).filter((name) => !name.startsWith('contract_'));
+      expect(migrated.sort()).toEqual([...REFERENCE_TABLES].sort());
     });
 
     test('month, year-month and date-time of epoch seconds are read in UTC', async () => {
@@ -199,28 +210,31 @@ export function describeDialectContract(name: string, subject: DialectContractSu
       expect(first?.v.providers.p0).toEqual({ enabled: true, keep: 5, lastBackupAt: '2024-06-01' });
     }, 30_000);
 
-    test('unique, foreign key and not-null violations are classified', async () => {
+    test('unique, foreign key and not-null violations are classified from its own error codes', async () => {
       await opened.raw(
         opened.db,
         sql.raw(
-          'CREATE TABLE contract_u (id TEXT PRIMARY KEY, n TEXT NOT NULL, p TEXT REFERENCES contract_u(id))'
+          'CREATE TABLE IF NOT EXISTS contract_u (id TEXT PRIMARY KEY, n TEXT NOT NULL, p TEXT REFERENCES contract_u(id))'
         )
       );
+      await opened.raw(opened.db, sql.raw('DELETE FROM contract_u'));
       const outcomes: (string | null)[] = [];
+      const ownKinds: (string | null)[] = [];
       for (const statement of [
         "INSERT INTO contract_u (id, n) VALUES ('a', 'x')",
         "INSERT INTO contract_u (id, n) VALUES ('a', 'y')",
         "INSERT INTO contract_u (id, n, p) VALUES ('b', 'x', 'missing')",
         "INSERT INTO contract_u (id) VALUES ('c')",
       ]) {
-        outcomes.push(
-          await opened.raw(opened.db, sql.raw(statement)).then(
-            () => 'ok',
-            (error: unknown) => classifyDbError(error)
-          )
+        const error = await opened.raw(opened.db, sql.raw(statement)).then(
+          () => null,
+          (e: unknown) => e
         );
+        outcomes.push(error === null ? 'ok' : classifyDbError(error));
+        ownKinds.push(error === null ? 'ok' : ownErrorKind(subject.descriptor, error));
       }
       expect(outcomes).toEqual(['ok', 'unique', 'foreign_key', 'not_null']);
+      expect(ownKinds).toEqual(outcomes);
     });
 
     test('a transaction commits, and an error inside it rolls it back', async () => {
@@ -338,10 +352,17 @@ export function describeDialectContract(name: string, subject: DialectContractSu
       expect(await stored([b])).toEqual([]);
     });
 
-    test('a writer lock, where the dialect has one, runs inside a write transaction', async () => {
+    test('the writer lock exists exactly when the flag says, and runs in a write transaction', async () => {
       const lock = d.writerLock('contract');
-      if (lock === null) return;
-      await opened.db.transaction((tx) => opened.raw(tx, lock), { mode: 'write' });
+      expect(lock !== null).toBe(subject.descriptor.capabilities.writerLock);
+      if (lock) await opened.db.transaction((tx) => opened.raw(tx, lock), { mode: 'write' });
+    });
+
+    test('the WAL checkpoint flag matches the upkeep queries', () => {
+      const { checkpoint, forceCheckpoint } = subject.descriptor.upkeep;
+      const { walCheckpoint } = subject.descriptor.capabilities;
+      expect(checkpoint !== undefined).toBe(walCheckpoint);
+      expect(forceCheckpoint !== undefined).toBe(walCheckpoint);
     });
 
     test('every upkeep query runs, and the health check answers 1', async () => {
@@ -353,7 +374,7 @@ export function describeDialectContract(name: string, subject: DialectContractSu
       }
     });
 
-    test('the insertion order flag names an order the database keeps', async () => {
+    test('the insertion-order flag sorts by rowid in insertion order, or by id in id order', async () => {
       const made = ids(3);
       const order = [made[2], made[0], made[1]] as string[];
       for (const id of order) await opened.db.insert(opened.users).values(user(id));
