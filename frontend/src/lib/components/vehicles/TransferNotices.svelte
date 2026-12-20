@@ -20,7 +20,9 @@
 	let { vehicleId, overview = $bindable(null), onAccepted }: Props = $props();
 
 	let loadError = $state<string | null>(null);
+	type Action = 'accept' | 'decline' | 'cancel';
 	let busy = $state<string | null>(null);
+	const working = (offer: TransferOffer, action: Action) => busy === `${offer.id}:${action}`;
 
 	const here = <T extends { vehicleId: string }>(items: T[]) =>
 		vehicleId ? items.filter(item => item.vehicleId === vehicleId) : items;
@@ -50,9 +52,9 @@
 
 	const person = (offer: TransferOffer) => offer.personName?.trim() || 'Someone';
 
-	async function act(offer: TransferOffer, action: 'accept' | 'decline' | 'cancel') {
+	async function act(offer: TransferOffer, action: Action) {
 		if (busy) return;
-		busy = offer.id;
+		busy = `${offer.id}:${action}`;
 		try {
 			if (action === 'accept') {
 				const accepted = await transferApi.accept(offer.id);
@@ -134,10 +136,15 @@
 							aria-disabled={busy !== null || undefined}
 							onclick={() => act(offer, 'decline')}
 						>
+							{#if working(offer, 'decline')}
+								<LoaderCircle class="animate-spin" aria-hidden="true" />
+							{/if}
 							Decline<span class="sr-only"> “{offer.vehicleName}”</span>
 						</Button>
 						<Button aria-disabled={busy !== null || undefined} onclick={() => act(offer, 'accept')}>
-							{#if busy === offer.id}<LoaderCircle class="animate-spin" aria-hidden="true" />{/if}
+							{#if working(offer, 'accept')}
+								<LoaderCircle class="animate-spin" aria-hidden="true" />
+							{/if}
 							Accept<span class="sr-only"> “{offer.vehicleName}”</span>
 						</Button>
 					{:else}
@@ -146,7 +153,9 @@
 							aria-disabled={busy !== null || undefined}
 							onclick={() => act(offer, 'cancel')}
 						>
-							{#if busy === offer.id}<LoaderCircle class="animate-spin" aria-hidden="true" />{/if}
+							{#if working(offer, 'cancel')}
+								<LoaderCircle class="animate-spin" aria-hidden="true" />
+							{/if}
 							Cancel offer<span class="sr-only"> for “{offer.vehicleName}”</span>
 						</Button>
 					{/if}

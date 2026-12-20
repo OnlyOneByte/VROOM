@@ -10,7 +10,6 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import SharedWithMeCard from '#lib/components/dashboard/SharedWithMeCard.svelte';
-	import TransferNotices from '#lib/components/vehicles/TransferNotices.svelte';
 	import NoPerDistanceNote from '#lib/components/dashboard/NoPerDistanceNote.svelte';
 	import { combinePeriodSpend, PERIOD_PHRASES } from '#lib/components/dashboard/dashboard-data.ts';
 	import { loadPeriodSpend, type PeriodData } from '#lib/components/dashboard/period-spend.ts';
@@ -27,6 +26,8 @@
 	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
 	import type { ReceivedShare, Vehicle } from '#lib/types/index.ts';
+
+	const loadTransferNotices = () => import('#lib/components/vehicles/TransferNotices.svelte');
 
 	let vehicles = $state<Vehicle[]>([]);
 	let archivedOpen = $state(false);
@@ -230,7 +231,16 @@
 	{:else if loadError}
 		<LoadErrorCard title="Couldn't load your garage" message={loadError} onRetry={load} />
 	{:else}
-		<TransferNotices onAccepted={load} />
+		{#await loadTransferNotices() then { default: TransferNotices }}
+			<TransferNotices onAccepted={load} />
+		{:catch error}
+			<LoadErrorCard
+				compact
+				title="Couldn't load ownership offers"
+				message={userFacingErrorMessage(error)}
+				onRetry={load}
+			/>
+		{/await}
 		{#if owned.length === 0}
 			<NoVehiclesEmptyState
 				description={hasOwnArchived

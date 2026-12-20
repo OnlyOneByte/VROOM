@@ -30,6 +30,7 @@
 		managesSharing?: boolean;
 		seesFinancials?: boolean;
 		onOwnerChanged?: () => void;
+		archived?: boolean;
 	}
 
 	let {
@@ -41,19 +42,23 @@
 		shareOpen = false,
 		managesSharing = false,
 		seesFinancials = false,
-		onOwnerChanged
+		onOwnerChanged,
+		archived = false
 	}: Props = $props();
 
 	let notices = $state<TransferNotices | null>(null);
 	let transfers = $state<TransferOverview | null>(null);
 	let handOver = $derived(
-		transfers && {
-			rules: transfers.rules,
-			offered: transfers.offers.some(o => o.vehicleId === vehicleId && o.direction === 'outgoing'),
-			earlierCopy: transfers.photoCopies.find(
-				c => c.vehicleId === vehicleId && c.direction === 'incoming'
-			)
-		}
+		!archived &&
+			transfers && {
+				rules: transfers.rules,
+				offered: transfers.offers.some(
+					o => o.vehicleId === vehicleId && o.direction === 'outgoing'
+				),
+				earlierCopy: transfers.photoCopies.find(
+					c => c.vehicleId === vehicleId && c.direction === 'incoming'
+				)
+			}
 	);
 
 	let list = $state<ShareList | null>(null);
@@ -183,7 +188,7 @@
 				canAddCoOwner={isOwner}
 				owner={owner ? { name: owner.displayName?.trim() || null, you: isOwner } : undefined}
 				emptyHint="Share this car to give someone else access."
-				handOver={handOver ?? undefined}
+				handOver={handOver || undefined}
 				onOffered={() => notices?.load()}
 			/>
 		{:else}

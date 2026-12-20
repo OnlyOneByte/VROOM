@@ -344,11 +344,10 @@
 							<Button
 								variant="ghost"
 								class="h-10 w-full justify-start"
-								aria-label="Make {personLabel(share)} the owner…"
 								onclick={() => fromMenu(() => openHandOver(share))}
 							>
 								<KeyRound />
-								Make owner…
+								Make owner…<span class="sr-only"> for {personLabel(share)}</span>
 							</Button>
 						{/if}
 						{#if togglesFinancials(share)}

@@ -114,6 +114,7 @@
 				{shareOpen}
 				onLeft={() => goto(resolve(routes.vehicles))}
 				onOwnerChanged={refreshVehicle}
+				archived={!!vehicle.archivedAt}
 			/>
 		{:catch}
 			{@render loadError()}

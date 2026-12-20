@@ -101,7 +101,7 @@ function mount(sharedAccess?: SharedAccess) {
 async function openHandOver() {
 	await fireEvent.click(await screen.findByRole('button', { name: 'More for Sam' }));
 	const menu = await screen.findByRole('dialog', { name: 'Actions for Sam' });
-	await fireEvent.click(within(menu).getByRole('button', { name: 'Make Sam the owner…' }));
+	await fireEvent.click(within(menu).getByRole('button', { name: 'Make owner… for Sam' }));
 	return screen.findByRole('dialog', { name: 'Make Sam the owner of “Daily Driver”?' });
 }
 
@@ -239,6 +239,23 @@ describe('handing a car over', () => {
 
 		expect(transfers.cancel).toHaveBeenCalledWith('t1');
 		await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Offer withdrawn'));
+	});
+
+	test('an archived car cannot be handed over', async () => {
+		render(PeopleTab, {
+			props: {
+				vehicleId: 'v1',
+				vehicleName: 'Daily Driver',
+				onShare: vi.fn(),
+				onLeft: vi.fn(),
+				managesSharing: true,
+				archived: true
+			}
+		});
+		await waitFor(() => expect(transfers.list).toHaveBeenCalled());
+		await fireEvent.click(await screen.findByRole('button', { name: 'More for Sam' }));
+		const menu = await screen.findByRole('dialog', { name: 'Actions for Sam' });
+		expect(within(menu).queryByRole('button', { name: /owner/ })).toBeNull();
 	});
 
 	test('a co-owner who manages sharing cannot hand the car over', async () => {
