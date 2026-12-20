@@ -226,6 +226,34 @@ describe('copying handed-over photos', () => {
     expect((await ctx.authed('DELETE', `/api/v1/providers/${mine}?force=true`)).status).toBe(204);
   });
 
+  test('both people see how the copy is going', async () => {
+    async function copies(request: Invitee['request']) {
+      const res = await request('GET', '/api/v1/transfers');
+      return (await json<DataEnvelope<{ photoCopies: unknown[] }>>(res)).data.photoCopies;
+    }
+    const id = await accepted();
+    const status = (direction: string, personName: string, copying: number, stuck: number) => ({
+      transferId: id,
+      vehicleId: car,
+      vehicleName: 'Blue Fit',
+      direction,
+      personName,
+      copying,
+      stuck,
+    });
+    expect(await copies(member.request)).toEqual([status('incoming', ctx.user.displayName, 1, 0)]);
+    expect(await copies(ctx.authed)).toEqual([status('outgoing', 'Sam', 1, 0)]);
+
+    await ctx.sql.run("UPDATE user_providers SET status = 'disabled' WHERE id = ?", [theirs]);
+    expect(await copies(member.request)).toEqual([status('incoming', ctx.user.displayName, 0, 1)]);
+    expect(await copies(ctx.authed)).toEqual([status('outgoing', 'Sam', 0, 1)]);
+
+    await ctx.sql.run("UPDATE user_providers SET status = 'active' WHERE id = ?", [theirs]);
+    await processBatch();
+    expect(await copies(member.request)).toEqual([]);
+    expect(await copies(ctx.authed)).toEqual([]);
+  });
+
   test('a hand-over that no longer applies is cleared', async () => {
     await accepted();
     const other = await seedVehicle(ctx, { nickname: 'Other' });
