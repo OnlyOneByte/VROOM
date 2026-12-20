@@ -12,7 +12,7 @@ export function wholeNumberSetting(
   return value;
 }
 
-export const DEFAULT_DATABASE_POOL_SIZE = 1;
+export const DEFAULT_DATABASE_POOL_SIZE = 4;
 
 export function parseDatabasePoolSize(raw: string | undefined): number {
   return wholeNumberSetting('DATABASE_POOL_SIZE', raw, DEFAULT_DATABASE_POOL_SIZE, [1, 64]);

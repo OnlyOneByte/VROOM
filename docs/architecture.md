@@ -166,15 +166,18 @@ Two alternatives were rejected:
 
 On Postgres the same `transaction(async (tx) => …)` signature runs through
 `src/db/async-postgres.ts`, so call sites are the same on both databases. Each backend process
-reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 1, from 1 to 64) at startup.
-The default keeps one transaction at a time per process. Values above 1 are experimental until
-the transactions that read a row and then write it by id are guarded against overlap (#3354).
-With more than one connection:
+reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 4, from 1 to 64) at startup.
+Transactions that read a row and then write it by id lock that row, take an advisory key, or
+check the value they read in the write's `WHERE` clause, so overlapping requests on different
+connections wait for each other or get a conflict instead of losing a write. With more than one
+connection:
 
 - A transaction or a `pipeline` claims a free connection for its whole life. Its statements,
   savepoints and any query on the plain handle from inside its callback run there, so they see its
-  uncommitted rows. When every connection is claimed, the next transaction waits for one to end,
-  and one that waited a second or more logs a warning with the wait and the pool size.
+  uncommitted rows. When every connection is claimed, the next database call waits for one to end.
+  A call still waiting after a second logs a warning with the wait and the pool size, and one
+  still waiting after 15 seconds fails with `PoolBusyError`, which the error handler answers
+  with a 503.
 - A query outside any transaction, including one run through `outsideTransaction(fn)`, runs on a
   connection no transaction holds. It doesn't wait for open transactions and never sees their
   uncommitted rows. With `DATABASE_POOL_SIZE=1` it waits for the open transaction, as on SQLite.
