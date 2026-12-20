@@ -56,7 +56,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           100
         );
         expect(outcomes.filter((o) => o === 'refused').length).toBe(1);
-        const rows = await server.query('select id from user_providers where user_id = ?', [userId]);
+        const rows = await server.query('select id from user_providers where user_id = ?', [
+          userId,
+        ]);
         expect(rows.length).toBe(1);
       },
       TIMEOUT_MS
