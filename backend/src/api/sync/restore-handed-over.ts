@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { rawAll, rawJsonValue } from '../../db/dialect';
+import type { AppHandle } from '../../db/handle';
 import type { SplitConfig } from '../../db/types';
 import type { ParsedBackupData } from '../../types';
 import { chunk } from '../../utils/chunk';
@@ -70,7 +70,7 @@ export interface HandedOverCar {
 }
 
 export async function handedOverCars(
-  tx: AsyncHandle,
+  tx: AppHandle,
   userId: string,
   data: ParsedBackupData
 ): Promise<HandedOverCar[]> {
