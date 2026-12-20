@@ -30,12 +30,12 @@ import { odometerEntries, vehicles } from '../../db/schema';
 import { DatabaseError, NotFoundError, OdometerChangedError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
-import { zonedDayWindow } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import { belowInitialMileage, clearlyInOrder } from '../expenses/repository';
 import { nextUpdatedAt } from '../expenses/updated-at';
 import type { OdometerCheck } from '../expenses/validation';
 import type { WithStoredLocation } from '../location/point';
+import { localDayWindow } from './day-window';
 
 interface OdometerHistoryEntry {
   odometer: number;
@@ -58,18 +58,6 @@ interface LinkedTripEntryKey {
   odometer: number;
   recordedAt: Date;
   timeZone?: string;
-}
-
-// Shared with trips: changing this window breaks trip/odometer dedup.
-export function localDayWindow(
-  recordedAt: Date,
-  timeZone?: string
-): { dayStart: Date; nextDay: Date } {
-  if (timeZone) return zonedDayWindow(recordedAt, timeZone);
-  const dayStart = new Date(recordedAt.getFullYear(), recordedAt.getMonth(), recordedAt.getDate());
-  const nextDay = new Date(dayStart);
-  nextDay.setDate(nextDay.getDate() + 1);
-  return { dayStart, nextDay };
 }
 
 export async function readingCheck(

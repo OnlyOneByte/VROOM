@@ -5,7 +5,7 @@ import { resolveNewUser } from '../api/auth/routes';
 import { storedSessionId } from '../api/auth/session-id';
 import { appContext } from '../app-context';
 import { readZipEntries } from '../utils/zip';
-import { runMigrations } from './connection';
+import { runMigrations } from './boot';
 
 export const MOVE_ORIGIN = 'http://127.0.0.1:4173';
 const DAY_SECONDS = 86_400;
