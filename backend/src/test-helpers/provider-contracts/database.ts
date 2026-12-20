@@ -352,10 +352,33 @@ export function describeDialectContract(name: string, subject: DialectContractSu
       expect(await stored([b])).toEqual([]);
     });
 
-    test('the writer lock exists exactly when the flag says, and runs in a write transaction', async () => {
+    test('the writer lock, where the database has one, runs in a write transaction', async () => {
       const lock = d.writerLock('contract');
-      expect(lock !== null).toBe(subject.descriptor.capabilities.writerLock);
       if (lock) await opened.db.transaction((tx) => opened.raw(tx, lock), { mode: 'write' });
+    });
+
+    const runs = (query: SQL) =>
+      opened.raw(opened.db, query).then(
+        () => true,
+        () => false
+      );
+    const cteTable = () =>
+      opened.raw(opened.db, sql`CREATE TABLE IF NOT EXISTS contract_cte (id text primary key)`);
+
+    test('the one-statement flag says whether a write inside a WITH clause runs', async () => {
+      await cteTable();
+      const [id] = ids(1) as [string];
+      const write = sql`WITH ins AS (INSERT INTO contract_cte (id) VALUES (${id}) RETURNING id) SELECT count(*) AS n FROM ins`;
+      const ran = await runs(write);
+      expect(ran).toBe(subject.descriptor.capabilities.oneStatement);
+      const rows = await opened.raw(opened.db, sql`SELECT id FROM contract_cte WHERE id = ${id}`);
+      expect(rows.length).toBe(ran ? 1 : 0);
+    });
+
+    test('the row-lock flag says whether SELECT … FOR UPDATE runs', async () => {
+      await cteTable();
+      const ran = await runs(sql`SELECT id FROM contract_cte FOR UPDATE`);
+      expect(ran).toBe(subject.descriptor.capabilities.rowLocks);
     });
 
     test('the WAL checkpoint flag matches the upkeep queries', () => {

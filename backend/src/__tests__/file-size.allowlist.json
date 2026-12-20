@@ -23,7 +23,7 @@
   "backend/src/api/reminders/trigger-service.ts": 831,
   "backend/src/api/roles/routes.ts": 750,
   "backend/src/api/shares/routes.ts": 826,
-  "backend/src/api/sync/backup.ts": 1619,
+  "backend/src/api/sync/backup.ts": 1618,
   "backend/src/api/sync/restore.ts": 1430,
   "backend/src/api/sync/routes.ts": 548,
   "backend/src/api/vehicles/routes.ts": 853,

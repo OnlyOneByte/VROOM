@@ -83,7 +83,7 @@ function columnDefault(column: Column): unknown {
   return NO_DEFAULT;
 }
 
-function typed(value: SQL, column: Column): SQL {
+export function typed(value: SQL, column: Column): SQL {
   return ACTIVE_DIALECT === 'pg' ? sql`cast(${value} as ${sql.raw(column.getSQLType())})` : value;
 }
 

@@ -9,7 +9,7 @@ import {
   rawJsonValue,
   typedParam,
 } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { ACTIVE_DIALECT, dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type {
@@ -349,7 +349,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     ownerId: string,
     currency: string
   ): Promise<ReminderWithVehicles | null> {
-    if (ACTIVE_DIALECT !== 'pg' || vehicleIds.length === 0) return null;
+    if (!dbCapabilities().oneStatement || vehicleIds.length === 0) return null;
     const reminderId = data.id ?? createId();
     const insertReminder = insertSelect(
       reminders,

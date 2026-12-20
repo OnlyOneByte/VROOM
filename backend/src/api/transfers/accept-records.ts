@@ -1,6 +1,6 @@
 import { createId } from '@paralleldrive/cuid2';
 import { getTableColumns, type SQL, sql } from 'drizzle-orm';
-import { insertSelect, rawJsonValue } from '../../db/dialect';
+import { insertSelect, rawJsonValue, typed } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { type PhotoRef, photoHandOvers, reminders, reminderVehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
@@ -169,7 +169,7 @@ export function reminderWrites(p: ReminderPlan, m: Parties, gate: SQL): SQL[] {
       (r) => r.id,
       (r) => configParam(r.config)
     );
-    const config = ACTIVE_DIALECT === 'pg' ? sql`cast(${chosen} as jsonb)` : chosen;
+    const config = typed(chosen, reminders.expenseSplitConfig);
     const amount = pick(
       p.pruned,
       (r) => r.id,
