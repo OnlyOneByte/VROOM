@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { CircleAlert } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { type ExpenseFormState, FUEL_NEEDS_VEHICLE_MESSAGE } from './expense-form-state.svelte';
+	import { type ExpenseFormState, fuelNeedsVehicleMessage } from './expense-form-state.svelte';
 
 	interface Props {
 		form: ExpenseFormState;
@@ -22,7 +23,7 @@
 
 {#if form.showFuelSplitHint}
 	<p id="fuel-split-hint" class="text-xs text-muted-foreground" data-testid="fuel-split-hint">
-		Fill-ups can't be split across vehicles. Log each one on the vehicle you filled.
+		{m.expf_fuel_split_hint()}
 	</p>
 {/if}
 {#if showsOdometerCheckDeferred}
@@ -31,8 +32,7 @@
 		class="text-xs text-muted-foreground"
 		data-testid="odometer-check-deferred"
 	>
-		This vehicle's past entries aren't on this device, so the odometer reading is checked when this
-		entry syncs. If it doesn't fit, the entry waits under Needs attention for you to fix.
+		{m.expf_odometer_deferred()}
 	</p>
 {/if}
 {#if form.vehicleError}
@@ -40,7 +40,7 @@
 		<p id="vehicle-load-message" class="flex items-start gap-2 text-destructive">
 			<CircleAlert class="mt-0.5 h-4 w-4 shrink-0" />
 			<span>
-				{form.showFuelFields ? FUEL_NEEDS_VEHICLE_MESSAGE : "Couldn't load this vehicle's details."}
+				{form.showFuelFields ? fuelNeedsVehicleMessage() : m.expf_vehicle_details_failed()}
 				{form.vehicleError}
 			</span>
 		</p>
@@ -52,7 +52,7 @@
 			aria-disabled={isRetrying}
 			onclick={onRetry}
 		>
-			Retry
+			{m.common_retry()}
 		</Button>
 	</div>
 {/if}

@@ -17,6 +17,7 @@
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	type SplitMethod = 'even' | 'absolute' | 'percentage';
 
@@ -64,7 +65,7 @@
 
 	let percentageError = $derived(
 		splitMethod === 'percentage' && !splitPercentagesTotal100(allocations)
-			? `Sum (${percentageSumLabel}) must equal 100%`
+			? m.expf_split_sum_100({ sum: percentageSumLabel })
 			: undefined
 	);
 
@@ -76,8 +77,8 @@
 	}
 
 	const methods: { value: SplitMethod; label: string }[] = [
-		{ value: 'even', label: 'Even' },
-		{ value: 'absolute', label: 'Fixed $' },
+		{ value: 'even', label: m.expf_split_even() },
+		{ value: 'absolute', label: m.expf_split_fixed() },
 		{ value: 'percentage', label: '%' }
 	];
 </script>
@@ -85,17 +86,17 @@
 <div class="space-y-3">
 	{#if onMethodChange}
 		<div class="flex gap-2 rounded-lg border border-input p-0.5">
-			{#each methods as m (m.value)}
+			{#each methods as method (method.value)}
 				<Button
 					type="button"
-					variant={splitMethod === m.value ? 'default' : 'ghost'}
+					variant={splitMethod === method.value ? 'default' : 'ghost'}
 					size="sm"
-					class="h-10 flex-1 rounded-md text-sm {splitMethod === m.value
+					class="h-10 flex-1 rounded-md text-sm {splitMethod === method.value
 						? ''
 						: 'text-muted-foreground'}"
-					onclick={() => onMethodChange(m.value)}
+					onclick={() => onMethodChange(method.value)}
 				>
-					{m.label}
+					{method.label}
 				</Button>
 			{/each}
 		</div>
@@ -127,7 +128,7 @@
 								updateAllocation(vehicle.id, 'amount', parseFloat(target.value) || 0);
 							}}
 							class="text-sm"
-							aria-label="Amount for {vehicleLabel(vehicle)}"
+							aria-label={m.expf_split_amount_for({ vehicle: vehicleLabel(vehicle) })}
 							aria-invalid={absoluteMismatch || undefined}
 							aria-describedby={absoluteMismatch ? remainingId : undefined}
 						/>
@@ -147,7 +148,7 @@
 								updateAllocation(vehicle.id, 'percentage', parseFloat(target.value) || 0);
 							}}
 							class="text-sm {percentageError ? 'border-destructive' : ''}"
-							aria-label="Percentage for {vehicleLabel(vehicle)}"
+							aria-label={m.expf_split_percentage_for({ vehicle: vehicleLabel(vehicle) })}
 						/>
 						<span class="text-xs text-muted-foreground">%</span>
 					</div>
@@ -157,7 +158,7 @@
 	</div>
 
 	<div class="flex items-center justify-between border-t border-border pt-2 text-sm">
-		<span class="font-medium text-foreground">Total</span>
+		<span class="font-medium text-foreground">{m.expf_split_total()}</span>
 		{#if splitMethod === 'even'}
 			<span class="font-medium text-foreground">{formatCurrency(totalAmount, currency)}</span>
 		{:else if splitMethod === 'absolute'}
@@ -178,7 +179,7 @@
 			data-testid="split-remaining"
 		>
 			<span class={absoluteMismatch ? 'text-destructive' : 'text-muted-foreground'}>
-				{remaining < 0 ? 'Over by' : 'Remaining'}
+				{remaining < 0 ? m.expf_split_over_by() : m.expf_split_remaining()}
 			</span>
 			<span
 				class="font-medium tabular-nums {absoluteMismatch ? 'text-destructive' : 'text-foreground'}"

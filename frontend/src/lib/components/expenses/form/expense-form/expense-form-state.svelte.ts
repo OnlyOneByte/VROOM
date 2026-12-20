@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';
 import { COMMON_EXPENSE_TAGS } from '#lib/types/index.ts';
 import type { Expense, ExpenseFormErrors, Vehicle } from '#lib/types/index.ts';
@@ -19,8 +20,7 @@ import {
 	type SplitState
 } from './split-config';
 
-export const FUEL_NEEDS_VEHICLE_MESSAGE =
-	"Couldn't load this vehicle's details, so this fill-up can't be saved yet.";
+export const fuelNeedsVehicleMessage = (): string => m.expf_fuel_needs_vehicle();
 
 export interface ExpenseFormContext {
 	readonly expenseId: string | undefined;
@@ -210,7 +210,7 @@ export class ExpenseFormState {
 			const error = validateExpenseField(field, ctx);
 			if (error) this.errors[field] = error;
 		}
-		if (fuelNeedsVehicle) this.errors['vehicleDetails'] = FUEL_NEEDS_VEHICLE_MESSAGE;
+		if (fuelNeedsVehicle) this.errors['vehicleDetails'] = fuelNeedsVehicleMessage();
 
 		return Object.keys(this.errors).length === 0;
 	};

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { GitBranch } from '@lucide/svelte';
 	import SplitConfigEditor from '../../split/SplitConfigEditor.svelte';
 	import type { Vehicle } from '#lib/types/index.ts';
@@ -27,7 +28,7 @@
 <div class="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
 	<div class="flex items-center gap-2">
 		<GitBranch class="h-4 w-4 text-muted-foreground" />
-		<span class="text-sm font-medium text-foreground">Split breakdown</span>
+		<span class="text-sm font-medium text-foreground">{m.expf_split_breakdown()}</span>
 	</div>
 	<SplitConfigEditor
 		{vehicles}

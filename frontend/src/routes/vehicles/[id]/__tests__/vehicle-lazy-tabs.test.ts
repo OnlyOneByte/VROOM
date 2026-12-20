@@ -13,7 +13,8 @@ const SRC = [
 	'VehicleTopBar.svelte',
 	'VehicleArchivedNotice.svelte',
 	'VehicleMoreTabs.svelte',
-	'VehiclePageSkeleton.svelte'
+	'VehiclePageSkeleton.svelte',
+	'vehicle-page-data.svelte.ts'
 ]
 	.map(file => readFileSync(join(HERE, '..', file), 'utf8'))
 	.join('\n');

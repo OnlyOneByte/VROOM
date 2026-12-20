@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { onMount, tick, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
@@ -79,7 +80,7 @@
 
 	const deleteDialog = lazyChunk(
 		() => import('./expense-form/ExpenseDeleteDialog.svelte'),
-		"Couldn't open the delete confirmation"
+		m.expf_delete_dialog_failed()
 	);
 	let deleteDialogLoaded = $state(false);
 	const editActionsChunk = lazyChunk(
@@ -184,25 +185,25 @@
 	let amountInput = $state<HTMLInputElement | null>(null);
 	const notesFields = lazyChunk(
 		() => import('./expense-form/ExpenseNotesFields.svelte'),
-		"Couldn't load notes and tags"
+		m.expf_notes_failed()
 	);
 	void notesFields.promise;
 	const fuelTypeFields = lazyChunk(
 		() => import('./FuelTypeFields.svelte'),
-		"Couldn't load the fuel type"
+		m.expf_fuel_type_failed()
 	);
 	void fuelTypeFields.promise;
 	const splitPicker = lazyChunk(
 		() => import('./expense-form/SplitVehiclePicker.svelte'),
-		"Couldn't load the vehicle picker"
+		m.expf_vehicle_picker_failed()
 	);
 	const locationChip = lazyChunk(
 		() => import('#lib/location/LocationChip.svelte'),
-		"Couldn't load the location picker"
+		m.expf_location_failed()
 	);
 	const photoPreview = lazyChunk(
 		() => import('./PendingPhotoPreview.svelte'),
-		"Couldn't load photos and receipts"
+		m.expf_photos_failed()
 	);
 	if (!form.isEditMode) void photoPreview.promise;
 	let energyMode = $state<EnergyMode>('fuel');
@@ -249,16 +250,16 @@
 	const editTitle = $derived(
 		form.originalExpense?.description?.trim() ||
 			categoryLabel ||
-			(form.isGroupEditMode ? 'Split expense' : 'Expense')
+			(form.isGroupEditMode ? m.expf_split_expense() : m.expf_expense())
 	);
 	const plainTitle = $derived(
 		form.isGroupEditMode
-			? 'Edit split expense'
+			? m.expf_edit_split()
 			: form.isEditMode
-				? 'Edit expense'
+				? m.expf_edit_expense()
 				: form.queuedExpense
-					? 'Edit queued expense'
-					: 'New expense'
+					? m.expf_edit_queued()
+					: m.expf_new_expense()
 	);
 	const formTitle = $derived(form.isEditMode ? editTitle : plainTitle);
 	const editDate = $derived(
@@ -266,7 +267,7 @@
 			? formatDateWith(new Date(`${form.formData.date}T00:00`), { month: 'short', day: 'numeric' })
 			: null
 	);
-	const backLabel = $derived(returnTo.startsWith('/expenses') ? 'Expenses' : 'Back');
+	const backLabel = $derived(returnTo.startsWith('/expenses') ? m.exp_title() : undefined);
 
 	const demo = $derived(authStore.user?.demo === true);
 	const shownEntry = $derived(form.groupId ? form.groupLegs[0] : form.originalExpense);
@@ -315,7 +316,7 @@
 
 {#snippet formSubtitle()}
 	{#if form.queuedExpense}
-		Saved on this device, waiting to sync
+		{m.expf_queued_subtitle()}
 	{:else}
 		<ExpenseFormSubtitle
 			isEditMode={form.isEditMode}
@@ -361,12 +362,14 @@
 		<ExpenseFormSkeleton quick={!queuedExpenseId} header={createHeader} />
 	{:else if form.expenseError}
 		<div class="space-y-6">
-			<ExpenseFormHeader title="Edit expense" onBack={handleBack} />
+			<ExpenseFormHeader title={m.expf_edit_expense()} onBack={handleBack} />
 			<LoadErrorCard
 				data-testid="expense-load-error"
 				title={form.expenseNeedsConnection
-					? 'Needs a connection to open this expense'
-					: `Couldn't load this ${form.groupId ? 'split expense' : 'expense'}`}
+					? m.expf_needs_connection()
+					: form.groupId
+						? m.expf_load_split_failed()
+						: m.expf_load_failed()}
 				message={form.expenseError}
 				onRetry={() => retry(reloadExpense)}
 			/>
@@ -389,11 +392,11 @@
 			/>
 		{:catch}
 			<div class="space-y-6">
-				<ExpenseFormHeader title="Edit expense" onBack={handleBack} />
+				<ExpenseFormHeader title={m.expf_edit_expense()} onBack={handleBack} />
 				<LoadErrorCard
 					data-testid="insurance-view-load-error"
-					title="Couldn't open this insurance expense"
-					message="Check your connection and try again."
+					title={m.expf_insurance_failed()}
+					message={m.expf_check_connection()}
 					onRetry={() => location.reload()}
 				/>
 			</div>
@@ -407,7 +410,7 @@
 			/>
 			<LoadErrorCard
 				data-testid="vehicles-load-error"
-				title="Couldn't load your vehicles"
+				title={m.expf_vehicles_failed()}
 				message={form.vehiclesError}
 				onRetry={() => retry(() => loadVehicles(form))}
 			/>
@@ -415,9 +418,7 @@
 	{:else if needsVehicle}
 		<div class="space-y-6">
 			{@render createHeader()}
-			<NoVehiclesEmptyState
-				description="Every expense belongs to a vehicle. Add one, then log what you spend on it."
-			/>
+			<NoVehiclesEmptyState description={m.expf_no_vehicles_body()} />
 		</div>
 	{:else}
 		<div

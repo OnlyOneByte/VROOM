@@ -12,7 +12,7 @@ import { bunSqlConnection, type PgConnection } from './async-postgres';
 import { openAsyncDatabase } from './async-sqlite';
 import type { UPKEEP_QUERIES } from './dialect';
 import { ACTIVE_DIALECT } from './dialect/active';
-import { databaseTarget } from './dialect/registry';
+import { DATABASES, databaseTarget } from './dialect/registry';
 import * as schema from './sqlite/schema';
 
 export { type DatabaseTarget, databaseTarget, describeDatabase } from './dialect/registry';
@@ -90,21 +90,22 @@ export function foldUserEmailCase(database: AppDatabase): void {
 
 export interface PostgresStart {
   migrate(): Promise<void>;
-  connect(): Promise<PgConnection>;
+  connect(): Promise<PgConnection | PgConnection[]>;
 }
 
-export function bunSqlStart(url: string): PostgresStart {
+export function bunSqlStart(url: string, poolSize = CONFIG.database.poolSize): PostgresStart {
   const client = new Bun.SQL(url, {
-    max: 1,
+    max: poolSize,
     connectionTimeout: POSTGRES_CONNECT_TIMEOUT_SECONDS,
   });
+  const reserveOne = async () => {
+    const reserved = await client.reserve();
+    await reserved.unsafe(`SET statement_timeout = ${CONFIG.database.queryTimeout}`);
+    return bunSqlConnection(reserved);
+  };
   return {
     migrate: () => migratePostgres(bunSqlDrizzle({ client }), { migrationsFolder: './drizzle-pg' }),
-    async connect() {
-      const reserved = await client.reserve();
-      await reserved.unsafe(`SET statement_timeout = ${CONFIG.database.queryTimeout}`);
-      return bunSqlConnection(reserved);
-    },
+    connect: () => Promise.all(Array.from({ length: poolSize }, reserveOne)),
   };
 }
 
@@ -123,8 +124,12 @@ export function upkeep(kind: keyof typeof UPKEEP_QUERIES): unknown {
   return openAsyncDatabase(getDb().$client).upkeep(kind);
 }
 
+export function walCheckpoints(): boolean {
+  return DATABASES[ACTIVE_DIALECT].capabilities.walCheckpoint;
+}
+
 function checkpointPossible(): boolean {
-  return ACTIVE_DIALECT === 'sqlite' && !getDb().$client.inTransaction;
+  return walCheckpoints() && !getDb().$client.inTransaction;
 }
 
 export function checkpointWAL(): void {
@@ -164,7 +169,7 @@ export function forceCheckpointWAL(): void {
 }
 
 export function startWalCheckpoints(intervalMs: number): (() => void) | null {
-  if (!CONFIG.database.appCheckpoints || ACTIVE_DIALECT !== 'sqlite') return null;
+  if (!CONFIG.database.appCheckpoints || !walCheckpoints()) return null;
   forceCheckpointWAL();
   const timer = setInterval(checkpointWAL, intervalMs);
   return () => {

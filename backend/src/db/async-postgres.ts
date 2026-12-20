@@ -3,6 +3,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import type { ReservedSQL } from 'bun';
 import type { SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pg-proxy';
+import { logger } from '../utils/logger';
 import {
   type AsyncAppDatabase,
   lateQuery,
@@ -62,8 +63,17 @@ function hasSecondStatement(text: string): boolean {
   return /;\s*\S/.test(text.replace(QUOTED_OR_COMMENT, ''));
 }
 
+interface Lane {
+  connection: PgConnection;
+  open: Scope | null;
+  closed: Promise<void>;
+  close: () => void;
+  chain: Promise<unknown>;
+}
+
 interface Scope {
   root: Scope;
+  lane: Lane;
   depth: number;
   ended: boolean;
   sealed: boolean;
@@ -75,6 +85,8 @@ interface Scope {
 
 const RETRY = Symbol('retry');
 
+export const SLOW_CONNECTION_WAIT_MS = 1000;
+
 type Client = (
   text: string,
   params: unknown[],
@@ -83,23 +95,81 @@ type Client = (
   rows: unknown[];
 }>;
 
-export function openAsyncPostgres(connection: PgConnection) {
+export function openAsyncPostgres(connections: PgConnection | readonly PgConnection[]) {
   const scopes = new AsyncLocalStorage<Scope>();
   const outside = new AsyncLocalStorage<true>();
-  let open: Scope | null = null;
-  let closed: Promise<void> = Promise.resolve();
-  let chain: Promise<unknown> = Promise.resolve();
+  const lanes: Lane[] = [connections].flat().map((connection) => ({
+    connection,
+    open: null,
+    closed: Promise.resolve(),
+    close: () => undefined,
+    chain: Promise.resolve(),
+  }));
+  if (lanes.length === 0) throw new Error('A Postgres pool needs at least one connection');
+  let cursor = 0;
 
-  function serial<T>(run: () => Promise<T>): Promise<T> {
-    const next = chain.then(run, run);
-    chain = next.catch(() => undefined);
+  function serial<T>(lane: Lane, run: () => Promise<T>): Promise<T> {
+    const next = lane.chain.then(run, run);
+    lane.chain = next.catch(() => undefined);
     return next;
   }
 
-  const control = (text: string) =>
+  function idleLane(): Lane | undefined {
+    for (let step = 0; step < lanes.length; step++) {
+      const lane = lanes[(cursor + step) % lanes.length];
+      if (lane && !lane.open) {
+        cursor = (cursor + step + 1) % lanes.length;
+        return lane;
+      }
+    }
+    return undefined;
+  }
+
+  const anyClosed = () => Promise.race(lanes.map((lane) => lane.closed));
+
+  async function anyIdleLane(): Promise<Lane> {
+    for (;;) {
+      const lane = idleLane();
+      if (lane) return lane;
+      await anyClosed();
+    }
+  }
+
+  async function claimLane(): Promise<Scope> {
+    const started = performance.now();
+    for (;;) {
+      const lane = idleLane();
+      if (lane) {
+        const scope = rootScope(lane);
+        lane.open = scope;
+        lane.closed = new Promise((resolve) => {
+          lane.close = resolve;
+        });
+        noteWait(performance.now() - started);
+        return scope;
+      }
+      await anyClosed();
+    }
+  }
+
+  function noteWait(waitMs: number): void {
+    if (waitMs < SLOW_CONNECTION_WAIT_MS) return;
+    logger.warn('A transaction waited for a free Postgres connection', {
+      waitMs: Math.round(waitMs),
+      poolSize: lanes.length,
+    });
+  }
+
+  function releaseLane(scope: Scope): void {
+    scope.ended = true;
+    scope.lane.open = null;
+    scope.lane.close();
+  }
+
+  const control = (lane: Lane, text: string) =>
     tracedStatement(() => {
       noteSent(text);
-      return connection.query(text, [], 'object');
+      return lane.connection.query(text, [], 'object');
     });
 
   const ended = (scope: Scope) => scope.ended || scope.sealed || scope.root.ended;
@@ -117,16 +187,16 @@ export function openAsyncPostgres(connection: PgConnection) {
     if (hasSecondStatement(text)) throw new MultipleStatementsError();
   }
 
-  function onConnection(scope: Scope | undefined): boolean {
-    if (!scope) return open === null;
-    return open === scope.root && !scope.nested;
+  function onConnection(lane: Lane, scope: Scope | undefined): boolean {
+    if (!scope) return lane.open === null;
+    return lane.open === scope.root && !scope.nested;
   }
 
   const failed = (scope: Scope) => scope.root.aborted || scope.root.failedDepth !== null;
 
   async function statement(scope: Scope, text: string, params: unknown[], rowMode: RowMode) {
     try {
-      return await connection.query(text, params, rowMode);
+      return await scope.root.lane.connection.query(text, params, rowMode);
     } catch (error) {
       scope.root.failedDepth = Math.min(scope.root.failedDepth ?? scope.depth, scope.depth);
       throw error;
@@ -157,19 +227,21 @@ export function openAsyncPostgres(connection: PgConnection) {
     refuseRaw(text);
     const rowMode = method === 'all' ? 'array' : 'object';
     for (;;) {
-      await waitForTurn(scope);
-      const rows = await serial(() => sendIfTurn(scope, text, params, rowMode));
+      const lane = await waitForTurn(scope);
+      const rows = await serial(lane, () => sendIfTurn(lane, scope, text, params, rowMode));
       if (rows !== RETRY) return { rows };
     }
   }
 
-  async function waitForTurn(scope: Scope | undefined): Promise<void> {
-    if (scope && ended(scope)) throw lateQuery();
-    while (open && scope?.root !== open) await closed;
-    while (scope?.nested) await scope.nested.catch(() => undefined);
+  async function waitForTurn(scope: Scope | undefined): Promise<Lane> {
+    if (!scope) return anyIdleLane();
+    if (ended(scope)) throw lateQuery();
+    while (scope.nested) await scope.nested.catch(() => undefined);
+    return scope.root.lane;
   }
 
   async function sendIfTurn(
+    lane: Lane,
     scope: Scope | undefined,
     text: string,
     params: unknown[],
@@ -177,10 +249,10 @@ export function openAsyncPostgres(connection: PgConnection) {
   ): Promise<unknown[] | typeof RETRY> {
     if (scope && ended(scope)) throw lateQuery();
     if (scope && failed(scope)) throw new TransactionRolledBackError();
-    if (!onConnection(scope)) return RETRY;
+    if (!onConnection(lane, scope)) return RETRY;
     noteStatement();
     noteSent(text);
-    if (!scope) return connection.query(text, params, rowMode);
+    if (!scope) return lane.connection.query(text, params, rowMode);
     return statement(scope, text, params, rowMode);
   }
 
@@ -222,9 +294,10 @@ export function openAsyncPostgres(connection: PgConnection) {
   }
 
   function controlIn(scope: Scope, text: string): Promise<unknown> {
-    return serial(async () => {
-      if (scope.root.ended || open !== scope.root) throw lateQuery();
-      return control(text);
+    const { lane } = scope.root;
+    return serial(lane, async () => {
+      if (scope.root.ended || lane.open !== scope.root) throw lateQuery();
+      return control(lane, text);
     });
   }
 
@@ -234,6 +307,7 @@ export function openAsyncPostgres(connection: PgConnection) {
       if (failed(parent)) throw new TransactionRolledBackError();
       const child: Scope = {
         root: parent.root,
+        lane: parent.lane,
         depth: parent.depth + 1,
         ended: false,
         sealed: false,
@@ -282,8 +356,9 @@ export function openAsyncPostgres(connection: PgConnection) {
     return run;
   }
 
-  function rootScope(): Scope {
+  function rootScope(lane: Lane): Scope {
     const scope = {
+      lane,
       depth: 0,
       ended: false,
       sealed: false,
@@ -306,17 +381,12 @@ export function openAsyncPostgres(connection: PgConnection) {
       if (ended(outer)) throw lateQuery();
       return joinOpen(outer, callback);
     }
-    while (open) await closed;
-    let close: () => void = () => undefined;
-    closed = new Promise((resolve) => {
-      close = resolve;
-    });
-    const scope = rootScope();
-    open = scope;
+    const scope = await claimLane();
+    const { lane } = scope;
     try {
       const snapshot = config.mode === 'read';
-      await serial(() =>
-        control(snapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
+      await serial(lane, () =>
+        control(lane, snapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
       );
       let result: T;
       try {
@@ -324,19 +394,17 @@ export function openAsyncPostgres(connection: PgConnection) {
           outside.exit(() => scopes.run(scope, () => sealWhenSettled(scope, () => callback(db))))
         );
       } catch (error) {
-        await serial(() => control('ROLLBACK')).catch(() => undefined);
+        await serial(lane, () => control(lane, 'ROLLBACK')).catch(() => undefined);
         throw error;
       }
       if (failed(scope)) {
-        await serial(() => control('ROLLBACK')).catch(() => undefined);
+        await serial(lane, () => control(lane, 'ROLLBACK')).catch(() => undefined);
         throw new TransactionRolledBackError();
       }
-      await serial(() => control('COMMIT'));
+      await serial(lane, () => control(lane, 'COMMIT'));
       return result;
     } finally {
-      scope.ended = true;
-      open = null;
-      close();
+      releaseLane(scope);
     }
   }
 
@@ -344,7 +412,7 @@ export function openAsyncPostgres(connection: PgConnection) {
   const dialect = (db as unknown as { dialect: { sqlToQuery(query: SQL): Compiled } }).dialect;
   type Compiled = { sql: string; params: unknown[] };
 
-  function sendTogether(steps: readonly Compiled[]) {
+  function sendTogether({ connection }: Lane, steps: readonly Compiled[]) {
     const texts = ['BEGIN', ...steps.map((step) => step.sql), 'COMMIT'];
     noteSentTogether(texts);
     for (const _ of steps) noteStatement();
@@ -361,27 +429,20 @@ export function openAsyncPostgres(connection: PgConnection) {
     }
     const steps = [lock, write].map((query) => dialect.sqlToQuery(query));
     for (const step of steps) refuseRaw(step.sql);
-    while (open) await closed;
-    let close: () => void = () => undefined;
-    closed = new Promise((resolve) => {
-      close = resolve;
-    });
-    const scope = rootScope();
-    open = scope;
+    const scope = await claimLane();
+    const { lane } = scope;
     try {
-      const replies = await serial(() => tracedStatement(() => sendTogether(steps)));
+      const replies = await serial(lane, () => tracedStatement(() => sendTogether(lane, steps)));
       const failure = replies.find((reply) => reply.status === 'rejected');
       if (failure) {
         if (replies.at(-1)?.status === 'rejected') {
-          await serial(() => control('ROLLBACK')).catch(() => undefined);
+          await serial(lane, () => control(lane, 'ROLLBACK')).catch(() => undefined);
         }
         throw failure.reason;
       }
       return (replies[2] as PromiseFulfilledResult<unknown[]>).value as Rows;
     } finally {
-      scope.ended = true;
-      open = null;
-      close();
+      releaseLane(scope);
     }
   }
 

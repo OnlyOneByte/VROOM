@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { Copy, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 
@@ -28,7 +29,7 @@
 			disabled={busy}
 		>
 			<Copy aria-hidden="true" />
-			Duplicate
+			{m.expf_duplicate()}
 		</Button>
 	{/if}
 	{#if mayDelete}
@@ -41,7 +42,7 @@
 			disabled={demo || busy}
 		>
 			<Trash2 aria-hidden="true" />
-			Delete
+			{m.common_delete()}
 		</Button>
 	{/if}
 </div>
