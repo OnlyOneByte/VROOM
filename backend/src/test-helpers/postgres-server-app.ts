@@ -75,8 +75,8 @@ export async function openServerApp(): Promise<ServerApp> {
       'Sec-Fetch-Site': 'same-origin',
       Cookie: `${cookie.name}=${cookie.value}`,
     };
-    return (method, path, body) =>
-      app.request(path, {
+    return async (method, path, body) =>
+      await app.request(path, {
         method,
         headers: body === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
         ...(body !== undefined && { body: JSON.stringify(body) }),

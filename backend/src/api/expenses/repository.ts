@@ -31,7 +31,8 @@ import {
   sumNum,
   writerLock,
 } from '../../db/dialect';
-import { ownerCurrency as currencyOfOwner, lockVehicles } from '../../db/row-locks';
+import type { AppHandle } from '../../db/handle';
+import { ownerCurrency as currencyOfOwner, lockRows, lockVehicles } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, odometerEntries, photos, users, vehicles } from '../../db/schema';
 import {
@@ -738,6 +739,11 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     return and(eq(expenses.groupId, groupId), eq(expenses.userId, userId));
   }
 
+  private lockGroup(tx: AppHandle, groupId: string, userId: string): Promise<void> {
+    const legs = sql`select 1 from ${expenses} where ${this.groupOwnedBy(groupId, userId)}`;
+    return lockRows(tx, 'update', [legs]);
+  }
+
   async findIdsByGroupId(groupId: string, userId: string): Promise<string[]> {
     const rows = await this.db
       .select({ id: expenses.id })
@@ -1290,6 +1296,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   async deleteSplitExpense(groupId: string, userId: string): Promise<void> {
     try {
       await this.db.transaction(async (tx) => {
+        await this.lockGroup(tx, groupId, userId);
         const siblings = await tx
           .select({ id: expenses.id })
           .from(expenses)
@@ -1319,6 +1326,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<Expense[]> {
     try {
       return await this.db.transaction(async (tx) => {
+        await this.lockGroup(tx, groupId, userId);
         const [firstOld, ...restOld] = await tx
           .select()
           .from(expenses)
