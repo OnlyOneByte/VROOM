@@ -10,8 +10,12 @@ type Request = (method: string, path: string, body?: unknown) => Promise<Respons
 export interface ServerApp {
   app: Hono;
   query<T = Record<string, unknown>>(text: string, params?: readonly SqlParam[]): Promise<T[]>;
-  signIn(id: string): Promise<Request>;
-  raceOn<T>(table: string, id: string, runs: readonly (() => Promise<T>)[]): Promise<T[]>;
+  signIn(id: string, role?: string): Promise<Request>;
+  raceOn<T>(
+    table: string,
+    ids: string | readonly string[],
+    runs: readonly (() => Promise<T>)[]
+  ): Promise<T[]>;
   close(): Promise<void>;
 }
 
@@ -22,6 +26,16 @@ function databaseUrl(base: string, name: string): string {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function meetingPoint(parties: number, waitMs = LINE_UP_MS): () => Promise<void> {
+  let arrived = 0;
+  const all = Promise.withResolvers<void>();
+  return () => {
+    arrived++;
+    if (arrived === parties) all.resolve();
+    return Promise.race([all.promise, sleep(waitMs).then(() => undefined)]);
+  };
+}
 
 export async function openServerApp(): Promise<ServerApp> {
   const base = SERVER_URL ?? '';
@@ -52,9 +66,9 @@ export async function openServerApp(): Promise<ServerApp> {
   const query = async <T>(text: string, params: readonly SqlParam[] = []) =>
     (await side.unsafe(positionalPlaceholders(text), [...params])) as T[];
 
-  async function signIn(id: string): Promise<Request> {
+  async function signIn(id: string, role = 'member'): Promise<Request> {
     await db.insert(schema.users).values({ id, email: `${id}@vroom.test`, displayName: id });
-    await assignServerRole(db, id, 'member');
+    await assignServerRole(db, id, role);
     const session = await appContext().lucia.createSession(id, {});
     const cookie = appContext().lucia.createSessionCookie(session.id);
     const headers: Record<string, string> = {
@@ -69,10 +83,16 @@ export async function openServerApp(): Promise<ServerApp> {
       });
   }
 
-  async function raceOn<T>(table: string, id: string, runs: readonly (() => Promise<T>)[]) {
+  async function raceOn<T>(
+    table: string,
+    ids: string | readonly string[],
+    runs: readonly (() => Promise<T>)[]
+  ) {
     const holder = await side.reserve();
     await holder.unsafe('BEGIN');
-    await holder.unsafe(`select 1 from "${table}" where id = $1 for update`, [id]);
+    const held = [ids].flat();
+    const slots = held.map((_, i) => `$${i + 1}`).join(', ');
+    await holder.unsafe(`select 1 from "${table}" where id in (${slots}) for update`, held);
     const results = runs.map((run) => run());
     await sleep(LINE_UP_MS);
     await holder.unsafe('COMMIT');

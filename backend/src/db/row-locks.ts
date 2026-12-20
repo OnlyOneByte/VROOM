@@ -1,6 +1,6 @@
 import { type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { inAsyncTransaction } from './async-sqlite';
-import { rawAll } from './dialect';
+import { rawAll, writerLock } from './dialect';
 import { ACTIVE_DIALECT } from './dialect/active';
 import type { AppHandle } from './handle';
 import { userPreferences, vehicles } from './schema';
@@ -42,6 +42,13 @@ export async function lockAll(db: AppHandle, targets: readonly LockTarget[]): Pr
   if (ACTIVE_DIALECT !== 'pg' || targets.length === 0) return;
   if (!inAsyncTransaction()) throw new Error('Row locks last only inside a transaction');
   await rawAll(db, lockStatement(targets));
+}
+
+export async function lockKey(db: AppHandle, key: string): Promise<void> {
+  const lock = writerLock(key);
+  if (!lock) return;
+  if (!inAsyncTransaction()) throw new Error('A key lock lasts only inside a transaction');
+  await rawAll(db, lock);
 }
 
 interface Pipelining {

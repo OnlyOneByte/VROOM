@@ -21,6 +21,7 @@ import {
 } from '../db/dialect';
 import { firstRow } from '../db/first-row';
 import type { AppDb, AppHandle, AppTx } from '../db/handle';
+import { lockKey } from '../db/row-locks';
 import {
   expenses,
   permissionOverrides,
@@ -1080,6 +1081,7 @@ export async function keepingARoleManager<T>(
   refusal = 'At least one person must keep the permission to manage roles'
 ): Promise<T> {
   return asyncDb.transaction(async (tx) => {
+    await lockKey(tx, 'role-managers');
     const before = await roleManagerCount(tx);
     const result = await change(tx);
     if (before > 0 && (await roleManagerCount(tx)) === 0) {

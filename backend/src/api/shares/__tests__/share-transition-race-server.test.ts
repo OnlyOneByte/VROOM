@@ -20,7 +20,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     afterAll(() => server?.close());
 
-    async function pendingShare(): Promise<{ id: string; vehicleId: string }> {
+    async function pendingShare(level = 'viewer'): Promise<{ id: string; vehicleId: string }> {
       round++;
       const car = await owner('POST', '/api/v1/vehicles', {
         make: 'Race',
@@ -31,7 +31,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       const invite = await owner('POST', '/api/v1/shares', {
         vehicleId,
         email: 'race-sharee@vroom.test',
-        level: 'viewer',
+        level,
       });
       expect(invite.status).toBeLessThan(300);
       const id = ((await invite.json()) as { data: { id: string } }).data.id;
@@ -49,6 +49,29 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       );
       return { status: share?.status, hasRole: roles.length > 0 };
     }
+
+    test(
+      'two level changes at once: one wins, and the member keeps only the winning level',
+      async () => {
+        const { id, vehicleId } = await pendingShare('editor');
+        expect((await sharee('POST', `/api/v1/shares/${id}/accept`)).status).toBe(200);
+        const statuses = await server.raceOn('vehicle_shares', id, [
+          () => owner('PUT', `/api/v1/shares/${id}`, { level: 'co_owner' }).then((r) => r.status),
+          () => owner('PUT', `/api/v1/shares/${id}`, { level: 'viewer' }).then((r) => r.status),
+        ]);
+        expect([...statuses].sort()).toEqual([200, 409]);
+        const [share] = await server.query<{ level: string }>(
+          'select level from vehicle_shares where id = ?',
+          [id]
+        );
+        const roles = await server.query<{ key: string }>(
+          'select r.key from role_assignments a join roles r on r.id = a.role_id where a.user_id = ? and a.scope_id = ?',
+          ['race-sharee', vehicleId]
+        );
+        expect(roles.map((role) => role.key)).toEqual([share?.level ?? '']);
+      },
+      TIMEOUT_MS
+    );
 
     test(
       'an accept and a revoke at once: one wins, and access matches the final status',
