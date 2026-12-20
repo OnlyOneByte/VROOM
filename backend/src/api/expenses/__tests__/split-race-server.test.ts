@@ -76,7 +76,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     test(
       'a whole-split edit and a one-leg edit on the same car both land',
       async () => {
-        const { groupId, legIds } = await split([cars[0] ?? '', cars[1] ?? '']);
+        const { groupId } = await split([cars[0] ?? '', cars[1] ?? '']);
         const [leg] = await server.query<{ id: string }>(
           'select id from expenses where group_id = ? and vehicle_id = ?',
           [groupId, cars[0] ?? '']
@@ -93,7 +93,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           150
         );
         expect(statuses).toEqual([200, 200]);
-        expect(legIds.length).toBe(2);
         expect((await legsOf(groupId)).map((row) => row.vehicle_id)).toEqual([...cars].sort());
       },
       TIMEOUT_MS

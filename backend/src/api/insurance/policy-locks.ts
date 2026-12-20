@@ -1,7 +1,8 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, notInArray, type SQL, sql } from 'drizzle-orm';
 import { rawAll } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
-import { lockRows, rowLock } from '../../db/row-locks';
+import { ownsCars, rowLock } from '../../db/row-locks';
 import { insurancePolicies, insuranceTermVehicles, vehicles } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 
@@ -18,8 +19,27 @@ export async function lockOwnedPolicy(
   if (rows.length === 0) throw new NotFoundError('Insurance policy');
 }
 
-export function lockCoveredCars(tx: AppHandle, termId: string, userId: string): Promise<void> {
+export async function lockCoveredCars(
+  tx: AppHandle,
+  termId: string,
+  userId: string
+): Promise<string[] | undefined> {
+  if (ACTIVE_DIALECT !== 'pg') return undefined;
   const covered = sql`select ${insuranceTermVehicles.vehicleId} from ${insuranceTermVehicles} where ${eq(insuranceTermVehicles.termId, termId)}`;
-  const cars = sql`select 1 from ${vehicles} where ${vehicles.id} in (${covered}) and ${eq(vehicles.userId, userId)} order by ${vehicles.id}`;
-  return lockRows(tx, 'share', [cars]);
+  const rows = await rawAll<{ id: string }>(
+    tx,
+    sql`select ${vehicles.id} as id from ${vehicles} where ${vehicles.id} in (${covered}) and ${eq(vehicles.userId, userId)} order by ${vehicles.id}${rowLock('share')}`
+  );
+  return rows.map((row) => row.id);
+}
+
+export function coversOnlyHeldCars(
+  termId: string,
+  heldCars: readonly string[],
+  userId: string
+): SQL | undefined {
+  const others =
+    heldCars.length > 0 ? notInArray(insuranceTermVehicles.vehicleId, [...heldCars]) : undefined;
+  const stray = sql`select 1 from ${insuranceTermVehicles} where ${and(eq(insuranceTermVehicles.termId, termId), others)}`;
+  return and(ownsCars(heldCars, userId), sql`not exists (${stray})`);
 }

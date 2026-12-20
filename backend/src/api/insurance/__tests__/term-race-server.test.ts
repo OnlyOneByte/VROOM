@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
-import { ValidationError } from '../../../errors';
+import { ConflictError, ValidationError } from '../../../errors';
 import {
   openServerApp,
   SERVER_URL,
@@ -216,6 +216,60 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           150
         );
         expect(outcomes).toEqual(['saved', 'saved']);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a date edit that waited out a coverage change is refused, and the added term lands',
+      async () => {
+        const first = await car();
+        const second = await car();
+        const policyId = await policy(first);
+        const [term] = await server.query<{ id: string }>(
+          'select id from insurance_terms where policy_id = ?',
+          [policyId]
+        );
+        const termId = term?.id ?? '';
+        const settle = (work: Promise<unknown>) =>
+          work.then(
+            () => 'saved',
+            (error: unknown) => (error instanceof ConflictError ? 'conflict' : String(error))
+          );
+        const outcomes = await server.whileHolding(
+          `with car as (select 1 from vehicles where id = ? for no key update),
+            held as (select 1 from insurance_policies where id = ? for no key update),
+            dropped as (delete from insurance_term_vehicles where term_id = ? returning 1)
+          insert into insurance_term_vehicles (term_id, vehicle_id)
+            select ?, ? from (select count(*) from car) c, (select count(*) from held) h,
+              (select count(*) from dropped) d`,
+          [second, policyId, termId, termId, second],
+          [
+            () =>
+              settle(
+                repos().insurancePolicies.updateTerm(
+                  policyId,
+                  termId,
+                  { endDate: new Date('2025-02-01T00:00:00.000Z') },
+                  'term-owner'
+                )
+              ),
+            () =>
+              settle(
+                repos().insurancePolicies.addTerm(
+                  policyId,
+                  {
+                    startDate: new Date('2026-01-01T00:00:00.000Z'),
+                    endDate: new Date('2027-01-01T00:00:00.000Z'),
+                    vehicleCoverage: { vehicleIds: [second] },
+                  },
+                  'term-owner'
+                )
+              ),
+          ],
+          150
+        );
+        expect(outcomes).toEqual(['conflict', 'saved']);
       },
       TIMEOUT_MS
     );
