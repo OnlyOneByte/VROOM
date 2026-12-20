@@ -60,6 +60,7 @@ const DIALECT_NAME = /\bACTIVE_DIALECT\b/g;
 
 const DIALECT_NAME_TOLERATED: Record<string, number> = {
   'api/auth/lucia.ts': 3,
+  'api/reminders/claim-expectation.ts': 2,
   'api/reminders/repository.ts': 3,
   'api/sync/status-read.ts': 2,
   'api/transfers/accept-records.ts': 2,
