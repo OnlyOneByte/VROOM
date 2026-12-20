@@ -86,6 +86,14 @@ SQLite via `bun:sqlite` + Drizzle by default. When `DATABASE_URL` is a `postgres
 applies them locally. Do not use `drizzle-kit push` against a real database — it diffs the
 schema directly and will offer to drop columns.
 
+Each database is a descriptor in `DATABASES` (`src/db/dialect/registry.ts`): how its URL is
+read, its SQL helpers, its upkeep queries, its error codes and its capability flags. Startup,
+the health check and WAL checkpoints go through it. Code outside `src/db/` branches on
+`dbCapabilities()`, never on the dialect name, and a ratchet in `db-handle-imports.test.ts`
+holds that line. The registry also backs the hidden `database` provider kind, and the
+database contract kit runs on SQLite and Postgres alike. [Adding a database](conventions/AddingADatabase.md)
+lists what a third one needs.
+
 Every statement is a round trip, and on a networked Postgres that means a network RTT. Before you add or change a query, read the [query performance checklist](conventions/QueryPerformance.md). `backend/query-budgets.json` caps the round trips of key routes on both databases, and `backend/src/__tests__/query-budgets.test.ts` enforces those caps in CI.
 
 Migrations start from a single `0000_baseline`. A database created before that baseline cannot
@@ -411,9 +419,11 @@ Those counts are for the usual case of each kind. Three cases take more by desig
 - a CSV preset that needs a new mapping option also changes `import-mapping.ts`.
 
 Every provider also passes the contract kit for its capability
-(`backend/src/test-helpers/provider-contracts/`: storage, model, auth, import and descriptor), run by
+(`backend/src/test-helpers/provider-contracts/`: storage, model, auth, import, database and descriptor), run by
 `provider-contracts.test.ts` and `auth-provider-contracts.test.ts`; both fail when a registry
-entry has no contract subject.
+entry has no contract subject. The `database` kind is server-only and hidden from the catalog:
+`DATABASE_URL` picks the database, and its kit is described in
+[Adding a database](conventions/AddingADatabase.md).
 
 Auto-sync is inactivity-driven: a per-domain `changeTracker` middleware marks data changed on
 each successful write, the global activity middleware arms the inactivity timer, and when it
