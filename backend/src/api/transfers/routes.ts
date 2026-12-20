@@ -18,6 +18,7 @@ import { sendPushes } from '../shares/notifications';
 import { inviteExpiry } from '../shares/repository';
 import { activityTracker } from '../sync/activity-tracker';
 import { acceptTransfer } from './accept';
+import { handOverRules } from './hand-over-rules';
 import {
   cancelTransfer,
   createTransfer,
@@ -58,8 +59,8 @@ const fromOfferVehicle: ResourceOf = deferrable(
 const NOT_A_MEMBER = 'Choose someone who already has access to this car';
 
 routes.get('/', authorize(ownAccount), async (c) => {
-  const data = await listTransfers(appContext().asyncDb, c.get('user').id);
-  return c.json({ success: true, data });
+  const overview = await listTransfers(appContext().asyncDb, c.get('user').id);
+  return c.json({ success: true, data: { ...overview, rules: handOverRules() } });
 });
 
 routes.post('/', zValidator('json', offerSchema), authorize(fromOfferVehicle), async (c) => {
