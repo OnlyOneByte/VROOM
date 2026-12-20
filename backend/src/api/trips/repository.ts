@@ -7,7 +7,7 @@ import { trips, vehicles } from '../../db/schema';
 import { DEFAULT_UNIT_PREFERENCES, type DistanceUnit, parseUnitPreferences } from '../../types';
 import { BaseRepository } from '../../utils/repository';
 import type { ReadableVehicle } from '../../utils/vehicle-access';
-import { localDayWindow } from '../odometer/repository';
+import { localDayWindow } from '../odometer/day-window';
 
 export function tripDistance(trip: Pick<Trip, 'startOdometer' | 'endOdometer'>): number {
   return Math.max(0, trip.endOdometer - trip.startOdometer);
