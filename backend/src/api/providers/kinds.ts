@@ -7,6 +7,7 @@ interface KindSpec {
   label: string;
   target?: readonly [field: string, label: string];
   noProviderMessage?: string;
+  serverOnly?: true;
 }
 
 export const PROVIDER_KINDS = {
@@ -34,7 +35,7 @@ export const PROVIDER_KINDS = {
     noProviderMessage:
       'No place finder is configured. Add one in Settings › Location to name places.',
   },
-  database: { domain: null, label: 'Database' },
+  database: { domain: null, label: 'Database', serverOnly: true },
 } as const satisfies Record<Capability, KindSpec>;
 
 type Kinds = typeof PROVIDER_KINDS;
