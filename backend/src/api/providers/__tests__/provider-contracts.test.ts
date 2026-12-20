@@ -12,6 +12,8 @@ import { KEYED_FAKE_GEO, KEYED_GEO_QUERY_PARAM } from '../../../test-helpers/fak
 import { startFakeWebDav } from '../../../test-helpers/fake-webdav-server';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { AUTH_SUBJECTS } from '../../../test-helpers/provider-contracts/auth-subjects';
+import { describeDialectContract } from '../../../test-helpers/provider-contracts/database';
+import { DATABASE_SUBJECTS } from '../../../test-helpers/provider-contracts/database-subjects';
 import { describeDescriptorContract } from '../../../test-helpers/provider-contracts/descriptor';
 import {
   describeGeoContract,
@@ -408,29 +410,48 @@ for (const format of IMPORT_FORMATS) {
   describeImportContract(`import/${format.id}`, format, subject, others);
 }
 
+for (const [id, subject] of Object.entries(DATABASE_SUBJECTS)) {
+  describeDialectContract(`database/${id}`, subject);
+}
+
 describe('provider contract coverage', () => {
-  type KitCapability = Exclude<Capability, 'database'>;
-  const CAPABILITY_SUBJECTS: Record<KitCapability, string[]> = {
+  const CAPABILITY_SUBJECTS: Record<Capability, string[]> = {
     storage: [...Object.keys(IN_PROCESS_STORAGE), 's3'],
     auth: Object.keys(AUTH_SUBJECTS),
     'ai.llm': Object.keys(LLM_SUBJECTS),
     'ai.vision': [...Object.keys(VISION_SUBJECTS), ...Object.keys(OCR_SUBJECTS)],
     import: Object.keys(IMPORT_SUBJECTS),
     geo: Object.keys(GEO_SUBJECTS),
+    database: Object.keys(DATABASE_SUBJECTS),
   };
 
-  const vendorIds = (capability: KitCapability) =>
+  const vendorIds = (capability: Capability) =>
     Object.keys(
       capability === 'auth' ? AUTH_PROVIDERS : PROVIDER_REGISTRIES[capability].descriptors
     ).sort();
 
-  test('the database kind is the only one still waiting for its capability contract', () => {
-    expect(Object.keys(PROVIDER_KINDS).filter((c) => !(c in CAPABILITY_SUBJECTS))).toEqual([
-      'database',
-    ]);
+  test('every provider kind has a capability contract', () => {
+    expect(Object.keys(CAPABILITY_SUBJECTS).sort()).toEqual(Object.keys(PROVIDER_KINDS).sort());
   });
 
-  test.each(Object.keys(CAPABILITY_SUBJECTS) as KitCapability[])(
+  test('a server-only kind has no user rows, and none of its providers can be picked', () => {
+    const serverOnly = Object.entries(PROVIDER_KINDS)
+      .filter(([, kind]) => 'serverOnly' in kind && kind.serverOnly)
+      .map(([capability]) => capability as Capability);
+    expect(serverOnly).toEqual(['database']);
+    for (const capability of serverOnly) {
+      const registry = PROVIDER_REGISTRIES[capability] as {
+        userRows?: unknown;
+        descriptors: Record<string, { availability(): string }>;
+      };
+      expect(registry.userRows, capability).toBeUndefined();
+      for (const descriptor of Object.values(registry.descriptors)) {
+        expect(descriptor.availability(), capability).toBe('hidden');
+      }
+    }
+  });
+
+  test.each(Object.keys(CAPABILITY_SUBJECTS) as Capability[])(
     'every %s vendor has a capability contract subject',
     (capability) => {
       expect(CAPABILITY_SUBJECTS[capability].sort()).toEqual(vendorIds(capability));
