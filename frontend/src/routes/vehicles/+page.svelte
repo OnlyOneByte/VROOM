@@ -11,7 +11,7 @@
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import SharedWithMeCard from '#lib/components/dashboard/SharedWithMeCard.svelte';
 	import NoPerDistanceNote from '#lib/components/dashboard/NoPerDistanceNote.svelte';
-	import { combinePeriodSpend, PERIOD_PHRASES } from '#lib/components/dashboard/dashboard-data.ts';
+	import { combinePeriodSpend, PERIOD_PHRASES } from '#lib/components/dashboard/period-data.ts';
 	import { loadPeriodSpend, type PeriodData } from '#lib/components/dashboard/period-spend.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { warmVehiclePages } from '#lib/utils/warm-vehicle-pages.ts';
