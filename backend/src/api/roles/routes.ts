@@ -6,6 +6,7 @@ import { appContext } from '../../app-context';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
+import { lockKey } from '../../db/row-locks';
 import {
   permissionOverrides,
   type Role,
@@ -387,6 +388,7 @@ roleRoutes.put(
   async (c) => {
     const permissions = [...new Set(c.req.valid('json').permissions)];
     await inTransaction(async (tx) => {
+      await lockKey(tx, `role-permissions:${c.req.valid('param').id}`);
       const role = await roleFor(c, tx, c.req.valid('param').id, true);
       const current = new Set(await permissionsOf(tx, role.id));
       const added = permissions.filter((p) => !current.has(p));
@@ -517,6 +519,15 @@ const overrideTargetSchema = z.object({
   scopeId: z.string().min(1).nullish(),
 });
 
+function overrideKey(
+  userId: string,
+  scope: RoleScope,
+  scopeId: string | null | undefined,
+  permission: string
+): string {
+  return `override:${userId}:${scope}:${scope === 'server' ? '' : (scopeId ?? '')}:${permission}`;
+}
+
 function overrideWhere(scope: RoleScope, userId: string, scopeId: string | null) {
   return and(
     eq(permissionOverrides.userId, userId),
@@ -556,6 +567,7 @@ overrideRoutes.put(
   async (c) => {
     const { userId, scope, scopeId, permission, effect } = c.req.valid('json');
     const saved = await inTransaction(async (tx) => {
+      await lockKey(tx, overrideKey(userId, scope, scopeId, permission));
       const authority = await authorityAt(c, tx, scope, scopeId);
       await requireTarget(tx, authority, userId);
       refuseUngrantable(scope, [permission]);
@@ -607,6 +619,7 @@ overrideRoutes.delete(
     const { userId, scope, scopeId, permission } = c.req.valid('query');
     refuseDemoTarget(userId);
     await inTransaction(async (tx) => {
+      await lockKey(tx, overrideKey(userId, scope, scopeId, permission));
       const authority = await authorityAt(c, tx, scope, scopeId);
       refuseUnheld([permission], authority.holds);
       await refuseOverManager(tx, managerGuard(c, authority, userId), []);
