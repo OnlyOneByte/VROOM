@@ -7,7 +7,7 @@ import { syncBuiltInRoles } from '../permissions/grants';
 import { extractErrorMessage } from '../utils/error-handling';
 import { logger } from '../utils/logger';
 import { openAsyncPostgres, type PgConnection } from './async-postgres';
-import { type AsyncAppDatabase, openAsyncDatabase } from './async-sqlite';
+import { openAsyncDatabase } from './async-sqlite';
 import {
   bunSqlStart,
   databaseTarget,
@@ -20,12 +20,13 @@ import {
 } from './connection';
 import { rawAll, refreshPlannerStats, UPKEEP_QUERIES } from './dialect';
 import { ACTIVE_DIALECT } from './dialect/active';
+import type { AppDb } from './handle';
 
 export interface SetupOptions {
   chooseFirstAdmin?: boolean;
 }
 
-async function finishSetup(asyncDb: AsyncAppDatabase, setup: SetupOptions): Promise<void> {
+async function finishSetup(asyncDb: AppDb, setup: SetupOptions): Promise<void> {
   const rehashed = await hashStoredSessionIds(asyncDb);
   if (rehashed > 0) logger.info(`Secured ${rehashed} stored sign-in session(s)`);
   await syncBuiltInRoles(asyncDb);

@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { drizzle, type SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
 import { UPKEEP_QUERIES } from './dialect';
-import type { TxMode } from './handle';
+import { checkTransactionOptions, type TxMode } from './handle';
 import * as schema from './sqlite/schema';
 import { noteSent, noteStatement, tracedStatement } from './statement-count';
 
@@ -395,6 +395,7 @@ function createAsyncDatabase(sqlite: Database) {
     callback: (tx: Transaction) => Promise<T>,
     config: { mode?: TxMode } = {}
   ): Promise<T> {
+    checkTransactionOptions(config);
     const outer = scopes.getStore();
     if (hasEnded(outer)) throw lateQuery();
     if (outer) return joinOpen(outer, callback);
