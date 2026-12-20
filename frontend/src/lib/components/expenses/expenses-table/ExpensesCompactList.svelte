@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 	import type { Expense, Vehicle } from '#lib/types/index.ts';
 	import CompactStandaloneRow from './CompactStandaloneRow.svelte';
@@ -97,7 +98,7 @@
 {#snippet monthTotal(month: string)}
 	{@const total = monthTotals?.get(month)}
 	{#if total !== undefined}
-		<span class="sr-only">total</span>
+		<span class="sr-only">{m.exp_month_total()}</span>
 		{formatCurrency(total, totalCurrency)}
 	{/if}
 {/snippet}

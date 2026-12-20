@@ -17,7 +17,7 @@ describe('/expenses import and export tools on mobile', () => {
 		);
 		expect(SRC).toMatch(/<div class="shrink-0 sm:hidden short:block">\s*<Popover\.Root/);
 		expect(SRC).toMatch(
-			/variant="outline" size="icon-lg" aria-label="Import and export">\s*<Ellipsis[^>]*\/>\s*<\/Button>/
+			/variant="outline" size="icon-lg" aria-label=\{m\.exp_tools\(\)\}>\s*<Ellipsis[^>]*\/>\s*<\/Button>/
 		);
 		expect(SRC).toMatch(/<Popover\.Content[\s\S]{0,120}\{@render importExportActions\('ghost'/);
 		expect(SRC).toMatch(/<Popover\.Content[^>]*gap-2/);

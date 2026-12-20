@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from 'svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { afterNavigate, goto } from '$app/navigation';
@@ -42,7 +43,6 @@
 	} from '#lib/utils/error-handling.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { extractUniqueTags } from '#lib/utils/expense-filters.ts';
-	import { COMMON_MESSAGES, EXPENSE_MESSAGES } from '#lib/constants/messages.ts';
 	import DateRangePicker from '#lib/components/common/date-range-picker.svelte';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -251,12 +251,15 @@
 			deletingRows.length -
 			queuedDeletes.length -
 			deletingElsewhere(listRequestedAt).length;
-		const expenses = `${formatNumber(count, 0)} ${count === 1 ? 'expense' : 'expenses'}`;
+		const shown = formatNumber(count, 0);
 		if (totalCountFiltered) {
-			return `${expenses} ${count === 1 ? 'matches' : 'match'} your filters`;
+			return count === 1 ? m.exp_count_filtered_one() : m.exp_count_filtered({ count: shown });
 		}
+		const expenses = count === 1 ? m.exp_count_one() : m.exp_count({ count: shown });
 		if (vehicles.length === 0) return expenses;
-		return `${expenses} across ${formatNumber(vehicles.length, 0)} ${vehicles.length === 1 ? 'vehicle' : 'vehicles'}`;
+		return vehicles.length === 1
+			? m.exp_count_across_one({ expenses })
+			: m.exp_count_across({ expenses, count: formatNumber(vehicles.length, 0) });
 	});
 
 	let activeFilterSummary = $derived.by(() => {
@@ -269,12 +272,12 @@
 		}
 		const day = (value: string) => formatDate(dateOnlyToISO(value));
 		if (startDate && endDate) parts.push(`${day(startDate)} – ${day(endDate)}`);
-		else if (startDate) parts.push(`From ${day(startDate)}`);
-		else if (endDate) parts.push(`Until ${day(endDate)}`);
-		if (selectedTags.length > 0) parts.push(`Tagged ${selectedTags.join(', ')}`);
+		else if (startDate) parts.push(m.exp_filter_from({ date: day(startDate) }));
+		else if (endDate) parts.push(m.exp_filter_until({ date: day(endDate) }));
+		if (selectedTags.length > 0) parts.push(m.exp_filter_tagged({ tags: selectedTags.join(', ') }));
 		const term = searchTerm.trim();
 		if (term) parts.push(`“${term}”`);
-		return parts.length > 0 ? `Filtered by ${parts.join(' · ')}` : '';
+		return parts.length > 0 ? m.exp_filtered_by({ filters: parts.join(' · ') }) : '';
 	});
 
 	function currentUrlFilters(): ExpenseUrlFilters {
@@ -547,7 +550,7 @@
 				tags: selectedTags.length > 0 ? selectedTags : undefined
 			});
 		} catch (err) {
-			handleErrorWithNotification(err, "Couldn't export the expenses");
+			handleErrorWithNotification(err, m.exp_export_failed());
 		} finally {
 			isExporting = false;
 		}
@@ -562,7 +565,7 @@
 	let photosDialog = $state<Promise<PhotosDialogModule | null> | null>(null);
 
 	function dialogLoadFailed(error: unknown) {
-		appStore.showError(`Couldn't open this dialog. ${userFacingErrorMessage(error)}`);
+		appStore.showError(`${m.exp_dialog_failed()}. ${userFacingErrorMessage(error)}`);
 	}
 
 	function openImport() {
@@ -595,7 +598,7 @@
 			expenseCategoryList(categoryFilter).length
 	);
 	let vehicleOptions = $derived([
-		{ value: '', label: 'All' },
+		{ value: '', label: m.exp_all_vehicles() },
 		...vehicles.map(vehicle => ({ value: vehicle.id, label: getVehicleDisplayName(vehicle) }))
 	]);
 	const categoryOptions = EXPENSE_CATEGORIES.map(category => ({
@@ -603,10 +606,10 @@
 		label: EXPENSE_CATEGORY_INFO[category].shortLabel
 	}));
 	const sortOptions = [
-		{ value: 'date-desc', label: 'Newest' },
-		{ value: 'date-asc', label: 'Oldest' },
-		{ value: 'amount-desc', label: 'Highest' },
-		{ value: 'amount-asc', label: 'Lowest' }
+		{ value: 'date-desc', label: m.exp_sort_newest() },
+		{ value: 'date-asc', label: m.exp_sort_oldest() },
+		{ value: 'amount-desc', label: m.exp_sort_highest() },
+		{ value: 'amount-asc', label: m.exp_sort_lowest() }
 	];
 	function chooseSort(value: string) {
 		const [by, dir] = value.split('-') as ['date' | 'amount', 'asc' | 'desc'];
@@ -681,7 +684,7 @@
 	<DateRangePicker
 		bind:startValue={startDate}
 		bind:endValue={endDate}
-		placeholder="Date range"
+		placeholder={m.exp_date_range()}
 		class={className}
 	/>
 {/snippet}
@@ -689,16 +692,16 @@
 {#snippet importExportActions(variant: 'outline' | 'ghost', buttonClass: string)}
 	<Button {variant} class={buttonClass} onclick={() => openTool(openPhotosImport)}>
 		<Images class="mr-2 h-4 w-4" />
-		Import from Photos
+		{m.exp_import_photos()}
 	</Button>
 	<Button {variant} class={buttonClass} onclick={() => openTool(openImport)}>
 		<Upload class="mr-2 h-4 w-4" />
-		Import CSV
+		{m.exp_import_csv()}
 	</Button>
 	{#if totalCount > 0}
 		<Button {variant} class={buttonClass} onclick={exportFromTools} disabled={isExporting}>
 			<Download class="mr-2 h-4 w-4" />
-			{isExporting ? 'Exporting…' : 'Export CSV'}
+			{isExporting ? m.exp_exporting() : m.exp_export_csv()}
 		</Button>
 	{/if}
 {/snippet}
@@ -706,18 +709,18 @@
 {#snippet addExpenseHeaderAction()}
 	<Button size="lg" href={resolve(routes.expenseNew)}>
 		<Plus class="mr-2 h-4 w-4" />
-		{COMMON_MESSAGES.ADD_EXPENSE}
+		{m.nav_add_expense()}
 	</Button>
 {/snippet}
 
 <svelte:head>
-	<title>Expenses - VROOM Car Tracker</title>
-	<meta name="description" content="Track and manage your vehicle expenses" />
+	<title>{m.exp_page_title()}</title>
+	<meta name="description" content={m.exp_page_description()} />
 </svelte:head>
 
 {#if isLoading}
 	<div class="space-y-6" aria-busy="true">
-		<PageHeader variant="display" title="Expenses">
+		<PageHeader variant="display" title={m.exp_title()}>
 			{#snippet description()}<span
 					data-slot="skeleton"
 					class="inline-block h-4 w-60 max-w-full rounded-[var(--r-sm)] bg-sunk align-middle motion-safe:animate-pulse dark:bg-foreground/10"
@@ -754,14 +757,10 @@
 	</div>
 {:else if loadError}
 	<div class="space-y-6">
-		<PageHeader
-			variant="display"
-			title="Expenses"
-			description="Track and categorize expenses across all vehicles"
-		/>
+		<PageHeader variant="display" title={m.exp_title()} description={m.exp_subtitle()} />
 		<LoadErrorCard
 			data-testid="expenses-load-error"
-			title="Couldn't load expenses"
+			title={m.exp_load_failed()}
 			message={loadError}
 			onRetry={loadInitial}
 			onRecovered={() => expensesList?.focus()}
@@ -769,22 +768,16 @@
 	</div>
 {:else if offlineLoad}
 	<div class="space-y-6">
-		<PageHeader
-			variant="display"
-			title="Expenses"
-			description="Track and categorize expenses across all vehicles"
-		>
+		<PageHeader variant="display" title={m.exp_title()} description={m.exp_subtitle()}>
 			{#snippet actions()}
 				{@render addExpenseHeaderAction()}
 			{/snippet}
 		</PageHeader>
 		<Alert variant="warning" role="status" data-testid="expenses-offline-notice">
 			<WifiOff class="h-4 w-4" />
-			<AlertTitle>You're offline</AlertTitle>
+			<AlertTitle>{m.exp_offline_title()}</AlertTitle>
 			<AlertDescription>
-				{expenses.length > 0
-					? 'Showing the expenses loaded earlier. Changes you make now are saved on this device and sync automatically.'
-					: 'Your expense history loads when you reconnect. Expenses you add now are saved on this device and sync automatically.'}
+				{expenses.length > 0 ? m.exp_offline_cached() : m.exp_offline_empty()}
 			</AlertDescription>
 		</Alert>
 		{#if queuedExpenses.length + needsAttentionExpenses.length + syncedExpenses.length > 0}
@@ -810,20 +803,14 @@
 	</div>
 {:else if vehicles.length === 0 && expenseCount === 0}
 	<div class="space-y-6">
-		<PageHeader
-			variant="display"
-			title="Expenses"
-			description="Track and categorize expenses across all vehicles"
-		/>
-		<NoVehiclesEmptyState
-			description="Every expense belongs to a vehicle. Add one, then log fill-ups, repairs and other costs."
-		/>
+		<PageHeader variant="display" title={m.exp_title()} description={m.exp_subtitle()} />
+		<NoVehiclesEmptyState description={m.exp_no_vehicles_body()} />
 	</div>
 {:else}
 	<div class="space-y-6">
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0 flex-1">
-				<PageHeader variant="display" title="Expenses" description={countLine}>
+				<PageHeader variant="display" title={m.exp_title()} description={countLine}>
 					{#snippet actions()}
 						<div class="hidden sm:flex sm:items-center sm:gap-2 short:hidden">
 							{@render importExportActions('outline', '')}
@@ -835,7 +822,7 @@
 				<Popover.Root bind:open={toolsMenuOpen}>
 					<Popover.Trigger>
 						{#snippet child({ props })}
-							<Button {...props} variant="outline" size="icon-lg" aria-label="Import and export">
+							<Button {...props} variant="outline" size="icon-lg" aria-label={m.exp_tools()}>
 								<Ellipsis class="h-4 w-4" />
 							</Button>
 						{/snippet}
@@ -860,9 +847,9 @@
 					<Input
 						type="text"
 						bind:value={searchTerm}
-						placeholder="Costco, tires or 42.50"
+						placeholder={m.exp_search_placeholder()}
 						class="pl-10 w-full h-12 sm:h-11"
-						aria-label="Search expenses and vehicles"
+						aria-label={m.exp_search_all()}
 					/>
 				</div>
 				<Button
@@ -873,7 +860,9 @@
 					onclick={() => (filtersSheetOpen = true)}
 				>
 					<SlidersHorizontal class="h-4 w-4" />
-					{sheetFilterCount > 0 ? `Filters · ${sheetFilterCount}` : 'Filters'}
+					{sheetFilterCount > 0
+						? m.exp_filters_count({ count: sheetFilterCount })
+						: m.exp_filters()}
 				</Button>
 			</div>
 
@@ -884,7 +873,7 @@
 					</p>
 					<Button variant="outline" size="sm" class="h-10 shrink-0" onclick={clearFilters}>
 						<X class="h-4 w-4 mr-2" />
-						{COMMON_MESSAGES.CLEAR_FILTERS}
+						{m.exp_clear_filters()}
 					</Button>
 				</div>
 			{/if}
@@ -905,7 +894,7 @@
 		<div
 			bind:this={expensesList}
 			role="region"
-			aria-label="Expenses"
+			aria-label={m.exp_title()}
 			tabindex={-1}
 			class="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
@@ -913,7 +902,7 @@
 				<LoadErrorCard
 					compact
 					data-testid="expenses-page-error"
-					title="Couldn't load expenses"
+					title={m.exp_load_failed()}
 					message={pageError.message}
 					onRetry={() => fetchPageAndTotals(pageError?.offset ?? currentOffset)}
 					onRecovered={() => expensesList?.focus()}
@@ -926,9 +915,9 @@
 					showVehicleColumn={true}
 					returnTo={returnHere}
 					onDelete={handleDeleteExpense}
-					emptyTitle={COMMON_MESSAGES.NO_EXPENSES}
-					emptyDescription={EXPENSE_MESSAGES.NO_EXPENSES_DESC}
-					emptyActionLabel={COMMON_MESSAGES.ADD_FIRST_EXPENSE}
+					emptyTitle={m.exp_no_expenses()}
+					emptyDescription={m.exp_no_expenses_body()}
+					emptyActionLabel={m.exp_add_first()}
 					emptyActionHref={resolve(routes.expenseNew)}
 					onClearFilters={clearFilters}
 					hasActiveFilters={totalCountFiltered}
@@ -952,32 +941,34 @@
 			class="max-h-[85vh] overflow-y-auto sm:max-h-none sm:w-[26rem] sm:max-w-full"
 		>
 			<Sheet.Header>
-				<Sheet.Title class="font-(family-name:--font-fig) text-3xl uppercase">Filters</Sheet.Title>
+				<Sheet.Title class="font-(family-name:--font-fig) text-3xl uppercase">
+					{m.exp_filters()}
+				</Sheet.Title>
 				<Sheet.Description>
-					Narrow the list by vehicle, category, date and tags, and pick the order.
+					{m.exp_list_filters_body()}
 				</Sheet.Description>
 			</Sheet.Header>
 			<div class="space-y-5 px-4">
 				<FilterPills
-					label="Vehicle"
+					label={m.exp_vehicle()}
 					options={vehicleOptions}
 					selected={[selectedVehicleId ?? '']}
 					onToggle={value => handleVehicleChange(value === selectedVehicleId ? '' : value)}
 				/>
 				<FilterPills
-					label="Category"
+					label={m.exp_category()}
 					options={categoryOptions}
 					selected={expenseCategoryList(categoryFilter)}
 					onToggle={toggleCategory}
 				/>
 				<FilterPills
-					label="Sort"
+					label={m.exp_sort()}
 					options={sortOptions}
 					selected={[`${sortBy}-${sortDir}`]}
 					onToggle={chooseSort}
 				/>
 				<div class="space-y-2" role="group" aria-labelledby="expense-dates-label">
-					<p id="expense-dates-label" class="text-sm font-medium">Dates</p>
+					<p id="expense-dates-label" class="text-sm font-medium">{m.exp_dates()}</p>
 					{@render dateFilter('w-full')}
 				</div>
 				<ExpenseTagFilter {allTags} {selectedTags} onTagsChange={handleTagsChange} />
@@ -989,10 +980,12 @@
 					onclick={clearSheetFilters}
 					disabled={sheetFilterCount === 0}
 				>
-					Clear
+					{m.exp_clear()}
 				</Button>
 				<Button size="lg" onclick={() => (filtersSheetOpen = false)}>
-					{`Show ${formatNumber(totalCount, 0)} ${totalCount === 1 ? 'result' : 'results'}`}
+					{totalCount === 1
+						? m.exp_show_results_one()
+						: m.exp_show_results({ count: formatNumber(totalCount, 0) })}
 				</Button>
 			</Sheet.Footer>
 		</Sheet.Content>

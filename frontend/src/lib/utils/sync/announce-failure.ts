@@ -6,18 +6,18 @@ import { gotoDynamic } from '#lib/utils/navigation.ts';
 import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 import { getCategoryLabel } from '#lib/utils/chart-colors.ts';
 import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
+import { m } from '#lib/paraglide/messages.js';
 
 export const PHOTO_UPLOAD_FAILED = "A photo couldn't be uploaded";
 export const SAVED_BUT_PHOTO_FAILED = "Saved the expense, but the receipt didn't upload.";
 
 const NO_PHOTO_SOURCE = /no storage provider configured/i;
-const NO_PHOTO_SOURCE_CAUSE = 'Receipts have no photo source yet. Choose one, then retry.';
 
 export function photoFailureCause(reason: string): string {
 	const cause = reason.startsWith(PHOTO_UPLOAD_FAILED)
 		? reason.slice(PHOTO_UPLOAD_FAILED.length).replace(/^:\s*/, '')
 		: reason;
-	return NO_PHOTO_SOURCE.test(cause) ? NO_PHOTO_SOURCE_CAUSE : cause;
+	return NO_PHOTO_SOURCE.test(cause) ? m.exp_no_photo_source() : cause;
 }
 
 export const saveFailureToastId = (entryId: string) => `save-failed-${entryId}`;
@@ -34,7 +34,7 @@ export function announceSaveFailure(
 	if (!browser) return;
 	if (entry.serverId) {
 		const cause = photoFailureCause(reason);
-		const noSource = cause === NO_PHOTO_SOURCE_CAUSE;
+		const noSource = cause === m.exp_no_photo_source();
 		appStore.addNotification({
 			type: 'error',
 			urgent: true,
