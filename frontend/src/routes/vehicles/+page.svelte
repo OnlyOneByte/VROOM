@@ -10,6 +10,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import SharedWithMeCard from '#lib/components/dashboard/SharedWithMeCard.svelte';
+	import TransferNotices from '#lib/components/vehicles/TransferNotices.svelte';
 	import NoPerDistanceNote from '#lib/components/dashboard/NoPerDistanceNote.svelte';
 	import { combinePeriodSpend, PERIOD_PHRASES } from '#lib/components/dashboard/dashboard-data.ts';
 	import { loadPeriodSpend, type PeriodData } from '#lib/components/dashboard/period-spend.ts';
@@ -229,6 +230,7 @@
 	{:else if loadError}
 		<LoadErrorCard title="Couldn't load your garage" message={loadError} onRetry={load} />
 	{:else}
+		<TransferNotices onAccepted={load} />
 		{#if owned.length === 0}
 			<NoVehiclesEmptyState
 				description={hasOwnArchived

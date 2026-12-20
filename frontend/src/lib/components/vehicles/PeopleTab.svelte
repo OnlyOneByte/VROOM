@@ -9,6 +9,8 @@
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { Check, ChevronDown, LogOut, UserPlus } from '@lucide/svelte';
 	import ShareList from './ShareList.svelte';
+	import TransferNotices from './TransferNotices.svelte';
+	import type { TransferOverview } from '#lib/types/index.ts';
 	import InitialsAvatar from '#lib/components/common/InitialsAvatar.svelte';
 	import { toast } from 'svelte-sonner';
 	import { permissionApi } from '#lib/services/permission-api.ts';
@@ -27,6 +29,7 @@
 		shareOpen?: boolean;
 		managesSharing?: boolean;
 		seesFinancials?: boolean;
+		onOwnerChanged?: () => void;
 	}
 
 	let {
@@ -37,8 +40,21 @@
 		onLeft,
 		shareOpen = false,
 		managesSharing = false,
-		seesFinancials = false
+		seesFinancials = false,
+		onOwnerChanged
 	}: Props = $props();
+
+	let notices = $state<TransferNotices | null>(null);
+	let transfers = $state<TransferOverview | null>(null);
+	let handOver = $derived(
+		transfers && {
+			rules: transfers.rules,
+			offered: transfers.offers.some(o => o.vehicleId === vehicleId && o.direction === 'outgoing'),
+			earlierCopy: transfers.photoCopies.find(
+				c => c.vehicleId === vehicleId && c.direction === 'incoming'
+			)
+		}
+	);
 
 	let list = $state<ShareList | null>(null);
 	let shareWasOpen = false;
@@ -143,6 +159,12 @@
 		{/if}
 	</Card.Header>
 	<Card.Content class="space-y-3">
+		<TransferNotices
+			bind:this={notices}
+			bind:overview={transfers}
+			{vehicleId}
+			onAccepted={() => onOwnerChanged?.()}
+		/>
 		{#if loading && !loadError && people.length === 0}
 			<Skeleton class="h-12 w-full" />
 		{:else if loadError}
@@ -161,6 +183,8 @@
 				canAddCoOwner={isOwner}
 				owner={owner ? { name: owner.displayName?.trim() || null, you: isOwner } : undefined}
 				emptyHint="Share this car to give someone else access."
+				handOver={handOver ?? undefined}
+				onOffered={() => notices?.load()}
 			/>
 		{:else}
 			<section aria-labelledby="people-members" class="space-y-2">

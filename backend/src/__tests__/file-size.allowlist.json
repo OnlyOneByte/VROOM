@@ -40,7 +40,7 @@
   "frontend/src/lib/components/insurance/form/InsurancePolicyForm.svelte": 843,
   "frontend/src/lib/components/insurance/form/InsuranceTermForm.svelte": 641,
   "frontend/src/lib/components/settings/cards/StorageProvidersCard.svelte": 542,
-  "frontend/src/lib/components/settings/storage-provider/backup/RestoreDialog.svelte": 807,
+  "frontend/src/lib/components/settings/storage-provider/backup/RestoreDialog.svelte": 800,
   "frontend/src/lib/components/settings/storage-provider/form/ProviderForm.svelte": 674,
   "frontend/src/lib/components/vehicles/form/VehicleForm.svelte": 1143,
   "frontend/src/lib/utils/financing-calculations.ts": 675,
