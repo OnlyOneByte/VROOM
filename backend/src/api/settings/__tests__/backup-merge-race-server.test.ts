@@ -101,5 +101,59 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      'a merge that waited out a rewrite of the preferences row still finishes with a removal',
+      async () => {
+        const [first, second] = [await provider(), await provider()];
+        await server.query(
+          'update user_preferences set backup_config = ?::jsonb where user_id = ?',
+          [
+            JSON.stringify({
+              providers: { [first]: { enabled: true }, [second]: { enabled: true } },
+            }),
+            USER,
+          ]
+        );
+        const [row] = await server.query<{ db: string }>('select current_database() as db');
+        const url = new URL(SERVER_URL ?? '');
+        url.pathname = `/${row?.db}`;
+        const side = new Bun.SQL(url.toString(), { max: 2 });
+        try {
+          const before = await deadlocks();
+          const rewrite = await side.reserve();
+          const hold = await side.reserve();
+          await rewrite.unsafe('BEGIN');
+          await rewrite.unsafe(
+            'with gone as (delete from user_preferences where user_id = $1 returning *) insert into user_preferences select * from gone',
+            [USER]
+          );
+          await hold.unsafe('BEGIN');
+          await hold.unsafe('select 1 from user_providers where id = $1 for update', [second]);
+          const merge = repos()
+            .preferences.mergeLiveBackupProviders(USER, {
+              [first]: { enabled: false },
+              [second]: { enabled: false },
+            })
+            .then(
+              () => 'merged',
+              (error: unknown) => String(error)
+            );
+          await Bun.sleep(200);
+          await rewrite.unsafe('COMMIT');
+          rewrite.release();
+          await Bun.sleep(200);
+          const removal = removing(first)();
+          await Bun.sleep(400);
+          await hold.unsafe('COMMIT');
+          hold.release();
+          expect(await Promise.all([merge, removal])).toEqual(['merged', '204']);
+          expect(await deadlocks()).toBe(before);
+        } finally {
+          await side.close();
+        }
+      },
+      TIMEOUT_MS
+    );
   }
 );

@@ -6,14 +6,8 @@ import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { countNum } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
-import { lockRows } from '../../db/row-locks';
-import {
-  photoRefs,
-  photos,
-  type UserProvider,
-  userPreferences,
-  userProviders,
-} from '../../db/schema';
+import { lockPreferencesRow } from '../../db/row-locks';
+import { photoRefs, photos, type UserProvider, userProviders } from '../../db/schema';
 import { AppError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
@@ -445,9 +439,7 @@ routes.delete(
     }
 
     await db.transaction(async () => {
-      await lockRows(db, 'no key update', [
-        sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, user.id)}`,
-      ]);
+      await lockPreferencesRow(db, user.id, 'no key update');
       await db
         .delete(userProviders)
         .where(and(eq(userProviders.id, id), eq(userProviders.userId, user.id)));

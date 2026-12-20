@@ -125,6 +125,16 @@ export async function heldAccountCurrency(
   return row?.currency;
 }
 
+export async function lockPreferencesRow(
+  db: AppHandle,
+  userId: string,
+  strength: LockStrength
+): Promise<void> {
+  if (ACTIVE_DIALECT !== 'pg') return;
+  const row = sql`select 1 as found from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock(strength)}`;
+  if ((await rawAll(db, row)).length === 0) await rawAll(db, row);
+}
+
 export async function holdAccountForRestore(
   db: AppHandle,
   userId: string
