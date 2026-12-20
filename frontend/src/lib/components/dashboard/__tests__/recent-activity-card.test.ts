@@ -14,6 +14,7 @@ interface RecentExpense {
 	location?: string | null;
 	vehicleName?: string;
 	syncNote?: string;
+	syncFailed?: boolean;
 }
 
 const ARCO: RecentExpense = {
@@ -59,13 +60,14 @@ describe('RecentActivityCard', () => {
 			props: {
 				expenses: [
 					{ ...ARCO, syncNote: 'Unsynced' },
-					{ ...ARCO, id: 'e2', syncNote: 'Not saved' }
+					{ ...ARCO, id: 'e2', syncNote: 'Not saved', syncFailed: true }
 				]
 			}
 		});
 
 		expect(screen.getByText('Unsynced')).toBeInTheDocument();
-		expect(screen.getByText('Not saved')).toBeInTheDocument();
+		expect(screen.getByText('Not saved')).toHaveClass('text-destructive');
+		expect(screen.getByText('Unsynced')).toHaveClass('text-muted-foreground');
 		expect(
 			container.querySelectorAll('[aria-live], [role="status"], [role="alert"], [role="log"]')
 		).toHaveLength(0);

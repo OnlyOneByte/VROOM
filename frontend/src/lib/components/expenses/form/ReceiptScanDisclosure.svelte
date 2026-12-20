@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.ts';
 
 	interface Props {
@@ -11,17 +12,14 @@
 <AlertDialog.Root bind:open>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Scan a receipt</AlertDialog.Title>
+			<AlertDialog.Title>{m.expf_scan_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Your receipt photo is read by the provider chosen in Settings → AI helpers: the built-in
-				text reader on your VROOM server, or an AI provider you added, which then receives the
-				image. It fills in the amount, date and fuel details, and you review them before anything is
-				saved. Nothing is stored by VROOM until you save the expense.
+				{m.expf_scan_disclosure()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel onclick={() => (open = false)}>Cancel</AlertDialog.Cancel>
-			<AlertDialog.Action onclick={onContinue}>Continue</AlertDialog.Action>
+			<AlertDialog.Cancel onclick={() => (open = false)}>{m.common_cancel()}</AlertDialog.Cancel>
+			<AlertDialog.Action onclick={onContinue}>{m.expf_continue()}</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>

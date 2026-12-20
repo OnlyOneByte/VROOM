@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { page } from '$app/state';
 	import ExpenseForm from '#lib/components/expenses/form/ExpenseForm.svelte';
 
@@ -7,8 +8,8 @@
 </script>
 
 <svelte:head>
-	<title>Edit expense - VROOM Car Tracker</title>
-	<meta name="description" content="Edit vehicle expense" />
+	<title>{m.expf_page_title_edit()}</title>
+	<meta name="description" content={m.expf_page_description_edit()} />
 </svelte:head>
 
 <ExpenseForm {expenseId} {returnTo} />

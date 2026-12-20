@@ -1,5 +1,6 @@
 import type { Expense, ExpenseCategory, ExpenseSummary } from '#lib/types/index.ts';
 import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
+import { INCOMPLETE_FUEL_REASON } from '#lib/utils/sync/incomplete-fuel.ts';
 import { toDateInputValue } from '#lib/utils/formatters.ts';
 import { m } from '#lib/paraglide/messages.js';
 
@@ -39,9 +40,11 @@ export function pendingExpenseRow(entry: OfflineExpense): Expense {
 }
 
 export function pendingRowState(entry: OfflineExpense): PendingRowState {
-	const error = entry.needsAttention
-		? (entry.attentionReason ?? m.exp_needs_attention())
-		: entry.lastError;
+	const reason =
+		entry.attentionReason === INCOMPLETE_FUEL_REASON
+			? m.exp_incomplete_fuel()
+			: entry.attentionReason;
+	const error = entry.needsAttention ? (reason ?? m.exp_needs_attention()) : entry.lastError;
 	return error
 		? {
 				status: 'failed',

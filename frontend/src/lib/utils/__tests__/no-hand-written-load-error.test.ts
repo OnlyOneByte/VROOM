@@ -30,7 +30,7 @@ const NOT_LOAD_ERRORS = [
 	'routes/assistant/+page.svelte#1'
 ];
 
-const RETRY_TEXT = String.raw`(?:Retry|Try again|\{m\.common_retry\(\)\})`;
+const RETRY_TEXT = String.raw`(?:Retry|Try again|\{m\.(?:common_retry|expf_try_again)\(\)\})`;
 const RETRY_LABEL = new RegExp(String.raw`>\s*${RETRY_TEXT}\s*<`);
 const RETRY_LINE = new RegExp(String.raw`^\s*${RETRY_TEXT}\s*$`);
 
