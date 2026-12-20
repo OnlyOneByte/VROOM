@@ -10,8 +10,7 @@ import {
   sql,
   type Table,
 } from 'drizzle-orm';
-import { rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { rawAll, typed } from '../../db/dialect';
 import type { AppHandle } from '../../db/handle';
 import {
   expenses,
@@ -113,10 +112,8 @@ async function rescaleReminders(tx: AppHandle, userId: string, from: number, to:
   const changed = rescaled.filter(
     (row, i) => row.expenseSplitConfig !== splits[i]?.expenseSplitConfig
   );
-  const config = (value: unknown) => {
-    const param = sql.param(value, reminders.expenseSplitConfig);
-    return ACTIVE_DIALECT === 'pg' ? sql`cast(${param} as jsonb)` : param;
-  };
+  const config = (value: unknown) =>
+    typed(sql`${sql.param(value, reminders.expenseSplitConfig)}`, reminders.expenseSplitConfig);
   const splitConfig = changed.length
     ? {
         expenseSplitConfig: sql`case ${reminders.id} ${sql.join(

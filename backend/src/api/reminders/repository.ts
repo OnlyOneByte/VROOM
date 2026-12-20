@@ -9,7 +9,7 @@ import {
   rawJsonValue,
   typedParam,
 } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { ACTIVE_DIALECT, dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type {
@@ -38,6 +38,7 @@ import { BaseRepository } from '../../utils/repository';
 import { nextUpdatedAt } from '../expenses/updated-at';
 import { ownerCurrencyIs } from '../settings/repository';
 import { claimAndNotify, type PeriodClaim } from './claim-and-notify';
+import { type ClaimExpectation, claimUnchanged } from './claim-expectation';
 import { recipientRowsQuery } from './recipients';
 import { absoluteTotalAfterPrune, pruneVehicleFromSplitConfig } from './split-config-helpers';
 
@@ -348,7 +349,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     ownerId: string,
     currency: string
   ): Promise<ReminderWithVehicles | null> {
-    if (ACTIVE_DIALECT !== 'pg' || vehicleIds.length === 0) return null;
+    if (!dbCapabilities().oneStatement || vehicleIds.length === 0) return null;
     const reminderId = data.id ?? createId();
     const insertReminder = insertSelect(
       reminders,
@@ -455,7 +456,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     expectedCurrentDueDate: Date,
     nextDueDate: Date,
     lastTriggeredAt: Date,
-    cars: readonly string[] = []
+    expected: ClaimExpectation
   ): Promise<Reminder | null> {
     const [claimed] = await tx
       .update(reminders)
@@ -465,7 +466,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
           eq(reminders.id, id),
           eq(reminders.nextDueDate, expectedCurrentDueDate),
           eq(reminders.isActive, true),
-          ownsCars(cars, reminders.userId)
+          claimUnchanged(expected)
         )
       )
       .returning();
@@ -594,22 +595,16 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     });
   }
 
-  async stillDueAt(
-    id: string,
-    userId: string,
-    dueOdometer: number,
-    cars: readonly string[] = []
-  ): Promise<boolean> {
+  async stillDueAt(id: string, dueOdometer: number, expected: ClaimExpectation): Promise<boolean> {
     const rows = await this.db
       .update(reminders)
       .set({ updatedAt: sql`${reminders.updatedAt}` })
       .where(
         and(
           eq(reminders.id, id),
-          eq(reminders.userId, userId),
           eq(reminders.nextDueOdometer, dueOdometer),
           eq(reminders.isActive, true),
-          ownsCars(cars, userId)
+          claimUnchanged(expected)
         )
       )
       .returning({ id: reminders.id });

@@ -1,7 +1,7 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, count, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { aliasedColumns, decodeAliased, nullColumns, rawAll, typedParam } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import type { AppDb, AppHandle } from '../../db/handle';
 import {
@@ -243,7 +243,7 @@ export async function enableCarShareInTwoStatements(
   db: AppDb,
   vehicleId: string
 ): Promise<DriverView[] | null> {
-  if (ACTIVE_DIALECT !== 'pg') return null;
+  if (!dbCapabilities().oneStatement) return null;
   const rows = await rawAll<CarShareRow>(db, carShareRead(vehicleId));
   const drivers = rows
     .filter((row) => row.k === 'driver')

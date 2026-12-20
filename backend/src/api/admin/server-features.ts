@@ -1,7 +1,7 @@
 import { and, eq, getTableColumns, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import { insertSelect, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
 import { auditEvents, serverSettings, userProviders } from '../../db/schema';
@@ -267,7 +267,7 @@ async function writeSettingsWithAudit(
   audit: AuditEntry
 ): Promise<void> {
   const values: SettingsChange = { ...change, updatedAt: new Date(), updatedBy: audit.actorUserId };
-  if (ACTIVE_DIALECT === 'pg') {
+  if (dbCapabilities().oneStatement) {
     const columns = getTableColumns(serverSettings);
     const updates = sql.join(
       Object.keys(values).map((key) => {
