@@ -45,7 +45,9 @@ export const DATABASE_SUBJECTS: Record<DialectName, DialectContractSubject> = {
       migrateSqlite(sqliteDrizzle(sqlite), {
         migrationsFolder: join(BACKEND_ROOT, 'drizzle'),
       });
-      sqlite.run('CREATE TABLE contract_probe (id TEXT, at INTEGER, tags TEXT, prefs TEXT)');
+      sqlite.run(
+        'CREATE TABLE IF NOT EXISTS contract_probe (id TEXT, at INTEGER, tags TEXT, prefs TEXT)'
+      );
       return {
         db: openAsyncDatabase(sqlite).db,
         users: sqliteSchema.users,
@@ -66,7 +68,7 @@ export const DATABASE_SUBJECTS: Record<DialectName, DialectContractSubject> = {
       });
       await client.exec("SET TIME ZONE 'Pacific/Auckland'");
       await client.exec(
-        'CREATE TABLE contract_probe (id text, at bigint, tags jsonb, prefs jsonb)'
+        'CREATE TABLE IF NOT EXISTS contract_probe (id text, at bigint, tags jsonb, prefs jsonb)'
       );
       return {
         db: portableDatabase(openAsyncPostgres(pgliteConnection(client)).db),

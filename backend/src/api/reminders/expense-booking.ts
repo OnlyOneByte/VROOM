@@ -84,7 +84,7 @@ export async function createExpenseFromReminder(
   }
 
   const allocations = expenseSplitService
-    .computeAllocations(splitConfig, amount)
+    .computeAllocationsWithin(splitConfig, amount, vehicleIds)
     .filter((allocation) => !archived.has(allocation.vehicleId));
   if (allocations.length === 0) {
     throw new ValidationError('Reminder has no linked vehicle to create an expense for');
