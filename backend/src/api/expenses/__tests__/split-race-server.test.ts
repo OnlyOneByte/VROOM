@@ -94,6 +94,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         );
         expect(statuses).toEqual([200, 200]);
         expect(legIds.length).toBe(2);
+        expect((await legsOf(groupId)).map((row) => row.vehicle_id)).toEqual([...cars].sort());
       },
       TIMEOUT_MS
     );

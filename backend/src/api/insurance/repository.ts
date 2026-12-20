@@ -468,7 +468,7 @@ export class InsurancePolicyRepository {
         if (vehicleCoverage) {
           await requireVehiclesOwner(vehicleCoverage.vehicleIds, userId, tx);
         } else {
-          await lockCoveredCars(tx, termId);
+          await lockCoveredCars(tx, termId, userId);
         }
         await lockOwnedPolicy(tx, policyId, userId);
 

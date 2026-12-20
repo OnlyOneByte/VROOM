@@ -18,9 +18,8 @@ export async function lockOwnedPolicy(
   if (rows.length === 0) throw new NotFoundError('Insurance policy');
 }
 
-export function lockCoveredCars(tx: AppHandle, termId: string): Promise<void> {
+export function lockCoveredCars(tx: AppHandle, termId: string, userId: string): Promise<void> {
   const covered = sql`select ${insuranceTermVehicles.vehicleId} from ${insuranceTermVehicles} where ${eq(insuranceTermVehicles.termId, termId)}`;
-  return lockRows(tx, 'share', [
-    sql`select 1 from ${vehicles} where ${vehicles.id} in (${covered})`,
-  ]);
+  const cars = sql`select 1 from ${vehicles} where ${vehicles.id} in (${covered}) and ${eq(vehicles.userId, userId)} order by ${vehicles.id}`;
+  return lockRows(tx, 'share', [cars]);
 }

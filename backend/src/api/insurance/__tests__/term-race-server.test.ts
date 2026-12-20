@@ -154,5 +154,70 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      'a date edit and an added term on two cars stored out of id order both land',
+      async () => {
+        const [low, high] = [`a-car-${round}`, `z-car-${round}`];
+        round++;
+        for (const id of [high, low]) {
+          await server.query(
+            "insert into vehicles (id, user_id, make, model, year) values (?, 'term-owner', 'Term', 'Pair', 2021)",
+            [id]
+          );
+        }
+        const res = await owner('POST', '/api/v1/insurance', {
+          company: 'Pair Mutual',
+          terms: [
+            {
+              startDate: '2024-01-01',
+              endDate: '2025-01-01',
+              vehicleCoverage: { vehicleIds: [high, low] },
+            },
+          ],
+        });
+        expect(res.status).toBe(201);
+        const policyId = ((await res.json()) as { data: { id: string } }).data.id;
+        const [term] = await server.query<{ id: string }>(
+          'select id from insurance_terms where policy_id = ?',
+          [policyId]
+        );
+        const settle = (work: Promise<unknown>) =>
+          work.then(
+            () => 'saved',
+            (error: unknown) => String(error)
+          );
+        const outcomes = await server.whileHolding(
+          'select 1 from vehicles where id = ? for update',
+          [low],
+          [
+            () =>
+              settle(
+                repos().insurancePolicies.addTerm(
+                  policyId,
+                  {
+                    startDate: new Date('2026-01-01T00:00:00.000Z'),
+                    endDate: new Date('2027-01-01T00:00:00.000Z'),
+                    vehicleCoverage: { vehicleIds: [high, low] },
+                  },
+                  'term-owner'
+                )
+              ),
+            () =>
+              settle(
+                repos().insurancePolicies.updateTerm(
+                  policyId,
+                  term?.id ?? '',
+                  { endDate: new Date('2025-02-01T00:00:00.000Z') },
+                  'term-owner'
+                )
+              ),
+          ],
+          150
+        );
+        expect(outcomes).toEqual(['saved', 'saved']);
+      },
+      TIMEOUT_MS
+    );
   }
 );
