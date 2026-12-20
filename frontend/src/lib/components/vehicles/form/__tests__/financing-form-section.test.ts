@@ -13,7 +13,11 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	}
 }));
 
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
+
 import FinancingFormSection from '../FinancingFormSection.svelte';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { useSettingsCurrency } from '#lib/utils/formatters.ts';
 
 type Ownership = 'own' | 'lease' | 'finance';
 

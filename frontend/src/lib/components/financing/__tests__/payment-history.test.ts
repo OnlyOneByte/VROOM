@@ -14,7 +14,11 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	}
 }));
 
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
+
 import PaymentHistory from '../PaymentHistory.svelte';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { useSettingsCurrency } from '#lib/utils/formatters.ts';
 
 function mount(payments: DerivedPaymentEntry[], financing: VehicleFinancing = makeLoan()) {
 	return render(PaymentHistory, { props: { payments, financing } });

@@ -12,7 +12,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import { decodeAliased, insertSelect, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
 import {
   photoHandOvers,
@@ -172,7 +172,7 @@ async function writeWithNotice(
       notice.personName
     );
   };
-  if (ACTIVE_DIALECT === 'pg') {
+  if (dbCapabilities().oneStatement) {
     const columns = Object.values(getTableColumns(vehicleTransfers)).map(
       (column, i) => sql`t.${sql.identifier(column.name)} as ${sql.raw(`t${i}`)}`
     );

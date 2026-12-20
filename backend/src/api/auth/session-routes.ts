@@ -2,7 +2,7 @@ import { and, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import { rawAll } from '../../db/dialect/index';
 import type { AppHandle } from '../../db/handle';
 import { sessions } from '../../db/schema';
@@ -49,7 +49,7 @@ async function ownSessions(userId: string) {
 }
 
 export async function holdSignInMethods(tx: AppHandle, userId: string): Promise<void> {
-  if (ACTIVE_DIALECT === 'pg') {
+  if (dbCapabilities().rowLocks) {
     await rawAll(tx, sql`SELECT id FROM users WHERE id = ${userId} FOR NO KEY UPDATE`);
   }
 }

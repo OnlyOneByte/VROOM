@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { repos } from '../../../app-context';
 import { CONFIG } from '../../../config';
 import { NotFoundError } from '../../../errors';
 import {
@@ -12,7 +13,11 @@ import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { shareCar } from '../../../test-helpers/members';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { handOverSourceOwner, providerForRef } from '../../photos/hand-over-source';
-import { storageProviderRegistry } from '../../providers/domains/storage/registry';
+import { queueHandOverCopies } from '../../photos/hand-overs';
+import {
+  getStorageProviderRegistry,
+  storageProviderRegistry,
+} from '../../providers/domains/storage/registry';
 import { MAX_RETRY_COUNT, processBatch } from '../../providers/sync-worker';
 import * as rules from '../hand-over-rules';
 
@@ -380,5 +385,71 @@ describe("reading a stored copy on another person's storage", () => {
     await ctx.sql.run("UPDATE photos SET user_id = ? WHERE id = 'ph-1'", [member.id]);
     await ctx.sql.run('UPDATE user_providers SET user_id = ? WHERE id = ?', [outsider.id, mine]);
     expect(await handOverSourceOwner('ref-ph-1', member.id)).toBeNull();
+  });
+});
+
+describe('queueing refs after the car changes owner again', () => {
+  async function moveCarAway(): Promise<void> {
+    const next = await createInvitee(ctx, 'photo-next-owner', 'Kim');
+    await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [next.id, car]);
+  }
+
+  test('no copy ref is queued once the car has moved on', async () => {
+    await accepted();
+    const registry = getStorageProviderRegistry();
+    const lookup = registry.getDefaultProvider.bind(registry);
+    const spy = spyOn(registry, 'getDefaultProvider').mockImplementation(async (...args) => {
+      await moveCarAway();
+      spy.mockRestore();
+      return lookup(...args);
+    });
+    try {
+      await queueHandOverCopies(10);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await refsOf()).map((r) => r.provider_id)).toEqual([mine]);
+  });
+
+  test('backup refs stop at the first refused write', async () => {
+    const backups = [`${theirs}-bk1`, `${theirs}-bk2`];
+    for (const id of backups) {
+      await ctx.sql.run(
+        "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status) VALUES (?, ?, 'storage', 'fake', 'Fake', '', '{}', 'active')",
+        [id, member.id]
+      );
+    }
+    const enabled = { vehicle_photos: { enabled: true, folderPath: 'Cars' } };
+    const storage = JSON.stringify({
+      defaults: { vehicle_photos: theirs },
+      providerCategories: Object.fromEntries([theirs, ...backups].map((id) => [id, enabled])),
+    });
+    await ctx.sql.run('UPDATE user_preferences SET storage_config = ? WHERE user_id = ?', [
+      storage,
+      member.id,
+    ]);
+    await accepted();
+    const registry = getStorageProviderRegistry();
+    const lookup = registry.getBackupProviders.bind(registry);
+    const backupSpy = spyOn(registry, 'getBackupProviders').mockImplementation(async (...args) => {
+      const found = await lookup(...args);
+      await moveCarAway();
+      return found;
+    });
+    const refs = repos().photoRefs;
+    const write = refs.createIfCarOwned.bind(refs);
+    let backupWrites = 0;
+    const writeSpy = spyOn(refs, 'createIfCarOwned').mockImplementation(async (photo, data) => {
+      if (backups.includes(data.providerId)) backupWrites++;
+      return write(photo, data);
+    });
+    try {
+      await queueHandOverCopies(10);
+    } finally {
+      backupSpy.mockRestore();
+      writeSpy.mockRestore();
+    }
+    expect(backupWrites).toBe(1);
+    expect((await refsOf()).map((r) => r.provider_id)).toEqual([mine]);
   });
 });

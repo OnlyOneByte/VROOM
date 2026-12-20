@@ -15,7 +15,7 @@ import {
   TABLE_SCHEMA_MAP,
 } from '../../config';
 import { rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
 import type { UserProvider } from '../../db/schema';
@@ -513,10 +513,9 @@ class BackupService {
   }
 
   createBackup(userId: string): Promise<BackupData> {
-    if (ACTIVE_DIALECT === 'pg') return this.readBackupInOneStatement(appContext().asyncDb, userId);
-    return appContext().asyncDb.transaction((tx) => this.readBackup(tx, userId), {
-      mode: 'read',
-    });
+    const db = appContext().asyncDb;
+    if (dbCapabilities().oneStatement) return this.readBackupInOneStatement(db, userId);
+    return db.transaction((tx) => this.readBackup(tx, userId), { mode: 'read' });
   }
 
   private async readBackupInOneStatement(db: AppHandle, userId: string): Promise<BackupData> {

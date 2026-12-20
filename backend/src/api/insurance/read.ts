@@ -1,7 +1,6 @@
 import { type Column, getTableColumns, type SQL, sql, type Table } from 'drizzle-orm';
 import { appContext } from '../../app-context';
-import { insertionOrder, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { insertionOrder, rawAll, typed } from '../../db/dialect';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   expenses,
@@ -72,8 +71,7 @@ const BLOCKS = {
 type Kind = keyof typeof BLOCKS;
 const KINDS = Object.keys(BLOCKS) as Kind[];
 
-const typedNull = (column: Column): SQL =>
-  ACTIVE_DIALECT === 'pg' ? sql.raw(`cast(null as ${column.getSQLType()})`) : sql.raw('null');
+const typedNull = (column: Column): SQL => typed(sql.raw('null'), column);
 
 function selectList(kind: Kind, order: SQL): SQL {
   let index = 0;

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { NOT_ON_POSTGRES } from '../checkpoint';
+import { noWalCheckpoints } from '../checkpoint';
+import { DATABASES } from '../dialect/registry';
 
 const BACKEND = join(import.meta.dir, '../../..');
 const PASSWORD = 's3cretPW';
@@ -19,11 +20,11 @@ function runScript(script: string, args: string[] = []) {
 
 describe('maintenance scripts on Postgres', () => {
   test.each([[[]], [['--restart']], [['--force']]])(
-    'the WAL checkpoint script %p says it is SQLite-only and exits cleanly',
+    'the WAL checkpoint script %p says Postgres has no checkpoints and exits cleanly',
     (args) => {
       const { code, output } = runScript('src/db/checkpoint.ts', args);
       expect(code, output).toBe(0);
-      expect(output).toContain(NOT_ON_POSTGRES);
+      expect(output).toContain(noWalCheckpoints(DATABASES.pg.label));
       expect(output).not.toContain('failed');
     }
   );

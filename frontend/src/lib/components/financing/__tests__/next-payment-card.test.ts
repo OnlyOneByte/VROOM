@@ -14,6 +14,8 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	}
 }));
 
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
+
 vi.mock('#lib/utils/financing-calculations.ts', async importOriginal => {
 	const actual = await importOriginal<typeof import('#lib/utils/financing-calculations.ts')>();
 	return {
@@ -24,6 +26,8 @@ vi.mock('#lib/utils/financing-calculations.ts', async importOriginal => {
 });
 
 import NextPaymentCard from '../NextPaymentCard.svelte';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { useSettingsCurrency } from '#lib/utils/formatters.ts';
 
 const NOW = new Date(2025, 5, 15, 12, 0, 0);
 

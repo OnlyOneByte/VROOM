@@ -6,10 +6,14 @@ import {
 	userFacingErrorMessage
 } from '../error-handling';
 import { serverMessage } from '../server-messages';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { useSettingsCurrency } from '#lib/utils/formatters.ts';
 
 const settings = vi.hoisted(() => ({ currencyUnit: 'EUR' }));
 
 vi.mock('#lib/stores/settings.svelte.ts', () => ({ settingsStore: { settings } }));
+
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
 
 await loadServerMessages();
 
