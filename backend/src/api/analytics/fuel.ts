@@ -1,5 +1,5 @@
 import { and, asc, eq, isNotNull, type SQL, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import { expenses, vehicles } from '../../db/schema';
 import { ELECTRIC_FUEL_TYPES, isElectricFuelType } from '../../db/types';
 import { DatabaseError, ValidationError } from '../../errors';
@@ -716,7 +716,7 @@ export interface FuelLookups {
 
 export class FuelAnalytics {
   constructor(
-    private readonly db: AsyncAppDatabase,
+    private readonly db: AppDb,
     private readonly lookups: FuelLookups
   ) {}
 

@@ -1,11 +1,11 @@
 import { and, eq, getTableColumns, inArray, type SQL, sql, type Table } from 'drizzle-orm';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import {
   insertSelectFields,
   jsonAddMissingEntries,
   jsonMergePatch,
   rawAll,
 } from '../../db/dialect';
+import type { AppDb, AppHandle } from '../../db/handle';
 import { ownerCurrency, rowLock } from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import {
@@ -37,7 +37,7 @@ export function ownerCurrencyIs(ownerId: string, currency: string): SQL {
 }
 
 export async function insertIfCurrency<R>(
-  db: AsyncHandle,
+  db: AppHandle,
   table: Table,
   data: Record<string, unknown>,
   ownerId: string,
@@ -63,7 +63,7 @@ const JSON_FIELD_COLUMNS = {
 } as const;
 
 export class PreferencesRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async getByUserId(userId: string): Promise<UserPreferences | null> {
     try {
@@ -255,7 +255,7 @@ const rowKey = (table: Table, row: Record<string, unknown>): SQL | undefined =>
       )
     : eq((table as typeof expenses).id, String(row.id));
 
-async function ownedMoneyRows(tx: AsyncHandle, userId: string): Promise<BackupTables> {
+async function ownedMoneyRows(tx: AppHandle, userId: string): Promise<BackupTables> {
   const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
   const vehicleIds = ids(
     await tx.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, userId))
@@ -304,7 +304,7 @@ async function ownedMoneyRows(tx: AsyncHandle, userId: string): Promise<BackupTa
 }
 
 async function rescaleOwnedMoney(
-  tx: AsyncHandle,
+  tx: AppHandle,
   userId: string,
   from: number,
   to: number
@@ -331,7 +331,7 @@ async function rescaleOwnedMoney(
 }
 
 export function updatePreferencesWithCurrency(
-  db: AsyncAppDatabase,
+  db: AppDb,
   userId: string,
   updates: Partial<NewUserPreferences> & { currencyUnit: string }
 ): Promise<UserPreferences> {
@@ -354,7 +354,7 @@ export function updatePreferencesWithCurrency(
 }
 
 export class SyncStateRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async getOrCreate(userId: string): Promise<SyncState> {
     try {

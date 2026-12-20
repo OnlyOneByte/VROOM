@@ -1,6 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle } from '../../db/handle';
 import { type ShareNotification, shareNotifications, users, vehicles } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { ROLE_TEMPLATES } from '../../permissions/roles';
@@ -105,7 +105,7 @@ function toNotificationView(
 
 export type PendingPush = { userId: string; payload: PushPayload };
 
-export async function recordShareEvent(tx: AsyncHandle, event: ShareEvent): Promise<PendingPush> {
+export async function recordShareEvent(tx: AppHandle, event: ShareEvent): Promise<PendingPush> {
   const vehicle = await tx
     .select({
       nickname: vehicles.nickname,
@@ -139,7 +139,7 @@ export function sendPushes(pending: readonly PendingPush[]): void {
 }
 
 export async function listShareNotifications(
-  db: AsyncHandle,
+  db: AppHandle,
   userId: string
 ): Promise<ShareNotificationView[]> {
   const rows = await db
@@ -153,7 +153,7 @@ export async function listShareNotifications(
 }
 
 export async function markShareNotificationsRead(
-  db: AsyncHandle,
+  db: AppHandle,
   userId: string,
   id?: string
 ): Promise<void> {
@@ -167,7 +167,7 @@ export async function markShareNotificationsRead(
 }
 
 export async function settleInvitationNotices(
-  db: AsyncHandle,
+  db: AppHandle,
   userId: string,
   vehicleId: string
 ): Promise<void> {

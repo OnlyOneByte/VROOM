@@ -5,78 +5,13 @@ import { ratchet } from '../test-helpers/debt-ratchet';
 
 const SRC_ROOT = join(import.meta.dir, '..');
 
-const DIALECT_FILES = new Set([
-  'db/async-sqlite.ts',
-  'db/async-postgres.ts',
-  'db/handle.ts',
-  'db/schema.ts',
-]);
+const DIALECT_FILES = new Set(['db/async-sqlite.ts', 'db/async-postgres.ts', 'db/handle.ts']);
 const DIALECT_DIRS = ['db/sqlite/', 'db/pg/'];
 
 const SQLITE_HANDLE_TYPE =
   /\b(?:AsyncAppDatabase|AsyncHandle|AsyncTransaction|SqliteAppDatabase|SQLiteColumn|SQLiteTable)\b/;
 
-const TOLERATED = [
-  'api/analytics/financing.ts',
-  'api/analytics/fuel.ts',
-  'api/analytics/insights.ts',
-  'api/analytics/query-repository.ts',
-  'api/analytics/repository.ts',
-  'api/analytics/summary.ts',
-  'api/analytics/vehicle.ts',
-  'api/audit/audit-log.ts',
-  'api/auth/lucia.ts',
-  'api/community/collector-repository.ts',
-  'api/community/repository.ts',
-  'api/drivers/backfill.ts',
-  'api/drivers/repository.ts',
-  'api/drivers/split.ts',
-  'api/drivers/stats.ts',
-  'api/expenses/repository.ts',
-  'api/expenses/split-service.ts',
-  'api/expenses/updated-at.ts',
-  'api/financing/repository.ts',
-  'api/insurance/claims-repository.ts',
-  'api/insurance/repository.ts',
-  'api/location/repository.ts',
-  'api/location/reverse.ts',
-  'api/odometer/repository.ts',
-  'api/odometer/routes.ts',
-  'api/photos/hand-over-restore.ts',
-  'api/photos/photo-ref-repository.ts',
-  'api/photos/photo-repository.ts',
-  'api/photos/receipt-drafts-route.ts',
-  'api/providers/domains/storage/registry.ts',
-  'api/providers/routes.ts',
-  'api/push/repository.ts',
-  'api/reminders/recipients.ts',
-  'api/reminders/repository.ts',
-  'api/reminders/trigger-service.ts',
-  'api/roles/routes.ts',
-  'api/settings/repository.ts',
-  'api/shares/notifications.ts',
-  'api/shares/repository.ts',
-  'api/shares/routes.ts',
-  'api/signup/routes.ts',
-  'api/signup/store.ts',
-  'api/sync/backup.ts',
-  'api/sync/restore-grants.ts',
-  'api/sync/restore.ts',
-  'api/transfers/accept.ts',
-  'api/transfers/repository.ts',
-  'api/trips/checkins.ts',
-  'api/trips/draft-routes.ts',
-  'api/trips/drafts.ts',
-  'api/trips/repository.ts',
-  'api/trips/retention.ts',
-  'api/trips/service.ts',
-  'api/vehicles/repository.ts',
-  'app-context.ts',
-  'scripts/recover-admin.ts',
-  'scripts/rotate-provider-keys.ts',
-  'utils/repository.ts',
-  'utils/vehicle-access.ts',
-];
+const TOLERATED = ['api/auth/lucia.ts'];
 
 function productionSources(dir: string = SRC_ROOT): string[] {
   const out: string[] = [];
@@ -123,5 +58,6 @@ ratchet({
     expect(isDialectFile('db/async-sqlite.ts')).toBe(true);
     expect(isDialectFile('db/sqlite/schema.ts')).toBe(true);
     expect(isDialectFile('db/connection.ts')).toBe(false);
+    expect(isDialectFile('db/schema.ts')).toBe(false);
   },
 });

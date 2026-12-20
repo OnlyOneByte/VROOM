@@ -1,5 +1,5 @@
 import { and, asc, eq, gt } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../db/async-sqlite';
+import type { AppDb } from '../db/handle';
 import { userProviders } from '../db/schema';
 import { decrypt, encrypt, isCurrentEnvelope, secretContextOf } from '../utils/encryption';
 
@@ -38,7 +38,7 @@ function rotatedSecret(row: SecretRow, report: RotationReport): string | null {
 }
 
 export async function rotateProviderKeys(
-  asyncDb: AsyncAppDatabase,
+  asyncDb: AppDb,
   batchSize = BATCH_SIZE
 ): Promise<RotationReport> {
   const report: RotationReport = { rotated: 0, unchanged: 0, empty: 0, failed: [] };
