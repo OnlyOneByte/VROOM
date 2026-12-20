@@ -9,7 +9,7 @@ import {
   sql,
   type Table,
 } from 'drizzle-orm';
-import type { AsyncHandle } from '../async-sqlite';
+import type { AppHandle } from '../handle';
 import { ACTIVE_DIALECT, type DialectName } from './active';
 
 const SQL_TYPES = {
@@ -290,14 +290,14 @@ interface PgExecutable {
   execute(query: SQL): Promise<unknown[]>;
 }
 
-export async function rawAll<T>(db: AsyncHandle, query: SQL): Promise<T[]> {
+export async function rawAll<T>(db: AppHandle, query: SQL): Promise<T[]> {
   if (ACTIVE_DIALECT === 'pg') {
     return (await (db as unknown as PgExecutable).execute(query)) as T[];
   }
   return (db as unknown as SqliteQueryable).all<T>(query);
 }
 
-export async function refreshPlannerStats(db: AsyncHandle): Promise<void> {
+export async function refreshPlannerStats(db: AppHandle): Promise<void> {
   if (ACTIVE_DIALECT !== 'pg') return;
   await db.transaction(async (tx) => {
     await rawAll(tx, sql.raw("SET LOCAL lock_timeout = '2s'"));

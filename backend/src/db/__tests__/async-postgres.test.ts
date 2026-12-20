@@ -23,6 +23,7 @@ import {
   TransactionEndedError,
   TransactionRolledBackError,
 } from '../async-sqlite';
+import { UnsupportedTransactionOptionError } from '../handle';
 import { roles, sessions, users } from '../pg/schema';
 import { traceStatements } from '../statement-count';
 
@@ -222,6 +223,16 @@ describe('the async Postgres session', () => {
     expect((await level('read')).transaction_isolation).toBe('repeatable read');
     expect((await level('write')).transaction_isolation).toBe('read committed');
     expect((await level()).transaction_isolation).toBe('read committed');
+  });
+
+  test('a transaction option other than mode is refused before anything is sent', async () => {
+    const { result, live } = await traceStatements(() =>
+      session
+        .transaction(async () => 'ran', { isolationLevel: 'serializable' } as never)
+        .catch((e: unknown) => e)
+    );
+    expect(result).toBeInstanceOf(UnsupportedTransactionOptionError);
+    expect(live.sent).toEqual([]);
   });
 
   test('a boolean column round-trips through the session', async () => {
