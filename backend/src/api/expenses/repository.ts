@@ -16,7 +16,6 @@ import {
   type SQLWrapper,
   sql,
 } from 'drizzle-orm';
-import { inAsyncTransaction } from '../../db/async-sqlite';
 import {
   aliasedColumns,
   classifyDbError,
@@ -32,6 +31,7 @@ import {
   writerLock,
 } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
+import { inAsyncTransaction } from '../../db/handle';
 import { ownerCurrency as currencyOfOwner, lockVehicles } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, odometerEntries, photos, users, vehicles } from '../../db/schema';
