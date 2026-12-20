@@ -1,10 +1,11 @@
-import { and, eq, notInArray } from 'drizzle-orm';
+import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle, AppTx } from '../../db/handle';
+import { lockRows } from '../../db/row-locks';
 import {
   type NewVehicleShare,
   permissionOverrides,
@@ -115,6 +116,10 @@ function transitionShare(
   { check, afterwards }: Transition
 ): Promise<VehicleShare> {
   return appContext().asyncDb.transaction(async (tx) => {
+    const car = sql`select ${vehicleShares.vehicleId} from ${vehicleShares} where ${eq(vehicleShares.id, id)}`;
+    await lockRows(tx, 'key share', [
+      sql`select 1 from ${vehicles} where ${vehicles.id} in (${car})`,
+    ]);
     const before = await tx
       .select()
       .from(vehicleShares)
