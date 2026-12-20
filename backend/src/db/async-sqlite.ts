@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { drizzle, type SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
 import { UPKEEP_QUERIES } from './dialect';
+import { checkTransactionOptions, type TxMode } from './handle';
 import * as schema from './sqlite/schema';
 import { noteSent, noteStatement, tracedStatement } from './statement-count';
 
@@ -130,7 +131,7 @@ type Narrowed = SqliteOnly | 'transaction';
 interface PortableTransactions {
   transaction<T>(
     callback: (tx: AsyncTransaction) => Promise<T>,
-    config?: { behavior?: 'deferred' | 'immediate' | 'exclusive' }
+    config?: { mode?: TxMode; behavior?: never }
   ): Promise<T>;
 }
 
@@ -308,7 +309,6 @@ function createAsyncDatabase(sqlite: Database) {
   );
 
   type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-  type Behavior = 'deferred' | 'immediate' | 'exclusive';
   const begin = db.transaction.bind(db);
   const dialect = (db as unknown as { dialect: Dialect }).dialect;
   const baseSession = (db as unknown as { session: Session }).session;
@@ -393,8 +393,9 @@ function createAsyncDatabase(sqlite: Database) {
 
   async function transaction<T>(
     callback: (tx: Transaction) => Promise<T>,
-    config: { behavior?: Behavior } = {}
+    config: { mode?: TxMode } = {}
   ): Promise<T> {
+    checkTransactionOptions(config);
     const outer = scopes.getStore();
     if (hasEnded(outer)) throw lateQuery();
     if (outer) return joinOpen(outer, callback);
@@ -422,7 +423,7 @@ function createAsyncDatabase(sqlite: Database) {
               scope.nest = adopt(tx);
               return sealWhenSettled(scope, () => refuseIfFailed(scope, () => callback(tx)));
             },
-            { behavior: config.behavior ?? 'immediate' }
+            { behavior: config.mode === 'read' ? 'deferred' : 'immediate' }
           )
         )
       );
