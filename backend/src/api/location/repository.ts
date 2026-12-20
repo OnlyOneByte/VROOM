@@ -1,6 +1,6 @@
 import { and, between, eq, gte, isNotNull, isNull, lte, or, type SQL, sql } from 'drizzle-orm';
 import { rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppColumn, AppDb, AppHandle } from '../../db/handle';
 import {
   expenses,
@@ -192,7 +192,7 @@ export async function deleteLocations(
   userId: string,
   labels: boolean
 ): Promise<DeletedLocations> {
-  if (ACTIVE_DIALECT === 'pg') {
+  if (dbCapabilities().oneStatement) {
     const run = clearing(db, userId, labels);
     const [row] = await rawAll<Record<keyof DeletedLocations, unknown>>(
       db,

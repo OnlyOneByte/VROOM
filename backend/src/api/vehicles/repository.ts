@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, ne, type SQL, sql } from 'drizzle-orm';
 import { aliasedColumns, decodeAliased, insertionOrder, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb } from '../../db/handle';
 import type {
   NewVehicle,
@@ -52,7 +52,7 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
   }
 
   async deleteInOneStatement(vehicleId: string, userId: string): Promise<DeletedVehicle | null> {
-    if (ACTIVE_DIALECT !== 'pg') return null;
+    if (!dbCapabilities().oneStatement) return null;
     const doomed = sql`select ${photos.id} from ${photos} where ${and(eq(photos.entityType, 'vehicle'), eq(photos.entityId, vehicleId))}
       union all select ${photos.id} from ${photos} where ${and(eq(photos.entityType, 'expense'), sql`${photos.entityId} in (select ${expenses.id} from ${expenses} where ${eq(expenses.vehicleId, vehicleId)})`)}
       union all select ${photos.id} from ${photos} where ${and(eq(photos.entityType, 'odometer_entry'), sql`${photos.entityId} in (select ${odometerEntries.id} from ${odometerEntries} where ${eq(odometerEntries.vehicleId, vehicleId)})`)}`;

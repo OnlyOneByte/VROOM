@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, notExists, or, type SQL, sql } from 'drizzle-orm';
 import { aliasedColumns, countNum, decodeAliased, insertSelect, sumNum } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb } from '../../db/handle';
 import { lockTargets, writeUnderLocks } from '../../db/row-locks';
 import {
@@ -126,7 +126,7 @@ export class PhotoRepository {
 
   async create(data: NewPhoto): Promise<Photo> {
     const car = PHOTO_CAR[data.entityType]?.(data.entityId);
-    if (!car || ACTIVE_DIALECT !== 'pg') {
+    if (!car || !dbCapabilities().oneStatement) {
       const result = await this.db.insert(photos).values(data).returning();
       return result[0];
     }

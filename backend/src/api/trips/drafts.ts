@@ -1,7 +1,7 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { type TripDraft, tripCheckins, tripDrafts, trips } from '../../db/schema';
 import { ConflictError } from '../../errors';
@@ -126,7 +126,7 @@ export async function discardDraft(
     eq(tripDrafts.vehicleId, vehicleId),
     or(eq(tripDrafts.userId, actorId), eq(tripDrafts.createdBy, actorId))
   );
-  if (ACTIVE_DIALECT === 'pg') {
+  if (dbCapabilities().oneStatement) {
     const gone = sql.identifier('gone');
     const rows = await rawAll<{ id: string }>(
       db,

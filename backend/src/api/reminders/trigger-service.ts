@@ -1,7 +1,7 @@
 import { createId } from '@paralleldrive/cuid2';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { Expense, Reminder, ReminderNotification } from '../../db/schema';
 import { reminderNotifications } from '../../db/schema';
 import { ValidationError } from '../../errors';
@@ -535,7 +535,7 @@ function plannedAfterBooking(
 
 function bookableInOneStatement(reminder: Reminder, vehicleIds: string[], dues: Date[]): boolean {
   return (
-    ACTIVE_DIALECT === 'pg' &&
+    dbCapabilities().oneStatement &&
     reminder.type !== 'expense' &&
     dues.length > 0 &&
     !(reminder.triggerMode === 'both' && vehicleIds.length === 1)

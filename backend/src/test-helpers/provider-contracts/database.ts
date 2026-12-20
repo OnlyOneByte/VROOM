@@ -362,9 +362,11 @@ export function describeDialectContract(name: string, subject: DialectContractSu
         () => true,
         () => false
       );
+    const cteTable = () =>
+      opened.raw(opened.db, sql`CREATE TABLE IF NOT EXISTS contract_cte (id text primary key)`);
 
     test('the one-statement flag says whether a write inside a WITH clause runs', async () => {
-      await opened.raw(opened.db, sql`CREATE TABLE IF NOT EXISTS contract_cte (id text primary key)`);
+      await cteTable();
       const [id] = ids(1) as [string];
       const write = sql`WITH ins AS (INSERT INTO contract_cte (id) VALUES (${id}) RETURNING id) SELECT count(*) AS n FROM ins`;
       const ran = await runs(write);
@@ -374,7 +376,7 @@ export function describeDialectContract(name: string, subject: DialectContractSu
     });
 
     test('the row-lock flag says whether SELECT … FOR UPDATE runs', async () => {
-      await opened.raw(opened.db, sql`CREATE TABLE IF NOT EXISTS contract_cte (id text primary key)`);
+      await cteTable();
       const ran = await runs(sql`SELECT id FROM contract_cte FOR UPDATE`);
       expect(ran).toBe(subject.descriptor.capabilities.rowLocks);
     });
