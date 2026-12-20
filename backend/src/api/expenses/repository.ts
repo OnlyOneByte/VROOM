@@ -16,7 +16,7 @@ import {
   type SQLWrapper,
   sql,
 } from 'drizzle-orm';
-import { type AsyncAppDatabase, type AsyncHandle, inAsyncTransaction } from '../../db/async-sqlite';
+import { inAsyncTransaction } from '../../db/async-sqlite';
 import {
   aliasedColumns,
   classifyDbError,
@@ -31,6 +31,7 @@ import {
   sumNum,
   writerLock,
 } from '../../db/dialect';
+import type { AppDb, AppHandle } from '../../db/handle';
 import { ownerCurrency as currencyOfOwner, lockVehicles } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, odometerEntries, photos, users, vehicles } from '../../db/schema';
@@ -162,7 +163,7 @@ export function belowInitialMileage(check: OdometerCheck): boolean {
   return Boolean(check.initialMileage && check.mileage < check.initialMileage);
 }
 
-async function nearbyReadings(tx: AsyncHandle, check: OdometerCheck): Promise<NearbyReading[]> {
+async function nearbyReadings(tx: AppHandle, check: OdometerCheck): Promise<NearbyReading[]> {
   const rows = await rawAll<{ side: 'before' | 'after'; at: unknown; value: unknown }>(
     tx,
     nearbyReadingsQuery(check)
@@ -175,7 +176,7 @@ async function nearbyReadings(tx: AsyncHandle, check: OdometerCheck): Promise<Ne
 }
 
 async function odometerNeighbours(
-  tx: AsyncHandle,
+  tx: AppHandle,
   check: OdometerCheck
 ): Promise<OdometerNeighbours> {
   const day = zonedDayWindow(check.date, check.timeZone);
@@ -202,7 +203,7 @@ async function odometerNeighbours(
 }
 
 export async function assertOdometerInOrder(
-  tx: AsyncHandle,
+  tx: AppHandle,
   check: OdometerCheck | null
 ): Promise<void> {
   if (!check) return;
@@ -211,7 +212,7 @@ export async function assertOdometerInOrder(
 }
 
 export async function assertOdometerInOrderLocked(
-  tx: AsyncHandle,
+  tx: AppHandle,
   check: OdometerCheck | null
 ): Promise<void> {
   if (!check) return;
@@ -603,7 +604,7 @@ function importKeysOf(rows: readonly ImportRow[]): string[] {
 }
 
 async function storedImportKeys(
-  db: AsyncHandle,
+  db: AppHandle,
   userId: string,
   rows: readonly ImportRow[]
 ): Promise<Set<string>> {
@@ -642,7 +643,7 @@ function upgradeBatchesWithoutKeyChains(
 }
 
 async function upgradeLegacyKeys(
-  tx: AsyncHandle,
+  tx: AppHandle,
   userId: string,
   batch: readonly LegacyKeyUpgrade[]
 ): Promise<void> {
@@ -669,7 +670,7 @@ function ownerCurrencyOf(userId: string, fallbackCurrency: string): SQL {
 }
 
 async function insertImportBatch(
-  db: AsyncHandle,
+  db: AppHandle,
   batch: readonly NewExpense[],
   userId: string,
   currency: { seen: string; fallback: string }
@@ -701,7 +702,7 @@ async function insertImportBatch(
 }
 
 export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     super(db, expenses);
   }
 
@@ -1140,11 +1141,11 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     sourceType: string,
     sourceId: string,
     userId: string,
-    handle?: AsyncHandle
+    handle?: AppHandle
   ): Promise<number> {
     try {
       const scope = this.sourceScope(sourceType, sourceId, userId);
-      const clear = async (tx: AsyncHandle) =>
+      const clear = async (tx: AppHandle) =>
         tx
           .update(expenses)
           .set({ sourceType: null, sourceId: null, updatedAt: await nextUpdatedAtFor(tx, scope) })

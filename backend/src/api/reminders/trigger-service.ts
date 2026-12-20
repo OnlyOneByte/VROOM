@@ -2,8 +2,8 @@ import { createId } from '@paralleldrive/cuid2';
 import { and, inArray, isNotNull } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppHandle } from '../../db/handle';
 import type { Expense, Reminder, ReminderNotification } from '../../db/schema';
 import { expenses, reminderNotifications, vehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
@@ -273,7 +273,7 @@ async function archivedAmong(vehicleIds: string[]): Promise<ReadonlySet<string>>
 }
 
 async function createExpenseFromReminder(
-  tx: AsyncHandle,
+  tx: AppHandle,
   { reminder, vehicleIds }: ReminderWithVehicles,
   dueDate: Date,
   archived: ReadonlySet<string> = new Set()
