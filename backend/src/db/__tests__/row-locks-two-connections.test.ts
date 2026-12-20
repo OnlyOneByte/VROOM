@@ -671,5 +671,71 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TEST_TIMEOUT_MS
     );
+
+    test(
+      'an insurance cost edit that replaces its premiums and a hand-over of the car do not deadlock',
+      async () => {
+        await first.update(vehicles).set({ userId }).where(eq(vehicles.id, vehicleId));
+        const policies = new InsurancePolicyRepository(first);
+        const policy = await policies.create(
+          { company: 'Cost', terms: [termOn(vehicleId)] },
+          userId
+        );
+        const termId = policy.terms[0]?.id as string;
+        const premium = { ...expenseRow(), sourceType: 'insurance_term', sourceId: termId };
+        await first.insert(expenses).values(premium);
+        const premiums = sql`source_type = 'insurance_term' and source_id = ${termId}`;
+        const statuses = await editThenHandOver(
+          sql`select 1 from expenses where ${premiums} for update`,
+          () =>
+            first.transaction(async (tx) => {
+              await policies.updateTerm(policy.id, termId, { totalCost: 200 }, userId);
+              await rawAll(tx, sql`delete from expenses where ${premiums}`);
+              await new ExpenseRepository(first).createIdempotent(premium);
+            }),
+          sql`delete from expenses where source_type = 'insurance_term' and vehicle_id = ${vehicleId}`
+        );
+        expect(statuses).toEqual(['fulfilled', 'fulfilled']);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a split expense edit that adds a leg on the car and a hand-over of the car do not deadlock',
+      async () => {
+        await first.update(vehicles).set({ userId }).where(eq(vehicles.id, vehicleId));
+        const others = ['lock-car-a', 'lock-car-b'];
+        await first
+          .insert(vehicles)
+          .values(others.map((id) => ({ id, userId, make: 'Lock', model: id, year: 2020 })))
+          .onConflictDoNothing();
+        const groupId = `lock-group-${crypto.randomUUID()}`;
+        const legs = await first
+          .insert(expenses)
+          .values(
+            others.map((car) => ({
+              ...expenseRow(),
+              vehicleId: car,
+              groupId,
+              groupTotal: 200,
+              splitMethod: 'even' as const,
+            }))
+          )
+          .returning();
+        const lastLeg = legs[legs.length - 1]?.id as string;
+        const statuses = await editThenHandOver(
+          sql`select 1 from expenses where id = ${lastLeg} for update`,
+          () =>
+            new ExpenseRepository(first).updateSplitExpense(
+              groupId,
+              { splitConfig: { method: 'even', vehicleIds: [...others, vehicleId] } },
+              userId
+            ),
+          sql`update expenses set updated_at = updated_at where group_id = ${groupId}`
+        );
+        expect(statuses).toEqual(['fulfilled', 'fulfilled']);
+      },
+      TEST_TIMEOUT_MS
+    );
   }
 );

@@ -707,6 +707,12 @@ async function insertImportBatch(
   return inserted.length;
 }
 
+function splitCars(config: SplitConfig): string[] {
+  return config.method === 'even'
+    ? config.vehicleIds
+    : config.allocations.map((allocation) => allocation.vehicleId);
+}
+
 function stillOwnedBy(ownerId: string, vehicleId: string | undefined): SQL | undefined {
   return and(eq(expenses.userId, ownerId), ownsCar(vehicleId ?? expenses.vehicleId, ownerId));
 }
@@ -1343,14 +1349,17 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<Expense[]> {
     try {
       return await this.db.transaction(async (tx) => {
-        const [firstOld, ...restOld] = await tx
-          .select()
+        const owned = ownsCars(splitCars(data.splitConfig), userId);
+        const rows = await tx
+          .select({ leg: expenses, owned: sql<number>`case when ${owned} then 1 else 0 end` })
           .from(expenses)
           .where(this.groupOwnedBy(groupId, userId))
           .orderBy(asc(expenses.createdAt), asc(expenses.id));
+        const [firstOld, ...restOld] = rows.map((row) => row.leg);
         if (!firstOld) {
           throw new NotFoundError('Split expense');
         }
+        if (Number(rows[0]?.owned) !== 1) throw carChangedHands();
         const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
         assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
 
