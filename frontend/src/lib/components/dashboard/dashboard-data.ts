@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 import { EXPENSE_CATEGORIES, type ExpenseCategory } from '#lib/constants/expense-categories.ts';
 import type { TimePeriod } from '#lib/constants/time-periods.ts';
 import type { ExpenseSummary, InsurancePolicy, ReminderWithVehicles } from '#lib/types/index.ts';
@@ -26,18 +27,35 @@ export const PERIOD_DAYS: Record<Exclude<TimePeriod, 'all'>, number> = {
 	'1y': 365
 };
 
-export const PERIOD_PHRASES: Record<TimePeriod, { label: string; chip: string; previous: string }> =
-	{
-		'7d': { label: 'Spent in the last 7 days', chip: '7 days', previous: 'the 7 days before' },
-		'30d': { label: 'Spent in the last 30 days', chip: '30 days', previous: 'the 30 days before' },
-		'90d': { label: 'Spent in the last 90 days', chip: '90 days', previous: 'the 90 days before' },
-		'1y': {
-			label: 'Spent in the last 12 months',
-			chip: '12 months',
-			previous: 'the 12 months before'
-		},
-		all: { label: 'Spent all time', chip: 'All time', previous: '' }
-	};
+interface PeriodPhrase {
+	label: string;
+	chip: string;
+	previous: string;
+}
+
+const phrase = (
+	label: () => string,
+	chip: () => string,
+	previous: () => string = () => ''
+): PeriodPhrase => ({
+	get label() {
+		return label();
+	},
+	get chip() {
+		return chip();
+	},
+	get previous() {
+		return previous();
+	}
+});
+
+export const PERIOD_PHRASES: Record<TimePeriod, PeriodPhrase> = {
+	'7d': phrase(m.dash_period_7d_label, m.dash_period_7d_chip, m.dash_period_7d_previous),
+	'30d': phrase(m.dash_period_30d_label, m.dash_period_30d_chip, m.dash_period_30d_previous),
+	'90d': phrase(m.dash_period_90d_label, m.dash_period_90d_chip, m.dash_period_90d_previous),
+	'1y': phrase(m.dash_period_1y_label, m.dash_period_1y_chip, m.dash_period_1y_previous),
+	all: phrase(m.dash_period_all_label, m.dash_period_all_chip)
+};
 
 export interface VehicleRow {
 	id: string;
@@ -48,8 +66,9 @@ export interface VehicleRow {
 }
 
 export function noPerDistanceReason(periodChip: string): string {
-	const within = periodChip === PERIOD_PHRASES.all.chip ? '' : ` in the last ${periodChip}`;
-	return `not enough distance logged${within}. It needs odometer readings on two expenses${within ? ' in that time' : ''}, such as two fill-ups.`;
+	return periodChip === PERIOD_PHRASES.all.chip
+		? m.dash_no_distance_all()
+		: m.dash_no_distance_within({ period: periodChip });
 }
 
 export interface PeriodSpend {
@@ -124,7 +143,7 @@ export function attentionItems(
 			items.push({
 				id: `reminder-${reminder.id}`,
 				title,
-				detail: `Reached ${formatNumber(reminder.nextDueOdometer, 0)} ${unit}`,
+				detail: m.dash_reached({ distance: formatNumber(reminder.nextDueOdometer, 0), unit }),
 				status: 'overdue',
 				dueAt: now,
 				href: 'reminders'
@@ -140,7 +159,7 @@ export function attentionItems(
 				items.push({
 					id: `reminder-${reminder.id}`,
 					title,
-					detail: `Due in ${formatNumber(left, 0)} ${unit}`,
+					detail: m.dash_due_in({ distance: formatNumber(left, 0), unit }),
 					status: 'soon',
 					dueAt: reminderHorizon,
 					href: 'reminders'
@@ -152,7 +171,7 @@ export function attentionItems(
 		items.push({
 			id: `reminder-${reminder.id}`,
 			title,
-			detail: `${overdue ? 'Was due' : 'Due'} ${formatDay(new Date(dueAt))}`,
+			detail: (overdue ? m.dash_was_due : m.dash_due)({ date: formatDay(new Date(dueAt)) }),
 			status: isReminderTimeDue(reminder, now) ? 'overdue' : 'soon',
 			dueAt,
 			href: 'reminders'
@@ -166,8 +185,8 @@ export function attentionItems(
 		const overdue = endAt <= now;
 		items.push({
 			id: `policy-${policy.id}`,
-			title: `${policy.company} renewal`,
-			detail: `${overdue ? 'Ended' : 'Ends'} ${formatDay(new Date(endAt))}`,
+			title: m.dash_renewal({ company: policy.company }),
+			detail: (overdue ? m.dash_ended : m.dash_ends)({ date: formatDay(new Date(endAt)) }),
 			status: overdue ? 'overdue' : 'soon',
 			dueAt: endAt,
 			href: 'insurance'

@@ -3,9 +3,9 @@ import type { MiddlewareHandler } from 'hono';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext } from '../../app-context';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle } from '../../db/handle';
 import {
   permissionOverrides,
   type Role,
@@ -68,23 +68,23 @@ const overrideResource: ResourceOf = async (c) => {
   return scopedResource(target.scope === 'vehicle' ? target.scopeId : null);
 };
 
-function inTransaction<T>(work: (tx: AsyncHandle) => Promise<T>): Promise<T> {
+function inTransaction<T>(work: (tx: AppHandle) => Promise<T>): Promise<T> {
   return appContext().asyncDb.transaction(work);
 }
 
-function auditServerScope(tx: AsyncHandle, scope: RoleScope, entry: AuditEntry): Promise<void> {
+function auditServerScope(tx: AppHandle, scope: RoleScope, entry: AuditEntry): Promise<void> {
   return scope === 'server' ? recordAudit(tx, entry) : Promise.resolve();
 }
 
 function writeAt<T>(
-  tx: AsyncHandle,
+  tx: AppHandle,
   scope: RoleScope,
-  change: (tx: AsyncHandle) => Promise<T>
+  change: (tx: AppHandle) => Promise<T>
 ): Promise<T> {
   return scope === 'server' ? keepingARoleManager(appContext().asyncDb, change) : change(tx);
 }
 
-async function permissionsOf(db: AsyncHandle, roleId: string): Promise<string[]> {
+async function permissionsOf(db: AppHandle, roleId: string): Promise<string[]> {
   const rows = await db
     .select({ permission: rolePermissions.permission })
     .from(rolePermissions)
@@ -92,14 +92,14 @@ async function permissionsOf(db: AsyncHandle, roleId: string): Promise<string[]>
   return rows.map((row) => row.permission);
 }
 
-async function roleView(db: AsyncHandle, role: Role) {
+async function roleView(db: AppHandle, role: Role) {
   const { id, scope, key, name, color, builtIn, ownerUserId } = role;
   const permissions = await permissionsOf(db, id);
   return { id, scope, key, name, color, builtIn, ownerUserId, permissions };
 }
 
 async function holdersOf(
-  db: AsyncHandle,
+  db: AppHandle,
   scope: RoleScope,
   userId: string
 ): Promise<Map<string, number>> {
@@ -116,7 +116,7 @@ async function holdersOf(
   return new Map(rows.map((row) => [row.roleId, Number(row.holders)]));
 }
 
-async function findRole(db: AsyncHandle, id: string): Promise<Role> {
+async function findRole(db: AppHandle, id: string): Promise<Role> {
   const role = await db.select().from(roles).where(eq(roles.id, id)).then(firstRow);
   if (!role) throw new NotFoundError('Role');
   return role;
@@ -130,7 +130,7 @@ interface Authority {
 
 async function authorityAt(
   c: Context,
-  db: AsyncHandle,
+  db: AppHandle,
   scope: RoleScope,
   scopeId: string | null | undefined
 ): Promise<Authority> {
@@ -176,7 +176,7 @@ function refuseDemoTarget(userId: string): void {
   }
 }
 
-async function requireTarget(db: AsyncHandle, authority: Authority, userId: string) {
+async function requireTarget(db: AppHandle, authority: Authority, userId: string) {
   refuseDemoTarget(userId);
   if (authority.scopeId) {
     if (!(await isVehicleMember(db, authority.scopeId, userId))) throw new NotFoundError('Member');
@@ -201,7 +201,7 @@ function requireLibrary(c: Context): string {
   return userId;
 }
 
-async function roleFor(c: Context, db: AsyncHandle, id: string, change: boolean): Promise<Role> {
+async function roleFor(c: Context, db: AppHandle, id: string, change: boolean): Promise<Role> {
   const role = await findRole(db, id);
   if (role.scope === 'server') {
     requireRoleManager(c);
@@ -226,7 +226,7 @@ function visibleRoles(c: Context, scope: RoleScope) {
 }
 
 async function refuseTakenName(
-  db: AsyncHandle,
+  db: AppHandle,
   scope: RoleScope,
   ownerUserId: string | null,
   name: string,
@@ -430,7 +430,7 @@ function refuseDemoRole(role: Role, change: AssignmentChange): void {
 
 async function assignable(
   c: Context,
-  tx: AsyncHandle,
+  tx: AppHandle,
   input: z.infer<typeof assignmentSchema>,
   change: AssignmentChange
 ) {
@@ -649,7 +649,7 @@ type PeopleRow = {
   e: string | null;
 };
 
-async function peopleRows(db: AsyncHandle, vehicleId: string, withAccess: boolean) {
+async function peopleRows(db: AppHandle, vehicleId: string, withAccess: boolean) {
   const none = sql`cast(null as text)`;
   const asText = (value: SQL) => sql`cast(${value} as text)`;
   const people = sql`(select ${vehicles.userId} from ${vehicles} where ${eq(vehicles.id, vehicleId)} union select ${vehicleShares.sharedWithId} from ${vehicleShares} where ${and(eq(vehicleShares.vehicleId, vehicleId), eq(vehicleShares.status, 'accepted'))})`;
@@ -695,7 +695,7 @@ async function peopleRows(db: AsyncHandle, vehicleId: string, withAccess: boolea
 }
 
 async function peopleOn(
-  db: AsyncHandle,
+  db: AppHandle,
   vehicle: Resource & { kind: 'vehicle' },
   detailed: boolean,
   callerId: string

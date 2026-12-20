@@ -13,7 +13,6 @@ import {
   sql,
 } from 'drizzle-orm';
 import { repos } from '../../app-context';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import {
   aliasedColumns,
   decodeAliased,
@@ -24,6 +23,7 @@ import {
 } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
+import type { AppDb, AppHandle } from '../../db/handle';
 import { vehicleLocks, writeUnderLocks } from '../../db/row-locks';
 import type { NewOdometerEntry, OdometerEntry, Vehicle } from '../../db/schema';
 import { odometerEntries, vehicles } from '../../db/schema';
@@ -92,13 +92,13 @@ export async function readingCheck(
 }
 
 export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdometerEntry> {
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     super(db, odometerEntries);
   }
 
   async createChecked(
     data: WithStoredLocation<NewOdometerEntry>,
-    check: (tx: AsyncHandle) => Promise<void>
+    check: (tx: AppHandle) => Promise<void>
   ): Promise<OdometerEntry> {
     return this.db.transaction(async (tx) => {
       await check(tx);
@@ -154,7 +154,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
   async updateChecked(
     id: string,
     data: Partial<WithStoredLocation<NewOdometerEntry>>,
-    check: (tx: AsyncHandle) => Promise<void>,
+    check: (tx: AppHandle) => Promise<void>,
     version: { seen: Date | null; expected?: Date | undefined } = { seen: null }
   ): Promise<OdometerEntry> {
     return this.db.transaction(async (tx) => {
@@ -181,7 +181,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     return expected ? eq(odometerEntries.updatedAt, expected) : undefined;
   }
 
-  private async throwChangedOrGone(id: string, db: AsyncHandle = this.db): Promise<never> {
+  private async throwChangedOrGone(id: string, db: AppHandle = this.db): Promise<never> {
     const [now] = await db
       .select({ updatedAt: odometerEntries.updatedAt })
       .from(odometerEntries)
@@ -206,7 +206,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
       createdBy?: string | null;
       driverId?: string | null;
     },
-    db: AsyncHandle = this.db
+    db: AppHandle = this.db
   ): Promise<OdometerEntry | null> {
     const sameReading = this.sameReadingWhere(entry);
     const existing = await db
@@ -282,7 +282,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
 
   async deleteLinkedTripEntry(
     entry: LinkedTripEntryKey,
-    db: AsyncHandle = this.db
+    db: AppHandle = this.db
   ): Promise<string[]> {
     const removed = await db
       .delete(odometerEntries)
@@ -296,7 +296,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     userId: string,
     fromDriverId: string | null,
     toDriverId: string | null,
-    db: AsyncHandle = this.db
+    db: AppHandle = this.db
   ): Promise<void> {
     await db
       .update(odometerEntries)
@@ -315,7 +315,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
   async moveLinkedTripEntry(
     from: LinkedTripEntryKey,
     to: { odometer: number; recordedAt: Date },
-    db: AsyncHandle = this.db
+    db: AppHandle = this.db
   ): Promise<string | null> {
     const linked = await db
       .select({ id: odometerEntries.id })
@@ -344,7 +344,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
   async handOverLinkedTripEntry(
     entry: LinkedTripEntryKey,
     toTripId: string,
-    db: AsyncHandle = this.db
+    db: AppHandle = this.db
   ): Promise<void> {
     await db
       .update(odometerEntries)

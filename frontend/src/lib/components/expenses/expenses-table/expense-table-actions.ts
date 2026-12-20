@@ -3,9 +3,10 @@ import { paramRoutes } from '#lib/routes.ts';
 import { returnToValue } from '#lib/utils/url-state.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import type { Expense } from '#lib/types/index.ts';
+import { m } from '#lib/paraglide/messages.js';
 
 // A title on a disabled control is unreachable, so the blocked reason must stay visible text.
-export const INSURANCE_DELETE_BLOCKED = 'Delete the insurance policy to remove this expense';
+export const insuranceDeleteBlocked = (): string => m.exp_insurance_delete_blocked();
 
 export function isInsuranceLinked(tags: readonly string[]): boolean {
 	return tags.includes('insurance');
@@ -28,5 +29,4 @@ export async function deleteExpenseRecord(expense: Expense): Promise<void> {
 	}
 }
 
-export const REFRESH_AFTER_DELETE_FAILED =
-	"Expense deleted, but the list couldn't refresh. Reload the page to see the latest.";
+export const refreshAfterDeleteFailed = (): string => m.exp_refresh_after_delete_failed();

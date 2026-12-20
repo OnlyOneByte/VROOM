@@ -29,7 +29,7 @@
       "postgres": 5
     },
     "POST /api/v1/expenses/import": {
-      "issue": "#3328",
+      "issue": "#3345",
       "postgres": 6
     },
     "POST /api/v1/insurance": {
@@ -62,6 +62,10 @@
     },
     "PUT /api/v1/reminders/:id": {
       "issue": "#3318",
+      "postgres": 16
+    },
+    "PUT /api/v1/settings (currency change)": {
+      "issue": "#3338",
       "postgres": 16
     },
     "PUT /api/v1/trips/:id": {

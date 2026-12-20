@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import { snapshot } from '$app/navigation';
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -10,7 +11,7 @@
 	import ExpensesCompactList from './expenses-table/ExpensesCompactList.svelte';
 	import ExpenseDeleteDialog from './expenses-table/ExpenseDeleteDialog.svelte';
 	import {
-		INSURANCE_DELETE_BLOCKED,
+		insuranceDeleteBlocked,
 		isInsuranceLinked
 	} from './expenses-table/expense-table-actions';
 	import {
@@ -65,9 +66,9 @@
 		canWrite = true,
 		returnTo = '/expenses',
 		onDelete: onDeleteProp,
-		emptyTitle = 'No expenses yet',
-		emptyDescription = 'Start tracking your vehicle expenses to see insights and analytics.',
-		emptyActionLabel = 'Add first expense',
+		emptyTitle = m.exp_no_expenses(),
+		emptyDescription = m.exp_no_expenses_body(),
+		emptyActionLabel = m.exp_add_first(),
 		emptyActionHref = '/expenses/new',
 		onClearFilters,
 		hasActiveFilters = false,
@@ -135,7 +136,7 @@
 
 	function requestGroupDelete(row: GroupRow) {
 		if (isInsuranceLinked(row.tags)) {
-			appStore.addNotification({ type: 'info', message: INSURANCE_DELETE_BLOCKED });
+			appStore.addNotification({ type: 'info', message: insuranceDeleteBlocked() });
 			return;
 		}
 		const first = row.children[0];

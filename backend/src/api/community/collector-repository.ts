@@ -1,6 +1,6 @@
 import { and, asc, count, eq, isNull, lt, ne, or } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppDb } from '../../db/handle';
 import {
   type CommunityCollectorState,
   communityCollector,
@@ -19,7 +19,7 @@ const LEAVE_RETENTION_MS = 8 * 7 * 24 * 60 * 60 * 1000;
 export type CollectorStateChange = Partial<Omit<CommunityCollectorState, 'id'>>;
 
 export class CommunityCollectorRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async state(): Promise<CommunityCollectorState | null> {
     const row = await this.db

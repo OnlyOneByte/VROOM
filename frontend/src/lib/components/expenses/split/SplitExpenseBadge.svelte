@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { GitBranch } from '@lucide/svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 
 	let { class: className = '' }: { class?: string } = $props();
@@ -12,5 +13,5 @@
 	)}
 >
 	<GitBranch class="size-3" />
-	Split
+	{m.exp_split()}
 </span>

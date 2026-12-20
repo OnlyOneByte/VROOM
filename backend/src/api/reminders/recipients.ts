@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, ne, type SQL, sql } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
+import type { AppHandle } from '../../db/handle';
 import { type Reminder, users, vehicleShares } from '../../db/schema';
 import { type MemberRow, memberAccessFromRows, memberAccessQuery } from '../../permissions/grants';
 import { financialAccessOf, isFinancialCategory } from '../../utils/vehicle-access';
@@ -60,7 +60,7 @@ export async function recipientsFromRows(
 }
 
 export async function memberRecipients(
-  db: AsyncHandle,
+  db: AppHandle,
   reminder: RecipientReminder,
   vehicleIds: readonly string[]
 ): Promise<string[]> {
