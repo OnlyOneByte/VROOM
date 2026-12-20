@@ -67,7 +67,14 @@ const driverSchema = z.object({
 export const policyDetailsSchema = z.object({
   claimsPhone: phone,
   roadsidePhone: phone,
-  portalUrl: z.string().trim().url().max(ins.portalUrlMaxLength).nullable().optional(),
+  portalUrl: z
+    .union([
+      z.literal(''),
+      z.url({ protocol: /^https?$/, error: 'Use a web address that starts with https://' }),
+    ])
+    .refine((u) => u.length <= ins.portalUrlMaxLength, 'That web address is too long')
+    .nullable()
+    .optional(),
   drivers: z.array(driverSchema).max(ins.maxDrivers).optional(),
 });
 

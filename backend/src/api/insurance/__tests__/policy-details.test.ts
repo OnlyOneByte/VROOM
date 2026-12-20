@@ -286,6 +286,18 @@ describe('saving a policy’s phone numbers and drivers', () => {
     });
   });
 
+  test('the portal link must be a web address, and an empty one clears it', async () => {
+    const policy = await seedPolicy([await seedVehicle(ctx)]);
+    const path = `/api/v1/insurance/${policy.id}/details`;
+    for (const portalUrl of ['ftp://example.com/policy', 'mailto:agent@example.com', 'example']) {
+      expect((await ctx.authed('PUT', path, { portalUrl })).status).toBe(400);
+    }
+    const set = await ctx.authed('PUT', path, { portalUrl: 'https://example.com/policy' });
+    expect(set.status).toBe(200);
+    expect((await ctx.authed('PUT', path, { portalUrl: '' })).status).toBe(200);
+    expect((await readPolicy(policy.id)).portalUrl).toBeNull();
+  });
+
   test('only the owner can save', async () => {
     const camry = await seedVehicle(ctx);
     const policy = await seedPolicy([camry]);
