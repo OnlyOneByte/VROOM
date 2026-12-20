@@ -8,14 +8,16 @@ import {
   max,
   ne,
   type SQL,
+  sql,
   type Table,
 } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
-import { refreshPlannerStats } from '../../db/dialect';
+import { type AsyncHandle, inAsyncTransaction } from '../../db/async-sqlite';
+import { rawAll, refreshPlannerStats } from '../../db/dialect';
+import { rowLock } from '../../db/row-locks';
 import { firstRow } from '../../db/first-row';
 import {
   expenses,
@@ -413,11 +415,11 @@ class RestoreService {
     userId: string,
     db: AsyncHandle = this.db
   ): Promise<string | undefined> {
-    const row = await db
-      .select({ currency: userPreferences.currencyUnit })
-      .from(userPreferences)
-      .where(eq(userPreferences.userId, userId))
-      .then(firstRow);
+    const lock = inAsyncTransaction() ? rowLock('key share') : sql``;
+    const [row] = await rawAll<{ currency: string }>(
+      db,
+      sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${lock}`
+    );
     return row?.currency;
   }
 

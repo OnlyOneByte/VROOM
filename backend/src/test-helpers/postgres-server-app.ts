@@ -17,6 +17,12 @@ export interface ServerApp {
     runs: readonly (() => Promise<T>)[],
     staggerMs?: number
   ): Promise<T[]>;
+  whileHolding<T>(
+    statement: string,
+    params: readonly SqlParam[],
+    runs: readonly (() => Promise<T>)[],
+    staggerMs?: number
+  ): Promise<T[]>;
   close(): Promise<void>;
 }
 
@@ -84,17 +90,27 @@ export async function openServerApp(): Promise<ServerApp> {
       });
   }
 
-  async function raceOn<T>(
+  function raceOn<T>(
     table: string,
     ids: string | readonly string[],
     runs: readonly (() => Promise<T>)[],
     staggerMs = 0
   ) {
-    const holder = await side.reserve();
-    await holder.unsafe('BEGIN');
     const held = [ids].flat();
     const slots = held.map((_, i) => `$${i + 1}`).join(', ');
-    await holder.unsafe(`select 1 from "${table}" where id in (${slots}) for update`, held);
+    const lock = `select 1 from "${table}" where id in (${slots}) for update`;
+    return whileHolding(lock, held, runs, staggerMs);
+  }
+
+  async function whileHolding<T>(
+    statement: string,
+    params: readonly SqlParam[],
+    runs: readonly (() => Promise<T>)[],
+    staggerMs = 0
+  ) {
+    const holder = await side.reserve();
+    await holder.unsafe('BEGIN');
+    await holder.unsafe(positionalPlaceholders(statement), [...params]);
     const results: Promise<T>[] = [];
     for (const run of runs) {
       results.push(run());
@@ -111,6 +127,7 @@ export async function openServerApp(): Promise<ServerApp> {
     query,
     signIn,
     raceOn,
+    whileHolding,
     async close() {
       await side.close();
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
