@@ -1,8 +1,8 @@
 import { and, eq, inArray, isNull, ne, type SQL, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle } from '../../db/handle';
 import {
   expenses,
   pushSubscriptions,
@@ -48,7 +48,7 @@ function countOf(query: SQL): SQL<number> {
   return sql<number>`(${query})`.mapWith(Number);
 }
 
-function accountRows(db: AsyncHandle) {
+function accountRows(db: AppHandle) {
   const now = nowSeconds();
   return db
     .select({
@@ -122,7 +122,7 @@ function addOnce(list: string[], value: string | null) {
   if (value !== null && !list.includes(value)) list.push(value);
 }
 
-export async function listAccounts(db: AsyncHandle) {
+export async function listAccounts(db: AppHandle) {
   const accounts = new Map<string, ReturnType<typeof toAccount>>();
   for (const row of await accountRows(db)) {
     const account = accounts.get(row.id) ?? toAccount(row);
@@ -134,7 +134,7 @@ export async function listAccounts(db: AsyncHandle) {
   return [...accounts.values()];
 }
 
-async function endSessions(tx: AsyncHandle, userId: string): Promise<number> {
+async function endSessions(tx: AppHandle, userId: string): Promise<number> {
   const now = nowSeconds();
   const ended = await tx
     .delete(sessions)
@@ -143,7 +143,7 @@ async function endSessions(tx: AsyncHandle, userId: string): Promise<number> {
   return ended.filter((session) => Number(session.expiresAt) > now).length;
 }
 
-async function targetAccount(tx: AsyncHandle, id: string) {
+async function targetAccount(tx: AppHandle, id: string) {
   const user = await tx
     .select({ id: users.id, disabledAt: users.disabledAt })
     .from(users)
@@ -153,7 +153,7 @@ async function targetAccount(tx: AsyncHandle, id: string) {
   return user;
 }
 
-async function actorCanManageRoles(tx: AsyncHandle, actorId: string): Promise<boolean> {
+async function actorCanManageRoles(tx: AppHandle, actorId: string): Promise<boolean> {
   const actor = await resolverFor(actorId, [SERVER_RESOURCE], tx);
   if (!actor.can(USERS_MANAGE_PERMISSION, SERVER_RESOURCE).allow) {
     throw new ForbiddenError("You don't have permission to do that");
@@ -162,7 +162,7 @@ async function actorCanManageRoles(tx: AsyncHandle, actorId: string): Promise<bo
 }
 
 async function refuseOutranking(
-  tx: AsyncHandle,
+  tx: AppHandle,
   actorId: string,
   targetId: string,
   refusal: string

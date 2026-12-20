@@ -1,6 +1,6 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, asc, count, eq } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import type { UserProvider } from '../../db/schema';
 import { userProviders } from '../../db/schema';
 
@@ -13,7 +13,7 @@ export function buildAuthProviderConfig(
 }
 
 export class AuthProviderRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async findByProviderIdentity(
     authProvider: string,

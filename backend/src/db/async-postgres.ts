@@ -14,7 +14,7 @@ import {
   TRANSACTION_CONTROL,
   TransactionRolledBackError,
 } from './async-sqlite';
-import type { TxMode } from './handle';
+import { checkTransactionOptions, type TxMode } from './handle';
 import * as schema from './pg/schema';
 import { noteSent, noteSentTogether, noteStatement, tracedStatement } from './statement-count';
 
@@ -376,6 +376,7 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
     callback: (tx: Db) => Promise<T>,
     config: { mode?: TxMode } = {}
   ): Promise<T> {
+    checkTransactionOptions(config);
     const outer = outside.getStore() ? undefined : scopes.getStore();
     if (outer) {
       if (ended(outer)) throw lateQuery();

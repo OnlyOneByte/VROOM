@@ -11,7 +11,6 @@ import {
 } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { appContext } from '../app-context';
-import type { AsyncAppDatabase, AsyncHandle, AsyncTransaction } from '../db/async-sqlite';
 import {
   aliasedColumns,
   decodeAliased,
@@ -21,6 +20,7 @@ import {
   sqlFalse,
 } from '../db/dialect';
 import { firstRow } from '../db/first-row';
+import type { AppDb, AppHandle, AppTx } from '../db/handle';
 import {
   expenses,
   permissionOverrides,
@@ -96,7 +96,7 @@ export function builtInRoleId(key: string): string {
 
 const PLANNED_PERMISSIONS = PERMISSION_REGISTRY.list.filter((d) => d.planned).map((d) => d.id);
 
-export async function syncBuiltInRoles(asyncDb: AsyncAppDatabase): Promise<void> {
+export async function syncBuiltInRoles(asyncDb: AppDb): Promise<void> {
   await asyncDb.transaction(async (tx) => {
     await tx
       .delete(rolePermissions)
@@ -133,11 +133,7 @@ export async function syncBuiltInRoles(asyncDb: AsyncAppDatabase): Promise<void>
   });
 }
 
-export async function assignServerRole(
-  db: AsyncHandle,
-  userId: string,
-  key: string
-): Promise<void> {
+export async function assignServerRole(db: AppHandle, userId: string, key: string): Promise<void> {
   await db
     .insert(roleAssignments)
     .values({ userId, roleId: builtInRoleId(key), scopeId: null })
@@ -175,12 +171,12 @@ function shareRolesWhere(share: ShareGrant, previousLevel?: string): SQL | undef
   );
 }
 
-export async function grantShareRole(db: AsyncHandle, share: ShareGrant): Promise<void> {
+export async function grantShareRole(db: AppHandle, share: ShareGrant): Promise<void> {
   await db.insert(roleAssignments).values(shareRoleValues(share)).onConflictDoNothing();
 }
 
 export async function changeShareRole(
-  db: AsyncHandle,
+  db: AppHandle,
   share: ShareGrant,
   previousLevel?: string
 ): Promise<void> {
@@ -200,7 +196,7 @@ interface ManagerGuard {
 }
 
 export async function refuseOverManager(
-  db: AsyncHandle,
+  db: AppHandle,
   guard: ManagerGuard,
   grants: readonly string[]
 ): Promise<void> {
@@ -218,7 +214,7 @@ export async function refuseOverManager(
 }
 
 export async function setShownFinancials(
-  db: AsyncHandle,
+  db: AppHandle,
   member: { vehicleId: string; userId: string; setBy: string },
   show: boolean
 ): Promise<void> {
@@ -244,7 +240,7 @@ export async function setShownFinancials(
 }
 
 export async function endVehicleMembership(
-  db: AsyncHandle,
+  db: AppHandle,
   vehicleId: string,
   userId: string
 ): Promise<void> {
@@ -319,7 +315,7 @@ function demoRoleJoin(): SQL | undefined {
 
 const ACTOR_COLUMNS = { disabledAt: users.disabledAt, demoRole: roleAssignments.id };
 
-function actorQuery(db: AsyncHandle, userId: string) {
+function actorQuery(db: AppHandle, userId: string) {
   return db
     .select(ACTOR_COLUMNS)
     .from(users)
@@ -328,7 +324,7 @@ function actorQuery(db: AsyncHandle, userId: string) {
 }
 
 export async function isVehicleMember(
-  db: AsyncHandle,
+  db: AppHandle,
   vehicleId: string,
   userId: string
 ): Promise<boolean> {
@@ -343,7 +339,7 @@ export async function isVehicleMember(
 const HELD_ROLE_COLUMNS = { id: roles.id, key: roles.key, builtIn: roles.builtIn };
 
 async function withPermissions<T extends { id: string; key: string | null; builtIn: boolean }>(
-  db: AsyncHandle,
+  db: AppHandle,
   rows: T[]
 ): Promise<Array<T & { held: HeldRole }>> {
   if (rows.length === 0) return [];
@@ -361,7 +357,7 @@ async function withPermissions<T extends { id: string; key: string | null; built
   }));
 }
 
-async function heldRolesAsync(db: AsyncHandle, where: SQL | undefined): Promise<HeldRole[]> {
+async function heldRolesAsync(db: AppHandle, where: SQL | undefined): Promise<HeldRole[]> {
   const rows = await db
     .select(HELD_ROLE_COLUMNS)
     .from(roleAssignments)
@@ -383,7 +379,7 @@ const pairKey = (userId: string, scopeId: string | null) =>
   scopeId === null ? null : `${userId}\u0000${scopeId}`;
 
 async function memberGrants(
-  db: AsyncHandle,
+  db: AppHandle,
   memberships: ReadonlySet<string>,
   userIds: string[],
   vehicleIds: string[]
@@ -436,7 +432,7 @@ async function memberGrants(
   );
 }
 
-async function demoGarageOwners(db: AsyncHandle, ownerIds: string[]): Promise<Set<string>> {
+async function demoGarageOwners(db: AppHandle, ownerIds: string[]): Promise<Set<string>> {
   if (ownerIds.length === 0) return new Set();
   const rows = await db
     .select({ userId: roleAssignments.userId })
@@ -454,7 +450,7 @@ async function demoGarageOwners(db: AsyncHandle, ownerIds: string[]): Promise<Se
 }
 
 async function acceptedMemberships(
-  db: AsyncHandle,
+  db: AppHandle,
   userIds: string[],
   vehicleIds: string[]
 ): Promise<Set<string>> {
@@ -477,7 +473,7 @@ async function acceptedMemberships(
 type FactsByUser = Map<string, Map<string, VehicleFacts | null>>;
 
 async function usersVehiclesFacts(
-  db: AsyncHandle,
+  db: AppHandle,
   userIds: readonly string[],
   vehicleIds: readonly string[]
 ): Promise<FactsByUser> {
@@ -686,7 +682,7 @@ function decodeSnapshot(
 }
 
 export async function grantSnapshot(
-  db: AsyncHandle,
+  db: AppHandle,
   userId: string,
   vehicleIds: readonly string[],
   cars?: Map<string, LoadedCar>
@@ -697,7 +693,7 @@ export async function grantSnapshot(
   return decodeSnapshot(rows, userId, ids);
 }
 
-function asyncGrantSource(db: AsyncHandle, cars?: Map<string, LoadedCar>): AsyncGrantSource {
+function asyncGrantSource(db: AppHandle, cars?: Map<string, LoadedCar>): AsyncGrantSource {
   return {
     serverGrants: async (userId) => ({
       roles: await heldRolesAsync(db, serverRolesWhere(userId)),
@@ -719,7 +715,7 @@ function actorFrom(
   return { userId, disabled: !row || row.disabledAt !== null, demo: Boolean(row?.demoRole) };
 }
 
-async function actorForAsync(db: AsyncHandle, userId: string): Promise<Actor> {
+async function actorForAsync(db: AppHandle, userId: string): Promise<Actor> {
   return actorFrom(userId, await actorQuery(db, userId).then(firstRow));
 }
 
@@ -874,7 +870,7 @@ export interface MemberAccess {
 export async function memberAccessFor(
   userIds: readonly string[],
   vehicleIds: readonly string[],
-  db: AsyncHandle = appContext().asyncDb
+  db: AppHandle = appContext().asyncDb
 ): Promise<MemberAccess> {
   const unique = [...new Set(userIds)];
   const cars = [...new Set(vehicleIds)];
@@ -914,7 +910,7 @@ export async function memberAccessFromRows(
 
 export async function loadingResolverFor(
   userId: string,
-  db: AsyncHandle = appContext().asyncDb
+  db: AppHandle = appContext().asyncDb
 ): Promise<LoadingResolver> {
   return createLoadingResolver(await actorForAsync(db, userId), asyncGrantSource(db));
 }
@@ -922,7 +918,7 @@ export async function loadingResolverFor(
 export async function resolverFor(
   userId: string,
   resources: readonly Resource[],
-  db: AsyncHandle = appContext().asyncDb
+  db: AppHandle = appContext().asyncDb
 ): Promise<Resolver> {
   const resolver = await loadingResolverFor(userId, db);
   await resolver.load(resources);
@@ -1041,7 +1037,7 @@ export function requestResolver(c: Context): Resolver {
   return resolver;
 }
 
-async function roleManagerCount(tx: AsyncHandle): Promise<number> {
+async function roleManagerCount(tx: AppHandle): Promise<number> {
   const viaRoles = await tx
     .selectDistinct({ userId: roleAssignments.userId })
     .from(roleAssignments)
@@ -1079,8 +1075,8 @@ async function roleManagerCount(tx: AsyncHandle): Promise<number> {
 }
 
 export async function keepingARoleManager<T>(
-  asyncDb: AsyncAppDatabase,
-  change: (tx: AsyncTransaction) => Promise<T>,
+  asyncDb: AppDb,
+  change: (tx: AppTx) => Promise<T>,
   refusal = 'At least one person must keep the permission to manage roles'
 ): Promise<T> {
   return asyncDb.transaction(async (tx) => {
@@ -1093,7 +1089,7 @@ export async function keepingARoleManager<T>(
   });
 }
 
-export async function perPersonVehicleGrants(db: AsyncHandle, ownerId: string) {
+export async function perPersonVehicleGrants(db: AppHandle, ownerId: string) {
   const owned = db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, ownerId));
   const overrides = await db
     .select()
