@@ -5,6 +5,7 @@ import { ExpenseRepository } from '../../api/expenses/repository';
 import { expenseSplitService } from '../../api/expenses/split-service';
 import { InsurancePolicyRepository } from '../../api/insurance/repository';
 import { OdometerRepository } from '../../api/odometer/repository';
+import { PhotoRefRepository } from '../../api/photos/photo-ref-repository';
 import { PhotoRepository } from '../../api/photos/photo-repository';
 import { ReminderRepository } from '../../api/reminders/repository';
 import {
@@ -22,11 +23,13 @@ import type { AppDb } from '../handle';
 import { lockVehicles, vehicleLocks, writeUnderLocks } from '../row-locks';
 import {
   expenses,
+  photos,
   reminders,
   reminderVehicles,
   roleAssignments,
   shareNotifications,
   userPreferences,
+  userProviders,
   users,
   vehicleShares,
   vehicles,
@@ -423,6 +426,22 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return row;
     }
 
+    async function seededPhoto() {
+      const [row] = await first
+        .insert(photos)
+        .values({
+          userId,
+          entityType: 'vehicle',
+          entityId: vehicleId,
+          fileName: 'p.jpg',
+          mimeType: 'image/jpeg',
+          fileSize: 1,
+        })
+        .returning();
+      if (!row) throw new Error('seed failed');
+      return row;
+    }
+
     const reminderRow = () => ({
       userId,
       name: 'Oil',
@@ -566,6 +585,30 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const policies = new InsurancePolicyRepository(first);
           const policy = await policies.create({ company: 'Added', terms: [] }, userId);
           return policies.addTerm(policy.id, termOn(vehicleId), userId);
+        },
+      ],
+      ['a photo delete', async () => new PhotoRepository(first).deleteOwned(await seededPhoto())],
+      [
+        'an upload completion',
+        async () => {
+          const photo = await seededPhoto();
+          await first
+            .insert(userProviders)
+            .values({
+              id: 'lock-store',
+              userId,
+              domain: 'storage',
+              providerType: 's3',
+              displayName: 'Lock',
+              credentials: '{}',
+            })
+            .onConflictDoNothing();
+          return new PhotoRefRepository(first).createOnOwnedCar(photo, {
+            photoId: photo.id,
+            providerId: 'lock-store',
+            storageRef: 'lock.jpg',
+            status: 'active',
+          });
         },
       ],
     ];
@@ -758,7 +801,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
               reminder.nextDueDate as Date,
               new Date(Date.now() + 2 * 864e6),
               new Date(),
-              [vehicleId]
+              { ownerId: userId, cars: [vehicleId] }
             );
             await rawAll(tx, sql`select 1 from users where id = 'lock-pause' for update`);
             if (!claimed) return;

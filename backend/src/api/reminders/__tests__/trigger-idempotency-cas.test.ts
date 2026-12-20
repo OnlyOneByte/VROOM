@@ -88,7 +88,9 @@ describe('reminder-trigger idempotency (CAS on nextDueDate)', () => {
 
     const expected = new Date(before.next_due_date * 1000);
     const claimed = await appContext().asyncDb.transaction((tx) =>
-      repos().reminders.claimPeriod(tx, reminderId, expected, new Date(), new Date())
+      repos().reminders.claimPeriod(tx, reminderId, expected, new Date(), new Date(), {
+        ownerId: ctx.user.id,
+      })
     );
 
     expect(claimed).toBeNull();
