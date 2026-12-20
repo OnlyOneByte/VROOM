@@ -89,8 +89,10 @@ edited or deleted; the built-in keys are reserved, and a role's scope never chan
   A deny on `X.write` doesn't block `X.delete_own` either; deny `X.delete` to stop deletes.
 - A co-owner can't remove the Co-owner role the owner gave them, but can leave the car by declining
   the share.
-- A full restore is refused (409) while the account's vehicles carry overrides or custom-role
-  assignments, since the restore re-creates the vehicles and would drop them. Merge mode is fine.
+- A full restore re-creates the account's vehicles, so it reads their per-person role assignments
+  and overrides first and re-applies each one to the restored car (`restore-grants.ts`). The ones it
+  can't re-apply are listed in the result's `grants.dropped`, for example when the car wasn't
+  restored or the person's share is gone. Merge mode leaves them alone.
 
 `can()` in `src/permissions/resolve.ts` decides, in this order:
 

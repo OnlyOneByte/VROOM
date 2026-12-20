@@ -7,6 +7,7 @@ import { expenses, vehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { ValidationError } from '../../errors';
 import { expenseSplitService } from '../expenses/split-service';
+import type { ClaimExpectation } from './claim-expectation';
 import type { ReminderWithVehicles } from './repository';
 
 export async function archivedAmong(vehicleIds: string[]): Promise<ReadonlySet<string>> {
@@ -29,6 +30,19 @@ export function splitBookingCars(
     .computeAllocations(splitConfig, reminder.expenseAmount ?? 0)
     .map((allocation) => allocation.vehicleId)
     .filter((id) => !archived.has(id));
+}
+
+export function bookingExpectation(
+  reminder: Reminder,
+  vehicleIds: string[],
+  archived: ReadonlySet<string>
+): ClaimExpectation {
+  if (reminder.type !== 'expense') return { ownerId: reminder.userId };
+  return {
+    ownerId: reminder.userId,
+    splitConfig: reminder.expenseSplitConfig ?? null,
+    cars: splitBookingCars(reminder, vehicleIds, archived),
+  };
 }
 
 export async function createExpenseFromReminder(
@@ -70,7 +84,7 @@ export async function createExpenseFromReminder(
   }
 
   const allocations = expenseSplitService
-    .computeAllocations(splitConfig, amount)
+    .computeAllocationsWithin(splitConfig, amount, vehicleIds)
     .filter((allocation) => !archived.has(allocation.vehicleId));
   if (allocations.length === 0) {
     throw new ValidationError('Reminder has no linked vehicle to create an expense for');

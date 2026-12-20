@@ -38,6 +38,7 @@ import { BaseRepository } from '../../utils/repository';
 import { nextUpdatedAt } from '../expenses/updated-at';
 import { ownerCurrencyIs } from '../settings/repository';
 import { claimAndNotify, type PeriodClaim } from './claim-and-notify';
+import { type ClaimExpectation, claimUnchanged } from './claim-expectation';
 import { pruneSplitConfigsForDeletedVehicle } from './prune-split-configs';
 import { recipientRowsQuery } from './recipients';
 
@@ -455,7 +456,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     expectedCurrentDueDate: Date,
     nextDueDate: Date,
     lastTriggeredAt: Date,
-    cars: readonly string[] = []
+    expected: ClaimExpectation
   ): Promise<Reminder | null> {
     const [claimed] = await tx
       .update(reminders)
@@ -465,7 +466,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
           eq(reminders.id, id),
           eq(reminders.nextDueDate, expectedCurrentDueDate),
           eq(reminders.isActive, true),
-          ownsCars(cars, reminders.userId)
+          claimUnchanged(expected)
         )
       )
       .returning();
@@ -566,22 +567,16 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return pruneSplitConfigsForDeletedVehicle(this.db, userId, vehicleId);
   }
 
-  async stillDueAt(
-    id: string,
-    userId: string,
-    dueOdometer: number,
-    cars: readonly string[] = []
-  ): Promise<boolean> {
+  async stillDueAt(id: string, dueOdometer: number, expected: ClaimExpectation): Promise<boolean> {
     const rows = await this.db
       .update(reminders)
       .set({ updatedAt: sql`${reminders.updatedAt}` })
       .where(
         and(
           eq(reminders.id, id),
-          eq(reminders.userId, userId),
           eq(reminders.nextDueOdometer, dueOdometer),
           eq(reminders.isActive, true),
-          ownsCars(cars, userId)
+          claimUnchanged(expected)
         )
       )
       .returning({ id: reminders.id });

@@ -137,6 +137,31 @@ still in progress are left out, as the trip in progress is. Older backups lack t
 - The frozen `fixtures/backup-4.0.0-insurance/` fixture pins this format
   (`backup-insurance-fixture.test.ts`).
 
+## Cars Handed Over Since the Backup
+
+A backup can hold a car that its owner has since handed to someone else. The restore leaves that
+car out in both full and merge mode. It finds those cars by looking for an accepted
+`vehicle_transfers` row from the person restoring, on a car now owned by someone else.
+
+- `withoutCars` (`restore-handed-over.ts`) drops the car and everything on it: drivers, financing,
+  expenses, odometer readings, trips and check-ins, shares, and the car's covered-car rows and
+  coverages.
+- It also drops the photos on the car or on its expenses and readings, a reminder whose only car
+  was this one, and that reminder's notifications.
+- A reminder that also covers another car keeps that car. Its expense split drops the car, and a
+  split with fixed amounts drops that car's amount from the reminder's total. A claim stays on its
+  policy, with no car.
+- A split expense that loses a leg gets a group total equal to the legs that come back.
+- Every restored reminder's expense split is narrowed to the cars the reminder covers, so a split
+  can't name a car the reminder doesn't cover.
+- A car the new owner has since deleted has no car row to match, so the restore brings it back
+  for the person restoring.
+- The result names each car left out in `skipped.handedOverCars` (`id`, and the name the offer
+  used).
+- A car that was handed back to the person restoring is theirs again and is restored as usual.
+- A full restore keeps the person's photos on cars someone else now owns, as it already does for
+  their photos on such cars' expenses and readings.
+
 ## Validation Pipeline
 
 1. `parseZipBackup` — compression-ratio and uncompressed-size guards over the entries it inflates
@@ -188,7 +213,9 @@ deliberately bare `createInsertSchema(table)`, so both restore paths share one c
    columns; a missing header silently drops the column from a Sheets backup. Add its tab to the
    end of `SHEET_TABS`: the backup swap indexes tabs by position.
 5. `validateReferentialIntegrity` / `validateUniqueConstraints` if the table has foreign keys or a
-   unique index, and a `detectConflicts` probe unless it is a child of an already-probed parent.
+   unique index. Merge mode gates the table's rows on their parent through the `gate` / `mine`
+   checks in `insertBackupData`. If the table hangs off a car, also drop its rows in `withoutCars`
+   (`restore-handed-over.ts`).
 
 New *columns* need no manual mapping — CSV headers, coercion, and Zod validation all derive from
 Drizzle metadata. New *tables* do. The invariant is that every table round-trips, and committed guards

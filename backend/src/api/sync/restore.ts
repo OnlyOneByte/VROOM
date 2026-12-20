@@ -6,7 +6,6 @@ import {
   inArray,
   isNotNull,
   max,
-  ne,
   type SQL,
   type Table,
 } from 'drizzle-orm';
@@ -84,6 +83,12 @@ import {
   upgradeBackupTables,
 } from './backup';
 import { type RegrantReport, reapplyVehicleGrants } from './restore-grants';
+import {
+  type HandedOverCar,
+  photosOnOtherOwnersVehicles,
+  splitWithinLinks,
+  withoutHandedOverCars,
+} from './restore-handed-over';
 import { type PhotoRestoreStatus, stagePhotoRestore } from './restore-photos';
 
 export interface ImportSummary {
@@ -122,7 +127,7 @@ export interface RestoreResponse {
   merge?: MergeCounts;
   imported?: ImportSummary;
   kept?: ImportSummary;
-  skipped?: { photos?: number; trips?: number };
+  skipped?: { photos?: number; trips?: number; handedOverCars?: HandedOverCar[] };
   grants?: RegrantReport;
   photos?: PhotoRestoreStatus;
 }
@@ -340,8 +345,12 @@ class RestoreService {
   ): Promise<RestoreResponse> {
     const summary = summarizeBackup(data);
     const skips = { photos: skippedPhotos, trips: 0 };
+    const handedOver: HandedOverCar[] = [];
     const skippedRows = () => {
-      const counts = Object.fromEntries(Object.entries(skips).filter(([, count]) => count > 0));
+      const counts: NonNullable<RestoreResponse['skipped']> = Object.fromEntries(
+        Object.entries(skips).filter(([, count]) => count > 0)
+      );
+      if (handedOver.length > 0) counts.handedOverCars = handedOver;
       return Object.keys(counts).length > 0 ? { skipped: counts } : {};
     };
 
@@ -361,16 +370,17 @@ class RestoreService {
             'The currency changed while this backup was being read. Reload and try again.'
           );
         }
+        const restorable = await withoutHandedOverCars(tx, userId, data, handedOver);
         // Read before the wipe: deleteUserData cascades vehicle_shares.
         const consented = await this.consentedShareKeys(tx, userId);
         const currentPrefs = await this.currentProviderPrefs(tx, userId);
         const live = mode === 'replace' ? await perPersonVehicleGrants(tx, userId) : undefined;
         const handOvers =
-          mode === 'replace' ? await this.wipeForReplace(tx, userId, data) : undefined;
+          mode === 'replace' ? await this.wipeForReplace(tx, userId, restorable) : undefined;
         const merge = mode !== 'replace';
         imported = await this.insertBackupData(
           tx,
-          data,
+          restorable,
           userId,
           consented,
           currentPrefs,
@@ -553,7 +563,7 @@ class RestoreService {
       .where(ownedVehiclesScope(userId));
     const vehicleIds = userVehicles.map((v) => v.id);
 
-    const keptPhotoIds = new Set(await this.photosOnOtherOwnersVehicles(tx, userId));
+    const keptPhotoIds = new Set(await photosOnOtherOwnersVehicles(tx, userId));
     const wipedPhotoIds = (
       await tx.select({ id: photos.id }).from(photos).where(eq(photos.userId, userId))
     )
@@ -580,34 +590,6 @@ class RestoreService {
     await tx.delete(syncState).where(eq(syncState.userId, userId));
 
     await tx.delete(vehicles).where(ownedVehiclesScope(userId));
-  }
-
-  private async photosOnOtherOwnersVehicles(tx: AppHandle, userId: string): Promise<string[]> {
-    const onExpenses = await tx
-      .select({ id: photos.id })
-      .from(photos)
-      .innerJoin(expenses, eq(expenses.id, photos.entityId))
-      .innerJoin(vehicles, eq(vehicles.id, expenses.vehicleId))
-      .where(
-        and(
-          eq(photos.userId, userId),
-          eq(photos.entityType, 'expense'),
-          ne(vehicles.userId, userId)
-        )
-      );
-    const onOdometer = await tx
-      .select({ id: photos.id })
-      .from(photos)
-      .innerJoin(odometerEntries, eq(odometerEntries.id, photos.entityId))
-      .innerJoin(vehicles, eq(vehicles.id, odometerEntries.vehicleId))
-      .where(
-        and(
-          eq(photos.userId, userId),
-          eq(photos.entityType, 'odometer_entry'),
-          ne(vehicles.userId, userId)
-        )
-      );
-    return [...onExpenses, ...onOdometer].map((p) => p.id);
   }
 
   // Backup files are untrusted; this is the chokepoint against cross-tenant writes.
@@ -941,10 +923,15 @@ class RestoreService {
       reminderVehicleIds.set(id, [...(reminderVehicleIds.get(id) ?? []), String(link.vehicleId)]);
     }
     const reminderRows = this.keepMemberAuthors(
-      gate(this.stampUserId(data.reminders, userId), (row) => {
-        const ids = reminderVehicleIds.get(String(row.id)) ?? [];
-        return ids.every((id) => carOwned.has(id)) && (ids.length === 0 || ids.some(ownCar));
-      }),
+      gate(
+        this.stampUserId(data.reminders, userId).map((row) =>
+          splitWithinLinks(row, reminderVehicleIds.get(String(row.id)) ?? [])
+        ),
+        (row) => {
+          const ids = reminderVehicleIds.get(String(row.id)) ?? [];
+          return ids.every((id) => carOwned.has(id)) && (ids.length === 0 || ids.some(ownCar));
+        }
+      ),
       consentedShares,
       (row) => reminderVehicleIds.get(String(row.id)) ?? ['']
     );
