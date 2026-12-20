@@ -44,11 +44,29 @@ export async function lockAll(db: AppHandle, targets: readonly LockTarget[]): Pr
   await rawAll(db, lockStatement(targets));
 }
 
-export async function lockKey(db: AppHandle, key: string): Promise<void> {
+/**
+ * Holds `key` until the transaction ends. Resolves false where there is no lock
+ * to take (SQLite already runs one writer at a time), so a caller can skip a re-check.
+ */
+export async function lockKey(db: AppHandle, key: string): Promise<boolean> {
   const lock = writerLock(key);
-  if (!lock) return;
+  if (!lock) return false;
   if (!inAsyncTransaction()) throw new Error('A key lock lasts only inside a transaction');
   await rawAll(db, lock);
+  return true;
+}
+
+/**
+ * Runs `check`; when it passes, takes `key` and runs it again, so of two
+ * transactions that both pass, the later one sees what the earlier one wrote.
+ */
+export async function checkUnderKey(
+  db: AppHandle,
+  key: string,
+  check: () => Promise<boolean>
+): Promise<boolean> {
+  if (!(await check())) return false;
+  return (await lockKey(db, key)) ? check() : true;
 }
 
 interface Pipelining {

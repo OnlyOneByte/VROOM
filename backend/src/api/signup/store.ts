@@ -2,6 +2,7 @@ import { and, desc, eq, gt, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import { checkUnderKey, lockKey } from '../../db/row-locks';
 import {
   roleAssignments,
   serverInvites,
@@ -141,7 +142,14 @@ export async function hasServerAdmin(db: AsyncHandle): Promise<boolean> {
   return row !== undefined;
 }
 
-export async function becomesFirstAdmin(tx: AsyncHandle, email: string): Promise<boolean> {
+/** Every path that can make the first admin checks under this key. */
+const FIRST_ADMIN = 'first-admin';
+
+export function becomesFirstAdmin(tx: AsyncHandle, email: string): Promise<boolean> {
+  return checkUnderKey(tx, FIRST_ADMIN, () => wouldBeFirstAdmin(tx, email));
+}
+
+async function wouldBeFirstAdmin(tx: AsyncHandle, email: string): Promise<boolean> {
   if (await hasServerAdmin(tx)) return false;
   if (CONFIG.adminEmails.length > 0 && !(await awaitsListedAdmin(tx))) return false;
   const listed = CONFIG.adminEmails;
@@ -172,6 +180,7 @@ export async function markAdminAssigned(tx: AsyncHandle, now: Date = new Date())
 }
 
 export async function ensureServerAdmin(tx: AsyncHandle): Promise<string | null> {
+  await lockKey(tx, FIRST_ADMIN);
   const row = await tx
     .select()
     .from(serverSettings)
@@ -217,7 +226,7 @@ export async function confirmListedAdminOnSignIn(
 ): Promise<boolean> {
   const email = verifiedEmail.toLowerCase();
   if (!CONFIG.adminEmails.includes(email) || userId === DEMO_USER_ID) return false;
-  if (!(await awaitsListedAdmin(tx))) return false;
+  if (!(await checkUnderKey(tx, FIRST_ADMIN, () => awaitsListedAdmin(tx)))) return false;
   const account = await tx
     .select({ id: users.id })
     .from(users)
