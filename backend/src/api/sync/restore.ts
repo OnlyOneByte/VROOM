@@ -6,7 +6,6 @@ import {
   inArray,
   isNotNull,
   max,
-  ne,
   type SQL,
   type Table,
 } from 'drizzle-orm';
@@ -85,9 +84,9 @@ import {
 import { type RegrantReport, reapplyVehicleGrants } from './restore-grants';
 import {
   type HandedOverCar,
-  handedOverCars,
+  photosOnOtherOwnersVehicles,
   splitWithinLinks,
-  withoutCars,
+  withoutHandedOverCars,
 } from './restore-handed-over';
 import { type PhotoRestoreStatus, stagePhotoRestore } from './restore-photos';
 
@@ -370,7 +369,7 @@ class RestoreService {
             'The currency changed while this backup was being read. Reload and try again.'
           );
         }
-        const restorable = await this.withoutHandedOverCars(tx, userId, data, handedOver);
+        const restorable = await withoutHandedOverCars(tx, userId, data, handedOver);
         // Read before the wipe: deleteUserData cascades vehicle_shares.
         const consented = await this.consentedShareKeys(tx, userId);
         const currentPrefs = await this.currentProviderPrefs(tx, userId);
@@ -547,16 +546,6 @@ class RestoreService {
     return this.applyRestore(userId, sheetData, mode, skippedPhotos, currency, signal);
   }
 
-  private async withoutHandedOverCars(
-    tx: AppHandle,
-    userId: string,
-    data: ParsedBackupData,
-    found: HandedOverCar[]
-  ): Promise<ParsedBackupData> {
-    found.push(...(await handedOverCars(tx, userId, data)));
-    return withoutCars(data, new Set(found.map((car) => car.id)));
-  }
-
   private async wipeForReplace(
     tx: AppHandle,
     userId: string,
@@ -578,7 +567,7 @@ class RestoreService {
       .where(ownedVehiclesScope(userId));
     const vehicleIds = userVehicles.map((v) => v.id);
 
-    const keptPhotoIds = new Set(await this.photosOnOtherOwnersVehicles(tx, userId));
+    const keptPhotoIds = new Set(await photosOnOtherOwnersVehicles(tx, userId));
     const wipedPhotoIds = (
       await tx.select({ id: photos.id }).from(photos).where(eq(photos.userId, userId))
     )
@@ -605,45 +594,6 @@ class RestoreService {
     await tx.delete(syncState).where(eq(syncState.userId, userId));
 
     await tx.delete(vehicles).where(ownedVehiclesScope(userId));
-  }
-
-  private async photosOnOtherOwnersVehicles(tx: AppHandle, userId: string): Promise<string[]> {
-    const onExpenses = await tx
-      .select({ id: photos.id })
-      .from(photos)
-      .innerJoin(expenses, eq(expenses.id, photos.entityId))
-      .innerJoin(vehicles, eq(vehicles.id, expenses.vehicleId))
-      .where(
-        and(
-          eq(photos.userId, userId),
-          eq(photos.entityType, 'expense'),
-          ne(vehicles.userId, userId)
-        )
-      );
-    const onOdometer = await tx
-      .select({ id: photos.id })
-      .from(photos)
-      .innerJoin(odometerEntries, eq(odometerEntries.id, photos.entityId))
-      .innerJoin(vehicles, eq(vehicles.id, odometerEntries.vehicleId))
-      .where(
-        and(
-          eq(photos.userId, userId),
-          eq(photos.entityType, 'odometer_entry'),
-          ne(vehicles.userId, userId)
-        )
-      );
-    const onCars = await tx
-      .select({ id: photos.id })
-      .from(photos)
-      .innerJoin(vehicles, eq(vehicles.id, photos.entityId))
-      .where(
-        and(
-          eq(photos.userId, userId),
-          eq(photos.entityType, 'vehicle'),
-          ne(vehicles.userId, userId)
-        )
-      );
-    return [...onExpenses, ...onOdometer, ...onCars].map((p) => p.id);
   }
 
   // Backup files are untrusted; this is the chokepoint against cross-tenant writes.

@@ -25,7 +25,7 @@
   "backend/src/api/settings/repository.ts": 507,
   "backend/src/api/shares/routes.ts": 826,
   "backend/src/api/sync/backup.ts": 1798,
-  "backend/src/api/sync/restore.ts": 1443,
+  "backend/src/api/sync/restore.ts": 1430,
   "backend/src/api/sync/routes.ts": 548,
   "backend/src/api/vehicles/routes.ts": 853,
   "backend/src/config.ts": 815,

@@ -3,6 +3,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { AppHandle } from '../../db/handle';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos } from '../../db/schema';
+import { ValidationError } from '../../errors';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
 
 interface SiblingParams {
@@ -38,6 +39,18 @@ export class ExpenseSplitService {
       case 'percentage':
         return this.computePercentageSplit(config.allocations, totalAmount);
     }
+  }
+
+  computeAllocationsWithin(
+    config: SplitConfig,
+    totalAmount: number,
+    vehicleIds: string[]
+  ): Array<{ vehicleId: string; amount: number }> {
+    const allocations = this.computeAllocations(config, totalAmount);
+    if (allocations.some((allocation) => !vehicleIds.includes(allocation.vehicleId))) {
+      throw new ValidationError('Reminder split names a vehicle the reminder does not cover');
+    }
+    return allocations;
   }
 
   private computeEvenSplit(

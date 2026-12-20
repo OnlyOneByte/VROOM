@@ -1,6 +1,7 @@
-import { sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { rawAll, rawJsonValue } from '../../db/dialect';
 import type { AppHandle } from '../../db/handle';
+import { expenses, odometerEntries, photos, vehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import type { ParsedBackupData } from '../../types';
 import { chunk } from '../../utils/chunk';
@@ -47,11 +48,11 @@ export function splitWithinLinks<T extends Row>(row: T, links: string[]): T {
   return { ...row, expenseSplitConfig: stored, expenseAmount: amount };
 }
 
-function groupsWithoutLegs(expenses: Row[], gone: (row: Row) => boolean): Row[] {
+function groupsWithoutLegs(rows: Row[], gone: (row: Row) => boolean): Row[] {
   const shrunk = new Set(
-    expenses.filter((row) => gone(row) && row.groupId).map((row) => String(row.groupId))
+    rows.filter((row) => gone(row) && row.groupId).map((row) => String(row.groupId))
   );
-  const kept = expenses.filter((row) => !gone(row));
+  const kept = rows.filter((row) => !gone(row));
   const totals = new Map<string, number>();
   for (const row of kept) {
     const group = row.groupId == null ? '' : String(row.groupId);
@@ -69,7 +70,7 @@ export interface HandedOverCar {
   name: string;
 }
 
-export async function handedOverCars(
+async function handedOverCars(
   tx: AppHandle,
   userId: string,
   data: ParsedBackupData
@@ -94,6 +95,42 @@ export async function handedOverCars(
   return found.sort((a, b) => a.id.localeCompare(b.id));
 }
 
+export async function photosOnOtherOwnersVehicles(
+  tx: AppHandle,
+  userId: string
+): Promise<string[]> {
+  const mine = (entityType: string) =>
+    and(eq(photos.userId, userId), eq(photos.entityType, entityType), ne(vehicles.userId, userId));
+  const onExpenses = await tx
+    .select({ id: photos.id })
+    .from(photos)
+    .innerJoin(expenses, eq(expenses.id, photos.entityId))
+    .innerJoin(vehicles, eq(vehicles.id, expenses.vehicleId))
+    .where(mine('expense'));
+  const onOdometer = await tx
+    .select({ id: photos.id })
+    .from(photos)
+    .innerJoin(odometerEntries, eq(odometerEntries.id, photos.entityId))
+    .innerJoin(vehicles, eq(vehicles.id, odometerEntries.vehicleId))
+    .where(mine('odometer_entry'));
+  const onCars = await tx
+    .select({ id: photos.id })
+    .from(photos)
+    .innerJoin(vehicles, eq(vehicles.id, photos.entityId))
+    .where(mine('vehicle'));
+  return [...onExpenses, ...onOdometer, ...onCars].map((p) => p.id);
+}
+
+export async function withoutHandedOverCars(
+  tx: AppHandle,
+  userId: string,
+  data: ParsedBackupData,
+  found: HandedOverCar[]
+): Promise<ParsedBackupData> {
+  found.push(...(await handedOverCars(tx, userId, data)));
+  return withoutCars(data, new Set(found.map((car) => car.id)));
+}
+
 const has = (ids: Set<string>, value: unknown) => value != null && ids.has(String(value));
 
 function idsWhere(rows: Row[] | undefined, keep: (row: Row) => boolean): Set<string> {
@@ -104,7 +141,7 @@ function drop<T extends Row[] | undefined>(rows: T, gone: (row: Row) => boolean)
   return (rows ? rows.filter((row) => !gone(row)) : rows) as T;
 }
 
-export function withoutCars(data: ParsedBackupData, cars: Set<string>): ParsedBackupData {
+function withoutCars(data: ParsedBackupData, cars: Set<string>): ParsedBackupData {
   if (cars.size === 0) return data;
   const onCar = (row: Row) => has(cars, row.vehicleId);
   const leaving: Record<string, Set<string>> = {
@@ -113,7 +150,7 @@ export function withoutCars(data: ParsedBackupData, cars: Set<string>): ParsedBa
     odometer_entry: idsWhere(data.odometer, onCar),
   };
   const trips = idsWhere(data.trips, onCar);
-  const photos = idsWhere(data.photos, (row) =>
+  const gonePhotos = idsWhere(data.photos, (row) =>
     has(leaving[String(row.entityType)] ?? new Set(), row.entityId)
   );
   const stillCovered = new Set(
@@ -139,8 +176,8 @@ export function withoutCars(data: ParsedBackupData, cars: Set<string>): ParsedBa
       onCar(row) ? { ...row, vehicleId: null } : row
     ),
     vehicleShares: drop(data.vehicleShares, onCar),
-    photos: drop(data.photos, (row) => has(photos, row.id)),
-    photoRefs: drop(data.photoRefs, (row) => has(photos, row.photoId)),
+    photos: drop(data.photos, (row) => has(gonePhotos, row.id)),
+    photoRefs: drop(data.photoRefs, (row) => has(gonePhotos, row.photoId)),
     reminders: drop(data.reminders, (row) => has(reminders, row.id)),
     reminderVehicles: drop(data.reminderVehicles, onCar),
     reminderNotifications: drop(data.reminderNotifications, (row) =>
