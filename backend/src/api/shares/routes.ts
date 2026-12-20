@@ -1,10 +1,11 @@
-import { and, eq, inArray, notInArray } from 'drizzle-orm';
+import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { AsyncHandle, AsyncTransaction } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import { lockRows } from '../../db/row-locks';
 import {
   type NewVehicleShare,
   permissionOverrides,
@@ -580,6 +581,23 @@ interface FinancialsChange {
 
 const OWNER_SET = 'Only the owner can change what the owner set';
 
+/** Reads an active share and holds it, so no other change to it lands until this one commits. */
+async function lockedShare(tx: AsyncHandle, id: string): Promise<VehicleShare> {
+  await lockRows(tx, 'no key update', [
+    sql`select 1 from ${vehicleShares} where ${eq(vehicleShares.id, id)}`,
+  ]);
+  const share = await tx
+    .select()
+    .from(vehicleShares)
+    .where(eq(vehicleShares.id, id))
+    .then(firstRow);
+  if (!share) throw new NotFoundError('Share');
+  if (!isActiveShareStatus(share.status)) {
+    throw new ConflictError('This share is no longer active');
+  }
+  return share;
+}
+
 async function setInvitationFinancials(tx: AsyncHandle, change: FinancialsChange) {
   const { share, show, actorId, ownerId } = change;
   if (share.financialsShownBy === ownerId && actorId !== ownerId) {
@@ -623,19 +641,15 @@ routes.put(
     const user = c.get('user');
     const { id } = c.req.valid('param');
     const { show } = c.req.valid('json');
-    const share = await repos().vehicleShares.findById(id);
-    if (!share) throw new NotFoundError('Share');
-    if (!isActiveShareStatus(share.status)) {
-      throw new ConflictError('This share is no longer active');
-    }
-    if (share.level === 'co_owner') {
-      throw new ValidationError('Co-owners always see loan and insurance details');
-    }
-    if (share.sharedWithId === user.id) {
-      throw new ForbiddenError("You can't change your own access");
-    }
-    refuseUnheld([...FINANCIAL_READS], holdsOn(c, share.vehicleId));
     await appContext().asyncDb.transaction(async (tx) => {
+      const share = await lockedShare(tx, id);
+      if (share.level === 'co_owner') {
+        throw new ValidationError('Co-owners always see loan and insurance details');
+      }
+      if (share.sharedWithId === user.id) {
+        throw new ForbiddenError("You can't change your own access");
+      }
+      refuseUnheld([...FINANCIAL_READS], holdsOn(c, share.vehicleId));
       const change = {
         share,
         show,
