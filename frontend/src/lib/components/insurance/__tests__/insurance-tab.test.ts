@@ -226,9 +226,57 @@ describe('InsuranceTab policies', () => {
 		expect(row).toHaveTextContent('#SF123 · Jul 26, 2026 – Jan 24, 2027');
 		expect(row).toHaveTextContent('$1,200');
 		expect(row).toHaveTextContent('Renews in 62 days');
-		expect(row).toHaveAttribute('href', `/insurance/p1/edit?returnTo=${RETURN_TO}`);
+		expect(row).toHaveAttribute('href', '/insurance/p1');
 		expect(screen.queryAllByRole('button', { name: /settings|renew|claim|upload/i })).toHaveLength(
 			0
+		);
+	});
+
+	test("shows this car's share and only this car's coverages, and a roadside call link", async () => {
+		const coverage = {
+			label: null,
+			limitPerPerson: null,
+			limitPerAccident: null,
+			limitAmount: null,
+			limitPerDay: null,
+			deductible: null,
+			fromBefore: false
+		};
+		getPoliciesForVehicle.mockResolvedValue([
+			makePolicy({
+				id: 'p3',
+				company: 'Harbor Mutual',
+				roadsidePhone: '1-800-TOW-TRUCK',
+				terms: [
+					makeTerm({
+						id: 't3',
+						policyId: 'p3',
+						startDate: '2026-07-01',
+						endDate: '2027-01-01',
+						totalCost: 1200,
+						premiumShares: [
+							{ vehicleId: 'v1', amount: 720 },
+							{ vehicleId: 'v2', amount: 480 }
+						],
+						coverages: [
+							{ ...coverage, id: 'c1', vehicleId: null, code: 'roadside' },
+							{ ...coverage, id: 'c2', vehicleId: 'v1', code: 'collision', deductible: 500 },
+							{ ...coverage, id: 'c3', vehicleId: 'v2', code: 'collision', deductible: 1000 }
+						]
+					})
+				]
+			})
+		]);
+		mount();
+		await settle();
+
+		const row = screen.getByRole('link', { name: /^Harbor Mutual/ });
+		expect(row).toHaveTextContent("This car's share $720.00 · $120.00/mo");
+		expect(row).toHaveTextContent('Roadside assistance: Included · Collision: $500.00 deductible');
+		expect(row).not.toHaveTextContent('$1,000.00 deductible');
+		expect(screen.getByRole('link', { name: /Call roadside/ })).toHaveAttribute(
+			'href',
+			'tel:180086987825'
 		);
 	});
 
@@ -451,6 +499,40 @@ describe('InsuranceTab on a car shared in another currency', () => {
 		expect(screen.getByText(/€500\.00 deductible/)).toBeInTheDocument();
 		const claims = screen.getByRole('region', { name: 'Claims' });
 		expect(claims).toHaveTextContent('€120.00');
+		expect(document.body.textContent).not.toContain('$');
+	});
+
+	test("shows this car's coverage amounts in the owner's currency", async () => {
+		getPoliciesForVehicle.mockResolvedValue([
+			makePolicy({
+				id: 'p1',
+				terms: [
+					makeTerm({
+						policyId: 'p1',
+						premiumShares: [{ vehicleId: 'v1', amount: 72000 }],
+						coverages: [
+							{
+								id: 'c1',
+								vehicleId: 'v1',
+								code: 'collision',
+								label: null,
+								limitPerPerson: null,
+								limitPerAccident: null,
+								limitAmount: 5000000,
+								limitPerDay: null,
+								deductible: 50000,
+								fromBefore: false
+							}
+						]
+					})
+				]
+			})
+		]);
+		render(InsuranceTab, { props: { vehicleId: 'v1', readOnly: true, currency: 'JPY' } });
+		await settle();
+		const policies = screen.getByRole('region', { name: 'Policies' });
+		expect(policies).toHaveTextContent('Collision: up to ¥5,000,000 · ¥50,000 deductible');
+		expect(policies).toHaveTextContent("This car's share ¥72,000");
 		expect(document.body.textContent).not.toContain('$');
 	});
 });

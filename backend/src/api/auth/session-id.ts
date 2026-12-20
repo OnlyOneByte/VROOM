@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { eq, notLike } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import { sessions } from '../../db/schema';
 
 export const STORED_SESSION_PREFIX = 'h1:';
@@ -13,7 +13,7 @@ export function sessionHandleOf(storedId: string): string {
   return createHash('sha256').update(`session-handle:${storedId}`).digest('base64url').slice(0, 22);
 }
 
-export async function hashStoredSessionIds(asyncDb: AsyncAppDatabase): Promise<number> {
+export async function hashStoredSessionIds(asyncDb: AppDb): Promise<number> {
   return asyncDb.transaction(async (tx) => {
     const plain = await tx
       .select({ id: sessions.id })

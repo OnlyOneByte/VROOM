@@ -1,7 +1,7 @@
 import { and, desc, eq, lt, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
-import type { AsyncHandle } from '../../db/async-sqlite';
+import type { AppHandle } from '../../db/handle';
 import { accountEvents, sessions } from '../../db/schema';
 import { DemoReadOnlyError } from '../../errors';
 import { requireAuth } from '../../middleware';
@@ -37,7 +37,7 @@ export async function recordAccountEvent(
   userId: string,
   kind: AccountEventKind,
   details: AccountEventDetails = {},
-  db: AsyncHandle = appContext().asyncDb
+  db: AppHandle = appContext().asyncDb
 ): Promise<void> {
   if (userId === DEMO_USER_ID) return;
   try {
