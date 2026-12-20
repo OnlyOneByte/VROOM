@@ -4,7 +4,7 @@ import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import type { UpdateVehicleRequest, Vehicle, VehicleFinancing } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
-import { settingsState } from '#lib/stores/settings-state.svelte.ts';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
 import type { UserSettings } from '#lib/types/settings.ts';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 import { loanPayment } from '#lib/utils/financing-calculations.ts';
@@ -1302,7 +1302,7 @@ describe('VehicleForm purchase price follows the currency', () => {
 		['JPY', '1', '¥'],
 		['USD', '0.01', '$']
 	])('a %s user steps the price by %s, with %s in the box', async (unit, step, symbol) => {
-		vi.spyOn(settingsState, 'current', 'get').mockReturnValue({
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
 			currencyUnit: unit
 		} as UserSettings);
 		await renderCreate();

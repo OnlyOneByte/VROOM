@@ -5,7 +5,7 @@ import { tick } from 'svelte';
 import type { Expense, SplitExpenseGroup, Vehicle } from '#lib/types/index.ts';
 import type { ReceiptDraft } from '#lib/services/vlm-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
-import { settingsState } from '#lib/stores/settings-state.svelte.ts';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
 import {
 	ApiError,
 	NETWORK_FAILURE_MESSAGE,
@@ -920,7 +920,7 @@ describe('ExpenseForm edit mode', () => {
 	});
 
 	test('when the car list fails, a yen user keeps $37.50 as entered: Retry and an unchanged save send 37.5', async () => {
-		vi.spyOn(settingsState, 'current', 'get').mockReturnValue({
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
 			currencyUnit: 'JPY'
 		} as never);
 		const usdCar = { ...CAMRY, ownerCurrency: 'USD' } as Vehicle;
