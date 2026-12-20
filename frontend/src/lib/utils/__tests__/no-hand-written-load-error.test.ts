@@ -9,8 +9,8 @@ const SRC_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const SHARED_CARD = 'lib/components/common/LoadErrorCard.svelte';
 
 const INLINE_FIELD_ERRORS = [
-	'lib/components/expenses/form/ExpenseForm.svelte#1',
-	'lib/components/expenses/form/ExpenseForm.svelte#2'
+	'lib/components/expenses/form/expense-form/ExpenseDetailsSection.svelte#1',
+	'lib/components/expenses/form/expense-form/ExpenseVehicleNotices.svelte#1'
 ];
 
 const NOT_LOAD_ERRORS = [
