@@ -15,7 +15,12 @@ const TOLERATED = ['api/auth/lucia.ts'];
 
 const SQLITE_ADAPTER_IMPORT = /\bfrom\s+'(?:\.{1,2}\/)+(?:db\/)?async-sqlite'/;
 
-const ADAPTER_IMPORT_TOLERATED = ['api/auth/lucia.ts', 'app-context.ts', 'db/connection.ts'];
+const ADAPTER_IMPORT_TOLERATED = [
+  'api/auth/lucia.ts',
+  'app-context.ts',
+  'db/boot.ts',
+  'db/connection.ts',
+];
 
 function productionSources(dir: string = SRC_ROOT): string[] {
   const out: string[] = [];

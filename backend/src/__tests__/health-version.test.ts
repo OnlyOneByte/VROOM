@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import packageJson from '../../package.json';
-import * as connection from '../db/connection';
+import * as boot from '../db/boot';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../test-helpers/http-client';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -55,7 +55,7 @@ describe('GET /health checks the database', () => {
   }, SETUP_TIMEOUT_MS);
 
   test('a database that cannot answer makes /health 503, keeping the version', async () => {
-    const probe = spyOn(connection, 'checkDatabaseHealth').mockResolvedValue(false);
+    const probe = spyOn(boot, 'checkDatabaseHealth').mockResolvedValue(false);
     try {
       const res = await ctx.app.request('/health');
       expect(res.status).toBe(503);
