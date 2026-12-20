@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq, inArray } from 'drizzle-orm';
-import { repos } from '../../../app-context';
+import { appContext, repos } from '../../../app-context';
+import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import type { AppHandle } from '../../../db/handle';
 import { reminders, vehicles } from '../../../db/schema';
 import {
@@ -12,6 +13,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import type { ClaimExpectation } from '../claim-expectation';
+import { addOdometerReading, seedMileageReminder } from './_helpers';
 
 let ctx: TestApp;
 
@@ -113,5 +115,83 @@ describe('reminder trigger period claim', () => {
     }
     expect(claims.seen.length).toBe(1);
     expect(await bookedFor(reminderId)).toBe(0);
+  });
+});
+
+describe('other reminder claim paths', () => {
+  test.if(ACTIVE_DIALECT === 'pg')(
+    'a notification reminder that changed owners before its one-statement booking books nothing',
+    async () => {
+      await ctx.sql.run(
+        "INSERT INTO users (id, email, display_name) VALUES ('u2', 'u2@example.com', 'U2')"
+      );
+      const car = await seedVehicle(ctx);
+      const res = await ctx.authed('POST', '/api/v1/reminders', {
+        name: 'Parking permit',
+        type: 'notification',
+        frequency: 'monthly',
+        startDate: '2024-01-15T00:00:00.000Z',
+        vehicleIds: [car],
+      });
+      const body = await json<DataEnvelope<{ reminder: { id: string } }>>(res);
+      expect(res.status, JSON.stringify(body)).toBe(201);
+      const reminderId = body.data.reminder.id;
+      const repo = repos().reminders;
+      const original = repo.claimAndNotify.bind(repo);
+      let calls = 0;
+      const spy = spyOn(repo, 'claimAndNotify').mockImplementation(async (...args) => {
+        calls += 1;
+        await appContext()
+          .asyncDb.update(reminders)
+          .set({ userId: 'u2' })
+          .where(eq(reminders.id, reminderId));
+        return original(...args);
+      });
+      try {
+        expect((await ctx.authed('POST', '/api/v1/reminders/trigger')).status).toBe(200);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(calls).toBeGreaterThan(0);
+      const row = (await ctx.sql.get(
+        'SELECT COUNT(*) AS n FROM reminder_notifications WHERE reminder_id = ?',
+        [reminderId]
+      )) as { n: number };
+      expect(Number(row.n)).toBe(0);
+    }
+  );
+
+  test('a mileage expense reminder whose split setting changed before its recheck books nothing', async () => {
+    const a = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const b = await seedVehicle(ctx, { make: 'Mazda', model: '3', year: 2022 });
+    await seedMileageReminder(ctx, 'rem-split', a, 10000);
+    await appContext()
+      .asyncDb.update(reminders)
+      .set({
+        type: 'expense',
+        expenseAmount: 8000,
+        expenseCategory: 'maintenance',
+        expenseSplitConfig: { method: 'even', vehicleIds: [a] },
+      })
+      .where(eq(reminders.id, 'rem-split'));
+    const repo = repos().reminders;
+    const original = repo.stillDueAt.bind(repo);
+    let calls = 0;
+    const spy = spyOn(repo, 'stillDueAt').mockImplementation(async (...args) => {
+      calls += 1;
+      await appContext()
+        .asyncDb.update(reminders)
+        .set({ expenseSplitConfig: { method: 'even', vehicleIds: [a, b] } })
+        .where(eq(reminders.id, 'rem-split'));
+      return original(...args);
+    });
+    try {
+      await addOdometerReading(ctx, a, 10200);
+      expect(await trigger()).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(calls).toBeGreaterThan(0);
+    expect(await bookedFor('rem-split')).toBe(0);
   });
 });

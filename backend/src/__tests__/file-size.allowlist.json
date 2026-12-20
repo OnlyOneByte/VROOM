@@ -14,7 +14,7 @@
   "backend/src/api/expenses/routes.ts": 1361,
   "backend/src/api/insurance/repository.ts": 662,
   "backend/src/api/insurance/routes.ts": 570,
-  "backend/src/api/photos/photo-service.ts": 571,
+  "backend/src/api/photos/photo-service.ts": 567,
   "backend/src/api/providers/domains/storage/registry.ts": 562,
   "backend/src/api/providers/routes.ts": 694,
   "backend/src/api/providers/services/google-sheets-service.ts": 799,
