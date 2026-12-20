@@ -548,7 +548,7 @@ class RestoreService {
   }
 
   private async withoutHandedOverCars(
-    tx: AsyncHandle,
+    tx: AppHandle,
     userId: string,
     data: ParsedBackupData,
     found: HandedOverCar[]
