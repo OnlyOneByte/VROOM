@@ -513,12 +513,9 @@ class BackupService {
   }
 
   createBackup(userId: string): Promise<BackupData> {
-    if (dbCapabilities().oneStatement) {
-      return this.readBackupInOneStatement(appContext().asyncDb, userId);
-    }
-    return appContext().asyncDb.transaction((tx) => this.readBackup(tx, userId), {
-      mode: 'read',
-    });
+    const db = appContext().asyncDb;
+    if (dbCapabilities().oneStatement) return this.readBackupInOneStatement(db, userId);
+    return db.transaction((tx) => this.readBackup(tx, userId), { mode: 'read' });
   }
 
   private async readBackupInOneStatement(db: AppHandle, userId: string): Promise<BackupData> {
