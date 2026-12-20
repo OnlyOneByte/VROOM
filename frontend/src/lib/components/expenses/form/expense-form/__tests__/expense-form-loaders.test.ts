@@ -36,8 +36,9 @@ const {
 	loadVehicle,
 	loadVehicleContext,
 	loadVehicles,
-	OFFLINE_EXPENSE_MESSAGE
+	offlineExpenseMessage
 } = await import('../expense-form-loaders');
+const OFFLINE_EXPENSE_MESSAGE = offlineExpenseMessage();
 const { offlineChangeQueue, onlineStatus } = await import('#lib/stores/offline.svelte.ts');
 const { rememberSeenExpenses } = await import('#lib/utils/sync/queued-changes.ts');
 

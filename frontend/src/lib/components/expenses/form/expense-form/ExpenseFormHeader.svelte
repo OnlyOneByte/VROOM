@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import type { Snippet } from 'svelte';
 	import { ArrowLeft, ChevronLeft } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -20,7 +21,7 @@
 		subtitle,
 		quick = false,
 		edit = false,
-		backLabel = 'Back',
+		backLabel,
 		actions
 	}: Props = $props();
 </script>
@@ -39,19 +40,25 @@
 	<div class="space-y-1" data-testid="expense-edit-header">
 		<button
 			type="button"
-			aria-label={backLabel === 'Back' ? undefined : `Back to ${backLabel}`}
+			aria-label={backLabel ? m.expf_back_to({ label: backLabel }) : undefined}
 			onclick={onBack}
 			class="-ml-1 inline-flex min-h-11 items-center gap-1 rounded-[var(--r-sm)] px-1 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 		>
 			<ChevronLeft class="size-4" aria-hidden="true" />
-			{backLabel}
+			{backLabel ?? m.expf_back()}
 		</button>
 		<PageHeader {title} description={subtitle} {actions} />
 	</div>
 {:else}
 	<PageHeader {title} description={subtitle}>
 		{#snippet back()}
-			<Button variant="ghost" size="icon-lg" aria-label="Go back" onclick={onBack} class="shrink-0">
+			<Button
+				variant="ghost"
+				size="icon-lg"
+				aria-label={m.expf_go_back()}
+				onclick={onBack}
+				class="shrink-0"
+			>
 				<ArrowLeft class="size-5" />
 			</Button>
 		{/snippet}

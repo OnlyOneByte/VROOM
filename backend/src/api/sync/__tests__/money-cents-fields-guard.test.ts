@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { getTableColumns } from 'drizzle-orm';
 import { expenses } from '../../../db/schema';
 import * as sqliteSchema from '../../../db/sqlite/schema';
-import { coerceRow, MONEY_CENTS_FIELDS, upgradeBackupTables } from '../backup';
+import { coerceRow, upgradeBackupTables } from '../backup';
+import { MONEY_CENTS_FIELDS } from '../money-rescale';
 
 const EXPECTED_MONEY_FIELDS = new Set<string>([
   'purchasePrice',

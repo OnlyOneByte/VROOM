@@ -8,20 +8,18 @@ import { gotoDynamic } from '#lib/utils/navigation.ts';
 import { toOfflineExpense } from '../offline-expense';
 import { buildExpenseData } from './expense-payload';
 import type { ExpenseFormState } from './expense-form-state.svelte';
+import { m } from '#lib/paraglide/messages.js';
 
-export const REQUEUE_FAILED_MESSAGE =
-	"Couldn't update this entry on this device. Check your device's free storage and try again.";
+export const requeueFailedMessage = (): string => m.expf_requeue_failed();
 
-export const REQUEUE_NOT_PARKED_MESSAGE =
-	"This entry started syncing or was removed while you were editing, so your changes weren't saved. Check it in the expenses list.";
+export const requeueNotParkedMessage = (): string => m.expf_requeue_not_parked();
 
-export const REQUEUE_PHOTOS_UNREADABLE_MESSAGE =
-	"This entry's photos couldn't be loaded, so it can't move to another vehicle or date yet. Keep its vehicle and date, or try again later.";
+export const requeuePhotosUnreadableMessage = (): string => m.expf_requeue_photos_unreadable();
 
-const REQUEUE_REFUSALS: Record<Exclude<ReplaceParkedResult, 'saved'>, string> = {
-	'not-parked': REQUEUE_NOT_PARKED_MESSAGE,
-	'photos-unreadable': REQUEUE_PHOTOS_UNREADABLE_MESSAGE,
-	failed: REQUEUE_FAILED_MESSAGE
+const REQUEUE_REFUSALS: Record<Exclude<ReplaceParkedResult, 'saved'>, () => string> = {
+	'not-parked': requeueNotParkedMessage,
+	'photos-unreadable': requeuePhotosUnreadableMessage,
+	failed: requeueFailedMessage
 };
 
 export async function saveQueuedExpense(state: ExpenseFormState): Promise<void> {
@@ -49,15 +47,13 @@ export async function saveQueuedExpense(state: ExpenseFormState): Promise<void> 
 			state.queuedPhotosUnreadable ? null : [...state.pendingFiles]
 		);
 		if (result !== 'saved') {
-			state.submitError = REQUEUE_REFUSALS[result];
+			state.submitError = REQUEUE_REFUSALS[result]();
 			appStore.addNotification({ type: 'error', message: state.submitError });
 			return;
 		}
 		appStore.addNotification({
 			type: 'success',
-			message: onlineStatus.current
-				? 'Entry updated. Syncing it now.'
-				: "Entry updated. It will sync when you're back online."
+			message: onlineStatus.current ? m.expf_requeue_syncing() : m.expf_requeue_offline()
 		});
 		if (onlineStatus.current) {
 			await withSyncManager(manager =>

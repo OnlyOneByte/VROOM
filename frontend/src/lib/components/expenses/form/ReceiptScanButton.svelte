@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { ScanText, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
@@ -20,7 +21,7 @@
 	let disclosureLoaded = $state(false);
 	const disclosure = lazyChunk(
 		() => import('./ReceiptScanDisclosure.svelte'),
-		"Couldn't open receipt scanning"
+		m.expf_scan_open_failed()
 	);
 	const prefetchDisclosure = () => {
 		if (!readFlag(DISCLOSURE_KEY)) void disclosure.promise;
@@ -63,19 +64,17 @@
 			onDraft(draft, file);
 		} catch (err) {
 			if (err instanceof ApiError && err.code === 'NO_PROVIDER') {
-				errorMessage =
-					'No receipt-scanning provider is set up yet. Add one in Settings → AI helpers.';
+				errorMessage = m.expf_scan_no_provider();
 			} else if (
 				err instanceof ApiError &&
 				err.code !== 'API_ERROR' &&
 				[413, 422, 429, 502, 503].includes(err.statusCode ?? 0)
 			) {
-				errorMessage = `${err.message} Or fill it in manually.`;
+				errorMessage = m.expf_scan_or_manual({ reason: err.message });
 			} else if (err instanceof ApiError && err.statusCode === 502) {
-				errorMessage =
-					"Couldn't reach the AI provider. Check the key and model, or fill it in manually.";
+				errorMessage = m.expf_scan_unreachable();
 			} else {
-				errorMessage = `Couldn't read the receipt. ${userFacingErrorMessage(err)} Or fill it in manually.`;
+				errorMessage = m.expf_scan_failed({ reason: userFacingErrorMessage(err) });
 			}
 		} finally {
 			isScanning = false;
@@ -110,10 +109,12 @@
 	>
 		{#if isScanning}
 			<LoaderCircle class="h-4 w-4 animate-spin" />
-			<span>Reading<span class="max-sm:sr-only">&nbsp;receipt</span>…</span>
+			<span>
+				{m.expf_scan_reading()}<span class="max-sm:sr-only">&nbsp;{m.expf_scan_object()}</span>…
+			</span>
 		{:else}
 			<ScanText class="h-4 w-4" />
-			<span>Scan<span class="max-sm:sr-only">&nbsp;receipt</span></span>
+			<span>{m.expf_scan()}<span class="max-sm:sr-only">&nbsp;{m.expf_scan_object()}</span></span>
 		{/if}
 	</Button>
 
@@ -129,7 +130,7 @@
 					class="inline-flex min-h-10 items-center self-start text-xs underline hover:text-foreground sm:min-h-0"
 					onclick={retry}
 				>
-					Try again
+					{m.expf_try_again()}
 				</button>
 			{/if}
 		</div>

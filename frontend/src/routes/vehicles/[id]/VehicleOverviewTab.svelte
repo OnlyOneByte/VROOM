@@ -224,7 +224,7 @@
 					date: new Date(expense.date),
 					description: expense.description,
 					location: expense.location,
-					...(sync && { syncNote: pendingSyncNote(sync) })
+					...(sync && { syncNote: pendingSyncNote(sync), syncFailed: sync.status === 'failed' })
 				};
 			})
 	);

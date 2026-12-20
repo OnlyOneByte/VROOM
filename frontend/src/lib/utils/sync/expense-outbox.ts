@@ -197,8 +197,7 @@ function roundToMinorUnit(amount: number, currency?: string): number {
 	return fromMinor(toMinor(amount, currency), currency);
 }
 
-export const INCOMPLETE_FUEL_REASON =
-	'Fuel expenses require volume/charge and mileage data. Please edit the expense and add the missing information.';
+export { INCOMPLETE_FUEL_REASON } from './incomplete-fuel.ts';
 
 let queueOwner: string | null = null;
 let outboxOwner: string | null = null;
