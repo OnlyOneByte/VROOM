@@ -467,7 +467,8 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     id: string,
     expectedCurrentDueDate: Date,
     nextDueDate: Date,
-    lastTriggeredAt: Date
+    lastTriggeredAt: Date,
+    cars: readonly string[] = []
   ): Promise<Reminder | null> {
     const [claimed] = await tx
       .update(reminders)
@@ -476,7 +477,8 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         and(
           eq(reminders.id, id),
           eq(reminders.nextDueDate, expectedCurrentDueDate),
-          eq(reminders.isActive, true)
+          eq(reminders.isActive, true),
+          ownsCars(cars, reminders.userId)
         )
       )
       .returning();
@@ -652,7 +654,12 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     });
   }
 
-  async stillDueAt(id: string, userId: string, dueOdometer: number): Promise<boolean> {
+  async stillDueAt(
+    id: string,
+    userId: string,
+    dueOdometer: number,
+    cars: readonly string[] = []
+  ): Promise<boolean> {
     const rows = await this.db
       .update(reminders)
       .set({ updatedAt: sql`${reminders.updatedAt}` })
@@ -661,7 +668,8 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
           eq(reminders.id, id),
           eq(reminders.userId, userId),
           eq(reminders.nextDueOdometer, dueOdometer),
-          eq(reminders.isActive, true)
+          eq(reminders.isActive, true),
+          ownsCars(cars, userId)
         )
       )
       .returning({ id: reminders.id });

@@ -1359,9 +1359,9 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         if (!firstOld) {
           throw new NotFoundError('Split expense');
         }
-        if (Number(rows[0]?.owned) !== 1) throw carChangedHands();
         const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
         assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
+        if (Number(rows[0]?.owned) !== 1) throw carChangedHands();
 
         const totalAmount =
           data.splitConfig.method === 'absolute'

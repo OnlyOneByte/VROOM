@@ -272,6 +272,19 @@ async function archivedAmong(vehicleIds: string[]): Promise<ReadonlySet<string>>
   return new Set(rows.map((row) => row.id));
 }
 
+function splitBookingCars(
+  reminder: Reminder,
+  vehicleIds: string[],
+  archived: ReadonlySet<string>
+): string[] {
+  const splitConfig = reminder.expenseSplitConfig as SplitConfig | null;
+  if (reminder.type !== 'expense' || !splitConfig || vehicleIds.length === 0) return [];
+  return expenseSplitService
+    .computeAllocations(splitConfig, reminder.expenseAmount ?? 0)
+    .map((allocation) => allocation.vehicleId)
+    .filter((id) => !archived.has(id));
+}
+
 async function createExpenseFromReminder(
   tx: AsyncHandle,
   { reminder, vehicleIds }: ReminderWithVehicles,
@@ -403,7 +416,14 @@ async function processExpensePeriod(
 ): Promise<{ created: Expense[]; advancedDue: Date } | null> {
   const advancedDue = advanceReminderDueDate(reminder, nextDue, timeZone);
   return appContext().asyncDb.transaction(async (tx) => {
-    const claimed = await repos().reminders.claimPeriod(tx, reminder.id, nextDue, advancedDue, now);
+    const claimed = await repos().reminders.claimPeriod(
+      tx,
+      reminder.id,
+      nextDue,
+      advancedDue,
+      now,
+      splitBookingCars(reminder, vehicleIds, archived)
+    );
     if (!claimed) return null;
     await rearmMileageAfterDate(reminder, vehicleIds);
     return {
@@ -815,7 +835,8 @@ class ReminderTriggerService {
     const dueOdometer = reminder.nextDueOdometer;
     const none = { created: null, booked: [], members: [] as string[] };
     const { created, booked, members } = await appContext().asyncDb.transaction(async (tx) => {
-      if (!(await repos().reminders.stillDueAt(reminder.id, reminder.userId, dueOdometer))) {
+      const cars = splitBookingCars(reminder, vehicleIds, new Set());
+      if (!(await repos().reminders.stillDueAt(reminder.id, reminder.userId, dueOdometer, cars))) {
         return none;
       }
       const claimed = await repos().reminders.createMileageNotification(

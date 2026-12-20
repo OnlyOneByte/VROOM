@@ -78,7 +78,10 @@ export function ownsCar(vehicleId: SQLWrapper | string, ownerId: SQLWrapper | st
   return sql`exists (select 1 from ${vehicles} where ${vehicles.id} = ${vehicleId} and ${vehicles.userId} = ${ownerId}${rowLock('share')})`;
 }
 
-export function ownsCars(vehicleIds: readonly string[], ownerId: string): SQL | undefined {
+export function ownsCars(
+  vehicleIds: readonly string[],
+  ownerId: SQLWrapper | string
+): SQL | undefined {
   return and(...[...new Set(vehicleIds)].sort().map((car) => ownsCar(car, ownerId)));
 }
 

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
 import { eq, type SQL, sql } from 'drizzle-orm';
 import { ExpenseRepository } from '../../api/expenses/repository';
+import { expenseSplitService } from '../../api/expenses/split-service';
 import { InsurancePolicyRepository } from '../../api/insurance/repository';
 import { OdometerRepository } from '../../api/odometer/repository';
 import { PhotoRepository } from '../../api/photos/photo-repository';
@@ -732,6 +733,50 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
               userId
             ),
           sql`update expenses set updated_at = updated_at where group_id = ${groupId}`
+        );
+        expect(statuses).toEqual(['fulfilled', 'fulfilled']);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a reminder period that books a split expense and a hand-over of the car do not deadlock',
+      async () => {
+        await first.update(vehicles).set({ userId }).where(eq(vehicles.id, vehicleId));
+        await first
+          .insert(users)
+          .values({ id: 'lock-pause', email: 'lock-pause@vroom.test', displayName: 'Pause' })
+          .onConflictDoNothing();
+        const [reminder] = await first.insert(reminders).values(reminderRow()).returning();
+        if (!reminder) throw new Error('seed failed');
+        await first.insert(reminderVehicles).values({ reminderId: reminder.id, vehicleId });
+        const book = () =>
+          first.transaction(async (tx) => {
+            const claimed = await new ReminderRepository(first).claimPeriod(
+              tx,
+              reminder.id,
+              reminder.nextDueDate as Date,
+              new Date(Date.now() + 2 * 864e6),
+              new Date(),
+              [vehicleId]
+            );
+            await rawAll(tx, sql`select 1 from users where id = 'lock-pause' for update`);
+            if (!claimed) return;
+            await expenseSplitService.createSiblings(tx, {
+              groupId: `lock-booked-${reminder.id}`,
+              userId,
+              splitMethod: 'even',
+              groupTotal: 100,
+              allocations: [{ vehicleId, amount: 100 }],
+              category: 'maintenance',
+              date: new Date(),
+              sourceType: 'reminder',
+              sourceId: reminder.id,
+            });
+          });
+        const statuses = await editThenHandOver(
+          sql`select 1 from users where id = 'lock-pause' for update`,
+          book
         );
         expect(statuses).toEqual(['fulfilled', 'fulfilled']);
       },

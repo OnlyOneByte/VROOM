@@ -614,7 +614,13 @@ export class InsurancePolicyRepository {
           .set(setFields)
           .where(and(eq(insuranceTerms.id, termId), covered))
           .returning({ id: insuranceTerms.id });
-        if (saved.length === 0) throw carChangedHands();
+        if (saved.length === 0) {
+          const [still] = await tx
+            .select({ id: insuranceTerms.id })
+            .from(insuranceTerms)
+            .where(eq(insuranceTerms.id, termId));
+          throw still ? carChangedHands() : new NotFoundError('Term');
+        }
 
         if (vehicleCoverage) {
           await tx.delete(insuranceTermVehicles).where(eq(insuranceTermVehicles.termId, termId));
