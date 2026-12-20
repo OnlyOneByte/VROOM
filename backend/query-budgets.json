@@ -29,6 +29,8 @@
     "GET /api/v1/insurance": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/insurance/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "POST /api/v1/insurance/:id/coverages/confirm": { "sqlite": 3, "postgres": 3, "detached": 3 },
+    "PUT /api/v1/insurance/:id/terms/:termId/details": { "sqlite": 9, "postgres": 3, "detached": 3 },
+    "PUT /api/v1/insurance/:id/details": { "sqlite": 7, "postgres": 3, "detached": 3 },
     "GET /api/v1/insurance/vehicles/:vehicleId/policies": {
       "sqlite": 3,
       "postgres": 3,
