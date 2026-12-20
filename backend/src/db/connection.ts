@@ -12,7 +12,7 @@ import { bunSqlConnection, type PgConnection } from './async-postgres';
 import { openAsyncDatabase } from './async-sqlite';
 import type { UPKEEP_QUERIES } from './dialect';
 import { ACTIVE_DIALECT } from './dialect/active';
-import { databaseTarget } from './dialect/registry';
+import { DATABASES, databaseTarget } from './dialect/registry';
 import * as schema from './sqlite/schema';
 
 export { type DatabaseTarget, databaseTarget, describeDatabase } from './dialect/registry';
@@ -123,8 +123,12 @@ export function upkeep(kind: keyof typeof UPKEEP_QUERIES): unknown {
   return openAsyncDatabase(getDb().$client).upkeep(kind);
 }
 
+export function walCheckpoints(): boolean {
+  return DATABASES[ACTIVE_DIALECT].capabilities.walCheckpoint;
+}
+
 function checkpointPossible(): boolean {
-  return ACTIVE_DIALECT === 'sqlite' && !getDb().$client.inTransaction;
+  return walCheckpoints() && !getDb().$client.inTransaction;
 }
 
 export function checkpointWAL(): void {
@@ -164,7 +168,7 @@ export function forceCheckpointWAL(): void {
 }
 
 export function startWalCheckpoints(intervalMs: number): (() => void) | null {
-  if (!CONFIG.database.appCheckpoints || ACTIVE_DIALECT !== 'sqlite') return null;
+  if (!CONFIG.database.appCheckpoints || !walCheckpoints()) return null;
   forceCheckpointWAL();
   const timer = setInterval(checkpointWAL, intervalMs);
   return () => {
