@@ -1,8 +1,8 @@
 import { createId } from '@paralleldrive/cuid2';
 import { aliasedTable, and, eq, type SQL, sql } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppHandle } from '../../db/handle';
 import {
   type LockTarget,
   lockAll,
@@ -82,7 +82,7 @@ function ownerRoles(car: SQL, from: SQL, to: SQL): SQL {
   return sql`(select r.id from roles r where r.owner_user_id = ${from} and not r.built_in and r.id in (select ra.role_id from role_assignments ra where ra.scope_id = ${car} and ra.user_id <> ${to}))`;
 }
 
-async function loadAcceptance(db: AsyncHandle, transferId: string, userId: string) {
+async function loadAcceptance(db: AppHandle, transferId: string, userId: string) {
   const fromUser = aliasedTable(users, 'from_user');
   const [car, from, to] = [offer('vehicle_id'), offer('from_user_id'), offer('to_user_id')];
   const [row] = await db
@@ -349,13 +349,13 @@ function moveLocks(
 }
 
 export function lockForMove(
-  tx: AsyncHandle,
+  tx: AppHandle,
   m: Pick<Move, 'vehicleId' | 'from' | 'to'> & { transfer: Pick<VehicleTransfer, 'id'> }
 ): Promise<void> {
   return lockAll(tx, moveLocks(m));
 }
 
-async function runMove(db: AsyncHandle, m: Move): Promise<PhotoRef[]> {
+async function runMove(db: AppHandle, m: Move): Promise<PhotoRef[]> {
   const refs = m.doomed ? leavingRefs(m.doomed) : sql`null`;
   if (ACTIVE_DIALECT === 'pg') {
     const moved = sql`exists (select 1 from moved)`;
@@ -389,7 +389,7 @@ export interface AcceptancePlan {
 }
 
 export async function planAcceptance(
-  db: AsyncHandle,
+  db: AppHandle,
   transferId: string,
   userId: string,
   rules: HandOverRules = handOverRules()
@@ -423,7 +423,7 @@ export async function planAcceptance(
 }
 
 export async function completeAcceptance(
-  db: AsyncHandle,
+  db: AppHandle,
   plan: AcceptancePlan,
   personName: string
 ): Promise<AcceptedTransfer> {
@@ -448,7 +448,7 @@ export async function completeAcceptance(
 }
 
 export async function acceptTransfer(
-  db: AsyncHandle,
+  db: AppHandle,
   transferId: string,
   userId: string,
   personName: string

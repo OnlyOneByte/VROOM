@@ -60,6 +60,15 @@ describe('async transactions over bun:sqlite', () => {
     expect(live.sent).toEqual([]);
   });
 
+  test('a transaction mode other than read or write is refused before anything is sent', async () => {
+    const { db } = setup();
+    const { result, live } = await traceStatements(() =>
+      db.transaction(async () => 'ran', { mode: 'exclusive' } as never).catch((e: unknown) => e)
+    );
+    expect(result).toBeInstanceOf(UnsupportedTransactionOptionError);
+    expect(live.sent).toEqual([]);
+  });
+
   test('writes on both sides of an await commit together', async () => {
     const { db, transaction } = setup();
     await transaction(async (tx) => {

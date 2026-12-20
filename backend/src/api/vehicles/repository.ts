@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, ne, type SQL, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertionOrder, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppDb } from '../../db/handle';
 import type {
   NewVehicle,
   PhotoRef,
@@ -47,7 +47,7 @@ function jsonList<T>(value: unknown): T[] {
 }
 
 export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     super(db, vehicles);
   }
 

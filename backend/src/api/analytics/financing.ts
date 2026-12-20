@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { insertionOrder } from '../../db/dialect';
+import type { AppDb } from '../../db/handle';
 import {
   expenses,
   type InsurancePolicy,
@@ -172,7 +172,7 @@ export interface FinancingLookups {
 
 export class FinancingAnalytics {
   constructor(
-    private readonly db: AsyncAppDatabase,
+    private readonly db: AppDb,
     private readonly lookups: FinancingLookups
   ) {}
 

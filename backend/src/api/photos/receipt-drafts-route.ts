@@ -2,7 +2,7 @@ import { and, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import type { UserProvider } from '../../db/schema';
 import { userProviders } from '../../db/schema';
 import { AppError, ValidationError } from '../../errors';
@@ -41,10 +41,7 @@ const routes = new Hono();
 
 routes.use('*', requireAuth);
 
-async function findPhotosProvider(
-  db: AsyncAppDatabase,
-  userId: string
-): Promise<UserProvider | null> {
+async function findPhotosProvider(db: AppDb, userId: string): Promise<UserProvider | null> {
   const rows = await db
     .select()
     .from(userProviders)

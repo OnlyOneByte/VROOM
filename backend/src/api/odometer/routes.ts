@@ -1,7 +1,7 @@
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repos } from '../../app-context';
-import type { AsyncHandle } from '../../db/async-sqlite';
+import type { AppHandle } from '../../db/handle';
 import type { OdometerEntry } from '../../db/schema';
 import { ConflictError, NotFoundError, OdometerChangedError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
@@ -101,7 +101,7 @@ function replayFor(entry: OdometerEntry, vehicleId: string): OdometerEntry {
 }
 
 function inOrder(check: OdometerCheck | null) {
-  return (tx: AsyncHandle) => assertOdometerInOrder(tx, check);
+  return (tx: AppHandle) => assertOdometerInOrder(tx, check);
 }
 
 const fromEntry: ResourceOf = async (c) => {

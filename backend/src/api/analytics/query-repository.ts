@@ -1,5 +1,4 @@
 import { and, eq, inArray, type SQL, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import {
   jsonArrayIsEmpty,
   jsonArraySome,
@@ -8,6 +7,7 @@ import {
   sqlFalse,
   typedParam,
 } from '../../db/dialect';
+import type { AppDb } from '../../db/handle';
 import { userPreferences, vehicles } from '../../db/schema';
 import { ELECTRIC_FUEL_TYPES, EXPENSE_CATEGORIES, type ExpenseCategory } from '../../db/types';
 import { DatabaseError, ValidationError } from '../../errors';
@@ -672,9 +672,9 @@ function itemsWhere(
 }
 
 export class AnalyticsQueryRepository {
-  private db: AsyncAppDatabase;
+  private db: AppDb;
 
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     this.db = db;
   }
 
