@@ -166,7 +166,10 @@ Two alternatives were rejected:
 
 On Postgres the same `transaction(async (tx) => …)` signature runs through
 `src/db/async-postgres.ts`, so call sites are the same on both databases. Each backend process
-reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 4, from 1 to 64) at startup:
+reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 1, from 1 to 64) at startup.
+The default keeps one transaction at a time per process. Values above 1 are experimental until
+the transactions that read a row and then write it by id are guarded against overlap (#3354).
+With more than one connection:
 
 - A transaction or a `pipeline` claims a free connection for its whole life. Its statements,
   savepoints and any query on the plain handle from inside its callback run there, so they see its
@@ -182,9 +185,9 @@ reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 4, from 1 t
   so the query budgets hold for any pool size.
 
 Each connection is a Postgres backend, so the instances times the pool size must stay under the
-server's `max_connections`. A long transaction (an import, a currency change, a restore) now holds
-one connection, not the whole process. To serve more at once, run more instances or raise the pool
-size, and keep transactions short. `src/db/__tests__/async-postgres-pool.test.ts` covers the
+server's `max_connections`. With a pool above 1, a long transaction (an import, a currency
+change, a restore) holds one connection, not the whole process. To serve more at once, run more
+instances (or, once #3354 lands, raise the pool size), and keep transactions short. `src/db/__tests__/async-postgres-pool.test.ts` covers the
 routing, and `src/db/__tests__/postgres-pool-server.test.ts` proves it against a real server
 (`bun run test:postgres-locks` with `POSTGRES_LOCK_TEST_URL` set).
 

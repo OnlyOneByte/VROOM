@@ -206,10 +206,10 @@ describe('the Postgres connection pool', () => {
 });
 
 describe('DATABASE_POOL_SIZE', () => {
-  test('defaults to a small pool when unset or blank', () => {
-    expect(DEFAULT_DATABASE_POOL_SIZE).toBe(4);
-    expect(parseDatabasePoolSize(undefined)).toBe(4);
-    expect(parseDatabasePoolSize('  ')).toBe(4);
+  test('defaults to one connection when unset or blank', () => {
+    expect(DEFAULT_DATABASE_POOL_SIZE).toBe(1);
+    expect(parseDatabasePoolSize(undefined)).toBe(1);
+    expect(parseDatabasePoolSize('  ')).toBe(1);
   });
 
   test('accepts a whole number from 1 to 64', () => {
