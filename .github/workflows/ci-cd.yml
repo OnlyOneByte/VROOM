@@ -137,7 +137,7 @@ jobs:
         run: bun run test:postgres
       - name: Run the backend suites that already pass on Postgres
         run: bun run test:postgres-suites
-      - name: Run the two-connection row-lock test on a Postgres server
+      - name: Run the row-lock and connection-pool tests on a Postgres server
         env:
           POSTGRES_LOCK_TEST_URL: postgres://vroom:ci-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/vroom
         run: bun run test:postgres-locks

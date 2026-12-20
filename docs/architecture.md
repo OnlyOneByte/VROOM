@@ -165,8 +165,31 @@ Two alternatives were rejected:
   bottleneck.
 
 On Postgres the same `transaction(async (tx) => …)` signature runs through
-`src/db/async-postgres.ts` on one reserved Bun.sql connection, so call sites are the same on
-both databases.
+`src/db/async-postgres.ts`, so call sites are the same on both databases. Each backend process
+reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 1, from 1 to 64) at startup.
+The default keeps one transaction at a time per process. Values above 1 are experimental until
+the transactions that read a row and then write it by id are guarded against overlap (#3354).
+With more than one connection:
+
+- A transaction or a `pipeline` claims a free connection for its whole life. Its statements,
+  savepoints and any query on the plain handle from inside its callback run there, so they see its
+  uncommitted rows. When every connection is claimed, the next transaction waits for one to end,
+  and one that waited a second or more logs a warning with the wait and the pool size.
+- A query outside any transaction, including one run through `outsideTransaction(fn)`, runs on a
+  connection no transaction holds. It doesn't wait for open transactions and never sees their
+  uncommitted rows. With `DATABASE_POOL_SIZE=1` it waits for the open transaction, as on SQLite.
+- Transactions that must not overlap take a lock on the server: the row locks in
+  `src/db/row-locks.ts`, or `writerLock` for an advisory lock. Those work across connections and
+  across backend processes alike.
+- The pool changes which connection a statement uses, not how many statements a request sends,
+  so the query budgets hold for any pool size.
+
+Each connection is a Postgres backend, so the instances times the pool size must stay under the
+server's `max_connections`. With a pool above 1, a long transaction (an import, a currency
+change, a restore) holds one connection, not the whole process. To serve more at once, run more
+instances (or, once #3354 lands, raise the pool size), and keep transactions short. `src/db/__tests__/async-postgres-pool.test.ts` covers the
+routing, and `src/db/__tests__/postgres-pool-server.test.ts` proves it against a real server
+(`bun run test:postgres-locks` with `POSTGRES_LOCK_TEST_URL` set).
 
 **One database handle.** All app code queries through the async session,
 `appContext().asyncDb`, directly or through a repository, and every transaction runs on it.
