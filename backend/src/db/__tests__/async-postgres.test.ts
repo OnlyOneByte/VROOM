@@ -235,6 +235,16 @@ describe('the async Postgres session', () => {
     expect(live.sent).toEqual([]);
   });
 
+  test('a transaction mode other than read or write is refused before anything is sent', async () => {
+    const { result, live } = await traceStatements(() =>
+      session
+        .transaction(async () => 'ran', { mode: 'serializable' } as never)
+        .catch((e: unknown) => e)
+    );
+    expect(result).toBeInstanceOf(UnsupportedTransactionOptionError);
+    expect(live.sent).toEqual([]);
+  });
+
   test('a boolean column round-trips through the session', async () => {
     await db.insert(roles).values({ id: 'r1', scope: 'server', name: 'R', builtIn: false });
     const [row] = await db.select({ builtIn: roles.builtIn }).from(roles).where(eq(roles.id, 'r1'));

@@ -1,5 +1,6 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { offlineChangeQueue } from '#lib/stores/offline.svelte.ts';
+import { m } from '#lib/paraglide/messages.js';
 import { applyExpenseChanges } from '#lib/utils/expense-changes.ts';
 import type {
 	ExpenseChanges,
@@ -75,12 +76,12 @@ export function queuedChangeStates(expenses: readonly Expense[]): [string, Pendi
 	return expenses.flatMap((expense): [string, PendingRowState][] => {
 		const change = queuedChangeFor(expense.id);
 		if (change?.kind === 'delete' && change.needsAttention) {
-			const error = change.attentionReason ?? 'Needs attention';
+			const error = change.attentionReason ?? m.exp_needs_attention();
 			return [[expense.id, { status: 'failed', kind: 'delete', error, changeId: change.id }]];
 		}
 		if (change?.kind !== 'update') return [];
 		const error = change.needsAttention
-			? (change.attentionReason ?? 'Needs attention')
+			? (change.attentionReason ?? m.exp_needs_attention())
 			: change.lastError;
 		const state: PendingRowState = error
 			? { status: 'failed', kind: 'edit', error, changeId: change.id }

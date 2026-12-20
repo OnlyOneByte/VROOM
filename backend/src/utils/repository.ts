@@ -1,11 +1,11 @@
 import type { Column, Table } from 'drizzle-orm';
 import { eq } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../db/async-sqlite';
+import type { AppDb } from '../db/handle';
 import { NotFoundError } from '../errors';
 
 export abstract class BaseRepository<T, TNew extends Record<string, unknown>> {
   constructor(
-    protected db: AsyncAppDatabase,
+    protected db: AppDb,
     protected table: Table & { id: Column }
   ) {}
 

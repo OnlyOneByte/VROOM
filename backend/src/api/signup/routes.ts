@@ -3,8 +3,8 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle } from '../../db/handle';
 import { type serverInvites, users } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
@@ -63,7 +63,7 @@ function inviteView(invite: typeof serverInvites.$inferSelect, now: Date) {
   };
 }
 
-async function pendingUser(tx: AsyncHandle, id: string) {
+async function pendingUser(tx: AppHandle, id: string) {
   const user = await tx
     .select({ id: users.id, email: users.email })
     .from(users)

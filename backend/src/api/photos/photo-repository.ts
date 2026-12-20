@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, notExists, or, type SQL, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { aliasedColumns, countNum, decodeAliased, insertSelect, sumNum } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppDb } from '../../db/handle';
 import { lockTargets, writeUnderLocks } from '../../db/row-locks';
 import {
   expenses,
@@ -33,7 +33,7 @@ const PHOTO_CAR: Record<string, (entityId: string) => SQL> = {
 };
 
 export class PhotoRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async findByUser(userId: string): Promise<Photo[]> {
     return this.db

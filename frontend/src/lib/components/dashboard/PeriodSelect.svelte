@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { onMount } from 'svelte';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { PERIOD_OPTIONS, isValidPeriod, type TimePeriod } from '#lib/constants/time-periods.ts';
@@ -34,7 +35,7 @@
 	<Select.Trigger
 		bind:ref={trigger}
 		class="h-10 gap-1.5 rounded-full px-3.5"
-		aria-label="Period: {PERIOD_PHRASES[period].chip}"
+		aria-label={m.dash_period_label({ period: PERIOD_PHRASES[period].chip })}
 		{disabled}
 	>
 		{PERIOD_PHRASES[period].chip}

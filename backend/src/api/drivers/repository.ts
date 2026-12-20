@@ -1,9 +1,9 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, count, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, nullColumns, rawAll, typedParam } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
+import type { AppDb, AppHandle } from '../../db/handle';
 import {
   users,
   type VehicleDriver,
@@ -32,7 +32,7 @@ export interface DriverView {
   archived: boolean;
 }
 
-async function memberName(tx: AsyncHandle, userId: string): Promise<string> {
+async function memberName(tx: AppHandle, userId: string): Promise<string> {
   const row = await tx
     .select({ name: users.displayName })
     .from(users)
@@ -45,7 +45,7 @@ function colorAfter(used: number): string {
   return DRIVER_COLORS[used % DRIVER_COLORS.length] ?? 'chart-1';
 }
 
-async function nextColor(db: AsyncHandle, vehicleId: string): Promise<string> {
+async function nextColor(db: AppHandle, vehicleId: string): Promise<string> {
   const [row] = await db
     .select({ used: count() })
     .from(vehicleDrivers)
@@ -53,7 +53,7 @@ async function nextColor(db: AsyncHandle, vehicleId: string): Promise<string> {
   return colorAfter(row?.used ?? 0);
 }
 
-export async function carShareEnabled(tx: AsyncHandle, vehicleId: string): Promise<boolean> {
+export async function carShareEnabled(tx: AppHandle, vehicleId: string): Promise<boolean> {
   const row = await tx
     .select({ enabled: vehicles.carShareEnabled })
     .from(vehicles)
@@ -62,7 +62,7 @@ export async function carShareEnabled(tx: AsyncHandle, vehicleId: string): Promi
   return row?.enabled ?? false;
 }
 
-export async function listDrivers(db: AsyncAppDatabase, vehicleId: string): Promise<DriverView[]> {
+export async function listDrivers(db: AppDb, vehicleId: string): Promise<DriverView[]> {
   const rows = await db
     .select({ driver: vehicleDrivers, displayName: users.displayName })
     .from(vehicleDrivers)
@@ -80,7 +80,7 @@ export async function listDrivers(db: AsyncAppDatabase, vehicleId: string): Prom
 }
 
 export async function findDriver(
-  db: AsyncAppDatabase,
+  db: AppDb,
   vehicleId: string,
   driverId: string
 ): Promise<VehicleDriver | null> {
@@ -93,7 +93,7 @@ export async function findDriver(
 }
 
 export async function ownDriverId(
-  db: AsyncAppDatabase,
+  db: AppDb,
   vehicleId: string,
   userId: string
 ): Promise<string | null> {
@@ -112,7 +112,7 @@ export async function ownDriverId(
 }
 
 export async function ensureMemberDriver(
-  tx: AsyncHandle,
+  tx: AppHandle,
   vehicleId: string,
   userId: string
 ): Promise<void> {
@@ -138,7 +138,7 @@ export async function ensureMemberDriver(
 }
 
 async function ensureMemberDrivers(
-  tx: AsyncHandle,
+  tx: AppHandle,
   vehicleId: string,
   userIds: readonly string[]
 ): Promise<void> {
@@ -180,7 +180,7 @@ async function ensureMemberDrivers(
 }
 
 export async function setCarShare(
-  asyncDb: AsyncAppDatabase,
+  asyncDb: AppDb,
   vehicleId: string,
   enabled: boolean
 ): Promise<void> {
@@ -240,7 +240,7 @@ function driverView(driver: VehicleDriver, displayName: string | null): DriverVi
 }
 
 export async function enableCarShareInTwoStatements(
-  db: AsyncAppDatabase,
+  db: AppDb,
   vehicleId: string
 ): Promise<DriverView[] | null> {
   if (ACTIVE_DIALECT !== 'pg') return null;
@@ -305,7 +305,7 @@ export async function enableCarShareInTwoStatements(
 }
 
 export async function addGuestDriver(
-  db: AsyncAppDatabase,
+  db: AppDb,
   vehicleId: string,
   input: { name: string; color?: string },
   createdBy: string
@@ -320,7 +320,7 @@ export async function addGuestDriver(
 }
 
 export async function updateDriver(
-  db: AsyncAppDatabase,
+  db: AppDb,
   driverId: string,
   changes: { name?: string; color?: string; archivedAt?: Date | null }
 ): Promise<void> {

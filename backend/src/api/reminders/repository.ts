@@ -14,7 +14,6 @@ import {
   sql,
 } from 'drizzle-orm';
 import { CONFIG } from '../../config';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import {
   aliasedColumns,
   decodeAliased,
@@ -25,6 +24,7 @@ import {
   typedParam,
 } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppDb, AppHandle } from '../../db/handle';
 import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type {
   NewReminder,
@@ -107,11 +107,11 @@ function logCreateFailure(error: unknown): void {
 }
 
 export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     super(db, reminders);
   }
 
-  private async getVehicleIds(handle: AsyncHandle, reminderId: string): Promise<string[]> {
+  private async getVehicleIds(handle: AppHandle, reminderId: string): Promise<string[]> {
     const rows = await handle
       .select({ vehicleId: reminderVehicles.vehicleId })
       .from(reminderVehicles)
@@ -120,7 +120,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   }
 
   private async insertVehicleJunctions(
-    tx: AsyncHandle,
+    tx: AppHandle,
     link: { reminderId: string; ownerId: string },
     vehicleIds: string[]
   ): Promise<void> {
@@ -463,7 +463,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   }
 
   async claimPeriod(
-    tx: AsyncHandle,
+    tx: AppHandle,
     id: string,
     expectedCurrentDueDate: Date,
     nextDueDate: Date,
@@ -551,7 +551,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     id: string,
     userId: string,
     expected?: Date,
-    beforeDelete?: (tx: AsyncHandle) => Promise<unknown>
+    beforeDelete?: (tx: AppHandle) => Promise<unknown>
   ): Promise<void> {
     await this.db.transaction(async (tx) => {
       await beforeDelete?.(tx);
@@ -574,7 +574,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   private async throwChangedOrGone(
     id: string,
     userId: string,
-    db: AsyncHandle = this.db
+    db: AppHandle = this.db
   ): Promise<never> {
     const [now] = await db
       .select({ updatedAt: reminders.updatedAt })
@@ -588,7 +588,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     id: string,
     userId: string,
     expected: Date | undefined,
-    db: AsyncHandle
+    db: AppHandle
   ): Promise<never> {
     const [now] = await db
       .select({ updatedAt: reminders.updatedAt })

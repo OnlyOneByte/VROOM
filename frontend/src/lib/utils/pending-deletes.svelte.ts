@@ -7,7 +7,7 @@ import {
 	userFacingErrorMessage
 } from '#lib/utils/error-handling.ts';
 import {
-	REFRESH_AFTER_DELETE_FAILED,
+	refreshAfterDeleteFailed,
 	deleteExpenseRecord
 } from '#lib/components/expenses/expenses-table/expense-table-actions.ts';
 import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
@@ -116,7 +116,7 @@ async function send(key: string): Promise<void> {
 	try {
 		await entry.onDeleted?.();
 	} catch {
-		appStore.addNotification({ type: 'warning', message: REFRESH_AFTER_DELETE_FAILED });
+		appStore.addNotification({ type: 'warning', message: refreshAfterDeleteFailed() });
 	}
 }
 
