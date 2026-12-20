@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { tick } from 'svelte';
 	import { focusFirstProblem, focusInView, focusLeftOn } from '#lib/utils/focus.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -97,7 +98,7 @@
 	const showsPayer = $derived(!form.isSplit && !form.isLoading && !!form.formData.vehicleId);
 	const dateLabel = $derived(
 		form.formData.date === toDateInputValue(new Date())
-			? 'Today'
+			? m.expf_today()
 			: form.formData.date
 				? formatDate(dateOnlyToISO(form.formData.date))
 				: undefined
@@ -144,7 +145,7 @@
 	function handleReceiptDraft(draft: ReceiptDraft, image: File) {
 		applyReceiptDraft(form, draft, image);
 		detailsOpen = true;
-		appStore.showSuccess('Receipt scanned — review the details and save.');
+		appStore.showSuccess(m.expf_receipt_scanned());
 	}
 </script>
 
@@ -154,7 +155,7 @@
 			<ExpensePhotoSection entityType="expense" entityId={form.originalExpense.id} />
 		{:catch}
 			<p class="text-sm text-destructive" role="alert" data-testid="photo-section-load-error">
-				Couldn't load photos. Check your connection and reload.
+				{m.expf_edit_photos_failed()}
 			</p>
 		{/await}
 	{/if}
@@ -195,10 +196,10 @@
 		variant="ghost"
 		class="h-10 shrink-0 rounded-full px-3"
 		onclick={() => form.handleSplitToggle(true)}
-		aria-label="Split cost across vehicles"
+		aria-label={m.expf_split_label()}
 	>
 		<Split class="h-4 w-4" aria-hidden="true" />
-		Split
+		{m.expf_split_button()}
 	</Button>
 {/snippet}
 
@@ -206,7 +207,7 @@
 	<DatePicker
 		id="date"
 		bind:value={() => form.formData.date, form.setDate}
-		placeholder="Select date"
+		placeholder={m.expf_select_date()}
 		label={dateLabel}
 		disabled={form.isGroupEditMode}
 		class={className}
@@ -219,7 +220,7 @@
 	{#if showsPayer}
 		<DriverChip
 			id="expense-paid-by"
-			label="Paid by"
+			label={m.expf_paid_by()}
 			vehicleId={form.formData.vehicleId}
 			bind:value={form.paidByDriverId}
 			sharing={showsDriverChip(form.vehicles.find(v => v.id === form.formData.vehicleId)) ?? false}
@@ -272,7 +273,7 @@
 			data-testid="read-only-note"
 		>
 			<Info class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-			You can see this expense, but not edit it.
+			{m.expf_read_only()}
 		</p>
 	{/if}
 	<fieldset
@@ -300,7 +301,7 @@
 				<LoadErrorCard
 					compact
 					data-testid="split-picker-load-error"
-					title="Couldn't load the vehicle picker"
+					title={m.expf_vehicle_picker_failed()}
 					message={splitPicker.message}
 					onRetry={splitPicker.retry}
 				/>
@@ -311,7 +312,7 @@
 			<div class="grid gap-x-3 gap-y-5 sm:grid-cols-2" data-testid="expense-edit-grid">
 				{@render amountField()}
 				<div class="min-w-0 space-y-2">
-					<Label for="date">Date *</Label>
+					<Label for="date">{m.expf_date_required()}</Label>
 					{@render dateField('w-full')}
 				</div>
 				<fieldset disabled={form.isGroupEditMode} class="contents">
@@ -333,7 +334,7 @@
 					{#if !form.isSplit}
 						{@render vehicleField(false)}
 					{/if}
-					<Label for="date" class="sr-only">Date *</Label>
+					<Label for="date" class="sr-only">{m.expf_date_required()}</Label>
 					{@render dateField('h-10 w-auto rounded-full px-3.5')}
 					{@render driverChip()}
 				</div>
@@ -375,7 +376,7 @@
 				/>
 			{:catch}
 				<p class="text-sm text-destructive" role="alert" data-testid="split-breakdown-load-error">
-					Couldn't load the split breakdown. Check your connection and reload.
+					{m.expf_split_breakdown_failed()}
 				</p>
 			{/await}
 		{/if}
@@ -401,7 +402,9 @@
 			{#if form.isFinancingPayment}
 				<div class="flex items-center gap-3 rounded-lg border bg-muted/50 p-4">
 					<CreditCard class="h-4 w-4 text-chart-3" />
-					<span class="text-sm font-medium leading-none text-foreground"> Financing payment </span>
+					<span class="text-sm font-medium leading-none text-foreground">
+						{m.expf_financing_payment()}
+					</span>
 				</div>
 			{/if}
 

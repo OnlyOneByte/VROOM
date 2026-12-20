@@ -27,6 +27,7 @@ import {
 } from './db/schema';
 import SHARED_LIMITS from './shared-limits.json';
 import type { Environment } from './types';
+import { parseDatabasePoolSize, wholeNumberSetting } from './whole-number-setting';
 
 const COMMUNITY_STATS_MIN_GROUP_FLOOR = 20;
 const COMMUNITY_STATS_MIN_GROUP_DEFAULT = 30;
@@ -90,20 +91,6 @@ export const oidcProviderIdsSchema = z
       })
   );
 
-function wholeNumberSetting(
-  name: string,
-  raw: string | undefined,
-  fallback: number,
-  [min, max]: [number, number]
-): number {
-  if (raw === undefined || raw.trim() === '') return fallback;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new Error(`${name} must be a whole number from ${min} to ${max}`);
-  }
-  return value;
-}
-
 export function parseSchedulerInterval(raw: string | undefined): number {
   return wholeNumberSetting('REMINDER_SCHEDULER_INTERVAL_MINUTES', raw, 60, [0, 60]);
 }
@@ -166,6 +153,7 @@ const envSchema = z.object({
   HOST: z.string().default('127.0.0.1'),
   DATABASE_URL: z.string().default('./data/vroom.db'),
   WAL_CHECKPOINTS: z.enum(['on', 'off']).default('on'),
+  DATABASE_POOL_SIZE: z.string().optional().transform(parseDatabasePoolSize),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z.string().default('http://localhost:3001/api/v1/auth/callback/google'),
@@ -415,6 +403,7 @@ export const CONFIG = {
     checkpointIntervalDev: 5 * 60 * 1000,
     checkpointIntervalProd: 15 * 60 * 1000,
     queryTimeout: 30_000,
+    poolSize: env.DATABASE_POOL_SIZE,
   },
   auth: {
     googleClientId: env.GOOGLE_CLIENT_ID,

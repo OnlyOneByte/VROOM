@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { COMMON_EXPENSE_TAGS } from '#lib/types/index.ts';
@@ -85,7 +86,7 @@
 </script>
 
 <div class="space-y-2" onfocusout={handleFocusOut}>
-	<Label for="tags">Tags (optional)</Label>
+	<Label for="tags">{m.expf_tags_optional()}</Label>
 	<div
 		data-slot="tag-box"
 		class="min-h-11.5 rounded-[var(--r-md)] bg-surface px-3.5 py-1.5 text-base transition-[color,box-shadow,border-color] focus-within:ring-[3px] has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-50 md:text-sm {touched &&
@@ -103,7 +104,7 @@
 						type="button"
 						onclick={() => removeTag(tag)}
 						class="relative hover:text-primary after:absolute after:-inset-3.5 after:content-[''] disabled:hidden rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-foreground"
-						aria-label="Remove {tag} tag"
+						aria-label={m.expf_remove_tag({ tag })}
 					>
 						<svg class="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
 							<path
@@ -126,7 +127,7 @@
 				}}
 				onkeydown={handleKeydown}
 				onfocus={() => (showSuggestions = true)}
-				placeholder={tags.length === 0 ? 'Add tags (e.g., fuel, maintenance)' : ''}
+				placeholder={tags.length === 0 ? m.expf_tags_placeholder() : ''}
 				class="flex-1 min-w-[120px] outline-none bg-transparent"
 				role="combobox"
 				aria-autocomplete="list"
@@ -142,7 +143,7 @@
 		<div
 			id={listId}
 			role="listbox"
-			aria-label="Tag suggestions"
+			aria-label={m.exp_tag_suggestions()}
 			tabindex="-1"
 			class="border border-border rounded-lg shadow-lg bg-popover max-h-48 overflow-y-auto"
 		>
@@ -165,12 +166,12 @@
 
 	<p class="text-xs text-muted-foreground" data-testid="tag-hint">
 		<span class="pointer-coarse:hidden">
-			Press Enter to add a tag, or pick a suggestion with the arrow keys or a click.
+			{m.expf_tags_hint_keyboard()}
 		</span>
 		<span class="hidden pointer-coarse:inline">
-			Type a tag and tap return, or tap a suggestion.
+			{m.expf_tags_hint_touch()}
 		</span>
-		Maximum 10 tags.
+		{m.expf_tags_max()}
 	</p>
 
 	{#if touched && error}

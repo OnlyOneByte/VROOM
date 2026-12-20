@@ -45,7 +45,7 @@ export async function startPostgres(
   where: string,
   setup: SetupOptions = {}
 ): Promise<void> {
-  let connection: PgConnection;
+  let connection: PgConnection | PgConnection[];
   try {
     await start.migrate();
     connection = await start.connect();

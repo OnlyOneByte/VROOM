@@ -2,6 +2,7 @@ import { getVolumeUnitLabel, getChargeUnitLabel, isElectricFuelType } from '#lib
 import { formatNumber, minorUnitScale, toDateInputValue } from '#lib/utils/formatters.ts';
 import type { Vehicle, VolumeUnit, ChargeUnit } from '#lib/types/index.ts';
 import { EXPENSE_LIMITS } from '#lib/constants/limits.ts';
+import { m } from '#lib/paraglide/messages.js';
 
 const MINOR_UNIT_TOLERANCE = 1e-6;
 export const HISTORY_LIMIT = 100;
@@ -33,32 +34,31 @@ export function validateExpenseField(field: string, ctx: ValidationContext): str
 
 	switch (field) {
 		case 'vehicleId':
-			if (!value) return 'Please select a vehicle';
+			if (!value) return m.expf_v_select_vehicle();
 			break;
 
 		case 'category':
-			if (!value) return 'Please select a category';
+			if (!value) return m.expf_v_select_category();
 			break;
 
 		case 'amount': {
 			const amount = parseFloat(value as string);
-			if (!value || amount <= 0) return 'Amount must be greater than 0';
+			if (!value || amount <= 0) return m.expf_v_amount_positive();
 			if (amount > EXPENSE_LIMITS.MAX_AMOUNT) {
-				return `Amount must be ${formatNumber(EXPENSE_LIMITS.MAX_AMOUNT, 0)} or less`;
+				return m.expf_v_amount_max({ max: formatNumber(EXPENSE_LIMITS.MAX_AMOUNT, 0) });
 			}
 			if (!fitsMinorUnit(amount, ctx.currency ?? ctx.vehicle?.ownerCurrency)) {
 				const digits = Math.log10(minorUnitScale(ctx.currency ?? ctx.vehicle?.ownerCurrency));
-				return digits > 0
-					? `Amount can have at most ${digits} decimal places`
-					: 'Amount must be a whole number';
+				if (digits === 1) return m.expf_v_amount_decimals_one({ digits });
+				return digits > 0 ? m.expf_v_amount_decimals({ digits }) : m.expf_v_amount_whole();
 			}
 			break;
 		}
 		case 'date': {
-			if (!value) return 'Date is required';
+			if (!value) return m.expf_v_date_required();
 			// new Date('YYYY-MM-DD') parses as UTC, so compare calendar-day strings instead.
 			const todayStr = toDateInputValue(new Date());
-			if ((value as string) > todayStr) return 'Date cannot be in the future';
+			if ((value as string) > todayStr) return m.expf_v_date_future();
 			break;
 		}
 		case 'volume': {
@@ -68,8 +68,8 @@ export function validateExpenseField(field: string, ctx: ValidationContext): str
 			) {
 				const volume = parseFloat(value as string);
 				const unitLabel = getVolumeUnitLabel(ctx.volumeUnit);
-				if (!value || volume <= 0) return `${unitLabel} required for fuel expenses`;
-				if (volume > 1000) return `${unitLabel} seems too large`;
+				if (!value || volume <= 0) return m.expf_v_unit_required_fuel({ unit: unitLabel });
+				if (volume > 1000) return m.expf_v_unit_too_large({ unit: unitLabel });
 			}
 			break;
 		}
@@ -80,8 +80,8 @@ export function validateExpenseField(field: string, ctx: ValidationContext): str
 			) {
 				const charge = parseFloat(value as string);
 				const unitLabel = getChargeUnitLabel(ctx.chargeUnit);
-				if (!value || charge <= 0) return `${unitLabel} required for charging expenses`;
-				if (charge > 1000) return `${unitLabel} seems too large`;
+				if (!value || charge <= 0) return m.expf_v_unit_required_charge({ unit: unitLabel });
+				if (charge > 1000) return m.expf_v_unit_too_large({ unit: unitLabel });
 			}
 			break;
 		}
@@ -90,7 +90,7 @@ export function validateExpenseField(field: string, ctx: ValidationContext): str
 
 		case 'fuelType': {
 			if (value && (value as string).length > 50) {
-				return 'Fuel type must be 50 characters or less';
+				return m.expf_v_fuel_type_length();
 			}
 			break;
 		}
@@ -103,13 +103,11 @@ function validateMileage(value: string, ctx: ValidationContext): string | null {
 
 	const mileage = parseInt(value);
 	if (!hasMileageEntry(value) || mileage <= 0) {
-		return ctx.category === 'fuel'
-			? 'Mileage required for fuel expenses'
-			: 'Mileage must be greater than 0';
+		return ctx.category === 'fuel' ? m.expf_v_mileage_required_fuel() : m.expf_v_mileage_positive();
 	}
 
 	if (ctx.vehicle?.initialMileage && mileage < ctx.vehicle.initialMileage) {
-		return 'Mileage cannot be less than initial mileage';
+		return m.expf_v_mileage_below_initial();
 	}
 
 	const day: string = (ctx.formData['date'] as string) || toDateInputValue(new Date());
@@ -129,10 +127,10 @@ function validateMileage(value: string, ctx: ValidationContext): string | null {
 	const after = Math.min(...later.filter(r => r.day === laterDay).map(r => r.mileage));
 
 	if (mileage <= before) {
-		return `Mileage must be greater than ${formatNumber(before, 0)} (from earlier entry)`;
+		return m.expf_v_mileage_after_earlier({ reading: formatNumber(before, 0) });
 	}
 	if (mileage >= after) {
-		return `Mileage must be less than ${formatNumber(after, 0)} (from later entry)`;
+		return m.expf_v_mileage_before_later({ reading: formatNumber(after, 0) });
 	}
 
 	return null;

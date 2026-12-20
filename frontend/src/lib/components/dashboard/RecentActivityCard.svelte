@@ -8,7 +8,6 @@
 	import { formatCurrency, formatDateWith } from '#lib/utils/formatters.ts';
 	import { categoryLabels } from '#lib/utils/expense-helpers.ts';
 	import type { ExpenseCategory } from '#lib/types/index.ts';
-	import { pendingSyncNote } from '#lib/utils/sync/pending-rows.ts';
 
 	interface RecentExpense {
 		id: string;
@@ -19,6 +18,7 @@
 		location?: string | null;
 		vehicleName?: string;
 		syncNote?: string;
+		syncFailed?: boolean;
 		currency?: string | undefined;
 	}
 
@@ -81,8 +81,7 @@
 							</p>
 							{#if expense.syncNote}
 								<p
-									class="text-xs font-medium {expense.syncNote !==
-									pendingSyncNote({ status: 'saving' })
+									class="text-xs font-medium {expense.syncFailed
 										? 'text-destructive'
 										: 'text-muted-foreground'}"
 								>

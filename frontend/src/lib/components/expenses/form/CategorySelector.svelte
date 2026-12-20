@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { RadioGroup as RadioGroupPrimitive } from 'bits-ui';
 	import {
 		EXPENSE_CATEGORIES,
@@ -50,7 +51,7 @@
 {#if select}
 	{@const selected = categories.find(c => c.value === value)}
 	<div class="min-w-0 space-y-2">
-		<Label id="category-label" for="category">Category *</Label>
+		<Label id="category-label" for="category">{m.expf_category_required()}</Label>
 		<Select.Root
 			type="single"
 			{value}
@@ -65,7 +66,7 @@
 				aria-invalid={showError ? 'true' : undefined}
 				aria-describedby={showError ? 'category-error' : undefined}
 			>
-				<span class="truncate">{selected?.shortLabel ?? 'Select a category'}</span>
+				<span class="truncate">{selected?.shortLabel ?? m.expf_select_category()}</span>
 			</Select.Trigger>
 			<Select.Content>
 				{#each categories as category (category.value)}
@@ -86,7 +87,7 @@
 	</div>
 {:else}
 	<div class="space-y-2">
-		<Label id="category-label">Category *</Label>
+		<Label id="category-label">{m.expf_category_required()}</Label>
 		<RadioGroup
 			{value}
 			onValueChange={next => {
