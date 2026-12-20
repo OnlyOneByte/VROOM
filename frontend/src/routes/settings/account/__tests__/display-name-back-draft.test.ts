@@ -28,6 +28,7 @@ vi.mock('#lib/services/auth-api.ts', () => ({ authApi }));
 vi.mock('#lib/services/api-client.ts', () => ({
 	apiClient: { get: vi.fn() },
 	getApiBaseUrl: () => 'https://api.example/api/v1',
+	onSessionExpired: vi.fn(),
 	setReadCacheOwner: vi.fn()
 }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({
