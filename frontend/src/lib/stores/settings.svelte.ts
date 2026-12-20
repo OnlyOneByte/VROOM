@@ -10,9 +10,9 @@ import type {
 import { RESTORE_PART_BYTES, type RestorePhase, settingsApi } from '#lib/services/settings-api.ts';
 import { themeStore } from '#lib/stores/theme.svelte.ts';
 import { onSignOut } from '#lib/stores/sign-out-hooks.ts';
-import { settingsState } from '#lib/stores/settings-state.svelte.ts';
 import { triggerBlobDownload } from '#lib/utils/download.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+import { useSettingsCurrency } from '#lib/utils/formatters.ts';
 
 export const UPLOAD_DELETE_RETRY_MS = 5000;
 
@@ -23,6 +23,7 @@ const DEFAULT_UNIT_PREFERENCES: UnitPreferences = {
 };
 
 function createSettingsStore() {
+	let settings = $state<UserSettings | null>(null);
 	let isLoading = $state(false);
 	let error = $state<string | null>(null);
 	let restoreProviders = $state<RestoreProviderInfo[]>([]);
@@ -47,7 +48,7 @@ function createSettingsStore() {
 		try {
 			const loaded = await settingsApi.getSettings();
 			if (requestedFor !== account) return;
-			settingsState.current = loaded;
+			settings = loaded;
 			themeStore.reconcileServerTheme(loaded.themePreference);
 			isLoading = false;
 		} catch (err) {
@@ -59,8 +60,8 @@ function createSettingsStore() {
 	}
 
 	async function ensureLoaded(): Promise<UserSettings> {
-		if (!settingsState.current) await load();
-		if (settingsState.current) return settingsState.current;
+		if (!settings) await load();
+		if (settings) return settings;
 		throw loadFailure ?? new Error('Settings did not load');
 	}
 
@@ -159,10 +160,10 @@ function createSettingsStore() {
 
 	return {
 		get settings() {
-			return settingsState.current;
+			return settings;
 		},
 		get unitPreferences() {
-			return settingsState.current?.unitPreferences ?? DEFAULT_UNIT_PREFERENCES;
+			return settings?.unitPreferences ?? DEFAULT_UNIT_PREFERENCES;
 		},
 		get isLoading() {
 			return isLoading;
@@ -181,7 +182,7 @@ function createSettingsStore() {
 			try {
 				const saved = await settingsApi.updateSettings(updates);
 				if (requestedFor !== account) return saved;
-				settingsState.current = saved;
+				settings = saved;
 				isLoading = false;
 				return saved;
 			} catch (err) {
@@ -309,7 +310,7 @@ function createSettingsStore() {
 
 		reset() {
 			account++;
-			settingsState.current = null;
+			settings = null;
 			isLoading = false;
 			error = null;
 			restoreProviders = [];
@@ -325,3 +326,4 @@ function createSettingsStore() {
 export const settingsStore = createSettingsStore();
 
 onSignOut(() => settingsStore.reset());
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);

@@ -2,23 +2,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { VehicleFinancing } from '#lib/types/index.ts';
 import { calculateExtraPaymentImpact } from '#lib/utils/financing-calculations.ts';
-import { formatCurrency } from '#lib/utils/formatters.ts';
+import { useSettingsCurrency, formatCurrency } from '#lib/utils/formatters.ts';
 import { makeLoan } from './financing-fixtures';
 import { ApiError, UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 
 const store = vi.hoisted(() => ({ currencyUnit: 'USD' }));
-
-vi.mock('#lib/stores/settings-state.svelte.ts', async () => {
-	const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
-	return {
-		settingsState: {
-			get current() {
-				return settingsStore.settings;
-			}
-		}
-	};
-});
 
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
@@ -28,6 +17,8 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	}
 }));
 
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
+
 type Snapshot = { capture: () => string | null; restore: (typed: string | null) => void };
 const saved = vi.hoisted(() => ({ snapshot: null as unknown as Snapshot }));
 vi.mock('$app/navigation', async original => ({
@@ -36,6 +27,7 @@ vi.mock('$app/navigation', async original => ({
 }));
 
 import PaymentPlannerDialog from '../PaymentPlannerDialog.svelte';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
 
 const LOAN = makeLoan({
 	originalAmount: 20_000,

@@ -6,17 +6,6 @@ import { localNoon, makeEntry, makeLease, makeLoan } from './financing-fixtures'
 const store = vi.hoisted(() => ({ currencyUnit: 'USD' }));
 const nextDateOverride = vi.hoisted(() => ({ value: null as Date | null }));
 
-vi.mock('#lib/stores/settings-state.svelte.ts', async () => {
-	const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
-	return {
-		settingsState: {
-			get current() {
-				return settingsStore.settings;
-			}
-		}
-	};
-});
-
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
 		get settings() {
@@ -24,6 +13,8 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 		}
 	}
 }));
+
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
 
 vi.mock('#lib/utils/financing-calculations.ts', async importOriginal => {
 	const actual = await importOriginal<typeof import('#lib/utils/financing-calculations.ts')>();
@@ -35,6 +26,8 @@ vi.mock('#lib/utils/financing-calculations.ts', async importOriginal => {
 });
 
 import NextPaymentCard from '../NextPaymentCard.svelte';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { useSettingsCurrency } from '#lib/utils/formatters.ts';
 
 const NOW = new Date(2025, 5, 15, 12, 0, 0);
 

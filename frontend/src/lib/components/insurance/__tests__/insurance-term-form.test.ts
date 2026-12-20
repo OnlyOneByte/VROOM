@@ -7,26 +7,16 @@ import type {
 	UpdateTermRequest,
 	Vehicle
 } from '#lib/types/index.ts';
-import { dateOnlyToISO } from '#lib/utils/formatters.ts';
+import { useSettingsCurrency, dateOnlyToISO } from '#lib/utils/formatters.ts';
 import { VEHICLES, makePolicy, makeTerm, settle } from './insurance-fixtures.ts';
 import {
 	ApiError,
 	SERVER_FAILURE_MESSAGE,
 	UNEXPECTED_FAILURE_MESSAGE
 } from '#lib/utils/error-handling.ts';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
 
 const currency = vi.hoisted(() => ({ unit: 'USD' }));
-vi.mock('#lib/stores/settings-state.svelte.ts', async () => {
-	const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
-	return {
-		settingsState: {
-			get current() {
-				return settingsStore.settings;
-			}
-		}
-	};
-});
-
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
 		get settings() {
@@ -34,6 +24,8 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 		}
 	}
 }));
+
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
 
 const gotoDynamic = vi.fn<(url: string) => void>();
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: (url: string) => gotoDynamic(url) }));
