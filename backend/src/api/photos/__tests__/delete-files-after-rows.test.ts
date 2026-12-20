@@ -184,7 +184,7 @@ describe('deleting one photo', () => {
   }
 
   const failures = [
-    { step: 'the row delete', target: 'delete' as const },
+    { step: 'the row delete', target: 'deleteOwned' as const },
     { step: 'the new cover', target: 'setCoverPhoto' as const },
   ];
   for (const { step, target } of failures) {

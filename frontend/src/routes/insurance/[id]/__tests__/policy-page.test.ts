@@ -305,7 +305,7 @@ describe('coverage carried over from the old fields', () => {
 		confirmCarriedOver.mockResolvedValue(policy());
 		await mount();
 
-		const prompt = screen.getByRole('note');
+		const prompt = await screen.findByRole('note');
 		expect(prompt).toHaveTextContent('Check the coverage we carried over');
 		expect(prompt).toHaveTextContent('$500.00 deductible · up to $100,000.00');
 
@@ -320,7 +320,7 @@ describe('coverage carried over from the old fields', () => {
 		confirmCarriedOver.mockRejectedValue(new ApiError('Gateway timeout', 504));
 		await mount();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Looks right' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Looks right' }));
 		await settle();
 		expect(notifyError).toHaveBeenCalledWith(expect.any(ApiError), "Couldn't confirm the coverage");
 		expect(screen.getByRole('button', { name: 'Looks right' })).toBeEnabled();
@@ -338,7 +338,7 @@ describe('coverage carried over from the old fields', () => {
 		confirmCarriedOver.mockImplementation(() => new Promise(r => (answerConfirm = r)));
 		await mount();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Looks right' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Looks right' }));
 		fakePage.params = { id: 'p2' };
 		await settle();
 		answerConfirm(policy());
@@ -351,7 +351,7 @@ describe('coverage carried over from the old fields', () => {
 	test('Edit term opens the latest term and returns here', async () => {
 		getPolicy.mockResolvedValue(policy({ terms: [carriedOverTerm()] }));
 		await mount();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit term' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Edit term' }));
 		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t1/edit?returnTo=%2Finsurance%2Fp1');
 	});
 

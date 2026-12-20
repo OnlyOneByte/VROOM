@@ -2,7 +2,7 @@ import { and, count, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
 import { CONFIG } from '../../config';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { ACTIVE_DATABASE } from '../../db/dialect/active';
 import { userProviders } from '../../db/schema';
 import { requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
@@ -53,7 +53,7 @@ adminHealthRoutes.get('/health', authorize(serverResource), async (c) => {
     data: {
       version: CONFIG.version,
       uptimeSeconds: Math.floor((Date.now() - STARTED_AT) / 1000),
-      database: ACTIVE_DIALECT === 'pg' ? 'postgres' : 'sqlite',
+      database: ACTIVE_DATABASE.label.toLowerCase(),
       signIn: getEnabledProviders().map((provider) => ({
         id: provider.id,
         displayName: provider.displayName,

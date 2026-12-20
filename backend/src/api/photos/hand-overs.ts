@@ -22,6 +22,7 @@ interface Waiting {
   photo_id: string;
   user_id: string;
   entity_type: string;
+  entity_id: string;
   mime_type: string;
 }
 
@@ -56,19 +57,26 @@ function byAge(a: UserProvider, b: UserProvider): number {
 export async function queueHandOverCopies(limit: number): Promise<void> {
   const waiting = await rawAll<Waiting>(
     appContext().asyncDb,
-    sql`select r.photo_id, p.user_id, p.entity_type, p.mime_type, max(h.created_at) as handed_at
+    sql`select r.photo_id, p.user_id, p.entity_type, p.entity_id, p.mime_type, max(h.created_at) as handed_at
       from ${handedOver}
       where ${stillValid} and not ${copiedToOwner(sql``)}
         and exists (select 1 from user_providers ws where ws.user_id = p.user_id
           and ws.domain = 'storage' and ws.status <> 'disabled')
-      group by r.photo_id, p.user_id, p.entity_type, p.mime_type
+      group by r.photo_id, p.user_id, p.entity_type, p.entity_id, p.mime_type
       order by handed_at desc, r.photo_id limit ${limit}`
   );
   for (const photo of waiting) {
     const category = ENTITY_TO_CATEGORY[photo.entity_type];
     if (!category) continue;
+    const owned = {
+      id: photo.photo_id,
+      userId: photo.user_id,
+      entityType: photo.entity_type,
+      entityId: photo.entity_id,
+      mimeType: photo.mime_type,
+    };
     try {
-      await addPendingBackupRefs(photo.photo_id, photo.user_id, category, photo.mime_type);
+      await addPendingBackupRefs(owned, category);
     } catch (error) {
       if (!skippable(error)) throw error;
     }
@@ -79,7 +87,7 @@ export async function queueHandOverCopies(limit: number): Promise<void> {
     }
     const refs = await repos().photoRefs.findAllByPhotos([photo.photo_id]);
     if (refs.some((ref) => ref.providerId === providerId)) continue;
-    await repos().photoRefs.create({
+    await repos().photoRefs.createIfCarOwned(owned, {
       photoId: photo.photo_id,
       providerId,
       storageRef: '',

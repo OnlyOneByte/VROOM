@@ -1,8 +1,8 @@
 import { and, asc, eq, inArray, notExists, or, type SQL, sql } from 'drizzle-orm';
 import { aliasedColumns, countNum, decodeAliased, insertSelect, sumNum } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb } from '../../db/handle';
-import { lockTargets, writeUnderLocks } from '../../db/row-locks';
+import { carChangedHands, lockTargets, writeUnderLocks } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -31,6 +31,15 @@ const PHOTO_CAR: Record<string, (entityId: string) => SQL> = {
   odometer_entry: (entityId) =>
     sql`(select vehicle_id from odometer_entries where id = ${entityId})`,
 };
+
+export function photoCarGuard(entityType: string, entityId: string, ownerId: string) {
+  const car = PHOTO_CAR[entityType]?.(entityId);
+  if (!car) return null;
+  return {
+    locks: lockTargets('share', [sql`select 1 from ${vehicles} where ${vehicles.id} = ${car}`]),
+    owned: sql`not exists (select 1 from ${vehicles} where ${vehicles.id} = ${car} and ${vehicles.userId} <> ${ownerId})`,
+  };
+}
 
 export class PhotoRepository {
   constructor(private db: AppDb) {}
@@ -126,7 +135,7 @@ export class PhotoRepository {
 
   async create(data: NewPhoto): Promise<Photo> {
     const car = PHOTO_CAR[data.entityType]?.(data.entityId);
-    if (!car || ACTIVE_DIALECT !== 'pg') {
+    if (!car || !dbCapabilities().oneStatement) {
       const result = await this.db.insert(photos).values(data).returning();
       return result[0];
     }
@@ -174,6 +183,17 @@ export class PhotoRepository {
 
   async delete(photoId: string): Promise<void> {
     await this.db.delete(photos).where(eq(photos.id, photoId));
+  }
+
+  async deleteOwned(photo: Pick<Photo, 'id' | 'userId' | 'entityType' | 'entityId'>) {
+    const guard = photoCarGuard(photo.entityType, photo.entityId, photo.userId);
+    const mine = and(eq(photos.id, photo.id), eq(photos.userId, photo.userId));
+    const rows = await writeUnderLocks(
+      this.db,
+      guard?.locks ?? [],
+      sql`delete from ${photos} where ${and(mine, guard?.owned)} returning ${sql.identifier('id')}`
+    );
+    if (rows.length === 0 && (await this.findById(photo.id))) throw carChangedHands();
   }
 
   async deleteByIds(photoIds: string[]): Promise<void> {

@@ -5,6 +5,7 @@ import { ExpenseRepository } from '../../api/expenses/repository';
 import { expenseSplitService } from '../../api/expenses/split-service';
 import { InsurancePolicyRepository } from '../../api/insurance/repository';
 import { OdometerRepository } from '../../api/odometer/repository';
+import { PhotoRefRepository } from '../../api/photos/photo-ref-repository';
 import { PhotoRepository } from '../../api/photos/photo-repository';
 import { ReminderRepository } from '../../api/reminders/repository';
 import {
@@ -22,11 +23,13 @@ import type { AppDb } from '../handle';
 import { lockVehicles, vehicleLocks, writeUnderLocks } from '../row-locks';
 import {
   expenses,
+  photos,
   reminders,
   reminderVehicles,
   roleAssignments,
   shareNotifications,
   userPreferences,
+  userProviders,
   users,
   vehicleShares,
   vehicles,
@@ -423,6 +426,22 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return row;
     }
 
+    async function seededPhoto() {
+      const [row] = await first
+        .insert(photos)
+        .values({
+          userId,
+          entityType: 'vehicle',
+          entityId: vehicleId,
+          fileName: 'p.jpg',
+          mimeType: 'image/jpeg',
+          fileSize: 1,
+        })
+        .returning();
+      if (!row) throw new Error('seed failed');
+      return row;
+    }
+
     const reminderRow = () => ({
       userId,
       name: 'Oil',
@@ -568,6 +587,30 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           return policies.addTerm(policy.id, termOn(vehicleId), userId);
         },
       ],
+      ['a photo delete', async () => new PhotoRepository(first).deleteOwned(await seededPhoto())],
+      [
+        'an upload completion',
+        async () => {
+          const photo = await seededPhoto();
+          await first
+            .insert(userProviders)
+            .values({
+              id: 'lock-store',
+              userId,
+              domain: 'storage',
+              providerType: 's3',
+              displayName: 'Lock',
+              credentials: '{}',
+            })
+            .onConflictDoNothing();
+          return new PhotoRefRepository(first).createOnOwnedCar(photo, {
+            photoId: photo.id,
+            providerId: 'lock-store',
+            storageRef: 'lock.jpg',
+            status: 'active',
+          });
+        },
+      ],
     ];
 
     for (const [name, write] of refusedDuringHandOver) {
@@ -581,6 +624,38 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         TEST_TIMEOUT_MS
       );
     }
+
+    test(
+      'a queued photo ref that runs while the car changes owner is not written',
+      async () => {
+        let photoId = '';
+        await first
+          .insert(userProviders)
+          .values({
+            id: 'lock-store',
+            userId,
+            domain: 'storage',
+            providerType: 's3',
+            displayName: 'Lock',
+            credentials: '{}',
+          })
+          .onConflictDoNothing();
+        const outcome = await duringHandOver(async () => {
+          const photo = await seededPhoto();
+          photoId = photo.id;
+          return new PhotoRefRepository(first).createIfCarOwned(photo, {
+            photoId,
+            providerId: 'lock-store',
+            storageRef: '',
+            status: 'pending',
+          });
+        });
+        expect(outcome).toEqual({ status: 'fulfilled', value: false });
+        const refs = await rawAll(first, sql`select 1 from photo_refs where photo_id = ${photoId}`);
+        expect(refs).toEqual([]);
+      },
+      TEST_TIMEOUT_MS
+    );
 
     async function editThenHandOver(blocker: SQL, edit: () => Promise<unknown>, extra?: SQL) {
       let held: () => void = () => undefined;
@@ -758,7 +833,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
               reminder.nextDueDate as Date,
               new Date(Date.now() + 2 * 864e6),
               new Date(),
-              [vehicleId]
+              { ownerId: userId, cars: [vehicleId] }
             );
             await rawAll(tx, sql`select 1 from users where id = 'lock-pause' for update`);
             if (!claimed) return;
