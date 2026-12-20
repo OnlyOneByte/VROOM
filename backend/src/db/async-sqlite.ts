@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { drizzle, type SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
 import { UPKEEP_QUERIES } from './dialect';
-import { checkTransactionOptions, type TxMode } from './handle';
+import { checkTransactionOptions, insideAny, type TxMode } from './handle';
 import * as schema from './sqlite/schema';
 import { noteSent, noteStatement, tracedStatement } from './statement-count';
 
@@ -104,12 +104,6 @@ export class SyncQueryInAsyncTransactionError extends Error {
       'A synchronous query ran on this connection while an async transaction was open; move it to the async database'
     );
   }
-}
-
-export const insideAny = new AsyncLocalStorage<boolean>();
-
-export function inAsyncTransaction(): boolean {
-  return insideAny.getStore() === true;
 }
 
 const opened = new WeakMap<Database, ReturnType<typeof createAsyncDatabase>>();

@@ -5,7 +5,6 @@ import type { SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pg-proxy';
 import {
   type AsyncAppDatabase,
-  insideAny,
   lateQuery,
   OPENING,
   RawTransactionControlError,
@@ -13,7 +12,7 @@ import {
   TRANSACTION_CONTROL,
   TransactionRolledBackError,
 } from './async-sqlite';
-import { checkTransactionOptions, type TxMode } from './handle';
+import { checkTransactionOptions, insideAny, type TxMode } from './handle';
 import * as schema from './pg/schema';
 import { noteSent, noteSentTogether, noteStatement, tracedStatement } from './statement-count';
 

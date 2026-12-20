@@ -127,7 +127,7 @@ countRatchet({
     expect(one("const url = 'https://example.com'; json_each", 'json_each')).toBe(1);
     expect(productionSources().length).toBeGreaterThan(100);
     expect(productionSources().some((f) => f.startsWith(DIALECT_DIR))).toBe(false);
-    const dialect = countConstructs(readFileSync(join(DIALECT_DIR, 'index.ts'), 'utf-8'));
+    const dialect = countConstructs(readFileSync(join(DIALECT_DIR, 'sql.ts'), 'utf-8'));
     expect(dialect.get('json_each')).toBeGreaterThan(0);
   },
 });
