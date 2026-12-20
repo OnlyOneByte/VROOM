@@ -115,5 +115,34 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      "saving a role's permissions while the role is deleted: both finish",
+      async () => {
+        const created = await owner('POST', '/api/v1/roles', {
+          scope: 'vehicle',
+          name: 'Short lived',
+          permissions: ['vehicle.trip.write'],
+        });
+        expect(created.status).toBe(201);
+        const id = ((await created.json()) as { data: { id: string } }).data.id;
+        const statuses = await server.whileHolding(
+          'select 1 from role_permissions where role_id = ? for update',
+          [id],
+          [
+            () =>
+              owner('PUT', `/api/v1/roles/${id}/permissions`, {
+                permissions: ['vehicle.expense.write'],
+              }).then((r) => r.status),
+            () => owner('DELETE', `/api/v1/roles/${id}`).then((r) => r.status),
+          ],
+          150
+        );
+        expect(statuses).toEqual([200, 200]);
+        const left = await server.query('select id from roles where id = ?', [id]);
+        expect(left).toEqual([]);
+      },
+      TIMEOUT_MS
+    );
   }
 );

@@ -358,6 +358,7 @@ roleRoutes.patch(
 
 roleRoutes.delete('/:id', zValidator('param', commonSchemas.idParam), async (c) => {
   await inTransaction(async (tx) => {
+    await lockKey(tx, `role-permissions:${c.req.valid('param').id}`);
     const role = await roleFor(c, tx, c.req.valid('param').id, true);
     await writeAt(tx, role.scope, (write) => write.delete(roles).where(eq(roles.id, role.id)));
     await auditServerScope(tx, role.scope, {

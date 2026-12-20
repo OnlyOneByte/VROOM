@@ -1,8 +1,14 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
-import { lockRows } from '../../db/row-locks';
-import { permissionOverrides, type VehicleShare, vehicleShares } from '../../db/schema';
+import { lockAll, lockTargets } from '../../db/row-locks';
+import {
+  permissionOverrides,
+  users,
+  type VehicleShare,
+  vehicleShares,
+  vehicles,
+} from '../../db/schema';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../errors';
 import { FINANCIAL_READS, refuseOverManager, setShownFinancials } from '../../permissions/grants';
 import { isActiveShareStatus } from './repository';
@@ -16,9 +22,20 @@ interface FinancialsChange {
 
 const OWNER_SET = 'Only the owner can change what the owner set';
 
-export async function lockedShare(tx: AppHandle, id: string): Promise<VehicleShare> {
-  await lockRows(tx, 'no key update', [
-    sql`select 1 from ${vehicleShares} where ${eq(vehicleShares.id, id)}`,
+export async function lockedShare(
+  tx: AppHandle,
+  id: string,
+  actorId: string
+): Promise<VehicleShare> {
+  const thisShare = eq(vehicleShares.id, id);
+  const car = sql`select ${vehicleShares.vehicleId} from ${vehicleShares} where ${thisShare}`;
+  const member = sql`select ${vehicleShares.sharedWithId} from ${vehicleShares} where ${thisShare}`;
+  await lockAll(tx, [
+    ...lockTargets('key share', [
+      sql`select 1 from ${vehicles} where ${vehicles.id} in (${car})`,
+      sql`select 1 from ${users} where (${users.id} in (${member}) or ${eq(users.id, actorId)})`,
+    ]),
+    ...lockTargets('no key update', [sql`select 1 from ${vehicleShares} where ${thisShare}`]),
   ]);
   const share = await tx
     .select()

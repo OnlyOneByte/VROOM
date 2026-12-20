@@ -87,5 +87,25 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      'showing money while the car is deleted: both finish',
+      async () => {
+        const { id, vehicleId } = await acceptedShare();
+        const statuses = await server.whileHolding(
+          'select 1 from vehicle_shares where id = ? for update',
+          [id],
+          [
+            () =>
+              owner('PUT', `/api/v1/shares/${id}/financials`, { show: true }).then((r) => r.status),
+            () => owner('DELETE', `/api/v1/vehicles/${vehicleId}`).then((r) => r.status),
+          ],
+          150
+        );
+        expect(statuses).toEqual([200, 200]);
+        expect(await overridesOn(vehicleId)).toBe(0);
+      },
+      TIMEOUT_MS
+    );
   }
 );

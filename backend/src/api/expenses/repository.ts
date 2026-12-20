@@ -41,7 +41,7 @@ import {
   vehicleRow,
 } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import { expenses, photos, users, vehicles } from '../../db/schema';
+import { expenses, photos, userPreferences, users, vehicles } from '../../db/schema';
 import { ConflictError, DatabaseError, ExpenseChangedError, NotFoundError } from '../../errors';
 import { zonedCalendar } from '../../utils/analytics-charts';
 import { getPeriodStartDate } from '../../utils/calculations';
@@ -573,7 +573,9 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
       .where(this.groupOwnedBy(groupId, userId));
     const cars = [...new Set([...current.map((leg) => leg.vehicleId), ...addedCars])].sort();
     const legs = sql`select 1 from ${expenses} where ${this.groupOwnedBy(groupId, userId)}`;
+    const preferences = sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`;
     await lockAll(tx, [
+      ...lockTargets('key share', [preferences]),
       ...lockTargets(
         'share',
         cars.map((car) => sql`${vehicleRow(car)} and ${eq(vehicles.userId, userId)}`)

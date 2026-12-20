@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { appContext } from '../../../app-context';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import {
   openServerApp,
   SERVER_URL,
   type ServerApp,
 } from '../../../test-helpers/postgres-server-app';
+import { updatePreferencesWithCurrency } from '../../settings/repository';
 
 const TIMEOUT_MS = 30_000;
 
@@ -64,10 +66,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       async () => {
         const { groupId, legIds } = await split([cars[0] ?? '', cars[1] ?? '']);
         const body = { splitConfig: { method: 'even', vehicleIds: cars }, totalAmount: 30 };
-        await server.raceOn('expenses', legIds, [
+        const [deleted, edited] = await server.raceOn('expenses', legIds, [
           () => owner('DELETE', `/api/v1/expenses/split/${groupId}`).then((r) => r.status),
           () => owner('PUT', `/api/v1/expenses/split/${groupId}`, body).then((r) => r.status),
         ]);
+        expect(deleted).toBe(200);
+        expect([200, 404, 409]).toContain(edited);
         expect((await legsOf(groupId)).length).toBe(0);
       },
       TIMEOUT_MS
@@ -94,6 +98,44 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         );
         expect(statuses).toEqual([200, 200]);
         expect((await legsOf(groupId)).map((row) => row.vehicle_id)).toEqual([...cars].sort());
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'deleting a split while the currency changes: both finish',
+      async () => {
+        const pair: string[] = [];
+        for (const id of ['z-split-car', 'a-split-car']) {
+          await server.query(
+            "insert into vehicles (id, user_id, make, model, year) values (?, 'split-owner', 'Split', 'Pair', 2021)",
+            [id]
+          );
+          pair.push(id);
+        }
+        const { groupId } = await split(pair);
+        const settle = (work: Promise<unknown>) =>
+          work.then(
+            () => 'saved',
+            (error: unknown) => String(error)
+          );
+        const outcomes = await server.whileHolding(
+          'select 1 from vehicles where id = ? for update',
+          ['z-split-car'],
+          [
+            () =>
+              settle(
+                updatePreferencesWithCurrency(appContext().asyncDb, 'split-owner', {
+                  currencyUnit: 'JPY',
+                })
+              ),
+            () =>
+              owner('DELETE', `/api/v1/expenses/split/${groupId}`).then((r) => String(r.status)),
+          ],
+          150
+        );
+        expect(outcomes).toEqual(['saved', '200']);
+        expect((await legsOf(groupId)).length).toBe(0);
       },
       TIMEOUT_MS
     );

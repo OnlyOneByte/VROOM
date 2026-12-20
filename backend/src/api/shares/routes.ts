@@ -582,7 +582,7 @@ routes.put(
     const { id } = c.req.valid('param');
     const { show } = c.req.valid('json');
     await appContext().asyncDb.transaction(async (tx) => {
-      const share = await lockedShare(tx, id);
+      const share = await lockedShare(tx, id, user.id);
       if (share.level === 'co_owner') {
         throw new ValidationError('Co-owners always see loan and insurance details');
       }
