@@ -758,7 +758,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
               reminder.nextDueDate as Date,
               new Date(Date.now() + 2 * 864e6),
               new Date(),
-              [vehicleId]
+              { ownerId: userId, cars: [vehicleId] }
             );
             await rawAll(tx, sql`select 1 from users where id = 'lock-pause' for update`);
             if (!claimed) return;

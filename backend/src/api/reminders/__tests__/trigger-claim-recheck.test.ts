@@ -11,7 +11,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import type { ClaimExpectation } from '../repository';
+import type { ClaimExpectation } from '../claim-expectation';
 
 let ctx: TestApp;
 
