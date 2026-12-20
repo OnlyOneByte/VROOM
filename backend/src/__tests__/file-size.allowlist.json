@@ -18,7 +18,7 @@
   "backend/src/api/providers/domains/storage/registry.ts": 562,
   "backend/src/api/providers/routes.ts": 694,
   "backend/src/api/providers/services/google-sheets-service.ts": 799,
-  "backend/src/api/reminders/repository.ts": 685,
+  "backend/src/api/reminders/repository.ts": 657,
   "backend/src/api/reminders/routes.ts": 712,
   "backend/src/api/reminders/trigger-service.ts": 850,
   "backend/src/api/roles/routes.ts": 639,

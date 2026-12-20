@@ -103,7 +103,6 @@
   "backend/src/api/push/routes.ts: The server later POSTs to this URL; reject anything off the push-vendor allowlist.",
   "backend/src/api/reminders/reminder-cost.ts: Frequency rules mirror computeNextDueDate in trigger-service.ts; change both together.",
   "backend/src/api/reminders/repository.ts: Order by createdAt: a null dueDate (mileage notifications) sorts last under DESC.",
-  "backend/src/api/reminders/repository.ts: Split JSON is not FK-managed: the vehicle delete does not prune it, so this must be called explicitly.",
   "backend/src/api/reminders/repository.ts: Unscoped by user: callers must authorize against the returned vehicleIds.",
   "backend/src/api/reminders/routes.ts: Shared-vehicle odometer rows are owner-stamped, so reads must use ownerId, not the actor.",
   "backend/src/api/reminders/routes.ts: Static segments must be registered before /:id.",
