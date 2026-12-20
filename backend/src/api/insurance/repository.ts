@@ -1,8 +1,9 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { insertionOrder } from '../../db/dialect';
+import { insertionOrder, rawAll } from '../../db/dialect';
+import { rowLock } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -81,6 +82,14 @@ type InsurancePolicyWithVehicles = InsurancePolicy & PolicyCoverage;
 // Owner-scoped lookups keep writes safe even if a caller skips the route ownership check.
 function ownedPolicy(policyId: string, userId: string) {
   return and(eq(insurancePolicies.id, policyId), eq(insurancePolicies.userId, userId));
+}
+
+async function lockOwnedPolicy(tx: AsyncHandle, policyId: string, userId: string): Promise<void> {
+  const rows = await rawAll(
+    tx,
+    sql`select 1 as found from ${insurancePolicies} where ${ownedPolicy(policyId, userId)}${rowLock('no key update')}`
+  );
+  if (rows.length === 0) throw new NotFoundError('Insurance policy');
 }
 
 export class InsurancePolicyRepository {
@@ -425,15 +434,7 @@ export class InsurancePolicyRepository {
       const termId = createId();
       await this.db.transaction(async (tx) => {
         await requireVehiclesOwner(term.vehicleCoverage.vehicleIds, userId, tx);
-        const existing = await tx
-          .select()
-          .from(insurancePolicies)
-          .where(ownedPolicy(policyId, userId))
-          .limit(1);
-
-        if (existing.length === 0) {
-          throw new NotFoundError('Insurance policy');
-        }
+        await lockOwnedPolicy(tx, policyId, userId);
 
         await this.assertTermFits(tx, policyId, {
           startDate: term.startDate,
@@ -502,15 +503,7 @@ export class InsurancePolicyRepository {
         if (vehicleCoverage) {
           await requireVehiclesOwner(vehicleCoverage.vehicleIds, userId, tx);
         }
-        const existing = await tx
-          .select()
-          .from(insurancePolicies)
-          .where(ownedPolicy(policyId, userId))
-          .limit(1);
-
-        if (existing.length === 0) {
-          throw new NotFoundError('Insurance policy');
-        }
+        await lockOwnedPolicy(tx, policyId, userId);
 
         const termRows = await tx
           .select()

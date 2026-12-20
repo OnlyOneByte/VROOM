@@ -14,7 +14,8 @@ export interface ServerApp {
   raceOn<T>(
     table: string,
     ids: string | readonly string[],
-    runs: readonly (() => Promise<T>)[]
+    runs: readonly (() => Promise<T>)[],
+    staggerMs?: number
   ): Promise<T[]>;
   close(): Promise<void>;
 }
@@ -86,14 +87,19 @@ export async function openServerApp(): Promise<ServerApp> {
   async function raceOn<T>(
     table: string,
     ids: string | readonly string[],
-    runs: readonly (() => Promise<T>)[]
+    runs: readonly (() => Promise<T>)[],
+    staggerMs = 0
   ) {
     const holder = await side.reserve();
     await holder.unsafe('BEGIN');
     const held = [ids].flat();
     const slots = held.map((_, i) => `$${i + 1}`).join(', ');
     await holder.unsafe(`select 1 from "${table}" where id in (${slots}) for update`, held);
-    const results = runs.map((run) => run());
+    const results: Promise<T>[] = [];
+    for (const run of runs) {
+      results.push(run());
+      if (staggerMs > 0) await sleep(staggerMs);
+    }
     await sleep(LINE_UP_MS);
     await holder.unsafe('COMMIT');
     holder.release();

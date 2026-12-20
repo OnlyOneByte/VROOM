@@ -1,8 +1,9 @@
 import { and, eq, inArray, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { appContext } from '../app-context';
-import type { AsyncHandle } from '../db/async-sqlite';
-import { sqlFalse } from '../db/dialect';
+import { type AsyncHandle, inAsyncTransaction } from '../db/async-sqlite';
+import { rawAll, sqlFalse } from '../db/dialect';
+import { ACTIVE_DIALECT } from '../db/dialect/active';
 import { expenses, users, vehicleShares, vehicles } from '../db/schema';
 import { NotFoundError, ValidationError } from '../errors';
 import {
@@ -97,13 +98,17 @@ export async function requireVehiclesOwner(
 ): Promise<void> {
   const unique = [...new Set(vehicleIds)];
   if (unique.length === 0) return;
-  const rows = await db
-    .select({ id: vehicles.id, archivedAt: vehicles.archivedAt })
-    .from(vehicles)
-    .innerJoin(users, eq(users.id, vehicles.userId))
-    .where(
-      and(inArray(vehicles.id, unique), eq(vehicles.userId, userId), isNull(users.disabledAt))
-    );
+  const owned = and(
+    inArray(vehicles.id, unique),
+    eq(vehicles.userId, userId),
+    isNull(users.disabledAt)
+  );
+  const lock =
+    ACTIVE_DIALECT === 'pg' && inAsyncTransaction() ? sql` for no key update of ${vehicles}` : sql``;
+  const rows = await rawAll<{ id: string; archivedAt: unknown }>(
+    db,
+    sql`select ${vehicles.id} as id, ${vehicles.archivedAt} as "archivedAt" from ${vehicles} inner join ${users} on ${users.id} = ${vehicles.userId} where ${owned} order by ${vehicles.id}${lock}`
+  );
   if (rows.length !== unique.length) throw new NotFoundError('Vehicle');
   if (rows.some((row) => row.archivedAt != null)) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
 }
