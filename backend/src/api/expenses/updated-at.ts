@@ -2,7 +2,7 @@ import type { SQL } from 'drizzle-orm';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { expenses } from '../../db/schema';
 
-const UPDATED_AT_STEP_MS = 1000;
+export const UPDATED_AT_STEP_MS = 1000;
 
 export function latestOf(times: (Date | null)[]): Date | null {
   const latest = times.reduce((max, d) => Math.max(max, d?.getTime() ?? 0), 0);
