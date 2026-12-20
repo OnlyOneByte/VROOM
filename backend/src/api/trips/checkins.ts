@@ -1,7 +1,7 @@
 import { and, asc, eq, getTableColumns, type SQL, sql } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelectFields, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppHandle } from '../../db/handle';
 import { tripCheckins, tripDrafts, trips, userPreferences } from '../../db/schema';
 import type { CheckinKind } from '../../db/types';
 import { coarsenE6 } from '../location/point';
@@ -115,7 +115,7 @@ function insertPoints(
 }
 
 export async function addCheckins(
-  db: AsyncHandle,
+  db: AppHandle,
   draftId: string,
   vehicleId: string,
   actorId: string,
@@ -163,7 +163,7 @@ export interface TripRoute {
 }
 
 export async function savedCheckins(
-  db: AsyncHandle,
+  db: AppHandle,
   tripId: string,
   vehicleId: string
 ): Promise<TripRoute | null> {

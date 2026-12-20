@@ -13,8 +13,8 @@ import {
   sql,
 } from 'drizzle-orm';
 import { CONFIG } from '../../config';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, nullColumns, rawAll } from '../../db/dialect';
+import type { AppDb, AppHandle } from '../../db/handle';
 import type { NewVehicleShare, VehicleShare } from '../../db/schema';
 import { photos, users, vehicleShares, vehicles } from '../../db/schema';
 import { BaseRepository } from '../../utils/repository';
@@ -93,7 +93,7 @@ export function toOwnerView(
 }
 
 export async function findInviteeId(
-  db: Pick<AsyncAppDatabase, 'select'>,
+  db: Pick<AppDb, 'select'>,
   email: string
 ): Promise<string | null> {
   const [match] = await db
@@ -105,7 +105,7 @@ export async function findInviteeId(
 }
 
 export async function attachPendingInvites(
-  tx: AsyncHandle,
+  tx: AppHandle,
   userId: string,
   email: string
 ): Promise<void> {
@@ -128,7 +128,7 @@ export async function attachPendingInvites(
 }
 
 export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehicleShare> {
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     super(db, vehicleShares);
   }
 

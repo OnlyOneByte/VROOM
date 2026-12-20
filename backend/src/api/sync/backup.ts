@@ -14,10 +14,10 @@ import {
   TABLE_FILENAME_MAP,
   TABLE_SCHEMA_MAP,
 } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle } from '../../db/handle';
 import type { UserProvider } from '../../db/schema';
 import {
   expenses,
@@ -698,7 +698,7 @@ class BackupService {
     });
   }
 
-  private async readBackupInOneStatement(db: AsyncHandle, userId: string): Promise<BackupData> {
+  private async readBackupInOneStatement(db: AppHandle, userId: string): Promise<BackupData> {
     const owned = (_table: Table, query: SQLWrapper, order?: SQL) =>
       sql`(select coalesce(json_agg(t${order ? sql` order by ${order}` : sql``}), '[]') from (${query}) t)`;
     const ownedCar = (column: Column) =>
@@ -876,7 +876,7 @@ class BackupService {
     } as BackupData;
   }
 
-  private async readBackup(db: AsyncHandle, userId: string): Promise<BackupData> {
+  private async readBackup(db: AppHandle, userId: string): Promise<BackupData> {
     const [
       userVehicles,
       userExpenses,
@@ -1044,7 +1044,7 @@ class BackupService {
   }
 
   private async storageProviderIdentities(
-    db: AsyncHandle,
+    db: AppHandle,
     userId: string,
     providerIds: string[]
   ): Promise<Record<string, string>> {

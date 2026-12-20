@@ -1,5 +1,5 @@
 import { and, asc, eq, gte, lt } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import { expenses, vehicles } from '../../db/schema';
 import type { ExpenseCategory } from '../../db/types';
 import { DatabaseError } from '../../errors';
@@ -149,7 +149,7 @@ export interface VehicleLookups {
 
 export class VehicleAnalytics {
   constructor(
-    private readonly db: AsyncAppDatabase,
+    private readonly db: AppDb,
     private readonly lookups: VehicleLookups
   ) {}
 

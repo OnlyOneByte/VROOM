@@ -11,9 +11,9 @@ import {
   type SQLWrapper,
   sql,
 } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppHandle } from '../../db/handle';
 import {
   roleAssignments,
   shareNotifications,
@@ -103,7 +103,7 @@ export function liveTransfer(): SQL | undefined {
 }
 
 export async function transferTarget(
-  db: AsyncHandle,
+  db: AppHandle,
   vehicle: Pick<Vehicle, 'id' | 'userId' | 'licensePlate'>,
   toUserId: string
 ): Promise<TransferTarget | null> {
@@ -141,14 +141,14 @@ export async function transferTarget(
   };
 }
 
-type TransferWrite = (db: AsyncHandle) => PromiseLike<VehicleTransfer[]> & SQLWrapper;
+type TransferWrite = (db: AppHandle) => PromiseLike<VehicleTransfer[]> & SQLWrapper;
 
 function partyColumn(party: Party): SQL {
   return sql`t.${sql.identifier(vehicleTransfers[party].name)}`;
 }
 
 async function writeWithNotice(
-  db: AsyncHandle,
+  db: AppHandle,
   write: TransferWrite,
   notice: Notice
 ): Promise<NoticedTransfer | null> {
@@ -212,7 +212,7 @@ async function writeWithNotice(
 }
 
 export function createTransfer(
-  db: AsyncHandle,
+  db: AppHandle,
   values: TransferChoices & {
     vehicleId: string;
     vehicleName: string;
@@ -230,7 +230,7 @@ export function createTransfer(
   });
 }
 
-export async function expireTransfer(db: AsyncHandle, id: string): Promise<void> {
+export async function expireTransfer(db: AppHandle, id: string): Promise<void> {
   await db
     .update(vehicleTransfers)
     .set({ status: 'expired', decidedAt: new Date() })
@@ -238,7 +238,7 @@ export async function expireTransfer(db: AsyncHandle, id: string): Promise<void>
 }
 
 function decide(
-  db: AsyncHandle,
+  db: AppHandle,
   id: string,
   by: SQL | undefined,
   status: 'cancelled' | 'declined',
@@ -257,7 +257,7 @@ function decide(
 }
 
 export function cancelTransfer(
-  db: AsyncHandle,
+  db: AppHandle,
   id: string,
   fromUserId: string,
   personName: string
@@ -271,7 +271,7 @@ export function cancelTransfer(
 }
 
 export function declineTransfer(
-  db: AsyncHandle,
+  db: AppHandle,
   id: string,
   toUserId: string,
   personName: string
@@ -307,7 +307,7 @@ export function toTransferView(
   };
 }
 
-export async function listTransfers(db: AsyncHandle, userId: string): Promise<TransferView[]> {
+export async function listTransfers(db: AppHandle, userId: string): Promise<TransferView[]> {
   const fromUser = aliasedTable(users, 'from_user');
   const toUser = aliasedTable(users, 'to_user');
   const rows = await db

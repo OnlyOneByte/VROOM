@@ -10,7 +10,6 @@ import {
   sql,
   type Table,
 } from 'drizzle-orm';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import {
   insertSelectFields,
   jsonAddMissingEntries,
@@ -18,6 +17,7 @@ import {
   rawAll,
 } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppDb, AppHandle } from '../../db/handle';
 import { ownerCurrency, rowLock } from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import {
@@ -49,7 +49,7 @@ export function ownerCurrencyIs(ownerId: string, currency: string): SQL {
 }
 
 export async function insertIfCurrency<R>(
-  db: AsyncHandle,
+  db: AppHandle,
   table: Table,
   data: Record<string, unknown>,
   ownerId: string,
@@ -75,7 +75,7 @@ const JSON_FIELD_COLUMNS = {
 } as const;
 
 export class PreferencesRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async getByUserId(userId: string): Promise<UserPreferences | null> {
     try {
@@ -284,7 +284,7 @@ function sharesOfTotal(source: SQL, from: number, to: number): SQL {
         from (${source}) as source) as remainders) as shares`;
 }
 
-async function rescaleExpenses(tx: AsyncHandle, userId: string, from: number, to: number) {
+async function rescaleExpenses(tx: AppHandle, userId: string, from: number, to: number) {
   const now = Math.floor(Date.now() / 1000);
   const step = sqlInt(UPDATED_AT_STEP_MS / 1000);
   const bumped = sql`${expenses.updatedAt} + ${step}`;
@@ -302,7 +302,7 @@ async function rescaleExpenses(tx: AsyncHandle, userId: string, from: number, to
   );
 }
 
-async function rescalePremiumShares(tx: AsyncHandle, owned: SQL, from: number, to: number) {
+async function rescalePremiumShares(tx: AppHandle, owned: SQL, from: number, to: number) {
   const shares = insuranceTermVehicles;
   const legs = sql`select ${shares.termId} as grp, ${shares.vehicleId} as ord, ${shares.premiumAmount} as part,
     cast(sum(${shares.premiumAmount}) over (partition by ${shares.termId}) as bigint) as total
@@ -317,7 +317,7 @@ async function rescalePremiumShares(tx: AsyncHandle, owned: SQL, from: number, t
   );
 }
 
-async function rescaleReminders(tx: AsyncHandle, userId: string, from: number, to: number) {
+async function rescaleReminders(tx: AppHandle, userId: string, from: number, to: number) {
   const owned = eq(reminders.userId, userId);
   const splits = await tx
     .select({
@@ -351,7 +351,7 @@ async function rescaleReminders(tx: AsyncHandle, userId: string, from: number, t
 }
 
 async function rescaleOwnedMoney(
-  tx: AsyncHandle,
+  tx: AppHandle,
   userId: string,
   from: number,
   to: number
@@ -393,7 +393,7 @@ async function rescaleOwnedMoney(
 }
 
 export function updatePreferencesWithCurrency(
-  db: AsyncAppDatabase,
+  db: AppDb,
   userId: string,
   updates: Partial<NewUserPreferences> & { currencyUnit: string }
 ): Promise<UserPreferences> {
@@ -416,7 +416,7 @@ export function updatePreferencesWithCurrency(
 }
 
 export class SyncStateRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async getOrCreate(userId: string): Promise<SyncState> {
     try {

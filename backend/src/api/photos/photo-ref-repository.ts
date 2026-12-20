@@ -1,6 +1,6 @@
 import { and, asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { countNum } from '../../db/dialect';
+import type { AppDb } from '../../db/handle';
 import { type NewPhotoRef, type PhotoRef, photoRefs, userProviders } from '../../db/schema';
 import { chunk } from '../../utils/chunk';
 
@@ -14,7 +14,7 @@ export interface UpdateStatusOptions {
 }
 
 export class PhotoRefRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async findActiveByPhotoAndProvider(
     photoId: string,
