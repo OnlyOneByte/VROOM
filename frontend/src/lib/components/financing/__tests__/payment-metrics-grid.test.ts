@@ -17,7 +17,11 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	}
 }));
 
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
+
 import PaymentMetricsGrid from '../PaymentMetricsGrid.svelte';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { useSettingsCurrency } from '#lib/utils/formatters.ts';
 
 const KM: UnitPreferences = { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' };
 

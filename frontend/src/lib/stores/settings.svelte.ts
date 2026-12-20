@@ -12,6 +12,7 @@ import { themeStore } from '#lib/stores/theme.svelte.ts';
 import { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 import { triggerBlobDownload } from '#lib/utils/download.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+import { useSettingsCurrency } from '#lib/utils/formatters.ts';
 
 export const UPLOAD_DELETE_RETRY_MS = 5000;
 
@@ -325,3 +326,4 @@ function createSettingsStore() {
 export const settingsStore = createSettingsStore();
 
 onSignOut(() => settingsStore.reset());
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
