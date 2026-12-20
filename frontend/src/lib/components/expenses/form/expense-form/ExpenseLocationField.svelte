@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import type { LocationFix } from '#lib/location/position.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -53,13 +54,13 @@
 		<LoadErrorCard
 			compact
 			data-testid="location-chip-load-error"
-			title="Couldn't load the location picker"
+			title={m.expf_location_failed()}
 			message={locationChip.message}
 			onRetry={locationChip.retry}
 		/>
 	{/await}
 {:else if form.isSplit && form.formData.point}
 	<p class="text-sm text-muted-foreground" data-testid="split-drops-location">
-		Split expenses don't keep a location, so your pin won't be saved.
+		{m.expf_split_drops_location()}
 	</p>
 {/if}

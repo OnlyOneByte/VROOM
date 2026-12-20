@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
@@ -25,5 +26,5 @@
 {:else if isEditMode}
 	{getVehicleDisplayName(vehicle)}
 {:else if !onlineStatus.current}
-	<span class="text-warning">Offline mode - will sync when online</span>
+	<span class="text-warning">{m.expf_offline_mode()}</span>
 {/if}

@@ -14,7 +14,7 @@ import {
 } from '../../../db/schema';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../../sync/backup';
+import { MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../../sync/money-rescale';
 
 const TABLES: Record<string, Table> = {
   vehicles,

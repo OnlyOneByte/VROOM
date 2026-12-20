@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { formatDateWith, formatNumber } from '#lib/utils/formatters.ts';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import Label from '#lib/components/ui/label/label.svelte';
@@ -54,17 +55,20 @@
 			)
 	);
 	const entryKind = $derived(
-		vehicleType === 'electric'
-			? 'charge'
-			: vehicleType === 'hybrid'
-				? 'fill-up or charge'
-				: 'fill-up'
+		vehicleType === 'electric' ? 'charge' : vehicleType === 'hybrid' ? 'either' : 'fill'
+	);
+	const previousEntry = (reading: string) =>
+		({ charge: m.expf_prev_charge, either: m.expf_prev_either, fill: m.expf_prev_fill })[entryKind](
+			{ reading }
+		);
+	const noEarlier = $derived(
+		{ charge: m.expf_none_charge, either: m.expf_none_either, fill: m.expf_none_fill }[entryKind]()
 	);
 </script>
 
 <div class="min-w-0 space-y-2">
 	<Label for="mileage">
-		Odometer {required ? '*' : '(optional)'}
+		{required ? m.expf_odometer_required() : m.expf_odometer_optional()}
 	</Label>
 	<div class="relative">
 		<Input
@@ -94,23 +98,23 @@
 					class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted-foreground tabular-nums"
 					aria-hidden="true"
 				>
-					last {lastReading}
+					{m.expf_last_reading({ reading: lastReading })}
 				</span>
 			{/if}
 			<span id="mileage-last" class="sr-only">
-				Previous {entryKind}: {lastReading}
+				{previousEntry(lastReading)}
 				{distanceLabel.toLowerCase()}{fullDay ? `, ${fullDay}` : ''}
 			</span>
 		{:else if noEarlierFill}
-			<span id="mileage-last" class="sr-only">No earlier {entryKind}</span>
+			<span id="mileage-last" class="sr-only">{noEarlier}</span>
 		{/if}
 	</div>
 	{#if required || lastReading || noEarlierFill}
 		<p class="min-h-4 truncate text-xs text-muted-foreground tabular-nums" aria-hidden="true">
 			{#if quick && lastReading}
-				Previous: {lastReading}{shortDay ? ` · ${shortDay}` : ''}
+				{m.expf_previous({ reading: lastReading })}{shortDay ? ` · ${shortDay}` : ''}
 			{:else if noEarlierFill && !lastReading}
-				<span data-testid="no-earlier-fill">No earlier {entryKind}</span>
+				<span data-testid="no-earlier-fill">{noEarlier}</span>
 			{/if}
 		</p>
 	{/if}
