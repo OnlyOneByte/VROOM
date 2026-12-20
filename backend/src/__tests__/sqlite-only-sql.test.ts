@@ -30,7 +30,9 @@ const PATTERNS: Record<string, RegExp> = {
   json_build_: /\bjsonb?_build_\w+/gi,
   'jsonb_ function': /\bjsonb_(?!agg\b|build_)\w+\s*\(/gi,
   '::jsonb': /::\s*jsonb?\b/gi,
-  LATERAL: /\bLATERAL\b/g,
+  'Postgres json function':
+    /\b(?:json_object_agg|row_to_json|to_jsonb?|json_(?:array_elements|typeof|each_text|extract_path|array_length|strip_nulls|populate_record)\w*)\s*\(/gi,
+  LATERAL: /\bLATERAL\b/gi,
 };
 
 const BASELINE: Record<string, number> = {
@@ -142,6 +144,11 @@ countRatchet({
     expect(one('jsonb_agg(x), jsonb_build_object(y)', 'jsonb_ function')).toBe(0);
     expect(one("x::jsonb, '{}'::json", '::jsonb')).toBe(2);
     expect(one('LEFT JOIN LATERAL f(x) ON TRUE', 'LATERAL')).toBe(1);
+    expect(one('left join lateral f(x) on true', 'LATERAL')).toBe(1);
+    const pgJson = 'Postgres json function';
+    expect(one('json_object_agg(k, v), row_to_json(t), to_jsonb(x)', pgJson)).toBe(3);
+    expect(one('json_array_elements(a), json_typeof(b), json_each_text(c)', pgJson)).toBe(3);
+    expect(one('json_each(a), value.toJSON()', pgJson)).toBe(0);
     expect(productionSources().length).toBeGreaterThan(100);
     expect(productionSources().some((f) => f.startsWith(DIALECT_DIR))).toBe(false);
     const dialect = countConstructs(readFileSync(join(DIALECT_DIR, 'sql.ts'), 'utf-8'));
