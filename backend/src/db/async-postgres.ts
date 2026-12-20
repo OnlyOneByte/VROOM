@@ -15,6 +15,7 @@ import {
 } from './async-sqlite';
 import { checkTransactionOptions, insideAny, type TxMode } from './handle';
 import * as schema from './pg/schema';
+import { PoolBusyError } from './pool-busy';
 import { noteSent, noteSentTogether, noteStatement, tracedStatement } from './statement-count';
 
 type RowMode = 'array' | 'object';
@@ -86,6 +87,12 @@ interface Scope {
 const RETRY = Symbol('retry');
 
 export const SLOW_CONNECTION_WAIT_MS = 1000;
+export const CONNECTION_WAIT_LIMIT_MS = 15_000;
+
+export interface PoolWaitLimits {
+  slowMs?: number;
+  limitMs?: number;
+}
 
 type Client = (
   text: string,
@@ -95,7 +102,10 @@ type Client = (
   rows: unknown[];
 }>;
 
-export function openAsyncPostgres(connections: PgConnection | readonly PgConnection[]) {
+export function openAsyncPostgres(
+  connections: PgConnection | readonly PgConnection[],
+  { slowMs = SLOW_CONNECTION_WAIT_MS, limitMs = CONNECTION_WAIT_LIMIT_MS }: PoolWaitLimits = {}
+) {
   const scopes = new AsyncLocalStorage<Scope>();
   const outside = new AsyncLocalStorage<true>();
   const lanes: Lane[] = [connections].flat().map((connection) => ({
@@ -127,36 +137,57 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
 
   const anyClosed = () => Promise.race(lanes.map((lane) => lane.closed));
 
-  async function anyIdleLane(): Promise<Lane> {
-    for (;;) {
-      const lane = idleLane();
-      if (lane) return lane;
-      await anyClosed();
-    }
+  function anyIdleLane(): Promise<Lane> {
+    return waitForLane(idleLane);
   }
 
-  async function claimLane(): Promise<Scope> {
-    const started = performance.now();
-    for (;;) {
-      const lane = idleLane();
-      if (lane) {
-        const scope = rootScope(lane);
-        lane.open = scope;
-        lane.closed = new Promise((resolve) => {
-          lane.close = resolve;
-        });
-        noteWait(performance.now() - started);
-        return scope;
+  async function waitForLane<T>(pick: () => T | undefined): Promise<T> {
+    const free = pick();
+    if (free) return free;
+    let timedOut = false;
+    const deadline = Promise.withResolvers<void>();
+    const slow = setTimeout(() => {
+      logger.warn(
+        'A database call has waited for a free Postgres connection and is still waiting',
+        {
+          waitMs: slowMs,
+          poolSize: lanes.length,
+        }
+      );
+    }, slowMs);
+    const limit = setTimeout(() => {
+      timedOut = true;
+      deadline.resolve();
+    }, limitMs);
+    try {
+      for (;;) {
+        await Promise.race([anyClosed(), deadline.promise]);
+        const picked = pick();
+        if (picked) return picked;
+        if (timedOut) {
+          logger.error('A database call gave up waiting for a free Postgres connection', {
+            waitMs: limitMs,
+            poolSize: lanes.length,
+          });
+          throw new PoolBusyError({ waitMs: limitMs, poolSize: lanes.length });
+        }
       }
-      await anyClosed();
+    } finally {
+      clearTimeout(slow);
+      clearTimeout(limit);
     }
   }
 
-  function noteWait(waitMs: number): void {
-    if (waitMs < SLOW_CONNECTION_WAIT_MS) return;
-    logger.warn('A transaction waited for a free Postgres connection', {
-      waitMs: Math.round(waitMs),
-      poolSize: lanes.length,
+  function claimLane(): Promise<Scope> {
+    return waitForLane(() => {
+      const lane = idleLane();
+      if (!lane) return undefined;
+      const scope = rootScope(lane);
+      lane.open = scope;
+      lane.closed = new Promise((resolve) => {
+        lane.close = resolve;
+      });
+      return scope;
     });
   }
 

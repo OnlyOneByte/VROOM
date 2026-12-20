@@ -31,7 +31,7 @@ import { DatabaseError, NotFoundError, OdometerChangedError } from '../../errors
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
-import { belowInitialMileage, clearlyInOrder } from '../expenses/repository';
+import { belowInitialMileage, clearlyInOrder } from '../expenses/odometer-order';
 import { nextUpdatedAt } from '../expenses/updated-at';
 import type { OdometerCheck } from '../expenses/validation';
 import type { WithStoredLocation } from '../location/point';

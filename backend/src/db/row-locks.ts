@@ -1,6 +1,6 @@
 import { and, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { ConflictError } from '../errors';
-import { rawAll } from './dialect';
+import { rawAll, writerLock } from './dialect';
 import { ACTIVE_DIALECT } from './dialect/active';
 import type { AppHandle } from './handle';
 import { inAsyncTransaction } from './handle';
@@ -43,6 +43,23 @@ export async function lockAll(db: AppHandle, targets: readonly LockTarget[]): Pr
   if (ACTIVE_DIALECT !== 'pg' || targets.length === 0) return;
   if (!inAsyncTransaction()) throw new Error('Row locks last only inside a transaction');
   await rawAll(db, lockStatement(targets));
+}
+
+export async function lockKey(db: AppHandle, key: string): Promise<boolean> {
+  const lock = writerLock(key);
+  if (!lock) return false;
+  if (!inAsyncTransaction()) throw new Error('A key lock lasts only inside a transaction');
+  await rawAll(db, lock);
+  return true;
+}
+
+export async function checkUnderKey(
+  db: AppHandle,
+  key: string,
+  check: () => Promise<boolean>
+): Promise<boolean> {
+  if (!(await check())) return false;
+  return (await lockKey(db, key)) ? check() : true;
 }
 
 interface Pipelining {
@@ -94,4 +111,30 @@ export function carChangedHands(): ConflictError {
 
 export function ownerCurrency(userId: SQLWrapper | string, fallback: string): SQL {
   return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('key share')}), ${fallback})`;
+}
+
+export async function heldAccountCurrency(
+  db: AppHandle,
+  userId: string
+): Promise<string | undefined> {
+  const lock = inAsyncTransaction() ? rowLock('key share') : sql``;
+  const [row] = await rawAll<{ currency: string }>(
+    db,
+    sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${lock}`
+  );
+  return row?.currency;
+}
+
+export async function holdAccountForRestore(
+  db: AppHandle,
+  userId: string
+): Promise<string | undefined> {
+  const [row] = await rawAll<{ currency: string }>(
+    db,
+    sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`
+  );
+  await lockRows(db, 'update', [
+    sql`select 1 from ${vehicles} where ${vehicles.userId} = ${userId} order by ${vehicles.id}`,
+  ]);
+  return row?.currency;
 }

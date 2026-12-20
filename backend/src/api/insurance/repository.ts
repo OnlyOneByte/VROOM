@@ -19,6 +19,7 @@ import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { ARCHIVED_CAR_MESSAGE, requireVehiclesOwner } from '../../utils/vehicle-access';
 import { ownsCoveredCars } from './owner-scope';
+import { coversOnlyHeldCars, lockCoveredCars, lockOwnedPolicy } from './policy-locks';
 import type {
   CreatePolicyData,
   CreateTermInput,
@@ -388,15 +389,7 @@ export class InsurancePolicyRepository {
       const termId = createId();
       await this.db.transaction(async (tx) => {
         await requireVehiclesOwner(term.vehicleCoverage.vehicleIds, userId, tx);
-        const existing = await tx
-          .select()
-          .from(insurancePolicies)
-          .where(ownedPolicy(policyId, userId))
-          .limit(1);
-
-        if (existing.length === 0) {
-          throw new NotFoundError('Insurance policy');
-        }
+        await lockOwnedPolicy(tx, policyId, userId);
 
         await this.assertTermFits(tx, policyId, {
           startDate: term.startDate,
@@ -472,18 +465,10 @@ export class InsurancePolicyRepository {
       const { vehicleCoverage, ...termFields } = updates;
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Term update requires field-by-field mapping and junction management
       await this.db.transaction(async (tx) => {
-        if (vehicleCoverage) {
-          await requireVehiclesOwner(vehicleCoverage.vehicleIds, userId, tx);
-        }
-        const existing = await tx
-          .select()
-          .from(insurancePolicies)
-          .where(ownedPolicy(policyId, userId))
-          .limit(1);
-
-        if (existing.length === 0) {
-          throw new NotFoundError('Insurance policy');
-        }
+        let heldCars: string[] | undefined;
+        if (vehicleCoverage) await requireVehiclesOwner(vehicleCoverage.vehicleIds, userId, tx);
+        else heldCars = await lockCoveredCars(tx, termId, userId);
+        await lockOwnedPolicy(tx, policyId, userId);
 
         const termRows = await tx
           .select()
@@ -551,7 +536,9 @@ export class InsurancePolicyRepository {
 
         const covered = vehicleCoverage
           ? ownsCars(vehicleCoverage.vehicleIds, userId)
-          : ownsCoveredCars(termId, userId);
+          : heldCars
+            ? coversOnlyHeldCars(termId, heldCars, userId)
+            : ownsCoveredCars(termId, userId);
         const saved = await tx
           .update(insuranceTerms)
           .set(setFields)
@@ -613,15 +600,7 @@ export class InsurancePolicyRepository {
   ): Promise<InsurancePolicyWithVehicles> {
     try {
       const updatedPolicy = await this.db.transaction(async (tx) => {
-        const existing = await tx
-          .select()
-          .from(insurancePolicies)
-          .where(ownedPolicy(policyId, userId))
-          .limit(1);
-
-        if (existing.length === 0) {
-          throw new NotFoundError('Insurance policy');
-        }
+        await lockOwnedPolicy(tx, policyId, userId);
 
         const termRows = await tx
           .select()

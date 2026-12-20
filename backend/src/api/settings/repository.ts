@@ -6,7 +6,7 @@ import {
   rawAll,
 } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { ownerCurrency, rowLock } from '../../db/row-locks';
+import { lockAll, lockTargets, ownerCurrency, rowLock } from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import { syncState, userPreferences, userProviders, users } from '../../db/schema';
 import { ConflictError, DatabaseError } from '../../errors';
@@ -203,10 +203,14 @@ export class PreferencesRepository {
     return this.db.transaction(async () => {
       const ids = Object.keys(providers);
       if (ids.length === 0) return null;
-      const rows = await this.db
-        .select({ id: userProviders.id })
-        .from(userProviders)
-        .where(and(eq(userProviders.userId, userId), inArray(userProviders.id, ids)));
+      const named = and(eq(userProviders.userId, userId), inArray(userProviders.id, ids));
+      await lockAll(this.db, [
+        ...lockTargets('no key update', [
+          sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`,
+        ]),
+        ...lockTargets('key share', [sql`select 1 from ${userProviders} where ${named}`]),
+      ]);
+      const rows = await this.db.select({ id: userProviders.id }).from(userProviders).where(named);
       const live = new Set(rows.map((row) => row.id));
       const kept = Object.fromEntries(Object.entries(providers).filter(([id]) => live.has(id)));
       if (Object.keys(kept).length === 0) return null;

@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
@@ -21,14 +21,14 @@ import {
   vehicles,
 } from '../../db/schema';
 import type { LocationPrecision } from '../../db/types';
-import { NotFoundError, ValidationError } from '../../errors';
+import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { requireVehicleOwner } from '../../utils/vehicle-access';
 import {
   assertOdometerInOrderLocked,
   belowInitialMileage,
   clearlyInOrder,
-} from '../expenses/repository';
+} from '../expenses/odometer-order';
 import type { OdometerCheck } from '../expenses/validation';
 import {
   type StoredCoordinates,
@@ -320,9 +320,20 @@ export async function updateTrip(
     const [row] = await tx
       .update(trips)
       .set({ ...data, updatedAt: new Date() })
-      .where(and(eq(trips.id, id), eq(trips.userId, userId)))
+      .where(
+        and(
+          eq(trips.id, id),
+          eq(trips.userId, userId),
+          eq(trips.startOdometer, existing.startOdometer),
+          eq(trips.endOdometer, existing.endOdometer),
+          eq(trips.tripDate, existing.tripDate),
+          existing.driverId === null
+            ? isNull(trips.driverId)
+            : eq(trips.driverId, existing.driverId)
+        )
+      )
       .returning();
-    if (!row) throw new NotFoundError('Trip');
+    if (!row) await refuseChangedTrip(tx, id, userId);
     const removedEntryIds = resync
       ? await resyncLinkedEntry(tx, row, { userId, existing, end, tripDate, timeZone, check })
       : [];
@@ -336,6 +347,15 @@ export async function updateTrip(
     await afterOdometerChange(userId, { tripId: id, vehicleId }, removedEntryIds, 'edit', timeZone);
   }
   return updated;
+}
+
+async function refuseChangedTrip(tx: AppHandle, id: string, userId: string): Promise<never> {
+  const [still] = await tx
+    .select({ id: trips.id })
+    .from(trips)
+    .where(and(eq(trips.id, id), eq(trips.userId, userId)));
+  if (still) throw new ConflictError('This trip changed in the meantime. Reload and try again');
+  throw new NotFoundError('Trip');
 }
 
 interface ResyncArgs {

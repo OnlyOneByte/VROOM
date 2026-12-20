@@ -2,6 +2,7 @@ import { and, desc, eq, gt, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
+import { checkUnderKey, lockKey } from '../../db/row-locks';
 import {
   roleAssignments,
   serverInvites,
@@ -141,7 +142,13 @@ export async function hasServerAdmin(db: AppHandle): Promise<boolean> {
   return row !== undefined;
 }
 
-export async function becomesFirstAdmin(tx: AppHandle, email: string): Promise<boolean> {
+const FIRST_ADMIN = 'first-admin';
+
+export function becomesFirstAdmin(tx: AppHandle, email: string): Promise<boolean> {
+  return checkUnderKey(tx, FIRST_ADMIN, () => wouldBeFirstAdmin(tx, email));
+}
+
+async function wouldBeFirstAdmin(tx: AppHandle, email: string): Promise<boolean> {
   if (await hasServerAdmin(tx)) return false;
   if (CONFIG.adminEmails.length > 0 && !(await awaitsListedAdmin(tx))) return false;
   const listed = CONFIG.adminEmails;
@@ -172,6 +179,7 @@ export async function markAdminAssigned(tx: AppHandle, now: Date = new Date()): 
 }
 
 export async function ensureServerAdmin(tx: AppHandle): Promise<string | null> {
+  await lockKey(tx, FIRST_ADMIN);
   const row = await tx
     .select()
     .from(serverSettings)
@@ -217,7 +225,7 @@ export async function confirmListedAdminOnSignIn(
 ): Promise<boolean> {
   const email = verifiedEmail.toLowerCase();
   if (!CONFIG.adminEmails.includes(email) || userId === DEMO_USER_ID) return false;
-  if (!(await awaitsListedAdmin(tx))) return false;
+  if (!(await checkUnderKey(tx, FIRST_ADMIN, () => awaitsListedAdmin(tx)))) return false;
   const account = await tx
     .select({ id: users.id })
     .from(users)
@@ -269,6 +277,7 @@ export async function createInvite(
   now: Date = new Date()
 ) {
   const email = input.email.trim().toLowerCase();
+  await lockKey(tx, `server-invite:${email}`);
   if (await activeInviteFor(tx, email, now)) {
     throw new ConflictError('That email already has an open invite');
   }
@@ -302,9 +311,11 @@ export async function revokeInvite(tx: AppHandle, id: string, now: Date = new Da
   const [revoked] = await tx
     .update(serverInvites)
     .set({ revokedAt: now })
-    .where(eq(serverInvites.id, id))
+    .where(
+      and(eq(serverInvites.id, id), isNull(serverInvites.usedAt), isNull(serverInvites.revokedAt))
+    )
     .returning();
-  if (!revoked) throw new NotFoundError('Invite');
+  if (!revoked) throw new ConflictError('Only an open invite can be revoked');
   return revoked;
 }
 
@@ -314,10 +325,17 @@ export async function consumeInvite(
   userId: string,
   now: Date
 ): Promise<void> {
-  await tx
+  const open = and(
+    eq(serverInvites.id, id),
+    isNull(serverInvites.usedAt),
+    isNull(serverInvites.revokedAt)
+  );
+  const [used] = await tx
     .update(serverInvites)
     .set({ usedAt: now, usedBy: userId })
-    .where(and(eq(serverInvites.id, id), isNull(serverInvites.usedAt)));
+    .where(open)
+    .returning({ id: serverInvites.id });
+  if (!used) throw new ConflictError('This invite is no longer open');
 }
 
 export async function hasShareInvite(db: AppHandle, email: string): Promise<boolean> {
