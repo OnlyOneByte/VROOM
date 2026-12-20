@@ -24,7 +24,6 @@ export type CategoryColorToken =
 interface ExpenseCategoryInfo {
 	label: string;
 	shortLabel: string;
-	description: string;
 	colorToken: CategoryColorToken;
 	icon: typeof Fuel;
 }
@@ -37,9 +36,6 @@ export const EXPENSE_CATEGORY_INFO: Record<ExpenseCategory, ExpenseCategoryInfo>
 		get shortLabel() {
 			return m.cat_fuel_short();
 		},
-		get description() {
-			return m.cat_fuel_desc();
-		},
 		colorToken: 'chart-1',
 		icon: Fuel
 	},
@@ -49,9 +45,6 @@ export const EXPENSE_CATEGORY_INFO: Record<ExpenseCategory, ExpenseCategoryInfo>
 		},
 		get shortLabel() {
 			return m.cat_maintenance();
-		},
-		get description() {
-			return m.cat_maintenance_desc();
 		},
 		colorToken: 'chart-2',
 		icon: Wrench
@@ -63,9 +56,6 @@ export const EXPENSE_CATEGORY_INFO: Record<ExpenseCategory, ExpenseCategoryInfo>
 		get shortLabel() {
 			return m.cat_financial();
 		},
-		get description() {
-			return m.cat_financial_desc();
-		},
 		colorToken: 'chart-3',
 		icon: CreditCard
 	},
@@ -75,9 +65,6 @@ export const EXPENSE_CATEGORY_INFO: Record<ExpenseCategory, ExpenseCategoryInfo>
 		},
 		get shortLabel() {
 			return m.cat_regulatory();
-		},
-		get description() {
-			return m.cat_regulatory_desc();
 		},
 		colorToken: 'chart-4',
 		icon: FileText
@@ -89,9 +76,6 @@ export const EXPENSE_CATEGORY_INFO: Record<ExpenseCategory, ExpenseCategoryInfo>
 		get shortLabel() {
 			return m.cat_enhancement();
 		},
-		get description() {
-			return m.cat_enhancement_desc();
-		},
 		colorToken: 'chart-5',
 		icon: Sparkles
 	},
@@ -101,9 +85,6 @@ export const EXPENSE_CATEGORY_INFO: Record<ExpenseCategory, ExpenseCategoryInfo>
 		},
 		get shortLabel() {
 			return m.cat_misc();
-		},
-		get description() {
-			return m.cat_misc_desc();
 		},
 		colorToken: 'neutral',
 		icon: Coffee
