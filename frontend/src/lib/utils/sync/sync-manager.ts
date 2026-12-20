@@ -29,7 +29,8 @@ import { browser } from '$app/env';
 import { clearSaveFailure } from './announce-failure';
 import { expenseDelivery, retryableExpenses, sendableChanges } from './expense-delivery';
 import { sendExpensesWith } from './expense-queue';
-import { fetchLastSyncTime } from './sync-loader';
+import { onAutoSyncRequest } from './auto-sync-request';
+import { fetchLastSyncTime } from './last-sync-time';
 import {
 	COUNTED_KINDS,
 	OUTBOXES,
@@ -278,3 +279,4 @@ class SyncManager {
 export const syncManager = new SyncManager();
 expenseDelivery.retry = id => syncManager.retryEntry(id);
 sendExpensesWith(run => expenseDelivery.send(run));
+onAutoSyncRequest(() => syncManager.requestAutoSync());

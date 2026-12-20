@@ -1,7 +1,8 @@
 import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import { currentOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { classifySyncFailure } from './classify-failure';
-import { OUTBOXES, noteQueued, type OutboxKind, type OutboxQueue } from './outboxes';
+import { noteQueued, OUTBOX_STORAGE, type OutboxKind } from './outbox-keys';
+import type { OutboxQueue } from './outboxes';
 
 export type Refused = { kind: 'refused'; error: unknown; gone: boolean };
 export type Outcome<Saved> = { kind: 'sent'; saved?: Saved } | Refused | { kind: 'stop' };
@@ -31,7 +32,7 @@ export function defineOutbox<Row extends { clientId: string }, Saved>(
 	spec: OutboxSpec<Row, Saved>
 ): Outbox<Row> {
 	async function update(owner: string, change: (stored: Row[]) => Row[] | null): Promise<Row[]> {
-		const rows = await updateOutbox<Row>(OUTBOXES[spec.kind].key(owner), change);
+		const rows = await updateOutbox<Row>(OUTBOX_STORAGE[spec.kind].key(owner), change);
 		if (owner === currentOfflineQueueOwner()) noteQueued(spec.kind, rows.length);
 		return rows;
 	}
