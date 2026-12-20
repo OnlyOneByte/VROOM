@@ -51,6 +51,6 @@
   "frontend/src/routes/expenses/+page.svelte": 1012,
   "frontend/src/routes/reminders/+page.svelte": 516,
   "frontend/src/routes/settings/account/+page.svelte": 517,
-  "frontend/src/routes/vehicles/[id]/+page.svelte": 1085,
+  "frontend/src/routes/vehicles/[id]/+page.svelte": 767,
   "frontend/src/routes/vehicles/[id]/odometer/[entryId]/edit/+page.svelte": 641
 }
