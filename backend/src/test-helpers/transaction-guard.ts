@@ -1,5 +1,6 @@
 import { type Mock, mock } from 'bun:test';
-import { inAsyncTransaction, reportLateQueries } from '../db/async-sqlite';
+import { reportLateQueries } from '../db/async-sqlite';
+import { inAsyncTransaction } from '../db/handle';
 
 type Callable = (...args: unknown[]) => unknown;
 

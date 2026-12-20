@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { repos } from '../../../app-context';
-import { inAsyncTransaction } from '../../../db/async-sqlite';
+import { inAsyncTransaction } from '../../../db/handle';
 import {
   createTestApp,
   type DataEnvelope,
