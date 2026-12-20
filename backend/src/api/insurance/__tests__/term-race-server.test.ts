@@ -2,7 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { ValidationError } from '../../../errors';
-import { openServerApp, SERVER_URL, type ServerApp } from '../../../test-helpers/postgres-server-app';
+import {
+  openServerApp,
+  SERVER_URL,
+  type ServerApp,
+} from '../../../test-helpers/postgres-server-app';
 
 const TIMEOUT_MS = 30_000;
 

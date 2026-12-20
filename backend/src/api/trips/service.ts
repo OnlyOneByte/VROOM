@@ -316,7 +316,9 @@ export async function updateTrip(
           eq(trips.startOdometer, existing.startOdometer),
           eq(trips.endOdometer, existing.endOdometer),
           eq(trips.tripDate, existing.tripDate),
-          existing.driverId === null ? isNull(trips.driverId) : eq(trips.driverId, existing.driverId)
+          existing.driverId === null
+            ? isNull(trips.driverId)
+            : eq(trips.driverId, existing.driverId)
         )
       )
       .returning();

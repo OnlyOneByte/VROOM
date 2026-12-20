@@ -104,7 +104,9 @@ export async function requireVehiclesOwner(
     isNull(users.disabledAt)
   );
   const lock =
-    ACTIVE_DIALECT === 'pg' && inAsyncTransaction() ? sql` for no key update of ${vehicles}` : sql``;
+    ACTIVE_DIALECT === 'pg' && inAsyncTransaction()
+      ? sql` for no key update of ${vehicles}`
+      : sql``;
   const rows = await rawAll<{ id: string; archivedAt: unknown }>(
     db,
     sql`select ${vehicles.id} as id, ${vehicles.archivedAt} as "archivedAt" from ${vehicles} inner join ${users} on ${users.id} = ${vehicles.userId} where ${owned} order by ${vehicles.id}${lock}`

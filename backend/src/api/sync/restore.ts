@@ -17,8 +17,8 @@ import { appContext, repos } from '../../app-context';
 import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
 import { type AsyncHandle, inAsyncTransaction } from '../../db/async-sqlite';
 import { rawAll, refreshPlannerStats } from '../../db/dialect';
-import { rowLock } from '../../db/row-locks';
 import { firstRow } from '../../db/first-row';
+import { rowLock } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,

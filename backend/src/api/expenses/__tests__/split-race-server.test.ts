@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
-import { openServerApp, SERVER_URL, type ServerApp } from '../../../test-helpers/postgres-server-app';
+import {
+  openServerApp,
+  SERVER_URL,
+  type ServerApp,
+} from '../../../test-helpers/postgres-server-app';
 
 const TIMEOUT_MS = 30_000;
 
@@ -9,7 +13,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
   () => {
     let server: ServerApp;
     let owner: Awaited<ReturnType<ServerApp['signIn']>>;
-    let cars: string[] = [];
+    const cars: string[] = [];
 
     beforeAll(async () => {
       server = await openServerApp();

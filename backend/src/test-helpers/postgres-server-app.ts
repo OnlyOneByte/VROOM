@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { type SqlParam, positionalPlaceholders } from './test-sql';
+import { positionalPlaceholders, type SqlParam } from './test-sql';
 
 export const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const POOL_SIZE = 4;
