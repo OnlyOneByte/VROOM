@@ -2,9 +2,9 @@ import { createId } from '@paralleldrive/cuid2';
 import { and, eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppDb, AppHandle } from '../../db/handle';
 import {
   carChangedHands,
   lockVehicles,
@@ -75,7 +75,7 @@ async function deleteEntryPhotosWithRetry(
 }
 
 async function assertNoOverlap(
-  tx: AsyncHandle,
+  tx: AppHandle,
   span: { vehicleId: string; userId: string; start: number; end: number; excludeTripId?: string }
 ): Promise<void> {
   if (span.start === span.end) return;
@@ -124,7 +124,7 @@ export async function createTrip(
   userId: string,
   data: CreateTripInput,
   createdBy: string | null = null,
-  db: AsyncAppDatabase = appContext().asyncDb,
+  db: AppDb = appContext().asyncDb,
   ownCar?: Vehicle,
   draft?: EndedDraft
 ): Promise<Trip> {
@@ -153,7 +153,7 @@ export async function createTrip(
 }
 
 async function createTripInOneStatement(
-  db: AsyncAppDatabase,
+  db: AppDb,
   userId: string,
   data: CreateTripInput,
   createdBy: string | null,
@@ -240,7 +240,7 @@ function tripValues(
 }
 
 async function createTripInTransaction(
-  db: AsyncAppDatabase,
+  db: AppDb,
   userId: string,
   data: CreateTripInput,
   createdBy: string | null,
@@ -295,7 +295,7 @@ export async function updateTrip(
   existing: Trip,
   data: UpdateTripInput,
   timeZone: string | undefined,
-  db: AsyncAppDatabase = appContext().asyncDb
+  db: AppDb = appContext().asyncDb
 ): Promise<Trip> {
   // The schema refine sees both odometers only when the body sends both, so check the merged pair here.
   const start = data.startOdometer ?? existing.startOdometer;
@@ -348,7 +348,7 @@ interface ResyncArgs {
 }
 
 async function resyncLinkedEntry(
-  tx: AsyncHandle,
+  tx: AppHandle,
   row: Trip,
   { userId, existing, end, tripDate, timeZone, check }: ResyncArgs
 ): Promise<string[]> {
@@ -407,7 +407,7 @@ export async function deleteTrip(
   userId: string,
   existing: Trip,
   options: { keepOdometer: boolean; timeZone: string | undefined },
-  db: AsyncAppDatabase = appContext().asyncDb
+  db: AppDb = appContext().asyncDb
 ): Promise<void> {
   const { id, vehicleId } = existing;
   const key = {

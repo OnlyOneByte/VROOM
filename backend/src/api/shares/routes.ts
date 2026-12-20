@@ -3,8 +3,8 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AsyncHandle, AsyncTransaction } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle, AppTx } from '../../db/handle';
 import {
   type NewVehicleShare,
   permissionOverrides,
@@ -98,8 +98,8 @@ function refuseOverOpenInvites(open: number): void {
 const ANY_STATUS = ['pending', 'accepted', 'declined', 'revoked'] as const;
 
 interface Transition {
-  check?: (tx: AsyncTransaction, before: VehicleShare) => Promise<void>;
-  afterwards: (tx: AsyncTransaction, before: VehicleShare, after: VehicleShare) => Promise<void>;
+  check?: (tx: AppTx, before: VehicleShare) => Promise<void>;
+  afterwards: (tx: AppTx, before: VehicleShare, after: VehicleShare) => Promise<void>;
 }
 
 function transitionShare(
@@ -135,7 +135,7 @@ function transitionShare(
 }
 
 async function recordInvite(
-  tx: AsyncTransaction,
+  tx: AppTx,
   share: VehicleShare,
   ownerId: string,
   pushes: PendingPush[]
@@ -202,7 +202,7 @@ const fromShare: ResourceOf = async (c) => {
   return vehicle;
 };
 
-async function vehicleOwnerId(tx: AsyncHandle, vehicleId: string): Promise<string | null> {
+async function vehicleOwnerId(tx: AppHandle, vehicleId: string): Promise<string | null> {
   const row = await tx
     .select({ userId: vehicles.userId })
     .from(vehicles)
@@ -228,7 +228,7 @@ function refuseCoOwnerUnlessOwner(
 }
 
 async function stillShowsFinancials(
-  tx: AsyncHandle,
+  tx: AppHandle,
   share: VehicleShare,
   shownBy: string,
   ownerId: string
@@ -250,7 +250,7 @@ function refuseUnheldLevel(c: Context, vehicleId: string, level: string): void {
 
 async function refuseOverSharee(
   c: Context,
-  tx: AsyncHandle,
+  tx: AppHandle,
   share: VehicleShare,
   ownerId: string | null,
   removesOverrides: boolean
@@ -574,7 +574,7 @@ interface FinancialsChange {
 
 const OWNER_SET = 'Only the owner can change what the owner set';
 
-async function setInvitationFinancials(tx: AsyncHandle, change: FinancialsChange) {
+async function setInvitationFinancials(tx: AppHandle, change: FinancialsChange) {
   const { share, show, actorId, ownerId } = change;
   if (share.financialsShownBy === ownerId && actorId !== ownerId) {
     throw new ForbiddenError(OWNER_SET);
@@ -585,7 +585,7 @@ async function setInvitationFinancials(tx: AsyncHandle, change: FinancialsChange
     .where(eq(vehicleShares.id, share.id));
 }
 
-async function setMemberFinancials(tx: AsyncHandle, change: FinancialsChange) {
+async function setMemberFinancials(tx: AppHandle, change: FinancialsChange) {
   const { share, show, actorId, ownerId } = change;
   if (!share.sharedWithId) throw new ConflictError('This share is no longer active');
   const member = { vehicleId: share.vehicleId, userId: share.sharedWithId };

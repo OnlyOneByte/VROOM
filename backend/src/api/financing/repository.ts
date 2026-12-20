@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import type { NewVehicleFinancing, VehicleFinancing } from '../../db/schema';
 import { expenses, vehicleFinancing } from '../../db/schema';
 import { DatabaseError } from '../../errors';
@@ -152,7 +152,7 @@ export function amortizedBalance(
 }
 
 export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVehicleFinancing> {
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     super(db, vehicleFinancing);
   }
 

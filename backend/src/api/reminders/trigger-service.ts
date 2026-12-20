@@ -1,21 +1,18 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, inArray, isNotNull } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import type { Expense, Reminder, ReminderNotification } from '../../db/schema';
-import { expenses, reminderNotifications, vehicles } from '../../db/schema';
-import type { SplitConfig } from '../../db/types';
+import { reminderNotifications } from '../../db/schema';
 import { ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, type DistanceUnit, parseUnitPreferences } from '../../types';
 import { logger } from '../../utils/logger';
 import { isValidTimeZone, zonedDayWindow, zonedParts, zoneOffsetMs } from '../../utils/time-zone';
 import { DISTANCE_UNIT_SHORT_LABELS } from '../../utils/unit-conversions';
-import { expenseSplitService } from '../expenses/split-service';
 import { type PushDelivery, type PushPayload, queuePushes } from '../push/push-service';
+import { archivedAmong, createExpenseFromReminder, splitBookingCars } from './expense-booking';
 import { memberRecipients, type RecipientsOf, recipientsFromRows } from './recipients';
-import type { ClaimExpectation, ReminderWithVehicles } from './repository';
+import type { ReminderWithVehicles } from './repository';
 
 export interface TriggerResult {
   createdExpenses: Expense[];
@@ -263,102 +260,6 @@ export function previousDueBefore(
   return previous;
 }
 
-async function archivedAmong(vehicleIds: string[]): Promise<ReadonlySet<string>> {
-  if (vehicleIds.length < 2) return new Set();
-  const rows = await appContext()
-    .asyncDb.select({ id: vehicles.id })
-    .from(vehicles)
-    .where(and(inArray(vehicles.id, vehicleIds), isNotNull(vehicles.archivedAt)));
-  return new Set(rows.map((row) => row.id));
-}
-
-function splitBookingCars(
-  reminder: Reminder,
-  vehicleIds: string[],
-  archived: ReadonlySet<string>
-): string[] {
-  const splitConfig = reminder.expenseSplitConfig as SplitConfig | null;
-  if (reminder.type !== 'expense' || !splitConfig || vehicleIds.length === 0) return [];
-  return expenseSplitService
-    .computeAllocations(splitConfig, reminder.expenseAmount ?? 0)
-    .map((allocation) => allocation.vehicleId)
-    .filter((id) => !archived.has(id));
-}
-
-function bookingExpectation(
-  reminder: Reminder,
-  vehicleIds: string[],
-  archived: ReadonlySet<string>
-): ClaimExpectation {
-  if (reminder.type !== 'expense') return { ownerId: reminder.userId };
-  return {
-    ownerId: reminder.userId,
-    splitConfig: reminder.expenseSplitConfig ?? null,
-    cars: splitBookingCars(reminder, vehicleIds, archived),
-  };
-}
-
-async function createExpenseFromReminder(
-  tx: AsyncHandle,
-  { reminder, vehicleIds }: ReminderWithVehicles,
-  dueDate: Date,
-  archived: ReadonlySet<string> = new Set()
-): Promise<Expense[]> {
-  const splitConfig = reminder.expenseSplitConfig as SplitConfig | null;
-  const amount = reminder.expenseAmount ?? 0;
-  const category = reminder.expenseCategory ?? 'misc';
-
-  if (!splitConfig) {
-    const vehicleId = vehicleIds.find((id) => !archived.has(id));
-    if (!vehicleId) {
-      throw new ValidationError('Reminder has no linked vehicle to create an expense for');
-    }
-    const [expense] = await tx
-      .insert(expenses)
-      .values({
-        id: createId(),
-        vehicleId,
-        userId: reminder.userId,
-        category,
-        tags: reminder.expenseTags ?? null,
-        date: dueDate,
-        description: reminder.expenseDescription ?? null,
-        expenseAmount: amount,
-        missedFillup: false,
-        mileage: null,
-        volume: null,
-        fuelType: null,
-        sourceType: 'reminder',
-        sourceId: reminder.id,
-      })
-      .returning();
-    if (!expense) throw new Error('Expense insert returned no row');
-    return [expense];
-  }
-
-  const allocations = expenseSplitService
-    .computeAllocations(splitConfig, amount)
-    .filter((allocation) => !archived.has(allocation.vehicleId));
-  if (allocations.length === 0) {
-    throw new ValidationError('Reminder has no linked vehicle to create an expense for');
-  }
-  const groupId = createId();
-
-  return expenseSplitService.createSiblings(tx, {
-    groupId,
-    userId: reminder.userId,
-    splitMethod: splitConfig.method,
-    groupTotal: allocations.reduce((sum, allocation) => sum + allocation.amount, 0),
-    allocations,
-    category,
-    date: dueDate,
-    tags: reminder.expenseTags ?? undefined,
-    description: reminder.expenseDescription ?? undefined,
-    sourceType: 'reminder',
-    sourceId: reminder.id,
-  });
-}
-
 function getAnchorDay(reminder: ReminderSchedule, timeZone: string | undefined): number {
   return wallClockOf(reminder.startDate, timeZone).day;
 }
@@ -435,7 +336,7 @@ async function processExpensePeriod(
       nextDue,
       advancedDue,
       now,
-      bookingExpectation(reminder, vehicleIds, archived)
+      splitBookingCars(reminder, vehicleIds, archived)
     );
     if (!claimed) return null;
     await rearmMileageAfterDate(reminder, vehicleIds);
@@ -463,16 +364,9 @@ async function processNotificationPeriods(
   const [firstDue] = dues;
   if (!firstDue) return { created: [], newPeriods: new Map() };
   return appContext().asyncDb.transaction(async (tx) => {
-    const expected = { ownerId: reminder.userId };
-    const claimed = await repos().reminders.claimPeriod(
-      tx,
-      reminder.id,
-      firstDue,
-      finalDue,
-      now,
-      expected
-    );
-    if (!claimed) return null;
+    if (!(await repos().reminders.claimPeriod(tx, reminder.id, firstDue, finalDue, now))) {
+      return null;
+    }
     await rearmMileageAfterDate(reminder, vehicleIds);
     const row = (userId: string, dueDate: Date) => ({
       id: createId(),
@@ -668,14 +562,7 @@ async function bookNotificationsInOneStatement(
     isRead: false,
   });
   const booked = await repos().reminders.claimAndNotify(
-    {
-      id: reminder.id,
-      ownerId: reminder.userId,
-      due: firstDue,
-      nextDueDate: after.nextDueDate,
-      active: after.active,
-      now,
-    },
+    { id: reminder.id, due: firstDue, nextDueDate: after.nextDueDate, active: after.active, now },
     dues.map((due) => row(reminder.userId, due)),
     dues.flatMap((due) => recipients.map((userId) => row(userId, due)))
   );
@@ -862,8 +749,8 @@ class ReminderTriggerService {
     const dueOdometer = reminder.nextDueOdometer;
     const none = { created: null, booked: [], members: [] as string[] };
     const { created, booked, members } = await appContext().asyncDb.transaction(async (tx) => {
-      const expected = bookingExpectation(reminder, vehicleIds, new Set());
-      if (!(await repos().reminders.stillDueAt(reminder.id, dueOdometer, expected))) {
+      const cars = splitBookingCars(reminder, vehicleIds, new Set());
+      if (!(await repos().reminders.stillDueAt(reminder.id, reminder.userId, dueOdometer, cars))) {
         return none;
       }
       const claimed = await repos().reminders.createMileageNotification(

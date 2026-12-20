@@ -5,6 +5,7 @@ import Fuel from '@lucide/svelte/icons/fuel';
 import Sparkles from '@lucide/svelte/icons/sparkles';
 import Wrench from '@lucide/svelte/icons/wrench';
 import type { VehicleType } from '#lib/types/vehicle.ts';
+import { m } from '#lib/paraglide/messages.js';
 
 export const EXPENSE_CATEGORIES = [
 	'fuel',
@@ -23,51 +24,68 @@ export type CategoryColorToken =
 interface ExpenseCategoryInfo {
 	label: string;
 	shortLabel: string;
-	description: string;
 	colorToken: CategoryColorToken;
 	icon: typeof Fuel;
 }
 
 export const EXPENSE_CATEGORY_INFO: Record<ExpenseCategory, ExpenseCategoryInfo> = {
 	fuel: {
-		label: 'Fuel & charging',
-		shortLabel: 'Fuel',
-		description: 'Gas, diesel, and EV charging',
+		get label() {
+			return m.cat_fuel();
+		},
+		get shortLabel() {
+			return m.cat_fuel_short();
+		},
 		colorToken: 'chart-1',
 		icon: Fuel
 	},
 	maintenance: {
-		label: 'Maintenance',
-		shortLabel: 'Maintenance',
-		description: 'Keeping the car running',
+		get label() {
+			return m.cat_maintenance();
+		},
+		get shortLabel() {
+			return m.cat_maintenance();
+		},
 		colorToken: 'chart-2',
 		icon: Wrench
 	},
 	financial: {
-		label: 'Financial',
-		shortLabel: 'Financial',
-		description: 'Insurance, loan payment, lease payment, etc',
+		get label() {
+			return m.cat_financial();
+		},
+		get shortLabel() {
+			return m.cat_financial();
+		},
 		colorToken: 'chart-3',
 		icon: CreditCard
 	},
 	regulatory: {
-		label: 'Regulatory',
-		shortLabel: 'Regulatory',
-		description: 'Registration, tickets, inspections, etc',
+		get label() {
+			return m.cat_regulatory();
+		},
+		get shortLabel() {
+			return m.cat_regulatory();
+		},
 		colorToken: 'chart-4',
 		icon: FileText
 	},
 	enhancement: {
-		label: 'Enhancement',
-		shortLabel: 'Enhancement',
-		description: 'Optional improvements',
+		get label() {
+			return m.cat_enhancement();
+		},
+		get shortLabel() {
+			return m.cat_enhancement();
+		},
 		colorToken: 'chart-5',
 		icon: Sparkles
 	},
 	misc: {
-		label: 'Misc',
-		shortLabel: 'Misc',
-		description: 'Tolls, parking, etc.',
+		get label() {
+			return m.cat_misc();
+		},
+		get shortLabel() {
+			return m.cat_misc();
+		},
 		colorToken: 'neutral',
 		icon: Coffee
 	}
@@ -75,7 +93,7 @@ export const EXPENSE_CATEGORY_INFO: Record<ExpenseCategory, ExpenseCategoryInfo>
 
 export function categoryShortLabel(category: ExpenseCategory, vehicleType?: VehicleType): string {
 	return category === 'fuel' && vehicleType === 'electric'
-		? 'Charging'
+		? m.cat_charging()
 		: EXPENSE_CATEGORY_INFO[category].shortLabel;
 }
 
@@ -85,4 +103,17 @@ export function mapExpenseCategories<T>(
 	return Object.fromEntries(
 		EXPENSE_CATEGORIES.map(category => [category, pick(EXPENSE_CATEGORY_INFO[category], category)])
 	) as Record<ExpenseCategory, T>;
+}
+
+export function mapCategoryText(
+	pick: (info: ExpenseCategoryInfo) => string
+): Record<ExpenseCategory, string> {
+	const text = {} as Record<ExpenseCategory, string>;
+	for (const category of EXPENSE_CATEGORIES) {
+		Object.defineProperty(text, category, {
+			get: () => pick(EXPENSE_CATEGORY_INFO[category]),
+			enumerable: true
+		});
+	}
+	return text;
 }

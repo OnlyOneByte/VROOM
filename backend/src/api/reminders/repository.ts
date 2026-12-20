@@ -1,30 +1,16 @@
 import { createId } from '@paralleldrive/cuid2';
-import {
-  and,
-  desc,
-  eq,
-  getTableColumns,
-  inArray,
-  isNotNull,
-  isNull,
-  lte,
-  ne,
-  or,
-  type SQL,
-  sql,
-} from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lte, ne, or, type SQL, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import {
   aliasedColumns,
   decodeAliased,
   insertSelect,
-  insertSelectFields,
   rawAll,
   rawJsonValue,
   typedParam,
 } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppDb, AppHandle } from '../../db/handle';
 import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type {
   NewReminder,
@@ -51,6 +37,7 @@ import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { nextUpdatedAt } from '../expenses/updated-at';
 import { ownerCurrencyIs } from '../settings/repository';
+import { claimAndNotify, type PeriodClaim } from './claim-and-notify';
 import { recipientRowsQuery } from './recipients';
 import { absoluteTotalAfterPrune, pruneVehicleFromSplitConfig } from './split-config-helpers';
 
@@ -99,27 +86,6 @@ function linked(rows: Array<{ reminder: Reminder; vehicleIds: unknown }>): Remin
   }));
 }
 
-export interface ClaimExpectation {
-  ownerId: string;
-  splitConfig?: Reminder['expenseSplitConfig'];
-  cars?: readonly string[];
-}
-
-function sameSplitConfig(config: Reminder['expenseSplitConfig']): SQL {
-  const value = config == null ? null : JSON.stringify(config);
-  return ACTIVE_DIALECT === 'pg'
-    ? sql`${reminders.expenseSplitConfig} is not distinct from cast(${value} as jsonb)`
-    : sql`json(${reminders.expenseSplitConfig}) is json(${value})`;
-}
-
-function unchangedSince({ ownerId, splitConfig, cars = [] }: ClaimExpectation): SQL | undefined {
-  return and(
-    eq(reminders.userId, ownerId),
-    splitConfig === undefined ? undefined : sameSplitConfig(splitConfig),
-    ownsCars(cars, ownerId)
-  );
-}
-
 function logCreateFailure(error: unknown): void {
   if (isUniqueConstraintError(error)) return;
   logger.error('Failed to create reminder with vehicles', {
@@ -128,11 +94,11 @@ function logCreateFailure(error: unknown): void {
 }
 
 export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     super(db, reminders);
   }
 
-  private async getVehicleIds(handle: AsyncHandle, reminderId: string): Promise<string[]> {
+  private async getVehicleIds(handle: AppHandle, reminderId: string): Promise<string[]> {
     const rows = await handle
       .select({ vehicleId: reminderVehicles.vehicleId })
       .from(reminderVehicles)
@@ -141,7 +107,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   }
 
   private async insertVehicleJunctions(
-    tx: AsyncHandle,
+    tx: AppHandle,
     link: { reminderId: string; ownerId: string },
     vehicleIds: string[]
   ): Promise<void> {
@@ -484,12 +450,12 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   }
 
   async claimPeriod(
-    tx: AsyncHandle,
+    tx: AppHandle,
     id: string,
     expectedCurrentDueDate: Date,
     nextDueDate: Date,
     lastTriggeredAt: Date,
-    expected: ClaimExpectation
+    cars: readonly string[] = []
   ): Promise<Reminder | null> {
     const [claimed] = await tx
       .update(reminders)
@@ -499,74 +465,19 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
           eq(reminders.id, id),
           eq(reminders.nextDueDate, expectedCurrentDueDate),
           eq(reminders.isActive, true),
-          unchangedSince(expected)
+          ownsCars(cars, reminders.userId)
         )
       )
       .returning();
     return claimed ?? null;
   }
 
-  async claimAndNotify(
-    claim: {
-      id: string;
-      ownerId: string;
-      due: Date;
-      nextDueDate: Date;
-      active: boolean;
-      now: Date;
-    },
+  claimAndNotify(
+    claim: PeriodClaim,
     owner: NewReminderNotification[],
     members: NewReminderNotification[]
-  ): Promise<{ created: ReminderNotification[]; memberIds: string[] } | null> {
-    const claimed = sql.identifier('claimed');
-    const update = this.db
-      .update(reminders)
-      .set({
-        nextDueDate: claim.nextDueDate,
-        lastTriggeredAt: claim.now,
-        updatedAt: new Date(),
-        ...(claim.active ? {} : { isActive: false }),
-      })
-      .where(
-        and(
-          eq(reminders.id, claim.id),
-          eq(reminders.userId, claim.ownerId),
-          eq(reminders.nextDueDate, claim.due),
-          eq(reminders.isActive, true)
-        )
-      )
-      .returning({ id: reminders.id })
-      .getSQL();
-    const columns = sql.join(
-      Object.values(getTableColumns(reminderNotifications)).map((c) => sql.identifier(c.name)),
-      sql`, `
-    );
-    const rowsOf = (list: NewReminderNotification[]) =>
-      sql.join(
-        list.map(
-          (row) =>
-            sql`select ${sql.join(Object.values(insertSelectFields(reminderNotifications, row)), sql`, `)} from ${claimed}`
-        ),
-        sql` union all `
-      );
-    const insert = (list: NewReminderNotification[], returning: SQL) =>
-      sql`insert into ${reminderNotifications} (${columns}) ${rowsOf(list)} on conflict do nothing returning ${returning}`;
-    const own = sql`, own as (${insert(owner, aliasedColumns(reminderNotifications, 'n'))})`;
-    const shared =
-      members.length > 0
-        ? sql`, shared as (${insert(members, sql`${reminderNotifications.userId}`)})`
-        : sql``;
-    const memberIds =
-      members.length > 0 ? sql`(select coalesce(json_agg(user_id), '[]') from shared)` : sql`'[]'`;
-    const rows = await rawAll<Record<string, unknown>>(
-      this.db,
-      sql`with ${claimed} as (${update})${own}${shared} select case when exists (select 1 from ${claimed}) then 1 else 0 end as claimed_row, ${memberIds} as member_ids, own.* from (select 1 as one) base left join own on true`
-    );
-    if (Number(rows[0]?.claimed_row) !== 1) return null;
-    const created = rows
-      .filter((row) => row.n0 != null)
-      .map((row) => decodeAliased<ReminderNotification>(reminderNotifications, row, 'n'));
-    return { created, memberIds: rawJsonValue<string[]>(rows[0]?.member_ids) ?? [] };
+  ) {
+    return claimAndNotify(this.db, claim, owner, members);
   }
 
   async deactivate(id: string, userId: string): Promise<void> {
@@ -580,7 +491,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     id: string,
     userId: string,
     expected?: Date,
-    beforeDelete?: (tx: AsyncHandle) => Promise<unknown>
+    beforeDelete?: (tx: AppHandle) => Promise<unknown>
   ): Promise<void> {
     await this.db.transaction(async (tx) => {
       await beforeDelete?.(tx);
@@ -603,7 +514,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   private async throwChangedOrGone(
     id: string,
     userId: string,
-    db: AsyncHandle = this.db
+    db: AppHandle = this.db
   ): Promise<never> {
     const [now] = await db
       .select({ updatedAt: reminders.updatedAt })
@@ -617,7 +528,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     id: string,
     userId: string,
     expected: Date | undefined,
-    db: AsyncHandle
+    db: AppHandle
   ): Promise<never> {
     const [now] = await db
       .select({ updatedAt: reminders.updatedAt })
@@ -683,16 +594,22 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     });
   }
 
-  async stillDueAt(id: string, dueOdometer: number, expected: ClaimExpectation): Promise<boolean> {
+  async stillDueAt(
+    id: string,
+    userId: string,
+    dueOdometer: number,
+    cars: readonly string[] = []
+  ): Promise<boolean> {
     const rows = await this.db
       .update(reminders)
       .set({ updatedAt: sql`${reminders.updatedAt}` })
       .where(
         and(
           eq(reminders.id, id),
+          eq(reminders.userId, userId),
           eq(reminders.nextDueOdometer, dueOdometer),
           eq(reminders.isActive, true),
-          unchangedSince(expected)
+          ownsCars(cars, userId)
         )
       )
       .returning({ id: reminders.id });

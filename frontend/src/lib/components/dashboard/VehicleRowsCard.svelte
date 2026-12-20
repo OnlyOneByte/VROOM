@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { resolve } from '$app/paths';
 	import * as Card from '#lib/components/ui/card/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -30,14 +31,14 @@
 <Card.Root variant="section" data-testid="vehicle-rows">
 	<Card.Header class="flex flex-row items-center justify-between gap-3">
 		<div class="flex items-baseline gap-1.5">
-			<Card.Title level={2} class="text-base">Your garage</Card.Title>
+			<Card.Title level={2} class="text-base">{m.dash_your_garage()}</Card.Title>
 			<span class="text-sm text-muted-foreground">· {periodLabel}</span>
 		</div>
 		<a
 			href={resolve(routes.vehicles)}
 			class="-my-2 -mr-2 inline-flex min-h-10 min-w-10 items-center justify-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 		>
-			All<span class="sr-only"> vehicles</span>
+			{m.dash_all()}<span class="sr-only">{m.dash_all_vehicles()}</span>
 		</a>
 	</Card.Header>
 	<Card.Content>
@@ -80,7 +81,7 @@
 						<p class="text-xs font-semibold tabular-nums text-muted-foreground">
 							{#if row.runningPerDistance === null}
 								<span aria-hidden="true">—</span>
-								<span class="sr-only">No running cost per {distanceLabel} for this period</span>
+								<span class="sr-only">{m.dash_no_per_distance_row({ unit: distanceLabel })}</span>
 							{:else}
 								{formatCurrency(row.runningPerDistance)}/{distanceLabel}, {periodLabel}
 							{/if}

@@ -1,9 +1,9 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
-import { carChangedHands, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
+import type { AppDb, AppHandle } from '../../db/handle';
+import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -18,83 +18,29 @@ import { termBillingMonths } from '../../utils/calculations';
 import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { ARCHIVED_CAR_MESSAGE, requireVehiclesOwner } from '../../utils/vehicle-access';
+import { ownsCoveredCars } from './owner-scope';
+import type {
+  CreatePolicyData,
+  CreateTermInput,
+  InsurancePolicyWithVehicles,
+  PolicyCoverage,
+  TermCoverageRow,
+  UpdatePolicyData,
+  UpdateTermInput,
+} from './policy-types';
 
-interface CreateTermInput {
-  startDate: Date;
-  endDate: Date;
-  policyNumber?: string;
-  coverageDescription?: string;
-  deductibleAmount?: number;
-  coverageLimit?: number;
-  agentName?: string;
-  agentPhone?: string;
-  agentEmail?: string;
-  totalCost?: number;
-  monthlyCost?: number;
-  premiumFrequency?: string;
-  paymentAmount?: number;
-  vehicleCoverage: { vehicleIds: string[] };
-}
-
-interface UpdateTermInput {
-  startDate?: Date;
-  endDate?: Date;
-  policyNumber?: string | null;
-  coverageDescription?: string | null;
-  deductibleAmount?: number | null;
-  coverageLimit?: number | null;
-  agentName?: string | null;
-  agentPhone?: string | null;
-  agentEmail?: string | null;
-  totalCost?: number | null;
-  monthlyCost?: number | null;
-  premiumFrequency?: string | null;
-  paymentAmount?: number | null;
-  vehicleCoverage?: { vehicleIds: string[] };
-}
-
-interface CreatePolicyData {
-  company: string;
-  terms: CreateTermInput[];
-  notes?: string;
-  isActive?: boolean;
-}
-
-interface UpdatePolicyData {
-  company?: string;
-  notes?: string | null;
-  isActive?: boolean;
-}
-
-export interface TermCoverageRow {
-  termId: string;
-  vehicleId: string;
-}
-
-type PolicyCoverage = {
-  terms: InsuranceTerm[];
-  termVehicleCoverage: TermCoverageRow[];
-  vehicleIds: string[];
-};
-
-type InsurancePolicyWithVehicles = InsurancePolicy & PolicyCoverage;
+export type { TermCoverageRow } from './policy-types';
 
 // Owner-scoped lookups keep writes safe even if a caller skips the route ownership check.
 function ownedPolicy(policyId: string, userId: string) {
   return and(eq(insurancePolicies.id, policyId), eq(insurancePolicies.userId, userId));
 }
 
-function ownsCoveredCars(termId: string, userId: string) {
-  const covered = sql`select ${insuranceTermVehicles.vehicleId} from ${insuranceTermVehicles} where ${eq(insuranceTermVehicles.termId, termId)}`;
-  const owned = sql`select 1 from ${vehicles} where ${vehicles.id} in (${covered}) and ${eq(vehicles.userId, userId)}${rowLock('share')}`;
-  return sql`(select count(*) from (${owned}) as owned) = (select count(*) from (${covered}) as covered)`;
-}
-
 export class InsurancePolicyRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   private async insertJunctionRows(
-    tx: AsyncHandle,
+    tx: AppHandle,
     term: { termId: string; ownerId: string },
     vehicleIds: string[]
   ): Promise<void> {
@@ -109,7 +55,7 @@ export class InsurancePolicyRepository {
   }
 
   private async fetchTermsAndCoverageByPolicy(
-    handle: AsyncAppDatabase,
+    handle: AppDb,
     policyIds: string[]
   ): Promise<Map<string, PolicyCoverage>> {
     const terms: InsuranceTerm[] = [];
@@ -153,10 +99,7 @@ export class InsurancePolicyRepository {
     return byPolicy;
   }
 
-  private async fetchTermsAndCoverage(
-    handle: AsyncAppDatabase,
-    policyId: string
-  ): Promise<PolicyCoverage> {
+  private async fetchTermsAndCoverage(handle: AppDb, policyId: string): Promise<PolicyCoverage> {
     const byPolicy = await this.fetchTermsAndCoverageByPolicy(handle, [policyId]);
     return byPolicy.get(policyId) ?? { terms: [], termVehicleCoverage: [], vehicleIds: [] };
   }
@@ -176,7 +119,7 @@ export class InsurancePolicyRepository {
   }
 
   private async assertTermFits(
-    tx: AsyncHandle,
+    tx: AppHandle,
     policyId: string,
     term: { startDate: Date; endDate: Date; vehicleIds: string[] },
     excludeTermId?: string

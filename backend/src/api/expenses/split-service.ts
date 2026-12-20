@@ -1,7 +1,7 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
+import type { AppHandle } from '../../db/handle';
 import { carChangedHands, ownsCar } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos } from '../../db/schema';
@@ -103,7 +103,7 @@ export class ExpenseSplitService {
     }));
   }
 
-  async createSiblings(tx: AsyncHandle, params: SiblingParams): Promise<Expense[]> {
+  async createSiblings(tx: AppHandle, params: SiblingParams): Promise<Expense[]> {
     const siblings: Expense[] = [];
 
     for (const newExpense of this.siblingRows(params)) {
@@ -119,7 +119,7 @@ export class ExpenseSplitService {
   }
 
   async updateSiblings(
-    tx: AsyncHandle,
+    tx: AppHandle,
     params: {
       groupId: string;
       existing: [Expense, ...Expense[]];

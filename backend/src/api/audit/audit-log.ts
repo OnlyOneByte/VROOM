@@ -1,4 +1,4 @@
-import type { AsyncHandle } from '../../db/async-sqlite';
+import type { AppHandle } from '../../db/handle';
 import { auditEvents } from '../../db/schema';
 
 const AUDIT_DETAIL_KEYS = {
@@ -101,6 +101,6 @@ export function auditRow(entry: AuditEntry) {
   };
 }
 
-export async function recordAudit(tx: AsyncHandle, entry: AuditEntry): Promise<void> {
+export async function recordAudit(tx: AppHandle, entry: AuditEntry): Promise<void> {
   await tx.insert(auditEvents).values(auditRow(entry));
 }

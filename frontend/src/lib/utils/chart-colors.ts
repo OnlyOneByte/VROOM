@@ -1,6 +1,7 @@
 import {
 	type CategoryColorToken,
 	type ExpenseCategory,
+	mapCategoryText,
 	mapExpenseCategories
 } from '#lib/constants/expense-categories.ts';
 
@@ -53,7 +54,7 @@ export const CATEGORY_COLORS: Record<ExpenseCategory, string> & Record<string, s
 	mapCategoryColorTokens(chartFillForToken);
 
 export const CATEGORY_LABELS: Record<ExpenseCategory, string> & Record<string, string> =
-	mapExpenseCategories(info => info.label);
+	mapCategoryText(info => info.label);
 
 export function getCategoryChartColor(key: string): string {
 	return Object.hasOwn(CATEGORY_COLORS, key) ? (CATEGORY_COLORS[key] as string) : 'var(--primary)';

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Tag, X } from '@lucide/svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 
 	interface Props {
@@ -84,9 +85,9 @@
 
 <div class="space-y-2" onfocusout={handleFocusOut}>
 	<div class="flex items-center justify-between">
-		<p class="text-sm font-medium text-muted-foreground">Tags</p>
+		<p class="text-sm font-medium text-muted-foreground">{m.exp_tags()}</p>
 		{#if selectedTags.length > 1}
-			<p class="text-xs text-muted-foreground">Matching all selected tags</p>
+			<p class="text-xs text-muted-foreground">{m.exp_tags_match_all()}</p>
 		{/if}
 	</div>
 	<div class="relative">
@@ -101,7 +102,7 @@
 							type="button"
 							onclick={() => removeTag(tag)}
 							class="ml-0.5 rounded-full hover:bg-muted-foreground/20 p-0.5 outline-none focus-visible:ring-[3px] focus-visible:ring-foreground"
-							aria-label="Remove tag {tag}"
+							aria-label={m.exp_remove_tag({ tag })}
 						>
 							<X class="h-3 w-3" />
 						</button>
@@ -117,9 +118,9 @@
 						}}
 						onkeydown={handleTagKeydown}
 						onfocus={() => (tagSearchFocused = true)}
-						placeholder={selectedTags.length > 0 ? 'Add more tags...' : 'Search and add tags...'}
+						placeholder={selectedTags.length > 0 ? m.exp_add_more_tags() : m.exp_search_add_tags()}
 						class="flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
-						aria-label="Search tags"
+						aria-label={m.exp_search_tags()}
 						role="combobox"
 						aria-autocomplete="list"
 						aria-expanded={listOpen}
@@ -134,7 +135,7 @@
 			<div
 				id={listId}
 				role="listbox"
-				aria-label="Tag suggestions"
+				aria-label={m.exp_tag_suggestions()}
 				tabindex="-1"
 				class="absolute z-50 left-0 right-0 mt-1 border border-border rounded-lg shadow-lg bg-popover max-h-48 overflow-y-auto"
 			>
