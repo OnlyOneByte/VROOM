@@ -273,5 +273,42 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      'a term edit and a delete of that term at once both land',
+      async () => {
+        const vehicleId = await car();
+        const policyId = await policy(vehicleId);
+        const [term] = await server.query<{ id: string }>(
+          'select id from insurance_terms where policy_id = ?',
+          [policyId]
+        );
+        const termId = term?.id ?? '';
+        const settle = (work: Promise<unknown>) =>
+          work.then(
+            () => 'saved',
+            (error: unknown) => String(error)
+          );
+        const outcomes = await server.raceOn(
+          'insurance_policies',
+          [policyId],
+          [
+            () =>
+              settle(
+                repos().insurancePolicies.updateTerm(
+                  policyId,
+                  termId,
+                  { endDate: new Date('2024-12-01T00:00:00.000Z') },
+                  'term-owner'
+                )
+              ),
+            () => settle(repos().insurancePolicies.deleteTerm(policyId, termId, 'term-owner')),
+          ],
+          150
+        );
+        expect(outcomes).toEqual(['saved', 'saved']);
+      },
+      TIMEOUT_MS
+    );
   }
 );

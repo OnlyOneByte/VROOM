@@ -12,7 +12,7 @@
   "backend/src/api/expenses/import-csv.ts": 527,
   "backend/src/api/expenses/repository.ts": 1216,
   "backend/src/api/expenses/routes.ts": 1361,
-  "backend/src/api/insurance/repository.ts": 649,
+  "backend/src/api/insurance/repository.ts": 641,
   "backend/src/api/insurance/routes.ts": 570,
   "backend/src/api/photos/photo-service.ts": 571,
   "backend/src/api/providers/domains/storage/registry.ts": 562,

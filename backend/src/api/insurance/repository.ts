@@ -600,15 +600,7 @@ export class InsurancePolicyRepository {
   ): Promise<InsurancePolicyWithVehicles> {
     try {
       const updatedPolicy = await this.db.transaction(async (tx) => {
-        const existing = await tx
-          .select()
-          .from(insurancePolicies)
-          .where(ownedPolicy(policyId, userId))
-          .limit(1);
-
-        if (existing.length === 0) {
-          throw new NotFoundError('Insurance policy');
-        }
+        await lockOwnedPolicy(tx, policyId, userId);
 
         const termRows = await tx
           .select()
