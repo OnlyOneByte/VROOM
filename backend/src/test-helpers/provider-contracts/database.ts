@@ -210,6 +210,36 @@ export function describeDialectContract(name: string, subject: DialectContractSu
       expect(first?.v.providers.p0).toEqual({ enabled: true, keep: 5, lastBackupAt: '2024-06-01' });
     }, 30_000);
 
+    test('rows aggregate into a JSON array of values, tuples or records, and none into []', async () => {
+      const p = opened.probe;
+      const from = (where: SQL) => sql`FROM contract_probe WHERE ${where}`;
+      const [row] = await opened.raw<Record<string, unknown>>(
+        opened.db,
+        sql`SELECT (SELECT ${d.jsonAggregate(p.id)} ${from(sql`${p.at} = 1717245296`)}) AS ids,
+          (SELECT ${d.jsonAggregate(d.jsonTuple([p.id, p.at]))} ${from(sql`${p.id} IN ('r1', 'r2')`)}) AS tuples,
+          (SELECT ${d.jsonAggregate(d.jsonRecord({ id: p.id, at: p.at }))} ${from(sql`${p.id} = 'r3'`)}) AS records,
+          (SELECT ${d.jsonAggregate(p.id)} ${from(sql`1 = 0`)}) AS none`
+      );
+      const list = (key: string) => (parsed(row?.[key]) as unknown[]).map((v) => JSON.stringify(v));
+      expect(list('ids').sort()).toEqual(['"r4"', '"r5"', '"r6"']);
+      expect(list('tuples').sort()).toEqual(['["r1",1704067199]', '["r2",1704067200]']);
+      expect(parsed(row?.records)).toEqual([{ id: 'r3', at: 1719792000 }]);
+      expect(parsed(row?.none)).toEqual([]);
+      expect(() => d.jsonRecord({ "it's": sql`1` })).toThrow(TypeError);
+    });
+
+    test('JSON equality ignores spacing, and matches null to null', async () => {
+      const equal = (json: string | null) =>
+        opened.raw(
+          opened.db,
+          sql`SELECT ${opened.probe.id} AS id FROM contract_probe WHERE ${d.jsonEquals(opened.probe.prefs, json)} ORDER BY id`
+        );
+      expect(await equal('{ "b" : 3 }')).toEqual([{ id: 'r3' }]);
+      expect(await equal('{"b": {"c": 5, "z": null}}')).toEqual([{ id: 'r6' }]);
+      expect(await equal(null)).toEqual([{ id: 'r2' }]);
+      expect(await equal('{"b":4}')).toEqual([]);
+    });
+
     test('unique, foreign key and not-null violations are classified from its own error codes', async () => {
       await opened.raw(
         opened.db,

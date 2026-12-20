@@ -3,6 +3,7 @@ import {
   aliasedColumns,
   decodeAliased,
   insertSelectFields,
+  jsonAggregate,
   rawAll,
   rawJsonValue,
 } from '../../db/dialect';
@@ -64,7 +65,7 @@ export async function claimAndNotify(
       ? sql`, shared as (${insert(members, sql`${reminderNotifications.userId}`)})`
       : sql``;
   const memberIds =
-    members.length > 0 ? sql`(select coalesce(json_agg(user_id), '[]') from shared)` : sql`'[]'`;
+    members.length > 0 ? sql`(select ${jsonAggregate(sql`user_id`)} from shared)` : sql`'[]'`;
   const rows = await rawAll<Record<string, unknown>>(
     db,
     sql`with ${claimed} as (${update})${own}${shared} select case when exists (select 1 from ${claimed}) then 1 else 0 end as claimed_row, ${memberIds} as member_ids, own.* from (select 1 as one) base left join own on true`

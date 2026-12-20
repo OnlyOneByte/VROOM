@@ -1,7 +1,6 @@
 import { createId } from '@paralleldrive/cuid2';
 import { getTableColumns, type SQL, sql } from 'drizzle-orm';
-import { insertSelect, rawJsonValue, typed } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { insertSelect, jsonAggregate, jsonRecord, rawJsonValue, typed } from '../../db/dialect';
 import { type PhotoRef, photoHandOvers, reminders, reminderVehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { expenseSplitService } from '../expenses/split-service';
@@ -12,13 +11,7 @@ import {
 import type { HandOverRules } from './hand-over-rules';
 
 export function jsonRows(fields: Record<string, SQL>): SQL {
-  const pairs = sql.join(
-    Object.entries(fields).map(([key, value]) => sql`${sql.raw(`'${key}'`)}, ${value}`),
-    sql`, `
-  );
-  return ACTIVE_DIALECT === 'pg'
-    ? sql`json_agg(json_build_object(${pairs}))`
-    : sql`json_group_array(json_object(${pairs}))`;
+  return jsonAggregate(jsonRecord(fields));
 }
 
 export function parsedRows<T>(value: unknown): T[] {
