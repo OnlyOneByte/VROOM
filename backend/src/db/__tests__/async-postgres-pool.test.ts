@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { PGlite } from '@electric-sql/pglite';
 import { sql } from 'drizzle-orm';
-import { DEFAULT_DATABASE_POOL_SIZE, parseDatabasePoolSize } from '../../config';
 import { logger } from '../../utils/logger';
+import { DEFAULT_DATABASE_POOL_SIZE, parseDatabasePoolSize } from '../../whole-number-setting';
 import {
   type AsyncPgDatabase,
   openAsyncPostgres,

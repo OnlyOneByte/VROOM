@@ -1,8 +1,7 @@
 import { and, between, eq, gte, isNotNull, isNull, lte, or, type SQL, sql } from 'drizzle-orm';
-import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppColumn, AppDb, AppHandle } from '../../db/handle';
 import {
   expenses,
   odometerEntries,
@@ -54,15 +53,15 @@ function addedBy(table: Located, userId: string): SQL | undefined {
   );
 }
 
-function anySet(columns: SQLiteColumn[]): SQL | undefined {
+function anySet(columns: AppColumn[]): SQL | undefined {
   return or(...columns.map((column) => isNotNull(column)));
 }
 
-function laterThan(column: SQLiteColumn, now: number): SQL {
+function laterThan(column: AppColumn, now: number): SQL {
   return sql`case when coalesce(${column}, 0) + 1 > ${now} then coalesce(${column}, 0) + 1 else ${now} end`;
 }
 
-function clearing(db: AsyncHandle, userId: string, labels: boolean) {
+function clearing(db: AppHandle, userId: string, labels: boolean) {
   const now = Math.floor(Date.now() / 1000);
   const label = labels ? { location: null } : {};
   const tripLabels = labels ? { startLocation: null, endLocation: null } : {};
@@ -117,7 +116,7 @@ const PLACE_LIMIT = 5;
 const METRES_PER_DEGREE = 111_320;
 const RADIUS_E6 = (PLACE_RADIUS_M / METRES_PER_DEGREE) * 1_000_000;
 
-type LabelledPoint = { table: Located; label: SQLiteColumn; lat: SQLiteColumn; lng: SQLiteColumn };
+type LabelledPoint = { table: Located; label: AppColumn; lat: AppColumn; lng: AppColumn };
 
 const LABELLED_POINTS: LabelledPoint[] = [
   { table: expenses, label: expenses.location, lat: expenses.latE6, lng: expenses.lngE6 },
@@ -134,7 +133,7 @@ const LABELLED_POINTS: LabelledPoint[] = [
 const FULL_TURN_E6 = 360_000_000;
 const HALF_TURN_E6 = 180_000_000;
 
-function lngWithin(lng: SQLiteColumn, lngE6: number, span: number): SQL | undefined {
+function lngWithin(lng: AppColumn, lngE6: number, span: number): SQL | undefined {
   const low = lngE6 - span;
   const high = lngE6 + span;
   if (low < -HALF_TURN_E6) return or(gte(lng, low + FULL_TURN_E6), lte(lng, high));
@@ -170,7 +169,7 @@ function nearbyLabels(userId: string, latE6: number, lngE6: number): SQL {
 }
 
 export async function nearbyPlaces(
-  db: AsyncHandle,
+  db: AppHandle,
   userId: string,
   latE6: number,
   lngE6: number
@@ -189,7 +188,7 @@ export async function nearbyPlaces(
 }
 
 export async function deleteLocations(
-  db: AsyncAppDatabase,
+  db: AppDb,
   userId: string,
   labels: boolean
 ): Promise<DeletedLocations> {

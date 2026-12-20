@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, inArray, lt, or, type SQL, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { sqlFalse } from '../../db/dialect';
+import type { AppDb } from '../../db/handle';
 import { expenses, vehicles } from '../../db/schema';
 import { DatabaseError, ValidationError } from '../../errors';
 import type { UnitPreferences } from '../../types';
@@ -172,7 +172,7 @@ export interface SummaryLookups {
 
 export class SummaryAnalytics {
   constructor(
-    private readonly db: AsyncAppDatabase,
+    private readonly db: AppDb,
     private readonly lookups: SummaryLookups
   ) {}
 

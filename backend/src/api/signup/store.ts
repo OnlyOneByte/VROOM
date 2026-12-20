@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle } from '../../db/handle';
 import { checkUnderKey, lockKey } from '../../db/row-locks';
 import {
   roleAssignments,
@@ -27,7 +27,7 @@ export interface SignupSettings {
   domainsLocked: boolean;
 }
 
-export async function signupSettings(db: AsyncHandle): Promise<SignupSettings> {
+export async function signupSettings(db: AppHandle): Promise<SignupSettings> {
   const row = await db
     .select()
     .from(serverSettings)
@@ -43,12 +43,12 @@ export async function signupSettings(db: AsyncHandle): Promise<SignupSettings> {
   };
 }
 
-async function ensureServerSettings(db: AsyncHandle): Promise<void> {
+async function ensureServerSettings(db: AppHandle): Promise<void> {
   await db.insert(serverSettings).values({ id: SETTINGS_ROW }).onConflictDoNothing();
 }
 
 export async function updateSignupSettings(
-  tx: AsyncHandle,
+  tx: AppHandle,
   change: { mode?: SignupMode; allowedDomains?: string[] },
   actorId: string
 ): Promise<SignupSettings> {
@@ -76,7 +76,7 @@ export async function updateSignupSettings(
   return signupSettings(tx);
 }
 
-async function hasRealAccounts(db: AsyncHandle): Promise<boolean> {
+async function hasRealAccounts(db: AppHandle): Promise<boolean> {
   const row = await db
     .select({ id: users.id })
     .from(users)
@@ -92,7 +92,7 @@ export function forgetSetupDone(): void {
   setupKnownDone = false;
 }
 
-export async function setupPending(db: AsyncHandle): Promise<boolean> {
+export async function setupPending(db: AppHandle): Promise<boolean> {
   if (setupKnownDone) return false;
   const row = await db
     .select({ setupCompletedAt: serverSettings.setupCompletedAt })
@@ -104,7 +104,7 @@ export async function setupPending(db: AsyncHandle): Promise<boolean> {
 }
 
 export async function completeSetup(
-  tx: AsyncHandle,
+  tx: AppHandle,
   mode: SignupMode,
   actorId: string
 ): Promise<SignupSettings> {
@@ -126,7 +126,7 @@ export async function completeSetup(
   return settings;
 }
 
-export async function hasServerAdmin(db: AsyncHandle): Promise<boolean> {
+export async function hasServerAdmin(db: AppHandle): Promise<boolean> {
   const row = await db
     .select({ id: roleAssignments.id })
     .from(roleAssignments)
@@ -142,14 +142,13 @@ export async function hasServerAdmin(db: AsyncHandle): Promise<boolean> {
   return row !== undefined;
 }
 
-/** Every path that can make the first admin checks under this key. */
 const FIRST_ADMIN = 'first-admin';
 
-export function becomesFirstAdmin(tx: AsyncHandle, email: string): Promise<boolean> {
+export function becomesFirstAdmin(tx: AppHandle, email: string): Promise<boolean> {
   return checkUnderKey(tx, FIRST_ADMIN, () => wouldBeFirstAdmin(tx, email));
 }
 
-async function wouldBeFirstAdmin(tx: AsyncHandle, email: string): Promise<boolean> {
+async function wouldBeFirstAdmin(tx: AppHandle, email: string): Promise<boolean> {
   if (await hasServerAdmin(tx)) return false;
   if (CONFIG.adminEmails.length > 0 && !(await awaitsListedAdmin(tx))) return false;
   const listed = CONFIG.adminEmails;
@@ -157,7 +156,7 @@ async function wouldBeFirstAdmin(tx: AsyncHandle, email: string): Promise<boolea
 }
 
 export function recordFirstAdmin(
-  tx: AsyncHandle,
+  tx: AppHandle,
   userId: string,
   via: 'sign_up' | 'startup' | 'sign_in'
 ): Promise<void> {
@@ -171,7 +170,7 @@ export function recordFirstAdmin(
   });
 }
 
-export async function markAdminAssigned(tx: AsyncHandle, now: Date = new Date()): Promise<void> {
+export async function markAdminAssigned(tx: AppHandle, now: Date = new Date()): Promise<void> {
   await ensureServerSettings(tx);
   await tx
     .update(serverSettings)
@@ -179,7 +178,7 @@ export async function markAdminAssigned(tx: AsyncHandle, now: Date = new Date())
     .where(and(eq(serverSettings.id, SETTINGS_ROW), isNull(serverSettings.adminAssignedAt)));
 }
 
-export async function ensureServerAdmin(tx: AsyncHandle): Promise<string | null> {
+export async function ensureServerAdmin(tx: AppHandle): Promise<string | null> {
   await lockKey(tx, FIRST_ADMIN);
   const row = await tx
     .select()
@@ -209,7 +208,7 @@ export async function ensureServerAdmin(tx: AsyncHandle): Promise<string | null>
   return candidate.id;
 }
 
-export async function awaitsListedAdmin(db: AsyncHandle): Promise<boolean> {
+export async function awaitsListedAdmin(db: AppHandle): Promise<boolean> {
   if (CONFIG.adminEmails.length === 0) return false;
   const settings = await db
     .select({ adminAssignedAt: serverSettings.adminAssignedAt })
@@ -220,7 +219,7 @@ export async function awaitsListedAdmin(db: AsyncHandle): Promise<boolean> {
 }
 
 export async function confirmListedAdminOnSignIn(
-  tx: AsyncHandle,
+  tx: AppHandle,
   userId: string,
   verifiedEmail: string
 ): Promise<boolean> {
@@ -257,7 +256,7 @@ export function inviteStatus(
   return invite.expiresAt <= now ? 'expired' : 'active';
 }
 
-export function activeInviteFor(db: AsyncHandle, email: string, now: Date) {
+export function activeInviteFor(db: AppHandle, email: string, now: Date) {
   return db
     .select()
     .from(serverInvites)
@@ -273,7 +272,7 @@ export function activeInviteFor(db: AsyncHandle, email: string, now: Date) {
 }
 
 export async function createInvite(
-  tx: AsyncHandle,
+  tx: AppHandle,
   input: { email: string; expiresInDays: number; createdBy: string },
   now: Date = new Date()
 ) {
@@ -294,11 +293,11 @@ export async function createInvite(
   return invite;
 }
 
-export function listInvites(db: AsyncHandle) {
+export function listInvites(db: AppHandle) {
   return db.select().from(serverInvites).orderBy(desc(serverInvites.createdAt));
 }
 
-export async function revokeInvite(tx: AsyncHandle, id: string, now: Date = new Date()) {
+export async function revokeInvite(tx: AppHandle, id: string, now: Date = new Date()) {
   const invite = await tx
     .select()
     .from(serverInvites)
@@ -318,7 +317,7 @@ export async function revokeInvite(tx: AsyncHandle, id: string, now: Date = new 
 }
 
 export async function consumeInvite(
-  tx: AsyncHandle,
+  tx: AppHandle,
   id: string,
   userId: string,
   now: Date
@@ -329,7 +328,7 @@ export async function consumeInvite(
     .where(and(eq(serverInvites.id, id), isNull(serverInvites.usedAt)));
 }
 
-export async function hasShareInvite(db: AsyncHandle, email: string): Promise<boolean> {
+export async function hasShareInvite(db: AppHandle, email: string): Promise<boolean> {
   const row = await db
     .select({ id: vehicleShares.id })
     .from(vehicleShares)
@@ -351,7 +350,7 @@ export async function hasShareInvite(db: AsyncHandle, email: string): Promise<bo
   return row !== undefined;
 }
 
-export function pendingAccounts(db: AsyncHandle) {
+export function pendingAccounts(db: AppHandle) {
   return db
     .select({
       id: users.id,

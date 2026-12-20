@@ -9,7 +9,7 @@ import {
   SERVER_URL,
   type ServerApp,
 } from '../../test-helpers/postgres-server-app';
-import { keepingARoleManager } from '../grants';
+import { keepingARoleManager } from '../role-managers';
 
 const TIMEOUT_MS = 30_000;
 

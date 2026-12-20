@@ -21,9 +21,10 @@ import { TripRepository } from './api/trips/repository';
 import { VehicleRepository } from './api/vehicles/repository';
 import { CONFIG } from './config';
 import { type AsyncPgDatabase, portableDatabase } from './db/async-postgres';
-import { type AsyncAppDatabase, openAsyncDatabase } from './db/async-sqlite';
+import { openAsyncDatabase } from './db/async-sqlite';
 import { getDb } from './db/connection';
 import { ACTIVE_DIALECT } from './db/dialect/active';
+import type { AppDb } from './db/handle';
 
 export function createAppContext(sqlite: Database) {
   const asyncDb = openAsyncDatabase(sqlite).db;
@@ -34,7 +35,7 @@ export function createPostgresAppContext(db: AsyncPgDatabase): AppContext {
   return contextOn(portableDatabase(db), createLucia(db, 'pg'));
 }
 
-function contextOn(asyncDb: AsyncAppDatabase, lucia: ReturnType<typeof createLucia>) {
+function contextOn(asyncDb: AppDb, lucia: ReturnType<typeof createLucia>) {
   const analyticsQuery = new AnalyticsQueryRepository(asyncDb);
   return {
     asyncDb,

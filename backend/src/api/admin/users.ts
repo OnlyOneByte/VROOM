@@ -17,8 +17,9 @@ import {
 import { ConflictError, ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
-import { keepingARoleManager, ROLE_MANAGE_PERMISSION, resolverFor } from '../../permissions/grants';
+import { ROLE_MANAGE_PERMISSION, resolverFor } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
+import { keepingARoleManager } from '../../permissions/role-managers';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { recordAudit } from '../audit/audit-log';
 import { recordAccountEvent } from '../auth/account-events';

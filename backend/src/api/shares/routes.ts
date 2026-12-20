@@ -1,11 +1,10 @@
-import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, eq, notInArray } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AsyncHandle, AsyncTransaction } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
-import { lockRows } from '../../db/row-locks';
+import type { AppHandle, AppTx } from '../../db/handle';
 import {
   type NewVehicleShare,
   permissionOverrides,
@@ -55,6 +54,7 @@ import { commonSchemas, zValidator } from '../../utils/validation';
 import { ARCHIVED_CAR_MESSAGE } from '../../utils/vehicle-access';
 import { isReservedAccount } from '../auth/demo-account';
 import { carShareEnabled, ensureMemberDriver } from '../drivers/repository';
+import { lockedShare, setInvitationFinancials, setMemberFinancials } from './financials-change';
 import {
   listShareNotifications,
   markShareNotificationsRead,
@@ -99,8 +99,8 @@ function refuseOverOpenInvites(open: number): void {
 const ANY_STATUS = ['pending', 'accepted', 'declined', 'revoked'] as const;
 
 interface Transition {
-  check?: (tx: AsyncTransaction, before: VehicleShare) => Promise<void>;
-  afterwards: (tx: AsyncTransaction, before: VehicleShare, after: VehicleShare) => Promise<void>;
+  check?: (tx: AppTx, before: VehicleShare) => Promise<void>;
+  afterwards: (tx: AppTx, before: VehicleShare, after: VehicleShare) => Promise<void>;
 }
 
 function transitionShare(
@@ -142,7 +142,7 @@ function transitionShare(
 }
 
 async function recordInvite(
-  tx: AsyncTransaction,
+  tx: AppTx,
   share: VehicleShare,
   ownerId: string,
   pushes: PendingPush[]
@@ -209,7 +209,7 @@ const fromShare: ResourceOf = async (c) => {
   return vehicle;
 };
 
-async function vehicleOwnerId(tx: AsyncHandle, vehicleId: string): Promise<string | null> {
+async function vehicleOwnerId(tx: AppHandle, vehicleId: string): Promise<string | null> {
   const row = await tx
     .select({ userId: vehicles.userId })
     .from(vehicles)
@@ -235,7 +235,7 @@ function refuseCoOwnerUnlessOwner(
 }
 
 async function stillShowsFinancials(
-  tx: AsyncHandle,
+  tx: AppHandle,
   share: VehicleShare,
   shownBy: string,
   ownerId: string
@@ -257,7 +257,7 @@ function refuseUnheldLevel(c: Context, vehicleId: string, level: string): void {
 
 async function refuseOverSharee(
   c: Context,
-  tx: AsyncHandle,
+  tx: AppHandle,
   share: VehicleShare,
   ownerId: string | null,
   removesOverrides: boolean
@@ -571,66 +571,6 @@ routes.delete(
     return c.json({ success: true, message: 'Share revoked' });
   }
 );
-
-interface FinancialsChange {
-  share: VehicleShare;
-  show: boolean;
-  actorId: string;
-  ownerId: string | null;
-}
-
-const OWNER_SET = 'Only the owner can change what the owner set';
-
-/** Reads an active share and holds it, so no other change to it lands until this one commits. */
-async function lockedShare(tx: AsyncHandle, id: string): Promise<VehicleShare> {
-  await lockRows(tx, 'no key update', [
-    sql`select 1 from ${vehicleShares} where ${eq(vehicleShares.id, id)}`,
-  ]);
-  const share = await tx
-    .select()
-    .from(vehicleShares)
-    .where(eq(vehicleShares.id, id))
-    .then(firstRow);
-  if (!share) throw new NotFoundError('Share');
-  if (!isActiveShareStatus(share.status)) {
-    throw new ConflictError('This share is no longer active');
-  }
-  return share;
-}
-
-async function setInvitationFinancials(tx: AsyncHandle, change: FinancialsChange) {
-  const { share, show, actorId, ownerId } = change;
-  if (share.financialsShownBy === ownerId && actorId !== ownerId) {
-    throw new ForbiddenError(OWNER_SET);
-  }
-  await tx
-    .update(vehicleShares)
-    .set({ financialsShownBy: show ? actorId : null, updatedAt: new Date() })
-    .where(eq(vehicleShares.id, share.id));
-}
-
-async function setMemberFinancials(tx: AsyncHandle, change: FinancialsChange) {
-  const { share, show, actorId, ownerId } = change;
-  if (!share.sharedWithId) throw new ConflictError('This share is no longer active');
-  const member = { vehicleId: share.vehicleId, userId: share.sharedWithId };
-  const guard = { ...member, ownerId, actorId, targetId: share.sharedWithId };
-  await refuseOverManager(tx, guard, show ? [...FINANCIAL_READS] : []);
-  const setByOwner = await tx
-    .select({ id: permissionOverrides.id })
-    .from(permissionOverrides)
-    .where(
-      and(
-        eq(permissionOverrides.userId, member.userId),
-        eq(permissionOverrides.scope, 'vehicle'),
-        eq(permissionOverrides.scopeId, member.vehicleId),
-        inArray(permissionOverrides.permission, [...FINANCIAL_READS]),
-        eq(permissionOverrides.setBy, ownerId ?? '')
-      )
-    )
-    .then(firstRow);
-  if (setByOwner && actorId !== ownerId) throw new ForbiddenError(OWNER_SET);
-  await setShownFinancials(tx, { ...member, setBy: actorId }, show);
-}
 
 routes.put(
   '/:id/financials',

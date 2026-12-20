@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, inArray, lt, or } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { insertionOrder } from '../../db/dialect';
+import type { AppDb } from '../../db/handle';
 import {
   expenses,
   insurancePolicies,
@@ -55,7 +55,7 @@ export class AnalyticsRepository {
   private static readonly VEHICLE_NAME_CACHE_TTL = 5_000;
   private static readonly VEHICLE_NAME_CACHE_MAX_SIZE = 100;
 
-  private db: AsyncAppDatabase;
+  private db: AppDb;
 
   private financing: FinancingAnalytics;
 
@@ -65,7 +65,7 @@ export class AnalyticsRepository {
 
   private vehicle: VehicleAnalytics;
 
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     this.db = db;
     const namesOf = (
       userId: string,

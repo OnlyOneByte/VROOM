@@ -44,10 +44,6 @@ export async function lockAll(db: AppHandle, targets: readonly LockTarget[]): Pr
   await rawAll(db, lockStatement(targets));
 }
 
-/**
- * Holds `key` until the transaction ends. Resolves false where there is no lock
- * to take (SQLite already runs one writer at a time), so a caller can skip a re-check.
- */
 export async function lockKey(db: AppHandle, key: string): Promise<boolean> {
   const lock = writerLock(key);
   if (!lock) return false;
@@ -56,10 +52,6 @@ export async function lockKey(db: AppHandle, key: string): Promise<boolean> {
   return true;
 }
 
-/**
- * Runs `check`; when it passes, takes `key` and runs it again, so of two
- * transactions that both pass, the later one sees what the earlier one wrote.
- */
 export async function checkUnderKey(
   db: AppHandle,
   key: string,
@@ -101,4 +93,16 @@ export function lockVehicles(db: AppHandle, vehicleIds: readonly string[]): Prom
 
 export function ownerCurrency(userId: SQLWrapper | string, fallback: string): SQL {
   return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('key share')}), ${fallback})`;
+}
+
+export async function heldAccountCurrency(
+  db: AppHandle,
+  userId: string
+): Promise<string | undefined> {
+  const lock = inAsyncTransaction() ? rowLock('key share') : sql``;
+  const [row] = await rawAll<{ currency: string }>(
+    db,
+    sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${lock}`
+  );
+  return row?.currency;
 }

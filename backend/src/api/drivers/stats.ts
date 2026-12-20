@@ -1,5 +1,5 @@
 import { and, eq, gte, isNotNull, lte } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import { expenses, odometerEntries, trips } from '../../db/schema';
 import { isElectricFuelType } from '../../db/types';
 import { attributeDistance, type Period } from './distance';
@@ -35,7 +35,7 @@ export interface DriverFigures {
 
 const round = (n: number, places = 2) => Math.round(n * 10 ** places) / 10 ** places;
 
-async function loadEntries(db: AsyncAppDatabase, vehicleId: string, period: Period) {
+async function loadEntries(db: AppDb, vehicleId: string, period: Period) {
   const to = new Date(period.to);
   const readings = await db
     .select({
@@ -89,7 +89,7 @@ async function loadEntries(db: AsyncAppDatabase, vehicleId: string, period: Peri
   return { points, spans, spending };
 }
 
-export async function driverStats(db: AsyncAppDatabase, vehicleId: string, options: StatsOptions) {
+export async function driverStats(db: AppDb, vehicleId: string, options: StatsOptions) {
   const { points, spans, spending } = await loadEntries(db, vehicleId, options.period);
   const distances = attributeDistance(points, spans, options.period, options.withEstimates);
   const totalOf = (key: string | null) => {

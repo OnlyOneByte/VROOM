@@ -8,10 +8,6 @@ import {
 
 const TIMEOUT_MS = 30_000;
 
-/**
- * Server-scope edits already run one at a time behind the role-manager lock,
- * so these cover the vehicle scope, where nothing else orders them.
- */
 describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
   'vehicle role and override edits that overlap on a pooled Postgres server',
   () => {

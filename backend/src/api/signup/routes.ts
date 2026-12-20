@@ -3,13 +3,14 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle } from '../../db/handle';
 import { type serverInvites, users } from '../../db/schema';
 import { ConflictError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
-import { assignServerRole, keepingARoleManager } from '../../permissions/grants';
+import { assignServerRole } from '../../permissions/grants';
+import { keepingARoleManager } from '../../permissions/role-managers';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { recordAudit } from '../audit/audit-log';
 import { DEMO_USER_ID } from '../auth/demo-account';
@@ -63,7 +64,7 @@ function inviteView(invite: typeof serverInvites.$inferSelect, now: Date) {
   };
 }
 
-async function pendingUser(tx: AsyncHandle, id: string) {
+async function pendingUser(tx: AppHandle, id: string) {
   const user = await tx
     .select({ id: users.id, email: users.email })
     .from(users)
@@ -171,7 +172,6 @@ signupRoutes.get('/pending-accounts', authorize(SERVER), async (c) => {
 
 const DECIDED = 'Someone already decided on this account. Reload and try again';
 
-/** Matches the account only while it still waits, so of two decisions only the first lands. */
 function stillPending(id: string) {
   return and(eq(users.id, id), isNotNull(users.pendingApprovalAt));
 }

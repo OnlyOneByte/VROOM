@@ -1,6 +1,6 @@
 import { and, type Column, desc, eq, isNull, or } from 'drizzle-orm';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppDb, AppHandle } from '../../db/handle';
 import {
   type BackfilledEntry,
   driverBackfills,
@@ -35,7 +35,7 @@ function visibleExpenses(hideFinancials: boolean) {
 }
 
 async function unattributed(
-  db: AsyncAppDatabase,
+  db: AppDb,
   vehicleId: string,
   hideFinancials: boolean
 ): Promise<Candidate[]> {
@@ -68,7 +68,7 @@ async function unattributed(
   ];
 }
 
-async function memberDrivers(db: AsyncAppDatabase, vehicleId: string) {
+async function memberDrivers(db: AppDb, vehicleId: string) {
   const rows = await db
     .select({ id: vehicleDrivers.id, userId: vehicleDrivers.userId })
     .from(vehicleDrivers)
@@ -77,7 +77,7 @@ async function memberDrivers(db: AsyncAppDatabase, vehicleId: string) {
 }
 
 export async function planBackfill(
-  db: AsyncAppDatabase,
+  db: AppDb,
   vehicleId: string,
   request: BackfillRequest,
   hideFinancials: boolean
@@ -101,11 +101,7 @@ export async function planBackfill(
   });
 }
 
-export async function summarize(
-  db: AsyncAppDatabase,
-  vehicleId: string,
-  entries: BackfilledEntry[]
-) {
+export async function summarize(db: AppDb, vehicleId: string, entries: BackfilledEntry[]) {
   const names = new Map((await listDrivers(db, vehicleId)).map((d) => [d.id, d.name]));
   const count = (kind: Kind) => entries.filter((e) => e.kind === kind).length;
   const perDriver = new Map<string, number>();
@@ -125,7 +121,7 @@ export async function summarize(
 }
 
 async function setDriver(
-  tx: AsyncHandle,
+  tx: AppHandle,
   vehicleId: string,
   entry: BackfilledEntry,
   from: string | null,
@@ -178,11 +174,11 @@ async function setDriver(
   return rows.length > 0;
 }
 
-async function requireCarShareIn(tx: AsyncHandle, vehicleId: string): Promise<void> {
+async function requireCarShareIn(tx: AppHandle, vehicleId: string): Promise<void> {
   if (!(await carShareEnabled(tx, vehicleId))) throw new NotFoundError('Car sharing');
 }
 
-async function driverIds(tx: AsyncHandle, vehicleId: string): Promise<Set<string>> {
+async function driverIds(tx: AppHandle, vehicleId: string): Promise<Set<string>> {
   const rows = await tx
     .select({ id: vehicleDrivers.id })
     .from(vehicleDrivers)
@@ -191,7 +187,7 @@ async function driverIds(tx: AsyncHandle, vehicleId: string): Promise<Set<string
 }
 
 export function applyBackfill(
-  asyncDb: AsyncAppDatabase,
+  asyncDb: AppDb,
   vehicleId: string,
   mode: BackfillRequest['mode'],
   planned: BackfilledEntry[],
@@ -216,7 +212,7 @@ export function applyBackfill(
   });
 }
 
-async function stillPaidBy(tx: AsyncHandle, entry: BackfilledEntry): Promise<boolean> {
+async function stillPaidBy(tx: AppHandle, entry: BackfilledEntry): Promise<boolean> {
   const row = await tx
     .select({ payer: expenses.paidByDriverId })
     .from(expenses)
@@ -226,7 +222,7 @@ async function stillPaidBy(tx: AsyncHandle, entry: BackfilledEntry): Promise<boo
 }
 
 export function undoBackfill(
-  asyncDb: AsyncAppDatabase,
+  asyncDb: AppDb,
   vehicleId: string,
   batchId: string,
   hideFinancials: boolean
@@ -254,7 +250,7 @@ export function undoBackfill(
   });
 }
 
-export async function recentBackfills(db: AsyncAppDatabase, vehicleId: string) {
+export async function recentBackfills(db: AppDb, vehicleId: string) {
   const batches = await db
     .select()
     .from(driverBackfills)

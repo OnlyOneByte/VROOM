@@ -1,9 +1,10 @@
 import { and, eq, inArray, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { appContext } from '../app-context';
-import { type AsyncHandle, inAsyncTransaction } from '../db/async-sqlite';
+import { inAsyncTransaction } from '../db/async-sqlite';
 import { rawAll, sqlFalse } from '../db/dialect';
 import { ACTIVE_DIALECT } from '../db/dialect/active';
+import type { AppHandle } from '../db/handle';
 import { expenses, users, vehicleShares, vehicles } from '../db/schema';
 import { NotFoundError, ValidationError } from '../errors';
 import {
@@ -55,7 +56,7 @@ export function accessFrom(
 export async function resolveVehicleAccess(
   vehicleId: string,
   userId: string,
-  db: AsyncHandle = appContext().asyncDb
+  db: AppHandle = appContext().asyncDb
 ): Promise<VehicleAccess | null> {
   const resolver = await loadingResolverFor(userId, db);
   await resolver.load([{ kind: 'vehicle', vehicleId }]);
@@ -65,7 +66,7 @@ export async function resolveVehicleAccess(
 export async function requireVehicleAccess(
   vehicleId: string,
   userId: string,
-  db: AsyncHandle = appContext().asyncDb
+  db: AppHandle = appContext().asyncDb
 ): Promise<VehicleAccess> {
   const access = await resolveVehicleAccess(vehicleId, userId, db);
   // 404, not 403, so a non-member cannot learn that the vehicle exists.
@@ -94,7 +95,7 @@ export async function vehiclesAccess(
 export async function requireVehiclesOwner(
   vehicleIds: readonly string[],
   userId: string,
-  db: AsyncHandle = appContext().asyncDb
+  db: AppHandle = appContext().asyncDb
 ): Promise<void> {
   const unique = [...new Set(vehicleIds)];
   if (unique.length === 0) return;
@@ -118,7 +119,7 @@ export async function requireVehiclesOwner(
 export function requireVehicleOwner(
   vehicleId: string,
   userId: string,
-  db: AsyncHandle = appContext().asyncDb
+  db: AppHandle = appContext().asyncDb
 ): Promise<void> {
   return requireVehiclesOwner([vehicleId], userId, db);
 }
@@ -136,7 +137,7 @@ export interface ReadableVehicle {
   archived: boolean;
 }
 
-async function memberVehicleIds(userId: string, db: AsyncHandle): Promise<string[]> {
+async function memberVehicleIds(userId: string, db: AppHandle): Promise<string[]> {
   const [owned, shared] = await Promise.all([
     db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, userId)),
     db
@@ -150,7 +151,7 @@ async function memberVehicleIds(userId: string, db: AsyncHandle): Promise<string
 export async function readableVehicles(
   userId: string,
   vehicleIds?: readonly string[],
-  db: AsyncHandle = appContext().asyncDb
+  db: AppHandle = appContext().asyncDb
 ): Promise<ReadableVehicle[]> {
   const candidates = [
     ...new Set(vehicleIds?.length ? vehicleIds : await memberVehicleIds(userId, db)),

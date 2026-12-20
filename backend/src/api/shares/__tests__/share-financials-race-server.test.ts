@@ -43,7 +43,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return { id, vehicleId };
     }
 
-    /** Each change stalls on its first write naming the member, after it has read the share. */
     function withMemberHeld<T>(runs: (() => Promise<T>)[]) {
       return server.whileHolding(
         'select 1 from users where id = ? for update',

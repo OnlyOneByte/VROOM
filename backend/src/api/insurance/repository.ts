@@ -1,8 +1,8 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { insertionOrder, rawAll } from '../../db/dialect';
+import type { AppDb, AppHandle } from '../../db/handle';
 import { rowLock } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
@@ -84,7 +84,7 @@ function ownedPolicy(policyId: string, userId: string) {
   return and(eq(insurancePolicies.id, policyId), eq(insurancePolicies.userId, userId));
 }
 
-async function lockOwnedPolicy(tx: AsyncHandle, policyId: string, userId: string): Promise<void> {
+async function lockOwnedPolicy(tx: AppHandle, policyId: string, userId: string): Promise<void> {
   const rows = await rawAll(
     tx,
     sql`select 1 as found from ${insurancePolicies} where ${ownedPolicy(policyId, userId)}${rowLock('no key update')}`
@@ -93,10 +93,10 @@ async function lockOwnedPolicy(tx: AsyncHandle, policyId: string, userId: string
 }
 
 export class InsurancePolicyRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   private async insertJunctionRows(
-    tx: AsyncHandle,
+    tx: AppHandle,
     termId: string,
     vehicleIds: string[]
   ): Promise<void> {
@@ -108,7 +108,7 @@ export class InsurancePolicyRepository {
   }
 
   private async fetchTermsAndCoverageByPolicy(
-    handle: AsyncAppDatabase,
+    handle: AppDb,
     policyIds: string[]
   ): Promise<Map<string, PolicyCoverage>> {
     const terms: InsuranceTerm[] = [];
@@ -152,10 +152,7 @@ export class InsurancePolicyRepository {
     return byPolicy;
   }
 
-  private async fetchTermsAndCoverage(
-    handle: AsyncAppDatabase,
-    policyId: string
-  ): Promise<PolicyCoverage> {
+  private async fetchTermsAndCoverage(handle: AppDb, policyId: string): Promise<PolicyCoverage> {
     const byPolicy = await this.fetchTermsAndCoverageByPolicy(handle, [policyId]);
     return byPolicy.get(policyId) ?? { terms: [], termVehicleCoverage: [], vehicleIds: [] };
   }
@@ -175,7 +172,7 @@ export class InsurancePolicyRepository {
   }
 
   private async assertTermFits(
-    tx: AsyncHandle,
+    tx: AppHandle,
     policyId: string,
     term: { startDate: Date; endDate: Date; vehicleIds: string[] },
     excludeTermId?: string
