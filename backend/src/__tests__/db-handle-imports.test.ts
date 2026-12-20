@@ -13,6 +13,15 @@ const SQLITE_HANDLE_TYPE =
 
 const TOLERATED = ['api/auth/lucia.ts'];
 
+const SQLITE_ADAPTER_IMPORT = /\bfrom\s+'(?:\.{1,2}\/)+(?:db\/)?async-sqlite'/;
+
+const ADAPTER_IMPORT_TOLERATED = [
+  'api/auth/lucia.ts',
+  'app-context.ts',
+  'db/boot.ts',
+  'db/connection.ts',
+];
+
 function productionSources(dir: string = SRC_ROOT): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir)) {
@@ -35,17 +44,43 @@ function namesSqliteHandleType(src: string): boolean {
   return SQLITE_HANDLE_TYPE.test(src);
 }
 
+function importsSqliteAdapter(src: string): boolean {
+  return SQLITE_ADAPTER_IMPORT.test(src);
+}
+
+function offendingSources(offends: (src: string) => boolean): string[] {
+  return productionSources()
+    .map((file) => relative(SRC_ROOT, file))
+    .filter((rel) => !isDialectFile(rel))
+    .filter((rel) => offends(readFileSync(join(SRC_ROOT, rel), 'utf-8')));
+}
+
+ratchet({
+  name: 'Only the database adapters import the SQLite adapter module',
+  tolerated: ADAPTER_IMPORT_TOLERATED,
+  guidance:
+    'Import inAsyncTransaction and the handle types from backend/src/db/handle.ts; only the ' +
+    'database adapters and startup wiring open the SQLite adapter. New offenders:',
+  scan: () => offendingSources(importsSqliteAdapter),
+  probe: () => {
+    expect(importsSqliteAdapter("import { inAsyncTransaction } from './async-sqlite';")).toBe(true);
+    expect(importsSqliteAdapter("import { openAsyncDatabase } from '../../db/async-sqlite';")).toBe(
+      true
+    );
+    expect(importsSqliteAdapter("import { inAsyncTransaction } from '../../db/handle';")).toBe(
+      false
+    );
+    expect(importsSqliteAdapter("import { drizzle } from 'drizzle-orm/sqlite-proxy';")).toBe(false);
+  },
+});
+
 ratchet({
   name: 'Only the database adapters name SQLite handle types',
   tolerated: TOLERATED,
   guidance:
     'Type database handles with AppDb, AppTx or AppHandle from backend/src/db/handle.ts, so the ' +
     'code does not depend on one SQL dialect. See playbook plan byo-database. New offenders:',
-  scan: () =>
-    productionSources()
-      .map((file) => relative(SRC_ROOT, file))
-      .filter((rel) => !isDialectFile(rel))
-      .filter((rel) => namesSqliteHandleType(readFileSync(join(SRC_ROOT, rel), 'utf-8'))),
+  scan: () => offendingSources(namesSqliteHandleType),
   probe: () => {
     expect(namesSqliteHandleType("import type { AsyncHandle } from '../db/async-sqlite';")).toBe(
       true

@@ -1,8 +1,8 @@
 import { type SQL, type SQLWrapper, sql } from 'drizzle-orm';
-import { inAsyncTransaction } from './async-sqlite';
 import { rawAll } from './dialect';
 import { ACTIVE_DIALECT } from './dialect/active';
 import type { AppHandle } from './handle';
+import { inAsyncTransaction } from './handle';
 import { userPreferences, vehicles } from './schema';
 
 export type LockStrength = 'update' | 'no key update' | 'share' | 'key share';
