@@ -1,13 +1,13 @@
 import { and, asc, count, desc, eq, gt, gte, lt, ne, or, type SQL, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { sqlFalse } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
+import type { AppDb, AppHandle } from '../../db/handle';
 import type { NewTrip, Trip } from '../../db/schema';
 import { trips, vehicles } from '../../db/schema';
 import { DEFAULT_UNIT_PREFERENCES, type DistanceUnit, parseUnitPreferences } from '../../types';
 import { BaseRepository } from '../../utils/repository';
 import type { ReadableVehicle } from '../../utils/vehicle-access';
-import { localDayWindow } from '../odometer/repository';
+import { localDayWindow } from '../odometer/day-window';
 
 export function tripDistance(trip: Pick<Trip, 'startOdometer' | 'endOdometer'>): number {
   return Math.max(0, trip.endOdometer - trip.startOdometer);
@@ -53,7 +53,7 @@ interface TripFilters {
 }
 
 export class TripRepository extends BaseRepository<Trip, NewTrip> {
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     super(db, trips);
   }
 
@@ -71,7 +71,7 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
     return row ?? null;
   }
 
-  async findOverlapping(span: TripSpan, db: AsyncHandle = this.db): Promise<Trip | null> {
+  async findOverlapping(span: TripSpan, db: AppHandle = this.db): Promise<Trip | null> {
     return db
       .select()
       .from(trips)
@@ -90,7 +90,7 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
       tripDate: Date;
       timeZone?: string;
     },
-    db: AsyncHandle
+    db: AppHandle
   ): Promise<string | null> {
     const { dayStart, nextDay } = localDayWindow(args.tripDate, args.timeZone);
     const result = await db

@@ -27,6 +27,7 @@ import {
 } from './db/schema';
 import SHARED_LIMITS from './shared-limits.json';
 import type { Environment } from './types';
+import { parseDatabasePoolSize, wholeNumberSetting } from './whole-number-setting';
 
 const COMMUNITY_STATS_MIN_GROUP_FLOOR = 20;
 const COMMUNITY_STATS_MIN_GROUP_DEFAULT = 30;
@@ -90,20 +91,6 @@ export const oidcProviderIdsSchema = z
       })
   );
 
-function wholeNumberSetting(
-  name: string,
-  raw: string | undefined,
-  fallback: number,
-  [min, max]: [number, number]
-): number {
-  if (raw === undefined || raw.trim() === '') return fallback;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new Error(`${name} must be a whole number from ${min} to ${max}`);
-  }
-  return value;
-}
-
 export function parseSchedulerInterval(raw: string | undefined): number {
   return wholeNumberSetting('REMINDER_SCHEDULER_INTERVAL_MINUTES', raw, 60, [0, 60]);
 }
@@ -124,12 +111,6 @@ export function parseShareePhotoCap(raw: string | undefined): number {
 
 export function parseShareInvitesPerHour(raw: string | undefined): number {
   return wholeNumberSetting('SHARE_INVITES_PER_HOUR', raw, 20, [1, 10_000]);
-}
-
-export const DEFAULT_DATABASE_POOL_SIZE = 1;
-
-export function parseDatabasePoolSize(raw: string | undefined): number {
-  return wholeNumberSetting('DATABASE_POOL_SIZE', raw, DEFAULT_DATABASE_POOL_SIZE, [1, 64]);
 }
 
 export function parseShareOpenInvitesPerVehicle(raw: string | undefined): number {

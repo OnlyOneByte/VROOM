@@ -1,6 +1,6 @@
 import { type Context, Hono } from 'hono';
 import { appContext, repos } from '../../app-context';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import type { TripDraft } from '../../db/schema';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, markNothingChanged, requireAuth } from '../../middleware';
@@ -185,7 +185,7 @@ routes.post(
 );
 
 async function sqliteDraftState(
-  db: AsyncAppDatabase,
+  db: AppDb,
   id: string,
   vehicleId: string,
   actorId: string

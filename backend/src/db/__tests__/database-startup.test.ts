@@ -6,15 +6,8 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { storedSessionId } from '../../api/auth/session-id';
 import { type AppContext, appContext, installAppContext } from '../../app-context';
 import { pgliteConnection } from '../async-postgres';
-import {
-  bunSqlStart,
-  checkDatabaseHealth,
-  databaseTarget,
-  describeDatabase,
-  driverReason,
-  runMigrations,
-  startPostgres,
-} from '../connection';
+import { checkDatabaseHealth, runMigrations, startPostgres } from '../boot';
+import { bunSqlStart, databaseTarget, describeDatabase, driverReason } from '../connection';
 import { ACTIVE_DIALECT, dialectFromUrl } from '../dialect/active';
 
 const PASSWORD = 's3cretPW';

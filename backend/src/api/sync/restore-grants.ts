@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle } from '../../db/handle';
 import {
   permissionOverrides,
   roleAssignments,
@@ -37,7 +37,7 @@ export interface RegrantReport {
 }
 
 async function carCheck(
-  tx: AsyncHandle,
+  tx: AppHandle,
   ownerId: string,
   vehicleId: string
 ): Promise<DroppedGrantReason | null> {
@@ -50,7 +50,7 @@ async function carCheck(
 }
 
 async function denyCheck(
-  tx: AsyncHandle,
+  tx: AppHandle,
   ownerId: string,
   vehicleId: string,
   userId: string
@@ -66,7 +66,7 @@ async function denyCheck(
 }
 
 async function personCheck(
-  tx: AsyncHandle,
+  tx: AppHandle,
   ownerId: string,
   vehicleId: string,
   userId: string,
@@ -87,7 +87,7 @@ async function personCheck(
   return null;
 }
 
-async function assignableRole(tx: AsyncHandle, ownerId: string, roleId: string): Promise<boolean> {
+async function assignableRole(tx: AppHandle, ownerId: string, roleId: string): Promise<boolean> {
   const role = await tx.select().from(roles).where(eq(roles.id, roleId)).then(firstRow);
   if (role?.scope !== 'vehicle') return false;
   if (role.builtIn) return role.key !== DEMO_ROLE_KEY;
@@ -109,7 +109,7 @@ type Override = LiveVehicleGrants['overrides'][number];
 type Outcome = DroppedGrantReason | 'reapplied' | 'unchanged';
 
 async function reapplyAssignment(
-  tx: AsyncHandle,
+  tx: AppHandle,
   ownerId: string,
   row: Assignment & { scopeId: string }
 ): Promise<Outcome> {
@@ -130,7 +130,7 @@ async function reapplyAssignment(
 }
 
 async function reapplyOverride(
-  tx: AsyncHandle,
+  tx: AppHandle,
   ownerId: string,
   row: Override & { scopeId: string }
 ): Promise<Outcome> {
@@ -158,7 +158,7 @@ async function reapplyOverride(
 }
 
 export async function reapplyVehicleGrants(
-  tx: AsyncHandle,
+  tx: AppHandle,
   ownerId: string,
   live: LiveVehicleGrants
 ): Promise<RegrantReport> {

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Pencil, Trash2 } from '@lucide/svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import SplitExpenseBadge from '../split/SplitExpenseBadge.svelte';
@@ -9,7 +10,7 @@
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { EXPENSE_CATEGORY_INFO } from '#lib/constants/expense-categories.ts';
 	import {
-		INSURANCE_DELETE_BLOCKED,
+		insuranceDeleteBlocked,
 		blockedReasonId,
 		expenseEditHref,
 		isInsuranceLinked
@@ -130,7 +131,7 @@
 				href={expenseEditHref(row.children[0]?.id ?? '', returnTo)}
 			>
 				<Pencil class="h-3.5 w-3.5 mr-1" />
-				Edit
+				{m.exp_edit()}
 			</Button>
 			{#if canDelete}
 				<Button
@@ -142,13 +143,13 @@
 					onclick={() => onDelete(row)}
 					aria-disabled={insuranceLinked ? true : undefined}
 					aria-describedby={insuranceLinked ? blockedId : undefined}
-					title={insuranceLinked ? INSURANCE_DELETE_BLOCKED : 'Delete expense'}
+					title={insuranceLinked ? insuranceDeleteBlocked() : m.exp_delete_expense()}
 				>
 					<Trash2 class="h-3.5 w-3.5 mr-1" />
-					Delete
+					{m.common_delete()}
 				</Button>
 				{#if insuranceLinked}
-					<span id={blockedId} class="sr-only">{INSURANCE_DELETE_BLOCKED}</span>
+					<span id={blockedId} class="sr-only">{insuranceDeleteBlocked()}</span>
 				{/if}
 			{/if}
 		</div>

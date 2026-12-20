@@ -1,8 +1,8 @@
 import { createId } from '@paralleldrive/cuid2';
 import { aliasedTable, and, eq, type SQL, sql } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { AppHandle } from '../../db/handle';
 import {
   type LockTarget,
   lockAll,
@@ -51,18 +51,13 @@ import {
 import { type HandOverRules, handOverRules } from './hand-over-rules';
 import { stillHandingOver } from './hand-over-sql';
 import { blockedAccount, currencyOf, liveTransfer } from './repository';
+import { type Clone, cloneNames, type NamedRole } from './role-clones';
 
 export interface AcceptedTransfer {
   transfer: VehicleTransfer;
   fromName: string | null;
   push: PendingPush | null;
   leftPhotos: PhotoRef[];
-}
-
-interface Clone {
-  oldId: string;
-  newId: string;
-  name: string;
 }
 
 interface Move {
@@ -82,53 +77,12 @@ interface Move {
 const offer = (column: string) => sql.raw(`"vehicle_transfers"."${column}"`);
 const truthy = (value: unknown) => value === true || Number(value) === 1;
 const flag = (condition: SQL) => sql`case when ${condition} then 1 else 0 end`;
-const NAME_LIMIT = 50;
-
-interface NamedRole {
-  id?: string;
-  name: string;
-  scope: string;
-}
-
-function freeName(name: string, taken: Set<string>): string {
-  for (let n = 1; ; n += 1) {
-    const suffix = n === 1 ? '' : n === 2 ? ' (copy)' : ` (copy ${n - 1})`;
-    const candidate = `${name.slice(0, NAME_LIMIT - suffix.length).trimEnd()}${suffix}`;
-    if (!taken.has(candidate.toLowerCase())) return candidate;
-  }
-}
-
-function cloneNames(sources: NamedRole[], library: NamedRole[]): Clone[] {
-  const taken = new Map<string, Set<string>>();
-  const namesIn = (scope: string) => {
-    const names = taken.get(scope) ?? new Set<string>();
-    taken.set(scope, names);
-    return names;
-  };
-  for (const role of library) namesIn(role.scope).add(role.name.toLowerCase());
-  const chosen = new Map<NamedRole, string>();
-  for (const role of sources) {
-    const names = namesIn(role.scope);
-    if (names.has(role.name.toLowerCase())) continue;
-    names.add(role.name.toLowerCase());
-    chosen.set(role, role.name);
-  }
-  return sources.map((role) => {
-    let name = chosen.get(role);
-    if (name === undefined) {
-      const names = namesIn(role.scope);
-      name = freeName(role.name, names);
-      names.add(name.toLowerCase());
-    }
-    return { oldId: role.id as string, newId: createId(), name };
-  });
-}
 
 function ownerRoles(car: SQL, from: SQL, to: SQL): SQL {
   return sql`(select r.id from roles r where r.owner_user_id = ${from} and not r.built_in and r.id in (select ra.role_id from role_assignments ra where ra.scope_id = ${car} and ra.user_id <> ${to}))`;
 }
 
-async function loadAcceptance(db: AsyncHandle, transferId: string, userId: string) {
+async function loadAcceptance(db: AppHandle, transferId: string, userId: string) {
   const fromUser = aliasedTable(users, 'from_user');
   const [car, from, to] = [offer('vehicle_id'), offer('from_user_id'), offer('to_user_id')];
   const [row] = await db
@@ -395,13 +349,13 @@ function moveLocks(
 }
 
 export function lockForMove(
-  tx: AsyncHandle,
+  tx: AppHandle,
   m: Pick<Move, 'vehicleId' | 'from' | 'to'> & { transfer: Pick<VehicleTransfer, 'id'> }
 ): Promise<void> {
   return lockAll(tx, moveLocks(m));
 }
 
-async function runMove(db: AsyncHandle, m: Move): Promise<PhotoRef[]> {
+async function runMove(db: AppHandle, m: Move): Promise<PhotoRef[]> {
   const refs = m.doomed ? leavingRefs(m.doomed) : sql`null`;
   if (ACTIVE_DIALECT === 'pg') {
     const moved = sql`exists (select 1 from moved)`;
@@ -435,7 +389,7 @@ export interface AcceptancePlan {
 }
 
 export async function planAcceptance(
-  db: AsyncHandle,
+  db: AppHandle,
   transferId: string,
   userId: string,
   rules: HandOverRules = handOverRules()
@@ -469,7 +423,7 @@ export async function planAcceptance(
 }
 
 export async function completeAcceptance(
-  db: AsyncHandle,
+  db: AppHandle,
   plan: AcceptancePlan,
   personName: string
 ): Promise<AcceptedTransfer> {
@@ -494,7 +448,7 @@ export async function completeAcceptance(
 }
 
 export async function acceptTransfer(
-  db: AsyncHandle,
+  db: AppHandle,
   transferId: string,
   userId: string,
   personName: string

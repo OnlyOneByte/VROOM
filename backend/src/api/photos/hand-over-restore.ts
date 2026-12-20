@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelect, rawAll } from '../../db/dialect';
+import type { AppHandle } from '../../db/handle';
 import { photoHandOvers, photoRefs } from '../../db/schema';
 import { handedOver, stillValid } from '../transfers/hand-over-sql';
 
@@ -22,7 +22,7 @@ export interface HeldHandOvers {
   handOvers: LiveHandOver[];
 }
 
-export async function holdHandOvers(tx: AsyncHandle, userId: string): Promise<HeldHandOvers> {
+export async function holdHandOvers(tx: AppHandle, userId: string): Promise<HeldHandOvers> {
   const links = await rawAll<CarLink>(
     tx,
     sql`select t.id, t.vehicle_id from vehicle_transfers t
@@ -37,7 +37,7 @@ export async function holdHandOvers(tx: AsyncHandle, userId: string): Promise<He
 }
 
 export async function putBackHandOvers(
-  tx: AsyncHandle,
+  tx: AppHandle,
   userId: string,
   held: HeldHandOvers
 ): Promise<void> {

@@ -4,8 +4,8 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { countNum } from '../../db/dialect';
+import type { AppDb } from '../../db/handle';
 import { photoRefs, photos, type UserProvider, userProviders } from '../../db/schema';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
@@ -53,7 +53,7 @@ const routes = new Hono();
 
 // Another user's provider must look missing, so ids cannot be probed.
 async function findOwnedProviderOrThrow(
-  db: AsyncAppDatabase,
+  db: AppDb,
   id: string,
   userId: string
 ): Promise<UserProvider> {

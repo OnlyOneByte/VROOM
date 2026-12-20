@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { appContext } from '../../../../app-context';
 import { CONFIG } from '../../../../config';
-import type { AsyncAppDatabase } from '../../../../db/async-sqlite';
+import type { AppDb } from '../../../../db/handle';
 import type { UserProvider } from '../../../../db/schema';
 import { userPreferences, userProviders } from '../../../../db/schema';
 import { NotFoundError, ValidationError } from '../../../../errors';
@@ -384,7 +384,7 @@ export function storageProviderDescriptor(
 }
 
 export class StorageProviderRegistry {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   private async findOwnedProvider(
     providerId: string,

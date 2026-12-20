@@ -1,6 +1,6 @@
 import { type AnyColumn, and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { rawAll, rawJsonValue } from '../../db/dialect';
+import type { AppDb } from '../../db/handle';
 import {
   expenses,
   trips,
@@ -255,10 +255,10 @@ function dayName(seconds: number, timeZone: string, locale: string): string {
 }
 
 export class AnalyticsInsightsRepository {
-  private db: AsyncAppDatabase;
+  private db: AppDb;
 
   constructor(
-    db: AsyncAppDatabase,
+    db: AppDb,
     private queries: AnalyticsQueryRepository
   ) {
     this.db = db;
