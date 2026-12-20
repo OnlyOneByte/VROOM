@@ -15,7 +15,7 @@ import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
 import { refreshPlannerStats } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import type { AppColumn, AppHandle, AppTable } from '../../db/handle';
-import { heldAccountCurrency } from '../../db/row-locks';
+import { heldAccountCurrency, holdAccountForRestore } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -363,7 +363,7 @@ class RestoreService {
       await this.db.transaction(async (tx) => {
         signal?.throwIfAborted();
         if (
-          minorUnitScale((await this.accountCurrency(userId, tx)) ?? DEFAULT_CURRENCY) !==
+          minorUnitScale((await holdAccountForRestore(tx, userId)) ?? DEFAULT_CURRENCY) !==
           minorUnitScale(parsedWithCurrency ?? DEFAULT_CURRENCY)
         ) {
           throw new ConflictError(

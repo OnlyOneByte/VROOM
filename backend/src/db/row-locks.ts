@@ -124,3 +124,17 @@ export async function heldAccountCurrency(
   );
   return row?.currency;
 }
+
+export async function holdAccountForRestore(
+  db: AppHandle,
+  userId: string
+): Promise<string | undefined> {
+  const [row] = await rawAll<{ currency: string }>(
+    db,
+    sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`
+  );
+  await lockRows(db, 'update', [
+    sql`select 1 from ${vehicles} where ${vehicles.userId} = ${userId} order by ${vehicles.id}`,
+  ]);
+  return row?.currency;
+}
