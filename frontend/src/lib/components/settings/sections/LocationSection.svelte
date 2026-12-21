@@ -5,7 +5,7 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { locationApi } from '#lib/services/location-api.ts';
-	import { loadActiveTrip } from '#lib/active-trip/events.ts';
+	import { loadActiveTrip } from '#lib/active-trip/host.ts';
 	import { markLocationsCleared } from '#lib/location/location-cleared.ts';
 	import { cadenceOf } from '#lib/active-trip/auto-checkin.ts';
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';

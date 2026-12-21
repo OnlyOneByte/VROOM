@@ -23,7 +23,7 @@ vi.mock('#lib/location/location-cleared.ts', () => ({ markLocationsCleared: mark
 vi.mock('#lib/utils/sync/expense-outbox.ts', () => ({ clearQueuedLocations }));
 vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({ clearQueuedReadingLocations }));
 vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { deleteAll } }));
-vi.mock('#lib/active-trip/events.ts', () => ({
+vi.mock('#lib/active-trip/host.ts', () => ({
 	loadActiveTrip: async () => ({ activeTrip: { clearLocations } })
 }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'user-1' } } }));

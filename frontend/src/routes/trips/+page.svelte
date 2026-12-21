@@ -10,7 +10,8 @@
 	import { resolve } from '$app/paths';
 	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
 	import { MapPin, Navigation, Plus } from '@lucide/svelte';
-	import { loadActiveTrip, TRIP_SAVED_EVENT } from '#lib/active-trip/events.ts';
+	import { TRIP_SAVED_EVENT } from '#lib/active-trip/events.ts';
+	import { loadActiveTrip } from '#lib/active-trip/host.ts';
 	import { routes } from '#lib/routes.ts';
 	import { tripApi } from '#lib/services/trip-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';

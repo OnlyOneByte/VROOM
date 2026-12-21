@@ -25,7 +25,10 @@ vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic }));
 vi.mock('#lib/utils/sync/expense-outbox.ts', () => ({
 	addOfflineExpense
 }));
-vi.mock('#lib/utils/offline-owner.ts', () => ({ currentOfflineQueueOwner: () => 'alice' }));
+vi.mock('#lib/utils/offline-owner.ts', () => ({
+	currentOfflineQueueOwner: () => 'alice',
+	loadOfflineQueueFollowerWith: vi.fn()
+}));
 vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({ hasRoomForQueuedPhotos: async () => true }));
 vi.mock('#lib/stores/offline.svelte.ts', () => ({ onlineStatus: online }));
 vi.mock('#lib/utils/sync/sync-manager.ts', () => ({

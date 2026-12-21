@@ -4,6 +4,7 @@ import { ApiError, extractErrorMessage } from '#lib/utils/error-handling.ts';
 import {
 	clearOfflineCaches,
 	forgetTabDrafts,
+	loadOfflineQueueFollowerWith,
 	setOfflineQueueOwner
 } from '#lib/utils/offline-owner.ts';
 import { forgetRecentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
@@ -75,6 +76,8 @@ function finishPendingSignOut(): Promise<boolean> {
 }
 
 if (browser) window.addEventListener('online', () => void finishPendingSignOut());
+
+loadOfflineQueueFollowerWith(() => import('#lib/utils/sync/expense-outbox.ts'));
 
 function createAuthStore() {
 	let user = $state<User | null>(null);

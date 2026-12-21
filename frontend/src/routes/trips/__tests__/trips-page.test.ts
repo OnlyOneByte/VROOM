@@ -41,8 +41,7 @@ vi.mock('#lib/services/trip-api.ts', () => ({
 }));
 
 const openStart = vi.fn<(vehicles: Vehicle[]) => void>();
-vi.mock('#lib/active-trip/events.ts', () => ({
-	TRIP_SAVED_EVENT: 'vroom:trip-saved',
+vi.mock('#lib/active-trip/host.ts', () => ({
 	loadActiveTrip: async () => ({ activeTrip: { openStart } })
 }));
 

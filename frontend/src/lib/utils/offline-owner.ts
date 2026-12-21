@@ -8,11 +8,16 @@ export const BACK_DRAFTS_KEY = 'vroom:back-drafts';
 
 let owner: string | null = null;
 let follower: ((userId: string | null) => void) | null = null;
+let loadFollower: () => Promise<unknown> = () => Promise.resolve();
+
+export function loadOfflineQueueFollowerWith(load: () => Promise<unknown>): void {
+	loadFollower = load;
+}
 
 export function setOfflineQueueOwner(userId: string | null): void {
 	owner = userId;
 	if (follower) follower(userId);
-	else if (userId && browser) void import('#lib/utils/sync/expense-outbox.ts').catch(() => {});
+	else if (userId && browser) void loadFollower().catch(() => {});
 }
 
 export function followOfflineQueueOwner(follow: (userId: string | null) => void): void {
