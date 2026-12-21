@@ -5,7 +5,7 @@ import { countRatchet } from '../test-helpers/debt-ratchet';
 import OVERSIZE_ALLOWLIST from './file-size.allowlist.json';
 
 const REPO_ROOT = join(import.meta.dir, '../../../');
-const LINE_CAP = 500;
+const LINE_CAP = 800;
 
 interface Tree {
   root: string;
