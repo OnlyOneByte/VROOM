@@ -1,5 +1,5 @@
-import { and, eq, type SQL, sql } from 'drizzle-orm';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { and, eq, type SQL } from 'drizzle-orm';
+import { jsonEquals } from '../../db/dialect';
 import { ownsCars } from '../../db/row-locks';
 import type { Reminder } from '../../db/schema';
 import { reminders } from '../../db/schema';
@@ -11,10 +11,7 @@ export interface ClaimExpectation {
 }
 
 function sameSplitConfig(config: Reminder['expenseSplitConfig']): SQL {
-  const value = config == null ? null : JSON.stringify(config);
-  return ACTIVE_DIALECT === 'pg'
-    ? sql`${reminders.expenseSplitConfig} is not distinct from cast(${value} as jsonb)`
-    : sql`json(${reminders.expenseSplitConfig}) is json(${value})`;
+  return jsonEquals(reminders.expenseSplitConfig, config == null ? null : JSON.stringify(config));
 }
 
 export function claimUnchanged({
