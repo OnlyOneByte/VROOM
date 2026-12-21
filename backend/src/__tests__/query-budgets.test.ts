@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
 import { appContext } from '../app-context';
 import * as schema from '../db/schema';
+import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import {
   createTestApp,
   type DataEnvelope,
@@ -172,9 +173,23 @@ test('every budget names a traced route in ROUTE_PERMISSIONS', () => {
   expect(unknown, 'these budget keys are not traced routes').toEqual([]);
 });
 
-test('every traced public route is traced', () => {
+test('every trace has a budget', () => {
+  const unbudgeted = Object.keys(traces).filter((key) => !budgets.routes[key]);
+  expect(unbudgeted, 'add a budget in backend/query-budgets.json for these traces').toEqual([]);
+});
+
+test('every listed public route is traced', () => {
   const untraced = TRACED_PUBLIC_KEYS.filter((key) => !traces[key]);
   expect(untraced).toEqual([]);
+});
+
+test('every traced public route is listed in TRACED_PUBLIC_KEYS', () => {
+  const listed = new Set<string>(TRACED_PUBLIC_KEYS);
+  const unlisted = Object.keys(traces).filter((key) => {
+    const rule = ROUTE_PERMISSIONS[key];
+    return rule && isPublicRule(rule) && !listed.has(key);
+  });
+  expect(unlisted, 'add these to TRACED_PUBLIC_KEYS in test-helpers/route-sweep.ts').toEqual([]);
 });
 
 test('the public calendar feed is traced with every event kind in it', () => {

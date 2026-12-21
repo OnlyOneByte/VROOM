@@ -8,8 +8,6 @@ type Routes = Record<string, Budget>;
 
 const POSTGRES_LIMIT = 3;
 
-const PUBLIC_ROUTES_AWAITING_BUDGET: readonly string[] = ['GET /api/v1/calendar/feed/:file'];
-
 const { routes }: { routes: Routes } = await Bun.file(
   `${import.meta.dir}/../../query-budgets.json`
 ).json();
@@ -33,11 +31,10 @@ const fixture = (postgres: number): Budget => ({ sqlite: postgres, postgres, det
 ratchet({
   name: 'every signed-in route and traced public route has a round-trip budget',
   scan: () => unbudgeted(BUDGETED_KEYS, routes),
-  tolerated: [...debt.unbudgeted, ...PUBLIC_ROUTES_AWAITING_BUDGET],
+  tolerated: debt.unbudgeted,
   guidance:
     'These routes have no entry in backend/query-budgets.json. Measure them and add a budget ' +
-    '(docs/conventions/QueryPerformance.md); the unbudgeted list in backend/query-budget-debt.json and ' +
-    'PUBLIC_ROUTES_AWAITING_BUDGET only shrink:',
+    '(docs/conventions/QueryPerformance.md); the unbudgeted list in backend/query-budget-debt.json only shrinks:',
   probe: () => {
     expect(unbudgeted(['GET /a', 'GET /b'], { 'GET /a': fixture(2) })).toEqual(['GET /b']);
   },
