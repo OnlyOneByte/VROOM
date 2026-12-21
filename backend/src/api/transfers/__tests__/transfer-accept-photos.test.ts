@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { repos } from '../../../app-context';
 import { CONFIG } from '../../../config';
 import { NotFoundError } from '../../../errors';
+import { shareRoleId } from '../../../permissions/grants';
 import {
   createTestApp,
   type DataEnvelope,
@@ -46,8 +47,13 @@ async function connectStorage(userId: string, providerId: string): Promise<void>
   );
 }
 
-async function storedPhoto(id: string, vehicleId = car, owner = ctx.user.id): Promise<void> {
-  const provider = await storageProviderRegistry.getProvider(mine, ctx.user.id);
+async function storedPhoto(
+  id: string,
+  vehicleId = car,
+  owner = ctx.user.id,
+  providerId = mine
+): Promise<void> {
+  const provider = await storageProviderRegistry.getProvider(providerId, owner);
   const stored = await provider.upload({
     buffer: Buffer.from(BYTES),
     fileName: `${id}.jpg`,
@@ -62,7 +68,7 @@ async function storedPhoto(id: string, vehicleId = car, owner = ctx.user.id): Pr
   );
   await ctx.sql.run(
     "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES (?, ?, ?, ?, 'active')",
-    [`ref-${id}`, id, mine, stored.externalId]
+    [`ref-${id}`, id, providerId, stored.externalId]
   );
 }
 
@@ -226,11 +232,14 @@ describe('copying handed-over photos', () => {
     expect((await ctx.authed('DELETE', `/api/v1/providers/${mine}?force=true`)).status).toBe(204);
   });
 
+  async function copies(request: Invitee['request']) {
+    const res = await request('GET', '/api/v1/transfers');
+    const list = (await json<DataEnvelope<{ photoCopies: { vehicleName: string }[] }>>(res)).data
+      .photoCopies;
+    return list.sort((a, b) => a.vehicleName.localeCompare(b.vehicleName));
+  }
+
   test('both people see how the copy is going', async () => {
-    async function copies(request: Invitee['request']) {
-      const res = await request('GET', '/api/v1/transfers');
-      return (await json<DataEnvelope<{ photoCopies: unknown[] }>>(res)).data.photoCopies;
-    }
     const id = await accepted();
     const status = (direction: string, personName: string, copying: number, stuck: number) => ({
       transferId: id,
@@ -252,6 +261,51 @@ describe('copying handed-over photos', () => {
     await processBatch();
     expect(await copies(member.request)).toEqual([]);
     expect(await copies(ctx.authed)).toEqual([]);
+  });
+
+  test('two hand-overs from different owners each show their own counts', async () => {
+    const kim = await createInvitee(ctx, 'photo-kim', 'Kim');
+    const kimStorage = `pv-kim-${crypto.randomUUID()}`;
+    await connectStorage(kim.id, kimStorage);
+    const created = await kim.request('POST', '/api/v1/vehicles', {
+      make: 'Honda',
+      model: 'Jazz',
+      year: 2020,
+      nickname: 'Red Jazz',
+    });
+    const kimCar = (await json<DataEnvelope<{ id: string }>>(created)).data.id;
+    await ctx.sql.run(
+      "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, 'editor', 'accepted', ?)",
+      [`share-${kimCar}`, kimCar, kim.id, member.id, member.email]
+    );
+    await ctx.sql.run(
+      'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, ?, ?)',
+      [`ra-${kimCar}`, member.id, shareRoleId('editor'), kimCar, kim.id]
+    );
+    await storedPhoto('ph-k1', kimCar, kim.id, kimStorage);
+    await storedPhoto('ph-k2', kimCar, kim.id, kimStorage);
+
+    const mineId = await accepted();
+    const res = await kim.request('POST', '/api/v1/transfers', {
+      vehicleId: kimCar,
+      toUserId: member.id,
+      copyPhotos: true,
+    });
+    const kimId = (await json<DataEnvelope<{ id: string }>>(res)).data.id;
+    expect((await member.request('POST', `/api/v1/transfers/${kimId}/accept`)).status).toBe(200);
+
+    const blue = { transferId: mineId, vehicleId: car, vehicleName: 'Blue Fit', stuck: 0 };
+    const red = { transferId: kimId, vehicleId: kimCar, vehicleName: 'Red Jazz', stuck: 0 };
+    expect(await copies(member.request)).toEqual([
+      { ...blue, direction: 'incoming', personName: ctx.user.displayName, copying: 1 },
+      { ...red, direction: 'incoming', personName: 'Kim', copying: 2 },
+    ]);
+    expect(await copies(ctx.authed)).toEqual([
+      { ...blue, direction: 'outgoing', personName: 'Sam', copying: 1 },
+    ]);
+    expect(await copies(kim.request)).toEqual([
+      { ...red, direction: 'outgoing', personName: 'Sam', copying: 2 },
+    ]);
   });
 
   test('a hand-over that no longer applies is cleared', async () => {
