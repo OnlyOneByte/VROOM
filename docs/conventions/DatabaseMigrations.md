@@ -166,8 +166,10 @@ as a helper, never inline in a repository or route.
 
 SQLite-only:
 
-- functions: `json_each`, `json_patch`, `json_group_array`, `json_array`, `json_object`,
-  `strftime`, `unixepoch`, `julianday`, `randomblob`;
+- functions: `json_each`, `json_patch`, `json_group_array`, `strftime`, `unixepoch`,
+  `julianday`, `randomblob`;
+- `json_array(…)` and `json_object(…)`: Postgres has functions with these names, but they take
+  different arguments, so the ratchet counts them too;
 - `rowid`, `INSERT OR …`, `PRAGMA`, `sqlite_master`, and `SQLITE_*` error codes;
 - `CROSS JOIN … ON` (Postgres rejects it; write `JOIN … ON`);
 - `` sql`0` `` / `` sql`1` `` as a boolean;
@@ -176,7 +178,8 @@ SQLite-only:
 Postgres-only:
 
 - functions: `json_agg`, `json_build_*`, `jsonb_*`, `json_object_agg`, `to_json`, `row_to_json`,
-  and the `json_*` readers such as `json_array_elements` and `json_typeof`;
+  and the `json_*` readers such as `json_array_elements`, `json_typeof` and `json_object_keys`
+  (`json_array_length` exists on both, so it is not counted);
 - `::jsonb` casts and `LATERAL` joins.
 
 For JSON results use the dialect helpers: `jsonAggregate`, `jsonTuple`, `jsonRecord` and
