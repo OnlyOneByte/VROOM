@@ -56,7 +56,7 @@ function offendingSources(offends: (src: string) => boolean): string[] {
     .filter((rel) => offends(readFileSync(join(SRC_ROOT, rel), 'utf-8')));
 }
 
-const DIALECT_NAME = /\bACTIVE_DIALECT\b/g;
+const DIALECT_NAME = /\b(?:ACTIVE_DIALECT|dialectFromUrl)\b/g;
 
 const DIALECT_NAME_TOLERATED: Record<string, number> = {
   'api/auth/lucia.ts': 3,
@@ -72,7 +72,8 @@ countRatchet({
   tolerated: DIALECT_NAME_TOLERATED,
   guidance:
     'Branch on dbCapabilities() or ACTIVE_DATABASE from backend/src/db/dialect/active.ts, or ' +
-    'add a dialect helper in backend/src/db/dialect/, instead of testing ACTIVE_DIALECT. ' +
+    'add a dialect helper in backend/src/db/dialect/, instead of testing ACTIVE_DIALECT or ' +
+    'calling dialectFromUrl(). See docs/conventions/AddingADatabase.md. ' +
     'New or grown sites:',
   scan: () => {
     const counts = new Map<string, number>();
@@ -89,6 +90,9 @@ countRatchet({
     expect(dialectNameUses("import { ACTIVE_DIALECT } from '../db/dialect/active';")).toBe(1);
     expect(dialectNameUses('if (dbCapabilities().oneStatement) return;')).toBe(0);
     expect(dialectNameUses('// ACTIVE_DIALECT in a comment')).toBe(0);
+    expect(dialectNameUses("import { ACTIVE_DIALECT as dialect } from './active';")).toBe(1);
+    expect(dialectNameUses("if (dialectFromUrl(process.env.DATABASE_URL) === 'pg') {}")).toBe(1);
+    expect(dialectNameUses("const { dialectFromUrl } = await import('./active');")).toBe(1);
   },
 });
 
