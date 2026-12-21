@@ -23,6 +23,7 @@
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { categoryLabels } from '#lib/utils/expense-helpers.ts';
 	import type { ExpenseCategory, Vehicle } from '#lib/types/index.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	interface Props {
 		open: boolean;
@@ -121,12 +122,14 @@
 				});
 				created++;
 			}
-			appStore.showSuccess(`Added ${created} expense${created === 1 ? '' : 's'} from Photos`);
+			appStore.showSuccess(
+				created === 1 ? m.expi_ph_added_one() : m.expi_ph_added({ count: created })
+			);
 			open = false;
 			rows = [];
 			onImported();
 		} catch (e) {
-			appStore.showError(`Couldn't add some expenses. ${userFacingErrorMessage(e)}`);
+			appStore.showError(m.expi_ph_add_failed({ detail: userFacingErrorMessage(e) }));
 		} finally {
 			isImporting = false;
 		}
@@ -134,7 +137,7 @@
 
 	function vehicleLabel(id: string): string {
 		const v = vehicles.find(x => x.id === id);
-		return v ? getVehicleDisplayName(v) : 'Select a vehicle';
+		return v ? getVehicleDisplayName(v) : m.expi_select_vehicle();
 	}
 </script>
 
@@ -143,11 +146,10 @@
 		<Dialog.Header>
 			<div class="flex items-center gap-2">
 				<Images class="h-5 w-5 text-muted-foreground" />
-				<Dialog.Title>Import receipts from Photos</Dialog.Title>
+				<Dialog.Title>{m.expi_ph_title()}</Dialog.Title>
 			</div>
 			<Dialog.Description>
-				Reads only the receipts VROOM uploaded to your Photos album — not your camera roll. Review
-				each draft, pick a vehicle, and add the ones you want.
+				{m.expi_ph_desc()}
 			</Dialog.Description>
 		</Dialog.Header>
 
@@ -161,7 +163,7 @@
 			{:else if loadError}
 				<LoadErrorCard
 					data-testid="photos-import-error"
-					title="Couldn't load Photos receipts"
+					title={m.expi_ph_load_failed()}
 					message={loadError}
 					onRetry={sweep}
 				/>
@@ -171,10 +173,9 @@
 					data-testid="photos-import-empty"
 				>
 					<Images class="h-12 w-12 text-muted-foreground mb-3" />
-					<p class="text-sm font-medium">No new receipts in your VROOM Photos album</p>
+					<p class="text-sm font-medium">{m.expi_ph_empty_title()}</p>
 					<p class="text-xs text-muted-foreground mt-1 max-w-sm">
-						Receipts you have already imported are skipped. Upload a receipt to your VROOM Photos
-						album, then sweep again.
+						{m.expi_ph_empty_body()}
 					</p>
 				</div>
 			{:else}
@@ -187,7 +188,7 @@
 							<div class="flex items-start pt-1">
 								<Checkbox
 									bind:checked={row.include}
-									aria-label="Include this receipt"
+									aria-label={m.expi_ph_include()}
 									aria-describedby={row.unread ? `photo-${row.photoId}-unread` : undefined}
 								/>
 							</div>
@@ -196,7 +197,7 @@
 								{#if row.thumbnailUrl}
 									<img
 										src={row.thumbnailUrl}
-										alt="Receipt"
+										alt={m.expi_ph_receipt_alt()}
 										loading="lazy"
 										class="h-full w-full object-cover"
 									/>
@@ -214,11 +215,11 @@
 										class="col-span-2 text-xs text-muted-foreground"
 										data-testid="photos-import-unread"
 									>
-										Couldn't read this receipt. Tick it and fill in the details to add it.
+										{m.expi_ph_unread()}
 									</p>
 								{/if}
 								<div class="space-y-1">
-									<Label class="text-xs text-muted-foreground">Amount</Label>
+									<Label class="text-xs text-muted-foreground">{m.expi_field_amount()}</Label>
 									<Input
 										type="number"
 										step={amountStep()}
@@ -230,7 +231,7 @@
 								</div>
 								<div class="space-y-1">
 									<Label for={`photo-${row.photoId}-date`} class="text-xs text-muted-foreground">
-										Date
+										{m.expi_field_date()}
 									</Label>
 									<DatePicker
 										id={`photo-${row.photoId}-date`}
@@ -243,7 +244,7 @@
 										for={`photo-${row.photoId}-category`}
 										class="text-xs text-muted-foreground"
 									>
-										Category
+										{m.expi_field_category()}
 									</Label>
 									<Select.Root
 										type="single"
@@ -267,7 +268,7 @@
 								</div>
 								<div class="space-y-1">
 									<Label for={`photo-${row.photoId}-vehicle`} class="text-xs text-muted-foreground">
-										Vehicle
+										{m.expi_field_vehicle()}
 									</Label>
 									<Select.Root
 										type="single"
@@ -298,7 +299,7 @@
 
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => (open = false)} disabled={isImporting}>
-				Cancel
+				{m.common_cancel()}
 			</Button>
 			{#if rows.length > 0 && !loadError}
 				<Button
@@ -308,9 +309,9 @@
 				>
 					{#if isImporting}
 						<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-						Adding…
+						{m.expi_ph_adding()}
 					{:else}
-						Add {selectedCount} expense{selectedCount === 1 ? '' : 's'}
+						{selectedCount === 1 ? m.expi_ph_add_n_one() : m.expi_ph_add_n({ count: selectedCount })}
 					{/if}
 				</Button>
 			{/if}
@@ -321,12 +322,9 @@
 <AlertDialog.Root bind:open={showDisclosure}>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Import receipts from Photos</AlertDialog.Title>
+			<AlertDialog.Title>{m.expi_ph_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				VROOM reads only the receipt photos it uploaded to your Google Photos album — never your
-				camera roll. Each receipt is sent to the AI provider you configured to read its amount and
-				date; you review and confirm every draft before anything is saved. For maximum privacy, use
-				a self-hosted (Ollama) provider.
+				{m.expi_ph_disclosure()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
@@ -336,9 +334,9 @@
 					open = false;
 				}}
 			>
-				Cancel
+				{m.common_cancel()}
 			</AlertDialog.Cancel>
-			<AlertDialog.Action onclick={acknowledgeDisclosure}>Continue</AlertDialog.Action>
+			<AlertDialog.Action onclick={acknowledgeDisclosure}>{m.expi_ph_continue()}</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>

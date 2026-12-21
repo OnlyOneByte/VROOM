@@ -4,7 +4,9 @@
 	import type { NativeImportField, Vehicle } from '#lib/types/index.ts';
 	import ImportFormatChoices from './ImportFormatChoices.svelte';
 	import TargetVehiclePicker from './TargetVehiclePicker.svelte';
-	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
+	import { categoryLabels } from '#lib/utils/expense-helpers.ts';
+	import { m } from '#lib/paraglide/messages.js';
+	import { getLocale } from '#lib/paraglide/runtime.js';
 	import type { ImportExpensesForm } from './import-expenses-form.svelte';
 
 	interface Props {
@@ -14,18 +16,22 @@
 
 	let { form, vehicles }: Props = $props();
 
-	const MAPPABLE_FIELDS: { field: NativeImportField; label: string; required?: boolean }[] = [
-		{ field: 'date', label: 'Date', required: true },
-		{ field: 'amount', label: 'Amount', required: true },
-		{ field: 'category', label: 'Category' },
-		{ field: 'vehicle', label: 'Vehicle' },
-		{ field: 'mileage', label: 'Odometer' },
-		{ field: 'volume', label: 'Volume' },
-		{ field: 'fuelType', label: 'Fuel type' },
-		{ field: 'description', label: 'Description' },
-		{ field: 'tags', label: 'Tags' }
-	];
-	const SKIP = "Don't import";
+	const SLOT = '\u0001';
+	const MAPPABLE_FIELDS: { field: NativeImportField; label: string; required?: boolean }[] =
+		$derived([
+			{ field: 'date', label: m.expi_field_date(), required: true },
+			{ field: 'amount', label: m.expi_field_amount(), required: true },
+			{ field: 'category', label: m.expi_field_category() },
+			{ field: 'vehicle', label: m.expi_field_vehicle() },
+			{ field: 'mileage', label: m.expi_field_odometer() },
+			{ field: 'volume', label: m.expi_field_volume() },
+			{ field: 'fuelType', label: m.expi_field_fuel_type() },
+			{ field: 'description', label: m.expi_field_description() },
+			{ field: 'tags', label: m.expi_field_tags() }
+		]);
+	const SKIP = $derived(m.expi_skip());
+	const introParts = $derived(m.expi_manual_intro({ date: SLOT, amount: SLOT }).split(SLOT));
+	const miscParts = $derived(m.expi_misc_note({ misc: SLOT }).split(SLOT));
 
 	const examples = $derived(
 		splitCsvLine(
@@ -53,18 +59,17 @@
 
 <div class="space-y-3">
 	<p class="text-sm text-muted-foreground">
-		We didn't recognize this format. Match each column in your file to a VROOM field.
-		<span class="text-foreground">Date</span> and
-		<span class="text-foreground">Amount</span>
-		are required.
+		{introParts[0]}<span class="text-foreground">{m.expi_field_date()}</span>{introParts[1]}<span
+			class="text-foreground">{m.expi_field_amount()}</span
+		>{introParts[2]}
 	</p>
 
 	<table class="w-full text-sm" data-testid="column-mapping">
 		<thead>
 			<tr class="border-b text-left text-xs text-muted-foreground">
-				<th scope="col" class="py-2 pr-3 font-medium">Column in your file</th>
-				<th scope="col" class="py-2 pr-3 font-medium">Example</th>
-				<th scope="col" class="py-2 font-medium">VROOM field</th>
+				<th scope="col" class="py-2 pr-3 font-medium">{m.expi_col_file()}</th>
+				<th scope="col" class="py-2 pr-3 font-medium">{m.expi_col_example()}</th>
+				<th scope="col" class="py-2 font-medium">{m.expi_col_field()}</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -106,12 +111,16 @@
 		role="status"
 		data-testid="mapping-missing"
 	>
-		{missing.length > 0 ? `Still needed: ${missing.join(' and ')}` : ''}
+		{missing.length > 0
+			? m.expi_still_needed({
+					fields: new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(missing)
+				})
+			: ''}
 	</p>
 
 	{#if !form.manualColumns.category}
 		<p class="text-sm text-muted-foreground" data-testid="mapping-misc-note">
-			With no Category column, every row is filed as <span class="text-foreground">Misc</span>.
+			{miscParts[0]}<span class="text-foreground">{categoryLabels.misc}</span>{miscParts[1]}
 		</p>
 	{/if}
 
@@ -128,7 +137,7 @@
 				{vehicles}
 				selectedId={form.targetVehicleId}
 				triggerId="manual-target-vehicle"
-				emptyText={addVehicleFirstTo('import')}
+				emptyText={m.expi_no_vehicle_import()}
 				onSelect={id => form.changeTargetVehicle(id)}
 			/>
 		</div>

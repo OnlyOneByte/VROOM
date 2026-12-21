@@ -1,9 +1,6 @@
-<script lang="ts" module>
-	export const PREVIEW_UPDATING_LABEL = 'Updating…';
-</script>
-
 <script lang="ts">
 	import { LoaderCircle } from '@lucide/svelte';
+	import { m } from '#lib/paraglide/messages.js';
 </script>
 
 <div class="absolute inset-0 rounded-lg bg-card/70" aria-hidden="true">
@@ -12,6 +9,6 @@
 		data-testid="preview-updating"
 	>
 		<LoaderCircle class="h-3 w-3 animate-spin" />
-		{PREVIEW_UPDATING_LABEL}
+		{m.expi_updating()}
 	</span>
 </div>

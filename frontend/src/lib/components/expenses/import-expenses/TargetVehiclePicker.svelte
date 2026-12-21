@@ -2,6 +2,7 @@
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	interface Props {
 		vehicles: Vehicle[];
@@ -16,13 +17,13 @@
 	let selected = $derived(vehicles.find(v => v.id === selectedId));
 </script>
 
-<label for={triggerId} class="text-xs font-medium text-foreground">Import into vehicle *</label>
+<label for={triggerId} class="text-xs font-medium text-foreground">{m.expi_target_vehicle()}</label>
 {#if vehicles.length === 0}
 	<p class="text-sm text-muted-foreground">{emptyText}</p>
 {:else}
 	<Select.Root type="single" value={selectedId} onValueChange={onSelect}>
 		<Select.Trigger id={triggerId} class="w-full">
-			{selected ? getVehicleDisplayName(selected) : 'Select a vehicle'}
+			{selected ? getVehicleDisplayName(selected) : m.expi_select_vehicle()}
 		</Select.Trigger>
 		<Select.Content>
 			{#each vehicles as v (v.id)}

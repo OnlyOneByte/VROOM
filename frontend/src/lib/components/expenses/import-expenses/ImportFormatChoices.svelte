@@ -1,11 +1,32 @@
 <script lang="ts" module>
 	import type { ImportDateFormat } from '#lib/types/index.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
-	export const DATE_FORMATS: { value: ImportDateFormat; label: string }[] = [
-		{ value: 'iso', label: 'ISO (YYYY-MM-DD)' },
-		{ value: 'mdy', label: 'US (MM/DD/YYYY)' },
-		{ value: 'dmy', label: 'EU (DD/MM/YYYY)' },
-		{ value: 'epoch', label: 'Unix timestamp' }
+	export const DATE_FORMATS: { value: ImportDateFormat; readonly label: string }[] = [
+		{
+			value: 'iso',
+			get label() {
+				return m.expi_date_iso();
+			}
+		},
+		{
+			value: 'mdy',
+			get label() {
+				return m.expi_date_mdy();
+			}
+		},
+		{
+			value: 'dmy',
+			get label() {
+				return m.expi_date_dmy();
+			}
+		},
+		{
+			value: 'epoch',
+			get label() {
+				return m.expi_date_epoch();
+			}
+		}
 	];
 </script>
 
@@ -47,7 +68,7 @@
 			for="{idPrefix}-date-format"
 			class="shrink-0 text-xs font-medium text-foreground sm:w-32"
 		>
-			Date format
+			{m.expi_date_format()}
 		</label>
 		<Select.Root
 			type="single"
@@ -76,7 +97,7 @@
 			for="{idPrefix}-distance-unit"
 			class="shrink-0 text-xs font-medium text-foreground sm:w-32"
 		>
-			Odometer unit
+			{m.expi_odometer_unit()}
 		</label>
 		<Select.Root
 			type="single"
@@ -107,7 +128,7 @@
 			for="{idPrefix}-volume-unit"
 			class="shrink-0 text-xs font-medium text-foreground sm:w-32"
 		>
-			Volume unit
+			{m.expi_volume_unit()}
 		</label>
 		<Select.Root
 			type="single"

@@ -4,7 +4,7 @@
 	import type { DetectedImportFormat } from '#lib/types/import-mapping.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
 	import TargetVehiclePicker from './TargetVehiclePicker.svelte';
-	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
+	import { m } from '#lib/paraglide/messages.js';
 
 	interface Props {
 		isDetecting: boolean;
@@ -18,34 +18,37 @@
 	let { isDetecting, preset, vehicles, targetVehicleId, onVehicleChange, choices }: Props =
 		$props();
 
+	const SLOT = '\u0001';
 	const mappedLead = $derived(
 		preset?.defaults
-			? `Columns are mapped automatically. The date format and units start from what ${preset.label} uses, so change them below if your file differs.`
-			: 'Columns, units, and date format are mapped automatically.'
+			? m.expi_mapped_lead_preset({ source: preset.label })
+			: m.expi_mapped_lead()
 	);
+	const detectedParts = $derived(m.expi_detected({ source: SLOT }).split(SLOT));
 </script>
 
 {#if isDetecting}
 	<div class="flex items-center gap-2 py-1 text-sm text-muted-foreground">
 		<LoaderCircle class="h-4 w-4 animate-spin" />
-		Detecting format…
+		{m.expi_detecting()}
 	</div>
 {:else if preset}
 	<div class="space-y-3 rounded-lg border border-chart-2/40 bg-chart-2/5 p-4">
 		<div class="flex items-center gap-2 text-sm font-medium text-foreground">
 			<Sparkles class="h-4 w-4 text-chart-2" />
-			Detected a <span class="font-semibold">{preset.label}</span> fuel log
+			<span>
+				{detectedParts[0]}<span class="font-semibold">{preset.label}</span>{detectedParts[1]}
+			</span>
 		</div>
 		{#if preset.vehicleColumn}
 			<p class="text-xs text-muted-foreground" data-testid="per-car-import-note">
-				{mappedLead} If the file has more than one car, each row goes to the car whose nickname, or year,
-				make and model, matches its
-				{preset.vehicleColumn}, and rows with no match are listed in the preview. For a file with
-				one car, choose which vehicle its entries belong to.
+				{mappedLead}
+				{m.expi_per_car_note({ column: preset.vehicleColumn })}
 			</p>
 		{:else}
 			<p class="text-xs text-muted-foreground">
-				{mappedLead} This file has no vehicle column, so choose which vehicle these entries belong to.
+				{mappedLead}
+				{m.expi_no_vehicle_column()}
 			</p>
 		{/if}
 		{#if preset.defaults && choices}
@@ -58,7 +61,7 @@
 				{vehicles}
 				selectedId={targetVehicleId}
 				triggerId="import-target-vehicle"
-				emptyText={addVehicleFirstTo('import a fuel log')}
+				emptyText={m.expi_no_vehicle_fuel_log()}
 				onSelect={onVehicleChange}
 			/>
 		</div>

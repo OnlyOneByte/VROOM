@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { Upload } from '@lucide/svelte';
+	import { m } from '#lib/paraglide/messages.js';
+	import { getLocale } from '#lib/paraglide/runtime.js';
 
 	interface Props {
 		csvText: string;
@@ -14,8 +16,10 @@
 	let extensions = $derived(accept?.filter(type => type.startsWith('.')) ?? []);
 	let chooseLabel = $derived(
 		extensions.length
-			? `Choose a ${new Intl.ListFormat('en', { type: 'disjunction' }).format(extensions)} file`
-			: 'Choose a file'
+			? m.expi_choose_ext({
+					extensions: new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(extensions)
+				})
+			: m.expi_choose_file()
 	);
 
 	function handleFileChange(event: Event) {
@@ -45,7 +49,7 @@
 </div>
 
 <div class="space-y-2">
-	<label for="import-csv-text" class="text-sm font-medium">Or paste CSV</label>
+	<label for="import-csv-text" class="text-sm font-medium">{m.expi_or_paste()}</label>
 	<textarea
 		id="import-csv-text"
 		bind:value={csvText}

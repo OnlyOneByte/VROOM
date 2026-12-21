@@ -18,27 +18,29 @@ import { DETECT_SAMPLE_LENGTH, parseCsvHeaders } from '#lib/utils/import-mapping
 import { serverMessage } from '#lib/utils/server-messages.ts';
 import { detectionOutcome } from './import-detection';
 import { buildImportMapping, type ManualColumns } from './import-mapping';
+import { m } from '#lib/paraglide/messages.js';
 
 const IMPORT_MAX_BYTES = 5_000_000;
 
-export const FILE_TOO_LARGE_MESSAGE =
-	'That file is over 5 MB, the most one import can take. Split it into smaller files and import each one.';
-
-function expenses(count: number): string {
-	return `${count} expense${count === 1 ? '' : 's'}`;
+function importedMessage(imported: number, skipped: number): string {
+	if (skipped > 0) {
+		return imported === 1
+			? m.expi_imported_skipped_one({ skipped })
+			: m.expi_imported_skipped({ count: imported, skipped });
+	}
+	return imported === 1 ? m.expi_imported_one() : m.expi_imported({ count: imported });
 }
 
 function announceImport(imported: number, duplicates: number): void {
 	if (imported === 0 && duplicates > 0) {
-		const were = duplicates === 1 ? 'was' : 'were';
 		appStore.addNotification({
 			type: 'info',
-			message: `Nothing new to import: ${expenses(duplicates)} ${were} already imported.`
+			message:
+				duplicates === 1 ? m.expi_nothing_new_one() : m.expi_nothing_new({ count: duplicates })
 		});
 		return;
 	}
-	const skipped = duplicates > 0 ? `, skipped ${duplicates} already imported` : '';
-	appStore.showSuccess(`Imported ${expenses(imported)}${skipped}`);
+	appStore.showSuccess(importedMessage(imported, duplicates));
 }
 
 export class ImportExpensesForm {
@@ -132,7 +134,7 @@ export class ImportExpensesForm {
 
 	async loadFile(file: File) {
 		if (file.size > IMPORT_MAX_BYTES) {
-			appStore.addNotification({ type: 'error', message: FILE_TOO_LARGE_MESSAGE });
+			appStore.addNotification({ type: 'error', message: m.expi_file_too_large() });
 			return;
 		}
 		const flow = ++this.#detectFlow;
@@ -254,7 +256,7 @@ export class ImportExpensesForm {
 		} catch (err) {
 			if (flow === this.#previewFlow) {
 				this.preview = null;
-				handleErrorWithNotification(err, "Couldn't read that CSV");
+				handleErrorWithNotification(err, m.expi_read_failed());
 			}
 		} finally {
 			if (flow === this.#previewFlow) this.isPreviewing = false;
@@ -316,7 +318,7 @@ export class ImportExpensesForm {
 			onImported();
 			return true;
 		} catch (err) {
-			handleErrorWithNotification(err, "Couldn't import the expenses");
+			handleErrorWithNotification(err, m.expi_import_failed());
 			return false;
 		} finally {
 			this.isImporting = false;
@@ -325,13 +327,12 @@ export class ImportExpensesForm {
 
 	#previewStatus(): string {
 		if (!this.preview) return '';
-		if (this.isPreviewing) return 'Updating the preview…';
-		const { readyCount, errorCount } = this.preview;
-		const errors =
-			errorCount > 0
-				? `, ${errorCount} ${errorCount === 1 ? 'row needs' : 'rows need'} attention`
-				: '';
-		return `Preview: ${readyCount} ready${errors}.`;
+		if (this.isPreviewing) return m.expi_updating_preview();
+		const { readyCount: ready, errorCount: errors } = this.preview;
+		if (errors === 0) return m.expi_preview_status({ ready });
+		return errors === 1
+			? m.expi_preview_status_errors_one({ ready })
+			: m.expi_preview_status_errors({ ready, errors });
 	}
 
 	#findTargetVehicle(): Vehicle | undefined {

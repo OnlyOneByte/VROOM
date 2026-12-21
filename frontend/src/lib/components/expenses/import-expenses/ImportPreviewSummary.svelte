@@ -4,6 +4,7 @@
 	import type { ExpenseImportResult } from '#lib/services/expense-api.ts';
 	import PreviewUpdatingOverlay from './PreviewUpdatingOverlay.svelte';
 	import ImportPreviewSample from './ImportPreviewSample.svelte';
+	import { m } from '#lib/paraglide/messages.js';
 
 	interface Props {
 		sourceLabel?: string | undefined;
@@ -33,7 +34,7 @@
 {#if isPreviewing && !preview}
 	<div class="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground">
 		<LoaderCircle class="h-4 w-4 animate-spin" />
-		Checking your file…
+		{m.expi_checking()}
 	</div>
 {:else if preview}
 	<div class="relative rounded-lg border bg-card p-4">
@@ -43,13 +44,14 @@
 		<div class="flex items-center gap-4 text-sm">
 			<span class="flex items-center gap-1.5 font-medium text-foreground">
 				<CircleCheck class="h-4 w-4 text-chart-2" />
-				{preview.readyCount} ready
+				{m.expi_ready({ count: preview.readyCount })}
 			</span>
 			{#if preview.errorCount > 0}
 				<span class="flex items-center gap-1.5 font-medium text-foreground">
 					<CircleAlert class="h-4 w-4 text-destructive" />
-					{preview.errorCount}
-					{preview.errorCount === 1 ? 'row needs' : 'rows need'} attention
+					{preview.errorCount === 1
+						? m.expi_need_attention_one()
+						: m.expi_need_attention({ count: preview.errorCount })}
 				</span>
 			{/if}
 		</div>
@@ -79,7 +81,7 @@
 				{#each errorRows as row (row.row)}
 					{@const found = [row.raw?.date, row.raw?.amount].filter(Boolean).join(' · ')}
 					<div class="flex gap-2 text-xs" data-testid="import-error-row">
-						<span class="shrink-0 font-medium text-muted-foreground">Row {row.row}</span>
+						<span class="shrink-0 font-medium text-muted-foreground">{m.expi_row({ row: row.row })}</span>
 						<span class="min-w-0 text-foreground">
 							{row.message}
 							{#if found}
@@ -93,27 +95,26 @@
 
 		{#if preview.errorCount > 0 && preview.readyCount > 0}
 			<p class="mt-3 text-xs text-muted-foreground">
-				Rows with errors are skipped — only the {preview.readyCount} ready
-				{preview.readyCount === 1 ? 'row' : 'rows'} will be imported.
+				{preview.readyCount === 1
+					? m.expi_errors_skipped_one()
+					: m.expi_errors_skipped({ count: preview.readyCount })}
 			</p>
 		{/if}
 	</div>
 {:else if needsTargetVehicle}
 	<p class="flex items-center gap-2 text-sm text-muted-foreground">
 		<FileText class="h-4 w-4 shrink-0" />
-		{vehicleColumn
-			? 'Choose a vehicle above to preview the import. It is used only if the file has one car.'
-			: 'Choose a vehicle above to preview the import.'}
+		{vehicleColumn ? m.expi_choose_vehicle_one_car() : m.expi_choose_vehicle()}
 	</p>
 {:else if needsManualMapping}
 	<p class="flex items-center gap-2 text-sm text-muted-foreground">
 		<FileText class="h-4 w-4" />
-		Map Date, Amount, and a vehicle above to preview the import.
+		{m.expi_map_required()}
 	</p>
 {:else if hasCsv}
 	<p class="flex items-center gap-2 text-sm text-muted-foreground">
 		<FileText class="h-4 w-4" />
-		Click outside the box to preview.
+		{m.expi_click_outside()}
 	</p>
 {/if}
 

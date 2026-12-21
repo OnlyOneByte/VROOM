@@ -9,8 +9,9 @@
 	import ImportFormatChoices from './import-expenses/ImportFormatChoices.svelte';
 	import ManualMappingPanel from './import-expenses/ManualMappingPanel.svelte';
 	import ImportPreviewSummary from './import-expenses/ImportPreviewSummary.svelte';
-	import { PREVIEW_UPDATING_LABEL } from './import-expenses/PreviewUpdatingOverlay.svelte';
 	import CategoryRemapPanel from './import-expenses/CategoryRemapPanel.svelte';
+	import { m } from '#lib/paraglide/messages.js';
+	import { getLocale } from '#lib/paraglide/runtime.js';
 
 	interface Props {
 		open: boolean;
@@ -27,10 +28,14 @@
 		else form.reset();
 	});
 
-	let formatNames = $derived(
+	let description = $derived(
 		form.formats?.formats.length
-			? ` such as ${new Intl.ListFormat('en', { type: 'disjunction' }).format(form.formats.formats.map(f => f.label))}`
-			: ''
+			? m.expi_desc_formats({
+					formats: new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(
+						form.formats.formats.map(f => f.label)
+					)
+				})
+			: m.expi_desc()
 	);
 
 	let rowCount = $derived(
@@ -48,14 +53,15 @@
 <Dialog.Root bind:open>
 	<Dialog.Content class={form.manualMapping ? 'sm:max-w-2xl' : 'sm:max-w-lg'}>
 		<Dialog.Header>
-			<Dialog.Title>Import CSV</Dialog.Title>
+			<Dialog.Title>{m.expi_title()}</Dialog.Title>
 			<Dialog.Description>
 				{#if form.manualMapping}
-					{form.fileName ?? 'Your file'} · {rowCount}
-					{rowCount === 1 ? 'row' : 'rows'}. Match each column to a VROOM field.
+					{@const file = form.fileName ?? m.expi_your_file()}
+					{rowCount === 1
+						? m.expi_manual_desc_one({ file })
+						: m.expi_manual_desc({ file, count: rowCount })}
 				{:else}
-					Upload a VROOM CSV export, or a fuel log from another app{formatNames} — we'll detect the format
-					automatically. You'll see a preview before anything is saved.
+					{description}
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
@@ -114,7 +120,7 @@
 
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => (open = false)} disabled={form.isImporting}>
-				Cancel
+				{m.common_cancel()}
 			</Button>
 			<Button
 				onclick={handleCommit}
@@ -125,12 +131,12 @@
 			>
 				{#if form.isImporting}
 					<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-					Importing…
+					{m.expi_importing()}
 				{:else if form.isPreviewing && form.preview}
-					{PREVIEW_UPDATING_LABEL}
+					{m.expi_updating()}
 				{:else}
-					Import {form.preview?.readyCount ?? 0}
-					{(form.preview?.readyCount ?? 0) === 1 ? 'expense' : 'expenses'}
+					{@const ready = form.preview?.readyCount ?? 0}
+					{ready === 1 ? m.expi_import_n_one() : m.expi_import_n({ count: ready })}
 				{/if}
 			</Button>
 		</Dialog.Footer>
