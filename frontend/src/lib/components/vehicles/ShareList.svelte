@@ -6,9 +6,18 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
-	import { Ellipsis, Eye, EyeOff, LoaderCircle, Trash2, SlidersHorizontal } from '@lucide/svelte';
+	import {
+		Ellipsis,
+		Eye,
+		EyeOff,
+		KeyRound,
+		LoaderCircle,
+		Trash2,
+		SlidersHorizontal
+	} from '@lucide/svelte';
 	import InitialsAvatar from '#lib/components/common/InitialsAvatar.svelte';
 	import MemberPermissionsSheet from './MemberPermissionsSheet.svelte';
+	import HandOverDialog from './HandOverDialog.svelte';
 	import { toast } from 'svelte-sonner';
 	import { shareApi } from '#lib/services/share-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -16,7 +25,13 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { shareLevelLabel } from '#lib/utils/share-helpers.ts';
 	import { formatBytes, formatDate } from '#lib/utils/formatters.ts';
-	import type { GrantedShare, ShareLevel, VehicleShare } from '#lib/types/index.ts';
+	import type {
+		GrantedShare,
+		HandOverRules,
+		PhotoCopyStatus,
+		ShareLevel,
+		VehicleShare
+	} from '#lib/types/index.ts';
 
 	interface Props {
 		vehicleId: string;
@@ -25,6 +40,8 @@
 		canAddCoOwner?: boolean;
 		emptyHint?: string;
 		owner?: { name: string | null; you: boolean };
+		handOver?: { rules: HandOverRules; offered: boolean; earlierCopy?: PhotoCopyStatus };
+		onOffered?: () => void;
 	}
 
 	let {
@@ -33,7 +50,9 @@
 		canShareFinancials = false,
 		canAddCoOwner = false,
 		emptyHint = 'Invite someone above to give them access to this vehicle.',
-		owner
+		owner,
+		handOver,
+		onOffered
 	}: Props = $props();
 
 	let isLoading = $state(false);
@@ -57,6 +76,15 @@
 		if (!share.sharedWithId) return;
 		permissionsFor = { userId: share.sharedWithId, name: personLabel(share) };
 		permissionsOpen = true;
+	}
+	let handOverTo = $state<{ userId: string; name: string } | null>(null);
+	let handOverOpen = $state(false);
+	const canHandOver = (share: GrantedShare) =>
+		!!handOver && !handOver.offered && canAddCoOwner && share.status === 'accepted';
+	function openHandOver(share: GrantedShare) {
+		if (!share.sharedWithId) return;
+		handOverTo = { userId: share.sharedWithId, name: personName(share) ?? 'them' };
+		handOverOpen = true;
 	}
 	const isSelf = (share: GrantedShare) =>
 		!!share.sharedWithId && share.sharedWithId === authStore.user?.id;
@@ -312,6 +340,16 @@
 								Permissions…<span class="sr-only"> for {personLabel(share)}</span>
 							</Button>
 						{/if}
+						{#if canHandOver(share)}
+							<Button
+								variant="ghost"
+								class="h-10 w-full justify-start"
+								onclick={() => fromMenu(() => openHandOver(share))}
+							>
+								<KeyRound />
+								Make owner…<span class="sr-only"> for {personLabel(share)}</span>
+							</Button>
+						{/if}
 						{#if togglesFinancials(share)}
 							<Button
 								variant="ghost"
@@ -412,6 +450,19 @@
 		{vehicleName}
 		userId={permissionsFor.userId}
 		name={permissionsFor.name}
+	/>
+{/if}
+
+{#if handOver && handOverTo}
+	<HandOverDialog
+		bind:open={handOverOpen}
+		{vehicleId}
+		{vehicleName}
+		toUserId={handOverTo.userId}
+		person={handOverTo.name}
+		rules={handOver.rules}
+		earlierCopy={handOver.earlierCopy}
+		onOffered={() => onOffered?.()}
 	/>
 {/if}
 

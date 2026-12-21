@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.ts';
-	import { noPerDistanceReason } from './dashboard-data';
+	import { noPerDistanceReason } from './period-data';
 
 	interface Props {
 		distanceLabel: string;
