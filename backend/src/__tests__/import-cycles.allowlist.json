@@ -78,5 +78,7 @@
   "frontend/src/lib/components/ui/range-calendar/index.ts -> frontend/src/lib/components/ui/range-calendar/range-calendar.svelte",
   "frontend/src/lib/components/ui/range-calendar/range-calendar.svelte -> frontend/src/lib/components/ui/range-calendar/index.ts",
   "frontend/src/lib/utils/offline-owner.ts -> frontend/src/lib/utils/sync/expense-outbox.ts",
-  "frontend/src/lib/utils/sync/expense-outbox.ts -> frontend/src/lib/utils/offline-owner.ts"
+  "frontend/src/lib/utils/sync/expense-outbox.ts -> frontend/src/lib/utils/offline-owner.ts",
+  "frontend/src/lib/utils/sync/sync-loader.ts -> frontend/src/lib/utils/sync/sync-manager.ts",
+  "frontend/src/lib/utils/sync/sync-manager.ts -> frontend/src/lib/utils/sync/sync-loader.ts"
 ]

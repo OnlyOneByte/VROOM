@@ -30,7 +30,7 @@ import { clearSaveFailure } from './announce-failure';
 import { expenseDelivery, retryableExpenses, sendableChanges } from './expense-delivery';
 import { sendExpensesWith } from './expense-queue';
 import { onAutoSyncRequest } from './auto-sync-request';
-import { fetchLastSyncTime } from './last-sync-time';
+import { fetchLastSyncTime } from './sync-loader';
 import {
 	COUNTED_KINDS,
 	OUTBOXES,
