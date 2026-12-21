@@ -52,6 +52,14 @@ export class PhotoRepository {
       .orderBy(asc(photos.createdAt));
   }
 
+  countByEntityType(userId: string) {
+    return this.db
+      .select({ entityType: photos.entityType, count: countNum() })
+      .from(photos)
+      .where(eq(photos.userId, userId))
+      .groupBy(photos.entityType);
+  }
+
   async findOrphanedByUser(userId: string): Promise<Photo[]> {
     const entityGone = Object.entries(PHOTO_ENTITY_TABLES).map(([entityType, table]) =>
       and(
