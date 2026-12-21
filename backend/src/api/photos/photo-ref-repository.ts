@@ -194,7 +194,7 @@ export class PhotoRefRepository {
       for (const entityType of entityTypes) {
         const notExistsClause = notExists(
           tx
-            .select({ one: sql`1` })
+            .select({ id: photoRefs.id })
             .from(photoRefs)
             .where(and(eq(photoRefs.photoId, photos.id), eq(photoRefs.providerId, providerId)))
         );
