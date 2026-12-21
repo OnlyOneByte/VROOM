@@ -35,6 +35,10 @@ export const {
   jsonMergePatch,
   jsonAddMissingEntries,
   writerLock,
+  jsonAggregate,
+  jsonTuple,
+  jsonRecord,
+  jsonEquals,
 } = active;
 
 export function insertionOrder(table: Table, id: Column): SQL {

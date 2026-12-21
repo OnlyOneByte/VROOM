@@ -5,11 +5,13 @@ import {
   aliasedColumns,
   decodeAliased,
   insertSelect,
+  jsonAggregate,
+  jsonTuple,
   rawAll,
   rawJsonValue,
   typedParam,
 } from '../../db/dialect';
-import { ACTIVE_DIALECT, dbCapabilities } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type {
@@ -72,11 +74,7 @@ export const mileageTracking = (userId: string) =>
 export const hasMileageTracking = (userId: string) =>
   sql`exists (select 1 from ${reminders} where ${mileageTracking(userId)})`;
 
-const linkedVehicleIds = sql<unknown>`(select ${
-  ACTIVE_DIALECT === 'pg'
-    ? sql`coalesce(json_agg(${reminderVehicles.vehicleId}), '[]')`
-    : sql`json_group_array(${reminderVehicles.vehicleId})`
-} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, reminders.id)})`;
+const linkedVehicleIds = sql<unknown>`(select ${jsonAggregate(reminderVehicles.vehicleId)} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, reminders.id)})`;
 
 const withVehicles = { reminder: reminders, vehicleIds: linkedVehicleIds };
 
@@ -256,12 +254,8 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     const flag = (condition: SQL) => sql<number>`case when ${condition} then 1 else 0 end`;
     const overdueCars = sql`(select ${reminderVehicles.vehicleId} from ${reminderVehicles} where ${reminderVehicles.reminderId} in (select ${reminders.id} from ${reminders} where ${overdue}))`;
     const memberRows = recipientRowsQuery(userId, overdueCars);
-    const tuple = sql`m.k, m.a, m.b, m.c, m.d, m.e`;
-    const access = sql<unknown>`(select ${
-      ACTIVE_DIALECT === 'pg'
-        ? sql`coalesce(json_agg(json_build_array(${tuple})), '[]')`
-        : sql`json_group_array(json_array(${tuple}))`
-    } from (${memberRows}) m)`;
+    const tuple = jsonTuple(['k', 'a', 'b', 'c', 'd', 'e'].map((c) => sql.raw(`m.${c}`)));
+    const access = sql<unknown>`(select ${jsonAggregate(tuple)} from (${memberRows}) m)`;
     try {
       const rows = await this.db
         .select({ ...withVehicles, overdue: flag(overdue), mileage: flag(mileage), access })

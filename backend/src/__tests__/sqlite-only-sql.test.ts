@@ -24,10 +24,20 @@ const PATTERNS: Record<string, RegExp> = {
   sqlite_master: /\bsqlite_master\b/gi,
   randomblob: /\brandomblob\b/gi,
   'sql`0`/sql`1` predicate': /\bsql(?:<[^>]*>)?`\s*[01]\s*`/g,
+  json_group_array: /\bjson_group_(?:array|object)\b/gi,
+  'json_array/json_object': /\bjson_(?:array|object)\s*\(/gi,
+  json_agg: /\bjsonb?_agg\b/gi,
+  json_build_: /\bjsonb?_build_\w+/gi,
+  'jsonb_ function': /\bjsonb_(?!agg\b|build_)\w+\s*\(/gi,
+  '::jsonb': /::\s*jsonb?\b/gi,
+  'Postgres json function':
+    /\b(?:json_object_agg|row_to_json|to_jsonb?|json_(?:array_elements|typeof|each_text|extract_path|array_length|strip_nulls|populate_record)\w*)\s*\(/gi,
+  LATERAL: /\bLATERAL\b/gi,
 };
 
 const BASELINE: Record<string, number> = {
   'api/providers/routes.ts · sql`0`/sql`1` predicate': 1,
+  'api/sync/backup.ts · json_agg': 1,
   'db/async-sqlite.ts · builder .all()/.get()/.run()': 1,
   'db/connection.ts · builder .all()/.get()/.run()': 2,
   'db/connection.ts · PRAGMA': 7,
@@ -66,10 +76,10 @@ function countConstructs(src: string): Map<string, number> {
 }
 
 countRatchet({
-  name: 'SQLite-only SQL stays inside the dialect layer',
+  name: 'SQLite-only and Postgres-only SQL stays inside the dialect layer',
   tolerated: BASELINE,
   guidance:
-    'SQLite-only SQL belongs in backend/src/db/dialect/, the one place a second database dialect ' +
+    'SQLite-only and Postgres-only SQL belongs in backend/src/db/dialect/, the one place another database dialect ' +
     'can replace it. Use (or add) a dialect helper there instead of writing the construct inline. ' +
     'See docs/conventions/DatabaseMigrations.md. New or grown sites (file · construct):',
   scan: () => {
@@ -125,6 +135,20 @@ countRatchet({
     expect(one('// json_each in a comment\n/* rowid */', 'json_each')).toBe(0);
     expect(one('// json_each in a comment\n/* rowid */', 'rowid')).toBe(0);
     expect(one("const url = 'https://example.com'; json_each", 'json_each')).toBe(1);
+    expect(one('select json_group_array(x) from t', 'json_group_array')).toBe(1);
+    expect(one('json_object(a, b), json_array (c)', 'json_array/json_object')).toBe(2);
+    expect(one('json_build_array(a)', 'json_array/json_object')).toBe(0);
+    expect(one("coalesce(json_agg(x), '[]'), jsonb_agg(y)", 'json_agg')).toBe(2);
+    expect(one('json_build_object(a, b), jsonb_build_array(c)', 'json_build_')).toBe(2);
+    expect(one('jsonb_typeof(x), jsonb_array_elements(y)', 'jsonb_ function')).toBe(2);
+    expect(one('jsonb_agg(x), jsonb_build_object(y)', 'jsonb_ function')).toBe(0);
+    expect(one("x::jsonb, '{}'::json", '::jsonb')).toBe(2);
+    expect(one('LEFT JOIN LATERAL f(x) ON TRUE', 'LATERAL')).toBe(1);
+    expect(one('left join lateral f(x) on true', 'LATERAL')).toBe(1);
+    const pgJson = 'Postgres json function';
+    expect(one('json_object_agg(k, v), row_to_json(t), to_jsonb(x)', pgJson)).toBe(3);
+    expect(one('json_array_elements(a), json_typeof(b), json_each_text(c)', pgJson)).toBe(3);
+    expect(one('json_each(a), value.toJSON()', pgJson)).toBe(0);
     expect(productionSources().length).toBeGreaterThan(100);
     expect(productionSources().some((f) => f.startsWith(DIALECT_DIR))).toBe(false);
     const dialect = countConstructs(readFileSync(join(DIALECT_DIR, 'sql.ts'), 'utf-8'));
