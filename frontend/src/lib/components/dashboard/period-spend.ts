@@ -3,7 +3,7 @@ import { analyticsApi } from '#lib/services/analytics-api.ts';
 import type { ExpenseSummary, Vehicle } from '#lib/types/index.ts';
 import type { AnalyticsQueryResponse } from '#lib/types/analytics.ts';
 import type { TimePeriod } from '#lib/constants/time-periods.ts';
-import { RUNNING_CATEGORIES, periodStartSeconds } from './dashboard-data';
+import { RUNNING_CATEGORIES, periodStartSeconds } from './period-data';
 
 export interface PeriodData {
 	summaries: ExpenseSummary[];

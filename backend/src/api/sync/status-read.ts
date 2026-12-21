@@ -1,7 +1,13 @@
 import { eq, sql } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
-import { aliasedColumns, decodeAliased, rawAll, rawJsonValue } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import {
+  aliasedColumns,
+  decodeAliased,
+  jsonAggregate,
+  jsonTuple,
+  rawAll,
+  rawJsonValue,
+} from '../../db/dialect';
 import {
   type SyncState,
   syncState,
@@ -16,11 +22,9 @@ export type ProviderStatusRow = { id: string; providerType: string; status: stri
 type StatusRow = Record<string, unknown> & { providers: unknown };
 
 function providerList() {
-  const tuple = sql`${userProviders.id}, ${userProviders.providerType}, ${userProviders.status}`;
-  const agg =
-    ACTIVE_DIALECT === 'pg'
-      ? sql`coalesce(json_agg(json_build_array(${tuple})), '[]')`
-      : sql`json_group_array(json_array(${tuple}))`;
+  const agg = jsonAggregate(
+    jsonTuple([userProviders.id, userProviders.providerType, userProviders.status])
+  );
   return sql`(select ${agg} from ${userProviders} where ${eq(userProviders.userId, users.id)})`;
 }
 

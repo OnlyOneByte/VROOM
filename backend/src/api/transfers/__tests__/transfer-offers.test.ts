@@ -55,10 +55,20 @@ async function offered(body: Record<string, unknown> = {}): Promise<Offer> {
   return parsed.data;
 }
 
-async function list(request: Invitee['request']): Promise<Offer[]> {
+interface Overview {
+  offers: Offer[];
+  photoCopies: unknown[];
+  rules: Record<string, string>;
+}
+
+async function overview(request: Invitee['request']): Promise<Overview> {
   const res = await request('GET', '/api/v1/transfers');
   expect(res.status).toBe(200);
-  return (await json<DataEnvelope<Offer[]>>(res)).data;
+  return (await json<DataEnvelope<Overview>>(res)).data;
+}
+
+async function list(request: Invitee['request']): Promise<Offer[]> {
+  return (await overview(request)).offers;
 }
 
 async function message(res: Response): Promise<string> {
@@ -106,6 +116,26 @@ describe('offering a car to someone it is shared with', () => {
     expect(incoming[0]).not.toHaveProperty('toUserId');
     expect(incoming[0]).not.toHaveProperty('fromUserId');
     expect((await list(ctx.authed)).map((o) => o.id)).toEqual([sent.id]);
+  });
+
+  test('tells the recipient how many open invitations come with the car', async () => {
+    const invited = await createInvitee(ctx, 'transfer-invited-later');
+    const pending = await ctx.authed('POST', '/api/v1/shares', {
+      vehicleId,
+      email: invited.email,
+      level: 'viewer',
+    });
+    expect(pending.status).toBe(201);
+    const sent = await offered();
+    const seen = await overview(member.request);
+    expect(seen.offers).toMatchObject([{ id: sent.id, pendingInvites: 1 }]);
+    expect(seen.photoCopies).toEqual([]);
+    expect(seen.rules).toEqual({
+      photosNotCopied: 'keep',
+      copiedOriginals: 'keep',
+      pendingInvites: 'move',
+    });
+    expect((await list(ctx.authed))[0]).not.toHaveProperty('pendingInvites');
   });
 
   test('uses the documented defaults', async () => {

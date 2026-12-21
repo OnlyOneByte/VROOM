@@ -13,6 +13,9 @@
 	import { routes } from '#lib/routes.ts';
 	import { TabsContent } from '#lib/components/ui/tabs/index.ts';
 	import { canOnVehicle, seesFinancials } from '#lib/utils/vehicle-rules.ts';
+	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import type { DistanceUnit, Vehicle, VehicleStats } from '#lib/types/index.ts';
 
 	let {
@@ -46,6 +49,14 @@
 		loading: Snippet;
 		loadError: Snippet;
 	} = $props();
+
+	async function refreshVehicle() {
+		try {
+			onVehicleUpdated(await vehicleApi.getVehicle(vehicleId));
+		} catch (error) {
+			appStore.showError(`Couldn't refresh this car. ${userFacingErrorMessage(error)}`);
+		}
+	}
 </script>
 
 <TabsContent value="odometer" class="space-y-6">
@@ -102,6 +113,8 @@
 				{onShare}
 				{shareOpen}
 				onLeft={() => goto(resolve(routes.vehicles))}
+				onOwnerChanged={refreshVehicle}
+				archived={!!vehicle.archivedAt}
 			/>
 		{:catch}
 			{@render loadError()}

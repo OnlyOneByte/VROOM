@@ -34,6 +34,7 @@
 		userFacingErrorMessage
 	} from '#lib/utils/error-handling.ts';
 	import ProviderPicker from './RestoreProviderPicker.svelte';
+	import RestoreSkippedNotes from './RestoreSkippedNotes.svelte';
 	import type {
 		RestoreResult,
 		RestoreProviderInfo,
@@ -118,7 +119,7 @@
 	let selectedFile = $state<File | null>(null);
 
 	let restorePreview = $state<Record<string, number> | null>(null);
-	let skippedPhotos = $state(0);
+	let skipped = $state<RestoreResult['skipped'] | null>(null);
 	let mergePreview = $state<RestoreResult['merge'] | null>(null);
 	let mergeInstead = $state(false);
 	let restoreMode = $state<'replace' | 'merge'>('merge');
@@ -148,7 +149,7 @@
 		selectedBackup = null;
 		selectedFile = null;
 		restorePreview = null;
-		skippedPhotos = 0;
+		skipped = null;
 		mergePreview = null;
 		mergeInstead = false;
 		restoreMode = 'merge';
@@ -207,7 +208,7 @@
 					idempotencyKey: key
 				});
 				restorePreview = result.preview ?? null;
-				skippedPhotos = result.skipped?.photos ?? 0;
+				skipped = result.skipped ?? null;
 				mergePreview = result.merge ?? null;
 				step = 3;
 			} catch (err) {
@@ -234,7 +235,7 @@
 				idempotencyKey: key
 			});
 			restorePreview = result.preview ?? null;
-			skippedPhotos = result.skipped?.photos ?? 0;
+			skipped = result.skipped ?? null;
 			mergePreview = result.merge ?? null;
 			step = 3;
 		} catch (err) {
@@ -256,7 +257,7 @@
 			const result = await settingsStore.uploadBackup(file, 'preview');
 			if (!stillChosen()) return;
 			restorePreview = result.preview ?? null;
-			skippedPhotos = result.skipped?.photos ?? 0;
+			skipped = result.skipped ?? null;
 			mergePreview = result.merge ?? null;
 			step = 3;
 		} catch (err) {
@@ -379,7 +380,7 @@
 		mergeInstead = false;
 		if (step === 3) {
 			restorePreview = null;
-			skippedPhotos = 0;
+			skipped = null;
 			mergePreview = null;
 			if (flowType === 'provider' && selectedSourceType === 'zip') {
 				selectedBackup = null;
@@ -708,15 +709,7 @@
 					{/if}
 				</div>
 
-				{#if skippedPhotos > 0}
-					<Alert role="status" data-testid="restore-skipped-photos">
-						<AlertDescription>
-							{skippedPhotos === 1
-								? "1 photo won't be restored because the trip, expense or other item it belonged to was deleted before this backup was made. Everything else in the backup will still be restored."
-								: `${skippedPhotos} photos won't be restored because the trips, expenses or other items they belonged to were deleted before this backup was made. Everything else in the backup will still be restored.`}
-						</AlertDescription>
-					</Alert>
-				{/if}
+				<RestoreSkippedNotes {skipped} />
 
 				<div class="space-y-3">
 					<p id="restore-mode-label" class="font-medium">How to restore</p>

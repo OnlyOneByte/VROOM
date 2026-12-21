@@ -26,7 +26,23 @@ export interface DialectSql {
     entries: Record<string, Record<string, unknown>>
   ): SQL;
   writerLock(key: string): SQL | null;
+  jsonAggregate(value: SQLWrapper): SQL;
+  jsonTuple(values: SQLWrapper[]): SQL;
+  jsonRecord(fields: Record<string, SQLWrapper>): SQL;
+  jsonEquals(column: SQLWrapper, json: string | null): SQL;
 }
+
+function jsonPairs(fields: Record<string, SQLWrapper>): SQL {
+  return sql.join(
+    Object.entries(fields).map(([key, value]) => {
+      if (!/^[A-Za-z]\w*$/.test(key)) throw new TypeError(`jsonRecord: bad key ${key}`);
+      return sql`${sql.raw(`'${key}'`)}, ${value}`;
+    }),
+    sql`, `
+  );
+}
+
+const listOf = (values: SQLWrapper[]) => sql.join(values, sql`, `);
 
 function checkedParam(value: string | number, type: SqlType): string | number {
   if (type === 'bigint' && !Number.isSafeInteger(value)) {
@@ -73,6 +89,10 @@ export const sqliteSql: DialectSql = {
     );
   },
   writerLock: () => null,
+  jsonAggregate: (value) => sql`json_group_array(${value})`,
+  jsonTuple: (values) => sql`json_array(${listOf(values)})`,
+  jsonRecord: (fields) => sql`json_object(${jsonPairs(fields)})`,
+  jsonEquals: (column, json) => sql`json(${column}) is json(${json})`,
 };
 
 const utc = (column: Column) => sql`(to_timestamp(${column}) AT TIME ZONE 'UTC')`;
@@ -174,4 +194,8 @@ export const pgSql: DialectSql = {
     pgMergePatch(sql`${jsonb(object)}`, patch, aliasesAfter(object)),
   jsonAddMissingEntries: pgAddMissing,
   writerLock: (key) => sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
+  jsonAggregate: (value) => sql`coalesce(json_agg(${value}), '[]')`,
+  jsonTuple: (values) => sql`json_build_array(${listOf(values)})`,
+  jsonRecord: (fields) => sql`json_build_object(${jsonPairs(fields)})`,
+  jsonEquals: (column, json) => sql`${column} is not distinct from cast(${json} as jsonb)`,
 };

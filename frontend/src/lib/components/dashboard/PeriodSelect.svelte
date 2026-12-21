@@ -3,7 +3,7 @@
 	import { onMount } from 'svelte';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { PERIOD_OPTIONS, isValidPeriod, type TimePeriod } from '#lib/constants/time-periods.ts';
-	import { PERIOD_PHRASES } from './dashboard-data';
+	import { PERIOD_PHRASES } from './period-data';
 
 	interface Props {
 		period: TimePeriod;

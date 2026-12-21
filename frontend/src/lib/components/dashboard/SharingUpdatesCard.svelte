@@ -25,6 +25,7 @@
 
 	const LINKED_TABS: Partial<Record<ShareNotification['kind'], string>> = {
 		accepted: '?tab=people',
+		transfer_offered: '?tab=people',
 		role_changed: ''
 	};
 
