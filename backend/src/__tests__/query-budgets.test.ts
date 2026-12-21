@@ -1,6 +1,15 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
-import { createTestApp, ON_POSTGRES, requestAs } from '../test-helpers/http-client';
+import { appContext } from '../app-context';
+import * as schema from '../db/schema';
+import {
+  createTestApp,
+  type DataEnvelope,
+  json,
+  ON_POSTGRES,
+  requestAs,
+  type TestApp,
+} from '../test-helpers/http-client';
 import {
   AUDIT_CARS,
   type QueryTrace,
@@ -8,7 +17,12 @@ import {
   traceRequest,
 } from '../test-helpers/query-trace';
 import { type SweepCall, sendSweepCall } from '../test-helpers/route-bodies';
-import { quietPush, sweepConfig, sweepRequests } from '../test-helpers/route-sweep';
+import {
+  quietPush,
+  sweepConfig,
+  sweepRequests,
+  TRACED_PUBLIC_KEYS,
+} from '../test-helpers/route-sweep';
 
 type Budget = { sqlite: number; postgres: number; detached: number };
 
@@ -52,6 +66,51 @@ const CURRENCY_CHANGE = 'PUT /api/v1/settings (currency change)';
 const LANDING = 'GET /api/v1/analytics/query';
 const LANDING_CHART = `${LANDING} (landing chart)`;
 const LANDING_PARAMS = '&compare=prevPeriod&annotations=services,trips';
+
+const [CALENDAR_FEED] = TRACED_PUBLIC_KEYS;
+const FEED_OPTIONS = { vehicleNames: true, amounts: true };
+const FEED_EVENT_TITLES = ['Reminder: Budget oil change', 'Insurance renews: Budget Mutual'];
+const DAY_MS = 86_400_000;
+
+async function seedFeedEvents(ctx: TestApp, vehicleId: string): Promise<void> {
+  const db = appContext().asyncDb;
+  const soon = new Date(Date.now() + 30 * DAY_MS);
+  const [reminder] = await db
+    .insert(schema.reminders)
+    .values({
+      userId: ctx.user.id,
+      name: 'Budget oil change',
+      type: 'notification',
+      frequency: 'monthly',
+      startDate: new Date(),
+      nextDueDate: soon,
+    })
+    .returning();
+  await db
+    .insert(schema.reminderVehicles)
+    .values({ reminderId: reminder?.id as string, vehicleId });
+  const [policy] = await db
+    .insert(schema.insurancePolicies)
+    .values({ userId: ctx.user.id, company: 'Budget Mutual' })
+    .returning();
+  const [term] = await db
+    .insert(schema.insuranceTerms)
+    .values({ policyId: policy?.id as string, startDate: new Date(), endDate: soon })
+    .returning();
+  await db.insert(schema.insuranceTermVehicles).values({ termId: term?.id as string, vehicleId });
+}
+
+let feedBody = '';
+
+async function traceCalendarFeed(ctx: TestApp, vehicleId: string): Promise<QueryTrace> {
+  await seedFeedEvents(ctx, vehicleId);
+  const created = await ctx.authed('POST', '/api/v1/calendar/feed', { options: FEED_OPTIONS });
+  expect(created.status).toBe(201);
+  const { path } = (await json<DataEnvelope<{ path: string }>>(created)).data;
+  const fetchFeed = () => ctx.anon('GET', `/api/v1${path}`);
+  feedBody = await (await fetchFeed()).text();
+  return await traceRequest(fetchFeed, true);
+}
 
 const traces: Record<string, QueryTrace> = {};
 
@@ -99,6 +158,7 @@ beforeAll(async () => {
       sendSweepCall(ctx.app, cookie, 'PUT', '/api/v1/settings', { body: { currencyUnit: 'BHD' } }),
     false
   );
+  traces[CALENDAR_FEED] = await traceCalendarFeed(ctx, data.vehicleIds[1] as string);
   await settlePushDeliveries();
 }, 120_000);
 
@@ -107,9 +167,19 @@ afterAll(() => {
   sweepConfig(false);
 });
 
-test('every budget names a swept route in ROUTE_PERMISSIONS', () => {
+test('every budget names a traced route in ROUTE_PERMISSIONS', () => {
   const unknown = Object.keys(budgets.routes).filter((key) => !traces[key]);
-  expect(unknown, 'these budget keys are not swept, signed-in routes').toEqual([]);
+  expect(unknown, 'these budget keys are not traced routes').toEqual([]);
+});
+
+test('every traced public route is traced', () => {
+  const untraced = TRACED_PUBLIC_KEYS.filter((key) => !traces[key]);
+  expect(untraced).toEqual([]);
+});
+
+test('the public calendar feed is traced with every event kind in it', () => {
+  expect(traces[CALENDAR_FEED]?.status).toBe(200);
+  for (const title of FEED_EVENT_TITLES) expect(feedBody).toContain(title);
 });
 
 function mostRepeated(sql: string[]): string {
