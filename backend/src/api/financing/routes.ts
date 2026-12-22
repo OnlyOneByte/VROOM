@@ -192,7 +192,7 @@ routes.get(
     const { vehicleId } = c.req.valid('param');
     const { timeZone } = c.req.valid('query');
 
-    const found = await repos().financing.findForVehicleWithBalance(vehicleId, timeZone);
+    const found = await repos().financing.findByVehicleIdWithBalance(vehicleId, timeZone);
     if (!found) {
       return c.json({
         success: true,

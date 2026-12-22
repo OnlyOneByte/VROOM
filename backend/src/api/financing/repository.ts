@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
 import type { AppDb } from '../../db/handle';
 import type { NewVehicleFinancing, VehicleFinancing } from '../../db/schema';
 import { expenses, userPreferences, vehicleFinancing, vehicles } from '../../db/schema';
@@ -88,8 +88,6 @@ export interface FinancingWithBalance {
   balance: number;
   ownerCurrency: string;
 }
-
-const currentFirst = [desc(vehicleFinancing.isActive), asc(vehicleFinancing.id)];
 
 export function amortizedSchedule<P extends DatedPayment>(
   terms: AmortizationTerms,
@@ -197,9 +195,29 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
       .select()
       .from(vehicleFinancing)
       .where(eq(vehicleFinancing.vehicleId, vehicleId))
-      .orderBy(...currentFirst)
       .limit(1);
     return result[0] || null;
+  }
+
+  async findByVehicleIdWithBalance(
+    vehicleId: string,
+    timeZone?: string
+  ): Promise<FinancingWithBalance | null> {
+    const sameRowAsFindByVehicleId = this.db
+      .select({ id: vehicleFinancing.id })
+      .from(vehicleFinancing)
+      .where(eq(vehicleFinancing.vehicleId, vehicleId))
+      .limit(1);
+    const { records, paymentsByFinancing, currencyOf } = await this.loadAmortization(
+      eq(vehicleFinancing.id, sameRowAsFindByVehicleId)
+    );
+    const financing = records[0];
+    if (!financing) return null;
+    return {
+      financing,
+      balance: amortizedBalance(financing, paymentsByFinancing.get(financing.id) ?? [], timeZone),
+      ownerCurrency: currencyOf(financing.id),
+    };
   }
 
   async computeBalance(financingId: string, timeZone?: string): Promise<number> {
@@ -289,7 +307,7 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
         and(eq(expenses.sourceType, 'financing'), eq(expenses.sourceId, vehicleFinancing.id))
       )
       .where(where)
-      .orderBy(...currentFirst, asc(expenses.date), asc(expenses.id));
+      .orderBy(asc(vehicleFinancing.id), asc(expenses.date), asc(expenses.id));
 
     const records: VehicleFinancing[] = [];
     const paymentsByFinancing = new Map<string, (DatedPayment & { id: string })[]>();

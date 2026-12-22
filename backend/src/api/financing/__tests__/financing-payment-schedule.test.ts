@@ -301,9 +301,9 @@ describe('financing reads keep their contract', () => {
         return read(...args);
       };
     const financingRepo = repos().financing;
-    const forVehicle = spyOn(financingRepo, 'findForVehicleWithBalance');
+    const forVehicle = spyOn(financingRepo, 'findByVehicleIdWithBalance');
     forVehicle.mockImplementationOnce(
-      switchToBhdFirst(financingRepo.findForVehicleWithBalance.bind(financingRepo))
+      switchToBhdFirst(financingRepo.findByVehicleIdWithBalance.bind(financingRepo))
     );
 
     const financing = await ctx.authed('GET', vehiclePath);
@@ -330,7 +330,7 @@ describe('financing reads keep their contract', () => {
     });
   });
 
-  test('a car with an active and a settled financing reads and replaces the active one', async () => {
+  test('a car with several financings keeps the row each read and the replace selected before', async () => {
     const terms = {
       vehicleId: CAR,
       financingType: 'loan',
@@ -338,19 +338,20 @@ describe('financing reads keep their contract', () => {
       termMonths: 12,
       startDate: new Date(Date.UTC(2024, 0, 15)),
       paymentAmount: 10_000,
-    };
-    await repos().financing.create({ ...terms, id: 'z-active', originalAmount: 100_000 });
-    await repos().financing.create({
-      ...terms,
-      id: 'a-settled',
-      originalAmount: 50_000,
       isActive: false,
-    });
+    };
+    await repos().financing.create({ ...terms, id: 'z-first', originalAmount: 100_000 });
+    await repos().financing.create({ ...terms, id: 'a-second', originalAmount: 50_000 });
 
     const read = await ctx.authed('GET', vehiclePath);
     const readBody = await json<DataEnvelope<{ id: string; originalAmount: number }>>(read);
     expect(read.status).toBe(200);
-    expect([readBody.data.id, readBody.data.originalAmount]).toEqual(['z-active', 1000]);
+    expect([readBody.data.id, readBody.data.originalAmount]).toEqual(['z-first', 1000]);
+
+    const detail = await ctx.authed('GET', `/api/v1/vehicles/${CAR}`);
+    const detailBody = await json<DataEnvelope<{ financing: { id: string } | null }>>(detail);
+    expect(detail.status).toBe(200);
+    expect(detailBody.data.financing?.id).toBe('a-second');
 
     const write = await ctx.authed('POST', `/api/v1/financing/vehicles/${CAR}/financing`, {
       financingType: 'loan',
@@ -362,7 +363,7 @@ describe('financing reads keep their contract', () => {
     });
     const writeBody = await json<DataEnvelope<{ id: string }>>(write);
     expect(write.status, JSON.stringify(writeBody)).toBe(200);
-    expect(writeBody.data.id).toBe('z-active');
-    expect((await repos().financing.findById('a-settled'))?.originalAmount).toBe(50_000);
+    expect(writeBody.data.id).toBe('z-first');
+    expect((await repos().financing.findById('a-second'))?.originalAmount).toBe(50_000);
   });
 });
