@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronRight, Plus } from '@lucide/svelte';
@@ -33,6 +33,19 @@
 		() => import('#lib/components/vehicles/TransferNotices.svelte'),
 		OFFERS_FAILED
 	);
+	type TransferNoticesModule = Awaited<typeof transferNotices.promise>;
+	let recoveredOffers = $state<Promise<TransferNoticesModule>>();
+	const offersPanel = $derived(recoveredOffers ?? untrack(() => transferNotices.promise));
+
+	async function retryOffers() {
+		const retried = transferNotices.retry();
+		const attempt = transferNotices.promise;
+		await retried;
+		await attempt.then(
+			() => (recoveredOffers = attempt),
+			() => undefined
+		);
+	}
 
 	let vehicles = $state<Vehicle[]>([]);
 	let archivedOpen = $state(false);
@@ -236,14 +249,14 @@
 	{:else if loadError}
 		<LoadErrorCard title="Couldn't load your garage" message={loadError} onRetry={load} />
 	{:else}
-		{#await transferNotices.promise then { default: TransferNotices }}
+		{#await offersPanel then { default: TransferNotices }}
 			<TransferNotices onAccepted={load} />
 		{:catch}
 			<LoadErrorCard
 				compact
 				title={OFFERS_FAILED}
 				message={transferNotices.message}
-				onRetry={transferNotices.retry}
+				onRetry={retryOffers}
 			/>
 		{/await}
 		{#if owned.length === 0}

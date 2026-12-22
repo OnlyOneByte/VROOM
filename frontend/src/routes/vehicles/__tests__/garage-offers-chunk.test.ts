@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { tick } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { TransferOffer, TransferOverview, Vehicle } from '#lib/types/index.ts';
 
 const mocks = vi.hoisted(() => ({
 	chunkRequested: vi.fn(),
 	failures: { left: 0 },
+	held: { next: null as Promise<void> | null },
 	getVehicles: vi.fn<() => Promise<Vehicle[]>>(),
 	listTransfers: vi.fn<() => Promise<TransferOverview>>()
 }));
@@ -18,6 +20,9 @@ vi.mock('#lib/components/vehicles/TransferNotices.svelte', async importOriginal 
 		mocks.failures.left--;
 		throw new Error('chunk failed to load');
 	}
+	const held = mocks.held.next;
+	mocks.held.next = null;
+	if (held) await held;
 	return importOriginal();
 });
 vi.mock('#lib/services/vehicle-api.ts', () => ({
@@ -71,30 +76,79 @@ const OFFER: TransferOffer = {
 	copyPhotos: false
 };
 
+const OVERVIEW: TransferOverview = {
+	offers: [OFFER],
+	photoCopies: [],
+	rules: { photosNotCopied: 'keep', copiedOriginals: 'keep', pendingInvites: 'move' }
+};
+
+async function offersErrorCard() {
+	const title = await screen.findByText("Couldn't load ownership offers", {}, { timeout: 5000 });
+	return title.closest<HTMLElement>('[data-slot="load-error-card"]')!;
+}
+
 afterEach(() => {
+	mocks.failures.left = 0;
+	mocks.held.next = null;
 	cleanup();
 	vi.clearAllMocks();
 });
 
 describe('the Garage offers panel when its code fails to load', () => {
-	test('Retry loads just the panel again, without reloading the garage', async () => {
-		mocks.failures.left = 1;
+	test('a Retry that fails again keeps the same card and focus, then suggests a reload', async () => {
+		mocks.failures.left = 3;
 		mocks.getVehicles.mockResolvedValue([CAMRY]);
-		mocks.listTransfers.mockResolvedValue({
-			offers: [OFFER],
-			photoCopies: [],
-			rules: { photosNotCopied: 'keep', copiedOriginals: 'keep', pendingInvites: 'move' }
-		});
+		mocks.listTransfers.mockResolvedValue(OVERVIEW);
 		render(Page);
 
-		const card = await screen.findByText("Couldn't load ownership offers", {}, { timeout: 5000 });
-		const errorCard = card.closest<HTMLElement>('[data-slot="load-error-card"]')!;
+		const errorCard = await offersErrorCard();
+		const retry = within(errorCard).getByRole('button', { name: /Retry/ });
+		retry.focus();
+
+		await fireEvent.click(retry);
+		await waitFor(() => expect(mocks.chunkRequested).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(retry).toHaveAttribute('aria-disabled', 'false'));
+		expect(errorCard).toBeInTheDocument();
+		expect(retry).toHaveFocus();
+		expect(errorCard).toHaveTextContent('Check your connection and try again.');
+
+		await fireEvent.click(retry);
+		await waitFor(() =>
+			expect(errorCard).toHaveTextContent(
+				'Still not loading. Reload the page to get the latest version.'
+			)
+		);
+		expect(errorCard).toBeInTheDocument();
+		expect(retry).toHaveFocus();
+		expect(mocks.chunkRequested).toHaveBeenCalledTimes(3);
+		expect(mocks.getVehicles).toHaveBeenCalledTimes(1);
+	}, 20_000);
+
+	test('Retry keeps the focused card busy, then loads just the panel without reloading the garage', async () => {
+		mocks.failures.left = 1;
+		let release = () => {};
+		mocks.held.next = new Promise<void>(resolve => (release = resolve));
+		mocks.getVehicles.mockResolvedValue([CAMRY]);
+		mocks.listTransfers.mockResolvedValue(OVERVIEW);
+		render(Page);
+
+		const errorCard = await offersErrorCard();
 		expect(errorCard).toHaveTextContent('Check your connection and try again.');
 		expect(screen.getByRole('list', { name: 'Your vehicles' })).toBeInTheDocument();
 		expect(mocks.chunkRequested).toHaveBeenCalledTimes(1);
 
-		await fireEvent.click(within(errorCard).getByRole('button', { name: /Retry/ }));
+		const retry = within(errorCard).getByRole('button', { name: /Retry/ });
+		retry.focus();
+		await fireEvent.click(retry);
+		await waitFor(() => expect(mocks.chunkRequested).toHaveBeenCalledTimes(2));
+		await tick();
 
+		expect(retry).toBeInTheDocument();
+		expect(retry).toHaveFocus();
+		expect(retry).toHaveAttribute('aria-disabled', 'true');
+		expect(screen.queryByTestId('transfer-incoming')).toBeNull();
+
+		release();
 		const offer = await screen.findByTestId('transfer-incoming', {}, { timeout: 5000 });
 		expect(offer).toHaveTextContent('Sam wants to make you the owner of “2019 Honda Civic”');
 		await waitFor(() => expect(screen.queryByText("Couldn't load ownership offers")).toBeNull());
