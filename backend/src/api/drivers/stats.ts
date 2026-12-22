@@ -1,16 +1,193 @@
-import { and, eq, gte, isNotNull, lte } from 'drizzle-orm';
+import { and, type Column, eq, gte, inArray, isNotNull, lte, type SQL, sql } from 'drizzle-orm';
+import { rawAll, typed } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
-import { expenses, odometerEntries, trips } from '../../db/schema';
+import { expenses, odometerEntries, trips, users, vehicleDrivers } from '../../db/schema';
 import { isElectricFuelType } from '../../db/types';
-import { attributeDistance, type Period } from './distance';
-import { listDrivers } from './repository';
+import { attributeDistance, type OdometerPoint, type Period, type TripSpan } from './distance';
+import { type DriverView, driverView } from './repository';
 
 export const DRIVER_RUNNING_CATEGORIES = ['fuel', 'maintenance', 'misc'] as const;
+export const DRIVER_OWNERSHIP_CATEGORIES = ['financial', 'regulatory'] as const;
 
 const RUNNING_CATEGORIES = new Set<string>(DRIVER_RUNNING_CATEGORIES);
+const SPLIT_CATEGORIES = [...DRIVER_RUNNING_CATEGORIES, ...DRIVER_OWNERSHIP_CATEGORIES];
+
+const SLOTS = {
+  odometer: trips.startOdometer,
+  endOdometer: trips.endOdometer,
+  at: trips.tripDate,
+  driverId: trips.driverId,
+  category: expenses.category,
+  cents: expenses.expenseAmount,
+  volume: expenses.volume,
+  fuelType: expenses.fuelType,
+  sourceType: expenses.sourceType,
+  userId: vehicleDrivers.userId,
+  name: vehicleDrivers.name,
+  color: vehicleDrivers.color,
+  archivedAt: vehicleDrivers.archivedAt,
+  displayName: users.displayName,
+} satisfies Record<string, Column>;
+
+type Slot = keyof typeof SLOTS;
+type Cells = { [S in Slot]: (typeof SLOTS)[S]['_']['data'] | null };
+type Kind = 'reading' | 'fillup' | 'trip' | 'expense' | 'driver';
+
+const SLOT_NAMES = Object.keys(SLOTS) as Slot[];
+
+interface Branch {
+  kind: Kind;
+  cells: Partial<Record<Slot, Column>>;
+  from: SQL;
+}
+
+function branchSql({ kind, cells, from }: Branch): SQL {
+  const columns = SLOT_NAMES.map((slot, i) => {
+    const value = cells[slot] ?? typed(sql`null`, SLOTS[slot]);
+    return sql`${value} as ${sql.raw(`c${i}`)}`;
+  });
+  return sql`select ${sql.raw(`'${kind}'`)} as k, ${sql.join(columns, sql`, `)} ${from}`;
+}
+
+function decodeCells(row: Record<string, unknown>): Cells {
+  const entries = SLOT_NAMES.map((slot, i) => {
+    const raw = row[`c${i}`];
+    return [slot, raw === null || raw === undefined ? null : SLOTS[slot].mapFromDriverValue(raw)];
+  });
+  return Object.fromEntries(entries) as Cells;
+}
+
+function carShareBranches(vehicleId: string, period: Period): Branch[] {
+  const from = new Date(period.from);
+  const to = new Date(period.to);
+  return [
+    {
+      kind: 'reading',
+      cells: {
+        odometer: odometerEntries.odometer,
+        at: odometerEntries.recordedAt,
+        driverId: odometerEntries.driverId,
+      },
+      from: sql`from ${odometerEntries} where ${and(eq(odometerEntries.vehicleId, vehicleId), lte(odometerEntries.recordedAt, to))}`,
+    },
+    {
+      kind: 'fillup',
+      cells: { odometer: expenses.mileage, at: expenses.date, driverId: expenses.paidByDriverId },
+      from: sql`from ${expenses} where ${and(eq(expenses.vehicleId, vehicleId), isNotNull(expenses.mileage), lte(expenses.date, to))}`,
+    },
+    {
+      kind: 'trip',
+      cells: {
+        odometer: trips.startOdometer,
+        endOdometer: trips.endOdometer,
+        at: trips.tripDate,
+        driverId: trips.driverId,
+      },
+      from: sql`from ${trips} where ${eq(trips.vehicleId, vehicleId)}`,
+    },
+    {
+      kind: 'expense',
+      cells: {
+        category: expenses.category,
+        cents: expenses.expenseAmount,
+        volume: expenses.volume,
+        fuelType: expenses.fuelType,
+        driverId: expenses.paidByDriverId,
+        sourceType: expenses.sourceType,
+      },
+      from: sql`from ${expenses} where ${and(eq(expenses.vehicleId, vehicleId), gte(expenses.date, from), lte(expenses.date, to), inArray(expenses.category, SPLIT_CATEGORIES))}`,
+    },
+    {
+      kind: 'driver',
+      cells: {
+        driverId: vehicleDrivers.id,
+        at: vehicleDrivers.createdAt,
+        userId: vehicleDrivers.userId,
+        name: vehicleDrivers.name,
+        color: vehicleDrivers.color,
+        archivedAt: vehicleDrivers.archivedAt,
+        displayName: users.displayName,
+      },
+      from: sql`from ${vehicleDrivers} left join ${users} on ${eq(users.id, vehicleDrivers.userId)} where ${eq(vehicleDrivers.vehicleId, vehicleId)}`,
+    },
+  ];
+}
+
+export interface SpendingRow {
+  category: string;
+  cents: number;
+  volume: number | null;
+  fuelType: string | null;
+  payer: string | null;
+  sourceType: string | null;
+}
+
+export interface CarShareData {
+  period: Period;
+  points: OdometerPoint[];
+  spans: TripSpan[];
+  spending: SpendingRow[];
+  drivers: DriverView[];
+}
+
+const atMs = (cells: Cells) => cells.at?.getTime() ?? 0;
+
+function pointOf(cells: Cells): OdometerPoint {
+  return { odometer: cells.odometer ?? 0, at: atMs(cells), driverId: cells.driverId };
+}
+
+function spanOf(cells: Cells): TripSpan {
+  return {
+    start: cells.odometer ?? 0,
+    end: cells.endOdometer ?? 0,
+    at: atMs(cells),
+    driverId: cells.driverId,
+  };
+}
+
+function spendingOf(cells: Cells): SpendingRow {
+  return {
+    category: cells.category ?? '',
+    cents: cells.cents ?? 0,
+    volume: cells.volume,
+    fuelType: cells.fuelType,
+    payer: cells.driverId,
+    sourceType: cells.sourceType,
+  };
+}
+
+function driverOf(vehicleId: string, cells: Cells): DriverView {
+  const driver = {
+    id: cells.driverId ?? '',
+    vehicleId,
+    userId: cells.userId,
+    name: cells.name ?? '',
+    color: cells.color,
+    archivedAt: cells.archivedAt,
+  };
+  return driverView(driver, cells.displayName);
+}
+
+export async function loadCarShareData(
+  db: AppDb,
+  vehicleId: string,
+  period: Period
+): Promise<CarShareData> {
+  const query = sql.join(carShareBranches(vehicleId, period).map(branchSql), sql` union all `);
+  const rows = await rawAll<{ k: Kind } & Record<string, unknown>>(db, query);
+  const decoded = rows.map((row) => ({ kind: row.k, cells: decodeCells(row) }));
+  const of = (kind: Kind) => decoded.filter((row) => row.kind === kind).map((row) => row.cells);
+  const drivers = of('driver').sort((a, b) => atMs(a) - atMs(b));
+  return {
+    period,
+    points: [...of('reading'), ...of('fillup')].map(pointOf),
+    spans: of('trip').map(spanOf),
+    spending: of('expense').map(spendingOf),
+    drivers: drivers.map((cells) => driverOf(vehicleId, cells)),
+  };
+}
 
 export interface StatsOptions {
-  period: Period;
   withEstimates: boolean;
   viewerUserId: string;
   everyone: boolean;
@@ -35,69 +212,15 @@ export interface DriverFigures {
 
 const round = (n: number, places = 2) => Math.round(n * 10 ** places) / 10 ** places;
 
-async function loadEntries(db: AppDb, vehicleId: string, period: Period) {
-  const to = new Date(period.to);
-  const readings = await db
-    .select({
-      odometer: odometerEntries.odometer,
-      at: odometerEntries.recordedAt,
-      driverId: odometerEntries.driverId,
-    })
-    .from(odometerEntries)
-    .where(and(eq(odometerEntries.vehicleId, vehicleId), lte(odometerEntries.recordedAt, to)));
-  const fillUps = await db
-    .select({ odometer: expenses.mileage, at: expenses.date, driverId: expenses.paidByDriverId })
-    .from(expenses)
-    .where(
-      and(eq(expenses.vehicleId, vehicleId), isNotNull(expenses.mileage), lte(expenses.date, to))
-    );
-  const points = [...readings, ...fillUps].map((p) => ({
-    odometer: p.odometer ?? 0,
-    at: p.at.getTime(),
-    driverId: p.driverId,
-  }));
-
-  const tripRows = await db
-    .select({
-      start: trips.startOdometer,
-      end: trips.endOdometer,
-      at: trips.tripDate,
-      driverId: trips.driverId,
-    })
-    .from(trips)
-    .where(eq(trips.vehicleId, vehicleId));
-  const spans = tripRows.map((t) => ({ ...t, at: t.at.getTime() }));
-
-  const expenseRows = await db
-    .select({
-      category: expenses.category,
-      cents: expenses.expenseAmount,
-      volume: expenses.volume,
-      fuelType: expenses.fuelType,
-      payer: expenses.paidByDriverId,
-    })
-    .from(expenses)
-    .where(
-      and(
-        eq(expenses.vehicleId, vehicleId),
-        gte(expenses.date, new Date(period.from)),
-        lte(expenses.date, to)
-      )
-    );
-  const spending = expenseRows.filter((e) => RUNNING_CATEGORIES.has(e.category));
-
-  return { points, spans, spending };
-}
-
-export async function driverStats(db: AppDb, vehicleId: string, options: StatsOptions) {
-  const { points, spans, spending } = await loadEntries(db, vehicleId, options.period);
-  const distances = attributeDistance(points, spans, options.period, options.withEstimates);
+export function driverStats(data: CarShareData, options: StatsOptions) {
+  const { period, points, spans, drivers } = data;
+  const spending = data.spending.filter((e) => RUNNING_CATEGORIES.has(e.category));
+  const distances = attributeDistance(points, spans, period, options.withEstimates);
   const totalOf = (key: string | null) => {
     const row = distances.get(key);
     return row ? row.trips + row.estimated : 0;
   };
 
-  const drivers = await listDrivers(db, vehicleId);
   const attributed = drivers.reduce((sum, d) => sum + totalOf(d.id), 0);
   const unattributed = [...distances.keys()]
     .filter((key) => !drivers.some((d) => d.id === key))
@@ -145,8 +268,8 @@ export async function driverStats(db: AppDb, vehicleId: string, options: StatsOp
   const costRate = perDistance(runningCents);
   return {
     period: {
-      from: new Date(options.period.from).toISOString(),
-      to: new Date(options.period.to).toISOString(),
+      from: new Date(period.from).toISOString(),
+      to: new Date(period.to).toISOString(),
     },
     estimates: options.withEstimates,
     scope: options.everyone ? ('everyone' as const) : ('own' as const),

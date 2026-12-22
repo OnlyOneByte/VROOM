@@ -179,6 +179,88 @@ describe('split rules and balances', () => {
     expect((await ctx.authed('GET', `${base}/balances${PERIOD}`)).status).toBe(404);
   });
 
+  test('with a guest and five members the whole response is exactly the balances, in driver order', async () => {
+    const added = await ctx.authed('POST', base, { name: 'Guest' });
+    const guest = (await json<DataEnvelope<{ id: string }>>(added)).data.id;
+    await expense('sp-wash', 'misc', 3000, guest);
+    const listed = await json<DataEnvelope<{ id: string; name: string; color: string }[]>>(
+      await ctx.authed('GET', base)
+    );
+    expect(listed.data.length).toBeGreaterThanOrEqual(6);
+    const nameOf = (id: string) => listed.data.find((d) => d.id === id)?.name;
+    const figures: Record<string, { owed: number; paid: number; balance: number }> = {
+      [owner]: { owed: 202.5, paid: 200, balance: 2.5 },
+      [editor]: { owed: 27.5, paid: 0, balance: 27.5 },
+      [guest]: { owed: 0, paid: 30, balance: -30 },
+    };
+    const expected = {
+      success: true,
+      data: {
+        scope: 'everyone',
+        rules: { running: { kind: 'distance' }, ownership: { kind: 'payer' } },
+        drivers: listed.data.map((d) => ({
+          driverId: d.id,
+          name: d.name,
+          color: d.color,
+          guest: d.id === guest,
+          you: d.id === owner,
+          ...(figures[d.id] ?? { owed: 0, paid: 0, balance: 0 }),
+        })),
+        transfers: [
+          {
+            fromDriverId: editor,
+            fromName: nameOf(editor),
+            toDriverId: guest,
+            toName: 'Guest',
+            amount: 27.5,
+          },
+          {
+            fromDriverId: owner,
+            fromName: nameOf(owner),
+            toDriverId: guest,
+            toName: 'Guest',
+            amount: 2.5,
+          },
+        ],
+        total: 230,
+        unassigned: 0,
+        unpaid: 0,
+      },
+    };
+    expect(await (await ctx.authed('GET', `${base}/balances${PERIOD}`)).text()).toBe(
+      JSON.stringify(expected)
+    );
+  });
+
+  test('a shared car with no drivers has no balances, and its costs are all unpaid', async () => {
+    await seedCar(ctx, 'sp-empty');
+    await ctx.sql.run('UPDATE vehicles SET car_share_enabled = TRUE WHERE id = ?', ['sp-empty']);
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES ('sp-empty-fuel', 'sp-empty', ?, 'fuel', ?, 4000)",
+      [ctx.user.id, at('2024-03-10')]
+    );
+    const empty = '/api/v1/vehicles/sp-empty/drivers';
+    const rules = { running: { kind: 'distance' }, ownership: { kind: 'payer' } };
+    expect(await (await ctx.authed('GET', `${empty}/rules`)).text()).toBe(
+      JSON.stringify({ success: true, data: rules })
+    );
+    const expected = {
+      success: true,
+      data: {
+        scope: 'everyone',
+        rules,
+        drivers: [],
+        transfers: [],
+        total: 40,
+        unassigned: 0,
+        unpaid: 40,
+      },
+    };
+    expect(await (await ctx.authed('GET', `${empty}/balances${PERIOD}`)).text()).toBe(
+      JSON.stringify(expected)
+    );
+  });
+
   test('balances need permission to see costs', async () => {
     await overrideOn(ctx, CAR, m.editor, 'vehicle.expense.read', 'deny');
     expect((await m.editor.request('GET', `${base}/balances${PERIOD}`)).status).toBe(403);

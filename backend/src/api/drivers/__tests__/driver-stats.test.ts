@@ -169,6 +169,105 @@ describe('per-driver figures', () => {
     expect((await m.viewer.request('GET', stats)).status).toBe(403);
   });
 
+  test('with five drivers the whole response is exactly the figures, in driver order', async () => {
+    const listed = await json<DataEnvelope<{ id: string; name: string; color: string }[]>>(
+      await ctx.authed('GET', `/api/v1/vehicles/${CAR}/drivers`)
+    );
+    expect(listed.data.length).toBeGreaterThanOrEqual(5);
+    const mine = await driverOf(ctx.user.id);
+    const editor = await driverOf(m.editor.id);
+    const idle = {
+      distance: { trips: 0, estimated: 0, total: 0 },
+      share: 0,
+      fuelBought: 0,
+      fuelUsed: 0,
+      chargeBought: 0,
+      chargeUsed: 0,
+      runningCostsPaid: 0,
+    };
+    const active: Record<string, typeof idle> = {
+      [mine]: {
+        ...idle,
+        distance: { trips: 0, estimated: 200, total: 200 },
+        share: 0.5714,
+        fuelUsed: 5.71,
+        runningCostsPaid: 60,
+      },
+      [editor]: {
+        ...idle,
+        distance: { trips: 100, estimated: 50, total: 150 },
+        share: 0.4286,
+        fuelBought: 10,
+        fuelUsed: 4.29,
+        runningCostsPaid: 40,
+      },
+    };
+    const expected = {
+      success: true,
+      data: {
+        period: { from: '2024-02-28T00:00:00.000Z', to: '2024-03-10T00:00:00.000Z' },
+        estimates: true,
+        scope: 'everyone',
+        distance: { total: 350, attributed: 350, unattributed: 0 },
+        runningCosts: 100,
+        costPerDistance: 0.2857,
+        drivers: listed.data.map((d) => {
+          const {
+            distance,
+            share,
+            fuelBought,
+            fuelUsed,
+            chargeBought,
+            chargeUsed,
+            runningCostsPaid,
+          } = active[d.id] ?? idle;
+          return {
+            driverId: d.id,
+            name: d.name,
+            color: d.color,
+            archived: false,
+            you: d.id === mine,
+            distance,
+            share,
+            fuelBought,
+            fuelUsed,
+            chargeBought,
+            chargeUsed,
+            runningCostsPaid,
+          };
+        }),
+      },
+    };
+    expect(await (await ctx.authed('GET', stats)).text()).toBe(JSON.stringify(expected));
+  });
+
+  test('a shared car with no drivers still reports its costs, with nobody in the figures', async () => {
+    await seedCar(ctx, 'ds-empty');
+    await ctx.sql.run('UPDATE vehicles SET car_share_enabled = TRUE WHERE id = ?', ['ds-empty']);
+    await ctx.authed('POST', '/api/v1/expenses', {
+      vehicleId: 'ds-empty',
+      category: 'fuel',
+      date: '2024-03-04',
+      expenseAmount: 40,
+      volume: 10,
+      mileage: 1350,
+    });
+    const res = await ctx.authed('GET', `/api/v1/vehicles/ds-empty/drivers/stats?${PERIOD}`);
+    const expected = {
+      success: true,
+      data: {
+        period: { from: '2024-02-28T00:00:00.000Z', to: '2024-03-10T00:00:00.000Z' },
+        estimates: true,
+        scope: 'everyone',
+        distance: { total: 0, attributed: 0, unattributed: 0 },
+        runningCosts: 40,
+        costPerDistance: null,
+        drivers: [],
+      },
+    };
+    expect(await res.text()).toBe(JSON.stringify(expected));
+  });
+
   test('strangers, cars without sharing and backwards periods are refused', async () => {
     expect((await m.stranger.request('GET', stats)).status).toBe(404);
     const backwards = `/api/v1/vehicles/${CAR}/drivers/stats?from=2024-03-10T00:00:00.000Z&to=2024-03-01T00:00:00.000Z`;

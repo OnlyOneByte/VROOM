@@ -69,14 +69,7 @@ export async function listDrivers(db: AppDb, vehicleId: string): Promise<DriverV
     .leftJoin(users, eq(users.id, vehicleDrivers.userId))
     .where(eq(vehicleDrivers.vehicleId, vehicleId))
     .orderBy(vehicleDrivers.createdAt);
-  return rows.map(({ driver, displayName }) => ({
-    id: driver.id,
-    vehicleId: driver.vehicleId,
-    userId: driver.userId,
-    name: driver.userId && displayName ? displayName : driver.name,
-    color: driver.color,
-    archived: driver.archivedAt !== null,
-  }));
+  return rows.map(({ driver, displayName }) => driverView(driver, displayName));
 }
 
 export async function findDriver(
@@ -228,7 +221,12 @@ function carShareRead(vehicleId: string): SQL {
     union all select 'member', ${vehicleShares.sharedWithId}, ${users.displayName}, ${nullColumns(vehicleDrivers)} from ${vehicleShares} left join ${users} on ${eq(users.id, vehicleShares.sharedWithId)} where ${and(eq(vehicleShares.vehicleId, vehicleId), eq(vehicleShares.status, 'accepted'))}`;
 }
 
-function driverView(driver: VehicleDriver, displayName: string | null): DriverView {
+export type DriverRow = Pick<
+  VehicleDriver,
+  'id' | 'vehicleId' | 'userId' | 'name' | 'color' | 'archivedAt'
+>;
+
+export function driverView(driver: DriverRow, displayName: string | null): DriverView {
   return {
     id: driver.id,
     vehicleId: driver.vehicleId,
