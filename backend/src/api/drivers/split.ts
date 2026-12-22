@@ -8,6 +8,7 @@ import {
   DRIVER_OWNERSHIP_CATEGORIES,
   DRIVER_RUNNING_CATEGORIES,
   driverStats,
+  type PayerSpending,
 } from './stats';
 
 export const GROUP_CATEGORIES = {
@@ -174,7 +175,10 @@ export function computeBalances(data: CarShareData, rules: SplitRules, options: 
   let unpaid = 0;
   let total = 0;
   for (const group of Object.keys(GROUP_CATEGORIES) as Group[]) {
-    const paying = data.spending.filter((s) => s.groups[group][view].rows > 0);
+    const firstOf = (s: PayerSpending) => s.groups[group][view].first ?? Number.POSITIVE_INFINITY;
+    const paying = data.spending
+      .filter((s) => s.groups[group][view].first !== null)
+      .sort((a, b) => firstOf(a) - firstOf(b));
     const paidBy = new Map(paying.map((s) => [s.payer, s.groups[group][view].cents]));
     const groupTotal = [...paidBy.values()].reduce((sum, cents) => sum + cents, 0);
     const result = splitGroup(rules[group], {

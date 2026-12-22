@@ -51,6 +51,8 @@ async function read(request: RequestFn, path = stats): Promise<Stats> {
   return (await json<DataEnvelope<Stats>>(res)).data;
 }
 
+const at = (day: string) => Math.floor(Date.parse(day) / 1000);
+
 async function driverOf(userId: string): Promise<string> {
   return (await memberDriverId(ctx, CAR, userId)) ?? '';
 }
@@ -248,6 +250,56 @@ describe('per-driver figures', () => {
     expect(await (await ctx.authed('GET', stats)).text()).toBe(JSON.stringify(expected));
   });
 
+  test('fractional fill-ups are added up in the order they were bought', async () => {
+    await ctx.sql.run(
+      "UPDATE expenses SET volume = 10.001 WHERE vehicle_id = ? AND category = 'fuel'",
+      [CAR]
+    );
+    for (const [day, volume, mileage] of [
+      ['05', 12.029, 1360],
+      ['06', 15.005, 1370],
+    ] as const) {
+      const res = await m.editor.request('POST', '/api/v1/expenses', {
+        vehicleId: CAR,
+        category: 'fuel',
+        date: `2024-03-${day}`,
+        expenseAmount: 5,
+        volume,
+        mileage,
+      });
+      expect(res.status).toBe(201);
+    }
+    const editor = await driverOf(m.editor.id);
+    const figures = (await read(ctx.authed)).drivers.find((d) => d.driverId === editor);
+    expect(figures?.fuelBought).toBe(37.04);
+  });
+
+  test('the fuel rate adds every fill-up in the order bought, whoever paid for it', async () => {
+    const mine = await driverOf(ctx.user.id);
+    const editor = await driverOf(m.editor.id);
+    for (const table of ['odometer_entries', 'trips', 'expenses']) {
+      await ctx.sql.run(`DELETE FROM ${table} WHERE vehicle_id = ?`, [CAR]);
+    }
+    const insertTrip =
+      "INSERT INTO trips (id, vehicle_id, user_id, start_odometer, end_odometer, purpose, trip_date, driver_id) VALUES (?, ?, ?, ?, ?, 'personal', ?, ?)";
+    await ctx.sql.run(insertTrip, ['ds-t1', CAR, ctx.user.id, 0, 100, at('2024-03-02'), mine]);
+    await ctx.sql.run(insertTrip, ['ds-t2', CAR, ctx.user.id, 100, 200, at('2024-03-03'), editor]);
+    for (const [id, day, volume, payer] of [
+      ['ds-f1', '2024-03-04', 20.1, editor],
+      ['ds-f2', '2024-03-05', 20.1, mine],
+      ['ds-f3', '2024-03-06', 20.23, editor],
+    ] as const) {
+      await ctx.sql.run(
+        "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, volume, paid_by_driver_id) VALUES (?, ?, ?, 'fuel', ?, 1000, ?, ?)",
+        [id, CAR, ctx.user.id, at(day), volume, payer]
+      );
+    }
+    const data = await read(ctx.authed);
+    const of = (id: string) => data.drivers.find((d) => d.driverId === id);
+    expect(of(mine)).toMatchObject({ fuelBought: 20.1, fuelUsed: 30.22 });
+    expect(of(editor)).toMatchObject({ fuelBought: 40.33, fuelUsed: 30.22 });
+  });
+
   test('a shared car with no drivers still reports its costs, with nobody in the figures', async () => {
     await seedCar(ctx, 'ds-empty');
     await ctx.sql.run('UPDATE vehicles SET car_share_enabled = TRUE WHERE id = ?', ['ds-empty']);
@@ -304,22 +356,22 @@ describe('per-driver figures', () => {
     expect(result.scale).toBe(100);
     const mine = await driverOf(ctx.user.id);
     const editor = await driverOf(m.editor.id);
-    expect(result.spending.map((s) => s.payer)).toEqual(
-      result.drivers.map((d) => d.id).filter((id) => id === mine || id === editor)
-    );
-    expect(result.spending.find((s) => s.payer === editor)).toEqual({
+    expect(result.spending.map((s) => s.payer)).toEqual([editor, mine]);
+    expect(result.spending[0]).toEqual({
       payer: editor,
-      fuel: 16,
-      charge: 0,
+      fuel: [
+        { pos: 1, volume: 10 },
+        { pos: 2, volume: 2 },
+        { pos: 3, volume: 2 },
+        { pos: 4, volume: 2 },
+      ],
+      charge: [],
       groups: {
-        running: { all: { cents: 5500, rows: 4 }, visible: { cents: 5500, rows: 4 } },
-        ownership: { all: { cents: 0, rows: 0 }, visible: { cents: 0, rows: 0 } },
+        running: { all: { cents: 5500, first: 1 }, visible: { cents: 5500, first: 1 } },
+        ownership: { all: { cents: 0, first: null }, visible: { cents: 0, first: null } },
       },
     });
-    expect(result.spending.find((s) => s.payer === mine)?.groups.running.all).toEqual({
-      cents: 6000,
-      rows: 1,
-    });
+    expect(result.spending[1]?.groups.running.all).toEqual({ cents: 6000, first: 5 });
   });
 
   test('money is scaled by the currency the amounts were read with', async () => {

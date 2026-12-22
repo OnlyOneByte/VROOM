@@ -45,12 +45,23 @@ async function expense(
   category: string,
   cents: number,
   payer: string | null,
-  source?: string
+  source?: string,
+  day = '2024-03-10'
 ) {
   await ctx.sql.run(
     'INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, paid_by_driver_id, source_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [id, CAR, ctx.user.id, category, at('2024-03-10'), cents, payer, source ?? null]
+    [id, CAR, ctx.user.id, category, at(day), cents, payer, source ?? null]
   );
+}
+
+const paidOn = (day: string, id: string, category: string, cents: number, payer: string) =>
+  expense(id, category, cents, payer, undefined, day);
+
+const PAYER_RULES = { running: { kind: 'payer' }, ownership: { kind: 'payer' } };
+
+async function driverList() {
+  const res = await ctx.authed('GET', base);
+  return (await json<DataEnvelope<{ id: string; name: string; color: string }[]>>(res)).data;
 }
 
 async function balances(as: { request: TestApp['authed'] } | null = null): Promise<Balances> {
@@ -259,6 +270,53 @@ describe('split rules and balances', () => {
     expect(await (await ctx.authed('GET', `${empty}/balances${PERIOD}`)).text()).toBe(
       JSON.stringify(expected)
     );
+  });
+
+  test('under the payer rule, drivers come in the order their costs were first read, not the order they joined', async () => {
+    const added = await ctx.authed('POST', base, { name: 'Guest' });
+    const guest = (await json<DataEnvelope<{ id: string }>>(added)).data.id;
+    expect((await ctx.authed('PUT', `${base}/rules`, PAYER_RULES)).status).toBe(200);
+    await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
+    await paidOn('2024-03-30', 'sp-a', 'fuel', 500, owner);
+    await paidOn('2024-03-20', 'sp-b', 'fuel', 500, editor);
+    await paidOn('2024-03-10', 'sp-c', 'fuel', 500, guest);
+    const listed = await driverList();
+    const row = (id: string) => {
+      const d = listed.find((x) => x.id === id);
+      return {
+        driverId: id,
+        name: d?.name,
+        color: d?.color,
+        guest: id === guest,
+        you: id === owner,
+        owed: 5,
+        paid: 5,
+        balance: 0,
+      };
+    };
+    const expected = {
+      success: true,
+      data: {
+        scope: 'everyone',
+        rules: PAYER_RULES,
+        drivers: [row(guest), row(editor), row(owner)],
+        transfers: [],
+        total: 15,
+        unassigned: 0,
+        unpaid: 0,
+      },
+    };
+    expect(await (await ctx.authed('GET', `${base}/balances${PERIOD}`)).text()).toBe(
+      JSON.stringify(expected)
+    );
+  });
+
+  test('under the payer rule, costs are read category by category, then by date', async () => {
+    expect((await ctx.authed('PUT', `${base}/rules`, PAYER_RULES)).status).toBe(200);
+    await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
+    await paidOn('2024-03-01', 'sp-wash', 'misc', 4000, owner);
+    await paidOn('2024-03-15', 'sp-fill', 'fuel', 6000, editor);
+    expect((await balances()).drivers.map((d) => d.driverId)).toEqual([editor, owner]);
   });
 
   test('balances need permission to see costs', async () => {

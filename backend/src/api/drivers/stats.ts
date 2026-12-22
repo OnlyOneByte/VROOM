@@ -1,6 +1,6 @@
 import { and, type Column, eq, gte, inArray, isNotNull, lte, type SQL, sql } from 'drizzle-orm';
 import {
-  countNum,
+  insertionOrder,
   jsonAggregate,
   jsonRecord,
   jsonTuple,
@@ -49,13 +49,18 @@ const VIEW_NAMES = Object.keys(VIEW_SCOPES) as CostView[];
 
 export interface GroupSpending {
   cents: number;
-  rows: number;
+  first: number | null;
+}
+
+export interface Purchase {
+  pos: number;
+  volume: number;
 }
 
 export interface PayerSpending {
   payer: string | null;
-  fuel: number;
-  charge: number;
+  fuel: Purchase[];
+  charge: Purchase[];
   groups: Record<CostGroup, Record<CostView, GroupSpending>>;
 }
 
@@ -68,40 +73,49 @@ export interface CarShareData {
   scale: number;
 }
 
-const partKey = (group: CostGroup, view: CostView, field: keyof GroupSpending) =>
-  `${group}_${view}_${field}`;
+const PARTS = GROUP_NAMES.flatMap((group) => VIEW_NAMES.map((view) => ({ group, view })));
 
-const sumWhen = (scope: SQL, value: SQL | Column) =>
-  sumNum(sql`case when ${scope} then ${value} else 0 end`);
+const partKey = (part: { group: CostGroup; view: CostView }) => `${part.group}_${part.view}`;
+const PART_KEYS = PARTS.map(partKey);
+const centsKey = (key: string) => `${key}_cents`;
+const firstKey = (key: string) => `${key}_first`;
 
-function spendingByPayer(vehicleId: string, period: Period): SQL {
+const fieldsOf = (alias: string, keys: readonly string[]) =>
+  Object.fromEntries(
+    keys.map((key) => [key, sql`${sql.identifier(alias)}.${sql.identifier(key)}`])
+  );
+
+function scannedExpenses(vehicleId: string, period: Period): SQL {
   const isFuel = eq(expenses.category, 'fuel');
   const electric = inArray(expenses.fuelType, [...ELECTRIC_FUEL_TYPES]);
   const volume = sql`coalesce(${expenses.volume}, 0)`;
-  const parts = GROUP_NAMES.flatMap((group) =>
-    VIEW_NAMES.flatMap((view) => {
-      const scope = sql`${GROUP_SCOPES[group]} and ${VIEW_SCOPES[view]()}`;
-      return [
-        sql`${sumWhen(scope, expenses.expenseAmount)} as ${sql.identifier(partKey(group, view, 'cents'))}`,
-        sql`${countNum(sql`case when ${scope} then ${expenses.id} end`)} as ${sql.identifier(partKey(group, view, 'rows'))}`,
-      ];
-    })
+  const scanOrder = sql`${expenses.category}, ${expenses.date}, ${insertionOrder(expenses, expenses.id)}`;
+  const parts = PARTS.map(
+    (part) =>
+      sql`case when ${GROUP_SCOPES[part.group]} and ${VIEW_SCOPES[part.view]()} then ${expenses.expenseAmount} end as ${sql.identifier(partKey(part))}`
   );
-  const grouped = sql`select ${expenses.paidByDriverId} as payer,
-    ${sumWhen(sql`${isFuel} and not coalesce(${electric}, false)`, volume)} as fuel,
-    ${sumWhen(sql`${isFuel} and ${electric}`, volume)} as charge,
+  return sql`select ${expenses.paidByDriverId} as payer,
+    row_number() over (order by ${scanOrder}) as pos,
+    case when ${isFuel} and not coalesce(${electric}, false) then ${volume} end as fuel,
+    case when ${isFuel} and ${electric} then ${volume} end as charge,
     ${sql.join(parts, sql`, `)}
     from ${expenses}
-    where ${and(eq(expenses.vehicleId, vehicleId), gte(expenses.date, new Date(period.from)), lte(expenses.date, new Date(period.to)), inArray(expenses.category, SPLIT_CATEGORIES))}
-    group by ${expenses.paidByDriverId}`;
-  const keys = [
-    'payer',
-    'fuel',
-    'charge',
-    ...GROUP_NAMES.flatMap((group) =>
-      VIEW_NAMES.flatMap((view) => [partKey(group, view, 'cents'), partKey(group, view, 'rows')])
-    ),
-  ];
+    where ${and(eq(expenses.vehicleId, vehicleId), gte(expenses.date, new Date(period.from)), lte(expenses.date, new Date(period.to)), inArray(expenses.category, SPLIT_CATEGORIES))}`;
+}
+
+function spendingByPayer(vehicleId: string, period: Period): SQL {
+  const e = fieldsOf('e', ['payer', 'pos', 'fuel', 'charge', ...PART_KEYS]);
+  const purchases = (kind: 'fuel' | 'charge') =>
+    jsonAggregate(sql`case when ${e[kind]} is not null then ${jsonTuple([e.pos, e[kind]])} end`);
+  const parts = PART_KEYS.flatMap((key) => [
+    sql`${sumNum(e[key])} as ${sql.identifier(centsKey(key))}`,
+    sql`min(case when ${e[key]} is not null then ${e.pos} end) as ${sql.identifier(firstKey(key))}`,
+  ]);
+  const grouped = sql`select ${e.payer} as payer, ${purchases('fuel')} as fuel,
+    ${purchases('charge')} as charge, ${sql.join(parts, sql`, `)}
+    from (${scannedExpenses(vehicleId, period)}) e
+    group by ${e.payer}`;
+  const keys = ['payer', 'fuel', 'charge', ...PART_KEYS.flatMap((k) => [centsKey(k), firstKey(k)])];
   return sql`(select ${jsonAggregate(jsonRecord(fieldsOf('s', keys)))} from (${grouped}) s)`;
 }
 
@@ -113,11 +127,6 @@ const DRIVER_FIELDS = {
   archivedAt: vehicleDrivers.archivedAt,
   displayName: users.displayName,
 } satisfies Record<string, Column>;
-
-const fieldsOf = (alias: string, keys: readonly string[]) =>
-  Object.fromEntries(
-    keys.map((key) => [key, sql`${sql.identifier(alias)}.${sql.identifier(key)}`])
-  );
 
 function driversInOrder(vehicleId: string): SQL {
   const columns = Object.entries(DRIVER_FIELDS).map(
@@ -190,11 +199,18 @@ function spansOf(rows: Tuple[]): TripSpan[] {
   }));
 }
 
+const purchasesOf = (value: unknown): Purchase[] =>
+  listOf<Tuple | null>(value).flatMap((tuple) =>
+    tuple ? [{ pos: num(tuple[0]), volume: num(tuple[1]) }] : []
+  );
+
+const firstOf = (value: unknown) => (value === null || value === undefined ? null : num(value));
+
 function payerOf(row: Record<string, unknown>): PayerSpending {
-  const part = (group: CostGroup, view: CostView) => ({
-    cents: num(row[partKey(group, view, 'cents')]),
-    rows: num(row[partKey(group, view, 'rows')]),
-  });
+  const part = (group: CostGroup, view: CostView): GroupSpending => {
+    const key = partKey({ group, view });
+    return { cents: num(row[centsKey(key)]), first: firstOf(row[firstKey(key)]) };
+  };
   const views = (group: CostGroup) =>
     Object.fromEntries(VIEW_NAMES.map((view) => [view, part(group, view)])) as Record<
       CostView,
@@ -202,8 +218,8 @@ function payerOf(row: Record<string, unknown>): PayerSpending {
     >;
   return {
     payer: idOf(row.payer),
-    fuel: num(row.fuel),
-    charge: num(row.charge),
+    fuel: purchasesOf(row.fuel),
+    charge: purchasesOf(row.charge),
     groups: { running: views('running'), ownership: views('ownership') },
   };
 }
@@ -227,13 +243,8 @@ function driversOf(vehicleId: string, records: DriverRecord[]): DriverView[] {
     );
 }
 
-function inDriverOrder(spending: PayerSpending[], drivers: DriverView[]): PayerSpending[] {
-  const rank = (payer: string | null) => {
-    const i = drivers.findIndex((d) => d.id === payer);
-    return i === -1 ? drivers.length : i;
-  };
-  return [...spending].sort((a, b) => rank(a.payer) - rank(b.payer));
-}
+const firstScanned = (s: PayerSpending) =>
+  Math.min(...GROUP_NAMES.map((group) => s.groups[group].all.first ?? Number.POSITIVE_INFINITY));
 
 export async function loadCarShareData(
   db: AppDb,
@@ -250,7 +261,7 @@ export async function loadCarShareData(
       ...pointsOf(listOf<Tuple>(row?.fillups), expenses.date),
     ],
     spans: spansOf(listOf<Tuple>(row?.trips)),
-    spending: inDriverOrder(spending, drivers),
+    spending: [...spending].sort((a, b) => firstScanned(a) - firstScanned(b)),
     drivers,
     scale: minorUnitScale(row?.currency ?? DEFAULT_CURRENCY),
   };
@@ -280,6 +291,9 @@ export interface DriverFigures {
 
 const round = (n: number, places = 2) => Math.round(n * 10 ** places) / 10 ** places;
 
+const sumInScanOrder = (purchases: Purchase[]) =>
+  [...purchases].sort((a, b) => a.pos - b.pos).reduce((sum, p) => sum + p.volume, 0);
+
 export function driverStats(data: CarShareData, options: StatsOptions) {
   const { period, points, spans, drivers, spending, scale } = data;
   const distances = attributeDistance(points, spans, period, options.withEstimates);
@@ -294,10 +308,11 @@ export function driverStats(data: CarShareData, options: StatsOptions) {
     .reduce((sum, key) => sum + totalOf(key), 0);
   const totalDistance = attributed + unattributed;
   const boughtOf = (electric: boolean, payer?: string) =>
-    spending.reduce((sum, s) => {
-      const counts = !payer || s.payer === payer;
-      return sum + (counts ? (electric ? s.charge : s.fuel) : 0);
-    }, 0);
+    sumInScanOrder(
+      spending
+        .filter((s) => !payer || s.payer === payer)
+        .flatMap((s) => (electric ? s.charge : s.fuel))
+    );
   const runningOf = (s: PayerSpending) => s.groups.running.all.cents;
   const centsPaidBy = (payer: string) =>
     spending.reduce((sum, s) => sum + (s.payer === payer ? runningOf(s) : 0), 0);
