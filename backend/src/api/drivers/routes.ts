@@ -6,8 +6,10 @@ import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, vehicleParam } from '../../permissions/authorize';
 import { carAtCheck, requestResolver } from '../../permissions/grants';
+import { minorUnitScale } from '../../utils/money';
 import { zValidator } from '../../utils/validation';
 import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import {
   applyBackfill,
   type BackfillRequest,
@@ -65,6 +67,12 @@ async function requireCarShare(c: Context, vehicleId: string): Promise<Vehicle> 
   return vehicle;
 }
 
+async function ownerMoneyScale(c: Context, vehicle: Vehicle): Promise<number> {
+  const car = carAtCheck(c, vehicle.id);
+  if (car) return minorUnitScale(car.ownerCurrency ?? DEFAULT_CURRENCY);
+  return repos().preferences.moneyScale(vehicle.userId);
+}
+
 async function callerDriverId(c: Context, vehicleId: string): Promise<string | null> {
   const car = carAtCheck(c, vehicleId);
   if (car) return car.ownDriverId;
@@ -112,10 +120,11 @@ driverRoutes.get(
   async (c) => {
     const { vehicleId } = c.req.valid('param');
     const query = c.req.valid('query');
-    await requireCarShare(c, vehicleId);
+    const car = await requireCarShare(c, vehicleId);
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const data = await loadCarShareData(appContext().asyncDb, vehicleId, periodOf(query));
+    const scale = await ownerMoneyScale(c, car);
+    const data = await loadCarShareData(appContext().asyncDb, vehicleId, periodOf(query), scale);
     return c.json({
       success: true,
       data: driverStats(data, {
@@ -184,7 +193,8 @@ driverRoutes.get(
     }
     const access = await vehicleAccess(c, vehicleId);
     const ownDriver = await callerDriverId(c, vehicleId);
-    const data = await loadCarShareData(appContext().asyncDb, vehicleId, periodOf(query));
+    const scale = await ownerMoneyScale(c, car);
+    const data = await loadCarShareData(appContext().asyncDb, vehicleId, periodOf(query), scale);
     const result = computeBalances(data, parseRules(car.carShareRules), {
       hideFinancials: !seesFinancials(access),
     });
@@ -193,7 +203,7 @@ driverRoutes.get(
       data: balancesView(result, {
         everyone: resolver.can('vehicle.driver_stats.read', vehicle).allow,
         ownDriver,
-        scale: data.scale,
+        scale,
       }),
     });
   }

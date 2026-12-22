@@ -274,6 +274,78 @@ describe('per-driver figures', () => {
     expect(figures?.fuelBought).toBe(37.04);
   });
 
+  test('same-day fill-ups are added up by created time, then by id, whoever paid for them', async () => {
+    const mine = await driverOf(ctx.user.id);
+    const editor = await driverOf(m.editor.id);
+    await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
+    for (const [id, volume, payer, createdAt] of [
+      ['ds-tie-m', 15.005, editor, 200],
+      ['ds-tie-a', 12.029, editor, 200],
+      ['ds-tie-o', 4, mine, 150],
+      ['ds-tie-z', 10.001, editor, 100],
+    ] as const) {
+      await ctx.sql.run(
+        "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, volume, paid_by_driver_id, created_at) VALUES (?, ?, ?, 'fuel', ?, 500, ?, ?, ?)",
+        [id, CAR, ctx.user.id, at('2024-03-04'), volume, payer, createdAt]
+      );
+    }
+    const listed = await json<DataEnvelope<{ id: string; name: string; color: string }[]>>(
+      await ctx.authed('GET', `/api/v1/vehicles/${CAR}/drivers`)
+    );
+    const idle = {
+      distance: { trips: 0, estimated: 0, total: 0 },
+      share: 0,
+      fuelBought: 0,
+      fuelUsed: 0,
+      runningCostsPaid: 0,
+    };
+    const active: Record<string, typeof idle> = {
+      [mine]: {
+        distance: { trips: 0, estimated: 200, total: 200 },
+        share: 0.6667,
+        fuelBought: 4,
+        fuelUsed: 27.36,
+        runningCostsPaid: 5,
+      },
+      [editor]: {
+        distance: { trips: 100, estimated: 0, total: 100 },
+        share: 0.3333,
+        fuelBought: 37.04,
+        fuelUsed: 13.68,
+        runningCostsPaid: 15,
+      },
+    };
+    const expected = {
+      success: true,
+      data: {
+        period: { from: '2024-02-28T00:00:00.000Z', to: '2024-03-10T00:00:00.000Z' },
+        estimates: true,
+        scope: 'everyone',
+        distance: { total: 300, attributed: 300, unattributed: 0 },
+        runningCosts: 20,
+        costPerDistance: 0.0667,
+        drivers: listed.data.map((d) => {
+          const { distance, share, fuelBought, fuelUsed, runningCostsPaid } = active[d.id] ?? idle;
+          return {
+            driverId: d.id,
+            name: d.name,
+            color: d.color,
+            archived: false,
+            you: d.id === mine,
+            distance,
+            share,
+            fuelBought,
+            fuelUsed,
+            chargeBought: 0,
+            chargeUsed: 0,
+            runningCostsPaid,
+          };
+        }),
+      },
+    };
+    expect(await (await ctx.authed('GET', stats)).text()).toBe(JSON.stringify(expected));
+  });
+
   test('the fuel rate adds every fill-up in the order bought, whoever paid for it', async () => {
     const mine = await driverOf(ctx.user.id);
     const editor = await driverOf(m.editor.id);
@@ -337,7 +409,7 @@ describe('per-driver figures', () => {
     expect(data.drivers.map((d) => d.driverId)).toEqual(listed.data.map((d) => d.id));
   });
 
-  test('costs are summed per payer in the one statement that also reads the currency', async () => {
+  test('costs are summed per payer in one statement, scaled by the currency it is given', async () => {
     for (const [i, day] of ['05', '06', '07'].entries()) {
       const res = await m.editor.request('POST', '/api/v1/expenses', {
         vehicleId: CAR,
@@ -350,7 +422,7 @@ describe('per-driver figures', () => {
       expect(res.status).toBe(201);
     }
     const { result, statements } = await countStatements(() =>
-      loadCarShareData(appContext().asyncDb, CAR, PERIOD_MS)
+      loadCarShareData(appContext().asyncDb, CAR, PERIOD_MS, 100)
     );
     expect(statements).toBe(1);
     expect(result.scale).toBe(100);
@@ -374,7 +446,7 @@ describe('per-driver figures', () => {
     expect(result.spending[1]?.groups.running.all).toEqual({ cents: 6000, first: 5 });
   });
 
-  test('money is scaled by the currency the amounts were read with', async () => {
+  test("money is scaled by the owner's currency from the permission check, for owner and member alike", async () => {
     await ctx.sql.run(
       'INSERT INTO user_preferences (user_id, currency_unit) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET currency_unit = excluded.currency_unit',
       [ctx.user.id, 'JPY']
@@ -383,9 +455,10 @@ describe('per-driver figures', () => {
       'UPDATE expenses SET expense_amount = expense_amount / 100 WHERE vehicle_id = ?',
       [CAR]
     );
-    const data = await loadCarShareData(appContext().asyncDb, CAR, PERIOD_MS);
-    expect(data.scale).toBe(1);
     expect((await read(ctx.authed)).runningCosts).toBe(100);
+    const editor = await driverOf(m.editor.id);
+    const own = (await read(m.editor.request)).drivers.find((d) => d.driverId === editor);
+    expect(own?.runningCostsPaid).toBe(40);
   });
 
   test('strangers, cars without sharing and backwards periods are refused', async () => {

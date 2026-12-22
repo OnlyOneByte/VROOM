@@ -1,6 +1,5 @@
 import { and, type Column, eq, gte, inArray, isNotNull, lte, type SQL, sql } from 'drizzle-orm';
 import {
-  insertionOrder,
   jsonAggregate,
   jsonRecord,
   jsonTuple,
@@ -10,19 +9,9 @@ import {
   sumNum,
 } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
-import {
-  expenses,
-  odometerEntries,
-  trips,
-  userPreferences,
-  users,
-  vehicleDrivers,
-  vehicles,
-} from '../../db/schema';
+import { expenses, odometerEntries, trips, users, vehicleDrivers } from '../../db/schema';
 import { ELECTRIC_FUEL_TYPES } from '../../db/types';
-import { minorUnitScale } from '../../utils/money';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
-import { DEFAULT_CURRENCY } from '../settings/repository';
 import { attributeDistance, type OdometerPoint, type Period, type TripSpan } from './distance';
 import { type DriverView, driverView } from './repository';
 
@@ -89,7 +78,7 @@ function scannedExpenses(vehicleId: string, period: Period): SQL {
   const isFuel = eq(expenses.category, 'fuel');
   const electric = inArray(expenses.fuelType, [...ELECTRIC_FUEL_TYPES]);
   const volume = sql`coalesce(${expenses.volume}, 0)`;
-  const scanOrder = sql`${expenses.category}, ${expenses.date}, ${insertionOrder(expenses, expenses.id)}`;
+  const scanOrder = sql`${expenses.category}, ${expenses.date}, coalesce(${expenses.createdAt}, 0), ${expenses.id}`;
   const parts = PARTS.map(
     (part) =>
       sql`case when ${GROUP_SCOPES[part.group]} and ${VIEW_SCOPES[part.view]()} then ${expenses.expenseAmount} end as ${sql.identifier(partKey(part))}`
@@ -148,15 +137,12 @@ function carShareStatement(vehicleId: string, period: Period): SQL {
     from ${expenses} where ${and(eq(expenses.vehicleId, vehicleId), isNotNull(expenses.mileage), lte(expenses.date, to))})`;
   const tripRows = sql`(select ${jsonAggregate(jsonTuple([trips.startOdometer, trips.endOdometer, trips.tripDate, trips.driverId]))}
     from ${trips} where ${eq(trips.vehicleId, vehicleId)})`;
-  const currency = sql`(select ${userPreferences.currencyUnit} from ${userPreferences}
-    join ${vehicles} on ${eq(vehicles.userId, userPreferences.userId)} where ${eq(vehicles.id, vehicleId)})`;
-  return sql`select ${currency} as currency, ${driversInOrder(vehicleId)} as drivers,
+  return sql`select ${driversInOrder(vehicleId)} as drivers,
     ${readings} as readings, ${fillups} as fillups, ${tripRows} as trips,
     ${spendingByPayer(vehicleId, period)} as spending`;
 }
 
 interface CarShareRow {
-  currency: string | null;
   drivers: unknown;
   readings: unknown;
   fillups: unknown;
@@ -249,7 +235,8 @@ const firstScanned = (s: PayerSpending) =>
 export async function loadCarShareData(
   db: AppDb,
   vehicleId: string,
-  period: Period
+  period: Period,
+  scale: number
 ): Promise<CarShareData> {
   const [row] = await rawAll<CarShareRow>(db, carShareStatement(vehicleId, period));
   const drivers = driversOf(vehicleId, listOf<DriverRecord>(row?.drivers));
@@ -263,7 +250,7 @@ export async function loadCarShareData(
     spans: spansOf(listOf<Tuple>(row?.trips)),
     spending: [...spending].sort((a, b) => firstScanned(a) - firstScanned(b)),
     drivers,
-    scale: minorUnitScale(row?.currency ?? DEFAULT_CURRENCY),
+    scale,
   };
 }
 

@@ -319,6 +319,52 @@ describe('split rules and balances', () => {
     expect((await balances()).drivers.map((d) => d.driverId)).toEqual([editor, owner]);
   });
 
+  test('under the payer rule, same-day costs in one category are read by created time, then by id', async () => {
+    const added = await ctx.authed('POST', base, { name: 'Guest' });
+    const guest = (await json<DataEnvelope<{ id: string }>>(added)).data.id;
+    expect((await ctx.authed('PUT', `${base}/rules`, PAYER_RULES)).status).toBe(200);
+    await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
+    for (const [id, cents, payer, createdAt] of [
+      ['sp-tie-m', 700, owner, 500],
+      ['sp-tie-a', 500, editor, 500],
+      ['sp-tie-z', 300, guest, null],
+    ] as const) {
+      await ctx.sql.run(
+        "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, paid_by_driver_id, created_at) VALUES (?, ?, ?, 'fuel', ?, ?, ?, ?)",
+        [id, CAR, ctx.user.id, at('2024-03-10'), cents, payer, createdAt]
+      );
+    }
+    const listed = await driverList();
+    const row = (id: string, amount: number) => {
+      const d = listed.find((x) => x.id === id);
+      return {
+        driverId: id,
+        name: d?.name,
+        color: d?.color,
+        guest: id === guest,
+        you: id === owner,
+        owed: amount,
+        paid: amount,
+        balance: 0,
+      };
+    };
+    const expected = {
+      success: true,
+      data: {
+        scope: 'everyone',
+        rules: PAYER_RULES,
+        drivers: [row(guest, 3), row(editor, 5), row(owner, 7)],
+        transfers: [],
+        total: 15,
+        unassigned: 0,
+        unpaid: 0,
+      },
+    };
+    expect(await (await ctx.authed('GET', `${base}/balances${PERIOD}`)).text()).toBe(
+      JSON.stringify(expected)
+    );
+  });
+
   test('balances need permission to see costs', async () => {
     await overrideOn(ctx, CAR, m.editor, 'vehicle.expense.read', 'deny');
     expect((await m.editor.request('GET', `${base}/balances${PERIOD}`)).status).toBe(403);
