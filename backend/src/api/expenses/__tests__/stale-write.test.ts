@@ -331,7 +331,10 @@ describe('DELETE /expenses/:id with expectedUpdatedAt', () => {
     const row = await createExpense();
     await put(row.id, { description: 'Edited elsewhere' });
 
-    const refused = repos().expenses.delete(row.id, new Date(row.updatedAt));
+    const refused = repos().expenses.delete(row.id, {
+      ownerId: ctx.user.id,
+      expectedUpdatedAt: new Date(row.updatedAt),
+    });
 
     await expect(refused).rejects.toMatchObject({ code: 'EXPENSE_CHANGED' });
     expect(await stored(row.id)).toBeTruthy();

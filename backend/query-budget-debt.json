@@ -12,14 +12,6 @@
       "issue": "#3326",
       "postgres": 13
     },
-    "GET /api/v1/financing/:financingId/payments": {
-      "issue": "#3320",
-      "postgres": 8
-    },
-    "GET /api/v1/financing/vehicles/:vehicleId/financing": {
-      "issue": "#3320",
-      "postgres": 6
-    },
     "GET /api/v1/insurance/:id/claims": {
       "issue": "#3317",
       "postgres": 8
@@ -87,10 +79,6 @@
     "DELETE /api/v1/insurance/:id": {
       "issue": "#3317",
       "postgres": 20
-    },
-    "DELETE /api/v1/expenses/:id": {
-      "issue": "#3320",
-      "postgres": 7
     },
     "DELETE /api/v1/odometer/:id": {
       "issue": "#3319",
