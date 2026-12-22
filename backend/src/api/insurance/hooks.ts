@@ -25,6 +25,7 @@ interface TermExpenseParams {
   carrier?: string;
   userId: string;
   splitConfig?: TermSplit;
+  timeZone?: string;
 }
 
 export function effectiveTermCost(params: {
@@ -32,10 +33,13 @@ export function effectiveTermCost(params: {
   monthlyCost?: number | null;
   startDate: Date;
   endDate?: Date | null;
+  timeZone?: string;
 }): number {
   if (params.totalCost > 0) return params.totalCost;
   if (params.monthlyCost != null && params.monthlyCost > 0 && params.endDate) {
-    return params.monthlyCost * termBillingMonths(params.startDate, params.endDate);
+    return (
+      params.monthlyCost * termBillingMonths(params.startDate, params.endDate, params.timeZone)
+    );
   }
   return 0;
 }

@@ -7,6 +7,7 @@ import {
   insurancePolicies,
   insuranceTerms,
   insuranceTermVehicles,
+  users,
   vehicleFinancing,
   vehicles,
 } from '../../db/schema';
@@ -19,6 +20,7 @@ import {
 } from '../../utils/analytics-charts';
 import { effectiveMonthlyPremium, termBillingMonths } from '../../utils/calculations';
 import { logger } from '../../utils/logger';
+import { storedTimeZone } from '../../utils/time-zone';
 import type { ReadableVehicle } from '../../utils/vehicle-access';
 import { FinancingRepository } from '../financing/repository';
 import { isTermInForce } from '../insurance/in-force';
@@ -127,6 +129,12 @@ interface HeldInsurance {
   }>;
   junctionRows: TermLink[];
   archivedVehicleIds: Set<string>;
+  billingTimeZone: string | undefined;
+}
+
+interface InsuranceZones {
+  display: string | undefined;
+  billing: string | undefined;
 }
 
 function mergeInsurance(parts: InsuranceData[]): InsuranceData {
@@ -350,7 +358,7 @@ export class FinancingAnalytics {
     junctionRows: readonly TermLink[],
     vehicleNameMap: Map<string, string>,
     calendar: Calendar,
-    timeZone: string | undefined,
+    zones: InsuranceZones,
     selected?: ReadonlySet<string>,
     excluded?: ReadonlySet<string>
   ): {
@@ -391,20 +399,20 @@ export class FinancingAnalytics {
         this.accumulateMonthlyPremiums(
           monthlyMap,
           latestTerm,
-          effectiveMonthlyPremium(latestTerm, timeZone) * latestShare,
+          effectiveMonthlyPremium(latestTerm, zones.billing) * latestShare,
           calendar,
-          timeZone
+          zones.billing
         );
       }
 
-      const currentTerm = policyTerms.find((t) => isTermInForce(t, now, timeZone));
+      const currentTerm = policyTerms.find((t) => isTermInForce(t, now, zones.display));
       if (!currentTerm) continue;
       const weights = termVehicleWeights(junctionRows, currentTerm.id);
       const share = selectedShare(weights, selected, excluded);
       if (share === 0) continue;
       currentPolicyIds.add(policy.id);
 
-      const termMonthly = effectiveMonthlyPremium(currentTerm, timeZone);
+      const termMonthly = effectiveMonthlyPremium(currentTerm, zones.billing);
       const monthlyPremium = termMonthly * share;
       const annualPremium = monthlyPremium * 12;
       const coveredVehicleIds = keptVehicleIds([...weights.keys()], selected, excluded);
@@ -474,11 +482,11 @@ export class FinancingAnalytics {
     term: { startDate: Date | null; endDate: Date | null },
     monthlyPremium: number,
     calendar: Calendar,
-    timeZone: string | undefined
+    billingTimeZone: string | undefined
   ): void {
     if (!term.startDate || !term.endDate) return;
     const start = toDate(term.startDate);
-    const months = termBillingMonths(start, toDate(term.endDate), timeZone);
+    const months = termBillingMonths(start, toDate(term.endDate), billingTimeZone);
     for (let i = 0; i < months; i++) {
       const key = shiftedMonthKey(start, i, calendar);
       monthlyMap.set(key, (monthlyMap.get(key) ?? 0) + monthlyPremium);
@@ -646,8 +654,10 @@ export class FinancingAnalytics {
         link: { termId: insuranceTermVehicles.termId, vehicleId: insuranceTermVehicles.vehicleId },
         premiumAmount: expenses.expenseAmount,
         linkArchivedAt: vehicles.archivedAt,
+        ownerTimeZone: users.timeZone,
       })
       .from(insurancePolicies)
+      .innerJoin(users, eq(users.id, insurancePolicies.userId))
       .leftJoin(insuranceTerms, eq(insuranceTerms.policyId, insurancePolicies.id))
       .leftJoin(insuranceTermVehicles, eq(insuranceTermVehicles.termId, insuranceTerms.id))
       .leftJoin(vehicles, eq(vehicles.id, insuranceTermVehicles.vehicleId))
@@ -669,12 +679,13 @@ export class FinancingAnalytics {
     const held = new Map<string, HeldInsurance>();
     const seenPolicies = new Set<string>();
     const seenTerms = new Set<string>();
-    for (const { policy, term, link, premiumAmount, linkArchivedAt } of rows) {
+    for (const { policy, term, link, premiumAmount, linkArchivedAt, ownerTimeZone } of rows) {
       const entry = held.get(policy.userId) ?? {
         policyRows: [],
         termRows: [],
         junctionRows: [],
         archivedVehicleIds: new Set<string>(),
+        billingTimeZone: storedTimeZone(ownerTimeZone),
       };
       held.set(policy.userId, entry);
       if (!seenPolicies.has(policy.id)) {
@@ -748,7 +759,7 @@ export class FinancingAnalytics {
         junctionRows,
         vehicleNameMap,
         calendar,
-        timeZone,
+        { display: timeZone, billing: held.billingTimeZone },
         filter ? new Set(filter) : undefined,
         excluded
       );

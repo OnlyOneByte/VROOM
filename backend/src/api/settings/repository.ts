@@ -12,6 +12,7 @@ import { syncState, userPreferences, userProviders, users } from '../../db/schem
 import { ConflictError, DatabaseError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES } from '../../types';
 import { minorUnitScale } from '../../utils/money';
+import { storedTimeZone } from '../../utils/time-zone';
 import { rescaleOwnedMoney } from './currency-rescale';
 
 export const DEFAULT_CURRENCY = 'USD';
@@ -74,6 +75,21 @@ export class PreferencesRepository {
   async moneyScale(userId: string): Promise<number> {
     const prefs = await this.getByUserId(userId);
     return minorUnitScale(prefs?.currencyUnit ?? DEFAULT_CURRENCY);
+  }
+
+  async moneyScaleAndTimeZone(
+    userId: string
+  ): Promise<{ scale: number; timeZone: string | undefined }> {
+    const [row] = await this.db
+      .select({ currency: userPreferences.currencyUnit, timeZone: users.timeZone })
+      .from(users)
+      .leftJoin(userPreferences, eq(userPreferences.userId, users.id))
+      .where(eq(users.id, userId))
+      .limit(1);
+    return {
+      scale: minorUnitScale(row?.currency ?? DEFAULT_CURRENCY),
+      timeZone: storedTimeZone(row?.timeZone),
+    };
   }
 
   async lockedMoneyScale(userId: string): Promise<number> {

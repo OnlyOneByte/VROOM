@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { effectiveMonthlyPremium, termBillingMonths } from '../calculations';
 import { zonedMidnight } from '../time-zone';
+import { pinProcessTimeZone } from './pin-process-time-zone';
 import TERM_BILLING_CASES from './term-billing-months.cases.json';
 
 const HOUR_MS = 3_600_000;
+
+pinProcessTimeZone('Pacific/Auckland');
 
 function localNoon(day: string, timeZone: string): Date {
   const [year, month, date] = day.slice(0, 10).split('-').map(Number) as [number, number, number];
@@ -38,6 +41,10 @@ const SIX_MONTH_TERMS = [
 ];
 
 describe('termBillingMonths in the owner time zone', () => {
+  test('the suite runs with the process clock in Pacific/Auckland', () => {
+    expect(new Date('2025-01-01T00:00:00.000Z').getHours()).toBe(13);
+  });
+
   test('the pinned zones span every whole-hour offset from UTC-11 to UTC+14', () => {
     const offsets = new Set(
       ZONES.map((timeZone) => {
