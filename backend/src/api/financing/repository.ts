@@ -77,6 +77,11 @@ export interface ScheduledPayment<P extends DatedPayment = DatedPayment> {
   remainingBalance: number;
 }
 
+export interface FinancingWithPayments {
+  financing: VehicleFinancing;
+  payments: (DatedPayment & { id: string })[];
+}
+
 export function amortizedSchedule<P extends DatedPayment>(
   terms: AmortizationTerms,
   payments: P[],
@@ -192,16 +197,12 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
     return balances.get(financingId) ?? 0;
   }
 
-  async computeSchedule(
-    financingId: string,
-    timeZone?: string
-  ): Promise<ScheduledPayment<DatedPayment & { id: string }>[]> {
+  async findWithPayments(financingId: string): Promise<FinancingWithPayments | null> {
     const { records, paymentsByFinancing } = await this.loadAmortization(
       eq(vehicleFinancing.id, financingId)
     );
-    const record = records[0];
-    if (!record) return [];
-    return amortizedSchedule(record, paymentsByFinancing.get(record.id) ?? [], timeZone);
+    const financing = records[0];
+    return financing ? { financing, payments: paymentsByFinancing.get(financing.id) ?? [] } : null;
   }
 
   async computeBalances(financingIds: string[], timeZone?: string): Promise<Map<string, number>> {

@@ -58,6 +58,7 @@ import { BaseRepository } from '../../utils/repository';
 import { zonedDayWindow, zonedMidnight } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { WithStoredLocation } from '../location/point';
+import { deleteExpenseWithPhotos, type RemovedPhotos } from './delete-expense';
 import { searchCondition } from './expense-search';
 import { expenseSplitService } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
@@ -879,23 +880,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     });
   }
 
-  async delete(id: string, expectedUpdatedAt?: Date): Promise<void> {
-    const deleted = await this.db
-      .delete(expenses)
-      .where(
-        and(
-          eq(expenses.id, id),
-          expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined
-        )
-      )
-      .returning({ id: expenses.id });
-    if (deleted.length > 0) return;
-    const [now] = await this.db
-      .select({ updatedAt: expenses.updatedAt })
-      .from(expenses)
-      .where(eq(expenses.id, id));
-    if (!now) throw new NotFoundError('Resource');
-    throw new ExpenseChangedError(now.updatedAt);
+  async delete(
+    id: string,
+    expectedUpdatedAt?: Date,
+    afterRowsGone?: (removed: RemovedPhotos) => Promise<void>
+  ): Promise<void> {
+    const removed = await deleteExpenseWithPhotos(this.db, id, expectedUpdatedAt);
+    await afterRowsGone?.(removed);
   }
 
   async importExpenses(

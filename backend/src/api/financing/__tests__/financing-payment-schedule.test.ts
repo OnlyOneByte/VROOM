@@ -7,6 +7,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
+import { traceRequest } from '../../../test-helpers/query-trace';
 import { amortizedBalance, amortizedSchedule, type DatedPayment } from '../repository';
 
 const LOAN = {
@@ -155,5 +156,64 @@ describe('GET /api/v1/financing/:financingId/payments', () => {
     await overrideOn(ctx, CAR, m.coOwner, 'vehicle.expense.read', 'deny');
     expect((await m.coOwner.request('GET', schedulePath(financingId))).status).toBe(403);
     expect((await ctx.authed('GET', schedulePath('no-such-financing'))).status).toBe(404);
+  });
+
+  test('a member reads the schedule and the balance in the owner’s currency units', async () => {
+    const settings = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'BHD' });
+    expect(settings.status).toBe(200);
+    const res = await ctx.authed('POST', `/api/v1/financing/vehicles/${CAR}/financing`, {
+      financingType: 'lease',
+      provider: 'Gulf Leasing',
+      originalAmount: 1000,
+      termMonths: 12,
+      startDate: '2024-01-15',
+      paymentAmount: 100.5,
+      paymentFrequency: 'monthly',
+    });
+    expect(res.status).toBeLessThan(300);
+    const financingId = (await json<DataEnvelope<{ id: string }>>(res)).data.id;
+    await seedPayment('pay-a', financingId, 1, 100_500);
+
+    const schedule = await m.coOwner.request('GET', schedulePath(financingId));
+    expect(schedule.status).toBe(200);
+    expect((await json<DataEnvelope<Entry[]>>(schedule)).data).toEqual([
+      {
+        expenseId: 'pay-a',
+        paymentNumber: 1,
+        principalAmount: 100.5,
+        interestAmount: 0,
+        remainingBalance: 899.5,
+      },
+    ]);
+    const financing = await m.coOwner.request(
+      'GET',
+      `/api/v1/financing/vehicles/${CAR}/financing?timeZone=UTC`
+    );
+    const body =
+      await json<DataEnvelope<{ computedBalance: number; originalAmount: number }>>(financing);
+    expect(financing.status).toBe(200);
+    expect([body.data.originalAmount, body.data.computedBalance]).toEqual([1000, 899.5]);
+  });
+
+  test('each read is the session statement plus one financing statement', async () => {
+    const financingId = await seedLoan();
+    await seedPayment('pay-a', financingId, 1, 57_998);
+
+    for (const path of [
+      schedulePath(financingId),
+      `/api/v1/financing/vehicles/${CAR}/financing?timeZone=UTC`,
+    ]) {
+      const trace = await traceRequest(() => ctx.authed('GET', path));
+      expect(trace.status).toBe(200);
+      expect(trace.sql, path).toHaveLength(2);
+      expect(
+        trace.sql.filter((q) => q.includes('from "sessions"')),
+        path
+      ).toHaveLength(1);
+      expect(
+        trace.sql.filter((q) => q.includes('from "vehicle_financing" left join "expenses"')),
+        path
+      ).toHaveLength(1);
+    }
   });
 });

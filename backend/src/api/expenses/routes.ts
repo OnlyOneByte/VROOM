@@ -89,7 +89,7 @@ import {
   splitCoordinates,
   storedCoordinates,
 } from '../location/point';
-import { deleteWithPhotos } from '../photos/photo-service';
+import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
@@ -1349,10 +1349,8 @@ routes.delete(
       );
     }
 
-    await deleteWithPhotos(
-      existingExpense.userId,
-      async () => [{ entityType: 'expense', entityIds: [id] }],
-      () => repos().expenses.delete(id, expectedUpdatedAt)
+    await repos().expenses.delete(id, expectedUpdatedAt, (removed) =>
+      deleteStoredPhotoObjects(removed.refs, existingExpense.userId, removed.providers)
     );
     return c.json({ success: true, message: 'Expense deleted successfully' });
   }

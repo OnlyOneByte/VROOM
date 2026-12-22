@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { AppContext } from '../../../app-context';
 import { repos } from '../../../app-context';
 import { failWrites } from '../../../test-helpers/fail-writes';
@@ -6,10 +6,13 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { traceRequest } from '../../../test-helpers/query-trace';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 
 let ctx: TestApp;
 
@@ -114,5 +117,107 @@ describe('expense deletes that also drop photos are atomic', () => {
     expect(threw, 'the blocked sibling delete should surface as a throw').toBe(true);
     expect(await expenseCount(), 'both siblings survived the failed delete').toBe(2);
     expect(await photoCount(), 'the attached photo row rolled back with them').toBe(1);
+  });
+});
+
+describe('DELETE /expenses/:id with stored photos', () => {
+  let deletedFiles: string[];
+  let lookups: unknown[][];
+  let restoreProvider: () => void;
+
+  beforeEach(async () => {
+    await ctx.sql.run(
+      `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+       VALUES ('prov-1', ?, 'storage', 'fake', 'Fake storage', 'unused', 'active')`,
+      [ctx.user.id]
+    );
+    deletedFiles = [];
+    lookups = [];
+    const fake = {
+      type: 'fake',
+      delete: async ({ externalId }: { externalId: string }) => {
+        deletedFiles.push(externalId);
+      },
+    };
+    const spy = spyOn(getStorageProviderRegistry(), 'getProvider').mockImplementation(
+      async (...args: unknown[]) => {
+        lookups.push(args);
+        return fake as never;
+      }
+    );
+    restoreProvider = () => spy.mockRestore();
+  });
+  afterEach(() => restoreProvider());
+
+  async function expenseWithStoredPhotos(): Promise<{ id: string; updatedAt: string }> {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const res = await ctx.authed('POST', '/api/v1/expenses', {
+      vehicleId,
+      category: 'maintenance',
+      expenseAmount: 50,
+      date: '2024-06-01T00:00:00.000Z',
+    });
+    const body = await json<DataEnvelope<{ id: string; updatedAt: string }>>(res);
+    expect(res.status).toBe(201);
+    for (const photoId of ['receipt-a', 'receipt-b']) {
+      await attachPhoto(body.data.id, photoId);
+      await ctx.sql.run(
+        `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+         VALUES (?, ?, 'prov-1', ?, 'active')`,
+        [`${photoId}-ref`, photoId, `photos/${photoId}.jpg`]
+      );
+    }
+    return body.data;
+  }
+
+  const refCount = async () =>
+    Number(
+      ((await ctx.sql.get('SELECT COUNT(*) AS n FROM photo_refs')) as { n: number | string }).n
+    );
+
+  test('removes the photo rows and their stored files with the owner’s provider rows', async () => {
+    const { id } = await expenseWithStoredPhotos();
+
+    const res = await ctx.authed('DELETE', `/api/v1/expenses/${id}`);
+
+    expect(res.status, await res.text()).toBe(200);
+    expect(await expenseCount()).toBe(0);
+    expect(await photoCount()).toBe(0);
+    expect(await refCount()).toBe(0);
+    expect(deletedFiles.sort()).toEqual(['photos/receipt-a.jpg', 'photos/receipt-b.jpg']);
+    expect(lookups).toHaveLength(1);
+    const [providerId, userId, loaded] = lookups[0] ?? [];
+    expect([providerId, userId]).toEqual(['prov-1', ctx.user.id]);
+    expect((loaded as { id: string }[] | undefined)?.map((row) => row.id)).toEqual(['prov-1']);
+  });
+
+  test('a stale expectedUpdatedAt keeps the expense, its photos and their stored files', async () => {
+    const { id, updatedAt } = await expenseWithStoredPhotos();
+    const edit = await ctx.authed('PUT', `/api/v1/expenses/${id}`, { description: 'Edited' });
+    expect(edit.status).toBe(200);
+
+    const res = await ctx.authed(
+      'DELETE',
+      `/api/v1/expenses/${id}?expectedUpdatedAt=${encodeURIComponent(updatedAt)}`
+    );
+
+    expect(res.status).toBe(409);
+    expect(await expenseCount()).toBe(1);
+    expect(await photoCount()).toBe(2);
+    expect(await refCount()).toBe(2);
+    expect(deletedFiles).toEqual([]);
+  });
+
+  test.if(ON_POSTGRES)('on Postgres the rows go in one statement after the session', async () => {
+    const { id } = await expenseWithStoredPhotos();
+
+    const trace = await traceRequest(() => ctx.authed('DELETE', `/api/v1/expenses/${id}`), false);
+
+    expect(trace.status).toBe(200);
+    const [session, write, ...rest] = trace.sql;
+    expect(session).toContain('as s0');
+    expect(write).toStartWith('with gone as (delete from "expenses"');
+    expect(rest.filter((q) => /"(expenses|photos|photo_refs)"|^begin/i.test(q))).toEqual([]);
+    expect(await photoCount()).toBe(0);
   });
 });
