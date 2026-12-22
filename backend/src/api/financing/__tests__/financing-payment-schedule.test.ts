@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { repos } from '../../../app-context';
+import type { NewExpense } from '../../../db/schema';
 import {
   createTestApp,
   type DataEnvelope,
@@ -211,9 +213,156 @@ describe('GET /api/v1/financing/:financingId/payments', () => {
         path
       ).toHaveLength(1);
       expect(
-        trace.sql.filter((q) => q.includes('from "vehicle_financing" left join "expenses"')),
+        trace.sql.filter((q) => q.includes('from "vehicle_financing" inner join "vehicles"')),
         path
       ).toHaveLength(1);
     }
+  });
+});
+
+describe('financing reads keep their contract', () => {
+  const CAR = 'contract-car';
+  let ctx: TestApp;
+  let m: Members;
+
+  beforeEach(async () => {
+    ctx = await createTestApp();
+    await seedCar(ctx, CAR);
+    m = await seedMembers(ctx, CAR, 'contract');
+  }, SETUP_TIMEOUT_MS);
+  afterEach(() => ctx.close());
+
+  const vehiclePath = `/api/v1/financing/vehicles/${CAR}/financing?timeZone=UTC`;
+  const schedulePath = (id: string) => `/api/v1/financing/${id}/payments?timeZone=UTC`;
+
+  async function seedLease(): Promise<string> {
+    const res = await ctx.authed('POST', `/api/v1/financing/vehicles/${CAR}/financing`, {
+      financingType: 'lease',
+      provider: 'Main Street Leasing',
+      originalAmount: 1000,
+      termMonths: 12,
+      startDate: '2024-01-15',
+      paymentAmount: 100.5,
+      paymentFrequency: 'monthly',
+    });
+    expect(res.status).toBeLessThan(300);
+    const financingId = (await json<DataEnvelope<{ id: string }>>(res)).data.id;
+    await repos().expenses.create({
+      id: 'lease-pay',
+      vehicleId: CAR,
+      userId: ctx.user.id,
+      category: 'financial',
+      date: new Date(Date.UTC(2024, 1, 15, 12)),
+      expenseAmount: 10_050,
+      sourceType: 'financing',
+      sourceId: financingId,
+    } as NewExpense);
+    return financingId;
+  }
+
+  test('denying vehicle.read refuses both reads with the permission check’s 403, not a 404', async () => {
+    const financingId = await seedLease();
+    await overrideOn(ctx, CAR, m.coOwner, 'vehicle.read', 'deny');
+    await overrideOn(ctx, CAR, m.coOwner, 'vehicle.financing.read', 'allow');
+    await overrideOn(ctx, CAR, m.coOwner, 'vehicle.expense.read', 'allow');
+
+    expect((await m.coOwner.request('GET', vehiclePath)).status).toBe(403);
+    expect((await m.coOwner.request('GET', schedulePath(financingId))).status).toBe(403);
+  });
+
+  test('a co-owner reads both in the owner’s units in two statements', async () => {
+    const financingId = await seedLease();
+
+    for (const path of [vehiclePath, schedulePath(financingId)]) {
+      const trace = await traceRequest(() => m.coOwner.request('GET', path));
+      expect(trace.status, path).toBe(200);
+      expect(trace.sql, path).toHaveLength(2);
+    }
+    const financing = await m.coOwner.request('GET', vehiclePath);
+    expect(
+      (await json<DataEnvelope<{ originalAmount: number }>>(financing)).data.originalAmount
+    ).toBe(1000);
+    const schedule = await m.coOwner.request('GET', schedulePath(financingId));
+    expect((await json<DataEnvelope<Entry[]>>(schedule)).data[0]?.principalAmount).toBe(100.5);
+  });
+
+  interface Entry {
+    principalAmount: number;
+    remainingBalance: number;
+  }
+
+  test('a currency change committed after the permission check still decodes amounts at their own scale', async () => {
+    const financingId = await seedLease();
+    const switchToBhdFirst =
+      <A extends unknown[], R>(read: (...args: A) => Promise<R>) =>
+      async (...args: A): Promise<R> => {
+        const settings = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'BHD' });
+        expect(settings.status).toBe(200);
+        return read(...args);
+      };
+    const financingRepo = repos().financing;
+    const forVehicle = spyOn(financingRepo, 'findForVehicleWithBalance');
+    forVehicle.mockImplementationOnce(
+      switchToBhdFirst(financingRepo.findForVehicleWithBalance.bind(financingRepo))
+    );
+
+    const financing = await ctx.authed('GET', vehiclePath);
+    forVehicle.mockRestore();
+
+    expect(financing.status).toBe(200);
+    expect(
+      (await json<DataEnvelope<{ originalAmount: number }>>(financing)).data.originalAmount
+    ).toBe(1000);
+
+    await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'USD' });
+    const withPayments = spyOn(financingRepo, 'findWithPayments');
+    withPayments.mockImplementationOnce(
+      switchToBhdFirst(financingRepo.findWithPayments.bind(financingRepo))
+    );
+
+    const schedule = await ctx.authed('GET', schedulePath(financingId));
+    withPayments.mockRestore();
+
+    expect(schedule.status).toBe(200);
+    expect((await json<DataEnvelope<Entry[]>>(schedule)).data[0]).toMatchObject({
+      principalAmount: 100.5,
+      remainingBalance: 899.5,
+    });
+  });
+
+  test('a car with an active and a settled financing reads and replaces the active one', async () => {
+    const terms = {
+      vehicleId: CAR,
+      financingType: 'loan',
+      provider: 'Lender',
+      termMonths: 12,
+      startDate: new Date(Date.UTC(2024, 0, 15)),
+      paymentAmount: 10_000,
+    };
+    await repos().financing.create({ ...terms, id: 'z-active', originalAmount: 100_000 });
+    await repos().financing.create({
+      ...terms,
+      id: 'a-settled',
+      originalAmount: 50_000,
+      isActive: false,
+    });
+
+    const read = await ctx.authed('GET', vehiclePath);
+    const readBody = await json<DataEnvelope<{ id: string; originalAmount: number }>>(read);
+    expect(read.status).toBe(200);
+    expect([readBody.data.id, readBody.data.originalAmount]).toEqual(['z-active', 1000]);
+
+    const write = await ctx.authed('POST', `/api/v1/financing/vehicles/${CAR}/financing`, {
+      financingType: 'loan',
+      provider: 'Lender',
+      originalAmount: 1200,
+      termMonths: 12,
+      startDate: '2024-01-15',
+      paymentAmount: 100,
+    });
+    const writeBody = await json<DataEnvelope<{ id: string }>>(write);
+    expect(write.status, JSON.stringify(writeBody)).toBe(200);
+    expect(writeBody.data.id).toBe('z-active');
+    expect((await repos().financing.findById('a-settled'))?.originalAmount).toBe(50_000);
   });
 });

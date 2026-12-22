@@ -24,8 +24,7 @@ import {
   WHOLE_DISTANCE_MESSAGE,
   zValidator,
 } from '../../utils/validation';
-import { vehicleAccess } from '../../utils/vehicle-access';
-import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
+import { currencyAtCheck } from '../settings/money-scale';
 import { deactivateFinancing } from './hooks';
 import {
   amortizedSchedule,
@@ -202,8 +201,7 @@ routes.get(
       });
     }
 
-    const { ownerId } = await vehicleAccess(c, vehicleId);
-    const scale = await moneyScaleAtCheck(c, ownerId, vehicleId);
+    const scale = minorUnitScale(found.ownerCurrency);
     const enriched = withComputedBalance(found.financing, found.balance);
     return c.json({ success: true, data: financingWithBalanceToApi(enriched, scale) });
   }
@@ -308,8 +306,7 @@ routes.get(
     const car = { kind: 'vehicle' as const, vehicleId };
     if (!requestResolver(c).can('vehicle.expense.read', car).allow) throw new ForbiddenError();
 
-    const { ownerId } = await vehicleAccess(c, vehicleId);
-    const scale = await moneyScaleAtCheck(c, ownerId, vehicleId);
+    const scale = minorUnitScale(found.ownerCurrency);
     const schedule = amortizedSchedule(found.financing, found.payments, timeZone);
     return c.json({
       success: true,

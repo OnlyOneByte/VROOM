@@ -2,7 +2,7 @@
   "backend/src/api/analytics/fuel.ts": 863,
   "backend/src/api/analytics/query-repository.ts": 1386,
   "backend/src/api/auth/routes.ts": 1227,
-  "backend/src/api/expenses/repository.ts": 1322,
+  "backend/src/api/expenses/repository.ts": 1317,
   "backend/src/api/expenses/routes.ts": 1359,
   "backend/src/api/reminders/trigger-service.ts": 831,
   "backend/src/api/shares/routes.ts": 826,

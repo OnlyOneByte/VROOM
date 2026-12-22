@@ -1349,8 +1349,8 @@ routes.delete(
       );
     }
 
-    await repos().expenses.delete(id, expectedUpdatedAt, (removed) =>
-      deleteStoredPhotoObjects(removed.refs, existingExpense.userId, removed.providers)
+    await repos().expenses.delete(id, { ownerId: access.ownerId, expectedUpdatedAt }, (gone) =>
+      deleteStoredPhotoObjects(gone.refs, access.ownerId, gone.providers)
     );
     return c.json({ success: true, message: 'Expense deleted successfully' });
   }

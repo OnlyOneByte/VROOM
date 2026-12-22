@@ -58,7 +58,7 @@ import { BaseRepository } from '../../utils/repository';
 import { zonedDayWindow, zonedMidnight } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { WithStoredLocation } from '../location/point';
-import { deleteExpenseWithPhotos, type RemovedPhotos } from './delete-expense';
+import { type DeleteGuard, deleteExpenseWithPhotos, type FilesCleanup } from './delete-expense';
 import { searchCondition } from './expense-search';
 import { expenseSplitService } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
@@ -880,13 +880,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     });
   }
 
-  async delete(
-    id: string,
-    expectedUpdatedAt?: Date,
-    afterRowsGone?: (removed: RemovedPhotos) => Promise<void>
-  ): Promise<void> {
-    const removed = await deleteExpenseWithPhotos(this.db, id, expectedUpdatedAt);
-    await afterRowsGone?.(removed);
+  delete(id: string, guard?: DeleteGuard, cleanUpFiles?: FilesCleanup): Promise<void> {
+    return deleteExpenseWithPhotos(this.db, id, guard, cleanUpFiles);
   }
 
   async importExpenses(
