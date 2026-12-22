@@ -1,13 +1,21 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { sql } from 'drizzle-orm';
 import type { AppContext } from '../../../app-context';
-import { repos } from '../../../app-context';
+import { appContext, repos } from '../../../app-context';
+import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { traceStatements } from '../../../db/statement-count';
 import { ConflictError } from '../../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { createInvitee } from '../../../test-helpers/invitee';
+import { seedCar } from '../../../test-helpers/members';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { buildImportPlan } from '../import-csv';
-import { IMPORT_ROWS_PER_INSERT, IMPORT_UPGRADES_PER_UPDATE } from '../repository';
+import {
+  IMPORT_ROWS_PER_INSERT,
+  IMPORT_UPGRADES_PER_UPDATE,
+  storedKeysUnchanged,
+} from '../import-write';
 
 type ImportRows = Parameters<AppContext['repos']['expenses']['importExpenses']>[0];
 
@@ -253,18 +261,93 @@ describe('importExpenses batching', () => {
     expect(await expenseCount()).toBe(1);
   });
 
-  test('a single batch reads the keys and inserts inside one locked transaction', async () => {
+  function stepsOf(sent: readonly string[]): (string | undefined)[] {
+    return sent.map((text) =>
+      /pg_advisory_xact_lock/.test(text) ? 'lock' : text.trim().split(/\s/)[0]?.toLowerCase()
+    );
+  }
+
+  const ON_PG = ACTIVE_DIALECT === 'pg';
+
+  test('a single batch reads the keys, then sends one insert under the import lock', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     const { live } = await traceStatements(() =>
       repos().expenses.importExpenses(rowsFor(vehicleId, 20), ctx.user.id, USD)
     );
-    const steps = live.sent.map((text) =>
-      /pg_advisory_xact_lock/.test(text) ? 'lock' : text.trim().split(/\s/)[0]?.toLowerCase()
-    );
-    const lock = ACTIVE_DIALECT === 'pg' ? ['lock'] : [];
+    const locked = ON_PG ? ['begin', 'lock', 'insert', 'commit'] : ['insert'];
 
-    expect(steps).toEqual(['begin', ...lock, 'select', 'insert', 'commit']);
+    expect(stepsOf(live.sent)).toEqual(['select', ...locked]);
+    expect(live.sent.length - live.riders.length).toBe(2);
     expect(await expenseCount()).toBe(20);
+  });
+
+  test('a single-batch re-import only reads the stored keys', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const rows = rowsFor(vehicleId, 20);
+    await repos().expenses.importExpenses(rows, ctx.user.id, USD);
+
+    const { result, live } = await traceStatements(() =>
+      repos().expenses.importExpenses(rows, ctx.user.id, USD)
+    );
+
+    expect(result).toEqual({ imported: 0, duplicates: 20 });
+    expect(stepsOf(live.sent)).toEqual(['select']);
+  });
+
+  test('a single batch with legacy keys to upgrade runs in one locked transaction', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    await repos().expenses.importExpenses(rowsFor(vehicleId, 2, 'legacy'), ctx.user.id, USD);
+    const rows = rowsFor(vehicleId, 3, 'current').map((row, i) => ({
+      ...row,
+      legacyClientId: `legacy-${i}`,
+    })) as ImportRows;
+
+    const { result, live } = await traceStatements(() =>
+      repos().expenses.importExpenses(rows, ctx.user.id, USD)
+    );
+    const steps = stepsOf(live.sent);
+
+    expect(result).toEqual({ imported: 1, duplicates: 2 });
+    expect(steps.slice(0, 2)).toEqual(['select', 'begin']);
+    expect(steps.slice(2)).toContain('update');
+    expect(steps.at(-1)).toBe('commit');
+    expect(await clientIds()).toEqual(['current-0', 'current-1', 'current-2']);
+  });
+
+  describe('the check that the stored keys are what the import planned from', () => {
+    async function holds(wanted: string[], stored: string[]): Promise<boolean> {
+      const guard = storedKeysUnchanged(ctx.user.id, wanted, new Set(stored));
+      const [row] = await rawAll<{ ok: number | string }>(
+        appContext().asyncDb,
+        sql`select case when ${guard ?? sql`1 = 1`} then 1 else 0 end as ok`
+      );
+      return Number(row?.ok) === 1;
+    }
+
+    beforeEach(async () => {
+      const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+      await repos().expenses.importExpenses(rowsFor(vehicleId, 2, 'kept'), ctx.user.id, USD);
+    });
+
+    test('holds while the stored keys are unchanged', async () => {
+      expect(await holds(['kept-0', 'kept-1', 'new-0'], ['kept-0', 'kept-1'])).toBe(true);
+    });
+
+    test('fails once a key planned as new is stored', async () => {
+      expect(await holds(['kept-0', 'kept-1'], ['kept-0'])).toBe(false);
+    });
+
+    test('fails once a key planned as stored is gone', async () => {
+      expect(await holds(['kept-0', 'gone-0'], ['kept-0', 'gone-0'])).toBe(false);
+    });
+
+    test("ignores another user's keys", async () => {
+      const other = await createInvitee(ctx, 'other');
+      await seedCar(ctx, 'other-car', other.id);
+      await repos().expenses.importExpenses(rowsFor('other-car', 1, 'new'), other.id, USD);
+
+      expect(await holds(['kept-0', 'new-0'], ['kept-0'])).toBe(true);
+    });
   });
 });
 
