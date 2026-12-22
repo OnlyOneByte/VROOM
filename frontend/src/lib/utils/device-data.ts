@@ -9,6 +9,7 @@ import { hasTripQueueDb, tripQueueStore } from '#lib/active-trip/trip-queue-db.t
 import { nextStep } from '#lib/active-trip/trip-queue.ts';
 import { hasOutboxDb } from '#lib/utils/offline-outbox-db.ts';
 import { OUTBOXES, OUTBOX_KINDS } from '#lib/utils/sync/outboxes.ts';
+import { outboxQueue } from '#lib/utils/sync/outbox-queues.ts';
 
 export const PAGE_CACHE = 'vroom-pages';
 
@@ -31,7 +32,7 @@ export async function countUnsyncedItems(owner: string | null): Promise<number> 
 	}
 	let queued = 0;
 	for (const kind of outboxKinds()) {
-		queued += (await (await OUTBOXES[kind].queue()).load(owner)).length;
+		queued += (await (await outboxQueue(kind)).load(owner)).length;
 	}
 	return queued + ((await hasUnsentTrip(owner)) ? 1 : 0);
 }
@@ -39,7 +40,7 @@ export async function countUnsyncedItems(owner: string | null): Promise<number> 
 export async function clearOfflineQueue(owner: string): Promise<void> {
 	await Promise.allSettled([
 		hasTripQueueDb() ? tripQueueStore(owner).update(() => null) : undefined,
-		...outboxKinds().map(kind => OUTBOXES[kind].queue().then(outbox => outbox.clear(owner)))
+		...outboxKinds().map(kind => outboxQueue(kind).then(outbox => outbox.clear(owner)))
 	]);
 }
 

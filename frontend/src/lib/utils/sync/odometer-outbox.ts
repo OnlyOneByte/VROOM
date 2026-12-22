@@ -1,5 +1,5 @@
 import { odometerApi } from '#lib/services/odometer-api.ts';
-import { syncManager } from './sync-manager';
+import { requestAutoSync } from './auto-sync-request';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import {
 	deletePendingPhotos,
@@ -245,7 +245,7 @@ export async function queueReadingChange(
 
 function announceQueued(message: string): void {
 	appStore.addNotification({ type: 'info', message });
-	syncManager.requestAutoSync();
+	requestAutoSync();
 }
 
 const PHOTOS_FULL =

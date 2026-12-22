@@ -8,6 +8,7 @@ import {
 } from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { cachedReads } from '#lib/stores/offline.svelte.ts';
+import { endLocalSession } from '#lib/stores/session-end.ts';
 import { buildQueryString } from './api-utils';
 
 const API_PREFIX = '/api/v1';
@@ -48,12 +49,8 @@ function handleSessionExpiry(url: string): Promise<void> {
 async function endSession(): Promise<void> {
 	const changesLost = hasPendingSave();
 	try {
-		// Dynamic import: auth.svelte.ts imports this module, so a static import of it is circular.
-		const [{ authStore }, { appStore }] = await Promise.all([
-			import('#lib/stores/auth.svelte.ts'),
-			import('#lib/stores/app.svelte.ts')
-		]);
-		authStore.clearUser();
+		const { appStore } = await import('#lib/stores/app.svelte.ts');
+		endLocalSession();
 		appStore.addNotification(
 			changesLost
 				? { type: 'error', message: UNSAVED_ON_EXPIRY_MESSAGE, duration: 15000, urgent: true }

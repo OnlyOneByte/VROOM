@@ -14,6 +14,7 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import { applyLanguage } from '#lib/utils/language.ts';
 
 import { runSignOutHooks } from '#lib/stores/sign-out-hooks.ts';
+import { provideSessionEnd } from '#lib/stores/session-end.ts';
 
 export { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 
@@ -282,3 +283,5 @@ function createAuthStore() {
 }
 
 export const authStore = createAuthStore();
+
+provideSessionEnd(() => authStore.clearUser());

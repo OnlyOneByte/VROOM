@@ -44,6 +44,7 @@ describe('api client — global session expiry on 401', () => {
 	afterEach(() => {
 		vi.advanceTimersByTime(2000);
 		vi.useRealTimers();
+		vi.restoreAllMocks();
 	});
 
 	it('clears the session, warns the user, and redirects on a 401 from an app request', async () => {
@@ -52,6 +53,22 @@ describe('api client — global session expiry on 401', () => {
 		expect(authStore.isAuthenticated).toBe(false);
 		expect(expiryWarningShown()).toBe(true);
 		expect(goto).toHaveBeenCalledWith('/auth');
+	});
+
+	it('signs the user out before it warns, so the app store reset keeps only the expiry notice', async () => {
+		appStore.addNotification({ type: 'info', message: 'shown before the expiry' });
+		const clearUser = vi.spyOn(authStore, 'clearUser');
+		const addNotification = vi.spyOn(appStore, 'addNotification');
+
+		await expect(apiClient.get('/expenses')).rejects.toThrow();
+
+		expect(clearUser).toHaveBeenCalledTimes(1);
+		expect(clearUser.mock.invocationCallOrder[0]).toBeLessThan(
+			addNotification.mock.invocationCallOrder[0] ?? 0
+		);
+		expect(appStore.notifications.map(n => n.message)).toEqual([
+			expect.stringContaining('session has expired')
+		]);
 	});
 
 	it('handles a 401 on a raw download the same way', async () => {
