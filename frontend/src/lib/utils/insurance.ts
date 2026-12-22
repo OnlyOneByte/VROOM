@@ -1,5 +1,5 @@
 import type { ClaimStatus, InsurancePolicy, InsuranceTerm } from '#lib/types/index.ts';
-import { dateOnlyToISO, fromMinor, toMinor } from '#lib/utils/formatters.ts';
+import { fromMinor, localDayNumber, toMinor } from '#lib/utils/formatters.ts';
 import { evenSplitAmounts } from '#lib/utils/split-allocations.ts';
 
 export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
@@ -12,16 +12,13 @@ export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
-function localDayNumber(date: Date): number {
-	return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
+function toLocalDate(value: string | Date): Date {
+	if (value instanceof Date) return value;
+	return new Date(DATE_ONLY.test(value) ? `${value}T00:00:00` : value);
 }
 
 export function getDaysRemaining(termEnd: string | Date, now: Date = new Date()): number {
-	const end =
-		termEnd instanceof Date
-			? termEnd
-			: new Date(DATE_ONLY.test(termEnd) ? `${termEnd}T00:00:00` : termEnd);
-	return localDayNumber(end) - localDayNumber(now);
+	return localDayNumber(toLocalDate(termEnd)) - localDayNumber(now);
 }
 
 export function enteredAmount(value: string | number | null | undefined): number | undefined {
@@ -30,23 +27,24 @@ export function enteredAmount(value: string | number | null | undefined): number
 	return Number.isFinite(amount) ? amount : undefined;
 }
 
-function utcDayClampedToMonth(year: number, month: number, day: number): number {
+function dayNumberClampedToMonth(year: number, month: number, day: number): number {
 	const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-	return Date.UTC(year, month, Math.min(day, daysInMonth));
+	return Date.UTC(year, month, Math.min(day, daysInMonth)) / DAY_MS;
 }
 
-export function termBillingMonths(startDate: Date, endDate: Date): number {
-	const startYear = startDate.getUTCFullYear();
-	const startMonth = startDate.getUTCMonth();
-	const endDay = Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate());
+export function termBillingMonths(start: string | Date, end: string | Date): number {
+	const startDate = toLocalDate(start);
+	const endDate = toLocalDate(end);
+	const startYear = startDate.getFullYear();
+	const startMonth = startDate.getMonth();
 	const wholeCalendarMonths =
-		(endDate.getUTCFullYear() - startYear) * 12 + (endDate.getUTCMonth() - startMonth);
-	const lastBillingDay = utcDayClampedToMonth(
+		(endDate.getFullYear() - startYear) * 12 + (endDate.getMonth() - startMonth);
+	const lastBillingDay = dayNumberClampedToMonth(
 		startYear,
 		startMonth + wholeCalendarMonths,
-		startDate.getUTCDate()
+		startDate.getDate()
 	);
-	const months = wholeCalendarMonths + (lastBillingDay < endDay ? 1 : 0);
+	const months = wholeCalendarMonths + (lastBillingDay < localDayNumber(endDate) ? 1 : 0);
 	return Math.max(1, months);
 }
 
@@ -60,10 +58,7 @@ export function effectiveTermCost(term: {
 	if (totalCost > 0) return totalCost;
 	const monthlyCost = enteredAmount(term.monthlyCost) ?? 0;
 	if (monthlyCost <= 0 || !term.startDate || !term.endDate) return 0;
-	const months = termBillingMonths(
-		new Date(dateOnlyToISO(term.startDate)),
-		new Date(dateOnlyToISO(term.endDate))
-	);
+	const months = termBillingMonths(term.startDate, term.endDate);
 	return fromMinor(toMinor(monthlyCost) * months);
 }
 
@@ -71,7 +66,7 @@ export function termFigures(
 	term: InsuranceTerm,
 	currency?: string
 ): { total: number | null; monthly: number | null } {
-	const months = termBillingMonths(new Date(term.startDate), new Date(term.endDate));
+	const months = termBillingMonths(term.startDate, term.endDate);
 	const total = term.totalCost ?? 0;
 	const monthly = term.monthlyCost ?? 0;
 	if (total > 0) return { total, monthly: total / months };
