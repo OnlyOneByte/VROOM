@@ -14,11 +14,10 @@ import { DatabaseError } from '../../errors';
 import {
   buildAmortizationSchedule,
   type Calendar,
-  effectiveMonthlyPremium,
   shiftedMonthKey,
   zonedCalendar,
 } from '../../utils/analytics-charts';
-import { termBillingMonths } from '../../utils/calculations';
+import { effectiveMonthlyPremium, termBillingMonths } from '../../utils/calculations';
 import { logger } from '../../utils/logger';
 import type { ReadableVehicle } from '../../utils/vehicle-access';
 import { FinancingRepository } from '../financing/repository';
@@ -392,8 +391,9 @@ export class FinancingAnalytics {
         this.accumulateMonthlyPremiums(
           monthlyMap,
           latestTerm,
-          effectiveMonthlyPremium(latestTerm) * latestShare,
-          calendar
+          effectiveMonthlyPremium(latestTerm, timeZone) * latestShare,
+          calendar,
+          timeZone
         );
       }
 
@@ -404,7 +404,7 @@ export class FinancingAnalytics {
       if (share === 0) continue;
       currentPolicyIds.add(policy.id);
 
-      const termMonthly = effectiveMonthlyPremium(currentTerm);
+      const termMonthly = effectiveMonthlyPremium(currentTerm, timeZone);
       const monthlyPremium = termMonthly * share;
       const annualPremium = monthlyPremium * 12;
       const coveredVehicleIds = keptVehicleIds([...weights.keys()], selected, excluded);
@@ -473,11 +473,12 @@ export class FinancingAnalytics {
     monthlyMap: Map<string, number>,
     term: { startDate: Date | null; endDate: Date | null },
     monthlyPremium: number,
-    calendar: Calendar
+    calendar: Calendar,
+    timeZone: string | undefined
   ): void {
     if (!term.startDate || !term.endDate) return;
     const start = toDate(term.startDate);
-    const months = termBillingMonths(start, toDate(term.endDate));
+    const months = termBillingMonths(start, toDate(term.endDate), timeZone);
     for (let i = 0; i < months; i++) {
       const key = shiftedMonthKey(start, i, calendar);
       monthlyMap.set(key, (monthlyMap.get(key) ?? 0) + monthlyPremium);
