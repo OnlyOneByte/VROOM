@@ -447,6 +447,7 @@
 		total={spend.total}
 		previousTotal={spend.previousTotal}
 		buckets={spend.buckets}
+		keptApart={spend.keptApart}
 		runningPerDistance={periodData.perDistance?.totals.perDistance ?? null}
 		runningScope={sharedVehicles.length > 0 ? m.dash_running_scope_yours() : null}
 		{distanceLabel}

@@ -563,6 +563,7 @@
 	"dash_change_more": "{percent}% more than",
 	"dash_running_cost": "running cost",
 	"dash_running_scope_yours": "on your vehicles",
+	"dash_kept_apart": "{amount} on cars shared with you, kept in {currency} so not in this total",
 	"dash_bucket_ownership": "Ownership",
 	"dash_bucket_energy": "Fuel & charging",
 	"dash_bucket_upkeep": "Upkeep",
