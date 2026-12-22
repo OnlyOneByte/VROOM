@@ -2,14 +2,14 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import type { Vehicle } from '../../db/schema';
-import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, vehicleParam } from '../../permissions/authorize';
 import { carAtCheck, requestResolver } from '../../permissions/grants';
 import { minorUnitScale } from '../../utils/money';
 import { zValidator } from '../../utils/validation';
 import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
-import { DEFAULT_CURRENCY } from '../settings/repository';
+import { currencyAtCheck } from '../settings/money-scale';
 import {
   applyBackfill,
   type BackfillRequest,
@@ -38,7 +38,7 @@ import {
   rulesSchema,
   writeRules,
 } from './split';
-import { driverStats, loadCarShareData } from './stats';
+import { type CarShareData, driverStats, loadCarShareData } from './stats';
 
 const vehicleIdParam = z.object({ vehicleId: z.string().min(1).max(64) });
 const driverParam = vehicleIdParam.extend({ driverId: z.string().min(1).max(64) });
@@ -67,10 +67,18 @@ async function requireCarShare(c: Context, vehicleId: string): Promise<Vehicle> 
   return vehicle;
 }
 
-async function ownerMoneyScale(c: Context, vehicle: Vehicle): Promise<number> {
-  const car = carAtCheck(c, vehicle.id);
-  if (car) return minorUnitScale(car.ownerCurrency ?? DEFAULT_CURRENCY);
-  return repos().preferences.moneyScale(vehicle.userId);
+async function carShareData(c: Context, car: Vehicle, period: Period): Promise<CarShareData> {
+  const data = await loadCarShareData(appContext().asyncDb, car, period);
+  const seen = currencyAtCheck(c, car.userId, car.id);
+  if (seen !== null && minorUnitScale(seen) !== data.scale) {
+    throw new ConflictError('The currency changed while this was being read. Reload and try again');
+  }
+  return data;
+}
+
+function ownDriverIn(c: Context, data: CarShareData): string | null {
+  const userId = c.get('user').id;
+  return data.drivers.find((d) => d.userId === userId && !d.archived)?.id ?? null;
 }
 
 async function callerDriverId(c: Context, vehicleId: string): Promise<string | null> {
@@ -123,8 +131,7 @@ driverRoutes.get(
     const car = await requireCarShare(c, vehicleId);
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const scale = await ownerMoneyScale(c, car);
-    const data = await loadCarShareData(appContext().asyncDb, vehicleId, periodOf(query), scale);
+    const data = await carShareData(c, car, periodOf(query));
     return c.json({
       success: true,
       data: driverStats(data, {
@@ -192,9 +199,7 @@ driverRoutes.get(
       throw new ForbiddenError("You don't have permission to see this vehicle's costs");
     }
     const access = await vehicleAccess(c, vehicleId);
-    const ownDriver = await callerDriverId(c, vehicleId);
-    const scale = await ownerMoneyScale(c, car);
-    const data = await loadCarShareData(appContext().asyncDb, vehicleId, periodOf(query), scale);
+    const data = await carShareData(c, car, periodOf(query));
     const result = computeBalances(data, parseRules(car.carShareRules), {
       hideFinancials: !seesFinancials(access),
     });
@@ -202,8 +207,8 @@ driverRoutes.get(
       success: true,
       data: balancesView(result, {
         everyone: resolver.can('vehicle.driver_stats.read', vehicle).allow,
-        ownDriver,
-        scale,
+        ownDriver: ownDriverIn(c, data),
+        scale: data.scale,
       }),
     });
   }

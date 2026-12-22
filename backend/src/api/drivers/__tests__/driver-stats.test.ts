@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import { countStatements } from '../../../db/statement-count';
+import * as auth from '../../../middleware/auth';
+import * as grants from '../../../permissions/grants';
 import {
   createTestApp,
   type DataEnvelope,
@@ -15,6 +17,7 @@ import {
   seedCar,
   seedMembers,
 } from '../../../test-helpers/members';
+import * as moneyScale from '../../settings/money-scale';
 import { loadCarShareData } from '../stats';
 
 let ctx: TestApp;
@@ -274,7 +277,7 @@ describe('per-driver figures', () => {
     expect(figures?.fuelBought).toBe(37.04);
   });
 
-  test('same-day fill-ups are added up by created time, then by id, whoever paid for them', async () => {
+  test('same-day fill-ups are added up in the order they were saved, not by created time', async () => {
     const mine = await driverOf(ctx.user.id);
     const editor = await driverOf(m.editor.id);
     await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
@@ -310,7 +313,7 @@ describe('per-driver figures', () => {
       [editor]: {
         distance: { trips: 100, estimated: 0, total: 100 },
         share: 0.3333,
-        fuelBought: 37.04,
+        fuelBought: 37.03,
         fuelUsed: 13.68,
         runningCostsPaid: 15,
       },
@@ -409,7 +412,7 @@ describe('per-driver figures', () => {
     expect(data.drivers.map((d) => d.driverId)).toEqual(listed.data.map((d) => d.id));
   });
 
-  test('costs are summed per payer in one statement, scaled by the currency it is given', async () => {
+  test("costs are summed per payer in one statement, with the owner's currency read alongside", async () => {
     for (const [i, day] of ['05', '06', '07'].entries()) {
       const res = await m.editor.request('POST', '/api/v1/expenses', {
         vehicleId: CAR,
@@ -422,21 +425,17 @@ describe('per-driver figures', () => {
       expect(res.status).toBe(201);
     }
     const { result, statements } = await countStatements(() =>
-      loadCarShareData(appContext().asyncDb, CAR, PERIOD_MS, 100)
+      loadCarShareData(appContext().asyncDb, { id: CAR, userId: ctx.user.id }, PERIOD_MS)
     );
     expect(statements).toBe(1);
     expect(result.scale).toBe(100);
     const mine = await driverOf(ctx.user.id);
     const editor = await driverOf(m.editor.id);
     expect(result.spending.map((s) => s.payer)).toEqual([editor, mine]);
-    expect(result.spending[0]).toEqual({
+    const bought = [...(result.spending[0]?.fuel ?? [])].sort((a, b) => a.bought - b.bought);
+    expect(bought.map((p) => p.volume)).toEqual([10, 2, 2, 2]);
+    expect(result.spending[0]).toMatchObject({
       payer: editor,
-      fuel: [
-        { pos: 1, volume: 10 },
-        { pos: 2, volume: 2 },
-        { pos: 3, volume: 2 },
-        { pos: 4, volume: 2 },
-      ],
       charge: [],
       groups: {
         running: { all: { cents: 5500, first: 1 }, visible: { cents: 5500, first: 1 } },
@@ -444,6 +443,15 @@ describe('per-driver figures', () => {
       },
     });
     expect(result.spending[1]?.groups.running.all).toEqual({ cents: 6000, first: 5 });
+    await ctx.sql.run("UPDATE user_preferences SET currency_unit = 'JPY' WHERE user_id = ?", [
+      ctx.user.id,
+    ]);
+    const yen = await loadCarShareData(
+      appContext().asyncDb,
+      { id: CAR, userId: ctx.user.id },
+      PERIOD_MS
+    );
+    expect(yen.scale).toBe(1);
   });
 
   test("money is scaled by the owner's currency from the permission check, for owner and member alike", async () => {
@@ -467,5 +475,52 @@ describe('per-driver figures', () => {
     expect((await ctx.authed('GET', backwards)).status).toBe(400);
     await ctx.authed('PUT', `/api/v1/vehicles/${CAR}/car-share`, { enabled: false });
     expect((await ctx.authed('GET', stats)).status).toBe(404);
+  });
+});
+
+describe('reads under the permission snapshot', () => {
+  const balances = `/api/v1/vehicles/${CAR}/drivers/balances?${PERIOD}`;
+
+  async function counted(request: RequestFn, path: string) {
+    const { result, statements } = await countStatements(async () => {
+      const res = await request('GET', path);
+      return { status: res.status, body: await res.text() };
+    });
+    return { ...result, statements };
+  }
+
+  test('without the car in the permission snapshot the figures are the same, in three statements', async () => {
+    for (const request of [ctx.authed, m.viewer.request]) {
+      const before = await Promise.all([stats, balances].map((path) => counted(request, path)));
+      const spies = [
+        spyOn(auth, 'preferencesAtCheck').mockReturnValue(undefined),
+        spyOn(grants, 'carAtCheck').mockReturnValue(undefined),
+      ];
+      try {
+        for (const [i, path] of [stats, balances].entries()) {
+          const after = await counted(request, path);
+          expect(after.status).toBe(200);
+          expect(after.body).toBe(before[i]?.body ?? '');
+          expect(after.statements).toBeLessThanOrEqual(3);
+        }
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    }
+  });
+
+  test('a currency change after the permission check is refused rather than misscaled', async () => {
+    await ctx.sql.run("UPDATE user_preferences SET currency_unit = 'BHD' WHERE user_id = ?", [
+      ctx.user.id,
+    ]);
+    const stale = spyOn(moneyScale, 'currencyAtCheck').mockReturnValue('USD');
+    try {
+      for (const path of [stats, balances]) {
+        expect((await ctx.authed('GET', path)).status).toBe(409);
+      }
+    } finally {
+      stale.mockRestore();
+    }
+    expect((await ctx.authed('GET', stats)).status).toBe(200);
   });
 });
