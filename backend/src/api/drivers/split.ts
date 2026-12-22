@@ -2,9 +2,9 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppDb } from '../../db/handle';
 import { vehicles } from '../../db/schema';
-import { isFinancialExpense } from '../../utils/vehicle-access';
 import {
   type CarShareData,
+  type CostGroup,
   DRIVER_OWNERSHIP_CATEGORIES,
   DRIVER_RUNNING_CATEGORIES,
   driverStats,
@@ -13,9 +13,9 @@ import {
 export const GROUP_CATEGORIES = {
   running: DRIVER_RUNNING_CATEGORIES,
   ownership: DRIVER_OWNERSHIP_CATEGORIES,
-} as const;
+} as const satisfies Record<CostGroup, readonly string[]>;
 
-type Group = keyof typeof GROUP_CATEGORIES;
+type Group = CostGroup;
 
 const payer = z.strictObject({ kind: z.literal('payer') });
 const fixed = z
@@ -165,21 +165,18 @@ export function computeBalances(data: CarShareData, rules: SplitRules, options: 
     viewerUserId: '',
     everyone: true,
     includeCarCosts: false,
-    scale: 1,
   });
   const distance = new Map(stats.drivers.map((d) => [d.driverId, d.distance.total]));
-  const rows = data.spending.filter((row) => !options.hideFinancials || !isFinancialExpense(row));
+  const view = options.hideFinancials ? 'visible' : 'all';
   const owed = new Map<string, number>();
   const paid = new Map<string, number>();
   let unassigned = 0;
   let unpaid = 0;
   let total = 0;
   for (const group of Object.keys(GROUP_CATEGORIES) as Group[]) {
-    const categories: readonly string[] = GROUP_CATEGORIES[group];
-    const inGroup = rows.filter((r) => categories.includes(r.category));
-    const paidBy = new Map<string | null, number>();
-    for (const r of inGroup) paidBy.set(r.payer, (paidBy.get(r.payer) ?? 0) + r.cents);
-    const groupTotal = inGroup.reduce((sum, r) => sum + r.cents, 0);
+    const paying = data.spending.filter((s) => s.groups[group][view].rows > 0);
+    const paidBy = new Map(paying.map((s) => [s.payer, s.groups[group][view].cents]));
+    const groupTotal = [...paidBy.values()].reduce((sum, cents) => sum + cents, 0);
     const result = splitGroup(rules[group], {
       total: groupTotal,
       paidBy,

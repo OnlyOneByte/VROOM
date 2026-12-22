@@ -8,7 +8,6 @@ import { authorize, vehicleParam } from '../../permissions/authorize';
 import { carAtCheck, requestResolver } from '../../permissions/grants';
 import { zValidator } from '../../utils/validation';
 import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
-import { moneyScaleAtCheck } from '../settings/money-scale';
 import {
   applyBackfill,
   type BackfillRequest,
@@ -113,10 +112,9 @@ driverRoutes.get(
   async (c) => {
     const { vehicleId } = c.req.valid('param');
     const query = c.req.valid('query');
-    const car = await requireCarShare(c, vehicleId);
+    await requireCarShare(c, vehicleId);
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const scale = await moneyScaleAtCheck(c, car.userId, vehicleId);
     const data = await loadCarShareData(appContext().asyncDb, vehicleId, periodOf(query));
     return c.json({
       success: true,
@@ -125,7 +123,6 @@ driverRoutes.get(
         viewerUserId: c.get('user').id,
         everyone: resolver.can('vehicle.driver_stats.read', vehicle).allow,
         includeCarCosts: resolver.can('vehicle.expense.read', vehicle).allow,
-        scale,
       }),
     });
   }
@@ -187,7 +184,6 @@ driverRoutes.get(
     }
     const access = await vehicleAccess(c, vehicleId);
     const ownDriver = await callerDriverId(c, vehicleId);
-    const scale = await moneyScaleAtCheck(c, access.ownerId, vehicleId);
     const data = await loadCarShareData(appContext().asyncDb, vehicleId, periodOf(query));
     const result = computeBalances(data, parseRules(car.carShareRules), {
       hideFinancials: !seesFinancials(access),
@@ -197,7 +193,7 @@ driverRoutes.get(
       data: balancesView(result, {
         everyone: resolver.can('vehicle.driver_stats.read', vehicle).allow,
         ownDriver,
-        scale,
+        scale: data.scale,
       }),
     });
   }
