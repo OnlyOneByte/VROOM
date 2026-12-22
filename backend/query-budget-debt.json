@@ -25,7 +25,7 @@
       "postgres": 8
     },
     "GET /api/v1/calendar/feed/:file": {
-      "issue": "#3327",
+      "issue": "#3389",
       "postgres": 11
     },
     "GET /api/v1/reminders/notifications": {
