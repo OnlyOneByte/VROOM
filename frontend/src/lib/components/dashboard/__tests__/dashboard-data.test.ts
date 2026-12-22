@@ -437,10 +437,10 @@ describe('dashboard data', () => {
 
 		const items = attentionItems([], policies, () => undefined, String, afternoon);
 
-		expect(items.map(item => [item.title, item.status])).toEqual([
-			['Ended yesterday renewal', 'overdue'],
-			['Date only renewal', 'soon'],
-			['Ends today renewal', 'soon']
-		]);
+		expect(Object.fromEntries(items.map(item => [item.id, item.status]))).toEqual({
+			'policy-Ended yesterday': 'overdue',
+			'policy-Date only': 'soon',
+			'policy-Ends today': 'soon'
+		});
 	});
 });
