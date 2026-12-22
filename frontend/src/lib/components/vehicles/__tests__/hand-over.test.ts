@@ -51,6 +51,7 @@ const toastSuccess = vi.hoisted(() => vi.fn<(message: string) => void>());
 vi.mock('svelte-sonner', () => ({ toast: { success: toastSuccess, info: vi.fn() } }));
 
 import PeopleTab from '../PeopleTab.svelte';
+import TransferNotices from '../TransferNotices.svelte';
 
 const RULES: HandOverRules = {
 	photosNotCopied: 'keep',
@@ -349,9 +350,57 @@ describe('receiving a car', () => {
 		expect(screen.queryByTestId('transfer-incoming')).toBeNull();
 	});
 
-	test('a failed load offers a retry', async () => {
+	test('a failed load offers a retry that loads the offers again', async () => {
 		transfers.list.mockRejectedValueOnce(new Error('offline'));
+		transfers.list.mockResolvedValue(overview({ offers: [incoming] }));
 		mount({ level: 'editor', sharedBy: 'Alex', shareId: 'share-me' });
-		expect(await screen.findByText("Couldn't load ownership offers")).toBeInTheDocument();
+		const title = await screen.findByText("Couldn't load ownership offers");
+		const card = title.closest<HTMLElement>('[data-slot="load-error-card"]')!;
+
+		await fireEvent.click(within(card).getByRole('button', { name: /Retry/ }));
+		expect(await screen.findByTestId('transfer-incoming')).toBeInTheDocument();
+		expect(screen.queryByText("Couldn't load ownership offers")).toBeNull();
+	});
+});
+
+describe('two hand-overs at once', () => {
+	const incoming = offer({ direction: 'incoming', personName: 'Alex', toUserId: undefined });
+	const outgoing = offer({ id: 't2', vehicleId: 'v2', vehicleName: 'Weekend Car' });
+
+	test('each offer names its own car, and answering one leaves the other to answer', async () => {
+		let finishDecline = () => {};
+		transfers.decline.mockImplementation(
+			() => new Promise<void>(resolve => (finishDecline = resolve))
+		);
+		transfers.list.mockResolvedValue(overview({ offers: [incoming, outgoing] }));
+		render(TransferNotices);
+
+		const received = await screen.findByTestId('transfer-incoming');
+		const sent = screen.getByTestId('transfer-outgoing');
+		expect(received).toHaveTextContent('Alex wants to make you the owner of “Daily Driver”');
+		expect(received).not.toHaveTextContent('Weekend Car');
+		expect(sent).toHaveTextContent('Waiting for Sam to take over “Weekend Car”');
+		expect(sent).not.toHaveTextContent('Daily Driver');
+
+		await fireEvent.click(within(received).getByRole('button', { name: 'Decline “Daily Driver”' }));
+		const cancelSent = within(sent).getByRole('button', { name: 'Cancel offer for “Weekend Car”' });
+		expect(cancelSent).toHaveAttribute('aria-disabled', 'true');
+		await fireEvent.click(cancelSent);
+		expect(transfers.cancel).not.toHaveBeenCalled();
+		expect(transfers.decline).toHaveBeenCalledExactlyOnceWith('t1');
+
+		transfers.list.mockResolvedValue(overview({ offers: [outgoing] }));
+		finishDecline();
+		await waitFor(() => expect(screen.queryByTestId('transfer-incoming')).toBeNull());
+		const stillSent = screen.getByTestId('transfer-outgoing');
+		const cancel = within(stillSent).getByRole('button', {
+			name: 'Cancel offer for “Weekend Car”'
+		});
+		expect(cancel).not.toHaveAttribute('aria-disabled');
+
+		await fireEvent.click(cancel);
+		expect(transfers.cancel).toHaveBeenCalledExactlyOnceWith('t2');
+		await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Offer withdrawn'));
+		expect(toastSuccess).toHaveBeenCalledWith('Offer declined');
 	});
 });
