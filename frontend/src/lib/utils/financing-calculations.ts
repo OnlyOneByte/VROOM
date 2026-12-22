@@ -35,6 +35,49 @@ export interface ExtraPaymentImpact {
 }
 
 const DEV = import.meta.env.DEV;
+const MONTHS_PER_YEAR = 12;
+const WEEKS_PER_YEAR = 52;
+const DAYS_PER_WEEK = 7;
+
+type PaymentFrequency = VehicleFinancing['paymentFrequency'];
+
+const WEEKLY_PERIOD_DAYS: Partial<Record<PaymentFrequency, number>> = {
+	weekly: DAYS_PER_WEEK,
+	'bi-weekly': 2 * DAYS_PER_WEEK
+};
+
+function paymentsPerYear(frequency: PaymentFrequency): number {
+	const days = WEEKLY_PERIOD_DAYS[frequency];
+	return days ? (WEEKS_PER_YEAR * DAYS_PER_WEEK) / days : MONTHS_PER_YEAR;
+}
+
+function periodRate(financing: VehicleFinancing): number {
+	const annualRate = financing.apr && financing.apr > 0 ? financing.apr / 100 : 0;
+	const days = WEEKLY_PERIOD_DAYS[financing.paymentFrequency];
+	if (days && financing.interestMethod === 'daily_simple') {
+		return (annualRate * days) / DAYS_PER_YEAR;
+	}
+	return annualRate / paymentsPerYear(financing.paymentFrequency);
+}
+
+function paymentsInTerm(financing: VehicleFinancing): number {
+	return Math.max(
+		1,
+		Math.round(
+			(financing.termMonths * paymentsPerYear(financing.paymentFrequency)) / MONTHS_PER_YEAR
+		)
+	);
+}
+
+function periodsToMonths(periods: number, frequency: PaymentFrequency): number {
+	return Math.round((periods * MONTHS_PER_YEAR) / paymentsPerYear(frequency));
+}
+
+function periodicPayment(principal: number, rate: number, periods: number): number {
+	if (rate === 0) return principal / periods;
+	const factor = Math.pow(1 + rate, periods);
+	return (principal * rate * factor) / (factor - 1);
+}
 
 function calculateAmortizationScheduleImpl(
 	financing: VehicleFinancing,
@@ -71,8 +114,8 @@ function calculateAmortizationScheduleImpl(
 		}
 
 		const schedule: AmortizationEntry[] = [];
-		const monthlyRate = financing.apr / 100 / 12;
-		const totalPayments = financing.termMonths;
+		const rate = periodRate(financing);
+		const totalPayments = paymentsInTerm(financing);
 		let remainingBalance = financing.originalAmount;
 		const startDate = new Date(financing.startDate);
 
@@ -82,7 +125,7 @@ function calculateAmortizationScheduleImpl(
 		}
 
 		for (let i = 1; i <= totalPayments; i++) {
-			const interestAmount = remainingBalance * monthlyRate;
+			const interestAmount = remainingBalance * rate;
 			const principalAmount = Math.min(financing.paymentAmount - interestAmount, remainingBalance);
 
 			if (principalAmount <= 0) {
@@ -304,12 +347,13 @@ export function calculatePayoffDate(
 			if (last) return last;
 		}
 
-		const monthlyRate = financing.apr / 100 / 12;
+		const rate = periodRate(financing);
+		const maxPayments = paymentsInTerm(financing) * 2;
 		let balance = remainingBalance(financing);
 		let paymentsRemaining = 0;
 
-		while (balance > 0 && paymentsRemaining < financing.termMonths * 2) {
-			const interestAmount = balance * monthlyRate;
+		while (balance > 0 && paymentsRemaining < maxPayments) {
+			const interestAmount = balance * rate;
 			const principalAmount = Math.min(financing.paymentAmount - interestAmount, balance);
 
 			if (principalAmount <= 0) {
@@ -332,21 +376,21 @@ export const calculateAmortizationSchedule = memoizeMulti(calculateAmortizationS
 
 function simulateAmortization(
 	balance: number,
-	monthlyRate: number,
+	rate: number,
 	paymentAmount: number,
-	maxMonths: number
-): { months: number; totalInterest: number } {
-	let months = 0;
+	maxPeriods: number
+): { periods: number; totalInterest: number } {
+	let periods = 0;
 	let totalInterest = 0;
-	while (balance > 0 && months < maxMonths) {
-		const interestAmount = balance * monthlyRate;
+	while (balance > 0 && periods < maxPeriods) {
+		const interestAmount = balance * rate;
 		const principalAmount = Math.min(paymentAmount - interestAmount, balance);
 		if (principalAmount <= 0) break;
 		balance -= principalAmount;
 		totalInterest += interestAmount;
-		months++;
+		periods++;
 	}
-	return { months, totalInterest };
+	return { periods, totalInterest };
 }
 
 function calculateExtraPaymentImpactImpl(
@@ -383,23 +427,26 @@ function calculateExtraPaymentImpactImpl(
 			};
 		}
 
-		const monthlyRate = financing.apr && financing.apr > 0 ? financing.apr / 100 / 12 : 0;
+		const rate = periodRate(financing);
 		const newPaymentAmount = financing.paymentAmount + extraPaymentAmount;
-		if (financing.interestMethod === 'daily_simple' && monthlyRate > 0) {
+		if (financing.interestMethod === 'daily_simple' && rate > 0) {
 			const daily = dailyExtraPaymentImpact(financing, newPaymentAmount, nextPayment, currency);
 			if (daily) return { extraPaymentAmount, ...daily, totalSavings: daily.interestSaved };
 		}
 		const balance = remainingBalance(financing);
-		const maxMonths = financing.termMonths * 2;
+		const maxPeriods = paymentsInTerm(financing) * 2;
 
-		const original = simulateAmortization(balance, monthlyRate, financing.paymentAmount, maxMonths);
-		const accelerated = simulateAmortization(balance, monthlyRate, newPaymentAmount, maxMonths);
+		const original = simulateAmortization(balance, rate, financing.paymentAmount, maxPeriods);
+		const accelerated = simulateAmortization(balance, rate, newPaymentAmount, maxPeriods);
 
-		const monthsSaved = Math.max(0, original.months - accelerated.months);
+		const monthsSaved = Math.max(
+			0,
+			periodsToMonths(original.periods - accelerated.periods, financing.paymentFrequency)
+		);
 		const interestSaved = Math.max(0, original.totalInterest - accelerated.totalInterest);
 		const newPayoffDate = dueDateOfLastRemainingPayment(
 			financing,
-			Math.max(1, accelerated.months),
+			Math.max(1, accelerated.periods),
 			nextPayment
 		);
 
@@ -490,6 +537,15 @@ export function calculateMinimumPayment(
 		return null;
 	}
 
+	if (WEEKLY_PERIOD_DAYS[financing.paymentFrequency]) {
+		const payment = periodicPayment(
+			financing.originalAmount,
+			periodRate(financing),
+			paymentsInTerm(financing)
+		);
+		return fromMinor(toMinor(payment, currency), currency);
+	}
+
 	return loanPayment({
 		principal: financing.originalAmount,
 		apr: financing.apr,
@@ -542,7 +598,6 @@ export interface LoanTimeline {
 }
 
 const MAX_PROJECTED_PAYMENTS = 1200;
-const MONTHS_PER_YEAR = 12;
 
 function sumMinor(
 	rows: LoanTimelineRow[],

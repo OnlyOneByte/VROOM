@@ -23,6 +23,7 @@
 		computePlannerState,
 		canSave as canSaveCheck,
 		buildSummary,
+		paymentPeriod,
 		type PlannerState
 	} from '#lib/utils/payment-planner.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -54,6 +55,7 @@
 	}: Props = $props();
 
 	const currencySymbol = $derived(getCurrencySymbol(currency));
+	const periodName = $derived(paymentPeriod(financing.paymentFrequency).name);
 
 	async function handleSave() {
 		isSaving = true;
@@ -149,13 +151,13 @@
 				Payment planner
 			</Dialog.Title>
 			<Dialog.Description>
-				Adjust your monthly payment and see the impact on your loan.
+				Adjust your {periodName.toLowerCase()} payment and see the impact on your loan.
 			</Dialog.Description>
 		</Dialog.Header>
 
 		<div class="space-y-4 py-2">
 			<div class="space-y-2">
-				<Label for="payment-input">Monthly payment ({currencySymbol})</Label>
+				<Label for="payment-input">{periodName} payment ({currencySymbol})</Label>
 				<Input
 					id="payment-input"
 					type="number"
@@ -250,7 +252,15 @@
 				{@const impact = plannerState.primaryImpact}
 				{@const delta = plannerState.state === 'with-delta' ? plannerState.secondaryDelta : null}
 				<div class="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
-					{buildSummary(debouncedInput, savedAmount, minimumPayment ?? 0, impact, delta, currency)}
+					{buildSummary(
+						debouncedInput,
+						savedAmount,
+						minimumPayment ?? 0,
+						impact,
+						delta,
+						currency,
+						financing.paymentFrequency
+					)}
 				</div>
 			{/if}
 

@@ -8,6 +8,22 @@ import { formatCurrency, minorUnitScale } from '#lib/utils/formatters.ts';
 
 const TWO_DECIMAL_SCALE = 100;
 
+interface PaymentPeriod {
+	name: string;
+	suffix: string;
+}
+
+const PAYMENT_PERIODS: Record<VehicleFinancing['paymentFrequency'], PaymentPeriod> = {
+	monthly: { name: 'Monthly', suffix: '/mo' },
+	'bi-weekly': { name: 'Bi-weekly', suffix: ' every two weeks' },
+	weekly: { name: 'Weekly', suffix: '/wk' },
+	custom: { name: 'Monthly', suffix: '/mo' }
+};
+
+export function paymentPeriod(frequency: VehicleFinancing['paymentFrequency']): PaymentPeriod {
+	return PAYMENT_PERIODS[frequency] ?? PAYMENT_PERIODS.monthly;
+}
+
 function tolerance(currency: string | undefined): number {
 	return 1 / Math.max(TWO_DECIMAL_SCALE, minorUnitScale(currency));
 }
@@ -94,23 +110,25 @@ export function buildSummary(
 	minimumPayment: number,
 	primaryImpact: ExtraPaymentImpact,
 	secondaryDelta: SecondaryDelta | null,
-	currency?: string
+	currency?: string,
+	frequency: VehicleFinancing['paymentFrequency'] = 'monthly'
 ): string {
 	const money = (amount: number) => formatCurrency(amount, currency);
+	const { suffix } = paymentPeriod(frequency);
 	if (inputAmount <= minimumPayment + tolerance(currency)) {
 		return 'This is the minimum payment. No extra savings.';
 	}
 
 	if (!secondaryDelta) {
-		return `Your current payment of ${money(inputAmount)}/mo saves ${formatMonths(primaryImpact.monthsSaved)} and ${money(primaryImpact.interestSaved)} vs the minimum.`;
+		return `Your current payment of ${money(inputAmount)}${suffix} saves ${formatMonths(primaryImpact.monthsSaved)} and ${money(primaryImpact.interestSaved)} vs the minimum.`;
 	}
 
-	const base = `Paying ${money(inputAmount)}/mo saves ${formatMonths(primaryImpact.monthsSaved)} and ${money(primaryImpact.interestSaved)} vs minimum.`;
+	const base = `Paying ${money(inputAmount)}${suffix} saves ${formatMonths(primaryImpact.monthsSaved)} and ${money(primaryImpact.interestSaved)} vs minimum.`;
 	const moreOrLess = secondaryDelta.direction === 'better' ? 'more' : 'less';
 	const deltaMonths = Math.abs(secondaryDelta.monthsDelta);
 	const deltaInterest = Math.abs(secondaryDelta.interestDelta);
 
-	return `${base} That's ${formatMonths(deltaMonths)} and ${money(deltaInterest)} ${moreOrLess} than your current ${money(savedAmount)}/mo.`;
+	return `${base} That's ${formatMonths(deltaMonths)} and ${money(deltaInterest)} ${moreOrLess} than your current ${money(savedAmount)}${suffix}.`;
 }
 
 export function canSave(
