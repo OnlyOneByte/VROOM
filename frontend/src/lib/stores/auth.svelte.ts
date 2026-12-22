@@ -75,11 +75,6 @@ function finishPendingSignOut(): Promise<boolean> {
 	return finishing;
 }
 
-function followQueueOwner(userId: string | null): void {
-	setOfflineQueueOwner(userId);
-	if (userId && browser) void import('#lib/utils/sync/expense-outbox.ts').catch(() => {});
-}
-
 if (browser) window.addEventListener('online', () => void finishPendingSignOut());
 
 function createAuthStore() {
@@ -104,7 +99,7 @@ function createAuthStore() {
 		error = null;
 		sessionUnverified = false;
 		rememberUser(nextUser);
-		followQueueOwner(nextUser.id);
+		setOfflineQueueOwner(nextUser.id);
 		setReadCacheOwner(nextUser.id);
 	}
 
@@ -117,7 +112,7 @@ function createAuthStore() {
 		token = null;
 		sessionUnverified = false;
 		rememberUser(null);
-		followQueueOwner(null);
+		setOfflineQueueOwner(null);
 		setReadCacheOwner(null);
 		forgetRecentlySynced();
 		forgetSeenExpenses();
@@ -192,7 +187,7 @@ function createAuthStore() {
 			if (!user) {
 				user = fromCache ? lastKnownUser() : null;
 				setReadCacheOwner(user?.id ?? null, false);
-				if (user) followQueueOwner(user.id);
+				if (user) setOfflineQueueOwner(user.id);
 				isAuthenticated = user !== null;
 				isLoading = user === null;
 			}
@@ -225,7 +220,7 @@ function createAuthStore() {
 				isLoading = false;
 				error = null;
 				sessionUnverified = true;
-				followQueueOwner(cached.id);
+				setOfflineQueueOwner(cached.id);
 				setReadCacheOwner(cached.id, false);
 			}
 		},

@@ -12,6 +12,7 @@ let follower: ((userId: string | null) => void) | null = null;
 export function setOfflineQueueOwner(userId: string | null): void {
 	owner = userId;
 	follower?.(userId);
+	if (userId && browser) void import('#lib/utils/sync/expense-outbox.ts').catch(() => {});
 }
 
 export function followOfflineQueueOwner(follow: (userId: string | null) => void): void {

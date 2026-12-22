@@ -29,7 +29,7 @@ import { browser } from '$app/env';
 import { clearSaveFailure } from './announce-failure';
 import { expenseDelivery, retryableExpenses, sendableChanges } from './expense-delivery';
 import { sendExpensesWith } from './expense-queue';
-import { fetchLastSyncTime } from './last-sync-time';
+import { fetchLastSyncTime } from './sync-loader';
 import { onAutoSyncRequest } from './auto-sync-request';
 import { outboxQueue } from './outbox-queues';
 import {
