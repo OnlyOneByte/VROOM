@@ -14,6 +14,7 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import { applyLanguage } from '#lib/utils/language.ts';
 
 import { runSignOutHooks } from '#lib/stores/sign-out-hooks.ts';
+import { provideSessionEnd } from '#lib/stores/session-end.ts';
 
 export { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 
@@ -74,6 +75,11 @@ function finishPendingSignOut(): Promise<boolean> {
 	return finishing;
 }
 
+function followQueueOwner(userId: string | null): void {
+	setOfflineQueueOwner(userId);
+	if (userId && browser) void import('#lib/utils/sync/expense-outbox.ts').catch(() => {});
+}
+
 if (browser) window.addEventListener('online', () => void finishPendingSignOut());
 
 function createAuthStore() {
@@ -98,7 +104,7 @@ function createAuthStore() {
 		error = null;
 		sessionUnverified = false;
 		rememberUser(nextUser);
-		setOfflineQueueOwner(nextUser.id);
+		followQueueOwner(nextUser.id);
 		setReadCacheOwner(nextUser.id);
 	}
 
@@ -111,7 +117,7 @@ function createAuthStore() {
 		token = null;
 		sessionUnverified = false;
 		rememberUser(null);
-		setOfflineQueueOwner(null);
+		followQueueOwner(null);
 		setReadCacheOwner(null);
 		forgetRecentlySynced();
 		forgetSeenExpenses();
@@ -186,7 +192,7 @@ function createAuthStore() {
 			if (!user) {
 				user = fromCache ? lastKnownUser() : null;
 				setReadCacheOwner(user?.id ?? null, false);
-				if (user) setOfflineQueueOwner(user.id);
+				if (user) followQueueOwner(user.id);
 				isAuthenticated = user !== null;
 				isLoading = user === null;
 			}
@@ -219,7 +225,7 @@ function createAuthStore() {
 				isLoading = false;
 				error = null;
 				sessionUnverified = true;
-				setOfflineQueueOwner(cached.id);
+				followQueueOwner(cached.id);
 				setReadCacheOwner(cached.id, false);
 			}
 		},
@@ -282,3 +288,5 @@ function createAuthStore() {
 }
 
 export const authStore = createAuthStore();
+
+provideSessionEnd(() => authStore.clearUser());
