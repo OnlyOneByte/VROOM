@@ -1,6 +1,7 @@
 import { m } from '#lib/paraglide/messages.js';
 import type { InsurancePolicy, ReminderWithVehicles } from '#lib/types/index.ts';
 import { formatNumber } from '#lib/utils/formatters.ts';
+import { getDaysRemaining, hasTermEnded } from '#lib/utils/insurance.ts';
 import { isReminderTimeDue, soonDistance } from '#lib/utils/reminder-helpers.ts';
 import { DAY_MS } from './period-data.ts';
 
@@ -11,6 +12,7 @@ export {
 	noPerDistanceReason,
 	periodStartSeconds,
 	combinePeriodSpend,
+	periodSpendIn,
 	type PeriodSpend
 } from './period-data.ts';
 
@@ -24,6 +26,7 @@ export interface VehicleRow {
 	detail: string;
 	spend: number;
 	runningPerDistance: number | null;
+	currency?: string;
 }
 
 export function percentChange(current: number, previous: number | null): number | null {
@@ -50,8 +53,7 @@ export function attentionItems(
 	distanceLabel: (vehicleId: string) => string = () => 'mi'
 ): AttentionItem[] {
 	const reminderHorizon = now + REMINDER_WINDOW_DAYS * DAY_MS;
-	const renewalHorizon = now + RENEWAL_WINDOW_DAYS * DAY_MS;
-	const lapsedSince = now - LAPSED_RENEWAL_DAYS * DAY_MS;
+	const today = new Date(now);
 	const items: AttentionItem[] = [];
 
 	for (const { reminder, vehicleIds, mileageDue, currentOdometer } of reminders) {
@@ -100,9 +102,15 @@ export function attentionItems(
 
 	for (const policy of policies) {
 		if (!policy.isActive || policy.terms.length === 0) continue;
-		const endAt = Math.max(...policy.terms.map(term => new Date(term.endDate).getTime()));
-		if (endAt > renewalHorizon || endAt < lapsedSince) continue;
-		const overdue = endAt <= now;
+		const lastTerm = policy.terms.reduce((latest, term) =>
+			getDaysRemaining(term.endDate, today) > getDaysRemaining(latest.endDate, today)
+				? term
+				: latest
+		);
+		const daysLeft = getDaysRemaining(lastTerm.endDate, today);
+		if (daysLeft > RENEWAL_WINDOW_DAYS || daysLeft < -LAPSED_RENEWAL_DAYS) continue;
+		const endAt = new Date(lastTerm.endDate).getTime();
+		const overdue = hasTermEnded(lastTerm, today);
 		items.push({
 			id: `policy-${policy.id}`,
 			title: m.dash_renewal({ company: policy.company }),
