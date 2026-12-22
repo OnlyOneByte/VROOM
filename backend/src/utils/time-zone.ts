@@ -7,6 +7,10 @@ export function isValidTimeZone(timeZone: string): boolean {
   }
 }
 
+export function storedTimeZone(timeZone: string | null | undefined): string | undefined {
+  return timeZone && isValidTimeZone(timeZone) ? timeZone : undefined;
+}
+
 const DAY_MS = 86_400_000;
 
 const zonedFormatters = new Map<string, Intl.DateTimeFormat>();
