@@ -9,6 +9,7 @@ import { isElectricFuelType } from '../db/types';
 import { createErrorResponse, NotFoundError, ValidationError } from '../errors';
 import { markSafeBeforeSession } from '../permissions/route-guard';
 import { schemaMessage, withMessageCodes } from './coded-messages';
+import { isValidTimeZone } from './time-zone';
 
 export const MAX_ODOMETER_READING = CONFIG.validation.vehicle.maxOdometerReading;
 export const ODOMETER_TOO_HIGH_MESSAGE = schemaMessage('ODOMETER_TOO_HIGH', {
@@ -125,6 +126,17 @@ export function validateFuelExpenseData(
     }
   }
 }
+
+const MAX_TIME_ZONE_LENGTH = 64;
+
+export const knownTimeZoneOrNone = z
+  .unknown()
+  .transform((value) =>
+    typeof value === 'string' && value.length <= MAX_TIME_ZONE_LENGTH && isValidTimeZone(value)
+      ? value
+      : undefined
+  )
+  .optional();
 
 export const DUPLICATE_VEHICLE_MESSAGE = 'Each vehicle can only appear once';
 
