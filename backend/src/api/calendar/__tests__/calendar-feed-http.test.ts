@@ -178,6 +178,20 @@ describe('the calendar feed link', () => {
     expect(status.data.feed).toBeNull();
   });
 
+  test('a fetch marks the link used; a disabled owner’s link is a 404 and stays unmarked', async () => {
+    const path = await createFeed();
+    const lastUsed = async () =>
+      (await db().select().from(calendarFeeds).where(eq(calendarFeeds.userId, ctx.user.id)))[0]
+        ?.lastUsedAt ?? null;
+    await db().update(users).set({ disabledAt: new Date() }).where(eq(users.id, ctx.user.id));
+    expect((await fetchFeed(path)).status).toBe(404);
+    expect(await lastUsed()).toBeNull();
+
+    await db().update(users).set({ disabledAt: null }).where(eq(users.id, ctx.user.id));
+    expect((await fetchFeed(path)).status).toBe(200);
+    expect(await lastUsed()).toBeInstanceOf(Date);
+  });
+
   test('a made-up, malformed or other-shaped token is a plain 404', async () => {
     await createFeed();
     for (const file of [
