@@ -20,6 +20,7 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   requestAs,
   SETUP_TIMEOUT_MS,
   socketFrom,
@@ -28,9 +29,13 @@ import {
 
 const db = () => appContext().asyncDb;
 
-const SEEDED_FEED: Record<'plain' | 'rich', string[]> = await Bun.file(
-  `${import.meta.dir}/seeded-feed.cases.json`
-).json();
+const BASELINE_ENGINE = ON_POSTGRES ? 'postgres' : 'sqlite';
+const CAPTURING_BASELINE = process.env.CAPTURE_FEED_BASELINE === '1';
+const baselineFile = (name: string) => `${import.meta.dir}/fixtures/seeded-feed.${name}`;
+const TIED_RENEWALS = [
+  'insurance-term-geico-20250502@vroom',
+  'insurance-term-state-farm-20250502@vroom',
+];
 const FROZEN_NOW = new Date('2025-03-01T09:00:00.000Z');
 const SHARED_DAY = new Date('2025-03-10T12:00:00.000Z');
 
@@ -403,7 +408,7 @@ async function rekeySeededTerm(company: string, id: string): Promise<void> {
   await db().delete(insuranceTerms).where(eq(insuranceTerms.id, old));
 }
 
-async function seedFixedGarage(): Promise<string> {
+async function seedFixedGarage(): Promise<void> {
   await seedGarage(ctx.user.id);
   const cars = await db().select().from(vehicles).where(eq(vehicles.userId, ctx.user.id));
   const daily = cars.find((v) => v.nickname === 'Daily Driver');
@@ -425,25 +430,74 @@ async function seedFixedGarage(): Promise<string> {
     .values({ reminderId: 'oil-change', vehicleId: daily?.id ?? '' });
   await rekeySeededTerm('State Farm', 'term-state-farm');
   await rekeySeededTerm('Geico', 'term-geico');
-  const [loan] = await db()
-    .select({ id: vehicleFinancing.id })
-    .from(vehicleFinancing)
+  await db()
+    .update(vehicleFinancing)
+    .set({ id: 'loan-daily-driver' })
     .where(eq(vehicleFinancing.vehicleId, daily?.id ?? ''));
-  return loan?.id ?? '';
 }
 
-const expectedFeed = (lines: string[], loanId: string) =>
-  `${lines.join('\r\n')}\r\n`.replaceAll('{{loan}}', loanId);
+const eventBlocks = (ics: string) => ics.match(/BEGIN:VEVENT\r\n[\s\S]*?END:VEVENT\r\n/g) ?? [];
+
+const uidOf = (block: string) => /UID:(.+)\r\n/.exec(block)?.[1] ?? '';
+
+function withTiesOrderedById(ics: string, tied: string[]): string {
+  const blocks = eventBlocks(ics);
+  const slots = blocks.flatMap((block, i) => (tied.includes(uidOf(block)) ? [i] : []));
+  const byId = slots.map((i) => blocks[i]).sort((a, b) => uidOf(a).localeCompare(uidOf(b)));
+  const reordered = blocks.map((block, i) => (slots.includes(i) ? byId[slots.indexOf(i)] : block));
+  const tail = ics.slice(ics.lastIndexOf('END:VEVENT\r\n') + 'END:VEVENT\r\n'.length);
+  return `${ics.slice(0, ics.indexOf('BEGIN:VEVENT'))}${reordered.join('')}${tail}`;
+}
+
+async function matchesCapturedBaseline(variant: 'plain' | 'rich', body: string): Promise<void> {
+  const file = baselineFile(`${BASELINE_ENGINE}.${variant}.ics`);
+  if (CAPTURING_BASELINE) {
+    await Bun.write(file, body);
+    return;
+  }
+  const baseline = await Bun.file(file).text();
+  const expected = withTiesOrderedById(baseline, TIED_RENEWALS);
+  expect(eventBlocks(expected).sort()).toEqual(eventBlocks(baseline).sort());
+  expect(dayUids(expected, '20250502')).toEqual(TIED_RENEWALS);
+  expect(body).toBe(expected);
+}
+
+async function recordBaselineSource(): Promise<void> {
+  if (!CAPTURING_BASELINE) return;
+  const git = (...args: string[]) =>
+    Bun.spawnSync(['git', ...args])
+      .stdout.toString()
+      .trim();
+  const source = {
+    commit: git('rev-parse', 'HEAD'),
+    branch: git('rev-parse', '--abbrev-ref', 'HEAD'),
+    engine: BASELINE_ENGINE,
+    now: FROZEN_NOW.toISOString(),
+    timeZone: process.env.TZ,
+  };
+  await Bun.write(
+    baselineFile(`${BASELINE_ENGINE}.source.json`),
+    `${JSON.stringify(source, null, 2)}\n`
+  );
+}
 
 const dayUids = (ics: string, day: string) =>
   [...ics.matchAll(/UID:(.+)\r\n/g)].map((m) => m[1]).filter((uid) => uid.includes(`-${day}@`));
 
 describe('with the clock frozen', () => {
-  beforeEach(() => setSystemTime(FROZEN_NOW));
-  afterEach(() => setSystemTime());
+  const hostZone = process.env.TZ;
+  beforeEach(() => {
+    process.env.TZ = 'UTC';
+    setSystemTime(FROZEN_NOW);
+  });
+  afterEach(() => {
+    setSystemTime();
+    if (hostZone === undefined) delete process.env.TZ;
+    else process.env.TZ = hostZone;
+  });
 
-  test('the seeded feed is byte-for-byte the expected calendar, renewals on one day ordered by id', async () => {
-    const loanId = await seedFixedGarage();
+  test('the seeded feed is the captured baseline byte for byte, same-day renewals ordered by id', async () => {
+    await seedFixedGarage();
     const created = await db()
       .select({ createdAt: insuranceTerms.createdAt })
       .from(insuranceTerms)
@@ -452,19 +506,15 @@ describe('with the clock frozen', () => {
       FROZEN_NOW.getTime(),
       FROZEN_NOW.getTime(),
     ]);
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-    const plain = await (await fetchFeed(await createFeed({ timeZone }))).text();
-    expect(plain).toBe(expectedFeed(SEEDED_FEED.plain, loanId));
-    expect(dayUids(plain, '20250502')).toEqual([
-      'insurance-term-geico-20250502@vroom',
-      'insurance-term-state-farm-20250502@vroom',
-    ]);
+    const plain = await (await fetchFeed(await createFeed({ timeZone: 'UTC' }))).text();
+    await matchesCapturedBaseline('plain', plain);
 
     const rich = await (
-      await fetchFeed(await createFeed({ timeZone, vehicleNames: true, amounts: true }))
+      await fetchFeed(await createFeed({ timeZone: 'UTC', vehicleNames: true, amounts: true }))
     ).text();
-    expect(rich).toBe(expectedFeed(SEEDED_FEED.rich, loanId));
+    await matchesCapturedBaseline('rich', rich);
+    await recordBaselineSource();
   });
 
   test('events on one day are ordered by when their record was created, then by its id', async () => {
