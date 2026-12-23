@@ -26,6 +26,8 @@
 		totalAmount: number;
 		splitMethod: SplitMethod;
 		allocations: Allocation[];
+		shares?: Array<{ vehicleId: string; amount: number }>;
+		totalLabel?: string;
 		onMethodChange?: (_method: SplitMethod) => void;
 		onAllocationsChange?: (_allocations: Allocation[]) => void;
 	}
@@ -35,6 +37,8 @@
 		totalAmount,
 		splitMethod,
 		allocations,
+		shares,
+		totalLabel,
 		onMethodChange,
 		onAllocationsChange
 	}: Props = $props();
@@ -48,6 +52,10 @@
 	}
 
 	let evenAmounts = $derived.by(() => {
+		const stored = new Map(shares?.map(share => [share.vehicleId, share.amount]));
+		if (vehicles.length > 0 && vehicles.every(v => stored.has(v.id))) {
+			return vehicles.map(v => ({ vehicleId: v.id, amount: stored.get(v.id) ?? 0 }));
+		}
 		const amounts = evenSplitAmounts(totalAmount, vehicles.length, currency);
 		return vehicles.map((v, i) => ({ vehicleId: v.id, amount: amounts[i] ?? 0 }));
 	});
@@ -158,7 +166,7 @@
 	</div>
 
 	<div class="flex items-center justify-between border-t border-border pt-2 text-sm">
-		<span class="font-medium text-foreground">{m.expf_split_total()}</span>
+		<span class="font-medium text-foreground">{totalLabel ?? m.expf_split_total()}</span>
 		{#if splitMethod === 'even'}
 			<span class="font-medium text-foreground">{formatCurrency(totalAmount, currency)}</span>
 		{:else if splitMethod === 'absolute'}

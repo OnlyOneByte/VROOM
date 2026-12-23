@@ -1,6 +1,6 @@
-import type { ClaimStatus, InsurancePolicy, InsuranceTerm } from '#lib/types/index.ts';
-import { dateOnlyToISO, fromMinor, toMinor } from '#lib/utils/formatters.ts';
-import { evenSplitAmounts } from '#lib/utils/split-allocations.ts';
+import type { ClaimStatus, InsurancePolicy, InsuranceTerm, SplitConfig } from '#lib/types/index.ts';
+import { dateOnlyToISO, fromMinor, toDateInputValue, toMinor } from '#lib/utils/formatters.ts';
+import { evenSplitAmounts, type SplitAllocationDraft } from '#lib/utils/split-allocations.ts';
 
 export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
 	filed: 'Filed',
@@ -10,7 +10,7 @@ export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function localDayNumber(date: Date): number {
 	return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
@@ -35,36 +35,101 @@ function utcDayClampedToMonth(year: number, month: number, day: number): number 
 	return Date.UTC(year, month, Math.min(day, daysInMonth));
 }
 
-export function termBillingMonths(startDate: Date, endDate: Date): number {
-	const startYear = startDate.getUTCFullYear();
-	const startMonth = startDate.getUTCMonth();
-	const endDay = Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate());
-	const wholeCalendarMonths =
-		(endDate.getUTCFullYear() - startYear) * 12 + (endDate.getUTCMonth() - startMonth);
+interface CalendarDay {
+	year: number;
+	month: number;
+	day: number;
+}
+
+function billingCalendarDay(date: Date | string): CalendarDay {
+	const typed = typeof date === 'string' ? DATE_ONLY.exec(date) : null;
+	if (typed) {
+		return { year: Number(typed[1]), month: Number(typed[2]) - 1, day: Number(typed[3]) };
+	}
+	const instant = typeof date === 'string' ? new Date(date) : date;
+	return {
+		year: instant.getUTCFullYear(),
+		month: instant.getUTCMonth(),
+		day: instant.getUTCDate()
+	};
+}
+
+export function termBillingMonths(startDate: Date | string, endDate: Date | string): number {
+	const start = billingCalendarDay(startDate);
+	const end = billingCalendarDay(endDate);
+	const endDay = Date.UTC(end.year, end.month, end.day);
+	const wholeCalendarMonths = (end.year - start.year) * 12 + (end.month - start.month);
 	const lastBillingDay = utcDayClampedToMonth(
-		startYear,
-		startMonth + wholeCalendarMonths,
-		startDate.getUTCDate()
+		start.year,
+		start.month + wholeCalendarMonths,
+		start.day
 	);
 	const months = wholeCalendarMonths + (lastBillingDay < endDay ? 1 : 0);
 	return Math.max(1, months);
 }
 
-export function effectiveTermCost(term: {
+export interface TermPricingDraft {
 	totalCost: string;
 	monthlyCost: string;
 	startDate: string;
 	endDate: string;
-}): number {
+}
+
+export function effectiveTermCost(term: TermPricingDraft): number {
 	const totalCost = enteredAmount(term.totalCost) ?? 0;
 	if (totalCost > 0) return totalCost;
 	const monthlyCost = enteredAmount(term.monthlyCost) ?? 0;
 	if (monthlyCost <= 0 || !term.startDate || !term.endDate) return 0;
-	const months = termBillingMonths(
-		new Date(dateOnlyToISO(term.startDate)),
-		new Date(dateOnlyToISO(term.endDate))
+	return fromMinor(toMinor(monthlyCost) * termBillingMonths(term.startDate, term.endDate));
+}
+
+export function keepsSavedPricing(draft: TermPricingDraft, saved: InsuranceTerm): boolean {
+	return (
+		(enteredAmount(draft.totalCost) ?? 0) === (saved.totalCost ?? 0) &&
+		(enteredAmount(draft.monthlyCost) ?? null) === (saved.monthlyCost ?? null) &&
+		draft.startDate === toDateInputValue(saved.startDate) &&
+		draft.endDate === toDateInputValue(saved.endDate)
 	);
-	return fromMinor(toMinor(monthlyCost) * months);
+}
+
+export function keepsSavedPremium(draft: TermPricingDraft, saved?: InsuranceTerm): boolean {
+	return !!saved && (saved.premiumShares?.length ?? 0) > 0 && keepsSavedPricing(draft, saved);
+}
+
+export function draftTermPremium(draft: TermPricingDraft, saved?: InsuranceTerm): number {
+	if (!keepsSavedPremium(draft, saved)) return effectiveTermCost(draft);
+	const shares = saved?.premiumShares ?? [];
+	return fromMinor(shares.reduce((sum, share) => sum + toMinor(share.amount), 0));
+}
+
+export function changedTermDate(typed: string, savedDate?: string): string | undefined {
+	const unchanged = savedDate !== undefined && toDateInputValue(savedDate) === typed;
+	return unchanged ? undefined : dateOnlyToISO(typed);
+}
+
+export function termFieldChanges(
+	next: Record<string, unknown>,
+	saved: InsuranceTerm
+): Record<string, unknown> {
+	const stored = new Map<string, unknown>(Object.entries(saved));
+	return Object.fromEntries(
+		Object.entries(next).filter(([key, value]) => value !== (stored.get(key) ?? null))
+	);
+}
+
+export function savedSplitDraft(
+	split: SplitConfig,
+	shares: InsuranceTerm['premiumShares']
+): SplitAllocationDraft[] {
+	if (split.method === 'even') return [];
+	if (split.method === 'percentage') return split.allocations.map(a => ({ ...a }));
+	const stored = new Map(shares?.map(share => [share.vehicleId, share.amount]));
+	return split.allocations.map(a => ({ ...a, amount: stored.get(a.vehicleId) ?? a.amount }));
+}
+
+export function coverageChanged(selectedIds: string[], savedIds: string[]): boolean {
+	const saved = new Set(savedIds);
+	return selectedIds.length !== saved.size || selectedIds.some(id => !saved.has(id));
 }
 
 export function termFigures(
