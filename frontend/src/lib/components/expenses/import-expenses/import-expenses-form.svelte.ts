@@ -380,8 +380,6 @@ export class ImportExpensesForm {
 		if (!mapping || !defaults?.dateFormat || mapping.source !== this.detectedPreset?.id) {
 			return mapping;
 		}
-		const leftOpen = (defaults as PresetDefaults).unresolved?.includes('dateFormat') ?? false;
-		const picked = leftOpen || this.manualDateFormat !== defaults.dateFormat;
-		return picked ? { ...mapping, dateFormatPicked: true } : mapping;
+		return { ...mapping, dateFormatPicked: true };
 	}
 }

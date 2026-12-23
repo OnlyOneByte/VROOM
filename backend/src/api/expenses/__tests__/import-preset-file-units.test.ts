@@ -502,7 +502,16 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
     `Date,${odometer},Total price,${volume},Type of fuel\n25/03/2026,100,40,10,Gas`;
 
   test('every imperial gallon spelling is read the same way with or without brackets', () => {
-    for (const label of ['Imp. gal', 'Imp gal', 'imp', 'Imperial gallons', 'UK gal', 'gal UK']) {
+    for (const label of [
+      'Imp. gal',
+      'Imp gal',
+      'imp',
+      'Imperial gallons',
+      'UK gal',
+      'gal UK',
+      'U.K. gal',
+      'U.K. gallons',
+    ]) {
       for (const volume of [`Volume (${label})`, `Volume ${label}`]) {
         const csv = drivvo('Odometer km', volume);
         expect(detected('drivvo', csv), volume).toEqual({
@@ -524,6 +533,9 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
       ['Odometer km/mi', 'Volume L / UK gal'],
       ['Odometer (mi or km)', 'Volume (US gal or UK gal)'],
       ['Odometer (km)', 'Volume (L/gal)'],
+      ['Odometer (km)', 'Volume (UK/US gallons)'],
+      ['Odometer (km)', 'Volume UK/US gallons'],
+      ['Odometer (km)', 'Volume (U.S./U.K. gal)'],
     ] as const) {
       const csv = drivvo(odometer, volume);
       const choices = detected('drivvo', csv);
@@ -531,6 +543,30 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
       if (odometer !== 'Odometer (km)') expect(choices?.unresolved).toContain('distanceUnit');
       const cells = nativeCells('drivvo', csv, { dateFormat: 'dmy' })[0];
       expect(cells, `${odometer} ${volume}`).toMatchObject({ mileage: '100', volume: '10' });
+    }
+  });
+
+  test('a label naming both gallon standards imports the one the person picks', () => {
+    const csv = drivvo('Odometer (km)', 'Volume (UK/US gallons)');
+    const [row] = importRows(
+      'drivvo',
+      csv,
+      { dateFormat: 'dmy', volumeUnit: VolumeUnit.GALLONS_UK },
+      METRIC_CAR
+    );
+    expect(row?.status, row?.message).toBe('ready');
+    expect(row?.expense?.volume).toBeCloseTo(45.461, 3);
+  });
+
+  test('a dotted US gallon abbreviation is read with or without brackets', () => {
+    for (const volume of ['Volume (U.S. gal)', 'Volume U.S. gal']) {
+      const csv = drivvo('Odometer km', volume);
+      expect(detected('drivvo', csv), volume).toMatchObject({
+        volumeUnit: VolumeUnit.GALLONS_US,
+        unresolved: [],
+      });
+      const [row] = importRows('drivvo', csv, picks(detected('drivvo', csv)), METRIC_CAR);
+      expect(row?.expense?.volume, volume).toBeCloseTo(37.854, 3);
     }
   });
 

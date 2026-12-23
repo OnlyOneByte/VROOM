@@ -16,7 +16,7 @@ interface UnitTerm<U> {
   fuelio?: FuelioCue;
 }
 
-type VolumeTerm = UnitTerm<VolumeUnit> & { sure: boolean };
+type VolumeTerm = UnitTerm<VolumeUnit> & { sure: boolean; qualifier?: true };
 
 const DISTANCE_TERMS: UnitTerm<DistanceUnit>[] = [
   { unit: DistanceUnit.MILES, word: 'mi', fuelio: 'word' },
@@ -48,6 +48,8 @@ const VOLUME_TERMS: VolumeTerm[] = [
   { ...UK, word: 'gallon uk' },
   { ...UK, word: 'gallons uk' },
   { ...UK, word: 'gal uk' },
+  { ...US, word: 'us', qualifier: true },
+  { ...UK, word: 'uk', qualifier: true },
   { ...ANY_GALLON, word: 'gallon', endings: ['', 's'], fuelio: 'part' },
   { ...ANY_GALLON, word: 'gal', endings: ['', 's'] },
   { ...LITRES, word: 'litre', endings: ['', 's'], fuelio: 'part' },
@@ -83,8 +85,10 @@ export interface UnitLabel<U> {
   wholeLabel: boolean;
 }
 
+const DOTTED_ABBREVIATION = /(?<![a-z])([a-z])\.([a-z])\.?(?![a-z])/gi;
+
 function termsNamedIn<T extends UnitTerm<unknown>>(terms: T[], label: string) {
-  let rest = label;
+  let rest = label.replace(DOTTED_ABBREVIATION, '$1$2');
   const named: T[] = [];
   for (const term of terms) {
     const left = rest.replace(everyTokenPattern(term), ' ');
@@ -111,13 +115,14 @@ function soleVolume(named: VolumeTerm[]): VolumeLabel | null {
 }
 
 export function readVolumeLabel(label: string): UnitLabel<VolumeUnit> {
-  const { named, wholeLabel } = termsNamedIn(VOLUME_TERMS, label);
+  const found = termsNamedIn(VOLUME_TERMS, label);
+  const named = found.named.some((term) => !term.qualifier) ? found.named : [];
   const volume = soleVolume(named);
   return {
     unit: volume?.unit ?? null,
     sure: volume?.sure ?? false,
     names: named.length > 0,
-    wholeLabel,
+    wholeLabel: found.wholeLabel && named.length > 0,
   };
 }
 

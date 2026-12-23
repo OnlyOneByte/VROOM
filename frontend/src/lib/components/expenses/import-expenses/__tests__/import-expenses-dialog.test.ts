@@ -332,14 +332,13 @@ describe('ImportExpensesDialog', () => {
 			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
 				FUEL_CSV,
 				true,
-				expect.objectContaining({ source: 'fuelly', dateFormat: 'iso' })
+				expect.objectContaining({ source: 'fuelly', dateFormat: 'iso', dateFormatPicked: true })
 			)
 		);
-		expect(mocks.importExpensesCsv.mock.lastCall?.[2]).not.toHaveProperty('dateFormatPicked');
 		expect(screen.getByLabelText('Date format')).toHaveTextContent('ISO (YYYY-MM-DD)');
 	});
 
-	test('a detected date format accepted unchanged sends the request an older dialog sent', async () => {
+	test('a detected ISO format accepted unchanged is sent as the shown format, like a picked one', async () => {
 		mocks.detectImportSource.mockResolvedValue({
 			...FUELLY,
 			defaults: { dateFormat: 'iso', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
@@ -361,13 +360,14 @@ describe('ImportExpensesDialog', () => {
 			dateFormat: 'iso',
 			distanceUnit: 'miles',
 			volumeUnit: 'gallons_us',
-			categoryMap: {}
+			categoryMap: {},
+			dateFormatPicked: true
 		};
 		expect(mocks.importExpensesCsv).toHaveBeenNthCalledWith(1, FUEL_CSV, true, sent);
 		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(FUEL_CSV, false, sent);
 	});
 
-	test('a detected day-month order accepted unchanged is sent without the picked flag', async () => {
+	test('a detected day-month order accepted unchanged is sent as the shown format', async () => {
 		mocks.detectImportSource.mockResolvedValue({
 			...FUELLY,
 			defaults: { dateFormat: 'dmy', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
@@ -380,10 +380,9 @@ describe('ImportExpensesDialog', () => {
 			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
 				FUEL_CSV,
 				true,
-				expect.objectContaining({ source: 'fuelly', dateFormat: 'dmy' })
+				expect.objectContaining({ source: 'fuelly', dateFormat: 'dmy', dateFormatPicked: true })
 			)
 		);
-		expect(mocks.importExpensesCsv.mock.lastCall?.[2]).not.toHaveProperty('dateFormatPicked');
 	});
 
 	test('choices the file leaves open block the preview and Import until each one is picked', async () => {

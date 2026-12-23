@@ -9,7 +9,7 @@ import {
 import { seedVehicle } from '../../../test-helpers/seed';
 import { DistanceUnit, VolumeUnit } from '../../../types';
 import { buildImportPlan } from '../import-csv';
-import type { ColumnMapping, TargetUnits } from '../import-mapping';
+import { applyMapping, type ColumnMapping, type TargetUnits } from '../import-mapping';
 import { findImportFormat } from '../import-mapping-presets';
 import { devPresetNativeCsv } from './reference/dev-preset-matcher';
 
@@ -146,8 +146,21 @@ const ISO_FILES = [
   },
 ];
 
-function dialogRequest(source: string, targetVehicle: string, units: TargetUnits): ColumnMapping {
-  return { source, columns: {}, targetVehicle, dateFormat: 'iso', ...units, categoryMap: {} };
+function dialogRequest(
+  source: string,
+  targetVehicle: string,
+  units: TargetUnits,
+  dateFormat: ColumnMapping['dateFormat'] = 'iso'
+): ColumnMapping {
+  return {
+    source,
+    columns: {},
+    targetVehicle,
+    dateFormat,
+    dateFormatPicked: true,
+    ...units,
+    categoryMap: {},
+  };
 }
 
 async function seedUsCar(): Promise<string> {
@@ -190,7 +203,7 @@ async function importThrough(csv: string, mapping: ColumnMapping) {
 
 describe('a detected ISO file accepted unchanged in the dialog', () => {
   for (const { source, units, csv } of ISO_FILES) {
-    test(`${source}: is detected as ISO, so the dialog sends its unchanged request`, () => {
+    test(`${source}: is detected as ISO with nothing left to pick`, () => {
       const format = findImportFormat(source);
       const choices = format?.defaults?.(csv);
       expect(choices?.dateFormat).toBe('iso');
@@ -230,4 +243,145 @@ describe('a detected ISO file accepted unchanged in the dialog', () => {
       expect(await countExpenses()).toBe(2);
     });
   }
+});
+
+const NORMALIZED_ISO_FILES = [
+  {
+    source: 'fuelly',
+    units: { distanceUnit: DistanceUnit.MILES, volumeUnit: VolumeUnit.GALLONS_US },
+    csv: [
+      'Date,Odometer (mi),Fill Amount (US gal),Price',
+      '2026-03-25 8:30,1000,10,40.00',
+      '2026/03/26,1100,10,40.00',
+    ].join('\n'),
+  },
+  {
+    source: 'drivvo',
+    units: { distanceUnit: DistanceUnit.MILES, volumeUnit: VolumeUnit.GALLONS_US },
+    csv: [
+      'Date,Odometer (mi),Total price,Volume (US gal),Type of fuel',
+      '2026-03-25 8:30,1000,40.00,10,Gas',
+      '2026/03/26,1100,40.00,10,Gas',
+    ].join('\n'),
+  },
+];
+
+describe('a year-first date only the ISO reader understands', () => {
+  for (const { source, units, csv } of NORMALIZED_ISO_FILES) {
+    test(`${source}: detected as ISO, imports from the request the dialog sends`, async () => {
+      const choices = findImportFormat(source)?.defaults?.(csv);
+      expect(choices).toEqual({ dateFormat: 'iso', ...units, unresolved: [] });
+      const car = await seedUsCar();
+
+      expect(await importThrough(csv, dialogRequest(source, car, units))).toMatchObject({
+        imported: 2,
+        duplicates: 0,
+      });
+      const native = findImportFormat(source)?.toNativeCsv(csv, {
+        mapping: dialogRequest(source, car, units),
+        targetUnitsFor: () => CAR_UNITS,
+        timeZone: TIME_ZONE,
+      });
+      const plan = buildImportPlan(
+        native?.csv ?? '',
+        await ownCars(),
+        native?.rowErrors,
+        TIME_ZONE
+      );
+      expect(plan.rows.map((row) => row.expense?.date.toISOString())).toEqual([
+        '2026-03-25T08:30:00.000Z',
+        '2026-03-26T12:00:00.000Z',
+      ]);
+      expect(await importThrough(csv, dialogRequest(source, car, units))).toMatchObject({
+        imported: 0,
+        duplicates: 2,
+      });
+    });
+  }
+});
+
+const MIXED_FILES = [
+  {
+    source: 'fuelly',
+    otherOrder: 'dmy' as const,
+    units: { distanceUnit: DistanceUnit.MILES, volumeUnit: VolumeUnit.GALLONS_US },
+    csv: [
+      'Date,Odometer,Fill Amount,Price',
+      '2026-03-25T08:00:00Z,1000,10,40.00',
+      '04/03/2026,1100,10,44.00',
+    ].join('\n'),
+  },
+  {
+    source: 'drivvo',
+    otherOrder: 'mdy' as const,
+    units: { distanceUnit: DistanceUnit.KILOMETERS, volumeUnit: VolumeUnit.LITERS },
+    csv: [
+      'Date,Odometer,Total price,Volume,Type of fuel',
+      '2026-03-25 00:30:00+02:00,1000,40.00,10,Gas',
+      '03/04/2026,1100,44.00,10,Gas',
+    ].join('\n'),
+  },
+];
+
+describe('a file imported on dev, re-imported with its date format picked', () => {
+  for (const { source, otherOrder, units, csv } of MIXED_FILES) {
+    for (const picked of ['iso', otherOrder] as const) {
+      test(`${source}: picking ${picked} does not import the row dev read as written again`, async () => {
+        const car = await seedUsCar();
+        const cars = await ownCars();
+        const legacy = { ...legacyRequest(source), targetVehicle: car };
+        const devNative = devPresetNativeCsv(csv, legacy, () => CAR_UNITS, TIME_ZONE);
+        const dev = buildImportPlan(
+          devNative.csv,
+          cars,
+          devNative.rowErrors,
+          TIME_ZONE,
+          100,
+          devNative.wallClockRows
+        );
+        expect(dev.rows.map((row) => row.status)).toEqual(['ready', 'ready']);
+        const choices = findImportFormat(source)?.defaults?.(csv);
+        expect(choices?.unresolved).toContain('dateFormat');
+        await saveDevRows(dev);
+
+        const result = await importThrough(csv, dialogRequest(source, car, units, picked));
+
+        expect(result.duplicates).toBe(1);
+        expect(result.imported).toBe(picked === 'iso' ? 0 : 1);
+        expect(await countExpenses()).toBe(picked === 'iso' ? 2 : 3);
+      });
+    }
+  }
+});
+
+describe('a manual ISO mapping imported on dev, replayed on this code', () => {
+  const csv = 'Date,Category,Amount\n2026-03-25 00:30:00+02:00,misc,40.00';
+
+  test('keeps the wall-clock reading and key dev gave a space-separated offset', async () => {
+    const car = await seedUsCar();
+    const cars = await ownCars();
+    const devNative = `date,vehicle,category,amount\n2026-03-25T00:30:00.000Z,${car},misc,40.00`;
+    const devWall = new Map([[0, Date.UTC(2026, 2, 25, 0, 30, 0)]]);
+    const dev = buildImportPlan(devNative, cars, new Map(), TIME_ZONE, 100, devWall);
+    expect(dev.rows.map((row) => row.status)).toEqual(['ready']);
+    await saveDevRows(dev);
+
+    const mapping: ColumnMapping = {
+      columns: { date: 'Date', category: 'Category', amount: 'Amount' },
+      targetVehicle: car,
+      dateFormat: 'iso',
+    };
+    const native = applyMapping(csv, mapping, () => CAR_UNITS, TIME_ZONE);
+    const next = buildImportPlan(
+      native.csv,
+      cars,
+      native.rowErrors,
+      TIME_ZONE,
+      100,
+      native.wallClockRows
+    );
+    expect(keysOf(next)).toEqual(keysOf(dev));
+    expect(await importThrough(csv, mapping)).toMatchObject({ imported: 0, duplicates: 1 });
+    expect(await countExpenses()).toBe(1);
+  });
 });

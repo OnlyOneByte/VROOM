@@ -363,6 +363,7 @@ function chosenMapping(preset: MappingPreset, mapping: ColumnMapping, text: stri
     ...base,
     columns: file.columns,
     dateFormat: chosenDateFormat(preset, mapping),
+    ...(!preset.dateParts && { presetDateFormat: preset.dateFormat }),
     distanceUnit:
       (preset.distanceUnit && mapping.distanceUnit) || file.distance || base.distanceUnit,
     volumeUnit: (preset.volumeUnit && mapping.volumeUnit) || file.volume?.unit || base.volumeUnit,
