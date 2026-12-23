@@ -532,6 +532,9 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
       ['Odometer (km/mi)', 'Volume (L / UK gal)'],
       ['Odometer km/mi', 'Volume L / UK gal'],
       ['Odometer (mi or km)', 'Volume (US gal or UK gal)'],
+      ['Odometer mi or km', 'Volume US gal or UK gal'],
+      ['Odometer (km)', 'Volume UK and US gallons'],
+      ['Odometer (km)', 'Volume (UK and US gallons)'],
       ['Odometer (km)', 'Volume (L/gal)'],
       ['Odometer (km)', 'Volume (UK/US gallons)'],
       ['Odometer (km)', 'Volume UK/US gallons'],
@@ -556,6 +559,38 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
     );
     expect(row?.status, row?.message).toBe('ready');
     expect(row?.expense?.volume).toBeCloseTo(45.461, 3);
+  });
+
+  test('a label naming two gallons with a joining word imports the pick, with or without brackets', () => {
+    for (const volume of [
+      'Volume (US gal or UK gal)',
+      'Volume US gal or UK gal',
+      'Volume (UK and US gallons)',
+      'Volume UK and US gallons',
+    ]) {
+      const csv = drivvo('Odometer (km)', volume);
+      expect(detected('drivvo', csv)?.unresolved, volume).toEqual(['volumeUnit']);
+      const [row] = importRows(
+        'drivvo',
+        csv,
+        { dateFormat: 'dmy', volumeUnit: VolumeUnit.GALLONS_UK },
+        METRIC_CAR
+      );
+      expect(row?.status, `${volume}: ${row?.message}`).toBe('ready');
+      expect(row?.expense?.volume).toBeCloseTo(45.461, 3);
+    }
+    for (const volume of ['Fill Amount (UK gal or US gal)', 'Fill Amount UK gal or US gal']) {
+      const csv = `Date,Odometer (mi),${volume},Price\n2026-03-25,1000,10,40.00`;
+      expect(detected('fuelly', csv)?.unresolved, volume).toEqual(['volumeUnit']);
+      const [row] = importRows('fuelly', csv, { volumeUnit: VolumeUnit.GALLONS_UK }, METRIC_CAR);
+      expect(row?.status, `${volume}: ${row?.message}`).toBe('ready');
+      expect(row?.expense?.volume).toBeCloseTo(45.461, 3);
+    }
+  });
+
+  test('a joining word beside a single unit is still not a unit label', () => {
+    const csv = drivvo('Odometer (km)', 'Volume or UK gal');
+    expect(nativeCells('drivvo', csv, { dateFormat: 'dmy' })[0]).toMatchObject({ volume: '' });
   });
 
   test('a dotted US gallon abbreviation is read with or without brackets', () => {
@@ -639,5 +674,46 @@ describe('an invalid calendar date in a timestamp', () => {
       '2026-03-24T22:30:00.000Z',
       '2026-03-24T22:30:00.000Z',
     ]);
+  });
+
+  test('an offset after a one-digit hour is kept, picked or imported as detected', () => {
+    const csv = [
+      'Date,Odometer (mi),Fill Amount (US gal),Price',
+      '2026-03-25 0:30:00+02:00,1000,10,40.00',
+      '2026-03-25 8:30:00+02:00,1100,10,40.00',
+      '2026-03-25T8:30-0500,1200,10,40.00',
+      '2026-03-25 8:30:00.250Z,1300,10,40.00',
+    ].join('\n');
+    const choices = detected('fuelly', csv);
+    expect(choices).toMatchObject({ dateFormat: 'iso', unresolved: [] });
+    const instants = [
+      '2026-03-24T22:30:00.000Z',
+      '2026-03-25T06:30:00.000Z',
+      '2026-03-25T13:30:00.000Z',
+      '2026-03-25T08:30:00.250Z',
+    ];
+    for (const request of [picks(choices), { ...picks(choices), dateFormatPicked: true }]) {
+      const rows = importRows('fuelly', csv, request);
+      expect(rows.map((r) => r.expense?.date.toISOString())).toEqual(instants);
+    }
+  });
+
+  test('an invalid offset after a space is no evidence for ISO and fails its row', () => {
+    const csv = [
+      'Date,Odometer (mi),Fill Amount (US gal),Price',
+      '2026-03-25 00:30:00+02:99,1000,10,40.00',
+      '2026-03-25 0:30:00+02:99,1100,10,40.00',
+      '2026-03-25 0:30:00+2,1200,10,40.00',
+      '2026-03-25 25:30:00+02:00,1300,10,40.00',
+    ].join('\n');
+    expect(detected('fuelly', csv)?.unresolved).toContain('dateFormat');
+    for (const request of [
+      {},
+      { dateFormat: 'iso' as const },
+      { dateFormat: 'iso' as const, dateFormatPicked: true },
+    ]) {
+      const rows = importRows('fuelly', csv, request);
+      expect(rows.map((r) => r.status)).toEqual(['error', 'error', 'error', 'error']);
+    }
   });
 });

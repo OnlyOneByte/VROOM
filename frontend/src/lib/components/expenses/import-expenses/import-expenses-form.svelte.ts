@@ -68,6 +68,7 @@ export class ImportExpensesForm {
 	manualDistanceUnit = $state<DistanceUnit>('miles');
 	manualVolumeUnit = $state<VolumeUnit>('gallons_us');
 	pendingChoices = $state<ImportChoiceField[]>([]);
+	dateFormatPicked = $state(false);
 
 	categoryRemap = $state<Record<string, ExpenseCategory>>({});
 	unmappedCategories = $state<string[]>([]);
@@ -129,6 +130,7 @@ export class ImportExpensesForm {
 		this.manualDistanceUnit = 'miles';
 		this.manualVolumeUnit = 'gallons_us';
 		this.pendingChoices = [];
+		this.dateFormatPicked = false;
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 	}
@@ -203,6 +205,7 @@ export class ImportExpensesForm {
 		this.manualDistanceUnit = 'miles';
 		this.manualVolumeUnit = 'gallons_us';
 		this.pendingChoices = [];
+		this.dateFormatPicked = false;
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 		this.fileHeaders = [];
@@ -301,6 +304,7 @@ export class ImportExpensesForm {
 
 	setManualDateFormat(format: ImportDateFormat) {
 		this.manualDateFormat = format;
+		this.dateFormatPicked = true;
 		this.#settle('dateFormat');
 		this.runPreview();
 	}
@@ -377,7 +381,8 @@ export class ImportExpensesForm {
 
 	#withDatePick(mapping: ImportColumnMapping | null): PresetImportMapping | null {
 		const defaults = this.detectedPreset?.defaults;
-		if (!mapping || !defaults?.dateFormat || mapping.source !== this.detectedPreset?.id) {
+		const presetMapping = mapping?.source === this.detectedPreset?.id;
+		if (!mapping || !defaults?.dateFormat || !presetMapping || !this.dateFormatPicked) {
 			return mapping;
 		}
 		return { ...mapping, dateFormatPicked: true };

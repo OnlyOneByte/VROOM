@@ -13,7 +13,8 @@ import {
   type DateParts,
   type ImportDateFormat,
   type NativeField,
-  readForeignDate,
+  type PresetDates,
+  readPresetDate,
   type TargetUnitsResolver,
 } from './import-mapping';
 import {
@@ -92,8 +93,8 @@ const PICKABLE_DATE_FORMATS: readonly ImportDateFormat[] = [...DAY_MONTH_ORDERS,
 
 function formatsReading(raw: string): ImportDateFormat[] {
   return PICKABLE_DATE_FORMATS.filter((format) => {
-    const read = readForeignDate(raw, format);
-    return read !== null && readsAsImportDate(read);
+    const read = readPresetDate(raw, format);
+    return read !== null && readsAsImportDate(read.date);
   });
 }
 
@@ -356,6 +357,13 @@ function chosenDateFormat(preset: MappingPreset, mapping: ColumnMapping): Import
   return pickable.includes(mapping.dateFormat) ? mapping.dateFormat : preset.dateFormat;
 }
 
+function presetDates(preset: MappingPreset, mapping: ColumnMapping): PresetDates {
+  const format = chosenDateFormat(preset, mapping);
+  if (mapping.dateFormatPicked) return { keyFormat: preset.dateFormat, readFormats: [format] };
+  const readsIso = mapping.dateFormat === 'iso' && format !== 'iso';
+  return { keyFormat: format, readFormats: readsIso ? [format, 'iso'] : [format] };
+}
+
 function chosenMapping(preset: MappingPreset, mapping: ColumnMapping, text: string): ColumnMapping {
   const base = presetToMapping(preset, mapping.targetVehicle);
   const file = fileColumnsOf(preset, text);
@@ -363,7 +371,7 @@ function chosenMapping(preset: MappingPreset, mapping: ColumnMapping, text: stri
     ...base,
     columns: file.columns,
     dateFormat: chosenDateFormat(preset, mapping),
-    ...(!preset.dateParts && { presetDateFormat: preset.dateFormat }),
+    ...(!preset.dateParts && { presetDates: presetDates(preset, mapping) }),
     distanceUnit:
       (preset.distanceUnit && mapping.distanceUnit) || file.distance || base.distanceUnit,
     volumeUnit: (preset.volumeUnit && mapping.volumeUnit) || file.volume?.unit || base.volumeUnit,

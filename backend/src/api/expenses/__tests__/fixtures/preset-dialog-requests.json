@@ -1,0 +1,217 @@
+[
+  {
+    "name": "fuelly-iso-accepted",
+    "label": "Fuelly",
+    "csv": "Date,Odometer,Fill Amount,Price\n2026-03-25,1000,10,40.00\n2026-04-02T08:00:00Z,1300,11,44.00",
+    "defaults": {
+      "dateFormat": "iso",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "unresolved": ["distanceUnit", "volumeUnit"]
+    },
+    "picks": [
+      ["Odometer unit", "Miles"],
+      ["Volume unit", "Gallons (US)"]
+    ],
+    "request": {
+      "source": "fuelly",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "iso",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "categoryMap": {}
+    }
+  },
+  {
+    "name": "drivvo-iso-accepted",
+    "label": "Drivvo",
+    "csv": "Date,Odometer,Total price,Volume,Type of fuel\n2026-03-25,100,40.00,10,Gas\n26/04/05,110,40.00,10,Gas\n2026-04-02 08:00:00+02:00,130,44.00,11,Gas",
+    "defaults": {
+      "dateFormat": "iso",
+      "distanceUnit": "kilometers",
+      "volumeUnit": "liters",
+      "unresolved": ["distanceUnit", "volumeUnit"]
+    },
+    "picks": [
+      ["Odometer unit", "Kilometers"],
+      ["Volume unit", "Liters"]
+    ],
+    "request": {
+      "source": "drivvo",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "iso",
+      "distanceUnit": "kilometers",
+      "volumeUnit": "liters",
+      "categoryMap": {}
+    }
+  },
+  {
+    "name": "fuelly-iso-labelled-accepted",
+    "label": "Fuelly",
+    "csv": "Date,Odometer (mi),Fill Amount (US gal),Price\n2026-03-25 8:30:00+02:00,1000,10,40.00\n2026-03-25 0:30:00+02:00,1100,10,40.00\n2026-03-26 8:30,1200,10,40.00\n2026/03/27,1300,10,40.00",
+    "defaults": {
+      "dateFormat": "iso",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "unresolved": []
+    },
+    "picks": [],
+    "request": {
+      "source": "fuelly",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "iso",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "categoryMap": {}
+    }
+  },
+  {
+    "name": "drivvo-iso-labelled-accepted",
+    "label": "Drivvo",
+    "csv": "Date,Odometer (mi),Total price,Volume (US gal),Type of fuel\n2026-03-25 8:30:00-05:00,1000,40.00,10,Gas\n2026-03-26 8:30,1100,40.00,10,Gas\n2026/03/27,1200,40.00,10,Gas",
+    "defaults": {
+      "dateFormat": "iso",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "unresolved": []
+    },
+    "picks": [],
+    "request": {
+      "source": "drivvo",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "iso",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "categoryMap": {}
+    }
+  },
+  {
+    "name": "fuelly-dmy-accepted",
+    "label": "Fuelly",
+    "csv": "Date,Odometer (mi),Fill Amount (US gal),Price\n25/03/2026,1000,10,40.00\n04/04/2026,1300,11,44.00",
+    "defaults": {
+      "dateFormat": "dmy",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "unresolved": []
+    },
+    "picks": [],
+    "request": {
+      "source": "fuelly",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "dmy",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "categoryMap": {}
+    }
+  },
+  {
+    "name": "fuelly-mixed-picked-iso",
+    "label": "Fuelly",
+    "csv": "Date,Odometer,Fill Amount,Price\n2026-03-25T08:00:00Z,1000,10,40.00\n04/03/2026,1100,10,44.00",
+    "defaults": {
+      "dateFormat": "mdy",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "unresolved": ["dateFormat", "distanceUnit", "volumeUnit"]
+    },
+    "picks": [
+      ["Date format", "ISO (YYYY-MM-DD)"],
+      ["Odometer unit", "Miles"],
+      ["Volume unit", "Gallons (US)"]
+    ],
+    "request": {
+      "source": "fuelly",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "iso",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "categoryMap": {},
+      "dateFormatPicked": true
+    }
+  },
+  {
+    "name": "fuelly-mixed-picked-dmy",
+    "label": "Fuelly",
+    "csv": "Date,Odometer,Fill Amount,Price\n2026-03-25T08:00:00Z,1000,10,40.00\n04/03/2026,1100,10,44.00",
+    "defaults": {
+      "dateFormat": "mdy",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "unresolved": ["dateFormat", "distanceUnit", "volumeUnit"]
+    },
+    "picks": [
+      ["Date format", "EU (DD/MM/YYYY)"],
+      ["Odometer unit", "Miles"],
+      ["Volume unit", "Gallons (US)"]
+    ],
+    "request": {
+      "source": "fuelly",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "dmy",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "categoryMap": {},
+      "dateFormatPicked": true
+    }
+  },
+  {
+    "name": "drivvo-mixed-picked-iso",
+    "label": "Drivvo",
+    "csv": "Date,Odometer,Total price,Volume,Type of fuel\n2026-03-25 00:30:00+02:00,1000,40.00,10,Gas\n03/04/2026,1100,44.00,10,Gas",
+    "defaults": {
+      "dateFormat": "dmy",
+      "distanceUnit": "kilometers",
+      "volumeUnit": "liters",
+      "unresolved": ["dateFormat", "distanceUnit", "volumeUnit"]
+    },
+    "picks": [
+      ["Date format", "ISO (YYYY-MM-DD)"],
+      ["Odometer unit", "Kilometers"],
+      ["Volume unit", "Liters"]
+    ],
+    "request": {
+      "source": "drivvo",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "iso",
+      "distanceUnit": "kilometers",
+      "volumeUnit": "liters",
+      "categoryMap": {},
+      "dateFormatPicked": true
+    }
+  },
+  {
+    "name": "drivvo-mixed-picked-mdy",
+    "label": "Drivvo",
+    "csv": "Date,Odometer,Total price,Volume,Type of fuel\n2026-03-25 00:30:00+02:00,1000,40.00,10,Gas\n03/04/2026,1100,44.00,10,Gas",
+    "defaults": {
+      "dateFormat": "dmy",
+      "distanceUnit": "kilometers",
+      "volumeUnit": "liters",
+      "unresolved": ["dateFormat", "distanceUnit", "volumeUnit"]
+    },
+    "picks": [
+      ["Date format", "US (MM/DD/YYYY)"],
+      ["Odometer unit", "Kilometers"],
+      ["Volume unit", "Liters"]
+    ],
+    "request": {
+      "source": "drivvo",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "mdy",
+      "distanceUnit": "kilometers",
+      "volumeUnit": "liters",
+      "categoryMap": {},
+      "dateFormatPicked": true
+    }
+  }
+]

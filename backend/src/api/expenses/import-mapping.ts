@@ -29,7 +29,7 @@ export interface ColumnMapping {
   targetVehicle?: string;
   dateFormat: ImportDateFormat;
   dateFormatPicked?: boolean;
-  presetDateFormat?: ImportDateFormat;
+  presetDates?: PresetDates;
   dateParts?: DateParts;
   joinTrailingCells?: boolean;
   nonFuelDescription?: string;
@@ -38,6 +38,11 @@ export interface ColumnMapping {
   volumeUnit?: VolumeUnit;
   categoryMap?: Record<string, ExpenseCategory>;
   defaultCategory?: ExpenseCategory;
+}
+
+export interface PresetDates {
+  keyFormat: ImportDateFormat;
+  readFormats: readonly ImportDateFormat[];
 }
 
 export interface DateParts {
@@ -182,16 +187,29 @@ function epochToIso(n: number): string | null {
 
 const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}t.*(?:z|[+-]\d{2}:?\d{2})$/i;
 
-const ISO_INSTANT =
-  /^(\d{4})-(\d{2})-(\d{2})t(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:z|[+-]\d{2}:?\d{2})$/i;
-
 function readIsoInstant(s: string): string | null {
-  const match = ISO_INSTANT.exec(s);
-  if (!match) return null;
-  const [year, month, day, hh, mm, ss] = match.slice(1).map((n) => Number(n ?? 0));
-  if (!buildCalendarDate(year ?? 0, month ?? 0, day ?? 0)) return null;
-  if ((hh ?? 0) > 23 || (mm ?? 0) > 59 || (ss ?? 0) > 59) return null;
   const dt = new Date(s);
+  return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
+}
+
+const ZONE_SUFFIXED = /^\d{4}-\d{1,2}-\d{1,2}[t ].*(?:z|[+-][\d:]*)$/i;
+
+const ZONED_ISO =
+  /^(\d{4})-(\d{1,2})-(\d{1,2})[t ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(?:z|([+-])(\d{2})(?::?(\d{2}))?)$/i;
+
+function readZonedIso(s: string): string | null {
+  const match = ZONED_ISO.exec(s);
+  if (!match) return null;
+  const [, y, mo, d, hh, mm, ss, fraction, sign, offsetHh, offsetMm] = match;
+  const [year, month, day] = [Number(y), Number(mo), Number(d)];
+  const [hour, minute, second] = [Number(hh), Number(mm), Number(ss ?? 0)];
+  const [zoneHour, zoneMinute] = [Number(offsetHh ?? 0), Number(offsetMm ?? 0)];
+  if (!buildCalendarDate(year, month, day)) return null;
+  if (hour > 23 || minute > 59 || second > 59 || zoneHour > 23 || zoneMinute > 59) return null;
+  const ms = Number((fraction ?? '').slice(0, 3).padEnd(3, '0'));
+  const offsetMs = (sign === '-' ? -1 : 1) * (zoneHour * 60 + zoneMinute) * 60_000;
+  const instant = Date.UTC(year, month - 1, day, hour, minute, second, ms) - offsetMs;
+  const dt = new Date(instant);
   return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
 }
 
@@ -266,16 +284,39 @@ interface MappedDate {
   wallMs: number | undefined;
 }
 
+export function readPresetDate(
+  raw: string,
+  format: ImportDateFormat,
+  timeZone?: string
+): MappedDate | null {
+  const s = raw.trim();
+  if (format === 'iso' && ZONE_SUFFIXED.test(s)) {
+    const instant = readZonedIso(s);
+    return instant ? { date: instant, wallMs: undefined } : null;
+  }
+  const date = readForeignDate(s, format, timeZone);
+  return date ? { date, wallMs: foreignWallClockMs(s, format) } : null;
+}
+
+function mapPresetDate(raw: string, dates: PresetDates, timeZone: string | undefined): MappedDate {
+  const asWritten = raw.trim();
+  if (readsAsImportDate(asWritten)) {
+    return { date: asWritten, wallMs: foreignWallClockMs(asWritten, dates.keyFormat) };
+  }
+  for (const format of dates.readFormats) {
+    const read = readPresetDate(asWritten, format, timeZone);
+    if (read) return read;
+  }
+  return { date: asWritten, wallMs: undefined };
+}
+
 function mapDate(
   raw: string,
   format: ImportDateFormat,
-  presetFormat: ImportDateFormat | undefined,
+  presetDates: PresetDates | undefined,
   timeZone: string | undefined
 ): MappedDate {
-  const asWritten = raw.trim();
-  if (presetFormat && readsAsImportDate(asWritten)) {
-    return { date: asWritten, wallMs: foreignWallClockMs(raw, presetFormat) };
-  }
+  if (presetDates) return mapPresetDate(raw, presetDates, timeZone);
   return {
     date: normalizeForeignDate(raw, format, timeZone),
     wallMs: foreignWallClockMs(raw, format),
@@ -461,9 +502,9 @@ export function applyMapping(
   const rowErrors = new Map<number, string>();
   const wallClockRows = new Map<number, number>();
   const dateFormat = parts ? 'iso' : mapping.dateFormat;
-  const presetDateFormat = parts ? undefined : mapping.presetDateFormat;
+  const presetDates = parts ? undefined : mapping.presetDates;
   const outRows = records.map((rec, i) => {
-    const date = mapDate(readDate(rec), dateFormat, presetDateFormat, timeZone);
+    const date = mapDate(readDate(rec), dateFormat, presetDates, timeZone);
     if (date.wallMs !== undefined) wallClockRows.set(i, date.wallMs);
     const category = mapCategory(
       read(rec, 'category'),

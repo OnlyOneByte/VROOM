@@ -87,6 +87,8 @@ export interface UnitLabel<U> {
 
 const DOTTED_ABBREVIATION = /(?<![a-z])([a-z])\.([a-z])\.?(?![a-z])/gi;
 
+const UNIT_CONNECTOR = /(?<![a-z])(?:or|and)(?![a-z])/gi;
+
 function termsNamedIn<T extends UnitTerm<unknown>>(terms: T[], label: string) {
   let rest = label.replace(DOTTED_ABBREVIATION, '$1$2');
   const named: T[] = [];
@@ -95,7 +97,8 @@ function termsNamedIn<T extends UnitTerm<unknown>>(terms: T[], label: string) {
     if (left !== rest) named.push(term);
     rest = left;
   }
-  return { named, wholeLabel: named.length > 0 && !/[a-z]/i.test(rest) };
+  const leftover = named.length > 1 ? rest.replace(UNIT_CONNECTOR, ' ') : rest;
+  return { named, wholeLabel: named.length > 0 && !/[a-z]/i.test(leftover) };
 }
 
 export function readDistanceLabel(label: string): UnitLabel<DistanceUnit> {

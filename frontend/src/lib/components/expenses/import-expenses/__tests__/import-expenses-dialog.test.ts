@@ -1,9 +1,35 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 import type { ExpenseImportResult } from '#lib/services/expense-api.ts';
-import type { DetectedImportFormat } from '#lib/types/import-mapping.ts';
+import type {
+	DetectedImportFormat,
+	ImportColumnMapping,
+	ImportFormatChoices
+} from '#lib/types/import-mapping.ts';
 import ImportExpensesDialog from '../../ImportExpensesDialog.svelte';
+
+interface DialogCase {
+	name: string;
+	label: string;
+	csv: string;
+	defaults: ImportFormatChoices;
+	picks: [string, string][];
+	request: ImportColumnMapping & { source: string };
+}
+
+const DIALOG_CASES = JSON.parse(
+	readFileSync(
+		resolve(
+			dirname(fileURLToPath(import.meta.url)),
+			'../../../../../../../backend/src/api/expenses/__tests__/fixtures/preset-dialog-requests.json'
+		),
+		'utf8'
+	)
+) as DialogCase[];
 
 const mocks = vi.hoisted(() => ({
 	detectImportSource: vi.fn(),
@@ -338,36 +364,39 @@ describe('ImportExpensesDialog', () => {
 		expect(screen.getByLabelText('Date format')).toHaveTextContent('ISO (YYYY-MM-DD)');
 	});
 
-	test('a detected ISO format accepted unchanged is sent as the shown format, like a picked one', async () => {
-		mocks.detectImportSource.mockResolvedValue({
-			...FUELLY,
-			defaults: { dateFormat: 'iso', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+	for (const dialogCase of DIALOG_CASES) {
+		test(`${dialogCase.name}: the dialog sends the request the backend replay test imports`, async () => {
+			mocks.detectImportSource.mockResolvedValue({
+				id: dialogCase.request.source,
+				label: dialogCase.label,
+				defaults: dialogCase.defaults
+			});
+			const { onImported } = renderDialog();
+
+			await chooseFile(dialogCase.csv, 'export.csv');
+			await waitFor(() => expect(screen.getByLabelText('Date format')).toBeInTheDocument());
+			for (const [label, option] of dialogCase.picks) await pick(label, option);
+			await waitFor(() => expect(importButton()).toBeEnabled());
+
+			mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 2 }));
+			await fireEvent.click(importButton());
+			await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+
+			expect(mocks.importExpensesCsv).toHaveBeenNthCalledWith(
+				1,
+				dialogCase.csv,
+				true,
+				expect.anything()
+			);
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+				dialogCase.csv,
+				false,
+				dialogCase.request
+			);
 		});
-		const { onImported } = renderDialog();
+	}
 
-		await chooseFile(FUEL_CSV, 'fuel.csv');
-		await waitFor(() => expect(importButton()).toBeEnabled());
-		expect(screen.getByLabelText('Date format')).toHaveTextContent('ISO (YYYY-MM-DD)');
-
-		mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 2 }));
-		await fireEvent.click(importButton());
-		await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
-
-		const sent = {
-			source: 'fuelly',
-			columns: {},
-			targetVehicle: 'v1',
-			dateFormat: 'iso',
-			distanceUnit: 'miles',
-			volumeUnit: 'gallons_us',
-			categoryMap: {},
-			dateFormatPicked: true
-		};
-		expect(mocks.importExpensesCsv).toHaveBeenNthCalledWith(1, FUEL_CSV, true, sent);
-		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(FUEL_CSV, false, sent);
-	});
-
-	test('a detected day-month order accepted unchanged is sent as the shown format', async () => {
+	test('a detected format accepted unchanged is sent without the picked flag', async () => {
 		mocks.detectImportSource.mockResolvedValue({
 			...FUELLY,
 			defaults: { dateFormat: 'dmy', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
@@ -377,11 +406,49 @@ describe('ImportExpensesDialog', () => {
 		await chooseFile(FUEL_CSV, 'fuel.csv');
 
 		await waitFor(() =>
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(FUEL_CSV, true, {
+				source: 'fuelly',
+				columns: {},
+				targetVehicle: 'v1',
+				dateFormat: 'dmy',
+				distanceUnit: 'miles',
+				volumeUnit: 'gallons_us',
+				categoryMap: {}
+			})
+		);
+	});
+
+	test('a new file forgets the date format picked for the last one', async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: { dateFormat: 'dmy', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+		});
+		renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+		await waitFor(() => expect(screen.getByLabelText('Date format')).toBeInTheDocument());
+		await pick('Date format', 'US (MM/DD/YYYY)');
+		await waitFor(() =>
 			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
 				FUEL_CSV,
 				true,
-				expect.objectContaining({ source: 'fuelly', dateFormat: 'dmy', dateFormatPicked: true })
+				expect.objectContaining({ dateFormat: 'mdy', dateFormatPicked: true })
 			)
+		);
+
+		const next = `${FUEL_CSV}\n01/10/2026,41.00`;
+		await chooseFile(next, 'next.csv');
+		await waitFor(() =>
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+				next,
+				true,
+				expect.not.objectContaining({ dateFormatPicked: true })
+			)
+		);
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+			next,
+			true,
+			expect.objectContaining({ dateFormat: 'dmy' })
 		);
 	});
 
