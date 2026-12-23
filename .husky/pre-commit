@@ -7,13 +7,64 @@
 set -e
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+contains_line() {
+	printf '%s\n' "$1" | grep -Fxq -- "$2"
+}
+
+content_hash() {
+	if [ -f "$1" ]; then
+		git hash-object -- "$1"
+	else
+		echo missing
+	fi
+}
+
+hash_partially_staged_files() {
+	printf '%s\n' "$STAGED_FILES" | while IFS= read -r file; do
+		if [ -n "$file" ] && contains_line "$UNSTAGED_BEFORE_FIX" "$file"; then
+			printf '%s %s\n' "$(content_hash "$file")" "$file"
+		fi
+	done
+}
+
+STAGED_FILES="$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)"
+UNSTAGED_BEFORE_FIX="$(git -c core.quotePath=false diff --name-only)"
+PARTIAL_HASHES_BEFORE_FIX="$(hash_partially_staged_files)"
 
 cd "$REPO_ROOT/frontend"
 npm run lint:fix
 npm run format
-npm run type-check
 
 cd "$REPO_ROOT/backend"
 bun run check:fix
+
+cd "$REPO_ROOT"
+UNSTAGED_AFTER_FIX="$(git -c core.quotePath=false diff --name-only)"
+
+printf '%s\n' "$STAGED_FILES" | while IFS= read -r file; do
+	if [ -n "$file" ] && ! contains_line "$UNSTAGED_BEFORE_FIX" "$file" && contains_line "$UNSTAGED_AFTER_FIX" "$file"; then
+		git add -- "$file"
+	fi
+done
+
+FIXED_PARTIAL_FILES="$(printf '%s\n' "$PARTIAL_HASHES_BEFORE_FIX" | while read -r hash file; do
+	if [ -n "$file" ] && [ "$(content_hash "$file")" != "$hash" ]; then
+		echo "$file"
+	fi
+done)"
+
+if [ -n "$FIXED_PARTIAL_FILES" ]; then
+	echo "pre-commit: lint/format fixes changed files that also have unstaged changes:" >&2
+	printf '%s\n' "$FIXED_PARTIAL_FILES" | sed 's/^/  /' >&2
+	echo "Review the fixes, stage what belongs in this commit, then commit again." >&2
+	exit 1
+fi
+
+cd "$REPO_ROOT/frontend"
+npm run type-check
+
+cd "$REPO_ROOT/backend"
 bun run test
 bun run type-check
