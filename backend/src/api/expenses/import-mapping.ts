@@ -4,7 +4,7 @@ import { EXPENSE_CATEGORIES, type ExpenseCategory } from '../../db/types';
 import { DistanceUnit, VolumeUnit } from '../../types';
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { convertDistance, convertVolume } from '../../utils/unit-conversions';
-import { buildImportDate } from './local-date';
+import { buildCalendarDate, buildImportDate } from './local-date';
 
 export type NativeField =
   | 'date'
@@ -205,6 +205,11 @@ function foreignDateParts(s: string, format: ImportDateFormat): ForeignDateParts
 
   const time = clockTime(timePart);
   return time === null ? null : { year, month, day, time };
+}
+
+export function readsAsForeignDate(raw: string, format: 'mdy' | 'dmy'): boolean {
+  const parts = foreignDateParts(raw.trim(), format);
+  return parts !== null && buildCalendarDate(parts.year, parts.month, parts.day) !== null;
 }
 
 export function foreignWallClockMs(raw: string, format: ImportDateFormat): number | undefined {

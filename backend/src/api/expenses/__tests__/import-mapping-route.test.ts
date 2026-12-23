@@ -271,6 +271,22 @@ describe('POST /import — the date order and units picked for a preset file', (
   const AMBIGUOUS_FUELLY_CSV = ['Date,Odometer,Fill Amount,Price', '04/03/2026,1000,10,40.00'].join(
     '\n'
   );
+  const detectDefaults = async (sample: string) =>
+    (
+      await json<{ data: { defaults: Record<string, unknown> } }>(
+        await ctx.authed('POST', '/api/v1/expenses/import/detect', { sample })
+      )
+    ).data.defaults;
+  const picked = ({ dateFormat, distanceUnit, volumeUnit }: Record<string, unknown>) => ({
+    dateFormat,
+    distanceUnit,
+    volumeUnit,
+  });
+  const importPreset = (source: string, csv: string, choices: Record<string, unknown>) =>
+    ctx.authed('POST', '/api/v1/expenses/import', {
+      csv,
+      mapping: { source, columns: {}, targetVehicle: 'Daily Driver', ...choices },
+    });
   const importFuelly = (choices: Record<string, string>) =>
     ctx.authed('POST', '/api/v1/expenses/import', {
       csv: AMBIGUOUS_FUELLY_CSV,
@@ -305,23 +321,14 @@ describe('POST /import — the date order and units picked for a preset file', (
       'Date,Odometer (km),Fill Amount (L),Price',
       '25/03/2026,1609.344,37.8541,40.00',
     ].join('\n');
-    const detected = await json<{ data: { defaults: Record<string, string> } }>(
-      await ctx.authed('POST', '/api/v1/expenses/import/detect', { sample: csv })
-    );
-    expect(detected.data.defaults).toEqual({
+    const defaults = await detectDefaults(csv);
+    expect(defaults).toEqual({
       dateFormat: 'dmy',
       distanceUnit: 'kilometers',
       volumeUnit: 'liters',
+      unresolved: [],
     });
-    const res = await ctx.authed('POST', '/api/v1/expenses/import', {
-      csv,
-      mapping: {
-        source: 'fuelly',
-        columns: {},
-        targetVehicle: 'Daily Driver',
-        ...detected.data.defaults,
-      },
-    });
+    const res = await importPreset('fuelly', csv, picked(defaults));
     const body = await json<ImportResponse>(res);
     expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
     const [row] = await listExpenses();
@@ -330,7 +337,45 @@ describe('POST /import — the date order and units picked for a preset file', (
     expect(row.volume).toBeCloseTo(10, 2);
   });
 
-  test('an ambiguous date with no picked order falls back to the Fuelly month-first default', async () => {
+  test('detect leaves an ambiguous, unlabelled Fuelly file for the person to pick', async () => {
+    expect(await detectDefaults(AMBIGUOUS_FUELLY_CSV)).toEqual({
+      dateFormat: 'mdy',
+      distanceUnit: 'miles',
+      volumeUnit: 'gallons_us',
+      unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit'],
+    });
+  });
+
+  test('a month-first Drivvo file in miles and US gallons imports into a metric car as detected', async () => {
+    await seedVehicle(ctx, {
+      make: 'Honda',
+      model: 'Civic',
+      year: 2021,
+      nickname: 'Daily Driver',
+      extra: {
+        unitPreferences: { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' },
+      },
+    });
+    const csv = [
+      'Date,Odometer (mi),Total price,Volume (US gallon),Type of fuel',
+      '04/25/2026,100,40.00,10,Gas',
+    ].join('\n');
+    const defaults = await detectDefaults(csv);
+    expect(defaults).toEqual({
+      dateFormat: 'mdy',
+      distanceUnit: 'miles',
+      volumeUnit: 'gallons_us',
+      unresolved: [],
+    });
+    const body = await json<ImportResponse>(await importPreset('drivvo', csv, picked(defaults)));
+    expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
+    const [row] = await listExpenses();
+    expect(row.date.slice(0, 10)).toBe('2026-04-25');
+    expect(row.mileage).toBe(161);
+    expect(row.volume).toBeCloseTo(37.854, 3);
+  });
+
+  test('an API request that picks no order keeps the Fuelly month-first order', async () => {
     await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
     const res = await importFuelly({});
     expect(res.status).toBe(200);
@@ -448,7 +493,12 @@ describe('POST /import/detect and a detected format through /import', () => {
     expect(fuelly.data).toEqual({
       id: 'fuelly',
       label: 'Fuelly',
-      defaults: { dateFormat: 'mdy', distanceUnit: 'miles', volumeUnit: 'gallons_us' },
+      defaults: {
+        dateFormat: 'mdy',
+        distanceUnit: 'miles',
+        volumeUnit: 'gallons_us',
+        unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit'],
+      },
     });
 
     const dayFirst = await json<{ data: unknown }>(

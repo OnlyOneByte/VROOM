@@ -194,6 +194,10 @@ function parseDate(
     : invalid;
 }
 
+export function readsAsImportDate(raw: string): boolean {
+  return !('error' in parseDate(raw));
+}
+
 function parseBoundedString(
   raw: string,
   maxLength: number,
