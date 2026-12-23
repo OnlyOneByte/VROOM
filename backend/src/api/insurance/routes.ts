@@ -18,7 +18,11 @@ import {
   minorUnitScale,
   splitConfigFromApi,
 } from '../../utils/money';
-import { validateInsuranceOwnership, zValidator } from '../../utils/validation';
+import {
+  knownTimeZoneOrNone,
+  validateInsuranceOwnership,
+  zValidator,
+} from '../../utils/validation';
 import {
   ARCHIVED_CAR_MESSAGE,
   requireVehicleOwner,
@@ -46,7 +50,7 @@ import {
 import { ownerPolicyToApi, sharedPolicyToApi } from './payload';
 import { readPolicies } from './read';
 import { confirmFromBefore, syncStructuredInsurance } from './structured-sync';
-import { keptTermSplit, requestedTermSplit, storedTermSplit, type TermSplit } from './term-split';
+import { keptTermSplit, requestedTermSplit, storedTermPremium, type TermSplit } from './term-split';
 import {
   addTermSchema,
   createPolicySchema,
@@ -57,6 +61,11 @@ import {
 const routes = new Hono();
 
 const ownScale = (c: Context) => repos().preferences.moneyScale(c.get('user').id);
+
+const savingClientZone = { timeZone: knownTimeZoneOrNone };
+const createPolicyRequest = createPolicySchema.extend(savingClientZone);
+const addTermRequest = addTermSchema.safeExtend(savingClientZone);
+const updateTermRequest = updateTermSchema.safeExtend(savingClientZone);
 
 async function ownPolicyResponse(policyId: string, scale: number) {
   const { policies } = await readPolicies({ policyId });
@@ -82,7 +91,8 @@ function termExpenseParams(
     startDate: Date;
     endDate: Date;
   },
-  userId: string
+  userId: string,
+  timeZone: string | undefined
 ) {
   return {
     termId: term.id,
@@ -93,11 +103,36 @@ function termExpenseParams(
     endDate: term.endDate,
     carrier: policy.company,
     userId,
+    timeZone,
   };
 }
 
+type TermPricing = Pick<
+  ReturnType<typeof termExpenseParams>,
+  'totalCost' | 'monthlyCost' | 'startDate' | 'endDate'
+>;
+
+function samePricing(previous: TermPricing, next: TermPricing): boolean {
+  return (
+    previous.totalCost === next.totalCost &&
+    (previous.monthlyCost ?? null) === (next.monthlyCost ?? null) &&
+    previous.startDate.getTime() === next.startDate.getTime() &&
+    previous.endDate.getTime() === next.endDate.getTime()
+  );
+}
+
+function storedTotal(shares: Array<{ amount: number }>): number | undefined {
+  return shares.length > 0 ? shares.reduce((sum, share) => sum + share.amount, 0) : undefined;
+}
+
 async function termBeforeUpdate(
-  target: { policyId: string; termId: string; userId: string; scale: number },
+  target: {
+    policyId: string;
+    termId: string;
+    userId: string;
+    scale: number;
+    timeZone: string | undefined;
+  },
   updates: {
     totalCost?: number | null;
     monthlyCost?: number | null;
@@ -109,28 +144,32 @@ async function termBeforeUpdate(
 ): Promise<{
   previous?: ReturnType<typeof termExpenseParams> & { splitConfig?: TermSplit };
   splitConfig?: TermSplit;
+  premium?: number;
 }> {
-  const { policyId, termId, userId, scale } = target;
+  const { policyId, termId, userId, scale, timeZone } = target;
   const existing = await repos().insurancePolicies.findById(policyId);
   const previousTerm = existing?.terms.find((t) => t.id === termId);
   if (!existing || !previousTerm) return {};
+  const stored = await storedTermPremium(termId, userId);
   const previous = {
-    ...termExpenseParams(existing, previousTerm, userId),
-    splitConfig: await storedTermSplit(termId, userId),
+    ...termExpenseParams(existing, previousTerm, userId, timeZone),
+    splitConfig: stored.split,
   };
   const next = {
     totalCost: (updates.totalCost === undefined ? previous.totalCost : updates.totalCost) ?? 0,
     monthlyCost: updates.monthlyCost === undefined ? previous.monthlyCost : updates.monthlyCost,
     startDate: updates.startDate ?? previous.startDate,
     endDate: updates.endDate ?? previous.endDate,
+    timeZone,
   };
-  assertTermPremiumWithinCap(next, scale);
+  const premium = samePricing(previous, next) ? storedTotal(stored.shares) : undefined;
+  if (premium === undefined) assertTermPremiumWithinCap(next, scale);
   const vehicleIds = updates.vehicleCoverage?.vehicleIds ?? previous.vehicleIds;
-  const total = effectiveTermCost(next);
+  const total = premium ?? effectiveTermCost(next);
   const splitConfig = split
     ? requestedTermSplit(split, vehicleIds, total)
     : keptTermSplit(previous.splitConfig, vehicleIds, total);
-  return { previous, splitConfig };
+  return { previous, splitConfig, premium };
 }
 
 const idParamSchema = z.object({
@@ -215,25 +254,22 @@ routes.get(
   }
 );
 
-routes.post('/', zValidator('json', createPolicySchema), authorize(ownAccount), async (c) => {
+routes.post('/', zValidator('json', createPolicyRequest), authorize(ownAccount), async (c) => {
   const user = c.get('user');
   const scale = await ownScale(c);
-  const body = c.req.valid('json');
+  const { timeZone, ...body } = c.req.valid('json');
   const parts = body.terms.map((t) => withoutSplit(insuranceTermFromApi(t, scale), scale));
   const data = { ...body, terms: parts.map((part) => part.term) };
   const splits = parts.map(({ term, split }) => {
-    assertTermPremiumWithinCap({ ...term, totalCost: term.totalCost ?? 0 }, scale);
-    return requestedTermSplit(
-      split,
-      term.vehicleCoverage.vehicleIds,
-      effectiveTermCost({ ...term, totalCost: term.totalCost ?? 0 })
-    );
+    const priced = { ...term, totalCost: term.totalCost ?? 0, timeZone };
+    assertTermPremiumWithinCap(priced, scale);
+    return requestedTermSplit(split, term.vehicleCoverage.vehicleIds, effectiveTermCost(priced));
   });
   const policy = await insuranceWrite(user.id, scale, async () => {
-    const created = await repos().insurancePolicies.create(data, user.id);
+    const created = await repos().insurancePolicies.create(data, user.id, timeZone);
     for (const [index, term] of created.terms.entries()) {
       await createTermExpenses({
-        ...termExpenseParams(created, term, user.id),
+        ...termExpenseParams(created, term, user.id, timeZone),
         splitConfig: splits[index],
       });
     }
@@ -335,25 +371,24 @@ routes.delete('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOw
 routes.post(
   '/:id/terms',
   zValidator('param', idParamSchema),
-  zValidator('json', addTermSchema),
+  zValidator('json', addTermRequest),
   authorize(fromPolicyOwner),
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
     await validateInsuranceOwnership(id, user.id);
     const scale = await ownScale(c);
-    const { term: termData, split } = withoutSplit(
-      insuranceTermFromApi(c.req.valid('json'), scale),
-      scale
-    );
-    assertTermPremiumWithinCap({ ...termData, totalCost: termData.totalCost ?? 0 }, scale);
+    const { timeZone, ...body } = c.req.valid('json');
+    const { term: termData, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
+    const priced = { ...termData, totalCost: termData.totalCost ?? 0, timeZone };
+    assertTermPremiumWithinCap(priced, scale);
     const splitConfig = requestedTermSplit(
       split,
       termData.vehicleCoverage.vehicleIds,
-      effectiveTermCost({ ...termData, totalCost: termData.totalCost ?? 0 })
+      effectiveTermCost(priced)
     );
     const policy = await insuranceWrite(user.id, scale, async () => {
-      const added = await repos().insurancePolicies.addTerm(id, termData, user.id);
+      const added = await repos().insurancePolicies.addTerm(id, termData, user.id, timeZone);
       await createTermExpenses({
         termId: added.newTermId,
         vehicleIds: vehicleIdsForTerm(added.termVehicleCoverage, added.newTermId),
@@ -364,6 +399,7 @@ routes.post(
         carrier: added.company,
         userId: user.id,
         splitConfig,
+        timeZone,
       });
       await syncStructuredInsurance(added);
       return added;
@@ -383,28 +419,32 @@ routes.post(
 routes.put(
   '/:id/terms/:termId',
   zValidator('param', termParamsSchema),
-  zValidator('json', updateTermSchema),
+  zValidator('json', updateTermRequest),
   authorize(fromPolicyOwner),
   async (c) => {
     const user = c.get('user');
     const { id, termId } = c.req.valid('param');
     await validateInsuranceOwnership(id, user.id);
     const scale = await ownScale(c);
-    const { term: updates, split } = withoutSplit(
-      insuranceTermFromApi(c.req.valid('json'), scale),
-      scale
-    );
+    const { timeZone, ...body } = c.req.valid('json');
+    const { term: updates, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
     const policy = await insuranceWrite(user.id, scale, async (removedPhotos) => {
-      const { previous, splitConfig } = await termBeforeUpdate(
-        { policyId: id, termId, userId: user.id, scale },
+      const { previous, splitConfig, premium } = await termBeforeUpdate(
+        { policyId: id, termId, userId: user.id, scale, timeZone },
         updates,
         split
       );
-      const updated = await repos().insurancePolicies.updateTerm(id, termId, updates, user.id);
+      const updated = await repos().insurancePolicies.updateTerm(
+        id,
+        termId,
+        updates,
+        user.id,
+        premium === undefined ? timeZone : undefined
+      );
       const updatedTerm = updated.terms.find((t) => t.id === termId);
       if (updatedTerm) {
         await updateTermExpenses(
-          { ...termExpenseParams(updated, updatedTerm, user.id), splitConfig },
+          { ...termExpenseParams(updated, updatedTerm, user.id, timeZone), splitConfig, premium },
           previous,
           removedPhotos
         );

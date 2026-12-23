@@ -563,6 +563,7 @@
 	"dash_change_more": "Un {percent} % más que",
 	"dash_running_cost": "de coste de uso",
 	"dash_running_scope_yours": "en tus vehículos",
+	"dash_kept_apart": "{amount} en vehículos compartidos contigo, en {currency}, fuera de este total",
 	"dash_bucket_ownership": "Propiedad",
 	"dash_bucket_energy": "Combustible y carga",
 	"dash_bucket_upkeep": "Mantenimiento",

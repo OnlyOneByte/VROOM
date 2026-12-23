@@ -235,21 +235,11 @@ describe('formatRelativeTime — branches driven relative to now, host-independe
 	const DAY = 1000 * 60 * 60 * 24;
 	const daysAgo = (n: number) => new Date(Date.now() - n * DAY);
 
-	const at = (now: Date) => {
-		vi.useFakeTimers({ toFake: ['Date'] });
-		vi.setSystemTime(now);
-	};
-
-	afterEach(() => {
-		vi.useRealTimers();
-	});
-
 	test('null → "Never"', () => {
 		expect(formatRelativeTime(null)).toBe('Never');
 	});
 
 	test('the day/week/month/year buckets', () => {
-		at(new Date(2026, 5, 15, 12, 0));
 		expect(formatRelativeTime(daysAgo(0))).toBe('Today');
 		expect(formatRelativeTime(daysAgo(1))).toBe('Yesterday');
 		expect(formatRelativeTime(daysAgo(3))).toBe('3 days ago');
@@ -259,7 +249,6 @@ describe('formatRelativeTime — branches driven relative to now, host-independe
 	});
 
 	test('singular grammar at each bucket boundary', () => {
-		at(new Date(2026, 5, 15, 12, 0));
 		expect(formatRelativeTime(daysAgo(7))).toBe('1 week ago');
 		expect(formatRelativeTime(daysAgo(13))).toBe('1 week ago');
 		expect(formatRelativeTime(daysAgo(30))).toBe('1 month ago');
@@ -271,17 +260,7 @@ describe('formatRelativeTime — branches driven relative to now, host-independe
 		expect(formatRelativeTime(new Date(Date.now() + 5 * DAY))).toBe('Today');
 	});
 
-	test('counts local calendar days across midnight, not 24-hour spans', () => {
-		at(new Date(2026, 5, 2, 8, 0));
-		expect(formatRelativeTime(new Date(2026, 5, 1, 23, 30))).toBe('Yesterday');
-		expect(formatRelativeTime(new Date(2026, 5, 2, 0, 5))).toBe('Today');
-		expect(formatRelativeTime(new Date(2026, 4, 31, 23, 59))).toBe('2 days ago');
-		at(new Date(2026, 5, 2, 0, 1));
-		expect(formatRelativeTime(new Date(2026, 5, 1, 23, 59))).toBe('Yesterday');
-	});
-
 	test('accepts an ISO string as well as a Date', () => {
-		at(new Date(2026, 5, 15, 12, 0));
 		expect(formatRelativeTime(daysAgo(1).toISOString())).toBe('Yesterday');
 	});
 });

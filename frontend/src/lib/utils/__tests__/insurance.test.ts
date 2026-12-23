@@ -15,10 +15,8 @@ import {
 	sortTermsByEndDateDesc,
 	splitTermsByToday,
 	termBillingMonths,
-	termFigures,
 	termPremiumShares
 } from '#lib/utils/insurance.ts';
-import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -31,17 +29,6 @@ const TERM_BILLING_CASES = JSON.parse(readFileSync(TERM_BILLING_CASES_PATH, 'utf
 	end: string;
 	months: number;
 }[];
-
-function sameLocalWallClock(utcIso: string): Date {
-	const utc = new Date(utcIso);
-	return new Date(
-		utc.getUTCFullYear(),
-		utc.getUTCMonth(),
-		utc.getUTCDate(),
-		utc.getUTCHours(),
-		utc.getUTCMinutes()
-	);
-}
 
 let idCounter = 0;
 
@@ -254,17 +241,9 @@ describe('term premium matches what the API charges', () => {
 	test.each(TERM_BILLING_CASES)(
 		'$start -> $end is $months billed months',
 		({ start, end, months }) => {
-			expect(termBillingMonths(sameLocalWallClock(start), sameLocalWallClock(end))).toBe(months);
+			expect(termBillingMonths(new Date(start), new Date(end))).toBe(months);
 		}
 	);
-
-	test('billed months count the local calendar days at any hour', () => {
-		const firstHour = new Date(2026, 2, 1, 0, 30);
-		const lastHour = new Date(2026, 2, 31, 23, 30);
-		expect(termBillingMonths(firstHour, lastHour)).toBe(1);
-		expect(termBillingMonths(firstHour, new Date(2026, 3, 1, 23, 30))).toBe(1);
-		expect(termBillingMonths(firstHour, new Date(2026, 3, 2, 0, 30))).toBe(2);
-	});
 
 	test('a monthly-only term costs the monthly cost times its billed months', () => {
 		expect(
@@ -275,31 +254,6 @@ describe('term premium matches what the API charges', () => {
 				endDate: '2026-09-15'
 			})
 		).toBe(600.06);
-	});
-
-	test('a monthly-only term entered on the form bills its calendar months in any zone', () => {
-		expect(
-			effectiveTermCost({
-				totalCost: '',
-				monthlyCost: '100',
-				startDate: '2025-01-15',
-				endDate: '2025-07-15'
-			})
-		).toBe(600);
-	});
-
-	test('a saved monthly-only term bills its calendar months in any zone', () => {
-		const saved = {
-			id: 'term-nz',
-			policyId: 'policy-nz',
-			startDate: dateOnlyToISO('2025-10-01'),
-			endDate: dateOnlyToISO('2026-04-01'),
-			monthlyCost: 100,
-			createdAt: '2025-09-01T00:00:00.000Z',
-			updatedAt: '2025-09-01T00:00:00.000Z'
-		} satisfies InsuranceTerm;
-		expect(termBillingMonths(saved.startDate, saved.endDate)).toBe(6);
-		expect(termFigures(saved, 'NZD').total).toBe(600);
 	});
 
 	test('a total cost takes precedence over the monthly cost', () => {

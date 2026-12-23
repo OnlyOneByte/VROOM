@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronRight, Plus } from '@lucide/svelte';
@@ -11,7 +11,7 @@
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import SharedWithMeCard from '#lib/components/dashboard/SharedWithMeCard.svelte';
 	import NoPerDistanceNote from '#lib/components/dashboard/NoPerDistanceNote.svelte';
-	import { combinePeriodSpend, PERIOD_PHRASES } from '#lib/components/dashboard/period-data.ts';
+	import { periodSpendIn, PERIOD_PHRASES } from '#lib/components/dashboard/period-data.ts';
 	import { loadPeriodSpend, type PeriodData } from '#lib/components/dashboard/period-spend.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { warmVehiclePages } from '#lib/utils/warm-vehicle-pages.ts';
@@ -25,9 +25,27 @@
 	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
 	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import type { ReceivedShare, Vehicle } from '#lib/types/index.ts';
 
-	const loadTransferNotices = () => import('#lib/components/vehicles/TransferNotices.svelte');
+	const OFFERS_FAILED = "Couldn't load ownership offers";
+	const transferNotices = lazyChunk(
+		() => import('#lib/components/vehicles/TransferNotices.svelte'),
+		OFFERS_FAILED
+	);
+	type TransferNoticesModule = Awaited<typeof transferNotices.promise>;
+	let recoveredOffers = $state<Promise<TransferNoticesModule>>();
+	const offersPanel = $derived(recoveredOffers ?? untrack(() => transferNotices.promise));
+
+	async function retryOffers() {
+		const retried = transferNotices.retry();
+		const attempt = transferNotices.promise;
+		await retried;
+		await attempt.then(
+			() => (recoveredOffers = attempt),
+			() => undefined
+		);
+	}
 
 	let vehicles = $state<Vehicle[]>([]);
 	let archivedOpen = $state(false);
@@ -36,7 +54,7 @@
 		capture: () => archivedOpen,
 		restore: wasOpen => (archivedOpen = wasOpen)
 	});
-	let periodData = $state<PeriodData>({ summaries: [], perDistance: null });
+	let periodData = $state<PeriodData>({ summaries: [], shared: [], perDistance: null });
 	let odometers = $state(new Map<string, number>());
 	let invitations = $state<ReceivedShare[]>([]);
 	let invitationsError = $state<string | null>(null);
@@ -47,7 +65,7 @@
 	let shared = $derived(vehicles.filter(v => v.sharedAccess && !v.archivedAt));
 	let archived = $derived(vehicles.filter(v => v.archivedAt));
 	let hasOwnArchived = $derived(archived.some(v => !v.sharedAccess));
-	let spend = $derived(combinePeriodSpend(periodData.summaries));
+	let spend = $derived(periodSpendIn(periodData, settingsStore.settings?.currencyUnit ?? 'USD'));
 	let perDistance = $derived(
 		new Map(
 			(periodData.perDistance?.series ?? []).map(series => [series.key, series.values[0] ?? null])
@@ -189,7 +207,7 @@
 		</div>
 		<div class="shrink-0 text-right">
 			<p class="font-(family-name:--font-fig) text-[30px] leading-none font-bold tabular-nums">
-				{formatCurrency(spend.byVehicle.get(v.id) ?? 0, undefined, 0)}
+				{formatCurrency(spend.byVehicle.get(v.id) ?? 0, v.ownerCurrency, 0)}
 			</p>
 			<p class="mt-1 text-xs font-semibold text-muted-foreground tabular-nums">
 				30 days ·
@@ -197,7 +215,7 @@
 					<span aria-hidden="true">—</span>
 					<span class="sr-only">no running cost per {distanceLabel}</span>
 				{:else}
-					{formatCurrency(running(v) ?? 0, undefined, 2)}/{distanceLabel}
+					{formatCurrency(running(v) ?? 0, v.ownerCurrency, 2)}/{distanceLabel}
 				{/if}
 			</p>
 		</div>
@@ -231,14 +249,14 @@
 	{:else if loadError}
 		<LoadErrorCard title="Couldn't load your garage" message={loadError} onRetry={load} />
 	{:else}
-		{#await loadTransferNotices() then { default: TransferNotices }}
+		{#await offersPanel then { default: TransferNotices }}
 			<TransferNotices onAccepted={load} />
-		{:catch error}
+		{:catch}
 			<LoadErrorCard
 				compact
-				title="Couldn't load ownership offers"
-				message={userFacingErrorMessage(error)}
-				onRetry={load}
+				title={OFFERS_FAILED}
+				message={transferNotices.message}
+				onRetry={retryOffers}
 			/>
 		{/await}
 		{#if owned.length === 0}

@@ -105,7 +105,7 @@
 			term.vehicles?.find(car => car.vehicleId === vehicleId)?.premiumAmount ??
 			null;
 		if (share === null) return null;
-		const months = termBillingMonths(term.startDate, term.endDate);
+		const months = termBillingMonths(new Date(term.startDate), new Date(term.endDate));
 		const monthly = months > 0 ? ` · ${formatCurrency(share / months, currency)}/mo` : '';
 		return `This car's share ${formatCurrency(share, currency)}${monthly}`;
 	}
