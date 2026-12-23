@@ -30,7 +30,13 @@ interface ToBackendOptions {
 	isEdit?: boolean;
 }
 
-export type ExpenseInput = Omit<Partial<Expense>, 'sourceType' | 'sourceId'> & {
+export type ExpenseInput = Omit<
+	Partial<Expense>,
+	'sourceType' | 'sourceId' | 'mileage' | 'volume' | 'charge'
+> & {
+	mileage?: number | null | undefined;
+	volume?: number | null | undefined;
+	charge?: number | null | undefined;
 	sourceType?: string | null;
 	sourceId?: string | null;
 };
@@ -56,14 +62,12 @@ export function toBackendExpense(
 		: frontendExpense.volume;
 	if (measured !== undefined && measured !== null) {
 		backendExpense.volume = measured;
-	} else if (options.isEdit) {
+	} else if (frontendExpense.volume === null || frontendExpense.charge === null) {
 		backendExpense.volume = null;
 	}
 
-	if (frontendExpense.mileage !== undefined && frontendExpense.mileage !== null) {
+	if (frontendExpense.mileage !== undefined) {
 		backendExpense.mileage = frontendExpense.mileage;
-	} else if (options.isEdit || frontendExpense.mileage === null) {
-		backendExpense.mileage = null;
 	}
 	if (frontendExpense.fuelType) {
 		backendExpense.fuelType = frontendExpense.fuelType;

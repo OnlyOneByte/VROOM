@@ -140,7 +140,20 @@ describe('createExpense / updateExpense (frontend→backend transform + isEdit)'
 		expect((body as { description: string | null }).description).toBeNull();
 	});
 
-	test('updateExpense sends emptied mileage and volume as null so the server clears them', async () => {
+	test('updateExpense sends cleared mileage and volume as null so the server clears them', async () => {
+		put.mockResolvedValueOnce(backendExpense());
+		await expenseApi.updateExpense('e1', {
+			vehicleId: 'v1',
+			category: 'maintenance',
+			amount: 50,
+			mileage: null,
+			volume: null,
+			charge: null
+		});
+		expect(put.mock.calls[0]?.[1]).toMatchObject({ mileage: null, volume: null });
+	});
+
+	test('updateExpense omits mileage and volume the edit left untouched', async () => {
 		put.mockResolvedValueOnce(backendExpense());
 		await expenseApi.updateExpense('e1', {
 			vehicleId: 'v1',
@@ -150,7 +163,9 @@ describe('createExpense / updateExpense (frontend→backend transform + isEdit)'
 			volume: undefined,
 			charge: undefined
 		});
-		expect(put.mock.calls[0]?.[1]).toMatchObject({ mileage: null, volume: null });
+		const body = put.mock.calls[0]?.[1] as Record<string, unknown>;
+		expect('mileage' in body).toBe(false);
+		expect('volume' in body).toBe(false);
 	});
 
 	test('create and update send the user time zone so the odometer check compares their days', async () => {

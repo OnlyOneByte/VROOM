@@ -91,21 +91,87 @@ describe('toBackendExpense', () => {
 		expect(result.description).toBeNull();
 	});
 
-	test('an edit with emptied mileage and volume clears both with null', () => {
+	test('an edit that clears every nullable field sends each one as null', () => {
 		const result = toBackendExpense(
-			{ vehicleId: 'v1', category: 'fuel', amount: 1, fuelType: 'Regular' },
+			{
+				vehicleId: 'v1',
+				category: 'fuel',
+				amount: 1,
+				mileage: null,
+				volume: null,
+				charge: null,
+				fuelType: '',
+				chargerType: null,
+				description: '',
+				location: '',
+				latE6: null,
+				lngE6: null,
+				sourceType: null,
+				sourceId: null,
+				paidByDriverId: null
+			},
 			{ isEdit: true }
 		);
-		expect(result.mileage).toBeNull();
+		expect(result).toMatchObject({
+			mileage: null,
+			volume: null,
+			fuelType: null,
+			chargerType: null,
+			description: null,
+			location: null,
+			latE6: null,
+			lngE6: null,
+			sourceType: null,
+			sourceId: null,
+			paidByDriverId: null
+		});
+	});
+
+	test('an edit omits mileage, volume and charge it never touched, so newer server values survive', () => {
+		const result = toBackendExpense(
+			{ vehicleId: 'v1', category: 'maintenance', amount: 1 },
+			{ isEdit: true }
+		);
+		expect('mileage' in result).toBe(false);
+		expect('volume' in result).toBe(false);
+	});
+
+	test('a fill-up recategorised as maintenance with its volume cleared sends volume null', () => {
+		const result = toBackendExpense(
+			{ vehicleId: 'v1', category: 'maintenance', amount: 1, volume: null },
+			{ isEdit: true }
+		);
 		expect(result.volume).toBeNull();
 	});
 
-	test('an electric edit with an emptied charge clears volume, even with a stale volume', () => {
+	test('an electric edit with a cleared charge clears volume, even with a stale volume', () => {
 		const result = toBackendExpense(
-			{ vehicleId: 'v1', category: 'fuel', amount: 1, fuelType: 'Electric', volume: 5 },
+			{
+				vehicleId: 'v1',
+				category: 'fuel',
+				amount: 1,
+				fuelType: 'Electric',
+				charge: null,
+				volume: 5
+			},
 			{ isEdit: true }
 		);
 		expect(result.volume).toBeNull();
+	});
+
+	test('a cleared charge never clears the volume a fuel type change just entered', () => {
+		const result = toBackendExpense(
+			{
+				vehicleId: 'v1',
+				category: 'fuel',
+				amount: 1,
+				fuelType: 'Regular',
+				charge: null,
+				volume: 12
+			},
+			{ isEdit: true }
+		);
+		expect(result.volume).toBe(12);
 	});
 
 	test('an edit keeps entered mileage, volume and charge', () => {

@@ -16,6 +16,25 @@ import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 
 type EditPayload = Parameters<typeof expenseApi.updateExpense>[1];
 
+const MEASUREMENTS = ['mileage', 'volume', 'charge'] as const;
+
+const isBlank = (value: unknown) => value === null || value === undefined;
+
+function withRecordedClears(before: Expense, payload: EditPayload): EditPayload {
+	const recorded = { ...payload };
+	for (const field of MEASUREMENTS) {
+		if (isBlank(payload[field]) && !isBlank(before[field])) recorded[field] = null;
+	}
+	return recorded;
+}
+
+function restoredMeasurement(
+	prior: number | undefined,
+	edited: number | null | undefined
+): number | null | undefined {
+	return prior ?? (edited === undefined ? undefined : null);
+}
+
 function withoutClearedLocation(payload: EditPayload, openedAt: number): EditPayload {
 	const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
 	if (!cleared) return payload;
@@ -260,7 +279,14 @@ export function scheduleEdit(
 ): void {
 	account();
 	noteVersion(before.id, before.updatedAt);
-	edits.set(before.id, { before, after, payload, openedAt, status: 'saving', seq: ++nextSeq });
+	edits.set(before.id, {
+		before,
+		after,
+		payload: withRecordedClears(before, payload),
+		openedAt,
+		status: 'saving',
+		seq: ++nextSeq
+	});
 	appStore.addNotification({
 		type: 'success',
 		...toast,
@@ -278,9 +304,9 @@ function restorePayload({ before, payload }: PendingEdit): EditPayload {
 		category: before.category,
 		amount: before.amount,
 		date: before.date,
-		mileage: before.mileage,
-		volume: before.volume,
-		charge: before.charge,
+		mileage: restoredMeasurement(before.mileage, payload.mileage),
+		volume: restoredMeasurement(before.volume, payload.volume),
+		charge: restoredMeasurement(before.charge, payload.charge),
 		fuelType: before.fuelType,
 		chargerType: before.chargerType ?? null,
 		description: before.description,
