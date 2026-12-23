@@ -1,8 +1,6 @@
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from './writable-account';
 
-const WRITE_BUDGET_MS = 60_000;
-
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const expenseRow = (page: Page, description: string) =>
@@ -37,7 +35,6 @@ async function pickDate(page: Page, label: string, typed: string) {
 }
 
 test.describe('Real-backend smoke: writes that must persist', () => {
-	test.describe.configure({ timeout: WRITE_BUDGET_MS });
 	test.use({ serviceWorkers: 'block', locale: 'en-US' });
 
 	test('an expense created in the form is saved, and an edit to it is saved too', async ({

@@ -1,29 +1,64 @@
 import { test as base, type APIRequestContext } from '@playwright/test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import type { BackendExpenseResponse, InsurancePolicy, Vehicle } from '#lib/types/index.ts';
+import type {
+	ApiDataEnvelope,
+	BackendExpenseResponse,
+	InsurancePolicy,
+	Vehicle
+} from '#lib/types/index.ts';
 import { API } from './demo-garage';
 
 const BACKEND_DIR = fileURLToPath(new URL('../../backend/', import.meta.url));
 const SESSION_COOKIE = 'auth_session';
 const MEMBER_ROLE_ID = 'builtin_member';
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
+const DISPOSABLE_FLAG = 'E2E_DISPOSABLE_DB';
 
-function backendDatabase(): string {
-	const configured =
-		process.env['A11Y_DATABASE'] ?? process.env['DATABASE_URL'] ?? './data/vroom.db';
-	if (/^postgres(ql)?:\/\//.test(configured)) {
-		throw new Error(
-			'The writable smoke tests need the SQLite backend: set A11Y_DATABASE to its file'
-		);
-	}
-	return resolve(BACKEND_DIR, configured);
+type Env = Partial<Record<string, string>>;
+
+const HOW_TO_RUN =
+	`Start the backend with DATABASE_URL set to a new SQLite file under ${tmpdir()}, then run ` +
+	`Playwright with ${DISPOSABLE_FLAG}=1 and the same DATABASE_URL.`;
+
+function refuse(reason: string): never {
+	throw new Error(
+		`The writable smoke tests add and delete accounts in the backend's database, so they run ` +
+			`only against a throwaway one. ${reason} ${HOW_TO_RUN}`
+	);
 }
 
-function openBackendDatabase(): DatabaseSync {
-	const db = new DatabaseSync(backendDatabase());
+const isInside = (dir: string, file: string) => {
+	const path = relative(dir, file);
+	return path !== '' && !path.startsWith('..') && !isAbsolute(path);
+};
+
+export function disposableDatabase(env: Env): string {
+	if (env[DISPOSABLE_FLAG] !== '1') refuse(`${DISPOSABLE_FLAG}=1 is not set.`);
+	const configured = env['DATABASE_URL'];
+	if (!configured) refuse('DATABASE_URL is not set, so it would be the default ./data/vroom.db.');
+	if (/^postgres(ql)?:\/\//.test(configured)) refuse('DATABASE_URL is Postgres, not SQLite.');
+	const temps = [tmpdir(), env['RUNNER_TEMP']]
+		.filter((dir): dir is string => !!dir && existsSync(dir))
+		.map(dir => realpathSync(dir));
+	const file = resolve(BACKEND_DIR, configured);
+	if (!temps.some(dir => isInside(dir, file))) {
+		refuse(`DATABASE_URL resolves to ${file}, which is not inside a temp directory.`);
+	}
+	if (!existsSync(file)) refuse(`${file} does not exist yet: start the backend on it first.`);
+	const real = realpathSync(file);
+	if (!temps.some(dir => isInside(dir, real))) {
+		refuse(`${file} links to ${real}, which is not inside a temp directory.`);
+	}
+	return real;
+}
+
+function openDatabase(file: string): DatabaseSync {
+	const db = new DatabaseSync(file);
 	db.exec('PRAGMA busy_timeout = 10000');
 	db.exec('PRAGMA foreign_keys = ON');
 	return db;
@@ -31,50 +66,67 @@ function openBackendDatabase(): DatabaseSync {
 
 const storedSessionId = (token: string) => `h1:${createHash('sha256').update(token).digest('hex')}`;
 
-interface Identity {
+export interface Identity {
 	tag: string;
 	userId: string;
 	email: string;
 	token: string;
 }
 
-export function createSmokeAccount(): Identity {
+function newIdentity(): Identity {
 	const tag = randomUUID().slice(0, 8);
-	const identity = {
+	return {
 		tag,
 		userId: `smoke-${tag}`,
 		email: `smoke-${tag}@example.com`,
 		token: randomBytes(20).toString('hex')
 	};
+}
+
+function insertAccount(file: string, identity: Identity): void {
 	const now = Math.floor(Date.now() / 1000);
-	const db = openBackendDatabase();
+	const db = openDatabase(file);
 	try {
 		db.exec('BEGIN IMMEDIATE');
-		db.prepare(
-			'insert into users (id, email, display_name, created_at, updated_at) values (?, ?, ?, ?, ?)'
-		).run(identity.userId, identity.email, `Smoke ${tag}`, now, now);
-		db.prepare(
-			'insert into role_assignments (id, user_id, role_id, scope_id, created_at) values (?, ?, ?, null, ?)'
-		).run(`smoke-role-${tag}`, identity.userId, MEMBER_ROLE_ID, now);
-		db.prepare(
-			'insert into sessions (id, user_id, expires_at, created_at) values (?, ?, ?, ?)'
-		).run(storedSessionId(identity.token), identity.userId, now + SESSION_SECONDS, now);
-		db.exec('COMMIT');
-	} catch (error) {
-		db.exec('ROLLBACK');
-		throw error;
+		try {
+			db.prepare(
+				'insert into users (id, email, display_name, created_at, updated_at) values (?, ?, ?, ?, ?)'
+			).run(identity.userId, identity.email, `Smoke ${identity.tag}`, now, now);
+			db.prepare(
+				'insert into role_assignments (id, user_id, role_id, scope_id, created_at) values (?, ?, ?, null, ?)'
+			).run(`smoke-role-${identity.tag}`, identity.userId, MEMBER_ROLE_ID, now);
+			db.prepare(
+				'insert into sessions (id, user_id, expires_at, created_at) values (?, ?, ?, ?)'
+			).run(storedSessionId(identity.token), identity.userId, now + SESSION_SECONDS, now);
+			db.exec('COMMIT');
+		} catch (error) {
+			db.exec('ROLLBACK');
+			throw error;
+		}
 	} finally {
 		db.close();
 	}
-	return identity;
 }
 
-export function endSmokeSessions(userId: string): void {
-	const db = openBackendDatabase();
+function deleteAccount(file: string, userId: string): void {
+	const db = openDatabase(file);
 	try {
-		db.prepare('delete from sessions where user_id = ?').run(userId);
+		db.prepare('delete from users where id = ?').run(userId);
 	} finally {
 		db.close();
+	}
+}
+
+export async function withSmokeAccount(
+	file: string,
+	run: (identity: Identity) => Promise<void>
+): Promise<void> {
+	const identity = newIdentity();
+	try {
+		insertAccount(file, identity);
+		await run(identity);
+	} finally {
+		deleteAccount(file, identity.userId);
 	}
 }
 
@@ -89,7 +141,7 @@ export class ServerTruth {
 		if (!response.ok()) {
 			throw new Error(`${method} ${path} answered ${response.status()}: ${await response.text()}`);
 		}
-		return ((await response.json()) as { data: T }).data;
+		return ((await response.json()) as ApiDataEnvelope<T>).data;
 	}
 
 	createVehicle(nickname: string): Promise<Vehicle> {
@@ -147,27 +199,31 @@ export interface SmokeAccount extends Identity {
 
 export const test = base.extend<{ account: SmokeAccount }>({
 	account: async ({ context, playwright, baseURL }, use) => {
-		const identity = createSmokeAccount();
-		await context.addCookies([
-			{
-				name: SESSION_COOKIE,
-				value: identity.token,
-				domain: new URL(API).hostname,
-				path: '/',
-				httpOnly: true,
-				secure: false,
-				sameSite: 'Lax'
-			}
-		]);
-		const request = await playwright.request.newContext({
-			extraHTTPHeaders: {
-				Cookie: `${SESSION_COOKIE}=${identity.token}`,
-				...(baseURL ? { Origin: new URL(baseURL).origin } : {})
+		const file = disposableDatabase(process.env);
+		await withSmokeAccount(file, async identity => {
+			await context.addCookies([
+				{
+					name: SESSION_COOKIE,
+					value: identity.token,
+					domain: new URL(API).hostname,
+					path: '/',
+					httpOnly: true,
+					secure: false,
+					sameSite: 'Lax'
+				}
+			]);
+			const request = await playwright.request.newContext({
+				extraHTTPHeaders: {
+					Cookie: `${SESSION_COOKIE}=${identity.token}`,
+					...(baseURL ? { Origin: new URL(baseURL).origin } : {})
+				}
+			});
+			try {
+				await use({ ...identity, server: new ServerTruth(request) });
+			} finally {
+				await request.dispose();
 			}
 		});
-		await use({ ...identity, server: new ServerTruth(request) });
-		await request.dispose();
-		endSmokeSessions(identity.userId);
 	}
 });
 

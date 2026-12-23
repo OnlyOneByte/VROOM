@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { BackendExpenseResponse, Vehicle } from '#lib/types/index.ts';
 import {
 	AUTH_ME,
+	BACKEND_ERROR_CODES,
 	BACKEND_EXPENSES,
 	POLICY_EXPIRED,
 	SETTINGS,
@@ -10,6 +11,7 @@ import {
 	errorEnvelope,
 	pageEnvelope
 } from '../e2e/support/mock-api';
+import { CONTRACTS, missingKeys, type Contract } from './contracts';
 import { API, apiData, enterDemoGarage } from './demo-garage';
 
 const kindOf = (value: unknown) =>
@@ -33,6 +35,19 @@ function shapeMismatches(path: string, mocked: unknown, real: unknown): string[]
 			: [`${path}.${key}: the backend never sends it`]
 	);
 }
+
+interface Comparison {
+	path: string;
+	contract: Contract;
+	mocked: unknown;
+	real: unknown;
+}
+
+const contractBreaks = ({ path, contract, mocked, real }: Comparison) => [
+	...shapeMismatches(path, mocked, real),
+	...missingKeys(`the mock's ${path}`, contract, mocked),
+	...missingKeys(`the backend's ${path}`, contract, real)
+];
 
 async function rawJson(page: Page, path: string): Promise<unknown> {
 	return (await page.request.get(`${API}/api/v1${path}`)).json();
@@ -107,29 +122,48 @@ test.describe('Real-backend smoke', () => {
 			data: { description: 'Smoke test edit' }
 		});
 		expect(refused.status(), 'the demo garage refuses a write').toBe(403);
-		const refusal = (await refused.json()) as { error?: { code?: string } };
-		expect(refusal.error?.code).toBe('DEMO_READ_ONLY');
+		const refusal: unknown = await refused.json();
+		expect(refusal).toMatchObject({ error: { code: BACKEND_ERROR_CODES.demoReadOnly } });
 
-		const mismatches = [
-			...shapeMismatches('/auth/me', dataEnvelope(AUTH_ME), await rawJson(page, '/auth/me')),
-			...shapeMismatches(
-				'/vehicles',
-				dataEnvelope([VEHICLE_CAMRY]),
-				await rawJson(page, '/vehicles')
-			),
-			...shapeMismatches(
-				'/expenses',
-				pageEnvelope([BACKEND_EXPENSES[0]]),
-				await rawJson(page, '/expenses?limit=50')
-			),
-			...shapeMismatches('/settings', dataEnvelope(SETTINGS), await rawJson(page, '/settings')),
-			...shapeMismatches(
-				'/insurance',
-				dataEnvelope([POLICY_EXPIRED]),
-				await rawJson(page, '/insurance')
-			),
-			...shapeMismatches(`PUT /expenses/:id`, errorEnvelope('refused'), refusal)
+		const comparisons: Comparison[] = [
+			{
+				path: 'GET /auth/me',
+				contract: CONTRACTS.authMe,
+				mocked: dataEnvelope(AUTH_ME),
+				real: await rawJson(page, '/auth/me')
+			},
+			{
+				path: 'GET /vehicles',
+				contract: CONTRACTS.vehicles,
+				mocked: dataEnvelope([VEHICLE_CAMRY]),
+				real: await rawJson(page, '/vehicles')
+			},
+			{
+				path: 'GET /expenses',
+				contract: CONTRACTS.expenses,
+				mocked: pageEnvelope([BACKEND_EXPENSES[0]]),
+				real: await rawJson(page, '/expenses?limit=50')
+			},
+			{
+				path: 'GET /settings',
+				contract: CONTRACTS.settings,
+				mocked: dataEnvelope(SETTINGS),
+				real: await rawJson(page, '/settings')
+			},
+			{
+				path: 'GET /insurance',
+				contract: CONTRACTS.policies,
+				mocked: dataEnvelope([POLICY_EXPIRED]),
+				real: await rawJson(page, '/insurance')
+			},
+			{
+				path: 'PUT /expenses/:id',
+				contract: CONTRACTS.error,
+				mocked: errorEnvelope(BACKEND_ERROR_CODES.demoReadOnly, 'refused'),
+				real: refusal
+			}
 		];
+		const mismatches = comparisons.flatMap(contractBreaks);
 		expect(mismatches).toEqual([]);
 
 		const reread = await apiData<BackendExpenseResponse>(page, `/expenses/${expense.id}`);

@@ -2,6 +2,7 @@ import type {
 	BackendExpenseResponse,
 	Expense,
 	ExpenseCategory,
+	ExpenseCountResponse,
 	ExpenseSummary,
 	ImportColumnMapping,
 	PaginatedResponse,
@@ -202,7 +203,7 @@ export const expenseApi = {
 	},
 
 	async getExpenseCount(): Promise<number> {
-		return (await apiClient.get<{ expenseCount: number }>('/expenses/count')).expenseCount;
+		return (await apiClient.get<ExpenseCountResponse>('/expenses/count')).expenseCount;
 	},
 
 	async createExpense(

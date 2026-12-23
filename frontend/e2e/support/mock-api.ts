@@ -1,13 +1,20 @@
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import type {
+	AccountSyncStatus,
 	AnalyticsSummaryResponse,
+	ApiDataEnvelope,
+	ApiErrorEnvelope,
+	ApiMessageEnvelope,
+	ApiPageEnvelope,
+	AuthMeResponse,
 	BackendExpenseResponse,
+	ChargerType,
+	ExpenseCountResponse,
 	ExpenseSummary,
 	GrantedShare,
 	InsuranceClaim,
 	InsurancePolicy,
 	LinkedAuthProvider,
-	PaginatedResponse,
 	Photo,
 	ReceivedShare,
 	RecurringCostSummary,
@@ -20,7 +27,9 @@ import type {
 	UnitPreferences,
 	User,
 	UserSettings,
-	Vehicle
+	Vehicle,
+	VehicleKind,
+	VehicleType
 } from '#lib/types/index.ts';
 import type {
 	AuditEvent,
@@ -41,29 +50,16 @@ import type { ExpenseMonthTotal } from '#lib/services/expense-api.ts';
 import type { CountedRole, permissionApi } from '#lib/services/permission-api.ts';
 import type { PackedRules } from '#lib/utils/permissions.ts';
 import type { VehicleRule } from '#lib/utils/vehicle-rules.ts';
-import type { PendingAccount, ServerInvite, SignupSettings } from '#lib/services/signup-api.ts';
+import type {
+	PendingAccount,
+	ServerInvite,
+	SignupMode,
+	SignupSettings
+} from '#lib/services/signup-api.ts';
 
 type Answer<Call extends (...args: never[]) => Promise<unknown>> = Awaited<ReturnType<Call>>;
 
 type Capabilities = Answer<typeof permissionApi.capabilities> & { rules: PackedRules };
-
-interface AuthMeResponse {
-	user: User;
-	session: { expiresAt: string };
-}
-
-interface ExpenseCount {
-	expenseCount: number;
-}
-
-interface SyncStatus {
-	lastSyncDate?: string;
-	lastBackupDate?: string;
-	lastDataChangeDate?: string;
-	sheetsSyncEnabled?: boolean;
-	providerNeedsAttention?: boolean;
-	backupEnabled?: boolean;
-}
 
 export const E2E_USER = {
 	id: 'e2e-user-1',
@@ -293,19 +289,29 @@ const withOwnerActions = (expense: BackendExpenseResponse): BackendExpenseRespon
 	...expense
 });
 
-export const dataEnvelope = <Data>(data: Data) => ({ success: true, data });
+export const dataEnvelope = <Data>(data: Data) =>
+	({ success: true, data }) satisfies ApiDataEnvelope<Data>;
 
-export const pageEnvelope = <Row>(rows: Row[]) => ({
-	success: true,
-	...({
+export const pageEnvelope = <Row>(rows: Row[]) =>
+	({
+		success: true,
 		data: rows,
 		pagination: { totalCount: rows.length, limit: 50, offset: 0, hasMore: false }
-	} satisfies PaginatedResponse<Row>)
-});
+	}) satisfies ApiPageEnvelope<Row>;
 
-export const doneEnvelope = (message: string) => ({ success: true, message });
+export const doneEnvelope = (message: string) =>
+	({ success: true, message }) satisfies ApiMessageEnvelope;
 
-export const errorEnvelope = (message: string) => ({ success: false, error: { message } });
+export const BACKEND_ERROR_CODES = {
+	noSession: 'HTTPException',
+	notFound: 'NotFoundError',
+	invalid: 'ValidationError',
+	demoReadOnly: 'DEMO_READ_ONLY',
+	internal: 'InternalServerError'
+} as const;
+
+export const errorEnvelope = (code: string, message: string) =>
+	({ success: false, error: { code, message } }) satisfies ApiErrorEnvelope;
 
 export async function fulfillData<Data>(route: Route, data: Data, status = 200) {
 	await route.fulfill({
@@ -337,13 +343,80 @@ export async function fulfillVehicles(route: Route, vehicles: Vehicle[]) {
 	await fulfillData(route, listed);
 }
 
-export async function fulfillError(route: Route, status: number, message: string) {
+export async function fulfillError(route: Route, status: number, code: string, message: string) {
 	await route.fulfill({
 		status,
 		contentType: 'application/json',
-		body: JSON.stringify(errorEnvelope(message))
+		body: JSON.stringify(errorEnvelope(code, message))
 	});
 }
+
+export type RequestJson = Partial<Record<string, unknown>>;
+
+function requestJson(route: Route): RequestJson {
+	const body: unknown = route.request().postDataJSON();
+	return typeof body === 'object' && body !== null && !Array.isArray(body)
+		? (body as RequestJson)
+		: {};
+}
+
+function text(body: RequestJson, key: string): string | undefined {
+	const value = body[key];
+	return typeof value === 'string' ? value : undefined;
+}
+
+function nullableText(body: RequestJson, key: string): string | null | undefined {
+	const value = body[key];
+	return value === null || typeof value === 'string' ? value : undefined;
+}
+
+function finite(body: RequestJson, key: string): number | undefined {
+	const value = body[key];
+	return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function flag(body: RequestJson, key: string): boolean | undefined {
+	const value = body[key];
+	return typeof value === 'boolean' ? value : undefined;
+}
+
+function texts(body: RequestJson, key: string): string[] | undefined {
+	const value = body[key];
+	return Array.isArray(value) && value.every((item): item is string => typeof item === 'string')
+		? value
+		: undefined;
+}
+
+function oneOf<Choice extends string>(
+	body: RequestJson,
+	key: string,
+	choices: readonly Choice[]
+): Choice | undefined {
+	const value = body[key];
+	return choices.find(choice => choice === value);
+}
+
+const VEHICLE_TYPES = ['gas', 'electric', 'hybrid'] as const satisfies readonly VehicleType[];
+const VEHICLE_KINDS = [
+	'car',
+	'motorcycle',
+	'van',
+	'truck',
+	'rv',
+	'other'
+] as const satisfies readonly VehicleKind[];
+const CHARGER_TYPES = [
+	'home',
+	'workplace',
+	'public_l2',
+	'dc_fast'
+] as const satisfies readonly ChargerType[];
+const SIGNUP_MODES = [
+	'open',
+	'approval',
+	'invite',
+	'closed'
+] as const satisfies readonly SignupMode[];
 
 const ADMIN_ACCOUNT_DEFAULTS = {
 	admin: false,
@@ -465,15 +538,15 @@ export async function mockServerAdmin(page: Page) {
 	});
 	await page.route('**/api/v1/admin/server-settings', route => {
 		if (route.request().method() === 'PUT') {
-			const change = (route.request().postDataJSON() ?? {}) as { demoGarage?: boolean };
-			if (change.demoGarage !== undefined) {
-				features = { ...features, demoGarage: { enabled: change.demoGarage, locked: false } };
+			const demoGarage = flag(requestJson(route), 'demoGarage');
+			if (demoGarage !== undefined) {
+				features = { ...features, demoGarage: { enabled: demoGarage, locked: false } };
 			}
 		}
 		return fulfillData(route, view());
 	});
 	await page.route('**/api/v1/admin/server-settings/private-network', route => {
-		const { entries } = (route.request().postDataJSON() ?? {}) as { entries: string[] | null };
+		const entries = texts(requestJson(route), 'entries');
 		privateNetwork = entries
 			? { locked: false, narrowed: true, entries }
 			: { locked: false, narrowed: false };
@@ -551,7 +624,11 @@ export const AUDIT_EVENTS = [
 
 export const AUTH_ME = {
 	user: E2E_USER,
-	session: { expiresAt: '2099-01-01T00:00:00.000Z' }
+	session: { expiresAt: '2099-01-01T00:00:00.000Z' },
+	demo: false,
+	pendingApproval: false,
+	setupPending: false,
+	language: null
 } satisfies AuthMeResponse;
 
 const CREATED_VEHICLE = {
@@ -580,6 +657,55 @@ const CREATED_EXPENSE = {
 	updatedAt: '2024-03-20T12:00:00.000Z'
 } satisfies BackendExpenseResponse;
 
+export function createdVehicleReply(body: RequestJson): Vehicle {
+	return {
+		...CREATED_VEHICLE,
+		make: text(body, 'make') ?? CREATED_VEHICLE.make,
+		model: text(body, 'model') ?? CREATED_VEHICLE.model,
+		year: finite(body, 'year') ?? CREATED_VEHICLE.year,
+		vehicleType: oneOf(body, 'vehicleType', VEHICLE_TYPES) ?? CREATED_VEHICLE.vehicleType,
+		vehicleKind: oneOf(body, 'vehicleKind', VEHICLE_KINDS),
+		trackFuel: flag(body, 'trackFuel') ?? CREATED_VEHICLE.trackFuel,
+		trackCharging: flag(body, 'trackCharging') ?? CREATED_VEHICLE.trackCharging,
+		licensePlate: text(body, 'licensePlate'),
+		nickname: text(body, 'nickname'),
+		vin: text(body, 'vin'),
+		initialMileage: finite(body, 'initialMileage'),
+		purchasePrice: finite(body, 'purchasePrice'),
+		purchaseDate: text(body, 'purchaseDate')
+	} satisfies Vehicle;
+}
+
+export function createdExpenseReply(body: RequestJson): BackendExpenseResponse {
+	return {
+		...CREATED_EXPENSE,
+		vehicleId: text(body, 'vehicleId') ?? CREATED_EXPENSE.vehicleId,
+		category: text(body, 'category') ?? CREATED_EXPENSE.category,
+		expenseAmount: finite(body, 'expenseAmount') ?? CREATED_EXPENSE.expenseAmount,
+		date: text(body, 'date') ?? CREATED_EXPENSE.date,
+		tags: texts(body, 'tags') ?? CREATED_EXPENSE.tags,
+		mileage: finite(body, 'mileage'),
+		volume: finite(body, 'volume'),
+		fuelType: nullableText(body, 'fuelType'),
+		chargerType: oneOf(body, 'chargerType', CHARGER_TYPES),
+		description: nullableText(body, 'description'),
+		location: nullableText(body, 'location'),
+		missedFillup: flag(body, 'missedFillup'),
+		paidByDriverId: nullableText(body, 'paidByDriverId'),
+		sourceType: nullableText(body, 'sourceType'),
+		sourceId: nullableText(body, 'sourceId'),
+		clientId: nullableText(body, 'clientId')
+	} satisfies BackendExpenseResponse;
+}
+
+export function signupSettingsReply(body: RequestJson): SignupSettings {
+	return {
+		...SIGNUP_SETTINGS,
+		mode: oneOf(body, 'mode', SIGNUP_MODES) ?? SIGNUP_SETTINGS.mode,
+		allowedDomains: texts(body, 'allowedDomains') ?? SIGNUP_SETTINGS.allowedDomains
+	} satisfies SignupSettings;
+}
+
 export interface MockApiOptions {
 	authenticated?: boolean;
 	vehicles?: Vehicle[];
@@ -600,7 +726,9 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 		const path = new URL(request.url()).pathname.replace(/^\/api\/v1/, '');
 
 		if (path === '/auth/me') {
-			if (!authenticated) return fulfillError(route, 401, 'Not authenticated');
+			if (!authenticated) {
+				return fulfillError(route, 401, BACKEND_ERROR_CODES.noSession, 'No session found');
+			}
 			if (method === 'PATCH') {
 				return fulfillData(route, {
 					user: E2E_USER
@@ -669,9 +797,10 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 			} satisfies Capabilities);
 		}
 		if (path === '/admin/signup') {
-			const change: Partial<SignupSettings> =
-				method === 'PUT' ? (request.postDataJSON() ?? {}) : {};
-			return fulfillData(route, { ...SIGNUP_SETTINGS, ...change } satisfies SignupSettings);
+			return fulfillData(
+				route,
+				method === 'PUT' ? signupSettingsReply(requestJson(route)) : SIGNUP_SETTINGS
+			);
 		}
 		if (path === '/admin/invites') return fulfillData(route, SERVER_INVITES);
 		if (path === '/admin/pending-accounts') return fulfillData(route, PENDING_ACCOUNTS);
@@ -681,8 +810,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 
 		if (path === '/vehicles') {
 			if (method === 'POST') {
-				const body: Partial<Vehicle> = request.postDataJSON() ?? {};
-				return fulfillData(route, { ...CREATED_VEHICLE, ...body } satisfies Vehicle, 201);
+				return fulfillData(route, createdVehicleReply(requestJson(route)), 201);
 			}
 			return fulfillVehicles(route, vehicles);
 		}
@@ -691,14 +819,19 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 			const match = vehicles.find(v => v.id === vehicleId);
 			return match
 				? fulfillData(route, match)
-				: fulfillError(route, 404, `No vehicle fixture for ${vehicleId}`);
+				: fulfillError(
+						route,
+						404,
+						BACKEND_ERROR_CODES.notFound,
+						`No vehicle fixture for ${vehicleId}`
+					);
 		}
 
 		if (path === '/expenses/summary') return fulfillData(route, EXPENSE_SUMMARY);
 		if (path === '/expenses/count') {
 			return fulfillData(route, {
 				expenseCount: EXPENSE_SUMMARY.expenseCount
-			} satisfies ExpenseCount);
+			} satisfies ExpenseCountResponse);
 		}
 		if (path === '/expenses/monthly-totals') {
 			const months = new Map<string, { amount: number; count: number }>();
@@ -714,12 +847,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 		}
 		if (path === '/expenses') {
 			if (method === 'POST') {
-				const body: Partial<BackendExpenseResponse> = request.postDataJSON() ?? {};
-				return fulfillData(
-					route,
-					{ ...CREATED_EXPENSE, ...body } satisfies BackendExpenseResponse,
-					201
-				);
+				return fulfillData(route, createdExpenseReply(requestJson(route)), 201);
 			}
 			return fulfillPage(route, expenses.map(withOwnerActions));
 		}
@@ -729,7 +857,12 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 			const match = expenses.find(e => e.id === expenseId);
 			return match
 				? fulfillData(route, withOwnerActions(match) satisfies BackendExpenseResponse)
-				: fulfillError(route, 404, `No expense fixture for ${expenseId}`);
+				: fulfillError(
+						route,
+						404,
+						BACKEND_ERROR_CODES.notFound,
+						`No expense fixture for ${expenseId}`
+					);
 		}
 
 		if (/^\/photos\/[^/]+\/[^/]+$/.test(path)) return fulfillPage(route, [] satisfies Photo[]);
@@ -791,7 +924,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 				backupEnabled: false,
 				sheetsSyncEnabled: false,
 				providerNeedsAttention: false
-			} satisfies SyncStatus);
+			} satisfies AccountSyncStatus);
 		}
 
 		if (path === '/analytics/summary') return fulfillData(route, ANALYTICS_SUMMARY);
@@ -808,6 +941,11 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 			);
 		}
 
-		return fulfillError(route, 404, `No E2E mock for ${method} /api/v1${path}`);
+		return fulfillError(
+			route,
+			404,
+			BACKEND_ERROR_CODES.notFound,
+			`No E2E mock for ${method} /api/v1${path}`
+		);
 	});
 }
