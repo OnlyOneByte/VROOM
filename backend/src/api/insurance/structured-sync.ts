@@ -9,7 +9,6 @@ import {
   insuranceTermVehicles,
 } from '../../db/schema';
 import type { PaymentPlan } from '../../db/types';
-import { legacyCoverageId } from './details';
 
 const TWO_PAY_MIN_SECONDS = 200 * 86400;
 
@@ -149,7 +148,7 @@ async function syncLegacyCoverage(
   rows: (LegacyRow & { fromBefore: boolean })[]
 ): Promise<void> {
   const db = appContext().asyncDb;
-  const id = legacyCoverageId(kind, term.id);
+  const id = `legacy-${kind}-${term.id}`;
   if (legacyInSync(rows, id, kind, value)) return;
   if (value === null) {
     await db

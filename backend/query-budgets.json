@@ -65,6 +65,8 @@
     "POST /api/v1/reminders": { "sqlite": 9, "postgres": 3, "detached": 4 },
     "POST /api/v1/reminders/trigger": { "sqlite": 9, "postgres": 3, "detached": 4 },
     "POST /api/v1/insurance/:id/claims": { "sqlite": 3, "postgres": 3, "detached": 4 },
+    "PUT /api/v1/insurance/:id/terms/:termId/details": { "sqlite": 10, "postgres": 3, "detached": 3 },
+    "PUT /api/v1/insurance/:id/details": { "sqlite": 8, "postgres": 3, "detached": 3 },
     "POST /api/v1/financing/vehicles/:vehicleId/financing": { "sqlite": 3, "postgres": 3, "detached": 4 },
     "POST /api/v1/shares": { "sqlite": 3, "postgres": 3, "detached": 4 },
     "GET /api/v1/transfers": { "sqlite": 2, "postgres": 2, "detached": 0 },
