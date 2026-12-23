@@ -201,13 +201,14 @@ export function termPremiumShares(
 	  }
 	| undefined {
 	const total = termFigures(term, currency).total;
-	if (term.premiumSplit === undefined || vehicleIds.length < 2 || !total) return undefined;
+	if (term.premiumSplit === undefined || vehicleIds.length === 0 || !total) return undefined;
 	const custom = term.premiumSplit != null && term.premiumSplit.method !== 'even';
+	const unassigned = unassignedPremium(term, vehicleIds, currency);
+	if (vehicleIds.length < 2 && unassigned === undefined) return undefined;
 	if (term.premiumShares?.length) {
 		const shares = storedSharesFor(term, vehicleIds);
 		if (shares.length === 0) return undefined;
 		const booked = sharesAreBookedSoFar(term);
-		const unassigned = unassignedPremium(term, vehicleIds, currency);
 		return unassigned === undefined
 			? { custom, booked, shares }
 			: { custom, booked, shares, unassigned };

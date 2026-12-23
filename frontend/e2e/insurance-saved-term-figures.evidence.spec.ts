@@ -26,6 +26,7 @@ interface SavedTermCase {
 	monthlyCost: number | null;
 	premiumSplit: unknown;
 	shares: { vehicleId: string; amount: number }[];
+	covered?: string[];
 	tabShare: string;
 	tabCost: string;
 	list: string;
@@ -131,17 +132,39 @@ const CASES: SavedTermCase[] = [
 				['Not assigned to a vehicle', '$400.00']
 			]
 		}
+	},
+	{
+		slug: 'single-survivor',
+		company: 'Pohutukawa General',
+		totalCost: 1200,
+		monthlyCost: null,
+		premiumSplit: null,
+		shares: [{ vehicleId: VEHICLE_CAMRY.id, amount: 600 }],
+		covered: [VEHICLE_CAMRY.id],
+		tabShare: "This car's share $600.00 · $100.00/mo · Not assigned to a vehicle: $600.00",
+		tabCost: '$1,200.00',
+		list: '$1,200.00 per term · $200.00/mo',
+		detail: {
+			total: '$1,200.00',
+			monthly: '$200.00',
+			heading: 'Premium per vehicle · split evenly',
+			shares: [
+				['Daily Driver', '$600.00'],
+				['Not assigned to a vehicle', '$600.00']
+			]
+		}
 	}
 ];
 
 function policyOf(c: SavedTermCase) {
 	const policyId = `policy-${c.slug}`;
 	const termId = `term-${c.slug}`;
+	const covered = c.covered ?? COVERED;
 	return {
 		id: policyId,
 		company: c.company,
 		isActive: true,
-		vehicleIds: COVERED,
+		vehicleIds: covered,
 		terms: [
 			{
 				id: termId,
@@ -156,7 +179,7 @@ function policyOf(c: SavedTermCase) {
 				updatedAt: '2025-02-20T00:00:00.000Z'
 			}
 		],
-		termVehicleCoverage: COVERED.map(vehicleId => ({ termId, vehicleId })),
+		termVehicleCoverage: covered.map(vehicleId => ({ termId, vehicleId })),
 		createdAt: '2025-02-20T00:00:00.000Z',
 		updatedAt: '2025-02-20T00:00:00.000Z'
 	};

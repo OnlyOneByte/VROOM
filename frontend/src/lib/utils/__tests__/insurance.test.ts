@@ -485,6 +485,23 @@ describe('termPremiumShares', () => {
 		expect(isMonthlyOnlyTerm({ ...term, monthlyCost: null })).toBe(false);
 	});
 
+	test('a single surviving car keeps its stored share and the premium left unassigned', () => {
+		const survivor = {
+			...base,
+			totalCost: 1200,
+			premiumSplit: null,
+			premiumShares: [{ vehicleId: 'a', amount: 600 }]
+		};
+		expect(termPremiumShares(survivor, ['a'])).toEqual({
+			custom: false,
+			booked: false,
+			shares: [{ vehicleId: 'a', amount: 600 }],
+			unassigned: 600
+		});
+		const fullyAssigned = { ...survivor, premiumShares: [{ vehicleId: 'a', amount: 1200 }] };
+		expect(termPremiumShares(fullyAssigned, ['a'])).toBeUndefined();
+	});
+
 	test('nothing to show for one vehicle, no premium, or a viewer without split data', () => {
 		expect(termPremiumShares({ ...base, premiumSplit: null }, ['a'])).toBeUndefined();
 		expect(amounts({ ...base, totalCost: null, premiumSplit: null })).toBeUndefined();

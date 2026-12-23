@@ -288,6 +288,36 @@ describe('saved term figures read in a UTC+13 zone', () => {
 		]);
 	});
 
+	test('the vehicle tab and policy detail show the remainder when only one covered car survives', async () => {
+		const term = { ...savedTerm(), premiumShares: [{ vehicleId: 'v1', amount: 600 }] };
+		const policy = makePolicy({
+			vehicleIds: ['v1'],
+			terms: [term],
+			termVehicleCoverage: [{ termId: 't1', vehicleId: 'v1' }]
+		});
+		getPoliciesForVehicle.mockResolvedValue([policy]);
+		render(InsuranceTab, { props: { vehicleId: 'v1' } });
+		await settle();
+		const row = within(screen.getByRole('link', { name: /Acme Mutual/ }));
+		expect(
+			row.getByText("This car's share $600.00 · $100.00/mo · Not assigned to a vehicle: $600.00")
+		).toBeInTheDocument();
+		cleanup();
+
+		render(PolicyCard, {
+			props: { policy, vehicles: VEHICLES, onEdit: vi.fn(), onRefresh: vi.fn() }
+		});
+		await settle();
+		expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$1,200.00');
+		const shares = screen.getByText('Premium per vehicle · split evenly')
+			.nextElementSibling as HTMLElement;
+		const rows = within(shares).getAllByRole('listitem');
+		expect(rows.map(r => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+			'Daily $600.00',
+			'Not assigned to a vehicle $600.00'
+		]);
+	});
+
 	test('the policy detail shows the stored total, its monthly figure and the shares that add up to it', async () => {
 		render(PolicyCard, {
 			props: { policy: savedPolicy(), vehicles: VEHICLES, onEdit: vi.fn(), onRefresh: vi.fn() }
