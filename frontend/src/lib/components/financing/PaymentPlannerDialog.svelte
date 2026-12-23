@@ -25,6 +25,7 @@
 		computePlannerState,
 		canSave as canSaveCheck,
 		buildSummary,
+		paymentPeriodSuffix,
 		PLANNER_UNAVAILABLE_MESSAGE,
 		type PlannerState
 	} from '#lib/utils/payment-planner.ts';
@@ -176,7 +177,9 @@
 					{#if planning}
 						Min: {formatCurrency(minimumPayment ?? 0, currency)} ·
 					{/if}
-					Current: {formatCurrency(savedAmount, currency)}
+					Current: {formatCurrency(savedAmount, currency)}{paymentPeriodSuffix(
+						financing.paymentFrequency
+					)}
 				</p>
 			</div>
 

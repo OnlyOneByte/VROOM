@@ -16,7 +16,7 @@
 		formatPaymentFrequency,
 		paymentPlanningAvailable
 	} from '#lib/utils/financing-calculations.ts';
-	import { PLANNER_UNAVAILABLE_MESSAGE } from '#lib/utils/payment-planner.ts';
+	import { paymentPeriodSuffix, PLANNER_UNAVAILABLE_MESSAGE } from '#lib/utils/payment-planner.ts';
 	import type { VehicleFinancing, DerivedPaymentEntry } from '#lib/types/index.ts';
 
 	interface Props {
@@ -163,7 +163,9 @@
 			</div>
 			<div class="shrink-0 text-right">
 				<p class="font-semibold tabular-nums" data-testid="payment-amount">
-					{formatCurrency(financing.paymentAmount, currency)}
+					{formatCurrency(financing.paymentAmount, currency)}{paymentPeriodSuffix(
+						financing.paymentFrequency
+					)}
 				</p>
 				{#if showMinimum}
 					<p class="text-xs font-semibold text-muted-foreground tabular-nums">

@@ -811,6 +811,11 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   its funding date, and asks for the first payment due date. Existing loans stay on monthly
   interest, so their balances and payments do not change; switch one in its edit form if your
   lender charges daily. The API still treats a loan saved without `interestMethod` as monthly.
+- **The backend healthcheck now actually detects a down backend.** The image and both example
+  stacks ran it as `bun run -e`, which only printed usage and passed, so the backend always
+  showed healthy and `depends_on: condition: service_healthy` never waited for it. It now runs
+  `bun -e`, so `depends_on: service_healthy` waits for real. If you copied the `healthcheck:`
+  block into your own compose file, change `"run", "-e"` to `"-e"` there too.
 
 ### Rotating the encryption key
 

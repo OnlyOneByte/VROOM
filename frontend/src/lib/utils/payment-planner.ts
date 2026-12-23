@@ -12,12 +12,16 @@ const TWO_DECIMAL_SCALE = 100;
 export const PLANNER_UNAVAILABLE_MESSAGE =
 	'The payment planner works for monthly, bi-weekly and weekly loans.';
 
-const PER_PERIOD: Record<VehicleFinancing['paymentFrequency'], string> = {
-	monthly: '/mo',
-	'bi-weekly': '/2 wks',
-	weekly: '/wk',
-	custom: ''
+const MONTHLY_SUMMARY_SUFFIX = '/mo';
+
+const PERIOD_SUFFIX: Partial<Record<VehicleFinancing['paymentFrequency'], string>> = {
+	'bi-weekly': ' / 2 weeks',
+	weekly: ' / week'
 };
+
+export function paymentPeriodSuffix(frequency: VehicleFinancing['paymentFrequency']): string {
+	return PERIOD_SUFFIX[frequency] ?? '';
+}
 
 function tolerance(currency: string | undefined): number {
 	return 1 / Math.max(TWO_DECIMAL_SCALE, minorUnitScale(currency));
@@ -114,7 +118,8 @@ export function buildSummary(
 	frequency: VehicleFinancing['paymentFrequency'] = 'monthly'
 ): string {
 	const money = (amount: number) => formatCurrency(amount, currency);
-	const perPeriod = PER_PERIOD[frequency];
+	const perPeriod =
+		frequency === 'monthly' ? MONTHLY_SUMMARY_SUFFIX : paymentPeriodSuffix(frequency);
 	if (inputAmount <= minimumPayment + tolerance(currency)) {
 		return 'This is the minimum payment. No extra savings.';
 	}

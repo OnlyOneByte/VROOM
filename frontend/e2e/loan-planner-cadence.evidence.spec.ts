@@ -18,7 +18,8 @@ const CADENCES = [
 		saved: 240,
 		minimum: '$222.81',
 		typed: '300',
-		summary: /^Paying \$300\.00\/2 wks saves .* than your current \$240\.00\/2 wks\.$/
+		perPeriod: '$240.00 / 2 weeks',
+		summary: /^Paying \$300\.00 \/ 2 weeks saves .* than your current \$240\.00 \/ 2 weeks\.$/
 	},
 	{
 		frequency: 'weekly',
@@ -26,7 +27,8 @@ const CADENCES = [
 		saved: 120,
 		minimum: '$111.35',
 		typed: '150',
-		summary: /^Paying \$150\.00\/wk saves .* than your current \$120\.00\/wk\.$/
+		perPeriod: '$120.00 / week',
+		summary: /^Paying \$150\.00 \/ week saves .* than your current \$120\.00 \/ week\.$/
 	}
 ] as const;
 
@@ -108,6 +110,7 @@ for (const theme of ['light', 'dark'] as const) {
 
 					const next = page.getByRole('region', { name: 'Next payment' });
 					await expect(next.getByText('Paying extra?')).toBeVisible();
+					await expect(next.getByTestId('payment-amount')).toHaveText(cadence.perPeriod);
 					await expect(next.getByText(`Min: ${cadence.minimum}`)).toBeVisible();
 					await expect(next.getByText(/payment planner works for/)).toHaveCount(0);
 					await next.scrollIntoViewIfNeeded();
@@ -123,6 +126,9 @@ for (const theme of ['light', 'dark'] as const) {
 					const amount = dialog.getByLabel(new RegExp(`^${cadence.label} payment`));
 					await expect(amount).toHaveValue(`${cadence.saved}.00`);
 					await expect(dialog.getByText(new RegExp(`Min: \\${cadence.minimum}`))).toBeVisible();
+					await expect(
+						dialog.getByText(`Current: ${cadence.perPeriod}`, { exact: false })
+					).toBeVisible();
 					await capture(page, testInfo, `${cadence.frequency}-planner-open-${label}`);
 
 					await amount.fill(cadence.typed);

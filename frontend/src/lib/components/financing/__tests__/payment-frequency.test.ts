@@ -31,7 +31,7 @@ const CADENCES = [
 		minimum: 222.81,
 		paymentsAtMinimum: 131,
 		monthsSavedBy50: 12,
-		suffix: '/2 wks'
+		suffix: ' / 2 weeks'
 	},
 	{
 		frequency: 'weekly',
@@ -41,7 +41,7 @@ const CADENCES = [
 		minimum: 111.35,
 		paymentsAtMinimum: 261,
 		monthsSavedBy50: 21,
-		suffix: '/wk'
+		suffix: ' / week'
 	}
 ] as const;
 
@@ -126,6 +126,7 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 			)
 		).toBeTruthy();
 		expect(screen.getByText(/Min: \$/).textContent).toContain(`$${cadence.minimum}`);
+		expect(screen.getByText(/Min: \$/).textContent).toContain(`Current: $300.00${cadence.suffix}`);
 		const input = screen.getByLabelText(`${cadence.label} payment ($)`) as HTMLInputElement;
 		await fireEvent.input(input, { target: { value: '350' } });
 		await waitFor(() =>
@@ -160,6 +161,9 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 		});
 		expect(screen.getByText('Paying extra?')).toBeTruthy();
 		expect(screen.getByText(`Min: $${cadence.minimum}`)).toBeTruthy();
+		expect(screen.getByTestId('payment-amount').textContent?.trim()).toBe(
+			`$300.00${cadence.suffix}`
+		);
 		expect(screen.queryByText(UNAVAILABLE)).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Payment planner' }));
 		expect(onChangePayment).toHaveBeenCalledTimes(1);
