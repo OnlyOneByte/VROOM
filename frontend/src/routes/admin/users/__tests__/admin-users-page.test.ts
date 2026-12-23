@@ -49,6 +49,10 @@ const ALL = packRules(
 	)
 ) as PackedRules;
 
+const NOW = new Date(2026, 10, 2, 8, 0, 0);
+const LAST_NIGHT = new Date(2026, 10, 1, 23, 30, 0).toISOString();
+const THIS_MORNING = new Date(2026, 10, 2, 0, 10, 0).toISOString();
+
 function account(id: string, extra: Partial<ServerAccount> = {}): ServerAccount {
 	return {
 		id,
@@ -57,7 +61,7 @@ function account(id: string, extra: Partial<ServerAccount> = {}): ServerAccount 
 		roles: ['Member'],
 		admin: false,
 		status: 'active',
-		createdAt: '2026-11-01T00:00:00.000Z',
+		createdAt: new Date(2026, 9, 1, 12, 0, 0).toISOString(),
 		lastSeenAt: null,
 		vehicleCount: 1,
 		expenseCount: 4,
@@ -76,6 +80,8 @@ const ACCOUNTS = [
 ];
 
 beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(NOW);
 	vi.clearAllMocks();
 	nav.url = new URL('http://localhost/admin/users');
 	history.replaceState(null, '', '/admin/users');
@@ -86,7 +92,10 @@ beforeEach(() => {
 		{ id: 'r-member', key: 'member', name: 'Member', builtIn: true, permissions: [], holders: 3 }
 	]);
 });
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
 
 const row = (email: string) => screen.getByText(email).closest('tr') as HTMLElement;
 
@@ -104,6 +113,25 @@ describe('Users page', () => {
 		expect(within(row('riley@example.com')).getByText('Waiting for approval')).toBeInTheDocument();
 		expect(within(row('morgan@example.com')).getByText('Turned off')).toBeInTheDocument();
 		expect(screen.getByText(/4 accounts on this server/)).toBeInTheDocument();
+	});
+
+	test('sign-up and last-seen times count calendar days, so late last night reads as yesterday', async () => {
+		admin.listAccounts.mockResolvedValue([
+			account('me', { roles: ['Admin', 'Member'], admin: true, lastSeenAt: THIS_MORNING }),
+			account('sam', { lastSeenAt: LAST_NIGHT }),
+			account('riley', { status: 'waiting', createdAt: LAST_NIGHT }),
+			account('kim', { status: 'waiting', createdAt: THIS_MORNING }),
+			account('lee', { lastSeenAt: new Date(2026, 9, 31, 0, 30).toISOString() })
+		]);
+		render(UsersPage);
+		await screen.findByTestId('users-table');
+		const seen = (email: string, label: string) =>
+			expect(within(row(email)).getByText(label)).toBeInTheDocument();
+		seen('me@example.com', 'Today');
+		seen('sam@example.com', 'Yesterday');
+		seen('riley@example.com', 'Signed up yesterday');
+		seen('kim@example.com', 'Signed up today');
+		seen('lee@example.com', '2 days ago');
 	});
 
 	test('filters and search narrow the list, and each filter shows its count', async () => {

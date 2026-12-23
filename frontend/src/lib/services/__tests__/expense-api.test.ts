@@ -140,17 +140,15 @@ describe('createExpense / updateExpense (frontend→backend transform + isEdit)'
 		expect((body as { description: string | null }).description).toBeNull();
 	});
 
-	test('updateExpense sends cleared mileage and volume as null so the server clears them', async () => {
+	test('updateExpense sends the cleared mileage and volume as null so the server clears them', async () => {
 		put.mockResolvedValueOnce(backendExpense());
-		await expenseApi.updateExpense('e1', {
-			vehicleId: 'v1',
-			category: 'maintenance',
-			amount: 50,
-			mileage: null,
-			volume: null,
-			charge: null
-		});
+		await expenseApi.updateExpense(
+			'e1',
+			{ vehicleId: 'v1', category: 'maintenance', amount: 50 },
+			{ clearedFields: new Set(['mileage', 'volume', 'charge'] as const) }
+		);
 		expect(put.mock.calls[0]?.[1]).toMatchObject({ mileage: null, volume: null });
+		expect(put.mock.calls[0]?.[2]).not.toHaveProperty('clearedFields');
 	});
 
 	test('updateExpense omits mileage and volume the edit left untouched', async () => {

@@ -23,13 +23,15 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 
 const SessionsCard = (await import('../sessions-card.svelte')).default;
 
-const now = Math.floor(Date.now() / 1000);
+const NOW = new Date(2024, 5, 15, 8, 0, 0);
+const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
+const now = seconds(NOW);
 
 function session(overrides: Partial<SignInSession> = {}): SignInSession {
 	return {
 		id: 'here',
 		current: true,
-		createdAt: now - 3 * 86400,
+		createdAt: seconds(new Date(2024, 5, 12, 8, 0, 0)),
 		lastSeenAt: now,
 		device: 'Chrome on macOS',
 		network: '198.51.100.0/24',
@@ -42,7 +44,7 @@ function session(overrides: Partial<SignInSession> = {}): SignInSession {
 const phone = session({
 	id: 'phone',
 	current: false,
-	lastSeenAt: now - 3 * 3600,
+	lastSeenAt: seconds(new Date(2024, 5, 15, 5, 0, 0)),
 	device: 'Safari on iOS',
 	signInMethod: 'github'
 });
@@ -69,13 +71,18 @@ async function answerDialog(label: string) {
 }
 
 beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(NOW);
 	vi.clearAllMocks();
 	authApi.getSessions.mockResolvedValue([session(), phone]);
 	authApi.endSession.mockResolvedValue();
 	authApi.endOtherSessions.mockResolvedValue(1);
 });
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
 
 describe('Sessions card', () => {
 	test('lists each session with its device, activity, sign-in method and network', async () => {
@@ -91,6 +98,17 @@ describe('Sessions card', () => {
 		expect(items[1]).toHaveTextContent('Last active 3h ago');
 		expect(items[1]).toHaveTextContent('with GitHub');
 		expect(items[1]).not.toHaveTextContent('This device');
+	});
+
+	test('a sign-in from late last night reads as yesterday, not today', async () => {
+		authApi.getSessions.mockResolvedValue([
+			session({ createdAt: seconds(new Date(2024, 5, 14, 23, 30, 0)) }),
+			{ ...phone, createdAt: seconds(new Date(2024, 5, 15, 0, 10, 0)) }
+		]);
+		await mount();
+		const item = (device: string) => screen.getByText(device).closest('li');
+		expect(item('Chrome on macOS')).toHaveTextContent('Signed in yesterday with Google');
+		expect(item('Safari on iOS')).toHaveTextContent('Signed in today with GitHub');
 	});
 
 	test('a session from the installed app says so', async () => {

@@ -1,6 +1,10 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { appStore } from '#lib/stores/app.svelte.ts';
-import { toBackendExpense } from '#lib/services/api-transformer.ts';
+import {
+	clearedMeasurements,
+	toBackendExpense,
+	type ClearableMeasurement
+} from '#lib/services/api-transformer.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import type { Expense } from '#lib/types/index.ts';
 import {
@@ -16,23 +20,9 @@ import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 
 type EditPayload = Parameters<typeof expenseApi.updateExpense>[1];
 
-const MEASUREMENTS = ['mileage', 'volume', 'charge'] as const;
-
-const isBlank = (value: unknown) => value === null || value === undefined;
-
-function withRecordedClears(before: Expense, payload: EditPayload): EditPayload {
-	const recorded = { ...payload };
-	for (const field of MEASUREMENTS) {
-		if (isBlank(payload[field]) && !isBlank(before[field])) recorded[field] = null;
-	}
-	return recorded;
-}
-
-function restoredMeasurement(
-	prior: number | undefined,
-	edited: number | null | undefined
-): number | null | undefined {
-	return prior ?? (edited === undefined ? undefined : null);
+interface SentEdit {
+	payload: EditPayload;
+	clearedFields: ReadonlySet<ClearableMeasurement> | undefined;
 }
 
 function withoutClearedLocation(payload: EditPayload, openedAt: number): EditPayload {
@@ -50,6 +40,7 @@ interface PendingEdit {
 	before: Expense;
 	after: Expense;
 	payload: EditPayload;
+	clearedFields?: ReadonlySet<ClearableMeasurement>;
 	openedAt: number;
 	status: 'saving' | 'saved' | 'failed' | 'conflict';
 	error?: string;
@@ -78,7 +69,7 @@ const inFlight = new SvelteMap<string, Promise<void>>();
 const versions = new SvelteMap<string, string>();
 const latest = new SvelteMap<string, Expense>();
 const ownStamps = new SvelteMap<string, readonly string[]>();
-const timedOut = new SvelteMap<string, EditPayload>();
+const timedOut = new SvelteMap<string, SentEdit>();
 let nextSeq = 0;
 let owner: string | undefined;
 let epoch = 0;
@@ -182,8 +173,11 @@ function sameValue(key: string, sent: unknown, stored: unknown): boolean {
 	return JSON.stringify(sent) === JSON.stringify(stored);
 }
 
-function sameEdit(stored: Expense, payload: EditPayload): boolean {
-	const sent = toBackendExpense(payload, { isEdit: true }) as unknown as Record<string, unknown>;
+function sameEdit(stored: Expense, { payload, clearedFields }: SentEdit): boolean {
+	const sent = toBackendExpense(payload, { isEdit: true, clearedFields }) as unknown as Record<
+		string,
+		unknown
+	>;
 	const row = toBackendExpense(stored, { isEdit: true }) as unknown as Record<string, unknown>;
 	return Object.entries(sent).every(([key, value]) => sameValue(key, value, row[key]));
 }
@@ -203,8 +197,9 @@ async function ownTimedOutSave(id: string): Promise<Expense | undefined> {
 	}
 }
 
-async function put(id: string, seq: number, payload: EditPayload): Promise<void> {
+async function put(id: string, seq: number, sent: SentEdit): Promise<void> {
 	const at = account();
+	const { payload, clearedFields } = sent;
 	const sending = edits.get(id);
 	const unchecked = sending?.seq === seq && sending.expected === null;
 	const expectedUpdatedAt = unchecked ? undefined : versions.get(id);
@@ -213,25 +208,26 @@ async function put(id: string, seq: number, payload: EditPayload): Promise<void>
 	try {
 		const saved: Expense | undefined = await expenseApi.updateExpense(id, payload, {
 			expectedUpdatedAt,
-			signal: controller.signal
+			signal: controller.signal,
+			...(clearedFields?.size && { clearedFields })
 		});
 		if (account() !== at) return;
 		landed(id, seq, saved);
 	} catch (error) {
 		if (account() !== at) return;
-		if (error instanceof RequestTimeoutError) timedOut.set(id, payload);
+		if (error instanceof RequestTimeoutError) timedOut.set(id, sent);
 		const conflict = changedElsewhere(error);
 		if (conflict) {
 			const own = await ownTimedOutSave(id);
 			if (account() !== at) return;
 			if (!own) {
 				reportConflict(id, seq, conflict.updatedAt);
-			} else if (sameEdit(own, payload)) {
+			} else if (sameEdit(own, sent)) {
 				landed(id, seq, own);
 			} else {
 				noteVersion(id, own.updatedAt);
 				timedOut.delete(id);
-				if (edits.get(id)?.seq === seq) await put(id, seq, payload);
+				if (edits.get(id)?.seq === seq) await put(id, seq, sent);
 			}
 			return;
 		}
@@ -257,10 +253,12 @@ function send(id: string): void {
 	const at = account();
 	const entry = edits.get(id);
 	if (!entry) return;
-	const { seq, payload, openedAt } = entry;
+	const { seq, payload, openedAt, clearedFields } = entry;
 	const previous = inFlight.get(id) ?? Promise.resolve();
 	const next = previous.then(() =>
-		account() === at ? put(id, seq, withoutClearedLocation(payload, openedAt)) : undefined
+		account() === at
+			? put(id, seq, { payload: withoutClearedLocation(payload, openedAt), clearedFields })
+			: undefined
 	);
 	inFlight.set(id, next);
 	void next.finally(() => {
@@ -282,7 +280,8 @@ export function scheduleEdit(
 	edits.set(before.id, {
 		before,
 		after,
-		payload: withRecordedClears(before, payload),
+		payload,
+		clearedFields: clearedMeasurements(before, payload),
 		openedAt,
 		status: 'saving',
 		seq: ++nextSeq
@@ -304,9 +303,9 @@ function restorePayload({ before, payload }: PendingEdit): EditPayload {
 		category: before.category,
 		amount: before.amount,
 		date: before.date,
-		mileage: restoredMeasurement(before.mileage, payload.mileage),
-		volume: restoredMeasurement(before.volume, payload.volume),
-		charge: restoredMeasurement(before.charge, payload.charge),
+		mileage: before.mileage,
+		volume: before.volume,
+		charge: before.charge,
 		fuelType: before.fuelType,
 		chargerType: before.chargerType ?? null,
 		description: before.description,
