@@ -4,21 +4,21 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import fc from 'fast-check';
 import type { InsuranceTerm, InsurancePolicy } from '#lib/types/index.ts';
-import { dateOnlyToISO } from '#lib/utils/formatters.ts';
+import { dateOnlyToISO, toMinor } from '#lib/utils/formatters.ts';
 import {
 	effectiveTermCost,
 	getCurrentTerm,
 	getDaysRemaining,
 	getLatestTerm,
 	groupPoliciesByActive,
+	isMonthlyOnlyTerm,
 	isPolicyInForce,
-	partialSplitLabel,
 	prefillFromPreviousTerm,
-	premiumSplitGap,
 	sortTermsByEndDateDesc,
 	splitTermsByToday,
 	termBillingMonths,
-	termPremiumShares
+	termPremiumShares,
+	unassignedPremium
 } from '#lib/utils/insurance.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -413,29 +413,27 @@ describe('termPremiumShares', () => {
 		expect(amounts({ ...base, premiumSplit: pct })).toBeUndefined();
 	});
 
-	test('an incomplete split keeps the stored total and shows only the shares on record', () => {
+	test('an incomplete split keeps every stored share and accounts for the rest as unassigned, to the cent', () => {
 		const even = { method: 'even' as const, vehicleIds: ['a', 'b'] };
+		const minorSum = (shown: ReturnType<typeof termPremiumShares>) =>
+			(shown?.shares ?? []).reduce((sum, s) => sum + toMinor(s.amount), 0) +
+			toMinor(shown?.unassigned ?? 0);
+
 		const oneOfTwo = {
 			...base,
 			totalCost: 1200,
 			premiumSplit: even,
-			premiumShares: [{ vehicleId: 'a', amount: 600 }]
+			premiumShares: [{ vehicleId: 'a', amount: 600.01 }]
 		};
 		const missingCar = termPremiumShares(oneOfTwo, ['a', 'b']);
-		expect(missingCar?.shares).toEqual([{ vehicleId: 'a', amount: 600 }]);
-		expect(missingCar?.partial).toEqual({
-			recorded: 1,
-			covered: 2,
-			recordedAmount: 600,
-			total: 1200
-		});
-		expect(partialSplitLabel(premiumSplitGap(oneOfTwo, ['a', 'b'])!)).toBe(
-			'Split recorded for 1 of 2 vehicles'
-		);
+		expect(missingCar?.shares).toEqual([{ vehicleId: 'a', amount: 600.01 }]);
+		expect(missingCar?.unassigned).toBe(599.99);
+		expect(minorSum(missingCar)).toBe(toMinor(1200));
+		expect(unassignedPremium(oneOfTwo, ['a', 'b'])).toBe(599.99);
 
 		const deletedCar = {
 			...base,
-			totalCost: 1200,
+			totalCost: 1200.01,
 			premiumSplit: even,
 			premiumShares: [
 				{ vehicleId: 'a', amount: 400 },
@@ -443,12 +441,13 @@ describe('termPremiumShares', () => {
 			]
 		};
 		const short = termPremiumShares(deletedCar, ['a', 'b']);
-		expect(short?.shares.map(s => s.amount)).toEqual([400, 400]);
-		expect(short?.partial).toEqual({ recorded: 2, covered: 2, recordedAmount: 800, total: 1200 });
-		expect(partialSplitLabel(short!.partial!)).toBe('Split recorded for $800.00 of $1,200.00');
+		expect(short?.shares).toEqual(deletedCar.premiumShares);
+		expect(short?.unassigned).toBe(400.01);
+		expect(minorSum(short)).toBe(toMinor(1200.01));
+		expect(short?.booked).toBe(false);
 	});
 
-	test('a complete split has no gap', () => {
+	test('a complete split has nothing unassigned', () => {
 		const term = {
 			...base,
 			totalCost: 1000.01,
@@ -458,11 +457,32 @@ describe('termPremiumShares', () => {
 				{ vehicleId: 'b', amount: 500 }
 			]
 		};
-		expect(termPremiumShares(term, ['a', 'b'])?.partial).toBeUndefined();
-		expect(premiumSplitGap(term, ['a', 'b'])).toBeUndefined();
-		expect(premiumSplitGap({ ...term, premiumSplit: undefined }, ['a'])).toBeUndefined();
-		expect(premiumSplitGap(term, [])).toBeUndefined();
+		expect(termPremiumShares(term, ['a', 'b'])?.unassigned).toBeUndefined();
+		expect(unassignedPremium(term, ['a', 'b'])).toBeUndefined();
+		expect(unassignedPremium({ ...term, premiumSplit: undefined }, ['a'])).toBeUndefined();
+		expect(unassignedPremium(term, [])).toBeUndefined();
 		expect(termPremiumShares(term, ['c', 'd'])).toBeUndefined();
+	});
+
+	test('shares on a monthly-only term are booked so far, never an unassigned remainder', () => {
+		const term = {
+			...base,
+			totalCost: null,
+			monthlyCost: 100,
+			premiumSplit: { method: 'even' as const, vehicleIds: ['a', 'b'] },
+			premiumShares: [
+				{ vehicleId: 'a', amount: 200 },
+				{ vehicleId: 'b', amount: 200 }
+			]
+		};
+		const shown = termPremiumShares(term, ['a', 'b']);
+		expect(shown?.booked).toBe(true);
+		expect(shown?.shares).toEqual(term.premiumShares);
+		expect(shown?.unassigned).toBeUndefined();
+		expect(unassignedPremium(term, ['a', 'b'])).toBeUndefined();
+		expect(isMonthlyOnlyTerm(term)).toBe(true);
+		expect(isMonthlyOnlyTerm({ ...term, totalCost: 1200 })).toBe(false);
+		expect(isMonthlyOnlyTerm({ ...term, monthlyCost: null })).toBe(false);
 	});
 
 	test('nothing to show for one vehicle, no premium, or a viewer without split data', () => {

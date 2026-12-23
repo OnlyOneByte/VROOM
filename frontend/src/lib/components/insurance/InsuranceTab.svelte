@@ -13,14 +13,16 @@
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { capitalize, formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 	import {
+		BOOKED_SO_FAR_LABEL,
 		CLAIM_STATUS_LABELS,
 		getDaysRemaining,
 		groupPoliciesByActive,
-		partialSplitLabel,
-		premiumSplitGap,
+		isMonthlyOnlyTerm,
 		splitTermsByToday,
 		termBillingMonths,
-		termFigures
+		termFigures,
+		UNASSIGNED_PREMIUM_LABEL,
+		unassignedPremium
 	} from '#lib/utils/insurance.ts';
 	import { coverageLabel, coverageValue } from '#lib/utils/insurance-coverage.ts';
 	import { telHref } from '#lib/utils/phone.ts';
@@ -112,9 +114,15 @@
 		const covered = (policy.termVehicleCoverage ?? [])
 			.filter(c => c.termId === term.id)
 			.map(c => c.vehicleId);
-		const gap = premiumSplitGap(term, covered, currency);
-		const partial = gap ? ` · ${partialSplitLabel(gap, currency)}` : '';
-		return `This car's share ${formatCurrency(share, currency)}${monthly}${partial}`;
+		const unassigned = unassignedPremium(term, covered, currency);
+		const remainder =
+			unassigned === undefined
+				? ''
+				: ` · ${UNASSIGNED_PREMIUM_LABEL}: ${formatCurrency(unassigned, currency)}`;
+		const label = isMonthlyOnlyTerm(term)
+			? `${BOOKED_SO_FAR_LABEL} for this car`
+			: "This car's share";
+		return `${label} ${formatCurrency(share, currency)}${monthly}${remainder}`;
 	}
 
 	function coverageText(term: InsuranceTerm | undefined): string {

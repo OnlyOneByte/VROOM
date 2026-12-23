@@ -28,12 +28,7 @@
 	import DocumentViewer from './DocumentViewer.svelte';
 	import ClaimsSection from './ClaimsSection.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import {
-		getLatestTerm,
-		isPolicyInForce,
-		partialSplitLabel,
-		termPremiumShares
-	} from '#lib/utils/insurance.ts';
+	import { getLatestTerm, isPolicyInForce, termPremiumShares } from '#lib/utils/insurance.ts';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 	import type { InsurancePolicy, Vehicle } from '#lib/types/index.ts';
@@ -136,7 +131,8 @@
 		return {
 			custom: result.custom,
 			rows: result.shares.map(s => ({ name: vehicleName(s.vehicleId), amount: s.amount })),
-			partialLabel: result.partial ? partialSplitLabel(result.partial) : undefined
+			booked: result.booked,
+			unassigned: result.unassigned
 		};
 	});
 

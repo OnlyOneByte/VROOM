@@ -29,7 +29,7 @@ interface SavedTermCase {
 	tabShare: string;
 	tabCost: string;
 	list: string;
-	detail: { total: string; monthly: string; shares: [string, string][]; partial?: string };
+	detail: { total: string; monthly: string; heading: string; shares: [string, string][] };
 }
 
 const CASES: SavedTermCase[] = [
@@ -55,6 +55,7 @@ const CASES: SavedTermCase[] = [
 		detail: {
 			total: '$1,200.00',
 			monthly: '$200.00',
+			heading: 'Premium per vehicle · custom split',
 			shares: [
 				['Daily Driver', '$720.00'],
 				['2019 Honda Civic', '$480.00']
@@ -71,12 +72,13 @@ const CASES: SavedTermCase[] = [
 			{ vehicleId: VEHICLE_CAMRY.id, amount: 420 },
 			{ vehicleId: VEHICLE_CIVIC.id, amount: 280 }
 		],
-		tabShare: "This car's share $420.00 · $70.00/mo",
-		tabCost: '$700.00',
+		tabShare: 'Booked so far for this car $420.00 · $70.00/mo',
+		tabCost: '$600.00',
 		list: '$100.00/mo',
 		detail: {
-			total: '$700.00',
+			total: '$600.00',
 			monthly: '$100.00',
+			heading: 'Booked so far · split evenly',
 			shares: [
 				['Daily Driver', '$420.00'],
 				['2019 Honda Civic', '$280.00']
@@ -93,17 +95,17 @@ const CASES: SavedTermCase[] = [
 			{ vehicleId: VEHICLE_CAMRY.id, amount: 200 },
 			{ vehicleId: VEHICLE_CIVIC.id, amount: 200 }
 		],
-		tabShare: "This car's share $200.00 · $33.33/mo · Split recorded for $400.00 of $600.00",
+		tabShare: 'Booked so far for this car $200.00 · $33.33/mo',
 		tabCost: '$600.00',
 		list: '$100.00/mo',
 		detail: {
 			total: '$600.00',
 			monthly: '$100.00',
+			heading: 'Booked so far · split evenly',
 			shares: [
 				['Daily Driver', '$200.00'],
 				['2019 Honda Civic', '$200.00']
-			],
-			partial: 'Split recorded for $400.00 of $600.00'
+			]
 		}
 	},
 	{
@@ -116,17 +118,18 @@ const CASES: SavedTermCase[] = [
 			{ vehicleId: VEHICLE_CAMRY.id, amount: 400 },
 			{ vehicleId: VEHICLE_CIVIC.id, amount: 400 }
 		],
-		tabShare: "This car's share $400.00 · $66.67/mo · Split recorded for $800.00 of $1,200.00",
+		tabShare: "This car's share $400.00 · $66.67/mo · Not assigned to a vehicle: $400.00",
 		tabCost: '$1,200.00',
 		list: '$1,200.00 per term · $200.00/mo',
 		detail: {
 			total: '$1,200.00',
 			monthly: '$200.00',
+			heading: 'Premium per vehicle · split evenly',
 			shares: [
 				['Daily Driver', '$400.00'],
-				['2019 Honda Civic', '$400.00']
-			],
-			partial: 'Split recorded for $800.00 of $1,200.00'
+				['2019 Honda Civic', '$400.00'],
+				['Not assigned to a vehicle', '$400.00']
+			]
 		}
 	}
 ];
@@ -244,16 +247,13 @@ test.describe('Saved insurance term figures', () => {
 					await expect(termFigure(page, 'Total cost')).toHaveText(c.detail.total);
 					await expect(termFigure(page, 'Monthly')).toHaveText(c.detail.monthly);
 					const shares = page
-						.locator('dt', { hasText: 'Premium per vehicle' })
+						.locator('dt', { hasText: c.detail.heading })
 						.locator('xpath=following-sibling::dd[1]');
+					await expect(shares.getByRole('listitem')).toHaveCount(c.detail.shares.length);
 					for (const [name, amount] of c.detail.shares) {
 						await expect(shares.getByRole('listitem').filter({ hasText: name })).toContainText(
 							amount
 						);
-					}
-					if (c.detail.partial) {
-						await expect(shares.getByText(c.detail.partial, { exact: true })).toBeVisible();
-						await expect(page.getByText('Premium per vehicle · incomplete split')).toBeVisible();
 					}
 					await termFigure(page, 'Monthly').scrollIntoViewIfNeeded();
 					await capture(page, testInfo, `policy-detail-${c.slug}-${width}-${theme}`);

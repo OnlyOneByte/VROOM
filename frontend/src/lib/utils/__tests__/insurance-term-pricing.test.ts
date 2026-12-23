@@ -215,11 +215,12 @@ describe.each(ZONES)('term pricing typed in $zone', ({ zone, januaryOffsetMinute
 		expect(keepsSavedPremium(draft)).toBe(false);
 	});
 
-	test('a saved monthly term shows the premium its expenses hold', () => {
-		expect(termFigures(savedTerm())).toStrictEqual({ total: 200.01, monthly: 100 });
+	test('a saved monthly term totals its billed months even when its booked shares sum higher', () => {
+		expect(termFigures(savedTerm())).toStrictEqual({ total: 100, monthly: 100 });
+		expect(termPremiumShares(savedTerm({ premiumSplit: null }), ['v1', 'v2'])?.booked).toBe(true);
 	});
 
-	test('a saved monthly term whose shares fall short of its billed months keeps the billed premium and flags the gap', () => {
+	test('a saved monthly term whose shares fall short of its billed months keeps the billed premium and its booked shares', () => {
 		const term = savedTerm({
 			startDate: dateOnlyToISO('2026-03-01'),
 			endDate: dateOnlyToISO('2026-09-01'),
@@ -232,7 +233,8 @@ describe.each(ZONES)('term pricing typed in $zone', ({ zone, januaryOffsetMinute
 		expect(termFigures(term)).toStrictEqual({ total: 600, monthly: 100 });
 		const shown = termPremiumShares(term, ['v1', 'v2']);
 		expect(shown?.shares.map(s => s.amount)).toEqual([200, 200]);
-		expect(shown?.partial).toEqual({ recorded: 2, covered: 2, recordedAmount: 400, total: 600 });
+		expect(shown?.booked).toBe(true);
+		expect(shown?.unassigned).toBeUndefined();
 	});
 
 	test('a saved total shows the total the API stores, and its shares add up to it', () => {
