@@ -8,36 +8,49 @@
 	import { adminApi, type ServerAccount } from '#lib/services/admin-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
+	import {
+		handleErrorWithNotification,
+		userFacingErrorMessage
+	} from '#lib/utils/error-handling.ts';
 	import { accountName } from '#lib/utils/admin-accounts.ts';
+	import { accessLine, countsLine, type AccountDeletionPlan } from './account-deletion.ts';
 
 	interface Props {
 		account: ServerAccount | null;
 		adminRole: { id: string; name: string } | null;
 		canManageRoles: boolean;
-		lastAdmin: boolean;
+		deletionPlan?: AccountDeletionPlan | null;
 		onClose: () => void;
 		onChanged: () => Promise<void>;
 		onDelete?: (_id: string) => Promise<void>;
 	}
 
-	let { account, adminRole, canManageRoles, lastAdmin, onClose, onChanged, onDelete }: Props =
-		$props();
+	let {
+		account,
+		adminRole,
+		canManageRoles,
+		deletionPlan = null,
+		onClose,
+		onChanged,
+		onDelete
+	}: Props = $props();
 
 	const wide = new MediaQuery('min-width: 64rem');
 	let confirmDisable = $state(false);
 	let confirmSessions = $state(false);
 	let confirmAdmin = $state(false);
 	let confirmDelete = $state(false);
+	let deleteError = $state<string | null>(null);
 	let busy = $state<'enable' | 'role' | null>(null);
 
 	let name = $derived(account ? accountName(account) : '');
 	let admin = $derived(account?.admin ?? false);
 	let adminLabel = $derived(adminRole?.name ?? 'Admin');
 	let deleteRefusal = $derived.by(() => {
-		if (account && account.id === authStore.user?.id)
+		if ((account && account.id === authStore.user?.id) || deletionPlan?.refusal === 'self')
 			return "You can't delete your own account from here.";
-		if (lastAdmin) return 'This is the last admin. Make someone else an admin first.';
+		if (deletionPlan?.refusal === 'last_admin')
+			return 'This is the last account that can manage roles. Give someone else that first.';
 		return null;
 	});
 	let ownsSummary = $derived(
@@ -45,6 +58,7 @@
 			? `${account.vehicleCount} ${account.vehicleCount === 1 ? 'vehicle' : 'vehicles'} · ${account.sharedVehicleCount} shared with them · ${account.expenseCount} ${account.expenseCount === 1 ? 'expense' : 'expenses'}`
 			: ''
 	);
+	let canOfferDelete = $derived(onDelete !== undefined && deletionPlan !== null);
 	let roleLabel = $derived(
 		account ? (account.roles.filter(role => role !== adminLabel)[0] ?? 'Member') : ''
 	);
@@ -103,12 +117,27 @@
 		}
 	}
 
+	function openDelete() {
+		deleteError = null;
+		confirmDelete = true;
+	}
+
 	async function deleteAccount() {
 		if (!account || !onDelete || deleteRefusal) return;
 		const id = account.id;
 		const remove = onDelete;
-		await run(() => remove(id), `${name}'s account will be deleted`, "Couldn't delete the account");
-		onClose();
+		deleteError = null;
+		try {
+			await run(
+				() => remove(id),
+				`${name}'s account will be deleted`,
+				"Couldn't delete the account"
+			);
+		} catch (error) {
+			deleteError = userFacingErrorMessage(error);
+			throw error;
+		}
+		if (account?.id === id) onClose();
 	}
 
 	function onRoleChange(next: 'member' | 'admin') {
@@ -206,7 +235,7 @@
 					<p class="text-sm text-muted-foreground">{ownsSummary}</p>
 				</section>
 
-				{#if onDelete}
+				{#if canOfferDelete}
 					<section
 						class="flex items-center justify-between gap-4 py-4"
 						aria-labelledby="manage-delete-title"
@@ -219,9 +248,7 @@
 							</p>
 						</div>
 						{#if !deleteRefusal}
-							<Button variant="destructive" size="lg" onclick={() => (confirmDelete = true)}>
-								Delete account
-							</Button>
+							<Button variant="outline" size="lg" onclick={openDelete}>Delete account</Button>
 						{/if}
 					</section>
 				{/if}
@@ -259,8 +286,31 @@
 />
 <ConfirmDialog
 	bind:open={confirmDelete}
-	title="Delete {name}'s account?"
-	description="Vehicles they share with other people are handed over first. After the grace period, everything they own is deleted: {ownsSummary}."
+	title="Delete this account?"
+	description="Vehicles they share with other people are handed over first. The account is deleted when the grace period ends."
 	confirmLabel="Delete account"
 	onConfirm={deleteAccount}
-/>
+>
+	<p class="text-sm font-medium break-words">{name}</p>
+	{#if deletionPlan}
+		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+			<div class="contents" data-testid="deletion-handed-over">
+				<dt class="text-muted-foreground">Handed over</dt>
+				<dd>{countsLine(deletionPlan.handedOver)}</dd>
+			</div>
+			<div class="contents" data-testid="deletion-deleted">
+				<dt class="text-muted-foreground">Deleted</dt>
+				<dd>{countsLine(deletionPlan.deleted)}</dd>
+			</div>
+			<div class="contents" data-testid="deletion-access-ends">
+				<dt class="text-muted-foreground">Access ends</dt>
+				<dd>{accessLine(deletionPlan.accessEnds)}</dd>
+			</div>
+		</dl>
+	{/if}
+	{#if deleteError}
+		<p role="alert" class="text-sm text-destructive">
+			Couldn't delete the account. {deleteError} Check the account list, then try again.
+		</p>
+	{/if}
+</ConfirmDialog>

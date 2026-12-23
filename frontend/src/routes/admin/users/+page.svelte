@@ -82,12 +82,6 @@
 		)
 	);
 	let managing = $derived(accounts?.find(account => account.id === managingId) ?? null);
-	let managingLastAdmin = $derived(
-		managing !== null &&
-			managing.admin &&
-			managing.status === 'active' &&
-			(accounts ?? []).filter(account => account.admin && account.status === 'active').length <= 1
-	);
 
 	async function loadAccounts() {
 		loadError = null;
@@ -348,7 +342,6 @@
 	account={managing}
 	{adminRole}
 	{canManageRoles}
-	lastAdmin={managingLastAdmin}
 	onClose={() => (managingId = null)}
 	onChanged={loadAccounts}
 />
