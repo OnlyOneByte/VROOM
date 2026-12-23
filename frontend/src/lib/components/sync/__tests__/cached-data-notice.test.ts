@@ -1,12 +1,19 @@
 import { flushSync } from 'svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import CachedDataNotice from '../CachedDataNotice.svelte';
 
 const HOUR_MS = 60 * 60 * 1000;
+const LOCAL_MIDDAY = new Date(2026, 5, 15, 12, 0, 0);
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(LOCAL_MIDDAY);
+});
 
 afterEach(() => {
+	vi.useRealTimers();
 	onlineStatus.current = true;
 });
 
