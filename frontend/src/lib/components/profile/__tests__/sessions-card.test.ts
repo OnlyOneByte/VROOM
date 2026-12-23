@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import type { SignInSession } from '#lib/services/auth-api.ts';
@@ -22,6 +22,9 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 }));
 
 const SessionsCard = (await import('../sessions-card.svelte')).default;
+
+vi.useFakeTimers({ toFake: ['Date'] });
+vi.setSystemTime(new Date(2026, 5, 15, 12, 0));
 
 const now = Math.floor(Date.now() / 1000);
 
@@ -76,6 +79,10 @@ beforeEach(() => {
 });
 
 afterEach(cleanup);
+
+afterAll(() => {
+	vi.useRealTimers();
+});
 
 describe('Sessions card', () => {
 	test('lists each session with its device, activity, sign-in method and network', async () => {

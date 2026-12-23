@@ -206,13 +206,19 @@ export function toDateInputValue(date: Date | string): string {
 	return `${year}-${month}-${day}`;
 }
 
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+function localCalendarDaysBetween(from: Date, to: Date): number {
+	const fromDay = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+	const toDay = new Date(to.getFullYear(), to.getMonth(), to.getDate());
+	return Math.round((toDay.getTime() - fromDay.getTime()) / MS_PER_DAY);
+}
+
 export function formatRelativeTime(date: Date | string | null): string {
 	if (!date) return 'Never';
 
-	const now = new Date();
 	const dateObj = typeof date === 'string' ? new Date(date) : date;
-	const diffInMs = Math.max(0, now.getTime() - dateObj.getTime());
-	const days = Math.floor(diffInMs / (1000 * 60 * 60 * 24));
+	const days = Math.max(0, localCalendarDaysBetween(dateObj, new Date()));
 
 	if (days === 0) return 'Today';
 	if (days === 1) return 'Yesterday';
