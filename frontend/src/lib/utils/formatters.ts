@@ -1,4 +1,5 @@
 import { NO_DECIMAL_CURRENCIES, THREE_DECIMAL_CURRENCIES } from '#lib/constants/currencies';
+import { civilDay, dayNumber } from '#lib/utils/financing-days.ts';
 
 let settingsCurrency: () => string | undefined = () => undefined;
 
@@ -210,8 +211,7 @@ export function toDateInputValue(date: Date | string): string {
 export function formatRelativeTime(date: Date | string | null): string {
 	if (!date) return 'Never';
 
-	const dateObj = typeof date === 'string' ? new Date(date) : date;
-	const days = Math.max(0, Math.floor((Date.now() - dateObj.getTime()) / (1000 * 60 * 60 * 24)));
+	const days = Math.max(0, dayNumber(civilDay(new Date())) - dayNumber(civilDay(date)));
 
 	if (days === 0) return 'Today';
 	if (days === 1) return 'Yesterday';
