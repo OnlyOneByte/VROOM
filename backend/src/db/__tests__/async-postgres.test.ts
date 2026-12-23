@@ -22,21 +22,20 @@ import {
 import { inAsyncTransaction, UnsupportedTransactionOptionError } from '../handle';
 import { roles, sessions, users } from '../pg/schema';
 import { traceStatements } from '../statement-count';
-import { migratedPglite } from './start-pglite';
+import { pgliteScope } from './start-pglite';
 
+const pglites = pgliteScope();
 let client: PGlite;
 let session: ReturnType<typeof openAsyncPostgres>;
 let db: AsyncPgDatabase;
 
 beforeEach(async () => {
-  client = await migratedPglite();
+  client = await pglites.migrated();
   session = openAsyncPostgres(pgliteConnection(client));
   db = session.db;
 });
 
-afterEach(async () => {
-  await client.close();
-});
+afterEach(() => pglites.closeAll());
 
 const user = (id: string) => ({ id, email: `${id}@x.test`, displayName: id });
 const ids = async () =>

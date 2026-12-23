@@ -9,7 +9,7 @@ import {
   loadMigrations,
   seedCoreData,
 } from './migration-helpers';
-import { freshPglite } from './start-pglite';
+import { pgliteScope } from './start-pglite';
 
 const setupDone = (db: Database) =>
   db.query('SELECT setup_completed_at AS done FROM server_settings WHERE id = 1').get() as {
@@ -78,15 +78,14 @@ async function pgUpTo(db: PGlite, last: number): Promise<string> {
 }
 
 describe('Postgres migration 0019: first-run setup marker', () => {
+  const pglites = pgliteScope();
   let db: PGlite;
 
   beforeEach(async () => {
-    db = await freshPglite();
+    db = await pglites.fresh();
   });
 
-  afterEach(async () => {
-    await db.close();
-  });
+  afterEach(() => pglites.closeAll());
 
   async function setupAfter(seed: string[]): Promise<{ mode: string; done: string | null }[]> {
     const tag = await pgUpTo(db, 19);

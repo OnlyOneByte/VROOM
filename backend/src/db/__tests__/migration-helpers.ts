@@ -78,23 +78,16 @@ export function loadHeadSnapshot(): SnapshotContent {
   return { idx: snapshotIdx(file), file, id: raw.id, prevId: raw.prevId, tables: raw.tables };
 }
 
-let migrationFiles: MigrationFile[] | null = null;
-
-export function loadMigrations(): MigrationFile[] {
-  migrationFiles ??= readMigrationFiles();
-  return migrationFiles.map((migration) => ({ ...migration }));
-}
-
-function readMigrationFiles(): MigrationFile[] {
-  const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'));
+export function loadMigrations(dir = MIGRATIONS_DIR): MigrationFile[] {
+  const files = readdirSync(dir).filter((f) => f.endsWith('.sql'));
   return files
     .map((f) => {
       const match = f.match(/^(\d+)_/);
       return {
         idx: match ? Number.parseInt(match[1], 10) : 0,
         tag: f.replace('.sql', ''),
-        path: join(MIGRATIONS_DIR, f),
-        sql: readFileSync(join(MIGRATIONS_DIR, f), 'utf-8'),
+        path: join(dir, f),
+        sql: readFileSync(join(dir, f), 'utf-8'),
       };
     })
     .sort((a, b) => a.idx - b.idx);
@@ -138,128 +131,39 @@ export function applyMigrationsUpTo(
   migrations: MigrationFile[],
   upToIndex: number
 ): void {
-  const chosen = migrations.slice(0, upToIndex + 1);
-  const template = isBlank(db) && chosen.length === upToIndex + 1 ? templateFor(db, chosen) : null;
-  if (template && copyTemplate(template, db)) return;
   for (let i = 0; i <= upToIndex; i++) {
     applyMigration(db, migrations[i]);
   }
 }
 
-interface Template {
-  schema: string[];
-  rows: string[];
-  triggers: string[];
-}
+const MAX_MIGRATED_IMAGES = 4;
+const migratedImages = new Map<string, Uint8Array>();
 
-interface SchemaEntry {
-  type: string;
-  name: string;
-  sql: string | null;
-}
-
-let templates = new Map<string, Template>();
-let templateSecond = -1;
-
-function clockSecond(db: Database): number {
-  return (db.prepare("SELECT CAST(strftime('%s', 'now') AS INTEGER) AS s").get() as { s: number })
-    .s;
-}
-
-function isBlank(db: Database): boolean {
-  return !db.inTransaction && !db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
-}
-
-function foreignKeysOn(db: Database): boolean {
-  return (db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys === 1;
-}
-
-function templateFor(db: Database, migrations: MigrationFile[]): Template | null {
-  const second = clockSecond(db);
-  if (second !== templateSecond) {
-    templates = new Map();
-    templateSecond = second;
-  }
-  const foreignKeys = foreignKeysOn(db);
-  const key = `${foreignKeys}:${Bun.hash(migrations.map((m) => `${m.tag}\0${m.sql}`).join('\0'))}`;
-  const cached = templates.get(key);
-  if (cached) return cached;
-  const built = buildTemplate(migrations, foreignKeys);
-  if (built && clockSecond(db) === second) templates.set(key, built);
-  return built;
-}
-
-function buildTemplate(migrations: MigrationFile[], foreignKeys: boolean): Template | null {
+function migratedImage(dir: string): Uint8Array {
+  const migrations = loadMigrations(dir);
+  const key = `${dir}\0${Bun.hash(migrations.map((m) => `${m.tag}\0${m.sql}`).join('\0'))}`;
+  const remembered = migratedImages.get(key);
+  if (remembered) return remembered;
   const source = new Database(':memory:');
   try {
-    source.run(`PRAGMA foreign_keys = ${foreignKeys ? 'ON' : 'OFF'}`);
-    for (const migration of migrations) applyMigration(source, migration);
-    return copyable(source) ? snapshot(source) : null;
-  } catch {
-    return null;
+    source.run('PRAGMA foreign_keys = ON');
+    applyMigrationsUpTo(source, migrations, migrations.length - 1);
+    const image = source.serialize();
+    migratedImages.set(key, image);
+    for (const oldest of migratedImages.keys()) {
+      if (migratedImages.size <= MAX_MIGRATED_IMAGES) break;
+      migratedImages.delete(oldest);
+    }
+    return image;
   } finally {
     source.close();
   }
 }
 
-function copyable(source: Database): boolean {
-  const unsupported = source
-    .prepare(
-      `SELECT 1 FROM sqlite_temp_master
-       UNION ALL SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'
-       UNION ALL SELECT 1 FROM pragma_table_list WHERE schema = 'main' AND wr = 1
-       UNION ALL SELECT 1 FROM pragma_user_version WHERE user_version <> 0
-       LIMIT 1`
-    )
-    .get();
-  return !unsupported;
-}
-
-const quoteName = (name: string) => `"${name.replaceAll('"', '""')}"`;
-
-function snapshot(source: Database): Template {
-  const entries = source
-    .prepare('SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid')
-    .all() as SchemaEntry[];
-  return {
-    schema: entries.filter((e) => e.type !== 'trigger').map((e) => e.sql as string),
-    rows: entries.filter((e) => e.type === 'table').flatMap((e) => rowInsert(source, e.name)),
-    triggers: entries.filter((e) => e.type === 'trigger').map((e) => e.sql as string),
-  };
-}
-
-function rowInsert(source: Database, table: string): string[] {
-  const columns = (
-    source.prepare(`PRAGMA table_xinfo(${quoteName(table)})`).all() as {
-      name: string;
-      hidden: number;
-    }[]
-  )
-    .filter((column) => column.hidden === 0)
-    .map((column) => quoteName(column.name));
-  const listed = ['rowid', ...columns];
-  const literals = listed.map((column) => `quote(${column})`).join(" || ',' || ");
-  const values = source
-    .prepare(`SELECT '(' || ${literals} || ')' AS v FROM ${quoteName(table)} ORDER BY rowid`)
-    .all() as { v: string }[];
-  if (values.length === 0) return [];
-  const tuples = values.map((row) => row.v).join(', ');
-  return [`INSERT INTO ${quoteName(table)} (${listed.join(', ')}) VALUES ${tuples}`];
-}
-
-function copyTemplate(template: Template, db: Database): boolean {
-  db.run('BEGIN');
-  try {
-    db.run('PRAGMA defer_foreign_keys = ON');
-    for (const statement of [...template.schema, ...template.rows, ...template.triggers]) {
-      db.run(statement);
-    }
-    db.run('COMMIT');
-    return true;
-  } catch {
-    if (db.inTransaction) db.run('ROLLBACK');
-    return false;
-  }
+export function openMigratedDatabase(dir = MIGRATIONS_DIR): Database {
+  const db = Database.deserialize(migratedImage(dir));
+  db.run('PRAGMA foreign_keys = ON');
+  return db;
 }
 
 export function getTables(db: Database): string[] {

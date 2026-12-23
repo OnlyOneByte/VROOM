@@ -1,14 +1,16 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import {
-  dataDirTemplate,
-  freshPglite,
-  migratedPglite,
+  pgliteScope,
+  rememberedDataDir,
   STARTUP_ATTEMPTS,
   startPglite,
+  withPglites,
 } from './start-pglite';
 
 const crash = () => new WebAssembly.RuntimeError('access to a null reference');
@@ -109,44 +111,89 @@ async function publicTables(client: PGlite): Promise<string[]> {
 }
 
 describe('PGlite clones', () => {
-  test('a fresh clone is empty and does not share writes with another clone', async () => {
-    const first = await freshPglite();
-    const second = await freshPglite();
-    try {
+  test('a fresh clone is empty and does not share writes with another clone', () =>
+    withPglites(async (pglites) => {
+      const first = await pglites.fresh();
+      const second = await pglites.fresh();
       expect(await publicTables(first)).toEqual([]);
       await first.exec('CREATE TABLE only_here (id text)');
       expect(await publicTables(first)).toEqual(['only_here']);
       expect(await publicTables(second)).toEqual([]);
-    } finally {
-      await Promise.all([first.close(), second.close()]);
-    }
-  });
+    }));
 
-  test('a migrated clone matches a database migrated now, and does not share writes', async () => {
-    const migratedNow = await startPglite();
-    const first = await migratedPglite();
-    const second = await migratedPglite();
-    try {
+  test('a migrated clone matches a database migrated now, and does not share writes', () =>
+    withPglites(async (pglites) => {
+      const migratedNow = await pglites.track(startPglite());
+      const first = await pglites.migrated();
+      const second = await pglites.migrated();
       await migrate(drizzle(migratedNow), { migrationsFolder: MIGRATIONS });
       const want = await contents(migratedNow);
       expect(want.some((line) => line.startsWith('drizzle.__drizzle_migrations '))).toBe(true);
       expect(await contents(first)).toEqual(want);
       await first.exec("INSERT INTO users (id, email, display_name) VALUES ('u', 'u@x.test', 'U')");
       expect((await second.query('SELECT id FROM users')).rows).toEqual([]);
+    }));
+
+  test('a migrated clone follows edits to the migration files and the journal', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'pg-migrations-'));
+    const writeMigrations = (migrations: Record<string, string>) => {
+      mkdirSync(join(folder, 'meta'), { recursive: true });
+      const entries = Object.keys(migrations).map((tag, idx) => ({
+        idx,
+        version: '7',
+        when: 1_700_000_000_000 + idx,
+        tag,
+        breakpoints: true,
+      }));
+      writeFileSync(
+        join(folder, 'meta', '_journal.json'),
+        JSON.stringify({ version: '7', dialect: 'postgresql', entries })
+      );
+      for (const [tag, sql] of Object.entries(migrations)) {
+        writeFileSync(join(folder, `${tag}.sql`), sql);
+      }
+    };
+    const tablesAfter = (migrations: Record<string, string>) =>
+      withPglites(async (pglites) => {
+        writeMigrations(migrations);
+        return publicTables(await pglites.migrated(folder));
+      });
+    try {
+      expect(await tablesAfter({ '0000_a': 'CREATE TABLE a (id text)' })).toEqual(['a']);
+      expect(await tablesAfter({ '0000_a': 'CREATE TABLE b (id text)' })).toEqual(['b']);
+      expect(
+        await tablesAfter({
+          '0000_a': 'CREATE TABLE b (id text)',
+          '0001_c': 'CREATE TABLE c (id text)',
+        })
+      ).toEqual(['b', 'c']);
     } finally {
-      await Promise.all([migratedNow.close(), first.close(), second.close()]);
+      rmSync(folder, { recursive: true, force: true });
     }
+  });
+
+  test('a scope closes the clones it opened, even when a later one fails to open', async () => {
+    const pglites = pgliteScope();
+    const opened = await pglites.fresh();
+    await expect(pglites.track(Promise.reject(new Error('second clone failed')))).rejects.toThrow(
+      'second clone failed'
+    );
+    await pglites.closeAll();
+    expect(opened.closed).toBe(true);
+    await pglites.closeAll();
   });
 
   test('a template that failed to build is built again on the next call', async () => {
     let builds = 0;
-    const template = dataDirTemplate(async () => {
+    const key = `failing-${crypto.randomUUID()}`;
+    const build = async () => {
       builds++;
       if (builds === 1) throw new Error('first build fails');
-    });
-    await expect(template()).rejects.toThrow('first build fails');
-    const dump = await template();
-    expect(await template()).toBe(dump);
+      return new Blob(['dump']);
+    };
+    await expect(rememberedDataDir(key, build)).rejects.toThrow('first build fails');
+    const dump = await rememberedDataDir(key, build);
+    expect(await rememberedDataDir(key, build)).toBe(dump);
     expect(builds).toBe(2);
   });
 });

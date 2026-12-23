@@ -12,7 +12,7 @@ import { drizzle as pgDrizzle } from 'drizzle-orm/pglite';
 import { migrate as pgMigrate } from 'drizzle-orm/pglite/migrator';
 import * as pg from '../pg/schema';
 import * as sqlite from '../sqlite/schema';
-import { freshPglite } from './start-pglite';
+import { freshPglite, withPglites } from './start-pglite';
 
 const BACKEND = join(import.meta.dir, '../../..');
 const PG_MIGRATIONS = join(BACKEND, 'drizzle-pg');
@@ -188,10 +188,10 @@ describe('the Postgres baseline migration', () => {
     }
   });
 
-  test('builds exactly the database the schema describes: types, defaults, indexes and constraints', async () => {
-    const migrated = await freshPglite();
-    const fromSchema = await freshPglite();
-    try {
+  test('builds exactly the database the schema describes: types, defaults, indexes and constraints', () =>
+    withPglites(async (pglites) => {
+      const migrated = await pglites.fresh();
+      const fromSchema = await pglites.fresh();
       await pgMigrate(pgDrizzle(migrated), { migrationsFolder: PG_MIGRATIONS });
       for (const statement of await ddlFor(pgExports)) await fromSchema.exec(statement);
       for (const file of HAND_WRITTEN) {
@@ -200,11 +200,7 @@ describe('the Postgres baseline migration', () => {
       const want = await catalog(fromSchema);
       expect(want.length).toBeGreaterThan(500);
       expect(await catalog(migrated)).toEqual(want);
-    } finally {
-      await migrated.close();
-      await fromSchema.close();
-    }
-  });
+    }));
 
   test('defers exactly the listed foreign-key checks to commit', async () => {
     const client = await freshPglite();
@@ -226,23 +222,23 @@ describe('each hand-written Postgres index condition means what the SQLite one d
   });
 
   for (const [name, run] of Object.entries(OVERRIDE_CASES)) {
-    test(`${name} accepts and refuses the same rows on both databases`, async () => {
-      const lite = new Database(':memory:');
-      const client = await freshPglite();
-      try {
-        const liteDb = sqliteDrizzle(lite);
-        sqliteMigrate(liteDb, { migrationsFolder: SQLITE_MIGRATIONS });
-        const pgDb = pgDrizzle(client);
-        for (const statement of await ddlFor(pgExports)) await client.exec(statement);
-        const onSqlite = await run(liteDb as unknown as Insertable, sqlite);
-        const onPostgres = await run(pgDb as unknown as Insertable, pg as unknown as Tables);
-        expect(onPostgres).toEqual(onSqlite);
-        expect(onSqlite).toContain(false);
-        expect(onSqlite).toContain(true);
-      } finally {
-        lite.close();
-        await client.close();
-      }
-    });
+    test(`${name} accepts and refuses the same rows on both databases`, () =>
+      withPglites(async (pglites) => {
+        const client = await pglites.fresh();
+        const lite = new Database(':memory:');
+        try {
+          const liteDb = sqliteDrizzle(lite);
+          sqliteMigrate(liteDb, { migrationsFolder: SQLITE_MIGRATIONS });
+          const pgDb = pgDrizzle(client);
+          for (const statement of await ddlFor(pgExports)) await client.exec(statement);
+          const onSqlite = await run(liteDb as unknown as Insertable, sqlite);
+          const onPostgres = await run(pgDb as unknown as Insertable, pg as unknown as Tables);
+          expect(onPostgres).toEqual(onSqlite);
+          expect(onSqlite).toContain(false);
+          expect(onSqlite).toContain(true);
+        } finally {
+          lite.close();
+        }
+      }));
   }
 });
