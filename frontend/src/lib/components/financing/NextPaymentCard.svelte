@@ -13,8 +13,10 @@
 		remainingBalance,
 		calculateDaysUntil,
 		calculateMinimumPayment,
-		formatPaymentFrequency
+		formatPaymentFrequency,
+		paymentPlanningAvailable
 	} from '#lib/utils/financing-calculations.ts';
+	import { MONTHLY_ONLY_MESSAGE } from '#lib/utils/payment-planner.ts';
 	import type { VehicleFinancing, DerivedPaymentEntry } from '#lib/types/index.ts';
 
 	interface Props {
@@ -110,7 +112,8 @@
 	let progressPercentage = $derived(
 		financing.originalAmount > 0 ? Math.min(100, (amountPaid / financing.originalAmount) * 100) : 0
 	);
-	let canPlan = $derived(isOwner && !!onChangePayment && isLoan);
+	let canEditPayment = $derived(isOwner && !!onChangePayment && isLoan);
+	let planning = $derived(paymentPlanningAvailable(financing));
 </script>
 
 <section aria-labelledby="next-payment-heading" class="space-y-1">
@@ -196,13 +199,18 @@
 				</p>
 			</li>
 		{/if}
-		{#if canPlan}
+		{#if canEditPayment}
 			<li class="flex items-center justify-between gap-4 py-3">
 				<div class="min-w-0">
-					<p class="font-semibold">Paying extra?</p>
-					<p class="text-sm text-muted-foreground">
-						See how a bigger payment changes the payoff date
-					</p>
+					{#if planning}
+						<p class="font-semibold">Paying extra?</p>
+						<p class="text-sm text-muted-foreground">
+							See how a bigger payment changes the payoff date
+						</p>
+					{:else}
+						<p class="font-semibold">Payment amount</p>
+						<p class="text-sm text-muted-foreground">{MONTHLY_ONLY_MESSAGE}</p>
+					{/if}
 				</div>
 				<Button
 					variant="outline"
@@ -210,7 +218,7 @@
 					data-payment-planner-trigger
 					onclick={onChangePayment}
 				>
-					Payment planner
+					{planning ? 'Payment planner' : 'Change payment'}
 				</Button>
 			</li>
 		{/if}
