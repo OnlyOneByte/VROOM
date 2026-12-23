@@ -28,6 +28,10 @@
       "issue": "#3318",
       "postgres": 8
     },
+    "POST /api/v1/calendar/feed": {
+      "issue": "#3389",
+      "postgres": 5
+    },
     "POST /api/v1/expenses/import": {
       "issue": "#3345",
       "postgres": 6
@@ -43,6 +47,10 @@
     "POST /api/v1/reminders/:id/mark-serviced": {
       "issue": "#3318",
       "postgres": 9
+    },
+    "PUT /api/v1/calendar/feed": {
+      "issue": "#3389",
+      "postgres": 5
     },
     "PUT /api/v1/insurance/:id": {
       "issue": "#3317",

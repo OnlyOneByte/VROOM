@@ -100,14 +100,13 @@ routes.get('/feed/:file', feedRateLimiter, async (c) => {
   });
 });
 
-routes.use('/feed/*', requireAuth);
-
-routes.get('/feed', authorize(ownAccount), async (c) => {
+routes.get('/feed', requireAuth, authorize(ownAccount), async (c) => {
   return c.json({ success: true, data: { feed: describe(await feedOf(c.get('user').id)) } });
 });
 
 routes.post(
   '/feed',
+  requireAuth,
   zValidator('json', z.object({ options: optionsSchema.optional() }).strict()),
   authorize(ownAccount),
   async (c) => {
@@ -116,19 +115,17 @@ routes.post(
     const options = { ...DEFAULT_OPTIONS, ...existing?.options, ...c.req.valid('json').options };
     const token = randomBytes(32).toString('base64url');
     const tokenHash = hashFeedToken(token);
-    const saved = await appContext()
+    await appContext()
       .asyncDb.insert(calendarFeeds)
       .values({ userId, tokenHash, options })
       .onConflictDoUpdate({
         target: calendarFeeds.userId,
         set: { tokenHash, options, createdAt: new Date(), lastUsedAt: null },
-      })
-      .returning()
-      .then(firstRow);
+      });
     return c.json(
       {
         success: true,
-        data: { feed: describe(saved), path: `${FEED_PATH}${token}.ics` },
+        data: { feed: describe(await feedOf(userId)), path: `${FEED_PATH}${token}.ics` },
       },
       201
     );
@@ -137,23 +134,22 @@ routes.post(
 
 routes.put(
   '/feed',
+  requireAuth,
   zValidator('json', z.object({ options: optionsSchema }).strict()),
   authorize(ownAccount),
   async (c) => {
     const userId = c.get('user').id;
     const existing = await feedOf(userId);
     if (!existing) throw new NotFoundError('Calendar feed');
-    const saved = await appContext()
+    await appContext()
       .asyncDb.update(calendarFeeds)
       .set({ options: { ...DEFAULT_OPTIONS, ...existing.options, ...c.req.valid('json').options } })
-      .where(eq(calendarFeeds.id, existing.id))
-      .returning()
-      .then(firstRow);
-    return c.json({ success: true, data: { feed: describe(saved) } });
+      .where(eq(calendarFeeds.id, existing.id));
+    return c.json({ success: true, data: { feed: describe(await feedOf(userId)) } });
   }
 );
 
-routes.delete('/feed', authorize(ownAccount), async (c) => {
+routes.delete('/feed', requireAuth, authorize(ownAccount), async (c) => {
   await appContext()
     .asyncDb.delete(calendarFeeds)
     .where(eq(calendarFeeds.userId, c.get('user').id));
