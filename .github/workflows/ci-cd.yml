@@ -1112,12 +1112,12 @@ jobs:
           if ! status=$(curl --fail-with-body -sS --connect-timeout 10 --max-time 60 --retry 2 --retry-connrefused \
             -o "$response" -w '%{http_code}' -X POST "$DEPLOY_WEBHOOK_URL" \
             -H "Content-Type: application/json" --data-binary "$payload"); then
-            cat "$response"
+            cat "$response"; echo
             echo "::error::The deployment webhook failed (HTTP $status); nothing was confirmed as deployed."
             exit 1
           fi
           if [[ "$status" != 2?? ]]; then
-            cat "$response"
+            cat "$response"; echo
             echo "::error::The deployment webhook answered HTTP $status, not 2xx; the deployment is not confirmed."
             exit 1
           fi
