@@ -12,8 +12,8 @@ interface BackendExpenseRequest {
 	category: string;
 	expenseAmount: number;
 	date: string;
-	mileage?: number;
-	volume?: number;
+	mileage?: number | null;
+	volume?: number | null;
 	fuelType?: string | null;
 	chargerType?: ChargerType | null;
 	description?: string | null;
@@ -26,14 +26,33 @@ interface BackendExpenseRequest {
 	paidByDriverId?: string | null;
 }
 
+export type ClearableMeasurement = 'mileage' | 'volume' | 'charge';
+
+const CLEARABLE_MEASUREMENTS: readonly ClearableMeasurement[] = ['mileage', 'volume', 'charge'];
+
 interface ToBackendOptions {
 	isEdit?: boolean;
+	clearedFields?: ReadonlySet<ClearableMeasurement> | undefined;
 }
 
 export type ExpenseInput = Omit<Partial<Expense>, 'sourceType' | 'sourceId'> & {
 	sourceType?: string | null;
 	sourceId?: string | null;
 };
+
+const isBlankMeasurement = (value: number | null | undefined) =>
+	value === undefined || value === null;
+
+export function clearedMeasurements(
+	opened: Partial<Record<ClearableMeasurement, number | null | undefined>>,
+	submitted: Partial<Record<ClearableMeasurement, number | null | undefined>>
+): ReadonlySet<ClearableMeasurement> {
+	return new Set(
+		CLEARABLE_MEASUREMENTS.filter(
+			field => !isBlankMeasurement(opened[field]) && isBlankMeasurement(submitted[field])
+		)
+	);
+}
 
 export function toBackendExpense(
 	frontendExpense: ExpenseInput & {
@@ -51,18 +70,20 @@ export function toBackendExpense(
 		date: frontendExpense.date || new Date().toISOString()
 	};
 
-	if (isElectricFuelType(frontendExpense.fuelType)) {
-		if (frontendExpense.charge !== undefined && frontendExpense.charge !== null) {
-			backendExpense.volume = frontendExpense.charge;
-		}
-	} else {
-		if (frontendExpense.volume !== undefined && frontendExpense.volume !== null) {
-			backendExpense.volume = frontendExpense.volume;
-		}
+	const cleared = options.clearedFields;
+	const measured = isElectricFuelType(frontendExpense.fuelType)
+		? frontendExpense.charge
+		: frontendExpense.volume;
+	if (measured !== undefined) {
+		backendExpense.volume = measured;
+	} else if (cleared?.has('volume') || cleared?.has('charge')) {
+		backendExpense.volume = null;
 	}
 
 	if (frontendExpense.mileage !== undefined) {
 		backendExpense.mileage = frontendExpense.mileage;
+	} else if (cleared?.has('mileage')) {
+		backendExpense.mileage = null;
 	}
 	if (frontendExpense.fuelType) {
 		backendExpense.fuelType = frontendExpense.fuelType;
