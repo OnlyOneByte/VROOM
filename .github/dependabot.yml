@@ -12,6 +12,9 @@ updates:
         update-types:
           - "minor"
           - "patch"
+        exclude-patterns:
+          - "bits-ui"
+          - "prettier"
     labels:
       - "dependencies"
       - "frontend"
