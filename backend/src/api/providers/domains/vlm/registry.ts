@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CONFIG } from '../../../../config';
 import type { UserProvider } from '../../../../db/schema';
 import type { ProviderDescriptor } from '../../descriptor';
+import { type InstantiationSpec, instantiateProvider, lookupDescriptor } from '../../instantiate';
 import {
   createModelProviderResolver,
   type ModelAdapters,
@@ -136,7 +137,20 @@ export function localOcrEnabled(): boolean {
   return BUILTIN_VISION_PROVIDERS['local-ocr'].availability() === 'available';
 }
 
+const BUILTIN_INSTANTIATION: InstantiationSpec<
+  'ai.vision',
+  Record<string, never>,
+  VlmProvider,
+  Record<string, never>
+> = {
+  descriptorOf: (row) => lookupDescriptor(BUILTIN_VISION_PROVIDERS, row.providerType),
+  unsupported: (providerType) => `Unsupported VLM provider type: ${providerType}`,
+  input: () => ({}),
+};
+
 export async function getVlmProvider(row: UserProvider): Promise<VlmProvider> {
-  if (row.id === LOCAL_OCR_PROVIDER_ID) return BUILTIN_VISION_PROVIDERS['local-ocr'].create();
+  if (row.id === LOCAL_OCR_PROVIDER_ID) {
+    return (await instantiateProvider(BUILTIN_INSTANTIATION, row)).instance;
+  }
   return getUserVlmProvider(row);
 }

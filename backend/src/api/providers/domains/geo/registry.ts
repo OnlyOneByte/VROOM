@@ -2,13 +2,9 @@ import { z } from 'zod';
 import type { UserProvider } from '../../../../db/schema';
 import { ValidationError } from '../../../../errors';
 import { decrypt, secretContextOf } from '../../../../utils/encryption';
-import {
-  ALLOW_PRIVATE,
-  assertSafeOutboundUrl,
-  explainRefusal,
-  privateEndpointPolicyFor,
-} from '../../../../utils/outbound-url';
-import { alwaysAvailable, type ProviderDescriptor, validateProviderConfig } from '../../descriptor';
+import { ALLOW_PRIVATE, assertSafeOutboundUrl } from '../../../../utils/outbound-url';
+import { alwaysAvailable, type ProviderDescriptor } from '../../descriptor';
+import { type InstantiationSpec, instantiateProvider, lookupDescriptor } from '../../instantiate';
 import type { GeoFeatures, GeoProvider, GeoProviderSettings } from './geo-provider';
 import { NominatimGeoProvider } from './nominatim';
 import { PhotonGeoProvider } from './photon';
@@ -110,31 +106,23 @@ export const GEO_PROVIDERS = {
   }),
 } satisfies Record<string, GeoProviderDescriptor>;
 
-export function geoProviderDescriptor(providerType: string): GeoProviderDescriptor | undefined {
-  return Object.hasOwn(GEO_PROVIDERS, providerType)
-    ? GEO_PROVIDERS[providerType as keyof typeof GEO_PROVIDERS]
-    : undefined;
-}
+const GEO_INSTANTIATION: InstantiationSpec<'geo', GeoProviderSettings, GeoProvider, GeoFeatures> = {
+  descriptorOf: (row) => lookupDescriptor<GeoProviderDescriptor>(GEO_PROVIDERS, row.providerType),
+  unsupported: (providerType) => `Unsupported geocoder type: ${providerType}`,
+  input: async (row, descriptor, outboundPolicy) => {
+    const baseUrl = (row.config as Record<string, unknown> | null)?.baseUrl as string;
+    const outbound = await outboundPolicy();
+    if (typeof baseUrl === 'string') assertSafeOutboundUrl(baseUrl, BASE_URL_LABEL, outbound);
+    const apiKey = descriptor.secrets.length > 0 ? storedApiKey(row) : undefined;
+    return { baseUrl, outbound, ...(apiKey && { apiKey }) };
+  },
+};
 
 export async function getGeoProvider(
   row: UserProvider
 ): Promise<{ provider: GeoProvider; attribution: string }> {
-  const descriptor = geoProviderDescriptor(row.providerType);
-  if (!descriptor) throw new ValidationError(`Unsupported geocoder type: ${row.providerType}`);
-  const config = (row.config ?? {}) as Record<string, unknown>;
-  validateProviderConfig(descriptor, config, Object.keys(config));
-  const baseUrl = config.baseUrl as string;
-  const outbound = await privateEndpointPolicyFor(row.userId);
-  try {
-    assertSafeOutboundUrl(baseUrl, BASE_URL_LABEL, outbound);
-  } catch (error) {
-    throw await explainRefusal(error);
-  }
-  const apiKey = descriptor.secrets.length > 0 ? storedApiKey(row) : undefined;
-  return {
-    provider: descriptor.create({ baseUrl, outbound, ...(apiKey && { apiKey }) }),
-    attribution: descriptor.features.attribution,
-  };
+  const { descriptor, instance } = await instantiateProvider(GEO_INSTANTIATION, row);
+  return { provider: instance, attribution: descriptor.features.attribution };
 }
 
 function storedApiKey(row: UserProvider): string | undefined {

@@ -9,12 +9,13 @@ import {
   type PrivateEndpointPolicy,
   privateEndpointPolicyFor,
 } from '../../../../utils/outbound-url';
+import { alwaysAvailable, type FieldSpec, type ProviderDescriptor } from '../../descriptor';
 import {
-  alwaysAvailable,
-  type FieldSpec,
-  type ProviderDescriptor,
-  validateProviderConfig,
-} from '../../descriptor';
+  type InstantiationSpec,
+  instantiateProvider,
+  lookupDescriptor,
+  type OutboundPolicy,
+} from '../../instantiate';
 import type { ModelDomainLabel } from './model-transport';
 
 export interface ModelProviderSettings {
@@ -122,17 +123,10 @@ export function modelDescriptor<Cap extends ModelCapability, P>(
   };
 }
 
-export function modelProviderDescriptor<Cap extends ModelCapability, P>(
-  descriptors: Record<string, ModelProviderDescriptor<Cap, P>>,
-  providerType: string
-): ModelProviderDescriptor<Cap, P> | undefined {
-  return Object.hasOwn(descriptors, providerType) ? descriptors[providerType] : undefined;
-}
-
-// Restored rows can bypass the create/PUT gate, so resolution must validate too.
 export async function resolveModelSettings(
   row: UserProvider,
-  domain: ModelDomainLabel
+  domain: ModelDomainLabel,
+  outboundPolicy: OutboundPolicy = () => privateEndpointPolicyFor(row.userId)
 ): Promise<ModelProviderSettings> {
   const config = (row.config ?? {}) as Record<string, unknown>;
   const model = config.model;
@@ -140,7 +134,7 @@ export async function resolveModelSettings(
     throw new ValidationError(`${domain} provider config is missing a model name`);
   }
   const baseUrl = typeof config.baseUrl === 'string' ? config.baseUrl : undefined;
-  const outbound = await privateEndpointPolicyFor(row.userId);
+  const outbound = await outboundPolicy();
   if (baseUrl) {
     try {
       assertSafeOutboundUrl(baseUrl, `${domain} base URL`, outbound);
@@ -163,15 +157,10 @@ export function createModelProviderResolver<Cap extends ModelCapability, P>(
   descriptors: Record<string, ModelProviderDescriptor<Cap, P>>
 ): (row: UserProvider) => Promise<P> {
   const domain = MODEL_DOMAIN_LABEL[capability];
-  return async (row) => {
-    const settings = await resolveModelSettings(row, domain);
-    const descriptor = modelProviderDescriptor(descriptors, row.providerType);
-    if (!descriptor) {
-      throw new ValidationError(`Unsupported ${domain} provider type: ${row.providerType}`);
-    }
-    const provider = descriptor.create(settings);
-    const config = row.config as Record<string, unknown> | null;
-    validateProviderConfig(descriptor, config, Object.keys(config ?? {}));
-    return provider;
+  const spec: InstantiationSpec<Cap, ModelProviderSettings, P, Record<string, never>> = {
+    descriptorOf: (row) => lookupDescriptor(descriptors, row.providerType),
+    unsupported: (providerType) => `Unsupported ${domain} provider type: ${providerType}`,
+    input: (row, _descriptor, outbound) => resolveModelSettings(row, domain, outbound),
   };
+  return async (row) => (await instantiateProvider(spec, row)).instance;
 }

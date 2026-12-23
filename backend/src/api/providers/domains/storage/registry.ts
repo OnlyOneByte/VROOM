@@ -12,12 +12,11 @@ import { decrypt, secretContextOf } from '../../../../utils/encryption';
 import {
   ALLOW_PRIVATE,
   assertSafeOutboundUrl,
-  explainRefusal,
   type PrivateEndpointPolicy,
-  privateEndpointPolicyFor,
 } from '../../../../utils/outbound-url';
 import { joinStoragePath, storagePathSchema } from '../../../../utils/paths';
-import { alwaysAvailable, type ProviderDescriptor, validateProviderConfig } from '../../descriptor';
+import { alwaysAvailable, type ProviderDescriptor } from '../../descriptor';
+import { type InstantiationSpec, instantiateProvider, lookupDescriptor } from '../../instantiate';
 import { FakeStorageProvider } from './fake-provider';
 import { GoogleDriveProvider } from './google-drive-provider';
 import { GooglePhotosProvider } from './google-photos-provider';
@@ -378,10 +377,28 @@ export const STORAGE_PROVIDER_TYPES = Object.keys(STORAGE_PROVIDERS) as [
 export function storageProviderDescriptor(
   providerType: string
 ): StorageProviderDescriptor | undefined {
-  return Object.hasOwn(STORAGE_PROVIDERS, providerType)
-    ? STORAGE_PROVIDERS[providerType as StorageProviderType]
-    : undefined;
+  return lookupDescriptor<StorageProviderDescriptor>(STORAGE_PROVIDERS, providerType);
 }
+
+const STORAGE_INSTANTIATION: InstantiationSpec<
+  'storage',
+  StorageProviderInput,
+  StorageProvider,
+  StorageFeatures
+> = {
+  descriptorOf: (row) => storageProviderDescriptor(row.providerType),
+  unsupported: (providerType) => `Unsupported provider type: ${providerType}`,
+  input: async (row, descriptor, outbound) => ({
+    id: row.id,
+    ownerId: row.userId,
+    credentials:
+      descriptor.connect === 'none'
+        ? {}
+        : (JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<string, unknown>),
+    config: row.config as Record<string, unknown> | null,
+    outbound: await outbound(),
+  }),
+};
 
 export class StorageProviderRegistry {
   constructor(private db: AppDb) {}
@@ -480,30 +497,7 @@ export class StorageProviderRegistry {
   }
 
   async createProviderInstance(row: UserProvider): Promise<StorageProvider> {
-    const descriptor = storageProviderDescriptor(row.providerType);
-    if (!descriptor) {
-      throw new ValidationError(`Unsupported provider type: ${row.providerType}`);
-    }
-    const credentials =
-      descriptor.connect === 'none'
-        ? {}
-        : (JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<string, unknown>);
-    const config = row.config as Record<string, unknown> | null;
-    const outbound = await privateEndpointPolicyFor(row.userId);
-    let provider: StorageProvider;
-    try {
-      provider = descriptor.create({
-        id: row.id,
-        ownerId: row.userId,
-        credentials,
-        config,
-        outbound,
-      });
-    } catch (error) {
-      throw await explainRefusal(error);
-    }
-    validateProviderConfig(descriptor, config, Object.keys(config ?? {}));
-    return provider;
+    return (await instantiateProvider(STORAGE_INSTANTIATION, row)).instance;
   }
 
   // Merge with defaults: older rows predate newer categories.

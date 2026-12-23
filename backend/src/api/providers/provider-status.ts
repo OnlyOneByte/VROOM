@@ -5,15 +5,14 @@ import { isSyncError, SyncErrorCode, ValidationError } from '../../errors';
 import { decrypt, secretContextOf } from '../../utils/encryption';
 import { AdminOnlyTargetError, EndpointNotAllowedError } from '../../utils/outbound-url';
 import { getGeoProvider } from './domains/geo/registry';
-import { LLM_PROVIDERS } from './domains/llm/registry';
-import { modelProviderDescriptor, resolveModelSettings } from './domains/model/model-registry';
+import { getLlmProvider } from './domains/llm/registry';
 import { getStorageProviderRegistry } from './domains/storage/registry';
 import {
   credentialFailureOf,
   isProviderBusy,
   ProviderConfigError,
 } from './domains/storage/storage-provider';
-import { VISION_PROVIDERS } from './domains/vlm/registry';
+import { getVlmProvider } from './domains/vlm/registry';
 import type { ProviderDomain } from './kinds';
 
 export type HealthCode =
@@ -141,20 +140,15 @@ const connectedIf = (answered: boolean): HealthResult =>
   answered ? { ok: true, message: 'Connected' } : healthFailure('config');
 
 async function checkVision(row: UserProvider): Promise<HealthResult> {
-  const settings = await resolveModelSettings(row, 'VLM');
-  const descriptor = modelProviderDescriptor(VISION_PROVIDERS, row.providerType);
-  if (!descriptor) return healthFailure('config');
-  const raw = await descriptor.create(settings).extractReceipt(HEALTH_CHECK_IMAGE);
+  const raw = await (await getVlmProvider(row)).extractReceipt(HEALTH_CHECK_IMAGE);
   return connectedIf(typeof raw === 'string' ? raw.trim() !== '' : Object.keys(raw).length > 0);
 }
 
 async function checkAssistant(row: UserProvider): Promise<HealthResult> {
-  const settings = await resolveModelSettings(row, 'LLM');
-  const descriptor = modelProviderDescriptor(LLM_PROVIDERS, row.providerType);
-  if (!descriptor) return healthFailure('config');
-  const reply = await descriptor
-    .create(settings)
-    .chat({ messages: [{ role: 'user', content: 'Reply with OK.' }], tools: [] });
+  const reply = await (await getLlmProvider(row)).chat({
+    messages: [{ role: 'user', content: 'Reply with OK.' }],
+    tools: [],
+  });
   return connectedIf((reply.text ?? '').trim() !== '' || (reply.toolCalls?.length ?? 0) > 0);
 }
 
