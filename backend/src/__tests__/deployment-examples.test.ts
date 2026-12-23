@@ -398,6 +398,114 @@ describe('published ports in the example stacks', () => {
   });
 });
 
+const HEALTHCHECK_EXEC = /^HEALTHCHECK [^\n]*\\\n\s+CMD (\[.*\])$/m;
+const BACKEND_BOOT_STEP = 'Check the backend image boots until healthy';
+
+type WorkflowStep = { name?: string; if?: string; run?: string; env?: Record<string, string> };
+type Stack = { services: Record<string, { healthcheck?: { test?: unknown } }> };
+type Workflow = { jobs: Record<string, { steps: WorkflowStep[] }> };
+
+function backendHealthcheck(): string[] {
+  const exec = repoFile('backend/Dockerfile').match(HEALTHCHECK_EXEC)?.[1];
+  expect(
+    exec,
+    'backend/Dockerfile HEALTHCHECK must use the exec form CMD ["bun", ...]'
+  ).toBeTruthy();
+  return JSON.parse(exec ?? '[]');
+}
+
+function stackBackendHealthcheck(stack: string): unknown {
+  return (Bun.YAML.parse(repoFile(stack)) as Stack).services.backend?.healthcheck?.test;
+}
+
+function workflowSteps(job: string): WorkflowStep[] {
+  const workflow = Bun.YAML.parse(repoFile('.github/workflows/ci-cd.yml')) as Workflow;
+  return workflow.jobs[job]?.steps ?? [];
+}
+
+async function probeExitCode(port: number): Promise<number> {
+  const [runtime, ...args] = backendHealthcheck();
+  expect(runtime).toBe('bun');
+  const onPort = args.map((arg) => arg.replace(':3001/', `:${port}/`));
+  const probe = Bun.spawn([process.execPath, ...onPort], {
+    stdout: 'ignore',
+    stderr: 'ignore',
+  });
+  return probe.exited;
+}
+
+async function withHealthServer(status: number, run: (port: number) => Promise<void>) {
+  const server = Bun.serve({ port: 0, fetch: () => new Response(null, { status }) });
+  try {
+    await run(server.port ?? 0);
+  } finally {
+    await server.stop(true);
+  }
+}
+
+describe('the backend image healthcheck', () => {
+  test('evaluates its probe with bun -e, never bun run -e, which only prints usage and exits 0', () => {
+    const [runtime, flag, script] = backendHealthcheck();
+    expect([runtime, flag]).toEqual(['bun', '-e']);
+    expect(script).toContain('http://localhost:3001/health');
+    expect(repoFile('backend/Dockerfile')).toMatch(/^\s+PORT=3001 \\$/m);
+  });
+
+  test.each(STACKS)('%s runs the same healthcheck as the image', (stack) => {
+    expect(stackBackendHealthcheck(stack)).toEqual(['CMD', ...backendHealthcheck()]);
+  });
+
+  test('passes when /health answers 200', async () => {
+    await withHealthServer(200, async (port) => expect(await probeExitCode(port)).toBe(0));
+  });
+
+  test('fails when /health answers 503', async () => {
+    await withHealthServer(503, async (port) => expect(await probeExitCode(port)).toBe(1));
+  });
+
+  test('fails when nothing listens', async () => {
+    let closedPort = 0;
+    await withHealthServer(200, async (port) => {
+      closedPort = port;
+    });
+    expect(await probeExitCode(closedPort)).toBe(1);
+  });
+});
+
+describe('CI boots the backend image until healthy', () => {
+  const bootStep = (job: string) => workflowSteps(job).find((s) => s.name === BACKEND_BOOT_STEP);
+
+  test.each(['check-images', 'build-images'])('%s boots the backend image', (job) => {
+    const step = bootStep(job);
+    expect(step, `${job} has no "${BACKEND_BOOT_STEP}" step`).toBeTruthy();
+    expect(step?.if).toBe("matrix.image == 'backend'");
+    expect(step?.run).toContain('running/healthy');
+    expect(step?.run).toContain('running/unhealthy');
+    expect(step?.run).toContain('-e NODE_ENV=production');
+    expect(step?.run).toContain('-v /app/data');
+    expect(step?.run).toContain('PROVIDER_ENCRYPTION_KEY="$(openssl rand -hex 32)"');
+    expect(
+      step?.run,
+      'overriding the test command would check a probe the image does not ship'
+    ).not.toContain('--health-cmd');
+  });
+
+  test('a pull request and a publish run the same boot check', () => {
+    expect(bootStep('check-images')?.run).toBe(bootStep('build-images')?.run ?? '');
+    expect(bootStep('check-images')?.env?.REF).toBe('vroom-backend:check');
+    expect(bootStep('build-images')?.env?.REF).toBe(
+      `\${{ env.IMAGE }}@\${{ steps.build.outputs.digest }}`
+    );
+  });
+
+  test('the publish run boots the image before it records the digest that gets tagged', () => {
+    const names = workflowSteps('build-images').map((s) => s.name);
+    const boot = names.indexOf(BACKEND_BOOT_STEP);
+    expect(boot).toBeGreaterThan(names.indexOf('Build and push by digest'));
+    expect(boot).toBeLessThan(names.indexOf('Record the digest'));
+  });
+});
+
 describe('the frontend image runs the Node CI tests', () => {
   const nvmrcMajor = () => repoFile('.nvmrc').trim().split('.')[0];
   const nodeBaseTags = () => matches(repoFile('frontend/Dockerfile'), /^FROM node:(\S+)/gm);
