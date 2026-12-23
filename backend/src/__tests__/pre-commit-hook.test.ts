@@ -15,8 +15,6 @@ import { dirname, join, resolve } from 'node:path';
 const BACKEND_ROOT = resolve(import.meta.dir, '../..');
 const HOOK_SOURCE = resolve(BACKEND_ROOT, '../.husky/pre-commit');
 
-const SCRATCH_PARENTS = [tmpdir(), join(BACKEND_ROOT, 'tmp')];
-
 const PASSING_STUB = '#!/bin/sh\nexit 0\n';
 
 const RECORDING_STUB = '#!/bin/sh\nprintf "%s\\n" "$*" >>"$HOOK_TOOL_LOG"\nexit 0\n';
@@ -107,14 +105,6 @@ function hookRanToCompletion() {
   }
 }
 
-function canExecute(script: string, scriptEnv: Record<string, string>) {
-  try {
-    return Bun.spawnSync([script], { env: scriptEnv }).exitCode === 0;
-  } catch {
-    return false;
-  }
-}
-
 function isolatedEnv(stubBin: string, log: string) {
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -134,29 +124,14 @@ function isolatedEnv(stubBin: string, log: string) {
   };
 }
 
-function createExecutableScratch() {
-  for (const parent of SCRATCH_PARENTS) {
-    mkdirSync(parent, { recursive: true });
-    const candidate = mkdtempSync(join(parent, 'pre-commit-hook-'));
-    const stubBin = join(candidate, 'bin');
-    const log = join(candidate, 'tool.log');
-    writeFile(join(stubBin, 'npm'), RECORDING_STUB, 0o755);
-    writeFile(join(stubBin, 'bun'), RECORDING_STUB, 0o755);
-    const candidateEnv = isolatedEnv(stubBin, log);
-    if (canExecute(join(stubBin, 'npm'), candidateEnv)) {
-      return { dir: candidate, log, env: candidateEnv };
-    }
-    rmSync(candidate, { recursive: true, force: true });
-  }
-  throw new Error(`none of ${SCRATCH_PARENTS.join(', ')} can run scripts (noexec mount?)`);
-}
-
 beforeEach(() => {
-  const created = createExecutableScratch();
-  scratch = created.dir;
-  toolLog = created.log;
-  env = created.env;
+  scratch = mkdtempSync(join(tmpdir(), 'pre-commit-hook-'));
   repo = join(scratch, 'repo');
+  const stubBin = join(scratch, 'bin');
+  toolLog = join(scratch, 'tool.log');
+  writeFile(join(stubBin, 'npm'), RECORDING_STUB, 0o755);
+  writeFile(join(stubBin, 'bun'), RECORDING_STUB, 0o755);
+  env = isolatedEnv(stubBin, toolLog);
 
   mkdirSync(repo, { recursive: true });
   git('init', '-q');
