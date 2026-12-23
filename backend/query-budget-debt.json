@@ -24,6 +24,10 @@
       "issue": "#3318",
       "postgres": 5
     },
+    "GET /api/v1/reminders/:id/expenses": {
+      "issue": "#3318",
+      "postgres": 8
+    },
     "POST /api/v1/expenses/import": {
       "issue": "#3345",
       "postgres": 6
@@ -127,8 +131,6 @@
     "GET /api/v1/analytics/vehicle-tco",
     "GET /api/v1/analytics/vehicle-expenses",
     "GET /api/v1/community/compare",
-    "GET /api/v1/reminders/recurring-cost",
-    "GET /api/v1/reminders/:id/expenses",
     "GET /api/v1/shares/received",
     "GET /api/v1/roles",
     "GET /api/v1/roles/:id/permissions",
@@ -136,7 +138,6 @@
     "GET /api/v1/admin/signup",
     "GET /api/v1/admin/invites",
     "GET /api/v1/admin/pending-accounts",
-    "GET /api/v1/push/vapid-public-key",
     "POST /api/v1/auth/logout",
     "POST /api/v1/auth/refresh",
     "POST /api/v1/vehicles/:vehicleId/photos",
@@ -167,8 +168,6 @@
     "POST /api/v1/admin/users/:id/disable",
     "POST /api/v1/admin/users/:id/enable",
     "POST /api/v1/admin/users/:id/sessions/end",
-    "POST /api/v1/push/subscribe",
-    "POST /api/v1/calendar/feed",
     "PUT /api/v1/vehicles/:id",
     "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover",
     "PUT /api/v1/vehicles/:vehicleId/drivers/rules",
@@ -177,7 +176,6 @@
     "PUT /api/v1/providers/:id",
     "PUT /api/v1/settings",
     "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
-    "PUT /api/v1/reminders/notifications/:id/read",
     "PUT /api/v1/shares/:id",
     "PUT /api/v1/shares/:id/financials",
     "PUT /api/v1/shares/notifications/read",
@@ -186,7 +184,6 @@
     "PUT /api/v1/overrides",
     "PUT /api/v1/admin/signup",
     "PUT /api/v1/admin/server-settings/ai",
-    "PUT /api/v1/calendar/feed",
     "PATCH /api/v1/auth/me",
     "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId",
     "PATCH /api/v1/financing/:financingId/payment-amount",
@@ -205,8 +202,6 @@
     "DELETE /api/v1/providers/:id",
     "DELETE /api/v1/shares/:id",
     "DELETE /api/v1/roles/:id",
-    "DELETE /api/v1/push/subscribe",
-    "DELETE /api/v1/calendar/feed",
     "DELETE /api/v1/role-assignments",
     "DELETE /api/v1/overrides"
   ]

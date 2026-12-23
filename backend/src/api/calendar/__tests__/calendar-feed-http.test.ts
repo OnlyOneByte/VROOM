@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
+import { Hono } from 'hono';
 import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
 import {
@@ -11,6 +12,7 @@ import {
   vehicles,
 } from '../../../db/schema';
 import { seedGarage } from '../../../db/seed';
+import { errorHandler } from '../../../middleware';
 import { assignServerRole } from '../../../permissions/grants';
 import {
   createTestApp,
@@ -21,6 +23,7 @@ import {
   socketFrom,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { REFERENCE_COMMIT, routes as referenceRoutes } from './reference/routes';
 
 const db = () => appContext().asyncDb;
 
@@ -357,5 +360,92 @@ describe('the calendar feed link', () => {
     } finally {
       log.mockRestore();
     }
+  });
+});
+
+const referenceApp = new Hono();
+referenceApp.onError(errorHandler);
+referenceApp.route('/api/v1/calendar', referenceRoutes);
+
+type SettingsStep = readonly [method: string, body?: unknown];
+
+const SETTINGS_STEPS: readonly SettingsStep[] = [
+  ['GET'],
+  ['PUT', { options: { amounts: true } }],
+  ['POST', {}],
+  ['GET'],
+  ['POST', { options: { amounts: true, timeZone: 'Pacific/Auckland' } }],
+  ['FETCH'],
+  ['PUT', { options: { loans: false, locale: 'de-DE' } }],
+  ['PUT', { options: { locale: 'not a locale!' } }],
+  ['GET'],
+  ['POST', { options: { reminders: false } }],
+  ['POST', { options: { unknown: true } }],
+  ['GET'],
+  ['DELETE'],
+  ['GET'],
+  ['PUT', { options: {} }],
+  ['DELETE'],
+];
+
+const FROZEN_AT = new Date('2026-03-01T10:00:00.000Z');
+const FEED_TOKEN = /\/calendar\/feed\/[A-Za-z0-9_-]{43}\.ics/g;
+
+type Send = (method: string, body?: unknown) => Response | Promise<Response>;
+
+async function settingsReplies(send: Send): Promise<string[]> {
+  const replies: string[] = [];
+  let path = '';
+  for (const [step, [method, body]] of SETTINGS_STEPS.entries()) {
+    setSystemTime(new Date(FROZEN_AT.getTime() + step * 60_000));
+    if (method === 'FETCH') {
+      replies.push(`FETCH ${(await fetchFeed(path)).status} {}`);
+      continue;
+    }
+    const res = await send(method, body);
+    const reply = await res.json();
+    path = (reply as DataEnvelope<FeedResponse>).data?.path ?? path;
+    const text = JSON.stringify(reply).replace(FEED_TOKEN, '/calendar/feed/TOKEN.ics');
+    replies.push(`${method} ${res.status} ${text}`);
+  }
+  return replies;
+}
+
+describe('the feed settings routes answer exactly as before', () => {
+  afterEach(() => setSystemTime());
+
+  test(`match the routes at ${REFERENCE_COMMIT.slice(0, 7)} step for step`, async () => {
+    const before = await settingsReplies((method, body) =>
+      referenceApp.request('/api/v1/calendar/feed', {
+        method,
+        headers: { Cookie: ctx.cookie, 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+    );
+    await db().delete(calendarFeeds);
+    const after = await settingsReplies((method, body) =>
+      ctx.authed(method, '/api/v1/calendar/feed', body)
+    );
+    expect(after).toEqual(before);
+    expect(before.map((reply) => reply.slice(0, reply.indexOf(' {')))).toEqual([
+      'GET 200',
+      'PUT 404',
+      'POST 201',
+      'GET 200',
+      'POST 201',
+      'FETCH 200',
+      'PUT 200',
+      'PUT 400',
+      'GET 200',
+      'POST 201',
+      'POST 400',
+      'GET 200',
+      'DELETE 200',
+      'GET 200',
+      'PUT 404',
+      'DELETE 200',
+    ]);
+    expect(before.filter((reply) => reply.includes('TOKEN.ics'))).toHaveLength(3);
+    expect(before.filter((reply) => reply.includes('"lastUsedAt":"2026-'))).toHaveLength(2);
   });
 });
