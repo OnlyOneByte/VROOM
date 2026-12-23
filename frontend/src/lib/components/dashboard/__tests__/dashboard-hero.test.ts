@@ -3,8 +3,38 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
+import type { ExpenseSummary } from '#lib/types/index.ts';
 import DashboardHero from '../DashboardHero.svelte';
+import VehicleRowsCard from '../VehicleRowsCard.svelte';
+import { periodSpendIn } from '../period-data.ts';
 import { SELECT_TRIGGER_CLASS } from '../period-trigger-class.ts';
+
+vi.mock('$app/paths', () => ({
+	resolve: (path: string, params?: Record<string, string>) =>
+		path.replace('[id]', params?.['id'] ?? '')
+}));
+
+function fuelSummary(vehicleId: string, amount: number): ExpenseSummary {
+	return {
+		totalAmount: amount,
+		expenseCount: 1,
+		monthlyAverage: amount,
+		recentAmount: amount,
+		categoryBreakdown: [{ category: 'fuel', amount, count: 1 }],
+		monthlyTrend: [],
+		costBuckets: {
+			ownershipTotal: 0,
+			runningTotal: amount,
+			previous: null,
+			byVehicle: [{ vehicleId, ownershipTotal: 0, runningTotal: amount, previous: null }]
+		}
+	};
+}
+
+function heroProps(spend: ReturnType<typeof periodSpendIn>) {
+	const { total, previousTotal, buckets, keptApart } = spend;
+	return { ...BASE, total, previousTotal, buckets, keptApart };
+}
 
 const BASE = {
 	period: '30d' as const,
@@ -116,5 +146,87 @@ describe('DashboardHero', () => {
 		expect(container.textContent?.replace(/\s+/g, ' ')).toContain(
 			'$0.21/mi running cost on your vehicles'
 		);
+	});
+
+	test('a shared car kept in another currency is left out of the total and shown on its own line', () => {
+		const spend = periodSpendIn(
+			{
+				summaries: [fuelSummary('own', 100)],
+				shared: [{ currency: 'JPY', summary: fuelSummary('kei', 5000) }]
+			},
+			'USD'
+		);
+		render(DashboardHero, { props: heroProps(spend) });
+
+		expect(screen.getByText('$100.00')).toHaveClass('text-4xl');
+		expect(screen.getByTestId('dashboard-kept-apart').textContent?.trim()).toBe(
+			'¥5,000 on cars shared with you, kept in JPY so not in this total'
+		);
+		expect(screen.getByTestId('dashboard-split-bar').children).toHaveLength(1);
+		expect(screen.getAllByRole('list')[1]?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+			'Ownership $0 Fuel & charging $100 Upkeep $0'
+		);
+	});
+
+	test('a shared car in your own currency still counts in the total beside one kept apart', () => {
+		const spend = periodSpendIn(
+			{
+				summaries: [fuelSummary('own', 100)],
+				shared: [
+					{ currency: 'USD', summary: fuelSummary('van', 7) },
+					{ currency: 'JPY', summary: fuelSummary('kei', 5000) }
+				]
+			},
+			'USD'
+		);
+		render(DashboardHero, { props: heroProps(spend) });
+
+		expect(screen.getByText('$107.00')).toHaveClass('text-4xl');
+		expect(screen.getByTestId('dashboard-kept-apart').children).toHaveLength(1);
+		expect(screen.getByTestId('dashboard-kept-apart').textContent).toContain('¥5,000');
+	});
+
+	test('with no other-currency cars there is no kept-apart line', () => {
+		render(DashboardHero, { props: { ...BASE, keptApart: [] } });
+		expect(screen.queryByTestId('dashboard-kept-apart')).toBeNull();
+	});
+
+	test("the garage row of a shared car reads in the owner's currency", () => {
+		const spend = periodSpendIn(
+			{
+				summaries: [fuelSummary('own', 100)],
+				shared: [{ currency: 'JPY', summary: fuelSummary('kei', 5000) }]
+			},
+			'USD'
+		);
+		render(VehicleRowsCard, {
+			props: {
+				rows: [
+					{
+						id: 'own',
+						name: 'Daily Driver',
+						detail: '',
+						spend: spend.byVehicle.get('own') ?? 0,
+						runningPerDistance: null
+					},
+					{
+						id: 'kei',
+						name: 'Kei Van',
+						detail: 'Shared by Aki',
+						spend: spend.byVehicle.get('kei') ?? 0,
+						runningPerDistance: 12,
+						currency: 'JPY'
+					}
+				],
+				periodLabel: '30 days',
+				distanceLabel: 'km'
+			}
+		});
+
+		const [own, kei] = screen.getAllByRole('listitem');
+		expect(own?.textContent).toContain('$100.00');
+		expect(kei?.textContent).toContain('¥5,000');
+		expect(kei?.textContent).toContain('¥12/km');
+		expect(kei?.textContent).not.toContain('$');
 	});
 });

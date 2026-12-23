@@ -11,7 +11,7 @@
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import SharedWithMeCard from '#lib/components/dashboard/SharedWithMeCard.svelte';
 	import NoPerDistanceNote from '#lib/components/dashboard/NoPerDistanceNote.svelte';
-	import { combinePeriodSpend, PERIOD_PHRASES } from '#lib/components/dashboard/period-data.ts';
+	import { periodSpendIn, PERIOD_PHRASES } from '#lib/components/dashboard/period-data.ts';
 	import { loadPeriodSpend, type PeriodData } from '#lib/components/dashboard/period-spend.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { warmVehiclePages } from '#lib/utils/warm-vehicle-pages.ts';
@@ -54,7 +54,7 @@
 		capture: () => archivedOpen,
 		restore: wasOpen => (archivedOpen = wasOpen)
 	});
-	let periodData = $state<PeriodData>({ summaries: [], perDistance: null });
+	let periodData = $state<PeriodData>({ summaries: [], shared: [], perDistance: null });
 	let odometers = $state(new Map<string, number>());
 	let invitations = $state<ReceivedShare[]>([]);
 	let invitationsError = $state<string | null>(null);
@@ -65,7 +65,7 @@
 	let shared = $derived(vehicles.filter(v => v.sharedAccess && !v.archivedAt));
 	let archived = $derived(vehicles.filter(v => v.archivedAt));
 	let hasOwnArchived = $derived(archived.some(v => !v.sharedAccess));
-	let spend = $derived(combinePeriodSpend(periodData.summaries));
+	let spend = $derived(periodSpendIn(periodData, settingsStore.settings?.currencyUnit ?? 'USD'));
 	let perDistance = $derived(
 		new Map(
 			(periodData.perDistance?.series ?? []).map(series => [series.key, series.values[0] ?? null])
@@ -207,7 +207,7 @@
 		</div>
 		<div class="shrink-0 text-right">
 			<p class="font-(family-name:--font-fig) text-[30px] leading-none font-bold tabular-nums">
-				{formatCurrency(spend.byVehicle.get(v.id) ?? 0, undefined, 0)}
+				{formatCurrency(spend.byVehicle.get(v.id) ?? 0, v.ownerCurrency, 0)}
 			</p>
 			<p class="mt-1 text-xs font-semibold text-muted-foreground tabular-nums">
 				30 days ·
@@ -215,7 +215,7 @@
 					<span aria-hidden="true">—</span>
 					<span class="sr-only">no running cost per {distanceLabel}</span>
 				{:else}
-					{formatCurrency(running(v) ?? 0, undefined, 2)}/{distanceLabel}
+					{formatCurrency(running(v) ?? 0, v.ownerCurrency, 2)}/{distanceLabel}
 				{/if}
 			</p>
 		</div>

@@ -76,14 +76,14 @@
 					</div>
 					<div class="shrink-0 text-right">
 						<p class="font-semibold tabular-nums text-foreground">
-							{formatCurrency(row.spend)}
+							{formatCurrency(row.spend, row.currency)}
 						</p>
 						<p class="text-xs font-semibold tabular-nums text-muted-foreground">
 							{#if row.runningPerDistance === null}
 								<span aria-hidden="true">—</span>
 								<span class="sr-only">{m.dash_no_per_distance_row({ unit: distanceLabel })}</span>
 							{:else}
-								{formatCurrency(row.runningPerDistance)}/{distanceLabel}, {periodLabel}
+								{formatCurrency(row.runningPerDistance, row.currency)}/{distanceLabel}, {periodLabel}
 							{/if}
 						</p>
 					</div>

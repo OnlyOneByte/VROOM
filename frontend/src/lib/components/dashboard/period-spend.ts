@@ -1,24 +1,25 @@
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { analyticsApi } from '#lib/services/analytics-api.ts';
-import type { ExpenseSummary, Vehicle } from '#lib/types/index.ts';
-import type { AnalyticsQueryResponse } from '#lib/types/analytics.ts';
+import type { Vehicle } from '#lib/types/index.ts';
 import type { TimePeriod } from '#lib/constants/time-periods.ts';
-import { RUNNING_CATEGORIES, periodStartSeconds } from './period-data';
+import {
+	RUNNING_CATEGORIES,
+	periodStartSeconds,
+	type PeriodData,
+	type SharedSummary
+} from './period-data';
 
-export interface PeriodData {
-	summaries: ExpenseSummary[];
-	perDistance: AnalyticsQueryResponse | null;
-}
+export type { PeriodData, SharedSummary } from './period-data';
 
-export function sharedSummaries(
-	selected: TimePeriod,
-	shared: Vehicle[]
-): Promise<ExpenseSummary[]> {
+export function sharedSummaries(selected: TimePeriod, shared: Vehicle[]): Promise<SharedSummary[]> {
 	return Promise.all(
 		shared.map(v =>
-			expenseApi.getExpenseSummary({ vehicleId: v.id, period: selected }).catch(() => null)
+			expenseApi
+				.getExpenseSummary({ vehicleId: v.id, period: selected })
+				.then(summary => ({ currency: v.ownerCurrency, summary }))
+				.catch(() => null)
 		)
-	).then(rows => rows.filter((row): row is ExpenseSummary => row !== null));
+	).then(rows => rows.filter((row): row is SharedSummary => row !== null));
 }
 
 export async function loadPeriodSpend(
@@ -41,5 +42,5 @@ export async function loadPeriodSpend(
 			.catch(() => null),
 		sharedSummaries(selected, shared)
 	]);
-	return { summaries: [owned, ...sharedRows], perDistance };
+	return { summaries: [owned], shared: sharedRows, perDistance };
 }

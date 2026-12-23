@@ -29,7 +29,7 @@
 	} from '#lib/components/dashboard/period-spend.ts';
 	import {
 		attentionItems,
-		combinePeriodSpend,
+		periodSpendIn,
 		highestMonth,
 		PERIOD_PHRASES,
 		RUNNING_CATEGORIES,
@@ -103,7 +103,7 @@
 
 	let vehicles = $state<Vehicle[]>([]);
 	let ownExpenseCount = $state(0);
-	let periodData = $state<PeriodData>({ summaries: [], perDistance: null });
+	let periodData = $state<PeriodData>({ summaries: [], shared: [], perDistance: null });
 	let recentExpensesList = $state<Expense[]>([]);
 	let remindersList = $state<ReminderWithVehicles[]>([]);
 	let policies = $state<InsurancePolicy[]>([]);
@@ -163,7 +163,7 @@
 		const owned = new Set(ownedVehicles.map(v => v.id));
 		return vehicleRows.some(row => owned.has(row.id) && row.runningPerDistance === null);
 	});
-	let spend = $derived(combinePeriodSpend(periodData.summaries));
+	let spend = $derived(periodSpendIn(periodData, settingsStore.settings?.currencyUnit ?? 'USD'));
 	let distanceUnit = $derived<DistanceUnit>(settingsStore.unitPreferences.distanceUnit);
 	let distanceLabel = $derived(getDistanceUnitLabel(distanceUnit, true));
 
@@ -184,7 +184,8 @@
 				name: getVehicleDisplayName(v),
 				detail: notes.join(' · '),
 				spend: spend.byVehicle.get(v.id) ?? 0,
-				runningPerDistance: perVehicle.get(v.id) ?? null
+				runningPerDistance: perVehicle.get(v.id) ?? null,
+				currency: v.ownerCurrency
 			};
 		});
 	});
@@ -359,10 +360,7 @@
 			warmVehiclePages(loadedVehicles);
 			ownExpenseCount = loadedExpenseCount;
 			if (isCurrentPeriod()) {
-				periodData = {
-					summaries: [...ownedPeriod.summaries, ...sharedRows],
-					perDistance: ownedPeriod.perDistance
-				};
+				periodData = { ...ownedPeriod, shared: sharedRows };
 				shownPeriod = selected;
 			}
 			recentExpensesList = recentResponse.data;
@@ -449,6 +447,7 @@
 		total={spend.total}
 		previousTotal={spend.previousTotal}
 		buckets={spend.buckets}
+		keptApart={spend.keptApart}
 		runningPerDistance={periodData.perDistance?.totals.perDistance ?? null}
 		runningScope={sharedVehicles.length > 0 ? m.dash_running_scope_yours() : null}
 		{distanceLabel}
