@@ -401,6 +401,7 @@ describe('published ports in the example stacks', () => {
 
 const HEALTHCHECK_EXEC = /^HEALTHCHECK [^\n]*\\\n\s+CMD (\[.*\])$/m;
 const BACKEND_BOOT_STEP = 'Check the backend image boots until healthy';
+const OLD_PROBE_PROOF_STEP = 'Check the boot check catches the old bun run -e healthcheck';
 
 type WorkflowStep = { name?: string; if?: string; run?: string; env?: Record<string, string> };
 type Stack = { services: Record<string, { healthcheck?: { test?: unknown } }> };
@@ -568,6 +569,21 @@ describe('CI boots the backend image until healthy', () => {
     );
   });
 
+  test('the pull request run proves the old bun run -e probe passes with no backend running', () => {
+    const names = workflowSteps('check-images').map((s) => s.name);
+    const proofIndex = names.indexOf(OLD_PROBE_PROOF_STEP);
+    expect(proofIndex, `check-images has no "${OLD_PROBE_PROOF_STEP}" step`).toBeGreaterThan(
+      names.indexOf(BACKEND_BOOT_STEP)
+    );
+    const proof = workflowSteps('check-images')[proofIndex];
+    expect(proof?.if).toBe("matrix.image == 'backend'");
+    expect(proof?.run).toContain("{{index .Config.Healthcheck.Test 3}}' vroom-backend:check");
+    expect(proof?.run).toContain('--health-cmd "bun run -e \\"$probe\\""');
+    expect(proof?.run).toContain('--entrypoint sleep');
+    expect(proof?.run).toContain('[ "$state" != running/healthy ]');
+    expect(bootStep('check-images')?.run).toContain('[ "$state" != running/unhealthy ]');
+  });
+
   test('the publish run boots the image before it records the digest that gets tagged', () => {
     const names = workflowSteps('build-images').map((s) => s.name);
     const boot = names.indexOf(BACKEND_BOOT_STEP);
@@ -576,15 +592,23 @@ describe('CI boots the backend image until healthy', () => {
   });
 });
 
-describe('the backend boot gate run against a stand-in backend', () => {
+const BOOT_GATE_TOOLS = ['bash', 'curl', 'jq', 'openssl'];
+const missingBootGateTools = BOOT_GATE_TOOLS.filter((tool) => !Bun.which(tool));
+const bootGateSkipNote =
+  missingBootGateTools.length > 0
+    ? ` (skipped: ${missingBootGateTools.join(', ')} not on PATH)`
+    : '';
+const gateTest = test.skipIf(missingBootGateTools.length > 0);
+
+describe(`the backend boot gate run against a stand-in backend${bootGateSkipNote}`, () => {
   const OK = JSON.stringify({ status: 'ok' });
 
-  test('passes a backend whose /health answers 200 with status ok', async () => {
+  gateTest('passes a backend whose /health answers 200 with status ok', async () => {
     const gate = await runBootGate(backendHealthcheck(), 200, OK);
     expect(gate.exitCode, gate.output).toBe(0);
   });
 
-  test.each([
+  gateTest.each([
     [202, OK],
     [200, JSON.stringify({ status: 'starting' })],
     [200, 'ok'],
@@ -594,20 +618,23 @@ describe('the backend boot gate run against a stand-in backend', () => {
     expect(gate.output).toContain(`/health must answer 200 with status ok, got ${status}`);
   });
 
-  test('rejects a backend that never turns healthy', async () => {
+  gateTest('rejects a backend that never turns healthy', async () => {
     const gate = await runBootGate(backendHealthcheck(), 503, '{"status":"unavailable"}');
     expect(gate.exitCode).toBe(1);
     expect(gate.output).toContain('never passed its healthcheck: running/unhealthy');
   });
 
-  test('rejects the old bun run -e healthcheck, which reports a dead backend as healthy', async () => {
-    const [runtime, ...args] = backendHealthcheck();
-    const gate = await runBootGate([runtime, 'run', ...args], 200, OK);
-    expect(gate.exitCode).toBe(1);
-    expect(gate.output).toContain(
-      'The healthcheck reports running/healthy with no backend running, so it cannot catch a dead one'
-    );
-  });
+  gateTest(
+    'rejects the old bun run -e healthcheck, which reports a dead backend as healthy',
+    async () => {
+      const [runtime, ...args] = backendHealthcheck();
+      const gate = await runBootGate([runtime, 'run', ...args], 200, OK);
+      expect(gate.exitCode).toBe(1);
+      expect(gate.output).toContain(
+        'The healthcheck reports running/healthy with no backend running, so it cannot catch a dead one'
+      );
+    }
+  );
 });
 
 describe('the frontend image runs the Node CI tests', () => {

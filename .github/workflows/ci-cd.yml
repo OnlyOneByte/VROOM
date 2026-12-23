@@ -864,6 +864,25 @@ jobs:
             exit 1
           fi
 
+      - name: Check the boot check catches the old bun run -e healthcheck
+        if: matrix.image == 'backend'
+        run: |
+          probe=$(docker inspect -f '{{index .Config.Healthcheck.Test 3}}' vroom-backend:check)
+          docker run -d --name backend-old-probe --entrypoint sleep \
+            --health-cmd "bun run -e \"$probe\"" \
+            --health-interval 2s --health-start-period 1s --health-retries 1 vroom-backend:check 300
+          for _ in $(seq 1 60); do
+            state=$(docker inspect -f '{{.State.Status}}/{{.State.Health.Status}}' backend-old-probe)
+            [ "$state" = running/starting ] || break
+            sleep 2
+          done
+          docker rm -f backend-old-probe
+          if [ "$state" != running/healthy ]; then
+            echo "::error::The old bun run -e probe reported $state with no backend, so this no longer proves the boot check's no-backend leg catches it"
+            exit 1
+          fi
+          echo "The old bun run -e probe reports running/healthy with no backend running; the boot check's no-backend leg rejects that"
+
       - name: List fixable high and critical findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
