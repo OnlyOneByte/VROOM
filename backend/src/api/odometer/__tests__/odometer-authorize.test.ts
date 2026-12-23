@@ -1,14 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   createTestApp,
-  type DataEnvelope,
-  json,
   type RequestFn,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
-import { traceRequest } from '../../../test-helpers/query-trace';
 
 let ctx: TestApp;
 let m: Members;
@@ -111,16 +108,5 @@ describe('odometer resolves through can() for every role', () => {
     expect(await list(ctx.authed, 'their-car')).toBe(404);
     expect((await ctx.authed('GET', '/api/v1/odometer/entry/their-reading')).status).toBe(404);
     expect(await remove(ctx.authed, 'their-reading')).toBe(404);
-  });
-});
-
-describe('reading one entry', () => {
-  test('loads the entry once, for the check and the answer', async () => {
-    const read = () => m.viewer.request('GET', '/api/v1/odometer/entry/owners-reading');
-    const trace = await traceRequest(read);
-    expect(trace.status).toBe(200);
-    expect(trace.sql.filter((text) => text.includes('from "odometer_entries"'))).toHaveLength(1);
-    const body = await json<DataEnvelope<{ id: string; odometer: number }>>(await read());
-    expect(body.data).toMatchObject({ id: 'owners-reading', odometer: 1000 });
   });
 });

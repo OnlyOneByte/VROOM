@@ -4,7 +4,7 @@ import { appContext, repos } from '../../app-context';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, vehicleParam } from '../../permissions/authorize';
-import { carAtCheck, requestResolver } from '../../permissions/grants';
+import { requestResolver } from '../../permissions/grants';
 import { zValidator } from '../../utils/validation';
 import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
 import {
@@ -57,8 +57,8 @@ async function callerDrivers(c: Context, vehicleId: string) {
   return (await listDrivers(appContext().asyncDb, vehicleId)).map((d) => forCaller(c, d));
 }
 
-async function requireCarShare(c: Context, vehicleId: string): Promise<void> {
-  const vehicle = carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
+async function requireCarShare(vehicleId: string): Promise<void> {
+  const vehicle = await repos().vehicles.findById(vehicleId);
   if (!vehicle?.carShareEnabled) throw new NotFoundError('Car sharing');
 }
 
@@ -72,7 +72,7 @@ driverRoutes.get(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     return c.json({ success: true, data: await callerDrivers(c, vehicleId) });
   }
 );
@@ -98,7 +98,7 @@ driverRoutes.get(
     const { vehicleId } = c.req.valid('param');
     const query = c.req.valid('query');
     const { asyncDb } = appContext();
-    const car = carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
+    const car = await repos().vehicles.findById(vehicleId);
     if (!car?.carShareEnabled) throw new NotFoundError('Car sharing');
     const to = query.to ? Date.parse(query.to) : Date.now();
     const from = query.from ? Date.parse(query.from) : to - 30 * DAY;
@@ -125,7 +125,7 @@ driverRoutes.get(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const everyone = requestResolver(c).can('vehicle.driver_stats.read', {
       kind: 'vehicle',
@@ -144,7 +144,7 @@ driverRoutes.put(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const rules = c.req.valid('json');
     const active = new Set(
@@ -169,7 +169,7 @@ driverRoutes.get(
     const { vehicleId } = c.req.valid('param');
     const query = c.req.valid('query');
     const { asyncDb } = appContext();
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
     if (!resolver.can('vehicle.expense.read', vehicle).allow) {
@@ -201,7 +201,7 @@ driverRoutes.post(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const id = await addGuestDriver(asyncDb, vehicleId, c.req.valid('json'), c.get('user').id);
     const created = (await callerDrivers(c, vehicleId)).find((d) => d.id === id);
@@ -246,7 +246,7 @@ driverRoutes.get(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     return c.json({ success: true, data: await recentBackfills(appContext().asyncDb, vehicleId) });
   }
 );
@@ -258,7 +258,7 @@ driverRoutes.post(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const hide = await hidesFinancials(c, vehicleId);
     const request = await backfillRequest(vehicleId, c.req.valid('json'));
@@ -274,7 +274,7 @@ driverRoutes.post(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const body = c.req.valid('json');
     const userId = c.get('user').id;
@@ -300,7 +300,7 @@ driverRoutes.post(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId, batchId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const hide = await hidesFinancials(c, vehicleId);
     const reverted = await undoBackfill(appContext().asyncDb, vehicleId, batchId, hide);
     return c.json({ success: true, data: { reverted } });
@@ -314,7 +314,7 @@ driverRoutes.patch(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId, driverId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const driver = await findDriver(asyncDb, vehicleId, driverId);
     if (!driver) throw new NotFoundError('Driver');
