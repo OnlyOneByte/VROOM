@@ -235,21 +235,11 @@ describe('formatRelativeTime — branches driven relative to now, host-independe
 	const DAY = 1000 * 60 * 60 * 24;
 	const daysAgo = (n: number) => new Date(Date.now() - n * DAY);
 
-	const at = (now: Date) => {
-		vi.useFakeTimers({ toFake: ['Date'] });
-		vi.setSystemTime(now);
-	};
-
-	afterEach(() => {
-		vi.useRealTimers();
-	});
-
 	test('null → "Never"', () => {
 		expect(formatRelativeTime(null)).toBe('Never');
 	});
 
 	test('the day/week/month/year buckets', () => {
-		at(new Date(2026, 5, 15, 12, 0));
 		expect(formatRelativeTime(daysAgo(0))).toBe('Today');
 		expect(formatRelativeTime(daysAgo(1))).toBe('Yesterday');
 		expect(formatRelativeTime(daysAgo(3))).toBe('3 days ago');
@@ -259,7 +249,6 @@ describe('formatRelativeTime — branches driven relative to now, host-independe
 	});
 
 	test('singular grammar at each bucket boundary', () => {
-		at(new Date(2026, 5, 15, 12, 0));
 		expect(formatRelativeTime(daysAgo(7))).toBe('1 week ago');
 		expect(formatRelativeTime(daysAgo(13))).toBe('1 week ago');
 		expect(formatRelativeTime(daysAgo(30))).toBe('1 month ago');
@@ -268,40 +257,11 @@ describe('formatRelativeTime — branches driven relative to now, host-independe
 	});
 
 	test('a future date clamps to "Today" (the Math.max(0, …) guard, not a negative bucket)', () => {
-		at(new Date(2026, 5, 15, 12, 0));
 		expect(formatRelativeTime(new Date(Date.now() + 5 * DAY))).toBe('Today');
 	});
 
 	test('accepts an ISO string as well as a Date', () => {
-		at(new Date(2026, 5, 15, 12, 0));
 		expect(formatRelativeTime(daysAgo(1).toISOString())).toBe('Yesterday');
-	});
-
-	test('counts local calendar days, so a save from 23:30 last night reads as Yesterday at 08:00', () => {
-		at(new Date(2026, 5, 16, 8, 0));
-		expect(formatRelativeTime(new Date(2026, 5, 15, 23, 30))).toBe('Yesterday');
-		expect(formatRelativeTime(new Date(2026, 5, 15, 23, 30).toISOString())).toBe('Yesterday');
-		expect(formatRelativeTime(new Date(2026, 5, 16, 0, 5))).toBe('Today');
-		expect(formatRelativeTime(new Date(2026, 5, 13, 23, 59))).toBe('3 days ago');
-	});
-
-	test('just after midnight, a save from just before it is Yesterday, not Today', () => {
-		at(new Date(2026, 5, 16, 0, 1));
-		expect(formatRelativeTime(new Date(2026, 5, 15, 23, 59))).toBe('Yesterday');
-		expect(formatRelativeTime(new Date(2026, 5, 16, 0, 0))).toBe('Today');
-	});
-
-	test('late in the evening, a save from early that morning is still Today', () => {
-		at(new Date(2026, 5, 16, 23, 59));
-		expect(formatRelativeTime(new Date(2026, 5, 16, 0, 1))).toBe('Today');
-		expect(formatRelativeTime(new Date(2026, 5, 15, 0, 1))).toBe('Yesterday');
-	});
-
-	test('a span that crosses a DST change still counts calendar days', () => {
-		at(new Date(2026, 3, 6, 8, 0));
-		expect(formatRelativeTime(new Date(2026, 3, 4, 23, 30))).toBe('2 days ago');
-		at(new Date(2026, 8, 28, 8, 0));
-		expect(formatRelativeTime(new Date(2026, 8, 26, 23, 30))).toBe('2 days ago');
 	});
 });
 

@@ -2,11 +2,14 @@ import type { VehicleFinancing } from '#lib/types/index.ts';
 import {
 	calculateExtraPaymentImpact,
 	type ExtraPaymentImpact,
-	type NextPaymentBasis
+	type NextPaymentBasis,
+	paymentPlanningAvailable
 } from '#lib/utils/financing-calculations.ts';
 import { formatCurrency, minorUnitScale } from '#lib/utils/formatters.ts';
 
 const TWO_DECIMAL_SCALE = 100;
+
+export const MONTHLY_ONLY_MESSAGE = 'The payment planner works for monthly loans only.';
 
 function tolerance(currency: string | undefined): number {
 	return 1 / Math.max(TWO_DECIMAL_SCALE, minorUnitScale(currency));
@@ -19,6 +22,7 @@ interface SecondaryDelta {
 }
 
 export type PlannerState =
+	| { state: 'monthly-only'; message: string }
 	| { state: 'below-minimum'; error: string }
 	| { state: 'at-minimum'; message: string }
 	| { state: 'normal'; primaryImpact: ExtraPaymentImpact }
@@ -36,6 +40,10 @@ export function computePlannerState(
 	nextPayment: NextPaymentBasis = {},
 	currency?: string
 ): PlannerState {
+	if (!paymentPlanningAvailable(financing)) {
+		return { state: 'monthly-only', message: MONTHLY_ONLY_MESSAGE };
+	}
+
 	const tol = tolerance(currency);
 	if (inputAmount < minimumPayment - tol) {
 		return {
@@ -122,6 +130,9 @@ export function canSave(
 ): boolean {
 	const tol = tolerance(currency);
 	return (
-		inputAmount >= minimumPayment - tol && Math.abs(inputAmount - savedAmount) > tol && !isSaving
+		inputAmount > 0 &&
+		inputAmount >= minimumPayment - tol &&
+		Math.abs(inputAmount - savedAmount) > tol &&
+		!isSaving
 	);
 }

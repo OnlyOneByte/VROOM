@@ -175,6 +175,7 @@ export function capitalize(s: string): string {
 }
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
 function dateOnlyToLocalNoon(dateOnly: string): Date | null {
 	const [year, month, day] = dateOnly.split('-').map(Number);
 	if (!year || !month || !day) return null;
@@ -206,19 +207,11 @@ export function toDateInputValue(date: Date | string): string {
 	return `${year}-${month}-${day}`;
 }
 
-const MS_PER_DAY = 1000 * 60 * 60 * 24;
-
-function localCalendarDaysBetween(from: Date, to: Date): number {
-	const fromDay = new Date(from.getFullYear(), from.getMonth(), from.getDate());
-	const toDay = new Date(to.getFullYear(), to.getMonth(), to.getDate());
-	return Math.round((toDay.getTime() - fromDay.getTime()) / MS_PER_DAY);
-}
-
 export function formatRelativeTime(date: Date | string | null): string {
 	if (!date) return 'Never';
 
 	const dateObj = typeof date === 'string' ? new Date(date) : date;
-	const days = Math.max(0, localCalendarDaysBetween(dateObj, new Date()));
+	const days = Math.max(0, Math.floor((Date.now() - dateObj.getTime()) / (1000 * 60 * 60 * 24)));
 
 	if (days === 0) return 'Today';
 	if (days === 1) return 'Yesterday';

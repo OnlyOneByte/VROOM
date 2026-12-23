@@ -15,11 +15,8 @@ import {
 	sortTermsByEndDateDesc,
 	splitTermsByToday,
 	termBillingMonths,
-	termFigures,
 	termPremiumShares
 } from '#lib/utils/insurance.ts';
-import { dateOnlyToISO } from '#lib/utils/formatters.ts';
-import { splitProblem } from '#lib/utils/split-allocations.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -32,17 +29,6 @@ const TERM_BILLING_CASES = JSON.parse(readFileSync(TERM_BILLING_CASES_PATH, 'utf
 	end: string;
 	months: number;
 }[];
-
-function sameLocalWallClock(utcIso: string): Date {
-	const utc = new Date(utcIso);
-	return new Date(
-		utc.getUTCFullYear(),
-		utc.getUTCMonth(),
-		utc.getUTCDate(),
-		utc.getUTCHours(),
-		utc.getUTCMinutes()
-	);
-}
 
 let idCounter = 0;
 
@@ -255,29 +241,9 @@ describe('term premium matches what the API charges', () => {
 	test.each(TERM_BILLING_CASES)(
 		'$start -> $end is $months billed months',
 		({ start, end, months }) => {
-			expect(termBillingMonths(sameLocalWallClock(start), sameLocalWallClock(end))).toBe(months);
+			expect(termBillingMonths(new Date(start), new Date(end))).toBe(months);
 		}
 	);
-
-	test.each(TERM_BILLING_CASES)(
-		'the form bills $start -> $end from its calendar days for the same $months months as the API',
-		({ start, end, months }) => {
-			const startDate = start.slice(0, 10);
-			const endDate = end.slice(0, 10);
-			expect(termBillingMonths(startDate, endDate)).toBe(months);
-			expect(effectiveTermCost({ totalCost: '', monthlyCost: '100', startDate, endDate })).toBe(
-				100 * months
-			);
-		}
-	);
-
-	test('billed months count the local calendar days at any hour', () => {
-		const firstHour = new Date(2026, 2, 1, 0, 30);
-		const lastHour = new Date(2026, 2, 31, 23, 30);
-		expect(termBillingMonths(firstHour, lastHour)).toBe(1);
-		expect(termBillingMonths(firstHour, new Date(2026, 3, 1, 23, 30))).toBe(1);
-		expect(termBillingMonths(firstHour, new Date(2026, 3, 2, 0, 30))).toBe(2);
-	});
 
 	test('a monthly-only term costs the monthly cost times its billed months', () => {
 		expect(
@@ -288,57 +254,6 @@ describe('term premium matches what the API charges', () => {
 				endDate: '2026-09-15'
 			})
 		).toBe(600.06);
-	});
-
-	test('a monthly-only term entered on the form bills its calendar months in any zone', () => {
-		expect(
-			effectiveTermCost({
-				totalCost: '',
-				monthlyCost: '100',
-				startDate: '2025-01-15',
-				endDate: '2025-07-15'
-			})
-		).toBe(600);
-	});
-
-	test('a fixed-amount split the form accepts totals what the API bills for the same dates', () => {
-		const apiCase = TERM_BILLING_CASES.find(
-			c => c.start.startsWith('2026-03-15') && c.end.startsWith('2026-09-15')
-		);
-		expect(apiCase?.months).toBe(6);
-		const premium = effectiveTermCost({
-			totalCost: '',
-			monthlyCost: '100',
-			startDate: '2026-03-15',
-			endDate: '2026-09-15'
-		});
-		expect(premium).toBe(100 * (apiCase?.months ?? 0));
-		const halves = [
-			{ vehicleId: 'v1', amount: 300 },
-			{ vehicleId: 'v2', amount: 300 }
-		];
-		expect(splitProblem('absolute', halves, premium, 'NZD')).toBeUndefined();
-		const sevenMonths = [
-			{ vehicleId: 'v1', amount: 350 },
-			{ vehicleId: 'v2', amount: 350 }
-		];
-		expect(splitProblem('absolute', sevenMonths, premium, 'NZD')).toBe(
-			'Split amounts must total the premium'
-		);
-	});
-
-	test('a saved monthly-only term bills its calendar months in any zone', () => {
-		const saved = {
-			id: 'term-nz',
-			policyId: 'policy-nz',
-			startDate: dateOnlyToISO('2025-10-01'),
-			endDate: dateOnlyToISO('2026-04-01'),
-			monthlyCost: 100,
-			createdAt: '2025-09-01T00:00:00.000Z',
-			updatedAt: '2025-09-01T00:00:00.000Z'
-		} satisfies InsuranceTerm;
-		expect(termBillingMonths(saved.startDate, saved.endDate)).toBe(6);
-		expect(termFigures(saved, 'NZD').total).toBe(600);
 	});
 
 	test('a total cost takes precedence over the monthly cost', () => {

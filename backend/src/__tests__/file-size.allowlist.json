@@ -12,7 +12,7 @@
   "backend/src/config.ts": 804,
   "backend/src/db/sqlite/schema.ts": 1346,
   "backend/src/permissions/grants.ts": 1123,
-  "backend/src/utils/analytics-charts.ts": 901,
+  "backend/src/utils/analytics-charts.ts": 887,
   "frontend/src/lib/components/insurance/form/InsurancePolicyForm.svelte": 843,
   "frontend/src/lib/components/vehicles/form/VehicleForm.svelte": 1143,
   "frontend/src/routes/expenses/+page.svelte": 1012

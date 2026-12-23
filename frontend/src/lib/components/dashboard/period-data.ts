@@ -2,6 +2,7 @@ import { m } from '#lib/paraglide/messages.js';
 import { EXPENSE_CATEGORIES, type ExpenseCategory } from '#lib/constants/expense-categories.ts';
 import type { TimePeriod } from '#lib/constants/time-periods.ts';
 import type { ExpenseSummary } from '#lib/types/index.ts';
+import type { AnalyticsQueryResponse } from '#lib/types/analytics.ts';
 import {
 	bucketAmounts,
 	costBucket,
@@ -70,7 +71,21 @@ export function periodStartSeconds(period: TimePeriod, now: number): number {
 	return Math.floor((now - PERIOD_DAYS[period] * DAY_MS) / 1000);
 }
 
-export function combinePeriodSpend(summaries: ExpenseSummary[]): PeriodSpend {
+export interface SharedSummary {
+	currency: string | undefined;
+	summary: ExpenseSummary;
+}
+
+export interface PeriodData {
+	summaries: ExpenseSummary[];
+	shared: SharedSummary[];
+	perDistance: AnalyticsQueryResponse | null;
+}
+
+export function combinePeriodSpend(
+	summaries: ExpenseSummary[],
+	vehicleOnly: ExpenseSummary[] = []
+): PeriodSpend {
 	const buckets: BucketAmounts = { ownership: 0, energy: 0, upkeep: 0 };
 	const byVehicle = new Map<string, number>();
 	let total = 0;
@@ -83,6 +98,8 @@ export function combinePeriodSpend(summaries: ExpenseSummary[]): PeriodSpend {
 		if (previous) {
 			previousTotal = (previousTotal ?? 0) + previous.ownershipTotal + previous.runningTotal;
 		}
+	}
+	for (const summary of [...summaries, ...vehicleOnly]) {
 		for (const row of summary.costBuckets?.byVehicle ?? []) {
 			byVehicle.set(
 				row.vehicleId,
@@ -91,4 +108,35 @@ export function combinePeriodSpend(summaries: ExpenseSummary[]): PeriodSpend {
 		}
 	}
 	return { total, previousTotal, buckets, byVehicle };
+}
+
+export interface KeptApartSpend {
+	currency: string;
+	amount: number;
+}
+
+function keptApartByCurrency(rows: SharedSummary[]): KeptApartSpend[] {
+	const amounts = new Map<string, number>();
+	for (const { currency, summary } of rows) {
+		if (!currency) continue;
+		amounts.set(currency, (amounts.get(currency) ?? 0) + summary.totalAmount);
+	}
+	return [...amounts]
+		.filter(([, amount]) => amount > 0)
+		.map(([currency, amount]) => ({ currency, amount }));
+}
+
+export function periodSpendIn(
+	data: Pick<PeriodData, 'summaries' | 'shared'>,
+	currency: string
+): PeriodSpend & { keptApart: KeptApartSpend[] } {
+	const inCurrency = (row: SharedSummary) => (row.currency ?? currency) === currency;
+	const apart = data.shared.filter(row => !inCurrency(row));
+	return {
+		...combinePeriodSpend(
+			[...data.summaries, ...data.shared.filter(inCurrency).map(row => row.summary)],
+			apart.map(row => row.summary)
+		),
+		keptApart: keptApartByCurrency(apart)
+	};
 }
