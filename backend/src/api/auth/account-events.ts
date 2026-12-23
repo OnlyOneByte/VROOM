@@ -1,9 +1,14 @@
 import { and, desc, eq, lt, ne } from 'drizzle-orm';
+import { Hono } from 'hono';
 import { appContext } from '../../app-context';
 import type { AppHandle } from '../../db/handle';
 import { accountEvents, sessions } from '../../db/schema';
+import { DemoReadOnlyError } from '../../errors';
+import { requireAuth } from '../../middleware';
+import { authorize, ownAccount } from '../../permissions/authorize';
 import { logger } from '../../utils/logger';
 import { DEMO_USER_ID } from './demo';
+import { sessionHandleOf, storedSessionId } from './session-id';
 
 export type AccountEventKind =
   | 'signed_in_new_browser'
@@ -89,8 +94,13 @@ export async function hasSignedInFrom(
   }
 }
 
-export function accountEventsOf(userId: string) {
-  return appContext()
+export const accountEventRoutes = new Hono();
+
+accountEventRoutes.get('/', requireAuth, authorize(ownAccount), async (c) => {
+  const user = c.get('user');
+  if (user.id === DEMO_USER_ID) throw new DemoReadOnlyError();
+  const currentStored = storedSessionId(c.get('session').id);
+  const rows = await appContext()
     .asyncDb.select({
       id: accountEvents.id,
       kind: accountEvents.kind,
@@ -106,10 +116,17 @@ export function accountEventsOf(userId: string) {
       sessions,
       and(eq(sessions.id, accountEvents.sessionId), eq(sessions.userId, accountEvents.userId))
     )
-    .where(eq(accountEvents.userId, userId))
+    .where(eq(accountEvents.userId, user.id))
     .orderBy(desc(accountEvents.occurredAt))
     .limit(ACCOUNT_EVENT_LIST_LIMIT);
-}
+  const data = rows.map(({ sessionId, ...event }) => ({
+    ...event,
+    session: sessionId
+      ? { id: sessionHandleOf(sessionId), current: sessionId === currentStored }
+      : null,
+  }));
+  return c.json({ success: true, data });
+});
 
 export async function purgeOldAccountEvents(): Promise<void> {
   const cutoff = nowSeconds() - ACCOUNT_EVENT_KEEP_DAYS * 24 * 60 * 60;

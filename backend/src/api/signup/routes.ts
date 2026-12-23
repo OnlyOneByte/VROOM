@@ -1,9 +1,11 @@
+import { and, eq, isNotNull, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext } from '../../app-context';
 import { CONFIG } from '../../config';
+import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
-import type { serverInvites } from '../../db/schema';
+import { type serverInvites, users } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
@@ -14,14 +16,10 @@ import { DEMO_USER_ID } from '../auth/demo-account';
 import { attachPendingInvites } from '../shares/repository';
 import { SIGNUP_MODES } from './policy';
 import {
-  approvePendingUser,
   completeSetup,
   createInvite,
-  deletePendingUser,
-  findPendingUser,
   inviteStatus,
   listInvites,
-  pendingAccounts,
   revokeInvite,
   signupSettings,
   updateSignupSettings,
@@ -65,7 +63,11 @@ function inviteView(invite: typeof serverInvites.$inferSelect, now: Date) {
 }
 
 async function pendingUser(tx: AppHandle, id: string) {
-  const user = await findPendingUser(tx, id);
+  const user = await tx
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(and(eq(users.id, id), isNotNull(users.pendingApprovalAt)))
+    .then(firstRow);
   if (!user || user.id === DEMO_USER_ID) throw new NotFoundError('Waiting account');
   return user;
 }
@@ -156,7 +158,16 @@ signupRoutes.delete(
 );
 
 signupRoutes.get('/pending-accounts', authorize(SERVER), async (c) => {
-  const accounts = await pendingAccounts(appContext().asyncDb);
+  const accounts = await appContext()
+    .asyncDb.select({
+      id: users.id,
+      email: users.email,
+      displayName: users.displayName,
+      pendingSince: users.pendingApprovalAt,
+    })
+    .from(users)
+    .where(and(ne(users.id, DEMO_USER_ID), isNotNull(users.pendingApprovalAt)))
+    .orderBy(users.pendingApprovalAt);
   return c.json({
     success: true,
     data: accounts.map((account) => ({
@@ -173,7 +184,10 @@ signupRoutes.post(
   async (c) => {
     const id = await appContext().asyncDb.transaction(async (tx) => {
       const user = await pendingUser(tx, c.req.valid('param').id);
-      await approvePendingUser(tx, user.id);
+      await tx
+        .update(users)
+        .set({ pendingApprovalAt: null, updatedAt: new Date() })
+        .where(eq(users.id, user.id));
       await assignServerRole(tx, user.id, 'member');
       await attachPendingInvites(tx, user.id, user.email);
       await recordAudit(tx, {
@@ -195,7 +209,7 @@ signupRoutes.delete(
   async (c) => {
     const id = await keepingARoleManager(appContext().asyncDb, async (tx) => {
       const user = await pendingUser(tx, c.req.valid('param').id);
-      await deletePendingUser(tx, user.id);
+      await tx.delete(users).where(and(eq(users.id, user.id), isNotNull(users.pendingApprovalAt)));
       await recordAudit(tx, {
         action: 'account.rejected',
         actorUserId: c.get('user').id,
