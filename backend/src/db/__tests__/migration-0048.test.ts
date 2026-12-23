@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import {
   applyMigration,
   applyMigrationsUpTo,
@@ -12,6 +12,7 @@ import {
   loadMigrations,
   seedCoreData,
 } from './migration-helpers';
+import { freshPglite } from './start-pglite';
 
 const plan = (db: Database, query: string, ...params: string[]) =>
   (db.query(`EXPLAIN QUERY PLAN ${query}`).all(...params) as { detail: string }[])
@@ -118,7 +119,7 @@ describe('Postgres migration 0020: v0.2.0 milestone', () => {
   let db: PGlite;
 
   beforeEach(async () => {
-    db = new PGlite();
+    db = await freshPglite();
     const journal = JSON.parse(readFileSync(join(PG_DIR, 'meta/_journal.json'), 'utf8')) as {
       entries: { idx: number; tag: string }[];
     };

@@ -2,13 +2,14 @@ import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import {
   applyMigration,
   applyMigrationsUpTo,
   loadMigrations,
   seedCoreData,
 } from './migration-helpers';
+import { freshPglite } from './start-pglite';
 
 const setupDone = (db: Database) =>
   db.query('SELECT setup_completed_at AS done FROM server_settings WHERE id = 1').get() as {
@@ -79,8 +80,8 @@ async function pgUpTo(db: PGlite, last: number): Promise<string> {
 describe('Postgres migration 0019: first-run setup marker', () => {
   let db: PGlite;
 
-  beforeEach(() => {
-    db = new PGlite();
+  beforeEach(async () => {
+    db = await freshPglite();
   });
 
   afterEach(async () => {

@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
 import { getTableColumns, getTableName, is, sql } from 'drizzle-orm';
 import { drizzle as sqliteDrizzle } from 'drizzle-orm/bun-sqlite';
@@ -12,6 +12,7 @@ import { drizzle as pgDrizzle } from 'drizzle-orm/pglite';
 import { migrate as pgMigrate } from 'drizzle-orm/pglite/migrator';
 import * as pg from '../pg/schema';
 import * as sqlite from '../sqlite/schema';
+import { freshPglite } from './start-pglite';
 
 const BACKEND = join(import.meta.dir, '../../..');
 const PG_MIGRATIONS = join(BACKEND, 'drizzle-pg');
@@ -35,7 +36,7 @@ function latestSnapshot(): Parameters<typeof generateMigration>[0] {
 }
 
 async function applyEach(statements: string[]): Promise<string[]> {
-  const db = new PGlite();
+  const db = await freshPglite();
   const failed: string[] = [];
   try {
     for (const statement of statements) {
@@ -160,7 +161,7 @@ describe('the Postgres baseline migration', () => {
   });
 
   test('applies on a fresh database and creates every table, column and index', async () => {
-    const client = new PGlite();
+    const client = await freshPglite();
     try {
       await pgMigrate(pgDrizzle(client), { migrationsFolder: PG_MIGRATIONS });
       const columns = await client.query<{ t: string; c: string; nullable: string }>(
@@ -188,8 +189,8 @@ describe('the Postgres baseline migration', () => {
   });
 
   test('builds exactly the database the schema describes: types, defaults, indexes and constraints', async () => {
-    const migrated = new PGlite();
-    const fromSchema = new PGlite();
+    const migrated = await freshPglite();
+    const fromSchema = await freshPglite();
     try {
       await pgMigrate(pgDrizzle(migrated), { migrationsFolder: PG_MIGRATIONS });
       for (const statement of await ddlFor(pgExports)) await fromSchema.exec(statement);
@@ -206,7 +207,7 @@ describe('the Postgres baseline migration', () => {
   });
 
   test('defers exactly the listed foreign-key checks to commit', async () => {
-    const client = new PGlite();
+    const client = await freshPglite();
     try {
       await pgMigrate(pgDrizzle(client), { migrationsFolder: PG_MIGRATIONS });
       const deferred = await client.query<{ x: string }>(
@@ -227,7 +228,7 @@ describe('each hand-written Postgres index condition means what the SQLite one d
   for (const [name, run] of Object.entries(OVERRIDE_CASES)) {
     test(`${name} accepts and refuses the same rows on both databases`, async () => {
       const lite = new Database(':memory:');
-      const client = new PGlite();
+      const client = await freshPglite();
       try {
         const liteDb = sqliteDrizzle(lite);
         sqliteMigrate(liteDb, { migrationsFolder: SQLITE_MIGRATIONS });

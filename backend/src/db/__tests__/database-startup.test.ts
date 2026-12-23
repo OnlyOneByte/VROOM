@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { storedSessionId } from '../../api/auth/session-id';
@@ -9,6 +9,7 @@ import { pgliteConnection } from '../async-postgres';
 import { checkDatabaseHealth, runMigrations, startPostgres } from '../boot';
 import { bunSqlStart, databaseTarget, describeDatabase, driverReason } from '../connection';
 import { ACTIVE_DIALECT, dialectFromUrl } from '../dialect/active';
+import { freshPglite } from './start-pglite';
 
 const PASSWORD = 's3cretPW';
 
@@ -135,7 +136,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
     } catch {
       before = null;
     }
-    const pglite = new PGlite();
+    const pglite = await freshPglite();
     client = pglite;
     const opened: string[] = [];
     await runMigrations((url) => {
@@ -161,7 +162,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
     } catch {
       before = null;
     }
-    const pglite = new PGlite();
+    const pglite = await freshPglite();
     client = pglite;
     const old = 'pre-upgrade-boot-session-00000000000002';
     await runMigrations(() => ({
@@ -192,7 +193,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
     } catch {
       before = null;
     }
-    const pglite = new PGlite();
+    const pglite = await freshPglite();
     client = pglite;
     await runMigrations(() => ({
       migrate: async () => {
