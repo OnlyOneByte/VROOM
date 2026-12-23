@@ -68,11 +68,17 @@ export interface InstantiationSpec<Cap extends Capability, Input, Instance, Feat
     row: ProviderRow
   ) => ProviderDescriptor<Cap, Input, Instance, Features> | undefined;
   unsupported: (providerType: string) => string;
+  credentials?: 'declared' | 'always';
   outboundTargets?: (
     resolved: ResolvedRow<ProviderDescriptor<Cap, Input, Instance, Features>>
   ) => OutboundTarget[];
   input: (resolved: ResolvedRow<ProviderDescriptor<Cap, Input, Instance, Features>>) => Input;
 }
+
+export type ServerInstantiationSpec<Cap extends Capability, Input, Instance, Features> = Omit<
+  InstantiationSpec<Cap, Input, Instance, Features>,
+  'outboundTargets'
+>;
 
 export interface Instantiated<Cap extends Capability, Input, Instance, Features> {
   descriptor: ProviderDescriptor<Cap, Input, Instance, Features>;
@@ -83,14 +89,14 @@ export function lookupDescriptor<D>(table: Record<string, D>, providerType: stri
   return Object.hasOwn(table, providerType) ? table[providerType] : undefined;
 }
 
-function storesSecrets(descriptor: AnyProviderDescriptor): boolean {
+function readsStoredCredentials(
+  descriptor: AnyProviderDescriptor,
+  credentials: InstantiationSpec<Capability, unknown, unknown, unknown>['credentials']
+): boolean {
+  if (descriptor.scope !== 'user') return false;
   return (
-    descriptor.scope === 'user' && (descriptor.connect === 'oauth' || descriptor.secrets.length > 0)
+    credentials === 'always' || descriptor.connect === 'oauth' || descriptor.secrets.length > 0
   );
-}
-
-function reachesOwnerTargets(descriptor: AnyProviderDescriptor): boolean {
-  return descriptor.scope === 'user';
 }
 
 export async function enforceOutboundPolicy(
@@ -106,22 +112,57 @@ export async function enforceOutboundPolicy(
   }
 }
 
+interface DecodedRow<Descriptor> {
+  row: ProviderRow;
+  descriptor: Descriptor;
+  credentials: StoredCredentials;
+}
+
+function describeRow<Cap extends Capability, Input, Instance, Features>(
+  spec: ServerInstantiationSpec<Cap, Input, Instance, Features>,
+  row: ProviderRow
+): ProviderDescriptor<Cap, Input, Instance, Features> {
+  const descriptor = spec.descriptorOf(row);
+  if (!descriptor) throw new UnsupportedProviderError(spec.unsupported(row.providerType));
+  return descriptor;
+}
+
+function decodeRow<Descriptor extends AnyProviderDescriptor>(
+  spec: Pick<ServerInstantiationSpec<Capability, unknown, unknown, unknown>, 'credentials'>,
+  row: ProviderRow,
+  descriptor: Descriptor
+): DecodedRow<Descriptor> {
+  const credentials = readsStoredCredentials(descriptor, spec.credentials)
+    ? readStoredCredentials(row)
+    : {};
+  return { row, descriptor, credentials };
+}
+
+function configOf(row: ProviderRow): Record<string, unknown> {
+  return (row.config ?? {}) as Record<string, unknown>;
+}
+
+function validatedInput<Cap extends Capability, Input, Instance, Features>(
+  spec: ServerInstantiationSpec<Cap, Input, Instance, Features>,
+  resolved: ResolvedRow<ProviderDescriptor<Cap, Input, Instance, Features>>
+): { descriptor: ProviderDescriptor<Cap, Input, Instance, Features>; input: Input } {
+  // Restored rows can bypass the create/PUT gate, so resolution must validate too.
+  validateProviderConfig(resolved.descriptor, resolved.config, Object.keys(resolved.config));
+  return { descriptor: resolved.descriptor, input: spec.input(resolved) };
+}
+
 export async function resolveProviderInput<Cap extends Capability, Input, Instance, Features>(
   spec: InstantiationSpec<Cap, Input, Instance, Features>,
   row: ProviderRow
 ): Promise<{ descriptor: ProviderDescriptor<Cap, Input, Instance, Features>; input: Input }> {
-  const descriptor = spec.descriptorOf(row);
-  if (!descriptor) throw new UnsupportedProviderError(spec.unsupported(row.providerType));
-  const credentials = storesSecrets(descriptor) ? readStoredCredentials(row) : {};
-  const outbound = reachesOwnerTargets(descriptor)
-    ? await privateEndpointPolicyFor(row.userId)
-    : BLOCK_PRIVATE;
-  const config = (row.config ?? {}) as Record<string, unknown>;
-  const resolved = { row, descriptor, credentials, outbound, config };
+  const decoded = decodeRow(spec, row, describeRow(spec, row));
+  const outbound =
+    decoded.descriptor.scope === 'user'
+      ? await privateEndpointPolicyFor(row.userId)
+      : BLOCK_PRIVATE;
+  const resolved = { ...decoded, outbound, config: configOf(row) };
   await enforceOutboundPolicy(spec.outboundTargets?.(resolved) ?? [], outbound);
-  // Restored rows can bypass the create/PUT gate, so resolution must validate too.
-  validateProviderConfig(descriptor, config, Object.keys(config));
-  return { descriptor, input: spec.input(resolved) };
+  return validatedInput(spec, resolved);
 }
 
 export async function instantiateProvider<Cap extends Capability, Input, Instance, Features>(
@@ -129,5 +170,19 @@ export async function instantiateProvider<Cap extends Capability, Input, Instanc
   row: ProviderRow
 ): Promise<Instantiated<Cap, Input, Instance, Features>> {
   const { descriptor, input } = await resolveProviderInput(spec, row);
+  return { descriptor, instance: descriptor.create(input) };
+}
+
+export function instantiateServerProvider<Cap extends Capability, Input, Instance, Features>(
+  spec: ServerInstantiationSpec<Cap, Input, Instance, Features>,
+  row: ProviderRow
+): Instantiated<Cap, Input, Instance, Features> {
+  const descriptor = describeRow(spec, row);
+  if (descriptor.scope !== 'server') {
+    throw new UnsupportedProviderError(spec.unsupported(row.providerType));
+  }
+  const decoded = decodeRow(spec, row, descriptor);
+  const resolved = { ...decoded, outbound: BLOCK_PRIVATE, config: configOf(row) };
+  const { input } = validatedInput(spec, resolved);
   return { descriptor, instance: descriptor.create(input) };
 }

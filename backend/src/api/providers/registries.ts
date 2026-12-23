@@ -1,4 +1,4 @@
-import { SIGN_IN_PROVIDERS } from '../auth/providers/registry';
+import { instantiateSignIn, SIGN_IN_PROVIDERS } from '../auth/providers/registry';
 import { IMPORT_PROVIDERS } from '../expenses/import-mapping-presets';
 import {
   type AnyProviderDescriptor,
@@ -18,7 +18,7 @@ import {
   probeStorage,
   probeVision,
 } from './health-probes';
-import { instantiateProvider, lookupDescriptor, type ProviderRow } from './instantiate';
+import type { ProviderRow } from './instantiate';
 import { PROVIDER_KINDS } from './kinds';
 
 type DescriptorTable = Record<string, AnyProviderDescriptor>;
@@ -31,7 +31,7 @@ export interface KindHealthCheck {
 export interface KindRegistry {
   descriptors: DescriptorTable;
   userRows?: DescriptorTable;
-  instantiate?: (row: ProviderRow) => Promise<unknown>;
+  instantiate?: (row: ProviderRow) => unknown;
   healthCheck?: KindHealthCheck;
 }
 
@@ -46,12 +46,6 @@ function probed<Instance>(
   };
 }
 
-const SIGN_IN_INSTANTIATION = {
-  descriptorOf: (row: ProviderRow) => lookupDescriptor(SIGN_IN_PROVIDERS, row.providerType),
-  unsupported: (providerType: string) => `Unsupported sign-in provider: ${providerType}`,
-  input: () => undefined,
-};
-
 export const PROVIDER_REGISTRIES: Record<Capability, KindRegistry> = {
   storage: {
     descriptors: STORAGE_PROVIDERS,
@@ -60,7 +54,7 @@ export const PROVIDER_REGISTRIES: Record<Capability, KindRegistry> = {
   },
   auth: {
     descriptors: SIGN_IN_PROVIDERS,
-    instantiate: async (row) => (await instantiateProvider(SIGN_IN_INSTANTIATION, row)).instance,
+    instantiate: instantiateSignIn,
   },
   'ai.llm': {
     descriptors: LLM_PROVIDERS,

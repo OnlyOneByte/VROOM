@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import { CONFIG } from '../../../config';
 import type { UserProvider } from '../../../db/schema';
 import { ValidationError } from '../../../errors';
@@ -16,14 +17,23 @@ import * as encryption from '../../../utils/encryption';
 import { encrypt } from '../../../utils/encryption';
 import * as outboundUrl from '../../../utils/outbound-url';
 import { EndpointNotAllowedError, outboundResolver } from '../../../utils/outbound-url';
-import { getProvider } from '../../auth/providers/registry';
+import { googleAuthProvider } from '../../auth/providers/google';
+import { getProvider, instantiateSignIn, SIGN_IN_PROVIDERS } from '../../auth/providers/registry';
 import type { Capability } from '../descriptor';
+import { NominatimGeoProvider } from '../domains/geo/nominatim';
 import { GEO_PROVIDERS, getGeoProvider } from '../domains/geo/registry';
+import { AnthropicLlmProvider } from '../domains/llm/anthropic';
 import { getLlmProvider, LLM_PROVIDERS } from '../domains/llm/registry';
 import { getStorageProviderRegistry, STORAGE_PROVIDERS } from '../domains/storage/registry';
+import { S3CompatProvider } from '../domains/storage/s3-compat-provider';
+import { AnthropicVlmProvider } from '../domains/vlm/anthropic';
 import { LocalOcrVlmProvider } from '../domains/vlm/local-ocr';
 import { builtinVisionRow, getVlmProvider, VISION_PROVIDERS } from '../domains/vlm/registry';
-import { UnreadableCredentialsError, UnsupportedProviderError } from '../instantiate';
+import {
+  type ProviderRow,
+  UnreadableCredentialsError,
+  UnsupportedProviderError,
+} from '../instantiate';
 import { checkProviderHealth, type HealthResult } from '../provider-status';
 import { type KindHealthCheck, PROVIDER_REGISTRIES } from '../registries';
 
@@ -378,14 +388,16 @@ describe('every kind with stored rows instantiates and health-checks through its
       const instantiate = PROVIDER_REGISTRIES[capability].instantiate;
       if (!instantiate) throw new Error(`${capability} cannot instantiate`);
       const refusal = await rejectionOf(
-        instantiate({
-          id: 'r',
-          userId: ctx.user.id,
-          domain,
-          providerType: 'not-a-vendor',
-          credentials: '',
-          config: {},
-        })
+        Promise.resolve().then(() =>
+          instantiate({
+            id: 'r',
+            userId: ctx.user.id,
+            domain,
+            providerType: 'not-a-vendor',
+            credentials: '',
+            config: {},
+          })
+        )
       );
       expect(refusal).toBeInstanceOf(UnsupportedProviderError);
     }
@@ -397,7 +409,7 @@ describe('every kind with stored rows instantiates and health-checks through its
     const decrypt = spyOn(encryption, 'decrypt');
     const policy = spyOn(outboundUrl, 'privateEndpointPolicyFor');
     try {
-      const provider = await instantiate({
+      const provider = instantiate({
         id: 'a-login',
         userId: ctx.user.id,
         domain: 'auth',
@@ -443,6 +455,164 @@ describe('every kind with stored rows instantiates and health-checks through its
   });
 });
 
+const VALID_ROWS = [
+  [
+    'storage',
+    {
+      id: 'ok-s3',
+      domain: 'storage',
+      providerType: 's3',
+      credentials: { accessKeyId: 'a', secretAccessKey: 'b' },
+      config: { endpoint: 'https://s3.example.com', bucket: 'b', region: 'r' },
+    },
+    STORAGE_PROVIDERS.s3,
+    S3CompatProvider,
+  ],
+  [
+    'ai.llm',
+    {
+      id: 'ok-llm',
+      domain: 'llm',
+      providerType: 'anthropic',
+      credentials: { apiKey: 'sk-x' },
+      config: { model: 'claude' },
+    },
+    LLM_PROVIDERS.anthropic,
+    AnthropicLlmProvider,
+  ],
+  [
+    'ai.vision',
+    {
+      id: 'ok-vlm',
+      domain: 'vlm',
+      providerType: 'anthropic',
+      credentials: { apiKey: 'sk-x' },
+      config: { model: 'claude' },
+    },
+    VISION_PROVIDERS.anthropic,
+    AnthropicVlmProvider,
+  ],
+  [
+    'geo',
+    {
+      id: 'ok-geo',
+      domain: 'geo',
+      providerType: 'nominatim',
+      credentials: {},
+      config: { baseUrl: 'https://nominatim.example.com' },
+    },
+    GEO_PROVIDERS.nominatim,
+    NominatimGeoProvider,
+  ],
+] as const;
+
+describe('instantiate(row) builds a live provider from a valid row of each kind', () => {
+  test.each(VALID_ROWS)(
+    '%s: the registry hook runs the factory once and returns its provider',
+    async (capability, stored, factory, adapter) => {
+      const instantiate = PROVIDER_REGISTRIES[capability].instantiate;
+      if (!instantiate) throw new Error(`${capability} cannot instantiate`);
+      const row = await seed(stored);
+      const create = spyOn(factory as { create: (input: never) => unknown }, 'create');
+      try {
+        const provider = await instantiate(row);
+        expect(provider).toBeInstanceOf(adapter);
+        expect(create).toHaveBeenCalledTimes(1);
+        expect(create.mock.results[0]?.value).toBe(provider);
+      } finally {
+        create.mockRestore();
+      }
+    }
+  );
+
+  test('auth: the registry hook builds the sign-in provider named by the row', () => {
+    const instantiate = PROVIDER_REGISTRIES.auth.instantiate;
+    if (!instantiate) throw new Error('auth cannot instantiate');
+    const create = spyOn(SIGN_IN_PROVIDERS.google as { create: () => unknown }, 'create');
+    try {
+      const provider = instantiate({
+        id: 'google',
+        userId: '',
+        domain: 'auth',
+        providerType: 'google',
+        credentials: '',
+        config: {},
+      });
+      expect(provider).toBe(googleAuthProvider);
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally {
+      create.mockRestore();
+    }
+  });
+});
+
+describe('the auth kind instantiates through the shared path', () => {
+  const TEST_ID = 'shared-path-sign-in';
+  const table = SIGN_IN_PROVIDERS as Record<string, unknown>;
+
+  function withSignIn(overrides: Record<string, unknown>): { create: ReturnType<typeof spyOn> } {
+    const descriptor = {
+      ...SIGN_IN_PROVIDERS.google,
+      availability: () => 'available',
+      create: () => googleAuthProvider,
+      ...overrides,
+    };
+    table[TEST_ID] = descriptor;
+    return { create: spyOn(descriptor, 'create') };
+  }
+
+  function signInRow(providerType: string): ProviderRow {
+    return {
+      id: providerType,
+      userId: '',
+      domain: 'auth',
+      providerType,
+      credentials: '',
+      config: {},
+    };
+  }
+
+  afterEach(() => {
+    delete table[TEST_ID];
+  });
+
+  test('the auth kind registers the shared sign-in instantiation', () => {
+    expect(PROVIDER_REGISTRIES.auth.instantiate).toBe(instantiateSignIn);
+  });
+
+  test('a valid sign-in row is created through the shared factory call', () => {
+    const { create } = withSignIn({});
+    expect(instantiateSignIn(signInRow(TEST_ID))).toBe(googleAuthProvider);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  test('a config that fails the schema is refused before create', () => {
+    const message = 'sign-in needs an issuer';
+    const { create } = withSignIn({
+      config: { schema: z.strictObject({ issuer: z.string({ message }) }), fields: [] },
+    });
+    expect(() => instantiateSignIn(signInRow(TEST_ID))).toThrow(message);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test('a descriptor that would need the owner policy or stored secrets is refused', () => {
+    const decrypt = spyOn(encryption, 'decrypt');
+    const { create } = withSignIn({ scope: 'user', secrets: [{ key: 'k', label: 'K' }] });
+    try {
+      expect(() => instantiateSignIn(signInRow(TEST_ID))).toThrow(UnsupportedProviderError);
+      expect(create).not.toHaveBeenCalled();
+      expect(decrypt).not.toHaveBeenCalled();
+    } finally {
+      decrypt.mockRestore();
+    }
+  });
+
+  test('an unknown or inherited id is refused as unsupported', () => {
+    expect(() => instantiateSignIn(signInRow('not-a-sign-in'))).toThrow(UnsupportedProviderError);
+    expect(() => instantiateSignIn(signInRow('toString'))).toThrow(UnsupportedProviderError);
+  });
+});
+
 describe('the built-in text reader goes through the shared path', () => {
   test('it is created without reading the outbound policy', async () => {
     const policy = spyOn(outboundUrl, 'privateEndpointPolicyFor');
@@ -457,9 +627,11 @@ describe('the built-in text reader goes through the shared path', () => {
   });
 });
 
-const PROVIDERS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SHARED_PATH = 'instantiate.ts';
-const DESCRIPTOR_CREATE = /(?:descriptor|\]|_PROVIDERS(?:\[[^\]]+\])?)\s*\.create\(/;
+const API_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const SHARED_PATH = 'providers/instantiate.ts';
+const SIGN_IN_GETTERS = 'auth/providers/registry.ts';
+const BACKUP_ORCHESTRATOR = 'sync/backup-orchestrator.ts';
+const DESCRIPTOR_CREATE = /(?:descriptor\w*|\]|_PROVIDERS(?:\[[^\]]+\])?|\))\s*\??\.create\(/;
 const CREDENTIAL_DECRYPT = /\bdecrypt\(/;
 
 function sourceFiles(dir: string): string[] {
@@ -471,12 +643,18 @@ function sourceFiles(dir: string): string[] {
 }
 
 function filesMatching(pattern: RegExp): string[] {
-  return sourceFiles(PROVIDERS_DIR)
+  return sourceFiles(API_DIR)
     .filter((path) => pattern.test(readFileSync(path, 'utf8')))
-    .map((path) => relative(PROVIDERS_DIR, path));
+    .map((path) => relative(API_DIR, path));
 }
 
 describe('one instantiation path', () => {
+  test('the scan covers sign-in and backup', () => {
+    const scanned = sourceFiles(API_DIR).map((path) => relative(API_DIR, path));
+    expect(scanned).toContain(SIGN_IN_GETTERS);
+    expect(scanned).toContain(BACKUP_ORCHESTRATOR);
+  });
+
   test('only the shared path calls a provider descriptor create', () => {
     expect(filesMatching(DESCRIPTOR_CREATE)).toEqual([SHARED_PATH]);
   });

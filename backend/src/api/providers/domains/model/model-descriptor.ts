@@ -122,6 +122,7 @@ export function modelInstantiation<Cap extends ModelCapability, P>(
   return {
     descriptorOf: (row) => lookupDescriptor(descriptors, row.providerType),
     unsupported: (providerType) => `Unsupported ${domain} provider type: ${providerType}`,
+    credentials: 'always',
     outboundTargets: ({ config }) => [{ url: config.baseUrl, label: `${domain} base URL` }],
     input: ({ config, credentials, outbound }) => ({
       apiKey: typeof credentials.apiKey === 'string' ? credentials.apiKey : undefined,
