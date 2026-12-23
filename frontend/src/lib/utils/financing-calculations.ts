@@ -30,15 +30,136 @@ export interface ExtraPaymentImpact {
 	extraPaymentAmount: number;
 	newPayoffDate: Date;
 	monthsSaved: number;
+	periodsSaved: number;
 	interestSaved: number;
 	totalSavings: number;
 }
 
+export type PlanningAvailability =
+	| 'available'
+	| 'not-a-loan'
+	| 'unsupported-frequency'
+	| 'daily-interest'
+	| 'no-rate'
+	| 'below-minimum';
+
 const DEV = import.meta.env.DEV;
 const MONTHS_PER_YEAR = 12;
 
-export function paymentPlanningAvailable(financing: VehicleFinancing): boolean {
-	return financing.financingType === 'loan' && financing.paymentFrequency !== 'custom';
+const PERIODIC_STEP_DAYS: Partial<Record<VehicleFinancing['paymentFrequency'], number>> = {
+	'bi-weekly': 14,
+	weekly: 7
+};
+
+function periodicStepDays(financing: VehicleFinancing): number | undefined {
+	return PERIODIC_STEP_DAYS[financing.paymentFrequency];
+}
+
+function isPeriodicPlan(financing: VehicleFinancing): boolean {
+	return (
+		financing.financingType === 'loan' &&
+		periodicStepDays(financing) !== undefined &&
+		financing.interestMethod !== 'daily_simple' &&
+		!!financing.apr &&
+		financing.apr > 0
+	);
+}
+
+export function modelledMinimumPayment(
+	financing: VehicleFinancing,
+	currency?: string
+): number | null {
+	if (
+		!financing.apr ||
+		financing.apr <= 0 ||
+		!financing.originalAmount ||
+		financing.originalAmount <= 0 ||
+		!financing.termMonths ||
+		financing.termMonths <= 0
+	) {
+		return null;
+	}
+	return loanPayment({
+		principal: financing.originalAmount,
+		apr: financing.apr,
+		termMonths: financing.termMonths,
+		paymentFrequency: financing.paymentFrequency,
+		interestMethod: financing.interestMethod,
+		startDate: financing.startDate,
+		firstPaymentDate: financing.firstPaymentDate,
+		currency
+	});
+}
+
+export function planningAvailability(
+	financing: VehicleFinancing,
+	currency?: string
+): PlanningAvailability {
+	if (financing.financingType !== 'loan') return 'not-a-loan';
+	if (financing.paymentFrequency === 'monthly') return 'available';
+	if (periodicStepDays(financing) === undefined) return 'unsupported-frequency';
+	if (financing.interestMethod === 'daily_simple') return 'daily-interest';
+	const minimum = modelledMinimumPayment(financing, currency);
+	if (minimum === null) return 'no-rate';
+	return toMinor(financing.paymentAmount, currency) < toMinor(minimum, currency)
+		? 'below-minimum'
+		: 'available';
+}
+
+export function paymentPlanningAvailable(financing: VehicleFinancing, currency?: string): boolean {
+	return planningAvailability(financing, currency) === 'available';
+}
+
+interface PeriodicRow {
+	interest: number;
+	principal: number;
+	payment: number;
+	balance: number;
+}
+
+function periodicSchedule(
+	openingBalance: number,
+	rate: number,
+	payment: number,
+	scheduledPeriods: number,
+	maxPeriods: number
+): PeriodicRow[] | null {
+	const rows: PeriodicRow[] = [];
+	let balance = openingBalance;
+	while (balance > 0) {
+		if (rows.length >= maxPeriods) return null;
+		const interest = Math.round(balance * rate);
+		if (payment <= interest) return null;
+		const owed = balance + interest;
+		const isLastScheduled = rows.length + 1 === scheduledPeriods;
+		const due = isLastScheduled && owed < 2 * payment ? owed : Math.min(payment, owed);
+		balance -= due - interest;
+		rows.push({ interest, principal: due - interest, payment: due, balance });
+	}
+	return rows;
+}
+
+function periodicRows(
+	financing: VehicleFinancing,
+	paymentAmount: number,
+	nextPayment: NextPaymentBasis,
+	currency: string | undefined
+): PeriodicRow[] | null {
+	const start = new Date(financing.startDate);
+	if (isNaN(start.getTime())) return null;
+	const nextIndex = nextDueIndex(financing, start, nextPayment);
+	const total = termPaymentCount(financing);
+	return periodicSchedule(
+		toMinor(Math.max(0, remainingBalance(financing)), currency),
+		periodRate(financing),
+		toMinor(paymentAmount, currency),
+		total - nextIndex + 1,
+		total * 2
+	);
+}
+
+function sumInterest(rows: readonly PeriodicRow[]): number {
+	return rows.reduce((sum, row) => sum + row.interest, 0);
 }
 
 function periodRate(financing: VehicleFinancing): number {
@@ -96,6 +217,10 @@ function calculateAmortizationScheduleImpl(
 			return [];
 		}
 
+		if (isPeriodicPlan(financing)) {
+			return periodicAmortization(financing, startDate, paidPaymentCount);
+		}
+
 		for (let i = 1; i <= totalPayments; i++) {
 			const interestAmount = remainingBalance * rate;
 			const principalAmount = Math.min(financing.paymentAmount - interestAmount, remainingBalance);
@@ -126,6 +251,30 @@ function calculateAmortizationScheduleImpl(
 		if (DEV) console.error('Error calculating amortization schedule:', error);
 		return [];
 	}
+}
+
+function periodicAmortization(
+	financing: VehicleFinancing,
+	startDate: Date,
+	paidPaymentCount: number
+): AmortizationEntry[] {
+	const total = termPaymentCount(financing);
+	const rows = periodicSchedule(
+		toMinor(financing.originalAmount),
+		periodRate(financing),
+		toMinor(financing.paymentAmount),
+		total,
+		total * 2
+	);
+	return (rows ?? []).map((row, index) => ({
+		paymentNumber: index + 1,
+		paymentDate: scheduledDueDate(financing, startDate, index + 1),
+		paymentAmount: fromMinor(row.payment),
+		principalAmount: fromMinor(row.principal),
+		interestAmount: fromMinor(row.interest),
+		remainingBalance: fromMinor(row.balance),
+		isPaid: index + 1 <= paidPaymentCount
+	}));
 }
 
 function calculatePaymentDate(startDate: Date, paymentNumber: number, frequency: string): Date {
@@ -173,12 +322,21 @@ function firstDueDay(financing: VehicleFinancing): CivilDay | null {
 	return Number.isNaN(first.year) ? null : first;
 }
 
+function firstPeriodicDueDay(financing: VehicleFinancing): CivilDay | null {
+	if (!financing.firstPaymentDate) return null;
+	const first = civilDay(financing.firstPaymentDate);
+	return Number.isNaN(first.year) ? null : first;
+}
+
 function scheduledDueDate(financing: VehicleFinancing, start: Date, index: number): Date {
 	switch (financing.paymentFrequency) {
 		case 'bi-weekly':
 		case 'weekly': {
+			const step = financing.paymentFrequency === 'weekly' ? 7 : 14;
 			const due = new Date(start);
-			due.setDate(due.getDate() + index * (financing.paymentFrequency === 'weekly' ? 7 : 14));
+			const first = firstPeriodicDueDay(financing);
+			if (first) due.setFullYear(first.year, first.month, first.day + (index - 1) * step);
+			else due.setDate(due.getDate() + index * step);
 			return due;
 		}
 		default: {
@@ -227,13 +385,21 @@ function dueDateOfLastRemainingPayment(
 	if (isNaN(start.getTime())) {
 		return calculatePaymentDate(new Date(), paymentsRemaining, financing.paymentFrequency);
 	}
+	const nextIndex = nextDueIndex(financing, start, nextPayment);
+	return scheduledDueDate(financing, start, nextIndex + paymentsRemaining - 1);
+}
+
+function nextDueIndex(
+	financing: VehicleFinancing,
+	start: Date,
+	nextPayment: NextPaymentBasis
+): number {
 	const nextDue = calculateNextPaymentDate(
 		financing,
 		nextPayment.lastPaymentDate,
 		nextPayment.assumeLastDuePaid
 	);
-	const nextIndex = lastDueIndex(financing, start, nextDue);
-	return scheduledDueDate(financing, start, nextIndex + paymentsRemaining - 1);
+	return lastDueIndex(financing, start, nextDue);
 }
 
 export function calculateNextPaymentDate(
@@ -319,6 +485,15 @@ export function calculatePayoffDate(
 			if (last) return last;
 		}
 
+		if (isPeriodicPlan(financing)) {
+			const rows = periodicRows(financing, financing.paymentAmount, nextPayment, currency);
+			if (!rows) {
+				if (DEV) console.warn('calculatePayoffDate: payment does not cover interest');
+				return new Date();
+			}
+			return dueDateOfLastRemainingPayment(financing, Math.max(1, rows.length), nextPayment);
+		}
+
 		const rate = periodRate(financing);
 		const maxPayments = termPaymentCount(financing) * 2;
 		let balance = remainingBalance(financing);
@@ -375,6 +550,7 @@ function calculateExtraPaymentImpactImpl(
 		extraPaymentAmount,
 		newPayoffDate: new Date(),
 		monthsSaved: 0,
+		periodsSaved: 0,
 		interestSaved: 0,
 		totalSavings: 0
 	};
@@ -385,7 +561,7 @@ function calculateExtraPaymentImpactImpl(
 			return defaultResult;
 		}
 
-		if (!paymentPlanningAvailable(financing) || extraPaymentAmount <= 0) {
+		if (!paymentPlanningAvailable(financing, currency) || extraPaymentAmount <= 0) {
 			return {
 				...defaultResult,
 				newPayoffDate: calculatePayoffDate(financing, nextPayment, currency)
@@ -396,7 +572,21 @@ function calculateExtraPaymentImpactImpl(
 		const newPaymentAmount = financing.paymentAmount + extraPaymentAmount;
 		if (financing.interestMethod === 'daily_simple' && rate > 0) {
 			const daily = dailyExtraPaymentImpact(financing, newPaymentAmount, nextPayment, currency);
-			if (daily) return { extraPaymentAmount, ...daily, totalSavings: daily.interestSaved };
+			if (daily)
+				return {
+					extraPaymentAmount,
+					...daily,
+					periodsSaved: daily.monthsSaved,
+					totalSavings: daily.interestSaved
+				};
+		}
+		if (isPeriodicPlan(financing)) {
+			return (
+				periodicExtraPaymentImpact(financing, extraPaymentAmount, nextPayment, currency) ?? {
+					...defaultResult,
+					newPayoffDate: calculatePayoffDate(financing, nextPayment, currency)
+				}
+			);
 		}
 		const balance = remainingBalance(financing);
 		const maxPeriods = termPaymentCount(financing) * 2;
@@ -419,6 +609,7 @@ function calculateExtraPaymentImpactImpl(
 			extraPaymentAmount,
 			newPayoffDate,
 			monthsSaved,
+			periodsSaved,
 			interestSaved,
 			totalSavings: interestSaved
 		};
@@ -426,6 +617,41 @@ function calculateExtraPaymentImpactImpl(
 		if (DEV) console.error('Error calculating extra payment impact:', error);
 		return defaultResult;
 	}
+}
+
+function periodicExtraPaymentImpact(
+	financing: VehicleFinancing,
+	extraPaymentAmount: number,
+	nextPayment: NextPaymentBasis,
+	currency: string | undefined
+): ExtraPaymentImpact | null {
+	const original = periodicRows(financing, financing.paymentAmount, nextPayment, currency);
+	const accelerated = periodicRows(
+		financing,
+		financing.paymentAmount + extraPaymentAmount,
+		nextPayment,
+		currency
+	);
+	if (!original || !accelerated) return null;
+	const periodsSaved = Math.max(0, original.length - accelerated.length);
+	const interestSaved = fromMinor(
+		Math.max(0, sumInterest(original) - sumInterest(accelerated)),
+		currency
+	);
+	return {
+		extraPaymentAmount,
+		newPayoffDate: dueDateOfLastRemainingPayment(
+			financing,
+			Math.max(1, accelerated.length),
+			nextPayment
+		),
+		monthsSaved: Math.round(
+			(periodsSaved * MONTHS_PER_YEAR) / periodsPerYear(financing.paymentFrequency)
+		),
+		periodsSaved,
+		interestSaved,
+		totalSavings: interestSaved
+	};
 }
 
 function dailyExtraPaymentImpact(
@@ -489,29 +715,8 @@ export function calculateMinimumPayment(
 	financing: VehicleFinancing,
 	currency?: string
 ): number | null {
-	if (!paymentPlanningAvailable(financing) || !financing.apr || financing.apr <= 0) {
-		return null;
-	}
-
-	if (
-		!financing.originalAmount ||
-		financing.originalAmount <= 0 ||
-		!financing.termMonths ||
-		financing.termMonths <= 0
-	) {
-		return null;
-	}
-
-	return loanPayment({
-		principal: financing.originalAmount,
-		apr: financing.apr,
-		termMonths: financing.termMonths,
-		paymentFrequency: financing.paymentFrequency,
-		interestMethod: financing.interestMethod,
-		startDate: financing.startDate,
-		firstPaymentDate: financing.firstPaymentDate,
-		currency
-	});
+	if (!paymentPlanningAvailable(financing, currency)) return null;
+	return modelledMinimumPayment(financing, currency);
 }
 
 export function payoffToday(

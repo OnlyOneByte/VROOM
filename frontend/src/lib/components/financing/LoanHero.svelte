@@ -96,7 +96,10 @@
 					{#if paymentsLoaded}<strong>{made}</strong> payment{made === 1 ? '' : 's'} made.{/if} The loan
 					is paid off.
 				{:else}
-					{#if paymentsLoaded}<strong>{made} of {financing.termMonths}</strong> payments made.{/if} At
+					{#if paymentsLoaded && financing.paymentFrequency === 'monthly'}<strong>
+							{made} of {financing.termMonths}
+						</strong> payments made.{:else if paymentsLoaded}<strong>{made}</strong>
+						payment{made === 1 ? '' : 's'} made on a {financing.termMonths}-month loan.{/if} At
 					{formatCurrency(financing.paymentAmount, currency)}
 					{PERIOD[financing.paymentFrequency]} it's paid off in
 					<strong>{payoff}</strong>{#if interestLeft !== null}, with <strong>

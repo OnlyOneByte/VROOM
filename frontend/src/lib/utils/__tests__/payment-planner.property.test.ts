@@ -559,6 +559,7 @@ describe('Summary Sentence Consistency', () => {
 				const dummyImpact = {
 					extraPaymentAmount: 0,
 					monthsSaved: 0,
+					periodsSaved: 0,
 					interestSaved: 0,
 					totalSavings: 0,
 					newPayoffDate: new Date()
@@ -575,6 +576,7 @@ describe('Summary Sentence Consistency', () => {
 		const impact = {
 			extraPaymentAmount: 50,
 			monthsSaved: 1,
+			periodsSaved: 1,
 			interestSaved: 123.45,
 			totalSavings: 173.45,
 			newPayoffDate: new Date(2030, 0, 1)
@@ -588,6 +590,7 @@ describe('Summary Sentence Consistency', () => {
 		const impact = {
 			extraPaymentAmount: 50,
 			monthsSaved: 2,
+			periodsSaved: 2,
 			interestSaved: 200,
 			totalSavings: 250,
 			newPayoffDate: new Date(2030, 0, 1)

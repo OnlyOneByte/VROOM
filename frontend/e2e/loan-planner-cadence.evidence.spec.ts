@@ -32,7 +32,7 @@ const CADENCES = [
 	}
 ] as const;
 
-function financedCamry(frequency: string, paymentAmount: number) {
+function financedCamry(frequency: string, paymentAmount: number, interestMethod?: string) {
 	return {
 		...VEHICLE_CAMRY,
 		financing: {
@@ -47,6 +47,7 @@ function financedCamry(frequency: string, paymentAmount: number) {
 			startDate: '2026-01-05T12:00:00.000Z',
 			paymentAmount,
 			paymentFrequency: frequency,
+			...(interestMethod ? { interestMethod } : {}),
 			isActive: true,
 			createdAt: '2026-01-05T12:00:00.000Z',
 			updatedAt: '2026-01-05T12:00:00.000Z'
@@ -133,13 +134,17 @@ for (const theme of ['light', 'dark'] as const) {
 
 					await amount.fill(cadence.typed);
 					await expect(dialog.getByText('Time saved')).toBeVisible();
+					await expect(dialog.getByText(/^\d+ wks$/)).toBeVisible();
 					await expect(dialog.getByText('Interest saved')).toBeVisible();
 					await expect(dialog.getByText(cadence.summary)).toBeVisible();
 					await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
 					await capture(page, testInfo, `${cadence.frequency}-planner-impact-${label}`);
 
 					await amount.fill('50');
-					await expect(dialog.getByText(`Minimum payment is ${cadence.minimum}`)).toBeVisible();
+					await expect(dialog.getByRole('alert')).toHaveText(
+						`Minimum payment is ${cadence.minimum}`
+					);
+					await expect(amount).toHaveAttribute('aria-invalid', 'true');
 					await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
 					await capture(page, testInfo, `${cadence.frequency}-planner-below-minimum-${label}`);
 
@@ -149,6 +154,24 @@ for (const theme of ['light', 'dark'] as const) {
 					expect(overflow).toBeLessThanOrEqual(0);
 				});
 			}
+
+			test('a daily-interest weekly loan explains why it gets no planner', async ({
+				page
+			}, testInfo) => {
+				await seed(page, financedCamry('weekly', 120, 'daily_simple'));
+				await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
+				const next = page.getByRole('region', { name: 'Next payment' });
+				await expect(next.getByTestId('payment-amount')).toHaveText('$120.00 / week');
+				await expect(
+					next.getByText(
+						'The payment planner works for weekly and bi-weekly loans that charge interest per payment, not daily.'
+					)
+				).toBeVisible();
+				await expect(next.getByRole('button', { name: 'Change payment' })).toBeVisible();
+				await expect(next.getByRole('button', { name: 'Payment planner' })).toHaveCount(0);
+				await next.scrollIntoViewIfNeeded();
+				await capture(page, testInfo, `weekly-daily-interest-unavailable-${label}`);
+			});
 		});
 	}
 }

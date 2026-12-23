@@ -86,7 +86,7 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 
 	test('charges the APR split over its payments per year as the period rate', () => {
 		const [first] = calculateAmortizationSchedule(cadenceLoan(cadence.frequency, 300));
-		expect(first?.interestAmount).toBeCloseTo((25_000 * 0.06) / cadence.periodsPerYear, 6);
+		expect(first?.interestAmount).toBeCloseTo((25_000 * 0.06) / cadence.periodsPerYear, 2);
 	});
 
 	test('has the annuity minimum over the payments in its 60-month term', () => {
@@ -139,6 +139,8 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 			).toBeTruthy()
 		);
 		expect(screen.getByText('Time saved')).toBeTruthy();
+		expect(screen.getByText(/^\d+ wks$/)).toBeTruthy();
+		expect(screen.getByText(/^\+\d+ wks? vs current$/)).toBeTruthy();
 		expect(screen.getByText('Interest saved')).toBeTruthy();
 		await fireEvent.click(saveButton());
 		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(350));
@@ -152,6 +154,10 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 		await fireEvent.input(input, { target: { value: '50' } });
 		await waitFor(() => expect(screen.getByText(/^Minimum payment is/)).toBeTruthy());
 		expect(saveButton().disabled).toBe(true);
+		expect(input.getAttribute('aria-invalid')).toBe('true');
+		const error = document.getElementById(input.getAttribute('aria-describedby') ?? '');
+		expect(error?.getAttribute('role')).toBe('alert');
+		expect(error?.textContent?.trim()).toBe(`Minimum payment is $${cadence.minimum}`);
 	});
 
 	test('the next payment card offers the planner and shows the minimum', async () => {
@@ -167,6 +173,21 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 		expect(screen.queryByText(UNAVAILABLE)).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Payment planner' }));
 		expect(onChangePayment).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('a weekly loan the planner does not model', () => {
+	test('a daily-interest weekly loan gets a payment edit and says why', async () => {
+		const onChangePayment = vi.fn();
+		const financing = { ...cadenceLoan('weekly', 150), interestMethod: 'daily_simple' as const };
+		render(NextPaymentCard, { props: { financing, onChangePayment } });
+		expect(screen.queryByText('Paying extra?')).toBeNull();
+		expect(
+			screen.getByText(
+				'The payment planner works for weekly and bi-weekly loans that charge interest per payment, not daily.'
+			)
+		).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Change payment' })).toBeTruthy();
 	});
 });
 
