@@ -4,7 +4,7 @@ import { EXPENSE_CATEGORIES, type ExpenseCategory } from '../../db/types';
 import { DistanceUnit, VolumeUnit } from '../../types';
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { convertDistance, convertVolume } from '../../utils/unit-conversions';
-import { buildImportDate } from './local-date';
+import { buildCalendarDate, buildImportDate } from './local-date';
 
 export type NativeField =
   | 'date'
@@ -178,7 +178,20 @@ function epochToIso(n: number): string | null {
   return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
 }
 
-const ISO_WITH_OFFSET = /\d{4}-\d{2}-\d{2}t.*([z]|[+-]\d{2}:?\d{2})$/i;
+const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}[t ].*(?:z|[+-]\d{2}:?\d{2})$/i;
+
+const ISO_INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})[t ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:z|[+-]\d{2}:?\d{2})$/i;
+
+function readIsoInstant(s: string): string | null {
+  const match = ISO_INSTANT.exec(s);
+  if (!match) return null;
+  const [year, month, day, hh, mm, ss] = match.slice(1).map((n) => Number(n ?? 0));
+  if (!buildCalendarDate(year ?? 0, month ?? 0, day ?? 0)) return null;
+  if ((hh ?? 0) > 23 || (mm ?? 0) > 59 || (ss ?? 0) > 59) return null;
+  const dt = new Date(s);
+  return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
+}
 
 interface ForeignDateParts {
   year: number;
@@ -228,10 +241,7 @@ export function readForeignDate(
 
   if (format === 'epoch') return epochToIso(Number(s));
 
-  if (isAbsoluteForeignDate(s, format)) {
-    const dt = new Date(s);
-    return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
-  }
+  if (isAbsoluteForeignDate(s, format)) return readIsoInstant(s);
 
   const parts = foreignDateParts(s, format);
   if (!parts) return null;

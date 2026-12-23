@@ -376,8 +376,12 @@ export class ImportExpensesForm {
 	}
 
 	#withDatePick(mapping: ImportColumnMapping | null): PresetImportMapping | null {
-		const preset = this.detectedPreset;
-		const picksDate = !!preset?.defaults?.dateFormat && mapping?.source === preset.id;
-		return mapping && picksDate ? { ...mapping, dateFormatPicked: true } : mapping;
+		const defaults = this.detectedPreset?.defaults;
+		if (!mapping || !defaults?.dateFormat || mapping.source !== this.detectedPreset?.id) {
+			return mapping;
+		}
+		const leftOpen = (defaults as PresetDefaults).unresolved?.includes('dateFormat') ?? false;
+		const picked = leftOpen || this.manualDateFormat !== defaults.dateFormat;
+		return picked ? { ...mapping, dateFormatPicked: true } : mapping;
 	}
 }

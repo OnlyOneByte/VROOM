@@ -68,41 +68,72 @@ function spelling(term: UnitTerm<unknown>): string {
   return `${term.word.replace(/ /g, '[^a-z]*')}(?:${endings})`;
 }
 
-function tokenPattern(term: UnitTerm<unknown>): RegExp {
-  return new RegExp(`(?<![a-z])${spelling(term)}(?![a-z])`, 'i');
+function everyTokenPattern(term: UnitTerm<unknown>): RegExp {
+  return new RegExp(`(?<![a-z])${spelling(term)}(?![a-z])`, 'gi');
 }
 
-function wholeLabelPattern(term: UnitTerm<unknown>): RegExp {
-  return new RegExp(`^[^a-z]*${spelling(term)}[^a-z]*$`, 'i');
+function fuelioTermIn<T extends UnitTerm<unknown>>(terms: T[], label: string): T | undefined {
+  return terms.find((term) => fuelioPattern(term)?.test(label) ?? false);
 }
 
-function termIn<T extends UnitTerm<unknown>>(
-  terms: T[],
-  label: string,
-  match: LabelMatch
-): T | undefined {
-  return terms.find((term) => {
-    const pattern = match === 'fuelio' ? fuelioPattern(term) : tokenPattern(term);
-    return pattern?.test(label) ?? false;
-  });
+export interface UnitLabel<U> {
+  unit: U | null;
+  sure: boolean;
+  names: boolean;
+  wholeLabel: boolean;
+}
+
+function termsNamedIn<T extends UnitTerm<unknown>>(terms: T[], label: string) {
+  let rest = label;
+  const named: T[] = [];
+  for (const term of terms) {
+    const left = rest.replace(everyTokenPattern(term), ' ');
+    if (left !== rest) named.push(term);
+    rest = left;
+  }
+  return { named, wholeLabel: named.length > 0 && !/[a-z]/i.test(rest) };
+}
+
+export function readDistanceLabel(label: string): UnitLabel<DistanceUnit> {
+  const { named, wholeLabel } = termsNamedIn(DISTANCE_TERMS, label);
+  const units = [...new Set(named.map((term) => term.unit))];
+  const unit = units.length === 1 ? (units[0] ?? null) : null;
+  return { unit, sure: unit !== null, names: named.length > 0, wholeLabel };
+}
+
+function soleVolume(named: VolumeTerm[]): VolumeLabel | null {
+  const sure = [...new Set(named.filter((term) => term.sure).map((term) => term.unit))];
+  const anyGallon = named.some((term) => !term.sure);
+  const [unit, other] = sure;
+  if (other !== undefined) return null;
+  if (unit === undefined) return anyGallon ? { unit: ANY_GALLON.unit, sure: false } : null;
+  return anyGallon && unit === VolumeUnit.LITERS ? null : { unit, sure: true };
+}
+
+export function readVolumeLabel(label: string): UnitLabel<VolumeUnit> {
+  const { named, wholeLabel } = termsNamedIn(VOLUME_TERMS, label);
+  const volume = soleVolume(named);
+  return {
+    unit: volume?.unit ?? null,
+    sure: volume?.sure ?? false,
+    names: named.length > 0,
+    wholeLabel,
+  };
 }
 
 export function distanceUnitInLabel(
   label: string,
   match: LabelMatch = 'token'
 ): DistanceUnit | null {
-  return termIn(DISTANCE_TERMS, label, match)?.unit ?? null;
+  if (match === 'token') return readDistanceLabel(label).unit;
+  return fuelioTermIn(DISTANCE_TERMS, label)?.unit ?? null;
 }
 
 export function volumeUnitInLabel(label: string, match: LabelMatch = 'token'): VolumeLabel | null {
-  const term = termIn(VOLUME_TERMS, label, match);
+  if (match === 'token') {
+    const { unit, sure } = readVolumeLabel(label);
+    return unit ? { unit, sure } : null;
+  }
+  const term = fuelioTermIn(VOLUME_TERMS, label);
   return term ? { unit: term.unit, sure: term.sure } : null;
-}
-
-export function labelIsDistanceUnit(label: string): boolean {
-  return DISTANCE_TERMS.some((term) => wholeLabelPattern(term).test(label));
-}
-
-export function labelIsVolumeUnit(label: string): boolean {
-  return VOLUME_TERMS.some((term) => wholeLabelPattern(term).test(label));
 }

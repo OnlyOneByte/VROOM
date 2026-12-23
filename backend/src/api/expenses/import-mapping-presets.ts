@@ -18,8 +18,9 @@ import {
 } from './import-mapping';
 import {
   distanceUnitInLabel,
-  labelIsDistanceUnit,
-  labelIsVolumeUnit,
+  readDistanceLabel,
+  readVolumeLabel,
+  type UnitLabel,
   type VolumeLabel,
   volumeUnitInLabel,
 } from './import-unit-labels';
@@ -236,13 +237,13 @@ export function sampleHeaders(sample: string): string[] {
 const BRACKETED_LABEL = /^(.*?)\s*[([]([^()[\]]*)[)\]]\s*$/;
 
 interface UnitColumn {
-  fits: (label: string) => boolean;
-  names: (label: string) => boolean;
+  read: (label: string) => UnitLabel<unknown>;
+  other: (label: string) => UnitLabel<unknown>;
 }
 
 const UNIT_COLUMNS: Partial<Record<NativeField, UnitColumn>> = {
-  mileage: { fits: (label) => volumeUnitInLabel(label) === null, names: labelIsDistanceUnit },
-  volume: { fits: (label) => distanceUnitInLabel(label) === null, names: labelIsVolumeUnit },
+  mileage: { read: readDistanceLabel, other: readVolumeLabel },
+  volume: { read: readVolumeLabel, other: readDistanceLabel },
 };
 
 const LOOSELY_MATCHED_FIELDS: readonly NativeField[] = ['date', 'mileage', 'volume'];
@@ -259,19 +260,23 @@ interface FileColumns {
   volume: VolumeLabel | null;
 }
 
+function unitLabel(unit: UnitColumn, label: string, bracketed: boolean): string | undefined {
+  if (unit.other(label).names) return undefined;
+  return bracketed || unit.read(label).wholeLabel ? label : undefined;
+}
+
 function bracketedLabel(unit: UnitColumn, column: string, header: string): string | undefined {
   const labelled = BRACKETED_LABEL.exec(header);
   if (!labelled || normalizeHeader(labelled[1] ?? '') !== normalizeHeader(column)) return undefined;
-  const label = labelled[2] ?? '';
-  return unit.fits(label) ? label : undefined;
+  return unitLabel(unit, labelled[2] ?? '', true);
 }
 
 function unbracketedLabel(unit: UnitColumn, column: string, header: string): string | undefined {
   for (let at = 1; at < header.length; at++) {
     if (/[a-z0-9]/i.test(header[at] ?? '')) continue;
-    const label = header.slice(at);
-    const named = normalizeHeader(header.slice(0, at)) === normalizeHeader(column);
-    if (named && unit.names(label) && unit.fits(label)) return label;
+    if (normalizeHeader(header.slice(0, at)) !== normalizeHeader(column)) continue;
+    const label = unitLabel(unit, header.slice(at), false);
+    if (label !== undefined) return label;
   }
   return undefined;
 }

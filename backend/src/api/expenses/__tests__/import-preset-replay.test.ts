@@ -124,3 +124,110 @@ describe('a preset request that imported on dev, replayed on this code', () => {
     });
   }
 });
+
+const ISO_FILES = [
+  {
+    source: 'fuelly',
+    units: { distanceUnit: DistanceUnit.MILES, volumeUnit: VolumeUnit.GALLONS_US },
+    csv: [
+      'Date,Odometer,Fill Amount,Price',
+      '2026-03-25,1000,10,40.00',
+      '2026-04-02T08:00:00Z,1300,11,44.00',
+    ].join('\n'),
+  },
+  {
+    source: 'drivvo',
+    units: { distanceUnit: DistanceUnit.KILOMETERS, volumeUnit: VolumeUnit.LITERS },
+    csv: [
+      'Date,Odometer,Total price,Volume,Type of fuel',
+      '2026-03-25,1000,40.00,10,Gas',
+      '2026-04-02 08:00:00+02:00,1300,44.00,11,Gas',
+    ].join('\n'),
+  },
+];
+
+function dialogRequest(source: string, targetVehicle: string, units: TargetUnits): ColumnMapping {
+  return { source, columns: {}, targetVehicle, dateFormat: 'iso', ...units, categoryMap: {} };
+}
+
+async function seedUsCar(): Promise<string> {
+  return seedVehicle(ctx, {
+    make: 'Honda',
+    model: 'Civic',
+    year: 2021,
+    extra: {
+      unitPreferences: { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' },
+    },
+  });
+}
+
+async function saveDevRows(plan: ReturnType<typeof buildImportPlan>): Promise<void> {
+  const rows = plan.rows.flatMap((row) =>
+    row.expense
+      ? [
+          {
+            ...row.expense,
+            userId: ctx.user.id,
+            legacyClientId: row.legacyClientId,
+            aliasClientId: row.aliasClientId,
+          },
+        ]
+      : []
+  );
+  await repos().expenses.importExpenses(rows, ctx.user.id, USD);
+}
+
+async function importThrough(csv: string, mapping: ColumnMapping) {
+  const res = await ctx.authed('POST', '/api/v1/expenses/import', {
+    csv,
+    mapping,
+    timeZone: TIME_ZONE,
+  });
+  const body = await json<{ data: { imported: number; duplicates: number } }>(res);
+  expect(res.status, JSON.stringify(body)).toBe(200);
+  return body.data;
+}
+
+describe('a detected ISO file accepted unchanged in the dialog', () => {
+  for (const { source, units, csv } of ISO_FILES) {
+    test(`${source}: is detected as ISO, so the dialog sends its unchanged request`, () => {
+      const format = findImportFormat(source);
+      const choices = format?.defaults?.(csv);
+      expect(choices?.dateFormat).toBe('iso');
+      expect(choices?.unresolved).not.toContain('dateFormat');
+    });
+
+    test(`${source}: imported twice through the dialog adds nothing the second time`, async () => {
+      const car = await seedUsCar();
+      const mapping = dialogRequest(source, car, units);
+
+      expect(await importThrough(csv, mapping)).toMatchObject({ imported: 2, duplicates: 0 });
+      expect(await importThrough(csv, mapping)).toMatchObject({ imported: 0, duplicates: 2 });
+      expect(await countExpenses()).toBe(2);
+    });
+
+    test(`${source}: gets the keys the old request got, so a file imported on dev is not imported again`, async () => {
+      const car = await seedUsCar();
+      const cars = await ownCars();
+      const targetUnitsFor = () => CAR_UNITS;
+      const planOf = (native: ReturnType<typeof devPresetNativeCsv>) =>
+        buildImportPlan(native.csv, cars, native.rowErrors, TIME_ZONE, 100, native.wallClockRows);
+      const format = findImportFormat(source);
+      if (!format) throw new Error(`expected the ${source} format`);
+      const dialog = dialogRequest(source, car, units);
+      const legacy = { ...legacyRequest(source), targetVehicle: car };
+
+      const dev = planOf(devPresetNativeCsv(csv, legacy, targetUnitsFor, TIME_ZONE));
+      const next = planOf(
+        format.toNativeCsv(csv, { mapping: dialog, targetUnitsFor, timeZone: TIME_ZONE })
+      );
+      expect(dev.rows.map((row) => row.status)).toEqual(['ready', 'ready']);
+      expect(keysOf(next)).toEqual(keysOf(dev));
+
+      await saveDevRows(dev);
+      expect(await countExpenses()).toBe(2);
+      expect(await importThrough(csv, dialog)).toMatchObject({ imported: 0, duplicates: 2 });
+      expect(await countExpenses()).toBe(2);
+    });
+  }
+});

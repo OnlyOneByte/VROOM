@@ -332,10 +332,58 @@ describe('ImportExpensesDialog', () => {
 			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
 				FUEL_CSV,
 				true,
-				expect.objectContaining({ source: 'fuelly', dateFormat: 'iso', dateFormatPicked: true })
+				expect.objectContaining({ source: 'fuelly', dateFormat: 'iso' })
 			)
 		);
+		expect(mocks.importExpensesCsv.mock.lastCall?.[2]).not.toHaveProperty('dateFormatPicked');
 		expect(screen.getByLabelText('Date format')).toHaveTextContent('ISO (YYYY-MM-DD)');
+	});
+
+	test('a detected date format accepted unchanged sends the request an older dialog sent', async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: { dateFormat: 'iso', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+		});
+		const { onImported } = renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+		await waitFor(() => expect(importButton()).toBeEnabled());
+		expect(screen.getByLabelText('Date format')).toHaveTextContent('ISO (YYYY-MM-DD)');
+
+		mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 2 }));
+		await fireEvent.click(importButton());
+		await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+
+		const sent = {
+			source: 'fuelly',
+			columns: {},
+			targetVehicle: 'v1',
+			dateFormat: 'iso',
+			distanceUnit: 'miles',
+			volumeUnit: 'gallons_us',
+			categoryMap: {}
+		};
+		expect(mocks.importExpensesCsv).toHaveBeenNthCalledWith(1, FUEL_CSV, true, sent);
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(FUEL_CSV, false, sent);
+	});
+
+	test('a detected day-month order accepted unchanged is sent without the picked flag', async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: { dateFormat: 'dmy', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+		});
+		renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+
+		await waitFor(() =>
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+				FUEL_CSV,
+				true,
+				expect.objectContaining({ source: 'fuelly', dateFormat: 'dmy' })
+			)
+		);
+		expect(mocks.importExpensesCsv.mock.lastCall?.[2]).not.toHaveProperty('dateFormatPicked');
 	});
 
 	test('choices the file leaves open block the preview and Import until each one is picked', async () => {
