@@ -71,16 +71,24 @@ function buildGooglePhotosProvider(
   return new GooglePhotosProvider(refreshTokenOf(credentials), undefined, albumId);
 }
 
-function buildS3Provider(
-  credentials: Record<string, unknown>,
-  config: unknown,
-  outbound: PrivateEndpointPolicy
-): StorageProvider {
+function s3CredentialsOf(credentials: Record<string, unknown>): {
+  accessKeyId: string;
+  secretAccessKey: string;
+} {
   const accessKeyId = credentials.accessKeyId;
   const secretAccessKey = credentials.secretAccessKey;
   if (typeof accessKeyId !== 'string' || typeof secretAccessKey !== 'string') {
     throw new ValidationError('Invalid S3 credentials: missing accessKeyId or secretAccessKey');
   }
+  return { accessKeyId, secretAccessKey };
+}
+
+function buildS3Provider(
+  credentials: Record<string, unknown>,
+  config: unknown,
+  outbound: PrivateEndpointPolicy
+): StorageProvider {
+  const { accessKeyId, secretAccessKey } = s3CredentialsOf(credentials);
   const s3Config = config as { endpoint: string; bucket: string; region: string };
   if (!s3Config?.endpoint || !s3Config?.bucket || !s3Config?.region) {
     throw new ValidationError('Invalid S3 config: missing endpoint, bucket, or region');
@@ -131,15 +139,20 @@ const webDavConfigSchema = z
     }
   });
 
+function webDavPasswordOf(credentials: Record<string, unknown>): string {
+  const password = credentials.password;
+  if (typeof password !== 'string' || password === '') {
+    throw new ValidationError('Invalid WebDAV credentials: missing password');
+  }
+  return password;
+}
+
 function buildWebDavProvider(
   credentials: Record<string, unknown>,
   config: Record<string, unknown> | null,
   outbound: PrivateEndpointPolicy
 ): StorageProvider {
-  const password = credentials.password;
-  if (typeof password !== 'string' || password === '') {
-    throw new ValidationError('Invalid WebDAV credentials: missing password');
-  }
+  const password = webDavPasswordOf(credentials);
   const url = config?.url;
   const username = config?.username;
   if (typeof url !== 'string' || typeof username !== 'string' || !url || !username) {
@@ -386,6 +399,12 @@ const STORAGE_OUTBOUND_TARGETS: Record<string, [key: string, label: string][]> =
   webdav: [['url', 'WebDAV URL']],
 };
 
+const STORAGE_CREDENTIAL_CHECKS: Record<string, (credentials: Record<string, unknown>) => unknown> =
+  {
+    s3: s3CredentialsOf,
+    webdav: webDavPasswordOf,
+  };
+
 const STORAGE_INSTANTIATION: InstantiationSpec<
   'storage',
   StorageProviderInput,
@@ -394,6 +413,9 @@ const STORAGE_INSTANTIATION: InstantiationSpec<
 > = {
   descriptorOf: (row) => storageProviderDescriptor(row.providerType),
   unsupported: (providerType) => `Unsupported provider type: ${providerType}`,
+  checkCredentials: ({ row, credentials }) => {
+    lookupDescriptor(STORAGE_CREDENTIAL_CHECKS, row.providerType)?.(credentials);
+  },
   outboundTargets: ({ row, config }) =>
     lookupDescriptor(STORAGE_OUTBOUND_TARGETS, row.providerType)?.map(([key, label]) => ({
       url: config[key],

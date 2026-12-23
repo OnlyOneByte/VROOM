@@ -72,6 +72,9 @@ export interface InstantiationSpec<Cap extends Capability, Input, Instance, Feat
   ) => ProviderDescriptor<Cap, Input, Instance, Features> | undefined;
   unsupported: (providerType: string) => string;
   credentials?: 'declared' | 'always';
+  checkCredentials?: (
+    decoded: DecodedRow<ProviderDescriptor<Cap, Input, Instance, Features>>
+  ) => void;
   outboundTargets?: (
     resolved: ResolvedRow<ProviderDescriptor<Cap, Input, Instance, Features>>
   ) => OutboundTarget[];
@@ -130,15 +133,17 @@ function describeRow<Cap extends Capability, Input, Instance, Features>(
   return descriptor;
 }
 
-function decodeRow<Descriptor extends AnyProviderDescriptor>(
-  spec: Pick<ServerInstantiationSpec<Capability, unknown, unknown, unknown>, 'credentials'>,
+function decodeRow<Cap extends Capability, Input, Instance, Features>(
+  spec: ServerInstantiationSpec<Cap, Input, Instance, Features>,
   row: ProviderRow,
-  descriptor: Descriptor
-): DecodedRow<Descriptor> {
+  descriptor: ProviderDescriptor<Cap, Input, Instance, Features>
+): DecodedRow<ProviderDescriptor<Cap, Input, Instance, Features>> {
   const credentials = readsStoredCredentials(descriptor, spec.credentials)
     ? (decodeStoredCredentials(row) as StoredCredentials)
     : {};
-  return { row, descriptor, credentials };
+  const decoded = { row, descriptor, credentials };
+  spec.checkCredentials?.(decoded);
+  return decoded;
 }
 
 function configOf(row: ProviderRow): Record<string, unknown> {

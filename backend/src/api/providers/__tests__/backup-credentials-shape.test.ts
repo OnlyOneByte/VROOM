@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { CONFIG } from '../../../config';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { usePrivateProviderEndpoints } from '../../../test-helpers/outbound';
 import { encrypt } from '../../../utils/encryption';
 import type {
   BackupOrchestratorResult,
@@ -17,6 +19,7 @@ beforeEach(async () => {
 afterEach(() => ctx.close());
 
 const PROVIDER_TYPE = 'fake-shape-check';
+const S3_CREDENTIALS_MESSAGE = 'Invalid S3 credentials: missing accessKeyId or secretAccessKey';
 const PROVIDER_ID = 'pshape';
 
 async function seedProviderWithPlaintext(plaintext: string): Promise<void> {
@@ -102,26 +105,33 @@ describe('backup reads decryptable credentials exactly as before', () => {
   });
 });
 
-describe('the real S3 ZIP strategy sees decryptable non-object credentials as dev did', () => {
-  const S3_ID = 'ps3-array';
+describe('the real ZIP strategy sees decryptable non-object credentials as dev did', () => {
+  const REMOTE_ID = 'premote-array';
 
-  test('credentials that decrypt to [] reach the S3 builder and report its message', async () => {
+  async function seedRemoteStorage(
+    providerType: 's3' | 'webdav',
+    config: Record<string, string>
+  ): Promise<void> {
     await ctx.sql.run(
       `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
-       VALUES (?, ?, 'storage', 's3', 'S3', ?, ?, 'active')`,
+       VALUES (?, ?, 'storage', ?, 'Remote', ?, ?, 'active')`,
       [
-        S3_ID,
+        REMOTE_ID,
         ctx.user.id,
-        encrypt('[]', { rowId: S3_ID, userId: ctx.user.id, domain: 'storage' }),
-        JSON.stringify({ endpoint: 'https://s3.example.com', bucket: 'b', region: 'us-east-1' }),
+        providerType,
+        encrypt('[]', { rowId: REMOTE_ID, userId: ctx.user.id, domain: 'storage' }),
+        JSON.stringify(config),
       ]
     );
     await ctx.sql.run('INSERT INTO user_preferences (user_id, backup_config) VALUES (?, ?)', [
       ctx.user.id,
       JSON.stringify({
-        providers: { [S3_ID]: { enabled: true, folderPath: 'B', retentionCount: 5 } },
+        providers: { [REMOTE_ID]: { enabled: true, folderPath: 'B', retentionCount: 5 } },
       }),
     ]);
+  }
+
+  async function expectZipFailure(message: string): Promise<void> {
     const { backupOrchestrator } = await import('../../sync/backup-orchestrator');
     const result = (await backupOrchestrator.execute(
       ctx.user.id,
@@ -129,10 +139,48 @@ describe('the real S3 ZIP strategy sees decryptable non-object credentials as de
       true
     )) as BackupOrchestratorResult;
 
-    expect(result.failedProviders).toEqual([S3_ID]);
-    expect(result.results[S3_ID]?.capabilities.zip).toMatchObject({
-      success: false,
-      message: 'Invalid S3 credentials: missing accessKeyId or secretAccessKey',
+    expect(result.failedProviders).toEqual([REMOTE_ID]);
+    expect(result.results[REMOTE_ID]?.capabilities.zip).toEqual({ success: false, message });
+    const health = await ctx.sql.get(
+      'SELECT status, last_error_code FROM user_providers WHERE id = ?',
+      [REMOTE_ID]
+    );
+    expect(health).toEqual({ status: 'active', last_error_code: null });
+  }
+
+  test('credentials that decrypt to [] reach the S3 builder and report its message', async () => {
+    await seedRemoteStorage('s3', {
+      endpoint: 'https://s3.example.com',
+      bucket: 'b',
+      region: 'us-east-1',
+    });
+    await expectZipFailure(S3_CREDENTIALS_MESSAGE);
+  });
+
+  describe('for an owner held to the admin-only private-endpoint policy', () => {
+    usePrivateProviderEndpoints({ block: false, allow: '', lockedBy: null });
+    const admins = CONFIG as { adminEmails: string[] };
+    let previousAdmins: string[];
+    beforeAll(() => {
+      previousAdmins = admins.adminEmails;
+      admins.adminEmails = ['someone-else@admin.test'];
+    });
+    afterAll(() => {
+      admins.adminEmails = previousAdmins;
+    });
+
+    test('an S3 LAN endpoint still reports the credential message and leaves health alone', async () => {
+      await seedRemoteStorage('s3', {
+        endpoint: 'http://192.168.1.20:9000',
+        bucket: 'b',
+        region: 'us-east-1',
+      });
+      await expectZipFailure(S3_CREDENTIALS_MESSAGE);
+    });
+
+    test('a WebDAV LAN URL still reports the credential message and leaves health alone', async () => {
+      await seedRemoteStorage('webdav', { url: 'http://192.168.1.20:8080/dav', username: 'u' });
+      await expectZipFailure('Invalid WebDAV credentials: missing password');
     });
   });
 });
