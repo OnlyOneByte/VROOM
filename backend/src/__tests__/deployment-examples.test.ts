@@ -301,6 +301,68 @@ describe('the trusted proxy recipes in docs/deployment.md', () => {
   });
 });
 
+const LOCAL_ORIGIN = /\/\/(?:localhost|127\.0\.0\.1)\b/;
+const ENV_LINE = /^\s*([A-Z][A-Z0-9_]*)=(.*)$/gm;
+const PUBLIC_ENV_BLOCKS = ['### Cloudflare Tunnel', '### Example production `.env`'];
+
+function envAssignments(text: string): Map<string, string> {
+  return new Map([...text.matchAll(ENV_LINE)].map(([, name, value]) => [name, value.trim()]));
+}
+
+function guideEnvBlock(heading: string): Map<string, string> {
+  const guide = repoFile(DEPLOYMENT_GUIDE);
+  const start = guide.indexOf(`\n${heading}\n`);
+  expect(start, `${DEPLOYMENT_GUIDE} has no "${heading}" section`).toBeGreaterThan(-1);
+  const block = guide.slice(start).match(/```env\n([\s\S]*?)```/)?.[1] ?? '';
+  return envAssignments(block);
+}
+
+function localOnlyTemplateValues(): string[] {
+  return [...envAssignments(repoFile(ENV_EXAMPLE))]
+    .filter(([, value]) => LOCAL_ORIGIN.test(value))
+    .map(([name]) => name);
+}
+
+describe('the public-origin env blocks in docs/deployment.md', () => {
+  test('the template still carries localhost values the blocks must override', () => {
+    expect(localOnlyTemplateValues()).toEqual(
+      expect.arrayContaining(['PUBLIC_API_URL', 'FRONTEND_URL', 'CORS_ORIGINS'])
+    );
+  });
+
+  test('the template says PUBLIC_API_URL must change for any non-localhost deployment', () => {
+    const comment = repoFile(ENV_EXAMPLE).match(/((?:^#.*\n)+)PUBLIC_API_URL=/m)?.[1] ?? '';
+    expect(comment.replace(/\n#/g, ' ')).toMatch(/non-localhost deployment/);
+  });
+
+  test.each(PUBLIC_ENV_BLOCKS)(
+    '"%s" overrides every localhost value a copied .env.example keeps',
+    (heading) => {
+      const block = guideEnvBlock(heading);
+      expect(block.size).toBeGreaterThan(2);
+      const leftLocal = localOnlyTemplateValues().filter((name) => {
+        const value = block.get(name);
+        return value === undefined || LOCAL_ORIGIN.test(value);
+      });
+      expect(
+        leftLocal,
+        `a self-hoster copies ${ENV_EXAMPLE} and changes what "${heading}" lists; a localhost ` +
+          'value left in place points every visitor at their own machine'
+      ).toEqual([]);
+      expect(block.get('PUBLIC_API_URL'), 'same-origin behind a proxy or tunnel').toBe('');
+    }
+  );
+
+  test('the tunnel block trusts the cloudflared address the recipe table documents', () => {
+    const block = guideEnvBlock('### Cloudflare Tunnel');
+    const tunnelRow = repoFile(DEPLOYMENT_GUIDE)
+      .split('\n')
+      .find((line) => line.startsWith('| Cloudflare Tunnel'));
+    expect(tunnelRow).toContain(`\`${block.get('TRUSTED_PROXY_IPS')}\``);
+    expect(block.get('TRUSTED_CLIENT_IP_HEADER')).toBe('CF-Connecting-IP');
+  });
+});
+
 describe('the Postgres example', () => {
   const OVERRIDE = 'docs/examples/docker-compose.postgres.yml';
 

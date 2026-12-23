@@ -152,12 +152,15 @@ GOOGLE_REDIRECT_URI=https://yourdomain.com/api/v1/auth/callback/google
 PROVIDER_ENCRYPTION_KEY=64_hex_chars_from_openssl_rand_hex_32
 FRONTEND_URL=https://yourdomain.com
 CORS_ORIGINS=https://yourdomain.com
+PUBLIC_API_URL=
 LOG_LEVEL=warn
 DATA_PATH=/var/vroom/data
 ```
 
-`PUBLIC_API_URL` is omitted on purpose — the frontend then calls the backend same-origin
-through the proxy.
+`PUBLIC_API_URL` is blank on purpose, so the frontend calls the backend same-origin through the
+proxy. Clear it in a copy of `docs/examples/.env.example`, which sets it to
+`http://localhost:3001` for the port-mapped quick start; left as it is, every visitor's browser
+calls its own machine and the app cannot load data.
 
 ## Google OAuth Setup
 
@@ -263,7 +266,8 @@ and needs no external exposure. So: `/api/*` to port 3001, everything else to po
 Do not route `/auth` to the backend: it is the frontend sign-in page. OAuth providers call back to
 `/api/v1/auth/callback/*`, which the `/api/*` rule already sends to the backend.
 
-Set `CORS_ORIGINS` and `FRONTEND_URL` to the public origin, leave `PUBLIC_API_URL` empty, and
+Set `CORS_ORIGINS` and `FRONTEND_URL` to the public origin, set `PUBLIC_API_URL` to empty (the
+example `.env` sets it to `http://localhost:3001`), and
 set `TRUSTED_PROXY_IPS` to the proxy's address so rate limiting keys on the real client IP.
 
 Left unset, the backend sees every request as coming from the proxy. All visitors then share one
@@ -469,7 +473,15 @@ Cloudflare's free plan. You need a domain on Cloudflare and a free
    GOOGLE_REDIRECT_URI=https://myvroom.xyz/api/v1/auth/callback/google
    FRONTEND_URL=https://myvroom.xyz
    CORS_ORIGINS=https://myvroom.xyz
+   PUBLIC_API_URL=
+   TRUSTED_PROXY_IPS=172.30.0.10
+   TRUSTED_CLIENT_IP_HEADER=CF-Connecting-IP
    ```
+
+   `PUBLIC_API_URL` must be blank so the browser calls `/api` on the tunnel's own origin. A
+   copy of `docs/examples/.env.example` sets it to `http://localhost:3001`; left as it is, every
+   visitor's browser calls its own machine and the app cannot load data. The two trusted proxy
+   lines are the tunnel row of the table in [Reverse Proxy + SSL](#reverse-proxy--ssl).
 
 5. `docker compose up -d`. The connection is outbound-only; Cloudflare terminates TLS.
 
