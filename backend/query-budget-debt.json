@@ -91,6 +91,34 @@
     "DELETE /api/v1/trips/:id": {
       "issue": "#3319",
       "postgres": 11
+    },
+    "GET /api/v1/photos/:entityType/:entityId": {
+      "issue": "#3442",
+      "postgres": 6
+    },
+    "GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail": {
+      "issue": "#3442",
+      "postgres": 11
+    },
+    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail": {
+      "issue": "#3442",
+      "postgres": 10
+    },
+    "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover": {
+      "issue": "#3442",
+      "postgres": 9
+    },
+    "DELETE /api/v1/vehicles/:vehicleId/photos/:photoId": {
+      "issue": "#3442",
+      "postgres": 18
+    },
+    "DELETE /api/v1/photos/:entityType/:entityId/:photoId": {
+      "issue": "#3442",
+      "postgres": 13
+    },
+    "DELETE /api/v1/photos/orphans": {
+      "issue": "#3442",
+      "postgres": 6
     }
   },
   "unbudgeted": [
@@ -102,15 +130,12 @@
     "GET /api/v1/auth/accounts",
     "GET /api/v1/auth/providers/connect/google",
     "GET /api/v1/auth/callback/provider/google",
-    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail",
     "GET /api/v1/expenses/count",
     "GET /api/v1/expenses/monthly-totals",
     "GET /api/v1/expenses/import/formats",
     "GET /api/v1/expenses/split/:id",
     "GET /api/v1/odometer/entry/:id",
     "GET /api/v1/photos/receipt-drafts",
-    "GET /api/v1/photos/:entityType/:entityId",
-    "GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail",
     "GET /api/v1/providers",
     "GET /api/v1/providers/catalog",
     "GET /api/v1/providers/pending/:nonce",
@@ -169,7 +194,6 @@
     "POST /api/v1/push/subscribe",
     "POST /api/v1/calendar/feed",
     "PUT /api/v1/vehicles/:id",
-    "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover",
     "PUT /api/v1/vehicles/:vehicleId/drivers/rules",
     "PUT /api/v1/financing/:financingId/payoff",
     "PUT /api/v1/expenses/split/:id",
@@ -190,9 +214,6 @@
     "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId",
     "PATCH /api/v1/financing/:financingId/payment-amount",
     "PATCH /api/v1/roles/:id",
-    "DELETE /api/v1/vehicles/:vehicleId/photos/:photoId",
-    "DELETE /api/v1/photos/:entityType/:entityId/:photoId",
-    "DELETE /api/v1/photos/orphans",
     "DELETE /api/v1/sync/restore/uploads/:uploadId",
     "DELETE /api/v1/auth/sessions/:id",
     "DELETE /api/v1/auth/accounts/:id",
