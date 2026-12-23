@@ -2,82 +2,67 @@
 # Enable with: git config core.hooksPath .husky
 set -e
 
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-NEWLINE='
-'
+LIST_DIR="$(mktemp -d)"
+trap 'rm -rf "$LIST_DIR"' EXIT
+trap 'exit 1' INT TERM
 
-contains_line() {
-	printf '%s\n' "$1" | grep -Fxq -- "$2"
-}
+FRONTEND_PRETTIER_LIST="$LIST_DIR/frontend-prettier"
+FRONTEND_ESLINT_LIST="$LIST_DIR/frontend-eslint"
+BACKEND_BIOME_LIST="$LIST_DIR/backend-biome"
+PARTIALLY_STAGED_LIST="$LIST_DIR/partially-staged"
 
-staged_paths_matching() {
-	printf '%s\n' "$STAGED_FILES" | while IFS= read -r file; do
-		for pattern in "$@"; do
-			case "$file" in
-			$pattern)
-				printf '%s\n' "$file"
-				break
-				;;
-			esac
-		done
-	done
+list_staged_paths() {
+	app_dir="$1"
+	list="$2"
+	shift 2
+	git -C "$REPO_ROOT/$app_dir" diff --cached --name-only -z --relative --diff-filter=ACMR -- "$@" >"$list"
 }
 
 run_on_paths() {
 	app_dir="$1"
-	paths="$2"
+	list="$2"
 	shift 2
-	if [ -z "$paths" ]; then
+	if [ ! -s "$list" ]; then
 		return 0
 	fi
-	saved_ifs="$IFS"
-	IFS="$NEWLINE"
-	set -f
-	for path in $paths; do
-		set -- "$@" "${path#"$app_dir/"}"
-	done
-	set +f
-	IFS="$saved_ifs"
-	(cd "$REPO_ROOT/$app_dir" && "$@")
+	(cd "$REPO_ROOT/$app_dir" && xargs -0 "$@" <"$list")
 }
 
 attempt_fix() {
 	run_on_paths "$@" || echo "pre-commit: $3 reported problems it could not fix; the check below lists them." >&2
 }
 
-STAGED_FILES="$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)"
-UNSTAGED_FILES="$(git -c core.quotePath=false diff --name-only)"
+list_staged_paths frontend "$FRONTEND_PRETTIER_LIST"
+list_staged_paths frontend "$FRONTEND_ESLINT_LIST" '*.js' '*.ts' '*.svelte'
+list_staged_paths backend "$BACKEND_BIOME_LIST" 'src/*.ts' 'src/*.js'
 
-FRONTEND_PRETTIER_PATHS="$(staged_paths_matching 'frontend/*')"
-FRONTEND_ESLINT_PATHS="$(staged_paths_matching 'frontend/*.js' 'frontend/*.ts' 'frontend/*.svelte')"
-BACKEND_BIOME_PATHS="$(staged_paths_matching 'backend/src/*.ts' 'backend/src/*.js')"
-FIXABLE_PATHS="$(printf '%s\n%s\n' "$FRONTEND_PRETTIER_PATHS" "$BACKEND_BIOME_PATHS" | sed '/^$/d')"
+: >"$PARTIALLY_STAGED_LIST"
+run_on_paths frontend "$FRONTEND_PRETTIER_LIST" git --literal-pathspecs diff --name-only -z -- >>"$PARTIALLY_STAGED_LIST"
+run_on_paths backend "$BACKEND_BIOME_LIST" git --literal-pathspecs diff --name-only -z -- >>"$PARTIALLY_STAGED_LIST"
 
-PARTIALLY_STAGED_PATHS="$(printf '%s\n' "$FIXABLE_PATHS" | while IFS= read -r file; do
-	if [ -n "$file" ] && contains_line "$UNSTAGED_FILES" "$file"; then
-		printf '%s\n' "$file"
-	fi
-done)"
-
-if [ -n "$PARTIALLY_STAGED_PATHS" ]; then
+if [ -s "$PARTIALLY_STAGED_LIST" ]; then
 	echo "pre-commit: these staged files also have unstaged changes:" >&2
-	printf '%s\n' "$PARTIALLY_STAGED_PATHS" | sed 's/^/  /' >&2
+	tr '\0' '\n' <"$PARTIALLY_STAGED_LIST" | sed 's/^/  /' >&2
 	echo "The hook lints and formats whole files, so it cannot fix or check only the staged part." >&2
 	echo "Stage the rest (git add) or set it aside (git stash push --keep-index), then commit again." >&2
 	exit 1
 fi
 
-attempt_fix frontend "$FRONTEND_ESLINT_PATHS" ./node_modules/.bin/eslint --no-warn-ignored --fix --
-attempt_fix frontend "$FRONTEND_PRETTIER_PATHS" ./node_modules/.bin/prettier --ignore-unknown --write --
-attempt_fix backend "$BACKEND_BIOME_PATHS" ./node_modules/.bin/biome check --write --no-errors-on-unmatched
+attempt_fix frontend "$FRONTEND_ESLINT_LIST" ./node_modules/.bin/eslint --no-warn-ignored --fix --
+attempt_fix frontend "$FRONTEND_PRETTIER_LIST" ./node_modules/.bin/prettier --ignore-unknown --write --
+attempt_fix backend "$BACKEND_BIOME_LIST" ./node_modules/.bin/biome check --write --no-errors-on-unmatched
 
-run_on_paths . "$FIXABLE_PATHS" git add --
+run_on_paths frontend "$FRONTEND_PRETTIER_LIST" git --literal-pathspecs add --
+run_on_paths backend "$BACKEND_BIOME_LIST" git --literal-pathspecs add --
 
-run_on_paths frontend "$FRONTEND_ESLINT_PATHS" ./node_modules/.bin/eslint --no-warn-ignored --
-run_on_paths frontend "$FRONTEND_PRETTIER_PATHS" ./node_modules/.bin/prettier --ignore-unknown --check --
-run_on_paths backend "$BACKEND_BIOME_PATHS" ./node_modules/.bin/biome check --no-errors-on-unmatched
+run_on_paths frontend "$FRONTEND_ESLINT_LIST" ./node_modules/.bin/eslint --no-warn-ignored --
+run_on_paths frontend "$FRONTEND_PRETTIER_LIST" ./node_modules/.bin/prettier --ignore-unknown --check --
+run_on_paths backend "$BACKEND_BIOME_LIST" ./node_modules/.bin/biome check --no-errors-on-unmatched
 
 cd "$REPO_ROOT/frontend"
 npm run type-check
