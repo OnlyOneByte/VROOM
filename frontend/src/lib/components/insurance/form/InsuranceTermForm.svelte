@@ -40,12 +40,14 @@
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import {
+		changedTermDate,
+		coverageChanged,
 		draftTermPremium,
 		enteredAmount,
-		prefillFromPreviousTerm,
-		termDateForUpdate
+		keepsSavedPremium,
+		prefillFromPreviousTerm
 	} from '#lib/utils/insurance.ts';
-	import { amountStep, getCurrencySymbol } from '#lib/utils/formatters.ts';
+	import { amountStep, formatCurrency, getCurrencySymbol } from '#lib/utils/formatters.ts';
 	import type { InsurancePolicy, InsuranceTerm, Vehicle } from '#lib/types/index.ts';
 
 	interface Props {
@@ -69,6 +71,7 @@
 	let policy = $state<InsurancePolicy | null>(null);
 	let vehicles = $state<Vehicle[]>([]);
 	let savedTerm = $state<InsuranceTerm | undefined>(undefined);
+	let savedCoverageIds = $state<string[]>([]);
 
 	let startDate = $state('');
 	let endDate = $state('');
@@ -90,10 +93,10 @@
 	let splitVehicles = $derived(
 		selectedVehicleIds.flatMap(id => vehicles.find(v => v.id === id) ?? [])
 	);
-	let premiumTotal = $derived(
-		draftTermPremium({ totalCost, monthlyCost, startDate, endDate }, savedTerm)
-	);
-	let premiumFromMonthlyCost = $derived((enteredAmount(totalCost) ?? 0) <= 0);
+	let pricingDraft = $derived({ totalCost, monthlyCost, startDate, endDate });
+	let premiumTotal = $derived(draftTermPremium(pricingDraft, savedTerm));
+	let keptSavedPremium = $derived(keepsSavedPremium(pricingDraft, savedTerm));
+	let premiumFromMonthlyCost = $derived(!keptSavedPremium && (enteredAmount(totalCost) ?? 0) <= 0);
 	let showSplitEditor = $derived(premiumTotal > 0 && selectedVehicleIds.length >= 2);
 
 	interface FormErrors {
@@ -137,6 +140,7 @@
 				populateFromTerm(term);
 				const coverage = policy.termVehicleCoverage.filter(tc => tc.termId === termId);
 				selectedVehicleIds = coverage.map(tc => tc.vehicleId);
+				savedCoverageIds = [...selectedVehicleIds];
 				loadSplit(term.premiumSplit);
 			} else if (renewFrom) {
 				const prev = policy.terms.find(t => t.id === renewFrom);
@@ -281,15 +285,13 @@
 			const vehicleCoverage = { vehicleIds: selectedVehicleIds };
 
 			if (isEditMode && termId) {
+				const changedStart = changedTermDate(startDate, savedTerm?.startDate);
+				const changedEnd = changedTermDate(endDate, savedTerm?.endDate);
 				await insuranceApi.updateTerm(policyId, termId, {
-					startDate: savedTerm
-						? termDateForUpdate(startDate, savedTerm.startDate)
-						: dateOnlyToISO(startDate),
-					endDate: savedTerm
-						? termDateForUpdate(endDate, savedTerm.endDate)
-						: dateOnlyToISO(endDate),
+					...(changedStart && { startDate: changedStart }),
+					...(changedEnd && { endDate: changedEnd }),
 					...buildTermData(true),
-					vehicleCoverage,
+					...(coverageChanged(selectedVehicleIds, savedCoverageIds) && { vehicleCoverage }),
 					splitConfig: premiumSplitConfig()
 				});
 				appStore.showSuccess('Term updated successfully');
@@ -532,6 +534,14 @@
 									onRetry={() => location.reload()}
 								/>
 							{/await}
+							{#if keptSavedPremium}
+								<p class="text-xs text-muted-foreground" data-testid="kept-premium-note">
+									This term keeps its saved premium of {formatCurrency(
+										premiumTotal,
+										splitVehicles[0]?.ownerCurrency
+									)}. Change the dates or costs to recalculate it.
+								</p>
+							{/if}
 						{:else if selectedVehicleIds.length >= 2}
 							<p class="text-xs text-muted-foreground">
 								Enter a total or monthly cost to split the premium between these vehicles.

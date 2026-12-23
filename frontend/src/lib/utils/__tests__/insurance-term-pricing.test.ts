@@ -7,10 +7,12 @@ import type { InsuranceTerm } from '#lib/types/index.ts';
 import { dateOnlyToISO, toDateInputValue } from '#lib/utils/formatters.ts';
 import { splitProblem } from '#lib/utils/split-allocations.ts';
 import {
+	changedTermDate,
+	coverageChanged,
 	draftTermPremium,
 	effectiveTermCost,
-	termBillingMonths,
-	termDateForUpdate
+	keepsSavedPremium,
+	termBillingMonths
 } from '#lib/utils/insurance.ts';
 
 const TERM_BILLING_CASES = JSON.parse(
@@ -22,6 +24,20 @@ const TERM_BILLING_CASES = JSON.parse(
 		'utf8'
 	)
 ) as { start: string; end: string; months: number }[];
+
+const SPLIT_CONTRACT_CASES = JSON.parse(
+	readFileSync(
+		resolve(dirname(fileURLToPath(import.meta.url)), 'insurance-term-split-contract.cases.json'),
+		'utf8'
+	)
+) as {
+	zone: string;
+	start: string;
+	end: string;
+	monthlyCost: number;
+	allocations: number[];
+	premium: number;
+}[];
 
 const ORIGINAL_TZ = process.env['TZ'];
 
@@ -173,10 +189,62 @@ describe.each(ZONES)('term pricing typed in $zone', ({ zone, januaryOffsetMinute
 		expect(draftTermPremium(draft)).toBe(100);
 	});
 
-	test('an unchanged day sends the saved timestamp back and a changed day sends local noon', () => {
+	test('an unchanged day is left out of the update and a changed day sends local noon', () => {
 		const saved = '2026-03-15T00:00:00.000Z';
 		const shownDay = toDateInputValue(saved);
-		expect(termDateForUpdate(shownDay, saved)).toBe(saved);
-		expect(termDateForUpdate('2026-03-20', saved)).toBe(dateOnlyToISO('2026-03-20'));
+		expect(changedTermDate(shownDay, saved)).toBeUndefined();
+		expect(changedTermDate('2026-03-20', saved)).toBe(dateOnlyToISO('2026-03-20'));
+		expect(changedTermDate('2026-03-20')).toBe(dateOnlyToISO('2026-03-20'));
+	});
+
+	test('the saved premium is kept only while the dates and costs match the saved term', () => {
+		const draft = {
+			totalCost: '',
+			monthlyCost: '100',
+			startDate: '2026-03-15',
+			endDate: '2026-04-15'
+		};
+		expect(keepsSavedPremium(draft, savedTerm())).toBe(true);
+		expect(keepsSavedPremium({ ...draft, monthlyCost: '101' }, savedTerm())).toBe(false);
+		expect(keepsSavedPremium(draft, savedTerm({ premiumShares: [] }))).toBe(false);
+		expect(keepsSavedPremium(draft)).toBe(false);
 	});
 });
+
+describe('covered vehicles count as changed only when the set differs', () => {
+	test.each([
+		[['v1', 'v2'], ['v1', 'v2'], false],
+		[['v2', 'v1'], ['v1', 'v2'], false],
+		[['v1'], ['v1', 'v2'], true],
+		[['v1', 'v3'], ['v1', 'v2'], true],
+		[['v1', 'v2', 'v3'], ['v1', 'v2'], true]
+	])('%j against saved %j is changed: %s', (selected, saved, changed) => {
+		expect(coverageChanged(selected, saved)).toBe(changed);
+	});
+});
+
+describe.each(SPLIT_CONTRACT_CASES)(
+	'the fixed split the form accepts for $zone $start -> $end at $monthlyCost a month',
+	({ zone, start, end, monthlyCost, allocations, premium }) => {
+		beforeAll(() => {
+			process.env['TZ'] = zone;
+		});
+
+		const amounts = allocations.map((amount, i) => ({ vehicleId: `v${i + 1}`, amount }));
+		const draft = {
+			totalCost: '',
+			monthlyCost: String(monthlyCost),
+			startDate: start,
+			endDate: end
+		};
+
+		test('prices the premium the API stores for the same request', () => {
+			expect(effectiveTermCost(draft)).toBe(premium);
+		});
+
+		test('accepts the allocations the API accepts and refuses one more month', () => {
+			expect(splitProblem('absolute', amounts, effectiveTermCost(draft))).toBeUndefined();
+			expect(splitProblem('absolute', amounts, premium + monthlyCost)).toBeDefined();
+		});
+	}
+);

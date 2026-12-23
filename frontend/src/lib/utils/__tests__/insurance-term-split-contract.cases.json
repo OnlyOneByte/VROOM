@@ -1,0 +1,42 @@
+[
+	{
+		"zone": "Pacific/Auckland",
+		"start": "2025-01-15",
+		"end": "2025-07-15",
+		"monthlyCost": 100,
+		"allocations": [400, 200],
+		"premium": 600
+	},
+	{
+		"zone": "Etc/GMT-13",
+		"start": "2025-10-01",
+		"end": "2026-04-01",
+		"monthlyCost": 100,
+		"allocations": [350, 250],
+		"premium": 600
+	},
+	{
+		"zone": "Pacific/Kiritimati",
+		"start": "2025-01-15",
+		"end": "2025-07-15",
+		"monthlyCost": 100,
+		"allocations": [400, 200],
+		"premium": 600
+	},
+	{
+		"zone": "Pacific/Kiritimati",
+		"start": "2026-03-01",
+		"end": "2028-03-01",
+		"monthlyCost": 100,
+		"allocations": [1200, 1200],
+		"premium": 2400
+	},
+	{
+		"zone": "Pacific/Auckland",
+		"start": "2025-04-04",
+		"end": "2027-04-04",
+		"monthlyCost": 100,
+		"allocations": [1200, 1200],
+		"premium": 2400
+	}
+]

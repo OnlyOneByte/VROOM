@@ -18,6 +18,10 @@ const STORED_SHARES = [
 	{ vehicleId: VEHICLE_CIVIC.id, amount: 80 }
 ];
 
+const MONTHLY_PREMIUM_COPY = 'The premium is the monthly cost for each billed month of the term.';
+const KEPT_PREMIUM_COPY =
+	'This term keeps its saved premium of $200.00. Change the dates or costs to recalculate it.';
+
 const WIDTHS = [375, 1280] as const;
 const THEMES = ['light', 'dark'] as const;
 
@@ -58,6 +62,7 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
 
 async function mockPolicyServer(page: Page) {
 	const puts: Array<Record<string, unknown>> = [];
+	const posts: Array<Record<string, unknown>> = [];
 	await page.route(
 		url => url.pathname === `/api/v1/insurance/${POLICY_ID}`,
 		route => fulfillData(route, POLICY)
@@ -70,7 +75,15 @@ async function mockPolicyServer(page: Page) {
 			return fulfillData(route, POLICY);
 		}
 	);
-	return { puts };
+	await page.route(
+		url => url.pathname === `/api/v1/insurance/${POLICY_ID}/terms`,
+		route => {
+			if (route.request().method() !== 'POST') return route.fallback();
+			posts.push((route.request().postDataJSON() ?? {}) as Record<string, unknown>);
+			return fulfillData(route, POLICY, 201);
+		}
+	);
+	return { puts, posts };
 }
 
 async function pickDate(page: Page, label: string, typed: string) {
@@ -117,13 +130,26 @@ test.describe('Insurance term form premium total', () => {
 				await expect(page.getByRole('heading', { name: 'Premium per vehicle' })).toBeVisible();
 				await expect(splitSection(page)).toContainText('$600.00');
 				await expect(splitSection(page)).toContainText('$300.00');
+				await expect(splitSection(page)).toContainText(MONTHLY_PREMIUM_COPY);
+				await expect(page.getByTestId('kept-premium-note')).toHaveCount(0);
 				await splitSection(page).scrollIntoViewIfNeeded();
 				await capture(page, testInfo, `new-term-total-${width}-${theme}`);
+
+				await page.getByRole('button', { name: 'Save term' }).click();
+				await expect.poll(() => server.posts.length).toBe(1);
+				expect(server.posts[0]).toMatchObject({
+					monthlyCost: 100,
+					timeZone: 'Pacific/Auckland',
+					splitConfig: { method: 'even' }
+				});
+				await expect(page).toHaveURL(/\/insurance$/);
 
 				await page.goto(EDIT_URL);
 				await expect(page.getByRole('heading', { name: 'Edit term' })).toBeVisible();
 				await expect(page.locator('#policy-number')).toHaveValue('KM-1');
 				await expect(splitSection(page)).toContainText('$200.00 / $200.00');
+				await expect(page.getByTestId('kept-premium-note')).toHaveText(KEPT_PREMIUM_COPY);
+				await expect(splitSection(page)).not.toContainText(MONTHLY_PREMIUM_COPY);
 				await page.locator('#policy-number').fill('KM-2');
 				await expect(page.getByText('Split amounts must total the premium')).toHaveCount(0);
 				await splitSection(page).scrollIntoViewIfNeeded();
@@ -132,12 +158,14 @@ test.describe('Insurance term form premium total', () => {
 				await page.getByRole('button', { name: 'Update term' }).click();
 				await expect.poll(() => server.puts.length).toBe(1);
 				expect(server.puts[0]).toMatchObject({
-					startDate: SAVED_START,
-					endDate: SAVED_END,
 					policyNumber: 'KM-2',
 					monthlyCost: 100,
+					timeZone: 'Pacific/Auckland',
 					splitConfig: { method: 'absolute', allocations: STORED_SHARES }
 				});
+				expect(server.puts[0]).not.toHaveProperty('startDate');
+				expect(server.puts[0]).not.toHaveProperty('endDate');
+				expect(server.puts[0]).not.toHaveProperty('vehicleCoverage');
 				await expect(page.getByText('Split amounts must total the premium')).toHaveCount(0);
 				await expect(page).toHaveURL(/\/insurance$/);
 			});

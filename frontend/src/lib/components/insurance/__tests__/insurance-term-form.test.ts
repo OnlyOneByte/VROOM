@@ -63,6 +63,11 @@ vi.mock('#lib/components/common/date-picker.svelte', async () => ({
 
 const InsuranceTermForm = (await import('../form/InsuranceTermForm.svelte')).default;
 
+const MONTHLY_PREMIUM_COPY =
+	"The premium is the monthly cost for each billed month of the term. Choose Fixed $ or % to set each vehicle's share.";
+
+const keptPremiumNote = () => screen.queryByTestId('kept-premium-note');
+
 const FULL_TERM = makeTerm({
 	id: 't1',
 	startDate: dateOnlyToISO('2025-06-01'),
@@ -607,20 +612,26 @@ describe('InsuranceTermForm edit mode', () => {
 			await mount({ termId: 't1' });
 			await splitFieldLoaded();
 			expect(screen.getByText('$200.00 / $200.00')).toBeInTheDocument();
+			expect(keptPremiumNote()).toHaveTextContent(
+				'This term keeps its saved premium of $200.00. Change the dates or costs to recalculate it.'
+			);
+			expect(screen.queryByText(MONTHLY_PREMIUM_COPY)).toBeNull();
 
 			await type('policy-number', 'NEW-2');
 			await clickSave(/Update term/);
 
 			expect(screen.queryByText('Split amounts must total the premium')).toBeNull();
 			expect(updateTerm).toHaveBeenCalledTimes(1);
-			expect(updateTerm.mock.calls[0]?.[2]).toMatchObject({
-				startDate: LEGACY_START,
-				endDate: LEGACY_END,
+			const body = updateTerm.mock.calls[0]?.[2];
+			expect(body).toMatchObject({
 				policyNumber: 'NEW-2',
 				totalCost: null,
 				monthlyCost: 100,
 				splitConfig: { method: 'absolute', allocations: ALLOCATIONS }
 			});
+			expect(body).not.toHaveProperty('startDate');
+			expect(body).not.toHaveProperty('endDate');
+			expect(body).not.toHaveProperty('vehicleCoverage');
 			expect(showSuccess).toHaveBeenCalledWith('Term updated successfully');
 		});
 
@@ -629,6 +640,8 @@ describe('InsuranceTermForm edit mode', () => {
 			await type('monthly-cost', '150');
 			await splitFieldLoaded();
 			expect(screen.getByText('$200.00 / $150.00')).toBeInTheDocument();
+			expect(keptPremiumNote()).toBeNull();
+			expect(screen.getByText(MONTHLY_PREMIUM_COPY)).toBeInTheDocument();
 
 			await clickSave(/Update term/);
 			expect(screen.getByText('Split amounts must total the premium')).toBeInTheDocument();
@@ -642,11 +655,62 @@ describe('InsuranceTermForm edit mode', () => {
 			expect(screen.getByText('$200.00 / $200.00')).toBeInTheDocument();
 
 			await clickSave(/Update term/);
-			expect(updateTerm.mock.calls[0]?.[2]).toMatchObject({
-				startDate: LEGACY_START,
-				endDate: dateOnlyToISO('2026-05-15')
-			});
+			const body = updateTerm.mock.calls[0]?.[2];
+			expect(body?.endDate).toBe(dateOnlyToISO('2026-05-15'));
+			expect(body).not.toHaveProperty('startDate');
+			expect(body).not.toHaveProperty('vehicleCoverage');
 		});
+
+		test('dropping a covered car sends the new coverage', async () => {
+			await mount({ termId: 't1' });
+			await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
+			await clickSave(/Update term/);
+			expect(updateTerm.mock.calls[0]?.[2].vehicleCoverage).toStrictEqual({ vehicleIds: ['v1'] });
+		});
+	});
+
+	test('a 24-month Kiritimati term saved at local noon updates its policy number without resending dates or cars', async () => {
+		const savedShares = [
+			{ vehicleId: 'v1', amount: 1200 },
+			{ vehicleId: 'v2', amount: 1200 }
+		];
+		getPolicy.mockResolvedValue(
+			makePolicy({
+				terms: [
+					makeTerm({
+						id: 't1',
+						startDate: '2026-02-28T22:00:00.000Z',
+						endDate: '2028-02-29T22:00:00.000Z',
+						policyNumber: 'KIR-1',
+						totalCost: null,
+						monthlyCost: 100,
+						premiumSplit: { method: 'absolute', allocations: savedShares },
+						premiumShares: savedShares
+					})
+				],
+				termVehicleCoverage: [
+					{ termId: 't1', vehicleId: 'v1' },
+					{ termId: 't1', vehicleId: 'v2' }
+				]
+			})
+		);
+		await mount({ termId: 't1' });
+		await splitFieldLoaded();
+		expect(screen.getByText('$2,400.00 / $2,400.00')).toBeInTheDocument();
+
+		await type('policy-number', 'KIR-2');
+		await clickSave(/Update term/);
+
+		expect(screen.queryByText('Split amounts must total the premium')).toBeNull();
+		const body = updateTerm.mock.calls[0]?.[2];
+		expect(body).toMatchObject({
+			policyNumber: 'KIR-2',
+			monthlyCost: 100,
+			splitConfig: { method: 'absolute', allocations: savedShares }
+		});
+		expect(body).not.toHaveProperty('startDate');
+		expect(body).not.toHaveProperty('endDate');
+		expect(body).not.toHaveProperty('vehicleCoverage');
 	});
 
 	test('an unknown term id reports and navigates back', async () => {
@@ -673,8 +737,6 @@ describe('InsuranceTermForm edit mode', () => {
 		await type('policy-number', '');
 		await clickSave(/Update term/);
 		expect(updateTerm).toHaveBeenCalledWith('p1', 't1', {
-			startDate: dateOnlyToISO('2025-06-01'),
-			endDate: dateOnlyToISO('2026-06-01'),
 			policyNumber: null,
 			coverageDescription: null,
 			deductibleAmount: null,
@@ -686,7 +748,6 @@ describe('InsuranceTermForm edit mode', () => {
 			monthlyCost: null,
 			premiumFrequency: null,
 			paymentAmount: null,
-			vehicleCoverage: { vehicleIds: ['v1'] },
 			splitConfig: { method: 'even', vehicleIds: ['v1'] }
 		});
 		expect(showSuccess).toHaveBeenCalledWith('Term updated successfully');
@@ -702,7 +763,16 @@ describe('InsuranceTermForm edit mode', () => {
 		expect(body?.policyNumber).toBe('POL-1');
 		expect(body?.premiumFrequency).toBe('Annual');
 		expect(body?.totalCost).toBe(1200);
-		expect(body?.vehicleCoverage?.vehicleIds).toEqual(['v2']);
+		expect(body).not.toHaveProperty('vehicleCoverage');
+	});
+
+	test('adding a car on update sends the new coverage', async () => {
+		await mount({ termId: 't1' });
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));
+		await clickSave(/Update term/);
+		expect(updateTerm.mock.calls[0]?.[2].vehicleCoverage).toStrictEqual({
+			vehicleIds: ['v2', 'v1']
+		});
 	});
 
 	test('a set premium frequency can be cleared back to Not specified', async () => {

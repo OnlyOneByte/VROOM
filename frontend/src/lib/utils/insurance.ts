@@ -92,16 +92,24 @@ function keepsSavedPricing(draft: TermPricingDraft, saved: InsuranceTerm): boole
 	);
 }
 
+export function keepsSavedPremium(draft: TermPricingDraft, saved?: InsuranceTerm): boolean {
+	return !!saved && (saved.premiumShares?.length ?? 0) > 0 && keepsSavedPricing(draft, saved);
+}
+
 export function draftTermPremium(draft: TermPricingDraft, saved?: InsuranceTerm): number {
+	if (!keepsSavedPremium(draft, saved)) return effectiveTermCost(draft);
 	const shares = saved?.premiumShares ?? [];
-	if (!saved || shares.length === 0 || !keepsSavedPricing(draft, saved)) {
-		return effectiveTermCost(draft);
-	}
 	return fromMinor(shares.reduce((sum, share) => sum + toMinor(share.amount), 0));
 }
 
-export function termDateForUpdate(typed: string, savedDate: string): string {
-	return toDateInputValue(savedDate) === typed ? savedDate : dateOnlyToISO(typed);
+export function changedTermDate(typed: string, savedDate?: string): string | undefined {
+	const unchanged = savedDate !== undefined && toDateInputValue(savedDate) === typed;
+	return unchanged ? undefined : dateOnlyToISO(typed);
+}
+
+export function coverageChanged(selectedIds: string[], savedIds: string[]): boolean {
+	const saved = new Set(savedIds);
+	return selectedIds.length !== saved.size || selectedIds.some(id => !saved.has(id));
 }
 
 export function termFigures(
