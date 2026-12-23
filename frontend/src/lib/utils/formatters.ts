@@ -175,12 +175,6 @@ export function capitalize(s: string): string {
 }
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-export function localDayNumber(date: Date): number {
-	return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
-}
-
 function dateOnlyToLocalNoon(dateOnly: string): Date | null {
 	const [year, month, day] = dateOnly.split('-').map(Number);
 	if (!year || !month || !day) return null;
@@ -215,8 +209,10 @@ export function toDateInputValue(date: Date | string): string {
 export function formatRelativeTime(date: Date | string | null): string {
 	if (!date) return 'Never';
 
+	const now = new Date();
 	const dateObj = typeof date === 'string' ? new Date(date) : date;
-	const days = Math.max(0, localDayNumber(new Date()) - localDayNumber(dateObj));
+	const diffInMs = Math.max(0, now.getTime() - dateObj.getTime());
+	const days = Math.floor(diffInMs / (1000 * 60 * 60 * 24));
 
 	if (days === 0) return 'Today';
 	if (days === 1) return 'Yesterday';

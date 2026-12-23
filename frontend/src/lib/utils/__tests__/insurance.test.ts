@@ -19,6 +19,7 @@ import {
 	termPremiumShares
 } from '#lib/utils/insurance.ts';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
+import { splitProblem } from '#lib/utils/split-allocations.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -258,6 +259,18 @@ describe('term premium matches what the API charges', () => {
 		}
 	);
 
+	test.each(TERM_BILLING_CASES)(
+		'the form bills $start -> $end from its calendar days for the same $months months as the API',
+		({ start, end, months }) => {
+			const startDate = start.slice(0, 10);
+			const endDate = end.slice(0, 10);
+			expect(termBillingMonths(startDate, endDate)).toBe(months);
+			expect(effectiveTermCost({ totalCost: '', monthlyCost: '100', startDate, endDate })).toBe(
+				100 * months
+			);
+		}
+	);
+
 	test('billed months count the local calendar days at any hour', () => {
 		const firstHour = new Date(2026, 2, 1, 0, 30);
 		const lastHour = new Date(2026, 2, 31, 23, 30);
@@ -286,6 +299,32 @@ describe('term premium matches what the API charges', () => {
 				endDate: '2025-07-15'
 			})
 		).toBe(600);
+	});
+
+	test('a fixed-amount split the form accepts totals what the API bills for the same dates', () => {
+		const apiCase = TERM_BILLING_CASES.find(
+			c => c.start.startsWith('2026-03-15') && c.end.startsWith('2026-09-15')
+		);
+		expect(apiCase?.months).toBe(6);
+		const premium = effectiveTermCost({
+			totalCost: '',
+			monthlyCost: '100',
+			startDate: '2026-03-15',
+			endDate: '2026-09-15'
+		});
+		expect(premium).toBe(100 * (apiCase?.months ?? 0));
+		const halves = [
+			{ vehicleId: 'v1', amount: 300 },
+			{ vehicleId: 'v2', amount: 300 }
+		];
+		expect(splitProblem('absolute', halves, premium, 'NZD')).toBeUndefined();
+		const sevenMonths = [
+			{ vehicleId: 'v1', amount: 350 },
+			{ vehicleId: 'v2', amount: 350 }
+		];
+		expect(splitProblem('absolute', sevenMonths, premium, 'NZD')).toBe(
+			'Split amounts must total the premium'
+		);
 	});
 
 	test('a saved monthly-only term bills its calendar months in any zone', () => {

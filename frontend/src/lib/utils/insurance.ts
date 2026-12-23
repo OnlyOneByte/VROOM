@@ -1,5 +1,5 @@
 import type { ClaimStatus, InsurancePolicy, InsuranceTerm } from '#lib/types/index.ts';
-import { fromMinor, localDayNumber, toMinor } from '#lib/utils/formatters.ts';
+import { fromMinor, toMinor } from '#lib/utils/formatters.ts';
 import { evenSplitAmounts } from '#lib/utils/split-allocations.ts';
 
 export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
@@ -10,11 +10,40 @@ export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+interface CalendarDate {
+	year: number;
+	month: number;
+	day: number;
+}
 
 function toLocalDate(value: string | Date): Date {
 	if (value instanceof Date) return value;
 	return new Date(DATE_ONLY.test(value) ? `${value}T00:00:00` : value);
+}
+
+function localDayNumber(date: Date): number {
+	return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
+}
+
+function calendarDate(value: string | Date): CalendarDate {
+	const dateOnly = typeof value === 'string' ? DATE_ONLY.exec(value) : null;
+	if (dateOnly) {
+		return { year: Number(dateOnly[1]), month: Number(dateOnly[2]) - 1, day: Number(dateOnly[3]) };
+	}
+	const local = toLocalDate(value);
+	return { year: local.getFullYear(), month: local.getMonth(), day: local.getDate() };
+}
+
+function isLeapYear(year: number): boolean {
+	return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+function daysInMonth(year: number, month: number): number {
+	return month === 1 && isLeapYear(year) ? 29 : (DAYS_IN_MONTH[month] ?? 31);
 }
 
 export function getDaysRemaining(termEnd: string | Date, now: Date = new Date()): number {
@@ -27,24 +56,12 @@ export function enteredAmount(value: string | number | null | undefined): number
 	return Number.isFinite(amount) ? amount : undefined;
 }
 
-function dayNumberClampedToMonth(year: number, month: number, day: number): number {
-	const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-	return Date.UTC(year, month, Math.min(day, daysInMonth)) / DAY_MS;
-}
-
 export function termBillingMonths(start: string | Date, end: string | Date): number {
-	const startDate = toLocalDate(start);
-	const endDate = toLocalDate(end);
-	const startYear = startDate.getFullYear();
-	const startMonth = startDate.getMonth();
-	const wholeCalendarMonths =
-		(endDate.getFullYear() - startYear) * 12 + (endDate.getMonth() - startMonth);
-	const lastBillingDay = dayNumberClampedToMonth(
-		startYear,
-		startMonth + wholeCalendarMonths,
-		startDate.getDate()
-	);
-	const months = wholeCalendarMonths + (lastBillingDay < localDayNumber(endDate) ? 1 : 0);
+	const from = calendarDate(start);
+	const to = calendarDate(end);
+	const wholeCalendarMonths = (to.year - from.year) * 12 + (to.month - from.month);
+	const lastBillingDay = Math.min(from.day, daysInMonth(to.year, to.month));
+	const months = wholeCalendarMonths + (lastBillingDay < to.day ? 1 : 0);
 	return Math.max(1, months);
 }
 

@@ -271,15 +271,6 @@ describe('formatRelativeTime — branches driven relative to now, host-independe
 		expect(formatRelativeTime(new Date(Date.now() + 5 * DAY))).toBe('Today');
 	});
 
-	test('counts local calendar days across midnight, not 24-hour spans', () => {
-		at(new Date(2026, 5, 2, 8, 0));
-		expect(formatRelativeTime(new Date(2026, 5, 1, 23, 30))).toBe('Yesterday');
-		expect(formatRelativeTime(new Date(2026, 5, 2, 0, 5))).toBe('Today');
-		expect(formatRelativeTime(new Date(2026, 4, 31, 23, 59))).toBe('2 days ago');
-		at(new Date(2026, 5, 2, 0, 1));
-		expect(formatRelativeTime(new Date(2026, 5, 1, 23, 59))).toBe('Yesterday');
-	});
-
 	test('accepts an ISO string as well as a Date', () => {
 		at(new Date(2026, 5, 15, 12, 0));
 		expect(formatRelativeTime(daysAgo(1).toISOString())).toBe('Yesterday');

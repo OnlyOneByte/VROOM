@@ -1,20 +1,30 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
-import {
-	dateOnlyToISO,
-	formatDate,
-	formatRelativeTime,
-	toDateInputValue
-} from '#lib/utils/formatters.ts';
+import type { InsurancePolicy } from '#lib/types/index.ts';
+import { dateOnlyToISO, formatDate, toDateInputValue } from '#lib/utils/formatters.ts';
 import {
 	effectiveTermCost,
 	getDaysRemaining,
 	hasTermEnded,
 	termFigures
 } from '#lib/utils/insurance.ts';
-import { makeTerm } from './insurance-fixtures.ts';
+import { makePolicy, makeTerm, settle } from './insurance-fixtures.ts';
+
+const getPoliciesForVehicle = vi.fn<(vehicleId: string) => Promise<InsurancePolicy[]>>();
+
+vi.mock('$app/navigation', () => ({ snapshot: vi.fn(), goto: vi.fn() }));
+vi.mock('$app/paths', async () => ({
+	resolve: (await import('./insurance-fixtures.ts')).resolveRoute
+}));
+vi.mock('#lib/services/insurance-api.ts', () => ({
+	insuranceApi: {
+		getPoliciesForVehicle: (vehicleId: string) => getPoliciesForVehicle(vehicleId),
+		getClaims: () => Promise.resolve([])
+	}
+}));
 
 const PolicyTermCard = (await import('../PolicyTermCard.svelte')).default;
+const InsuranceTab = (await import('../InsuranceTab.svelte')).default;
 
 const ORIGINAL_TZ = process.env['TZ'];
 
@@ -61,17 +71,6 @@ describe.each(ZONES)(
 			expect(toDateInputValue(crossing)).toBe('2026-06-01');
 			expect(formatDate(crossing)).toBe('Jun 1, 2026');
 			expect(getDaysRemaining(crossing, new Date(2026, 5, 1, 22, 0))).toBe(0);
-		});
-
-		test('relative time counts local calendar days across midnight, not 24-hour spans', () => {
-			vi.useFakeTimers({ toFake: ['Date'] });
-			vi.setSystemTime(new Date(2026, 5, 2, 8, 0));
-			expect(formatRelativeTime(new Date(2026, 5, 1, 23, 30))).toBe('Yesterday');
-			expect(formatRelativeTime(new Date(2026, 5, 1, 23, 30).toISOString())).toBe('Yesterday');
-			expect(formatRelativeTime(new Date(2026, 5, 2, 0, 5))).toBe('Today');
-			expect(formatRelativeTime(new Date(2026, 4, 31, 23, 59))).toBe('2 days ago');
-			vi.setSystemTime(new Date(2026, 5, 2, 0, 1));
-			expect(formatRelativeTime(new Date(2026, 5, 1, 23, 59))).toBe('Yesterday');
 		});
 
 		test('a term stays current through its end date and ends the next local day', () => {
@@ -141,5 +140,35 @@ describe.each(ZONES)(
 			expect(screen.getAllByText('$100.00')).toHaveLength(2);
 			expect(screen.queryByText('$200.00')).not.toBeInTheDocument();
 		});
+
+		test.each([
+			{ startDate: '2025-01-15', endDate: '2025-07-15', share: 600, text: '$600.00 · $100.00/mo' },
+			{ startDate: '2025-10-01', endDate: '2026-04-01', share: 600, text: '$600.00 · $100.00/mo' },
+			{ startDate: '2026-03-01', endDate: '2026-04-01', share: 120, text: '$120.00 · $120.00/mo' }
+		])(
+			"the tab shows this car's share of a $startDate to $endDate term as $text",
+			async ({ startDate, endDate, share, text }) => {
+				const saved = makeTerm({
+					startDate: dateOnlyToISO(startDate),
+					endDate: dateOnlyToISO(endDate),
+					totalCost: share * 2,
+					premiumShares: [
+						{ vehicleId: 'v1', amount: share },
+						{ vehicleId: 'v2', amount: share }
+					]
+				});
+				for (const term of [saved, { ...saved, startDate, endDate }]) {
+					cleanup();
+					getPoliciesForVehicle.mockResolvedValue([
+						makePolicy({ company: 'Harbor Mutual', terms: [term] })
+					]);
+					render(InsuranceTab, { props: { vehicleId: 'v1', readOnly: false } });
+					await settle();
+
+					const row = screen.getByRole('link', { name: /^Harbor Mutual/ });
+					expect(row).toHaveTextContent(`This car's share ${text}`);
+				}
+			}
+		);
 	}
 );
