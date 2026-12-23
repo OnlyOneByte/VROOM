@@ -608,6 +608,29 @@ describe('edit odometer reading saved on this device', () => {
 		expect(noteInput().value).toBe('');
 	});
 
+	test('online, saving over a shown change that left the note out keeps the stored note', async () => {
+		loadQueuedChanges.mockResolvedValue([
+			queuedEdit({ expectedUpdatedAt: SAVED, note: undefined })
+		]);
+		mount();
+		await settle();
+		await save();
+
+		expect(update).toHaveBeenCalledWith('o1', expect.objectContaining({ odometer: 45500 }));
+		expect(update.mock.calls[0]?.[1]?.note).toBeUndefined();
+	});
+
+	test('online, saving over a shown queued clear sends the note as an empty string', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit({ expectedUpdatedAt: SAVED, note: '' })]);
+		mount();
+		await settle();
+
+		expect(noteInput().value).toBe('');
+		await save();
+
+		expect(update).toHaveBeenCalledWith('o1', expect.objectContaining({ note: '' }));
+	});
+
 	test('online, saving over a shown queued change sends its fields and drops it', async () => {
 		loadQueuedChanges.mockResolvedValue([
 			queuedEdit({ expectedUpdatedAt: SAVED, latE6: 1, lngE6: 2 })
@@ -957,15 +980,55 @@ describe('edit odometer reading save', () => {
 		expect(update).toHaveBeenCalledWith('o1', expect.objectContaining({ note: '' }));
 	});
 
-	test('a note that was empty and stays empty is left out of the update', async () => {
-		getEntry.mockResolvedValue(entry({ note: undefined }));
+	test.each([
+		{ stored: 'absent', note: undefined },
+		{ stored: 'an empty string', note: '' }
+	])(
+		'an entry that had no note still omits the note on save (stored as $stored)',
+		async ({ note }) => {
+			getEntry.mockResolvedValue(entry({ note }));
+			mount();
+			await settle();
+
+			expect(noteInput().value).toBe('');
+			await fireEvent.input(odometerInput(), { target: { value: '45500' } });
+			await save();
+
+			expect(update).toHaveBeenCalledTimes(1);
+			expect(update.mock.calls[0]?.[1]).toMatchObject({ odometer: 45500 });
+			expect(update.mock.calls[0]?.[1]?.note).toBeUndefined();
+		}
+	);
+
+	test('a cleared note is still empty after a reload and is not sent again', async () => {
+		let stored = entry();
+		update.mockImplementation(async (_id, changes) => {
+			const { expectedUpdatedAt: _version, ...sent } = changes;
+			const kept = Object.entries(sent).filter(([, value]) => value !== undefined);
+			stored = { ...stored, ...Object.fromEntries(kept), updatedAt: 'cleared-version' };
+			return stored;
+		});
+		getEntry.mockImplementation(async () => stored);
 		mount();
 		await settle();
 
+		await fireEvent.input(noteInput(), { target: { value: '' } });
+		await save();
+		cleanup();
+		mount();
+		await settle();
+
+		expect(stored.note).toBe('');
+		expect(noteInput().value).toBe('');
+		await fireEvent.input(odometerInput(), { target: { value: '45500' } });
 		await save();
 
-		expect(update).toHaveBeenCalledTimes(1);
-		expect(update.mock.calls[0]?.[1]?.note).toBeUndefined();
+		expect(update).toHaveBeenCalledTimes(2);
+		expect(update.mock.calls[1]?.[1]).toMatchObject({
+			odometer: 45500,
+			expectedUpdatedAt: 'cleared-version'
+		});
+		expect(update.mock.calls[1]?.[1]?.note).toBeUndefined();
 	});
 
 	test('returns to the returnTo target after saving', async () => {

@@ -166,6 +166,7 @@
 			odometer = String(entry.odometer);
 			date = toDateInputValue(entry.recordedAt);
 			note = entry.note ?? '';
+			clearsStoredNote = !!entry.note;
 			entryDriverId = driverId = entry.driverId ?? null;
 			editsLocation = entry.canEditLocation === true;
 			point =
@@ -215,6 +216,7 @@
 	let shownEdit: { owner: string; row: QueuedReadingChange } | undefined;
 	let queuedExtras: Partial<QueuedReadingChange> = {};
 	let seen: ReadingBase = {};
+	let clearsStoredNote = false;
 
 	function forgetShownEdit(): void {
 		const edit = shownEdit;
@@ -256,6 +258,7 @@
 		odometer = String(queued.odometer);
 		date = toDateInputValue(queued.recordedAt);
 		note = queued.note ?? '';
+		if (queued.note === undefined) clearsStoredNote = false;
 		if (queued.driverId !== undefined) driverId = queued.driverId;
 		if (queued.latE6 !== undefined)
 			point =
@@ -280,6 +283,7 @@
 		odometer = String(row.odometer);
 		date = toDateInputValue(row.recordedAt);
 		note = row.note ?? '';
+		clearsStoredNote = !!row.note;
 		entryDriverId = driverId = undefined;
 		editsLocation = false;
 		fromDevice = true;
@@ -343,7 +347,7 @@
 		const changes = {
 			odometer: Number(odometer),
 			recordedAt: dateOnlyToISO(date),
-			note: note || (seen.note == null ? undefined : ''),
+			note: note || (clearsStoredNote ? '' : undefined),
 			...(cleared ? queuedDriver : queuedExtras),
 			...((driverId !== entryDriverId || 'driverId' in queuedExtras) && { driverId }),
 			...(pointEdited &&
