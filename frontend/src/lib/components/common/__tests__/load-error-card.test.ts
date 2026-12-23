@@ -31,8 +31,26 @@ describe('LoadErrorCard', () => {
 		expect(screen.getByRole('button', { name: 'Retry' })).toHaveClass('h-10');
 	});
 
-	test('offers Reload page, described by the hint, only once the message is the chunk reload hint', async () => {
-		const view = mount(() => {});
+	test('a card that is not reloadable never offers Reload page, even with the chunk reload hint', () => {
+		render(LoadErrorCard, {
+			title: "Couldn't load the notes",
+			message: CHUNK_RELOAD_HINT,
+			onRetry: () => {}
+		});
+
+		expect(screen.getByRole('alert')).toHaveTextContent(CHUNK_RELOAD_HINT);
+		expect(screen.getAllByRole('button').map(button => button.textContent?.trim())).toEqual([
+			'Retry'
+		]);
+	});
+
+	test('a reloadable card offers Reload page, described by the hint, only once the message is the chunk reload hint', async () => {
+		const view = render(LoadErrorCard, {
+			title: "Couldn't load analytics",
+			message: 'Server unavailable.',
+			onRetry: () => {},
+			reloadable: true
+		});
 		expect(screen.queryByRole('button', { name: 'Reload page' })).toBeNull();
 
 		await view.rerender({ message: CHUNK_RELOAD_HINT });
