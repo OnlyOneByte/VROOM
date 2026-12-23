@@ -12,7 +12,9 @@ import {
 	draftTermPremium,
 	effectiveTermCost,
 	keepsSavedPremium,
-	termBillingMonths
+	savedSplitDraft,
+	termBillingMonths,
+	termFieldChanges
 } from '#lib/utils/insurance.ts';
 
 const TERM_BILLING_CASES = JSON.parse(
@@ -25,9 +27,9 @@ const TERM_BILLING_CASES = JSON.parse(
 	)
 ) as { start: string; end: string; months: number }[];
 
-const SPLIT_CONTRACT_CASES = JSON.parse(
+const FORM_BILLING_CASES = JSON.parse(
 	readFileSync(
-		resolve(dirname(fileURLToPath(import.meta.url)), 'insurance-term-split-contract.cases.json'),
+		resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/term-billing-cases.json'),
 		'utf8'
 	)
 ) as {
@@ -35,8 +37,9 @@ const SPLIT_CONTRACT_CASES = JSON.parse(
 	start: string;
 	end: string;
 	monthlyCost: number;
+	months: number;
+	total: number;
 	allocations: number[];
-	premium: number;
 }[];
 
 const ORIGINAL_TZ = process.env['TZ'];
@@ -223,9 +226,57 @@ describe('covered vehicles count as changed only when the set differs', () => {
 	});
 });
 
-describe.each(SPLIT_CONTRACT_CASES)(
+describe('an edit sends only the fields that differ from the loaded term', () => {
+	test('unchanged values and blanks that were already empty are left out', () => {
+		const saved = savedTerm({ policyNumber: 'OLD-1', agentName: undefined });
+		expect(
+			termFieldChanges(
+				{ policyNumber: 'NEW-2', agentName: null, totalCost: null, monthlyCost: 100 },
+				saved
+			)
+		).toStrictEqual({ policyNumber: 'NEW-2' });
+	});
+
+	test('a cleared field is sent as null', () => {
+		expect(
+			termFieldChanges({ policyNumber: null }, savedTerm({ policyNumber: 'OLD-1' }))
+		).toStrictEqual({ policyNumber: null });
+	});
+});
+
+describe('a saved split loads the per-vehicle shares the term stores', () => {
+	const shares = [
+		{ vehicleId: 'v1', amount: 130 },
+		{ vehicleId: 'v2', amount: 70 }
+	];
+
+	test('Fixed $ amounts come from the stored shares', () => {
+		const split = {
+			method: 'absolute' as const,
+			allocations: [
+				{ vehicleId: 'v1', amount: 120 },
+				{ vehicleId: 'v2', amount: 80 }
+			]
+		};
+		expect(savedSplitDraft(split, shares)).toStrictEqual(shares);
+		expect(savedSplitDraft(split, [])).toStrictEqual(split.allocations);
+	});
+
+	test('% keeps its percentages and Even has no drafts', () => {
+		const allocations = [
+			{ vehicleId: 'v1', percentage: 60 },
+			{ vehicleId: 'v2', percentage: 40 }
+		];
+		expect(savedSplitDraft({ method: 'percentage', allocations }, shares)).toStrictEqual(
+			allocations
+		);
+		expect(savedSplitDraft({ method: 'even', vehicleIds: ['v1', 'v2'] }, shares)).toStrictEqual([]);
+	});
+});
+
+describe.each(FORM_BILLING_CASES)(
 	'the fixed split the form accepts for $zone $start -> $end at $monthlyCost a month',
-	({ zone, start, end, monthlyCost, allocations, premium }) => {
+	({ zone, start, end, monthlyCost, months, total, allocations }) => {
 		beforeAll(() => {
 			process.env['TZ'] = zone;
 		});
@@ -238,13 +289,14 @@ describe.each(SPLIT_CONTRACT_CASES)(
 			endDate: end
 		};
 
-		test('prices the premium the API stores for the same request', () => {
-			expect(effectiveTermCost(draft)).toBe(premium);
+		test('counts the billed months and prices the premium the API stores for the same request', () => {
+			expect(termBillingMonths(start, end)).toBe(months);
+			expect(effectiveTermCost(draft)).toBe(total);
 		});
 
 		test('accepts the allocations the API accepts and refuses one more month', () => {
 			expect(splitProblem('absolute', amounts, effectiveTermCost(draft))).toBeUndefined();
-			expect(splitProblem('absolute', amounts, premium + monthlyCost)).toBeDefined();
+			expect(splitProblem('absolute', amounts, total + monthlyCost)).toBeDefined();
 		});
 	}
 );

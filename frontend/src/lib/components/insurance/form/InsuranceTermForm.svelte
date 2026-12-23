@@ -45,7 +45,10 @@
 		draftTermPremium,
 		enteredAmount,
 		keepsSavedPremium,
-		prefillFromPreviousTerm
+		keepsSavedPricing,
+		prefillFromPreviousTerm,
+		savedSplitDraft,
+		termFieldChanges
 	} from '#lib/utils/insurance.ts';
 	import { amountStep, formatCurrency, getCurrencySymbol } from '#lib/utils/formatters.ts';
 	import type { InsurancePolicy, InsuranceTerm, Vehicle } from '#lib/types/index.ts';
@@ -89,6 +92,7 @@
 	let selectedVehicleIds = $state<string[]>([]);
 	let splitMethod = $state<'even' | 'absolute' | 'percentage'>('even');
 	let splitAllocations = $state<SplitAllocationDraft[]>([]);
+	let splitEdited = $state(false);
 
 	let splitVehicles = $derived(
 		selectedVehicleIds.flatMap(id => vehicles.find(v => v.id === id) ?? [])
@@ -96,6 +100,10 @@
 	let pricingDraft = $derived({ totalCost, monthlyCost, startDate, endDate });
 	let premiumTotal = $derived(draftTermPremium(pricingDraft, savedTerm));
 	let keptSavedPremium = $derived(keepsSavedPremium(pricingDraft, savedTerm));
+	let coverageMoved = $derived(coverageChanged(selectedVehicleIds, savedCoverageIds));
+	let savedShares = $derived(
+		keptSavedPremium && !coverageMoved && !splitEdited ? savedTerm?.premiumShares : undefined
+	);
 	let premiumFromMonthlyCost = $derived(!keptSavedPremium && (enteredAmount(totalCost) ?? 0) <= 0);
 	let showSplitEditor = $derived(premiumTotal > 0 && selectedVehicleIds.length >= 2);
 
@@ -141,7 +149,7 @@
 				const coverage = policy.termVehicleCoverage.filter(tc => tc.termId === termId);
 				selectedVehicleIds = coverage.map(tc => tc.vehicleId);
 				savedCoverageIds = [...selectedVehicleIds];
-				loadSplit(term.premiumSplit);
+				loadSplit(term.premiumSplit, term.premiumShares);
 			} else if (renewFrom) {
 				const prev = policy.terms.find(t => t.id === renewFrom);
 				if (prev) {
@@ -191,14 +199,18 @@
 		paymentAmount = source.paymentAmount?.toString() ?? '';
 	}
 
-	function loadSplit(split: InsuranceTerm['premiumSplit']) {
+	function loadSplit(
+		split: InsuranceTerm['premiumSplit'],
+		shares?: InsuranceTerm['premiumShares']
+	) {
 		if (!split || split.method === 'even') return;
 		splitMethod = split.method;
-		splitAllocations = split.allocations.map(a => ({ ...a }));
+		splitAllocations = savedSplitDraft(split, shares);
 	}
 
 	function setSplitMethod(method: typeof splitMethod) {
 		errors.split = undefined;
+		splitEdited = true;
 		splitMethod = method;
 		splitAllocations = resetSplitAllocations(method, selectedVehicleIds);
 	}
@@ -210,6 +222,7 @@
 			selectedVehicleIds = [...selectedVehicleIds, id];
 		}
 		splitAllocations = resetSplitAllocations(splitMethod, selectedVehicleIds);
+		splitEdited = true;
 		errors.split = undefined;
 	}
 
@@ -287,12 +300,16 @@
 			if (isEditMode && termId) {
 				const changedStart = changedTermDate(startDate, savedTerm?.startDate);
 				const changedEnd = changedTermDate(endDate, savedTerm?.endDate);
+				const fields = buildTermData(true);
+				const pricingMoved = !savedTerm || !keepsSavedPricing(pricingDraft, savedTerm);
 				await insuranceApi.updateTerm(policyId, termId, {
 					...(changedStart && { startDate: changedStart }),
 					...(changedEnd && { endDate: changedEnd }),
-					...buildTermData(true),
-					...(coverageChanged(selectedVehicleIds, savedCoverageIds) && { vehicleCoverage }),
-					splitConfig: premiumSplitConfig()
+					...(savedTerm ? termFieldChanges(fields, savedTerm) : fields),
+					...(coverageMoved && { vehicleCoverage }),
+					...((splitEdited || pricingMoved || coverageMoved) && {
+						splitConfig: premiumSplitConfig()
+					})
 				});
 				appStore.showSuccess('Term updated successfully');
 			} else {
@@ -518,11 +535,14 @@
 									fromMonthlyCost={premiumFromMonthlyCost}
 									{splitMethod}
 									allocations={splitAllocations}
+									savedPremium={keptSavedPremium}
+									{savedShares}
 									error={errors.split}
-									replacesExisting={isEditMode}
+									replacesExisting={isEditMode && !savedShares}
 									onMethodChange={setSplitMethod}
 									onAllocationsChange={allocations => {
 										splitAllocations = allocations;
+										splitEdited = true;
 										errors.split = undefined;
 									}}
 								/>

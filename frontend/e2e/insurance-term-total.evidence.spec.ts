@@ -22,6 +22,8 @@ const MONTHLY_PREMIUM_COPY = 'The premium is the monthly cost for each billed mo
 const KEPT_PREMIUM_COPY =
 	'This term keeps its saved premium of $200.00. Change the dates or costs to recalculate it.';
 
+const SAVED_PREMIUM_LABEL = 'Premium (saved)';
+
 const WIDTHS = [375, 1280] as const;
 const THEMES = ['light', 'dark'] as const;
 
@@ -132,6 +134,7 @@ test.describe('Insurance term form premium total', () => {
 				await expect(splitSection(page)).toContainText('$300.00');
 				await expect(splitSection(page)).toContainText(MONTHLY_PREMIUM_COPY);
 				await expect(page.getByTestId('kept-premium-note')).toHaveCount(0);
+				await expect(splitSection(page).getByText(SAVED_PREMIUM_LABEL)).toHaveCount(0);
 				await splitSection(page).scrollIntoViewIfNeeded();
 				await capture(page, testInfo, `new-term-total-${width}-${theme}`);
 
@@ -150,6 +153,13 @@ test.describe('Insurance term form premium total', () => {
 				await expect(splitSection(page)).toContainText('$200.00 / $200.00');
 				await expect(page.getByTestId('kept-premium-note')).toHaveText(KEPT_PREMIUM_COPY);
 				await expect(splitSection(page)).not.toContainText(MONTHLY_PREMIUM_COPY);
+				await expect(splitSection(page).getByText(SAVED_PREMIUM_LABEL)).toBeVisible();
+				await expect(page.getByRole('spinbutton', { name: 'Amount for Daily Driver' })).toHaveValue(
+					'120'
+				);
+				await expect(
+					page.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' })
+				).toHaveValue('80');
 				await page.locator('#policy-number').fill('KM-2');
 				await expect(page.getByText('Split amounts must total the premium')).toHaveCount(0);
 				await splitSection(page).scrollIntoViewIfNeeded();
@@ -157,15 +167,10 @@ test.describe('Insurance term form premium total', () => {
 
 				await page.getByRole('button', { name: 'Update term' }).click();
 				await expect.poll(() => server.puts.length).toBe(1);
-				expect(server.puts[0]).toMatchObject({
+				expect(server.puts[0]).toStrictEqual({
 					policyNumber: 'KM-2',
-					monthlyCost: 100,
-					timeZone: 'Pacific/Auckland',
-					splitConfig: { method: 'absolute', allocations: STORED_SHARES }
+					timeZone: 'Pacific/Auckland'
 				});
-				expect(server.puts[0]).not.toHaveProperty('startDate');
-				expect(server.puts[0]).not.toHaveProperty('endDate');
-				expect(server.puts[0]).not.toHaveProperty('vehicleCoverage');
 				await expect(page.getByText('Split amounts must total the premium')).toHaveCount(0);
 				await expect(page).toHaveURL(/\/insurance$/);
 			});

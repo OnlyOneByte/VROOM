@@ -1,6 +1,6 @@
-import type { ClaimStatus, InsurancePolicy, InsuranceTerm } from '#lib/types/index.ts';
+import type { ClaimStatus, InsurancePolicy, InsuranceTerm, SplitConfig } from '#lib/types/index.ts';
 import { dateOnlyToISO, fromMinor, toDateInputValue, toMinor } from '#lib/utils/formatters.ts';
-import { evenSplitAmounts } from '#lib/utils/split-allocations.ts';
+import { evenSplitAmounts, type SplitAllocationDraft } from '#lib/utils/split-allocations.ts';
 
 export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
 	filed: 'Filed',
@@ -83,7 +83,7 @@ export function effectiveTermCost(term: TermPricingDraft): number {
 	return fromMinor(toMinor(monthlyCost) * termBillingMonths(term.startDate, term.endDate));
 }
 
-function keepsSavedPricing(draft: TermPricingDraft, saved: InsuranceTerm): boolean {
+export function keepsSavedPricing(draft: TermPricingDraft, saved: InsuranceTerm): boolean {
 	return (
 		(enteredAmount(draft.totalCost) ?? 0) === (saved.totalCost ?? 0) &&
 		(enteredAmount(draft.monthlyCost) ?? null) === (saved.monthlyCost ?? null) &&
@@ -105,6 +105,26 @@ export function draftTermPremium(draft: TermPricingDraft, saved?: InsuranceTerm)
 export function changedTermDate(typed: string, savedDate?: string): string | undefined {
 	const unchanged = savedDate !== undefined && toDateInputValue(savedDate) === typed;
 	return unchanged ? undefined : dateOnlyToISO(typed);
+}
+
+export function termFieldChanges(
+	next: Record<string, unknown>,
+	saved: InsuranceTerm
+): Record<string, unknown> {
+	const stored = new Map<string, unknown>(Object.entries(saved));
+	return Object.fromEntries(
+		Object.entries(next).filter(([key, value]) => value !== (stored.get(key) ?? null))
+	);
+}
+
+export function savedSplitDraft(
+	split: SplitConfig,
+	shares: InsuranceTerm['premiumShares']
+): SplitAllocationDraft[] {
+	if (split.method === 'even') return [];
+	if (split.method === 'percentage') return split.allocations.map(a => ({ ...a }));
+	const stored = new Map(shares?.map(share => [share.vehicleId, share.amount]));
+	return split.allocations.map(a => ({ ...a, amount: stored.get(a.vehicleId) ?? a.amount }));
 }
 
 export function coverageChanged(selectedIds: string[], savedIds: string[]): boolean {
