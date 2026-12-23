@@ -12,6 +12,7 @@ import {
   type ProviderRow,
   type ServerInstantiationSpec,
 } from '../../providers/instantiate';
+import type { KindRegistry } from '../../providers/registries';
 import { githubApp, githubAuthProvider } from './github';
 import { googleAuthProvider } from './google';
 import {
@@ -150,9 +151,11 @@ const SIGN_IN_INSTANTIATION: ServerInstantiationSpec<
   input: () => undefined,
 };
 
-export function instantiateSignIn(row: ProviderRow): OAuthProviderConfig {
-  return instantiateServerProvider(SIGN_IN_INSTANTIATION, row).instance;
-}
+export const SIGN_IN_REGISTRY = {
+  descriptors: SIGN_IN_PROVIDERS,
+  instantiate: (row: ProviderRow): OAuthProviderConfig =>
+    instantiateServerProvider(SIGN_IN_INSTANTIATION, row).instance,
+} satisfies KindRegistry;
 
 function signInRow(id: string): ProviderRow {
   return { id, userId: '', domain: 'auth', providerType: id, credentials: '', config: {} };
@@ -162,20 +165,22 @@ function signInDescriptor(id: string): AuthProviderDescriptor | undefined {
   return lookupDescriptor(SIGN_IN_PROVIDERS, id);
 }
 
+function instantiateSignIn(id: string): OAuthProviderConfig {
+  return SIGN_IN_REGISTRY.instantiate(signInRow(id));
+}
+
 export function getProvider(id: string): OAuthProviderConfig | undefined {
-  return signInDescriptor(id) ? instantiateSignIn(signInRow(id)) : undefined;
+  return signInDescriptor(id) ? instantiateSignIn(id) : undefined;
 }
 
 export function getEnabledProvider(id: string): OAuthProviderConfig | undefined {
-  return signInDescriptor(id)?.availability() === 'available'
-    ? instantiateSignIn(signInRow(id))
-    : undefined;
+  return signInDescriptor(id)?.availability() === 'available' ? instantiateSignIn(id) : undefined;
 }
 
 export function getEnabledProviders(): OAuthProviderConfig[] {
   return Object.entries(SIGN_IN_PROVIDERS)
     .filter(([, descriptor]) => descriptor.availability() === 'available')
-    .map(([id]) => instantiateSignIn(signInRow(id)));
+    .map(([id]) => instantiateSignIn(id));
 }
 
 export function hasSignInProvider(): boolean {

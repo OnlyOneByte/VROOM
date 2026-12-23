@@ -31,19 +31,22 @@ export class UnreadableCredentialsError extends Error {
 
 export class UnsupportedProviderError extends ValidationError {}
 
-export function readStoredCredentials(row: ProviderRow): StoredCredentials {
+export function decodeStoredCredentials(row: ProviderRow): unknown {
   let plaintext: string;
   try {
     plaintext = decrypt(row.credentials, secretContextOf(row));
   } catch (error) {
     throw new UnreadableCredentialsError(error instanceof Error ? error.message : undefined);
   }
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(plaintext);
+    return JSON.parse(plaintext);
   } catch {
     throw new UnreadableCredentialsError();
   }
+}
+
+export function readStoredCredentials(row: ProviderRow): StoredCredentials {
+  const parsed = decodeStoredCredentials(row);
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new UnreadableCredentialsError();
   }

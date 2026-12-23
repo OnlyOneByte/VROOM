@@ -1,4 +1,4 @@
-import { instantiateSignIn, SIGN_IN_PROVIDERS } from '../auth/providers/registry';
+import { SIGN_IN_REGISTRY } from '../auth/providers/registry';
 import { IMPORT_PROVIDERS } from '../expenses/import-mapping-presets';
 import {
   type AnyProviderDescriptor,
@@ -52,10 +52,7 @@ export const PROVIDER_REGISTRIES: Record<Capability, KindRegistry> = {
     userRows: STORAGE_PROVIDERS,
     ...probed((row) => getStorageProviderRegistry().createProviderInstance(row), probeStorage),
   },
-  auth: {
-    descriptors: SIGN_IN_PROVIDERS,
-    instantiate: instantiateSignIn,
-  },
+  auth: SIGN_IN_REGISTRY,
   'ai.llm': {
     descriptors: LLM_PROVIDERS,
     userRows: LLM_PROVIDERS,

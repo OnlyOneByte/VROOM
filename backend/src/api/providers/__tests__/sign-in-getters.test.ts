@@ -52,9 +52,18 @@ afterAll(async () => {
   delete table[NAMED_ID];
   Object.assign(auth, saved.google);
   Object.assign(githubApp, saved.github);
+  Object.assign(auth.oidc, { issuer: '', clientId: '', clientSecret: '' });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new Error('teardown is offline');
+  }) as unknown as typeof fetch;
+  try {
+    await discoverOidc();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
   Object.assign(auth.oidc, saved.oidc);
   issuer.stop();
-  await discoverOidc();
 });
 
 function directlyCreated(id: string) {
@@ -95,16 +104,35 @@ describe('every sign-in kind still signs in through the shared instantiation', (
     }
   });
 
-  test('the getters go through the shared validate-then-create path', () => {
+  test('every getter dispatches through the registered auth instantiate hook', () => {
+    const hook = spyOn(PROVIDER_REGISTRIES.auth, 'instantiate');
+    try {
+      getProvider('google');
+      getEnabledProvider('github');
+      const listed = getEnabledProviders();
+      const dispatched = hook.mock.calls.map(([row]) => row.providerType);
+      expect(dispatched.slice(0, 2)).toEqual(['google', 'github']);
+      expect(hook).toHaveBeenCalledTimes(2 + listed.length);
+      expect(hook.mock.results.slice(2).map((call) => call.value)).toEqual(listed);
+      expect(listed).toEqual(expect.arrayContaining(SIGN_IN_KINDS.map(directlyCreated)));
+    } finally {
+      hook.mockRestore();
+    }
+  });
+
+  test('the registered hook validates the config before create', () => {
     const descriptor = table.google;
     if (!descriptor) throw new Error('no google sign-in');
     const validate = spyOn(descriptor.config.schema, 'safeParse');
+    const hook = spyOn(PROVIDER_REGISTRIES.auth, 'instantiate');
     try {
       getProvider('google');
       getEnabledProvider('google');
+      expect(hook).toHaveBeenCalledTimes(2);
       expect(validate).toHaveBeenCalledTimes(2);
     } finally {
       validate.mockRestore();
+      hook.mockRestore();
     }
   });
 

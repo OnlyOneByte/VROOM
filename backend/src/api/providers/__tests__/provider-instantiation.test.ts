@@ -18,7 +18,7 @@ import { encrypt } from '../../../utils/encryption';
 import * as outboundUrl from '../../../utils/outbound-url';
 import { EndpointNotAllowedError, outboundResolver } from '../../../utils/outbound-url';
 import { googleAuthProvider } from '../../auth/providers/google';
-import { getProvider, instantiateSignIn, SIGN_IN_PROVIDERS } from '../../auth/providers/registry';
+import { getProvider, SIGN_IN_PROVIDERS, SIGN_IN_REGISTRY } from '../../auth/providers/registry';
 import type { Capability } from '../descriptor';
 import { NominatimGeoProvider } from '../domains/geo/nominatim';
 import { GEO_PROVIDERS, getGeoProvider } from '../domains/geo/registry';
@@ -577,12 +577,12 @@ describe('the auth kind instantiates through the shared path', () => {
   });
 
   test('the auth kind registers the shared sign-in instantiation', () => {
-    expect(PROVIDER_REGISTRIES.auth.instantiate).toBe(instantiateSignIn);
+    expect(PROVIDER_REGISTRIES.auth).toBe(SIGN_IN_REGISTRY);
   });
 
   test('a valid sign-in row is created through the shared factory call', () => {
     const { create } = withSignIn({});
-    expect(instantiateSignIn(signInRow(TEST_ID))).toBe(googleAuthProvider);
+    expect(SIGN_IN_REGISTRY.instantiate(signInRow(TEST_ID))).toBe(googleAuthProvider);
     expect(create).toHaveBeenCalledTimes(1);
   });
 
@@ -591,7 +591,7 @@ describe('the auth kind instantiates through the shared path', () => {
     const { create } = withSignIn({
       config: { schema: z.strictObject({ issuer: z.string({ message }) }), fields: [] },
     });
-    expect(() => instantiateSignIn(signInRow(TEST_ID))).toThrow(message);
+    expect(() => SIGN_IN_REGISTRY.instantiate(signInRow(TEST_ID))).toThrow(message);
     expect(create).not.toHaveBeenCalled();
   });
 
@@ -599,7 +599,9 @@ describe('the auth kind instantiates through the shared path', () => {
     const decrypt = spyOn(encryption, 'decrypt');
     const { create } = withSignIn({ scope: 'user', secrets: [{ key: 'k', label: 'K' }] });
     try {
-      expect(() => instantiateSignIn(signInRow(TEST_ID))).toThrow(UnsupportedProviderError);
+      expect(() => SIGN_IN_REGISTRY.instantiate(signInRow(TEST_ID))).toThrow(
+        UnsupportedProviderError
+      );
       expect(create).not.toHaveBeenCalled();
       expect(decrypt).not.toHaveBeenCalled();
     } finally {
@@ -608,8 +610,12 @@ describe('the auth kind instantiates through the shared path', () => {
   });
 
   test('an unknown or inherited id is refused as unsupported', () => {
-    expect(() => instantiateSignIn(signInRow('not-a-sign-in'))).toThrow(UnsupportedProviderError);
-    expect(() => instantiateSignIn(signInRow('toString'))).toThrow(UnsupportedProviderError);
+    expect(() => SIGN_IN_REGISTRY.instantiate(signInRow('not-a-sign-in'))).toThrow(
+      UnsupportedProviderError
+    );
+    expect(() => SIGN_IN_REGISTRY.instantiate(signInRow('toString'))).toThrow(
+      UnsupportedProviderError
+    );
   });
 });
 
