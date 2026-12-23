@@ -46,7 +46,7 @@
 		"/trips": 131,
 		"/vehicles": 134,
 		"/vehicles/new": 179,
-		"/vehicles/[id]": 170,
+		"/vehicles/[id]": 171,
 		"/vehicles/[id]/edit": 179,
 		"/vehicles/[id]/odometer/new": 148,
 		"/vehicles/[id]/odometer/[entryId]/edit": 164,
