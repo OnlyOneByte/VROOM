@@ -841,9 +841,64 @@ jobs:
           echo "frontend container status: $status"
           exit 1
 
-      - name: Check the backend image starts its runtime
+      - name: Check the backend image boots until healthy
         if: matrix.image == 'backend'
-        run: docker run --rm vroom-backend:check bun -e "process.exit(0)"
+        env:
+          REF: vroom-backend:check
+        run: |
+          wait_for_health() {
+            for _ in $(seq 1 60); do
+              state=$(docker inspect -f '{{.State.Status}}/{{.State.Health.Status}}' "$1")
+              [ "$state" = running/starting ] || break
+              sleep 2
+            done
+            echo "$state"
+          }
+          docker run -d --name backend-check --health-interval 2s -v /app/data \
+            -e NODE_ENV=production -e PROVIDER_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            -e GOOGLE_CLIENT_ID=ci-image-check -e GOOGLE_CLIENT_SECRET=ci-image-check \
+            -p 127.0.0.1:3001:3001 "$REF"
+          state=$(wait_for_health backend-check)
+          if [ "$state" != running/healthy ]; then
+            docker logs backend-check
+            echo "::error::The backend container never passed its healthcheck: $state"
+            exit 1
+          fi
+          health=$(mktemp)
+          code=$(curl -sS -o "$health" -w '%{http_code}' http://127.0.0.1:3001/health || true)
+          if [ "$code" != 200 ] || ! jq -e '.status == "ok"' "$health" > /dev/null; then
+            docker logs backend-check
+            echo "::error::/health must answer 200 with status ok, got $code: $(cat "$health")"
+            exit 1
+          fi
+          docker rm -fv backend-check
+          docker run -d --name backend-down --entrypoint sleep \
+            --health-interval 2s --health-start-period 1s --health-retries 1 "$REF" 300
+          state=$(wait_for_health backend-down)
+          docker rm -f backend-down
+          if [ "$state" != running/unhealthy ]; then
+            echo "::error::The healthcheck reports $state with no backend running, so it cannot catch a dead one"
+            exit 1
+          fi
+
+      - name: Check the boot check catches the old bun run -e healthcheck
+        if: matrix.image == 'backend'
+        run: |
+          probe=$(docker inspect -f '{{index .Config.Healthcheck.Test 3}}' vroom-backend:check)
+          docker run -d --name backend-old-probe --entrypoint sleep \
+            --health-cmd "bun run -e \"$probe\"" \
+            --health-interval 2s --health-start-period 1s --health-retries 1 vroom-backend:check 300
+          for _ in $(seq 1 60); do
+            state=$(docker inspect -f '{{.State.Status}}/{{.State.Health.Status}}' backend-old-probe)
+            [ "$state" = running/starting ] || break
+            sleep 2
+          done
+          docker rm -f backend-old-probe
+          if [ "$state" != running/healthy ]; then
+            echo "::error::The old bun run -e probe reported $state with no backend, so this no longer proves the boot check's no-backend leg catches it"
+            exit 1
+          fi
+          echo "The old bun run -e probe reports running/healthy with no backend running; the boot check's no-backend leg rejects that"
 
       - name: List fixable high and critical findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -929,6 +984,46 @@ jobs:
           RUNTIME: ${{ matrix.image == 'backend' && 'bun' || 'node' }}
           ARCH: ${{ matrix.arch == 'amd64' && 'x64' || 'arm64' }}
         run: docker run --rm "$REF" "$RUNTIME" -e "if (process.arch !== '$ARCH') process.exit(1)"
+
+      - name: Check the backend image boots until healthy
+        if: matrix.image == 'backend'
+        env:
+          REF: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+        run: |
+          wait_for_health() {
+            for _ in $(seq 1 60); do
+              state=$(docker inspect -f '{{.State.Status}}/{{.State.Health.Status}}' "$1")
+              [ "$state" = running/starting ] || break
+              sleep 2
+            done
+            echo "$state"
+          }
+          docker run -d --name backend-check --health-interval 2s -v /app/data \
+            -e NODE_ENV=production -e PROVIDER_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            -e GOOGLE_CLIENT_ID=ci-image-check -e GOOGLE_CLIENT_SECRET=ci-image-check \
+            -p 127.0.0.1:3001:3001 "$REF"
+          state=$(wait_for_health backend-check)
+          if [ "$state" != running/healthy ]; then
+            docker logs backend-check
+            echo "::error::The backend container never passed its healthcheck: $state"
+            exit 1
+          fi
+          health=$(mktemp)
+          code=$(curl -sS -o "$health" -w '%{http_code}' http://127.0.0.1:3001/health || true)
+          if [ "$code" != 200 ] || ! jq -e '.status == "ok"' "$health" > /dev/null; then
+            docker logs backend-check
+            echo "::error::/health must answer 200 with status ok, got $code: $(cat "$health")"
+            exit 1
+          fi
+          docker rm -fv backend-check
+          docker run -d --name backend-down --entrypoint sleep \
+            --health-interval 2s --health-start-period 1s --health-retries 1 "$REF" 300
+          state=$(wait_for_health backend-down)
+          docker rm -f backend-down
+          if [ "$state" != running/unhealthy ]; then
+            echo "::error::The healthcheck reports $state with no backend running, so it cannot catch a dead one"
+            exit 1
+          fi
 
       # Pinned by commit, not tag: this action's tags were once rewritten in a supply-chain attack.
       - name: Scan the image
