@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { VehicleFinancing } from '#lib/types/index.ts';
 import {
+	calculateAmortizationSchedule,
 	calculateExtraPaymentImpact,
 	calculateMinimumPayment,
+	calculateNextPaymentDate,
+	calculatePayoffDate,
 	paymentPlanningAvailable
 } from '#lib/utils/financing-calculations.ts';
 import { canSave, computePlannerState } from '#lib/utils/payment-planner.ts';
@@ -16,15 +19,42 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 import NextPaymentCard from '../NextPaymentCard.svelte';
 import PaymentPlannerDialog from '../PaymentPlannerDialog.svelte';
 
-const NON_MONTHLY: VehicleFinancing['paymentFrequency'][] = ['weekly', 'bi-weekly', 'custom'];
+const DAY = 86_400_000;
+const UNAVAILABLE = 'The payment planner works for monthly, bi-weekly and weekly loans.';
 
-function biWeeklyLoan(paymentAmount: number): VehicleFinancing {
+const CADENCES = [
+	{
+		frequency: 'bi-weekly',
+		label: 'Bi-weekly',
+		periodsPerYear: 26,
+		periodDays: 14,
+		minimum: 222.81,
+		paymentsAtMinimum: 131,
+		monthsSavedBy50: 12,
+		suffix: '/2 wks'
+	},
+	{
+		frequency: 'weekly',
+		label: 'Weekly',
+		periodsPerYear: 52,
+		periodDays: 7,
+		minimum: 111.35,
+		paymentsAtMinimum: 261,
+		monthsSavedBy50: 21,
+		suffix: '/wk'
+	}
+] as const;
+
+function cadenceLoan(
+	frequency: VehicleFinancing['paymentFrequency'],
+	paymentAmount: number
+): VehicleFinancing {
 	return makeLoan({
 		originalAmount: 25_000,
 		computedBalance: 25_000,
 		apr: 6,
 		termMonths: 60,
-		paymentFrequency: 'bi-weekly',
+		paymentFrequency: frequency,
 		paymentAmount
 	});
 }
@@ -49,93 +79,142 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-describe('planner calculations are monthly-only', () => {
-	test('a monthly loan keeps its minimum payment and extra-payment impact', () => {
+describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency', cadence => {
+	test('can use the payment planner', () => {
+		expect(paymentPlanningAvailable(cadenceLoan(cadence.frequency, 300))).toBe(true);
+	});
+
+	test('charges the APR split over its payments per year as the period rate', () => {
+		const [first] = calculateAmortizationSchedule(cadenceLoan(cadence.frequency, 300));
+		expect(first?.interestAmount).toBeCloseTo((25_000 * 0.06) / cadence.periodsPerYear, 6);
+	});
+
+	test('has the annuity minimum over the payments in its 60-month term', () => {
+		expect(calculateMinimumPayment(cadenceLoan(cadence.frequency, 300))).toBe(cadence.minimum);
+	});
+
+	test('at its minimum pays off on the due date of its last payment at the period rate', () => {
+		const financing = cadenceLoan(cadence.frequency, cadence.minimum);
+		const nextDue = calculateNextPaymentDate(financing);
+		const payoff = calculatePayoffDate(financing);
+		expect(Math.round((payoff.getTime() - nextDue.getTime()) / DAY)).toBe(
+			(cadence.paymentsAtMinimum - 1) * cadence.periodDays
+		);
+	});
+
+	test('reports the time a bigger payment saves in months', () => {
+		const impact = calculateExtraPaymentImpact(cadenceLoan(cadence.frequency, cadence.minimum), 50);
+		expect(impact.monthsSaved).toBe(cadence.monthsSavedBy50);
+		expect(impact.interestSaved).toBeGreaterThan(0);
+	});
+
+	test('refuses a payment below its minimum and accepts one above it', () => {
+		const financing = cadenceLoan(cadence.frequency, 300);
+		expect(computePlannerState(financing, cadence.minimum - 1, cadence.minimum, 300).state).toBe(
+			'below-minimum'
+		);
+		expect(computePlannerState(financing, 300, cadence.minimum, 300).state).toBe('normal');
+		expect(canSave(cadence.minimum - 1, cadence.minimum, 300, false)).toBe(false);
+	});
+
+	test('the dialog plans the payment in its cadence and saves it', async () => {
+		const onSaved = mountDialog(cadenceLoan(cadence.frequency, 300));
+		expect(await screen.findByRole('heading', { name: 'Payment planner' })).toBeTruthy();
+		expect(
+			screen.getByText(
+				`Adjust your ${cadence.label.toLowerCase()} payment and see the impact on your loan.`
+			)
+		).toBeTruthy();
+		expect(screen.getByText(/Min: \$/).textContent).toContain(`$${cadence.minimum}`);
+		const input = screen.getByLabelText(`${cadence.label} payment ($)`) as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: '350' } });
+		await waitFor(() =>
+			expect(
+				screen.getByText(
+					new RegExp(
+						`^Paying \\$350\\.00${cadence.suffix}.* than your current \\$300\\.00${cadence.suffix}\\.$`
+					)
+				)
+			).toBeTruthy()
+		);
+		expect(screen.getByText('Time saved')).toBeTruthy();
+		expect(screen.getByText('Interest saved')).toBeTruthy();
+		await fireEvent.click(saveButton());
+		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(350));
+	});
+
+	test('the dialog refuses a payment below the minimum', async () => {
+		mountDialog(cadenceLoan(cadence.frequency, 300));
+		const input = (await screen.findByLabelText(
+			`${cadence.label} payment ($)`
+		)) as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: '50' } });
+		await waitFor(() => expect(screen.getByText(/^Minimum payment is/)).toBeTruthy());
+		expect(saveButton().disabled).toBe(true);
+	});
+
+	test('the next payment card offers the planner and shows the minimum', async () => {
+		const onChangePayment = vi.fn();
+		render(NextPaymentCard, {
+			props: { financing: cadenceLoan(cadence.frequency, 300), onChangePayment }
+		});
+		expect(screen.getByText('Paying extra?')).toBeTruthy();
+		expect(screen.getByText(`Min: $${cadence.minimum}`)).toBeTruthy();
+		expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Payment planner' }));
+		expect(onChangePayment).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('a monthly loan keeps its planner', () => {
+	test('with its monthly minimum and extra-payment impact', () => {
 		const monthly = makeLoan({ paymentFrequency: 'monthly' });
 		expect(paymentPlanningAvailable(monthly)).toBe(true);
 		expect(calculateMinimumPayment(monthly)).toBe(386.66);
 		expect(calculateExtraPaymentImpact(monthly, 100).monthsSaved).toBeGreaterThan(0);
 	});
-
-	test.each(NON_MONTHLY)('a %s loan has no minimum payment and no extra-payment impact', freq => {
-		const financing = makeLoan({ paymentFrequency: freq, paymentAmount: 200 });
-		expect(paymentPlanningAvailable(financing)).toBe(false);
-		expect(calculateMinimumPayment(financing)).toBeNull();
-		const impact = calculateExtraPaymentImpact(financing, 100);
-		expect(impact.monthsSaved).toBe(0);
-		expect(impact.interestSaved).toBe(0);
-	});
-
-	test.each(NON_MONTHLY)('the planner state for a %s loan is monthly-only', freq => {
-		const financing = makeLoan({ paymentFrequency: freq, paymentAmount: 200 });
-		expect(computePlannerState(financing, 50, 0, 200).state).toBe('monthly-only');
-	});
 });
 
-describe('a $25,000, 6% APR, 60-month bi-weekly loan', () => {
-	test('a $240 payment is not refused as below the minimum', () => {
-		const financing = biWeeklyLoan(240);
-		const minimum = calculateMinimumPayment(financing) ?? 0;
-		expect(computePlannerState(financing, 240, minimum, 250).state).not.toBe('below-minimum');
-		expect(canSave(240, minimum, 250, false)).toBe(true);
+describe('a custom-frequency loan', () => {
+	const custom = () => cadenceLoan('custom', 240);
+
+	test('has no planner, minimum payment or extra-payment impact', () => {
+		expect(paymentPlanningAvailable(custom())).toBe(false);
+		expect(calculateMinimumPayment(custom())).toBeNull();
+		const impact = calculateExtraPaymentImpact(custom(), 100);
+		expect(impact.monthsSaved).toBe(0);
+		expect(impact.interestSaved).toBe(0);
+		expect(computePlannerState(custom(), 50, 0, 240).state).toBe('unavailable');
 	});
 
-	test('the owner can save a $240 payment from the dialog', async () => {
-		const onSaved = mountDialog(biWeeklyLoan(250));
-		const input = (await screen.findByLabelText('Bi-weekly payment ($)')) as HTMLInputElement;
-		await fireEvent.input(input, { target: { value: '240' } });
-		expect(saveButton().disabled).toBe(false);
-		await fireEvent.click(saveButton());
-		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(240));
-	});
-
-	test('the owner can lower a saved $240 payment to $220', async () => {
-		const onSaved = mountDialog(biWeeklyLoan(240));
-		const input = (await screen.findByLabelText('Bi-weekly payment ($)')) as HTMLInputElement;
-		await fireEvent.input(input, { target: { value: '220' } });
-		await fireEvent.click(saveButton());
-		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(220));
-		expect(screen.queryByText(/Minimum payment is/)).toBeNull();
-	});
-
-	test('the dialog explains the planner is monthly-only and shows no minimum or impact', async () => {
-		mountDialog(biWeeklyLoan(240));
+	test('the dialog explains which loans the planner works for and still saves a payment', async () => {
+		const onSaved = mountDialog(custom());
 		expect(await screen.findByRole('heading', { name: 'Change payment' })).toBeTruthy();
-		expect(
-			screen.getByText(
-				'The payment planner works for monthly loans only. Enter the payment your lender set.'
-			)
-		).toBeTruthy();
+		expect(screen.getByText(`${UNAVAILABLE} Enter the payment your lender set.`)).toBeTruthy();
 		expect(screen.getByText('Current: $240.00')).toBeTruthy();
 		expect(screen.queryByText(/Min:/)).toBeNull();
 		expect(screen.queryByText('Interest saved')).toBeNull();
+		const input = screen.getByLabelText('Custom payment ($)') as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: '220' } });
+		await fireEvent.click(saveButton());
+		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(220));
 	});
 
 	test('a zero payment cannot be saved', async () => {
-		mountDialog(biWeeklyLoan(240));
-		const input = (await screen.findByLabelText('Bi-weekly payment ($)')) as HTMLInputElement;
+		mountDialog(custom());
+		const input = (await screen.findByLabelText('Custom payment ($)')) as HTMLInputElement;
 		await fireEvent.input(input, { target: { value: '0' } });
 		expect(saveButton().disabled).toBe(true);
 	});
-});
 
-describe('next payment card for a non-monthly loan', () => {
-	test.each<VehicleFinancing['paymentFrequency']>(['weekly', 'bi-weekly'])(
-		'an owner of a %s loan gets a payment edit with the monthly-only explanation instead of the planner',
-		async freq => {
-			const onChangePayment = vi.fn();
-			render(NextPaymentCard, {
-				props: {
-					financing: makeLoan({ paymentFrequency: freq, paymentAmount: 240 }),
-					onChangePayment
-				}
-			});
-			expect(screen.queryByRole('button', { name: 'Payment planner' })).toBeNull();
-			expect(screen.queryByText('Paying extra?')).toBeNull();
-			expect(screen.getByText('The payment planner works for monthly loans only.')).toBeTruthy();
-			expect(screen.queryByText(/^Min:/)).toBeNull();
-			await fireEvent.click(screen.getByRole('button', { name: 'Change payment' }));
-			expect(onChangePayment).toHaveBeenCalledTimes(1);
-		}
-	);
+	test('the next payment card offers a payment edit with the explanation instead of the planner', async () => {
+		const onChangePayment = vi.fn();
+		render(NextPaymentCard, { props: { financing: custom(), onChangePayment } });
+		expect(screen.queryByRole('button', { name: 'Payment planner' })).toBeNull();
+		expect(screen.queryByText('Paying extra?')).toBeNull();
+		expect(screen.getByText(UNAVAILABLE)).toBeTruthy();
+		expect(screen.queryByText(/^Min:/)).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Change payment' }));
+		expect(onChangePayment).toHaveBeenCalledTimes(1);
+	});
 });

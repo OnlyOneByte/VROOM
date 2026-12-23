@@ -1,0 +1,148 @@
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import {
+	VEHICLE_CAMRY,
+	VEHICLE_CIVIC,
+	addSessionCookie,
+	fulfillData,
+	fulfillPage,
+	mockApi
+} from './support/mock-api';
+import { mockChartData } from './support/chart-fixtures';
+
+const FINANCING_ID = 'financing-cadence';
+
+const CADENCES = [
+	{
+		frequency: 'bi-weekly',
+		label: 'Bi-weekly',
+		saved: 240,
+		minimum: '$222.81',
+		typed: '300',
+		summary: /^Paying \$300\.00\/2 wks saves .* than your current \$240\.00\/2 wks\.$/
+	},
+	{
+		frequency: 'weekly',
+		label: 'Weekly',
+		saved: 120,
+		minimum: '$111.35',
+		typed: '150',
+		summary: /^Paying \$150\.00\/wk saves .* than your current \$120\.00\/wk\.$/
+	}
+] as const;
+
+function financedCamry(frequency: string, paymentAmount: number) {
+	return {
+		...VEHICLE_CAMRY,
+		financing: {
+			id: FINANCING_ID,
+			vehicleId: VEHICLE_CAMRY.id,
+			financingType: 'loan',
+			provider: 'Example Credit Union',
+			originalAmount: 25_000,
+			computedBalance: 25_000,
+			apr: 6,
+			termMonths: 60,
+			startDate: '2026-01-05T12:00:00.000Z',
+			paymentAmount,
+			paymentFrequency: frequency,
+			isActive: true,
+			createdAt: '2026-01-05T12:00:00.000Z',
+			updatedAt: '2026-01-05T12:00:00.000Z'
+		}
+	};
+}
+
+async function seed(page: Page, vehicle: ReturnType<typeof financedCamry>) {
+	await mockApi(page);
+	await mockChartData(page);
+	await page.route(
+		url => url.pathname === '/api/v1/vehicles',
+		route =>
+			route.request().method() === 'GET'
+				? fulfillData(route, [vehicle, VEHICLE_CIVIC])
+				: route.fallback()
+	);
+	await page.route(
+		url => url.pathname === `/api/v1/vehicles/${VEHICLE_CAMRY.id}`,
+		route => (route.request().method() === 'GET' ? fulfillData(route, vehicle) : route.fallback())
+	);
+	await page.route(
+		url => url.pathname === '/api/v1/expenses' && url.searchParams.get('category') === 'financial',
+		route => fulfillPage(route, [])
+	);
+	await page.route(
+		url => url.pathname === `/api/v1/financing/${FINANCING_ID}/payments`,
+		route => fulfillData(route, [])
+	);
+}
+
+async function capture(page: Page, testInfo: TestInfo, name: string) {
+	await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
+}
+
+test.use({ timezoneId: 'Pacific/Auckland', locale: 'en-US' });
+
+for (const theme of ['light', 'dark'] as const) {
+	for (const width of [375, 1280]) {
+		const label = `${theme}-${width}`;
+
+		test.describe(`Payment planner by loan cadence, ${theme} at ${width}px`, () => {
+			test.beforeEach(async ({ page, context }) => {
+				await page.setViewportSize({ width, height: width === 375 ? 812 : 900 });
+				await context.addInitScript(
+					mode => localStorage.setItem('vroom-theme-preference', mode),
+					theme
+				);
+				await addSessionCookie(context);
+			});
+
+			for (const cadence of CADENCES) {
+				test(`a ${cadence.frequency} loan plans its payment at its own period rate`, async ({
+					page
+				}, testInfo) => {
+					await seed(page, financedCamry(cadence.frequency, cadence.saved));
+					await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
+					const html = page.locator('html');
+					if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+					else await expect(html).not.toHaveClass(/\bdark\b/);
+
+					const next = page.getByRole('region', { name: 'Next payment' });
+					await expect(next.getByText('Paying extra?')).toBeVisible();
+					await expect(next.getByText(`Min: ${cadence.minimum}`)).toBeVisible();
+					await expect(next.getByText(/payment planner works for/)).toHaveCount(0);
+					await next.scrollIntoViewIfNeeded();
+					await capture(page, testInfo, `${cadence.frequency}-next-payment-card-${label}`);
+
+					await next.getByRole('button', { name: 'Payment planner' }).click();
+					const dialog = page.getByRole('dialog', { name: 'Payment planner' });
+					await expect(
+						dialog.getByText(
+							`Adjust your ${cadence.label.toLowerCase()} payment and see the impact on your loan.`
+						)
+					).toBeVisible();
+					const amount = dialog.getByLabel(new RegExp(`^${cadence.label} payment`));
+					await expect(amount).toHaveValue(`${cadence.saved}.00`);
+					await expect(dialog.getByText(new RegExp(`Min: \\${cadence.minimum}`))).toBeVisible();
+					await capture(page, testInfo, `${cadence.frequency}-planner-open-${label}`);
+
+					await amount.fill(cadence.typed);
+					await expect(dialog.getByText('Time saved')).toBeVisible();
+					await expect(dialog.getByText('Interest saved')).toBeVisible();
+					await expect(dialog.getByText(cadence.summary)).toBeVisible();
+					await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+					await capture(page, testInfo, `${cadence.frequency}-planner-impact-${label}`);
+
+					await amount.fill('50');
+					await expect(dialog.getByText(`Minimum payment is ${cadence.minimum}`)).toBeVisible();
+					await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+					await capture(page, testInfo, `${cadence.frequency}-planner-below-minimum-${label}`);
+
+					const overflow = await page.evaluate(
+						() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+					);
+					expect(overflow).toBeLessThanOrEqual(0);
+				});
+			}
+		});
+	}
+}

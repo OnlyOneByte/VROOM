@@ -14,7 +14,7 @@ import {
 	MS_PER_DAY,
 	type CivilDay
 } from './financing-days';
-import { loanPayment } from './loan-payments';
+import { loanPayment, periodsPerYear, termPayments } from './loan-payments';
 
 export interface AmortizationEntry {
 	paymentNumber: number;
@@ -38,11 +38,17 @@ const DEV = import.meta.env.DEV;
 const MONTHS_PER_YEAR = 12;
 
 export function paymentPlanningAvailable(financing: VehicleFinancing): boolean {
-	return financing.financingType === 'loan' && financing.paymentFrequency === 'monthly';
+	return financing.financingType === 'loan' && financing.paymentFrequency !== 'custom';
 }
 
-function monthlyRate(financing: VehicleFinancing): number {
-	return financing.apr && financing.apr > 0 ? financing.apr / 100 / MONTHS_PER_YEAR : 0;
+function periodRate(financing: VehicleFinancing): number {
+	return financing.apr && financing.apr > 0
+		? financing.apr / 100 / periodsPerYear(financing.paymentFrequency)
+		: 0;
+}
+
+function termPaymentCount(financing: VehicleFinancing): number {
+	return termPayments(financing.termMonths, financing.paymentFrequency);
 }
 
 function calculateAmortizationScheduleImpl(
@@ -80,8 +86,8 @@ function calculateAmortizationScheduleImpl(
 		}
 
 		const schedule: AmortizationEntry[] = [];
-		const rate = monthlyRate(financing);
-		const totalPayments = financing.termMonths;
+		const rate = periodRate(financing);
+		const totalPayments = termPaymentCount(financing);
 		let remainingBalance = financing.originalAmount;
 		const startDate = new Date(financing.startDate);
 
@@ -313,8 +319,8 @@ export function calculatePayoffDate(
 			if (last) return last;
 		}
 
-		const rate = monthlyRate(financing);
-		const maxPayments = financing.termMonths * 2;
+		const rate = periodRate(financing);
+		const maxPayments = termPaymentCount(financing) * 2;
 		let balance = remainingBalance(financing);
 		let paymentsRemaining = 0;
 
@@ -386,19 +392,22 @@ function calculateExtraPaymentImpactImpl(
 			};
 		}
 
-		const rate = monthlyRate(financing);
+		const rate = periodRate(financing);
 		const newPaymentAmount = financing.paymentAmount + extraPaymentAmount;
 		if (financing.interestMethod === 'daily_simple' && rate > 0) {
 			const daily = dailyExtraPaymentImpact(financing, newPaymentAmount, nextPayment, currency);
 			if (daily) return { extraPaymentAmount, ...daily, totalSavings: daily.interestSaved };
 		}
 		const balance = remainingBalance(financing);
-		const maxPeriods = financing.termMonths * 2;
+		const maxPeriods = termPaymentCount(financing) * 2;
 
 		const original = simulateAmortization(balance, rate, financing.paymentAmount, maxPeriods);
 		const accelerated = simulateAmortization(balance, rate, newPaymentAmount, maxPeriods);
 
-		const monthsSaved = Math.max(0, original.periods - accelerated.periods);
+		const periodsSaved = Math.max(0, original.periods - accelerated.periods);
+		const monthsSaved = Math.round(
+			(periodsSaved * MONTHS_PER_YEAR) / periodsPerYear(financing.paymentFrequency)
+		);
 		const interestSaved = Math.max(0, original.totalInterest - accelerated.totalInterest);
 		const newPayoffDate = dueDateOfLastRemainingPayment(
 			financing,
@@ -497,6 +506,7 @@ export function calculateMinimumPayment(
 		principal: financing.originalAmount,
 		apr: financing.apr,
 		termMonths: financing.termMonths,
+		paymentFrequency: financing.paymentFrequency,
 		interestMethod: financing.interestMethod,
 		startDate: financing.startDate,
 		firstPaymentDate: financing.firstPaymentDate,

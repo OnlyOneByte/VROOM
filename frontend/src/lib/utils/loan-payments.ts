@@ -1,44 +1,85 @@
 import { fromMinor, toMinor } from './formatters';
 import { civilDay, dayNumber, monthsAfter, DAYS_PER_YEAR, type CivilDay } from './financing-days';
-import type { InterestMethod } from '#lib/types/index.ts';
+import type { InterestMethod, VehicleFinancing } from '#lib/types/index.ts';
 
 const PAYMENT_SEARCH_STEPS = 100;
 const ROUNDING_TOLERANCE = 1e-6;
+const MONTHS_PER_YEAR = 12;
+
+type PaymentFrequency = VehicleFinancing['paymentFrequency'];
+
+const PERIODS_PER_YEAR: Record<PaymentFrequency, number> = {
+	monthly: MONTHS_PER_YEAR,
+	'bi-weekly': 26,
+	weekly: 52,
+	custom: MONTHS_PER_YEAR
+};
+
+const PERIOD_DAYS: Partial<Record<PaymentFrequency, number>> = {
+	'bi-weekly': 14,
+	weekly: 7
+};
+
+export function periodsPerYear(frequency: PaymentFrequency | undefined): number {
+	return PERIODS_PER_YEAR[frequency ?? 'monthly'] ?? MONTHS_PER_YEAR;
+}
+
+export function termPayments(termMonths: number, frequency: PaymentFrequency | undefined): number {
+	return Math.max(1, Math.round((termMonths * periodsPerYear(frequency)) / MONTHS_PER_YEAR));
+}
 
 export interface LoanPaymentTerms {
 	principal: number;
 	apr: number;
 	termMonths: number;
+	paymentFrequency?: PaymentFrequency;
 	interestMethod?: InterestMethod;
 	startDate?: string;
 	firstPaymentDate?: string | null;
 	currency?: string;
 }
 
+function dueDayNumbers(
+	firstPaymentDate: CivilDay,
+	count: number,
+	frequency: PaymentFrequency | undefined
+): number[] {
+	const stepDays = frequency ? PERIOD_DAYS[frequency] : undefined;
+	const first = dayNumber(firstPaymentDate);
+	return Array.from({ length: count }, (_, k) =>
+		stepDays ? first + k * stepDays : monthsAfter(firstPaymentDate, k)
+	);
+}
+
 export function loanPayment(terms: LoanPaymentTerms): number {
 	const start = terms.startDate ? civilDay(terms.startDate) : null;
 	const firstDue = terms.firstPaymentDate ? civilDay(terms.firstPaymentDate) : null;
+	const payments = termPayments(terms.termMonths, terms.paymentFrequency);
 	if (terms.interestMethod === 'daily_simple' && start !== null && firstDue !== null) {
-		const exact = dailySimplePayment(terms.principal, terms.apr, terms.termMonths, start, firstDue);
+		const dueDays = dueDayNumbers(firstDue, payments, terms.paymentFrequency);
+		const exact = dailySimplePayment(terms.principal, terms.apr, start, dueDays);
 		return fromMinor(
 			Math.ceil(exact * toMinor(1, terms.currency) - ROUNDING_TOLERANCE),
 			terms.currency
 		);
 	}
-	const payment = annuityPayment(terms.principal, terms.apr, terms.termMonths);
+	const payment = annuityPayment(
+		terms.principal,
+		terms.apr,
+		payments,
+		periodsPerYear(terms.paymentFrequency)
+	);
 	return fromMinor(toMinor(payment, terms.currency), terms.currency);
 }
 
 export function dailySimplePayment(
 	principal: number,
 	apr: number,
-	termMonths: number,
 	startDate: CivilDay,
-	firstPaymentDate: CivilDay
+	dueDays: readonly number[]
 ): number {
 	const dailyRate = apr / 100 / DAYS_PER_YEAR;
 	const start = dayNumber(startDate);
-	const dueDays = Array.from({ length: termMonths }, (_, k) => monthsAfter(firstPaymentDate, k));
 	const balanceAfter = (payment: number) => {
 		let owed = principal;
 		let unpaid = 0;
@@ -61,9 +102,14 @@ export function dailySimplePayment(
 	return high;
 }
 
-export function annuityPayment(principal: number, apr: number, termMonths: number): number {
-	const monthlyRate = apr / 100 / 12;
-	if (monthlyRate === 0) return principal / termMonths;
-	const factor = Math.pow(1 + monthlyRate, termMonths);
-	return (principal * (monthlyRate * factor)) / (factor - 1);
+export function annuityPayment(
+	principal: number,
+	apr: number,
+	payments: number,
+	paymentsPerYear = MONTHS_PER_YEAR
+): number {
+	const periodRate = apr / 100 / paymentsPerYear;
+	if (periodRate === 0) return principal / payments;
+	const factor = Math.pow(1 + periodRate, payments);
+	return (principal * (periodRate * factor)) / (factor - 1);
 }

@@ -25,7 +25,7 @@
 		computePlannerState,
 		canSave as canSaveCheck,
 		buildSummary,
-		MONTHLY_ONLY_MESSAGE,
+		PLANNER_UNAVAILABLE_MESSAGE,
 		type PlannerState
 	} from '#lib/utils/payment-planner.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -155,9 +155,9 @@
 			</Dialog.Title>
 			<Dialog.Description>
 				{#if planning}
-					Adjust your monthly payment and see the impact on your loan.
+					Adjust your {periodName.toLowerCase()} payment and see the impact on your loan.
 				{:else}
-					{MONTHLY_ONLY_MESSAGE} Enter the payment your lender set.
+					{PLANNER_UNAVAILABLE_MESSAGE} Enter the payment your lender set.
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
@@ -259,7 +259,15 @@
 				{@const impact = plannerState.primaryImpact}
 				{@const delta = plannerState.state === 'with-delta' ? plannerState.secondaryDelta : null}
 				<div class="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
-					{buildSummary(debouncedInput, savedAmount, minimumPayment ?? 0, impact, delta, currency)}
+					{buildSummary(
+						debouncedInput,
+						savedAmount,
+						minimumPayment ?? 0,
+						impact,
+						delta,
+						currency,
+						financing.paymentFrequency
+					)}
 				</div>
 			{/if}
 
