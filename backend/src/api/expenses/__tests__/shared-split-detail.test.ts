@@ -104,3 +104,24 @@ describe('split expense details for someone a car is shared with', () => {
     expect(body.data.splitMethod).toBe('absolute');
   });
 });
+
+describe('split group read by someone every car in it is shared with', () => {
+  type SplitDetail = {
+    groupTotal: number;
+    splitMethod: string;
+    siblings: { vehicleId: string; expenseAmount: number }[];
+  };
+
+  test('shows the whole split in the owner’s currency', async () => {
+    expect((await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' })).status).toBe(200);
+    await viewer.acceptShare(other, 'viewer');
+    const { status, body } = await viewerGet<SplitDetail>(`/api/v1/expenses/split/${groupId}`);
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(body.data.groupTotal).toBe(300);
+    expect(body.data.splitMethod).toBe('absolute');
+    const amounts = Object.fromEntries(
+      body.data.siblings.map((leg) => [leg.vehicleId, leg.expenseAmount])
+    );
+    expect(amounts).toEqual({ [shared]: 40, [other]: 260 });
+  });
+});
