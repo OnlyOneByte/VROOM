@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import LoadErrorCard from '../LoadErrorCard.svelte';
+import { CHUNK_RELOAD_HINT } from '#lib/utils/lazy-chunk.svelte.ts';
 
 function mount(onRetry: () => unknown) {
 	return render(LoadErrorCard, {
@@ -28,6 +29,23 @@ describe('LoadErrorCard', () => {
 		expect(alert).toHaveTextContent("Couldn't load analytics");
 		expect(alert).toHaveTextContent('Server unavailable.');
 		expect(screen.getByRole('button', { name: 'Retry' })).toHaveClass('h-10');
+	});
+
+	test('offers Reload page, described by the hint, only once the message is the chunk reload hint', async () => {
+		const view = mount(() => {});
+		expect(screen.queryByRole('button', { name: 'Reload page' })).toBeNull();
+
+		await view.rerender({ message: CHUNK_RELOAD_HINT });
+
+		const buttons = screen.getAllByRole('button');
+		expect(buttons.map(button => button.textContent?.trim())).toEqual(['Retry', 'Reload page']);
+		expect(screen.getByRole('button', { name: 'Reload page' })).toHaveAccessibleDescription(
+			CHUNK_RELOAD_HINT
+		);
+		expect(screen.getByRole('button', { name: 'Reload page' })).toHaveClass('h-10');
+
+		await view.rerender({ message: 'Server unavailable.' });
+		expect(screen.queryByRole('button', { name: 'Reload page' })).toBeNull();
 	});
 
 	test('Retry stays focusable while it runs and ignores a second press', async () => {

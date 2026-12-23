@@ -37,6 +37,7 @@
 	"common_close": "Cerrar",
 	"common_retry": "Reintentar",
 	"common_retrying": "Reintentando…",
+	"common_reload_page": "Recargar la página",
 	"common_cancel": "Cancelar",
 	"common_delete": "Eliminar",
 	"sync_reconnected": "Conectado de nuevo a VROOM",

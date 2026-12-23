@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 
 const { handleErrorWithNotification, logLoadFailure } = vi.hoisted(() => ({
 	handleErrorWithNotification: vi.fn(),
@@ -7,12 +8,17 @@ const { handleErrorWithNotification, logLoadFailure } = vi.hoisted(() => ({
 vi.mock('#lib/utils/error-handling.ts', () => ({ handleErrorWithNotification, logLoadFailure }));
 
 const { CHUNK_RELOAD_HINT, lazyChunk } = await import('../lazy-chunk.svelte.ts');
+const LoadErrorCard = (await import('#lib/components/common/LoadErrorCard.svelte')).default;
 
 const missing = () => Promise.reject(new TypeError('Failed to fetch dynamically imported module'));
 
 beforeEach(() => {
 	handleErrorWithNotification.mockReset();
 	logLoadFailure.mockReset();
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
 });
 
 describe('lazyChunk', () => {
@@ -84,5 +90,36 @@ describe('lazyChunk', () => {
 		const working = lazyChunk(() => Promise.resolve({ default: 'dialog' }), "Couldn't open it");
 		working.open(opened);
 		await vi.waitFor(() => expect(opened).toHaveBeenCalledWith({ default: 'dialog' }));
+	});
+	test('once retries keep failing, the card offers a Reload page button that reloads', async () => {
+		const reload = vi.fn();
+		vi.stubGlobal('location', { ...window.location, reload });
+		const load = vi.fn(missing);
+		const chunk = lazyChunk(load, "Couldn't load the card");
+		await expect(chunk.promise).rejects.toThrow();
+		const view = render(LoadErrorCard, {
+			title: "Couldn't load the card",
+			message: chunk.message,
+			onRetry: async () => {
+				await chunk.retry();
+				await view.rerender({ message: chunk.message });
+			}
+		});
+		expect(screen.queryByRole('button', { name: 'Reload page' })).toBeNull();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+		const reloadPage = await screen.findByRole('button', { name: 'Reload page' });
+		expect(reloadPage).toHaveAccessibleDescription(
+			'Still not loading. Reload the page to get the latest version.'
+		);
+		expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+		expect(load).toHaveBeenCalledTimes(3);
+		expect(reload).not.toHaveBeenCalled();
+
+		await fireEvent.click(reloadPage);
+
+		expect(reload).toHaveBeenCalledTimes(1);
 	});
 });
