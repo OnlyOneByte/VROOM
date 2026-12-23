@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { appContext } from '../../../app-context';
 import {
   createTestApp,
   type DataEnvelope,
@@ -12,6 +13,8 @@ import {
   seedCar,
   seedMembers,
 } from '../../../test-helpers/members';
+import type { SettlementEntry } from '../ledger';
+import { computeBalances } from '../split';
 
 let ctx: TestApp;
 let m: Members;
@@ -182,5 +185,30 @@ describe('split rules and balances', () => {
   test('balances need permission to see costs', async () => {
     await overrideOn(ctx, CAR, m.editor, 'vehicle.expense.read', 'deny');
     expect((await m.editor.request('GET', `${base}/balances${PERIOD}`)).status).toBe(403);
+  });
+
+  test('recorded payments between drivers count against their balances', async () => {
+    const period = { from: Date.parse('2024-03-01'), to: Date.parse('2024-03-31T23:59:59Z') };
+    const paid = (amount: number): SettlementEntry => ({
+      id: `sp-pay-${amount}`,
+      fromDriverId: editor,
+      toDriverId: owner,
+      amount,
+      date: new Date('2024-03-20'),
+      note: null,
+      createdAt: new Date('2024-03-20'),
+    });
+    const run = (settlements: SettlementEntry[]) =>
+      computeBalances(appContext().asyncDb, CAR, { period, hideFinancials: false, settlements });
+
+    const part = await run([paid(500)]);
+    expect([part.balances.get(owner), part.balances.get(editor)]).toEqual([-1500, 1500]);
+    expect(part.transfers).toEqual([{ from: editor, to: owner, amount: 1500 }]);
+
+    const full = await run([paid(2000)]);
+    expect(Object.fromEntries(full.settled)).toEqual({ [editor]: 2000, [owner]: -2000 });
+    expect([...full.balances.values()].every((b) => b === 0)).toBe(true);
+    expect(full.transfers).toEqual([]);
+    expect(full.paid).toEqual((await run([])).paid);
   });
 });
