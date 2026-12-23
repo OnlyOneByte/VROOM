@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RESTORE_PART_MAX_BYTES } from '../api/sync/restore-body-limit';
@@ -423,24 +424,99 @@ function workflowSteps(job: string): WorkflowStep[] {
   return workflow.jobs[job]?.steps ?? [];
 }
 
-async function probeExitCode(port: number): Promise<number> {
-  const [runtime, ...args] = backendHealthcheck();
+function probeOnPort(probe: string[], port: number): string[] {
+  const [runtime, ...args] = probe;
   expect(runtime).toBe('bun');
-  const onPort = args.map((arg) => arg.replace(':3001/', `:${port}/`));
-  const probe = Bun.spawn([process.execPath, ...onPort], {
+  return [process.execPath, ...args.map((arg) => arg.replace(':3001/', `:${port}/`))];
+}
+
+async function probeExitCode(port: number): Promise<number> {
+  const probe = Bun.spawn(probeOnPort(backendHealthcheck(), port), {
     stdout: 'ignore',
     stderr: 'ignore',
   });
   return probe.exited;
 }
 
-async function withHealthServer(status: number, run: (port: number) => Promise<void>) {
-  const server = Bun.serve({ port: 0, fetch: () => new Response(null, { status }) });
+async function withHealthServer(
+  status: number,
+  run: (port: number) => Promise<void>,
+  body: string | null = null
+) {
+  const server = Bun.serve({ port: 0, fetch: () => new Response(body, { status }) });
   try {
     await run(server.port ?? 0);
   } finally {
     await server.stop(true);
   }
+}
+
+async function closedPort(): Promise<number> {
+  let port = 0;
+  await withHealthServer(200, async (open) => {
+    port = open;
+  });
+  return port;
+}
+
+const bootStep = (job: string) => workflowSteps(job).find((s) => s.name === BACKEND_BOOT_STEP);
+
+function shellQuote(arg: string): string {
+  return `'${arg.replaceAll("'", `'\\''`)}'`;
+}
+
+const DOCKER_STUB =
+  'docker() { if [ "$1" = inspect ]; then for name; do :; done; if probe "$name" > /dev/null 2>&1; then echo running/healthy; else echo running/unhealthy; fi; fi; }';
+
+async function runBootGate(
+  probe: string[],
+  status: number,
+  body: string
+): Promise<{ exitCode: number; output: string }> {
+  const dead = await closedPort();
+  const tmp = mkdtempSync(join(tmpdir(), 'boot-gate-'));
+  let result = { exitCode: -1, output: '' };
+  try {
+    await withHealthServer(
+      status,
+      async (live) => {
+        const onPort = (port: number) => probeOnPort(probe, port).map(shellQuote).join(' ');
+        const stubs = [
+          `probe() { case "$1" in backend-check) ${onPort(live)} ;; backend-down) ${onPort(dead)} ;; esac; }`,
+          DOCKER_STUB,
+          `curl() { command curl "\${@//127.0.0.1:3001/127.0.0.1:${live}}"; }`,
+          'sleep() { :; }',
+        ];
+        const gate = Bun.spawn(
+          [
+            'bash',
+            '--noprofile',
+            '--norc',
+            '-eo',
+            'pipefail',
+            '-c',
+            [...stubs, bootStep('check-images')?.run ?? 'exit 99'].join('\n'),
+          ],
+          {
+            cwd: join(REPO_ROOT, 'backend'),
+            env: { ...process.env, REF: 'vroom-backend:check', TMPDIR: tmp },
+            stdout: 'pipe',
+            stderr: 'pipe',
+          }
+        );
+        const [exitCode, stdout, stderr] = await Promise.all([
+          gate.exited,
+          new Response(gate.stdout).text(),
+          new Response(gate.stderr).text(),
+        ]);
+        result = { exitCode, output: stdout + stderr };
+      },
+      body
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  return result;
 }
 
 describe('the backend image healthcheck', () => {
@@ -464,17 +540,11 @@ describe('the backend image healthcheck', () => {
   });
 
   test('fails when nothing listens', async () => {
-    let closedPort = 0;
-    await withHealthServer(200, async (port) => {
-      closedPort = port;
-    });
-    expect(await probeExitCode(closedPort)).toBe(1);
+    expect(await probeExitCode(await closedPort())).toBe(1);
   });
 });
 
 describe('CI boots the backend image until healthy', () => {
-  const bootStep = (job: string) => workflowSteps(job).find((s) => s.name === BACKEND_BOOT_STEP);
-
   test.each(['check-images', 'build-images'])('%s boots the backend image', (job) => {
     const step = bootStep(job);
     expect(step, `${job} has no "${BACKEND_BOOT_STEP}" step`).toBeTruthy();
@@ -503,6 +573,40 @@ describe('CI boots the backend image until healthy', () => {
     const boot = names.indexOf(BACKEND_BOOT_STEP);
     expect(boot).toBeGreaterThan(names.indexOf('Build and push by digest'));
     expect(boot).toBeLessThan(names.indexOf('Record the digest'));
+  });
+});
+
+describe('the backend boot gate run against a stand-in backend', () => {
+  const OK = JSON.stringify({ status: 'ok' });
+
+  test('passes a backend whose /health answers 200 with status ok', async () => {
+    const gate = await runBootGate(backendHealthcheck(), 200, OK);
+    expect(gate.exitCode, gate.output).toBe(0);
+  });
+
+  test.each([
+    [202, OK],
+    [200, JSON.stringify({ status: 'starting' })],
+    [200, 'ok'],
+  ])('rejects /health answering %i with %s', async (status, body) => {
+    const gate = await runBootGate(backendHealthcheck(), status, body);
+    expect(gate.exitCode).toBe(1);
+    expect(gate.output).toContain(`/health must answer 200 with status ok, got ${status}`);
+  });
+
+  test('rejects a backend that never turns healthy', async () => {
+    const gate = await runBootGate(backendHealthcheck(), 503, '{"status":"unavailable"}');
+    expect(gate.exitCode).toBe(1);
+    expect(gate.output).toContain('never passed its healthcheck: running/unhealthy');
+  });
+
+  test('rejects the old bun run -e healthcheck, which reports a dead backend as healthy', async () => {
+    const [runtime, ...args] = backendHealthcheck();
+    const gate = await runBootGate([runtime, 'run', ...args], 200, OK);
+    expect(gate.exitCode).toBe(1);
+    expect(gate.output).toContain(
+      'The healthcheck reports running/healthy with no backend running, so it cannot catch a dead one'
+    );
   });
 });
 

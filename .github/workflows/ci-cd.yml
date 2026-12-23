@@ -847,7 +847,13 @@ jobs:
             echo "::error::The backend container never passed its healthcheck: $state"
             exit 1
           fi
-          curl -fsS http://127.0.0.1:3001/health | jq -e '.status == "ok"'
+          health=$(mktemp)
+          code=$(curl -sS -o "$health" -w '%{http_code}' http://127.0.0.1:3001/health || true)
+          if [ "$code" != 200 ] || ! jq -e '.status == "ok"' "$health" > /dev/null; then
+            docker logs backend-check
+            echo "::error::/health must answer 200 with status ok, got $code: $(cat "$health")"
+            exit 1
+          fi
           docker rm -fv backend-check
           docker run -d --name backend-down --entrypoint sleep \
             --health-interval 2s --health-start-period 1s --health-retries 1 "$REF" 300
@@ -965,7 +971,13 @@ jobs:
             echo "::error::The backend container never passed its healthcheck: $state"
             exit 1
           fi
-          curl -fsS http://127.0.0.1:3001/health | jq -e '.status == "ok"'
+          health=$(mktemp)
+          code=$(curl -sS -o "$health" -w '%{http_code}' http://127.0.0.1:3001/health || true)
+          if [ "$code" != 200 ] || ! jq -e '.status == "ok"' "$health" > /dev/null; then
+            docker logs backend-check
+            echo "::error::/health must answer 200 with status ok, got $code: $(cat "$health")"
+            exit 1
+          fi
           docker rm -fv backend-check
           docker run -d --name backend-down --entrypoint sleep \
             --health-interval 2s --health-start-period 1s --health-retries 1 "$REF" 300
