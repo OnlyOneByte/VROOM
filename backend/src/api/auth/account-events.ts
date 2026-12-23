@@ -18,7 +18,9 @@ export type AccountEventKind =
   | 'other_sessions_ended'
   | 'account_disabled'
   | 'account_enabled'
-  | 'signed_out_by_admin';
+  | 'signed_out_by_admin'
+  | 'deletion_requested'
+  | 'deletion_cancelled';
 
 export interface AccountEventDetails {
   device?: string | null;

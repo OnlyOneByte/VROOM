@@ -1037,7 +1037,7 @@ export function requestResolver(c: Context): Resolver {
   return resolver;
 }
 
-async function roleManagerCount(tx: AppHandle): Promise<number> {
+export async function roleManagerCount(tx: AppHandle, leaving?: string): Promise<number> {
   const viaRoles = await tx
     .selectDistinct({ userId: roleAssignments.userId })
     .from(roleAssignments)
@@ -1056,7 +1056,7 @@ async function roleManagerCount(tx: AppHandle): Promise<number> {
       )
     );
   const candidates = [...new Set([...viaRoles, ...viaOverrides].map((row) => row.userId))].filter(
-    (userId) => !isDemoActor({ userId, disabled: false })
+    (userId) => userId !== leaving && !isDemoActor({ userId, disabled: false })
   );
   if (candidates.length === 0) return 0;
   const waiting = await tx

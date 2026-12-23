@@ -36,6 +36,8 @@ import {
 } from '../signup/store';
 import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
 import { buildAuthProviderConfig } from './auth-provider-repository';
+import { cancelPendingDeletion } from './deletion';
+import { deletionRoutes } from './deletion-routes';
 import { DEMO_USER_ID, isDemoAvailable, startDemoSession } from './demo';
 import {
   googleStorageClient,
@@ -57,27 +59,12 @@ import {
   clearSessionCookie,
   consumeOAuthState,
   oauthStateExpired,
+  serializeSessionUser,
   setSessionCookie,
   validateAndRefreshSession,
 } from './utils';
 
 const routes = new Hono();
-
-function serializeSessionUser(u: {
-  id: string;
-  email: string;
-  displayName: string;
-  createdAt: Date | null;
-  updatedAt: Date | null;
-}) {
-  return {
-    id: u.id,
-    email: u.email,
-    displayName: u.displayName,
-    createdAt: u.createdAt?.toISOString() ?? null,
-    updatedAt: u.updatedAt?.toISOString() ?? null,
-  };
-}
 
 // In-memory OAuth state: single instance only, and lost on restart.
 const oauthStateStore = new Map<
@@ -633,6 +620,7 @@ async function createAuthSession(
       .limit(1);
     const allowed = link !== undefined && owner !== undefined && owner.disabledAt === null;
     if (!allowed) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
+    else await cancelPendingDeletion(tx, userId);
     return allowed;
   });
   if (!stillLinked) return false;
@@ -1223,5 +1211,6 @@ routes.get('/callback/provider/google', authRateLimiter, async (c) => {
 
 routes.route('/sessions', sessionRoutes);
 routes.route('/events', accountEventRoutes);
+routes.route('/deletion', deletionRoutes);
 
 export { routes };
