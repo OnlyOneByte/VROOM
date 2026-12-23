@@ -4,6 +4,8 @@ import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 const OFFERS_FAILED = "Couldn't load ownership offers";
 const TRY_AGAIN = 'Check your connection and try again.';
 const RELOAD_HINT = 'Still not loading. Reload the page to get the latest version.';
+const CONFIRM_TITLE = 'Reload the page?';
+const CONFIRM_DESCRIPTION = 'Reloading the page discards any unsaved changes on it.';
 
 const OVERVIEW = {
 	offers: [
@@ -39,12 +41,12 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
 	await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
 }
 
-test.describe('A lazy panel that keeps failing offers to reload the page', () => {
+test.describe('A lazy panel that keeps failing offers to reload the page, after a confirmation', () => {
 	test.use({ serviceWorkers: 'block' });
 
 	for (const viewport of VIEWPORTS) {
 		for (const theme of THEMES) {
-			test(`Reload page appears after Retry fails and brings the offers back, ${viewport.width}px ${theme}`, async ({
+			test(`Reload page appears after Retry fails, asks first, and brings the offers back, ${viewport.width}px ${theme}`, async ({
 				page,
 				context
 			}, testInfo) => {
@@ -89,8 +91,29 @@ test.describe('A lazy panel that keeps failing offers to reload the page', () =>
 				await expect(offer).toHaveCount(0);
 				await capture(page, testInfo, `reload-action-${viewport.width}-${theme}`);
 
+				let loads = 0;
+				page.on('load', () => (loads += 1));
+				const confirm = page.getByRole('alertdialog');
+
+				await reloadPage.click();
+				await expect(confirm).toBeVisible();
+				await expect(confirm).toContainText(CONFIRM_TITLE);
+				await expect(confirm).toContainText(CONFIRM_DESCRIPTION);
+				await capture(page, testInfo, `reload-confirm-${viewport.width}-${theme}`);
+
+				await confirm.getByRole('button', { name: 'Cancel' }).click();
+				await expect(confirm).toHaveCount(0);
+				await expect(errorCard.getByRole('alert')).toContainText(RELOAD_HINT);
+				await expect(retry).toBeVisible();
+				expect(loads).toBe(0);
+				await capture(page, testInfo, `reload-cancelled-${viewport.width}-${theme}`);
+
 				chunkBlocked = false;
-				await Promise.all([page.waitForEvent('load'), reloadPage.click()]);
+				await reloadPage.click();
+				await Promise.all([
+					page.waitForEvent('load'),
+					confirm.getByRole('button', { name: 'Reload page' }).click()
+				]);
 
 				await expect(offer).toContainText('Sam wants to make you the owner of “2019 Honda Civic”');
 				await expect(errorCard).toHaveCount(0);

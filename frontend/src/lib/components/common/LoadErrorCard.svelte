@@ -3,7 +3,7 @@
 	import { CircleAlert, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { focusFirstButton, focusLeftOn, focusMainHeading } from '#lib/utils/focus.ts';
-	import { CHUNK_RELOAD_HINT } from '#lib/utils/lazy-chunk.svelte.ts';
+	import { CHUNK_RELOAD_HINT, lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { loadErrorScope } from './load-error-scope.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
@@ -33,11 +33,23 @@
 	let isRetrying = $state(false);
 	let failures = $state(0);
 	const messageId = $props.id();
-	const holdsUserInput = (element: HTMLElement) =>
-		element.closest('form, [role="dialog"]') !== null;
-	const offersReload = $derived(
-		message === CHUNK_RELOAD_HINT && card !== null && !holdsUserInput(card)
+	const offersReload = $derived(message === CHUNK_RELOAD_HINT);
+	let confirmingReload = $state(false);
+	const reloadConfirm = lazyChunk(
+		() => import('./ConfirmDialog.svelte'),
+		m.common_reload_page_confirm_failed()
 	);
+	let ReloadConfirm = $state<typeof import('./ConfirmDialog.svelte').default | null>(null);
+	$effect(() => {
+		if (offersReload) void reloadConfirm.promise;
+	});
+
+	function askToReload() {
+		reloadConfirm.open(module => {
+			ReloadConfirm = module.default;
+			confirmingReload = true;
+		});
+	}
 
 	const scope = loadErrorScope();
 	$effect(() => {
@@ -116,14 +128,18 @@
 			{/if}
 		</Button>
 		{#if offersReload}
-			<Button
-				size="lg"
-				variant="outline"
-				onclick={() => location.reload()}
-				aria-describedby={messageId}
-			>
+			<Button size="lg" variant="outline" onclick={askToReload} aria-describedby={messageId}>
 				{m.common_reload_page()}
 			</Button>
+			{#if ReloadConfirm}
+				<ReloadConfirm
+					bind:open={confirmingReload}
+					title={m.common_reload_page_confirm_title()}
+					description={m.common_reload_page_confirm_description()}
+					confirmLabel={m.common_reload_page()}
+					onConfirm={() => location.reload()}
+				/>
+			{/if}
 		{/if}
 	</div>
 </div>

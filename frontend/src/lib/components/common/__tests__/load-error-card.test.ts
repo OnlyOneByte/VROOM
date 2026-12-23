@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import LoadErrorCard from '../LoadErrorCard.svelte';
 import { CHUNK_RELOAD_HINT } from '#lib/utils/lazy-chunk.svelte.ts';
 
@@ -19,6 +19,7 @@ function deferred() {
 
 afterEach(() => {
 	document.querySelector('main')?.remove();
+	vi.unstubAllGlobals();
 });
 
 describe('LoadErrorCard', () => {
@@ -31,11 +32,22 @@ describe('LoadErrorCard', () => {
 		expect(screen.getByRole('button', { name: 'Retry' })).toHaveClass('h-10');
 	});
 
+	function mountReloadable() {
+		const reload = vi.fn();
+		vi.stubGlobal('location', { ...window.location, reload });
+		render(LoadErrorCard, {
+			title: "Couldn't load the notes",
+			message: CHUNK_RELOAD_HINT,
+			onRetry: () => {}
+		});
+		return { reload };
+	}
+
 	for (const [holder, markup] of [
 		['a form', '<form></form>'],
 		['a dialog', '<div role="dialog"><div></div></div>']
 	] as const) {
-		test(`a card inside ${holder} never offers Reload page, so the user's input survives`, () => {
+		test(`a card inside ${holder} offers Reload page too, behind the confirmation`, () => {
 			document.body.insertAdjacentHTML('beforeend', markup);
 			const holderElement = document.body.lastElementChild as HTMLElement;
 			render(LoadErrorCard, {
@@ -43,13 +55,48 @@ describe('LoadErrorCard', () => {
 				props: { title: "Couldn't load the notes", message: CHUNK_RELOAD_HINT, onRetry: () => {} }
 			});
 
-			expect(screen.getByRole('alert')).toHaveTextContent(CHUNK_RELOAD_HINT);
 			expect(screen.getAllByRole('button').map(button => button.textContent?.trim())).toEqual([
-				'Retry'
+				'Retry',
+				'Reload page'
 			]);
 			holderElement.remove();
 		});
 	}
+
+	test('Reload page asks first: it opens the confirmation and does not reload', async () => {
+		const { reload } = mountReloadable();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Reload page' }));
+
+		const dialog = await screen.findByRole('alertdialog');
+		expect(dialog).toHaveTextContent('Reload the page?');
+		expect(dialog).toHaveTextContent('Reloading the page discards any unsaved changes on it.');
+		expect(reload).not.toHaveBeenCalled();
+	});
+
+	test('Cancel closes the confirmation without reloading and keeps the card with Retry', async () => {
+		const { reload } = mountReloadable();
+		await fireEvent.click(screen.getByRole('button', { name: 'Reload page' }));
+		const dialog = await screen.findByRole('alertdialog');
+
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(reload).not.toHaveBeenCalled();
+		expect(screen.getByRole('alert')).toHaveTextContent(CHUNK_RELOAD_HINT);
+		expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
+	});
+
+	test('confirming the reload reloads the page once', async () => {
+		const { reload } = mountReloadable();
+		await fireEvent.click(screen.getByRole('button', { name: 'Reload page' }));
+		const dialog = await screen.findByRole('alertdialog');
+
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Reload page' }));
+
+		await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+	});
 
 	test('a card outside any form offers Reload page, described by the hint, only once the message is the chunk reload hint', async () => {
 		const view = render(LoadErrorCard, {

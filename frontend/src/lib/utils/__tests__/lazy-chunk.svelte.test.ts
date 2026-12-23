@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 
 const { handleErrorWithNotification, logLoadFailure } = vi.hoisted(() => ({
 	handleErrorWithNotification: vi.fn(),
@@ -91,7 +91,7 @@ describe('lazyChunk', () => {
 		working.open(opened);
 		await vi.waitFor(() => expect(opened).toHaveBeenCalledWith({ default: 'dialog' }));
 	});
-	test('once retries keep failing, a standalone card offers a Reload page button that reloads', async () => {
+	test('once retries keep failing, the card offers Reload page, which reloads once confirmed', async () => {
 		const reload = vi.fn();
 		vi.stubGlobal('location', { ...window.location, reload });
 		const load = vi.fn(missing);
@@ -119,7 +119,11 @@ describe('lazyChunk', () => {
 		expect(reload).not.toHaveBeenCalled();
 
 		await fireEvent.click(reloadPage);
+		const confirm = await screen.findByRole('alertdialog');
+		expect(reload).not.toHaveBeenCalled();
 
-		expect(reload).toHaveBeenCalledTimes(1);
+		await fireEvent.click(within(confirm).getByRole('button', { name: 'Reload page' }));
+
+		await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
 	});
 });
