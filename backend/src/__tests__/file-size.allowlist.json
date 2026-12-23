@@ -1,6 +1,6 @@
 {
   "backend/src/api/analytics/fuel.ts": 863,
-  "backend/src/api/analytics/query-repository.ts": 1386,
+  "backend/src/api/analytics/query-repository.ts": 1381,
   "backend/src/api/auth/routes.ts": 1227,
   "backend/src/api/expenses/repository.ts": 1317,
   "backend/src/api/expenses/routes.ts": 1359,

@@ -37,6 +37,7 @@ const GOLDEN: Record<string, unknown> = (
 let ctx: TestApp;
 let viewer: Invitee;
 let euro: Invitee;
+let yen: Invitee;
 let owner: RequestFn;
 
 let carsMade = 0;
@@ -135,6 +136,7 @@ beforeAll(async () => {
   ctx = await createTestApp();
   viewer = await createInvitee(ctx, 'parity-viewer');
   euro = await createInvitee(ctx, 'parity-euro');
+  yen = await createInvitee(ctx, 'parity-yen');
   owner = (await requestAs(ctx, ctx.user.id)).request;
   const metric = {
     distanceUnit: DistanceUnit.KILOMETERS,
@@ -148,7 +150,10 @@ beforeAll(async () => {
   await car('par-eur', euro.id);
   await appContext()
     .asyncDb.insert(userPreferences)
-    .values({ userId: euro.id, currencyUnit: 'EUR' });
+    .values([
+      { userId: euro.id, currencyUnit: 'EUR' },
+      { userId: yen.id, currencyUnit: 'JPY', unitPreferences: metric },
+    ]);
   await fillups('par-gas', ctx.user.id, 'Regular', 310);
   await fillups('par-ev', ctx.user.id, 'Electric', 90);
   await fillups('par-co', ctx.user.id, 'Premium', 270);
@@ -161,6 +166,19 @@ beforeAll(async () => {
     ['par-eur', euro.id],
   ] as const;
   for (const [i, [id, userId]] of withOthers.entries()) await others(id, userId, i);
+  await car('par-yen-sold', yen.id, {
+    purchasePrice: 180_000_000,
+    purchaseDate: at(900),
+    salePrice: 95_000_000,
+    soldAt: at(30),
+    archivedAt: at(25),
+  });
+  await car('par-yen', yen.id, { purchaseDate: at(200), unitPreferences: metric });
+  await fillups('par-yen-sold', yen.id, 'Regular', 280);
+  await fillups('par-yen', yen.id, 'Premium', 330);
+  await others('par-yen-sold', yen.id, 5);
+  await others('par-yen', yen.id, 6);
+  await policy('pol-yen', yen.id, ['par-yen']);
   await policy('pol-own', ctx.user.id, ['par-gas', 'par-co']);
   await policy('pol-view', viewer.id, ['par-view']);
   await financing('fin-gas', 'par-gas');
@@ -182,7 +200,7 @@ afterAll(() => {
   ctx.close();
 });
 
-const ROUTES: [string, 'owner' | 'viewer', string][] = [
+const ROUTES: [string, 'owner' | 'viewer' | 'yen', string][] = [
   ['summary', 'owner', `/summary?${RANGE}`],
   ['summary picked', 'owner', `/summary?${RANGE}&vehicleIds=par-gas,par-ev`],
   ['summary viewer', 'viewer', `/summary?${RANGE}&timeZone=America/New_York`],
@@ -211,12 +229,63 @@ const ROUTES: [string, 'owner' | 'viewer', string][] = [
   ['query distance', 'owner', `/query?metric=distance&groupBy=vehicle&interval=none&${QUERY}`],
   ['query no start', 'owner', '/query?metric=costPerDistance&vehicleIds=par-gas,par-co'],
   ['query charging', 'owner', `/query?metric=volume&energy=electric&${QUERY}`],
+  ['items', 'owner', `/query/items?${QUERY}`],
+  [
+    'items by category',
+    'owner',
+    `/query/items?groupBy=category&keys=${encodeURIComponent('["maintenance","misc"]')}&${QUERY}`,
+  ],
+  [
+    'items viewer by vehicle',
+    'viewer',
+    `/query/items?groupBy=vehicle&include=all&keys=${encodeURIComponent('["par-co","par-view"]')}&${QUERY}`,
+  ],
+  ['items viewer picked', 'viewer', `/query/items?vehicleIds=par-gas,par-eur,nope&${QUERY}`],
+  ['quick stats', 'owner', `/quick-stats?${RANGE}`],
+  [
+    'quick stats zoned',
+    'owner',
+    `/quick-stats?${RANGE}&timeZone=Pacific/Auckland&ytdStart=${seconds(new Date('2029-06-01T00:00:00Z'))}`,
+  ],
+  ['quick stats viewer', 'viewer', `/quick-stats?${RANGE}`],
+  ['health', 'owner', '/vehicle-health?vehicleId=par-gas'],
+  ['health shared car', 'viewer', '/vehicle-health?vehicleId=par-co&timeZone=Asia/Tokyo'],
+  ['health uninsured', 'owner', '/vehicle-health?vehicleId=par-ev'],
+  ['tco', 'owner', '/vehicle-tco?vehicleId=par-gas'],
+  ['tco year', 'owner', '/vehicle-tco?vehicleId=par-gas&year=2030&timeZone=America/New_York'],
+  ['tco viewer', 'viewer', '/vehicle-tco?vehicleId=par-gas'],
+  ['tco co-owner', 'viewer', '/vehicle-tco?vehicleId=par-co&year=2029'],
+  ['vehicle expenses', 'owner', `/vehicle-expenses?vehicleId=par-ev&${RANGE}`],
+  [
+    'vehicle expenses viewer',
+    'viewer',
+    `/vehicle-expenses?vehicleId=par-gas&${RANGE}&timeZone=Asia/Tokyo`,
+  ],
+  ['vehicle expenses own car', 'viewer', `/vehicle-expenses?vehicleId=par-view&${RANGE}`],
+  ['quick stats yen', 'yen', `/quick-stats?${RANGE}&timeZone=Asia/Tokyo`],
+  ['health sold', 'yen', '/vehicle-health?vehicleId=par-yen-sold'],
+  ['health yen', 'yen', '/vehicle-health?vehicleId=par-yen&timeZone=Asia/Tokyo'],
+  ['tco sold', 'yen', '/vehicle-tco?vehicleId=par-yen-sold'],
+  [
+    'tco sold year',
+    'yen',
+    '/vehicle-tco?vehicleId=par-yen-sold&year=2029&timeZone=Pacific/Auckland',
+  ],
+  ['tco yen', 'yen', '/vehicle-tco?vehicleId=par-yen&year=2030'],
+  ['vehicle expenses yen', 'yen', `/vehicle-expenses?vehicleId=par-yen&${RANGE}`],
+  ['vehicle expenses sold', 'yen', `/vehicle-expenses?vehicleId=par-yen-sold&${RANGE}`],
+  ['items yen', 'yen', `/query/items?includeArchived=1&${QUERY}`],
+  ['items yen current', 'yen', `/query/items?${QUERY}`],
 ];
+
+const requester = (who: 'owner' | 'viewer' | 'yen'): RequestFn =>
+  who === 'owner' ? owner : who === 'viewer' ? viewer.request : yen.request;
 
 function normalized(body: unknown): unknown {
   const text = JSON.stringify(body)
     .replaceAll(viewer.id, 'VIEWER')
     .replaceAll(euro.id, 'EURO')
+    .replaceAll(yen.id, 'YEN')
     .replaceAll(ctx.user.id, 'OWNER');
   return JSON.parse(text, (_key, value) =>
     typeof value === 'number' ? Number(value.toPrecision(10)) : value
@@ -248,8 +317,7 @@ const comparable = (value: unknown) => (ON_POSTGRES ? withCarListsSorted(value) 
 test('analytics reads answer exactly as before the round-trip work', async () => {
   const actual: Record<string, unknown> = {};
   for (const [label, who, path] of ROUTES) {
-    const request = who === 'owner' ? owner : viewer.request;
-    const res = await request('GET', `/api/v1/analytics${path}`);
+    const res = await requester(who)('GET', `/api/v1/analytics${path}`);
     actual[label] = { status: res.status, body: normalized(await res.json()) };
   }
   for (const [label] of ROUTES) {

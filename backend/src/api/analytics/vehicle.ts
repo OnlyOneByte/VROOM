@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, lt } from 'drizzle-orm';
 import type { AppDb } from '../../db/handle';
-import { expenses, vehicles } from '../../db/schema';
+import { expenses, type Vehicle, vehicles } from '../../db/schema';
 import type { ExpenseCategory } from '../../db/types';
 import { DatabaseError } from '../../errors';
 import type { UnitPreferences } from '../../types';
@@ -132,7 +132,7 @@ export interface VehicleExpensesData {
 }
 
 export interface VehicleLookups {
-  nameMap(userId: string, filter: VehicleFilter): Promise<Map<string, string>>;
+  nameMap(userId: string, filter: VehicleFilter, known?: Vehicle): Promise<Map<string, string>>;
   coveredVehicleIds(
     vehicleIds: string[],
     userId: string,
@@ -152,6 +152,32 @@ export class VehicleAnalytics {
     private readonly db: AppDb,
     private readonly lookups: VehicleLookups
   ) {}
+
+  private async vehicleNameOf(userId: string, vehicleId: string, known?: Vehicle) {
+    const owned = known?.id === vehicleId && known.userId === userId ? known : undefined;
+    const names = await this.lookups.nameMap(userId, [vehicleId], owned);
+    return names.get(vehicleId) ?? 'Unknown';
+  }
+
+  private async ownershipOf(
+    userId: string,
+    vehicleId: string,
+    known?: Vehicle
+  ): Promise<OwnershipRow | undefined> {
+    if (known?.id === vehicleId && known.userId === userId) return known;
+    const rows = await this.db
+      .select({
+        purchasePrice: vehicles.purchasePrice,
+        purchaseDate: vehicles.purchaseDate,
+        salePrice: vehicles.salePrice,
+        soldAt: vehicles.soldAt,
+        archivedAt: vehicles.archivedAt,
+      })
+      .from(vehicles)
+      .where(and(eq(vehicles.id, vehicleId), ownedVehiclesScope(userId)))
+      .limit(1);
+    return rows[0];
+  }
 
   private categorizeTCOExpenses(
     rows: Array<{
@@ -200,19 +226,18 @@ export class VehicleAnalytics {
   async getVehicleHealth(
     userId: string,
     vehicleId: string,
-    timeZone?: string
+    timeZone?: string,
+    known?: Vehicle
   ): Promise<VehicleHealthData> {
     try {
-      const [vehicleNameMap, maintenanceRows] = await Promise.all([
-        this.lookups.nameMap(userId, [vehicleId]),
+      const [vehicleName, maintenanceRows] = await Promise.all([
+        this.vehicleNameOf(userId, vehicleId, known),
         this.db
           .select({ date: expenses.date, mileage: expenses.mileage })
           .from(expenses)
           .where(and(eq(expenses.vehicleId, vehicleId), eq(expenses.category, 'maintenance')))
           .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id)),
       ]);
-
-      const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
 
       const coveredVehicleIds = await this.lookups.coveredVehicleIds([vehicleId], userId, timeZone);
       const insuranceCoverage = coveredVehicleIds.has(vehicleId) ? 100 : 0;
@@ -246,27 +271,17 @@ export class VehicleAnalytics {
     vehicleId: string,
     year?: number,
     timeZone?: string,
-    hideFinancials = false
+    hideFinancials = false,
+    known?: Vehicle
   ): Promise<VehicleTCOData> {
     const calendar = zonedCalendar(timeZone);
     try {
-      const [vehicleNameMap, vehicleRows] = await Promise.all([
-        this.lookups.nameMap(userId, [vehicleId]),
-        this.db
-          .select({
-            purchasePrice: vehicles.purchasePrice,
-            purchaseDate: vehicles.purchaseDate,
-            salePrice: vehicles.salePrice,
-            soldAt: vehicles.soldAt,
-            archivedAt: vehicles.archivedAt,
-          })
-          .from(vehicles)
-          .where(and(eq(vehicles.id, vehicleId), ownedVehiclesScope(userId)))
-          .limit(1),
+      const [vehicleName, ownership] = await Promise.all([
+        this.vehicleNameOf(userId, vehicleId, known),
+        this.ownershipOf(userId, vehicleId, known),
       ]);
-      const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
       const { purchasePrice, salePrice, ownershipStart, ownershipEnd } = tcoOwnership(
-        vehicleRows[0],
+        ownership,
         hideFinancials
       );
 

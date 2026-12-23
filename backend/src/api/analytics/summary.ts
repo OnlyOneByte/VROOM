@@ -154,11 +154,7 @@ export interface SummaryLookups {
     readable: readonly ReadableVehicle[] | undefined,
     preload?: AnalyticsPreload
   ): Promise<Map<string, string>>;
-  allExpenses(userId: string, range: DateRange): Promise<GeneralExpenseRow[]>;
-  fuelExpenses(userId: string, range: DateRange): Promise<FuelExpenseRow[]>;
-  userUnits(userId: string): Promise<UnitPreferences>;
   userUnitsOf(userId: string, preload?: AnalyticsPreload): Promise<UnitPreferences>;
-  allVehicleUnits(userId: string): Promise<Map<string, UnitPreferences>>;
   vehicleUnitsOf(
     userId: string,
     readable: readonly ReadableVehicle[] | undefined,
@@ -257,24 +253,21 @@ export class SummaryAnalytics {
     userId: string,
     range: DateRange,
     ytdStart?: number,
-    timeZone?: string
+    timeZone?: string,
+    preload?: AnalyticsPreload
   ): Promise<QuickStatsData> {
     try {
-      const vehicleRows = await this.db
-        .select({
-          id: vehicles.id,
-        })
-        .from(vehicles)
-        .where(ownedVehiclesScope(userId));
-
+      const vehicleRows = await this.summaryVehicles(userId, undefined, undefined, preload);
       const vehicleCount = vehicleRows.length;
 
-      const [allExpenses, fuelRows, userUnits, vehicleUnitsMap] = await Promise.all([
-        this.lookups.allExpenses(userId, range),
-        this.lookups.fuelExpenses(userId, range),
-        this.lookups.userUnits(userId),
-        this.lookups.allVehicleUnits(userId),
+      const [window, userUnits, vehicleUnitsMap] = await Promise.all([
+        this.queryExpenseWindow(userId, range, undefined, undefined, {
+          maintenanceOf: vehicleRows,
+        }),
+        this.lookups.userUnitsOf(userId, preload),
+        this.lookups.vehicleUnitsOf(userId, undefined, preload),
       ]);
+      const { allExpenses, fuelRows } = window;
 
       const ytdSpending = yearToDateSpending(allExpenses, range, ytdStart);
       const convert = fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone));
@@ -282,7 +275,9 @@ export class SummaryAnalytics {
       const fleetCostPerDistance = costPerDistance(allExpenses, convert);
 
       const fleetHealthScore =
-        vehicleCount > 0 ? await this.computeFleetHealthScore(vehicleRows, userId, timeZone) : 0;
+        vehicleCount > 0
+          ? await this.computeFleetHealthScore(vehicleRows, window.maintenance, timeZone)
+          : 0;
 
       return {
         vehicleCount,
@@ -304,37 +299,15 @@ export class SummaryAnalytics {
   }
 
   private async computeFleetHealthScore(
-    vehicleRows: Array<{ id: string; ownerId?: string }>,
-    userId: string,
-    timeZone: string | undefined,
-    maintenanceRows?: MaintenanceRow[]
+    vehicleRows: Array<{ id: string; ownerId: string }>,
+    maintenanceRows: MaintenanceRow[],
+    timeZone: string | undefined
   ): Promise<number> {
-    const allMaintenance =
-      maintenanceRows ??
-      (await this.db
-        .select({
-          vehicleId: expenses.vehicleId,
-          date: expenses.date,
-          mileage: expenses.mileage,
-        })
-        .from(expenses)
-        .where(
-          and(
-            or(
-              ...vehicleRows.map((v) =>
-                and(eq(expenses.vehicleId, v.id), eq(expenses.userId, v.ownerId ?? userId))
-              )
-            ),
-            eq(expenses.category, 'maintenance')
-          )
-        )
-        .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id)));
-
     const maintenanceByVehicle = new Map<
       string,
       Array<{ date: Date | null; mileage: number | null }>
     >();
-    for (const row of allMaintenance) {
+    for (const row of maintenanceRows) {
       let arr = maintenanceByVehicle.get(row.vehicleId);
       if (!arr) {
         arr = [];
@@ -345,8 +318,7 @@ export class SummaryAnalytics {
 
     const owners = new Map<string, string[]>();
     for (const v of vehicleRows) {
-      const owner = v.ownerId ?? userId;
-      owners.set(owner, [...(owners.get(owner) ?? []), v.id]);
+      owners.set(v.ownerId, [...(owners.get(v.ownerId) ?? []), v.id]);
     }
     const coveredVehicleIds = await this.lookups.coveredVehicleIdsOf(owners, timeZone);
 
@@ -489,7 +461,7 @@ export class SummaryAnalytics {
       const ytdSpending = yearToDateSpending(allExpenses, range, ytdStart);
       const fleetHealthScore =
         vehicleRows.length > 0
-          ? await this.computeFleetHealthScore(vehicleRows, userId, timeZone, window.maintenance)
+          ? await this.computeFleetHealthScore(vehicleRows, window.maintenance, timeZone)
           : 0;
 
       const quickStats: QuickStatsData = {
