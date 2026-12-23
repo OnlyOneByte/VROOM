@@ -11,7 +11,11 @@ vi.mock('$app/state', () => ({
 	},
 	updated: { current: false, check: vi.fn() }
 }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn(), beforeNavigate: vi.fn() }));
+vi.mock('$app/navigation', () => ({
+	goto: vi.fn(),
+	afterNavigate: vi.fn(),
+	beforeNavigate: vi.fn()
+}));
 vi.mock('virtual:pwa-info', () => ({ pwaInfo: undefined }));
 vi.mock('#lib/utils/reminder-helpers.ts', () => ({ maybeTriggerRecurringExpenses: vi.fn() }));
 

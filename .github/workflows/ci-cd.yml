@@ -341,6 +341,9 @@ jobs:
       - name: Run linting
         run: npm run lint
 
+      - name: Check formatting
+        run: npm run format:check
+
       - name: Run the time-zone tests
         run: npm run test:tz
 
