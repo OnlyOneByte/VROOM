@@ -8,7 +8,6 @@ import { userPreferences, userProviders } from '../../../../db/schema';
 import { NotFoundError, ValidationError } from '../../../../errors';
 import type { PhotoCategory, StorageConfig } from '../../../../types';
 import { DEFAULT_STORAGE_CONFIG } from '../../../../types';
-import { decrypt, secretContextOf } from '../../../../utils/encryption';
 import {
   ALLOW_PRIVATE,
   assertSafeOutboundUrl,
@@ -16,7 +15,14 @@ import {
 } from '../../../../utils/outbound-url';
 import { joinStoragePath, storagePathSchema } from '../../../../utils/paths';
 import { alwaysAvailable, type ProviderDescriptor } from '../../descriptor';
-import { type InstantiationSpec, instantiateProvider, lookupDescriptor } from '../../instantiate';
+import {
+  type InstantiationSpec,
+  instantiateProvider,
+  lookupDescriptor,
+  type ProviderRow,
+  readStoredCredentials,
+  type StoredCredentials,
+} from '../../instantiate';
 import { FakeStorageProvider } from './fake-provider';
 import { GoogleDriveProvider } from './google-drive-provider';
 import { GooglePhotosProvider } from './google-photos-provider';
@@ -43,13 +49,10 @@ function refreshTokenOf(credentials: Record<string, unknown>): string {
   return refreshToken;
 }
 
-export function decryptRefreshToken(row: UserProvider): string {
-  let credentials: Record<string, unknown>;
+export function decryptRefreshToken(row: ProviderRow): string {
+  let credentials: StoredCredentials;
   try {
-    credentials = JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<
-      string,
-      unknown
-    >;
+    credentials = readStoredCredentials(row);
   } catch {
     throw new ValidationError('Failed to decrypt provider credentials');
   }
@@ -82,7 +85,6 @@ function buildS3Provider(
   if (!s3Config?.endpoint || !s3Config?.bucket || !s3Config?.region) {
     throw new ValidationError('Invalid S3 config: missing endpoint, bucket, or region');
   }
-  assertSafeOutboundUrl(s3Config.endpoint, 'S3 endpoint', outbound);
   return new S3CompatProvider(
     { accessKeyId, secretAccessKey },
     { endpoint: s3Config.endpoint, bucket: s3Config.bucket, region: s3Config.region },
@@ -143,7 +145,6 @@ function buildWebDavProvider(
   if (typeof url !== 'string' || typeof username !== 'string' || !url || !username) {
     throw new ValidationError(WEBDAV_CONFIG_MESSAGE);
   }
-  assertSafeOutboundUrl(url, 'WebDAV URL', outbound);
   return new WebDavProvider({ url, username }, password, outbound);
 }
 
@@ -380,6 +381,11 @@ export function storageProviderDescriptor(
   return lookupDescriptor<StorageProviderDescriptor>(STORAGE_PROVIDERS, providerType);
 }
 
+const STORAGE_OUTBOUND_TARGETS: Record<string, [key: string, label: string][]> = {
+  s3: [['endpoint', 'S3 endpoint']],
+  webdav: [['url', 'WebDAV URL']],
+};
+
 const STORAGE_INSTANTIATION: InstantiationSpec<
   'storage',
   StorageProviderInput,
@@ -388,15 +394,17 @@ const STORAGE_INSTANTIATION: InstantiationSpec<
 > = {
   descriptorOf: (row) => storageProviderDescriptor(row.providerType),
   unsupported: (providerType) => `Unsupported provider type: ${providerType}`,
-  input: async (row, descriptor, outbound) => ({
+  outboundTargets: ({ row, config }) =>
+    lookupDescriptor(STORAGE_OUTBOUND_TARGETS, row.providerType)?.map(([key, label]) => ({
+      url: config[key],
+      label,
+    })) ?? [],
+  input: ({ row, credentials, config, outbound }) => ({
     id: row.id,
     ownerId: row.userId,
-    credentials:
-      descriptor.connect === 'none'
-        ? {}
-        : (JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<string, unknown>),
-    config: row.config as Record<string, unknown> | null,
-    outbound: await outbound(),
+    credentials,
+    config,
+    outbound,
   }),
 };
 
@@ -496,7 +504,7 @@ export class StorageProviderRegistry {
     return this.resolveFolderPath(providerRow, storageConfig, providerId, category);
   }
 
-  async createProviderInstance(row: UserProvider): Promise<StorageProvider> {
+  async createProviderInstance(row: ProviderRow): Promise<StorageProvider> {
     return (await instantiateProvider(STORAGE_INSTANTIATION, row)).instance;
   }
 

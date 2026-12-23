@@ -1,10 +1,13 @@
 import { z } from 'zod';
-import type { UserProvider } from '../../../../db/schema';
 import { ValidationError } from '../../../../errors';
-import { decrypt, secretContextOf } from '../../../../utils/encryption';
 import { ALLOW_PRIVATE, assertSafeOutboundUrl } from '../../../../utils/outbound-url';
 import { alwaysAvailable, type ProviderDescriptor } from '../../descriptor';
-import { type InstantiationSpec, instantiateProvider, lookupDescriptor } from '../../instantiate';
+import {
+  type InstantiationSpec,
+  instantiateProvider,
+  lookupDescriptor,
+  type ProviderRow,
+} from '../../instantiate';
 import type { GeoFeatures, GeoProvider, GeoProviderSettings } from './geo-provider';
 import { NominatimGeoProvider } from './nominatim';
 import { PhotonGeoProvider } from './photon';
@@ -109,28 +112,20 @@ export const GEO_PROVIDERS = {
 const GEO_INSTANTIATION: InstantiationSpec<'geo', GeoProviderSettings, GeoProvider, GeoFeatures> = {
   descriptorOf: (row) => lookupDescriptor<GeoProviderDescriptor>(GEO_PROVIDERS, row.providerType),
   unsupported: (providerType) => `Unsupported geocoder type: ${providerType}`,
-  input: async (row, descriptor, outboundPolicy) => {
-    const baseUrl = (row.config as Record<string, unknown> | null)?.baseUrl as string;
-    const outbound = await outboundPolicy();
-    if (typeof baseUrl === 'string') assertSafeOutboundUrl(baseUrl, BASE_URL_LABEL, outbound);
-    const apiKey = descriptor.secrets.length > 0 ? storedApiKey(row) : undefined;
-    return { baseUrl, outbound, ...(apiKey && { apiKey }) };
+  outboundTargets: ({ config }) => [{ url: config.baseUrl, label: BASE_URL_LABEL }],
+  input: ({ config, credentials, outbound }) => {
+    const apiKey = credentials.apiKey;
+    return {
+      baseUrl: config.baseUrl as string,
+      outbound,
+      ...(typeof apiKey === 'string' && apiKey !== '' && { apiKey }),
+    };
   },
 };
 
 export async function getGeoProvider(
-  row: UserProvider
+  row: ProviderRow
 ): Promise<{ provider: GeoProvider; attribution: string }> {
   const { descriptor, instance } = await instantiateProvider(GEO_INSTANTIATION, row);
   return { provider: instance, attribution: descriptor.features.attribution };
-}
-
-function storedApiKey(row: UserProvider): string | undefined {
-  const credentials = JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<
-    string,
-    unknown
-  >;
-  return typeof credentials.apiKey === 'string' && credentials.apiKey !== ''
-    ? credentials.apiKey
-    : undefined;
 }

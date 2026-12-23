@@ -39,7 +39,7 @@ import type { Capability } from '../descriptor';
 import { GEO_PROVIDERS } from '../domains/geo/registry';
 import type { LlmProvider } from '../domains/llm/llm-provider';
 import { getLlmProvider, LLM_PROVIDERS } from '../domains/llm/registry';
-import type { ModelCapability, ModelProviderDescriptor } from '../domains/model/model-registry';
+import type { ModelCapability, ModelProviderDescriptor } from '../domains/model/model-descriptor';
 import { FakeStorageProvider } from '../domains/storage/fake-provider';
 import { GoogleDriveProvider } from '../domains/storage/google-drive-provider';
 import { GooglePhotosProvider } from '../domains/storage/google-photos-provider';
