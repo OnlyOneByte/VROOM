@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { sql } from 'drizzle-orm';
 import { repos } from '../../../app-context';
+import { CONFIG } from '../../../config';
+import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
   type DataEnvelope,
@@ -8,6 +11,8 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import type { StorageProvider } from '../../providers/domains/storage/storage-provider';
 
 let ctx: TestApp;
 let vehicleId: string;
@@ -153,5 +158,128 @@ describe('DELETE /odometer/:id with expectedUpdatedAt', () => {
   test('an unknown id is still 404', async () => {
     const res = await remove('does-not-exist', new Date().toISOString());
     expect(res.status).toBe(404);
+  });
+});
+
+describe('the one-statement odometer writes', () => {
+  test('a stale version changes nothing, so the checked path decides the answer', async () => {
+    const row = await createEntry();
+    await put(row.id, { note: 'Elsewhere' });
+    const seen = new Date(row.updatedAt);
+
+    const edit = repos().odometer.updateInOneStatement(row.id, { note: 'Mine' }, null, {
+      seen,
+      expected: seen,
+      recheck: sql`false`,
+    });
+    expect(await edit).toBeNull();
+    expect(await repos().odometer.deleteInOneStatement(row.id, seen)).toBeNull();
+    expect(await stored(row.id)).toMatchObject({ note: 'Elsewhere' });
+  });
+});
+
+describe('DELETE /odometer/:id with stored photos', () => {
+  const config = CONFIG as {
+    allowFakeStorageProvider: boolean;
+    privateProviderEndpoints: { block: boolean; allow: string };
+  };
+  let saved: { fake: boolean; block: boolean; allow: string };
+  let storage: StorageProvider;
+  let providerId: string;
+
+  beforeEach(async () => {
+    const endpoints = config.privateProviderEndpoints;
+    saved = {
+      fake: config.allowFakeStorageProvider,
+      block: endpoints.block,
+      allow: endpoints.allow,
+    };
+    config.allowFakeStorageProvider = true;
+    Object.assign(endpoints, { block: false, allow: '' });
+    providerId = `prov-${crypto.randomUUID()}`;
+    await ctx.sql.run(
+      `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+       VALUES (?, ?, 'storage', 'fake', 'Fake storage', 'unused', 'active')`,
+      [providerId, ctx.user.id]
+    );
+    storage = await getStorageProviderRegistry().getProvider(providerId, ctx.user.id);
+  });
+  afterEach(() => {
+    config.allowFakeStorageProvider = saved.fake;
+    Object.assign(config.privateProviderEndpoints, { block: saved.block, allow: saved.allow });
+  });
+
+  const storedFiles = async () => (await storage.list('')).map((file) => file.key).sort();
+  const count = async (table: string) =>
+    Number(((await ctx.sql.get(`SELECT COUNT(*) AS n FROM ${table}`)) as { n: number | string }).n);
+
+  async function readingWithPhotos(): Promise<Row> {
+    const row = await createEntry();
+    for (const photoId of ['dash-a', 'dash-b']) {
+      await ctx.sql.run(
+        `INSERT INTO photos (id, entity_type, entity_id, user_id, file_name, mime_type, file_size)
+         VALUES (?, 'odometer_entry', ?, ?, 'dash.jpg', 'image/jpeg', 1234)`,
+        [photoId, row.id, ctx.user.id]
+      );
+      const file = await storage.upload({
+        fileName: `${photoId}.jpg`,
+        buffer: Buffer.from(photoId),
+        mimeType: 'image/jpeg',
+        entityType: 'odometer_entry',
+        entityId: row.id,
+        pathHint: 'photos',
+        rawPath: 'photos',
+      });
+      await ctx.sql.run(
+        `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+         VALUES (?, ?, ?, ?, 'active')`,
+        [`${photoId}-ref`, photoId, providerId, file.externalId]
+      );
+    }
+    expect(await storedFiles()).toEqual(['photos/dash-a.jpg', 'photos/dash-b.jpg']);
+    return row;
+  }
+
+  test('removes the reading, its photo rows and their stored files before answering', async () => {
+    const row = await readingWithPhotos();
+
+    const res = await remove(row.id, row.updatedAt);
+
+    expect(res.status, await res.text()).toBe(200);
+    expect(await stored(row.id)).toBeFalsy();
+    expect([await count('photos'), await count('photo_refs')]).toEqual([0, 0]);
+    expect(await storedFiles()).toEqual([]);
+  });
+
+  test('a stale version keeps the reading, its photos and their stored files', async () => {
+    const row = await readingWithPhotos();
+    await put(row.id, { note: 'Changed' });
+
+    const res = await remove(row.id, row.updatedAt);
+
+    expect(res.status).toBe(409);
+    expect(await stored(row.id)).toBeTruthy();
+    expect([await count('photos'), await count('photo_refs')]).toEqual([2, 2]);
+    expect(await storedFiles()).toHaveLength(2);
+  });
+
+  test('a failing reading delete keeps the photo rows and their stored files', async () => {
+    const row = await readingWithPhotos();
+    const restore = await failWrites(ctx.sql, {
+      name: 'test_block_odometer_delete',
+      table: 'odometer_entries',
+      event: 'DELETE',
+      message: 'odometer delete blocked by test',
+    });
+    try {
+      const res = await remove(row.id);
+      expect(res.status).toBe(500);
+    } finally {
+      await restore();
+    }
+
+    expect(await stored(row.id)).toBeTruthy();
+    expect([await count('photos'), await count('photo_refs')]).toEqual([2, 2]);
+    expect(await storedFiles()).toHaveLength(2);
   });
 });

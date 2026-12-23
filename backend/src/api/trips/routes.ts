@@ -76,11 +76,30 @@ const fromQueryVehicle = queryVehicleOrOwnAccount('vehicleId', 'mine');
 
 const fromRequiredQueryVehicle = queryVehicleOrOwnAccount('vehicleId');
 
-const fromTrip: ResourceOf = async (c) => {
-  const trip = await repos().trips.findById(c.req.param('id') ?? '');
+const tripLoads = new WeakMap<Context, Promise<Trip | null>>();
+
+function storedTrip(c: Context): Promise<Trip | null> {
+  let loading = tripLoads.get(c);
+  if (!loading) {
+    loading = repos().trips.findById(c.req.param('id') ?? '');
+    tripLoads.set(c, loading);
+  }
+  return loading;
+}
+
+async function tripOf(c: Context): Promise<Trip> {
+  const trip = await storedTrip(c);
   if (!trip) throw new NotFoundError('Trip');
-  return vehicleEntry(trip.vehicleId, trip.userId, trip.createdBy);
-};
+  return trip;
+}
+
+const fromTrip: ResourceOf = deferrable(
+  async (c) => {
+    const trip = await tripOf(c);
+    return vehicleEntry(trip.vehicleId, trip.userId, trip.createdBy);
+  },
+  () => 'mine'
+);
 
 async function tripReadableVehicles(c: Context) {
   return (await readableVehiclesAtCheck(c)).filter((v) => v.seesTrips);
@@ -108,12 +127,6 @@ async function present(c: Context, rows: Trip[]) {
 
 async function ownerOf(c: Context, vehicleId: string | undefined): Promise<string> {
   return vehicleId ? (await vehicleAccess(c, vehicleId)).ownerId : c.get('user').id;
-}
-
-async function tripOf(id: string): Promise<Trip> {
-  const trip = await repos().trips.findById(id);
-  if (!trip) throw new NotFoundError('Trip');
-  return trip;
 }
 
 routes.post('/', zValidator('json', createTripSchema), authorize(fromBodyVehicle), async (c) => {
@@ -202,10 +215,9 @@ routes.put(
   zValidator('json', updateTripSchema),
   authorize(fromTrip),
   async (c) => {
-    const { id } = c.req.valid('param');
     const { timeZone, ...data } = c.req.valid('json');
 
-    const existing = await tripOf(id);
+    const existing = await tripOf(c);
     const { driverId: requested, ...edits } = data;
     const { coordinates, rest } = splitCoordinates(edits, TRIP_POINT_KEYS);
     const actorId = c.get('user').id;
@@ -251,10 +263,9 @@ routes.delete(
   zValidator('query', deleteQuerySchema),
   authorize(fromTrip),
   async (c) => {
-    const { id } = c.req.valid('param');
     const { keepOdometer, timeZone } = c.req.valid('query');
 
-    const existing = await tripOf(id);
+    const existing = await tripOf(c);
 
     await deleteTrip(existing.userId, existing, { keepOdometer, timeZone });
     return c.json({ success: true, message: 'Trip deleted' });

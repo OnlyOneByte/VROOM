@@ -36,11 +36,11 @@ import {
   storedCoordinates,
   TRIP_POINT_KEYS,
 } from '../location/point';
-import { readingCheck } from '../odometer/repository';
+import { type LinkedTripEntryKey, readingCheck } from '../odometer/repository';
 import { deletePhotosForEntities } from '../photos/photo-service';
 import { hasMileageTracking } from '../reminders/repository';
 import { reminderTriggerService } from '../reminders/trigger-service';
-import { overlapping } from './repository';
+import { type OdometerKeyArgs, otherAtOdometerKeyQuery, overlapping } from './repository';
 import type { createTripSchema, updateTripSchema } from './validation';
 
 export type CreateTripInput = z.infer<typeof createTripSchema>;
@@ -208,7 +208,81 @@ async function createTripInOneStatement(
   return { trip: decodeAliased<Trip>(trips, columns, 't'), recheck: Boolean(recheck) };
 }
 
-export const oneStatementTrip = { create: createTripInOneStatement };
+async function updateTripInOneStatement(
+  db: AppDb,
+  userId: string,
+  existing: Trip,
+  data: UpdateTripInput,
+  span: { start: number; end: number } | null
+): Promise<Trip | null> {
+  if (!dbCapabilities().oneStatement) return null;
+  const { id, vehicleId } = existing;
+  const noOverlap =
+    span && span.start !== span.end
+      ? sql`not exists (select 1 from ${trips} where ${overlapping({ vehicleId, userId, ...span, excludeTripId: id })})`
+      : undefined;
+  const update = db
+    .update(trips)
+    .set({ ...data, updatedAt: new Date() })
+    .where(and(eq(trips.id, id), eq(trips.userId, userId), noOverlap))
+    .getSQL();
+  const updated = sql`${sql.identifier('updated_trip')}`;
+  const driverLeg =
+    data.driverId !== undefined && data.driverId !== existing.driverId
+      ? sql`, entry_driver as (${repos().odometer.tripEntryDriverStatement(
+          { tripId: id, userId, from: existing.driverId, to: data.driverId },
+          sql`exists (select 1 from ${updated})`
+        )} returning 1)`
+      : sql``;
+  const [row] = await writeUnderLocks<Record<string, unknown>>(
+    db,
+    span ? vehicleLocks([vehicleId]) : [],
+    sql`with ${updated} as (${update} returning ${aliasedColumns(trips, 't')})${driverLeg} select * from ${updated}`
+  );
+  return row ? decodeAliased<Trip>(trips, row, 't') : null;
+}
+
+interface DeletedTrip {
+  removedEntryIds: string[];
+  handedOver: boolean;
+  recheck?: boolean;
+}
+
+async function deleteTripInOneStatement(
+  db: AppDb,
+  key: LinkedTripEntryKey,
+  otherAtKey: OdometerKeyArgs,
+  keepOdometer: boolean
+): Promise<DeletedTrip | null> {
+  if (!dbCapabilities().oneStatement) return null;
+  const { tripId: id, userId } = key;
+  const gone = sql`${sql.identifier('gone_trip')}`;
+  const other = sql`${sql.identifier('other_trip')}`;
+  const entry = repos().odometer.deletedTripEntryStatements(key, gone, other, keepOdometer);
+  const rows = await writeUnderLocks<Record<string, unknown>>(
+    db,
+    vehicleLocks([key.vehicleId]),
+    sql`with ${gone} as (delete from ${trips} where ${and(eq(trips.id, id), eq(trips.userId, userId))} returning ${trips.id} as trip_id),
+    gone_checkins as (delete from ${tripCheckins} where ${eq(tripCheckins.tripId, id)} and exists (select 1 from ${gone}) returning 1),
+    ${other} as (${otherAtOdometerKeyQuery(otherAtKey)}),
+    handed_entry as (${entry.handOver} returning 1),
+    removed_entries as (${entry.remove})
+    select (select count(*) from ${gone}) as deleted, exists (select 1 from ${other}) as handed_over, ${hasMileageTracking(userId)} as recheck, removed_entries.entry_id from (select 1 as one) as info left join removed_entries on true`
+  );
+  const first = rows[0];
+  if (!first || Number(first.deleted) === 0) return null;
+  return {
+    removedEntryIds: rows.flatMap((row) => (row.entry_id == null ? [] : [String(row.entry_id)])),
+    handedOver: Boolean(first.handed_over),
+    recheck: Boolean(first.recheck),
+  };
+}
+
+export const oneStatementTrip = {
+  create: createTripInOneStatement,
+  update: updateTripInOneStatement,
+  delete: deleteTripInOneStatement,
+};
 
 function tripValues(
   userId: string,
@@ -310,8 +384,18 @@ export async function updateTrip(
   const resync = endChanged || dateChanged;
   const tripDate = data.tripDate ?? existing.tripDate;
   const { id, vehicleId } = existing;
-  const check = resync ? await readingCheck(vehicleId, end, tripDate, timeZone) : null;
   const spanChanged = start !== existing.startOdometer || end !== existing.endOdometer;
+  const fast = resync
+    ? null
+    : await oneStatementTrip.update(
+        db,
+        userId,
+        existing,
+        data,
+        spanChanged ? { start, end } : null
+      );
+  if (fast) return fast;
+  const check = resync ? await readingCheck(vehicleId, end, tripDate, timeZone) : null;
   const { updated, removedEntryIds } = await db.transaction(async (tx) => {
     if (spanChanged || resync) await lockVehicles(tx, [vehicleId]);
     if (spanChanged) {
@@ -419,36 +503,18 @@ export async function deleteTrip(
     timeZone: options.timeZone,
   };
 
-  const { removedEntryIds, handedOver } = await db.transaction(async (tx) => {
-    await lockVehicles(tx, [vehicleId]);
-    const [row] = await tx
-      .delete(trips)
-      .where(and(eq(trips.id, id), eq(trips.userId, userId)))
-      .returning({ id: trips.id });
-    if (!row) throw new NotFoundError('Trip');
-    await tx.delete(tripCheckins).where(eq(tripCheckins.tripId, id));
-    const other = await repos().trips.findOtherAtOdometerKey(
-      {
-        excludeTripId: id,
-        vehicleId,
-        userId,
-        endOdometer: existing.endOdometer,
-        tripDate: existing.tripDate,
-        timeZone: options.timeZone,
-      },
-      tx
-    );
-    if (other) {
-      await repos().odometer.handOverLinkedTripEntry(key, other, tx);
-      return { removedEntryIds: [], handedOver: true };
-    }
-    return {
-      removedEntryIds: options.keepOdometer
-        ? []
-        : await repos().odometer.deleteLinkedTripEntry(key, tx),
-      handedOver: false,
-    };
-  });
+  const otherAtKey = {
+    excludeTripId: id,
+    vehicleId,
+    userId,
+    endOdometer: existing.endOdometer,
+    tripDate: existing.tripDate,
+    timeZone: options.timeZone,
+  };
+
+  const fast = await oneStatementTrip.delete(db, key, otherAtKey, options.keepOdometer);
+  const { removedEntryIds, handedOver, recheck } =
+    fast ?? (await deleteTripInTransaction(db, key, otherAtKey, options.keepOdometer));
 
   if (!handedOver && !options.keepOdometer) {
     await afterOdometerChange(
@@ -456,7 +522,35 @@ export async function deleteTrip(
       { tripId: id, vehicleId },
       removedEntryIds,
       'delete',
-      options.timeZone
+      options.timeZone,
+      recheck ?? true
     );
   }
+}
+
+function deleteTripInTransaction(
+  db: AppDb,
+  key: LinkedTripEntryKey,
+  otherAtKey: OdometerKeyArgs,
+  keepOdometer: boolean
+): Promise<DeletedTrip> {
+  const { tripId: id, vehicleId, userId } = key;
+  return db.transaction(async (tx) => {
+    await lockVehicles(tx, [vehicleId]);
+    const [row] = await tx
+      .delete(trips)
+      .where(and(eq(trips.id, id), eq(trips.userId, userId)))
+      .returning({ id: trips.id });
+    if (!row) throw new NotFoundError('Trip');
+    await tx.delete(tripCheckins).where(eq(tripCheckins.tripId, id));
+    const other = await repos().trips.findOtherAtOdometerKey(otherAtKey, tx);
+    if (other) {
+      await repos().odometer.handOverLinkedTripEntry(key, other, tx);
+      return { removedEntryIds: [], handedOver: true };
+    }
+    return {
+      removedEntryIds: keepOdometer ? [] : await repos().odometer.deleteLinkedTripEntry(key, tx),
+      handedOver: false,
+    };
+  });
 }
