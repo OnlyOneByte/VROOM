@@ -91,7 +91,6 @@
     "GET /api/v1/shares/received": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "PUT /api/v1/shares/notifications/read": { "sqlite": 3, "postgres": 3, "detached": 4 },
     "PUT /api/v1/shares/notifications/:id/read": { "sqlite": 3, "postgres": 3, "detached": 4 },
-    "GET /api/v1/community/compare": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/calendar/feed": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/calendar/feed/:file": { "sqlite": 11, "postgres": 11, "detached": 0 },
     "POST /api/v1/insurance": { "sqlite": 21, "postgres": 21, "detached": 4 },

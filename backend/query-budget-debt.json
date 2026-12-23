@@ -126,6 +126,7 @@
     "GET /api/v1/analytics/vehicle-health",
     "GET /api/v1/analytics/vehicle-tco",
     "GET /api/v1/analytics/vehicle-expenses",
+    "GET /api/v1/community/compare",
     "GET /api/v1/reminders/recurring-cost",
     "GET /api/v1/reminders/:id/expenses",
     "GET /api/v1/roles",
