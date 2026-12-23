@@ -18,6 +18,14 @@ import { termBillingMonths } from '../../utils/calculations';
 import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { ARCHIVED_CAR_MESSAGE, requireVehiclesOwner } from '../../utils/vehicle-access';
+import {
+  assertCoverageCars,
+  insertDrivers,
+  insertTermDetails,
+  planCoverages,
+  replaceDrivers,
+  replaceTermDetails,
+} from './details';
 import { ownsCoveredCars } from './owner-scope';
 import type {
   CreatePolicyData,
@@ -52,6 +60,14 @@ export class InsurancePolicyRepository {
       );
       if (linked.length === 0) throw carChangedHands();
     }
+  }
+
+  private async termVehicleIds(tx: AppHandle, termId: string): Promise<string[]> {
+    const rows = await tx
+      .select({ vehicleId: insuranceTermVehicles.vehicleId })
+      .from(insuranceTermVehicles)
+      .where(eq(insuranceTermVehicles.termId, termId));
+    return rows.map((row) => row.vehicleId);
   }
 
   private async fetchTermsAndCoverageByPolicy(
@@ -182,11 +198,14 @@ export class InsurancePolicyRepository {
             company: data.company,
             isActive,
             notes: data.notes ?? null,
+            claimsPhone: data.claimsPhone ?? null,
+            roadsidePhone: data.roadsidePhone ?? null,
             createdAt: now,
             updatedAt: now,
           })
           .returning();
         if (!policy) throw new Error('Policy insert returned no row');
+        await insertDrivers(tx, policyId, data.drivers, now);
 
         const insertedTerms: InsuranceTerm[] = [];
         const termCoverage: TermCoverageRow[] = [];
@@ -230,6 +249,7 @@ export class InsurancePolicyRepository {
             { termId, ownerId: userId },
             term.vehicleCoverage.vehicleIds
           );
+          await insertTermDetails(tx, termId, term, now);
           for (const vid of term.vehicleCoverage.vehicleIds) {
             termCoverage.push({ termId, vehicleId: vid });
           }
@@ -338,6 +358,9 @@ export class InsurancePolicyRepository {
         if (data.company !== undefined) fields.company = data.company;
         if (data.notes !== undefined) fields.notes = data.notes;
         if (data.isActive !== undefined) fields.isActive = data.isActive;
+        if (data.claimsPhone !== undefined) fields.claimsPhone = data.claimsPhone;
+        if (data.roadsidePhone !== undefined) fields.roadsidePhone = data.roadsidePhone;
+        await replaceDrivers(tx, id, data.drivers, fields.updatedAt as Date);
 
         const updatedResult = await tx
           .update(insurancePolicies)
@@ -437,6 +460,7 @@ export class InsurancePolicyRepository {
           { termId, ownerId: userId },
           term.vehicleCoverage.vehicleIds
         );
+        await insertTermDetails(tx, termId, term, now);
 
         await tx
           .update(insurancePolicies)
@@ -477,7 +501,7 @@ export class InsurancePolicyRepository {
     timeZone?: string
   ): Promise<InsurancePolicyWithVehicles> {
     try {
-      const { vehicleCoverage, ...termFields } = updates;
+      const { vehicleCoverage, coverages, discounts, ...termFields } = updates;
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Term update requires field-by-field mapping and junction management
       await this.db.transaction(async (tx) => {
         if (vehicleCoverage) {
@@ -516,28 +540,33 @@ export class InsurancePolicyRepository {
         if (nextEndDate <= nextStartDate) {
           throw new ValidationError('End date must be after start date');
         }
-        if (
-          termFields.startDate !== undefined ||
-          termFields.endDate !== undefined ||
-          vehicleCoverage
-        ) {
-          const vehicleIds =
-            vehicleCoverage?.vehicleIds ??
-            (
-              await tx
-                .select({ vehicleId: insuranceTermVehicles.vehicleId })
-                .from(insuranceTermVehicles)
-                .where(eq(insuranceTermVehicles.termId, termId))
-            ).map((row) => row.vehicleId);
-          await this.assertTermFits(
-            tx,
-            policyId,
-            { startDate: nextStartDate, endDate: nextEndDate, vehicleIds, timeZone },
-            termId
-          );
+        const refitsTerm =
+          termFields.startDate !== undefined || termFields.endDate !== undefined || vehicleCoverage;
+        if (refitsTerm || coverages?.some((c) => c.vehicleId != null)) {
+          const vehicleIds = vehicleCoverage?.vehicleIds ?? (await this.termVehicleIds(tx, termId));
+          if (refitsTerm) {
+            await this.assertTermFits(
+              tx,
+              policyId,
+              { startDate: nextStartDate, endDate: nextEndDate, vehicleIds, timeZone },
+              termId
+            );
+          }
+          assertCoverageCars(coverages, vehicleIds);
         }
 
-        const setFields: Record<string, unknown> = { updatedAt: new Date() };
+        const now = new Date();
+        const plan = await planCoverages(
+          tx,
+          termId,
+          coverages,
+          {
+            deductibleAmount: termFields.deductibleAmount !== undefined,
+            coverageLimit: termFields.coverageLimit !== undefined,
+          },
+          now
+        );
+        const setFields: Record<string, unknown> = { updatedAt: now, ...plan?.clearedLegacy };
         if (termFields.startDate !== undefined) setFields.startDate = termFields.startDate;
         if (termFields.endDate !== undefined) setFields.endDate = termFields.endDate;
         if (termFields.policyNumber !== undefined) setFields.policyNumber = termFields.policyNumber;
@@ -572,6 +601,7 @@ export class InsurancePolicyRepository {
             .where(eq(insuranceTerms.id, termId));
           throw still ? carChangedHands() : new NotFoundError('Term');
         }
+        await replaceTermDetails(tx, termId, plan, discounts, now);
 
         if (vehicleCoverage) {
           await tx.delete(insuranceTermVehicles).where(eq(insuranceTermVehicles.termId, termId));

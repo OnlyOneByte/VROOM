@@ -38,6 +38,7 @@ import {
   policyAtCheck,
 } from './access';
 import { createClaimSchema, updateClaimSchema } from './claims-validation';
+import { termDetailsFromApi } from './details';
 import {
   assertTermPremiumWithinCap,
   createTermExpenses,
@@ -48,6 +49,7 @@ import {
   vehicleIdsForTerm,
 } from './hooks';
 import { ownerPolicyToApi, sharedPolicyToApi } from './payload';
+import type { TermDetailsInput } from './policy-types';
 import { readPolicies } from './read';
 import { confirmFromBefore, syncStructuredInsurance } from './structured-sync';
 import { keptTermSplit, requestedTermSplit, storedTermPremium, type TermSplit } from './term-split';
@@ -72,6 +74,10 @@ async function ownPolicyResponse(policyId: string, scale: number) {
   const policy = policies[0];
   if (!policy) throw new NotFoundError('Insurance policy');
   return ownerPolicyToApi(policy, scale);
+}
+
+function termFromApi<T extends TermDetailsInput>(term: T, scale: number): T {
+  return termDetailsFromApi(insuranceTermFromApi(term, scale), scale);
 }
 
 function withoutSplit<T extends { splitConfig?: SplitConfig }>(
@@ -258,7 +264,7 @@ routes.post('/', zValidator('json', createPolicyRequest), authorize(ownAccount),
   const user = c.get('user');
   const scale = await ownScale(c);
   const { timeZone, ...body } = c.req.valid('json');
-  const parts = body.terms.map((t) => withoutSplit(insuranceTermFromApi(t, scale), scale));
+  const parts = body.terms.map((t) => withoutSplit(termFromApi(t, scale), scale));
   const data = { ...body, terms: parts.map((part) => part.term) };
   const splits = parts.map(({ term, split }) => {
     const priced = { ...term, totalCost: term.totalCost ?? 0, timeZone };
@@ -379,7 +385,7 @@ routes.post(
     await validateInsuranceOwnership(id, user.id);
     const scale = await ownScale(c);
     const { timeZone, ...body } = c.req.valid('json');
-    const { term: termData, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
+    const { term: termData, split } = withoutSplit(termFromApi(body, scale), scale);
     const priced = { ...termData, totalCost: termData.totalCost ?? 0, timeZone };
     assertTermPremiumWithinCap(priced, scale);
     const splitConfig = requestedTermSplit(
@@ -427,7 +433,7 @@ routes.put(
     await validateInsuranceOwnership(id, user.id);
     const scale = await ownScale(c);
     const { timeZone, ...body } = c.req.valid('json');
-    const { term: updates, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
+    const { term: updates, split } = withoutSplit(termFromApi(body, scale), scale);
     const policy = await insuranceWrite(user.id, scale, async (removedPhotos) => {
       const { previous, splitConfig, premium } = await termBeforeUpdate(
         { policyId: id, termId, userId: user.id, scale, timeZone },

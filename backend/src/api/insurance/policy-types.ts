@@ -1,6 +1,35 @@
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
+import type { CoverageCode } from '../../db/types';
 
-export interface CreateTermInput {
+export interface CoverageInput {
+  id?: string;
+  vehicleId?: string | null;
+  code: CoverageCode;
+  label?: string | null;
+  limitPerPerson?: number | null;
+  limitPerAccident?: number | null;
+  limitAmount?: number | null;
+  limitPerDay?: number | null;
+  deductible?: number | null;
+}
+
+export interface DiscountInput {
+  label: string;
+  amount?: number | null;
+}
+
+export interface DriverInput {
+  name: string;
+  relationship?: string | null;
+  excluded?: boolean;
+}
+
+export interface TermDetailsInput {
+  coverages?: CoverageInput[];
+  discounts?: DiscountInput[];
+}
+
+export interface CreateTermInput extends TermDetailsInput {
   startDate: Date;
   endDate: Date;
   policyNumber?: string;
@@ -17,7 +46,7 @@ export interface CreateTermInput {
   vehicleCoverage: { vehicleIds: string[] };
 }
 
-export interface UpdateTermInput {
+export interface UpdateTermInput extends TermDetailsInput {
   startDate?: Date;
   endDate?: Date;
   policyNumber?: string | null;
@@ -39,12 +68,18 @@ export interface CreatePolicyData {
   terms: CreateTermInput[];
   notes?: string;
   isActive?: boolean;
+  claimsPhone?: string;
+  roadsidePhone?: string;
+  drivers?: DriverInput[];
 }
 
 export interface UpdatePolicyData {
   company?: string;
   notes?: string | null;
   isActive?: boolean;
+  claimsPhone?: string | null;
+  roadsidePhone?: string | null;
+  drivers?: DriverInput[];
 }
 
 export interface TermCoverageRow {
