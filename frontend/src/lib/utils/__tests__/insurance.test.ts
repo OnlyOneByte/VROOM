@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import fc from 'fast-check';
 import type { InsuranceTerm, InsurancePolicy } from '#lib/types/index.ts';
+import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 import {
 	effectiveTermCost,
 	getCurrentTerm,
@@ -239,9 +240,10 @@ describe('term premium matches what the API charges', () => {
 	});
 
 	test.each(TERM_BILLING_CASES)(
-		'$start -> $end is $months billed months',
+		'$start -> $end saved at local noon is $months billed months',
 		({ start, end, months }) => {
-			expect(termBillingMonths(new Date(start), new Date(end))).toBe(months);
+			const savedAt = (iso: string) => new Date(dateOnlyToISO(iso.slice(0, 10)));
+			expect(termBillingMonths(savedAt(start), savedAt(end))).toBe(months);
 		}
 	);
 

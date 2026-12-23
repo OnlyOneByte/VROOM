@@ -48,9 +48,9 @@ function billingCalendarDay(date: Date | string): CalendarDay {
 	}
 	const instant = typeof date === 'string' ? new Date(date) : date;
 	return {
-		year: instant.getUTCFullYear(),
-		month: instant.getUTCMonth(),
-		day: instant.getUTCDate()
+		year: instant.getFullYear(),
+		month: instant.getMonth(),
+		day: instant.getDate()
 	};
 }
 
@@ -132,16 +132,28 @@ export function coverageChanged(selectedIds: string[], savedIds: string[]): bool
 	return selectedIds.length !== saved.size || selectedIds.some(id => !saved.has(id));
 }
 
+function storedTermPremium(term: InsuranceTerm, currency?: string): number | null {
+	const shares = term.premiumShares ?? [];
+	if (shares.length === 0) return null;
+	const minor = shares.reduce((sum, share) => sum + toMinor(share.amount, currency), 0);
+	return minor > 0 ? fromMinor(minor, currency) : null;
+}
+
 export function termFigures(
 	term: InsuranceTerm,
 	currency?: string
 ): { total: number | null; monthly: number | null } {
-	const months = termBillingMonths(new Date(term.startDate), new Date(term.endDate));
+	const months = termBillingMonths(term.startDate, term.endDate);
 	const total = term.totalCost ?? 0;
-	const monthly = term.monthlyCost ?? 0;
 	if (total > 0) return { total, monthly: total / months };
+	const monthly = term.monthlyCost ?? 0;
 	if (monthly > 0)
-		return { total: fromMinor(toMinor(monthly, currency) * months, currency), monthly };
+		return {
+			total:
+				storedTermPremium(term, currency) ??
+				fromMinor(toMinor(monthly, currency) * months, currency),
+			monthly
+		};
 	return {
 		total: term.totalCost === 0 ? 0 : null,
 		monthly: term.monthlyCost === 0 ? 0 : null
