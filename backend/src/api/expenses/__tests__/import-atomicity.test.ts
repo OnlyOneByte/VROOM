@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import type { AppContext } from '../../../app-context';
-import { repos } from '../../../app-context';
+import { appContext, repos } from '../../../app-context';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { traceStatements } from '../../../db/statement-count';
 import { ConflictError } from '../../../errors';
@@ -8,6 +8,7 @@ import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-hel
 import { seedVehicle } from '../../../test-helpers/seed';
 import { buildImportPlan } from '../import-csv';
 import { IMPORT_ROWS_PER_INSERT, IMPORT_UPGRADES_PER_UPDATE } from '../import-write';
+import { DEV_REFERENCE_SHA, devImportExpenses } from './reference/import-expenses-dev';
 
 type ImportRows = Parameters<AppContext['repos']['expenses']['importExpenses']>[0];
 
@@ -343,4 +344,426 @@ describe('importExpenses currency guard', () => {
 
     expect(result).toEqual({ imported: 3, duplicates: 0 });
   });
+});
+
+const SEEDED_AT = new Date('2025-06-01T12:00:00.250Z');
+const IMPORTED_AT = new Date('2025-06-01T12:00:00.600Z');
+const LATER = new Date('2025-06-01T13:30:00.000Z');
+const CAR = '<car>';
+const MISSING_CAR = 'missing-car';
+const NEW_YORK = 'America/New_York';
+const NICKNAME = 'Daily';
+
+type ImportRow = ImportRows[number];
+type Currency = { seen: string; fallback: string };
+type Arm = 'dev' | 'new';
+
+interface Scenario {
+  name: string;
+  seed?: (car: string) => ImportRows[];
+  currency?: Currency;
+  storedCurrency?: string;
+  importedAt?: Date;
+  file: (car: string) => ImportRows;
+}
+
+function row(car: string, n: number, keys: Partial<ImportRow> = {}): ImportRow {
+  return {
+    id: `exp-${n}`,
+    vehicleId: car,
+    category: 'misc',
+    date: new Date(Date.UTC(2024, 0, 1, 12) + n * 60_000),
+    expenseAmount: 1000 + n,
+    description: `row ${n}`,
+    clientId: `key-${n}`,
+    ...keys,
+  } as ImportRow;
+}
+
+const range = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+
+const SCENARIOS: Scenario[] = [
+  { name: 'a fresh 20-row file', file: (car) => range(0, 20).map((n) => row(car, n)) },
+  {
+    name: 'an all-duplicate re-import',
+    seed: (car) => [range(0, 20).map((n) => row(car, n))],
+    file: (car) => range(0, 20).map((n) => row(car, n + 100, { clientId: `key-${n}` })),
+  },
+  {
+    name: 'a clientId repeated within the file',
+    file: (car) => [row(car, 1, { clientId: 'same' }), row(car, 2, { clientId: 'same' })],
+  },
+  {
+    name: 'legacy-key upgrades next to fresh rows',
+    seed: (car) => [range(0, 3).map((n) => row(car, n, { clientId: `legacy-${n}` }))],
+    file: (car) => [
+      ...range(0, 3).map((n) =>
+        row(car, n + 10, { clientId: `new-${n}`, legacyClientId: `legacy-${n}` })
+      ),
+      ...range(20, 4).map((n) => row(car, n)),
+    ],
+  },
+  {
+    name: 'legacy-key upgrades an hour after the stored rows',
+    seed: (car) => [[row(car, 0, { clientId: 'legacy-0' })]],
+    importedAt: LATER,
+    file: (car) => [row(car, 10, { clientId: 'new-0', legacyClientId: 'legacy-0' })],
+  },
+  {
+    name: 'an alias key that is stored',
+    seed: (car) => [[row(car, 0, { clientId: 'alias-0' })]],
+    file: (car) => [row(car, 10, { clientId: 'wall-0', aliasClientId: 'alias-0' }), row(car, 11)],
+  },
+  {
+    name: 'an alias key that an earlier row of the file upgraded to',
+    seed: (car) => [[row(car, 0, { clientId: 'legacy-0' })]],
+    file: (car) => [
+      row(car, 10, { clientId: 'new-0', legacyClientId: 'legacy-0' }),
+      row(car, 11, { clientId: 'other-0', aliasClientId: 'new-0' }),
+      row(car, 12, { clientId: 'other-1', aliasClientId: 'legacy-0' }),
+    ],
+  },
+  {
+    name: 'two rows sharing one stored legacy key',
+    seed: (car) => [[row(car, 0, { clientId: 'legacy-0' })]],
+    file: (car) => [
+      row(car, 10, { clientId: 'new-0', legacyClientId: 'legacy-0' }),
+      row(car, 11, { clientId: 'new-1', legacyClientId: 'legacy-0' }),
+    ],
+  },
+  {
+    name: 'a legacy key whose current key is already stored',
+    seed: (car) => [[row(car, 0, { clientId: 'legacy-0' }), row(car, 1, { clientId: 'new-0' })]],
+    file: (car) => [row(car, 10, { clientId: 'new-0', legacyClientId: 'legacy-0' })],
+  },
+  {
+    name: 'a legacy key that is not stored',
+    file: (car) => [row(car, 10, { clientId: 'new-0', legacyClientId: 'legacy-0' })],
+  },
+  {
+    name: 'an upgrade chain',
+    seed: (car) => [[row(car, 0, { clientId: 'k0' })], [row(car, 1, { clientId: 'k1' })]],
+    file: (car) => [
+      row(car, 10, { clientId: 'w0', legacyClientId: 'k0' }),
+      row(car, 11, { clientId: 'k0', legacyClientId: 'k1' }),
+    ],
+  },
+  {
+    name: 'rows without a clientId',
+    file: (car) => [
+      row(car, 1, { clientId: null }),
+      row(car, 2, { clientId: null }),
+      row(car, 3, { clientId: '' }),
+      row(car, 4, { clientId: undefined, legacyClientId: '', aliasClientId: '' }),
+    ],
+  },
+  {
+    name: 'a file read at another currency',
+    seed: (car) => [[row(car, 0, { clientId: 'legacy-0' })]],
+    storedCurrency: 'KWD',
+    file: (car) => [row(car, 10, { clientId: 'new-0', legacyClientId: 'legacy-0' }), row(car, 11)],
+  },
+  {
+    name: 'upgrades only, read at another currency',
+    seed: (car) => [[row(car, 0, { clientId: 'legacy-0' })]],
+    storedCurrency: 'KWD',
+    file: (car) => [row(car, 10, { clientId: 'new-0', legacyClientId: 'legacy-0' })],
+  },
+  {
+    name: 'a file read at the stored currency over the fallback',
+    storedCurrency: 'KWD',
+    currency: { seen: 'KWD', fallback: 'USD' },
+    file: (car) => range(0, 3).map((n) => row(car, n)),
+  },
+  {
+    name: 'a row for a missing car',
+    seed: (car) => [[row(car, 0, { clientId: 'legacy-0' })]],
+    file: (car) => [
+      row(car, 10, { clientId: 'new-0', legacyClientId: 'legacy-0' }),
+      row(MISSING_CAR, 11),
+    ],
+  },
+  {
+    name: 'an id that is already taken',
+    seed: (car) => [[row(car, 0, { id: 'taken' })]],
+    file: (car) => [row(car, 1), row(car, 2, { id: 'taken' })],
+  },
+  {
+    name: 'a file over one insert batch',
+    file: (car) => range(0, IMPORT_ROWS_PER_INSERT + 5).map((n) => row(car, n)),
+  },
+];
+interface Arena {
+  app: TestApp;
+  car: string;
+  labels?: ReadonlyMap<string, string>;
+}
+
+async function openArena(): Promise<Arena> {
+  const app = await createTestApp();
+  ctx = app;
+  const car = await seedVehicle(app, {
+    make: 'Honda',
+    model: 'Civic',
+    year: 2021,
+    nickname: NICKNAME,
+  });
+  return { app, car };
+}
+
+async function storeCurrency(app: TestApp, currency: string): Promise<void> {
+  await repos().preferences.getOrCreate(app.user.id);
+  await app.sql.run('UPDATE user_preferences SET currency_unit = ? WHERE user_id = ?', [
+    currency,
+    app.user.id,
+  ]);
+}
+
+async function outcomeOf(work: () => Promise<unknown>): Promise<unknown> {
+  try {
+    return { result: await work() };
+  } catch (error) {
+    const failure = error as Error;
+    return { error: failure.constructor.name, message: failure.message };
+  }
+}
+
+function normalised(value: unknown, arena: Arena): unknown {
+  if (value === arena.app.user.id) return '<user>';
+  if (value === arena.car) return CAR;
+  if (typeof value === 'string') return arena.labels?.get(value) ?? value;
+  if (typeof value === 'bigint') return Number(value);
+  if (Array.isArray(value)) return value.map((item) => normalised(item, arena));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, normalised(item, arena)])
+    );
+  }
+  return value;
+}
+
+async function storedRows(arena: Arena): Promise<Record<string, unknown>[]> {
+  const rows = await arena.app.sql.all<Record<string, unknown>>(
+    'SELECT * FROM expenses ORDER BY client_id, id'
+  );
+  return rows.map((stored) => normalised(stored, arena) as Record<string, unknown>);
+}
+
+function withDevImporter<T>(arm: Arm, work: () => Promise<T>): Promise<T> {
+  if (arm === 'new') return work();
+  const repo = repos().expenses;
+  const db = appContext().asyncDb;
+  repo.importExpenses = (rows, userId, currency) => devImportExpenses(db, rows, userId, currency);
+  return work().finally(() => {
+    delete (repo as Partial<typeof repo>).importExpenses;
+  });
+}
+
+async function runArm(arm: Arm, scenario: Scenario) {
+  const arena = await openArena();
+  const { app, car } = arena;
+  if (scenario.storedCurrency) await storeCurrency(app, 'USD');
+  const db = appContext().asyncDb;
+  setSystemTime(SEEDED_AT);
+  for (const rows of scenario.seed?.(car) ?? []) {
+    await devImportExpenses(db, rows, app.user.id, USD);
+  }
+  if (scenario.storedCurrency) await storeCurrency(app, scenario.storedCurrency);
+  setSystemTime(scenario.importedAt ?? IMPORTED_AT);
+  const file = scenario.file(car);
+  const currency = scenario.currency ?? USD;
+  const outcome = await outcomeOf(() =>
+    withDevImporter(arm, () => repos().expenses.importExpenses(file, app.user.id, currency))
+  );
+  const stored = await storedRows(arena);
+  setSystemTime();
+  return { outcome, stored };
+}
+
+function csvOf(count: number, from = 0): string {
+  const lines = range(from, count).map(
+    (n) => `2024-03-${String(1 + (n % 28)).padStart(2, '0')},${NICKNAME},misc,${n + 1}.25`
+  );
+  return ['date,vehicle,category,amount', ...lines].join('\n');
+}
+
+interface HttpScenario {
+  name: string;
+  seed?: { csv: string; underLegacyKeys: boolean; at: Date };
+  csv: string;
+}
+
+const HTTP_SCENARIOS: HttpScenario[] = [
+  { name: 'a fresh 20-row file', csv: csvOf(20) },
+  {
+    name: 'a re-import of a stored 20-row file',
+    seed: { csv: csvOf(20), underLegacyKeys: false, at: SEEDED_AT },
+    csv: csvOf(20),
+  },
+  {
+    name: 'half the file stored an hour earlier under its legacy keys',
+    seed: { csv: csvOf(10), underLegacyKeys: true, at: new Date(SEEDED_AT.getTime() - 3_600_000) },
+    csv: csvOf(20),
+  },
+  {
+    name: 'a file whose rows repeat one another',
+    csv: [csvOf(5), csvOf(5).split('\n').slice(1).join('\n')].join('\n'),
+  },
+];
+
+function seedRowsOf({ csv, underLegacyKeys }: NonNullable<HttpScenario['seed']>, car: string) {
+  const vehicle = { id: car, make: 'Honda', model: 'Civic', year: 2021, nickname: NICKNAME };
+  return buildImportPlan(csv, [vehicle], new Map(), NEW_YORK).rows.map((planned) => ({
+    ...planned.expense,
+    clientId:
+      underLegacyKeys && planned.legacyClientId
+        ? planned.legacyClientId
+        : planned.expense?.clientId,
+  })) as ImportRows;
+}
+
+function keyLabelsFor(csvs: string[], car: string): Map<string, string> {
+  const vehicle = { id: car, make: 'Honda', model: 'Civic', year: 2021, nickname: NICKNAME };
+  const labels = new Map<string, string>();
+  for (const csv of csvs) {
+    for (const { expense, legacyClientId, aliasClientId } of buildImportPlan(
+      csv,
+      [vehicle],
+      new Map(),
+      NEW_YORK
+    ).rows) {
+      const n = labels.size;
+      for (const [kind, key] of [
+        ['key', expense?.clientId],
+        ['legacy', legacyClientId],
+        ['alias', aliasClientId],
+      ]) {
+        if (key && !labels.has(key)) labels.set(key, `<${kind} ${n}>`);
+      }
+    }
+  }
+  return labels;
+}
+
+const byContent = (stored: Record<string, unknown>) =>
+  JSON.stringify([stored.date, stored.expense_amount, stored.client_id]);
+
+async function runHttpArm(arm: Arm, scenario: HttpScenario) {
+  const opened = await openArena();
+  const { app, car } = opened;
+  const csvs = [scenario.seed?.csv ?? '', scenario.csv].filter(Boolean);
+  const arena = { ...opened, labels: keyLabelsFor(csvs, car) };
+  if (scenario.seed) {
+    setSystemTime(scenario.seed.at);
+    const seedRows = seedRowsOf(scenario.seed, car);
+    await devImportExpenses(appContext().asyncDb, seedRows, app.user.id, USD);
+  }
+  setSystemTime(IMPORTED_AT);
+  const res = await withDevImporter(arm, () =>
+    app.authed('POST', '/api/v1/expenses/import', { csv: scenario.csv, timeZone: NEW_YORK })
+  );
+  const response = { status: res.status, body: normalised(await res.json(), arena) };
+  const stored = (await storedRows(arena)).sort((a, b) => byContent(a).localeCompare(byContent(b)));
+  setSystemTime();
+  const ids = new Map(stored.map((stored, i) => [stored.id, `<expense ${i}>`]));
+  return {
+    response,
+    stored: stored.map(
+      (stored): Record<string, unknown> => ({ ...stored, id: ids.get(stored.id) })
+    ),
+  };
+}
+
+describe(`importExpenses matches dev (${DEV_REFERENCE_SHA})`, () => {
+  afterEach(() => setSystemTime());
+
+  for (const scenario of SCENARIOS) {
+    test(
+      scenario.name,
+      async () => {
+        const dev = await runArm('dev', scenario);
+        const now = await runArm('new', scenario);
+
+        expect(now).toEqual(dev);
+      },
+      SETUP_TIMEOUT_MS
+    );
+  }
+
+  test(
+    'the scenarios write, upgrade and refuse',
+    async () => {
+      const outcomes = [];
+      for (const name of [
+        'legacy-key upgrades next to fresh rows',
+        'a file read at another currency',
+      ]) {
+        const scenario = SCENARIOS.find((candidate) => candidate.name === name) as Scenario;
+        outcomes.push(await runArm('new', scenario));
+      }
+      const [upgraded, refused] = outcomes as [
+        Awaited<ReturnType<typeof runArm>>,
+        Awaited<ReturnType<typeof runArm>>,
+      ];
+
+      expect(upgraded.outcome).toEqual({ result: { imported: 4, duplicates: 3 } });
+      expect(upgraded.stored.map((stored) => (stored as { client_id: string }).client_id)).toEqual([
+        'key-20',
+        'key-21',
+        'key-22',
+        'key-23',
+        'new-0',
+        'new-1',
+        'new-2',
+      ]);
+      expect(refused.outcome).toMatchObject({ error: 'ConflictError' });
+      expect(refused.stored).toHaveLength(1);
+    },
+    SETUP_TIMEOUT_MS
+  );
+});
+
+describe(`POST /api/v1/expenses/import matches dev (${DEV_REFERENCE_SHA})`, () => {
+  afterEach(() => setSystemTime());
+
+  for (const scenario of HTTP_SCENARIOS) {
+    test(
+      scenario.name,
+      async () => {
+        const dev = await runHttpArm('dev', scenario);
+        const now = await runHttpArm('new', scenario);
+
+        expect(now).toEqual(dev);
+      },
+      SETUP_TIMEOUT_MS
+    );
+  }
+
+  test(
+    'the HTTP scenarios insert, skip and upgrade',
+    async () => {
+      const results = [];
+      for (const scenario of HTTP_SCENARIOS.slice(0, 3)) {
+        results.push(await runHttpArm('new', scenario));
+      }
+      const [fresh, again, legacy] = results.map(
+        (result) =>
+          (result.response.body as { data: { imported: number; duplicates: number } }).data
+      );
+
+      expect(fresh).toMatchObject({ imported: 20, duplicates: 0 });
+      expect(again).toMatchObject({ imported: 0, duplicates: 20 });
+      expect(legacy).toMatchObject({ imported: 10, duplicates: 10 });
+      const upgradedRows = results[2]?.stored ?? [];
+      const seconds = (at: Date) => Math.floor(at.getTime() / 1000);
+      expect(upgradedRows).toHaveLength(20);
+      expect(new Set(upgradedRows.map((stored) => Number(stored.created_at)))).toEqual(
+        new Set([seconds(SEEDED_AT) - 3600, seconds(IMPORTED_AT)])
+      );
+      expect(new Set(upgradedRows.map((stored) => Number(stored.updated_at)))).toEqual(
+        new Set([seconds(IMPORTED_AT)])
+      );
+    },
+    SETUP_TIMEOUT_MS
+  );
 });

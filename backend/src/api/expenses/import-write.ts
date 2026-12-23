@@ -159,7 +159,7 @@ const columnList = () =>
     sql`, `
   );
 
-const rowValues = (row: NewExpense) =>
+const rowValues = (row: Record<string, unknown>) =>
   sql.join(Object.values(insertSelectFields(expenses, row)), sql`, `);
 
 async function insertImportBatch(
@@ -184,7 +184,7 @@ async function insertImportBatch(
   return inserted.length;
 }
 
-const importLockKey = (userId: string) => `expense-import:${userId}`;
+export const importLockKey = (userId: string) => `expense-import:${userId}`;
 
 function importStepwise(
   db: AppDb,
@@ -220,9 +220,28 @@ function importKeyRows(rows: readonly ImportRow[]): SQL {
   return sql.join(keyRows, sql`, `);
 }
 
+const WAITED_MS = sql.raw(
+  'extract(epoch from statement_timestamp() - transaction_timestamp()) * 1000'
+);
+
+const importClock = (startedAtMs: number) =>
+  sql`import_clock(at) as (
+  select cast(floor((cast(${startedAtMs} as numeric) + ${WAITED_MS}) / 1000) as bigint)
+)`;
+
+const STAMPED_AFTER_LOCK = sql`(select at from import_clock)`;
+
+const orStampedAfterLock = (value: Date | null | undefined) =>
+  value === undefined ? STAMPED_AFTER_LOCK : value;
+
 function importValueRows(rows: readonly ImportRow[], userId: string): SQL {
   const valueRows = rows.map(({ legacyClientId: _l, aliasClientId: _a, ...row }, i) => {
-    const values = rowValues({ ...row, userId });
+    const values = rowValues({
+      ...row,
+      userId,
+      createdAt: orStampedAfterLock(row.createdAt),
+      updatedAt: orStampedAfterLock(row.updatedAt),
+    });
     return sql`(${sql.raw(String(i + 1))}, ${values})`;
   });
   return sql.join(valueRows, sql`, `);
@@ -252,9 +271,9 @@ function lockedImportStatement(
   currency: ImportCurrency
 ): SQL {
   const aliases = sql.raw(EXPENSE_COLUMNS.map((_, i) => `v${i}`).join(', '));
-  const upgradedAt = sql.param(new Date(), expenses.updatedAt);
   const owner = ownerCurrency(userId, currency.fallback);
   return sql`with recursive
+${importClock(Date.now())},
 import_keys(ord, client_id, legacy_id, alias_id) as (values ${importKeyRows(rows)}),
 stored_keys(keys) as (
   select coalesce(array_agg(stored.client_id), cast('{}' as text[])) from ${expenses} as stored
@@ -266,36 +285,35 @@ ${PLAN_WALK},
 import_plan as (
   select k.ord, k.client_id, k.legacy_id, w.action from walk w join import_keys k on k.ord = w.ord
 ),
-owner_currency(ok) as (select ${owner} = ${currency.seen}),
-writable(ok) as (
-  select (select ok from owner_currency)
-    or not exists (select 1 from import_plan where action = 'insert')
+currency_gate(ok) as (
+  select case when exists (select 1 from import_plan where action = 'insert')
+    then ${owner} = ${currency.seen} else true end
 ),
 upgraded as (
   update ${expenses} set
     client_id = p.client_id,
     updated_at = (
-      select greatest(cast(${upgradedAt} as bigint), coalesce(max(prior.updated_at), 0) + 1)
+      select greatest(${STAMPED_AFTER_LOCK}, coalesce(max(prior.updated_at), 0) + 1)
       from ${expenses} as prior
       where prior.user_id = ${userId}
         and prior.client_id in (select legacy_id from import_plan where action = 'upgrade')
     )
   from import_plan p
   where p.action = 'upgrade' and ${expenses.userId} = ${userId}
-    and ${expenses.clientId} = p.legacy_id and (select ok from writable)
+    and ${expenses.clientId} = p.legacy_id and (select ok from currency_gate)
   returning 1
 ),
 inserted as (
   insert into ${expenses} (${columnList()})
   select ${aliases} from (values ${importValueRows(rows, userId)}) as v(ord, ${aliases})
   join import_plan p on p.ord = v.ord
-  where p.action = 'insert' and (select ok from owner_currency)
+  where p.action = 'insert' and (select ok from currency_gate)
   order by v.ord
   on conflict (user_id, client_id) where client_id is not null do nothing
   returning 1
 )
 select
-  (select ok from owner_currency) as currency_ok,
+  (select ok from currency_gate) as currency_ok,
   (select count(*) from import_plan where action = 'insert') as planned,
   (select count(*) from inserted) as imported`;
 }

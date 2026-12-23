@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { type SQL, sql } from 'drizzle-orm';
 import type { AppContext } from '../../../app-context';
-import { repos } from '../../../app-context';
+import { appContext, repos } from '../../../app-context';
+import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { ConflictError } from '../../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
@@ -20,7 +22,10 @@ beforeEach(async () => {
   const fields = { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily' };
   car = { ...fields, id: await seedVehicle(ctx, fields) };
 }, SETUP_TIMEOUT_MS);
-afterEach(() => ctx.close());
+afterEach(() => {
+  setSystemTime();
+  ctx.close();
+});
 
 function rowsOf(lines: string[]): ImportRows {
   const plan = buildImportPlan([HEADER, ...lines].join('\n'), [car], new Map(), NEW_YORK);
@@ -95,5 +100,105 @@ describe('overlapping imports for one account', () => {
     }
     expect(results.some((r) => r.status === 'fulfilled')).toBe(true);
     expect(await clientIds()).toEqual(['k0', 'w0']);
+  });
+});
+
+type Pipeline = (lock: SQL, write: SQL) => Promise<Record<string, unknown>[]>;
+
+const LOCK_WAIT_MS = 1500;
+
+async function withLockWait<T>(work: () => Promise<T>): Promise<T> {
+  const db = appContext().asyncDb as unknown as { pipeline: Pipeline };
+  const pipeline = db.pipeline;
+  db.pipeline = (lock, write) =>
+    pipeline(sql`select pg_sleep(${LOCK_WAIT_MS / 1000}) from (${lock}) as held`, write);
+  try {
+    return await work();
+  } finally {
+    db.pipeline = pipeline;
+  }
+}
+
+async function stampsOf(clientId: string): Promise<{ created: number; updated: number }> {
+  const stamps = await ctx.sql.get<{ created_at: unknown; updated_at: unknown }>(
+    'SELECT created_at, updated_at FROM expenses WHERE client_id = ?',
+    [clientId]
+  );
+  return { created: Number(stamps?.created_at), updated: Number(stamps?.updated_at) };
+}
+
+async function preferenceRowLocker(): Promise<string> {
+  const row = await ctx.sql.get<{ locker: string }>(
+    'SELECT xmax::text AS locker FROM user_preferences WHERE user_id = ?',
+    [ctx.user.id]
+  );
+  return String(row?.locker);
+}
+
+describe.skipIf(ACTIVE_DIALECT !== 'pg')('the one-pipeline import on Postgres', () => {
+  test(
+    'stamps the rows with the time the import lock was granted, not the time it was sent',
+    async () => {
+      const [stored, fresh] = rowsOf(['2024-03-15,Daily,misc,1', '2024-03-16,Daily,misc,2']) as [
+        ImportRows[number],
+        ImportRows[number],
+      ];
+      setSystemTime(new Date(Date.now() - 3_600_000));
+      await importOf([{ ...stored, clientId: 'legacy-0' }] as ImportRows);
+      setSystemTime();
+      const file = [
+        { ...stored, clientId: 'new-0', legacyClientId: 'legacy-0', aliasClientId: undefined },
+        { ...fresh, clientId: 'fresh-0', legacyClientId: undefined, aliasClientId: undefined },
+      ] as ImportRows;
+
+      const sentAt = Date.now();
+      const result = await withLockWait(() => importOf(file));
+      const doneAt = Date.now();
+
+      const granted = Math.floor((sentAt + LOCK_WAIT_MS) / 1000);
+      const done = Math.floor(doneAt / 1000);
+      expect(granted).toBeGreaterThan(Math.floor(sentAt / 1000));
+      expect(result).toEqual({ imported: 1, duplicates: 1 });
+      const upgraded = await stampsOf('new-0');
+      const inserted = await stampsOf('fresh-0');
+      for (const stamp of [upgraded.updated, inserted.created, inserted.updated]) {
+        expect(stamp).toBeGreaterThanOrEqual(granted);
+        expect(stamp).toBeLessThanOrEqual(done);
+      }
+    },
+    SETUP_TIMEOUT_MS
+  );
+
+  test('a duplicate-only or upgrade-only import leaves the preference row unlocked', async () => {
+    await repos().preferences.getOrCreate(ctx.user.id);
+    const [a, b] = rowsOf(['2024-03-15,Daily,misc,1', '2024-03-16,Daily,misc,2']) as [
+      ImportRows[number],
+      ImportRows[number],
+    ];
+    await importOf([
+      a,
+      { ...b, clientId: 'legacy-1', legacyClientId: undefined, aliasClientId: undefined },
+    ] as ImportRows);
+    const lockerBefore = await preferenceRowLocker();
+
+    const duplicates = await importOf([a] as ImportRows);
+    const upgrades = await importOf([
+      { ...b, clientId: 'new-1', legacyClientId: 'legacy-1', aliasClientId: undefined },
+    ] as ImportRows);
+
+    expect(duplicates).toEqual({ imported: 0, duplicates: 1 });
+    expect(upgrades).toEqual({ imported: 0, duplicates: 1 });
+    expect(await clientIds()).toEqual([a.clientId as string, 'new-1'].sort());
+    expect(await preferenceRowLocker()).toBe(lockerBefore);
+  });
+
+  test('an import with a row to insert takes the currency lock on the preference row', async () => {
+    await repos().preferences.getOrCreate(ctx.user.id);
+    const lockerBefore = await preferenceRowLocker();
+
+    const result = await importOf(rowsOf(['2024-03-15,Daily,misc,1']));
+
+    expect(result).toEqual({ imported: 1, duplicates: 0 });
+    expect(await preferenceRowLocker()).not.toBe(lockerBefore);
   });
 });
