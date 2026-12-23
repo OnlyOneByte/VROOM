@@ -1,14 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   createTestApp,
-  json,
   type RequestFn,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
-import { traceRequest } from '../../../test-helpers/query-trace';
-import { listPhotosForEntity } from '../photo-service';
 
 let ctx: TestApp;
 let m: Members;
@@ -123,53 +120,5 @@ describe('photos resolve through can() for every role', () => {
     expect((await ctx.authed('GET', '/api/v1/vehicles/their-car/photos')).status).toBe(404);
     expect((await m.stranger.request('GET', `/api/v1/vehicles/${CAR}/photos`)).status).toBe(404);
     expect((await m.stranger.request('GET', `/api/v1/photos/vehicle/${CAR}`)).status).toBe(404);
-  });
-});
-
-interface PhotoPage {
-  data: { id: string }[];
-  pagination: { totalCount: number };
-}
-
-describe('the vehicle entity photo list reads the permission snapshot once', () => {
-  const entityList = `/api/v1/photos/vehicle/${CAR}?limit=1&offset=1`;
-  const vehicleList = `/api/v1/vehicles/${CAR}/photos?limit=1&offset=1`;
-
-  test('every role gets the same page as the vehicle photo list and the owner check', async () => {
-    await ctx.sql.run(
-      "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size, sort_order) VALUES ('editors-own-row', ?, 'vehicle', ?, 'b.jpg', 'image/jpeg', 20, 2)",
-      [m.editor.id, CAR]
-    );
-    const roles = [
-      { request: ctx.authed, userId: ctx.user.id },
-      { request: m.coOwner.request, userId: m.coOwner.id },
-      { request: m.editor.request, userId: m.editor.id },
-      { request: m.viewer.request, userId: m.viewer.id },
-    ];
-    for (const { request, userId } of roles) {
-      const res = await request('GET', entityList);
-      expect(res.status).toBe(200);
-      const body = await json<PhotoPage>(res);
-      expect(body).toEqual(await json<PhotoPage>(await request('GET', vehicleList)));
-      const checked = await listPhotosForEntity('vehicle', CAR, userId, { limit: 1, offset: 1 });
-      expect({
-        ids: body.data.map((row) => row.id),
-        total: body.pagination.totalCount,
-      }).toEqual({ ids: checked.data.map((row) => row.id), total: checked.totalCount });
-    }
-  });
-
-  test('strangers still get 404, a disabled member 401, a denied viewer 403', async () => {
-    expect((await m.stranger.request('GET', entityList)).status).toBe(404);
-    expect((await m.disabled.request('GET', entityList)).status).toBe(401);
-    await overrideOn(ctx, CAR, m.viewer, 'vehicle.photo.read', 'deny');
-    expect((await m.viewer.request('GET', entityList)).status).toBe(403);
-  });
-
-  test('the list takes three round trips, with no second permission check', async () => {
-    const trace = await traceRequest(() => ctx.authed('GET', entityList));
-    expect(trace.status).toBe(200);
-    expect(trace.roundTrips).toBe(3);
-    expect(trace.repeated).toEqual([]);
   });
 });

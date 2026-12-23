@@ -4,7 +4,7 @@ import { CONFIG } from '../../config';
 import type { Expense } from '../../db/schema';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { rateLimiter } from '../../middleware';
-import { deferrable, type ResourceOf } from '../../permissions/authorize';
+import type { ResourceOf } from '../../permissions/authorize';
 import { loadResolver } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import {
@@ -12,7 +12,6 @@ import {
   assertMaySeeExpense,
   requireVehicleAccess,
   seesFinancials,
-  vehicleAccess,
 } from '../../utils/vehicle-access';
 import { rowActions, splitActions } from '../expenses/entry-actions';
 import { policyDocumentResources } from '../insurance/access';
@@ -105,22 +104,8 @@ export async function photoEntityResource(
   }
 }
 
-const photoCarBeforeSession = (c: Context): string[] =>
-  c.req.param('entityType') === 'vehicle' ? [c.req.param('entityId') ?? ''] : [];
-
-export const fromPhotoEntity: ResourceOf = deferrable(
-  (c) => photoEntityResource(c, c.req.param('entityType') ?? '', c.req.param('entityId') ?? ''),
-  photoCarBeforeSession
-);
-
-export async function checkedEntityOwner(
-  c: Context,
-  entityType: string,
-  entityId: string
-): Promise<string | undefined> {
-  if (entityType !== 'vehicle') return undefined;
-  return (await vehicleAccess(c, entityId)).ownerId;
-}
+export const fromPhotoEntity: ResourceOf = (c) =>
+  photoEntityResource(c, c.req.param('entityType') ?? '', c.req.param('entityId') ?? '');
 
 async function mayEditExpense(c: Context, expense: Expense): Promise<boolean> {
   if (!expense.groupId) return rowActions(c, expense)?.canEdit === true;

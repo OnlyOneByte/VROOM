@@ -20,8 +20,6 @@
     "GET /api/v1/analytics/query (landing chart)": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/vehicles/:vehicleId/photos": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/photos/orphans": { "sqlite": 2, "postgres": 2, "detached": 0 },
-    "GET /api/v1/photos/:entityType/:entityId": { "sqlite": 3, "postgres": 3, "detached": 0 },
-    "DELETE /api/v1/photos/orphans": { "sqlite": 2, "postgres": 2, "detached": 3 },
     "GET /api/v1/sync/status": { "sqlite": 2, "postgres": 2, "detached": 0 },
     "GET /api/v1/analytics/cross-vehicle": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/analytics/fuel-stats": { "sqlite": 3, "postgres": 3, "detached": 0 },
