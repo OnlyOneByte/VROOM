@@ -91,7 +91,7 @@ describe('lazyChunk', () => {
 		working.open(opened);
 		await vi.waitFor(() => expect(opened).toHaveBeenCalledWith({ default: 'dialog' }));
 	});
-	test('once retries keep failing, a reloadable card offers a Reload page button that reloads', async () => {
+	test('once retries keep failing, a standalone card offers a Reload page button that reloads', async () => {
 		const reload = vi.fn();
 		vi.stubGlobal('location', { ...window.location, reload });
 		const load = vi.fn(missing);
@@ -100,7 +100,6 @@ describe('lazyChunk', () => {
 		const view = render(LoadErrorCard, {
 			title: "Couldn't load the card",
 			message: chunk.message,
-			reloadable: true,
 			onRetry: async () => {
 				await chunk.retry();
 				await view.rerender({ message: chunk.message });

@@ -12,7 +12,6 @@
 		message: string;
 		onRetry: () => unknown;
 		compact?: boolean;
-		reloadable?: boolean;
 		wholeTab?: boolean;
 		onRecovered?: (_recovered: Element[]) => void;
 		alertId?: string;
@@ -24,7 +23,6 @@
 		message,
 		onRetry,
 		compact = false,
-		reloadable = false,
 		wholeTab = false,
 		onRecovered,
 		alertId,
@@ -35,7 +33,11 @@
 	let isRetrying = $state(false);
 	let failures = $state(0);
 	const messageId = $props.id();
-	const offersReload = $derived(reloadable && message === CHUNK_RELOAD_HINT);
+	const holdsUserInput = (element: HTMLElement) =>
+		element.closest('form, [role="dialog"]') !== null;
+	const offersReload = $derived(
+		message === CHUNK_RELOAD_HINT && card !== null && !holdsUserInput(card)
+	);
 
 	const scope = loadErrorScope();
 	$effect(() => {
