@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { hashStoredSessionIds } from '../api/auth/session-id';
 import { awaitsListedAdmin, ensureServerAdmin } from '../api/signup/store';
+import { appContext, createPostgresAppContext, useAppContext } from '../app-context';
 import { CONFIG } from '../config';
 import { syncBuiltInRoles } from '../permissions/grants';
 import { extractErrorMessage } from '../utils/error-handling';
@@ -56,7 +57,6 @@ export async function startPostgres(
       `Could not connect to ${where}: ${driverReason(error)}. Check DATABASE_URL and that the database server is running and reachable.`
     );
   }
-  const { createPostgresAppContext, useAppContext } = await import('../app-context');
   const context = createPostgresAppContext(openAsyncPostgres(connection).db);
   useAppContext(context);
   await refreshPlannerStats(context.asyncDb).catch((error: unknown) => {
@@ -92,7 +92,6 @@ const STARTUP: { [Name in DialectName]: DatabaseStartup<Extract<DatabaseTarget, 
       start: (target, postgres, setup) =>
         startPostgres(postgres(target.url), describeDatabase(target), setup),
       async healthy() {
-        const { appContext } = await import('../app-context');
         const rows = await rawAll<{ health: number }>(
           appContext().asyncDb,
           sql.raw(DATABASES.pg.upkeep.health)
