@@ -1089,6 +1089,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     strategy:
       matrix:
         image: [backend, frontend]
@@ -1173,13 +1175,18 @@ jobs:
           COMMIT: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
           TAG: ${{ github.event.release.tag_name }}
+          IMAGE_TAG: ${{ needs.publish-images.outputs.version }}
         run: |
           if [ -z "$DEPLOY_WEBHOOK_URL" ]; then
             echo "ℹ️  DEPLOY_WEBHOOK_URL not configured, skipping webhook"
             exit 0
           fi
+          if [ -z "$IMAGE_TAG" ]; then
+            echo "::error::Publish images reported no version tag for $TAG; the webhook was not called."
+            exit 1
+          fi
           tag="$TAG"
-          image_tag="${TAG#v}"
+          image_tag="$IMAGE_TAG"
           describe_image() {
             local name="$REGISTRY/${1,,}"
             local digest
@@ -1214,11 +1221,11 @@ jobs:
       - name: Deployment notification
         env:
           DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
-          TAG: ${{ github.event.release.tag_name }}
+          IMAGE_TAG: ${{ needs.publish-images.outputs.version }}
         run: |
           echo "✅ Docker images built and pushed successfully"
-          echo "Backend: $REGISTRY/${BACKEND_IMAGE_NAME,,}:${TAG#v}"
-          echo "Frontend: $REGISTRY/${FRONTEND_IMAGE_NAME,,}:${TAG#v}"
+          echo "Backend: $REGISTRY/${BACKEND_IMAGE_NAME,,}:$IMAGE_TAG"
+          echo "Frontend: $REGISTRY/${FRONTEND_IMAGE_NAME,,}:$IMAGE_TAG"
           echo ""
           if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
             echo "🚀 Deployment webhook triggered"
