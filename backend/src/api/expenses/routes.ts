@@ -115,7 +115,6 @@ import {
   importFormatList,
   type NativeCsvResult,
 } from './import-mapping-presets';
-import { fromReadableSplitGroup, fromSplitGroup, splitGroupAtCheck } from './split-group-access';
 import {
   clearFuelFieldsIfNotFuel,
   createSplitExpenseSchema,
@@ -377,6 +376,17 @@ const fromSplitBody: ResourceOf = deferrable(
   }
 );
 
+const fromSplitGroup: ResourceOf = async (c) => {
+  const group = await repos().expenses.getSplitGroupAccessInfo(
+    c.req.param('id') ?? '',
+    c.get('user').id
+  );
+  if (!group) throw new NotFoundError('Split expense');
+  const [only, ...others] = group.authors;
+  const entryCreatedBy = others.length === 0 ? (only ?? group.ownerId) : null;
+  return group.vehicleIds.map((vehicleId) => ({ kind: 'vehicle', vehicleId, entryCreatedBy }));
+};
+
 const fromSplitGroupDeletable: ResourceOf = async (c) =>
   exceptOwnArchived(c, (await fromSplitGroup(c)) as Resource[]);
 
@@ -595,18 +605,19 @@ routes.put(
 routes.get(
   '/split/:id',
   zValidator('param', commonSchemas.idParam),
-  authorize(fromReadableSplitGroup),
+  authorize(fromSplitGroup),
   async (c) => {
+    const user = c.get('user');
     const { id } = c.req.valid('param');
 
-    const groupInfo = await splitGroupAtCheck(c);
+    const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
     if (!groupInfo) throw new NotFoundError('Split expense');
     for (const vehicleId of groupInfo.vehicleIds) {
       const access = await vehicleAccess(c, vehicleId);
       assertMaySeeExpense(seesFinancials(access), groupInfo);
     }
 
-    const scale = await moneyScaleAtCheck(c, groupInfo.ownerId, groupInfo.vehicleIds[0]);
+    const scale = await repos().preferences.moneyScale(groupInfo.ownerId);
     const siblings = await repos().expenses.getSplitExpense(id, groupInfo.ownerId);
     const first = siblings[0];
     if (!first?.groupId || first.groupTotal == null || !first.splitMethod) {
