@@ -41,18 +41,25 @@ The jobs are in `.github/workflows/ci-cd.yml`:
   security headers:
 
   ```bash
-  E2E_TARGET=preview npx playwright test --project=chromium --grep-invert @quarantine \
-    --grep "PWA surface|Opening the app offline|With the service worker and no network at all|Security headers"
+  E2E_TARGET=preview npx playwright test --project=chromium --grep "$PREVIEW_ONLY_E2E" --grep-invert @quarantine
   ```
 
-- **`frontend-e2e-quarantine`** (`Quarantined E2E`) runs only the tests tagged `@quarantine`, when
-  there are any. It is not required; see `docs/conventions/Flaky-Tests.md`.
+  `PREVIEW_ONLY_E2E` is set once at the top of the workflow:
+  `PWA surface|Opening the app offline|With the service worker and no network at all|Security headers`.
+
+- **`frontend-e2e-quarantine`** (`Quarantined E2E (dev)` and `(preview)`) runs only the tests
+  tagged `@quarantine`, each on the target the required jobs would run it on: the dev leg runs the
+  tagged tests outside `PREVIEW_ONLY_E2E`, and the preview leg runs the tagged tests inside it
+  (`--grep "^(?=.*@quarantine)(?=.*(?:$PREVIEW_ONLY_E2E))"`). It starts only when a test file
+  (`*.spec.*` or `*.test.*` under `e2e/`) has `@quarantine` inside a string, a title or a `tag:`,
+  so this README mentioning the tag does not start it. It is not required; see
+  `docs/conventions/Flaky-Tests.md`.
 - **`frontend-test`** (`Frontend Tests`, the required check) runs no E2E tests. It passes when
   `frontend-checks`, the unit-test shards, `frontend-e2e` and `accessibility` passed (E2E may be
   skipped on a backend-only change), and it merges the unit-test coverage shards.
 
 Each E2E job lists the tests that passed only on retry, and uploads `playwright-report/` as an
-artifact (`playwright-report-1`, `-2`, `-preview` or `-quarantine`) with the axe violation JSON
+artifact (`playwright-report-1`, `-2`, `-preview`, `-quarantine-dev` or `-quarantine-preview`) with the axe violation JSON
 attached. Only Chromium runs in CI. The five-project matrix at `workers: 1` costs roughly five
 times as much, for regressions that are rarely engine-specific, so the other engines and the
 mobile viewports are a local, pre-release check.
@@ -81,7 +88,7 @@ that need them skip with that reason on the dev target and run on the preview ta
 `pwa.spec.ts` (the manifest and its install screenshots, service worker registration,
 precaching, and the two new-version prompts), the three in `offline.spec.ts`'s _Opening the
 app offline_, and the two in `offline-changes.spec.ts`'s _With the service worker and no network
-at all_. A new preview-only `describe` must be added to that `--grep` too, or CI never runs it. Run the preview target when you change `vite.config.ts`, the service
+at all_. A new preview-only `describe` must be added to `PREVIEW_ONLY_E2E` in the workflow too, or CI never runs it. Run the preview target when you change `vite.config.ts`, the service
 worker, or the manifest.
 
 Turning on `devOptions` would make those pass against a dev service worker, which is a

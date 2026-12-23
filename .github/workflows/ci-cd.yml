@@ -24,6 +24,9 @@ env:
   REGISTRY: ghcr.io
   BACKEND_IMAGE_NAME: ${{ github.repository }}/backend
   FRONTEND_IMAGE_NAME: ${{ github.repository }}/frontend
+  # The describe blocks that only run on the preview target (frontend/e2e/README.md). A new
+  # preview-only describe goes here, or CI never runs it.
+  PREVIEW_ONLY_E2E: "PWA surface|Opening the app offline|With the service worker and no network at all|Security headers"
 
 jobs:
   backend-test:
@@ -289,9 +292,14 @@ jobs:
 
       - name: Any quarantined tests?
         # Quarantined E2E only starts when a test carries the tag, so it costs no runner otherwise.
+        # Only Playwright's test files count, and only the tag inside a string (a title or a
+        # `tag:`), so a README or helper that mentions the tag does not start it.
         id: tagged
         run: |
-          if grep -rqs '@quarantine' frontend/e2e; then
+          tagged=$(grep -rlsE --include='*.spec.*' --include='*.test.*' "[\"'\`][^\"'\`]*@quarantine\b" frontend/e2e || true)
+          if [ -n "$tagged" ]; then
+            echo "Tests tagged @quarantine in:"
+            echo "$tagged"
             echo "found=true" >> "$GITHUB_OUTPUT"
           else
             echo "found=false" >> "$GITHUB_OUTPUT"
@@ -383,7 +391,7 @@ jobs:
       - name: Run preview-only E2E tests (service worker, manifest, offline reload)
         env:
           E2E_TARGET: preview
-        run: npx playwright test --project=chromium --grep "PWA surface|Opening the app offline|With the service worker and no network at all|Security headers" --grep-invert @quarantine
+        run: npx playwright test --project=chromium --grep "$PREVIEW_ONLY_E2E" --grep-invert @quarantine
 
       - name: List tests that passed only on retry
         if: ${{ !cancelled() }}
@@ -519,12 +527,17 @@ jobs:
 
   frontend-e2e-quarantine:
     # Not a required check: it runs the tests tagged @quarantine so a fix can be seen working
-    # before the tag comes off (docs/conventions/Flaky-Tests.md).
-    name: Quarantined E2E
+    # before the tag comes off (docs/conventions/Flaky-Tests.md). Each target runs the tests the
+    # required jobs run there: preview-only tests on the preview target, the rest on dev.
+    name: Quarantined E2E (${{ matrix.target }})
     needs: changes
     if: needs.changes.outputs.quarantined == 'true'
     runs-on: ubuntu-latest
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [dev, preview]
     defaults:
       run:
         working-directory: ./frontend
@@ -563,8 +576,15 @@ jobs:
             npx playwright install --with-deps chromium
           fi
 
-      - name: Run the quarantined tests
-        run: npm run test:e2e:chromium -- --grep @quarantine --pass-with-no-tests
+      - name: Run the quarantined tests on the dev target
+        if: matrix.target == 'dev'
+        run: npm run test:e2e:chromium -- --grep @quarantine --grep-invert "$PREVIEW_ONLY_E2E" --pass-with-no-tests
+
+      - name: Run the quarantined preview-only tests on the preview target
+        if: matrix.target == 'preview'
+        env:
+          E2E_TARGET: preview
+        run: npx playwright test --project=chromium --grep "^(?=.*@quarantine)(?=.*(?:$PREVIEW_ONLY_E2E))" --pass-with-no-tests
 
       - name: List tests that passed only on retry
         if: ${{ !cancelled() }}
@@ -574,7 +594,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report-quarantine
+          name: playwright-report-quarantine-${{ matrix.target }}
           path: frontend/playwright-report/
           retention-days: 7
 
@@ -838,7 +858,8 @@ jobs:
   build-images:
     name: Build ${{ matrix.image }} image (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
-    needs: [backend-test, frontend-test]
+    # The four required checks (CONTRIBUTING.md): an image never ships from a commit one failed on.
+    needs: [backend-test, backend-postgres, frontend-test, web-vitals]
     if: |
       (github.event_name == 'push' && github.ref == 'refs/heads/main')
       || github.event_name == 'release'
