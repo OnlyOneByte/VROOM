@@ -290,52 +290,17 @@ jobs:
             echo "images=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Does any E2E source mention @quarantine?
-        # Quarantined E2E only starts when Playwright selects a test tagged @quarantine, so it costs
-        # no runner otherwise. This grep only decides whether that listing is worth an npm ci; the
-        # docs that quote the tag are not test sources.
-        id: mentioned
-        run: |
-          if grep -rlsF --exclude='*.md' '@quarantine' frontend/e2e; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "found=false" >> "$GITHUB_OUTPUT"
-            echo "No E2E source mentions @quarantine."
-          fi
-
-      - name: Setup Node.js
-        if: steps.mentioned.outputs.found == 'true'
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend dependencies
-        if: steps.mentioned.outputs.found == 'true'
-        working-directory: ./frontend
-        continue-on-error: true
-        run: npm ci
-
       - name: Any quarantined tests?
-        # Asks Playwright which tests `--grep @quarantine` selects, so only a tagged title or a
-        # `tag:` counts, not the string anywhere else in a spec. A listing that fails starts the
-        # job anyway: it is not required, and it shows the error.
-        if: steps.mentioned.outputs.found == 'true'
+        # Quarantined E2E only starts when a test file carries the @quarantine tag, so it costs no
+        # runner otherwise. Only the .ts sources count, since e2e/README.md quotes the tag. Plain
+        # shell with no install: a failing step here would skip the required jobs.
         id: tagged
-        working-directory: ./frontend
         run: |
-          if ! listed=$(npx playwright test --list --project=chromium --reporter=list --grep @quarantine --pass-with-no-tests 2>&1); then
-            echo "$listed"
-            echo "Could not list the tagged tests, so Quarantined E2E runs."
+          if grep -rqsl --include='*.ts' '@quarantine' frontend/e2e; then
             echo "found=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "$listed"
-          if echo "$listed" | grep -q '^Total: 0 tests'; then
-            echo "found=false" >> "$GITHUB_OUTPUT"
           else
-            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No E2E test file carries @quarantine."
           fi
 
   frontend-checks:
