@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronRight, Plus } from '@lucide/svelte';
@@ -25,9 +25,27 @@
 	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
 	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import type { ReceivedShare, Vehicle } from '#lib/types/index.ts';
 
-	const loadTransferNotices = () => import('#lib/components/vehicles/TransferNotices.svelte');
+	const OFFERS_FAILED = "Couldn't load ownership offers";
+	const transferNotices = lazyChunk(
+		() => import('#lib/components/vehicles/TransferNotices.svelte'),
+		OFFERS_FAILED
+	);
+	type TransferNoticesModule = Awaited<typeof transferNotices.promise>;
+	let recoveredOffers = $state<Promise<TransferNoticesModule>>();
+	const offersPanel = $derived(recoveredOffers ?? untrack(() => transferNotices.promise));
+
+	async function retryOffers() {
+		const retried = transferNotices.retry();
+		const attempt = transferNotices.promise;
+		await retried;
+		await attempt.then(
+			() => (recoveredOffers = attempt),
+			() => undefined
+		);
+	}
 
 	let vehicles = $state<Vehicle[]>([]);
 	let archivedOpen = $state(false);
@@ -231,14 +249,14 @@
 	{:else if loadError}
 		<LoadErrorCard title="Couldn't load your garage" message={loadError} onRetry={load} />
 	{:else}
-		{#await loadTransferNotices() then { default: TransferNotices }}
+		{#await offersPanel then { default: TransferNotices }}
 			<TransferNotices onAccepted={load} />
-		{:catch error}
+		{:catch}
 			<LoadErrorCard
 				compact
-				title="Couldn't load ownership offers"
-				message={userFacingErrorMessage(error)}
-				onRetry={load}
+				title={OFFERS_FAILED}
+				message={transferNotices.message}
+				onRetry={retryOffers}
 			/>
 		{/await}
 		{#if owned.length === 0}
