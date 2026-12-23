@@ -36,6 +36,13 @@
 	let figures = $derived(termFigures(term));
 	const figure =
 		'font-(family-name:--font-fig) text-lg leading-tight font-semibold break-words text-foreground tabular-nums';
+	let splitKind = $derived(
+		premiumShares?.partialLabel
+			? 'incomplete split'
+			: premiumShares?.custom
+				? 'custom split'
+				: 'split evenly'
+	);
 	let termLabel = $derived(isCurrent ? (ended ? 'Latest term' : 'Current term') : 'Past term');
 </script>
 
@@ -119,7 +126,7 @@
 			{#if premiumShares}
 				<div class="col-span-full">
 					<dt class="text-xs text-muted-foreground">
-						Premium per vehicle · {premiumShares.custom ? 'custom split' : 'split evenly'}
+						Premium per vehicle · {splitKind}
 					</dt>
 					<dd class="space-y-1 pt-1">
 						<ul class="space-y-1">

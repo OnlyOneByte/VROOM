@@ -219,6 +219,22 @@ describe.each(ZONES)('term pricing typed in $zone', ({ zone, januaryOffsetMinute
 		expect(termFigures(savedTerm())).toStrictEqual({ total: 200.01, monthly: 100 });
 	});
 
+	test('a saved monthly term whose shares fall short of its billed months keeps the billed premium and flags the gap', () => {
+		const term = savedTerm({
+			startDate: dateOnlyToISO('2026-03-01'),
+			endDate: dateOnlyToISO('2026-09-01'),
+			premiumSplit: { method: 'even', vehicleIds: ['v1', 'v2'] },
+			premiumShares: [
+				{ vehicleId: 'v1', amount: 200 },
+				{ vehicleId: 'v2', amount: 200 }
+			]
+		});
+		expect(termFigures(term)).toStrictEqual({ total: 600, monthly: 100 });
+		const shown = termPremiumShares(term, ['v1', 'v2']);
+		expect(shown?.shares.map(s => s.amount)).toEqual([200, 200]);
+		expect(shown?.partial).toEqual({ recorded: 2, covered: 2, recordedAmount: 400, total: 600 });
+	});
+
 	test('a saved total shows the total the API stores, and its shares add up to it', () => {
 		const term = savedTerm({
 			totalCost: 1200.01,

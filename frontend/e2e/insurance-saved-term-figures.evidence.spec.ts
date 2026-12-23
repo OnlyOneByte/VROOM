@@ -68,19 +68,42 @@ const CASES: SavedTermCase[] = [
 		monthlyCost: 100,
 		premiumSplit: { method: 'even', vehicleIds: COVERED },
 		shares: [
-			{ vehicleId: VEHICLE_CAMRY.id, amount: 360 },
-			{ vehicleId: VEHICLE_CIVIC.id, amount: 240 }
+			{ vehicleId: VEHICLE_CAMRY.id, amount: 420 },
+			{ vehicleId: VEHICLE_CIVIC.id, amount: 280 }
 		],
-		tabShare: "This car's share $360.00 · $60.00/mo",
+		tabShare: "This car's share $420.00 · $70.00/mo",
+		tabCost: '$700.00',
+		list: '$100.00/mo',
+		detail: {
+			total: '$700.00',
+			monthly: '$100.00',
+			shares: [
+				['Daily Driver', '$420.00'],
+				['2019 Honda Civic', '$280.00']
+			]
+		}
+	},
+	{
+		slug: 'monthly-only-partial',
+		company: 'Kea Cover',
+		totalCost: null,
+		monthlyCost: 100,
+		premiumSplit: { method: 'even', vehicleIds: COVERED },
+		shares: [
+			{ vehicleId: VEHICLE_CAMRY.id, amount: 200 },
+			{ vehicleId: VEHICLE_CIVIC.id, amount: 200 }
+		],
+		tabShare: "This car's share $200.00 · $33.33/mo · Split recorded for $400.00 of $600.00",
 		tabCost: '$600.00',
 		list: '$100.00/mo',
 		detail: {
 			total: '$600.00',
 			monthly: '$100.00',
 			shares: [
-				['Daily Driver', '$360.00'],
-				['2019 Honda Civic', '$240.00']
-			]
+				['Daily Driver', '$200.00'],
+				['2019 Honda Civic', '$200.00']
+			],
+			partial: 'Split recorded for $400.00 of $600.00'
 		}
 	},
 	{
@@ -230,6 +253,7 @@ test.describe('Saved insurance term figures', () => {
 					}
 					if (c.detail.partial) {
 						await expect(shares.getByText(c.detail.partial, { exact: true })).toBeVisible();
+						await expect(page.getByText('Premium per vehicle · incomplete split')).toBeVisible();
 					}
 					await termFigure(page, 'Monthly').scrollIntoViewIfNeeded();
 					await capture(page, testInfo, `policy-detail-${c.slug}-${width}-${theme}`);

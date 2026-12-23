@@ -138,11 +138,11 @@ export function coverageChanged(selectedIds: string[], savedIds: string[]): bool
 	return selectedIds.length !== saved.size || selectedIds.some(id => !saved.has(id));
 }
 
-function storedTermPremium(term: InsuranceTerm, currency?: string): number | null {
-	const shares = term.premiumShares ?? [];
-	if (shares.length === 0) return null;
-	const minor = shares.reduce((sum, share) => sum + toMinor(share.amount, currency), 0);
-	return minor > 0 ? fromMinor(minor, currency) : null;
+function storedShareMinor(term: InsuranceTerm, currency?: string): number {
+	return (term.premiumShares ?? []).reduce(
+		(sum, share) => sum + toMinor(share.amount, currency),
+		0
+	);
 }
 
 export function termFigures(
@@ -155,9 +155,10 @@ export function termFigures(
 	const monthly = term.monthlyCost ?? 0;
 	if (monthly > 0)
 		return {
-			total:
-				storedTermPremium(term, currency) ??
-				fromMinor(toMinor(monthly, currency) * months, currency),
+			total: fromMinor(
+				Math.max(toMinor(monthly, currency) * months, storedShareMinor(term, currency)),
+				currency
+			),
 			monthly
 		};
 	return {

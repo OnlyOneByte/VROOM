@@ -52,8 +52,12 @@ const PolicyCard = (await import('../../components/insurance/PolicyCard.svelte')
 const ORIGINAL_TZ = process.env['TZ'];
 const UTC_PLUS_13 = 'Etc/GMT-13';
 const MONTHLY_ONLY_SHARES = [
-	{ vehicleId: 'v1', amount: 360 },
-	{ vehicleId: 'v2', amount: 240 }
+	{ vehicleId: 'v1', amount: 420 },
+	{ vehicleId: 'v2', amount: 280 }
+];
+const MONTHLY_ONLY_SHORT_SHARES = [
+	{ vehicleId: 'v1', amount: 200 },
+	{ vehicleId: 'v2', amount: 200 }
 ];
 const SHORT_SHARES = [
 	{ vehicleId: 'v1', amount: 400 },
@@ -151,8 +155,9 @@ describe('saved term figures read in a UTC+13 zone', () => {
 		render(InsuranceTab, { props: { vehicleId: 'v1' } });
 		await settle();
 		const row = within(screen.getByRole('link', { name: /Acme Mutual/ }));
-		expect(row.getByText("This car's share $360.00 · $60.00/mo")).toBeInTheDocument();
-		expect(row.getByText('$600.00')).toBeInTheDocument();
+		expect(row.getByText("This car's share $420.00 · $70.00/mo")).toBeInTheDocument();
+		expect(row.getByText('$700.00')).toBeInTheDocument();
+		expect(row.queryByText('$600.00')).not.toBeInTheDocument();
 	});
 
 	test("the policy detail shows a monthly-only term's stored premium, typed rate and shares", async () => {
@@ -161,11 +166,39 @@ describe('saved term figures read in a UTC+13 zone', () => {
 			props: { policy, vehicles: VEHICLES, onEdit: vi.fn(), onRefresh: vi.fn() }
 		});
 		await settle();
-		expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$600.00');
+		expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$700.00');
 		expect(screen.getByText('Monthly').nextElementSibling).toHaveTextContent('$100.00');
 		const shares = screen.getByText(/Premium per vehicle/).nextElementSibling as HTMLElement;
-		expect(within(shares).getByText('$360.00')).toBeInTheDocument();
-		expect(within(shares).getByText('$240.00')).toBeInTheDocument();
+		expect(within(shares).getByText('$420.00')).toBeInTheDocument();
+		expect(within(shares).getByText('$280.00')).toBeInTheDocument();
+		expect(within(shares).queryByText(/Split recorded/)).not.toBeInTheDocument();
+	});
+
+	test("the vehicle tab keeps a monthly-only term's six local months when a car's share is gone", async () => {
+		getPoliciesForVehicle.mockResolvedValue([
+			savedPolicy(monthlyOnlyTerm(MONTHLY_ONLY_SHORT_SHARES))
+		]);
+		render(InsuranceTab, { props: { vehicleId: 'v1' } });
+		await settle();
+		const row = within(screen.getByRole('link', { name: /Acme Mutual/ }));
+		expect(
+			row.getByText("This car's share $200.00 · $33.33/mo · Split recorded for $400.00 of $600.00")
+		).toBeInTheDocument();
+		expect(row.getByText('$600.00')).toBeInTheDocument();
+	});
+
+	test("the policy detail keeps a monthly-only term's six local months and labels the shares left", async () => {
+		const policy = savedPolicy(monthlyOnlyTerm(MONTHLY_ONLY_SHORT_SHARES));
+		render(PolicyCard, {
+			props: { policy, vehicles: VEHICLES, onEdit: vi.fn(), onRefresh: vi.fn() }
+		});
+		await settle();
+		expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$600.00');
+		expect(screen.getByText('Monthly').nextElementSibling).toHaveTextContent('$100.00');
+		expect(screen.getByText('Premium per vehicle · incomplete split')).toBeInTheDocument();
+		const shares = screen.getByText(/Premium per vehicle/).nextElementSibling as HTMLElement;
+		expect(within(shares).getAllByText('$200.00')).toHaveLength(2);
+		expect(within(shares).getByText('Split recorded for $400.00 of $600.00')).toBeInTheDocument();
 	});
 
 	test('the policy detail prices a monthly-only term with no stored premium over six local months', async () => {
@@ -228,6 +261,7 @@ describe('saved term figures read in a UTC+13 zone', () => {
 		await settle();
 		expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$1,200.00');
 		const shares = screen.getByText(/Premium per vehicle/).nextElementSibling as HTMLElement;
+		expect(screen.getByText('Premium per vehicle · incomplete split')).toBeInTheDocument();
 		expect(within(shares).getAllByText('$400.00')).toHaveLength(2);
 		expect(within(shares).queryByText('$600.00')).not.toBeInTheDocument();
 		expect(within(shares).getByText('Split recorded for $800.00 of $1,200.00')).toBeInTheDocument();
