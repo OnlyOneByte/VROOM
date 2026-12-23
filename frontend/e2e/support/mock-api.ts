@@ -1,10 +1,36 @@
 import type { BrowserContext, Page, Route } from '@playwright/test';
+import type {
+	AnalyticsSummaryResponse,
+	BackendExpenseResponse,
+	ExpenseSummary,
+	InsurancePolicy,
+	RecurringCostSummary,
+	TripSummary,
+	UnitPreferences,
+	User,
+	UserSettings,
+	Vehicle
+} from '#lib/types/index.ts';
+import type {
+	AuditEvent,
+	PrivateNetworkList,
+	ServerAccount,
+	ServerFeatures,
+	ServerHealth,
+	ServerSettingsView
+} from '#lib/services/admin-api.ts';
+import type { AccountEvent, PublicSignupInfo, SignInSession } from '#lib/services/auth-api.ts';
+import type { CountedRole } from '#lib/services/permission-api.ts';
+import type { VehicleRule } from '#lib/utils/vehicle-rules.ts';
+import type { PendingAccount, ServerInvite, SignupSettings } from '#lib/services/signup-api.ts';
 
 export const E2E_USER = {
 	id: 'e2e-user-1',
 	email: 'e2e@example.com',
-	displayName: 'E2E User'
-};
+	displayName: 'E2E User',
+	createdAt: '2024-01-01T12:00:00.000Z',
+	updatedAt: '2024-01-01T12:00:00.000Z'
+} satisfies User;
 
 export const SESSION_COOKIE = {
 	name: 'auth_session',
@@ -20,10 +46,14 @@ export async function addSessionCookie(context: BrowserContext) {
 	await context.addCookies([SESSION_COOKIE]);
 }
 
-const UNITS = { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' };
+const UNITS: UnitPreferences = {
+	distanceUnit: 'miles',
+	volumeUnit: 'gallons_us',
+	chargeUnit: 'kwh'
+};
 
 export const vehicleRules = (...permissions: string[]) =>
-	permissions.map(permission => [permission, 'all']);
+	permissions.map((permission): VehicleRule => [permission, 'all']);
 
 export const VEHICLE_CAMRY = {
 	id: 'vehicle-camry',
@@ -31,7 +61,7 @@ export const VEHICLE_CAMRY = {
 	make: 'Toyota',
 	model: 'Camry',
 	year: 2020,
-	vehicleType: 'car',
+	vehicleType: 'gas',
 	trackFuel: true,
 	trackCharging: false,
 	licensePlate: 'ABC123',
@@ -39,7 +69,7 @@ export const VEHICLE_CAMRY = {
 	initialMileage: 40000,
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
-};
+} satisfies Vehicle;
 
 export const VEHICLE_CIVIC = {
 	id: 'vehicle-civic',
@@ -47,15 +77,15 @@ export const VEHICLE_CIVIC = {
 	make: 'Honda',
 	model: 'Civic',
 	year: 2019,
-	vehicleType: 'car',
+	vehicleType: 'gas',
 	trackFuel: true,
 	trackCharging: false,
 	licensePlate: 'XYZ789',
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
-};
+} satisfies Vehicle;
 
-export const BACKEND_EXPENSES = [
+export const BACKEND_EXPENSES: [BackendExpenseResponse, BackendExpenseResponse] = [
 	{
 		id: 'expense-fuel',
 		vehicleId: VEHICLE_CAMRY.id,
@@ -108,7 +138,7 @@ export const POLICY_EXPIRED = {
 	termVehicleCoverage: [{ termId: 'term-expired', vehicleId: VEHICLE_CAMRY.id }],
 	createdAt: '2023-07-01T12:00:00.000Z',
 	updatedAt: '2023-07-01T12:00:00.000Z'
-};
+} satisfies InsurancePolicy;
 
 const EXPENSE_SUMMARY = {
 	totalAmount: 135.49,
@@ -120,14 +150,14 @@ const EXPENSE_SUMMARY = {
 		{ category: 'maintenance', amount: 89.99, count: 1 }
 	],
 	monthlyTrend: [{ period: '2024-03', amount: 135.49, count: 2 }]
-};
+} satisfies Omit<ExpenseSummary, 'costBuckets'>;
 
 const SIGNUP_SETTINGS = {
 	mode: 'approval',
 	modeLocked: false,
 	allowedDomains: ['example.com'],
 	domainsLocked: false
-};
+} satisfies SignupSettings;
 
 const SERVER_INVITES = [
 	{
@@ -148,7 +178,7 @@ const SERVER_INVITES = [
 		usedAt: '2024-03-02T09:30:00.000Z',
 		revokedAt: null
 	}
-];
+] satisfies ServerInvite[];
 
 const PENDING_ACCOUNTS = [
 	{
@@ -157,10 +187,9 @@ const PENDING_ACCOUNTS = [
 		displayName: 'Kim Park',
 		pendingSince: '2024-03-14T08:00:00.000Z'
 	}
-];
+] satisfies PendingAccount[];
 
 export const SETTINGS = {
-	id: 'settings-1',
 	userId: E2E_USER.id,
 	unitPreferences: UNITS,
 	currencyUnit: 'USD',
@@ -168,7 +197,7 @@ export const SETTINGS = {
 	backupFrequency: 'weekly',
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
-};
+} satisfies Omit<UserSettings, 'id'>;
 
 export const ANALYTICS_SUMMARY = {
 	quickStats: {
@@ -207,36 +236,43 @@ export const ANALYTICS_SUMMARY = {
 		dayOfWeekPatterns: [],
 		fillupIntervals: []
 	}
-};
+} satisfies AnalyticsSummaryResponse;
 
 const OWNER_ACTIONS = { canEdit: true, canDelete: true };
-const withOwnerActions = (expense: unknown) => ({ ...OWNER_ACTIONS, ...(expense as object) });
+const withOwnerActions = (expense: BackendExpenseResponse): BackendExpenseResponse => ({
+	...OWNER_ACTIONS,
+	...expense
+});
+
+export const dataEnvelope = <Data>(data: Data) => ({ success: true, data });
+
+export const pageEnvelope = <Row>(rows: Row[]) => ({
+	success: true,
+	data: rows,
+	pagination: { totalCount: rows.length, limit: 50, offset: 0, hasMore: false }
+});
+
+export const errorEnvelope = (message: string) => ({ success: false, error: { message } });
 
 export async function fulfillData(route: Route, data: unknown, status = 200) {
 	await route.fulfill({
 		status,
 		contentType: 'application/json',
-		body: JSON.stringify({ success: true, data })
+		body: JSON.stringify(dataEnvelope(data))
 	});
 }
 
-export async function fulfillPage(route: Route, rows: unknown[]) {
+export async function fulfillPage<Row>(route: Route, rows: Row[]) {
 	await route.fulfill({
 		status: 200,
 		contentType: 'application/json',
-		body: JSON.stringify({
-			success: true,
-			data: rows,
-			pagination: { totalCount: rows.length, limit: 50, offset: 0, hasMore: false }
-		})
+		body: JSON.stringify(pageEnvelope(rows))
 	});
 }
 
-export async function fulfillVehicles(route: Route, vehicles: unknown[]) {
+export async function fulfillVehicles(route: Route, vehicles: Vehicle[]) {
 	const withArchived = new URL(route.request().url()).searchParams.get('archived') === 'include';
-	const listed = (vehicles as Array<{ archivedAt?: string | null }>).filter(
-		v => withArchived || !v.archivedAt
-	);
+	const listed = vehicles.filter(v => withArchived || !v.archivedAt);
 	await fulfillData(route, listed);
 }
 
@@ -244,7 +280,7 @@ export async function fulfillError(route: Route, status: number, message: string
 	await route.fulfill({
 		status,
 		contentType: 'application/json',
-		body: JSON.stringify({ success: false, error: { message } })
+		body: JSON.stringify(errorEnvelope(message))
 	});
 }
 
@@ -254,7 +290,7 @@ const ADMIN_ACCOUNT_DEFAULTS = {
 	expenseCount: 0,
 	sharedVehicleCount: 0,
 	sessionCount: 1
-};
+} satisfies Partial<ServerAccount>;
 
 export const ADMIN_ACCOUNTS = [
 	{
@@ -307,7 +343,7 @@ export const ADMIN_ACCOUNTS = [
 		sessionCount: 0,
 		signInMethods: ['google']
 	}
-];
+] satisfies ServerAccount[];
 
 export const SERVER_ROLES = [
 	{ id: 'builtin_admin', key: 'admin', name: 'Admin', builtIn: true, permissions: [], holders: 1 },
@@ -319,7 +355,7 @@ export const SERVER_ROLES = [
 		permissions: [],
 		holders: 4
 	}
-];
+] satisfies CountedRole[];
 
 export async function mockServerAdmin(page: Page) {
 	await page.route('**/api/v1/auth/capabilities', route =>
@@ -339,16 +375,16 @@ export async function mockServerAdmin(page: Page) {
 			]
 		})
 	);
-	let features = {
+	let features: ServerFeatures = {
 		communityStats: { mode: 'local', locked: true },
-		communityCollector: { enabled: false, url: null as string | null },
+		communityCollector: { enabled: false, url: null },
 		demoGarage: { enabled: false, locked: false }
 	};
-	let privateNetwork: { locked: boolean; narrowed: boolean; entries?: string[] } = {
+	let privateNetwork: PrivateNetworkList = {
 		locked: false,
 		narrowed: false
 	};
-	const view = () => ({
+	const view = (): Omit<ServerSettingsView, 'ai'> => ({
 		environment: [
 			{ name: 'PROVIDER_ENCRYPTION_KEY', state: 'set' },
 			{ name: 'ADMIN_EMAILS', state: 'not_set' },
@@ -392,7 +428,7 @@ export async function mockServerAdmin(page: Page) {
 				{ name: 'photo_sync', running: true, lastRunAt: '2024-03-14T08:00:00.000Z', lastOk: false },
 				{ name: 'community_stats', running: false, lastRunAt: null, lastOk: null }
 			]
-		})
+		} satisfies ServerHealth)
 	);
 	await page.route('**/api/v1/admin/users', route => fulfillData(route, ADMIN_ACCOUNTS));
 	await page.route('**/api/v1/roles?scope=server', route => fulfillData(route, SERVER_ROLES));
@@ -440,12 +476,17 @@ export const AUDIT_EVENTS = [
 		targetName: E2E_USER.displayName,
 		details: { via: 'first_account' }
 	}
-];
+] satisfies AuditEvent[];
+
+export const AUTH_ME = {
+	user: E2E_USER,
+	session: { expiresAt: '2099-01-01T00:00:00.000Z' }
+};
 
 export interface MockApiOptions {
 	authenticated?: boolean;
-	vehicles?: unknown[];
-	expenses?: unknown[];
+	vehicles?: Vehicle[];
+	expenses?: BackendExpenseResponse[];
 }
 
 export async function mockApi(page: Page, options: MockApiOptions = {}) {
@@ -464,10 +505,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 		if (path === '/auth/me') {
 			if (!authenticated) return fulfillError(route, 401, 'Not authenticated');
 			if (method === 'PATCH') return fulfillData(route, { user: E2E_USER });
-			return fulfillData(route, {
-				user: E2E_USER,
-				session: { id: 'e2e-session', expiresAt: '2099-01-01T00:00:00.000Z' }
-			});
+			return fulfillData(route, AUTH_ME);
 		}
 		if (path === '/auth/providers') {
 			return fulfillData(route, [
@@ -476,7 +514,10 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 			]);
 		}
 		if (path === '/auth/signup') {
-			return fulfillData(route, { mode: 'invite', domainRestricted: false });
+			return fulfillData(route, {
+				mode: 'invite',
+				domainRestricted: false
+			} satisfies PublicSignupInfo);
 		}
 		if (path === '/auth/accounts') return fulfillData(route, []);
 		if (path === '/auth/sessions') {
@@ -492,7 +533,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 					signInMethod: 'google',
 					installedApp: false
 				}
-			]);
+			] satisfies SignInSession[]);
 		}
 		if (path === '/auth/events') {
 			const now = Math.floor(Date.now() / 1000);
@@ -517,7 +558,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 					count: null,
 					session: { id: 'this-browser-handle-0000', current: true }
 				}
-			]);
+			] satisfies AccountEvent[]);
 		}
 		if (path === '/auth/capabilities') {
 			return fulfillData(route, { rules: [['server.signup.manage', 'all']] });
@@ -540,7 +581,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 					{
 						id: 'vehicle-created',
 						userId: E2E_USER.id,
-						vehicleType: 'car',
+						vehicleType: 'gas',
 						trackFuel: true,
 						trackCharging: false,
 						createdAt: '2024-01-01T12:00:00.000Z',
@@ -554,7 +595,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 		}
 		const vehicleId = /^\/vehicles\/([^/]+)$/.exec(path)?.[1];
 		if (vehicleId) {
-			const match = (vehicles as Array<{ id: string }>).find(v => v.id === vehicleId);
+			const match = vehicles.find(v => v.id === vehicleId);
 			return match
 				? fulfillData(route, match)
 				: fulfillError(route, 404, `No vehicle fixture for ${vehicleId}`);
@@ -565,7 +606,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 			return fulfillData(route, { expenseCount: EXPENSE_SUMMARY.expenseCount });
 		if (path === '/expenses/monthly-totals') {
 			const months = new Map<string, { amount: number; count: number }>();
-			for (const e of expenses as Array<{ date: string; expenseAmount: number }>) {
+			for (const e of expenses) {
 				const month = e.date.slice(0, 7);
 				const bucket = months.get(month) ?? { amount: 0, count: 0 };
 				months.set(month, { amount: bucket.amount + e.expenseAmount, count: bucket.count + 1 });
@@ -578,7 +619,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 		if (path === '/expenses/vehicle-stats') {
 			return fulfillData(
 				route,
-				(vehicles as Array<{ id: string }>).map(v => ({
+				vehicles.map(v => ({
 					vehicleId: v.id,
 					totalAmount: 135.49,
 					recentAmount: 135.49,
@@ -608,7 +649,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 		const expenseId = /^\/expenses\/([^/]+)$/.exec(path)?.[1];
 		if (expenseId) {
 			if (method === 'DELETE') return fulfillData(route, { success: true });
-			const match = (expenses as Array<{ id: string }>).find(e => e.id === expenseId);
+			const match = expenses.find(e => e.id === expenseId);
 			return match
 				? fulfillData(route, withOwnerActions(match))
 				: fulfillError(route, 404, `No expense fixture for ${expenseId}`);
@@ -636,12 +677,12 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 				businessDistance: 0,
 				businessMileageValue: 0,
 				rate: 0.67
-			});
+			} satisfies TripSummary);
 		}
 		if (path === '/trips') return fulfillPage(route, []);
 
 		if (path === '/reminders/recurring-cost') {
-			return fulfillData(route, { count: 0, monthlyTotal: 0 });
+			return fulfillData(route, { count: 0, monthlyTotal: 0 } satisfies RecurringCostSummary);
 		}
 		if (path === '/reminders/notifications') return fulfillData(route, []);
 		if (path === '/reminders/trigger') {

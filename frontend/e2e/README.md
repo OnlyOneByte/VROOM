@@ -57,8 +57,9 @@ attached. Only Chromium runs in CI. The five-project matrix at `workers: 1` cost
 times as much, for regressions that are rarely engine-specific, so the other engines and the
 mobile viewports are a local, pre-release check.
 
-The `Accessibility (axe)` job runs a separate suite against the real backend; see
-[The core-pages axe suite](#the-core-pages-axe-suite-e2e-a11y).
+The `Accessibility (axe)` job runs two separate suites against the real backend; see
+[The core-pages axe suite](#the-core-pages-axe-suite-e2e-a11y) and
+[The real-backend smoke suite](#the-real-backend-smoke-suite-e2e-a11ysmokespects).
 
 The harness is also its own type-check program. SvelteKit generates the app's `include`
 list, which covers `src/` only, so `frontend/tsconfig.e2e.json` extends the app's
@@ -240,6 +241,29 @@ binary. The `Accessibility (axe)` CI job starts both servers the same way, runs
 `npm run test:a11y` and uploads the report as `accessibility`. `Frontend Tests` waits on it
 and fails when it fails, so a serious or critical violation blocks the merge.
 
+## The real-backend smoke suite (`e2e-a11y/smoke.spec.ts`)
+
+Everything under `e2e/` answers the API from `support/mock-api.ts`. So a backend change the mock
+does not copy, such as a renamed field or a different envelope, stays green there. The smoke suite
+runs a few critical flows against the same real backend and demo garage as the axe suite:
+
+- signed out, a protected page sends you to `/auth`;
+- See a demo garage opens the dashboard with the demo banner;
+- the garage lists every car `GET /vehicles` returns, and picking one opens it;
+- an expense from `GET /expenses` turns up in the list's search, and its edit form shows the
+  backend's `expenseAmount`;
+- the mock's fixtures and envelopes (`AUTH_ME`, `VEHICLE_CAMRY`, `BACKEND_EXPENSES`, `SETTINGS`,
+  `POLICY_EXPIRED`, `dataEnvelope`, `pageEnvelope`, `errorEnvelope`) have the real responses'
+  shape: every key the mock sends exists in the backend's response, with the same JSON type
+  unless one side is null. A refused demo write must also answer `DEMO_READ_ONLY` and leave the
+  expense unchanged;
+- Leave the demo signs out.
+
+The demo garage is read-only, so the suite cannot cover a write that succeeds. It lives in
+`e2e-a11y/` because that config's `testDir` is `.` and the `Accessibility (axe)` job is the only
+one with a real backend. `npm run test:a11y` runs it with the axe scans, under the same
+prerequisites, and `npm run test:a11y -- smoke.spec.ts` runs it alone.
+
 ## Conventions
 
 - `mockApi(page, …)` first, then any spec-specific `page.route()` override. Playwright runs matching
@@ -253,6 +277,14 @@ and fails when it fails, so a serious or critical violation blocks the merge.
 - Fixtures are BACKEND-shaped (`expenseAmount`, not `amount`) because `fromBackendExpense` renames
   fields on the way in. Unit values must be real `UnitPreferences` members (`gallons_us`, not
   `gallons`), or the label helpers throw.
+- Fixtures are typed with the app's own response types (`satisfies Vehicle`,
+  `BackendExpenseResponse[]` and so on), and `mockApi`'s `vehicles` and `expenses` options take
+  `Vehicle[]` and `BackendExpenseResponse[]`. So a fixture that drifts from the app's shape fails
+  `npx tsc -p tsconfig.e2e.json`, not a test 90 seconds later. `vehicleType` is the fuel
+  (`gas`, `electric`, `hybrid`); the body style is `vehicleKind`. Where the mock deliberately
+  leaves out a field the type requires, it says so with `Omit<…>`, never with `unknown`.
+  `support/mock-api.type-guard.ts` holds `@ts-expect-error` cases that fail the type-check if the
+  options are loosened again.
 - Semantic selectors (`getByRole`, `getByLabel`, `getByText`), not CSS. The bits-ui `Select.Trigger`
   exposes role **combobox** (the `aria-haspopup` button), and a combobox takes its name from a
   `<label for>` or `aria-label`, never from its content, so query it as `getByRole('combobox', { name })`.
