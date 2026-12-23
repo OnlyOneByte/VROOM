@@ -1,18 +1,7 @@
 import { handleErrorWithNotification, logLoadFailure } from '#lib/utils/error-handling.ts';
-import { importUrl } from '#lib/utils/import-url.ts';
 
 const TRY_AGAIN = 'Check your connection and try again.';
-const RELOAD = 'Still not loading. Reload the page to get the latest version.';
-const FAILED_MODULE_URL = /https?:\/\/[^\s'"()<>]*[^\s'"()<>.,;:!?]/;
-
-function freshChunkUrl(error: unknown, reload: number): string | undefined {
-	const match = error instanceof Error ? FAILED_MODULE_URL.exec(error.message) : null;
-	if (!match || typeof location === 'undefined') return undefined;
-	const url = new URL(match[0]);
-	if (url.origin !== location.origin) return undefined;
-	url.searchParams.set('retry', String(reload));
-	return url.href;
-}
+export const CHUNK_RELOAD_HINT = 'Still not loading. Reload the page to get the latest version.';
 
 export interface LazyChunk<T> {
 	readonly promise: Promise<T>;
@@ -26,31 +15,16 @@ export function lazyChunk<T>(load: () => Promise<T>, context: string): LazyChunk
 	let failedRetries = $state(0);
 	let chunk: Promise<T> | undefined;
 	let chunkAttempt = -1;
-	let failure: { error: unknown } | null = null;
-	let reloads = 0;
-
-	function fetchChunk(): Promise<T> {
-		if (!failure) return load();
-		reloads += 1;
-		const fresh = freshChunkUrl(failure.error, reloads);
-		return fresh ? importUrl<T>(fresh) : load();
-	}
 
 	function current(): Promise<T> {
 		if (!chunk || chunkAttempt !== attempt) {
 			chunkAttempt = attempt;
-			const next = fetchChunk();
+			const next = load();
 			chunk = next;
-			next.then(
-				() => {
-					failure = null;
-				},
-				error => {
-					if (chunk === next) chunk = undefined;
-					failure = { error };
-					logLoadFailure(error, context);
-				}
-			);
+			next.catch(error => {
+				if (chunk === next) chunk = undefined;
+				logLoadFailure(error, context);
+			});
 		}
 		return chunk;
 	}
@@ -60,7 +34,7 @@ export function lazyChunk<T>(load: () => Promise<T>, context: string): LazyChunk
 			return current();
 		},
 		get message() {
-			return failedRetries >= 2 ? RELOAD : TRY_AGAIN;
+			return failedRetries >= 2 ? CHUNK_RELOAD_HINT : TRY_AGAIN;
 		},
 		retry() {
 			attempt += 1;

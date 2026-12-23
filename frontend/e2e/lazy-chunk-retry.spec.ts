@@ -1,7 +1,9 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page, type TestInfo } from '@playwright/test';
 import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 
 const OFFERS_FAILED = "Couldn't load ownership offers";
+const TRY_AGAIN = 'Check your connection and try again.';
+const RELOAD_HINT = 'Still not loading. Reload the page to get the latest version.';
 
 const OVERVIEW = {
 	offers: [
@@ -33,15 +35,20 @@ const VIEWPORTS = [
 ];
 const THEMES = ['light', 'dark'] as const;
 
-test.describe('Retry on a lazy panel gets past the browser keeping the failed chunk', () => {
+async function capture(page: Page, testInfo: TestInfo, name: string) {
+	await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
+}
+
+test.describe('A lazy panel that keeps failing offers to reload the page', () => {
 	test.use({ serviceWorkers: 'block' });
 
 	for (const viewport of VIEWPORTS) {
 		for (const theme of THEMES) {
-			test(`the offers panel loads on Retry after one aborted fetch, ${viewport.width}px ${theme}`, async ({
+			test(`Reload page appears after Retry fails and brings the offers back, ${viewport.width}px ${theme}`, async ({
 				page,
 				context
 			}, testInfo) => {
+				let chunkBlocked = true;
 				await page.setViewportSize(viewport);
 				await page.emulateMedia({ colorScheme: theme });
 				await context.addInitScript(
@@ -51,11 +58,9 @@ test.describe('Retry on a lazy panel gets past the browser keeping the failed ch
 				await addSessionCookie(context);
 				await mockApi(page);
 				await page.route('**/api/v1/transfers', route => fulfillData(route, OVERVIEW));
-				const fetched: string[] = [];
-				await page.route(isOffersChunk, route => {
-					fetched.push(route.request().url());
-					return fetched.length === 1 ? route.abort('internetdisconnected') : route.fallback();
-				});
+				await page.route(isOffersChunk, route =>
+					chunkBlocked ? route.abort('internetdisconnected') : route.fallback()
+				);
 
 				await page.goto('/vehicles');
 				const root = page.locator('html');
@@ -65,26 +70,31 @@ test.describe('Retry on a lazy panel gets past the browser keeping the failed ch
 				const errorCard = page
 					.locator('[data-slot="load-error-card"]')
 					.filter({ hasText: OFFERS_FAILED });
+				const retry = errorCard.getByRole('button', { name: 'Retry' });
+				const reloadPage = errorCard.getByRole('button', { name: 'Reload page' });
 				const offer = page.getByTestId('transfer-incoming');
 
-				await expect(errorCard.getByRole('alert')).toContainText(OFFERS_FAILED);
+				await expect(errorCard.getByRole('alert')).toContainText(TRY_AGAIN);
+				await expect(reloadPage).toHaveCount(0);
 				await expect(offer).toHaveCount(0);
-				expect(fetched).toHaveLength(1);
-				await testInfo.attach(`offers-load-failed-${viewport.width}-${theme}`, {
-					body: await page.screenshot(),
-					contentType: 'image/png'
-				});
 
-				await errorCard.getByRole('button', { name: /Retry/ }).click();
+				await expect(async () => {
+					await retry.click();
+					await expect(reloadPage).toBeVisible({ timeout: 2_000 });
+				}).toPass();
+
+				await expect(errorCard.getByRole('alert')).toContainText(RELOAD_HINT);
+				await expect(reloadPage).toHaveAccessibleDescription(RELOAD_HINT);
+				await expect(retry).toBeVisible();
+				await expect(offer).toHaveCount(0);
+				await capture(page, testInfo, `reload-action-${viewport.width}-${theme}`);
+
+				chunkBlocked = false;
+				await Promise.all([page.waitForEvent('load'), reloadPage.click()]);
 
 				await expect(offer).toContainText('Sam wants to make you the owner of “2019 Honda Civic”');
 				await expect(errorCard).toHaveCount(0);
-				expect(fetched).toHaveLength(2);
-				expect(new URL(fetched[1] ?? '').searchParams.get('retry')).toMatch(/^\d+$/);
-				await testInfo.attach(`offers-loaded-after-retry-${viewport.width}-${theme}`, {
-					body: await page.screenshot(),
-					contentType: 'image/png'
-				});
+				await capture(page, testInfo, `recovered-after-reload-${viewport.width}-${theme}`);
 			});
 		}
 	}
