@@ -6,6 +6,7 @@ import { buildPaginatedResponse } from '../../utils/pagination';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { withoutOwnerIds } from '../drivers/attribution';
 import {
+  checkedEntityOwner,
   fromPhotoEntity,
   parseUploadedPhoto,
   photoThumbnailResponse,
@@ -52,7 +53,13 @@ routes.get(
 
     const { limit, offset } = c.req.valid('query');
     const user = c.get('user');
-    const result = await listPhotosForEntity(entityType, entityId, user.id, { limit, offset });
+    const result = await listPhotosForEntity(
+      entityType,
+      entityId,
+      user.id,
+      { limit, offset },
+      await checkedEntityOwner(c, entityType, entityId)
+    );
     const rows = result.data.map((photo) => withoutOwnerIds(c, photo));
     return c.json(buildPaginatedResponse(rows, result.totalCount, limit, offset));
   }
