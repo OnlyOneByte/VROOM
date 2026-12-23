@@ -120,3 +120,60 @@ test.describe('Insurance billed months in a UTC+13 zone', () => {
 		}
 	}
 });
+
+const AUCKLAND_MORNING = '2026-06-16T08:00:00+12:00';
+const LAST_NIGHT_SIGN_IN = Math.floor(Date.parse('2026-06-15T23:30:00+12:00') / 1000);
+
+async function mockLateSignIn(page: Page) {
+	await mockApi(page);
+	await page.route(
+		url => url.pathname === '/api/v1/auth/sessions',
+		route =>
+			fulfillData(route, [
+				{
+					id: 'this-browser-handle-0000',
+					current: true,
+					createdAt: LAST_NIGHT_SIGN_IN,
+					lastSeenAt: LAST_NIGHT_SIGN_IN,
+					device: 'Chrome on Linux',
+					network: '198.51.100.0/24',
+					signInMethod: 'google',
+					installedApp: false
+				}
+			])
+	);
+}
+
+test.describe('Relative day labels count local calendar days', () => {
+	test.use({ timezoneId: 'Pacific/Auckland' });
+
+	for (const viewport of VIEWPORTS) {
+		for (const theme of THEMES) {
+			test.describe(`${viewport.name} ${viewport.width}px, ${theme}`, () => {
+				test.use({ viewport: { width: viewport.width, height: viewport.height } });
+
+				test.beforeEach(async ({ context }) => {
+					await addSessionCookie(context);
+					await context.addInitScript(
+						mode => localStorage.setItem('vroom-theme-preference', mode),
+						theme
+					);
+				});
+
+				test('at 08:00 a sign-in from 23:30 last night reads as yesterday', async ({
+					page
+				}, testInfo) => {
+					await page.clock.setFixedTime(new Date(AUCKLAND_MORNING));
+					await mockLateSignIn(page);
+					await page.goto('/settings/account');
+
+					const item = page.getByRole('list', { name: 'Sessions' }).getByRole('listitem');
+					await expect(item).toContainText('Signed in yesterday with Google');
+					await expect(item).not.toContainText('Signed in today');
+					await item.scrollIntoViewIfNeeded();
+					await capture(page, testInfo, `sessions-signed-in-yesterday-${viewport.name}-${theme}`);
+				});
+			});
+		}
+	}
+});
