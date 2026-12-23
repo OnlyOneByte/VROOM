@@ -36,18 +36,6 @@
 	const DISTANCE_UNITS: DistanceUnit[] = ['miles', 'kilometers'];
 	const VOLUME_UNITS: VolumeUnit[] = ['gallons_us', 'gallons_uk', 'liters'];
 
-	const PENDING_LABEL = 'Choose…';
-
-	const pending = $derived({
-		date: form.pendingChoices.includes('dateFormat'),
-		distance: form.pendingChoices.includes('distanceUnit'),
-		volume: form.pendingChoices.includes('volumeUnit')
-	});
-
-	const dateLabel = $derived(
-		DATE_FORMATS.find(d => d.value === form.manualDateFormat)?.label ?? form.manualDateFormat
-	);
-
 	const dateOptions = $derived(
 		dateFormats ? DATE_FORMATS.filter(d => dateFormats.includes(d.value)) : DATE_FORMATS
 	);
@@ -63,7 +51,7 @@
 		</label>
 		<Select.Root
 			type="single"
-			value={pending.date ? '' : form.manualDateFormat}
+			value={form.manualDateFormat}
 			onValueChange={v => form.setManualDateFormat(v as ImportDateFormat)}
 		>
 			<Select.Trigger
@@ -71,7 +59,7 @@
 				class="w-full min-w-0 sm:flex-1"
 				data-testid="{idPrefix}-date-format"
 			>
-				{pending.date ? PENDING_LABEL : dateLabel}
+				{DATE_FORMATS.find(d => d.value === form.manualDateFormat)?.label ?? form.manualDateFormat}
 			</Select.Trigger>
 			<Select.Content>
 				{#each dateOptions as d (d.value)}
@@ -92,7 +80,7 @@
 		</label>
 		<Select.Root
 			type="single"
-			value={pending.distance ? '' : form.manualDistanceUnit}
+			value={form.manualDistanceUnit}
 			onValueChange={v => form.setManualDistanceUnit(v as DistanceUnit)}
 		>
 			<Select.Trigger
@@ -100,7 +88,7 @@
 				class="w-full min-w-0 sm:flex-1"
 				data-testid="{idPrefix}-distance-unit"
 			>
-				{pending.distance ? PENDING_LABEL : getDistanceUnitLabel(form.manualDistanceUnit)}
+				{getDistanceUnitLabel(form.manualDistanceUnit)}
 			</Select.Trigger>
 			<Select.Content>
 				{#each DISTANCE_UNITS as u (u)}
@@ -123,7 +111,7 @@
 		</label>
 		<Select.Root
 			type="single"
-			value={pending.volume ? '' : form.manualVolumeUnit}
+			value={form.manualVolumeUnit}
 			onValueChange={v => form.setManualVolumeUnit(v as VolumeUnit)}
 		>
 			<Select.Trigger
@@ -131,7 +119,7 @@
 				class="w-full min-w-0 sm:flex-1"
 				data-testid="{idPrefix}-volume-unit"
 			>
-				{pending.volume ? PENDING_LABEL : getVolumeUnitLabel(form.manualVolumeUnit)}
+				{getVolumeUnitLabel(form.manualVolumeUnit)}
 			</Select.Trigger>
 			<Select.Content>
 				{#each VOLUME_UNITS as u (u)}
