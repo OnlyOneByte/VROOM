@@ -1,66 +1,83 @@
 #!/usr/bin/env sh
 # Enable with: git config core.hooksPath .husky
-#
-# `set -e` is load-bearing: without it every check below runs regardless of the previous
-# one's result and the hook exits with the status of the LAST command, so a failing
-# frontend type-check would not block the commit.
 set -e
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
+NEWLINE='
+'
+
 contains_line() {
 	printf '%s\n' "$1" | grep -Fxq -- "$2"
 }
 
-content_hash() {
-	if [ -f "$1" ]; then
-		git hash-object -- "$1"
-	else
-		echo missing
-	fi
-}
-
-hash_partially_staged_files() {
+staged_paths_matching() {
 	printf '%s\n' "$STAGED_FILES" | while IFS= read -r file; do
-		if [ -n "$file" ] && contains_line "$UNSTAGED_BEFORE_FIX" "$file"; then
-			printf '%s %s\n' "$(content_hash "$file")" "$file"
-		fi
+		for pattern in "$@"; do
+			case "$file" in
+			$pattern)
+				printf '%s\n' "$file"
+				break
+				;;
+			esac
+		done
 	done
 }
 
-STAGED_FILES="$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)"
-UNSTAGED_BEFORE_FIX="$(git -c core.quotePath=false diff --name-only)"
-PARTIAL_HASHES_BEFORE_FIX="$(hash_partially_staged_files)"
-
-cd "$REPO_ROOT/frontend"
-npm run lint:fix
-npm run format
-
-cd "$REPO_ROOT/backend"
-bun run check:fix
-
-cd "$REPO_ROOT"
-UNSTAGED_AFTER_FIX="$(git -c core.quotePath=false diff --name-only)"
-
-printf '%s\n' "$STAGED_FILES" | while IFS= read -r file; do
-	if [ -n "$file" ] && ! contains_line "$UNSTAGED_BEFORE_FIX" "$file" && contains_line "$UNSTAGED_AFTER_FIX" "$file"; then
-		git add -- "$file"
+run_on_paths() {
+	app_dir="$1"
+	paths="$2"
+	shift 2
+	if [ -z "$paths" ]; then
+		return 0
 	fi
-done
+	saved_ifs="$IFS"
+	IFS="$NEWLINE"
+	set -f
+	for path in $paths; do
+		set -- "$@" "${path#"$app_dir/"}"
+	done
+	set +f
+	IFS="$saved_ifs"
+	(cd "$REPO_ROOT/$app_dir" && "$@")
+}
 
-FIXED_PARTIAL_FILES="$(printf '%s\n' "$PARTIAL_HASHES_BEFORE_FIX" | while read -r hash file; do
-	if [ -n "$file" ] && [ "$(content_hash "$file")" != "$hash" ]; then
-		echo "$file"
+attempt_fix() {
+	run_on_paths "$@" || echo "pre-commit: $3 reported problems it could not fix; the check below lists them." >&2
+}
+
+STAGED_FILES="$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)"
+UNSTAGED_FILES="$(git -c core.quotePath=false diff --name-only)"
+
+FRONTEND_PRETTIER_PATHS="$(staged_paths_matching 'frontend/*')"
+FRONTEND_ESLINT_PATHS="$(staged_paths_matching 'frontend/*.js' 'frontend/*.ts' 'frontend/*.svelte')"
+BACKEND_BIOME_PATHS="$(staged_paths_matching 'backend/src/*.ts' 'backend/src/*.js')"
+FIXABLE_PATHS="$(printf '%s\n%s\n' "$FRONTEND_PRETTIER_PATHS" "$BACKEND_BIOME_PATHS" | sed '/^$/d')"
+
+PARTIALLY_STAGED_PATHS="$(printf '%s\n' "$FIXABLE_PATHS" | while IFS= read -r file; do
+	if [ -n "$file" ] && contains_line "$UNSTAGED_FILES" "$file"; then
+		printf '%s\n' "$file"
 	fi
 done)"
 
-if [ -n "$FIXED_PARTIAL_FILES" ]; then
-	echo "pre-commit: lint/format fixes changed files that also have unstaged changes:" >&2
-	printf '%s\n' "$FIXED_PARTIAL_FILES" | sed 's/^/  /' >&2
-	echo "Review the fixes, stage what belongs in this commit, then commit again." >&2
+if [ -n "$PARTIALLY_STAGED_PATHS" ]; then
+	echo "pre-commit: these staged files also have unstaged changes:" >&2
+	printf '%s\n' "$PARTIALLY_STAGED_PATHS" | sed 's/^/  /' >&2
+	echo "The hook lints and formats whole files, so it cannot fix or check only the staged part." >&2
+	echo "Stage the rest (git add) or set it aside (git stash push --keep-index), then commit again." >&2
 	exit 1
 fi
+
+attempt_fix frontend "$FRONTEND_ESLINT_PATHS" ./node_modules/.bin/eslint --no-warn-ignored --fix --
+attempt_fix frontend "$FRONTEND_PRETTIER_PATHS" ./node_modules/.bin/prettier --ignore-unknown --write --
+attempt_fix backend "$BACKEND_BIOME_PATHS" ./node_modules/.bin/biome check --write --no-errors-on-unmatched
+
+run_on_paths . "$FIXABLE_PATHS" git add --
+
+run_on_paths frontend "$FRONTEND_ESLINT_PATHS" ./node_modules/.bin/eslint --no-warn-ignored --
+run_on_paths frontend "$FRONTEND_PRETTIER_PATHS" ./node_modules/.bin/prettier --ignore-unknown --check --
+run_on_paths backend "$BACKEND_BIOME_PATHS" ./node_modules/.bin/biome check --no-errors-on-unmatched
 
 cd "$REPO_ROOT/frontend"
 npm run type-check
