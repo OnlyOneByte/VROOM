@@ -74,6 +74,15 @@ async function chooseFile(content: string, name: string): Promise<void> {
 	await fireEvent.change(input);
 }
 
+async function pick(label: string, option: string): Promise<void> {
+	const trigger = screen.getByLabelText(label);
+	await fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+	await fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' });
+	const item = await screen.findByRole('option', { name: option });
+	await fireEvent.pointerUp(item, { button: 0, pointerType: 'mouse' });
+	await fireEvent.click(item);
+}
+
 function importButton(): HTMLButtonElement {
 	return screen.getByRole('button', {
 		name: /^Import \d+ expenses?$|Importing|Updating/
@@ -286,20 +295,105 @@ describe('ImportExpensesDialog', () => {
 		expect(screen.getByLabelText('Volume unit')).toHaveTextContent('Gallons (US)');
 		expect(screen.queryByTestId('column-mapping')).toBeNull();
 
-		const trigger = screen.getByLabelText('Date format');
-		await fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
-		await fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' });
-		expect(screen.queryByRole('option', { name: 'ISO (YYYY-MM-DD)' })).toBeNull();
-		const option = await screen.findByRole('option', { name: 'US (MM/DD/YYYY)' });
-		await fireEvent.pointerUp(option, { button: 0, pointerType: 'mouse' });
-		await fireEvent.click(option);
+		await pick('Date format', 'US (MM/DD/YYYY)');
 
 		await waitFor(() =>
 			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
 				FUEL_CSV,
 				true,
-				expect.objectContaining({ source: 'fuelly', dateFormat: 'mdy' })
+				expect.objectContaining({ source: 'fuelly', dateFormat: 'mdy', dateFormatPicked: true })
 			)
+		);
+	});
+
+	test('a detected ISO date format is a picker option the person can leave and pick again', async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: { dateFormat: 'iso', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+		});
+		renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+
+		await waitFor(() =>
+			expect(screen.getByLabelText('Date format')).toHaveTextContent('ISO (YYYY-MM-DD)')
+		);
+		await pick('Date format', 'EU (DD/MM/YYYY)');
+		await waitFor(() =>
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+				FUEL_CSV,
+				true,
+				expect.objectContaining({ dateFormat: 'dmy' })
+			)
+		);
+		await pick('Date format', 'ISO (YYYY-MM-DD)');
+
+		await waitFor(() =>
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+				FUEL_CSV,
+				true,
+				expect.objectContaining({ source: 'fuelly', dateFormat: 'iso', dateFormatPicked: true })
+			)
+		);
+		expect(screen.getByLabelText('Date format')).toHaveTextContent('ISO (YYYY-MM-DD)');
+	});
+
+	test('choices the file leaves open block the preview and Import until each one is picked', async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: {
+				dateFormat: 'mdy',
+				distanceUnit: 'miles',
+				volumeUnit: 'gallons_us',
+				unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit']
+			}
+		});
+		const { onImported } = renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+
+		await waitFor(() =>
+			expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent(
+				'Pick the date format, odometer unit, and volume unit your file uses to see the preview.'
+			)
+		);
+		expect(screen.getByLabelText('Date format')).toHaveTextContent('Choose…');
+		expect(screen.getByLabelText('Odometer unit')).toHaveTextContent('Choose…');
+		expect(screen.getByLabelText('Volume unit')).toHaveTextContent('Choose…');
+		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+		expect(importButton()).toBeDisabled();
+
+		await pick('Date format', 'US (MM/DD/YYYY)');
+		await pick('Odometer unit', 'Miles');
+		expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent('Pick the volume unit');
+		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+		expect(importButton()).toBeDisabled();
+
+		await pick('Volume unit', 'Gallons (US)');
+
+		await waitFor(() => expect(importButton()).toBeEnabled());
+		expect(screen.queryByTestId('preset-choices-needed')).toBeNull();
+		const picks = {
+			source: 'fuelly',
+			dateFormat: 'mdy',
+			dateFormatPicked: true,
+			distanceUnit: 'miles',
+			volumeUnit: 'gallons_us'
+		};
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+			FUEL_CSV,
+			true,
+			expect.objectContaining(picks)
+		);
+
+		mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 2 }));
+		await fireEvent.click(importButton());
+
+		await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+			FUEL_CSV,
+			false,
+			expect.objectContaining(picks)
 		);
 	});
 

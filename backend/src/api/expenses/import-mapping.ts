@@ -4,7 +4,7 @@ import { EXPENSE_CATEGORIES, type ExpenseCategory } from '../../db/types';
 import { DistanceUnit, VolumeUnit } from '../../types';
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { convertDistance, convertVolume } from '../../utils/unit-conversions';
-import { buildCalendarDate, buildImportDate } from './local-date';
+import { buildImportDate } from './local-date';
 
 export type NativeField =
   | 'date'
@@ -27,6 +27,7 @@ export interface ColumnMapping {
   columns: Partial<Record<NativeField, string>>;
   targetVehicle?: string;
   dateFormat: ImportDateFormat;
+  dateFormatPicked?: boolean;
   dateParts?: DateParts;
   joinTrailingCells?: boolean;
   nonFuelDescription?: string;
@@ -61,6 +62,7 @@ export const columnMappingSchema = z.object({
   }),
   targetVehicle: z.string().max(200).optional(),
   dateFormat: z.enum(['iso', 'mdy', 'dmy', 'epoch']),
+  dateFormatPicked: z.boolean().optional(),
   distanceUnit: z.enum(DistanceUnit).optional(),
   volumeUnit: z.enum(VolumeUnit).optional(),
   categoryMap: z.record(z.string().max(200), z.enum(EXPENSE_CATEGORIES)).optional(),
@@ -207,11 +209,6 @@ function foreignDateParts(s: string, format: ImportDateFormat): ForeignDateParts
   return time === null ? null : { year, month, day, time };
 }
 
-export function readsAsForeignDate(raw: string, format: 'mdy' | 'dmy'): boolean {
-  const parts = foreignDateParts(raw.trim(), format);
-  return parts !== null && buildCalendarDate(parts.year, parts.month, parts.day) !== null;
-}
-
 export function foreignWallClockMs(raw: string, format: ImportDateFormat): number | undefined {
   const s = raw.trim();
   if (!s || isAbsoluteForeignDate(s, format)) return undefined;
@@ -221,27 +218,35 @@ export function foreignWallClockMs(raw: string, format: ImportDateFormat): numbe
   return Date.UTC(parts.year, parts.month - 1, parts.day, hh, mm, ss);
 }
 
+export function readForeignDate(
+  raw: string,
+  format: ImportDateFormat,
+  timeZone?: string
+): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+
+  if (format === 'epoch') return epochToIso(Number(s));
+
+  if (isAbsoluteForeignDate(s, format)) {
+    const dt = new Date(s);
+    return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
+  }
+
+  const parts = foreignDateParts(s, format);
+  if (!parts) return null;
+
+  // new Date("YYYY-MM-DD") would shift the day; buildImportDate keeps the calendar day.
+  const dt = buildImportDate(parts.year, parts.month, parts.day, timeZone, parts.time);
+  return dt ? dt.toISOString() : null;
+}
+
 export function normalizeForeignDate(
   raw: string,
   format: ImportDateFormat,
   timeZone?: string
 ): string {
-  const s = raw.trim();
-  if (!s) return '';
-
-  if (format === 'epoch') return epochToIso(Number(s)) ?? s;
-
-  if (isAbsoluteForeignDate(s, format)) {
-    const dt = new Date(s);
-    return Number.isNaN(dt.getTime()) ? s : dt.toISOString();
-  }
-
-  const parts = foreignDateParts(s, format);
-  if (!parts) return s;
-
-  // new Date("YYYY-MM-DD") would shift the day; buildImportDate keeps the calendar day.
-  const dt = buildImportDate(parts.year, parts.month, parts.day, timeZone, parts.time);
-  return dt ? dt.toISOString() : s;
+  return readForeignDate(raw, format, timeZone) ?? raw.trim();
 }
 
 function clockTime(timePart: string): [number, number, number] | null | undefined {

@@ -287,7 +287,7 @@ describe('POST /import — the date order and units picked for a preset file', (
       csv,
       mapping: { source, columns: {}, targetVehicle: 'Daily Driver', ...choices },
     });
-  const importFuelly = (choices: Record<string, string>) =>
+  const importFuelly = (choices: Record<string, unknown>) =>
     ctx.authed('POST', '/api/v1/expenses/import', {
       csv: AMBIGUOUS_FUELLY_CSV,
       mapping: {
@@ -373,6 +373,16 @@ describe('POST /import — the date order and units picked for a preset file', (
     expect(row.date.slice(0, 10)).toBe('2026-04-25');
     expect(row.mileage).toBe(161);
     expect(row.volume).toBeCloseTo(37.854, 3);
+  });
+
+  test('a picked ISO format reaches the import, which refuses a day-month date', async () => {
+    await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
+    const body = await json<ImportResponse>(
+      await importFuelly({ dateFormat: 'iso', dateFormatPicked: true })
+    );
+    expect(body.data.imported).toBe(0);
+    expect(body.data.errorCount).toBe(1);
+    expect(await listExpenses()).toEqual([]);
   });
 
   test('an API request that picks no order keeps the Fuelly month-first order', async () => {

@@ -40,6 +40,18 @@
 			.filter(line => line.trim()).length
 	);
 
+	const CHOICE_NAMES = {
+		dateFormat: 'date format',
+		distanceUnit: 'odometer unit',
+		volumeUnit: 'volume unit'
+	} as const;
+
+	let pendingNames = $derived(
+		new Intl.ListFormat('en', { type: 'conjunction' }).format(
+			form.pendingChoices.map(field => CHOICE_NAMES[field])
+		)
+	);
+
 	async function handleCommit() {
 		if (await form.commit(onImported)) open = false;
 	}
@@ -81,11 +93,16 @@
 					<ImportFormatChoices
 						{form}
 						idPrefix="preset"
-						dateFormats={['mdy', 'dmy']}
+						dateFormats={['mdy', 'dmy', 'iso']}
 						showDate={!!defaults?.dateFormat}
 						showDistance={!!defaults?.distanceUnit}
 						showVolume={!!defaults?.volumeUnit}
 					/>
+					{#if form.needsChoices}
+						<p class="text-xs text-muted-foreground" data-testid="preset-choices-needed">
+							Pick the {pendingNames} your file uses to see the preview.
+						</p>
+					{/if}
 				{/snippet}
 			</ImportSourceDetection>
 
@@ -120,6 +137,7 @@
 				onclick={handleCommit}
 				disabled={form.isImporting ||
 					form.isPreviewing ||
+					form.needsChoices ||
 					!form.preview ||
 					form.preview.readyCount === 0}
 			>
