@@ -1,5 +1,6 @@
 <script lang="ts">
 	import './bar-chart-animations.css';
+	import './plain-bar-chart.css';
 	import { scaleBand, scaleLinear } from 'd3-scale';
 	import type { Snippet } from 'svelte';
 	import type { ChartState } from 'layerchart';
@@ -350,9 +351,7 @@
 			></div>{:then { default: AnnotationLane }}<AnnotationLane
 				{annotations}
 				context={laneContext}
-			/>{:catch}<div
-				class="mb-1 h-6"
-			></div>{/await}{/if}<ChartPlot
+			/>{:catch}<div class="mb-1 h-6"></div>{/await}{/if}<ChartPlot
 		{a11y}
 		onStep={showRow}
 		onSelect={onSelect ? i => onSelect(data[i]!, null) : undefined}
@@ -570,32 +569,3 @@
 		{/if}
 	{/snippet}
 </ChartCard>
-
-<style>
-	@layer base {
-		.plain-svg {
-			position: absolute;
-			inset: 0;
-			overflow: visible;
-		}
-		.plain-svg :global(.lc-text:not([fill])) {
-			fill: currentColor;
-		}
-	}
-	@layer components {
-		.plain-svg :global(.lc-axis-tick-label) {
-			font-size: 10px;
-			stroke-width: 2px;
-			font-weight: 300;
-		}
-		.plain-svg :global(.lc-grid-y-line) {
-			stroke: color-mix(in oklab, currentColor 10%, transparent);
-		}
-		.plain-svg :global(.lc-highlight-area) {
-			fill: color-mix(in oklab, currentColor 5%, transparent);
-		}
-		.plain-svg :global(.lc-tooltip-rect) {
-			fill: transparent;
-		}
-	}
-</style>

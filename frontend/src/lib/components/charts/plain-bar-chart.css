@@ -1,0 +1,26 @@
+@layer base {
+	.plain-svg {
+		position: absolute;
+		inset: 0;
+		overflow: visible;
+	}
+	.plain-svg .lc-text:not([fill]) {
+		fill: currentColor;
+	}
+}
+@layer components {
+	.plain-svg .lc-axis-tick-label {
+		font-size: 10px;
+		stroke-width: 2px;
+		font-weight: 300;
+	}
+	.plain-svg .lc-grid-y-line {
+		stroke: color-mix(in oklab, currentColor 10%, transparent);
+	}
+	.plain-svg .lc-highlight-area {
+		fill: color-mix(in oklab, currentColor 5%, transparent);
+	}
+	.plain-svg .lc-tooltip-rect {
+		fill: transparent;
+	}
+}

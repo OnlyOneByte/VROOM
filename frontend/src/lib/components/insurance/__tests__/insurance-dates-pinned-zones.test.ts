@@ -10,6 +10,8 @@ const ORIGINAL_TZ = process.env['TZ'];
 
 const ZONES = [
 	{ label: 'UTC+12', zone: 'Etc/GMT-12', offsetMinutes: -720, dayCrossingHour: 6 },
+	{ label: 'UTC+13', zone: 'Etc/GMT-13', offsetMinutes: -780, dayCrossingHour: 6 },
+	{ label: 'UTC+14', zone: 'Pacific/Kiritimati', offsetMinutes: -840, dayCrossingHour: 6 },
 	{ label: 'UTC-11', zone: 'Etc/GMT+11', offsetMinutes: 660, dayCrossingHour: 20 }
 ];
 

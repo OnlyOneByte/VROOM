@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import type { InsuranceClaim, InsurancePolicy } from '#lib/types/index.ts';
 import { makeClaim, makePolicy, makeTerm, settle } from './insurance-fixtures.ts';
@@ -534,5 +534,49 @@ describe('InsuranceTab on a car shared in another currency', () => {
 		expect(policies).toHaveTextContent('Collision: up to ¥5,000,000 · ¥50,000 deductible');
 		expect(policies).toHaveTextContent("This car's share ¥72,000");
 		expect(document.body.textContent).not.toContain('$');
+	});
+});
+
+describe.each(['Etc/GMT-13', 'Pacific/Kiritimati'])('InsuranceTab share text in %s', zone => {
+	const hostZone = process.env['TZ'];
+
+	beforeAll(() => {
+		process.env['TZ'] = zone;
+	});
+
+	afterAll(() => {
+		if (hostZone === undefined) delete process.env['TZ'];
+		else process.env['TZ'] = hostZone;
+	});
+
+	test("a saved Mar 1 to Apr 1 term bills this car's share over one month", async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 2, 10, 12));
+		getPoliciesForVehicle.mockResolvedValue([
+			makePolicy({
+				id: 'p13',
+				company: 'Pacific Mutual',
+				terms: [
+					makeTerm({
+						id: 't13',
+						policyId: 'p13',
+						startDate: dateOnlyToISO('2026-03-01'),
+						endDate: dateOnlyToISO('2026-04-01'),
+						totalCost: 480,
+						premiumShares: [
+							{ vehicleId: 'v1', amount: 240 },
+							{ vehicleId: 'v2', amount: 240 }
+						]
+					})
+				]
+			})
+		]);
+		mount();
+		await settle();
+
+		const row = screen.getByRole('link', { name: /^Pacific Mutual/ });
+		expect(row).toHaveTextContent('Mar 1, 2026 – Apr 1, 2026');
+		expect(row).toHaveTextContent('$480');
+		expect(row).toHaveTextContent("This car's share $240.00 · $240.00/mo");
 	});
 });

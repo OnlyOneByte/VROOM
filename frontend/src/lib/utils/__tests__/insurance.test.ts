@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import fc from 'fast-check';
 import type { InsuranceTerm, InsurancePolicy } from '#lib/types/index.ts';
 import {
@@ -15,8 +15,10 @@ import {
 	sortTermsByEndDateDesc,
 	splitTermsByToday,
 	termBillingMonths,
+	termFigures,
 	termPremiumShares
 } from '#lib/utils/insurance.ts';
+import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -29,6 +31,21 @@ const TERM_BILLING_CASES = JSON.parse(readFileSync(TERM_BILLING_CASES_PATH, 'utf
 	end: string;
 	months: number;
 }[];
+
+const HOST_ZONE = process.env['TZ'];
+
+function restoreHostZone() {
+	if (HOST_ZONE === undefined) delete process.env['TZ'];
+	else process.env['TZ'] = HOST_ZONE;
+}
+
+const BILLING_ZONES = [
+	{ label: 'UTC+13', zone: 'Pacific/Tongatapu' },
+	{ label: 'Etc/GMT-13', zone: 'Etc/GMT-13' },
+	{ label: 'UTC+14', zone: 'Pacific/Kiritimati' },
+	{ label: 'Pacific/Auckland', zone: 'Pacific/Auckland' },
+	{ label: 'UTC-11', zone: 'Pacific/Pago_Pago' }
+];
 
 let idCounter = 0;
 
@@ -234,6 +251,12 @@ describe('Renew pre-fill from previous term', () => {
 });
 
 describe('term premium matches what the API charges', () => {
+	beforeAll(() => {
+		process.env['TZ'] = 'UTC';
+	});
+
+	afterAll(restoreHostZone);
+
 	test('the shared case table has rows', () => {
 		expect(TERM_BILLING_CASES.length).toBeGreaterThan(0);
 	});
@@ -276,6 +299,80 @@ describe('term premium matches what the API charges', () => {
 				endDate: ''
 			})
 		).toBe(0);
+	});
+});
+
+describe.each(BILLING_ZONES)('billed months in a $label time zone', ({ zone }) => {
+	beforeAll(() => {
+		process.env['TZ'] = zone;
+	});
+
+	afterAll(restoreHostZone);
+
+	test.each(TERM_BILLING_CASES)(
+		'$start -> $end entered as calendar days is $months billed months',
+		({ start, end, months }) => {
+			const startDay = new Date(dateOnlyToISO(start.slice(0, 10)));
+			const endDay = new Date(dateOnlyToISO(end.slice(0, 10)));
+			expect(termBillingMonths(startDay, endDay)).toBe(months);
+		}
+	);
+
+	test.each(TERM_BILLING_CASES)(
+		'the form bills 100 per month from $start to $end as $months months, like the backend',
+		({ start, end, months }) => {
+			expect(
+				effectiveTermCost({
+					totalCost: '',
+					monthlyCost: '100',
+					startDate: start.slice(0, 10),
+					endDate: end.slice(0, 10)
+				})
+			).toBe(months * 100);
+		}
+	);
+
+	test('a month-start term is not billed an extra month', () => {
+		const start = new Date(dateOnlyToISO('2026-03-01'));
+		const end = new Date(dateOnlyToISO('2026-04-01'));
+		expect(termBillingMonths(start, end)).toBe(1);
+	});
+
+	test('a 100 per month term from 2025-01-15 to 2025-07-15 costs 600', () => {
+		expect(
+			effectiveTermCost({
+				totalCost: '',
+				monthlyCost: '100',
+				startDate: '2025-01-15',
+				endDate: '2025-07-15'
+			})
+		).toBe(600);
+	});
+
+	test.each([
+		['2026-03-15', '2026-09-15'],
+		['2026-07-01', '2027-01-01']
+	])('the form preview bills %s -> %s for six months', (startDate, endDate) => {
+		expect(effectiveTermCost({ totalCost: '', monthlyCost: '100.01', startDate, endDate })).toBe(
+			600.06
+		);
+	});
+
+	test('a saved term splits its cost over its calendar months', () => {
+		const term: InsuranceTerm = {
+			id: 't',
+			policyId: 'p',
+			startDate: dateOnlyToISO('2026-01-01'),
+			endDate: dateOnlyToISO('2027-01-01'),
+			monthlyCost: 100,
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		};
+		expect(termFigures(term, 'USD')).toEqual({ total: 1200, monthly: 100 });
+		expect(termFigures({ ...term, monthlyCost: null, totalCost: 1200 })).toEqual({
+			total: 1200,
+			monthly: 100
+		});
 	});
 });
 

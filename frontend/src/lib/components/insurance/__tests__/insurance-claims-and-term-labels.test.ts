@@ -59,7 +59,6 @@ describe('claim action buttons', () => {
 		expect(classes(fileClaim)).toContain('h-10');
 		expect(classes(fileClaim)).not.toContain('text-xs');
 	});
-
 });
 
 describe('document upload button', () => {

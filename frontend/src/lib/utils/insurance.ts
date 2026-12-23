@@ -1,5 +1,5 @@
 import type { ClaimStatus, InsurancePolicy, InsuranceTerm } from '#lib/types/index.ts';
-import { dateOnlyToISO, fromMinor, toMinor } from '#lib/utils/formatters.ts';
+import { fromMinor, toMinor } from '#lib/utils/formatters.ts';
 import { evenSplitAmounts } from '#lib/utils/split-allocations.ts';
 
 export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
@@ -35,19 +35,42 @@ function utcDayClampedToMonth(year: number, month: number, day: number): number 
 	return Date.UTC(year, month, Math.min(day, daysInMonth));
 }
 
-export function termBillingMonths(startDate: Date, endDate: Date): number {
-	const startYear = startDate.getUTCFullYear();
-	const startMonth = startDate.getUTCMonth();
-	const endDay = Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate());
-	const wholeCalendarMonths =
-		(endDate.getUTCFullYear() - startYear) * 12 + (endDate.getUTCMonth() - startMonth);
+interface CalendarDay {
+	year: number;
+	month: number;
+	day: number;
+}
+
+function billingMonthsBetween(start: CalendarDay, end: CalendarDay): number {
+	const endDay = Date.UTC(end.year, end.month, end.day);
+	const wholeCalendarMonths = (end.year - start.year) * 12 + (end.month - start.month);
 	const lastBillingDay = utcDayClampedToMonth(
-		startYear,
-		startMonth + wholeCalendarMonths,
-		startDate.getUTCDate()
+		start.year,
+		start.month + wholeCalendarMonths,
+		start.day
 	);
 	const months = wholeCalendarMonths + (lastBillingDay < endDay ? 1 : 0);
 	return Math.max(1, months);
+}
+
+function localCalendarDay(date: Date): CalendarDay {
+	return { year: date.getFullYear(), month: date.getMonth(), day: date.getDate() };
+}
+
+function dateOnlyCalendarDay(value: string): CalendarDay | undefined {
+	if (!DATE_ONLY.test(value)) return undefined;
+	const [year = 0, month = 1, day = 1] = value.split('-').map(Number);
+	return { year, month: month - 1, day };
+}
+
+export function termBillingMonths(startDate: Date, endDate: Date): number {
+	return billingMonthsBetween(localCalendarDay(startDate), localCalendarDay(endDate));
+}
+
+function dateOnlyBillingMonths(startDate: string, endDate: string): number | undefined {
+	const start = dateOnlyCalendarDay(startDate);
+	const end = dateOnlyCalendarDay(endDate);
+	return start && end ? billingMonthsBetween(start, end) : undefined;
 }
 
 export function effectiveTermCost(term: {
@@ -59,12 +82,9 @@ export function effectiveTermCost(term: {
 	const totalCost = enteredAmount(term.totalCost) ?? 0;
 	if (totalCost > 0) return totalCost;
 	const monthlyCost = enteredAmount(term.monthlyCost) ?? 0;
-	if (monthlyCost <= 0 || !term.startDate || !term.endDate) return 0;
-	const months = termBillingMonths(
-		new Date(dateOnlyToISO(term.startDate)),
-		new Date(dateOnlyToISO(term.endDate))
-	);
-	return fromMinor(toMinor(monthlyCost) * months);
+	if (monthlyCost <= 0) return 0;
+	const months = dateOnlyBillingMonths(term.startDate, term.endDate);
+	return months ? fromMinor(toMinor(monthlyCost) * months) : 0;
 }
 
 export function termFigures(

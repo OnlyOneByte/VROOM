@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import type {
@@ -394,6 +394,50 @@ describe('InsurancePolicyForm create mode', () => {
 		expect(screen.getByRole('status', { name: 'Loading vehicles' })).toBeInTheDocument();
 		expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
 		expect(screen.queryByLabelText(/Insurance company/)).toBeNull();
+	});
+});
+
+describe('InsurancePolicyForm in Pacific/Auckland', () => {
+	const hostZone = process.env['TZ'];
+
+	beforeAll(() => {
+		process.env['TZ'] = 'Pacific/Auckland';
+	});
+
+	afterAll(() => {
+		if (hostZone === undefined) delete process.env['TZ'];
+		else process.env['TZ'] = hostZone;
+	});
+
+	test('a 100 per month term from 2025-01-15 to 2025-07-15 splits a 600 premium', async () => {
+		await mount();
+		await type('company', 'State Farm');
+		await type('start-date', '2025-01-15');
+		await type('end-date', '2025-07-15');
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
+		await type('monthly-cost', '100');
+		await settle();
+		await vi.waitFor(() => screen.getByRole('button', { name: 'Fixed $' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Fixed $' }));
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for Daily' }), {
+			target: { value: '400' }
+		});
+		expect(screen.getByTestId('split-remaining')).toHaveTextContent('Remaining $200.00');
+
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' }), {
+			target: { value: '200' }
+		});
+		await clickCreate();
+		const term = createPolicy.mock.calls[0]?.[0].terms[0];
+		expect(term?.monthlyCost).toBe(100);
+		expect(term?.splitConfig).toStrictEqual({
+			method: 'absolute',
+			allocations: [
+				{ vehicleId: 'v1', amount: 400 },
+				{ vehicleId: 'v2', amount: 200 }
+			]
+		});
 	});
 });
 
