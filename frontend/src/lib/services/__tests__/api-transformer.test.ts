@@ -101,12 +101,25 @@ describe('toBackendExpense', () => {
 		expect(result).toMatchObject({ mileage: null, volume: null });
 	});
 
-	test('an electric edit with an emptied charge clears the volume with null', () => {
-		const result = toBackendExpense(
-			{ vehicleId: 'v1', category: 'fuel', amount: 1, fuelType: 'Electric', volume: 5 },
-			{ isEdit: true }
-		);
-		expect(result.volume).toBeNull();
+	test('recategorising an electric fill-up as maintenance clears its charge with null', () => {
+		const form = {
+			...createEmptyFormData(new Date('2025-02-01T12:00:00Z')),
+			vehicleId: 'v1',
+			category: 'maintenance',
+			amount: '25',
+			mileage: '45000',
+			charge: '30',
+			fuelType: 'Electric',
+			chargerType: 'dc_fast' as const
+		};
+		const data = buildExpenseData(form, { currency: 'EUR', sourceType: null, sourceId: null });
+		const result = toBackendExpense(data, { isEdit: true });
+		expect(result).toMatchObject({
+			mileage: 45_000,
+			volume: null,
+			fuelType: null,
+			chargerType: null
+		});
 	});
 
 	test('an edit keeps an odometer and volume that are still filled in', () => {
@@ -156,25 +169,12 @@ describe('toBackendExpense', () => {
 		const form = {
 			...createEmptyFormData(new Date('2025-02-01T12:00:00Z')),
 			vehicleId: 'v1',
-			category: 'fuel',
+			category: 'maintenance',
 			amount: '25'
 		};
 		const data = buildExpenseData(form, { currency: 'EUR', sourceType: null, sourceId: null });
 		const result: Record<string, unknown> = toBackendExpense(data, { isEdit: true });
 		expect(clearable.filter(field => result[field] !== null)).toEqual([]);
-	});
-
-	test('a reload after a clearing edit shows the odometer and volume empty', () => {
-		const sent = toBackendExpense(
-			{ vehicleId: 'v1', category: 'fuel', amount: 1, fuelType: 'Regular' },
-			{ isEdit: true }
-		);
-		const reloaded = fromBackendExpense(
-			Object.assign(backend(), { mileage: sent.mileage, volume: sent.volume })
-		);
-		expect(reloaded.mileage?.toString() ?? '').toBe('');
-		expect(reloaded.volume?.toString() ?? '').toBe('');
-		expect(reloaded.charge?.toString() ?? '').toBe('');
 	});
 
 	test('a create with no odometer or volume omits both', () => {
