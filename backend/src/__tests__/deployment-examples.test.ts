@@ -397,3 +397,52 @@ describe('published ports in the example stacks', () => {
     expect(repoFile(PORTAINER)).toContain('/var/run/docker.sock');
   });
 });
+
+describe('the frontend image runs the Node CI tests', () => {
+  const nvmrcMajor = () => repoFile('.nvmrc').trim().split('.')[0];
+  const nodeBaseTags = () => matches(repoFile('frontend/Dockerfile'), /^FROM node:(\S+)/gm);
+
+  test('every node stage in frontend/Dockerfile is on the .nvmrc major', () => {
+    const tags = nodeBaseTags();
+    expect(tags.length).toBe(2);
+    for (const tag of tags) {
+      expect(
+        tag,
+        'every CI job builds and tests the frontend on the Node in .nvmrc; an image on another ' +
+          'major ships a runtime CI never ran'
+      ).toMatch(new RegExp(`^${nvmrcMajor()}(?:\\.\\d+)*-alpine$`));
+    }
+  });
+
+  test('the frontend engines range accepts the .nvmrc Node', () => {
+    const nvmrcFloor = [...repoFile('.nvmrc').trim().split('.'), '0', '0'].slice(0, 3).join('.');
+    const engines = JSON.parse(repoFile('frontend/package.json')).engines?.node;
+    expect(typeof engines).toBe('string');
+    expect(Bun.semver.satisfies(nvmrcFloor, engines)).toBe(true);
+  });
+
+  test('every CI setup-node step reads .nvmrc', () => {
+    const workflows = readdirSync(join(REPO_ROOT, '.github/workflows'))
+      .filter((file) => file.endsWith('.yml'))
+      .map((file) => `.github/workflows/${file}`);
+    let setupCount = 0;
+    for (const workflow of workflows) {
+      const text = repoFile(workflow);
+      const setups = text.match(/uses: actions\/setup-node@/g) ?? [];
+      const fromNvmrc = text.match(/node-version-file: \.nvmrc/g) ?? [];
+      setupCount += setups.length;
+      expect(fromNvmrc.length, `${workflow} has a setup-node step that ignores .nvmrc`).toBe(
+        setups.length
+      );
+      expect(text).not.toMatch(/^\s*node-version:/m);
+    }
+    expect(setupCount).toBeGreaterThan(0);
+  });
+
+  test('dependabot never proposes a new node major for the image alone', () => {
+    const docker = repoFile('.github/dependabot.yml').split('package-ecosystem: "docker"')[1] ?? '';
+    expect(docker).toMatch(
+      /- dependency-name: "node"\n\s+update-types: \["version-update:semver-major"\]/
+    );
+  });
+});
