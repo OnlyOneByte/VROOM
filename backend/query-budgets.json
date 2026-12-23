@@ -108,6 +108,20 @@
     "DELETE /api/v1/expenses/:id": { "sqlite": 7, "postgres": 3, "detached": 4 },
     "DELETE /api/v1/odometer/:id": { "sqlite": 10, "postgres": 10, "detached": 4 },
     "DELETE /api/v1/reminders/:id": { "sqlite": 11, "postgres": 11, "detached": 4 },
-    "DELETE /api/v1/trips/:id": { "sqlite": 11, "postgres": 11, "detached": 4 }
+    "DELETE /api/v1/trips/:id": { "sqlite": 11, "postgres": 11, "detached": 4 },
+    "GET /api/v1/expenses/count": { "sqlite": 2, "postgres": 2, "detached": 0 },
+    "GET /api/v1/expenses/monthly-totals": { "sqlite": 3, "postgres": 3, "detached": 0 },
+    "GET /api/v1/expenses/import/formats": { "sqlite": 1, "postgres": 1, "detached": 0 },
+    "GET /api/v1/expenses/split/:id": { "sqlite": 6, "postgres": 6, "detached": 0 },
+    "POST /api/v1/expenses/import/detect": { "sqlite": 1, "postgres": 1, "detached": 3 },
+    "PUT /api/v1/expenses/split/:id": { "sqlite": 15, "postgres": 15, "detached": 3 },
+    "DELETE /api/v1/expenses/split/:id": { "sqlite": 14, "postgres": 14, "detached": 3 },
+    "PUT /api/v1/financing/:financingId/payoff": { "sqlite": 12, "postgres": 12, "detached": 3 },
+    "PATCH /api/v1/financing/:financingId/payment-amount": {
+      "sqlite": 12,
+      "postgres": 12,
+      "detached": 3
+    },
+    "DELETE /api/v1/financing/:financingId": { "sqlite": 10, "postgres": 10, "detached": 3 }
   }
 }
