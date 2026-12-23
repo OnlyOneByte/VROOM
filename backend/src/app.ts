@@ -17,6 +17,7 @@ import { routes as calendarRoutes, redactFeedTokens } from './api/calendar/route
 import { routes as communityRoutes } from './api/community/routes';
 import { routes as expenseRoutes } from './api/expenses/routes';
 import { routes as financingRoutes } from './api/financing/routes';
+import { insuranceDetailsRoutes } from './api/insurance/details-routes';
 import { routes as insuranceRoutes } from './api/insurance/routes';
 import { routes as locationRoutes } from './api/location/routes';
 import { routes as odometerRoutes } from './api/odometer/routes';
@@ -178,6 +179,7 @@ app.route('/api/v1/auth', authRoutes);
 app.route('/api/v1/vehicles', vehicleRoutes);
 app.route('/api/v1/financing', financingRoutes);
 app.route('/api/v1/expenses', expenseRoutes);
+app.route('/api/v1/insurance', insuranceDetailsRoutes);
 app.route('/api/v1/insurance', insuranceRoutes);
 app.route('/api/v1/odometer', odometerRoutes);
 // Must precede the generic photo routes, or /:entityType/:entityId matches /receipt-drafts first.
