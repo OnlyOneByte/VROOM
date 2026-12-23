@@ -48,9 +48,9 @@ function billingCalendarDay(date: Date | string): CalendarDay {
 	}
 	const instant = typeof date === 'string' ? new Date(date) : date;
 	return {
-		year: instant.getUTCFullYear(),
-		month: instant.getUTCMonth(),
-		day: instant.getUTCDate()
+		year: instant.getFullYear(),
+		month: instant.getMonth(),
+		day: instant.getDate()
 	};
 }
 
@@ -132,14 +132,18 @@ export function coverageChanged(selectedIds: string[], savedIds: string[]): bool
 	return selectedIds.length !== saved.size || selectedIds.some(id => !saved.has(id));
 }
 
+function hasStoredTotal(term: InsuranceTerm): boolean {
+	return (term.totalCost ?? 0) > 0;
+}
+
 export function termFigures(
 	term: InsuranceTerm,
 	currency?: string
 ): { total: number | null; monthly: number | null } {
-	const months = termBillingMonths(new Date(term.startDate), new Date(term.endDate));
+	const months = termBillingMonths(term.startDate, term.endDate);
 	const total = term.totalCost ?? 0;
-	const monthly = term.monthlyCost ?? 0;
 	if (total > 0) return { total, monthly: total / months };
+	const monthly = term.monthlyCost ?? 0;
 	if (monthly > 0)
 		return { total: fromMinor(toMinor(monthly, currency) * months, currency), monthly };
 	return {
@@ -148,24 +152,72 @@ export function termFigures(
 	};
 }
 
+export const UNASSIGNED_PREMIUM_LABEL = 'Not assigned to a vehicle';
+export const BOOKED_SO_FAR_LABEL = 'Booked so far';
+
+function storedSharesFor(term: InsuranceTerm, vehicleIds: string[]) {
+	const stored = new Map(term.premiumShares?.map(s => [s.vehicleId, s.amount]));
+	return vehicleIds.flatMap(id => {
+		const amount = stored.get(id);
+		return amount === undefined ? [] : [{ vehicleId: id, amount }];
+	});
+}
+
+export function isMonthlyOnlyTerm(term: InsuranceTerm): boolean {
+	return !hasStoredTotal(term) && (term.monthlyCost ?? 0) > 0;
+}
+
+function sharesAreBookedSoFar(term: InsuranceTerm): boolean {
+	return isMonthlyOnlyTerm(term) && (term.premiumShares?.length ?? 0) > 0;
+}
+
+export function unassignedPremium(
+	term: InsuranceTerm,
+	vehicleIds: string[],
+	currency?: string
+): number | undefined {
+	if (!hasStoredTotal(term) || term.premiumSplit === undefined || vehicleIds.length === 0) {
+		return undefined;
+	}
+	if (!term.premiumShares?.length) return undefined;
+	const recordedMinor = storedSharesFor(term, vehicleIds).reduce(
+		(sum, s) => sum + toMinor(s.amount, currency),
+		0
+	);
+	const remainderMinor = toMinor(term.totalCost ?? 0, currency) - recordedMinor;
+	return remainderMinor > 0 ? fromMinor(remainderMinor, currency) : undefined;
+}
+
 export function termPremiumShares(
 	term: InsuranceTerm,
-	vehicleIds: string[]
-): { custom: boolean; shares: { vehicleId: string; amount: number }[] } | undefined {
-	const total = termFigures(term).total;
-	if (term.premiumSplit === undefined || vehicleIds.length < 2 || !total) return undefined;
+	vehicleIds: string[],
+	currency?: string
+):
+	| {
+			custom: boolean;
+			booked: boolean;
+			shares: { vehicleId: string; amount: number }[];
+			unassigned?: number;
+	  }
+	| undefined {
+	const total = termFigures(term, currency).total;
+	if (term.premiumSplit === undefined || vehicleIds.length === 0 || !total) return undefined;
 	const custom = term.premiumSplit != null && term.premiumSplit.method !== 'even';
-	const stored = new Map(term.premiumShares?.map(s => [s.vehicleId, s.amount]));
-	if (vehicleIds.every(id => stored.has(id))) {
-		return {
-			custom,
-			shares: vehicleIds.map(id => ({ vehicleId: id, amount: stored.get(id) ?? 0 }))
-		};
+	const unassigned = unassignedPremium(term, vehicleIds, currency);
+	if (vehicleIds.length < 2 && unassigned === undefined) return undefined;
+	if (term.premiumShares?.length) {
+		const shares = storedSharesFor(term, vehicleIds);
+		if (shares.length === 0) return undefined;
+		const booked = sharesAreBookedSoFar(term);
+		return unassigned === undefined
+			? { custom, booked, shares }
+			: { custom, booked, shares, unassigned };
 	}
 	if (custom) return undefined;
 	const even = evenSplitAmounts(total, vehicleIds.length);
 	return {
 		custom: false,
+		booked: false,
 		shares: vehicleIds.map((id, i) => ({ vehicleId: id, amount: even[i] ?? 0 }))
 	};
 }
