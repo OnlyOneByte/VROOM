@@ -3,14 +3,13 @@ import {
   type Column,
   eq,
   getTableColumns,
-  inArray,
   isNotNull,
   type SQL,
   type SQLWrapper,
   sql,
   type Table,
 } from 'drizzle-orm';
-import { rawAll, typed } from '../../db/dialect';
+import { jsonEquals, rawAll, typed } from '../../db/dialect';
 import type { AppHandle } from '../../db/handle';
 import {
   expenses,
@@ -40,16 +39,18 @@ function moneyColumns(table: Table, except: Column[] = []): [string, Column][] {
   );
 }
 
-function rescaledSet(table: Table, from: number, to: number): Record<string, SQL> {
-  return Object.fromEntries(
-    moneyColumns(table).map(([name, column]) => [name, rescaledMoney(column, from, to)])
+function rescaledAssignments(table: Table, from: number, to: number, except?: Column): SQL[] {
+  return moneyColumns(table, except ? [except] : []).map(
+    ([, column]) => sql`${sql.identifier(column.name)} = ${rescaledMoney(column, from, to)}`
   );
 }
 
-function rescaledAssignments(table: Table, from: number, to: number, except: Column): SQL[] {
-  return moneyColumns(table, [except]).map(
-    ([, column]) => sql`${sql.identifier(column.name)} = ${rescaledMoney(column, from, to)}`
-  );
+function updateStatement(table: Table, assignments: SQL[], where: SQL): SQL {
+  return sql`update ${table} set ${sql.join(assignments, sql`, `)} where ${where}`;
+}
+
+function guarded(where: SQL, guard: SQL | undefined): SQL {
+  return guard ? sql`${where} and ${guard}` : where;
 }
 
 function sharesOfTotal(source: SQL, from: number, to: number): SQL {
@@ -64,7 +65,7 @@ function sharesOfTotal(source: SQL, from: number, to: number): SQL {
         from (${source}) as source) as remainders) as shares`;
 }
 
-async function rescaleExpenses(tx: AppHandle, userId: string, from: number, to: number) {
+function expensesStatement(userId: string, from: number, to: number, guard?: SQL): SQL {
   const now = Math.floor(Date.now() / 1000);
   const step = sqlInt(UPDATED_AT_STEP_MS / 1000);
   const bumped = sql`${expenses.updatedAt} + ${step}`;
@@ -76,13 +77,10 @@ async function rescaleExpenses(tx: AppHandle, userId: string, from: number, to: 
     ...rescaledAssignments(expenses, from, to, expenses.expenseAmount),
     sql`${sql.identifier(expenses.updatedAt.name)} = case when ${bumped} > ${sqlInt(now)} then ${bumped} else ${sqlInt(now)} end`,
   ];
-  await rawAll(
-    tx,
-    sql`update ${expenses} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${expenses.id} = shares.ord`
-  );
+  return sql`update ${expenses} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${guarded(sql`${expenses.id} = shares.ord`, guard)}`;
 }
 
-async function rescalePremiumShares(tx: AppHandle, owned: SQL, from: number, to: number) {
+function premiumSharesStatement(owned: SQL, from: number, to: number, guard?: SQL): SQL {
   const shares = insuranceTermVehicles;
   const legs = sql`select ${shares.termId} as grp, ${shares.vehicleId} as ord, ${shares.premiumAmount} as part,
     cast(sum(${shares.premiumAmount}) over (partition by ${shares.termId}) as bigint) as total
@@ -91,22 +89,59 @@ async function rescalePremiumShares(tx: AppHandle, owned: SQL, from: number, to:
     sql`${sql.identifier(shares.premiumAmount.name)} = shares.amount`,
     ...rescaledAssignments(shares, from, to, shares.premiumAmount),
   ];
-  await rawAll(
-    tx,
-    sql`update ${shares} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${shares.termId} = shares.grp and ${shares.vehicleId} = shares.ord`
-  );
+  return sql`update ${shares} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${guarded(sql`${shares.termId} = shares.grp and ${shares.vehicleId} = shares.ord`, guard)}`;
 }
 
-async function rescaleReminders(tx: AppHandle, userId: string, from: number, to: number) {
-  const owned = eq(reminders.userId, userId);
-  const splits = await tx
+export function rescaleStatements(userId: string, from: number, to: number, guard?: SQL): SQL[] {
+  const ownedVehicles = sql`select ${vehicles.id} from ${vehicles} where ${vehicles.userId} = ${userId}`;
+  const ownedPolicies = sql`select ${insurancePolicies.id} from ${insurancePolicies} where ${insurancePolicies.userId} = ${userId}`;
+  const ownedTerms = sql`select ${insuranceTerms.id} from ${insuranceTerms} where ${insuranceTerms.policyId} in (${ownedPolicies})`;
+  const plain: [Table, SQL][] = [
+    [vehicles, sql`${vehicles.userId} = ${userId}`],
+    [vehicleFinancing, sql`${vehicleFinancing.vehicleId} in (${ownedVehicles})`],
+    [insuranceTerms, sql`${insuranceTerms.policyId} in (${ownedPolicies})`],
+    [insuranceClaims, sql`${insuranceClaims.policyId} in (${ownedPolicies})`],
+    [insuranceCoverages, sql`${insuranceCoverages.termId} in (${ownedTerms})`],
+    [insuranceTermDiscounts, sql`${insuranceTermDiscounts.termId} in (${ownedTerms})`],
+  ];
+  return [
+    ...plain.map(([table, owned]) =>
+      updateStatement(table, rescaledAssignments(table, from, to), guarded(owned, guard))
+    ),
+    expensesStatement(userId, from, to, guard),
+    premiumSharesStatement(
+      sql`${insuranceTermVehicles.termId} in (${ownedTerms})`,
+      from,
+      to,
+      guard
+    ),
+  ];
+}
+
+export type ReminderSplit = {
+  id: string;
+  expenseAmount: number | null;
+  expenseSplitConfig: unknown;
+};
+
+export function readReminderSplits(db: AppHandle, userId: string): Promise<ReminderSplit[]> {
+  return db
     .select({
       id: reminders.id,
       expenseAmount: reminders.expenseAmount,
       expenseSplitConfig: reminders.expenseSplitConfig,
     })
     .from(reminders)
-    .where(and(owned, isNotNull(reminders.expenseSplitConfig)));
+    .where(and(eq(reminders.userId, userId), isNotNull(reminders.expenseSplitConfig)));
+}
+
+export function remindersStatement(
+  userId: string,
+  splits: ReminderSplit[],
+  from: number,
+  to: number,
+  guard?: SQL
+): SQL {
   const rescaled =
     rescaleMoneyTables({ reminders: splits }, from, to, { reminders }).reminders ?? [];
   const changed = rescaled.filter(
@@ -115,17 +150,30 @@ async function rescaleReminders(tx: AppHandle, userId: string, from: number, to:
   const config = (value: unknown) =>
     typed(sql`${sql.param(value, reminders.expenseSplitConfig)}`, reminders.expenseSplitConfig);
   const splitConfig = changed.length
-    ? {
-        expenseSplitConfig: sql`case ${reminders.id} ${sql.join(
+    ? [
+        sql`${sql.identifier(reminders.expenseSplitConfig.name)} = case ${reminders.id} ${sql.join(
           changed.map((row) => sql`when ${String(row.id)} then ${config(row.expenseSplitConfig)}`),
           sql` `
         )} else ${reminders.expenseSplitConfig} end`,
-      }
-    : {};
-  await tx
-    .update(reminders)
-    .set({ ...rescaledSet(reminders, from, to), ...splitConfig })
-    .where(owned);
+      ]
+    : [];
+  return updateStatement(
+    reminders,
+    [...rescaledAssignments(reminders, from, to), ...splitConfig],
+    guarded(sql`${reminders.userId} = ${userId}`, guard)
+  );
+}
+
+export function reminderSplitsUnchanged(userId: string, splits: ReminderSplit[]): SQL {
+  const owned = sql`${reminders.userId} = ${userId} and ${reminders.expenseSplitConfig} is not null`;
+  const sameRows = splits.map(
+    (split) =>
+      sql`exists (select 1 from ${reminders} where ${owned} and ${reminders.id} = ${split.id} and ${reminders.expenseAmount} is not distinct from ${split.expenseAmount} and ${jsonEquals(reminders.expenseSplitConfig, JSON.stringify(split.expenseSplitConfig))})`
+  );
+  return sql.join(
+    [sql`(select count(*) from ${reminders} where ${owned}) = ${splits.length}`, ...sameRows],
+    sql` and `
+  );
 }
 
 export async function rescaleOwnedMoney(
@@ -134,38 +182,7 @@ export async function rescaleOwnedMoney(
   from: number,
   to: number
 ): Promise<void> {
-  const ownedVehicles = tx
-    .select({ id: vehicles.id })
-    .from(vehicles)
-    .where(eq(vehicles.userId, userId));
-  const ownedPolicies = tx
-    .select({ id: insurancePolicies.id })
-    .from(insurancePolicies)
-    .where(eq(insurancePolicies.userId, userId));
-  const ownedTerms = tx
-    .select({ id: insuranceTerms.id })
-    .from(insuranceTerms)
-    .where(inArray(insuranceTerms.policyId, ownedPolicies));
-  const plain: [Table, SQL | undefined][] = [
-    [vehicles, eq(vehicles.userId, userId)],
-    [vehicleFinancing, inArray(vehicleFinancing.vehicleId, ownedVehicles)],
-    [insuranceTerms, inArray(insuranceTerms.policyId, ownedPolicies)],
-    [insuranceClaims, inArray(insuranceClaims.policyId, ownedPolicies)],
-    [insuranceCoverages, inArray(insuranceCoverages.termId, ownedTerms)],
-    [insuranceTermDiscounts, inArray(insuranceTermDiscounts.termId, ownedTerms)],
-  ];
-  for (const [table, owned] of plain) {
-    await tx
-      .update(table)
-      .set(rescaledSet(table, from, to))
-      .where(owned);
-  }
-  await rescaleExpenses(tx, userId, from, to);
-  await rescalePremiumShares(
-    tx,
-    inArray(insuranceTermVehicles.termId, ownedTerms) as SQL,
-    from,
-    to
-  );
-  await rescaleReminders(tx, userId, from, to);
+  for (const statement of rescaleStatements(userId, from, to)) await rawAll(tx, statement);
+  const splits = await readReminderSplits(tx, userId);
+  await rawAll(tx, remindersStatement(userId, splits, from, to));
 }

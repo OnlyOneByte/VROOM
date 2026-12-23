@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { getTableColumns, type Table } from 'drizzle-orm';
-import { appContext } from '../../../app-context';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { eq, getTableColumns, type Table } from 'drizzle-orm';
+import { appContext, repos } from '../../../app-context';
 import {
   expenses,
   insuranceClaims,
@@ -9,12 +9,28 @@ import {
   insuranceTerms,
   insuranceTermVehicles,
   reminders,
+  type UserPreferences,
+  userPreferences,
   vehicleFinancing,
   vehicles,
 } from '../../../db/schema';
-import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import {
+  createTestApp,
+  type DataEnvelope,
+  json,
+  ON_POSTGRES,
+  SETUP_TIMEOUT_MS,
+  type TestApp,
+} from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../../sync/money-rescale';
+import { readReminderSplits } from '../currency-rescale';
+import {
+  currencyChangeInOneStatement,
+  guardedCurrencyChange,
+  updatePreferencesWithCurrency,
+} from '../repository';
+import { REFERENCE_COMMIT, referenceCurrencyChange } from './reference/currency-change';
 
 const TABLES: Record<string, Table> = {
   vehicles,
@@ -55,13 +71,29 @@ const run = (sql: string, params: (string | number | null)[]) => ctx.sql.run(sql
 
 type Int = ReturnType<typeof random>;
 
-async function seedCars(int: Int): Promise<string[]> {
+const CAR_NAMES = [
+  { make: 'A', model: 'One', year: 2020 },
+  { make: 'B', model: 'Two', year: 2021 },
+  { make: 'C', model: 'Three', year: 2022 },
+];
+
+type CarMaker = (car: (typeof CAR_NAMES)[number], index: number) => Promise<string>;
+
+const carThroughTheRoute: CarMaker = (car) => seedVehicle(ctx, car);
+
+const carWithFixedId: CarMaker = async ({ make, model, year }, index) => {
+  const id = `car-${index}`;
+  await run(
+    'INSERT INTO vehicles (id, user_id, make, model, year, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [id, ctx.user.id, make, model, year, DAY, DAY]
+  );
+  return id;
+};
+
+async function seedCars(int: Int, makeCar: CarMaker = carThroughTheRoute): Promise<string[]> {
   await run("INSERT INTO users (id, email, display_name) VALUES (?, 'o@x.test', 'O')", [OTHER]);
-  const cars = [
-    await seedVehicle(ctx, { make: 'A', model: 'One', year: 2020 }),
-    await seedVehicle(ctx, { make: 'B', model: 'Two', year: 2021 }),
-    await seedVehicle(ctx, { make: 'C', model: 'Three', year: 2022 }),
-  ];
+  const cars: string[] = [];
+  for (const [index, car] of CAR_NAMES.entries()) cars.push(await makeCar(car, index));
   await run(
     "INSERT INTO vehicles (id, user_id, make, model, year, purchase_price) VALUES ('other-car', ?, 'M', 'X', 2020, 2500050)",
     [OTHER]
@@ -321,4 +353,230 @@ describe('the set-based currency rescale matches the row-by-row rescale', () => 
       for (const [code, from, to] of STEPS) await expectStep(code, from, to);
     });
   }
+});
+
+const OWNER = 'currency-owner';
+const FROZEN_AT = new Date('2026-03-04T05:06:07Z');
+const CHAIN = STEPS.map(([code]) => code);
+
+type Seeder = (cars: string[]) => Promise<void>;
+
+const allocations = (cars: string[], amounts: unknown[]) =>
+  amounts.map((amount, i) => ({ vehicleId: cars[i % 3], amount }));
+
+async function reminderWithSplit(id: string, amount: number | null, split: unknown): Promise<void> {
+  await run(
+    'INSERT INTO reminders (id, user_id, name, type, frequency, start_date, expense_amount, expense_split_config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [id, OWNER, 'R', 'expense', 'monthly', DAY, amount, JSON.stringify(split), DAY, DAY]
+  );
+}
+
+const seedCanonicalSplits: Seeder = async (cars) => {
+  const absolute = (amounts: unknown[]) => ({
+    method: 'absolute',
+    allocations: allocations(cars, amounts),
+  });
+  await reminderWithSplit('r-ties', 9999, absolute([3333, 3333, 3333]));
+  await reminderWithSplit('r-negative', 10000, absolute([-3367, 6689, 6678]));
+  await reminderWithSplit('r-drift', 10050, absolute([3001, 7000]));
+  await reminderWithSplit('r-empty', 500, { method: 'absolute', allocations: [] });
+  await reminderWithSplit('r-not-array', 500, { method: 'absolute', allocations: {} });
+  await reminderWithSplit('r-percentage', 500, {
+    method: 'percentage',
+    allocations: [{ vehicleId: cars[0], percentage: 100 }],
+  });
+};
+
+const ODD_SPLITS: [string, (cars: string[]) => unknown][] = [
+  [
+    'a string amount',
+    (cars) => ({ method: 'absolute', allocations: allocations(cars, ['1250', 750]) }),
+  ],
+  [
+    'a fractional amount',
+    (cars) => ({ method: 'absolute', allocations: allocations(cars, [12.5, 7]) }),
+  ],
+  ['an allocation that is not an object', () => ({ method: 'absolute', allocations: ['x'] })],
+  [
+    'an allocation without an amount',
+    (cars) => ({ method: 'absolute', allocations: [{ vehicleId: cars[0] }] }),
+  ],
+  [
+    'an amount past the exact range',
+    (cars) => ({ method: 'absolute', allocations: allocations(cars, [4e15, 1]) }),
+  ],
+];
+
+const JSON_STRING_SPLIT: [string, (cars: string[]) => unknown] = [
+  'a config stored as a JSON string',
+  (cars) => JSON.stringify({ method: 'absolute', allocations: allocations(cars, [3001, 7000]) }),
+];
+
+async function freshAccount(seed: number, extra?: Seeder): Promise<void> {
+  ctx.close();
+  ctx = await createTestApp({ id: OWNER, email: 'owner@x.test' });
+  await repos().preferences.getOrCreate(OWNER);
+  const int = random(seed);
+  const cars = await seedCars(int, carWithFixedId);
+  await seedExpenses(int, cars);
+  await seedInsurance(int, cars);
+  await seedReminders(int, cars);
+  await seedCanonicalSplits(cars);
+  await extra?.(cars);
+}
+
+async function everyRow(): Promise<Record<string, Row[]>> {
+  const rows = await snapshot();
+  rows.userPreferences = (await appContext()
+    .asyncDb.select()
+    .from(userPreferences)
+    .where(eq(userPreferences.userId, OWNER))) as Row[];
+  return rows;
+}
+
+type Outcome = { data: Row; rows: Record<string, Row[]> };
+type Change = (code: string) => Promise<Row>;
+
+const viaRoute: Change = async (code) => {
+  const res = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: code });
+  expect(res.status).toBe(200);
+  return (await json<DataEnvelope<Row>>(res)).data;
+};
+
+const viaReference: Change = async (code) =>
+  JSON.parse(
+    JSON.stringify(
+      await referenceCurrencyChange(appContext().asyncDb, OWNER, { currencyUnit: code })
+    )
+  );
+
+async function runChain(seed: number, change: Change, extra?: Seeder): Promise<Outcome[]> {
+  await freshAccount(seed, extra);
+  const outcomes: Outcome[] = [];
+  for (const code of CHAIN) outcomes.push({ data: await change(code), rows: await everyRow() });
+  return outcomes;
+}
+
+function withoutServerSettings(outcomes: Outcome[], reference: Outcome[]): Outcome[] {
+  return outcomes.map((outcome, i) => {
+    const keys = Object.keys(reference[i]?.data ?? {});
+    return { ...outcome, data: Object.fromEntries(keys.map((key) => [key, outcome.data[key]])) };
+  });
+}
+
+async function expectSameAsReference(seed: number, extra?: Seeder): Promise<void> {
+  const reference = await runChain(seed, viaReference, extra);
+  const changed = await runChain(seed, viaRoute, extra);
+  expect(withoutServerSettings(changed, reference)).toEqual(reference);
+}
+
+describe('the currency change matches dev row for row and byte for byte', () => {
+  beforeEach(() => setSystemTime(FROZEN_AT));
+  afterEach(() => setSystemTime());
+
+  test(`reference ${REFERENCE_COMMIT.slice(0, 7)}: every step, every column, every response`, async () => {
+    for (const seed of [1, 2, 3]) await expectSameAsReference(seed);
+  });
+
+  for (const [what, split] of [...ODD_SPLITS, JSON_STRING_SPLIT]) {
+    test(`a reminder split with ${what} rescales as dev did`, async () => {
+      await expectSameAsReference(4, (cars) => reminderWithSplit('r-odd', 10000, split(cars)));
+    });
+  }
+
+  test('a currency that changed after the request read it rescales from the stored currency', async () => {
+    const outcome = async (change: () => Promise<UserPreferences>) => {
+      await freshAccount(5);
+      await run('UPDATE user_preferences SET currency_unit = ? WHERE user_id = ?', ['JPY', OWNER]);
+      const data = JSON.parse(JSON.stringify(await change()));
+      return { data, rows: await everyRow() };
+    };
+    const db = () => appContext().asyncDb;
+    const reference = await outcome(() =>
+      referenceCurrencyChange(db(), OWNER, { currencyUnit: 'BHD' })
+    );
+    const changed = await outcome(() =>
+      updatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'BHD' }, 'USD')
+    );
+    expect(changed).toEqual(reference);
+  });
+});
+
+describe.if(ON_POSTGRES)('the one-statement currency change on Postgres', () => {
+  beforeEach(() => setSystemTime(FROZEN_AT));
+  afterEach(() => setSystemTime());
+
+  const db = () => appContext().asyncDb;
+  const toBhd = { currencyUnit: 'BHD' };
+
+  test('takes the one-statement path for canonical data', async () => {
+    await freshAccount(1);
+    const row = await currencyChangeInOneStatement(db(), OWNER, 'USD', toBhd);
+    expect(row?.currencyUnit).toBe('BHD');
+  });
+
+  for (const [what, split] of ODD_SPLITS) {
+    test(`takes the one-statement path for a reminder split with ${what}`, async () => {
+      await freshAccount(1, (cars) => reminderWithSplit('r-odd', 10000, split(cars)));
+      const row = await currencyChangeInOneStatement(db(), OWNER, 'USD', toBhd);
+      expect(row?.currencyUnit).toBe('BHD');
+    });
+  }
+
+  test('leaves a split config stored as a JSON string to the locked path', async () => {
+    await freshAccount(1, (cars) => reminderWithSplit('r-odd', 10000, JSON_STRING_SPLIT[1](cars)));
+    const before = await everyRow();
+    expect(await currencyChangeInOneStatement(db(), OWNER, 'USD', toBhd)).toBeNull();
+    expect(await everyRow()).toEqual(before);
+  });
+
+  test('changes nothing when the stored currency is not the one the request saw', async () => {
+    await freshAccount(1);
+    await run('UPDATE user_preferences SET currency_unit = ? WHERE user_id = ?', ['JPY', OWNER]);
+    const before = await everyRow();
+    expect(await currencyChangeInOneStatement(db(), OWNER, 'USD', toBhd)).toBeNull();
+    expect(await everyRow()).toEqual(before);
+  });
+
+  const LATER_SPLIT_EDITS: [string, string, (string | number | null)[]][] = [
+    [
+      'a split amount changed',
+      'UPDATE reminders SET expense_split_config = ? WHERE id = ?',
+      [JSON.stringify({ method: 'even', vehicleIds: [] }), 'r-ties'],
+    ],
+    [
+      'a reminder amount changed',
+      'UPDATE reminders SET expense_amount = 1 WHERE id = ?',
+      ['r-ties'],
+    ],
+    [
+      'a split was cleared',
+      'UPDATE reminders SET expense_split_config = NULL WHERE id = ?',
+      ['r-ties'],
+    ],
+    [
+      'a split was added',
+      'UPDATE reminders SET expense_split_config = ? WHERE id = ?',
+      [JSON.stringify({ method: 'even', vehicleIds: [] }), 'r-plain'],
+    ],
+  ];
+
+  for (const [what, statement, params] of LATER_SPLIT_EDITS) {
+    test(`changes nothing when ${what} after the splits were read`, async () => {
+      await freshAccount(1);
+      const splits = await readReminderSplits(db(), OWNER);
+      await run(statement, params);
+      const before = await everyRow();
+      const seen = { currency: 'USD', splits };
+      expect(await guardedCurrencyChange(db(), OWNER, seen, toBhd)).toBeNull();
+      expect(await everyRow()).toEqual(before);
+    });
+  }
+
+  test('rescales with the splits it read when nothing changed since', async () => {
+    await freshAccount(1);
+    const splits = await readReminderSplits(db(), OWNER);
+    const seen = { currency: 'USD', splits };
+    expect((await guardedCurrencyChange(db(), OWNER, seen, toBhd))?.currencyUnit).toBe('BHD');
+  });
 });

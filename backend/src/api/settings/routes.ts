@@ -274,7 +274,8 @@ routes.put('/', authorize(ownAccount), async (c) => {
   const body = await readJsonBody(c);
   const updates = updateSettingsSchema.parse(body);
 
-  const existingSettings = await repos().preferences.getOrCreate(user.id);
+  const existingSettings =
+    preferencesAtCheck(c) ?? (await repos().preferences.getOrCreate(user.id));
 
   const {
     unitPreferences: partialUnitPrefs,
@@ -321,10 +322,12 @@ routes.put('/', authorize(ownAccount), async (c) => {
   };
   const { currencyUnit } = preferenceUpdates;
   let updatedSettings = currencyUnit
-    ? await updatePreferencesWithCurrency(appContext().asyncDb, user.id, {
-        ...preferenceUpdates,
-        currencyUnit,
-      })
+    ? await updatePreferencesWithCurrency(
+        appContext().asyncDb,
+        user.id,
+        { ...preferenceUpdates, currencyUnit },
+        existingSettings.currencyUnit
+      )
     : await repos().preferences.update(user.id, preferenceUpdates);
   if (providerDefaults) {
     updatedSettings =

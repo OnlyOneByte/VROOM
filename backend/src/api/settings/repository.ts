@@ -1,18 +1,28 @@
 import { and, eq, inArray, type SQL, sql, type Table } from 'drizzle-orm';
 import {
+  aliasedColumns,
+  decodeAliased,
   insertSelectFields,
   jsonAddMissingEntries,
   jsonMergePatch,
   rawAll,
 } from '../../db/dialect';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { ownerCurrency, rowLock } from '../../db/row-locks';
+import { lockTargets, ownerCurrency, rowLock, writeUnderLocks } from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import { syncState, userPreferences, userProviders, users } from '../../db/schema';
 import { ConflictError, DatabaseError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES } from '../../types';
 import { minorUnitScale } from '../../utils/money';
-import { rescaleOwnedMoney } from './currency-rescale';
+import {
+  type ReminderSplit,
+  readReminderSplits,
+  reminderSplitsUnchanged,
+  remindersStatement,
+  rescaleOwnedMoney,
+  rescaleStatements,
+} from './currency-rescale';
 
 export const DEFAULT_CURRENCY = 'USD';
 
@@ -219,10 +229,74 @@ export class PreferencesRepository {
   }
 }
 
-export function updatePreferencesWithCurrency(
+type CurrencyUpdates = Partial<NewUserPreferences> & { currencyUnit: string };
+
+const CURRENCY_GUARD = sql`exists (select 1 from currency_guard)`;
+
+function rescaleCtes(userId: string, from: number, to: number, splits: ReminderSplit[]): SQL[] {
+  const statements = [
+    ...rescaleStatements(userId, from, to, CURRENCY_GUARD),
+    remindersStatement(userId, splits, from, to, CURRENCY_GUARD),
+  ];
+  return statements.map(
+    (statement, i) => sql`${sql.identifier(`rescaled_${i}`)} as (${statement})`
+  );
+}
+
+export async function guardedCurrencyChange(
   db: AppDb,
   userId: string,
-  updates: Partial<NewUserPreferences> & { currencyUnit: string }
+  seen: { currency: string; splits: ReminderSplit[] | null },
+  updates: CurrencyUpdates
+): Promise<UserPreferences | null> {
+  const from = minorUnitScale(seen.currency);
+  const to = minorUnitScale(updates.currencyUnit);
+  const { splits } = seen;
+  const unchanged = splits ? sql` and ${reminderSplitsUnchanged(userId, splits)}` : sql``;
+  const guard = sql`currency_guard as (select 1 from ${userPreferences} where ${userPreferences.userId} = ${userId} and ${userPreferences.currencyUnit} = ${seen.currency}${unchanged})`;
+  const ctes = splits ? rescaleCtes(userId, from, to, splits) : [];
+  const update = db
+    .update(userPreferences)
+    .set({ ...updates, updatedAt: new Date() })
+    .where(and(eq(userPreferences.userId, userId), CURRENCY_GUARD));
+  const [row] = await writeUnderLocks<Record<string, unknown>>(
+    db,
+    lockTargets('update', [
+      sql`select 1 from ${userPreferences} where ${userPreferences.userId} = ${userId}`,
+    ]),
+    sql`with ${sql.join([guard, ...ctes], sql`, `)} ${update.getSQL()} returning ${aliasedColumns(userPreferences, 'p')}`
+  );
+  return row ? decodeAliased<UserPreferences>(userPreferences, row, 'p') : null;
+}
+
+export async function currencyChangeInOneStatement(
+  db: AppDb,
+  userId: string,
+  seenCurrency: string,
+  updates: CurrencyUpdates
+): Promise<UserPreferences | null> {
+  const rescales = minorUnitScale(seenCurrency) !== minorUnitScale(updates.currencyUnit);
+  const splits = rescales ? await readReminderSplits(db, userId) : null;
+  return guardedCurrencyChange(db, userId, { currency: seenCurrency, splits }, updates);
+}
+
+export async function updatePreferencesWithCurrency(
+  db: AppDb,
+  userId: string,
+  updates: CurrencyUpdates,
+  seenCurrency?: string
+): Promise<UserPreferences> {
+  if (seenCurrency !== undefined && dbCapabilities().oneStatement) {
+    const changed = await currencyChangeInOneStatement(db, userId, seenCurrency, updates);
+    if (changed) return changed;
+  }
+  return lockedCurrencyChange(db, userId, updates);
+}
+
+function lockedCurrencyChange(
+  db: AppDb,
+  userId: string,
+  updates: CurrencyUpdates
 ): Promise<UserPreferences> {
   return db.transaction(async (tx) => {
     const [current] = await rawAll<{ currency: string }>(
