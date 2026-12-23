@@ -354,3 +354,22 @@ export function pendingAccounts(db: AppHandle) {
     .where(and(ne(users.id, DEMO_USER_ID), isNotNull(users.pendingApprovalAt)))
     .orderBy(users.pendingApprovalAt);
 }
+
+export function findPendingUser(tx: AppHandle, id: string) {
+  return tx
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(and(eq(users.id, id), isNotNull(users.pendingApprovalAt)))
+    .then(firstRow);
+}
+
+export async function approvePendingUser(tx: AppHandle, id: string): Promise<void> {
+  await tx
+    .update(users)
+    .set({ pendingApprovalAt: null, updatedAt: new Date() })
+    .where(eq(users.id, id));
+}
+
+export async function deletePendingUser(tx: AppHandle, id: string): Promise<void> {
+  await tx.delete(users).where(and(eq(users.id, id), isNotNull(users.pendingApprovalAt)));
+}

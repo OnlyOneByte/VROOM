@@ -1,5 +1,4 @@
 import { generateCodeVerifier, generateState } from 'arctic';
-import { and, eq } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -7,7 +6,6 @@ import { HTTPException } from 'hono/http-exception';
 import { type AppContext, appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { AppHandle } from '../../db/handle';
-import { sessions, userProviders, users } from '../../db/schema';
 import { createErrorResponse, isUniqueConstraintError, NotFoundError } from '../../errors';
 import { rateLimiter, requireAuth, sessionFor } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
@@ -34,8 +32,8 @@ import {
   setupPending,
   signupSettings,
 } from '../signup/store';
-import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
-import { buildAuthProviderConfig } from './auth-provider-repository';
+import { accountEventRoutes } from './account-event-routes';
+import { hasSignedInFrom, recordAccountEvent } from './account-events';
 import { DEMO_USER_ID, isDemoAvailable, startDemoSession } from './demo';
 import {
   googleStorageClient,
@@ -50,9 +48,27 @@ import {
   getProvider,
 } from './providers/registry';
 import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
+import {
+  accountStatus,
+  authLinks,
+  deleteAuthLink,
+  emailTaken,
+  findOwnedProvider,
+  insertAuthLink,
+  insertUser,
+  loginEmail,
+  ownedProviderType,
+  renameUser,
+  setDisplayName,
+  setEmailAndDisplayName,
+  signInAccount,
+  signInLink,
+  storeProviderCredentials,
+} from './repository';
 import { markInstalledApp, sessionDetailsOf } from './session-details';
 import { storedSessionId } from './session-id';
-import { endSessionsStartedBy, holdSignInMethods, sessionRoutes } from './session-routes';
+import { deleteSession, endSessionsStartedBy, holdSignInMethods } from './session-repository';
+import { sessionRoutes } from './session-routes';
 import {
   clearSessionCookie,
   consumeOAuthState,
@@ -108,15 +124,6 @@ function lacksRequiredScope(
   if (required.length === 0) return false;
   const granted = tokens.hasScopes() ? tokens.scopes() : [];
   return required.some((scope) => !granted.includes(scope));
-}
-
-async function ownedProviderType(providerId: string, userId: string): Promise<string> {
-  const row = await appContext()
-    .asyncDb.select({ providerType: userProviders.providerType })
-    .from(userProviders)
-    .where(and(eq(userProviders.id, providerId), eq(userProviders.userId, userId)))
-    .limit(1);
-  return row[0]?.providerType ?? '';
 }
 
 function googleConnectScopes(providerType: string) {
@@ -298,28 +305,13 @@ export async function updateExistingUserProfile(
     avatarUrl: userInfo.avatarUrl,
   });
   // users.email is the login identity: backfill only when empty, never re-sync from the provider.
-  const [current] = await db
-    .select({ email: users.email })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  const shouldBackfillEmail = !current?.email;
+  const shouldBackfillEmail = !(await loginEmail(db, userId));
   if (!shouldBackfillEmail) {
-    await db
-      .update(users)
-      .set({ displayName: userInfo.displayName, updatedAt: new Date() })
-      .where(eq(users.id, userId));
+    await setDisplayName(db, userId, userInfo.displayName);
     return;
   }
   try {
-    await db
-      .update(users)
-      .set({
-        email: userInfo.email.toLowerCase(),
-        displayName: userInfo.displayName,
-        updatedAt: new Date(),
-      })
-      .where(eq(users.id, userId));
+    await setEmailAndDisplayName(db, userId, userInfo.email.toLowerCase(), userInfo.displayName);
   } catch (emailErr) {
     if (isUniqueConstraintError(emailErr)) {
       logger.warn(
@@ -328,10 +320,7 @@ export async function updateExistingUserProfile(
           userId,
         }
       );
-      await db
-        .update(users)
-        .set({ displayName: userInfo.displayName, updatedAt: new Date() })
-        .where(eq(users.id, userId));
+      await setDisplayName(db, userId, userInfo.displayName);
     } else {
       throw emailErr;
     }
@@ -341,11 +330,7 @@ export async function updateExistingUserProfile(
 export async function attachPendingInvitesOnSignIn(userId: string): Promise<void> {
   const { asyncDb } = appContext();
   try {
-    const [account] = await asyncDb
-      .select({ email: users.email, pendingApprovalAt: users.pendingApprovalAt })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
+    const account = await signInAccount(asyncDb, userId);
     if (account?.email && !account.pendingApprovalAt) {
       await attachPendingInvites(asyncDb, userId, account.email);
     }
@@ -385,9 +370,7 @@ export async function resolveNewUser(
 ): Promise<{ userId: string } | { redirect: string }> {
   const { asyncDb } = appContext();
   const email = userInfo.email.toLowerCase();
-  const existingByEmail = await asyncDb.select().from(users).where(eq(users.email, email)).limit(1);
-
-  if (existingByEmail.length > 0) {
+  if (await emailTaken(asyncDb, email)) {
     return { redirect: `${CONFIG.frontend.url}/auth?auth_error=email_exists` };
   }
 
@@ -410,24 +393,19 @@ export async function resolveNewUser(
           logger.info('Sign-up refused', { reason: decision.reason, mode: settings.mode });
           return { redirect: `${CONFIG.frontend.url}/auth?auth_error=signup_${decision.reason}` };
         }
-        const [newUser] = await tx
-          .insert(users)
-          .values({
-            email,
-            displayName: userInfo.displayName,
-            pendingApprovalAt: decision.role === 'pending' ? now : null,
-          })
-          .returning();
+        const newUser = await insertUser(tx, {
+          email,
+          displayName: userInfo.displayName,
+          pendingApprovalAt: decision.role === 'pending' ? now : null,
+        });
         if (!newUser) throw new Error('User insert returned no row');
-        await tx.insert(userProviders).values({
+        await insertAuthLink(tx, {
           userId: newUser.id,
-          domain: 'auth',
-          providerType: authProviderId,
+          authProviderId,
           providerAccountId: userInfo.providerAccountId,
           displayName: userInfo.displayName,
-          credentials: '',
-          config: buildAuthProviderConfig(userInfo.email, userInfo.avatarUrl),
-          status: 'active',
+          email: userInfo.email,
+          avatarUrl: userInfo.avatarUrl,
         });
         await grantNewUserAccess(tx, newUser, decision, invite, now);
         return { userId: newUser.id };
@@ -596,11 +574,7 @@ async function signInExistingUser(
 }
 
 async function isDisabledAccount(userId: string): Promise<boolean> {
-  const [row] = await appContext()
-    .asyncDb.select({ disabledAt: users.disabledAt })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
+  const row = await accountStatus(appContext().asyncDb, userId);
   return row?.disabledAt != null;
 }
 
@@ -614,25 +588,10 @@ async function createAuthSession(
   const session = await appContext().lucia.createSession(userId, details);
   const stillLinked = await appContext().asyncDb.transaction(async (tx) => {
     await holdSignInMethods(tx, userId);
-    const [owner] = await tx
-      .select({ disabledAt: users.disabledAt })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-    const [link] = await tx
-      .select({ id: userProviders.id })
-      .from(userProviders)
-      .where(
-        and(
-          eq(userProviders.userId, userId),
-          eq(userProviders.domain, 'auth'),
-          eq(userProviders.providerType, signInMethod),
-          eq(userProviders.providerAccountId, providerAccountId)
-        )
-      )
-      .limit(1);
+    const owner = await accountStatus(tx, userId);
+    const link = await signInLink(tx, userId, signInMethod, providerAccountId);
     const allowed = link !== undefined && owner !== undefined && owner.disabledAt === null;
-    if (!allowed) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
+    if (!allowed) await deleteSession(tx, storedSessionId(session.id));
     return allowed;
   });
   if (!stillLinked) return false;
@@ -775,12 +734,7 @@ routes.patch('/me', requireAuth, authorize(ownAccount), async (c) => {
     });
   }
 
-  const db = appContext().asyncDb;
-  const [updated] = await db
-    .update(users)
-    .set({ displayName, updatedAt: new Date() })
-    .where(eq(users.id, user.id))
-    .returning();
+  const updated = await renameUser(appContext().asyncDb, user.id, displayName);
 
   return c.json({
     success: true,
@@ -899,10 +853,7 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
   const accountId = c.req.param('id');
   const result = await appContext().asyncDb.transaction(async (tx) => {
     await holdSignInMethods(tx, user.id);
-    const authRows = await tx
-      .select({ id: userProviders.id, providerType: userProviders.providerType })
-      .from(userProviders)
-      .where(and(eq(userProviders.userId, user.id), eq(userProviders.domain, 'auth')));
+    const authRows = await authLinks(tx, user.id);
 
     const unlinked = authRows.find((row) => row.id === accountId);
     if (!unlinked) {
@@ -913,15 +864,7 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
       return { error: 'last_account' as const };
     }
 
-    await tx
-      .delete(userProviders)
-      .where(
-        and(
-          eq(userProviders.id, accountId),
-          eq(userProviders.userId, user.id),
-          eq(userProviders.domain, 'auth')
-        )
-      );
+    await deleteAuthLink(tx, accountId, user.id);
 
     await endSessionsStartedBy(
       tx,
@@ -973,7 +916,7 @@ routes.get('/providers/connect/google', requireAuth, authorize(ownAccount), asyn
   const providerId = c.req.query('providerId') ?? undefined;
   const email = c.req.query('email') ?? undefined;
   const providerType = providerId
-    ? await ownedProviderType(providerId, user.id)
+    ? await ownedProviderType(appContext().asyncDb, providerId, user.id)
     : (c.req.query('providerType') ?? 'google-drive');
   const connect = googleConnectScopes(providerType);
   if (!connect) {
@@ -1044,34 +987,19 @@ async function updateExistingProvider(
   email: string
 ): Promise<void> {
   const db = appContext().asyncDb;
-  const existing = await db
-    .select()
-    .from(userProviders)
-    .where(and(eq(userProviders.id, providerId), eq(userProviders.userId, userId)))
-    .limit(1);
-
-  if (!existing[0]) return;
+  const existing = await findOwnedProvider(db, providerId, userId);
+  if (!existing) return;
 
   const encryptedCredentials = encrypt(JSON.stringify({ refreshToken }), {
-    rowId: existing[0].id,
-    userId: existing[0].userId,
-    domain: existing[0].domain,
+    rowId: existing.id,
+    userId: existing.userId,
+    domain: existing.domain,
   });
-  const existingConfig = (existing[0].config as Record<string, unknown>) ?? {};
-  await db
-    .update(userProviders)
-    .set({
-      credentials: encryptedCredentials,
-      config: { ...existingConfig, accountEmail: email },
-      ...(existing[0].status !== 'disabled' && {
-        status: 'active',
-        lastErrorCode: null,
-        failureCount: 0,
-        lastCheckedAt: null,
-      }),
-      updatedAt: new Date(),
-    })
-    .where(eq(userProviders.id, providerId));
+  const existingConfig = (existing.config as Record<string, unknown>) ?? {};
+  await storeProviderCredentials(db, existing, encryptedCredentials, {
+    ...existingConfig,
+    accountEmail: email,
+  });
 }
 
 interface ProviderCallbackState {
