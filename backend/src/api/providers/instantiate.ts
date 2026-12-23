@@ -136,7 +136,7 @@ function decodeRow<Descriptor extends AnyProviderDescriptor>(
   descriptor: Descriptor
 ): DecodedRow<Descriptor> {
   const credentials = readsStoredCredentials(descriptor, spec.credentials)
-    ? readStoredCredentials(row)
+    ? (decodeStoredCredentials(row) as StoredCredentials)
     : {};
   return { row, descriptor, credentials };
 }

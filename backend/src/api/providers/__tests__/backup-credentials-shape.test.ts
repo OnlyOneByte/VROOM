@@ -7,6 +7,7 @@ import type {
   BackupStrategyResult,
 } from '../../sync/backup-strategy';
 import { backupStrategyRegistry } from '../../sync/backup-strategy-registry';
+import '../../sync/init';
 
 let ctx: TestApp;
 
@@ -97,6 +98,41 @@ describe('backup reads decryptable credentials exactly as before', () => {
       success: false,
       message: "Stored credentials can't be read",
       unusable: true,
+    });
+  });
+});
+
+describe('the real S3 ZIP strategy sees decryptable non-object credentials as dev did', () => {
+  const S3_ID = 'ps3-array';
+
+  test('credentials that decrypt to [] reach the S3 builder and report its message', async () => {
+    await ctx.sql.run(
+      `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
+       VALUES (?, ?, 'storage', 's3', 'S3', ?, ?, 'active')`,
+      [
+        S3_ID,
+        ctx.user.id,
+        encrypt('[]', { rowId: S3_ID, userId: ctx.user.id, domain: 'storage' }),
+        JSON.stringify({ endpoint: 'https://s3.example.com', bucket: 'b', region: 'us-east-1' }),
+      ]
+    );
+    await ctx.sql.run('INSERT INTO user_preferences (user_id, backup_config) VALUES (?, ?)', [
+      ctx.user.id,
+      JSON.stringify({
+        providers: { [S3_ID]: { enabled: true, folderPath: 'B', retentionCount: 5 } },
+      }),
+    ]);
+    const { backupOrchestrator } = await import('../../sync/backup-orchestrator');
+    const result = (await backupOrchestrator.execute(
+      ctx.user.id,
+      'U',
+      true
+    )) as BackupOrchestratorResult;
+
+    expect(result.failedProviders).toEqual([S3_ID]);
+    expect(result.results[S3_ID]?.capabilities.zip).toMatchObject({
+      success: false,
+      message: 'Invalid S3 credentials: missing accessKeyId or secretAccessKey',
     });
   });
 });

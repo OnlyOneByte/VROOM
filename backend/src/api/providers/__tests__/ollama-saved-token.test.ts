@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { CONFIG } from '../../../config';
 import type { UserProvider } from '../../../db/schema';
 import {
   createTestApp,
@@ -7,6 +8,7 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { usePrivateProviderEndpoints } from '../../../test-helpers/outbound';
 import { encrypt } from '../../../utils/encryption';
 import { getLlmProvider } from '../domains/llm/registry';
 import { getVlmProvider } from '../domains/vlm/registry';
@@ -17,6 +19,18 @@ const SAVED_TOKEN = 'proxy-token';
 let ctx: TestApp;
 let proxy: ReturnType<typeof Bun.serve>;
 let authorizations: (string | null)[];
+
+usePrivateProviderEndpoints({ block: false, allow: 'allow', lockedBy: null });
+
+const admins = CONFIG as { adminEmails: string[] };
+let previousAdmins: string[];
+beforeAll(() => {
+  previousAdmins = admins.adminEmails;
+  admins.adminEmails = [];
+});
+afterAll(() => {
+  admins.adminEmails = previousAdmins;
+});
 
 beforeEach(async () => {
   ctx = await createTestApp();
