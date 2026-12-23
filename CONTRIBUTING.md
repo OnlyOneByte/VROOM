@@ -52,6 +52,8 @@ Thanks for helping. This page is the short version; the details live in the docs
   from `dev` to `main` and merge it with a **merge commit**, never a squash. A squash gives
   `dev` and `main` different histories, so the next release PR conflicts, and Release Drafter
   loses the list of merged PRs.
+- **Version:** bump the version in `backend/package.json` and `frontend/package.json` (they
+  must match), merge, then tag `v<version>`. The release fails if the tag doesn't match.
 - **Hotfix:** branch from `main`, open the PR against `main`, then open a PR from `main` to
   `dev` and merge it with a merge commit. Avoid migrations in a hotfix. If one is needed, the
   merge back renumbers the cycle's `dev`-only migrations after it and gives each a journal

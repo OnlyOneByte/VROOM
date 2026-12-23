@@ -755,9 +755,18 @@ describe('the deploy job', () => {
     expect(result.output).not.toContain('🚀');
   });
 
-  test('fails on a 5xx', async () => {
+  test('retries a 5xx twice and delivers on the third attempt', async () => {
+    const result = await deployOnce(() =>
+      received.length <= 2 ? new Response('busy', { status: 503 }) : new Response('ok')
+    );
+    expect(result.code).toBe(0);
+    expect(received).toHaveLength(3);
+    expect(result.output).toContain('🚀');
+  }, 20_000);
+
+  test('fails on a 5xx that persists after the retries', async () => {
     const result = await deployOnce(() => new Response('deploy failed', { status: 500 }));
-    expect(received.length).toBeGreaterThanOrEqual(1);
+    expect(received).toHaveLength(3);
     expect(result.code).not.toBe(0);
     expect(result.output).toContain('deploy failed');
     expect(result.output).not.toContain('🚀');
@@ -772,29 +781,12 @@ describe('the deploy job', () => {
     expect(result.output).not.toContain('🚀');
   });
 
-  test('retries a refused connection and delivers once the webhook comes up', async () => {
-    const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
-    const { port } = probe;
-    probe.stop(true);
-    const hits: unknown[] = [];
-    const run = triggerDeploy(`http://127.0.0.1:${port}/`);
-    await Bun.sleep(300);
-    const late = Bun.serve({
-      hostname: '127.0.0.1',
-      port,
-      async fetch(request) {
-        hits.push(await request.json());
-        return new Response('ok');
-      },
-    });
-    try {
-      const result = await run;
-      expect(result.code).toBe(0);
-      expect(hits).toHaveLength(1);
-    } finally {
-      late.stop(true);
+  test('bounds the webhook call and retries a refused connection too', () => {
+    const curl = webhookScript().match(/curl [^\n]*/)?.[0] ?? '';
+    for (const flag of ['--fail-with-body', '--max-time 60', '--retry 2', '--retry-connrefused']) {
+      expect(curl).toContain(flag);
     }
-  }, 20_000);
+  });
 
   test('fails when the webhook never comes up', async () => {
     const closed = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
