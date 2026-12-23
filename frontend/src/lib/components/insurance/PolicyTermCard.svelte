@@ -12,7 +12,11 @@
 		term: InsuranceTerm;
 		isCurrent?: boolean;
 		vehicleNames?: string[];
-		premiumShares?: { custom: boolean; rows: { name: string; amount: number }[] };
+		premiumShares?: {
+			custom: boolean;
+			rows: { name: string; amount: number }[];
+			partialLabel?: string;
+		};
 		onEdit?: (_term: InsuranceTerm) => void;
 		onDelete?: (_term: InsuranceTerm) => void;
 	}
@@ -128,6 +132,9 @@
 								</li>
 							{/each}
 						</ul>
+						{#if premiumShares.partialLabel}
+							<p class="text-xs text-muted-foreground">{premiumShares.partialLabel}</p>
+						{/if}
 						{#if onEdit}
 							<Button variant="ghost" class="-ml-3 h-10" onclick={() => onEdit(term)}>
 								<Pencil />

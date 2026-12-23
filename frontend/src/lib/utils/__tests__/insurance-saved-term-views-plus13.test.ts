@@ -51,6 +51,14 @@ const PolicyCard = (await import('../../components/insurance/PolicyCard.svelte')
 
 const ORIGINAL_TZ = process.env['TZ'];
 const UTC_PLUS_13 = 'Etc/GMT-13';
+const MONTHLY_ONLY_SHARES = [
+	{ vehicleId: 'v1', amount: 360 },
+	{ vehicleId: 'v2', amount: 240 }
+];
+const SHORT_SHARES = [
+	{ vehicleId: 'v1', amount: 400 },
+	{ vehicleId: 'v2', amount: 400 }
+];
 
 function savedTerm(): InsuranceTerm {
 	return makeTerm({
@@ -66,10 +74,21 @@ function savedTerm(): InsuranceTerm {
 	});
 }
 
-function savedPolicy(): InsurancePolicy {
+function monthlyOnlyTerm(premiumShares: InsuranceTerm['premiumShares']): InsuranceTerm {
+	return makeTerm({
+		startDate: dateOnlyToISO('2025-03-01'),
+		endDate: dateOnlyToISO('2025-09-01'),
+		totalCost: null,
+		monthlyCost: 100,
+		premiumSplit: { method: 'even', vehicleIds: ['v1', 'v2'] },
+		premiumShares
+	});
+}
+
+function savedPolicy(term: InsuranceTerm = savedTerm()): InsurancePolicy {
 	return makePolicy({
 		vehicleIds: ['v1', 'v2'],
-		terms: [savedTerm()],
+		terms: [term],
 		termVehicleCoverage: [
 			{ termId: 't1', vehicleId: 'v1' },
 			{ termId: 't1', vehicleId: 'v2' }
@@ -116,7 +135,118 @@ describe('saved term figures read in a UTC+13 zone', () => {
 
 	test('the insurance list shows the stored total over its six local months', () => {
 		render(PolicySummaryCard, { props: { policy: savedPolicy(), vehicleNames: ['Daily'] } });
-		expect(screen.getByText('$200.00/mo')).toBeInTheDocument();
+		const premium = screen.getByText('$1,200.00 per term').closest('p');
+		expect(premium).toHaveTextContent('$1,200.00 per term · $200.00/mo');
+	});
+
+	test('the insurance list shows a monthly-only term by its typed monthly rate, with no term total', () => {
+		const term = monthlyOnlyTerm(MONTHLY_ONLY_SHARES);
+		render(PolicySummaryCard, { props: { policy: savedPolicy(term), vehicleNames: ['Daily'] } });
+		expect(screen.getByText('$100.00/mo').closest('p')).toHaveTextContent(/^\s*\$100\.00\/mo\s*$/);
+		expect(screen.queryByText(/per term/)).not.toBeInTheDocument();
+	});
+
+	test("the vehicle tab shows a monthly-only term's stored premium and this car's share over six local months", async () => {
+		getPoliciesForVehicle.mockResolvedValue([savedPolicy(monthlyOnlyTerm(MONTHLY_ONLY_SHARES))]);
+		render(InsuranceTab, { props: { vehicleId: 'v1' } });
+		await settle();
+		const row = within(screen.getByRole('link', { name: /Acme Mutual/ }));
+		expect(row.getByText("This car's share $360.00 · $60.00/mo")).toBeInTheDocument();
+		expect(row.getByText('$600.00')).toBeInTheDocument();
+	});
+
+	test("the policy detail shows a monthly-only term's stored premium, typed rate and shares", async () => {
+		const policy = savedPolicy(monthlyOnlyTerm(MONTHLY_ONLY_SHARES));
+		render(PolicyCard, {
+			props: { policy, vehicles: VEHICLES, onEdit: vi.fn(), onRefresh: vi.fn() }
+		});
+		await settle();
+		expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$600.00');
+		expect(screen.getByText('Monthly').nextElementSibling).toHaveTextContent('$100.00');
+		const shares = screen.getByText(/Premium per vehicle/).nextElementSibling as HTMLElement;
+		expect(within(shares).getByText('$360.00')).toBeInTheDocument();
+		expect(within(shares).getByText('$240.00')).toBeInTheDocument();
+	});
+
+	test('the policy detail prices a monthly-only term with no stored premium over six local months', async () => {
+		const policy = makePolicy({
+			vehicleIds: ['v1'],
+			terms: [monthlyOnlyTerm([])],
+			termVehicleCoverage: [{ termId: 't1', vehicleId: 'v1' }]
+		});
+		render(PolicyCard, {
+			props: { policy, vehicles: VEHICLES, onEdit: vi.fn(), onRefresh: vi.fn() }
+		});
+		await settle();
+		expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$600.00');
+		expect(screen.getByText('Monthly').nextElementSibling).toHaveTextContent('$100.00');
+	});
+
+	test('the vehicle tab keeps the stored total and labels a split that no longer adds up to it', async () => {
+		const term = {
+			...savedTerm(),
+			premiumSplit: { method: 'even' as const, vehicleIds: ['v1', 'v2'] },
+			premiumShares: SHORT_SHARES
+		};
+		getPoliciesForVehicle.mockResolvedValue([savedPolicy(term)]);
+		render(InsuranceTab, { props: { vehicleId: 'v1' } });
+		await settle();
+		const row = within(screen.getByRole('link', { name: /Acme Mutual/ }));
+		expect(
+			row.getByText(
+				"This car's share $400.00 · $66.67/mo · Split recorded for $800.00 of $1,200.00"
+			)
+		).toBeInTheDocument();
+		expect(row.getByText('$1,200.00')).toBeInTheDocument();
+	});
+
+	test('the vehicle tab labels a split recorded for only some of the covered cars', async () => {
+		const term = {
+			...savedTerm(),
+			premiumSplit: { method: 'even' as const, vehicleIds: ['v1', 'v2'] },
+			premiumShares: [{ vehicleId: 'v1', amount: 600 }]
+		};
+		getPoliciesForVehicle.mockResolvedValue([savedPolicy(term)]);
+		render(InsuranceTab, { props: { vehicleId: 'v1' } });
+		await settle();
+		const row = within(screen.getByRole('link', { name: /Acme Mutual/ }));
+		expect(
+			row.getByText("This car's share $600.00 · $100.00/mo · Split recorded for 1 of 2 vehicles")
+		).toBeInTheDocument();
+		expect(row.getByText('$1,200.00')).toBeInTheDocument();
+	});
+
+	test('the policy detail keeps the stored total and shows only the shares on record', async () => {
+		const term = {
+			...savedTerm(),
+			premiumSplit: { method: 'even' as const, vehicleIds: ['v1', 'v2'] },
+			premiumShares: SHORT_SHARES
+		};
+		render(PolicyCard, {
+			props: { policy: savedPolicy(term), vehicles: VEHICLES, onEdit: vi.fn(), onRefresh: vi.fn() }
+		});
+		await settle();
+		expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$1,200.00');
+		const shares = screen.getByText(/Premium per vehicle/).nextElementSibling as HTMLElement;
+		expect(within(shares).getAllByText('$400.00')).toHaveLength(2);
+		expect(within(shares).queryByText('$600.00')).not.toBeInTheDocument();
+		expect(within(shares).getByText('Split recorded for $800.00 of $1,200.00')).toBeInTheDocument();
+	});
+
+	test('the policy detail labels a split recorded for only some of the covered cars', async () => {
+		const term = {
+			...savedTerm(),
+			premiumSplit: { method: 'even' as const, vehicleIds: ['v1', 'v2'] },
+			premiumShares: [{ vehicleId: 'v1', amount: 600 }]
+		};
+		render(PolicyCard, {
+			props: { policy: savedPolicy(term), vehicles: VEHICLES, onEdit: vi.fn(), onRefresh: vi.fn() }
+		});
+		await settle();
+		expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$1,200.00');
+		const shares = screen.getByText(/Premium per vehicle/).nextElementSibling as HTMLElement;
+		expect(within(shares).getByText('$600.00')).toBeInTheDocument();
+		expect(within(shares).getByText('Split recorded for 1 of 2 vehicles')).toBeInTheDocument();
 	});
 
 	test('the policy detail shows the stored total, its monthly figure and the shares that add up to it', async () => {
@@ -129,5 +259,6 @@ describe('saved term figures read in a UTC+13 zone', () => {
 		const shares = screen.getByText(/Premium per vehicle/).nextElementSibling as HTMLElement;
 		expect(within(shares).getByText('$720.00')).toBeInTheDocument();
 		expect(within(shares).getByText('$480.00')).toBeInTheDocument();
+		expect(within(shares).queryByText(/Split recorded/)).not.toBeInTheDocument();
 	});
 });

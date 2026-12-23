@@ -12,7 +12,9 @@ import {
 	getLatestTerm,
 	groupPoliciesByActive,
 	isPolicyInForce,
+	partialSplitLabel,
 	prefillFromPreviousTerm,
+	premiumSplitGap,
 	sortTermsByEndDateDesc,
 	splitTermsByToday,
 	termBillingMonths,
@@ -409,6 +411,58 @@ describe('termPremiumShares', () => {
 		expect(amounts(term)).toEqual([500, 500.01]);
 		expect(termPremiumShares(term, ['a', 'b'])?.custom).toBe(true);
 		expect(amounts({ ...base, premiumSplit: pct })).toBeUndefined();
+	});
+
+	test('an incomplete split keeps the stored total and shows only the shares on record', () => {
+		const even = { method: 'even' as const, vehicleIds: ['a', 'b'] };
+		const oneOfTwo = {
+			...base,
+			totalCost: 1200,
+			premiumSplit: even,
+			premiumShares: [{ vehicleId: 'a', amount: 600 }]
+		};
+		const missingCar = termPremiumShares(oneOfTwo, ['a', 'b']);
+		expect(missingCar?.shares).toEqual([{ vehicleId: 'a', amount: 600 }]);
+		expect(missingCar?.partial).toEqual({
+			recorded: 1,
+			covered: 2,
+			recordedAmount: 600,
+			total: 1200
+		});
+		expect(partialSplitLabel(premiumSplitGap(oneOfTwo, ['a', 'b'])!)).toBe(
+			'Split recorded for 1 of 2 vehicles'
+		);
+
+		const deletedCar = {
+			...base,
+			totalCost: 1200,
+			premiumSplit: even,
+			premiumShares: [
+				{ vehicleId: 'a', amount: 400 },
+				{ vehicleId: 'b', amount: 400 }
+			]
+		};
+		const short = termPremiumShares(deletedCar, ['a', 'b']);
+		expect(short?.shares.map(s => s.amount)).toEqual([400, 400]);
+		expect(short?.partial).toEqual({ recorded: 2, covered: 2, recordedAmount: 800, total: 1200 });
+		expect(partialSplitLabel(short!.partial!)).toBe('Split recorded for $800.00 of $1,200.00');
+	});
+
+	test('a complete split has no gap', () => {
+		const term = {
+			...base,
+			totalCost: 1000.01,
+			premiumSplit: { method: 'even' as const, vehicleIds: ['a', 'b'] },
+			premiumShares: [
+				{ vehicleId: 'a', amount: 500.01 },
+				{ vehicleId: 'b', amount: 500 }
+			]
+		};
+		expect(termPremiumShares(term, ['a', 'b'])?.partial).toBeUndefined();
+		expect(premiumSplitGap(term, ['a', 'b'])).toBeUndefined();
+		expect(premiumSplitGap({ ...term, premiumSplit: undefined }, ['a'])).toBeUndefined();
+		expect(premiumSplitGap(term, [])).toBeUndefined();
+		expect(termPremiumShares(term, ['c', 'd'])).toBeUndefined();
 	});
 
 	test('nothing to show for one vehicle, no premium, or a viewer without split data', () => {

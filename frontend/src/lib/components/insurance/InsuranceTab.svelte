@@ -16,6 +16,8 @@
 		CLAIM_STATUS_LABELS,
 		getDaysRemaining,
 		groupPoliciesByActive,
+		partialSplitLabel,
+		premiumSplitGap,
 		splitTermsByToday,
 		termBillingMonths,
 		termFigures
@@ -98,7 +100,7 @@
 		return resolve(paramRoutes.insurancePolicy, { id: policy.id });
 	}
 
-	function shareText(term: InsuranceTerm | undefined): string | null {
+	function shareText(policy: InsurancePolicy, term: InsuranceTerm | undefined): string | null {
 		if (!term) return null;
 		const share =
 			term.premiumShares?.find(s => s.vehicleId === vehicleId)?.amount ??
@@ -107,7 +109,12 @@
 		if (share === null) return null;
 		const months = termBillingMonths(term.startDate, term.endDate);
 		const monthly = months > 0 ? ` · ${formatCurrency(share / months, currency)}/mo` : '';
-		return `This car's share ${formatCurrency(share, currency)}${monthly}`;
+		const covered = (policy.termVehicleCoverage ?? [])
+			.filter(c => c.termId === term.id)
+			.map(c => c.vehicleId);
+		const gap = premiumSplitGap(term, covered, currency);
+		const partial = gap ? ` · ${partialSplitLabel(gap, currency)}` : '';
+		return `This car's share ${formatCurrency(share, currency)}${monthly}${partial}`;
 	}
 
 	function coverageText(term: InsuranceTerm | undefined): string {
@@ -224,7 +231,7 @@
 					{@const cost = costText(term)}
 					{@const days = term ? getDaysRemaining(term.endDate) : null}
 					{@const coverage = coverageText(term)}
-					{@const share = shareText(term)}
+					{@const share = shareText(policy, term)}
 					{@const roadside = telHref(policy.roadsidePhone)}
 					<li class="flex flex-col">
 						<svelte:element

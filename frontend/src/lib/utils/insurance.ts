@@ -1,5 +1,11 @@
 import type { ClaimStatus, InsurancePolicy, InsuranceTerm, SplitConfig } from '#lib/types/index.ts';
-import { dateOnlyToISO, fromMinor, toDateInputValue, toMinor } from '#lib/utils/formatters.ts';
+import {
+	dateOnlyToISO,
+	formatCurrency,
+	fromMinor,
+	toDateInputValue,
+	toMinor
+} from '#lib/utils/formatters.ts';
 import { evenSplitAmounts, type SplitAllocationDraft } from '#lib/utils/split-allocations.ts';
 
 export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
@@ -160,19 +166,67 @@ export function termFigures(
 	};
 }
 
+export interface PremiumSplitGap {
+	recorded: number;
+	covered: number;
+	recordedAmount: number;
+	total: number;
+}
+
+function storedSharesFor(term: InsuranceTerm, vehicleIds: string[]) {
+	const stored = new Map(term.premiumShares?.map(s => [s.vehicleId, s.amount]));
+	return vehicleIds.flatMap(id => {
+		const amount = stored.get(id);
+		return amount === undefined ? [] : [{ vehicleId: id, amount }];
+	});
+}
+
+export function premiumSplitGap(
+	term: InsuranceTerm,
+	vehicleIds: string[],
+	currency?: string
+): PremiumSplitGap | undefined {
+	const total = termFigures(term, currency).total;
+	if (term.premiumSplit === undefined || !total || vehicleIds.length === 0) return undefined;
+	if (!term.premiumShares?.length) return undefined;
+	const shares = storedSharesFor(term, vehicleIds);
+	const recordedMinor = shares.reduce((sum, s) => sum + toMinor(s.amount, currency), 0);
+	const complete =
+		shares.length === vehicleIds.length && recordedMinor === toMinor(total, currency);
+	if (complete) return undefined;
+	return {
+		recorded: shares.length,
+		covered: vehicleIds.length,
+		recordedAmount: fromMinor(recordedMinor, currency),
+		total
+	};
+}
+
+export function partialSplitLabel(gap: PremiumSplitGap, currency?: string): string {
+	if (gap.recorded < gap.covered) {
+		return `Split recorded for ${gap.recorded} of ${gap.covered} vehicles`;
+	}
+	return `Split recorded for ${formatCurrency(gap.recordedAmount, currency)} of ${formatCurrency(gap.total, currency)}`;
+}
+
 export function termPremiumShares(
 	term: InsuranceTerm,
 	vehicleIds: string[]
-): { custom: boolean; shares: { vehicleId: string; amount: number }[] } | undefined {
+):
+	| {
+			custom: boolean;
+			shares: { vehicleId: string; amount: number }[];
+			partial?: PremiumSplitGap;
+	  }
+	| undefined {
 	const total = termFigures(term).total;
 	if (term.premiumSplit === undefined || vehicleIds.length < 2 || !total) return undefined;
 	const custom = term.premiumSplit != null && term.premiumSplit.method !== 'even';
-	const stored = new Map(term.premiumShares?.map(s => [s.vehicleId, s.amount]));
-	if (vehicleIds.every(id => stored.has(id))) {
-		return {
-			custom,
-			shares: vehicleIds.map(id => ({ vehicleId: id, amount: stored.get(id) ?? 0 }))
-		};
+	if (term.premiumShares?.length) {
+		const partial = premiumSplitGap(term, vehicleIds);
+		const shares = storedSharesFor(term, vehicleIds);
+		if (shares.length === 0) return undefined;
+		return partial ? { custom, shares, partial } : { custom, shares };
 	}
 	if (custom) return undefined;
 	const even = evenSplitAmounts(total, vehicleIds.length);
