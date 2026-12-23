@@ -7,7 +7,7 @@ import { ConflictError } from '../../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { buildImportPlan } from '../import-csv';
-import { IMPORT_ROWS_PER_INSERT, IMPORT_UPGRADES_PER_UPDATE } from '../repository';
+import { IMPORT_ROWS_PER_INSERT, IMPORT_UPGRADES_PER_UPDATE } from '../import-write';
 
 type ImportRows = Parameters<AppContext['repos']['expenses']['importExpenses']>[0];
 
@@ -261,10 +261,45 @@ describe('importExpenses batching', () => {
     const steps = live.sent.map((text) =>
       /pg_advisory_xact_lock/.test(text) ? 'lock' : text.trim().split(/\s/)[0]?.toLowerCase()
     );
-    const lock = ACTIVE_DIALECT === 'pg' ? ['lock'] : [];
+    const roundTrips = live.sent.length - live.riders.length;
 
-    expect(steps).toEqual(['begin', ...lock, 'select', 'insert', 'commit']);
+    if (ACTIVE_DIALECT === 'pg') {
+      expect(steps).toEqual(['begin', 'lock', 'with', 'commit']);
+      expect(roundTrips, 'BEGIN, the lock, the key read and the write ride together').toBe(1);
+    } else {
+      expect(steps).toEqual(['begin', 'select', 'insert', 'commit']);
+    }
     expect(await expenseCount()).toBe(20);
+  });
+
+  test('a re-import of a stored file still waits for the import lock', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const rows = rowsFor(vehicleId, 20);
+    await repos().expenses.importExpenses(rows, ctx.user.id, USD);
+
+    const { result, live } = await traceStatements(() =>
+      repos().expenses.importExpenses(rows, ctx.user.id, USD)
+    );
+    const locks = live.sent.filter((text) => /pg_advisory_xact_lock/.test(text));
+
+    expect(result).toEqual({ imported: 0, duplicates: 20 });
+    expect(locks).toHaveLength(ACTIVE_DIALECT === 'pg' ? 1 : 0);
+  });
+
+  test('a file whose clientId is another row legacy key keeps the stepwise transaction', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const [a, b] = rowsFor(vehicleId, 2) as [ImportRows[number], ImportRows[number]];
+    const chained = [
+      { ...a, clientId: 'w0', legacyClientId: 'k0' },
+      { ...b, clientId: 'k0', legacyClientId: 'k1' },
+    ] as ImportRows;
+
+    const { live } = await traceStatements(() =>
+      repos().expenses.importExpenses(chained, ctx.user.id, USD)
+    );
+
+    expect(live.sent[0]?.trim().split(/\s/)[0]?.toLowerCase()).toBe('begin');
+    expect(live.riders).toHaveLength(0);
   });
 });
 
