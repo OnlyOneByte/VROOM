@@ -469,7 +469,13 @@ Cloudflare's free plan. You need a domain on Cloudflare and a free
    GOOGLE_REDIRECT_URI=https://myvroom.xyz/api/v1/auth/callback/google
    FRONTEND_URL=https://myvroom.xyz
    CORS_ORIGINS=https://myvroom.xyz
+   PUBLIC_API_URL=
    ```
+
+   Leave `PUBLIC_API_URL` empty: the browser then calls `/api/*` on the same origin, which the
+   tunnel's first route sends to the backend. The example `.env.example` sets it to
+   `http://localhost:3001` for the port-mapped quick start, which fails for every visitor
+   behind the tunnel.
 
 5. `docker compose up -d`. The connection is outbound-only; Cloudflare terminates TLS.
 
