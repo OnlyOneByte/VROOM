@@ -10,7 +10,12 @@ import type {
 	SplitExpenseGroup
 } from '#lib/types/index.ts';
 import type { DetectedImportFormat, ImportFormatList } from '#lib/types/import-mapping.ts';
-import { fromBackendExpense, toBackendExpense, type ExpenseInput } from './api-transformer';
+import {
+	fromBackendExpense,
+	toBackendExpense,
+	type ClearableMeasurement,
+	type ExpenseInput
+} from './api-transformer';
 import { apiClient, type ApiOptions } from './api-client';
 import { buildQueryString } from './api-utils';
 import { entityPhotos } from './photo-api';
@@ -216,17 +221,22 @@ export const expenseApi = {
 	async updateExpense(
 		expenseId: string,
 		expense: ExpenseInput & { vehicleId: string; category: ExpenseCategory; amount: number },
-		options: { expectedUpdatedAt?: string | undefined; signal?: AbortSignal } = {}
+		options: {
+			expectedUpdatedAt?: string | undefined;
+			signal?: AbortSignal;
+			clearedFields?: ReadonlySet<ClearableMeasurement> | undefined;
+		} = {}
 	): Promise<Expense> {
+		const { clearedFields, ...request } = options;
 		const backendExpense = {
-			...toBackendExpense(expense, { isEdit: true }),
+			...toBackendExpense(expense, { isEdit: true, clearedFields }),
 			timeZone: userTimeZone(),
-			...(options.expectedUpdatedAt && { expectedUpdatedAt: options.expectedUpdatedAt })
+			...(request.expectedUpdatedAt && { expectedUpdatedAt: request.expectedUpdatedAt })
 		};
 		const data = await apiClient.put<BackendExpenseResponse>(
 			`/expenses/${expenseId}`,
 			backendExpense,
-			options
+			request
 		);
 		return fromBackendExpense(data);
 	},

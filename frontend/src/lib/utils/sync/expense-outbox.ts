@@ -159,13 +159,6 @@ function storableChanges(changes: ExpenseChanges): ExpenseChanges {
 	return stored as ExpenseChanges;
 }
 
-function clearedWhenWhole(
-	value: number | undefined,
-	options: { clearEmptyFields?: boolean }
-): number | null | undefined {
-	return options.clearEmptyFields ? (value ?? null) : value;
-}
-
 export function offlineExpenseToBackend(
 	expense: OfflineExpense,
 	options: { clearEmptyFields?: boolean } = {}
@@ -177,9 +170,9 @@ export function offlineExpenseToBackend(
 			category: expense.category as ExpenseCategory,
 			amount: expense.amount,
 			date: expense.date,
-			mileage: clearedWhenWhole(expense.mileage, options),
-			volume: clearedWhenWhole(expense.volume, options),
-			charge: clearedWhenWhole(expense.charge, options),
+			mileage: expense.mileage,
+			volume: expense.volume,
+			charge: expense.charge,
 			fuelType: expense.fuelType,
 			chargerType: expense.chargerType,
 			missedFillup: options.clearEmptyFields

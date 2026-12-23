@@ -209,21 +209,59 @@ describe('an online expense edit at the wire', () => {
 		expect(server.row).toMatchObject({ mileage: 12000, expenseAmount: 40 });
 	});
 
-	test('an Undo that conflicts clears the reading my edit added once applied', async () => {
+	test('an Undo of an edit that never landed never clears the reading another editor saved', async () => {
 		const before = seed({});
+		otherEditorSaves({ mileage: 1200 });
 		save(before, { mileage: 500 });
-		await settledPuts(1);
-		expect(server.row.mileage).toBe(500);
-
-		otherEditorSaves({ location: 'Garage' });
 		undoEdit('e1');
 		await conflictShown(before, 2);
 
 		applyMyChanges('e1');
 		await settledPuts(3);
 
-		expect(server.puts[2]).toMatchObject({ mileage: null });
-		expect(server.row.mileage).toBeNull();
+		expect(editFailureStates([before])).toEqual([]);
+		expect(server.puts[1]).not.toHaveProperty('mileage');
+		expect(server.puts[2]).not.toHaveProperty('mileage');
+		expect(server.row).toMatchObject({ mileage: 1200, expenseAmount: 40 });
+	});
+
+	test('an Undo of a record with mileage sends the stored reading and no new nulls', async () => {
+		const before = seed({ category: 'fuel', fuelType: 'Regular', mileage: 12000, volume: 40 });
+		save(before, { mileage: undefined, volume: undefined, amount: 55 });
+		await settledPuts(1);
+		expect(server.puts[0]).toMatchObject({ mileage: null, volume: null });
+
+		undoEdit('e1');
+		await settledPuts(2);
+
+		const { expectedUpdatedAt: _expected, timeZone: _zone, ...undo } = server.puts[1] ?? {};
+		expect(undo).toEqual({
+			vehicleId: 'v1',
+			tags: [],
+			category: 'fuel',
+			expenseAmount: 40,
+			date: '2026-11-20T12:00:00.000Z',
+			mileage: 12000,
+			volume: 40,
+			fuelType: 'Regular',
+			chargerType: null,
+			description: 'Oil',
+			location: null,
+			missedFillup: false
+		});
+		expect(server.row).toMatchObject({ mileage: 12000, volume: 40, expenseAmount: 40 });
+	});
+
+	test('an Undo after an edit that left the mileage alone sends the reading, not null', async () => {
+		const before = seed({ mileage: 12000 });
+		save(before, { amount: 55 });
+		await settledPuts(1);
+
+		undoEdit('e1');
+		await settledPuts(2);
+
+		expect(server.puts[1]).toMatchObject({ mileage: 12000 });
+		expect(server.puts[1]).not.toHaveProperty('volume');
 	});
 
 	test('an Undo that conflicts keeps the mileage another editor added, which my edit never touched', async () => {

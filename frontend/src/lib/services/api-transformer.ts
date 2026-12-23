@@ -26,20 +26,33 @@ interface BackendExpenseRequest {
 	paidByDriverId?: string | null;
 }
 
+export type ClearableMeasurement = 'mileage' | 'volume' | 'charge';
+
+const CLEARABLE_MEASUREMENTS: readonly ClearableMeasurement[] = ['mileage', 'volume', 'charge'];
+
 interface ToBackendOptions {
 	isEdit?: boolean;
+	clearedFields?: ReadonlySet<ClearableMeasurement> | undefined;
 }
 
-export type ExpenseInput = Omit<
-	Partial<Expense>,
-	'sourceType' | 'sourceId' | 'mileage' | 'volume' | 'charge'
-> & {
-	mileage?: number | null | undefined;
-	volume?: number | null | undefined;
-	charge?: number | null | undefined;
+export type ExpenseInput = Omit<Partial<Expense>, 'sourceType' | 'sourceId'> & {
 	sourceType?: string | null;
 	sourceId?: string | null;
 };
+
+const isBlankMeasurement = (value: number | null | undefined) =>
+	value === undefined || value === null;
+
+export function clearedMeasurements(
+	opened: Partial<Record<ClearableMeasurement, number | null | undefined>>,
+	submitted: Partial<Record<ClearableMeasurement, number | null | undefined>>
+): ReadonlySet<ClearableMeasurement> {
+	return new Set(
+		CLEARABLE_MEASUREMENTS.filter(
+			field => !isBlankMeasurement(opened[field]) && isBlankMeasurement(submitted[field])
+		)
+	);
+}
 
 export function toBackendExpense(
 	frontendExpense: ExpenseInput & {
@@ -57,17 +70,20 @@ export function toBackendExpense(
 		date: frontendExpense.date || new Date().toISOString()
 	};
 
+	const cleared = options.clearedFields;
 	const measured = isElectricFuelType(frontendExpense.fuelType)
 		? frontendExpense.charge
 		: frontendExpense.volume;
-	if (measured !== undefined && measured !== null) {
+	if (measured !== undefined) {
 		backendExpense.volume = measured;
-	} else if (frontendExpense.volume === null || frontendExpense.charge === null) {
+	} else if (cleared?.has('volume') || cleared?.has('charge')) {
 		backendExpense.volume = null;
 	}
 
 	if (frontendExpense.mileage !== undefined) {
 		backendExpense.mileage = frontendExpense.mileage;
+	} else if (cleared?.has('mileage')) {
+		backendExpense.mileage = null;
 	}
 	if (frontendExpense.fuelType) {
 		backendExpense.fuelType = frontendExpense.fuelType;
