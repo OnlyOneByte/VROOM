@@ -453,6 +453,8 @@ type WorkflowStep = {
   name?: string;
   if?: string;
   run?: string;
+  uses?: string;
+  with?: Record<string, unknown>;
   env?: Record<string, string>;
 };
 type WorkflowJob = { if?: string; steps?: WorkflowStep[] };
@@ -501,15 +503,6 @@ async function runStep(
   return { code, output: stdout + stderr };
 }
 
-function envFileValues(path: string): Record<string, string> {
-  return Object.fromEntries(
-    readFileSync(path, 'utf8')
-      .split('\n')
-      .filter((line) => line.includes('='))
-      .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])
-  );
-}
-
 describe('the release image build', () => {
   const TAG_CHECK = 'Check the release tag matches package.json';
   let dir: string;
@@ -544,26 +537,100 @@ describe('the release image build', () => {
   });
 
   test.each([
-    ['v1.2.4', '1.2.3', '1.2.3', 'backend/package.json'],
-    ['v1.2.3', '1.2.3', '1.2.2', 'frontend/package.json'],
-    ['1.2.3', '1.2.3', '1.2.3', 'backend/package.json'],
-    ['v1.3.0', '1.3.0-rc.1', '1.3.0-rc.1', 'backend/package.json'],
+    ['v1.2.4', '1.2.3', '1.2.3', 'does not match backend/package.json'],
+    ['v1.2.3', '1.2.3', '1.2.2', 'frontend/package.json is at 1.2.2'],
+    ['v1.2.2', '1.2.3', '1.2.2', 'frontend/package.json is at 1.2.2'],
+    ['1.2.3', '1.2.3', '1.2.3', 'does not match backend/package.json'],
+    ['v1.3.0', '1.3.0-rc.1', '1.3.0-rc.1', 'does not match backend/package.json'],
+    ['v1.2.3+build.7', '1.2.3+build.7', '1.2.3+build.7', 'build metadata'],
   ])(
-    'fails tag %s against backend %s and frontend %s, naming %s',
-    async (tag, backend, frontend, file) => {
+    'fails tag %s against backend %s and frontend %s, saying "%s"',
+    async (tag, backend, frontend, message) => {
       const result = await checkTag(tag, backend, frontend);
       expect(result.code).not.toBe(0);
       expect(result.output).toContain('::error::');
-      expect(result.output).toContain(file);
+      expect(result.output).toContain(message);
     }
   );
 });
 
+const DIGEST = {
+  backend: `sha256:${'b'.repeat(64)}`,
+  frontend: `sha256:${'f'.repeat(64)}`,
+};
+const PUBLISHED_NAME = {
+  backend: 'ghcr.io/onlyonebyte/vroom/backend',
+  frontend: 'ghcr.io/onlyonebyte/vroom/frontend',
+};
+const RECORD = 'Record the published image';
+const PUBLISHED_DIR = `${expression('runner.temp')}/published`;
+const FAKE_DOCKER =
+  'docker() { echo "$*" > "$RUNNER_TEMP/docker-args"; cat "$RUNNER_TEMP/manifest.json"; }\n';
+
+describe('the published image record', () => {
+  let dir: string;
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'vroom-publish-'));
+  });
+
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const record = (manifest: unknown) => {
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
+    rmSync(join(dir, 'published'), { recursive: true, force: true });
+    return runStep(
+      { run: FAKE_DOCKER + stepNamed(workflowJob('publish-images'), RECORD).run },
+      {
+        RUNNER_TEMP: dir,
+        IMAGE: PUBLISHED_NAME.backend,
+        IMAGE_KEY: 'backend',
+        TAG: '1.2.3',
+      },
+      dir
+    );
+  };
+
+  test('runs on a release, after the multi-arch tags exist, with the metadata version', () => {
+    const job = workflowJob('publish-images');
+    const step = stepNamed(job, RECORD);
+    expect(step.if).toBe("github.event_name == 'release'");
+    expect(step.env?.TAG).toBe(expression('steps.meta.outputs.version'));
+    expect(step.env?.IMAGE_KEY).toBe(expression('matrix.image'));
+    expect(stepIndex(job, RECORD)).toBeGreaterThan(stepIndex(job, 'Create the multi-arch tags'));
+    const upload = job.steps?.[stepIndex(job, 'Upload the published image record')];
+    expect(upload?.if).toBe("github.event_name == 'release'");
+    expect(upload?.with).toMatchObject({
+      name: `published-${expression('matrix.image')}`,
+      path: `${PUBLISHED_DIR}/${expression('matrix.image')}.json`,
+      'if-no-files-found': 'error',
+    });
+  });
+
+  test('records the multi-arch manifest digest of the versioned tag', async () => {
+    const result = await record({ schemaVersion: 2, digest: DIGEST.backend, manifests: [] });
+    expect(result.code).toBe(0);
+    expect(readFileSync(join(dir, 'docker-args'), 'utf8')).toStartWith(
+      `buildx imagetools inspect ${PUBLISHED_NAME.backend}:1.2.3 `
+    );
+    expect(JSON.parse(readFileSync(join(dir, 'published/backend.json'), 'utf8'))).toEqual({
+      name: PUBLISHED_NAME.backend,
+      tag: '1.2.3',
+      digest: DIGEST.backend,
+    });
+  });
+
+  test('fails when the manifest has no digest', async () => {
+    const result = await record({ schemaVersion: 2, manifests: [] });
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain('::error::');
+  });
+});
+
 describe('the deploy job', () => {
-  const NAMING = 'Name the images';
   const WEBHOOK = 'Trigger deployment webhook';
   const received: unknown[] = [];
-  let respondWith = 200;
+  let respond: () => Response | Promise<Response> = () => new Response('ok');
   let server: ReturnType<typeof Bun.serve>;
   let dir: string;
 
@@ -574,7 +641,7 @@ describe('the deploy job', () => {
       port: 0,
       async fetch(request) {
         received.push(await request.json());
-        return new Response(respondWith === 200 ? 'ok' : 'deploy failed', { status: respondWith });
+        return respond();
       },
     });
   });
@@ -584,23 +651,27 @@ describe('the deploy job', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const namedImages = async () => {
-    const githubEnv = join(dir, 'github-env');
-    writeFileSync(githubEnv, '');
-    const result = await runStep(
-      stepNamed(workflowJob('deploy'), NAMING),
-      { IMAGES: 'ghcr.io/OnlyOneByte/VROOM', TAG: 'v1.2.3', GITHUB_ENV: githubEnv },
-      dir
-    );
-    expect(result.code).toBe(0);
-    return envFileValues(githubEnv);
+  const writeRecords = (frontendTag = '1.2.3') => {
+    mkdirSync(join(dir, 'published'), { recursive: true });
+    for (const [image, tag] of [
+      ['backend', '1.2.3'],
+      ['frontend', frontendTag],
+    ] as const) {
+      writeFileSync(
+        join(dir, `published/${image}.json`),
+        JSON.stringify({ name: PUBLISHED_NAME[image], tag, digest: DIGEST[image] })
+      );
+    }
   };
 
-  const triggerDeploy = async (url: string) =>
-    runStep(
-      stepNamed(workflowJob('deploy'), WEBHOOK),
+  const webhookScript = () => stepNamed(workflowJob('deploy'), WEBHOOK).run ?? '';
+
+  const triggerDeploy = (url: string, script = webhookScript(), frontendTag = '1.2.3') => {
+    writeRecords(frontendTag);
+    return runStep(
+      { run: script },
       {
-        ...(await namedImages()),
+        PUBLISHED: join(dir, 'published'),
         DEPLOY_WEBHOOK_URL: url,
         REPOSITORY: 'OnlyOneByte/VROOM',
         REF_NAME: 'v1.2.3',
@@ -609,31 +680,37 @@ describe('the deploy job', () => {
       },
       dir
     );
+  };
 
-  test('runs on a release and never on a pre-release', () => {
-    const condition = workflowJob('deploy').if ?? '';
-    expect(condition).toContain("github.event_name == 'release'");
-    expect(condition).toContain('!github.event.release.prerelease');
+  const deployOnce = (response: () => Response | Promise<Response>) => {
+    respond = response;
+    received.length = 0;
+    return triggerDeploy(server.url.href);
+  };
+
+  test('runs on a full release and never on a pre-release', () => {
+    expect(workflowJob('deploy').if).toBe(
+      "github.event_name == 'release' && !github.event.release.prerelease"
+    );
   });
 
-  test('names lowercase images at the release version', async () => {
-    const naming = stepNamed(workflowJob('deploy'), NAMING);
-    expect(naming.env?.IMAGES).toBe(`${expression('env.REGISTRY')}/${REPOSITORY_EXPRESSION}`);
-    expect(naming.env?.TAG).toBe(expression('github.event.release.tag_name'));
-    expect(await namedImages()).toEqual({
-      IMAGE_TAG: '1.2.3',
-      BACKEND_IMAGE: 'ghcr.io/onlyonebyte/vroom/backend:1.2.3',
-      FRONTEND_IMAGE: 'ghcr.io/onlyonebyte/vroom/frontend:1.2.3',
+  test('reads the records publish-images uploaded', () => {
+    const job = workflowJob('deploy');
+    const download = job.steps?.find((step) => step.uses?.startsWith('actions/download-artifact'));
+    expect(download?.with).toMatchObject({
+      path: PUBLISHED_DIR,
+      pattern: 'published-*',
+      'merge-multiple': true,
     });
-  });
-
-  test('sends the image tag and both image refs to the webhook', async () => {
-    expect(stepNamed(workflowJob('deploy'), WEBHOOK).env?.DEPLOY_WEBHOOK_URL).toBe(
+    expect(stepIndex(job, download?.name ?? '')).toBeLessThan(stepIndex(job, WEBHOOK));
+    expect(stepNamed(job, WEBHOOK).env?.PUBLISHED).toBe(PUBLISHED_DIR);
+    expect(stepNamed(job, WEBHOOK).env?.DEPLOY_WEBHOOK_URL).toBe(
       expression('secrets.DEPLOY_WEBHOOK_URL')
     );
-    respondWith = 200;
-    received.length = 0;
-    const result = await triggerDeploy(server.url.href);
+  });
+
+  test('sends the existing fields plus the published tag and digests', async () => {
+    const result = await deployOnce(() => new Response('ok'));
     expect(result.code).toBe(0);
     expect(received).toEqual([
       {
@@ -644,34 +721,109 @@ describe('the deploy job', () => {
         actor: 'releaser',
         tag: '1.2.3',
         images: {
-          backend: 'ghcr.io/onlyonebyte/vroom/backend:1.2.3',
-          frontend: 'ghcr.io/onlyonebyte/vroom/frontend:1.2.3',
+          backend: { name: PUBLISHED_NAME.backend, tag: '1.2.3', digest: DIGEST.backend },
+          frontend: { name: PUBLISHED_NAME.frontend, tag: '1.2.3', digest: DIGEST.frontend },
         },
       },
     ]);
   });
 
-  test('fails when the webhook answers with an error', async () => {
-    respondWith = 500;
-    received.length = 0;
-    const result = await triggerDeploy(server.url.href);
-    expect(received).toHaveLength(1);
-    expect(result.code).not.toBe(0);
-    expect(result.output).toContain('deploy failed');
+  test('logs the lowercased versioned refs with their digests, never :latest', async () => {
+    const result = await deployOnce(() => new Response('ok'));
+    expect(result.output).toContain('Version: 1.2.3');
+    expect(result.output).toContain(`Backend: ${PUBLISHED_NAME.backend}:1.2.3@${DIGEST.backend}`);
+    expect(result.output).toContain(
+      `Frontend: ${PUBLISHED_NAME.frontend}:1.2.3@${DIGEST.frontend}`
+    );
+    expect(result.output).toContain('🚀');
+    expect(result.output).not.toContain(':latest');
   });
 
-  test('fails when the webhook cannot be reached', async () => {
+  test('refuses records published under different tags', async () => {
+    received.length = 0;
+    const result = await triggerDeploy(server.url.href, webhookScript(), '1.2.4');
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain('::error::');
+    expect(received).toHaveLength(0);
+  });
+
+  test('fails on a 4xx after one attempt, showing the body and no success line', async () => {
+    const result = await deployOnce(() => new Response('rejected', { status: 403 }));
+    expect(received).toHaveLength(1);
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain('rejected');
+    expect(result.output).not.toContain('🚀');
+  });
+
+  test('fails on a 5xx', async () => {
+    const result = await deployOnce(() => new Response('deploy failed', { status: 500 }));
+    expect(received.length).toBeGreaterThanOrEqual(1);
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain('deploy failed');
+    expect(result.output).not.toContain('🚀');
+  }, 20_000);
+
+  test('fails on a redirect, which is not a confirmed delivery', async () => {
+    const result = await deployOnce(
+      () => new Response(null, { status: 302, headers: { Location: '/other' } })
+    );
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain('HTTP 302');
+    expect(result.output).not.toContain('🚀');
+  });
+
+  test('retries a refused connection and delivers once the webhook comes up', async () => {
+    const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const { port } = probe;
+    probe.stop(true);
+    const hits: unknown[] = [];
+    const run = triggerDeploy(`http://127.0.0.1:${port}/`);
+    await Bun.sleep(300);
+    const late = Bun.serve({
+      hostname: '127.0.0.1',
+      port,
+      async fetch(request) {
+        hits.push(await request.json());
+        return new Response('ok');
+      },
+    });
+    try {
+      const result = await run;
+      expect(result.code).toBe(0);
+      expect(hits).toHaveLength(1);
+    } finally {
+      late.stop(true);
+    }
+  }, 20_000);
+
+  test('fails when the webhook never comes up', async () => {
     const closed = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
     const url = closed.url.href;
     closed.stop(true);
-    expect((await triggerDeploy(url)).code).not.toBe(0);
-  });
+    const result = await triggerDeploy(url);
+    expect(result.code).not.toBe(0);
+    expect(result.output).not.toContain('🚀');
+  }, 20_000);
+
+  test('gives up on a webhook that never answers', async () => {
+    const script = webhookScript();
+    expect(script).toContain('--max-time 60');
+    respond = () => new Promise<Response>(() => {});
+    received.length = 0;
+    const result = await triggerDeploy(
+      server.url.href,
+      script.replace('--max-time 60', '--max-time 1')
+    );
+    expect(result.code).not.toBe(0);
+    expect(result.output).not.toContain('🚀');
+  }, 20_000);
 
   test('skips with a notice when no webhook is configured', async () => {
     received.length = 0;
     const result = await triggerDeploy('');
     expect(result.code).toBe(0);
     expect(result.output).toContain('::notice::');
+    expect(result.output).toContain(`Backend: ${PUBLISHED_NAME.backend}:1.2.3@${DIGEST.backend}`);
     expect(received).toHaveLength(0);
   });
 });
@@ -692,7 +844,7 @@ test('every image name built from the repository is lowercased before use', () =
       if (!step.run?.includes(',,}')) unlowered.push(`${jobName}: ${step.name}`);
     }
   }
-  expect(named.length).toBeGreaterThanOrEqual(3);
+  expect(named.length).toBeGreaterThanOrEqual(2);
   expect(
     unlowered,
     'a registry rejects an image name with capitals, and github.repository keeps the owner casing'

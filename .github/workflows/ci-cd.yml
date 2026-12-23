@@ -866,13 +866,20 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          for app in backend frontend; do
-            version=$(jq -r .version "$app/package.json")
-            if [ "$TAG" != "v$version" ]; then
-              echo "::error::Release tag $TAG does not match $app/package.json version $version; tag the release v$version or bump the version."
-              exit 1
-            fi
-          done
+          backend=$(jq -r .version backend/package.json)
+          frontend=$(jq -r .version frontend/package.json)
+          if [ "$backend" != "$frontend" ]; then
+            echo "::error::backend/package.json is at $backend but frontend/package.json is at $frontend; bump both to the release version."
+            exit 1
+          fi
+          if ! [[ "$backend" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::package.json version $backend is not X.Y.Z or X.Y.Z-pre; an image tag cannot carry build metadata."
+            exit 1
+          fi
+          if [ "$TAG" != "v$backend" ]; then
+            echo "::error::Release tag $TAG does not match backend/package.json and frontend/package.json version $backend; tag the release v$backend or bump both versions."
+            exit 1
+          fi
 
       - name: Publish and deploy only a release cut from main
         if: github.event_name == 'release'
@@ -1031,6 +1038,32 @@ jobs:
               manifest.json > /dev/null || { echo "missing $platform in $tag"; exit 1; }
           done
 
+      - name: Record the published image
+        if: github.event_name == 'release'
+        env:
+          IMAGE_KEY: ${{ matrix.image }}
+          TAG: ${{ steps.meta.outputs.version }}
+        run: |
+          docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' > published-manifest.json
+          digest=$(jq -r .digest published-manifest.json)
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::No manifest digest for $IMAGE:$TAG."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/published"
+          jq -n --arg name "$IMAGE" --arg tag "$TAG" --arg digest "$digest" \
+            '{name: $name, tag: $tag, digest: $digest}' > "$RUNNER_TEMP/published/$IMAGE_KEY.json"
+          echo "Published $IMAGE:$TAG@$digest"
+
+      - name: Upload the published image record
+        if: github.event_name == 'release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: published-${{ matrix.image }}
+          path: ${{ runner.temp }}/published/${{ matrix.image }}.json
+          if-no-files-found: error
+          retention-days: 1
+
   deploy:
     name: Trigger Deployment
     runs-on: ubuntu-latest
@@ -1038,35 +1071,51 @@ jobs:
     if: github.event_name == 'release' && !github.event.release.prerelease
 
     steps:
-      - name: Name the images
-        env:
-          IMAGES: ${{ env.REGISTRY }}/${{ github.repository }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          images="${IMAGES,,}"
-          {
-            echo "IMAGE_TAG=${TAG#v}"
-            echo "BACKEND_IMAGE=$images/backend:${TAG#v}"
-            echo "FRONTEND_IMAGE=$images/frontend:${TAG#v}"
-          } >> "$GITHUB_ENV"
+      - name: Download the published image records
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/published
+          pattern: published-*
+          merge-multiple: true
 
       - name: Trigger deployment webhook
         env:
           DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          PUBLISHED: ${{ runner.temp }}/published
           REPOSITORY: ${{ github.repository }}
           REF_NAME: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
         run: |
-          echo "Backend: $BACKEND_IMAGE"
-          echo "Frontend: $FRONTEND_IMAGE"
+          backend=$(jq -ce '{name, tag, digest}' "$PUBLISHED/backend.json")
+          frontend=$(jq -ce '{name, tag, digest}' "$PUBLISHED/frontend.json")
+          tag=$(jq -r .tag <<< "$backend")
+          if [ "$tag" != "$(jq -r .tag <<< "$frontend")" ]; then
+            echo "::error::The backend and frontend images were published under different tags."
+            exit 1
+          fi
+          echo "Version: $tag"
+          echo "Backend: $(jq -r '"\(.name):\(.tag)@\(.digest)"' <<< "$backend")"
+          echo "Frontend: $(jq -r '"\(.name):\(.tag)@\(.digest)"' <<< "$frontend")"
           if [ -z "$DEPLOY_WEBHOOK_URL" ]; then
             echo "::notice::DEPLOY_WEBHOOK_URL is not set, so no deployment was triggered. Add it to the repository secrets to deploy on release."
             exit 0
           fi
           payload=$(jq -n --arg repository "$REPOSITORY" --arg branch "$REF_NAME" \
-            --arg commit "$COMMIT" --arg actor "$ACTOR" --arg tag "$IMAGE_TAG" \
-            --arg backend "$BACKEND_IMAGE" --arg frontend "$FRONTEND_IMAGE" \
+            --arg commit "$COMMIT" --arg actor "$ACTOR" --arg tag "$tag" \
+            --argjson backend "$backend" --argjson frontend "$frontend" \
             '{event: "deployment", repository: $repository, branch: $branch, commit: $commit, actor: $actor, tag: $tag, images: {backend: $backend, frontend: $frontend}}')
-          curl --fail-with-body -sS --connect-timeout 10 --max-time 60 -X POST "$DEPLOY_WEBHOOK_URL" \
-            -H "Content-Type: application/json" --data-binary "$payload"
+          response=$(mktemp)
+          if ! status=$(curl --fail-with-body -sS --connect-timeout 10 --max-time 60 --retry 2 --retry-connrefused \
+            -o "$response" -w '%{http_code}' -X POST "$DEPLOY_WEBHOOK_URL" \
+            -H "Content-Type: application/json" --data-binary "$payload"); then
+            cat "$response"
+            echo "::error::The deployment webhook failed (HTTP $status); nothing was confirmed as deployed."
+            exit 1
+          fi
+          if [[ "$status" != 2?? ]]; then
+            cat "$response"
+            echo "::error::The deployment webhook answered HTTP $status, not 2xx; the deployment is not confirmed."
+            exit 1
+          fi
+          echo "🚀 Deployment webhook accepted (HTTP $status) for $tag."
