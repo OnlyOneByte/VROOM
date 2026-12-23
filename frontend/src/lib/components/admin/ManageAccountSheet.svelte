@@ -7,6 +7,7 @@
 	import Segmented from '#lib/components/common/Segmented.svelte';
 	import { adminApi, type ServerAccount } from '#lib/services/admin-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 	import { accountName } from '#lib/utils/admin-accounts.ts';
 
@@ -14,21 +15,36 @@
 		account: ServerAccount | null;
 		adminRole: { id: string; name: string } | null;
 		canManageRoles: boolean;
+		lastAdmin: boolean;
 		onClose: () => void;
 		onChanged: () => Promise<void>;
+		onDelete?: (_id: string) => Promise<void>;
 	}
 
-	let { account, adminRole, canManageRoles, onClose, onChanged }: Props = $props();
+	let { account, adminRole, canManageRoles, lastAdmin, onClose, onChanged, onDelete }: Props =
+		$props();
 
 	const wide = new MediaQuery('min-width: 64rem');
 	let confirmDisable = $state(false);
 	let confirmSessions = $state(false);
 	let confirmAdmin = $state(false);
+	let confirmDelete = $state(false);
 	let busy = $state<'enable' | 'role' | null>(null);
 
 	let name = $derived(account ? accountName(account) : '');
 	let admin = $derived(account?.admin ?? false);
 	let adminLabel = $derived(adminRole?.name ?? 'Admin');
+	let deleteRefusal = $derived.by(() => {
+		if (account && account.id === authStore.user?.id)
+			return "You can't delete your own account from here.";
+		if (lastAdmin) return 'This is the last admin. Make someone else an admin first.';
+		return null;
+	});
+	let ownsSummary = $derived(
+		account
+			? `${account.vehicleCount} ${account.vehicleCount === 1 ? 'vehicle' : 'vehicles'} · ${account.sharedVehicleCount} shared with them · ${account.expenseCount} ${account.expenseCount === 1 ? 'expense' : 'expenses'}`
+			: ''
+	);
 	let roleLabel = $derived(
 		account ? (account.roles.filter(role => role !== adminLabel)[0] ?? 'Member') : ''
 	);
@@ -85,6 +101,14 @@
 		} finally {
 			busy = null;
 		}
+	}
+
+	async function deleteAccount() {
+		if (!account || !onDelete || deleteRefusal) return;
+		const id = account.id;
+		const remove = onDelete;
+		await run(() => remove(id), `${name}'s account will be deleted`, "Couldn't delete the account");
+		onClose();
 	}
 
 	function onRoleChange(next: 'member' | 'admin') {
@@ -179,13 +203,28 @@
 
 				<section class="py-4" aria-labelledby="manage-owns-title">
 					<h3 id="manage-owns-title" class="text-sm font-medium">Owns</h3>
-					<p class="text-sm text-muted-foreground">
-						{account.vehicleCount}
-						{account.vehicleCount === 1 ? 'vehicle' : 'vehicles'} · {account.sharedVehicleCount}
-						shared with them · {account.expenseCount}
-						{account.expenseCount === 1 ? 'expense' : 'expenses'}
-					</p>
+					<p class="text-sm text-muted-foreground">{ownsSummary}</p>
 				</section>
+
+				{#if onDelete}
+					<section
+						class="flex items-center justify-between gap-4 py-4"
+						aria-labelledby="manage-delete-title"
+					>
+						<div class="min-w-0">
+							<h3 id="manage-delete-title" class="text-sm font-medium">Delete account</h3>
+							<p class="text-sm text-muted-foreground">
+								{deleteRefusal ??
+									'Shared vehicles are handed over first, then the account is deleted after the grace period.'}
+							</p>
+						</div>
+						{#if !deleteRefusal}
+							<Button variant="destructive" size="lg" onclick={() => (confirmDelete = true)}>
+								Delete account
+							</Button>
+						{/if}
+					</section>
+				{/if}
 			</div>
 
 			<Sheet.Footer class="pb-[max(1rem,env(safe-area-inset-bottom))]">
@@ -217,4 +256,11 @@
 	confirmLabel="Make admin"
 	destructive={false}
 	onConfirm={() => setAdmin(true)}
+/>
+<ConfirmDialog
+	bind:open={confirmDelete}
+	title="Delete {name}'s account?"
+	description="Vehicles they share with other people are handed over first. After the grace period, everything they own is deleted: {ownsSummary}."
+	confirmLabel="Delete account"
+	onConfirm={deleteAccount}
 />

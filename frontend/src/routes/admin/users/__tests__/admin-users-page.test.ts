@@ -212,6 +212,15 @@ describe('Users page', () => {
 		expect(showSuccess).toHaveBeenCalledWith('Sam is turned off');
 	});
 
+	test('Manage offers no Delete account while server.users.delete is planned', async () => {
+		render(UsersPage);
+		await screen.findByTestId('users-table');
+		await fireEvent.click(screen.getByRole('button', { name: 'Manage sam@example.com' }));
+		const sheet = await screen.findByTestId('manage-account');
+		expect(within(sheet).getByText('1 vehicle · 1 shared with them · 4 expenses')).toBeVisible();
+		expect(within(sheet).queryByRole('button', { name: 'Delete account' })).toBeNull();
+	});
+
 	test('Manage turns a turned-off account back on, and offers no sign-out when nothing is active', async () => {
 		render(UsersPage);
 		await screen.findByTestId('users-table');
