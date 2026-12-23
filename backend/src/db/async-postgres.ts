@@ -84,6 +84,7 @@ interface Scope {
 }
 
 const RETRY = Symbol('retry');
+const PLAIN_READ = /^select\b/i;
 
 export const SLOW_CONNECTION_WAIT_MS = 1000;
 
@@ -107,10 +108,17 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
   }));
   if (lanes.length === 0) throw new Error('A Postgres pool needs at least one connection');
   let cursor = 0;
+  let writers: Promise<unknown> = Promise.resolve();
 
   function serial<T>(lane: Lane, run: () => Promise<T>): Promise<T> {
     const next = lane.chain.then(run, run);
     lane.chain = next.catch(() => undefined);
+    return next;
+  }
+
+  function asWriter<T>(run: () => Promise<T>): Promise<T> {
+    const next = writers.then(run, run);
+    writers = next.catch(() => undefined);
     return next;
   }
 
@@ -135,8 +143,7 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
     }
   }
 
-  async function claimLane(): Promise<Scope> {
-    const started = performance.now();
+  async function claimLane(started: number): Promise<Scope> {
     for (;;) {
       const lane = idleLane();
       if (lane) {
@@ -226,6 +233,18 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
     const scope = current(captured);
     refuseRaw(text);
     const rowMode = method === 'all' ? 'array' : 'object';
+    if (scope || PLAIN_READ.test(statementHead(text))) {
+      return sendWhenFree(scope, text, params, rowMode);
+    }
+    return asWriter(() => sendWhenFree(scope, text, params, rowMode));
+  }
+
+  async function sendWhenFree(
+    scope: Scope | undefined,
+    text: string,
+    params: unknown[],
+    rowMode: RowMode
+  ) {
     for (;;) {
       const lane = await waitForTurn(scope);
       const rows = await serial(lane, () => sendIfTurn(lane, scope, text, params, rowMode));
@@ -381,10 +400,20 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
       if (ended(outer)) throw lateQuery();
       return joinOpen(outer, callback);
     }
-    const scope = await claimLane();
+    const started = performance.now();
+    const snapshot = config.mode === 'read';
+    if (snapshot) return runTransaction(callback, snapshot, started);
+    return asWriter(() => runTransaction(callback, snapshot, started));
+  }
+
+  async function runTransaction<T>(
+    callback: (tx: Db) => Promise<T>,
+    snapshot: boolean,
+    started: number
+  ): Promise<T> {
+    const scope = await claimLane(started);
     const { lane } = scope;
     try {
-      const snapshot = config.mode === 'read';
       await serial(lane, () =>
         control(lane, snapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
       );
@@ -429,7 +458,12 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
     }
     const steps = [lock, write].map((query) => dialect.sqlToQuery(query));
     for (const step of steps) refuseRaw(step.sql);
-    const scope = await claimLane();
+    const started = performance.now();
+    return asWriter(() => sendPipeline(steps, started));
+  }
+
+  async function sendPipeline(steps: readonly Compiled[], started: number): Promise<Rows> {
+    const scope = await claimLane(started);
     const { lane } = scope;
     try {
       const replies = await serial(lane, () => tracedStatement(() => sendTogether(lane, steps)));

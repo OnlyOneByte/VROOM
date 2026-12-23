@@ -121,13 +121,16 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       async () => {
         const slots = await Promise.all(
           [0, 1, 2, 3].map(() =>
-            db.transaction(async (tx) => {
-              await tx.execute(sql`select pg_sleep(0.1)`);
-              const rows = (await tx.execute(
-                sql`select pg_backend_pid() as pid, current_setting('statement_timeout') as timeout`
-              )) as unknown as { pid: number; timeout: string }[];
-              return rows[0];
-            })
+            db.transaction(
+              async (tx) => {
+                await tx.execute(sql`select pg_sleep(0.1)`);
+                const rows = (await tx.execute(
+                  sql`select pg_backend_pid() as pid, current_setting('statement_timeout') as timeout`
+                )) as unknown as { pid: number; timeout: string }[];
+                return rows[0];
+              },
+              { mode: 'read' }
+            )
           )
         );
         expect(new Set(slots.map((slot) => slot?.pid)).size).toBe(4);
@@ -138,19 +141,66 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'transactions on different connections run at the same time',
+      'read transactions on different connections run at the same time',
       async () => {
         const started = performance.now();
         const pids = await Promise.all(
           [0, 1, 2].map(() =>
-            db.transaction(async (tx) => {
-              await tx.execute(sql`select pg_sleep(${HOLD_MS / 1000})`);
-              return backendPid(tx);
-            })
+            db.transaction(
+              async (tx) => {
+                await tx.execute(sql`select pg_sleep(${HOLD_MS / 1000})`);
+                return backendPid(tx);
+              },
+              { mode: 'read' }
+            )
           )
         );
         expect(new Set(pids).size).toBe(3);
         expect(performance.now() - started).toBeLessThan(HOLD_MS * 2.5);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'write transactions that read a row and then write it by id lose no update',
+      async () => {
+        await db.execute(sql`create table pool_counter (id text primary key, n integer not null)`);
+        await db.execute(sql`insert into pool_counter (id, n) values ('c', 0)`);
+        const bump = () =>
+          db.transaction(async (tx) => {
+            const rows = (await tx.execute(
+              sql`select n from pool_counter where id = 'c'`
+            )) as unknown as { n: number }[];
+            await sleep(10);
+            await tx.execute(
+              sql`update pool_counter set n = ${(rows[0]?.n ?? 0) + 1} where id = 'c'`
+            );
+          });
+        await Promise.all(Array.from({ length: 10 }, bump));
+        const rows = (await db.execute(
+          sql`select n from pool_counter where id = 'c'`
+        )) as unknown as { n: number }[];
+        expect(rows[0]?.n).toBe(10);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a read transaction runs while a write transaction is open',
+      async () => {
+        const gate = Promise.withResolvers<void>();
+        const open = db.transaction(async (tx) => {
+          await tx.insert(users).values({ id: 'writing', email: 'w@vroom.test', displayName: 'W' });
+          await gate.promise;
+        });
+        await sleep(50);
+        const seen = await db.transaction(
+          (tx) => tx.select({ id: users.id }).from(users).where(eq(users.id, 'writing')),
+          { mode: 'read' }
+        );
+        expect(seen).toEqual([]);
+        gate.resolve();
+        await open;
       },
       TEST_TIMEOUT_MS
     );
@@ -290,13 +340,16 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       'a full pool queues the next transaction until a connection frees up',
       async () => {
         const gates = [0, 1, 2, 3].map(() => Promise.withResolvers<void>());
-        const held = gates.map((gate) => db.transaction(() => gate.promise));
+        const held = gates.map((gate) => db.transaction(() => gate.promise, { mode: 'read' }));
         await sleep(50);
         let fifthRan = false;
-        const fifth = db.transaction(async (tx) => {
-          fifthRan = true;
-          return backendPid(tx);
-        });
+        const fifth = db.transaction(
+          async (tx) => {
+            fifthRan = true;
+            return backendPid(tx);
+          },
+          { mode: 'read' }
+        );
         await sleep(100);
         expect(fifthRan).toBe(false);
         gates[0]?.resolve();
