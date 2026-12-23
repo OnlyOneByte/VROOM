@@ -218,23 +218,120 @@ export function sampleHeaders(sample: string): string[] {
 
 const DATE_ORDERS: ImportDateFormat[] = ['mdy', 'dmy'];
 
+const DISTANCE_TOKENS: Record<string, DistanceUnit> = {
+  km: DistanceUnit.KILOMETERS,
+  kms: DistanceUnit.KILOMETERS,
+  kilometers: DistanceUnit.KILOMETERS,
+  kilometres: DistanceUnit.KILOMETERS,
+  mi: DistanceUnit.MILES,
+  mile: DistanceUnit.MILES,
+  miles: DistanceUnit.MILES,
+};
+
+const VOLUME_TOKENS: Record<string, VolumeUnit> = {
+  l: VolumeUnit.LITERS,
+  lt: VolumeUnit.LITERS,
+  ltr: VolumeUnit.LITERS,
+  liter: VolumeUnit.LITERS,
+  liters: VolumeUnit.LITERS,
+  litre: VolumeUnit.LITERS,
+  litres: VolumeUnit.LITERS,
+  gal: VolumeUnit.GALLONS_US,
+  gallon: VolumeUnit.GALLONS_US,
+  gallons: VolumeUnit.GALLONS_US,
+  usgal: VolumeUnit.GALLONS_US,
+  galus: VolumeUnit.GALLONS_US,
+  usgallons: VolumeUnit.GALLONS_US,
+  ukgal: VolumeUnit.GALLONS_UK,
+  galuk: VolumeUnit.GALLONS_UK,
+  ukgallons: VolumeUnit.GALLONS_UK,
+  impgal: VolumeUnit.GALLONS_UK,
+  imperialgallons: VolumeUnit.GALLONS_UK,
+};
+
+const UNIT_TOKENS: Partial<Record<NativeField, Record<string, string>>> = {
+  mileage: DISTANCE_TOKENS,
+  volume: VOLUME_TOKENS,
+};
+
+interface FileColumns {
+  columns: Partial<Record<NativeField, string>>;
+  distanceUnit?: DistanceUnit;
+  volumeUnit?: VolumeUnit;
+}
+
+function unitSuffix(field: NativeField, column: string, header: string): string | undefined {
+  const base = normalizeHeader(column);
+  const normalized = normalizeHeader(header);
+  if (!normalized.startsWith(base)) return undefined;
+  const rest = normalized.slice(base.length);
+  return rest === '' || UNIT_TOKENS[field]?.[rest] ? rest : undefined;
+}
+
+function fileHeaderFor(
+  field: NativeField,
+  column: string,
+  headers: string[]
+): { header: string; unit: string } | undefined {
+  const exact = headers.find((h) => h === column);
+  if (exact) return { header: exact, unit: '' };
+  const matches = headers.flatMap((header) => {
+    const unit = unitSuffix(field, column, header);
+    return unit === undefined ? [] : [{ header, unit }];
+  });
+  return matches.find((m) => m.unit === '') ?? matches[0];
+}
+
+function resolveFileColumns(preset: MappingPreset, headers: string[]): FileColumns {
+  const resolved: FileColumns = { columns: { ...preset.columns } };
+  for (const [field, column] of Object.entries(preset.columns) as [NativeField, string][]) {
+    const found = fileHeaderFor(field, column, headers);
+    if (!found) continue;
+    resolved.columns[field] = found.header;
+    if (field === 'mileage' && preset.distanceUnit) {
+      resolved.distanceUnit = DISTANCE_TOKENS[found.unit];
+    }
+    if (field === 'volume' && preset.volumeUnit) resolved.volumeUnit = VOLUME_TOKENS[found.unit];
+  }
+  return resolved;
+}
+
+function fileColumnsOf(preset: MappingPreset, text: string): FileColumns {
+  return resolveFileColumns(preset, sampleHeaders(text.slice(0, IMPORT_DETECT_SAMPLE_LENGTH)));
+}
+
 function presetDefaults(preset: MappingPreset, sample: string): ImportChoices | undefined {
   if (preset.dateParts || !preset.columns.date) return undefined;
+  const file = fileColumnsOf(preset, sample);
+  const dateColumn = file.columns.date ?? preset.columns.date;
   return {
-    dateFormat: inferDateOrder(sample, preset.columns.date) ?? preset.dateFormat,
-    distanceUnit: preset.distanceUnit,
-    volumeUnit: preset.volumeUnit,
+    dateFormat: inferDateOrder(sample, dateColumn) ?? preset.dateFormat,
+    distanceUnit: file.distanceUnit ?? preset.distanceUnit,
+    volumeUnit: file.volumeUnit ?? preset.volumeUnit,
   };
 }
 
-function chosenMapping(preset: MappingPreset, mapping: ColumnMapping): ColumnMapping {
+function chosenDateFormat(
+  preset: MappingPreset,
+  mapping: ColumnMapping,
+  dateColumn: string | undefined,
+  text: string
+): ImportDateFormat {
+  if (preset.dateParts || !dateColumn) return preset.dateFormat;
+  if (DATE_ORDERS.includes(mapping.dateFormat)) return mapping.dateFormat;
+  return inferDateOrder(text, dateColumn) ?? preset.dateFormat;
+}
+
+function chosenMapping(preset: MappingPreset, mapping: ColumnMapping, text: string): ColumnMapping {
   const base = presetToMapping(preset, mapping.targetVehicle);
-  const datePicked = !preset.dateParts && DATE_ORDERS.includes(mapping.dateFormat);
+  const file = fileColumnsOf(preset, text);
   return {
     ...base,
-    dateFormat: datePicked ? mapping.dateFormat : base.dateFormat,
-    distanceUnit: (preset.distanceUnit && mapping.distanceUnit) || base.distanceUnit,
-    volumeUnit: (preset.volumeUnit && mapping.volumeUnit) || base.volumeUnit,
+    columns: file.columns,
+    dateFormat: chosenDateFormat(preset, mapping, file.columns.date, text),
+    distanceUnit:
+      (preset.distanceUnit && mapping.distanceUnit) || file.distanceUnit || base.distanceUnit,
+    volumeUnit: (preset.volumeUnit && mapping.volumeUnit) || file.volumeUnit || base.volumeUnit,
     categoryMap: { ...preset.categoryMap, ...mapping.categoryMap },
   };
 }
@@ -248,7 +345,7 @@ function presetFormat(preset: MappingPreset): ImportFormat {
     detect: (sample) => detectSource(sampleHeaders(sample))?.id === preset.id,
     defaults: (sample) => presetDefaults(preset, sample),
     toNativeCsv: (text, { mapping, targetUnitsFor, timeZone }) =>
-      applyMapping(text, chosenMapping(preset, mapping), targetUnitsFor, timeZone),
+      applyMapping(text, chosenMapping(preset, mapping, text), targetUnitsFor, timeZone),
   };
 }
 
