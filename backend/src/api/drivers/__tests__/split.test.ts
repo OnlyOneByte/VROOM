@@ -207,8 +207,31 @@ describe('split rules and balances', () => {
 
     const full = await run([paid(2000)]);
     expect(Object.fromEntries(full.settled)).toEqual({ [editor]: 2000, [owner]: -2000 });
-    expect([...full.balances.values()].every((b) => b === 0)).toBe(true);
+    expect([full.balances.get(owner), full.balances.get(editor)]).toEqual([0, 0]);
+    expect([...full.balances.values()].filter((b) => b !== 0)).toEqual([]);
     expect(full.transfers).toEqual([]);
     expect(full.paid).toEqual((await run([])).paid);
+  });
+
+  test('a payment in a period with no costs gives both drivers a balance', async () => {
+    const period = { from: Date.parse('2024-05-01'), to: Date.parse('2024-05-31T23:59:59Z') };
+    const payment: SettlementEntry = {
+      id: 'sp-pay-may',
+      fromDriverId: editor,
+      toDriverId: owner,
+      amount: 900,
+      date: new Date('2024-05-10'),
+      note: null,
+      createdAt: new Date('2024-05-10'),
+    };
+    const result = await computeBalances(appContext().asyncDb, CAR, {
+      period,
+      hideFinancials: false,
+      settlements: [payment],
+    });
+    expect(result.total).toBe(0);
+    expect(result.balances.get(editor)).toBe(-900);
+    expect(result.balances.get(owner)).toBe(900);
+    expect(result.transfers).toEqual([{ from: owner, to: editor, amount: 900 }]);
   });
 });

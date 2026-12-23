@@ -183,7 +183,7 @@ function spending(db: AppDb, vehicleId: string, options: BalanceOptions) {
     );
 }
 
-function netBalances(
+export function netBalances(
   owed: Map<string, number>,
   paid: Map<string, number>,
   settled: Map<string, number>

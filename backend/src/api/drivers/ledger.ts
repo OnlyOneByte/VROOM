@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { CONFIG } from '../../config';
-import { boundedDollarsToCents } from '../../utils/money';
+import { expenseDollarsToCents } from '../../utils/money';
 import type { DriverView } from './repository';
 
 const driverId = z.string().min(1).max(64);
@@ -9,9 +8,7 @@ export const settlementSchema = z
   .strictObject({
     fromDriverId: driverId,
     toDriverId: driverId,
-    amount: boundedDollarsToCents('Amount', CONFIG.validation.expense.maxAmount, (n) =>
-      n.gt(0, 'Amount must be greater than 0')
-    ),
+    amount: expenseDollarsToCents((n) => n.gt(0, 'Amount must be greater than 0')),
     date: z.iso.datetime({ offset: true }),
     note: z.string().trim().max(200).optional(),
   })

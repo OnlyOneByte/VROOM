@@ -37,3 +37,31 @@ describe('settled amounts', () => {
     );
   });
 });
+
+describe('settled amounts per driver', () => {
+  const total = (entries: SettlementEntry[], pick: (e: SettlementEntry) => string, id: string) =>
+    entries.filter((e) => pick(e) === id).reduce((n, e) => n + e.amount, 0);
+
+  test('equal everything a driver paid less everything they received', () => {
+    const repeated = fc
+      .tuple(
+        payment,
+        fc.array(fc.integer({ min: 1, max: 5_000_000 }), { minLength: 1, maxLength: 4 })
+      )
+      .map(([first, more]) => [
+        first,
+        ...more.map((amount, i) => ({ ...first, id: `${first.id}-${i}`, amount })),
+      ]);
+    fc.assert(
+      fc.property(fc.array(payment, { maxLength: 10 }), repeated, (others, installments) => {
+        const entries = [...others, ...installments];
+        const settled = settledBy(entries);
+        for (const id of IDS) {
+          const expected =
+            total(entries, (e) => e.fromDriverId, id) - total(entries, (e) => e.toDriverId, id);
+          expect(settled.get(id) ?? 0).toBe(expected);
+        }
+      })
+    );
+  });
+});

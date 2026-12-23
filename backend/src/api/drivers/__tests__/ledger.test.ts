@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { parsedToMinor } from '../../../utils/money';
 import { ledgerView, type SettlementEntry, settledBy, settlementSchema } from '../ledger';
 import type { DriverView } from '../repository';
-import { settle } from '../split';
+import { netBalances, settle } from '../split';
 
 const driver = (id: string, name: string): DriverView => ({
   id,
@@ -20,7 +21,8 @@ function entry(
   to: string,
   amount: number,
   day: string,
-  createdAt = day
+  createdAt = day,
+  note: string | null = null
 ): SettlementEntry {
   return {
     id,
@@ -28,18 +30,13 @@ function entry(
     toDriverId: to,
     amount,
     date: new Date(day),
-    note: null,
+    note,
     createdAt: new Date(createdAt),
   };
 }
 
-function balancesAfter(balances: Map<string, number>, entries: SettlementEntry[]) {
-  const settled = settledBy(entries);
-  const ids = new Set([...balances.keys(), ...settled.keys()]);
-  return new Map(
-    [...ids].map((id) => [id, (balances.get(id) ?? 0) - (settled.get(id) ?? 0)] as const)
-  );
-}
+const after = (balances: Map<string, number>, entries: SettlementEntry[]) =>
+  netBalances(balances, new Map(), settledBy(entries));
 
 const valid = {
   fromDriverId: 'a',
@@ -53,6 +50,30 @@ describe('settlement input', () => {
     const parsed = settlementSchema.parse({ ...valid, note: '  cash  ' });
     expect(parsed.amount).toBe(42_100);
     expect(parsed.note).toBe('cash');
+  });
+
+  test('the note is optional', () => {
+    const parsed = settlementSchema.parse(valid);
+    expect(parsed.note).toBeUndefined();
+    expect(parsed.amount).toBe(42_100);
+  });
+
+  test('accepts a date with a non-UTC offset', () => {
+    const parsed = settlementSchema.parse({ ...valid, date: '2024-03-10T12:00:00+05:30' });
+    expect(new Date(parsed.date).toISOString()).toBe('2024-03-10T06:30:00.000Z');
+  });
+
+  test('a three-decimal amount survives into a three-decimal currency', () => {
+    const parsed = settlementSchema.parse({ ...valid, amount: 1.234 });
+    expect(parsed.amount).toBe(1234);
+    expect(parsedToMinor(parsed.amount, 1000)).toBe(1234);
+    expect(parsedToMinor(settlementSchema.parse(valid).amount, 100)).toBe(4210);
+  });
+
+  test('a fractional amount is refused for a whole-unit currency', () => {
+    const parsed = settlementSchema.parse({ ...valid, amount: 1.5 });
+    expect(() => parsedToMinor(parsed.amount, 1)).toThrow('must be whole numbers');
+    expect(parsedToMinor(settlementSchema.parse({ ...valid, amount: 1500 }).amount, 1)).toBe(1500);
   });
 
   test.each([
@@ -70,7 +91,7 @@ describe('settlement input', () => {
 });
 
 describe('settled amounts', () => {
-  test('a payment counts for the payer and against the payee, in whole cents', () => {
+  test('a payment counts for the payer and against the payee, in whole minor units', () => {
     const settled = settledBy([entry('1', 'a', 'b', 1234, '2024-03-10')]);
     expect(Object.fromEntries(settled)).toEqual({ a: 1234, b: -1234 });
   });
@@ -84,9 +105,9 @@ describe('settled amounts', () => {
     const paid = settle(balances).map((t, i) =>
       entry(String(i), t.from, t.to, t.amount, '2024-03-20')
     );
-    const after = balancesAfter(balances, paid);
-    expect([...after.values()].every((b) => b === 0)).toBe(true);
-    expect(settle(after)).toEqual([]);
+    const settledUp = after(balances, paid);
+    expect(Object.fromEntries(settledUp)).toEqual({ a: 0, b: 0, c: 0 });
+    expect(settle(settledUp)).toEqual([]);
   });
 
   test('a part payment leaves the rest to pay', () => {
@@ -94,43 +115,58 @@ describe('settled amounts', () => {
       ['a', 5000],
       ['b', -5000],
     ]);
-    const after = balancesAfter(balances, [entry('1', 'a', 'b', 2000, '2024-03-20')]);
-    expect(settle(after)).toEqual([{ from: 'a', to: 'b', amount: 3000 }]);
+    const rest = after(balances, [entry('1', 'a', 'b', 2000, '2024-03-20')]);
+    expect(Object.fromEntries(rest)).toEqual({ a: 3000, b: -3000 });
+    expect(settle(rest)).toEqual([{ from: 'a', to: 'b', amount: 3000 }]);
+  });
+
+  test('installments between the same two drivers add up', () => {
+    const balances = new Map([
+      ['a', 2000],
+      ['b', -2000],
+    ]);
+    const rest = after(balances, [
+      entry('1', 'a', 'b', 500, '2024-03-20'),
+      entry('2', 'a', 'b', 750, '2024-03-21'),
+    ]);
+    expect(Object.fromEntries(rest)).toEqual({ a: 750, b: -750 });
+    expect(settle(rest)).toEqual([{ from: 'a', to: 'b', amount: 750 }]);
   });
 
   test('a payment between drivers with no costs gives both a balance', () => {
-    const after = balancesAfter(new Map(), [entry('1', 'c', 'a', 900, '2024-03-20')]);
-    expect(Object.fromEntries(after)).toEqual({ c: -900, a: 900 });
-    expect(settle(after)).toEqual([{ from: 'a', to: 'c', amount: 900 }]);
+    const rest = after(new Map(), [entry('1', 'c', 'a', 900, '2024-03-20')]);
+    expect(Object.fromEntries(rest)).toEqual({ c: -900, a: 900 });
+    expect(settle(rest)).toEqual([{ from: 'a', to: 'c', amount: 900 }]);
   });
 });
 
 describe('ledger view', () => {
   const entries = [
-    entry('p1', 'a', 'b', 1000, '2024-03-05'),
-    entry('p2', 'c', 'a', 250, '2024-03-12', '2024-03-12T08:00:00.000Z'),
-    entry('p3', 'b', 'c', 1999, '2024-03-12', '2024-03-12T09:00:00.000Z'),
-    entry('p5', 'c', 'b', 1, '2024-03-12', '2024-03-12T09:00:00.000Z'),
-    entry('p4', 'b', 'c', 7, '2024-03-12', '2024-03-12T09:00:00.000Z'),
+    entry('z1', 'b', 'c', 300, '2024-03-01', '2024-03-30T12:00:00.000Z'),
+    entry('q9', 'a', 'b', 1000, '2024-03-12', '2024-03-12T08:00:00.000Z'),
+    entry('r2', 'b', 'c', 1999, '2024-03-12', '2024-03-12T09:00:00.000Z', 'fuel run'),
+    entry('q1', 'c', 'a', 250, '2024-03-12', '2024-03-12T10:00:00.000Z'),
+    entry('r3', 'c', 'b', 1, '2024-03-12', '2024-03-12T09:00:00.000Z'),
+    entry('a0', 'b', 'a', 7, '2024-03-20', '2024-03-20T09:00:00.000Z'),
   ];
 
-  test('managers see every payment, newest first, ties broken by recording time then id', () => {
+  test('managers see every payment by payment date, then recording time, then id', () => {
     const view = ledgerView(entries, {
       everyone: true,
       ownDriver: null,
       scale: 100,
       drivers: DRIVERS,
     });
-    expect(view.map((e) => e.id)).toEqual(['p5', 'p4', 'p3', 'p2', 'p1']);
-    expect(view[2]).toEqual({
-      id: 'p3',
+    expect(view.map((e) => e.id)).toEqual(['a0', 'q1', 'r3', 'r2', 'q9', 'z1']);
+    expect(view[3]).toEqual({
+      id: 'r2',
       fromDriverId: 'b',
       fromName: 'Bob',
       toDriverId: 'c',
       toName: 'Cleo',
       amount: 19.99,
       date: '2024-03-12T00:00:00.000Z',
-      note: null,
+      note: 'fuel run',
     });
   });
 
@@ -141,7 +177,7 @@ describe('ledger view', () => {
       scale: 100,
       drivers: DRIVERS,
     });
-    expect(view.map((e) => e.id)).toEqual(['p2', 'p1']);
+    expect(view.map((e) => e.id)).toEqual(['a0', 'q1', 'q9']);
   });
 
   test('a viewer with no driver of their own sees no payments', () => {
@@ -154,14 +190,29 @@ describe('ledger view', () => {
     expect(view).toEqual([]);
   });
 
-  test('amounts use the currency scale', () => {
-    const [yen] = ledgerView([entry('y', 'a', 'b', 1500, '2024-03-05')], {
+  test.each([
+    ['a whole-unit currency', 1, 1500, 1500],
+    ['a two-decimal currency', 100, 1500, 15],
+    ['a three-decimal currency', 1000, 1234, 1.234],
+  ])('amounts use the scale of %s', (_label, scale, minor, shown) => {
+    const [row] = ledgerView([entry('y', 'a', 'b', minor, '2024-03-05')], {
       everyone: true,
       ownDriver: null,
-      scale: 1,
+      scale,
       drivers: DRIVERS,
     });
-    expect(yen?.amount).toBe(1500);
+    expect(row?.amount).toBe(shown);
+  });
+
+  test('a recorded three-decimal payment lists in the same major amount', () => {
+    const minor = parsedToMinor(settlementSchema.parse({ ...valid, amount: 1.234 }).amount, 1000);
+    const [row] = ledgerView([entry('k', 'a', 'b', minor, '2024-03-05')], {
+      everyone: true,
+      ownDriver: null,
+      scale: 1000,
+      drivers: DRIVERS,
+    });
+    expect(row?.amount).toBe(1.234);
   });
 
   test('a driver missing from the list shows a generic name', () => {
