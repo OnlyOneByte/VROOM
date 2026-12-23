@@ -343,7 +343,7 @@
 		const changes = {
 			odometer: Number(odometer),
 			recordedAt: dateOnlyToISO(date),
-			note: note || undefined,
+			note: note || (seen.note == null ? undefined : ''),
 			...(cleared ? queuedDriver : queuedExtras),
 			...((driverId !== entryDriverId || 'driverId' in queuedExtras) && { driverId }),
 			...(pointEdited &&

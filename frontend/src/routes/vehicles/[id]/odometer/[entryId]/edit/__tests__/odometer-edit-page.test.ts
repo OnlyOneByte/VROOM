@@ -391,6 +391,30 @@ describe('edit odometer reading saved on this device', () => {
 		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
 	});
 
+	test('offline, an emptied note is queued as an empty string', async () => {
+		await openOffline();
+		await fireEvent.input(noteInput(), { target: { value: '' } });
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalledWith(
+			'u1',
+			expect.objectContaining({ kind: 'update', note: '' })
+		);
+	});
+
+	test('offline, a queued cleared note stays cleared on a second edit', async () => {
+		loadQueuedChanges.mockResolvedValue([queuedEdit({ note: '' })]);
+		await openOffline();
+
+		expect(noteInput().value).toBe('');
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalledWith(
+			'u1',
+			expect.objectContaining({ kind: 'update', note: '' })
+		);
+	});
+
 	test('offline, a delete is queued with the reading it removes and what it showed', async () => {
 		await openOffline();
 		await confirmDelete();
@@ -917,10 +941,31 @@ describe('edit odometer reading save', () => {
 		expect(update).toHaveBeenCalledWith('o1', {
 			odometer: 45500,
 			recordedAt: new Date(2026, 2, 16, 12, 0, 0).toISOString(),
-			note: undefined,
+			note: '',
 			expectedUpdatedAt: '2026-03-15T12:00:00.000Z'
 		});
 		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('an emptied note is sent as an empty string so the server clears it', async () => {
+		mount();
+		await settle();
+
+		await fireEvent.input(noteInput(), { target: { value: '' } });
+		await save();
+
+		expect(update).toHaveBeenCalledWith('o1', expect.objectContaining({ note: '' }));
+	});
+
+	test('a note that was empty and stays empty is left out of the update', async () => {
+		getEntry.mockResolvedValue(entry({ note: undefined }));
+		mount();
+		await settle();
+
+		await save();
+
+		expect(update).toHaveBeenCalledTimes(1);
+		expect(update.mock.calls[0]?.[1]?.note).toBeUndefined();
 	});
 
 	test('returns to the returnTo target after saving', async () => {
