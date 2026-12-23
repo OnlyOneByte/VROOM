@@ -24,7 +24,7 @@ When a test fails and the failure has no cause in the change being tested, **the
 
 | Suite | How to quarantine | Where it still runs |
 |---|---|---|
-| Playwright (`frontend/e2e/`) | Add `@quarantine` to the test's title (or `{ tag: '@quarantine' }`), and the `flaky` issue number to its body | The **Quarantined E2E** jobs, which aren't required checks: `(dev)` for most tests, `(preview)` for the preview-only ones. They start only while a test file carries the tag. The required E2E shards and the preview run in Frontend checks use `--grep-invert @quarantine` |
+| Playwright (`frontend/e2e/`) | Add `@quarantine` to the test's title (or `{ tag: '@quarantine' }`), and the `flaky` issue number to its body | The **Quarantined E2E** jobs, which aren't required checks: `(dev)` for most tests, `(preview)` for the preview-only ones. They start only while Playwright selects a test with the tag (`--list --grep @quarantine`). The required E2E shards and the preview run in Frontend checks use `--grep-invert @quarantine` |
 | Vitest (`frontend/src`) and `bun test` (`backend/`) | `test.skip`, with the `flaky` issue number in the test name | Nowhere until it's fixed, so fix these first |
 | A backend file that flakes only in **Backend Tests (Postgres)** | Remove the file from `backend/src/test-helpers/postgres-suites.txt`, and put the file and the `flaky` issue number in the PR | The required SQLite **Backend Tests**. Add it back to the list in the PR that fixes it |
 

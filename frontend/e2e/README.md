@@ -50,10 +50,10 @@ The jobs are in `.github/workflows/ci-cd.yml`:
 - **`frontend-e2e-quarantine`** (`Quarantined E2E (dev)` and `(preview)`) runs only the tests
   tagged `@quarantine`, each on the target the required jobs would run it on: the dev leg runs the
   tagged tests outside `PREVIEW_ONLY_E2E`, and the preview leg runs the tagged tests inside it
-  (`--grep "^(?=.*@quarantine)(?=.*(?:$PREVIEW_ONLY_E2E))"`). It starts only when a test file
-  (`*.spec.*` or `*.test.*` under `e2e/`) has `@quarantine` inside a string, a title or a `tag:`,
-  so this README mentioning the tag does not start it. It is not required; see
-  `docs/conventions/Flaky-Tests.md`.
+  (`--grep "^(?=[\s\S]*@quarantine)(?=[\s\S]*(?:$PREVIEW_ONLY_E2E))"`, so a multiline title
+  still matches). It starts only when Playwright selects a tagged test
+  (`npx playwright test --list --grep @quarantine`), so this README, or the string in a test's
+  body, does not start it. It is not required; see `docs/conventions/Flaky-Tests.md`.
 - **`frontend-test`** (`Frontend Tests`, the required check) runs no E2E tests. It passes when
   `frontend-checks`, the unit-test shards, `frontend-e2e` and `accessibility` passed (E2E may be
   skipped on a backend-only change), and it merges the unit-test coverage shards.
