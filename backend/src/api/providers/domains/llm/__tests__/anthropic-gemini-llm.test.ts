@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ALLOW_PRIVATE } from '../../../../../utils/outbound-url';
-import type { ModelProviderSettings } from '../../model/model-registry';
+import type { ModelProviderSettings } from '../../model/model-descriptor';
 import { AnthropicLlmProvider } from '../anthropic';
 import { GeminiLlmProvider } from '../gemini';
 import type { ChatMessage, ToolDefinition } from '../llm-provider';
