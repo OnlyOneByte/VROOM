@@ -4,6 +4,7 @@ export default defineConfig({
 	testDir: '.',
 	fullyParallel: true,
 	forbidOnly: !!process.env['CI'],
+	grepInvert: /@quarantine/,
 	retries: 0,
 	workers: 2,
 	reporter: [['list'], ['html', { open: 'never', outputFolder: '../playwright-report' }]],

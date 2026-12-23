@@ -41,18 +41,25 @@ The jobs are in `.github/workflows/ci-cd.yml`:
   security headers:
 
   ```bash
-  E2E_TARGET=preview npx playwright test --project=chromium --grep-invert @quarantine \
-    --grep "PWA surface|Opening the app offline|With the service worker and no network at all|Security headers"
+  E2E_TARGET=preview npx playwright test --project=chromium --grep "$PREVIEW_ONLY_E2E" --grep-invert @quarantine
   ```
 
-- **`frontend-e2e-quarantine`** (`Quarantined E2E`) runs only the tests tagged `@quarantine`, when
-  there are any. It is not required; see `docs/conventions/Flaky-Tests.md`.
+  `PREVIEW_ONLY_E2E` is set once at the top of the workflow:
+  `PWA surface|Opening the app offline|With the service worker and no network at all|Security headers`.
+
+- **`frontend-e2e-quarantine`** (`Quarantined E2E (dev)` and `(preview)`) runs only the tests
+  tagged `@quarantine`, each on the target the required jobs would run it on: the dev leg runs the
+  tagged tests outside `PREVIEW_ONLY_E2E`, and the preview leg runs the tagged tests inside it
+  (`--grep "^(?=[\s\S]*@quarantine)(?=[\s\S]*(?:$PREVIEW_ONLY_E2E))"`, so a multiline title
+  still matches). It starts only when a test file in `e2e/` mentions the tag
+  (`grep -rqsl --include='*.ts' '@quarantine' frontend/e2e`), so this README does not start it. It
+  is not required; see `docs/conventions/Flaky-Tests.md`.
 - **`frontend-test`** (`Frontend Tests`, the required check) runs no E2E tests. It passes when
   `frontend-checks`, the unit-test shards, `frontend-e2e` and `accessibility` passed (E2E may be
   skipped on a backend-only change), and it merges the unit-test coverage shards.
 
 Each E2E job lists the tests that passed only on retry, and uploads `playwright-report/` as an
-artifact (`playwright-report-1`, `-2`, `-preview` or `-quarantine`) with the axe violation JSON
+artifact (`playwright-report-1`, `-2`, `-preview`, `-quarantine-dev` or `-quarantine-preview`) with the axe violation JSON
 attached. Only Chromium runs in CI. The five-project matrix at `workers: 1` costs roughly five
 times as much, for regressions that are rarely engine-specific, so the other engines and the
 mobile viewports are a local, pre-release check.
@@ -82,7 +89,7 @@ that need them skip with that reason on the dev target and run on the preview ta
 `pwa.spec.ts` (the manifest and its install screenshots, service worker registration,
 precaching, and the two new-version prompts), the three in `offline.spec.ts`'s _Opening the
 app offline_, and the two in `offline-changes.spec.ts`'s _With the service worker and no network
-at all_. A new preview-only `describe` must be added to that `--grep` too, or CI never runs it. Run the preview target when you change `vite.config.ts`, the service
+at all_. A new preview-only `describe` must be added to `PREVIEW_ONLY_E2E` in the workflow too, or CI never runs it. Run the preview target when you change `vite.config.ts`, the service
 worker, or the manifest.
 
 Turning on `devOptions` would make those pass against a dev service worker, which is a
@@ -241,11 +248,30 @@ binary. The `Accessibility (axe)` CI job starts both servers the same way, runs
 `npm run test:a11y` and uploads the report as `accessibility`. `Frontend Tests` waits on it
 and fails when it fails, so a serious or critical violation blocks the merge.
 
-## The real-backend smoke suite (`e2e-a11y/smoke.spec.ts`)
+## The real-backend smoke suite (`e2e-a11y/smoke*.spec.ts`)
 
 Everything under `e2e/` answers the API from `support/mock-api.ts`. So a backend change the mock
-does not copy, such as a renamed field or a different envelope, stays green there. The smoke suite
-runs a few critical flows against the same real backend and demo garage as the axe suite:
+does not copy, such as a renamed field or a different envelope, stays green there, and no write
+there ever reaches a server. The smoke suite runs the critical flows against the real backend the
+axe suite uses.
+
+`smoke-writes.spec.ts` signs each test in as its own new account, so the tests can write and
+can't see each other's data. The `account` fixture (`writable-account.ts`) inserts a user with
+the built-in Member role and a session straight into the backend's SQLite file, the way
+`scripts/web-vitals-seed.mjs` does for the Web Vitals job, sets the session cookie, and gives the
+test a separate request context (`account.server`) that reads the server's own answer. Every
+check reads the result back from the server, not from the page:
+
+- an expense entered in the form is saved with its car, category and amount, and an edit to its
+  amount and description is saved too;
+- an edit made offline (API requests aborted, `offline` dispatched) shows as Unsynced while the
+  server still has the old amount and `updatedAt`, and reaches the server once back online;
+- a backup downloaded from `/sync/backups/download`, restored from Settings › Storage with
+  Replace everything, brings back the expense deleted since and drops the one added since;
+- the insurance form creates a policy the server keeps, on the chosen car, with its first term's
+  policy number and total cost.
+
+`smoke.spec.ts` covers the read-only demo garage:
 
 - signed out, a protected page sends you to `/auth`;
 - See a demo garage opens the dashboard with the demo banner;
@@ -259,10 +285,23 @@ runs a few critical flows against the same real backend and demo garage as the a
   expense unchanged;
 - Leave the demo signs out.
 
-The demo garage is read-only, so the suite cannot cover a write that succeeds. It lives in
-`e2e-a11y/` because that config's `testDir` is `.` and the `Accessibility (axe)` job is the only
-one with a real backend. `npm run test:a11y` runs it with the axe scans, under the same
-prerequisites, and `npm run test:a11y -- smoke.spec.ts` runs it alone.
+Both files live in `e2e-a11y/` because that config's `testDir` is `.` and the
+`Accessibility (axe)` job is the only one with a real backend. They need its prerequisites, and
+the writes also need the backend's SQLite file: `A11Y_DATABASE` names it, and otherwise
+`DATABASE_URL` (CI's `./data/a11y.db`) is resolved against `backend/`. `npm run test:a11y` runs
+them with the axe scans, and `npm run test:a11y -- smoke` runs only the smoke files.
+
+**Runtime target.** The ten smoke tests together add at most 3 minutes to the
+`Accessibility (axe)` job at its 2 workers, and each write test finishes inside 60 seconds. The
+60 seconds is the write tests' Playwright timeout (`WRITE_BUDGET_MS`), so a write flow that grows
+past it fails instead of slowly eating the job's 20-minute limit. The HTML report the job uploads
+as `accessibility` lists each test's duration.
+
+**Flakes.** The suite runs with `retries: 0`, like the axe scans, and the rules in
+`docs/conventions/Flaky-Tests.md` apply unchanged: fix it the same day or quarantine it. The
+config's `grepInvert: /@quarantine/` takes a test tagged `@quarantine`, with its `flaky` issue
+number in the body, out of the required job. No quarantine job runs `e2e-a11y/` yet, so a
+quarantined smoke test runs nowhere until it is fixed, as the table there says for Vitest.
 
 ## Conventions
 
@@ -277,14 +316,19 @@ prerequisites, and `npm run test:a11y -- smoke.spec.ts` runs it alone.
 - Fixtures are BACKEND-shaped (`expenseAmount`, not `amount`) because `fromBackendExpense` renames
   fields on the way in. Unit values must be real `UnitPreferences` members (`gallons_us`, not
   `gallons`), or the label helpers throw.
-- Fixtures are typed with the app's own response types (`satisfies Vehicle`,
-  `BackendExpenseResponse[]` and so on), and `mockApi`'s `vehicles` and `expenses` options take
-  `Vehicle[]` and `BackendExpenseResponse[]`. So a fixture that drifts from the app's shape fails
-  `npx tsc -p tsconfig.e2e.json`, not a test 90 seconds later. `vehicleType` is the fuel
-  (`gas`, `electric`, `hybrid`); the body style is `vehicleKind`. Where the mock deliberately
-  leaves out a field the type requires, it says so with `Omit<…>`, never with `unknown`.
+- Every payload in `support/mock-api.ts` carries `satisfies` with the type the app reads it as:
+  the named fixtures (`satisfies Vehicle`, `satisfies ExpenseSummary` and so on), the inline
+  answers (`[] satisfies Trip[]`, `satisfies TriggerResult`), and the write replies, which spread
+  the request body over a complete fixture (`CREATED_EXPENSE`, `CREATED_VEHICLE`). Where the app
+  types an answer only on its service method, `Answer<typeof authApi.getProviders>` takes it from
+  there. `mockApi`'s `vehicles` and
+  `expenses` options take `Vehicle[]` and `BackendExpenseResponse[]`. So a fixture that drifts from
+  the app's shape fails `npx tsc -p tsconfig.e2e.json` (the "Type check the E2E harness" step of
+  Frontend checks), not a test 90 seconds later. Fill in every field the type requires with what
+  the backend really sends; the one `Omit` left is `SETTINGS`' `id`, which the backend never sends.
+  `vehicleType` is the fuel (`gas`, `electric`, `hybrid`); the body style is `vehicleKind`.
   `support/mock-api.type-guard.ts` holds `@ts-expect-error` cases that fail the type-check if the
-  options are loosened again.
+  options are loosened again. A new route in `mockApi` gets a `satisfies` too.
 - Semantic selectors (`getByRole`, `getByLabel`, `getByText`), not CSS. The bits-ui `Select.Trigger`
   exposes role **combobox** (the `aria-haspopup` button), and a combobox takes its name from a
   `<label for>` or `aria-label`, never from its content, so query it as `getByRole('combobox', { name })`.
