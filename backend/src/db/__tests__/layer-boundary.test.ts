@@ -1,4 +1,4 @@
-import { expect } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { ratchet } from '../../test-helpers/debt-ratchet';
@@ -6,12 +6,17 @@ import { ratchet } from '../../test-helpers/debt-ratchet';
 const BACKEND_ROOT = join(import.meta.dir, '../../..');
 const DB_DIR = 'src/db';
 const HIGHER_LAYERS = ['src/api/', 'src/permissions/'];
-const LAZY_IMPORT_FREE = ['src/api/sync/backup.ts', 'src/api/sync/backup-orchestrator.ts'];
+const STORAGE_REGISTRY = 'src/api/providers/domains/storage/registry.ts';
+const LAZY_IMPORT_FREE = [
+  'src/api/sync/backup.ts',
+  'src/api/sync/backup-orchestrator.ts',
+  STORAGE_REGISTRY,
+];
+const PRODUCTION_ROOT = 'src';
+const SKIPPED_DIRS = ['__tests__', 'test-helpers'];
+const NEW_PROXY = /\bnew\s+Proxy\b/;
 
 const DB_LAYER_DEBT = [
-  'src/db/boot.ts -> src/api/auth/session-id',
-  'src/db/boot.ts -> src/api/signup/store',
-  'src/db/boot.ts -> src/permissions/grants',
   'src/db/postgres-move-smoke.ts -> src/api/auth/routes',
   'src/db/postgres-move-smoke.ts -> src/api/auth/session-id',
   'src/db/seed.ts -> src/api/drivers/repository',
@@ -20,6 +25,8 @@ const DB_LAYER_DEBT = [
   'src/db/seed.ts -> src/permissions/grants',
 ];
 
+const LAZY_PROXY_DEBT = [STORAGE_REGISTRY];
+
 const transpiler = new Bun.Transpiler({ loader: 'ts', trimUnusedImports: true });
 
 function sourcesUnder(dir: string): string[] {
@@ -27,7 +34,7 @@ function sourcesUnder(dir: string): string[] {
   for (const entry of readdirSync(join(BACKEND_ROOT, dir))) {
     const path = posix.join(dir, entry);
     if (statSync(join(BACKEND_ROOT, path)).isDirectory()) {
-      if (entry !== '__tests__') out.push(...sourcesUnder(path));
+      if (!SKIPPED_DIRS.includes(entry)) out.push(...sourcesUnder(path));
     } else if (entry.endsWith('.ts') && !entry.endsWith('.d.ts')) {
       out.push(path);
     }
@@ -58,6 +65,10 @@ function lazyImports(files: Map<string, string>): string[] {
   );
 }
 
+function proxies(files: Map<string, string>): string[] {
+  return [...files].filter(([, code]) => NEW_PROXY.test(code)).map(([path]) => path);
+}
+
 function live(paths: string[]): Map<string, string> {
   return new Map(paths.map((path) => [path, readFileSync(join(BACKEND_ROOT, path), 'utf-8')]));
 }
@@ -80,7 +91,8 @@ ratchet({
         ])
       )
     ).toEqual(['src/db/x.ts -> src/api/a/b', 'src/db/x.ts -> src/permissions/grants']);
-    expect(sourcesUnder(DB_DIR)).toContain('src/db/boot.ts');
+    expect(sourcesUnder(DB_DIR)).toContain('src/db/connection.ts');
+    expect(sourcesUnder(DB_DIR).some((path) => path.includes('__tests__'))).toBe(false);
   },
 });
 
@@ -102,4 +114,39 @@ ratchet({
       )
     ).toEqual(['src/api/sync/x.ts -> import(src/db/schema)']);
   },
+});
+
+ratchet({
+  name: 'no Proxy defers opening the database in production code',
+  tolerated: LAZY_PROXY_DEBT,
+  guidance:
+    'A Proxy that forwards to a lazily built object hides when the database opens. Export the ' +
+    'getter and call it where the object is used. These production files build a Proxy:',
+  scan: () => proxies(live(sourcesUnder(PRODUCTION_ROOT))),
+  probe: () => {
+    expect(
+      proxies(
+        new Map([
+          [
+            'src/api/x.ts',
+            'export const r: R = new Proxy({} as R, { get: (_t, p) => Reflect.get(getR(), p) });',
+          ],
+          ['src/api/y.ts', 'export const r = () => getR();'],
+        ])
+      )
+    ).toEqual(['src/api/x.ts']);
+    expect(sourcesUnder(PRODUCTION_ROOT)).toContain(STORAGE_REGISTRY);
+    expect(sourcesUnder(PRODUCTION_ROOT)).not.toContain('src/test-helpers/http-client.ts');
+  },
+});
+
+describe('the server entrypoint', () => {
+  const index = readFileSync(join(BACKEND_ROOT, 'src/index.ts'), 'utf-8');
+
+  test('finishes the app setup in src/boot.ts only after the migrations succeed', () => {
+    expect(importsOf('src/index.ts', index).map(({ target }) => target)).toEqual(
+      expect.arrayContaining(['src/boot', 'src/db/boot'])
+    );
+    expect(index).toContain('await finishSetup(await runMigrations());');
+  });
 });

@@ -1,13 +1,14 @@
 #!/usr/bin/env bun
 
-import { checkDatabaseHealth, runMigrations } from './boot.js';
+import { bootDatabase } from '../boot';
+import { checkDatabaseHealth } from './boot.js';
 import { seedDatabase } from './seed.js';
 
 async function initializeDatabase() {
   try {
     console.log('🚀 Initializing VROOM database...');
 
-    await runMigrations();
+    await bootDatabase();
 
     const isHealthy = await checkDatabaseHealth();
     if (!isHealthy) {

@@ -4,8 +4,8 @@ import { parse } from 'csv-parse/sync';
 import { resolveNewUser } from '../api/auth/routes';
 import { storedSessionId } from '../api/auth/session-id';
 import { appContext } from '../app-context';
+import { bootDatabase } from '../boot';
 import { readZipEntries } from '../utils/zip';
-import { runMigrations } from './boot';
 
 export const MOVE_ORIGIN = 'http://127.0.0.1:4173';
 const DAY_SECONDS = 86_400;
@@ -105,7 +105,7 @@ if (import.meta.main) {
   };
   if (command === 'session-sqlite') console.log(sqliteSession(need(0)));
   else if (command === 'session-postgres') {
-    await runMigrations();
+    await bootDatabase();
     console.log(await signUpSession());
     process.exit(0);
   } else if (command === 'export') await exportBackup(need(0), need(1), need(2));

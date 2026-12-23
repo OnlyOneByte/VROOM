@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { storedSessionId } from '../../api/auth/session-id';
 import { appContext } from '../../app-context';
+import { bootDatabase } from '../../boot';
 import { createTestApp } from '../../test-helpers/http-client';
 import { runMigrations } from '../boot';
 import { foldUserEmailCase } from '../connection';
@@ -138,7 +139,7 @@ describe('startup email case fold', () => {
     }
   });
 
-  test('runMigrations upgrades a session stored the old way, and that sign-in keeps working', async () => {
+  test('bootDatabase upgrades a session stored the old way, and that sign-in keeps working', async () => {
     const ctx = await createTestApp();
     const before = 'pre-upgrade-boot-session-00000000000001';
     try {
@@ -147,7 +148,7 @@ describe('startup email case fold', () => {
         ctx.user.id,
         Math.floor(Date.now() / 1000) + 86_400,
       ]);
-      await runMigrations();
+      await bootDatabase();
       const ids = (
         ctx.sqlite.query('SELECT id FROM sessions WHERE user_id = ?').all(ctx.user.id) as {
           id: string;

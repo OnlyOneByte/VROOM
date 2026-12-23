@@ -1,10 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
-import { hashStoredSessionIds } from '../api/auth/session-id';
-import { awaitsListedAdmin, ensureServerAdmin } from '../api/signup/store';
 import { appContext, createPostgresAppContext, useAppContext } from '../app-context';
 import { CONFIG } from '../config';
-import { syncBuiltInRoles } from '../permissions/grants';
 import { extractErrorMessage } from '../utils/error-handling';
 import { logger } from '../utils/logger';
 import { openAsyncPostgres, type PgConnection } from './async-postgres';
@@ -25,29 +22,7 @@ import { ACTIVE_DIALECT } from './dialect/active';
 import { DATABASES, type DialectName } from './dialect/registry';
 import type { AppDb } from './handle';
 
-export interface SetupOptions {
-  chooseFirstAdmin?: boolean;
-}
-
-async function finishSetup(asyncDb: AppDb, setup: SetupOptions): Promise<void> {
-  const rehashed = await hashStoredSessionIds(asyncDb);
-  if (rehashed > 0) logger.info(`Secured ${rehashed} stored sign-in session(s)`);
-  await syncBuiltInRoles(asyncDb);
-  if (setup.chooseFirstAdmin === false) return;
-  const admin = await asyncDb.transaction((tx) => ensureServerAdmin(tx));
-  if (admin) logger.info('Made the oldest eligible account the server admin', { userId: admin });
-  else if (await asyncDb.transaction((tx) => awaitsListedAdmin(tx))) {
-    logger.warn(
-      'This server has no admin yet: a listed ADMIN_EMAILS account becomes admin when it signs in, and private network targets stay off until then'
-    );
-  }
-}
-
-export async function startPostgres(
-  start: PostgresStart,
-  where: string,
-  setup: SetupOptions = {}
-): Promise<void> {
+export async function startPostgres(start: PostgresStart, where: string): Promise<AppDb> {
   let connection: PgConnection | PgConnection[];
   try {
     await start.migrate();
@@ -62,26 +37,22 @@ export async function startPostgres(
   await refreshPlannerStats(context.asyncDb).catch((error: unknown) => {
     logger.warn('Could not refresh database statistics after the migrations', { error });
   });
-  await finishSetup(context.asyncDb, setup);
+  return context.asyncDb;
 }
 
 interface DatabaseStartup<Target extends DatabaseTarget> {
-  start(
-    target: Target,
-    postgres: (url: string) => PostgresStart,
-    setup: SetupOptions
-  ): Promise<void>;
+  start(target: Target, postgres: (url: string) => PostgresStart): Promise<AppDb>;
   healthy(): Promise<boolean>;
 }
 
 const STARTUP: { [Name in DialectName]: DatabaseStartup<Extract<DatabaseTarget, { kind: Name }>> } =
   {
     sqlite: {
-      async start(_target, _postgres, setup) {
+      async start() {
         const db = getDb();
         migrate(db, { migrationsFolder: './drizzle' });
         foldUserEmailCase(db);
-        await finishSetup(openAsyncDatabase(db.$client).db, setup);
+        return openAsyncDatabase(db.$client).db;
       },
       async healthy() {
         const result = upkeep('health') as { health: number } | null;
@@ -89,8 +60,7 @@ const STARTUP: { [Name in DialectName]: DatabaseStartup<Extract<DatabaseTarget, 
       },
     },
     pg: {
-      start: (target, postgres, setup) =>
-        startPostgres(postgres(target.url), describeDatabase(target), setup),
+      start: (target, postgres) => startPostgres(postgres(target.url), describeDatabase(target)),
       async healthy() {
         const rows = await rawAll<{ health: number }>(
           appContext().asyncDb,
@@ -102,14 +72,17 @@ const STARTUP: { [Name in DialectName]: DatabaseStartup<Extract<DatabaseTarget, 
   };
 
 export async function runMigrations(
-  postgres: (url: string) => PostgresStart = bunSqlStart,
-  setup: SetupOptions = {}
-): Promise<void> {
+  postgres: (url: string) => PostgresStart = bunSqlStart
+): Promise<AppDb> {
   try {
     logger.info('Running database migrations...');
     const target = databaseTarget(CONFIG.database.url);
-    await (STARTUP[target.kind] as DatabaseStartup<DatabaseTarget>).start(target, postgres, setup);
+    const asyncDb = await (STARTUP[target.kind] as DatabaseStartup<DatabaseTarget>).start(
+      target,
+      postgres
+    );
     logger.info('Database migrations completed successfully');
+    return asyncDb;
   } catch (error) {
     const message = extractErrorMessage(error);
     const cause = error instanceof Error && 'cause' in error ? error.cause : undefined;
