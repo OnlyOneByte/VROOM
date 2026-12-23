@@ -32,7 +32,15 @@ const CADENCES = [
 	}
 ] as const;
 
-function financedCamry(frequency: string, paymentAmount: number, interestMethod?: string) {
+const DAY_MS = 86_400_000;
+const OVERDUE_START_DAYS_AGO = 59;
+
+function financedCamry(
+	frequency: string,
+	paymentAmount: number,
+	interestMethod?: string,
+	overrides: { startDate?: string; computedBalance?: number } = {}
+) {
 	return {
 		...VEHICLE_CAMRY,
 		financing: {
@@ -41,10 +49,10 @@ function financedCamry(frequency: string, paymentAmount: number, interestMethod?
 			financingType: 'loan',
 			provider: 'Example Credit Union',
 			originalAmount: 25_000,
-			computedBalance: 25_000,
+			computedBalance: overrides.computedBalance ?? 25_000,
 			apr: 6,
 			termMonths: 60,
-			startDate: '2026-01-05T12:00:00.000Z',
+			startDate: overrides.startDate ?? '2026-01-05T12:00:00.000Z',
 			paymentAmount,
 			paymentFrequency: frequency,
 			...(interestMethod ? { interestMethod } : {}),
@@ -154,6 +162,43 @@ for (const theme of ['light', 'dark'] as const) {
 					expect(overflow).toBeLessThanOrEqual(0);
 				});
 			}
+
+			test('a weekly loan that cannot reach payoff in the projection shows no payoff date', async ({
+				page
+			}, testInfo) => {
+				await seed(page, financedCamry('weekly', 50));
+				await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
+				const sentence = page.getByTestId('loan-sentence');
+				await expect(sentence).toHaveText(/At \$50\.00 a week there's no projected payoff\.$/);
+				await expect(sentence).not.toHaveText(/paid off/);
+				await capture(page, testInfo, `weekly-hero-no-projected-payoff-capped-${label}`);
+			});
+
+			test('an overdue weekly loan whose payoff date has passed shows no payoff date', async ({
+				page
+			}, testInfo) => {
+				const startDate = new Date(Date.now() - OVERDUE_START_DAYS_AGO * DAY_MS);
+				startDate.setUTCHours(0, 0, 0, 0);
+				await seed(
+					page,
+					financedCamry('weekly', 120, undefined, {
+						startDate: startDate.toISOString(),
+						computedBalance: 100
+					})
+				);
+				await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
+				const sentence = page.getByTestId('loan-sentence');
+				await expect(sentence).toHaveText(/At \$120\.00 a week there's no projected payoff\.$/);
+				await capture(page, testInfo, `weekly-hero-no-projected-payoff-overdue-${label}`);
+
+				const next = page.getByRole('region', { name: 'Next payment' });
+				await next.getByRole('button', { name: 'Payment planner' }).click();
+				const dialog = page.getByRole('dialog', { name: 'Payment planner' });
+				await dialog.getByLabel(/^Weekly payment/).fill('150');
+				await expect(dialog.getByText('Payoff date')).toBeVisible();
+				await expect(dialog.getByText('No projected payoff')).toBeVisible();
+				await capture(page, testInfo, `weekly-planner-no-projected-payoff-${label}`);
+			});
 
 			test('a daily-interest weekly loan explains why it gets no planner', async ({
 				page

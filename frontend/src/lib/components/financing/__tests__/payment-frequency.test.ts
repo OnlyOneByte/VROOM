@@ -160,6 +160,30 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 		expect(error?.textContent?.trim()).toBe(`Minimum payment is $${cadence.minimum}`);
 	});
 
+	test('the dialog flags a payment one cent below the minimum and not the minimum itself', async () => {
+		mountDialog(cadenceLoan(cadence.frequency, 300));
+		const input = (await screen.findByLabelText(
+			`${cadence.label} payment ($)`
+		)) as HTMLInputElement;
+		const oneCentBelow = (Math.round(cadence.minimum * 100) - 1) / 100;
+		await fireEvent.input(input, { target: { value: oneCentBelow.toFixed(2) } });
+		await waitFor(() =>
+			expect(screen.getByRole('alert').textContent?.trim()).toBe(
+				`Minimum payment is $${cadence.minimum}`
+			)
+		);
+		expect(input.getAttribute('aria-invalid')).toBe('true');
+		expect(saveButton().disabled).toBe(true);
+
+		await fireEvent.input(input, { target: { value: cadence.minimum.toFixed(2) } });
+		await waitFor(() =>
+			expect(screen.getByText('This is the minimum payment. No extra savings.')).toBeTruthy()
+		);
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(input.getAttribute('aria-invalid')).toBeNull();
+		expect(saveButton().disabled).toBe(false);
+	});
+
 	test('the next payment card offers the planner and shows the minimum', async () => {
 		const onChangePayment = vi.fn();
 		render(NextPaymentCard, {

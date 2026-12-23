@@ -202,12 +202,13 @@
 
 			{#if plannerState.state === 'normal' || plannerState.state === 'with-delta'}
 				{@const impact = plannerState.primaryImpact}
+				{@const payoffDate = plannerState.payoffDate}
 				{@const delta = plannerState.state === 'with-delta' ? plannerState.secondaryDelta : null}
 				<div class="grid grid-cols-3 gap-3">
 					<div class="rounded-lg border bg-card p-3 text-center">
 						<Calendar class="mx-auto mb-1 h-4 w-4 text-chart-1" />
 						<p class="text-sm font-semibold text-foreground">
-							{formatDate(impact.newPayoffDate)}
+							{payoffDate ? formatDate(payoffDate) : 'No projected payoff'}
 						</p>
 						<p class="text-xs text-muted-foreground">Payoff date</p>
 					</div>

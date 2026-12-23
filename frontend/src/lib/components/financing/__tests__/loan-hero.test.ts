@@ -78,6 +78,19 @@ describe('LoanHero', () => {
 		}
 	);
 
+	test.each(['weekly', 'bi-weekly'] as const)(
+		'a %s loan without a projected payoff says so instead of giving a date',
+		paymentFrequency => {
+			const financing = makeLoan({ paymentFrequency });
+			render(LoanHero, { financing, payments: [], paymentsLoaded: true, payoffDate: null });
+
+			expect(screen.getByTestId('loan-sentence')).toHaveTextContent(
+				/^0 payments made on a 60-month loan\. At \$400\.00 (a week|every two weeks) there's no projected payoff\.$/
+			);
+			expect(screen.getByTestId('loan-sentence')).not.toHaveTextContent(/paid off/);
+		}
+	);
+
 	test('an extra or larger payment still counts as a payment made', () => {
 		mount();
 

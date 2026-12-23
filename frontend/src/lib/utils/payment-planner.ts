@@ -4,9 +4,10 @@ import {
 	type ExtraPaymentImpact,
 	type NextPaymentBasis,
 	modelledMinimumPayment,
-	planningAvailability
+	planningAvailability,
+	projectedPayoffDate
 } from '#lib/utils/financing-calculations.ts';
-import { formatCurrency, minorUnitScale } from '#lib/utils/formatters.ts';
+import { formatCurrency, minorUnitScale, toMinor } from '#lib/utils/formatters.ts';
 
 const TWO_DECIMAL_SCALE = 100;
 
@@ -48,6 +49,14 @@ function tolerance(currency: string | undefined): number {
 	return 1 / Math.max(TWO_DECIMAL_SCALE, minorUnitScale(currency));
 }
 
+function belowMinimum(amount: number, minimumPayment: number, currency: string | undefined) {
+	return toMinor(amount, currency) < toMinor(minimumPayment, currency);
+}
+
+function atOrBelowMinimum(amount: number, minimumPayment: number, currency: string | undefined) {
+	return toMinor(amount, currency) <= toMinor(minimumPayment, currency);
+}
+
 interface SecondaryDelta {
 	monthsDelta: number;
 	periodsDelta: number;
@@ -59,10 +68,11 @@ export type PlannerState =
 	| { state: 'unavailable'; message: string }
 	| { state: 'below-minimum'; error: string }
 	| { state: 'at-minimum'; message: string }
-	| { state: 'normal'; primaryImpact: ExtraPaymentImpact }
+	| { state: 'normal'; primaryImpact: ExtraPaymentImpact; payoffDate: Date | null }
 	| {
 			state: 'with-delta';
 			primaryImpact: ExtraPaymentImpact;
+			payoffDate: Date | null;
 			secondaryDelta: SecondaryDelta;
 	  };
 
@@ -78,15 +88,14 @@ export function computePlannerState(
 		return { state: 'unavailable', message: plannerUnavailableMessage(financing, currency) };
 	}
 
-	const tol = tolerance(currency);
-	if (inputAmount < minimumPayment - tol) {
+	if (belowMinimum(inputAmount, minimumPayment, currency)) {
 		return {
 			state: 'below-minimum',
 			error: `Minimum payment is ${formatCurrency(minimumPayment, currency)}`
 		};
 	}
 
-	if (Math.abs(inputAmount - minimumPayment) <= tol) {
+	if (atOrBelowMinimum(inputAmount, minimumPayment, currency)) {
 		return {
 			state: 'at-minimum',
 			message: 'This is the minimum payment. No extra savings.'
@@ -104,7 +113,12 @@ export function computePlannerState(
 		currency
 	);
 
-	if (Math.abs(inputAmount - savedAmount) > tol) {
+	const payoffDate =
+		financing.paymentFrequency === 'monthly'
+			? primaryImpact.newPayoffDate
+			: projectedPayoffDate({ ...financing, paymentAmount: inputAmount }, nextPayment, currency);
+
+	if (Math.abs(inputAmount - savedAmount) > tolerance(currency)) {
 		const extraSavedVsMinimum = savedAmount - baselinePayment;
 		const savedImpact = calculateExtraPaymentImpact(
 			financingAtMinimum,
@@ -120,10 +134,10 @@ export function computePlannerState(
 			direction: inputAmount > savedAmount ? 'better' : 'worse'
 		};
 
-		return { state: 'with-delta', primaryImpact, secondaryDelta };
+		return { state: 'with-delta', primaryImpact, payoffDate, secondaryDelta };
 	}
 
-	return { state: 'normal', primaryImpact };
+	return { state: 'normal', primaryImpact, payoffDate };
 }
 
 function formatMonths(months: number): string {
@@ -162,7 +176,7 @@ export function buildSummary(
 	const money = (amount: number) => formatCurrency(amount, currency);
 	const perPeriod =
 		frequency === 'monthly' ? MONTHLY_SUMMARY_SUFFIX : paymentPeriodSuffix(frequency);
-	if (inputAmount <= minimumPayment + tolerance(currency)) {
+	if (atOrBelowMinimum(inputAmount, minimumPayment, currency)) {
 		return 'This is the minimum payment. No extra savings.';
 	}
 
@@ -193,7 +207,7 @@ export function canSave(
 	const tol = tolerance(currency);
 	return (
 		inputAmount > 0 &&
-		inputAmount >= minimumPayment - tol &&
+		!belowMinimum(inputAmount, minimumPayment, currency) &&
 		Math.abs(inputAmount - savedAmount) > tol &&
 		!isSaving
 	);

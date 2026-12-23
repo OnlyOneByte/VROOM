@@ -6,10 +6,14 @@ import {
 	calculateMinimumPayment,
 	calculateNextPaymentDate,
 	calculatePayoffDate,
-	planningAvailability
+	loanPayment,
+	planningAvailability,
+	projectedPayoffDate
 } from '#lib/utils/financing-calculations.ts';
+import { termPayments } from '#lib/utils/loan-payments.ts';
 import {
 	buildSummary,
+	canSave,
 	computePlannerState,
 	plannerUnavailableMessage
 } from '#lib/utils/payment-planner.ts';
@@ -224,5 +228,154 @@ describe('which weekly and bi-weekly loans the planner models', () => {
 		expect(plannerUnavailableMessage(financing, 'USD')).toBe(
 			'The payment planner works for weekly and bi-weekly loans that charge interest per payment, not daily.'
 		);
+	});
+});
+
+const YEN_REFERENCE = [
+	{ frequency: 'weekly', principal: 100_000, apr: 12, termMonths: 120, annuity: 330, minimum: 331 },
+	{ frequency: 'weekly', principal: 100_000, apr: 4, termMonths: 120, annuity: 233, minimum: 234 },
+	{ frequency: 'weekly', principal: 30_000, apr: 5, termMonths: 60, annuity: 130, minimum: 131 },
+	{ frequency: 'bi-weekly', principal: 10_000, apr: 12, termMonths: 120, annuity: 66, minimum: 67 }
+] as const;
+
+function yenLoan(reference: (typeof YEN_REFERENCE)[number], paymentAmount: number) {
+	return {
+		...loan(reference.frequency, paymentAmount),
+		originalAmount: reference.principal,
+		computedBalance: reference.principal,
+		apr: reference.apr,
+		termMonths: reference.termMonths
+	};
+}
+
+describe.each(YEN_REFERENCE)(
+	'a ¥$principal $frequency loan at $apr% over $termMonths months',
+	reference => {
+		test('advertises the lowest payment from the annuity up that clears in its term on the yen schedule', () => {
+			expect(
+				loanPayment({
+					principal: reference.principal,
+					apr: reference.apr,
+					termMonths: reference.termMonths,
+					paymentFrequency: reference.frequency,
+					currency: 'JPY'
+				})
+			).toBe(reference.annuity);
+			expect(calculateMinimumPayment(yenLoan(reference, 10_000), 'JPY')).toBe(reference.minimum);
+		});
+
+		test('at the advertised minimum the yen schedule is paid off within the term', () => {
+			const term = termPayments(reference.termMonths, reference.frequency);
+			const schedule = calculateAmortizationSchedule(
+				yenLoan(reference, reference.minimum),
+				0,
+				'JPY'
+			);
+			expect(schedule.length).toBeLessThanOrEqual(term);
+			expect(schedule.at(-1)?.remainingBalance).toBe(0);
+			expect(schedule.every(row => Number.isInteger(row.interestAmount))).toBe(true);
+			expect(schedule.slice(0, -1).every(row => row.paymentAmount === reference.minimum)).toBe(
+				true
+			);
+		});
+
+		test('the rounded annuity alone runs past the term on the same schedule', () => {
+			const term = termPayments(reference.termMonths, reference.frequency);
+			const schedule = calculateAmortizationSchedule(
+				yenLoan(reference, reference.annuity),
+				0,
+				'JPY'
+			);
+			expect(schedule.length).toBeGreaterThan(term);
+		});
+	}
+);
+
+describe('the amortization schedule works in the owner currency', () => {
+	test('a yen loan rounds interest to whole yen for a dollar viewer', () => {
+		const yen = { ...loan('weekly', 5_000), originalAmount: 1_000_000, computedBalance: 1_000_000 };
+		const [first] = calculateAmortizationSchedule(yen, 0, 'JPY');
+		expect(first?.interestAmount).toBe(1_154);
+		expect(first?.remainingBalance).toBe(996_154);
+	});
+});
+
+describe('a weekly or bi-weekly payoff that cannot be projected', () => {
+	test('a payment that cannot clear the balance within the projection cap has no payoff date', () => {
+		expect(projectedPayoffDate(loan('weekly', 50), {}, 'USD')).toBeNull();
+	});
+
+	test('a payoff on a due date already past has no payoff date', () => {
+		vi.setSystemTime(new Date(2026, 1, 3, 12));
+		const overdue = {
+			...loan('weekly', 120),
+			startDate: new Date(2026, 0, 5, 12).toISOString(),
+			computedBalance: 100
+		};
+		expect(
+			projectedPayoffDate(overdue, { lastPaymentDate: new Date(2026, 0, 12, 12) }, 'USD')
+		).toBeNull();
+	});
+
+	test.each(['weekly', 'bi-weekly'] as const)(
+		'a %s loan that pays off ahead keeps its payoff date',
+		frequency => {
+			const reference = REFERENCE.find(row => row.frequency === frequency);
+			const payoff = projectedPayoffDate(loan(frequency, reference?.payment ?? 0), {}, 'USD');
+			expect(payoff && localDay(payoff)).toEqual(reference?.payoff);
+		}
+	);
+
+	test('a monthly loan keeps its existing payoff date', () => {
+		const monthly = loan('monthly', 500);
+		expect(projectedPayoffDate(monthly, {}, 'USD')).toEqual(
+			calculatePayoffDate(monthly, {}, 'USD')
+		);
+	});
+
+	test('the planner shows no payoff date for a what-if that would pay off on a past due date', () => {
+		vi.setSystemTime(new Date(2025, 5, 19, 12));
+		const overdue = {
+			...loan('weekly', 120),
+			startDate: new Date(2025, 0, 1, 12).toISOString(),
+			computedBalance: 100
+		};
+		const state = computePlannerState(
+			overdue,
+			150,
+			111.35,
+			120,
+			{ lastPaymentDate: new Date(2025, 5, 4, 12) },
+			'USD'
+		);
+		if (!('payoffDate' in state)) throw new Error(`unexpected state ${state.state}`);
+		expect(state.payoffDate).toBeNull();
+	});
+
+	test('the planner keeps the payoff date of a what-if that pays off ahead', () => {
+		const state = computePlannerState(loan('weekly', 120), 150, 111.35, 120, {}, 'USD');
+		if (!('payoffDate' in state)) throw new Error(`unexpected state ${state.state}`);
+		expect(state.payoffDate && localDay(state.payoffDate)).toEqual([2029, 0, 5]);
+	});
+});
+
+describe.each([
+	['weekly', 111.35],
+	['bi-weekly', 222.81]
+] as const)('the %s planner minimum boundary', (frequency, minimum) => {
+	test('one cent below the minimum is below it and cannot be saved', () => {
+		const financing = loan(frequency, 300);
+		expect(computePlannerState(financing, minimum - 0.01, minimum, 300, {}, 'USD').state).toBe(
+			'below-minimum'
+		);
+		expect(canSave(minimum - 0.01, minimum, 300, false, 'USD')).toBe(false);
+	});
+
+	test('exactly the minimum is the minimum and can be saved', () => {
+		const financing = loan(frequency, 300);
+		expect(computePlannerState(financing, minimum, minimum, 300, {}, 'USD').state).toBe(
+			'at-minimum'
+		);
+		expect(canSave(minimum, minimum, 300, false, 'USD')).toBe(true);
 	});
 });

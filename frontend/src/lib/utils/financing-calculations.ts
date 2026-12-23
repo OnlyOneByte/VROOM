@@ -79,7 +79,7 @@ export function modelledMinimumPayment(
 	) {
 		return null;
 	}
-	return loanPayment({
+	const annuity = loanPayment({
 		principal: financing.originalAmount,
 		apr: financing.apr,
 		termMonths: financing.termMonths,
@@ -89,6 +89,20 @@ export function modelledMinimumPayment(
 		firstPaymentDate: financing.firstPaymentDate,
 		currency
 	});
+	return isPeriodicPlan(financing) ? scheduleMinimum(financing, annuity, currency) : annuity;
+}
+
+function scheduleMinimum(
+	financing: VehicleFinancing,
+	annuity: number,
+	currency: string | undefined
+): number {
+	const total = termPaymentCount(financing);
+	const principal = toMinor(financing.originalAmount, currency);
+	const rate = periodRate(financing);
+	let payment = Math.max(1, toMinor(annuity, currency));
+	while (periodicSchedule(principal, rate, payment, total, total) === null) payment++;
+	return fromMinor(payment, currency);
 }
 
 export function planningAvailability(
@@ -174,7 +188,8 @@ function termPaymentCount(financing: VehicleFinancing): number {
 
 function calculateAmortizationScheduleImpl(
 	financing: VehicleFinancing,
-	paidPaymentCount = 0
+	paidPaymentCount = 0,
+	currency?: string
 ): AmortizationEntry[] {
 	try {
 		if (!financing) {
@@ -218,7 +233,7 @@ function calculateAmortizationScheduleImpl(
 		}
 
 		if (isPeriodicPlan(financing)) {
-			return periodicAmortization(financing, startDate, paidPaymentCount);
+			return periodicAmortization(financing, startDate, paidPaymentCount, currency);
 		}
 
 		for (let i = 1; i <= totalPayments; i++) {
@@ -256,23 +271,24 @@ function calculateAmortizationScheduleImpl(
 function periodicAmortization(
 	financing: VehicleFinancing,
 	startDate: Date,
-	paidPaymentCount: number
+	paidPaymentCount: number,
+	currency: string | undefined
 ): AmortizationEntry[] {
 	const total = termPaymentCount(financing);
 	const rows = periodicSchedule(
-		toMinor(financing.originalAmount),
+		toMinor(financing.originalAmount, currency),
 		periodRate(financing),
-		toMinor(financing.paymentAmount),
+		toMinor(financing.paymentAmount, currency),
 		total,
 		total * 2
 	);
 	return (rows ?? []).map((row, index) => ({
 		paymentNumber: index + 1,
 		paymentDate: scheduledDueDate(financing, startDate, index + 1),
-		paymentAmount: fromMinor(row.payment),
-		principalAmount: fromMinor(row.principal),
-		interestAmount: fromMinor(row.interest),
-		remainingBalance: fromMinor(row.balance),
+		paymentAmount: fromMinor(row.payment, currency),
+		principalAmount: fromMinor(row.principal, currency),
+		interestAmount: fromMinor(row.interest, currency),
+		remainingBalance: fromMinor(row.balance, currency),
 		isPaid: index + 1 <= paidPaymentCount
 	}));
 }
@@ -517,6 +533,25 @@ export function calculatePayoffDate(
 		if (DEV) console.error('Error calculating payoff date:', error);
 		return new Date();
 	}
+}
+
+export function projectedPayoffDate(
+	financing: VehicleFinancing,
+	nextPayment: NextPaymentBasis = {},
+	currency?: string
+): Date | null {
+	if (
+		!financing ||
+		!isPeriodicPlan(financing) ||
+		remainingBalance(financing) <= 0 ||
+		!(financing.paymentAmount > 0)
+	) {
+		return calculatePayoffDate(financing, nextPayment, currency);
+	}
+	const rows = periodicRows(financing, financing.paymentAmount, nextPayment, currency);
+	if (!rows) return null;
+	const payoff = dueDateOfLastRemainingPayment(financing, Math.max(1, rows.length), nextPayment);
+	return calendarDay(payoff) < calendarDay(new Date()) ? null : payoff;
 }
 
 export const calculateAmortizationSchedule = memoizeMulti(calculateAmortizationScheduleImpl);
