@@ -308,6 +308,48 @@ describe('POST /import — the date order and units picked for a preset file', (
     expect(row.mileage).toBe(1000);
     expect(row.volume).toBe(10);
   });
+
+  const AMBIGUOUS_DRIVVO_CSV = [
+    'Date,Odometer,Volume,Total price,Type of fuel',
+    '04/03/2026,1000,10,40.00,Gas',
+  ].join('\n');
+  const importDrivvo = (choices: Record<string, string>) =>
+    ctx.authed('POST', '/api/v1/expenses/import', {
+      csv: AMBIGUOUS_DRIVVO_CSV,
+      mapping: {
+        source: 'drivvo',
+        columns: {},
+        targetVehicle: 'Daily Driver',
+        dateFormat: 'iso',
+        ...choices,
+      },
+    });
+
+  test('a picked month-first order and US units win over the Drivvo defaults', async () => {
+    await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
+    const res = await importDrivvo({
+      dateFormat: 'mdy',
+      distanceUnit: 'miles',
+      volumeUnit: 'gallons_us',
+    });
+    const body = await json<ImportResponse>(res);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
+    const [row] = await listExpenses();
+    expect(row.date.slice(0, 10)).toBe('2026-04-03');
+    expect(row.mileage).toBe(1000);
+    expect(row.volume).toBe(10);
+  });
+
+  test('an ISO date order sent for a Drivvo file reads it day-first in kilometers and liters', async () => {
+    await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
+    const res = await importDrivvo({});
+    expect(res.status).toBe(200);
+    const [row] = await listExpenses();
+    expect(row.date.slice(0, 10)).toBe('2026-03-04');
+    expect(row.mileage).toBe(621);
+    expect(row.volume).toBeCloseTo(2.6417, 3);
+  });
 });
 
 describe('POST /import — mapped files with a vehicle column and locale numbers', () => {
@@ -424,6 +466,15 @@ describe('POST /import/detect and a detected format through /import', () => {
       await detect('Date,Odometer,Fill Amount,Price\n25/03/2026,1000,10,40')
     );
     expect(dayFirst.data).toMatchObject({ id: 'fuelly', defaults: { dateFormat: 'dmy' } });
+
+    const drivvo = await json<{ data: unknown }>(
+      await detect('Date,Odometer,Volume,Total price,Type of fuel\n04/03/2026,1000,10,40,Gas')
+    );
+    expect(drivvo.data).toEqual({
+      id: 'drivvo',
+      label: 'Drivvo',
+      defaults: { dateFormat: 'dmy', distanceUnit: 'kilometers', volumeUnit: 'liters' },
+    });
 
     const unknown = await json<{ data: unknown }>(await detect('Date,Amount,Category,Vehicle'));
     expect(unknown.data).toBeNull();

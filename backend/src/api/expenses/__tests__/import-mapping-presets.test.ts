@@ -387,6 +387,12 @@ describe('the date order a preset file is read in', () => {
     expect(format('fuelly').defaults?.(sample)?.dateFormat).toBe('dmy');
   });
 
+  test('ISO dates settle no order, so detection offers the preset order and never ISO', () => {
+    const sample = `${FUELLY_HEADER}\n2026-03-25,30000,9,36.00,Gas\n2026-04-02,30320,8.5,34.10,Gas`;
+    expect(inferDateOrder(sample, 'Date')).toBeNull();
+    expect(format('fuelly').defaults?.(sample)?.dateFormat).toBe('mdy');
+  });
+
   test('a preset that builds its date from separate columns offers no choices', () => {
     expect(format('simply-auto').defaults?.(SIMPLY_AUTO_HEADER)).toBeUndefined();
   });
