@@ -22,8 +22,6 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  BACKEND_IMAGE_NAME: ${{ github.repository }}/backend
-  FRONTEND_IMAGE_NAME: ${{ github.repository }}/frontend
 
 jobs:
   backend-test:
@@ -863,6 +861,19 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Check the release tag matches package.json
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          for app in backend frontend; do
+            version=$(jq -r .version "$app/package.json")
+            if [ "$TAG" != "v$version" ]; then
+              echo "::error::Release tag $TAG does not match $app/package.json version $version; tag the release v$version or bump the version."
+              exit 1
+            fi
+          done
+
       - name: Publish and deploy only a release cut from main
         if: github.event_name == 'release'
         run: |
@@ -1024,9 +1035,21 @@ jobs:
     name: Trigger Deployment
     runs-on: ubuntu-latest
     needs: publish-images
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && !github.event.release.prerelease
 
     steps:
+      - name: Name the images
+        env:
+          IMAGES: ${{ env.REGISTRY }}/${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          images="${IMAGES,,}"
+          {
+            echo "IMAGE_TAG=${TAG#v}"
+            echo "BACKEND_IMAGE=$images/backend:${TAG#v}"
+            echo "FRONTEND_IMAGE=$images/frontend:${TAG#v}"
+          } >> "$GITHUB_ENV"
+
       - name: Trigger deployment webhook
         env:
           DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
@@ -1035,26 +1058,15 @@ jobs:
           COMMIT: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
         run: |
-          if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
-            jq -n --arg repository "$REPOSITORY" --arg branch "$REF_NAME" \
-              --arg commit "$COMMIT" --arg actor "$ACTOR" \
-              '{event: "deployment", repository: $repository, branch: $branch, commit: $commit, actor: $actor}' |
-              curl -X POST "$DEPLOY_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
-          else
-            echo "ℹ️  DEPLOY_WEBHOOK_URL not configured, skipping webhook"
+          echo "Backend: $BACKEND_IMAGE"
+          echo "Frontend: $FRONTEND_IMAGE"
+          if [ -z "$DEPLOY_WEBHOOK_URL" ]; then
+            echo "::notice::DEPLOY_WEBHOOK_URL is not set, so no deployment was triggered. Add it to the repository secrets to deploy on release."
+            exit 0
           fi
-
-      - name: Deployment notification
-        env:
-          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
-        run: |
-          echo "✅ Docker images built and pushed successfully"
-          echo "Backend: $REGISTRY/$BACKEND_IMAGE_NAME:latest"
-          echo "Frontend: $REGISTRY/$FRONTEND_IMAGE_NAME:latest"
-          echo ""
-          if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
-            echo "🚀 Deployment webhook triggered"
-          else
-            echo "ℹ️  No deployment webhook configured (DEPLOY_WEBHOOK_URL secret not set)"
-            echo "To enable automatic deployment, add DEPLOY_WEBHOOK_URL to repository secrets"
-          fi
+          payload=$(jq -n --arg repository "$REPOSITORY" --arg branch "$REF_NAME" \
+            --arg commit "$COMMIT" --arg actor "$ACTOR" --arg tag "$IMAGE_TAG" \
+            --arg backend "$BACKEND_IMAGE" --arg frontend "$FRONTEND_IMAGE" \
+            '{event: "deployment", repository: $repository, branch: $branch, commit: $commit, actor: $actor, tag: $tag, images: {backend: $backend, frontend: $frontend}}')
+          curl --fail-with-body -sS --connect-timeout 10 --max-time 60 -X POST "$DEPLOY_WEBHOOK_URL" \
+            -H "Content-Type: application/json" --data-binary "$payload"

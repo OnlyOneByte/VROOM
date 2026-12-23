@@ -1,7 +1,9 @@
-import { beforeAll, describe, expect, test } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
 import { RESTORE_PART_MAX_BYTES } from '../api/sync/restore-body-limit';
 import { GLOBAL_MAX_BODY_SIZE } from '../app';
 import { CONFIG } from '../config';
@@ -445,4 +447,260 @@ describe('the frontend image runs the Node CI tests', () => {
       /- dependency-name: "node"\n\s+update-types: \["version-update:semver-major"\]/
     );
   });
+});
+
+type WorkflowStep = {
+  name?: string;
+  if?: string;
+  run?: string;
+  env?: Record<string, string>;
+};
+type WorkflowJob = { if?: string; steps?: WorkflowStep[] };
+type StepResult = { code: number; output: string };
+
+const WORKFLOW = '.github/workflows/ci-cd.yml';
+const expression = (path: string) => `\${{ ${path} }}`;
+const REPOSITORY_EXPRESSION = expression('github.repository');
+
+function parsedWorkflow(): { env?: Record<string, string>; jobs: Record<string, WorkflowJob> } {
+  return parseYaml(repoFile(WORKFLOW));
+}
+
+function workflowJob(name: string): WorkflowJob {
+  const job = parsedWorkflow().jobs[name];
+  expect(job, `${WORKFLOW} has no ${name} job`).toBeTruthy();
+  return job;
+}
+
+function stepIndex(job: WorkflowJob, name: string): number {
+  return (job.steps ?? []).findIndex((step) => step.name === name);
+}
+
+function stepNamed(job: WorkflowJob, name: string): WorkflowStep {
+  const step = job.steps?.[stepIndex(job, name)];
+  expect(step?.run, `no "${name}" run step`).toBeTruthy();
+  return step ?? {};
+}
+
+async function runStep(
+  step: WorkflowStep,
+  env: Record<string, string>,
+  cwd: string
+): Promise<StepResult> {
+  const proc = Bun.spawn(['bash', '-e', '-c', step.run ?? 'exit 99'], {
+    cwd,
+    env: { PATH: process.env.PATH ?? '', ...env },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { code, output: stdout + stderr };
+}
+
+function envFileValues(path: string): Record<string, string> {
+  return Object.fromEntries(
+    readFileSync(path, 'utf8')
+      .split('\n')
+      .filter((line) => line.includes('='))
+      .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])
+  );
+}
+
+describe('the release image build', () => {
+  const TAG_CHECK = 'Check the release tag matches package.json';
+  let dir: string;
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'vroom-tag-check-'));
+    mkdirSync(join(dir, 'backend'));
+    mkdirSync(join(dir, 'frontend'));
+  });
+
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const checkTag = (tag: string, backend: string, frontend: string) => {
+    writeFileSync(join(dir, 'backend/package.json'), JSON.stringify({ version: backend }));
+    writeFileSync(join(dir, 'frontend/package.json'), JSON.stringify({ version: frontend }));
+    return runStep(stepNamed(workflowJob('build-images'), TAG_CHECK), { TAG: tag }, dir);
+  };
+
+  test('checks the tag on a release, before anything is built or pushed', () => {
+    const job = workflowJob('build-images');
+    const step = stepNamed(job, TAG_CHECK);
+    expect(step.if).toBe("github.event_name == 'release'");
+    expect(step.env?.TAG).toBe(expression('github.event.release.tag_name'));
+    const at = stepIndex(job, TAG_CHECK);
+    expect(at).toBeLessThan(stepIndex(job, 'Log in to GitHub Container Registry'));
+    expect(at).toBeLessThan(stepIndex(job, 'Build and push by digest'));
+  });
+
+  test('passes when the tag is v plus both package.json versions', async () => {
+    expect((await checkTag('v1.2.3', '1.2.3', '1.2.3')).code).toBe(0);
+    expect((await checkTag('v1.3.0-rc.1', '1.3.0-rc.1', '1.3.0-rc.1')).code).toBe(0);
+  });
+
+  test.each([
+    ['v1.2.4', '1.2.3', '1.2.3', 'backend/package.json'],
+    ['v1.2.3', '1.2.3', '1.2.2', 'frontend/package.json'],
+    ['1.2.3', '1.2.3', '1.2.3', 'backend/package.json'],
+    ['v1.3.0', '1.3.0-rc.1', '1.3.0-rc.1', 'backend/package.json'],
+  ])(
+    'fails tag %s against backend %s and frontend %s, naming %s',
+    async (tag, backend, frontend, file) => {
+      const result = await checkTag(tag, backend, frontend);
+      expect(result.code).not.toBe(0);
+      expect(result.output).toContain('::error::');
+      expect(result.output).toContain(file);
+    }
+  );
+});
+
+describe('the deploy job', () => {
+  const NAMING = 'Name the images';
+  const WEBHOOK = 'Trigger deployment webhook';
+  const received: unknown[] = [];
+  let respondWith = 200;
+  let server: ReturnType<typeof Bun.serve>;
+  let dir: string;
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'vroom-deploy-'));
+    server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(request) {
+        received.push(await request.json());
+        return new Response(respondWith === 200 ? 'ok' : 'deploy failed', { status: respondWith });
+      },
+    });
+  });
+
+  afterAll(() => {
+    server.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const namedImages = async () => {
+    const githubEnv = join(dir, 'github-env');
+    writeFileSync(githubEnv, '');
+    const result = await runStep(
+      stepNamed(workflowJob('deploy'), NAMING),
+      { IMAGES: 'ghcr.io/OnlyOneByte/VROOM', TAG: 'v1.2.3', GITHUB_ENV: githubEnv },
+      dir
+    );
+    expect(result.code).toBe(0);
+    return envFileValues(githubEnv);
+  };
+
+  const triggerDeploy = async (url: string) =>
+    runStep(
+      stepNamed(workflowJob('deploy'), WEBHOOK),
+      {
+        ...(await namedImages()),
+        DEPLOY_WEBHOOK_URL: url,
+        REPOSITORY: 'OnlyOneByte/VROOM',
+        REF_NAME: 'v1.2.3',
+        COMMIT: 'abc123',
+        ACTOR: 'releaser',
+      },
+      dir
+    );
+
+  test('runs on a release and never on a pre-release', () => {
+    const condition = workflowJob('deploy').if ?? '';
+    expect(condition).toContain("github.event_name == 'release'");
+    expect(condition).toContain('!github.event.release.prerelease');
+  });
+
+  test('names lowercase images at the release version', async () => {
+    const naming = stepNamed(workflowJob('deploy'), NAMING);
+    expect(naming.env?.IMAGES).toBe(`${expression('env.REGISTRY')}/${REPOSITORY_EXPRESSION}`);
+    expect(naming.env?.TAG).toBe(expression('github.event.release.tag_name'));
+    expect(await namedImages()).toEqual({
+      IMAGE_TAG: '1.2.3',
+      BACKEND_IMAGE: 'ghcr.io/onlyonebyte/vroom/backend:1.2.3',
+      FRONTEND_IMAGE: 'ghcr.io/onlyonebyte/vroom/frontend:1.2.3',
+    });
+  });
+
+  test('sends the image tag and both image refs to the webhook', async () => {
+    expect(stepNamed(workflowJob('deploy'), WEBHOOK).env?.DEPLOY_WEBHOOK_URL).toBe(
+      expression('secrets.DEPLOY_WEBHOOK_URL')
+    );
+    respondWith = 200;
+    received.length = 0;
+    const result = await triggerDeploy(server.url.href);
+    expect(result.code).toBe(0);
+    expect(received).toEqual([
+      {
+        event: 'deployment',
+        repository: 'OnlyOneByte/VROOM',
+        branch: 'v1.2.3',
+        commit: 'abc123',
+        actor: 'releaser',
+        tag: '1.2.3',
+        images: {
+          backend: 'ghcr.io/onlyonebyte/vroom/backend:1.2.3',
+          frontend: 'ghcr.io/onlyonebyte/vroom/frontend:1.2.3',
+        },
+      },
+    ]);
+  });
+
+  test('fails when the webhook answers with an error', async () => {
+    respondWith = 500;
+    received.length = 0;
+    const result = await triggerDeploy(server.url.href);
+    expect(received).toHaveLength(1);
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain('deploy failed');
+  });
+
+  test('fails when the webhook cannot be reached', async () => {
+    const closed = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const url = closed.url.href;
+    closed.stop(true);
+    expect((await triggerDeploy(url)).code).not.toBe(0);
+  });
+
+  test('skips with a notice when no webhook is configured', async () => {
+    received.length = 0;
+    const result = await triggerDeploy('');
+    expect(result.code).toBe(0);
+    expect(result.output).toContain('::notice::');
+    expect(received).toHaveLength(0);
+  });
+});
+
+test('every image name built from the repository is lowercased before use', () => {
+  const workflow = parsedWorkflow();
+  const named: string[] = [];
+  const unlowered: string[] = [];
+  for (const [jobName, job] of Object.entries(workflow.jobs)) {
+    for (const step of job.steps ?? []) {
+      const fromRepository = Object.values(step.env ?? {}).some(
+        (value) =>
+          String(value).includes(`${REPOSITORY_EXPRESSION}/`) ||
+          String(value).endsWith(`}}/${REPOSITORY_EXPRESSION}`)
+      );
+      if (!fromRepository) continue;
+      named.push(`${jobName}: ${step.name}`);
+      if (!step.run?.includes(',,}')) unlowered.push(`${jobName}: ${step.name}`);
+    }
+  }
+  expect(named.length).toBeGreaterThanOrEqual(3);
+  expect(
+    unlowered,
+    'a registry rejects an image name with capitals, and github.repository keeps the owner casing'
+  ).toEqual([]);
+  expect(
+    Object.values(workflow.env ?? {}).filter((value) =>
+      String(value).includes(REPOSITORY_EXPRESSION)
+    ),
+    'a workflow-level image name is never lowercased'
+  ).toEqual([]);
 });
