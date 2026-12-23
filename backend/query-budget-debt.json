@@ -25,7 +25,7 @@
       "postgres": 5
     },
     "GET /api/v1/reminders/:id/expenses": {
-      "issue": "#0",
+      "issue": "#3443",
       "postgres": 8
     },
     "POST /api/v1/calendar/feed": {
