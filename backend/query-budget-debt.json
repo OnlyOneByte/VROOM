@@ -93,27 +93,27 @@
       "postgres": 11
     },
     "GET /api/v1/expenses/split/:id": {
-      "issue": "#0",
+      "issue": "#3438",
       "postgres": 6
     },
     "PUT /api/v1/expenses/split/:id": {
-      "issue": "#0",
+      "issue": "#3438",
       "postgres": 15
     },
     "DELETE /api/v1/expenses/split/:id": {
-      "issue": "#0",
+      "issue": "#3438",
       "postgres": 14
     },
     "PUT /api/v1/financing/:financingId/payoff": {
-      "issue": "#0",
+      "issue": "#3439",
       "postgres": 12
     },
     "PATCH /api/v1/financing/:financingId/payment-amount": {
-      "issue": "#0",
+      "issue": "#3439",
       "postgres": 12
     },
     "DELETE /api/v1/financing/:financingId": {
-      "issue": "#0",
+      "issue": "#3439",
       "postgres": 10
     }
   },
