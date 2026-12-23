@@ -1,10 +1,12 @@
 import { test, expect, type Page, type TestInfo } from '@playwright/test';
 import {
+	ADMIN_ACCOUNTS,
 	VEHICLE_CAMRY,
 	VEHICLE_CIVIC,
 	addSessionCookie,
 	fulfillData,
-	mockApi
+	mockApi,
+	mockServerAdmin
 } from './support/mock-api';
 
 const POLICY_ID = 'policy-nz';
@@ -122,7 +124,42 @@ test.describe('Insurance billed months in a UTC+13 zone', () => {
 });
 
 const AUCKLAND_MORNING = '2026-06-16T08:00:00+12:00';
-const LAST_NIGHT_SIGN_IN = Math.floor(Date.parse('2026-06-15T23:30:00+12:00') / 1000);
+const LAST_NIGHT = new Date('2026-06-15T23:30:00+12:00');
+const LAST_NIGHT_SIGN_IN = Math.floor(LAST_NIGHT.getTime() / 1000);
+const WIDE_LAYOUT_PX = 1024;
+
+async function mockLateAccounts(page: Page) {
+	await mockApi(page);
+	await mockServerAdmin(page);
+	const accounts = ADMIN_ACCOUNTS.map(account => {
+		if (account.email === 'sam@example.com')
+			return { ...account, lastSeenAt: LAST_NIGHT.toISOString() };
+		if (account.email === 'kim@example.com')
+			return { ...account, createdAt: LAST_NIGHT.toISOString() };
+		return account;
+	});
+	await page.route('**/api/v1/admin/users', route => fulfillData(route, accounts));
+}
+
+function savedReadPaths(page: Page): Promise<string[]> {
+	return page.evaluate(
+		() =>
+			new Promise<string[]>(resolve => {
+				const open = indexedDB.open('vroom_read_cache');
+				open.onupgradeneeded = () => open.transaction?.abort();
+				open.onerror = () => resolve([]);
+				open.onsuccess = () => {
+					const db = open.result;
+					if (!db.objectStoreNames.contains('reads')) return resolve([]);
+					const keys = db.transaction('reads').objectStore('reads').getAllKeys();
+					keys.onsuccess = () => {
+						db.close();
+						resolve(keys.result.map(key => String((key as string[])[1]).split('?', 1)[0] ?? ''));
+					};
+				};
+			})
+	);
+}
 
 async function mockLateSignIn(page: Page) {
 	await mockApi(page);
@@ -172,6 +209,44 @@ test.describe('Relative day labels count local calendar days', () => {
 					await expect(item).not.toContainText('Signed in today');
 					await item.scrollIntoViewIfNeeded();
 					await capture(page, testInfo, `sessions-signed-in-yesterday-${viewport.name}-${theme}`);
+				});
+
+				test('at 08:00 the users list says an account seen or signed up at 23:30 was yesterday', async ({
+					page
+				}, testInfo) => {
+					await page.clock.setFixedTime(new Date(AUCKLAND_MORNING));
+					await mockLateAccounts(page);
+					await page.goto('/admin/users');
+
+					const listing = page.getByTestId(
+						viewport.width >= WIDE_LAYOUT_PX ? 'users-table' : 'users-list'
+					);
+					const sam = listing.locator('tr, li').filter({ hasText: 'sam@example.com' });
+					const kim = listing.locator('tr, li').filter({ hasText: 'kim@example.com' });
+					await expect(sam).toContainText('Yesterday');
+					await expect(sam).not.toContainText('Today');
+					await expect(kim).toContainText('Signed up yesterday');
+					await expect(kim).not.toContainText('Signed up today');
+					await capture(page, testInfo, `admin-users-yesterday-${viewport.name}-${theme}`);
+				});
+
+				test('at 08:00 the cached-data notice says the device saved the page yesterday', async ({
+					page
+				}, testInfo) => {
+					await page.clock.setFixedTime(LAST_NIGHT);
+					await mockApi(page);
+					await page.goto('/insurance');
+					await expect(page.getByRole('heading', { name: 'Insurance', exact: true })).toBeVisible();
+					await expect.poll(() => savedReadPaths(page)).toContain('/insurance');
+
+					await page.clock.setFixedTime(new Date(AUCKLAND_MORNING));
+					await page.route('**/api/v1/**', route => route.abort('internetdisconnected'));
+					await page.reload();
+
+					const notice = page.getByTestId('cached-data-notice');
+					await expect(notice).toContainText(/saved yesterday at 11:30/i);
+					await expect(notice).not.toContainText('saved today');
+					await capture(page, testInfo, `cached-notice-saved-yesterday-${viewport.name}-${theme}`);
 				});
 			});
 		}
