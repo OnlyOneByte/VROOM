@@ -169,21 +169,19 @@ function sameEdit(stored: Expense, payload: EditPayload): boolean {
 	return Object.entries(sent).every(([key, value]) => sameValue(key, value, row[key]));
 }
 
-async function storedCopy(id: string): Promise<Expense> {
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(new RequestTimeoutError()), EDIT_TIMEOUT_MS);
-	try {
-		return await expenseApi.getExpense(id, { signal: controller.signal });
-	} finally {
-		clearTimeout(timer);
-	}
-}
-
 async function ownTimedOutSave(id: string): Promise<Expense | undefined> {
 	const sent = timedOut.get(id);
 	if (!sent) return undefined;
-	const stored = await storedCopy(id).catch(() => undefined);
-	return stored && sameEdit(stored, sent) ? stored : undefined;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(new RequestTimeoutError()), EDIT_TIMEOUT_MS);
+	try {
+		const stored = await expenseApi.getExpense(id, { signal: controller.signal });
+		return sameEdit(stored, sent) ? stored : undefined;
+	} catch {
+		return undefined;
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 async function put(id: string, seq: number, payload: EditPayload): Promise<void> {
@@ -328,56 +326,19 @@ export function retryEdit(id: string): void {
 	send(id);
 }
 
-function onNewerVersion(
-	entry: PendingEdit,
-	newer: Expense
-): Pick<PendingEdit, 'payload' | 'after'> {
-	const mine = entry.payload as Record<string, unknown>;
-	const started = entry.before as unknown as Record<string, unknown>;
-	const theirs = newer as unknown as Record<string, unknown>;
-	const shown = entry.after as unknown as Record<string, unknown>;
-	const edited = Object.keys(mine).filter(key => !sameValue(key, mine[key], started[key]));
-	const payload = { ...mine };
-	for (const key of Object.keys(mine)) if (!edited.includes(key)) payload[key] = theirs[key];
-	const after = { ...theirs };
-	for (const key of edited) if (key in shown) after[key] = shown[key];
-	return { payload: payload as EditPayload, after: after as unknown as Expense };
-}
-
-async function sendOnNewerVersion(id: string, seq: number): Promise<void> {
-	const at = account();
-	let newer: Expense;
-	try {
-		newer = await storedCopy(id);
-	} catch (error) {
-		if (account() !== at || edits.get(id)?.seq !== seq) return;
-		reportConflict(id, seq, edits.get(id)?.currentUpdatedAt ?? null);
-		appStore.addNotification({
-			type: 'error',
-			message: "Couldn't load the latest version of the expense",
-			description: userFacingErrorMessage(error)
-		});
-		return;
-	}
-	const entry = edits.get(id);
-	if (account() !== at || entry?.seq !== seq) return;
-	noteVersion(id, newer.updatedAt);
-	edits.set(id, {
-		...entry,
-		...onNewerVersion(entry, newer),
-		currentUpdatedAt: newer.updatedAt || entry.currentUpdatedAt,
-		expected: newer.updatedAt ? undefined : null
-	});
-	send(id);
-}
-
 export function applyMyChanges(id: string): void {
 	const entry = edits.get(id);
 	if (entry?.status !== 'conflict') return;
 	appStore.dismissToast(toastId(id));
-	const seq = ++nextSeq;
-	edits.set(id, { ...entry, status: 'saving', error: undefined, seq });
-	void sendOnNewerVersion(id, seq);
+	noteVersion(id, entry.currentUpdatedAt ?? undefined);
+	edits.set(id, {
+		...entry,
+		status: 'saving',
+		error: undefined,
+		seq: ++nextSeq,
+		expected: entry.currentUpdatedAt ? undefined : null
+	});
+	send(id);
 }
 
 export async function reloadLatest(id: string): Promise<void> {

@@ -12,7 +12,6 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 }));
 
 import { expenseApi } from '#lib/services/expense-api.ts';
-import { toBackendExpense } from '#lib/services/api-transformer.ts';
 import { ApiError, REQUEST_TIMEOUT_MESSAGE } from '#lib/utils/error-handling.ts';
 import { UNDO_WINDOW_MS } from '#lib/utils/pending-deletes.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
@@ -600,64 +599,31 @@ describe('an edit refused because the expense changed elsewhere', () => {
 	const elsewhere = '2026-11-20T12:05:00.000Z';
 	const changedElsewhere = () =>
 		new ApiError('changed', 409, { updatedAt: elsewhere }, 'EXPENSE_CHANGED');
-	const theirs = { ...saved, amount: 45, mileage: 45000, updatedAt: elsewhere } as Expense;
-	const form = {
-		vehicleId: 'v1',
-		tags: [],
-		category: 'fuel' as const,
-		amount: 55,
-		date: saved.date,
-		mileage: undefined,
-		volume: undefined,
-		charge: undefined,
-		description: 'Shell',
-		missedFillup: false
-	};
 
 	function lastNotice(): Record<string, unknown> {
 		return (appStore.addNotification.mock.calls.at(-1)?.[0] ?? {}) as Record<string, unknown>;
 	}
 
-	function notices(): Record<string, unknown>[] {
-		return appStore.addNotification.mock.calls.map(([notice]) => notice as Record<string, unknown>);
-	}
-
-	function lastSent(): Record<string, unknown> {
-		const body = vi.mocked(expenseApi.updateExpense).mock.lastCall?.[1];
-		if (!body) throw new Error('No PUT was sent');
-		return toBackendExpense(body, { isEdit: true }) as unknown as Record<string, unknown>;
-	}
-
-	async function conflicted(
-		before: Expense = saved,
-		after: Expense = changed,
-		sent: typeof form = form
-	): Promise<void> {
+	async function conflicted(): Promise<void> {
 		vi.mocked(expenseApi.updateExpense).mockRejectedValueOnce(changedElsewhere());
-		scheduleEdit(before, after, sent);
-		await vi.waitFor(() => expect(editFailureStates([before])).toHaveLength(1));
+		scheduleEdit(saved, changed, payload);
+		await vi.waitFor(() => expect(editFailureStates([saved])).toHaveLength(1));
 	}
 
 	test('a list already showing the other change marks that row, and shows my edit once applied', async () => {
+		const theirs = { ...saved, amount: 45, updatedAt: elsewhere };
 		vi.mocked(expenseApi.updateExpense).mockRejectedValueOnce(changedElsewhere());
-		scheduleEdit(saved, changed, form);
+		scheduleEdit(saved, changed, payload);
 		await vi.waitFor(() => expect(editFailureStates([theirs])).toHaveLength(1));
 		expect(shownExpense(theirs)).toBe(theirs);
 
-		vi.mocked(expenseApi.getExpense).mockResolvedValueOnce(theirs);
 		vi.mocked(expenseApi.updateExpense).mockResolvedValueOnce({
-			...theirs,
-			amount: 55,
-			description: 'Shell',
+			...changed,
 			updatedAt: '2026-11-20T12:05:01.000Z'
 		});
 		applyMyChanges('e1');
 		await vi.waitFor(() => expect(editFailureStates([theirs])).toEqual([]));
-		expect(shownExpense(theirs)).toMatchObject({
-			amount: 55,
-			description: 'Shell',
-			mileage: 45000
-		});
+		expect(shownExpense(theirs)).toMatchObject({ amount: 55, description: 'Shell' });
 	});
 
 	test('keeps the edit, marks the row and offers to apply it', async () => {
@@ -677,12 +643,10 @@ describe('an edit refused because the expense changed elsewhere', () => {
 		expect(expenseApi.updateExpense).toHaveBeenCalledTimes(1);
 	});
 
-	test('Apply my changes sends what I changed on top of the current version, checked against it', async () => {
+	test('Apply my changes re-sends the same edit against the current version', async () => {
 		await conflicted();
-		vi.mocked(expenseApi.getExpense).mockResolvedValueOnce(theirs);
 		vi.mocked(expenseApi.updateExpense).mockResolvedValueOnce({
-			...theirs,
-			amount: 55,
+			...changed,
 			updatedAt: '2026-11-20T12:05:01.000Z'
 		});
 
@@ -690,108 +654,40 @@ describe('an edit refused because the expense changed elsewhere', () => {
 		expect(appStore.dismissToast).toHaveBeenCalledWith('expense-edit-e1');
 		expect(shownExpense(saved)).toMatchObject({ amount: 55 });
 		await vi.waitFor(() => expect(expenseApi.updateExpense).toHaveBeenCalledTimes(2));
-		expect(expenseApi.getExpense).toHaveBeenCalledWith('e1', signal);
-		expect(expenseApi.updateExpense).toHaveBeenLastCalledWith(
-			'e1',
-			{ ...form, amount: 55, description: 'Shell', mileage: 45000 },
-			{ ...signal, expectedUpdatedAt: elsewhere }
-		);
+		expect(expenseApi.updateExpense).toHaveBeenLastCalledWith('e1', payload, {
+			...signal,
+			expectedUpdatedAt: elsewhere
+		});
 		await vi.waitFor(() => expect(editFailureStates([saved])).toEqual([]));
 	});
 
-	test('Apply my changes keeps an odometer reading saved elsewhere that I left blank', async () => {
-		await conflicted();
-		vi.mocked(expenseApi.getExpense).mockResolvedValueOnce(theirs);
-		vi.mocked(expenseApi.updateExpense).mockReturnValueOnce(new Promise(() => {}));
-
-		applyMyChanges('e1');
-		await vi.waitFor(() => expect(expenseApi.updateExpense).toHaveBeenCalledTimes(2));
-		expect(lastSent()).toMatchObject({ mileage: 45000, expenseAmount: 55 });
-	});
-
-	test('Apply my changes still clears the odometer reading I emptied, and keeps their other changes', async () => {
-		const read = { ...saved, mileage: 45000 } as Expense;
-		const newer = { ...read, description: 'Arco Plus', updatedAt: elsewhere } as Expense;
-		const cleared = { ...form, amount: 40, description: 'Arco' };
-		await conflicted(read, { ...read, mileage: undefined } as Expense, cleared);
-		vi.mocked(expenseApi.getExpense).mockResolvedValueOnce(newer);
-		vi.mocked(expenseApi.updateExpense).mockReturnValueOnce(new Promise(() => {}));
-
-		applyMyChanges('e1');
-		await vi.waitFor(() => expect(expenseApi.updateExpense).toHaveBeenCalledTimes(2));
-		expect(lastSent()).toMatchObject({ mileage: null, description: 'Arco Plus' });
-		expect(shownExpense(newer)).toMatchObject({ mileage: undefined, description: 'Arco Plus' });
-	});
-
-	test('if the current version cannot be loaded, Apply my changes sends nothing and the conflict stays', async () => {
-		await conflicted();
-		vi.mocked(expenseApi.getExpense).mockRejectedValueOnce(new ApiError('down', 500));
-
-		applyMyChanges('e1');
-		await vi.waitFor(() =>
-			expect(editFailureStates([saved])).toEqual([
-				['e1', expect.objectContaining({ conflict: true })]
-			])
-		);
-		expect(expenseApi.updateExpense).toHaveBeenCalledTimes(1);
-		expect(notices()).toContainEqual(
-			expect.objectContaining({
-				message: EXPENSE_CHANGED_MESSAGE,
-				action: expect.objectContaining({ label: 'Apply my changes' })
-			})
-		);
-		expect(lastNotice()).toMatchObject({
-			type: 'error',
-			message: "Couldn't load the latest version of the expense"
-		});
-	});
-
 	test('while Apply my changes is saving, a summary trades the other change for mine, never my old copy', async () => {
-		const recategorised = {
+		const theirs = {
 			...saved,
 			category: 'maintenance',
 			amount: 90,
 			updatedAt: elsewhere
 		} as Expense;
 		await conflicted();
-		vi.mocked(expenseApi.getExpense).mockResolvedValueOnce(recategorised);
 		vi.mocked(expenseApi.updateExpense).mockReturnValueOnce(new Promise(() => {}));
 		applyMyChanges('e1');
-		await vi.waitFor(() => expect(expenseApi.updateExpense).toHaveBeenCalledTimes(2));
 
-		expect(summaryEdits(0, [recategorised])).toEqual({
-			before: [recategorised],
-			after: [{ ...recategorised, amount: 55, description: 'Shell' }]
-		});
+		expect(summaryEdits(0, [theirs])).toEqual({ before: [theirs], after: [changed] });
 		expect(summaryEdits(0, [saved])).toEqual({ before: [], after: [] });
 		expect(summaryEdits(0, [])).toEqual({ before: [], after: [] });
 	});
 
-	test('with no current version in the refusal, Apply my changes checks against the copy it loaded', async () => {
+	test('with no current version in the refusal, Apply my changes sends without a check', async () => {
 		vi.mocked(expenseApi.updateExpense).mockRejectedValueOnce(
 			new ApiError('changed', 409, { updatedAt: null }, 'EXPENSE_CHANGED')
 		);
-		scheduleEdit(saved, changed, form);
+		scheduleEdit(saved, changed, payload);
 		await vi.waitFor(() => expect(editFailureStates([saved])).toHaveLength(1));
-		vi.mocked(expenseApi.getExpense).mockResolvedValueOnce(theirs);
 		vi.mocked(expenseApi.updateExpense).mockResolvedValueOnce(changed);
 
 		applyMyChanges('e1');
 		await vi.waitFor(() => expect(expenseApi.updateExpense).toHaveBeenCalledTimes(2));
-		expect(vi.mocked(expenseApi.updateExpense).mock.lastCall?.[2]).toEqual({
-			...signal,
-			expectedUpdatedAt: elsewhere
-		});
-	});
-
-	test('when the loaded copy has no version, Apply my changes sends without a check', async () => {
-		await conflicted();
-		vi.mocked(expenseApi.getExpense).mockResolvedValueOnce({ ...theirs, updatedAt: '' });
-		vi.mocked(expenseApi.updateExpense).mockResolvedValueOnce(changed);
-
-		applyMyChanges('e1');
-		await vi.waitFor(() => expect(expenseApi.updateExpense).toHaveBeenCalledTimes(2));
-		expect(vi.mocked(expenseApi.updateExpense).mock.lastCall?.[2]).toEqual({
+		expect(expenseApi.updateExpense).toHaveBeenLastCalledWith('e1', payload, {
 			...signal,
 			expectedUpdatedAt: undefined
 		});

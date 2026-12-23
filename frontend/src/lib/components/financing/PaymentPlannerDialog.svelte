@@ -9,6 +9,8 @@
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import {
 		calculateMinimumPayment,
+		formatPaymentFrequency,
+		paymentPlanningAvailable,
 		type NextPaymentBasis
 	} from '#lib/utils/financing-calculations.ts';
 	import {
@@ -23,6 +25,7 @@
 		computePlannerState,
 		canSave as canSaveCheck,
 		buildSummary,
+		MONTHLY_ONLY_MESSAGE,
 		type PlannerState
 	} from '#lib/utils/payment-planner.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -54,6 +57,8 @@
 	}: Props = $props();
 
 	const currencySymbol = $derived(getCurrencySymbol(currency));
+	const planning = $derived(paymentPlanningAvailable(financing));
+	const periodName = $derived(formatPaymentFrequency(financing.paymentFrequency));
 
 	async function handleSave() {
 		isSaving = true;
@@ -146,16 +151,20 @@
 		<Dialog.Header>
 			<Dialog.Title class="flex items-center gap-2">
 				<Calculator class="h-5 w-5 text-muted-foreground" />
-				Payment planner
+				{planning ? 'Payment planner' : 'Change payment'}
 			</Dialog.Title>
 			<Dialog.Description>
-				Adjust your monthly payment and see the impact on your loan.
+				{#if planning}
+					Adjust your monthly payment and see the impact on your loan.
+				{:else}
+					{MONTHLY_ONLY_MESSAGE} Enter the payment your lender set.
+				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
 
 		<div class="space-y-4 py-2">
 			<div class="space-y-2">
-				<Label for="payment-input">Monthly payment ({currencySymbol})</Label>
+				<Label for="payment-input">{periodName} payment ({currencySymbol})</Label>
 				<Input
 					id="payment-input"
 					type="number"
@@ -164,10 +173,10 @@
 					bind:value={inputValue}
 				/>
 				<p class="text-xs text-muted-foreground">
-					Min: {formatCurrency(minimumPayment ?? 0, currency)} · Current: {formatCurrency(
-						savedAmount,
-						currency
-					)}
+					{#if planning}
+						Min: {formatCurrency(minimumPayment ?? 0, currency)} ·
+					{/if}
+					Current: {formatCurrency(savedAmount, currency)}
 				</p>
 			</div>
 

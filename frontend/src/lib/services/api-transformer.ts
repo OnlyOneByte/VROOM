@@ -26,35 +26,24 @@ interface BackendExpenseRequest {
 	paidByDriverId?: string | null;
 }
 
-type BackendExpenseEditRequest = Omit<BackendExpenseRequest, 'mileage' | 'volume'> & {
-	mileage?: number | null;
-	volume?: number | null;
-};
-
-interface ToBackendOptions<Edit extends boolean> {
-	isEdit?: Edit;
+interface ToBackendOptions {
+	isEdit?: boolean;
 }
-
-type BackendRequestFor<Edit extends boolean> = Edit extends true
-	? BackendExpenseEditRequest
-	: BackendExpenseRequest;
 
 export type ExpenseInput = Omit<Partial<Expense>, 'sourceType' | 'sourceId'> & {
 	sourceType?: string | null;
 	sourceId?: string | null;
 };
 
-type ToBackendInput = ExpenseInput & {
-	vehicleId: string;
-	category: ExpenseCategory;
-	amount: number;
-};
-
-export function toBackendExpense<Edit extends boolean = false>(
-	frontendExpense: ToBackendInput,
-	options: ToBackendOptions<Edit> = {}
-): BackendRequestFor<Edit> {
-	const backendExpense: BackendExpenseEditRequest = {
+export function toBackendExpense(
+	frontendExpense: ExpenseInput & {
+		vehicleId: string;
+		category: ExpenseCategory;
+		amount: number;
+	},
+	options: ToBackendOptions = {}
+): BackendExpenseRequest {
+	const backendExpense: BackendExpenseRequest = {
 		vehicleId: frontendExpense.vehicleId,
 		tags: frontendExpense.tags || [],
 		category: frontendExpense.category,
@@ -62,19 +51,18 @@ export function toBackendExpense<Edit extends boolean = false>(
 		date: frontendExpense.date || new Date().toISOString()
 	};
 
-	const measured = isElectricFuelType(frontendExpense.fuelType)
-		? frontendExpense.charge
-		: frontendExpense.volume;
-	if (measured !== undefined && measured !== null) {
-		backendExpense.volume = measured;
-	} else if (options.isEdit) {
-		backendExpense.volume = null;
+	if (isElectricFuelType(frontendExpense.fuelType)) {
+		if (frontendExpense.charge !== undefined && frontendExpense.charge !== null) {
+			backendExpense.volume = frontendExpense.charge;
+		}
+	} else {
+		if (frontendExpense.volume !== undefined && frontendExpense.volume !== null) {
+			backendExpense.volume = frontendExpense.volume;
+		}
 	}
 
-	if (frontendExpense.mileage !== undefined && frontendExpense.mileage !== null) {
+	if (frontendExpense.mileage !== undefined) {
 		backendExpense.mileage = frontendExpense.mileage;
-	} else if (options.isEdit) {
-		backendExpense.mileage = null;
 	}
 	if (frontendExpense.fuelType) {
 		backendExpense.fuelType = frontendExpense.fuelType;
@@ -115,7 +103,7 @@ export function toBackendExpense<Edit extends boolean = false>(
 		backendExpense.paidByDriverId = frontendExpense.paidByDriverId;
 	}
 
-	return backendExpense as BackendRequestFor<Edit>;
+	return backendExpense;
 }
 
 export function fromBackendExpense(backendExpense: BackendExpenseResponse): Expense {

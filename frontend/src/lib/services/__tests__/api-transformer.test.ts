@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { BackendExpenseResponse } from '#lib/types/index.ts';
 import { fromBackendExpense, toBackendExpense } from '../api-transformer';
-import { buildExpenseData } from '#lib/components/expenses/form/expense-form/expense-payload.ts';
-import { createEmptyFormData } from '#lib/components/expenses/form/expense-form/expense-form-data.ts';
 
 function backend(over: Partial<BackendExpenseResponse> = {}): BackendExpenseResponse {
 	return {
@@ -91,96 +89,6 @@ describe('toBackendExpense', () => {
 			{ isEdit: true }
 		);
 		expect(result.description).toBeNull();
-	});
-
-	test('an edit with an emptied odometer and volume clears both with null', () => {
-		const result = toBackendExpense(
-			{ vehicleId: 'v1', category: 'maintenance', amount: 1 },
-			{ isEdit: true }
-		);
-		expect(result).toMatchObject({ mileage: null, volume: null });
-	});
-
-	test('recategorising an electric fill-up as maintenance clears its charge with null', () => {
-		const form = {
-			...createEmptyFormData(new Date('2025-02-01T12:00:00Z')),
-			vehicleId: 'v1',
-			category: 'maintenance',
-			amount: '25',
-			mileage: '45000',
-			charge: '30',
-			fuelType: 'Electric',
-			chargerType: 'dc_fast' as const
-		};
-		const data = buildExpenseData(form, { currency: 'EUR', sourceType: null, sourceId: null });
-		const result = toBackendExpense(data, { isEdit: true });
-		expect(result).toMatchObject({
-			mileage: 45_000,
-			volume: null,
-			fuelType: null,
-			chargerType: null
-		});
-	});
-
-	test('an edit keeps an odometer and volume that are still filled in', () => {
-		const result = toBackendExpense(
-			{ vehicleId: 'v1', category: 'fuel', amount: 1, mileage: 45_000, volume: 40 },
-			{ isEdit: true }
-		);
-		expect(result).toMatchObject({ mileage: 45_000, volume: 40 });
-	});
-
-	test('an online edit of a form with the odometer and volume emptied sends null for both', () => {
-		const form = {
-			...createEmptyFormData(new Date('2025-02-01T12:00:00Z')),
-			vehicleId: 'v1',
-			category: 'maintenance',
-			amount: '25'
-		};
-		const data = buildExpenseData(form, { currency: 'EUR', sourceType: null, sourceId: null });
-		const result = toBackendExpense(data, { isEdit: true });
-		expect(result).toMatchObject({ mileage: null, volume: null });
-	});
-
-	test('recategorising a fill-up as maintenance clears its volume with null', () => {
-		const form = {
-			...createEmptyFormData(new Date('2025-02-01T12:00:00Z')),
-			vehicleId: 'v1',
-			category: 'maintenance',
-			amount: '25',
-			mileage: '45000',
-			volume: '40',
-			fuelType: 'Regular'
-		};
-		const data = buildExpenseData(form, { currency: 'EUR', sourceType: null, sourceId: null });
-		const result = toBackendExpense(data, { isEdit: true });
-		expect(result).toMatchObject({ mileage: 45_000, volume: null, fuelType: null });
-	});
-
-	test('an edit payload carries null for every cleared nullable field', () => {
-		const clearable = [
-			'mileage',
-			'volume',
-			'fuelType',
-			'chargerType',
-			'description',
-			'location'
-		] as const;
-		const form = {
-			...createEmptyFormData(new Date('2025-02-01T12:00:00Z')),
-			vehicleId: 'v1',
-			category: 'maintenance',
-			amount: '25'
-		};
-		const data = buildExpenseData(form, { currency: 'EUR', sourceType: null, sourceId: null });
-		const result: Record<string, unknown> = toBackendExpense(data, { isEdit: true });
-		expect(clearable.filter(field => result[field] !== null)).toEqual([]);
-	});
-
-	test('a create with no odometer or volume omits both', () => {
-		const result = toBackendExpense({ vehicleId: 'v1', category: 'misc', amount: 1 });
-		expect('mileage' in result).toBe(false);
-		expect('volume' in result).toBe(false);
 	});
 
 	test('a create with no description omits it', () => {
