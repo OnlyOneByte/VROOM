@@ -91,6 +91,42 @@ describe('toBackendExpense', () => {
 		expect(result.description).toBeNull();
 	});
 
+	test('an edit with emptied mileage and volume clears both with null', () => {
+		const result = toBackendExpense(
+			{ vehicleId: 'v1', category: 'fuel', amount: 1, fuelType: 'Regular' },
+			{ isEdit: true }
+		);
+		expect(result.mileage).toBeNull();
+		expect(result.volume).toBeNull();
+	});
+
+	test('an electric edit with an emptied charge clears volume, even with a stale volume', () => {
+		const result = toBackendExpense(
+			{ vehicleId: 'v1', category: 'fuel', amount: 1, fuelType: 'Electric', volume: 5 },
+			{ isEdit: true }
+		);
+		expect(result.volume).toBeNull();
+	});
+
+	test('an edit keeps entered mileage, volume and charge', () => {
+		const gas = toBackendExpense(
+			{ vehicleId: 'v1', category: 'fuel', amount: 1, mileage: 0, volume: 12 },
+			{ isEdit: true }
+		);
+		const electric = toBackendExpense(
+			{ vehicleId: 'v1', category: 'fuel', amount: 1, fuelType: 'Electric', charge: 30 },
+			{ isEdit: true }
+		);
+		expect(gas).toMatchObject({ mileage: 0, volume: 12 });
+		expect(electric.volume).toBe(30);
+	});
+
+	test('a create with no mileage, volume or charge omits them', () => {
+		const result = toBackendExpense({ vehicleId: 'v1', category: 'fuel', amount: 1 });
+		expect('mileage' in result).toBe(false);
+		expect('volume' in result).toBe(false);
+	});
+
 	test('a create with no description omits it', () => {
 		const result = toBackendExpense({ vehicleId: 'v1', category: 'misc', amount: 1 });
 		expect('description' in result).toBe(false);

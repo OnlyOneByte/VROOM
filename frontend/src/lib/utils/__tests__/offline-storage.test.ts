@@ -1055,6 +1055,8 @@ describe('offlineExpenseToBackend for an edit replay', () => {
 		expect(out.description).toBeNull();
 		expect(out.location).toBeNull();
 		expect(out.fuelType).toBeNull();
+		expect(out.mileage).toBeNull();
+		expect(out.volume).toBeNull();
 		expect(out.missedFillup).toBe(false);
 	});
 
@@ -1075,6 +1077,8 @@ describe('offlineExpenseToBackend for an edit replay', () => {
 	it('a create replay omits emptied optional fields instead of clearing them', () => {
 		const out = offlineExpenseToBackend(sparse);
 		expect(out).not.toHaveProperty('description');
+		expect(out).not.toHaveProperty('mileage');
+		expect(out).not.toHaveProperty('volume');
 		expect(out).not.toHaveProperty('missedFillup');
 	});
 });

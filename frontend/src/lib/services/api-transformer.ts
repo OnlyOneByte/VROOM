@@ -12,8 +12,8 @@ interface BackendExpenseRequest {
 	category: string;
 	expenseAmount: number;
 	date: string;
-	mileage?: number;
-	volume?: number;
+	mileage?: number | null;
+	volume?: number | null;
 	fuelType?: string | null;
 	chargerType?: ChargerType | null;
 	description?: string | null;
@@ -51,18 +51,19 @@ export function toBackendExpense(
 		date: frontendExpense.date || new Date().toISOString()
 	};
 
-	if (isElectricFuelType(frontendExpense.fuelType)) {
-		if (frontendExpense.charge !== undefined && frontendExpense.charge !== null) {
-			backendExpense.volume = frontendExpense.charge;
-		}
-	} else {
-		if (frontendExpense.volume !== undefined && frontendExpense.volume !== null) {
-			backendExpense.volume = frontendExpense.volume;
-		}
+	const measured = isElectricFuelType(frontendExpense.fuelType)
+		? frontendExpense.charge
+		: frontendExpense.volume;
+	if (measured !== undefined && measured !== null) {
+		backendExpense.volume = measured;
+	} else if (options.isEdit) {
+		backendExpense.volume = null;
 	}
 
-	if (frontendExpense.mileage !== undefined) {
+	if (frontendExpense.mileage !== undefined && frontendExpense.mileage !== null) {
 		backendExpense.mileage = frontendExpense.mileage;
+	} else if (options.isEdit || frontendExpense.mileage === null) {
+		backendExpense.mileage = null;
 	}
 	if (frontendExpense.fuelType) {
 		backendExpense.fuelType = frontendExpense.fuelType;
