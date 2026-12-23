@@ -71,9 +71,15 @@ async function saveAndWait(page: Page, id: string) {
 	await expect(page).toHaveURL(/\/expenses$/);
 }
 
-async function chooseCategory(page: Page, name: RegExp) {
-	await page.locator('#category').click();
-	await page.getByRole('option', { name }).click();
+function categoryRadio(page: Page, name: string) {
+	return page
+		.getByRole('radiogroup', { name: 'Category *' })
+		.getByRole('radio', { name, exact: true });
+}
+
+async function chooseCategory(page: Page, name: string) {
+	await categoryRadio(page, name).click();
+	await expect(categoryRadio(page, name)).toBeChecked();
 }
 
 async function capture(page: Page, testInfo: TestInfo, name: string) {
@@ -128,7 +134,7 @@ for (const viewport of VIEWPORTS) {
 
 				await openEdit(page, FILL_UP);
 				await expect(page.locator('#volume')).toHaveValue('12.5');
-				await chooseCategory(page, /^Maintenance/);
+				await chooseCategory(page, 'Maintenance');
 				await expect(page.locator('#volume')).toHaveCount(0);
 				await capture(page, testInfo, `fill-up-recategorised-${tag}`);
 				await saveAndWait(page, FILL_UP);
@@ -137,8 +143,8 @@ for (const viewport of VIEWPORTS) {
 				expect(rows.find(r => r.id === FILL_UP)?.['volume']).toBeNull();
 
 				await openEdit(page, FILL_UP);
-				await expect(page.locator('#category')).toContainText('Maintenance');
-				await chooseCategory(page, /^Fuel/);
+				await expect(categoryRadio(page, 'Maintenance')).toBeChecked();
+				await chooseCategory(page, 'Fuel');
 				await expect(page.locator('#volume')).toHaveValue('');
 				await capture(page, testInfo, `fill-up-volume-empty-after-reload-${tag}`);
 			});
