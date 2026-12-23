@@ -124,8 +124,23 @@ function isolatedEnv(stubBin: string, log: string) {
   };
 }
 
+function canExecute(dir: string) {
+  const probe = join(dir, 'probe');
+  writeFile(probe, PASSING_STUB, 0o755);
+  try {
+    return Bun.spawnSync([probe]).exitCode === 0;
+  } catch {
+    return false;
+  }
+}
+
 beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), 'pre-commit-hook-'));
+  if (!canExecute(scratch)) {
+    throw new Error(
+      `${tmpdir()} does not allow executing files; point TMPDIR at an executable directory`
+    );
+  }
   repo = join(scratch, 'repo');
   const stubBin = join(scratch, 'bin');
   toolLog = join(scratch, 'tool.log');
