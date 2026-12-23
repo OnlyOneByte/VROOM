@@ -16,6 +16,7 @@ import {
   seedCar,
   seedMembers,
 } from '../../../test-helpers/members';
+import { traceRequest } from '../../../test-helpers/query-trace';
 
 let ctx: TestApp;
 let m: Members;
@@ -365,4 +366,25 @@ describe('recording who drove or paid', () => {
       [m.editor.id, OTHER, ctx.user.id]
     );
   }
+});
+
+describe('car sharing checks reuse the car loaded for the permission check', () => {
+  const carReads = (sql: string[]) =>
+    sql.filter((text) => /^select "id", "user_id", "make", .* from "vehicles" where/.test(text));
+
+  test('driver routes read the car once and still 404 while sharing is off', async () => {
+    expect(await status(m.editor.request, 'GET', `${drivers}/rules`)).toBe(404);
+    expect(await status(ctx.authed, 'PUT', sharing, { enabled: true })).toBe(200);
+    const rules = { running: { kind: 'distance' }, ownership: { kind: 'payer' } };
+    for (const send of [
+      () => m.editor.request('GET', drivers),
+      () => ctx.authed('PUT', `${drivers}/rules`, rules),
+      () => ctx.authed('POST', drivers, { name: 'Guest' }),
+      () => ctx.authed('GET', `${drivers}/stats`),
+    ]) {
+      const trace = await traceRequest(send, false);
+      expect(trace.status).toBeLessThan(300);
+      expect(carReads(trace.sql)).toEqual([]);
+    }
+  });
 });

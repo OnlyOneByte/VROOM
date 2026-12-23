@@ -104,9 +104,12 @@ function inOrder(check: OdometerCheck | null) {
   return (tx: AppHandle) => assertOdometerInOrder(tx, check);
 }
 
+const entriesAtCheck = new WeakMap<Context, OdometerEntry>();
+
 const fromEntry: ResourceOf = async (c) => {
   const entry = await repos().odometer.findById(c.req.param('id') ?? '');
   if (!entry) throw new NotFoundError('Odometer entry');
+  entriesAtCheck.set(c, entry);
   return vehicleEntry(entry.vehicleId, entry.userId, entry.createdBy);
 };
 
@@ -177,7 +180,7 @@ routes.get(
   async (c) => {
     const { id } = c.req.valid('param');
 
-    const entry = await repos().odometer.findById(id);
+    const entry = entriesAtCheck.get(c) ?? (await repos().odometer.findById(id));
     if (!entry) throw new NotFoundError('Odometer entry');
 
     return c.json({ success: true, data: entryView(c, entry) });
