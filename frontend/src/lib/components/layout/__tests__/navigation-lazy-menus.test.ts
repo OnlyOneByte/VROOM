@@ -48,8 +48,6 @@ describe('every page loads the navigation, so its menus load on first use', () =
 	test('the sign-out button and its busy state load with the menus', () => {
 		const imports = staticImports('Navigation.svelte');
 		expect(imports).not.toContain('./SignOutButton.svelte');
-		expect(readFileSync(join(LAYOUT, 'Navigation.svelte'), 'utf8')).not.toMatch(
-			/LogOut|LoaderCircle/
-		);
+		expect(readFileSync(join(LAYOUT, 'Navigation.svelte'), 'utf8')).not.toMatch(/LogOut|LoaderCircle/);
 	});
 });

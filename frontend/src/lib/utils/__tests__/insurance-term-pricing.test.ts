@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import fc from 'fast-check';
 import type { InsuranceTerm } from '#lib/types/index.ts';
-import { dateOnlyToISO, toDateInputValue } from '#lib/utils/formatters.ts';
+import { dateOnlyToISO, fromMinor, toDateInputValue, toMinor } from '#lib/utils/formatters.ts';
 import { splitProblem } from '#lib/utils/split-allocations.ts';
 import {
 	changedTermDate,
@@ -14,7 +14,9 @@ import {
 	keepsSavedPremium,
 	savedSplitDraft,
 	termBillingMonths,
-	termFieldChanges
+	termFieldChanges,
+	termFigures,
+	termPremiumShares
 } from '#lib/utils/insurance.ts';
 
 const TERM_BILLING_CASES = JSON.parse(
@@ -113,7 +115,7 @@ describe.each(ZONES)('term pricing typed in $zone', ({ zone, januaryOffsetMinute
 		).toBe(600);
 	});
 
-	test('the typed day pair counts the same months as those days at UTC noon', () => {
+	test('the typed day pair counts the same months as those days saved at local noon', () => {
 		const day = fc
 			.date({ min: new Date('2000-01-01T00:00:00Z'), max: new Date('2060-12-31T00:00:00Z') })
 			.filter(d => !Number.isNaN(d.getTime()))
@@ -121,7 +123,7 @@ describe.each(ZONES)('term pricing typed in $zone', ({ zone, januaryOffsetMinute
 		fc.assert(
 			fc.property(day, day, (start, end) => {
 				expect(termBillingMonths(start, end)).toBe(
-					termBillingMonths(new Date(`${start}T12:00:00.000Z`), new Date(`${end}T12:00:00.000Z`))
+					termBillingMonths(new Date(dateOnlyToISO(start)), new Date(dateOnlyToISO(end)))
 				);
 			})
 		);
@@ -211,6 +213,78 @@ describe.each(ZONES)('term pricing typed in $zone', ({ zone, januaryOffsetMinute
 		expect(keepsSavedPremium({ ...draft, monthlyCost: '101' }, savedTerm())).toBe(false);
 		expect(keepsSavedPremium(draft, savedTerm({ premiumShares: [] }))).toBe(false);
 		expect(keepsSavedPremium(draft)).toBe(false);
+	});
+
+	test('a saved monthly term totals its billed months even when its booked shares sum higher', () => {
+		expect(termFigures(savedTerm())).toStrictEqual({ total: 100, monthly: 100 });
+		expect(termPremiumShares(savedTerm({ premiumSplit: null }), ['v1', 'v2'])?.booked).toBe(true);
+	});
+
+	test('a saved monthly term whose shares fall short of its billed months keeps the billed premium and its booked shares', () => {
+		const term = savedTerm({
+			startDate: dateOnlyToISO('2026-03-01'),
+			endDate: dateOnlyToISO('2026-09-01'),
+			premiumSplit: { method: 'even', vehicleIds: ['v1', 'v2'] },
+			premiumShares: [
+				{ vehicleId: 'v1', amount: 200 },
+				{ vehicleId: 'v2', amount: 200 }
+			]
+		});
+		expect(termFigures(term)).toStrictEqual({ total: 600, monthly: 100 });
+		const shown = termPremiumShares(term, ['v1', 'v2']);
+		expect(shown?.shares.map(s => s.amount)).toEqual([200, 200]);
+		expect(shown?.booked).toBe(true);
+		expect(shown?.unassigned).toBeUndefined();
+	});
+
+	test('a saved total shows the total the API stores, and its shares add up to it', () => {
+		const term = savedTerm({
+			totalCost: 1200.01,
+			monthlyCost: 150,
+			startDate: dateOnlyToISO('2026-01-15'),
+			endDate: dateOnlyToISO('2026-07-15'),
+			premiumSplit: null,
+			premiumShares: [
+				{ vehicleId: 'v1', amount: 600.01 },
+				{ vehicleId: 'v2', amount: 600 }
+			]
+		});
+		expect(termFigures(term)).toStrictEqual({ total: 1200.01, monthly: 1200.01 / 6 });
+		const shown = termPremiumShares(term, ['v1', 'v2'])?.shares ?? [];
+		expect(fromMinor(shown.reduce((sum, s) => sum + toMinor(s.amount), 0))).toBe(1200.01);
+	});
+
+	test('a saved total is spread over the billed months of its local calendar days', () => {
+		const term = savedTerm({
+			totalCost: 1200,
+			monthlyCost: null,
+			startDate: dateOnlyToISO('2026-03-01'),
+			endDate: dateOnlyToISO('2026-09-01'),
+			premiumShares: [
+				{ vehicleId: 'v1', amount: 600 },
+				{ vehicleId: 'v2', amount: 600 }
+			]
+		});
+		expect(termBillingMonths(new Date(term.startDate), new Date(term.endDate))).toBe(6);
+		expect(termFigures(term)).toStrictEqual({ total: 1200, monthly: 200 });
+	});
+
+	test('a saved monthly term without stored shares multiplies out its local billed months', () => {
+		const term = savedTerm({
+			startDate: dateOnlyToISO('2026-03-01'),
+			endDate: dateOnlyToISO('2026-09-01'),
+			premiumShares: []
+		});
+		expect(termFigures(term)).toStrictEqual({ total: 600, monthly: 100 });
+	});
+
+	test("a term without its pricing shows no total from one car's stored share", () => {
+		const term = savedTerm({
+			totalCost: undefined,
+			monthlyCost: undefined,
+			premiumShares: [{ vehicleId: 'v1', amount: 300 }]
+		});
+		expect(termFigures(term)).toStrictEqual({ total: null, monthly: null });
 	});
 });
 

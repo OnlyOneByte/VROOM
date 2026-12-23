@@ -93,7 +93,10 @@ describe('ReminderForm opened from a refused reminder', () => {
 	});
 });
 
-function renderForm(reminder: ReminderWithVehicles | null = null, shownEdit?: { owner: string }) {
+function renderForm(
+	reminder: ReminderWithVehicles | null = null,
+	shownEdit?: { owner: string }
+) {
 	render(ReminderForm, {
 		props: { reminder, vehicles: [makeVehicle('v1')], returnTo: '/reminders', shownEdit }
 	});

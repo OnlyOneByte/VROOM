@@ -35,9 +35,9 @@ describe('await blocks', () => {
 			uncaughtAwaits('{#await a then x}\n{#await b then y}{/await}\n{:catch}\n{/await}')
 		).toEqual([2]);
 		expect(uncaughtAwaits('{#await p then m}<m.default />{/await }')).toEqual([1]);
-		expect(uncaughtAwaits('{#await p then m}\n<!-- {:catch} -->\n<m.default />\n{/await}')).toEqual(
-			[1]
-		);
+		expect(
+			uncaughtAwaits('{#await p then m}\n<!-- {:catch} -->\n<m.default />\n{/await}')
+		).toEqual([1]);
 		expect(uncaughtAwaits('<!--\n{#await p}\n-->\n{#await q then m}{/await}')).toEqual([4]);
 	});
 

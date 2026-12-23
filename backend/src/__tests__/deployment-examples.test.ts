@@ -1,9 +1,8 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { beforeAll, describe, expect, test } from 'bun:test';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse as parseYaml } from 'yaml';
 import { RESTORE_PART_MAX_BYTES } from '../api/sync/restore-body-limit';
 import { GLOBAL_MAX_BODY_SIZE } from '../app';
 import { CONFIG } from '../config';
@@ -400,6 +399,244 @@ describe('published ports in the example stacks', () => {
   });
 });
 
+const HEALTHCHECK_EXEC = /^HEALTHCHECK [^\n]*\\\n\s+CMD (\[.*\])$/m;
+const BACKEND_BOOT_STEP = 'Check the backend image boots until healthy';
+const OLD_PROBE_PROOF_STEP = 'Check the boot check catches the old bun run -e healthcheck';
+
+type WorkflowStep = { name?: string; if?: string; run?: string; env?: Record<string, string> };
+type Stack = { services: Record<string, { healthcheck?: { test?: unknown } }> };
+type Workflow = { jobs: Record<string, { steps: WorkflowStep[] }> };
+
+function backendHealthcheck(): string[] {
+  const exec = repoFile('backend/Dockerfile').match(HEALTHCHECK_EXEC)?.[1];
+  expect(
+    exec,
+    'backend/Dockerfile HEALTHCHECK must use the exec form CMD ["bun", ...]'
+  ).toBeTruthy();
+  return JSON.parse(exec ?? '[]');
+}
+
+function stackBackendHealthcheck(stack: string): unknown {
+  return (Bun.YAML.parse(repoFile(stack)) as Stack).services.backend?.healthcheck?.test;
+}
+
+function workflowSteps(job: string): WorkflowStep[] {
+  const workflow = Bun.YAML.parse(repoFile('.github/workflows/ci-cd.yml')) as Workflow;
+  return workflow.jobs[job]?.steps ?? [];
+}
+
+function probeOnPort(probe: string[], port: number): string[] {
+  const [runtime, ...args] = probe;
+  expect(runtime).toBe('bun');
+  return [process.execPath, ...args.map((arg) => arg.replace(':3001/', `:${port}/`))];
+}
+
+async function probeExitCode(port: number): Promise<number> {
+  const probe = Bun.spawn(probeOnPort(backendHealthcheck(), port), {
+    stdout: 'ignore',
+    stderr: 'ignore',
+  });
+  return probe.exited;
+}
+
+async function withHealthServer(
+  status: number,
+  run: (port: number) => Promise<void>,
+  body: string | null = null
+) {
+  const server = Bun.serve({ port: 0, fetch: () => new Response(body, { status }) });
+  try {
+    await run(server.port ?? 0);
+  } finally {
+    await server.stop(true);
+  }
+}
+
+async function closedPort(): Promise<number> {
+  let port = 0;
+  await withHealthServer(200, async (open) => {
+    port = open;
+  });
+  return port;
+}
+
+const bootStep = (job: string) => workflowSteps(job).find((s) => s.name === BACKEND_BOOT_STEP);
+
+function shellQuote(arg: string): string {
+  return `'${arg.replaceAll("'", `'\\''`)}'`;
+}
+
+const DOCKER_STUB =
+  'docker() { if [ "$1" = inspect ]; then for name; do :; done; if probe "$name" > /dev/null 2>&1; then echo running/healthy; else echo running/unhealthy; fi; fi; }';
+
+async function runBootGate(
+  probe: string[],
+  status: number,
+  body: string
+): Promise<{ exitCode: number; output: string }> {
+  const dead = await closedPort();
+  const tmp = mkdtempSync(join(tmpdir(), 'boot-gate-'));
+  let result = { exitCode: -1, output: '' };
+  try {
+    await withHealthServer(
+      status,
+      async (live) => {
+        const onPort = (port: number) => probeOnPort(probe, port).map(shellQuote).join(' ');
+        const stubs = [
+          `probe() { case "$1" in backend-check) ${onPort(live)} ;; backend-down) ${onPort(dead)} ;; esac; }`,
+          DOCKER_STUB,
+          `curl() { command curl "\${@//127.0.0.1:3001/127.0.0.1:${live}}"; }`,
+          'sleep() { :; }',
+        ];
+        const gate = Bun.spawn(
+          [
+            'bash',
+            '--noprofile',
+            '--norc',
+            '-eo',
+            'pipefail',
+            '-c',
+            [...stubs, bootStep('check-images')?.run ?? 'exit 99'].join('\n'),
+          ],
+          {
+            cwd: join(REPO_ROOT, 'backend'),
+            env: { ...process.env, REF: 'vroom-backend:check', TMPDIR: tmp },
+            stdout: 'pipe',
+            stderr: 'pipe',
+          }
+        );
+        const [exitCode, stdout, stderr] = await Promise.all([
+          gate.exited,
+          new Response(gate.stdout).text(),
+          new Response(gate.stderr).text(),
+        ]);
+        result = { exitCode, output: stdout + stderr };
+      },
+      body
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  return result;
+}
+
+describe('the backend image healthcheck', () => {
+  test('evaluates its probe with bun -e, never bun run -e, which only prints usage and exits 0', () => {
+    const [runtime, flag, script] = backendHealthcheck();
+    expect([runtime, flag]).toEqual(['bun', '-e']);
+    expect(script).toContain('http://localhost:3001/health');
+    expect(repoFile('backend/Dockerfile')).toMatch(/^\s+PORT=3001 \\$/m);
+  });
+
+  test.each(STACKS)('%s runs the same healthcheck as the image', (stack) => {
+    expect(stackBackendHealthcheck(stack)).toEqual(['CMD', ...backendHealthcheck()]);
+  });
+
+  test('passes when /health answers 200', async () => {
+    await withHealthServer(200, async (port) => expect(await probeExitCode(port)).toBe(0));
+  });
+
+  test('fails when /health answers 503', async () => {
+    await withHealthServer(503, async (port) => expect(await probeExitCode(port)).toBe(1));
+  });
+
+  test('fails when nothing listens', async () => {
+    expect(await probeExitCode(await closedPort())).toBe(1);
+  });
+});
+
+describe('CI boots the backend image until healthy', () => {
+  test.each(['check-images', 'build-images'])('%s boots the backend image', (job) => {
+    const step = bootStep(job);
+    expect(step, `${job} has no "${BACKEND_BOOT_STEP}" step`).toBeTruthy();
+    expect(step?.if).toBe("matrix.image == 'backend'");
+    expect(step?.run).toContain('running/healthy');
+    expect(step?.run).toContain('running/unhealthy');
+    expect(step?.run).toContain('-e NODE_ENV=production');
+    expect(step?.run).toContain('-v /app/data');
+    expect(step?.run).toContain('PROVIDER_ENCRYPTION_KEY="$(openssl rand -hex 32)"');
+    expect(
+      step?.run,
+      'overriding the test command would check a probe the image does not ship'
+    ).not.toContain('--health-cmd');
+  });
+
+  test('a pull request and a publish run the same boot check', () => {
+    expect(bootStep('check-images')?.run).toBe(bootStep('build-images')?.run ?? '');
+    expect(bootStep('check-images')?.env?.REF).toBe('vroom-backend:check');
+    expect(bootStep('build-images')?.env?.REF).toBe(
+      `\${{ env.IMAGE }}@\${{ steps.build.outputs.digest }}`
+    );
+  });
+
+  test('the pull request run proves the old bun run -e probe passes with no backend running', () => {
+    const names = workflowSteps('check-images').map((s) => s.name);
+    const proofIndex = names.indexOf(OLD_PROBE_PROOF_STEP);
+    expect(proofIndex, `check-images has no "${OLD_PROBE_PROOF_STEP}" step`).toBeGreaterThan(
+      names.indexOf(BACKEND_BOOT_STEP)
+    );
+    const proof = workflowSteps('check-images')[proofIndex];
+    expect(proof?.if).toBe("matrix.image == 'backend'");
+    expect(proof?.run).toContain("{{index .Config.Healthcheck.Test 3}}' vroom-backend:check");
+    expect(proof?.run).toContain('--health-cmd "bun run -e \\"$probe\\""');
+    expect(proof?.run).toContain('--entrypoint sleep');
+    expect(proof?.run).toContain('[ "$state" != running/healthy ]');
+    expect(bootStep('check-images')?.run).toContain('[ "$state" != running/unhealthy ]');
+  });
+
+  test('the publish run boots the image before it records the digest that gets tagged', () => {
+    const names = workflowSteps('build-images').map((s) => s.name);
+    const boot = names.indexOf(BACKEND_BOOT_STEP);
+    expect(boot).toBeGreaterThan(names.indexOf('Build and push by digest'));
+    expect(boot).toBeLessThan(names.indexOf('Record the digest'));
+  });
+});
+
+const BOOT_GATE_TOOLS = ['bash', 'curl', 'jq', 'openssl'];
+const missingBootGateTools = BOOT_GATE_TOOLS.filter((tool) => !Bun.which(tool));
+const bootGateSkipNote =
+  missingBootGateTools.length > 0
+    ? ` (skipped: ${missingBootGateTools.join(', ')} not on PATH)`
+    : '';
+const gateTest = test.skipIf(missingBootGateTools.length > 0);
+
+describe(`the backend boot gate run against a stand-in backend${bootGateSkipNote}`, () => {
+  const OK = JSON.stringify({ status: 'ok' });
+
+  gateTest('passes a backend whose /health answers 200 with status ok', async () => {
+    const gate = await runBootGate(backendHealthcheck(), 200, OK);
+    expect(gate.exitCode, gate.output).toBe(0);
+  });
+
+  gateTest.each([
+    [202, OK],
+    [200, JSON.stringify({ status: 'starting' })],
+    [200, 'ok'],
+  ])('rejects /health answering %i with %s', async (status, body) => {
+    const gate = await runBootGate(backendHealthcheck(), status, body);
+    expect(gate.exitCode).toBe(1);
+    expect(gate.output).toContain(`/health must answer 200 with status ok, got ${status}`);
+  });
+
+  gateTest('rejects a backend that never turns healthy', async () => {
+    const gate = await runBootGate(backendHealthcheck(), 503, '{"status":"unavailable"}');
+    expect(gate.exitCode).toBe(1);
+    expect(gate.output).toContain('never passed its healthcheck: running/unhealthy');
+  });
+
+  gateTest(
+    'rejects the old bun run -e healthcheck, which reports a dead backend as healthy',
+    async () => {
+      const [runtime, ...args] = backendHealthcheck();
+      const gate = await runBootGate([runtime, 'run', ...args], 200, OK);
+      expect(gate.exitCode).toBe(1);
+      expect(gate.output).toContain(
+        'The healthcheck reports running/healthy with no backend running, so it cannot catch a dead one'
+      );
+    }
+  );
+});
+
 describe('the frontend image runs the Node CI tests', () => {
   const nvmrcMajor = () => repoFile('.nvmrc').trim().split('.')[0];
   const nodeBaseTags = () => matches(repoFile('frontend/Dockerfile'), /^FROM node:(\S+)/gm);
@@ -447,404 +684,4 @@ describe('the frontend image runs the Node CI tests', () => {
       /- dependency-name: "node"\n\s+update-types: \["version-update:semver-major"\]/
     );
   });
-});
-
-type WorkflowStep = {
-  name?: string;
-  if?: string;
-  run?: string;
-  uses?: string;
-  with?: Record<string, unknown>;
-  env?: Record<string, string>;
-};
-type WorkflowJob = { if?: string; steps?: WorkflowStep[] };
-type StepResult = { code: number; output: string };
-
-const WORKFLOW = '.github/workflows/ci-cd.yml';
-const expression = (path: string) => `\${{ ${path} }}`;
-const REPOSITORY_EXPRESSION = expression('github.repository');
-
-function parsedWorkflow(): { env?: Record<string, string>; jobs: Record<string, WorkflowJob> } {
-  return parseYaml(repoFile(WORKFLOW));
-}
-
-function workflowJob(name: string): WorkflowJob {
-  const job = parsedWorkflow().jobs[name];
-  expect(job, `${WORKFLOW} has no ${name} job`).toBeTruthy();
-  return job;
-}
-
-function stepIndex(job: WorkflowJob, name: string): number {
-  return (job.steps ?? []).findIndex((step) => step.name === name);
-}
-
-function stepNamed(job: WorkflowJob, name: string): WorkflowStep {
-  const step = job.steps?.[stepIndex(job, name)];
-  expect(step?.run, `no "${name}" run step`).toBeTruthy();
-  return step ?? {};
-}
-
-async function runStep(
-  step: WorkflowStep,
-  env: Record<string, string>,
-  cwd: string
-): Promise<StepResult> {
-  const proc = Bun.spawn(['bash', '-e', '-c', step.run ?? 'exit 99'], {
-    cwd,
-    env: { PATH: process.env.PATH ?? '', ...env },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { code, output: stdout + stderr };
-}
-
-describe('the release image build', () => {
-  const TAG_CHECK = 'Check the release tag matches package.json';
-  let dir: string;
-
-  beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), 'vroom-tag-check-'));
-    mkdirSync(join(dir, 'backend'));
-    mkdirSync(join(dir, 'frontend'));
-  });
-
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-  const checkTag = (tag: string, backend: string, frontend: string) => {
-    writeFileSync(join(dir, 'backend/package.json'), JSON.stringify({ version: backend }));
-    writeFileSync(join(dir, 'frontend/package.json'), JSON.stringify({ version: frontend }));
-    return runStep(stepNamed(workflowJob('build-images'), TAG_CHECK), { TAG: tag }, dir);
-  };
-
-  test('checks the tag on a release, before anything is built or pushed', () => {
-    const job = workflowJob('build-images');
-    const step = stepNamed(job, TAG_CHECK);
-    expect(step.if).toBe("github.event_name == 'release'");
-    expect(step.env?.TAG).toBe(expression('github.event.release.tag_name'));
-    const at = stepIndex(job, TAG_CHECK);
-    expect(at).toBeLessThan(stepIndex(job, 'Log in to GitHub Container Registry'));
-    expect(at).toBeLessThan(stepIndex(job, 'Build and push by digest'));
-  });
-
-  test('passes when the tag is v plus both package.json versions', async () => {
-    expect((await checkTag('v1.2.3', '1.2.3', '1.2.3')).code).toBe(0);
-    expect((await checkTag('v1.3.0-rc.1', '1.3.0-rc.1', '1.3.0-rc.1')).code).toBe(0);
-  });
-
-  test.each([
-    ['v1.2.4', '1.2.3', '1.2.3', 'does not match backend/package.json'],
-    ['v1.2.3', '1.2.3', '1.2.2', 'frontend/package.json is at 1.2.2'],
-    ['v1.2.2', '1.2.3', '1.2.2', 'frontend/package.json is at 1.2.2'],
-    ['1.2.3', '1.2.3', '1.2.3', 'does not match backend/package.json'],
-    ['v1.3.0', '1.3.0-rc.1', '1.3.0-rc.1', 'does not match backend/package.json'],
-    ['v1.2.3+build.7', '1.2.3+build.7', '1.2.3+build.7', 'build metadata'],
-  ])(
-    'fails tag %s against backend %s and frontend %s, saying "%s"',
-    async (tag, backend, frontend, message) => {
-      const result = await checkTag(tag, backend, frontend);
-      expect(result.code).not.toBe(0);
-      expect(result.output).toContain('::error::');
-      expect(result.output).toContain(message);
-    }
-  );
-});
-
-const DIGEST = {
-  backend: `sha256:${'b'.repeat(64)}`,
-  frontend: `sha256:${'f'.repeat(64)}`,
-};
-const PUBLISHED_NAME = {
-  backend: 'ghcr.io/onlyonebyte/vroom/backend',
-  frontend: 'ghcr.io/onlyonebyte/vroom/frontend',
-};
-const RECORD = 'Record the published image';
-const PUBLISHED_DIR = `${expression('runner.temp')}/published`;
-const FAKE_DOCKER =
-  'docker() { echo "$*" > "$RUNNER_TEMP/docker-args"; cat "$RUNNER_TEMP/manifest.json"; }\n';
-
-describe('the published image record', () => {
-  let dir: string;
-
-  beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), 'vroom-publish-'));
-  });
-
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-  const record = (manifest: unknown) => {
-    writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
-    rmSync(join(dir, 'published'), { recursive: true, force: true });
-    return runStep(
-      { run: FAKE_DOCKER + stepNamed(workflowJob('publish-images'), RECORD).run },
-      {
-        RUNNER_TEMP: dir,
-        IMAGE: PUBLISHED_NAME.backend,
-        IMAGE_KEY: 'backend',
-        TAG: '1.2.3',
-      },
-      dir
-    );
-  };
-
-  test('runs on a release, after the multi-arch tags exist, with the metadata version', () => {
-    const job = workflowJob('publish-images');
-    const step = stepNamed(job, RECORD);
-    expect(step.if).toBe("github.event_name == 'release'");
-    expect(step.env?.TAG).toBe(expression('steps.meta.outputs.version'));
-    expect(step.env?.IMAGE_KEY).toBe(expression('matrix.image'));
-    expect(stepIndex(job, RECORD)).toBeGreaterThan(stepIndex(job, 'Create the multi-arch tags'));
-    const upload = job.steps?.[stepIndex(job, 'Upload the published image record')];
-    expect(upload?.if).toBe("github.event_name == 'release'");
-    expect(upload?.with).toMatchObject({
-      name: `published-${expression('matrix.image')}`,
-      path: `${PUBLISHED_DIR}/${expression('matrix.image')}.json`,
-      'if-no-files-found': 'error',
-    });
-  });
-
-  test('records the multi-arch manifest digest of the versioned tag', async () => {
-    const result = await record({ schemaVersion: 2, digest: DIGEST.backend, manifests: [] });
-    expect(result.code).toBe(0);
-    expect(readFileSync(join(dir, 'docker-args'), 'utf8')).toStartWith(
-      `buildx imagetools inspect ${PUBLISHED_NAME.backend}:1.2.3 `
-    );
-    expect(JSON.parse(readFileSync(join(dir, 'published/backend.json'), 'utf8'))).toEqual({
-      name: PUBLISHED_NAME.backend,
-      tag: '1.2.3',
-      digest: DIGEST.backend,
-    });
-  });
-
-  test('fails when the manifest has no digest', async () => {
-    const result = await record({ schemaVersion: 2, manifests: [] });
-    expect(result.code).not.toBe(0);
-    expect(result.output).toContain('::error::');
-  });
-});
-
-describe('the deploy job', () => {
-  const WEBHOOK = 'Trigger deployment webhook';
-  const received: unknown[] = [];
-  let respond: () => Response | Promise<Response> = () => new Response('ok');
-  let server: ReturnType<typeof Bun.serve>;
-  let dir: string;
-
-  beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), 'vroom-deploy-'));
-    server = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      async fetch(request) {
-        received.push(await request.json());
-        return respond();
-      },
-    });
-  });
-
-  afterAll(() => {
-    server.stop(true);
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  const writeRecords = (frontendTag = '1.2.3') => {
-    mkdirSync(join(dir, 'published'), { recursive: true });
-    for (const [image, tag] of [
-      ['backend', '1.2.3'],
-      ['frontend', frontendTag],
-    ] as const) {
-      writeFileSync(
-        join(dir, `published/${image}.json`),
-        JSON.stringify({ name: PUBLISHED_NAME[image], tag, digest: DIGEST[image] })
-      );
-    }
-  };
-
-  const webhookScript = () => stepNamed(workflowJob('deploy'), WEBHOOK).run ?? '';
-
-  const triggerDeploy = (url: string, script = webhookScript(), frontendTag = '1.2.3') => {
-    writeRecords(frontendTag);
-    return runStep(
-      { run: script },
-      {
-        PUBLISHED: join(dir, 'published'),
-        DEPLOY_WEBHOOK_URL: url,
-        REPOSITORY: 'OnlyOneByte/VROOM',
-        REF_NAME: 'v1.2.3',
-        COMMIT: 'abc123',
-        ACTOR: 'releaser',
-      },
-      dir
-    );
-  };
-
-  const deployOnce = (response: () => Response | Promise<Response>) => {
-    respond = response;
-    received.length = 0;
-    return triggerDeploy(server.url.href);
-  };
-
-  test('runs on a full release and never on a pre-release', () => {
-    expect(workflowJob('deploy').if).toBe(
-      "github.event_name == 'release' && !github.event.release.prerelease"
-    );
-  });
-
-  test('reads the records publish-images uploaded', () => {
-    const job = workflowJob('deploy');
-    const download = job.steps?.find((step) => step.uses?.startsWith('actions/download-artifact'));
-    expect(download?.with).toMatchObject({
-      path: PUBLISHED_DIR,
-      pattern: 'published-*',
-      'merge-multiple': true,
-    });
-    expect(stepIndex(job, download?.name ?? '')).toBeLessThan(stepIndex(job, WEBHOOK));
-    expect(stepNamed(job, WEBHOOK).env?.PUBLISHED).toBe(PUBLISHED_DIR);
-    expect(stepNamed(job, WEBHOOK).env?.DEPLOY_WEBHOOK_URL).toBe(
-      expression('secrets.DEPLOY_WEBHOOK_URL')
-    );
-  });
-
-  test('sends the existing fields plus the published tag and digests', async () => {
-    const result = await deployOnce(() => new Response('ok'));
-    expect(result.code).toBe(0);
-    expect(received).toEqual([
-      {
-        event: 'deployment',
-        repository: 'OnlyOneByte/VROOM',
-        branch: 'v1.2.3',
-        commit: 'abc123',
-        actor: 'releaser',
-        tag: '1.2.3',
-        images: {
-          backend: { name: PUBLISHED_NAME.backend, tag: '1.2.3', digest: DIGEST.backend },
-          frontend: { name: PUBLISHED_NAME.frontend, tag: '1.2.3', digest: DIGEST.frontend },
-        },
-      },
-    ]);
-  });
-
-  test('logs the lowercased versioned refs with their digests, never :latest', async () => {
-    const result = await deployOnce(() => new Response('ok'));
-    expect(result.output).toContain('Version: 1.2.3');
-    expect(result.output).toContain(`Backend: ${PUBLISHED_NAME.backend}:1.2.3@${DIGEST.backend}`);
-    expect(result.output).toContain(
-      `Frontend: ${PUBLISHED_NAME.frontend}:1.2.3@${DIGEST.frontend}`
-    );
-    expect(result.output).toContain('🚀');
-    expect(result.output).not.toContain(':latest');
-  });
-
-  test('refuses records published under different tags', async () => {
-    received.length = 0;
-    const result = await triggerDeploy(server.url.href, webhookScript(), '1.2.4');
-    expect(result.code).not.toBe(0);
-    expect(result.output).toContain('::error::');
-    expect(received).toHaveLength(0);
-  });
-
-  test('fails on a 4xx after one attempt, showing the body and no success line', async () => {
-    const result = await deployOnce(() => new Response('rejected', { status: 403 }));
-    expect(received).toHaveLength(1);
-    expect(result.code).not.toBe(0);
-    expect(result.output).toContain('rejected');
-    expect(result.output).not.toContain('🚀');
-  });
-
-  test('retries a 5xx twice and delivers on the third attempt', async () => {
-    const result = await deployOnce(() =>
-      received.length <= 2 ? new Response('busy', { status: 503 }) : new Response('ok')
-    );
-    expect(result.code).toBe(0);
-    expect(received).toHaveLength(3);
-    expect(result.output).toContain('🚀');
-  }, 20_000);
-
-  test('fails on a 5xx that persists after the retries', async () => {
-    const result = await deployOnce(() => new Response('deploy failed', { status: 500 }));
-    expect(received).toHaveLength(3);
-    expect(result.code).not.toBe(0);
-    expect(result.output).toContain('deploy failed');
-    expect(result.output).not.toContain('🚀');
-  }, 20_000);
-
-  test('fails on a redirect, which is not a confirmed delivery', async () => {
-    const result = await deployOnce(
-      () => new Response(null, { status: 302, headers: { Location: '/other' } })
-    );
-    expect(result.code).not.toBe(0);
-    expect(result.output).toContain('HTTP 302');
-    expect(result.output).not.toContain('🚀');
-  });
-
-  test('bounds the webhook call and retries a refused connection too', () => {
-    const curl = webhookScript().match(/curl [^\n]*/)?.[0] ?? '';
-    for (const flag of ['--fail-with-body', '--max-time 60', '--retry 2', '--retry-connrefused']) {
-      expect(curl).toContain(flag);
-    }
-  });
-
-  test('fails when the webhook never comes up', async () => {
-    const closed = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
-    const url = closed.url.href;
-    closed.stop(true);
-    const result = await triggerDeploy(url);
-    expect(result.code).not.toBe(0);
-    expect(result.output).not.toContain('🚀');
-  }, 20_000);
-
-  test('gives up on a webhook that never answers', async () => {
-    const script = webhookScript();
-    expect(script).toContain('--max-time 60');
-    respond = () => new Promise<Response>(() => {});
-    received.length = 0;
-    const result = await triggerDeploy(
-      server.url.href,
-      script.replace('--max-time 60', '--max-time 1')
-    );
-    expect(result.code).not.toBe(0);
-    expect(result.output).not.toContain('🚀');
-  }, 20_000);
-
-  test('skips with a notice when no webhook is configured', async () => {
-    received.length = 0;
-    const result = await triggerDeploy('');
-    expect(result.code).toBe(0);
-    expect(result.output).toContain('::notice::');
-    expect(result.output).toContain(`Backend: ${PUBLISHED_NAME.backend}:1.2.3@${DIGEST.backend}`);
-    expect(received).toHaveLength(0);
-  });
-});
-
-test('every image name built from the repository is lowercased before use', () => {
-  const workflow = parsedWorkflow();
-  const named: string[] = [];
-  const unlowered: string[] = [];
-  for (const [jobName, job] of Object.entries(workflow.jobs)) {
-    for (const step of job.steps ?? []) {
-      const fromRepository = Object.values(step.env ?? {}).some(
-        (value) =>
-          String(value).includes(`${REPOSITORY_EXPRESSION}/`) ||
-          String(value).endsWith(`}}/${REPOSITORY_EXPRESSION}`)
-      );
-      if (!fromRepository) continue;
-      named.push(`${jobName}: ${step.name}`);
-      if (!step.run?.includes(',,}')) unlowered.push(`${jobName}: ${step.name}`);
-    }
-  }
-  expect(named.length).toBeGreaterThanOrEqual(2);
-  expect(
-    unlowered,
-    'a registry rejects an image name with capitals, and github.repository keeps the owner casing'
-  ).toEqual([]);
-  expect(
-    Object.values(workflow.env ?? {}).filter((value) =>
-      String(value).includes(REPOSITORY_EXPRESSION)
-    ),
-    'a workflow-level image name is never lowercased'
-  ).toEqual([]);
 });

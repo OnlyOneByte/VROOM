@@ -5,14 +5,24 @@
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
-	import { hasTermEnded, termFigures } from '#lib/utils/insurance.ts';
+	import {
+		BOOKED_SO_FAR_LABEL,
+		hasTermEnded,
+		termFigures,
+		UNASSIGNED_PREMIUM_LABEL
+	} from '#lib/utils/insurance.ts';
 	import type { InsuranceTerm } from '#lib/types/index.ts';
 
 	interface Props {
 		term: InsuranceTerm;
 		isCurrent?: boolean;
 		vehicleNames?: string[];
-		premiumShares?: { custom: boolean; rows: { name: string; amount: number }[] };
+		premiumShares?: {
+			custom: boolean;
+			rows: { name: string; amount: number }[];
+			booked?: boolean;
+			unassigned?: number;
+		};
 		onEdit?: (_term: InsuranceTerm) => void;
 		onDelete?: (_term: InsuranceTerm) => void;
 	}
@@ -32,6 +42,8 @@
 	let figures = $derived(termFigures(term));
 	const figure =
 		'font-(family-name:--font-fig) text-lg leading-tight font-semibold break-words text-foreground tabular-nums';
+	let splitKind = $derived(premiumShares?.custom ? 'custom split' : 'split evenly');
+	let sharesHeading = $derived(premiumShares?.booked ? BOOKED_SO_FAR_LABEL : 'Premium per vehicle');
 	let termLabel = $derived(isCurrent ? (ended ? 'Latest term' : 'Current term') : 'Past term');
 </script>
 
@@ -115,7 +127,7 @@
 			{#if premiumShares}
 				<div class="col-span-full">
 					<dt class="text-xs text-muted-foreground">
-						Premium per vehicle · {premiumShares.custom ? 'custom split' : 'split evenly'}
+						{sharesHeading} · {splitKind}
 					</dt>
 					<dd class="space-y-1 pt-1">
 						<ul class="space-y-1">
@@ -127,6 +139,16 @@
 									</span>
 								</li>
 							{/each}
+							{#if premiumShares.unassigned !== undefined}
+								<li class="flex items-baseline justify-between gap-3 text-sm">
+									<span class="min-w-0 break-words text-muted-foreground">
+										{UNASSIGNED_PREMIUM_LABEL}
+									</span>
+									<span class="shrink-0 font-semibold text-foreground tabular-nums">
+										{formatCurrency(premiumShares.unassigned)}
+									</span>
+								</li>
+							{/if}
 						</ul>
 						{#if onEdit}
 							<Button variant="ghost" class="-ml-3 h-10" onclick={() => onEdit(term)}>

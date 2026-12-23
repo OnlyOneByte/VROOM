@@ -11,7 +11,12 @@ function photo(bytes: number, type = 'image/jpeg', name = 'receipt.jpeg'): File 
 	return new File([new Uint8Array(bytes)], name, { type, lastModified: 1234 });
 }
 
-function stubDecoder(width: number, height: number, encodedBytes: number, { surface = true } = {}) {
+function stubDecoder(
+	width: number,
+	height: number,
+	encodedBytes: number,
+	{ surface = true } = {}
+) {
 	const close = vi.fn();
 	const decode = vi.fn(async () => ({ width, height, close }));
 	vi.stubGlobal('createImageBitmap', decode);

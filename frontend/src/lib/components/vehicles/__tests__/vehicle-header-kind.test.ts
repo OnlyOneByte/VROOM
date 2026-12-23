@@ -76,9 +76,6 @@ describe('the title row', () => {
 
 	test('a cover photo still shows beside the title', () => {
 		render(VehicleHeader, { vehicle: base, displayName: 'Red', coverPhotoUrl: '/p.jpg' });
-		expect(screen.getByRole('img', { name: '2021 Ducati Monster' })).toHaveAttribute(
-			'src',
-			'/p.jpg'
-		);
+		expect(screen.getByRole('img', { name: '2021 Ducati Monster' })).toHaveAttribute('src', '/p.jpg');
 	});
 });

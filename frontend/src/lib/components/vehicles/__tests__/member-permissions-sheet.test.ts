@@ -417,13 +417,7 @@ describe('per-person permissions on a shared car', () => {
 				new Promise(resolve => {
 					finish = () =>
 						resolve([
-							{
-								id: 'builtin_editor',
-								key: 'editor',
-								name: 'Editor',
-								builtIn: true,
-								permissions: []
-							},
+							{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true, permissions: [] },
 							{ id: 'custom-new', key: null, name: 'Night shift', builtIn: false, permissions: [] }
 						]);
 				})
@@ -453,13 +447,7 @@ describe('per-person permissions on a shared car', () => {
 			{ ...sam(), userId: 'u-me', displayName: 'Me', owner: true, roles: [] }
 		]);
 		open();
-		const editor = {
-			id: 'builtin_editor',
-			key: 'editor',
-			name: 'Editor',
-			builtIn: true,
-			permissions: []
-		};
+		const editor = { id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true, permissions: [] };
 		let finishOld: () => void = () => {};
 		api.vehicleRoles.mockImplementationOnce(
 			() => new Promise(resolve => (finishOld = () => resolve([editor])))

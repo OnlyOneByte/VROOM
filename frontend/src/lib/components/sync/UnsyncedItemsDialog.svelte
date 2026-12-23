@@ -46,8 +46,8 @@
 				{signingOut ? 'Sign out with unsynced items?' : 'Remove unsynced items too?'}
 			</AlertDialogTitle>
 			<AlertDialogDescription>
-				{items} on this device {count === 1 ? "hasn't" : "haven't"} reached your account yet. If you remove
-				{count === 1 ? 'it' : 'them'}, {count === 1 ? 'it is' : 'they are'} lost. If you keep
+				{items} on this device {count === 1 ? "hasn't" : "haven't"} reached your account yet. If you
+				remove {count === 1 ? 'it' : 'them'}, {count === 1 ? 'it is' : 'they are'} lost. If you keep
 				{count === 1 ? 'it' : 'them'}, {count === 1 ? 'it syncs' : 'they sync'}
 				{signingOut ? 'the next time you sign in here.' : 'as soon as you are online.'}
 			</AlertDialogDescription>

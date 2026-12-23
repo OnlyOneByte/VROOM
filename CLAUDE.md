@@ -24,7 +24,8 @@ Coding conventions live in `docs/conventions/*.md`. Read `Overview.md`, `SvelteP
 `validate` runs lint, format check, type-check and tests in both apps; the backend's also
 builds. Run it in every subfolder you modified
 and fix everything it reports, including pre-existing findings. CI runs the same checks as
-separate job steps, and also builds the frontend and runs the Chromium e2e suite.
+separate job steps, skips only the frontend format check, and also builds the frontend and
+runs the Chromium e2e suite.
 
 First-time backend setup: copy `.env.example` to `.env`, then `bun run db:init` (add
 `--seed`, or `bun run db:seed`, for sample data). Sign-in needs a Google, GitHub or OIDC

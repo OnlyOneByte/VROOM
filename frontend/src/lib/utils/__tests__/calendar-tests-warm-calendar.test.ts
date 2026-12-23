@@ -35,7 +35,7 @@ ratchet({
 			})
 			.map(file => relative(SRC_ROOT, file).split('\\').join('/')),
 	probe: () => {
-		expect(PICKS_A_DAY.test('document.querySelector(\'[data-bits-day][data-value="x"]\')')).toBe(
+		expect(PICKS_A_DAY.test("document.querySelector('[data-bits-day][data-value=\"x\"]')")).toBe(
 			true
 		);
 		expect(WARMS_CALENDAR.test('beforeAll(warmCalendars);')).toBe(true);
