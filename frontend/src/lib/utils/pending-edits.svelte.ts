@@ -20,6 +20,11 @@ import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 
 type EditPayload = Parameters<typeof expenseApi.updateExpense>[1];
 
+interface SentEdit {
+	payload: EditPayload;
+	clearedFields: ReadonlySet<ClearableMeasurement> | undefined;
+}
+
 function withoutClearedLocation(payload: EditPayload, openedAt: number): EditPayload {
 	const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
 	if (!cleared) return payload;
@@ -64,7 +69,7 @@ const inFlight = new SvelteMap<string, Promise<void>>();
 const versions = new SvelteMap<string, string>();
 const latest = new SvelteMap<string, Expense>();
 const ownStamps = new SvelteMap<string, readonly string[]>();
-const timedOut = new SvelteMap<string, EditPayload>();
+const timedOut = new SvelteMap<string, SentEdit>();
 let nextSeq = 0;
 let owner: string | undefined;
 let epoch = 0;
@@ -168,8 +173,11 @@ function sameValue(key: string, sent: unknown, stored: unknown): boolean {
 	return JSON.stringify(sent) === JSON.stringify(stored);
 }
 
-function sameEdit(stored: Expense, payload: EditPayload): boolean {
-	const sent = toBackendExpense(payload, { isEdit: true }) as unknown as Record<string, unknown>;
+function sameEdit(stored: Expense, { payload, clearedFields }: SentEdit): boolean {
+	const sent = toBackendExpense(payload, { isEdit: true, clearedFields }) as unknown as Record<
+		string,
+		unknown
+	>;
 	const row = toBackendExpense(stored, { isEdit: true }) as unknown as Record<string, unknown>;
 	return Object.entries(sent).every(([key, value]) => sameValue(key, value, row[key]));
 }
@@ -189,13 +197,9 @@ async function ownTimedOutSave(id: string): Promise<Expense | undefined> {
 	}
 }
 
-async function put(
-	id: string,
-	seq: number,
-	payload: EditPayload,
-	clearedFields: ReadonlySet<ClearableMeasurement> | undefined
-): Promise<void> {
+async function put(id: string, seq: number, sent: SentEdit): Promise<void> {
 	const at = account();
+	const { payload, clearedFields } = sent;
 	const sending = edits.get(id);
 	const unchecked = sending?.seq === seq && sending.expected === null;
 	const expectedUpdatedAt = unchecked ? undefined : versions.get(id);
@@ -211,19 +215,19 @@ async function put(
 		landed(id, seq, saved);
 	} catch (error) {
 		if (account() !== at) return;
-		if (error instanceof RequestTimeoutError) timedOut.set(id, payload);
+		if (error instanceof RequestTimeoutError) timedOut.set(id, sent);
 		const conflict = changedElsewhere(error);
 		if (conflict) {
 			const own = await ownTimedOutSave(id);
 			if (account() !== at) return;
 			if (!own) {
 				reportConflict(id, seq, conflict.updatedAt);
-			} else if (sameEdit(own, payload)) {
+			} else if (sameEdit(own, sent)) {
 				landed(id, seq, own);
 			} else {
 				noteVersion(id, own.updatedAt);
 				timedOut.delete(id);
-				if (edits.get(id)?.seq === seq) await put(id, seq, payload, clearedFields);
+				if (edits.get(id)?.seq === seq) await put(id, seq, sent);
 			}
 			return;
 		}
@@ -253,7 +257,7 @@ function send(id: string): void {
 	const previous = inFlight.get(id) ?? Promise.resolve();
 	const next = previous.then(() =>
 		account() === at
-			? put(id, seq, withoutClearedLocation(payload, openedAt), clearedFields)
+			? put(id, seq, { payload: withoutClearedLocation(payload, openedAt), clearedFields })
 			: undefined
 	);
 	inFlight.set(id, next);
