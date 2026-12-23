@@ -293,6 +293,39 @@ describe('InsuranceTermForm add mode', () => {
 		});
 	});
 
+	test('100 a month from 2025-01-15 to 2025-07-15 splits a 600 premium in any zone', async () => {
+		await mount();
+		await type('start-date', '2025-01-15');
+		await type('end-date', '2025-07-15');
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
+		await type('monthly-cost', '100');
+		await splitFieldLoaded();
+		await fireEvent.click(screen.getByRole('button', { name: 'Fixed $' }));
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for Daily' }), {
+			target: { value: '400' }
+		});
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' }), {
+			target: { value: '200' }
+		});
+		expect(screen.getByText('$600.00 / $600.00')).toBeInTheDocument();
+
+		await clickSave();
+		expect(screen.queryByText('Split amounts must total the premium')).toBeNull();
+		expect(addTerm.mock.calls[0]?.[1]).toMatchObject({
+			startDate: dateOnlyToISO('2025-01-15'),
+			endDate: dateOnlyToISO('2025-07-15'),
+			monthlyCost: 100,
+			splitConfig: {
+				method: 'absolute',
+				allocations: [
+					{ vehicleId: 'v1', amount: 400 },
+					{ vehicleId: 'v2', amount: 200 }
+				]
+			}
+		});
+	});
+
 	test('a monthly-only term previews the monthly cost times its billed months, as the API charges', async () => {
 		await mount();
 		await type('start-date', '2026-07-01');
@@ -536,6 +569,83 @@ describe('InsuranceTermForm edit mode', () => {
 				{ vehicleId: 'v1', amount: 900 },
 				{ vehicleId: 'v2', amount: 300 }
 			]
+		});
+	});
+
+	describe('a legacy monthly-only term with a Fixed $ split', () => {
+		const LEGACY_START = new Date(2026, 2, 15, 9, 0).toISOString();
+		const LEGACY_END = new Date(2026, 3, 15, 9, 0).toISOString();
+		const ALLOCATIONS = [
+			{ vehicleId: 'v1', amount: 120 },
+			{ vehicleId: 'v2', amount: 80 }
+		];
+
+		beforeEach(() => {
+			getPolicy.mockResolvedValue(
+				makePolicy({
+					terms: [
+						makeTerm({
+							id: 't1',
+							startDate: LEGACY_START,
+							endDate: LEGACY_END,
+							policyNumber: 'OLD-1',
+							totalCost: null,
+							monthlyCost: 100,
+							premiumSplit: { method: 'absolute', allocations: ALLOCATIONS },
+							premiumShares: ALLOCATIONS
+						})
+					],
+					termVehicleCoverage: [
+						{ termId: 't1', vehicleId: 'v1' },
+						{ termId: 't1', vehicleId: 'v2' }
+					]
+				})
+			);
+		});
+
+		test('editing only the policy number keeps the stored premium and saves', async () => {
+			await mount({ termId: 't1' });
+			await splitFieldLoaded();
+			expect(screen.getByText('$200.00 / $200.00')).toBeInTheDocument();
+
+			await type('policy-number', 'NEW-2');
+			await clickSave(/Update term/);
+
+			expect(screen.queryByText('Split amounts must total the premium')).toBeNull();
+			expect(updateTerm).toHaveBeenCalledTimes(1);
+			expect(updateTerm.mock.calls[0]?.[2]).toMatchObject({
+				startDate: LEGACY_START,
+				endDate: LEGACY_END,
+				policyNumber: 'NEW-2',
+				totalCost: null,
+				monthlyCost: 100,
+				splitConfig: { method: 'absolute', allocations: ALLOCATIONS }
+			});
+			expect(showSuccess).toHaveBeenCalledWith('Term updated successfully');
+		});
+
+		test('changing the monthly cost prices the premium again and asks for a matching split', async () => {
+			await mount({ termId: 't1' });
+			await type('monthly-cost', '150');
+			await splitFieldLoaded();
+			expect(screen.getByText('$200.00 / $150.00')).toBeInTheDocument();
+
+			await clickSave(/Update term/);
+			expect(screen.getByText('Split amounts must total the premium')).toBeInTheDocument();
+			expect(updateTerm).not.toHaveBeenCalled();
+		});
+
+		test('moving the end date sends the typed day and prices the new months', async () => {
+			await mount({ termId: 't1' });
+			await type('end-date', '2026-05-15');
+			await splitFieldLoaded();
+			expect(screen.getByText('$200.00 / $200.00')).toBeInTheDocument();
+
+			await clickSave(/Update term/);
+			expect(updateTerm.mock.calls[0]?.[2]).toMatchObject({
+				startDate: LEGACY_START,
+				endDate: dateOnlyToISO('2026-05-15')
+			});
 		});
 	});
 

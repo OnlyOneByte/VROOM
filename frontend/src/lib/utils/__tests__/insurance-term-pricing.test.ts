@@ -1,0 +1,182 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import fc from 'fast-check';
+import type { InsuranceTerm } from '#lib/types/index.ts';
+import { dateOnlyToISO, toDateInputValue } from '#lib/utils/formatters.ts';
+import { splitProblem } from '#lib/utils/split-allocations.ts';
+import {
+	draftTermPremium,
+	effectiveTermCost,
+	termBillingMonths,
+	termDateForUpdate
+} from '#lib/utils/insurance.ts';
+
+const TERM_BILLING_CASES = JSON.parse(
+	readFileSync(
+		resolve(
+			dirname(fileURLToPath(import.meta.url)),
+			'../../../../../backend/src/utils/__tests__/term-billing-months.cases.json'
+		),
+		'utf8'
+	)
+) as { start: string; end: string; months: number }[];
+
+const ORIGINAL_TZ = process.env['TZ'];
+
+afterAll(() => {
+	if (ORIGINAL_TZ === undefined) delete process.env['TZ'];
+	else process.env['TZ'] = ORIGINAL_TZ;
+});
+
+const ZONES = [
+	{ zone: 'Pacific/Auckland', januaryOffsetMinutes: -780 },
+	{ zone: 'Etc/GMT-13', januaryOffsetMinutes: -780 },
+	{ zone: 'Pacific/Kiritimati', januaryOffsetMinutes: -840 },
+	{ zone: 'Etc/GMT+11', januaryOffsetMinutes: 660 },
+	{ zone: 'UTC', januaryOffsetMinutes: 0 }
+];
+
+const dayOnly = (iso: string) => iso.slice(0, 10);
+
+const savedTerm = (overrides: Partial<InsuranceTerm> = {}): InsuranceTerm => ({
+	id: 't1',
+	policyId: 'p1',
+	startDate: dateOnlyToISO('2026-03-15'),
+	endDate: dateOnlyToISO('2026-04-15'),
+	totalCost: null,
+	monthlyCost: 100,
+	premiumShares: [
+		{ vehicleId: 'v1', amount: 66.67 },
+		{ vehicleId: 'v2', amount: 133.34 }
+	],
+	createdAt: '2026-01-01T00:00:00.000Z',
+	updatedAt: '2026-01-01T00:00:00.000Z',
+	...overrides
+});
+
+describe.each(ZONES)('term pricing typed in $zone', ({ zone, januaryOffsetMinutes }) => {
+	beforeAll(() => {
+		process.env['TZ'] = zone;
+	});
+
+	test('the time zone pin is in effect', () => {
+		expect(new Date(2026, 0, 1).getTimezoneOffset()).toBe(januaryOffsetMinutes);
+	});
+
+	test.each(TERM_BILLING_CASES)(
+		'typed $start -> $end is $months billed months, as the API counts',
+		({ start, end, months }) => {
+			expect(termBillingMonths(dayOnly(start), dayOnly(end))).toBe(months);
+		}
+	);
+
+	test('a monthly-only term typed one month long costs one month', () => {
+		expect(
+			effectiveTermCost({
+				totalCost: '',
+				monthlyCost: '100',
+				startDate: '2026-03-15',
+				endDate: '2026-04-15'
+			})
+		).toBe(100);
+	});
+
+	test('100 a month typed from 2025-01-15 to 2025-07-15 costs 600', () => {
+		expect(
+			effectiveTermCost({
+				totalCost: '',
+				monthlyCost: '100',
+				startDate: '2025-01-15',
+				endDate: '2025-07-15'
+			})
+		).toBe(600);
+	});
+
+	test('the typed day pair counts the same months as those days at UTC noon', () => {
+		const day = fc
+			.date({ min: new Date('2000-01-01T00:00:00Z'), max: new Date('2060-12-31T00:00:00Z') })
+			.filter(d => !Number.isNaN(d.getTime()))
+			.map(d => d.toISOString().slice(0, 10));
+		fc.assert(
+			fc.property(day, day, (start, end) => {
+				expect(termBillingMonths(start, end)).toBe(
+					termBillingMonths(new Date(`${start}T12:00:00.000Z`), new Date(`${end}T12:00:00.000Z`))
+				);
+			})
+		);
+	});
+
+	test('an untouched saved term keeps the premium its expenses hold', () => {
+		const draft = {
+			totalCost: '',
+			monthlyCost: '100.00',
+			startDate: '2026-03-15',
+			endDate: '2026-04-15'
+		};
+		expect(draftTermPremium(draft, savedTerm())).toBe(200.01);
+	});
+
+	test.each([
+		['monthly cost', { monthlyCost: '120' }, 120],
+		['total cost', { totalCost: '900' }, 900],
+		['start date', { startDate: '2026-02-15' }, 200],
+		['end date', { endDate: '2026-05-15' }, 200]
+	])('changing the %s recalculates the premium', (_field, change, premium) => {
+		const draft = {
+			totalCost: '',
+			monthlyCost: '100',
+			startDate: '2026-03-15',
+			endDate: '2026-04-15',
+			...change
+		};
+		expect(draftTermPremium(draft, savedTerm())).toBe(premium);
+	});
+
+	test('a legacy monthly-only term with a fixed-dollar split passes the split check when only the policy number changes', () => {
+		const legacy = savedTerm({
+			policyNumber: 'OLD-1',
+			premiumSplit: {
+				method: 'absolute',
+				allocations: [
+					{ vehicleId: 'v1', amount: 120 },
+					{ vehicleId: 'v2', amount: 80 }
+				]
+			},
+			premiumShares: [
+				{ vehicleId: 'v1', amount: 120 },
+				{ vehicleId: 'v2', amount: 80 }
+			]
+		});
+		const draft = {
+			totalCost: '',
+			monthlyCost: '100',
+			startDate: toDateInputValue(legacy.startDate),
+			endDate: toDateInputValue(legacy.endDate)
+		};
+		const allocations =
+			legacy.premiumSplit?.method === 'absolute' ? legacy.premiumSplit.allocations : [];
+		expect(splitProblem('absolute', allocations, effectiveTermCost(draft))).toBeDefined();
+		expect(draftTermPremium(draft, legacy)).toBe(200);
+		expect(splitProblem('absolute', allocations, draftTermPremium(draft, legacy))).toBeUndefined();
+	});
+
+	test('a saved term without stored shares, or a new term, prices from the fields', () => {
+		const draft = {
+			totalCost: '',
+			monthlyCost: '100',
+			startDate: '2026-03-15',
+			endDate: '2026-04-15'
+		};
+		expect(draftTermPremium(draft, savedTerm({ premiumShares: [] }))).toBe(100);
+		expect(draftTermPremium(draft)).toBe(100);
+	});
+
+	test('an unchanged day sends the saved timestamp back and a changed day sends local noon', () => {
+		const saved = '2026-03-15T00:00:00.000Z';
+		const shownDay = toDateInputValue(saved);
+		expect(termDateForUpdate(shownDay, saved)).toBe(saved);
+		expect(termDateForUpdate('2026-03-20', saved)).toBe(dateOnlyToISO('2026-03-20'));
+	});
+});

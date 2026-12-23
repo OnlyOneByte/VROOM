@@ -40,9 +40,10 @@
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import {
-		effectiveTermCost,
+		draftTermPremium,
 		enteredAmount,
-		prefillFromPreviousTerm
+		prefillFromPreviousTerm,
+		termDateForUpdate
 	} from '#lib/utils/insurance.ts';
 	import { amountStep, getCurrencySymbol } from '#lib/utils/formatters.ts';
 	import type { InsurancePolicy, InsuranceTerm, Vehicle } from '#lib/types/index.ts';
@@ -67,6 +68,7 @@
 	onMount(() => trackPendingSave(() => isSubmitting));
 	let policy = $state<InsurancePolicy | null>(null);
 	let vehicles = $state<Vehicle[]>([]);
+	let savedTerm = $state<InsuranceTerm | undefined>(undefined);
 
 	let startDate = $state('');
 	let endDate = $state('');
@@ -88,7 +90,9 @@
 	let splitVehicles = $derived(
 		selectedVehicleIds.flatMap(id => vehicles.find(v => v.id === id) ?? [])
 	);
-	let premiumTotal = $derived(effectiveTermCost({ totalCost, monthlyCost, startDate, endDate }));
+	let premiumTotal = $derived(
+		draftTermPremium({ totalCost, monthlyCost, startDate, endDate }, savedTerm)
+	);
 	let premiumFromMonthlyCost = $derived((enteredAmount(totalCost) ?? 0) <= 0);
 	let showSplitEditor = $derived(premiumTotal > 0 && selectedVehicleIds.length >= 2);
 
@@ -129,6 +133,7 @@
 					gotoDynamic(returnTo);
 					return;
 				}
+				savedTerm = term;
 				populateFromTerm(term);
 				const coverage = policy.termVehicleCoverage.filter(tc => tc.termId === termId);
 				selectedVehicleIds = coverage.map(tc => tc.vehicleId);
@@ -277,8 +282,12 @@
 
 			if (isEditMode && termId) {
 				await insuranceApi.updateTerm(policyId, termId, {
-					startDate: dateOnlyToISO(startDate),
-					endDate: dateOnlyToISO(endDate),
+					startDate: savedTerm
+						? termDateForUpdate(startDate, savedTerm.startDate)
+						: dateOnlyToISO(startDate),
+					endDate: savedTerm
+						? termDateForUpdate(endDate, savedTerm.endDate)
+						: dateOnlyToISO(endDate),
 					...buildTermData(true),
 					vehicleCoverage,
 					splitConfig: premiumSplitConfig()
