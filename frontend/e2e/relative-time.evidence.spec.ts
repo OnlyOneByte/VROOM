@@ -123,11 +123,11 @@ test.describe('Relative dates count calendar days: late last night reads as yest
 
 				await open(page, '/admin/users', theme);
 				const rows = page.locator('[data-testid="users-table"] tr, [data-testid="users-list"] li');
-				const row = (email: string) => rows.filter({ hasText: email });
-				await expect(row('e2e@example.com')).toContainText('Today');
-				await expect(row('sam@example.com')).toContainText('Yesterday');
-				await expect(row('sam@example.com')).not.toContainText('Today');
-				await expect(row('kim@example.com')).toContainText('Signed up yesterday');
+				const row = (name: string) => rows.filter({ hasText: name });
+				await expect(row(E2E_USER.displayName)).toContainText('Today');
+				await expect(row('Sam Rivera')).toContainText('Yesterday');
+				await expect(row('Sam Rivera')).not.toContainText('Today');
+				await expect(row('Kim Park')).toContainText('Signed up yesterday');
 				await capture(page, testInfo, `admin-users-yesterday-${width}-${theme}`);
 			});
 
