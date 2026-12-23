@@ -1,5 +1,19 @@
-import { beforeAll, vi } from 'vitest';
+import { act, cleanup, setup } from '@testing-library/svelte';
+import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
+import { resetBetweenFiles, captureFileState } from './test-utils/reset-between-files';
+
+resetBetweenFiles(import.meta.filename);
+afterAll(captureFileState());
+
+beforeEach(async () => {
+	await setup();
+});
+
+afterEach(async () => {
+	await act();
+	cleanup();
+});
 
 const createLocalStorageMock = () => {
 	let store: Record<string, string> = {};

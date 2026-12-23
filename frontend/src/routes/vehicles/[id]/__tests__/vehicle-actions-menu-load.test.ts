@@ -85,6 +85,7 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 }));
 
 import Page from '../+page.svelte';
+import { chunkLoadOrder } from '../../../../test-utils/chunk-load-order.ts';
 await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
 await import('#lib/components/ui/popover/index.ts');
 
@@ -122,62 +123,64 @@ afterEach(() => {
 	if (narrowDefault) vi.mocked(window.matchMedia).mockImplementation(narrowDefault);
 });
 
-describe('the More actions menu is prefetched only where it can show', () => {
-	test('on a wide screen, where the menu is hidden, the idle prefetch skips it', async () => {
-		screenWidth(true);
-		await mount();
-		await waitFor(() => expect(requested.has('finance')).toBe(true), { timeout: 3000 });
-		await pause();
-		expect(menu.requests).toBe(0);
+describe('the More actions menu chunk', chunkLoadOrder, () => {
+	describe('the More actions menu is prefetched only where it can show', () => {
+		test('on a wide screen, where the menu is hidden, the idle prefetch skips it', async () => {
+			screenWidth(true);
+			await mount();
+			await waitFor(() => expect(requested.has('finance')).toBe(true), { timeout: 3000 });
+			await pause();
+			expect(menu.requests).toBe(0);
+		});
+
+		test('on a phone the idle prefetch loads it, and a failed prefetch says nothing', async () => {
+			screenWidth(false);
+			await mount();
+			await waitFor(() => expect(menu.requests).toBeGreaterThan(0), { timeout: 3000 });
+			await pause();
+			expect(notify).not.toHaveBeenCalled();
+		});
 	});
 
-	test('on a phone the idle prefetch loads it, and a failed prefetch says nothing', async () => {
-		screenWidth(false);
-		await mount();
-		await waitFor(() => expect(menu.requests).toBeGreaterThan(0), { timeout: 3000 });
-		await pause();
-		expect(notify).not.toHaveBeenCalled();
-	});
-});
+	describe('a failed menu load', () => {
+		beforeEach(() => screenWidth(true));
 
-describe('a failed menu load', () => {
-	beforeEach(() => screenWidth(true));
+		test('pressing More again while the load is still failing shows one error, not two', async () => {
+			let release: () => void = () => {};
+			menu.hold = new Promise(resolve => (release = resolve));
+			const more = await mount();
 
-	test('pressing More again while the load is still failing shows one error, not two', async () => {
-		let release: () => void = () => {};
-		menu.hold = new Promise(resolve => (release = resolve));
-		const more = await mount();
+			await fireEvent.click(more);
+			await fireEvent.click(more);
+			await fireEvent.click(more);
+			expect(more).toHaveAttribute('aria-expanded', 'true');
 
-		await fireEvent.click(more);
-		await fireEvent.click(more);
-		await fireEvent.click(more);
-		expect(more).toHaveAttribute('aria-expanded', 'true');
+			release();
+			await waitFor(() => expect(notify).toHaveBeenCalled());
+			await pause();
+			expect(notify).toHaveBeenCalledTimes(1);
+			expect(more).toHaveAttribute('aria-expanded', 'false');
+		});
 
-		release();
-		await waitFor(() => expect(notify).toHaveBeenCalled());
-		await pause();
-		expect(notify).toHaveBeenCalledTimes(1);
-		expect(more).toHaveAttribute('aria-expanded', 'false');
-	});
+		test('leaves the menu closed, says so once, and the next press opens it', async () => {
+			const more = await mount();
 
-	test('leaves the menu closed, says so once, and the next press opens it', async () => {
-		const more = await mount();
+			await fireEvent.click(more);
+			await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+			expect(notify.mock.calls[0]?.[1]).toBe("Couldn't open the actions menu");
+			expect(more).toHaveAttribute('aria-expanded', 'false');
+			expect(more).not.toHaveAttribute('aria-controls');
+			expect(screen.queryByRole('dialog', { name: 'Vehicle actions' })).toBeNull();
 
-		await fireEvent.click(more);
-		await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-		expect(notify.mock.calls[0]?.[1]).toBe("Couldn't open the actions menu");
-		expect(more).toHaveAttribute('aria-expanded', 'false');
-		expect(more).not.toHaveAttribute('aria-controls');
-		expect(screen.queryByRole('dialog', { name: 'Vehicle actions' })).toBeNull();
-
-		menu.fail = false;
-		await fireEvent.click(more);
-		const dialog = await screen.findByRole(
-			'dialog',
-			{ name: 'Vehicle actions' },
-			{ timeout: 4000 }
-		);
-		expect(more).toHaveAttribute('aria-controls', dialog.id);
-		expect(notify).toHaveBeenCalledTimes(1);
+			menu.fail = false;
+			await fireEvent.click(more);
+			const dialog = await screen.findByRole(
+				'dialog',
+				{ name: 'Vehicle actions' },
+				{ timeout: 4000 }
+			);
+			expect(more).toHaveAttribute('aria-controls', dialog.id);
+			expect(notify).toHaveBeenCalledTimes(1);
+		});
 	});
 });

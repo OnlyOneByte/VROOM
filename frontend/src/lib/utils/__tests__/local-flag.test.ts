@@ -15,10 +15,10 @@ describe('local flags', () => {
 	});
 
 	test('blocked storage reads as unset and setting it does not throw', () => {
-		vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+		vi.spyOn(localStorage, 'getItem').mockImplementationOnce(() => {
 			throw new DOMException('blocked', 'SecurityError');
 		});
-		vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+		vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
 			throw new DOMException('full', 'QuotaExceededError');
 		});
 		expect(setFlag('vroom.test.flag')).toBe(false);

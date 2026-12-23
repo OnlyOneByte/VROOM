@@ -3,6 +3,7 @@ import { cleanup, render, waitFor } from '@testing-library/svelte';
 import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { DEFAULT_EXPLORE, type ExploreQuery } from '../query-state';
+import { chunkLoadOrder } from '../../../../../test-utils/chunk-load-order.ts';
 
 const mocks = vi.hoisted(() => ({
 	panelRequested: vi.fn(),
@@ -60,7 +61,7 @@ afterEach(() => {
 	mocks.panelRendered.mockClear();
 });
 
-describe('the drill panel', () => {
+describe('the drill panel', chunkLoadOrder, () => {
 	test('is not fetched until a point is picked', async () => {
 		render(ExploreTab, props(DEFAULT_EXPLORE));
 		await new Promise(r => setTimeout(r, 50));
