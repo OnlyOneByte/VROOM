@@ -246,18 +246,36 @@ async function selectLockedSplitLegs<T>(
   );
 }
 
+export interface LockedSplitLeg {
+  id: string;
+  vehicleId: string;
+}
+
+export function lockedSplitLegs(
+  db: AppHandle,
+  groupId: string,
+  userId: string
+): Promise<LockedSplitLeg[]> {
+  return selectLockedSplitLegs<LockedSplitLeg>(
+    db,
+    { groupId, userId },
+    (afterLocks, lock) =>
+      sql`select ${expenses.id} as id, ${expenses.vehicleId} as "vehicleId" from ${expenses} where ${and(legsOf(groupId, userId), afterLocks)}${lock}`
+  );
+}
+
 export async function lockedSplitLegIds(
   db: AppHandle,
   groupId: string,
   userId: string
 ): Promise<string[]> {
-  const legs = await selectLockedSplitLegs<{ id: string }>(
-    db,
-    { groupId, userId },
-    (afterLocks, lock) =>
-      sql`select ${expenses.id} as id from ${expenses} where ${and(legsOf(groupId, userId), afterLocks)}${lock}`
-  );
-  return legs.map((leg) => leg.id);
+  return (await lockedSplitLegs(db, groupId, userId)).map((leg) => leg.id);
+}
+
+export function sameCars(legs: readonly LockedSplitLeg[], authorized: readonly string[]): boolean {
+  const cars = new Set(legs.map((leg) => leg.vehicleId));
+  const allowed = new Set(authorized);
+  return cars.size === allowed.size && [...cars].every((car) => allowed.has(car));
 }
 
 export async function lockedSplitLegsForEdit(

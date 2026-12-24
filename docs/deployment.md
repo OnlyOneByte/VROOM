@@ -109,7 +109,7 @@ These have defaults, but the defaults only suit localhost.
 | `ORIGIN` | unset (derived from the request) | Frontend container only. The public origin the server reports, e.g. `https://yourdomain.com`, instead of deriving it from the request headers. Read at startup, so a change needs a container restart, not a rebuild. Leave it unset unless header-derived origins are wrong behind your proxy; an empty value stops the frontend from starting |
 | `HOST` | `127.0.0.1` | Address the backend binds. The default is loopback only, so a direct install is not exposed until you say so; containers need `0.0.0.0` (both Dockerfiles and example stacks set it). The backend exits naming `HOST` if this machine has no such address |
 | `DATABASE_URL` | `./data/vroom.db` | SQLite file path (or `sqlite:<path>`; surrounding spaces are ignored). Both Dockerfiles and example stacks set `/app/data/vroom.db`. Opt-in Postgres (see [Postgres (opt-in)](#postgres-opt-in)): `postgres://user:password@host:5432/database` runs the Postgres migrations at startup and stops with a clear message if the server can't be reached. Any other scheme refuses to start |
-| `DATABASE_POOL_SIZE` | `1` | Postgres only; ignored on SQLite, which keeps one writer. How many connections each backend process holds, a whole number from 1 to 64. With `1`, one transaction runs at a time per process. Setting `2` to `4` is an experimental opt-in to parallel transactions: up to this many run at once and queries outside a transaction don't wait for them. Pool sizes above 1 stay experimental until the remaining overlapping writes are guarded, so keep `1` unless you are testing them. Keep instances × pool size under the server's `max_connections`. An invalid value stops the backend at startup |
+| `DATABASE_POOL_SIZE` | `1` | Postgres only; ignored on SQLite, which keeps one writer. How many connections each backend process holds, a whole number from 1 to 64. With `1`, one transaction runs at a time per process. Setting `2` to `4` is the range to try for parallel transactions: up to this many run at once and queries outside a transaction don't wait for them. Every pool size above 1 is experimental until the follow-up (vr-82as) lands. Keep `1` unless you are testing them. Keep instances × pool size under the server's `max_connections`. An invalid value stops the backend at startup |
 | `DATA_PATH` | `./data` | Host directory bind-mounted at `/app/data` by `docker-compose.yml`. Must exist and be writable by uid 1000 (the backend user); for a custom path, run `sudo chown 1000:1000 "$DATA_PATH"` after creating it |
 | `WAL_CHECKPOINTS` | `on` | `off` stops the backend's own WAL checkpoints (every 15 minutes, at start and at shutdown), so a replication tool such as Litestream can own them. Leave it `on` without one. SQLite only; ignored on Postgres |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` |
@@ -830,12 +830,12 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   assignments, and the notice says so.
 - **Postgres can run up to four connections per backend process, as an experimental opt-in.** The
   default stays `DATABASE_POOL_SIZE=1`, so an unchanged install keeps one connection. Setting
-  `DATABASE_POOL_SIZE` from 2 to 4 lets requests run their transactions in parallel; most
-  overlapping edits wait for each other or get a conflict, but pool sizes above 1 stay
-  experimental until the rest are guarded. Keep instances × pool size under the server's
-  `max_connections`. On any pool size, a database call that finds every connection busy logs a
-  warning after 1 second and gets a 503, which the client can retry, after 15 seconds. SQLite
-  servers are not affected.
+  `DATABASE_POOL_SIZE` from 2 to 4, the range to try, lets requests run their transactions in
+  parallel; most overlapping edits wait for each other or get a conflict.
+  Every pool size above 1 is experimental until the follow-up (vr-82as) lands.
+  Keep instances × pool size under the server's `max_connections`. On any pool size, a database
+  call that finds every connection busy logs a warning after 1 second and gets a 503, which the
+  client can retry, after 15 seconds. SQLite servers are not affected.
 
 ### Rotating the encryption key
 

@@ -41,8 +41,8 @@ import { nextUpdatedAt } from '../expenses/updated-at';
 import { ownerCurrencyIs } from '../settings/repository';
 import { claimAndNotify, type PeriodClaim } from './claim-and-notify';
 import { type ClaimExpectation, claimUnchanged } from './claim-expectation';
-import { pruneSplitConfigsForDeletedVehicle } from './prune-split-configs';
 import { recipientRowsQuery } from './recipients';
+import { absoluteTotalAfterPrune, pruneVehicleFromSplitConfig } from './split-config-helpers';
 
 export interface ReminderWithVehicles {
   reminder: Reminder;
@@ -563,8 +563,36 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return ids.length;
   }
 
-  pruneSplitConfigsForDeletedVehicle(userId: string, vehicleId: string): Promise<number> {
-    return pruneSplitConfigsForDeletedVehicle(this.db, userId, vehicleId);
+  // Split JSON is not FK-managed: the vehicle delete does not prune it, so this must be called explicitly.
+  async pruneSplitConfigsForDeletedVehicle(
+    userId: string,
+    deletedVehicleId: string
+  ): Promise<number> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select({ id: reminders.id, expenseSplitConfig: reminders.expenseSplitConfig })
+        .from(reminders)
+        .where(and(eq(reminders.userId, userId), isNotNull(reminders.expenseSplitConfig)));
+
+      let changed = 0;
+      for (const row of rows) {
+        const config = row.expenseSplitConfig;
+        if (!config) continue;
+        const pruned = pruneVehicleFromSplitConfig(config, deletedVehicleId);
+        if (pruned === config) continue;
+        const absoluteTotal = absoluteTotalAfterPrune(config, deletedVehicleId);
+        await tx
+          .update(reminders)
+          .set({
+            expenseSplitConfig: pruned,
+            ...(absoluteTotal === null ? {} : { expenseAmount: absoluteTotal }),
+            updatedAt: new Date(),
+          })
+          .where(and(eq(reminders.id, row.id), eq(reminders.userId, userId)));
+        changed++;
+      }
+      return changed;
+    });
   }
 
   async stillDueAt(id: string, dueOdometer: number, expected: ClaimExpectation): Promise<boolean> {

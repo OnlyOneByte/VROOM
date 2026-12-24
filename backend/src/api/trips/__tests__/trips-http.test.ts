@@ -863,9 +863,12 @@ describe('PUT /api/v1/trips/:id', () => {
     });
 
     const res = await ctx.authed('PUT', `/api/v1/trips/${data.id}`, { note: 'saved second' });
+    const reads = overtaken.mock.calls.length;
     overtaken.mockRestore();
 
-    expect(res.status, await res.text()).toBe(409);
+    expect(res.status, await res.clone().text()).toBe(409);
+    expect(await res.text()).toContain('changed while saving');
+    expect(reads, 'a refused edit is not re-read and replayed').toBe(1);
     const row = (await ctx.sql.get('SELECT note FROM trips WHERE id = ?', [data.id])) as {
       note: string | null;
     };

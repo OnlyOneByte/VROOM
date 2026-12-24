@@ -34,7 +34,6 @@ import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { nextUpdatedAt } from '../expenses/updated-at';
-import { pruneSplitConfigsForDeletedVehicle } from '../reminders/prune-split-configs';
 import {
   absoluteTotalAfterPrune,
   pruneVehicleFromSplitConfig,
@@ -132,13 +131,11 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
     }
     const orphans = new Set(deleted.orphanReminderIds);
     const pruned = new Set<string>();
-    const prunes: string[] = [];
     for (const { id, config } of deleted.splitReminders) {
       const next = pruneVehicleFromSplitConfig(config, vehicleId);
       if (next === config) continue;
       const absoluteTotal = absoluteTotalAfterPrune(config, vehicleId);
       pruned.add(id);
-      prunes.push(`w${writes.length}`);
       writes.push(
         this.db
           .update(reminders)
@@ -148,13 +145,7 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
             ...(orphans.has(id) && { isActive: false }),
             updatedAt: now,
           })
-          .where(
-            and(
-              eq(reminders.id, id),
-              eq(reminders.userId, userId),
-              eq(reminders.expenseSplitConfig, config)
-            )
-          )
+          .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
           .getSQL()
       );
     }
@@ -172,14 +163,7 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
     const ctes = writes.map(
       (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`
     );
-    const missed = prunes.map((name) => sql`(select count(*) from ${sql.identifier(name)}) = 0`);
-    const [row] = await rawAll<{ missed: unknown }>(
-      this.db,
-      sql`with ${sql.join(ctes, sql`, `)} select ${missed.length > 0 ? sql.join(missed, sql` or `) : sql`false`} as missed`
-    );
-    if (row?.missed === true || row?.missed === 1) {
-      await pruneSplitConfigsForDeletedVehicle(this.db, userId, vehicleId);
-    }
+    await rawAll(this.db, sql`with ${sql.join(ctes, sql`, `)} select 1`);
   }
 
   async archiveIfCurrency(

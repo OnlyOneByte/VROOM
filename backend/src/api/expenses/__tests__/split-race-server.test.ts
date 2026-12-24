@@ -176,7 +176,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a delete and an edit that drops a leg with a receipt both finish without a deadlock',
+      'a delete queued behind an edit that drops a leg with a receipt is refused, without a deadlock',
       async () => {
         const [a, b, c] = await moreCars(['PA', 'PB', 'PC']);
         const { groupId, legIds } = await split([a ?? '', b ?? '', c ?? '']);
@@ -204,11 +204,41 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           2
         );
         expect(edited).toBe(200);
-        expect(deleted).toBe(200);
-        expect((await legsOf(groupId)).length).toBe(0);
-        expect(
-          await server.query('select id from photos where id = ?', [`receipt-${groupId}`])
-        ).toEqual([]);
+        expect(deleted).toBe(409);
+        expect((await legsOf(groupId)).map((leg) => leg.vehicle_id)).toEqual(
+          [a ?? '', b ?? ''].sort()
+        );
+        const [receipt] = await server.query<{ entity_id: string }>(
+          'select entity_id from photos where id = ?',
+          [`receipt-${groupId}`]
+        );
+        const kept = await server.query<{ id: string }>(
+          'select id from expenses where group_id = ?',
+          [groupId]
+        );
+        expect(kept.map((leg) => leg.id)).toContain(receipt?.entity_id ?? '');
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a delete that finds a leg moved to another car under the group lock is refused and keeps every leg',
+      async () => {
+        const [a, b, c] = await moreCars(['MA', 'MB', 'MC']);
+        const { groupId } = await split([a ?? '', b ?? '']);
+        const [onB] = await server.query<{ id: string }>(
+          'select id from expenses where group_id = ? and vehicle_id = ?',
+          [groupId, b ?? '']
+        );
+        const [status] = await server.whileHolding(
+          'update expenses set vehicle_id = ? where id = ?',
+          [c ?? '', onB?.id ?? ''],
+          [() => owner('DELETE', `/api/v1/expenses/split/${groupId}`).then((r) => r.status)]
+        );
+        expect(status).toBe(409);
+        expect((await legsOf(groupId)).map((leg) => leg.vehicle_id)).toEqual(
+          [a ?? '', c ?? ''].sort()
+        );
       },
       TIMEOUT_MS
     );

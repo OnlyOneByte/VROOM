@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { repos } from '../../../app-context';
 import { NotFoundError } from '../../../errors';
 import {
@@ -427,6 +427,39 @@ describe.skipIf(!ON_POSTGRES)('the one-statement delete', () => {
     expect(Number(left.n)).toBe(1);
     expect(await photoCount('vehicle', vehicleId)).toBe(1);
     expect(await photoCount('expense', expenseId)).toBe(1);
+  });
+
+  test('a hand-over committed after the permission check answers 404 and runs no cleanup', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    await seedPhoto({ id: 'kept-car-photo', entityType: 'vehicle', entityId: vehicleId });
+    await ctx.sql.run(
+      `INSERT INTO users (id, email, display_name) VALUES ('later-owner', 'later@x.invalid', 'Later')`
+    );
+    const vehiclesRepo = repos().vehicles;
+    const deleteCar = vehiclesRepo.deleteInOneStatement.bind(vehiclesRepo);
+    const handOverFirst = spyOn(vehiclesRepo, 'deleteInOneStatement').mockImplementationOnce(
+      async (...args) => {
+        await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [
+          'later-owner',
+          vehicleId,
+        ]);
+        return deleteCar(...args);
+      }
+    );
+    const cleanup = spyOn(vehiclesRepo, 'cleanUpAfterDeleteInOneStatement');
+
+    const res = await ctx.authed('DELETE', `/api/v1/vehicles/${vehicleId}`);
+    handOverFirst.mockRestore();
+    const cleanups = cleanup.mock.calls.length;
+    cleanup.mockRestore();
+
+    expect(res.status, await res.text()).toBe(404);
+    expect(cleanups).toBe(0);
+    const left = (await ctx.sql.get('SELECT user_id FROM vehicles WHERE id = ?', [vehicleId])) as {
+      user_id: string;
+    };
+    expect(left.user_id).toBe('later-owner');
+    expect(await photoCount('vehicle', vehicleId)).toBe(1);
   });
 });
 

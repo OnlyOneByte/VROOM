@@ -263,6 +263,96 @@ describe('DELETE /expenses/:id with stored photos', () => {
     expect(await storedFiles()).toHaveLength(2);
   });
 
+  test('an expense moved to another car after the permission check refuses the delete with 409', async () => {
+    const { id } = await expenseWithStoredPhotos();
+    const otherCar = await seedVehicle(ctx, { make: 'Mazda', model: 'MX-5', year: 2020 });
+    const expenseRepo = repos().expenses;
+    const moveFirst = spyOn(expenseRepo, 'delete');
+    const deleteExpense = expenseRepo.delete.bind(expenseRepo);
+    moveFirst.mockImplementationOnce(async (...args) => {
+      await ctx.sql.run('UPDATE expenses SET vehicle_id = ? WHERE id = ?', [otherCar, id]);
+      return deleteExpense(...args);
+    });
+
+    const res = await ctx.authed('DELETE', `/api/v1/expenses/${id}`);
+    moveFirst.mockRestore();
+    await photoCleanupsSettled();
+
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain('moved to another car');
+    const row = (await ctx.sql.get('SELECT vehicle_id FROM expenses WHERE id = ?', [id])) as {
+      vehicle_id: string;
+    };
+    expect(row.vehicle_id).toBe(otherCar);
+    expect(await photoCount()).toBe(2);
+    expect(await refCount()).toBe(2);
+    expect(await storedFiles()).toHaveLength(2);
+  });
+
+  test('a split whose cars changed after the access check refuses the delete with 409', async () => {
+    const carA = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const carB = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
+    const carC = await seedVehicle(ctx, { make: 'Mazda', model: 'MX-5', year: 2020 });
+    const created = await ctx.authed('POST', '/api/v1/expenses/split', {
+      splitConfig: { method: 'even', vehicleIds: [carA, carB] },
+      category: 'maintenance',
+      date: '2024-06-01T12:00:00.000Z',
+      totalAmount: 100,
+    });
+    const body =
+      await json<DataEnvelope<{ groupId: string; siblings: Array<{ id: string }> }>>(created);
+    expect(created.status, JSON.stringify(body)).toBe(201);
+    const { groupId, siblings } = body.data;
+    const legOnB = (await ctx.sql.get(
+      'SELECT id FROM expenses WHERE group_id = ? AND vehicle_id = ?',
+      [groupId, carB]
+    )) as { id: string };
+    await attachPhoto(siblings[0].id, 'split-receipt');
+    const stored = await storage.upload({
+      fileName: 'split-receipt.jpg',
+      buffer: Buffer.from('split-receipt'),
+      mimeType: 'image/jpeg',
+      entityType: 'expense',
+      entityId: siblings[0].id,
+      pathHint: 'photos',
+      rawPath: 'photos',
+    });
+    await ctx.sql.run(
+      `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+       VALUES ('split-receipt-ref', 'split-receipt', ?, ?, 'active')`,
+      [providerId, stored.externalId]
+    );
+    const expenseRepo = repos().expenses;
+    const lookup = expenseRepo.getSplitGroupAccessInfo.bind(expenseRepo);
+    let lookups = 0;
+    const movedAfterLookup = spyOn(expenseRepo, 'getSplitGroupAccessInfo').mockImplementation(
+      async (...args) => {
+        const seen = await lookup(...args);
+        lookups++;
+        if (lookups === 2) {
+          await ctx.sql.run('UPDATE expenses SET vehicle_id = ? WHERE id = ?', [carC, legOnB.id]);
+        }
+        return seen;
+      }
+    );
+
+    const res = await ctx.authed('DELETE', `/api/v1/expenses/split/${groupId}`);
+    movedAfterLookup.mockRestore();
+    await photoCleanupsSettled();
+
+    expect(lookups, 'the handler looks the split up again after the permission check').toBe(2);
+    expect(res.status, await res.clone().text()).toBe(409);
+    expect(await res.text()).toContain('split changed while deleting');
+    const legs = (await ctx.sql.all(
+      'SELECT vehicle_id FROM expenses WHERE group_id = ? ORDER BY vehicle_id',
+      [groupId]
+    )) as { vehicle_id: string }[];
+    expect(legs.map((leg) => leg.vehicle_id)).toEqual([carA, carC].sort());
+    expect(await photoCount()).toBe(1);
+    expect(await refCount()).toBe(1);
+    expect(await storedFiles()).toEqual(['photos/split-receipt.jpg']);
+  });
+
   test('the response waits for two round trips and the file cleanup runs after it', async () => {
     const { cookie } = await requestAs(ctx, ctx.user.id);
     const remove = (id: string) =>

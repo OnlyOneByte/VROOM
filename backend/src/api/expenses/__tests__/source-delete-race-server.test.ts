@@ -159,6 +159,31 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
+      'an expense delete that waits on a move to another car is refused and deletes nothing',
+      async () => {
+        const id = await expense();
+        await repos().photos.create(photo(id));
+        const car = await owner('POST', '/api/v1/vehicles', {
+          make: 'Src',
+          model: 'Moved',
+          year: 2023,
+        });
+        const otherCar = ((await car.json()) as { data: { id: string } }).data.id;
+        const [status] = await server.whileHolding(
+          'update expenses set vehicle_id = ? where id = ?',
+          [otherCar, id],
+          [() => owner('DELETE', `/api/v1/expenses/${id}`).then((r) => r.status)]
+        );
+        expect(status).toBe(409);
+        expect(await server.query('select vehicle_id from expenses where id = ?', [id])).toEqual([
+          { vehicle_id: otherCar },
+        ]);
+        expect(await photosOf(id)).toHaveLength(1);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
       'a car delete that waits on an upload in flight removes the photo it committed',
       async () => {
         const car = await owner('POST', '/api/v1/vehicles', {

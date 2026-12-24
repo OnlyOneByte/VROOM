@@ -51,7 +51,13 @@ import type { WithStoredLocation } from '../location/point';
 import { type DeleteGuard, deleteExpenseWithPhotos, type FilesCleanup } from './delete-expense';
 import { searchCondition } from './expense-search';
 import { assertOdometerInOrder } from './odometer-order';
-import { expenseSplitService, lockedSplitLegIds, lockedSplitLegsForEdit } from './split-service';
+import {
+  expenseSplitService,
+  lockedSplitLegIds,
+  lockedSplitLegs,
+  lockedSplitLegsForEdit,
+  sameCars,
+} from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import type { OdometerCheck, SplitConfig } from './validation';
 
@@ -557,8 +563,17 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     return and(eq(expenses.groupId, groupId), eq(expenses.userId, userId));
   }
 
-  async lockedGroupLegIds(groupId: string, userId: string): Promise<string[]> {
-    return lockedSplitLegIds(this.db, groupId, userId);
+  async lockedGroupLegIdsOnCars(
+    groupId: string,
+    userId: string,
+    authorizedCars: readonly string[]
+  ): Promise<string[]> {
+    const legs = await lockedSplitLegs(this.db, groupId, userId);
+    if (legs.length === 0) throw new NotFoundError('Split expense');
+    if (!sameCars(legs, authorizedCars)) {
+      throw new ConflictError('This split changed while deleting. Reload and try again.');
+    }
+    return legs.map((leg) => leg.id);
   }
 
   async getSplitGroupAccessInfo(
@@ -1094,18 +1109,11 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   async deleteSplitExpense(
     groupId: string,
     userId: string,
-    { groupLocked = false }: { groupLocked?: boolean } = {}
+    { legIds }: { legIds?: readonly string[] } = {}
   ): Promise<void> {
     try {
       await this.db.transaction(async (tx) => {
-        const siblingIds = groupLocked
-          ? (
-              await tx
-                .select({ id: expenses.id })
-                .from(expenses)
-                .where(this.groupOwnedBy(groupId, userId))
-            ).map(({ id }) => id)
-          : await lockedSplitLegIds(tx, groupId, userId);
+        const siblingIds = legIds ? [...legIds] : await lockedSplitLegIds(tx, groupId, userId);
         if (siblingIds.length === 0) throw new NotFoundError('Split expense');
         await tx
           .delete(photos)
