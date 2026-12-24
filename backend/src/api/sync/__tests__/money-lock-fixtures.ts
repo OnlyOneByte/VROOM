@@ -1,7 +1,8 @@
-import { spyOn } from 'bun:test';
+import { expect, spyOn } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext, repos } from '../../../app-context';
 import { expenses, userPreferences, vehicleFinancing, vehicles } from '../../../db/schema';
+import { ConflictError } from '../../../errors';
 import { backupService } from '../backup';
 
 export const CURRENCY_CHANGED =
@@ -207,4 +208,24 @@ export async function moneyState(userId: string): Promise<MoneyState> {
       ? { originalAmount: Number(loan.originalAmount), paymentAmount: Number(loan.paymentAmount) }
       : null,
   };
+}
+
+export function expectConflict(error: unknown, message: string): void {
+  expect(error).toBeInstanceOf(ConflictError);
+  const { code, statusCode } = error as ConflictError;
+  expect({ code, statusCode, message: (error as Error).message }).toEqual({
+    code: 'ConflictError',
+    statusCode: 409,
+    message,
+  });
+}
+
+export function rejectionOf(outcome: PromiseSettledResult<unknown>): unknown {
+  expect(outcome.status, 'the restore was refused').toBe('rejected');
+  return (outcome as PromiseRejectedResult).reason;
+}
+
+export function fulfilledValue<T>(outcome: PromiseSettledResult<T>): T {
+  if (outcome.status === 'rejected') throw outcome.reason;
+  return outcome.value;
 }

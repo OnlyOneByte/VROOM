@@ -1,6 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { createInsertSchema } from 'drizzle-zod';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
@@ -269,13 +269,34 @@ function rateInNewDistanceUnit(
   return { businessMileageRate: Math.min(rounded, MAX_BUSINESS_MILEAGE_RATE) };
 }
 
+const MERGED_FROM_EXISTING = [
+  'unitPreferences',
+  'storageConfig',
+  'backupConfig',
+  'checkinSettings',
+  'communityStatsOptIn',
+  'locationEnabled',
+] as const;
+
+function mergesExisting(updates: z.infer<typeof updateSettingsSchema>): boolean {
+  return MERGED_FROM_EXISTING.some((field) => updates[field] !== undefined);
+}
+
+async function settingsToUpdate(
+  c: Context,
+  userId: string,
+  updates: z.infer<typeof updateSettingsSchema>
+): Promise<UserPreferences> {
+  const rowSeenAtCheck = mergesExisting(updates) ? undefined : preferencesAtCheck(c);
+  return rowSeenAtCheck ?? (await repos().preferences.getOrCreate(userId));
+}
+
 routes.put('/', authorize(ownAccount), async (c) => {
   const user = c.get('user');
   const body = await readJsonBody(c);
   const updates = updateSettingsSchema.parse(body);
 
-  const existingSettings =
-    preferencesAtCheck(c) ?? (await repos().preferences.getOrCreate(user.id));
+  const existingSettings = await settingsToUpdate(c, user.id, updates);
 
   const {
     unitPreferences: partialUnitPrefs,

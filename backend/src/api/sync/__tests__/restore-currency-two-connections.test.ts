@@ -22,12 +22,15 @@ import {
   BACKUP_EXPENSE,
   backupOf,
   CURRENCY_CHANGED,
+  expectConflict,
+  fulfilledValue,
   moneyState,
   pauseCallAfter,
   pauseFirstCallAfter,
   pauseFirstCallBefore,
   RECORDS_CONFLICT,
   reachedWithin,
+  rejectionOf,
   SEED_CAR,
   SEED_EXPENSE,
   seedMoney,
@@ -314,39 +317,57 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return status;
     }
 
-    function restored(outcome: PromiseSettledResult<{ success: boolean }>): boolean {
-      if (outcome.status === 'rejected') throw outcome.reason;
-      return outcome.value.success;
-    }
-
-    function refusal(outcome: PromiseSettledResult<unknown>): string {
-      expect(outcome.status, 'the restore was refused').toBe('rejected');
-      const reason = (outcome as PromiseRejectedResult).reason;
-      return reason instanceof Error ? reason.message : String(reason);
-    }
-
-    function expectLockEntries(result: RaceResult<unknown, unknown>, lockGate: boolean): Entry {
-      expect(result.gate, 'the gate opened on its own condition').toBe('gate');
-      const held = transactionOf(result.holder);
+    function expectAccountLocks(holder: Entry, count: number): { end: Entry; theirs: Entry[] } {
+      const held = transactionOf(holder);
       const end = held.at(-1) as Entry;
       expect(isEnd(end), 'the holder ended its transaction').toBe(true);
       const locks = log.filter((e) => e.text === LOCK_SQL);
-      expect(locks, 'one lock in the holder, one in the waiter').toHaveLength(2);
+      expect(locks, 'one lock in the holder, one in each waiter').toHaveLength(count);
       const mine = locks.filter((e) => held.includes(e));
       const theirs = locks.filter((e) => !held.includes(e));
-      expect([mine.length, theirs.length]).toEqual([1, 1]);
-      const waiter = theirs[0] as Entry;
-      if (lockGate) expect(waiter).toBe(result.gateEntry as Entry);
+      expect([mine.length, theirs.length]).toEqual([1, count - 1]);
       for (const lock of locks) {
         expect(lock.params).toEqual([key()]);
         const tx = transactionOf(lock);
         expect(isBegin(tx[0] as Entry), 'the lock sits in a transaction').toBe(true);
         expect(tx[1], 'the lock is the first statement after BEGIN').toBe(lock);
       }
-      expect(waiter.settled ?? 0, 'the waiter got the lock after the holder ended').toBeGreaterThan(
+      for (const waiter of theirs) {
+        expect(
+          waiter.settled ?? 0,
+          'each waiter got the lock after the holder ended'
+        ).toBeGreaterThan(end.handed);
+      }
+      return { end, theirs };
+    }
+
+    function expectLockStartedWhileHeld(waiter: Entry, holder: Entry, end: Entry): void {
+      expect(waiter.connection, 'the waiter runs on another connection').not.toBe(
+        holder.connection
+      );
+      expect(waiter.handed, 'the waiter asked for the lock before the release').toBeLessThan(
         end.handed
       );
+    }
+
+    function expectLockEntries(result: RaceResult<unknown, unknown>, lockGate: boolean): Entry {
+      expect(result.gate, 'the gate opened on its own condition').toBe('gate');
+      const { end, theirs } = expectAccountLocks(result.holder, 2);
+      if (lockGate) {
+        expect(theirs[0]).toBe(result.gateEntry as Entry);
+        expectLockStartedWhileHeld(theirs[0] as Entry, result.holder, end);
+      }
       return end;
+    }
+
+    async function openGate(
+      holder: Entry,
+      matches: (entry: Entry) => boolean,
+      settled: () => boolean
+    ) {
+      const waiting = unsettledOffHolder(holder, matches);
+      expect(await until(() => waiting() !== undefined, settled), 'the gate opened').toBe('gate');
+      return waiting() as Entry;
     }
 
     const lockGate = isAccountLock;
@@ -361,7 +382,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           second: changeToYen,
           gate: lockGate,
         });
-        expect(restored(result.first)).toBe(true);
+        expect(fulfilledValue(result.first).success).toBe(true);
         expect(await statusOf(result.second)).toBe(200);
         expectLockEntries(result, true);
         expect(await moneyState(userId)).toEqual({
@@ -385,7 +406,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           gate: lockGate,
         });
         expect(await statusOf(result.first)).toBe(200);
-        expect(refusal(result.second)).toBe(CURRENCY_CHANGED);
+        expectConflict(rejectionOf(result.second), CURRENCY_CHANGED);
         expectLockEntries(result, true);
         expect(await moneyState(userId)).toEqual({
           currency: ['JPY'],
@@ -407,7 +428,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           second: changeToYen,
           gate: lockGate,
         });
-        expect(restored(result.first)).toBe(true);
+        expect(fulfilledValue(result.first).success).toBe(true);
         expect(await statusOf(result.second)).toBe(200);
         expectLockEntries(result, true);
         expect(await moneyState(userId)).toEqual({
@@ -431,7 +452,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           gate: lockGate,
         });
         expect(await statusOf(result.first)).toBe(200);
-        expect(refusal(result.second)).toBe(CURRENCY_CHANGED);
+        expectConflict(rejectionOf(result.second), CURRENCY_CHANGED);
         expect(serverErrors).not.toContain(DEADLOCK);
         expectLockEntries(result, true);
         expect(await moneyState(userId)).toEqual({
@@ -454,7 +475,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           second: changeToYen,
           gate: lockGate,
         });
-        expect(refusal(result.first)).toBe(CURRENCY_CHANGED);
+        expectConflict(rejectionOf(result.first), CURRENCY_CHANGED);
         expect(await statusOf(result.second)).toBe(200);
         expectLockEntries(result, true);
         expect(await moneyState(userId)).toEqual({
@@ -495,7 +516,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           second: changeToYen,
           gate: lockGate,
         });
-        expect(refusal(result.first)).toBe(RECORDS_CONFLICT);
+        expectConflict(rejectionOf(result.first), RECORDS_CONFLICT);
         expect(await statusOf(result.second)).toBe(200);
         expectLockEntries(result, true);
         expect(await moneyState(userId)).toEqual({
@@ -512,20 +533,44 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       'T6: a currency change in an account with no settings row waits on the replace and rescales from the restored currency',
       async () => {
         const zip = await noRowAccount(12000);
-        const result = await race({
-          hold: pauseFirstCallAfter(restoreService, 'insertBackupData'),
-          first: () => restoreService.restoreFromBackup(userId, zip, 'replace'),
-          second: changeToYen,
-          gate: (entry) => PREFERENCES_INSERT.test(entry.text),
-        });
-        expect(restored(result.first)).toBe(true);
-        expect(await statusOf(result.second)).toBe(200);
-        const end = expectLockEntries(result, false);
-        const insert = result.gateEntry as Entry;
-        expect(insert.rows, 'the default-row insert found the restored row').toBe(0);
-        expect(insert.settled ?? 0, 'the insert waited for the replace').toBeGreaterThan(
-          end.handed
-        );
+        startWindow();
+        const held = pauseFirstCallAfter(restoreService, 'insertBackupData');
+        try {
+          const replace = watched(restoreService.restoreFromBackup(userId, zip, 'replace'));
+          expect(await reachedWithin(held.reached), 'the replace paused').toBe(true);
+          const holder = heldTransaction();
+          const change = watched(changeToYen());
+          const insert = await openGate(
+            holder,
+            (entry) => PREFERENCES_INSERT.test(entry.text),
+            change.isSettled
+          );
+          const merge = watched(restoreService.restoreFromBackup(userId, zip, 'merge'));
+          const waiterLock = await openGate(holder, isAccountLock, merge.isSettled);
+          try {
+            await observerSeesLockHeld();
+          } finally {
+            held.resume();
+          }
+          const [replaced, changed, merged] = await Promise.allSettled([
+            replace.done,
+            change.done,
+            merge.done,
+          ]);
+          await activityChecksSettled();
+          expect(fulfilledValue(replaced).success).toBe(true);
+          expect(await statusOf(changed)).toBe(200);
+          expectConflict(rejectionOf(merged), CURRENCY_CHANGED);
+          const { end, theirs } = expectAccountLocks(holder, 3);
+          expect(theirs[0]).toBe(waiterLock);
+          expectLockStartedWhileHeld(waiterLock, holder, end);
+          expect(insert.rows, 'the default-row insert found the restored row').toBe(0);
+          expect(insert.settled ?? 0, 'the insert waited for the replace').toBeGreaterThan(
+            end.handed
+          );
+        } finally {
+          held.restore();
+        }
         expect(await moneyState(userId)).toEqual({
           currency: ['JPY'],
           carPrice: { [BACKUP_CAR]: null },
@@ -537,12 +582,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'T7: a car write during a merge takes no account lock and answers while the merge is held',
+      'T7: a car write during a merge takes no account lock and answers while the merge is held, and a currency change waits for the merge',
       async () => {
         const zip = await seededUsdAccount('USD', 1234);
         startWindow();
         const locking = spyOn(rowLocks, 'lockAccountMoney');
         const held = pauseFirstCallAfter(restoreService, 'insertBackupData');
+        let lateExpense = '';
         try {
           const merge = watched(restoreService.restoreFromBackup(userId, zip, 'merge'));
           expect(await reachedWithin(held.reached), 'the merge paused').toBe(true);
@@ -557,21 +603,39 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           );
           expect(await until(expense.isSettled, () => false), 'the response gate').toBe('gate');
           const answered = await expense.done;
-          expect(answered.status, await answered.text()).toBe(201);
+          const body = (await answered.json()) as { data: { id: string } };
+          expect(answered.status, JSON.stringify(body)).toBe(201);
+          lateExpense = body.data.id;
           expect(merge.isSettled()).toBe(false);
           expect(locking).toHaveBeenCalledTimes(1);
           expect(transactionOf(holder).filter(isAccountLock)).toHaveLength(1);
           expect(log.filter((e) => e.text === LOCK_SQL)).toHaveLength(1);
-          held.resume();
-          expect((await merge.done).success).toBe(true);
+
+          const change = watched(changeToYen());
+          const waiterLock = await openGate(holder, isAccountLock, change.isSettled);
+          try {
+            await observerSeesLockHeld();
+          } finally {
+            held.resume();
+          }
+          const [merged, changed] = await Promise.allSettled([merge.done, change.done]);
+          await activityChecksSettled();
+          expect(fulfilledValue(merged).success).toBe(true);
+          expect(await statusOf(changed)).toBe(200);
+          const { end, theirs } = expectAccountLocks(holder, 2);
+          expect(theirs[0]).toBe(waiterLock);
+          expectLockStartedWhileHeld(waiterLock, holder, end);
+          expect(locking).toHaveBeenCalledTimes(2);
         } finally {
           held.restore();
           locking.mockRestore();
         }
-        await activityChecksSettled();
-        const state = await moneyState(userId);
-        expect(state.expenses[BACKUP_EXPENSE]).toBe(1234);
-        expect(Object.values(state.expenses).sort((a, b) => a - b)).toEqual([1000, 1234, 3000]);
+        expect(await moneyState(userId)).toEqual({
+          currency: ['JPY'],
+          carPrice: { [SEED_CAR]: 50, [BACKUP_CAR]: null },
+          expenses: { [SEED_EXPENSE]: 30, [BACKUP_EXPENSE]: 12, [lateExpense]: 10 },
+          loan: { originalAmount: 4000, paymentAmount: 20 },
+        });
       },
       TEST_TIMEOUT_MS
     );
@@ -594,7 +658,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           second: changeToYen,
           gate: lockGate,
         });
-        expect(refusal(result.first)).toBe(CURRENCY_CHANGED);
+        expectConflict(rejectionOf(result.first), CURRENCY_CHANGED);
         expect(await statusOf(result.second)).toBe(200);
         expectLockEntries(result, true);
         expect(await moneyState(userId)).toEqual({

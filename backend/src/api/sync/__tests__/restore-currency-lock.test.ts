@@ -16,11 +16,13 @@ import {
   BACKUP_EXPENSE,
   backupOf,
   CURRENCY_CHANGED,
+  expectConflict,
   gateNextTransaction,
   moneyState,
   pauseFirstCallAfter,
   pauseFirstCallBefore,
   reachedWithin,
+  rejectionOf,
   SEED_CAR,
   SEED_EXPENSE,
   seedMoney,
@@ -56,7 +58,8 @@ function lockPositions(sent: string[]): { locks: number; afterBegin: boolean[] }
 }
 
 describe('the account money lock', () => {
-  test('is the first statement of merge, replace and the currency change on Postgres only, and preview never takes it', async () => {
+  test('is the first statement of merge, replace, a replace without settings and the currency change on Postgres only, and preview never takes it', async () => {
+    const bareZip = await backupOf(ctx.user.id, null, 4321);
     const zip = await usdAccountWithBackup();
     const traced = async (run: () => Promise<unknown>) =>
       lockPositions((await traceStatements(run)).live.sent);
@@ -68,16 +71,20 @@ describe('the account money lock', () => {
     const replace = await traced(() =>
       restoreService.restoreFromBackup(ctx.user.id, zip, 'replace')
     );
+    const bareReplace = await traced(() =>
+      restoreService.restoreFromBackup(ctx.user.id, bareZip, 'replace')
+    );
     const change = await traced(async () => {
       const res = await changeToYen();
       expect(res.status, await res.text()).toBe(200);
     });
 
     const once = ON_POSTGRES ? { locks: 1, afterBegin: [true] } : { locks: 0, afterBegin: [] };
-    expect({ preview, merge, replace, change }).toEqual({
+    expect({ preview, merge, replace, bareReplace, change }).toEqual({
       preview: { locks: 0, afterBegin: [] },
       merge: once,
       replace: once,
+      bareReplace: once,
       change: once,
     });
   });
@@ -168,7 +175,8 @@ describe('a restore and a currency change in one account run one after the other
       held.resume();
       const changed = await change.done;
       expect(changed.status, await changed.text()).toBe(200);
-      await expect(merge.done).rejects.toThrow(CURRENCY_CHANGED);
+      const [refused] = await Promise.allSettled([merge.done]);
+      expectConflict(rejectionOf(refused), CURRENCY_CHANGED);
     } finally {
       entering?.restore();
       staged.restore();
