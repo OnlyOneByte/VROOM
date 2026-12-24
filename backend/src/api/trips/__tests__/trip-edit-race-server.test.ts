@@ -24,6 +24,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     beforeAll(async () => {
       server = await openServerApp();
       owner = await server.signIn('trip-owner');
+      expect((await owner('PUT', '/api/v1/settings', { locationEnabled: true })).status).toBe(200);
       vehicleId = await newCar('Car');
     }, TIMEOUT_MS);
 
@@ -84,7 +85,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         column: 'trip_date',
         values: ['2024-05-01T00:00:00.000Z', '2024-05-02T00:00:00.000Z'],
       },
+      { field: 'startLatitude', column: 'start_lat_e6::text', values: [52_500_000, 48_100_000] },
     ] as const;
+
+    const UNMOVED_POINTS = { startLngE6: 13_400_000, endLatE6: 52_400_000, endLngE6: 13_300_000 };
+
+    const editOf = (field: string, value: string | number) =>
+      field === 'startLatitude' ? { ...UNMOVED_POINTS, startLatE6: value } : { [field]: value };
 
     for (const { field, column, values } of stale) {
       test(
@@ -92,12 +99,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         async () => {
           const base = 5000 + day * 1000;
           const id = await trip(base, base + 100, undefined, await newCar(`Stale ${field}`));
+          await server.query('update trips set updated_at = updated_at - 60 where id = ?', [id]);
           const statuses = await server.raceOn(
             'trips',
             id,
             values.map(
               (value) => () =>
-                owner('PUT', `/api/v1/trips/${id}`, { [field]: value }).then((r) => r.status)
+                owner('PUT', `/api/v1/trips/${id}`, editOf(field, value)).then((r) => r.status)
             ),
             0,
             2
