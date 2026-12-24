@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { repos } from '../../../app-context';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { ConflictError, ValidationError } from '../../../errors';
@@ -409,6 +409,105 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           [termId]
         );
         expect(premium?.total).toBe(20_000);
+      },
+      TIMEOUT_MS
+    );
+
+    const handOverLock = 'select 1 from vehicles where id = ? for no key update';
+
+    test(
+      "a policy delete waits for a hand-over's car lock",
+      async () => {
+        const vehicleId = await car();
+        const policyId = await policy(vehicleId);
+        const before = await server.deadlocks();
+        const statuses = await server.whileHolding(
+          handOverLock,
+          [vehicleId],
+          [() => owner('DELETE', `/api/v1/insurance/${policyId}`).then((r) => r.status)]
+        );
+        expect(statuses).toEqual([200]);
+        expect(
+          await server.query('select 1 from insurance_policies where id = ?', [policyId])
+        ).toEqual([]);
+        expect(await server.deadlocks()).toBe(before);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      "a term delete waits for a hand-over's car lock",
+      async () => {
+        const vehicleId = await car();
+        const policyId = await policy(vehicleId);
+        expect(await addTerm(policyId, vehicleId)).toBe(201);
+        const [first] = await server.query<{ id: string }>(
+          'select id from insurance_terms where policy_id = ? order by start_date',
+          [policyId]
+        );
+        const termId = first?.id ?? '';
+        const before = await server.deadlocks();
+        const statuses = await server.whileHolding(
+          handOverLock,
+          [vehicleId],
+          [
+            () =>
+              owner('DELETE', `/api/v1/insurance/${policyId}/terms/${termId}`).then(
+                (r) => r.status
+              ),
+          ]
+        );
+        expect(statuses).toEqual([200]);
+        expect(await server.query('select 1 from insurance_terms where id = ?', [termId])).toEqual(
+          []
+        );
+        expect(await server.deadlocks()).toBe(before);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      "a policy delete that meets a term added for a new car waits for that car's hand-over",
+      async () => {
+        const policyId = await policy(await car());
+        const added = await car();
+        const policies = repos().insurancePolicies;
+        const deleteWithChildren = policies.deleteWithChildren.bind(policies);
+        const reached = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const paused = spyOn(policies, 'deleteWithChildren').mockImplementationOnce(
+          async (...args) => {
+            reached.resolve();
+            await resume.promise;
+            return deleteWithChildren(...args);
+          }
+        );
+        try {
+          const before = await server.deadlocks();
+          const deleting = owner('DELETE', `/api/v1/insurance/${policyId}`).then((r) => r.status);
+          await reached.promise;
+          expect(await addTerm(policyId, added)).toBe(201);
+          const statuses = await server.whileHolding(
+            handOverLock,
+            [added],
+            [
+              () => {
+                resume.resolve();
+                return deleting;
+              },
+            ]
+          );
+          expect(statuses).toEqual([200]);
+          expect(
+            await server.query('select 1 from insurance_term_vehicles where vehicle_id = ?', [
+              added,
+            ])
+          ).toEqual([]);
+          expect(await server.deadlocks()).toBe(before);
+        } finally {
+          resume.resolve();
+          paused.mockRestore();
+        }
       },
       TIMEOUT_MS
     );

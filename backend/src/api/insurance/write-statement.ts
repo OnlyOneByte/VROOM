@@ -26,6 +26,7 @@ import {
   vehicles,
 } from '../../db/schema';
 import { DEFAULT_CURRENCY } from '../settings/repository';
+import { policyCarsWithin, termCarsWithin } from './policy-locks';
 import {
   decodeItems,
   type Item,
@@ -115,6 +116,12 @@ export interface WriteGuard {
   currency?: string;
   activeCars: string[];
   unarchivedCoverOf?: string;
+  coverWithin?: CoverWithin;
+}
+
+export interface CoverWithin {
+  termId: string;
+  cars: string[];
 }
 
 export interface WriteResult {
@@ -202,6 +209,9 @@ function guardStatement(guard: WriteGuard): SQL {
     conditions.push(
       sql`not exists (select 1 from ${insuranceTermVehicles} inner join ${vehicles} on ${vehicles.id} = ${insuranceTermVehicles.vehicleId} where ${insuranceTermVehicles.termId} = ${guard.unarchivedCoverOf} and ${vehicles.archivedAt} is not null)`
     );
+  }
+  if (guard.coverWithin) {
+    conditions.push(termCarsWithin(guard.coverWithin.termId, guard.coverWithin.cars));
   }
   return sql`select 1 as ok from ${users} where ${sql.join(conditions, sql` and `)}`;
 }
@@ -499,8 +509,8 @@ export function policyWriteLocks(
   return [preferencesLock(ownerId), ...carLocks, ...policyLocks];
 }
 
-export function policyDeleteStatement(policyId: string, userId: string): SQL {
-  const ctes = sql`own as (${ownPolicy(policyId, userId)}),
+export function policyDeleteStatement(policyId: string, userId: string, cars: string[]): SQL {
+  const ctes = sql`own as (${ownPolicy(policyId, userId)} and ${policyCarsWithin(policyId, cars)}),
     terms as (select ${insuranceTerms.id} as id from ${insuranceTerms} where ${insuranceTerms.policyId} in (select id from own)),
     claims as (select ${insuranceClaims.id} as id from ${insuranceClaims} where ${insuranceClaims.policyId} in (select id from own)),
     exp_gone as (delete from ${expenses} where ${expenses.sourceType} = 'insurance_term' and ${expenses.sourceId} in (select id from terms) and ${expenses.userId} = ${userId} returning ${expenses.id} as id),
