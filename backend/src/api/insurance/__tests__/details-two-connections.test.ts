@@ -288,7 +288,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           contender = new InsurancePolicyRepository(second).updateTerm(
             target.policy.id,
             target.term.id,
-            { vehicleCoverage: { vehicleIds: [kept] } },
+            { policyNumber: 'EDITED-1', vehicleCoverage: { vehicleIds: [kept] } },
             userId
           );
           expect(await stillWaiting(contender), 'the term edit waits for the save').toBe(true);
@@ -297,6 +297,11 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         await expect(contender).rejects.toThrow("Remove this car's coverages first");
         expect(await coveredCars(target.term.id)).toEqual([kept, removed]);
         expect(await termCars(target.term.id)).toEqual([kept, removed].sort());
+        const [term] = await first
+          .select({ policyNumber: insuranceTerms.policyNumber })
+          .from(insuranceTerms)
+          .where(eq(insuranceTerms.id, target.term.id));
+        expect(term?.policyNumber).toBe(null);
       },
       TEST_TIMEOUT_MS
     );

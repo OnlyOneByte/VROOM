@@ -50,14 +50,10 @@ function coverageOfDroppedCars(termId: string, keptVehicleIds: string[]) {
 
 async function unlinkTermCars(tx: AppHandle, termId: string, keptVehicleIds: string[]) {
   const dropped = coverageOfDroppedCars(termId, keptVehicleIds);
+  const termLinks = eq(insuranceTermVehicles.termId, termId);
   const unlinked = await tx
     .delete(insuranceTermVehicles)
-    .where(
-      and(
-        eq(insuranceTermVehicles.termId, termId),
-        sql`not exists (select 1 from ${insuranceCoverages} where ${dropped})`
-      )
-    )
+    .where(and(termLinks, sql`not exists (select 1 from ${insuranceCoverages} where ${dropped})`))
     .returning({ vehicleId: insuranceTermVehicles.vehicleId });
   if (unlinked.length > 0) return;
   const covered = await tx
@@ -66,6 +62,7 @@ async function unlinkTermCars(tx: AppHandle, termId: string, keptVehicleIds: str
     .where(dropped)
     .limit(1);
   if (covered.length > 0) throw new ConflictError(COVERED_CAR_REMOVED);
+  await tx.delete(insuranceTermVehicles).where(termLinks);
 }
 
 export class InsurancePolicyRepository {

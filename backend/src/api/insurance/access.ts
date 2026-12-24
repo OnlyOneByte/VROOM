@@ -13,10 +13,16 @@ interface LoadedPolicy {
 
 const loadedAtCheck = new WeakMap<Context, LoadedPolicy>();
 
-async function loadPolicy(c: Context | undefined, policyId: string): Promise<LoadedPolicy> {
+async function loadPolicy(
+  c: Context | undefined,
+  policyId: string,
+  ownerId?: string
+): Promise<LoadedPolicy> {
   const cached = c ? loadedAtCheck.get(c) : undefined;
-  if (cached?.policy.id === policyId) return cached;
-  const { policies, scaleOf, currencyOf } = await readPolicies({ policyId });
+  const ownedOrAny = (userId: string) => ownerId === undefined || userId === ownerId;
+  if (cached?.policy.id === policyId && ownedOrAny(cached.policy.userId)) return cached;
+  const scope = ownerId === undefined ? { policyId } : { policyId, userId: ownerId };
+  const { policies, scaleOf, currencyOf } = await readPolicies(scope);
   const policy = policies[0];
   if (!policy) throw new NotFoundError('Insurance policy');
   const loaded = { policy, scale: scaleOf(policy.userId), currency: currencyOf(policy.userId) };
@@ -69,8 +75,7 @@ export const fromPolicyReaders: ResourceOf = async (c) => {
 
 export const fromOwnPolicy: ResourceOf = deferrable(
   async (c) => {
-    const { policy } = await loadPolicy(c, c.req.param('id') ?? '');
-    if (policy.userId !== c.get('user').id) throw new NotFoundError('Insurance policy');
+    const { policy } = await loadPolicy(c, c.req.param('id') ?? '', c.get('user').id);
     return { kind: 'account', userId: policy.userId };
   },
   () => []

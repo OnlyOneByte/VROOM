@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { CONFIG } from '../../../config';
 import { ConflictError, NotFoundError } from '../../../errors';
 import { ROUTE_PERMISSIONS } from '../../../permissions/route-map';
 import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
@@ -39,6 +41,7 @@ interface Coverage {
 
 interface Term {
   id: string;
+  policyNumber: string | null;
   deductibleAmount: number | null;
   coverageLimit: number | null;
   coverages: Coverage[];
@@ -689,25 +692,36 @@ describe('a policy whose cars are all archived', () => {
 });
 
 describe('a missing policy and another account’s policy look the same', () => {
-  test('both saves answer 404 with the same body', async () => {
-    const policy = await seedPolicy([await seedVehicle(ctx)]);
-    const stranger = await createInvitee(ctx, 'details-stranger');
-    const missing = { ...policy, id: 'no-such-policy' };
-    const answer = async (path: string, body: unknown) => {
-      const res = await stranger.request('PUT', path, body);
-      return { status: res.status, body: await res.json() };
-    };
-    const termBody = { discounts: [{ label: 'Paperless' }] };
-    const policyBody = { drivers: [{ name: 'Mallory' }] };
-
-    const foreignTerm = await answer(termPath(policy), termBody);
-    expect(foreignTerm.status).toBe(404);
-    expect(foreignTerm).toEqual(await answer(termPath(missing), termBody));
-    const foreignPolicy = await answer(detailsPath(policy), policyBody);
-    expect(foreignPolicy.status).toBe(404);
-    expect(foreignPolicy).toEqual(await answer(detailsPath(missing), policyBody));
-    expect(await readPolicy(policy.id)).toMatchObject({ drivers: [] });
+  const config = CONFIG as { env: string };
+  const testEnv = config.env;
+  afterEach(() => {
+    config.env = testEnv;
   });
+
+  test.each(['test', 'development'])(
+    'both saves answer 404 with the same body in %s',
+    async (env) => {
+      config.env = env;
+      const policy = await seedPolicy([await seedVehicle(ctx)]);
+      const stranger = await createInvitee(ctx, 'details-stranger');
+      const missing = { ...policy, id: 'no-such-policy' };
+      const answer = async (path: string, body: unknown) => {
+        const res = await stranger.request('PUT', path, body);
+        return { status: res.status, body: await json<{ error: { stack?: string } }>(res) };
+      };
+      const termBody = { discounts: [{ label: 'Paperless' }] };
+      const policyBody = { drivers: [{ name: 'Mallory' }] };
+
+      const foreignTerm = await answer(termPath(policy), termBody);
+      expect(foreignTerm.status).toBe(404);
+      expect(foreignTerm.body.error.stack !== undefined).toBe(env === 'development');
+      expect(foreignTerm).toEqual(await answer(termPath(missing), termBody));
+      const foreignPolicy = await answer(detailsPath(policy), policyBody);
+      expect(foreignPolicy.status).toBe(404);
+      expect(foreignPolicy).toEqual(await answer(detailsPath(missing), policyBody));
+      expect(await readPolicy(policy.id)).toMatchObject({ drivers: [] });
+    }
+  );
 });
 
 describe('the saved policy in the response is the one now stored', () => {
@@ -816,11 +830,15 @@ describe('taking a car off a term', () => {
     expect(saved.status).toBe(200);
     const before = await readPolicy(policy.id);
 
-    const removed = await ctx.authed('PUT', termEditPath(policy), keepOnly(camry));
+    const removed = await ctx.authed('PUT', termEditPath(policy), {
+      ...keepOnly(camry),
+      policyNumber: 'EDITED-1',
+    });
     expect(removed.status).toBe(409);
     expect(await removed.text()).toContain("Remove this car's coverages first");
     const after = await readPolicy(policy.id);
     expect(after).toEqual(before);
+    expect(after.terms[0]?.policyNumber).toBe(null);
     expect(listed(after.terms[0]).coverages).toEqual([
       [null, 'bi', null, 50000],
       [camry, 'collision', 500, null],
@@ -853,6 +871,35 @@ describe('taking a car off a term', () => {
     );
     expect(cars).toEqual([{ vehicle_id: camry }]);
   });
+
+  test.skipIf(!ON_POSTGRES)(
+    'a covered car deleted right after the guarded unlink still leaves only the kept car',
+    async () => {
+      const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
+      const policy = await seedPolicy([camry, civic]);
+      const saved = await ctx.authed('PUT', termPath(policy), {
+        coverages: [{ vehicleId: civic, code: 'collision', deductible: 1000 }],
+      });
+      expect(saved.status).toBe(200);
+      await ctx.sql.run(
+        `create function delete_civic_after_unlink() returns trigger language plpgsql as $$
+         begin delete from vehicles where id = '${civic}'; return null; end $$`
+      );
+      await ctx.sql.run(
+        `create trigger delete_civic_after_unlink after delete on insurance_term_vehicles
+         for each statement execute function delete_civic_after_unlink()`
+      );
+
+      const removed = await ctx.authed('PUT', termEditPath(policy), keepOnly(camry));
+      expect(removed.status).toBe(200);
+      const cars = await ctx.sql.all(
+        'SELECT vehicle_id FROM insurance_term_vehicles WHERE term_id = ?',
+        [policy.terms[0]?.id]
+      );
+      expect(cars).toEqual([{ vehicle_id: camry }]);
+      expect(listed((await readPolicy(policy.id)).terms[0]).coverages).toEqual([]);
+    }
+  );
 
   test('a car taken off first cannot get coverage on the term afterwards', async () => {
     const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];

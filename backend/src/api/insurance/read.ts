@@ -42,7 +42,11 @@ export interface FullPolicy extends InsurancePolicy {
   drivers: InsurancePolicyDriver[];
 }
 
-export type PolicyScope = { userId: string } | { policyId: string } | { vehicleId: string };
+export type PolicyScope =
+  | { userId: string }
+  | { policyId: string }
+  | { policyId: string; userId: string }
+  | { vehicleId: string };
 
 type Cells = [string, Column][];
 const tableCells = (table: Table): Cells => Object.entries(getTableColumns(table));
@@ -99,6 +103,9 @@ function decode(kind: Kind, row: Record<string, unknown>): Record<string, unknow
 }
 
 function policyIdsIn(scope: PolicyScope): SQL {
+  if ('policyId' in scope && 'userId' in scope) {
+    return sql`select ${insurancePolicies.id} from ${insurancePolicies} where ${insurancePolicies.id} = ${scope.policyId} and ${insurancePolicies.userId} = ${scope.userId}`;
+  }
   if ('userId' in scope) {
     return sql`select ${insurancePolicies.id} from ${insurancePolicies} where ${insurancePolicies.userId} = ${scope.userId}`;
   }
