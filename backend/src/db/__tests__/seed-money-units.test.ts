@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ratchet } from '../../test-helpers/debt-ratchet';
 
-const SEED_PATH = join(import.meta.dir, '../seed.ts');
+const SEED_PATH = join(import.meta.dir, '../../scripts/seed.ts');
 
 const MONEY_FIELDS = [
   'coverageLimit',

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
+import { seedDatabase } from '../../scripts/seed';
 import {
   createTestApp,
   type DataEnvelope,
@@ -11,7 +12,6 @@ import {
 } from '../../test-helpers/http-client';
 import { getDb } from '../connection';
 import { expenses, insuranceClaims, insurancePolicies, trips, users, vehicles } from '../schema';
-import { seedDatabase } from '../seed';
 
 const db = getDb();
 

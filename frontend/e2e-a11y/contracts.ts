@@ -70,6 +70,7 @@ export const contractOf =
 		fields ? { required: keys, fields } : { required: keys };
 
 const LIST = {} as const satisfies ListContract;
+const NULLABLE_LIST = { nullable: true } as const satisfies ListContract;
 const ANY_OBJECT = { required: [] } as const satisfies ObjectContract;
 const NULLABLE_OBJECT = { required: [], nullable: true } as const satisfies ObjectContract;
 
@@ -111,7 +112,7 @@ const EXPENSE = contractOf<BackendExpenseResponse>()(
 		'createdAt',
 		'updatedAt'
 	],
-	{ tags: LIST }
+	{ tags: NULLABLE_LIST }
 );
 
 const POLICY = contractOf<InsurancePolicy>()(
@@ -219,20 +220,24 @@ const isList = (contract: Contract): contract is ListContract => contract.requir
 const nullProblem = (path: string, field: Contract) =>
 	`${path}: null where ${isList(field) ? 'a list' : 'an object'} belongs`;
 
+const sentOnTheWire = (record: Record<string, unknown>, key: string) => record[key] !== undefined;
+
 export function missingKeys(path: string, contract: Contract, value: unknown): string[] {
 	if (isList(contract)) {
 		if (!Array.isArray(value)) return [`${path}: expected a list`];
-		const [first] = value as unknown[];
-		return first === undefined || !contract.items
-			? []
-			: missingKeys(`${path}[0]`, contract.items, first);
+		const { items } = contract;
+		return items
+			? (value as unknown[]).flatMap((row, index) => missingKeys(`${path}[${index}]`, items, row))
+			: [];
 	}
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
 		return [`${path}: expected an object`];
 	}
 	const record = value as Record<string, unknown>;
 	return [
-		...contract.required.filter(key => !(key in record)).map(key => `${path}.${key}: missing`),
+		...contract.required
+			.filter(key => !sentOnTheWire(record, key))
+			.map(key => `${path}.${key}: missing`),
 		...Object.entries(contract.fields ?? {}).flatMap(([key, field]) => {
 			const nested = record[key];
 			if (nested === undefined) return [];

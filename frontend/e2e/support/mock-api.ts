@@ -730,7 +730,14 @@ const CREATED_EXPENSE = {
 	updatedAt: '2024-03-20T12:00:00.000Z'
 } satisfies BackendExpenseResponse;
 
-export function createdVehicleReply(body: RequestJson): Vehicle {
+type NullWhenUnset =
+	'licensePlate' | 'nickname' | 'vin' | 'initialMileage' | 'purchasePrice' | 'purchaseDate';
+
+export type CreatedVehicleReply = Omit<Vehicle, NullWhenUnset> & {
+	[K in NullWhenUnset]-?: Exclude<Vehicle[K], undefined> | null;
+};
+
+export function createdVehicleReply(body: RequestJson): CreatedVehicleReply {
 	return {
 		...CREATED_VEHICLE,
 		make: text(body, 'make') ?? CREATED_VEHICLE.make,
@@ -741,14 +748,14 @@ export function createdVehicleReply(body: RequestJson): Vehicle {
 		catalogModelId: nullableText(body, 'catalogModelId') ?? CREATED_VEHICLE.catalogModelId,
 		trackFuel: flag(body, 'trackFuel') ?? CREATED_VEHICLE.trackFuel,
 		trackCharging: flag(body, 'trackCharging') ?? CREATED_VEHICLE.trackCharging,
-		licensePlate: text(body, 'licensePlate'),
-		nickname: text(body, 'nickname'),
-		vin: text(body, 'vin'),
-		initialMileage: finite(body, 'initialMileage'),
-		purchasePrice: finite(body, 'purchasePrice'),
-		purchaseDate: text(body, 'purchaseDate'),
+		licensePlate: text(body, 'licensePlate') ?? null,
+		nickname: text(body, 'nickname') ?? null,
+		vin: text(body, 'vin') ?? null,
+		initialMileage: finite(body, 'initialMileage') ?? null,
+		purchasePrice: finite(body, 'purchasePrice') ?? null,
+		purchaseDate: text(body, 'purchaseDate') ?? null,
 		unitPreferences: unitChoices(body) ?? CREATED_VEHICLE.unitPreferences
-	} satisfies Vehicle;
+	};
 }
 
 export function createdExpenseReply(body: RequestJson): BackendExpenseResponse {

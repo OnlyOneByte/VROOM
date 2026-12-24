@@ -99,16 +99,10 @@ test.describe('The parity check names every required key a response leaves out',
 				CONTRACTS.policies,
 				dataEnvelope([{ ...POLICY_EXPIRED, terms: null }])
 			),
-			...missingKeys('/insurance', CONTRACTS.policies, dataEnvelope([policyWithoutTerms])),
-			...missingKeys(
-				'/expenses',
-				CONTRACTS.expenses,
-				pageEnvelope([{ ...BACKEND_EXPENSES[0], tags: null }])
-			)
+			...missingKeys('/insurance', CONTRACTS.policies, dataEnvelope([policyWithoutTerms]))
 		]).toEqual([
 			'/insurance.data[0].terms: null where a list belongs',
-			'/insurance.data[0].terms: missing',
-			'/expenses.data[0].tags: null where a list belongs'
+			'/insurance.data[0].terms: missing'
 		]);
 		expect(
 			missingKeys(
@@ -117,6 +111,81 @@ test.describe('The parity check names every required key a response leaves out',
 				dataEnvelope([{ ...POLICY_EXPIRED, vehicleIds: {} }])
 			)
 		).toEqual(['/insurance.data[0].vehicleIds: expected a list']);
+	});
+
+	test('a bad row after a valid one is caught', () => {
+		const { terms: _terms, ...policyWithoutTerms } = POLICY_EXPIRED;
+		const { userId: _userId, ...rowWithoutOwner } = BACKEND_EXPENSES[1];
+		expect([
+			...missingKeys(
+				'/insurance',
+				CONTRACTS.policies,
+				dataEnvelope([POLICY_EXPIRED, { ...POLICY_EXPIRED, terms: null }])
+			),
+			...missingKeys(
+				'/insurance',
+				CONTRACTS.policies,
+				dataEnvelope([POLICY_EXPIRED, POLICY_EXPIRED, policyWithoutTerms])
+			),
+			...missingKeys(
+				'/expenses',
+				CONTRACTS.expenses,
+				pageEnvelope([BACKEND_EXPENSES[0], rowWithoutOwner])
+			)
+		]).toEqual([
+			'/insurance.data[1].terms: null where a list belongs',
+			'/insurance.data[2].terms: missing',
+			'/expenses.data[1].userId: missing'
+		]);
+	});
+
+	test('a required key sent as undefined is caught, since JSON drops it', () => {
+		expect([
+			...missingKeys(
+				'/settings',
+				CONTRACTS.settings,
+				dataEnvelope({ ...SETTINGS, checkinSettings: undefined })
+			),
+			...missingKeys(
+				'/insurance',
+				CONTRACTS.policies,
+				dataEnvelope([POLICY_EXPIRED, { ...POLICY_EXPIRED, terms: undefined }])
+			),
+			...missingKeys(
+				'/expenses',
+				CONTRACTS.expenses,
+				pageEnvelope([{ ...BACKEND_EXPENSES[0], tags: undefined }])
+			)
+		]).toEqual([
+			'/settings.data.checkinSettings: missing',
+			'/insurance.data[1].terms: missing',
+			'/expenses.data[0].tags: missing'
+		]);
+	});
+
+	test('an expense sent with tags null, as a split row stores it, is accepted, but its tags key is still required', () => {
+		const { tags: _tags, ...rowWithoutTags } = BACKEND_EXPENSES[1];
+		expect(
+			missingKeys(
+				'/expenses',
+				CONTRACTS.expenses,
+				pageEnvelope([BACKEND_EXPENSES[0], { ...BACKEND_EXPENSES[1], tags: null }])
+			)
+		).toEqual([]);
+		expect(
+			missingKeys(
+				'/expenses',
+				CONTRACTS.expenses,
+				pageEnvelope([BACKEND_EXPENSES[0], rowWithoutTags])
+			)
+		).toEqual(['/expenses.data[1].tags: missing']);
+		expect(
+			missingKeys(
+				'/expenses',
+				CONTRACTS.expenses,
+				pageEnvelope([{ ...BACKEND_EXPENSES[0], tags: 'brakes' }])
+			)
+		).toEqual(['/expenses.data[0].tags: expected a list']);
 	});
 
 	test('a required settings object that is null or missing is caught', () => {
@@ -325,6 +394,28 @@ test.describe("The mock's write replies carry only checked response fields", () 
 			archiveNote: null
 		});
 		expect(createdVehicleReply({ catalogModelId: 7 }).catalogModelId).toBeNull();
+	});
+
+	test('the vehicle POST reply sends null for each unset field, as the server does', () => {
+		const sent = JSON.parse(
+			JSON.stringify(
+				createdVehicleReply({
+					make: 'Honda',
+					model: 'Civic EX',
+					year: 2019,
+					catalogModelId: 'honda-civic'
+				})
+			)
+		);
+		expect(sent).toMatchObject({
+			catalogModelId: 'honda-civic',
+			licensePlate: null,
+			nickname: null,
+			vin: null,
+			initialMileage: null,
+			purchasePrice: null,
+			purchaseDate: null
+		});
 	});
 
 	test('the vehicle POST reply ignores values the server would refuse and keeps its defaults', () => {

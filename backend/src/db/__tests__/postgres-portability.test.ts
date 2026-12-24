@@ -14,11 +14,11 @@ import {
   QUERY_METRICS,
 } from '../../api/analytics/query-repository';
 import { OdometerRepository } from '../../api/odometer/repository';
+import { seedGarage } from '../../scripts/seed';
 import { createTestApp } from '../../test-helpers/http-client';
 import { openAsyncDatabase } from '../async-sqlite';
 import { getDb } from '../connection';
 import * as schema from '../schema';
-import { seedGarage } from '../seed';
 import { startPglite } from './start-pglite';
 
 const db = getDb();

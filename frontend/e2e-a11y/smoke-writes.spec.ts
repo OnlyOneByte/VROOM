@@ -36,10 +36,12 @@ async function pickDate(page: Page, label: string, typed: string) {
 	await expect(popup).toBeHidden();
 }
 
-const fieldsTheMockLeavesOut = (mocked: object, real: object) =>
-	Object.entries(real)
-		.filter(([key, value]) => value !== null && !(key in mocked))
-		.map(([key]) => key);
+const asSent = (reply: object): Record<string, unknown> => JSON.parse(JSON.stringify(reply));
+
+const fieldsTheMockLeavesOut = (mocked: object, real: object) => {
+	const sent = asSent(mocked);
+	return Object.keys(real).filter(key => !(key in sent));
+};
 
 test.describe("The mock's signed-in replies have the real backend's shape", () => {
 	test("/sync/status carries every field the server always sends, and the mock's match", async ({
@@ -62,7 +64,7 @@ test.describe("The mock's signed-in replies have the real backend's shape", () =
 		const mocked = createdVehicleReply({ ...civic, nickname });
 		expect(created.catalogModelId).toBe('honda-civic');
 		expect(mocked.catalogModelId).toBe('honda-civic');
-		expect(shapeMismatches('POST /vehicles', mocked, created)).toEqual([]);
+		expect(shapeMismatches('POST /vehicles', asSent(mocked), created)).toEqual([]);
 		expect(fieldsTheMockLeavesOut(mocked, created)).toEqual([]);
 	});
 });

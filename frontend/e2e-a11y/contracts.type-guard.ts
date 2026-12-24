@@ -1,5 +1,6 @@
 import type {
 	AuthMeResponse,
+	BackendExpenseResponse,
 	BackupConfig,
 	InsurancePolicy,
 	StorageConfig,
@@ -51,6 +52,10 @@ export const contractsRegisterEveryRequiredContainer = [
 		// @ts-expect-error checkinSettings is never null, so its contract must not allow it
 		{ checkinSettings: { required: [], nullable: true } }
 	),
+	contractOf<Pick<BackendExpenseResponse, 'id' | 'tags'>>()(['id', 'tags'], {
+		// @ts-expect-error tags can be null on the wire, so its contract must say so
+		tags: {}
+	}),
 	// @ts-expect-error backupConfig.providers is a required object, so it must be registered
 	contractOf<BackupConfig>()(['providers']),
 	// @ts-expect-error providerCategories is required in a storage config too

@@ -5,6 +5,7 @@ import { CONFIG } from '../../../config';
 import { userProviders } from '../../../db/schema';
 import { NotFoundError, SyncError, SyncErrorCode, ValidationError } from '../../../errors';
 import { logger } from '../../../utils/logger';
+import { backupService } from '../../sync/backup';
 import { decryptRefreshToken } from '../domains/storage/registry';
 import { GoogleDriveService } from './google-drive-service';
 
@@ -577,7 +578,6 @@ export class GoogleSheetsService {
     userId: string
   ): Promise<void> {
     await this.ensureRequiredSheets(spreadsheetId);
-    const { backupService } = await import('../../sync/backup');
     const { metadata: _metadata, ...snapshot } = await backupService.createBackup(userId);
     const rowsByTable: Partial<Record<SheetTableKey, Record<string, unknown>[]>> = snapshot;
 

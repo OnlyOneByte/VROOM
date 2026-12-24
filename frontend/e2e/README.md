@@ -307,16 +307,18 @@ Each write test reads its result back from the server through a separate request
   nested contract, or when that contract's `nullable` doesn't match whether `T` allows null
   (`contracts.type-guard.ts` holds the cases). A null where a required nested object or list
   belongs (`/auth/me`'s `user`, a policy's `terms`, the settings' `checkinSettings`, a list's
-  `data`, a page's `pagination`) counts as a break, on either side; the settings'
-  `storageConfig`, `backupConfig` and `providerDefaults` may be null, as the server can send them. A refused demo write must also
+  `data`, a page's `pagination`) counts as a break, on either side, in every row of a list; a
+  required key sent as `undefined` counts as missing, since JSON drops it. The settings'
+  `storageConfig`, `backupConfig` and `providerDefaults`, and an expense's `tags` (a split row
+  stores them as null), may be null, as the server can send them. A refused demo write must also
   answer `DEMO_READ_ONLY` and leave the expense unchanged;
 - Leave the demo signs out.
 
 `smoke-writes.spec.ts` also compares, as its throwaway account, the mock's `SYNC_STATUS` with the
 real `GET /sync/status` and `createdVehicleReply` with the real `POST /vehicles` reply for a
 catalogue-backed car (`catalogModelId: 'honda-civic'`): every key
-the mock sends exists with the same JSON type, and every non-null key the backend sends is in the
-mock's answer too.
+the mock sends exists with the same JSON type, and every key the backend sends, null ones included,
+is in the mock's answer as serialized to JSON too.
 
 `smoke-contracts.spec.ts` checks the parity helper itself (an `/auth/me` without its metadata,
 an error without its `code`, null for a required nested object or list) and the mock's write
@@ -375,7 +377,8 @@ quarantined smoke test runs nowhere until it is fixed, as the table there says f
   Frontend checks), not a test 90 seconds later. Fill in every field the type requires with what
   the backend really sends. `createdVehicleReply` also keeps the fields the server adds to its
   reply (`vehicleKind`, `catalogModelId`, `unitPreferences`, `ownerCurrency`, `carShareEnabled`, and the
-  archive fields as null), defaulting them
+  archive fields as null), and sends null for an unset plate, nickname, VIN, mileage, purchase
+  price or purchase date, as the server does, defaulting them
   the way the server does when the request leaves them out.
   `vehicleType` is the fuel (`gas`, `electric`, `hybrid`); the body style is `vehicleKind`.
   `support/mock-api.type-guard.ts` holds `@ts-expect-error` cases that fail the type-check if the
