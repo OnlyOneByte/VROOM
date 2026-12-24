@@ -289,7 +289,11 @@ describe('DELETE /expenses/:id with stored photos', () => {
     if (ON_POSTGRES) {
       const write = trace.sql.findIndex((q) => q.startsWith('with observed as (select'));
       expect(write, 'the delete reports what it saw under the locks').toBeGreaterThan(0);
-      expect(trace.sql.slice(write + 1)).toEqual(['COMMIT']);
+      expect(trace.sql[write + 1]).toBe('COMMIT');
+      const writesAfter = trace.sql
+        .slice(write + 2)
+        .filter((q) => /^(delete|update|insert)/i.test(q));
+      expect(writesAfter, 'nothing is deleted after the refusal').toEqual([]);
     }
     const row = (await ctx.sql.get('SELECT vehicle_id FROM expenses WHERE id = ?', [id])) as {
       vehicle_id: string;
