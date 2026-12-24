@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { Hono } from 'hono';
+import { CONFIG } from '../../../config';
 import { errorHandler, optionalAuth } from '../../../middleware';
 import { routeGuard } from '../../../permissions/route-guard';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
@@ -18,6 +19,7 @@ const STRANGER_CAR = 'nfp-stranger-car';
 const FEED = '/api/v1/reminders/notifications';
 const DAY_SECONDS = 86_400;
 const QUERIES = ['', '?unreadOnly=true', '?unreadOnly=false'];
+const HISTORY_LIMIT = CONFIG.validation.reminder.notificationsHistoryLimit;
 
 const referenceApp = new Hono();
 referenceApp.onError(errorHandler);
@@ -123,7 +125,17 @@ async function seed(): Promise<void> {
 
 async function bodies(app: { request: TestApp['app']['request'] }, cookie: string, path: string) {
   const res = await app.request(path, { headers: { cookie } });
-  return { status: res.status, body: await res.text() };
+  return {
+    status: res.status,
+    contentType: res.headers.get('content-type'),
+    body: await res.text(),
+  };
+}
+
+async function unreadHeader(cookie: string, query = ''): Promise<string | null> {
+  const res = await ctx.app.request(`${FEED}${query}`, { headers: { cookie } });
+  expect(res.status).toBe(200);
+  return res.headers.get('x-unread-count');
 }
 
 async function expectParity(who: Caller[] = callers): Promise<void> {
@@ -251,21 +263,64 @@ describe('GET /reminders/notifications matches dev byte for byte', () => {
     const rows = await feed(ctx.cookie);
     expect(rows.slice(0, 3).map((r) => r.id)).toEqual(['nfp-t-c', 'nfp-t-b', 'nfp-t-a']);
     const expected = await bodies(referenceApp, ctx.cookie, FEED);
-    const reference = (JSON.parse(expected.body) as { data: Row[] }).data;
-    const tiedFirst = [...reference.slice(0, 3)].sort((a, b) => b.id.localeCompare(a.id));
-    expect(JSON.stringify({ success: true, data: [...tiedFirst, ...reference.slice(3)] })).toBe(
-      JSON.stringify({ success: true, data: rows })
-    );
+    const actual = await bodies(ctx.app, ctx.cookie, FEED);
+    const reference = JSON.parse(expected.body) as { data: Row[] };
+    expect(JSON.stringify(reference)).toBe(expected.body);
+    const tied = reference.data.slice(0, 3);
+    expect(tied.map((r) => r.id).sort()).toEqual(['nfp-t-a', 'nfp-t-b', 'nfp-t-c']);
+    reference.data.splice(0, 3, ...[...tied].sort((a, b) => b.id.localeCompare(a.id)));
+    expect(actual).toEqual({ ...expected, body: JSON.stringify(reference) });
+  });
+});
+
+describe('GET /reminders/notifications unread count', () => {
+  test('counts every unread item of the caller, whatever unreadOnly is', async () => {
+    for (const query of QUERIES) {
+      expect(await unreadHeader(ctx.cookie, query), query).toBe('4');
+      expect(await unreadHeader(m.viewer.cookie, query), query).toBe('2');
+      expect(await unreadHeader(m.stranger.cookie, query), query).toBe('1');
+      expect(await unreadHeader(callerNamed('empty').cookie, query), query).toBe('0');
+    }
+  });
+
+  test('drops to zero once every item is read', async () => {
+    await ctx.sql.run('UPDATE reminder_notifications SET is_read = TRUE WHERE user_id = ?', [
+      ctx.user.id,
+    ]);
+    expect(await unreadHeader(ctx.cookie)).toBe('0');
+    expect(await unreadHeader(ctx.cookie, '?unreadOnly=true')).toBe('0');
+  });
+
+  test('counts unread items past the history limit', async () => {
+    const empty = callerNamed('empty');
+    for (let i = 0; i < HISTORY_LIMIT + 1; i++) {
+      await notification(`nfp-many-${i}`, 'nfp-r-own', empty.id, 1_700_000_000 + i, false);
+    }
+    await notification('nfp-many-read', 'nfp-r-own', empty.id, 1_600_000_000, true);
+    expect(await feed(empty.cookie)).toHaveLength(HISTORY_LIMIT);
+    expect(await unreadHeader(empty.cookie)).toBe(String(HISTORY_LIMIT + 1));
+    expect(await unreadHeader(empty.cookie, '?unreadOnly=true')).toBe(String(HISTORY_LIMIT + 1));
+  });
+
+  test('the reference returned no count, so the body carries none', async () => {
+    const res = await referenceApp.request(FEED, { headers: { cookie: ctx.cookie } });
+    expect(res.headers.get('x-unread-count')).toBeNull();
+    expect(Object.keys((await res.json()) as object)).toEqual(['success', 'data']);
   });
 });
 
 describe('GET /reminders/notifications round trips', () => {
-  test('the owner reads every item and its name in one statement after the session', async () => {
+  test('the owner reads every item, its name and the unread count in one statement after the session', async () => {
     const trace = await traceRequest(async () =>
       ctx.app.request(FEED, { headers: { cookie: ctx.cookie } })
     );
     expect(trace.status).toBe(200);
     expect(trace.roundTrips).toBe(2);
+    const feedReads = trace.sql.filter((text) => /from "reminder_notifications"/i.test(text));
+    expect(feedReads).toHaveLength(1);
+    expect(feedReads[0]).toMatch(/over \(\)/i);
+    expect(feedReads[0]).toMatch(/"reminder_vehicles"/);
+    expect(feedReads[0]).toMatch(/join "reminders"/i);
   });
 
   test("a member's names come from one grant read over every shared car", async () => {

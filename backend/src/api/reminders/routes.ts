@@ -417,10 +417,15 @@ routes.post(
   }
 );
 
+const UNREAD_COUNT_HEADER = 'X-Unread-Count';
+
 routes.get('/notifications', authorize(ownAccount), async (c) => {
   const user = c.get('user');
   const unreadOnly = c.req.query('unreadOnly') === 'true';
-  const feed = await repos().reminders.findNotificationFeed(user.id, unreadOnly);
+  const { rows: feed, unreadCount } = await repos().reminders.findNotificationFeed(
+    user.id,
+    unreadOnly
+  );
   const sharedCars = feed.flatMap((row) =>
     row.reminder && row.reminder.userId !== user.id ? row.vehicleIds : []
   );
@@ -429,6 +434,7 @@ routes.get('/notifications', authorize(ownAccount), async (c) => {
   for (const row of feed) {
     data.push({ ...row.notification, reminderName: await readableReminderName(c, row) });
   }
+  c.header(UNREAD_COUNT_HEADER, String(unreadCount));
   return c.json({ success: true, data });
 });
 

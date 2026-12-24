@@ -55,6 +55,11 @@ export interface NotificationFeedRow {
   vehicleIds: string[];
 }
 
+export interface NotificationFeed {
+  rows: NotificationFeedRow[];
+  unreadCount: number;
+}
+
 interface ReminderFilters {
   vehicleId?: string;
   type?: string;
@@ -642,7 +647,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return reminder;
   }
 
-  async findNotificationFeed(userId: string, unreadOnly?: boolean): Promise<NotificationFeedRow[]> {
+  async findNotificationFeed(userId: string, unreadOnly?: boolean): Promise<NotificationFeed> {
     try {
       const conditions: SQL[] = [eq(reminderNotifications.userId, userId)];
 
@@ -659,6 +664,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
             expenseCategory: reminders.expenseCategory,
           },
           vehicleIds: linkedVehicleIds,
+          unreadCount: sql<number>`sum(case when ${reminderNotifications.isRead} then 0 else 1 end) over ()`,
         })
         .from(reminderNotifications)
         .leftJoin(reminders, eq(reminders.id, reminderNotifications.reminderId))
@@ -666,10 +672,14 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         // Order by createdAt: a null dueDate (mileage notifications) sorts last under DESC.
         .orderBy(desc(reminderNotifications.createdAt), desc(reminderNotifications.id))
         .limit(CONFIG.validation.reminder.notificationsHistoryLimit);
-      return rows.map((row) => ({
-        ...row,
-        vehicleIds: rawJsonValue<string[]>(row.vehicleIds) ?? [],
-      }));
+      return {
+        rows: rows.map(({ notification, reminder, vehicleIds }) => ({
+          notification,
+          reminder,
+          vehicleIds: rawJsonValue<string[]>(vehicleIds) ?? [],
+        })),
+        unreadCount: Number(rows[0]?.unreadCount ?? 0),
+      };
     } catch (error) {
       logger.error('Failed to find notifications', {
         userId,

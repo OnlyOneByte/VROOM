@@ -1,9 +1,5 @@
 {
   "overBudget": {
-    "GET /api/v1/insurance/:id/claims": {
-      "issue": "#3317",
-      "postgres": 8
-    },
     "GET /api/v1/reminders/:id/expenses": {
       "issue": "#3443",
       "postgres": 8
@@ -64,14 +60,6 @@
       "issue": "#3345",
       "postgres": 6
     },
-    "POST /api/v1/insurance": {
-      "issue": "#3317",
-      "postgres": 21
-    },
-    "POST /api/v1/insurance/:id/terms": {
-      "issue": "#3317",
-      "postgres": 28
-    },
     "POST /api/v1/calendar/feed": {
       "issue": "#0",
       "postgres": 5
@@ -79,18 +67,6 @@
     "POST /api/v1/reminders/:id/mark-serviced": {
       "issue": "#3318",
       "postgres": 9
-    },
-    "PUT /api/v1/insurance/:id": {
-      "issue": "#3317",
-      "postgres": 12
-    },
-    "PUT /api/v1/insurance/:id/terms/:termId": {
-      "issue": "#3317",
-      "postgres": 27
-    },
-    "PUT /api/v1/insurance/:id/claims/:claimId": {
-      "issue": "#3317",
-      "postgres": 11
     },
     "PUT /api/v1/odometer/:id": {
       "issue": "#0",
@@ -111,18 +87,6 @@
     "PUT /api/v1/trips/:id": {
       "issue": "#0",
       "postgres": 25
-    },
-    "DELETE /api/v1/insurance/:id/terms/:termId": {
-      "issue": "#3317",
-      "postgres": 26
-    },
-    "DELETE /api/v1/insurance/:id/claims/:claimId": {
-      "issue": "#3317",
-      "postgres": 11
-    },
-    "DELETE /api/v1/insurance/:id": {
-      "issue": "#3317",
-      "postgres": 20
     },
     "DELETE /api/v1/reminders/:id": {
       "issue": "#3318",
