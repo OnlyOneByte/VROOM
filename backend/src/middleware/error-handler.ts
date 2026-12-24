@@ -3,6 +3,7 @@ import { HTTPException } from 'hono/http-exception';
 import { ZodError } from 'zod';
 import { CONFIG } from '../config';
 import { looksLikeDriverError } from '../db/dialect';
+import { causedByBusyPool } from '../db/handle';
 import {
   createErrorResponse,
   formatErrorResponse,
@@ -47,6 +48,13 @@ export const errorHandler: ErrorHandler = (err, c) => {
       error: err,
       scope: err instanceof ScopeNotLoadedError ? err.details : undefined,
     });
+  }
+
+  if (causedByBusyPool(err)) {
+    return c.json(
+      createErrorResponse('ServiceUnavailable', 'The server is busy. Try again in a moment.'),
+      503
+    );
   }
 
   if (err instanceof ZodError) {
