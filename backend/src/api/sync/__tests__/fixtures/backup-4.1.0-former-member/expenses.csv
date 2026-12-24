@@ -1,0 +1,5 @@
+"id","vehicleId","category","tags","date","mileage","description","location","createdAt","updatedAt","expenseAmount","volume","fuelType","chargerType","missedFillup","userId","createdBy","createdByDeletedAt","paidByDriverId","groupId","groupTotal","splitMethod","sourceType","sourceId","clientId","latE6","lngE6","locPrecision"
+"exp-own","veh-1","maintenance","[""oil""]","2026-02-01T12:00:00.000Z","12000","Oil change",,"2026-02-01T12:00:00.000Z","2026-02-01T12:00:00.000Z","4500",,,,"0","test-user-1","test-user-1",,,,,,,,,,,
+"exp-former","veh-2","fuel",,"2026-02-05T12:00:00.000Z","20500",,,"2026-02-05T12:00:00.000Z","2026-02-05T12:00:00.000Z","3800","10.5","Regular",,"0","test-user-1",,"2026-03-01T12:00:00.000Z",,,,,,,,,,
+"exp-leg-1","veh-1","misc",,"2026-02-10T12:00:00.000Z",,"Car wash pass",,"2026-02-10T12:00:00.000Z","2026-02-10T12:00:00.000Z","1500",,,,"0","test-user-1",,"2026-03-01T12:00:00.000Z",,"grp-1","3000","even",,,,,,
+"exp-leg-2","veh-2","misc",,"2026-02-10T12:00:00.000Z",,"Car wash pass",,"2026-02-10T12:00:00.000Z","2026-02-10T12:00:00.000Z","1500",,,,"0","test-user-1",,"2026-03-01T12:00:00.000Z",,"grp-1","3000","even",,,,,,
