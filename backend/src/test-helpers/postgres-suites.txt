@@ -194,6 +194,7 @@ src/api/photos/__tests__/photo-authorize.test.ts
 src/api/photos/__tests__/photo-change-tracker.test.ts
 src/api/photos/__tests__/photo-repository-finders.test.ts
 src/api/photos/__tests__/photo-repository.property.test.ts
+src/api/photos/__tests__/photo-route-round-trips.test.ts
 src/api/photos/__tests__/photo-serve-conditional-get.test.ts
 src/api/photos/__tests__/photo-serve-headers.test.ts
 src/api/photos/__tests__/photo-service.property.test.ts

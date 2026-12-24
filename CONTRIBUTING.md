@@ -48,10 +48,13 @@ Thanks for helping. This page is the short version; the details live in the docs
   published from `main`, and the deploy fires on a published release whose commit is on
   `main`. The owner merges every release and hotfix PR into `main`; agents never merge, arm
   auto-merge on, or approve-merge a PR whose base is `main`.
-- **Release:** squash the cycle's migrations first (below), then open a "Release vX.Y.Z" PR
+- **Release:** squash the cycle's migrations first (below) and bump `version` to `X.Y.Z` in
+  both `backend/package.json` and `frontend/package.json`, then open a "Release vX.Y.Z" PR
   from `dev` to `main` and merge it with a **merge commit**, never a squash. A squash gives
   `dev` and `main` different histories, so the next release PR conflicts, and Release Drafter
-  loses the list of merged PRs.
+  loses the list of merged PRs. Tag the release `vX.Y.Z`: the release build fails unless the
+  tag is `v` plus the version in both files, and a pre-release publishes images but doesn't
+  deploy.
 - **Hotfix:** branch from `main`, open the PR against `main`, then open a PR from `main` to
   `dev` and merge it with a merge commit. Avoid migrations in a hotfix. If one is needed, the
   merge back renumbers the cycle's `dev`-only migrations after it and gives each a journal

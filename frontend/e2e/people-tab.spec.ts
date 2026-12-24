@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { Vehicle } from '#lib/types/index.ts';
 import {
 	addSessionCookie,
 	fulfillData,
@@ -81,7 +82,7 @@ test('a member sees who has access and can leave the car', async ({ page, contex
 		...VEHICLE_CAMRY,
 		rules: vehicleRules('vehicle.expense.read'),
 		sharedAccess: { level: 'viewer', sharedBy: 'Alex Owner', shareId: 's-me' }
-	};
+	} satisfies Vehicle;
 	await mockApi(page, { vehicles: [shared] });
 	await page.route('**/api/v1/auth/capabilities', route => fulfillData(route, CAPABILITIES));
 	await page.route('**/api/v1/vehicles/*/people', route => fulfillData(route, PEOPLE));

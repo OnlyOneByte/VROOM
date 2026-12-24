@@ -13,12 +13,16 @@
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { capitalize, formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 	import {
+		BOOKED_SO_FAR_LABEL,
 		CLAIM_STATUS_LABELS,
 		getDaysRemaining,
 		groupPoliciesByActive,
+		isMonthlyOnlyTerm,
 		splitTermsByToday,
 		termBillingMonths,
-		termFigures
+		termFigures,
+		UNASSIGNED_PREMIUM_LABEL,
+		unassignedPremium
 	} from '#lib/utils/insurance.ts';
 	import { coverageLabel, coverageValue } from '#lib/utils/insurance-coverage.ts';
 	import { telHref } from '#lib/utils/phone.ts';
@@ -98,16 +102,27 @@
 		return resolve(paramRoutes.insurancePolicy, { id: policy.id });
 	}
 
-	function shareText(term: InsuranceTerm | undefined): string | null {
+	function shareText(policy: InsurancePolicy, term: InsuranceTerm | undefined): string | null {
 		if (!term) return null;
 		const share =
 			term.premiumShares?.find(s => s.vehicleId === vehicleId)?.amount ??
 			term.vehicles?.find(car => car.vehicleId === vehicleId)?.premiumAmount ??
 			null;
 		if (share === null) return null;
-		const months = termBillingMonths(new Date(term.startDate), new Date(term.endDate));
+		const months = termBillingMonths(term.startDate, term.endDate);
 		const monthly = months > 0 ? ` · ${formatCurrency(share / months, currency)}/mo` : '';
-		return `This car's share ${formatCurrency(share, currency)}${monthly}`;
+		const covered = (policy.termVehicleCoverage ?? [])
+			.filter(c => c.termId === term.id)
+			.map(c => c.vehicleId);
+		const unassigned = unassignedPremium(term, covered, currency);
+		const remainder =
+			unassigned === undefined
+				? ''
+				: ` · ${UNASSIGNED_PREMIUM_LABEL}: ${formatCurrency(unassigned, currency)}`;
+		const label = isMonthlyOnlyTerm(term)
+			? `${BOOKED_SO_FAR_LABEL} for this car`
+			: "This car's share";
+		return `${label} ${formatCurrency(share, currency)}${monthly}${remainder}`;
 	}
 
 	function coverageText(term: InsuranceTerm | undefined): string {
@@ -224,7 +239,7 @@
 					{@const cost = costText(term)}
 					{@const days = term ? getDaysRemaining(term.endDate) : null}
 					{@const coverage = coverageText(term)}
-					{@const share = shareText(term)}
+					{@const share = shareText(policy, term)}
 					{@const roadside = telHref(policy.roadsidePhone)}
 					<li class="flex flex-col">
 						<svelte:element

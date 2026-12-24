@@ -10,7 +10,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { IMPORT_FORMATS } from '../import-mapping-presets';
+import { DATE_ORDER_NOTICE, IMPORT_FORMATS } from '../import-mapping-presets';
 
 let ctx: TestApp;
 
@@ -49,6 +49,7 @@ interface ImportResponse {
     readyCount: number;
     errorCount: number;
     unmappedCategories?: string[];
+    notices?: string[];
     rows: Array<{ row: number; status: string; message?: string }>;
   };
 }
@@ -326,11 +327,12 @@ describe('POST /import — the date order and units picked for a preset file', (
       dateFormat: 'dmy',
       distanceUnit: 'kilometers',
       volumeUnit: 'liters',
-      unresolved: [],
+      unresolved: ['dateFormat'],
     });
     const res = await importPreset('fuelly', csv, picked(defaults));
     const body = await json<ImportResponse>(res);
     expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
+    expect(body.data.notices).toEqual([DATE_ORDER_NOTICE]);
     const [row] = await listExpenses();
     expect(row.date.slice(0, 10)).toBe('2026-03-25');
     expect(row.mileage).toBe(1000);
@@ -365,24 +367,37 @@ describe('POST /import — the date order and units picked for a preset file', (
       dateFormat: 'mdy',
       distanceUnit: 'miles',
       volumeUnit: 'gallons_us',
-      unresolved: [],
+      unresolved: ['dateFormat'],
     });
     const body = await json<ImportResponse>(await importPreset('drivvo', csv, picked(defaults)));
     expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
+    expect(body.data.notices).toEqual([DATE_ORDER_NOTICE]);
     const [row] = await listExpenses();
     expect(row.date.slice(0, 10)).toBe('2026-04-25');
     expect(row.mileage).toBe(161);
     expect(row.volume).toBeCloseTo(37.854, 3);
   });
 
-  test('a picked ISO format reaches the import, which refuses a day-month date', async () => {
+  test('a preview of a file whose dates agree with the Fuelly order carries no date notice', async () => {
     await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
-    const body = await json<ImportResponse>(
-      await importFuelly({ dateFormat: 'iso', dateFormatPicked: true })
+    const csv = ['Date,Odometer (mi),Fill Amount (US gal),Price', '03/25/2026,1000,10,40.00'].join(
+      '\n'
     );
-    expect(body.data.imported).toBe(0);
-    expect(body.data.errorCount).toBe(1);
-    expect(await listExpenses()).toEqual([]);
+    const defaults = await detectDefaults(csv);
+    expect(defaults).toMatchObject({ dateFormat: 'mdy', unresolved: [] });
+    const res = await ctx.authed('POST', '/api/v1/expenses/import', {
+      csv,
+      mapping: {
+        source: 'fuelly',
+        columns: {},
+        targetVehicle: 'Daily Driver',
+        ...picked(defaults),
+      },
+      dryRun: true,
+    });
+    const body = await json<ImportResponse>(res);
+    expect(body.data.readyCount, JSON.stringify(body.data.rows)).toBe(1);
+    expect(body.data.notices ?? []).toEqual([]);
   });
 
   test('an API request that picks no order keeps the Fuelly month-first order', async () => {

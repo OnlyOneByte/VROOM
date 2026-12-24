@@ -127,6 +127,15 @@ export type RestoreDroppedReason =
 	| 'role_not_assignable'
 	| 'permission_not_grantable';
 
+export interface AccountSyncStatus {
+	lastSyncDate?: string;
+	lastBackupDate?: string;
+	lastDataChangeDate?: string;
+	sheetsSyncEnabled?: boolean;
+	providerNeedsAttention?: boolean;
+	backupEnabled?: boolean;
+}
+
 export interface UserSettings {
 	id: string;
 	userId: string;

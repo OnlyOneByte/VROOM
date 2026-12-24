@@ -4,8 +4,7 @@ import { EXPENSE_CATEGORIES, type ExpenseCategory } from '../../db/types';
 import { DistanceUnit, VolumeUnit } from '../../types';
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { convertDistance, convertVolume } from '../../utils/unit-conversions';
-import { readsAsImportDate } from './import-csv';
-import { buildCalendarDate, buildImportDate } from './local-date';
+import { buildImportDate } from './local-date';
 
 export type NativeField =
   | 'date'
@@ -28,8 +27,6 @@ export interface ColumnMapping {
   columns: Partial<Record<NativeField, string>>;
   targetVehicle?: string;
   dateFormat: ImportDateFormat;
-  dateFormatPicked?: boolean;
-  presetDates?: PresetDates;
   dateParts?: DateParts;
   joinTrailingCells?: boolean;
   nonFuelDescription?: string;
@@ -38,11 +35,6 @@ export interface ColumnMapping {
   volumeUnit?: VolumeUnit;
   categoryMap?: Record<string, ExpenseCategory>;
   defaultCategory?: ExpenseCategory;
-}
-
-export interface PresetDates {
-  keyFormat: ImportDateFormat;
-  readFormats: readonly ImportDateFormat[];
 }
 
 export interface DateParts {
@@ -69,7 +61,6 @@ export const columnMappingSchema = z.object({
   }),
   targetVehicle: z.string().max(200).optional(),
   dateFormat: z.enum(['iso', 'mdy', 'dmy', 'epoch']),
-  dateFormatPicked: z.boolean().optional(),
   distanceUnit: z.enum(DistanceUnit).optional(),
   volumeUnit: z.enum(VolumeUnit).optional(),
   categoryMap: z.record(z.string().max(200), z.enum(EXPENSE_CATEGORIES)).optional(),
@@ -185,33 +176,7 @@ function epochToIso(n: number): string | null {
   return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
 }
 
-const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}t.*(?:z|[+-]\d{2}:?\d{2})$/i;
-
-function readIsoInstant(s: string): string | null {
-  const dt = new Date(s);
-  return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
-}
-
-const ZONE_SUFFIXED = /^\d{4}-\d{1,2}-\d{1,2}[t ].*(?:z|[+-][\d:]*)$/i;
-
-const ZONED_ISO =
-  /^(\d{4})-(\d{1,2})-(\d{1,2})[t ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(?:z|([+-])(\d{2})(?::?(\d{2}))?)$/i;
-
-function readZonedIso(s: string): string | null {
-  const match = ZONED_ISO.exec(s);
-  if (!match) return null;
-  const [, y, mo, d, hh, mm, ss, fraction, sign, offsetHh, offsetMm] = match;
-  const [year, month, day] = [Number(y), Number(mo), Number(d)];
-  const [hour, minute, second] = [Number(hh), Number(mm), Number(ss ?? 0)];
-  const [zoneHour, zoneMinute] = [Number(offsetHh ?? 0), Number(offsetMm ?? 0)];
-  if (!buildCalendarDate(year, month, day)) return null;
-  if (hour > 23 || minute > 59 || second > 59 || zoneHour > 23 || zoneMinute > 59) return null;
-  const ms = Number((fraction ?? '').slice(0, 3).padEnd(3, '0'));
-  const offsetMs = (sign === '-' ? -1 : 1) * (zoneHour * 60 + zoneMinute) * 60_000;
-  const instant = Date.UTC(year, month - 1, day, hour, minute, second, ms) - offsetMs;
-  const dt = new Date(instant);
-  return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
-}
+const ISO_WITH_OFFSET = /\d{4}-\d{2}-\d{2}t.*([z]|[+-]\d{2}:?\d{2})$/i;
 
 interface ForeignDateParts {
   year: number;
@@ -251,76 +216,27 @@ export function foreignWallClockMs(raw: string, format: ImportDateFormat): numbe
   return Date.UTC(parts.year, parts.month - 1, parts.day, hh, mm, ss);
 }
 
-export function readForeignDate(
-  raw: string,
-  format: ImportDateFormat,
-  timeZone?: string
-): string | null {
-  const s = raw.trim();
-  if (!s) return null;
-
-  if (format === 'epoch') return epochToIso(Number(s));
-
-  if (isAbsoluteForeignDate(s, format)) return readIsoInstant(s);
-
-  const parts = foreignDateParts(s, format);
-  if (!parts) return null;
-
-  // new Date("YYYY-MM-DD") would shift the day; buildImportDate keeps the calendar day.
-  const dt = buildImportDate(parts.year, parts.month, parts.day, timeZone, parts.time);
-  return dt ? dt.toISOString() : null;
-}
-
 export function normalizeForeignDate(
   raw: string,
   format: ImportDateFormat,
   timeZone?: string
 ): string {
-  return readForeignDate(raw, format, timeZone) ?? raw.trim();
-}
-
-interface MappedDate {
-  date: string;
-  wallMs: number | undefined;
-}
-
-export function readPresetDate(
-  raw: string,
-  format: ImportDateFormat,
-  timeZone?: string
-): MappedDate | null {
   const s = raw.trim();
-  if (format === 'iso' && ZONE_SUFFIXED.test(s)) {
-    const instant = readZonedIso(s);
-    return instant ? { date: instant, wallMs: undefined } : null;
-  }
-  const date = readForeignDate(s, format, timeZone);
-  return date ? { date, wallMs: foreignWallClockMs(s, format) } : null;
-}
+  if (!s) return '';
 
-function mapPresetDate(raw: string, dates: PresetDates, timeZone: string | undefined): MappedDate {
-  const asWritten = raw.trim();
-  if (readsAsImportDate(asWritten)) {
-    return { date: asWritten, wallMs: foreignWallClockMs(asWritten, dates.keyFormat) };
-  }
-  for (const format of dates.readFormats) {
-    const read = readPresetDate(asWritten, format, timeZone);
-    if (read) return read;
-  }
-  return { date: asWritten, wallMs: undefined };
-}
+  if (format === 'epoch') return epochToIso(Number(s)) ?? s;
 
-function mapDate(
-  raw: string,
-  format: ImportDateFormat,
-  presetDates: PresetDates | undefined,
-  timeZone: string | undefined
-): MappedDate {
-  if (presetDates) return mapPresetDate(raw, presetDates, timeZone);
-  return {
-    date: normalizeForeignDate(raw, format, timeZone),
-    wallMs: foreignWallClockMs(raw, format),
-  };
+  if (isAbsoluteForeignDate(s, format)) {
+    const dt = new Date(s);
+    return Number.isNaN(dt.getTime()) ? s : dt.toISOString();
+  }
+
+  const parts = foreignDateParts(s, format);
+  if (!parts) return s;
+
+  // new Date("YYYY-MM-DD") would shift the day; buildImportDate keeps the calendar day.
+  const dt = buildImportDate(parts.year, parts.month, parts.day, timeZone, parts.time);
+  return dt ? dt.toISOString() : s;
 }
 
 function clockTime(timePart: string): [number, number, number] | null | undefined {
@@ -502,10 +418,9 @@ export function applyMapping(
   const rowErrors = new Map<number, string>();
   const wallClockRows = new Map<number, number>();
   const dateFormat = parts ? 'iso' : mapping.dateFormat;
-  const presetDates = parts ? undefined : mapping.presetDates;
   const outRows = records.map((rec, i) => {
-    const date = mapDate(readDate(rec), dateFormat, presetDates, timeZone);
-    if (date.wallMs !== undefined) wallClockRows.set(i, date.wallMs);
+    const wallMs = foreignWallClockMs(readDate(rec), dateFormat);
+    if (wallMs !== undefined) wallClockRows.set(i, wallMs);
     const category = mapCategory(
       read(rec, 'category'),
       mapping.categoryMap,
@@ -519,7 +434,7 @@ export function applyMapping(
     const vehicle = vehicleOf(rec);
     const target = targetUnitsFor(vehicle);
     return {
-      date: date.date,
+      date: normalizeForeignDate(readDate(rec), dateFormat, timeZone),
       vehicle,
       category: category.value,
       amount: normalizeDecimal(read(rec, 'amount'), decimals.amount.decimal),

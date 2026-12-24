@@ -1,8 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { DistanceUnit, VolumeUnit } from '../../../types';
 import { buildImportPlan } from '../import-csv';
-import type { ColumnMapping, TargetUnits } from '../import-mapping';
-import { findImportFormat, type ImportChoices, type ImportFormat } from '../import-mapping-presets';
+import type { ColumnMapping, ImportDateFormat, TargetUnits } from '../import-mapping';
+import {
+  DATE_ORDER_NOTICE,
+  findImportFormat,
+  type ImportChoices,
+  type ImportFormat,
+} from '../import-mapping-presets';
 import { distanceUnitInLabel, volumeUnitInLabel } from '../import-unit-labels';
 
 const CARS = [{ id: 'veh-1', make: 'Honda', model: 'Civic', year: 2020, nickname: 'Daily Driver' }];
@@ -12,9 +17,7 @@ const METRIC_CAR: TargetUnits = {
   volumeUnit: VolumeUnit.LITERS,
 };
 
-type Choices = Partial<
-  Pick<ColumnMapping, 'dateFormat' | 'dateFormatPicked' | 'distanceUnit' | 'volumeUnit'>
->;
+type Choices = Partial<Pick<ColumnMapping, 'dateFormat' | 'distanceUnit' | 'volumeUnit'>>;
 
 function format(id: string): ImportFormat {
   const found = findImportFormat(id);
@@ -68,6 +71,7 @@ const day = (row: { expense?: { date: Date } } | undefined) =>
 
 interface PresetFiles {
   id: string;
+  devOrder: ImportDateFormat;
   header: (odometer: string, volume: string) => string;
   row: (date: string, odometer: string, volume: string) => string;
   usLabels: [string, string];
@@ -77,6 +81,7 @@ interface PresetFiles {
 const PRESETS: PresetFiles[] = [
   {
     id: 'fuelly',
+    devOrder: 'mdy',
     header: (odometer, volume) => `Date,${odometer},${volume},Price,Fuel Type`,
     row: (date, odometer, volume) => `${date},${odometer},${volume},40.00,Gas`,
     usLabels: ['Odometer (mi)', 'Fill Amount (US gal)'],
@@ -84,6 +89,7 @@ const PRESETS: PresetFiles[] = [
   },
   {
     id: 'drivvo',
+    devOrder: 'dmy',
     header: (odometer, volume) => `Date,${odometer},Total price,${volume},Type of fuel`,
     row: (date, odometer, volume) => `${date},${odometer},40.00,${volume},Gas`,
     usLabels: ['Odometer (mi)', 'Volume (US gallon)'],
@@ -110,7 +116,7 @@ describe('a Fuelly or Drivvo file is detected in its own units and date order', 
           dateFormat: order,
           distanceUnit: DistanceUnit.MILES,
           volumeUnit: VolumeUnit.GALLONS_US,
-          unresolved: [],
+          unresolved: order === preset.devOrder ? [] : ['dateFormat'],
         });
         const rows = importRows(preset.id, csv, picks(choices), METRIC_CAR);
         expect(rows.map((r) => r.status)).toEqual(['ready', 'ready']);
@@ -130,7 +136,7 @@ describe('a Fuelly or Drivvo file is detected in its own units and date order', 
           dateFormat: order,
           distanceUnit: DistanceUnit.KILOMETERS,
           volumeUnit: VolumeUnit.LITERS,
-          unresolved: [],
+          unresolved: order === preset.devOrder ? [] : ['dateFormat'],
         });
         const rows = importRows(preset.id, csv, picks(choices), US_CAR);
         expect(rows.map((r) => r.status)).toEqual(['ready', 'ready']);
@@ -190,10 +196,10 @@ describe('what detection leaves for the person to pick', () => {
   });
 
   test('a label that names no unit still reads the column and asks for the unit', () => {
-    const csv = 'Date,Odometer (reading),Fill Amount,Price\n25/03/2026,1609.344,10,40.00';
+    const csv = 'Date,Odometer (reading),Fill Amount,Price\n03/25/2026,1609.344,10,40.00';
     expect(detected('fuelly', csv)?.unresolved).toEqual(['distanceUnit', 'volumeUnit']);
     const [row] = importRows('fuelly', csv, {
-      dateFormat: 'dmy',
+      dateFormat: 'mdy',
       distanceUnit: DistanceUnit.KILOMETERS,
     });
     expect(row?.status, row?.message).toBe('ready');
@@ -213,52 +219,6 @@ describe('what detection leaves for the person to pick', () => {
       expect(choices?.dateFormat).toBe('dmy');
       expect(choices?.unresolved).toContain('dateFormat');
     }
-  });
-
-  test('a date no order can read is not evidence for either order', () => {
-    for (const impossible of [
-      '31/02/2026',
-      '30/02/2026',
-      '13/13/2026',
-      '25/03/1800',
-      '25/03/2200',
-    ]) {
-      const csv = `Date,Odometer,Fill Amount,Price\n${impossible},1,1,1\n04/03/2026,2,1,1`;
-      expect(detected('fuelly', csv)?.unresolved).toContain('dateFormat');
-    }
-  });
-});
-
-describe('the date format detection reports', () => {
-  test('year-first dates are detected as ISO and import on their own day', () => {
-    for (const id of ['fuelly', 'drivvo']) {
-      const csv =
-        id === 'fuelly'
-          ? 'Date,Odometer,Fill Amount,Price\n2026-03-25,1,1,1\n2026-04-02T08:30:00,2,1,1'
-          : 'Date,Odometer,Total price,Volume,Type of fuel\n2026-03-25,1,1,1,Gas\n2026-04-02T08:30:00,2,1,1,Gas';
-      const choices = detected(id, csv);
-      expect(choices?.dateFormat).toBe('iso');
-      expect(choices?.unresolved).not.toContain('dateFormat');
-      const rows = importRows(id, csv, { dateFormat: 'iso' });
-      expect(rows.map(day)).toEqual(['2026-03-25', '2026-04-02']);
-    }
-  });
-
-  test('a date with a T before its time settles the order and imports', () => {
-    const csv = 'Date,Odometer,Fill Amount,Price\n25/03/2026T08:00:00,1,1,1';
-    const choices = detected('fuelly', csv);
-    expect(choices?.dateFormat).toBe('dmy');
-    expect(choices?.unresolved).not.toContain('dateFormat');
-    const [row] = importRows('fuelly', csv, picks(choices));
-    expect(row?.status, row?.message).toBe('ready');
-    expect(day(row)).toBe('2026-03-25');
-  });
-
-  test('an unreadable date does not stop the readable ones from settling the order', () => {
-    const csv =
-      'Date,Odometer,Fill Amount,Price\n31/02/2026,1,1,1\n25/03/2026,2,1,1\n04/03/2026,3,1,1';
-    expect(detected('fuelly', csv)).toMatchObject({ dateFormat: 'dmy' });
-    expect(detected('fuelly', csv)?.unresolved).not.toContain('dateFormat');
   });
 });
 
@@ -410,7 +370,7 @@ describe('which header a preset column reads', () => {
 
   test('an unbracketed suffix that is not a unit label does not bind', () => {
     const csv = 'Date,Odometer reading,Fill Amount per tank,Price\n25/03/2026,100,10,40';
-    expect(nativeCells('fuelly', csv, { dateFormat: 'dmy' })[0]).toMatchObject({
+    expect(nativeCells('fuelly', csv, { dateFormat: 'mdy' })[0]).toMatchObject({
       mileage: '',
       volume: '',
     });
@@ -439,18 +399,18 @@ describe('which header a preset column reads', () => {
   });
 
   test('an odometer labelled with a volume unit is not read as the odometer', () => {
-    const csv = 'Date,Odometer (L),Fill Amount (US gal),Price\n25/03/2026,1000,10,40.00';
+    const csv = 'Date,Odometer (L),Fill Amount (US gal),Price\n03/25/2026,1000,10,40.00';
     expect(detected('fuelly', csv)?.unresolved).toEqual(['distanceUnit']);
-    expect(nativeCells('fuelly', csv, { dateFormat: 'dmy' })[0]).toMatchObject({
+    expect(nativeCells('fuelly', csv, { dateFormat: 'mdy' })[0]).toMatchObject({
       mileage: '',
       volume: '10',
     });
   });
 
   test('a volume labelled with a distance unit is not read as the volume', () => {
-    const csv = 'Date,Odometer (mi),Fill Amount (km),Price\n25/03/2026,1000,10,40.00';
+    const csv = 'Date,Odometer (mi),Fill Amount (km),Price\n03/25/2026,1000,10,40.00';
     expect(detected('fuelly', csv)?.unresolved).toEqual(['volumeUnit']);
-    expect(nativeCells('fuelly', csv, { dateFormat: 'dmy' })[0]).toMatchObject({
+    expect(nativeCells('fuelly', csv, { dateFormat: 'mdy' })[0]).toMatchObject({
       mileage: '1000',
       volume: '',
     });
@@ -476,16 +436,8 @@ describe('an import request that picks no date order', () => {
     expect(rows[1]?.status).toBe('error');
   });
 
-  test('a picked ISO format is honoured, so a day-month date is refused, not guessed', () => {
-    const rows = importRows('fuelly', csv, { dateFormat: 'iso', dateFormatPicked: true });
-    expect(rows.map((r) => r.status)).toEqual(['error', 'error']);
-    const iso = 'Date,Odometer,Fill Amount,Price\n2026-03-04,1000,10,40.00';
-    const [row] = importRows('fuelly', iso, { dateFormat: 'iso', dateFormatPicked: true });
-    expect(day(row)).toBe('2026-03-04');
-  });
-
   test('a picked day-month order is used as before', () => {
-    const rows = importRows('fuelly', csv, { dateFormat: 'dmy', dateFormatPicked: true });
+    const rows = importRows('fuelly', csv, { dateFormat: 'dmy' });
     expect(rows.map(day)).toEqual(['2026-03-04', '2026-03-25']);
   });
 
@@ -494,6 +446,52 @@ describe('an import request that picks no date order', () => {
     const replay = importRows('fuelly', csv, { dateFormat: 'iso' });
     expect(replay[0]?.expense?.clientId).toBe(legacy[0]?.expense?.clientId);
     expect(replay[0]?.legacyClientId).toBe(legacy[0]?.legacyClientId);
+  });
+});
+
+const DATE_ORDER_FILES = [
+  { settles: 'mdy', dates: ['04/25/2026', '05/03/2026'] },
+  { settles: 'dmy', dates: ['25/04/2026', '03/05/2026'] },
+  { settles: null, dates: ['04/03/2026', '05/06/2026'] },
+  { settles: null, dates: ['25/04/2026', '04/25/2026'] },
+] as const;
+
+function nativeResult(id: string, csv: string, dateFormat: ImportDateFormat) {
+  return format(id).toNativeCsv(csv, {
+    mapping: { source: id, columns: {}, dateFormat, targetVehicle: 'Daily Driver' },
+    targetUnitsFor: () => US_CAR,
+    timeZone: 'UTC',
+  });
+}
+
+describe('the date order a Fuelly or Drivvo file settles', () => {
+  for (const preset of PRESETS) {
+    for (const { settles, dates } of DATE_ORDER_FILES) {
+      const agrees = settles === preset.devOrder;
+      const csv = [
+        preset.header(...preset.usLabels),
+        preset.row(dates[0], '100', '10'),
+        preset.row(dates[1], '200', '10'),
+      ].join('\n');
+
+      test(`${preset.id}, ${dates.join(' and ')}: ${agrees ? 'agrees with' : 'leaves open'} the default order`, () => {
+        const choices = detected(preset.id, csv);
+        expect(choices?.dateFormat).toBe(settles ?? preset.devOrder);
+        expect(choices?.unresolved).toEqual(agrees ? [] : ['dateFormat']);
+        for (const order of ['mdy', 'dmy'] as const) {
+          const result = nativeResult(preset.id, csv, order);
+          expect(result.notices).toEqual(agrees ? undefined : [DATE_ORDER_NOTICE]);
+        }
+      });
+    }
+  }
+
+  test('a preset without a date column of its own shows no date order notice', () => {
+    const csv = [
+      'Row ID,Vehicle ID,Odometer,Qty,Total Cost,Missed Fill Up,Day,Month,Year,Record Type,Record Desc',
+      '1,Civic,1000,40,60,0,25,4,2026,0,Fuel Record',
+    ].join('\n');
+    expect(nativeResult('simply-auto', csv, 'iso').notices).toBeUndefined();
   });
 });
 
@@ -580,7 +578,7 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
       expect(row?.expense?.volume).toBeCloseTo(45.461, 3);
     }
     for (const volume of ['Fill Amount (UK gal or US gal)', 'Fill Amount UK gal or US gal']) {
-      const csv = `Date,Odometer (mi),${volume},Price\n2026-03-25,1000,10,40.00`;
+      const csv = `Date,Odometer (mi),${volume},Price\n03/25/2026,1000,10,40.00`;
       expect(detected('fuelly', csv)?.unresolved, volume).toEqual(['volumeUnit']);
       const [row] = importRows('fuelly', csv, { volumeUnit: VolumeUnit.GALLONS_UK }, METRIC_CAR);
       expect(row?.status, `${volume}: ${row?.message}`).toBe('ready');
@@ -616,104 +614,5 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
     expect(row?.status, row?.message).toBe('ready');
     expect(row?.expense?.mileage).toBe(100);
     expect(row?.expense?.volume).toBe(10);
-  });
-});
-
-describe('an invalid calendar date in a timestamp', () => {
-  const INVALID = [
-    '2026-02-30T08:00:00Z',
-    '2026-02-30 08:00:00Z',
-    '2026-13-01T08:00:00+02:00',
-    '2026-13-01 08:00:00+02:00',
-    '2024-02-30T08:00:00-0500',
-    '2026-03-25T24:00:00Z',
-  ];
-  const fixture = [
-    'Date,Odometer (mi),Fill Amount (US gal),Price',
-    ...INVALID.map((date, i) => `${date},${1000 + i},10,40.00`),
-  ].join('\n');
-
-  test('is not evidence for ISO, and fails its row on import exactly as the old request does', () => {
-    expect(detected('fuelly', fixture)?.unresolved).toContain('dateFormat');
-    const old = importRows('fuelly', fixture);
-    expect(old.map((r) => r.status)).toEqual(INVALID.map(() => 'error'));
-    const picked = importRows('fuelly', fixture, { dateFormat: 'iso', dateFormatPicked: true });
-    expect(picked.map((r) => r.status)).toEqual(INVALID.map(() => 'error'));
-    expect(picked.map((r) => r.message)).toEqual(old.map((r) => r.message));
-    expect(picked.map((r) => r.message)).toEqual(
-      INVALID.map((d) => `Invalid date "${d}". Use YYYY-MM-DD`)
-    );
-  });
-
-  test('beside valid timestamps, still fails its row instead of rolling over', () => {
-    const csv = [
-      'Date,Odometer (mi),Fill Amount (US gal),Price',
-      '2026-03-25T08:00:00Z,1000,10,40.00',
-      '2026-02-30T08:00:00Z,1100,10,40.00',
-    ].join('\n');
-    const choices = detected('fuelly', csv);
-    expect(choices?.dateFormat).toBe('iso');
-    const rows = importRows('fuelly', csv, { ...picks(choices), dateFormatPicked: true });
-    expect(rows.map((r) => r.status)).toEqual(['ready', 'error']);
-    expect(rows[1]?.expense).toBeUndefined();
-  });
-
-  test('a valid offset is kept with either separator', () => {
-    const csv = [
-      'Date,Odometer (mi),Fill Amount (US gal),Price',
-      '2026-03-25T00:30:00+02:00,1000,10,40.00',
-      '2026-03-25 00:30:00+02:00,1100,10,40.00',
-      '2026-03-25 00:30:00+0200,1200,10,40.00',
-    ].join('\n');
-    const choices = detected('fuelly', csv);
-    expect(choices?.dateFormat).toBe('iso');
-    expect(choices?.unresolved).toEqual([]);
-    const rows = importRows('fuelly', csv, { ...picks(choices), dateFormatPicked: true });
-    expect(rows.map((r) => r.expense?.date.toISOString())).toEqual([
-      '2026-03-24T22:30:00.000Z',
-      '2026-03-24T22:30:00.000Z',
-      '2026-03-24T22:30:00.000Z',
-    ]);
-  });
-
-  test('an offset after a one-digit hour is kept, picked or imported as detected', () => {
-    const csv = [
-      'Date,Odometer (mi),Fill Amount (US gal),Price',
-      '2026-03-25 0:30:00+02:00,1000,10,40.00',
-      '2026-03-25 8:30:00+02:00,1100,10,40.00',
-      '2026-03-25T8:30-0500,1200,10,40.00',
-      '2026-03-25 8:30:00.250Z,1300,10,40.00',
-    ].join('\n');
-    const choices = detected('fuelly', csv);
-    expect(choices).toMatchObject({ dateFormat: 'iso', unresolved: [] });
-    const instants = [
-      '2026-03-24T22:30:00.000Z',
-      '2026-03-25T06:30:00.000Z',
-      '2026-03-25T13:30:00.000Z',
-      '2026-03-25T08:30:00.250Z',
-    ];
-    for (const request of [picks(choices), { ...picks(choices), dateFormatPicked: true }]) {
-      const rows = importRows('fuelly', csv, request);
-      expect(rows.map((r) => r.expense?.date.toISOString())).toEqual(instants);
-    }
-  });
-
-  test('an invalid offset after a space is no evidence for ISO and fails its row', () => {
-    const csv = [
-      'Date,Odometer (mi),Fill Amount (US gal),Price',
-      '2026-03-25 00:30:00+02:99,1000,10,40.00',
-      '2026-03-25 0:30:00+02:99,1100,10,40.00',
-      '2026-03-25 0:30:00+2,1200,10,40.00',
-      '2026-03-25 25:30:00+02:00,1300,10,40.00',
-    ].join('\n');
-    expect(detected('fuelly', csv)?.unresolved).toContain('dateFormat');
-    for (const request of [
-      {},
-      { dateFormat: 'iso' as const },
-      { dateFormat: 'iso' as const, dateFormatPicked: true },
-    ]) {
-      const rows = importRows('fuelly', csv, request);
-      expect(rows.map((r) => r.status)).toEqual(['error', 'error', 'error', 'error']);
-    }
   });
 });

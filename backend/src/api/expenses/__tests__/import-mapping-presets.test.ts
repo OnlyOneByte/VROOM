@@ -3,12 +3,12 @@ import { DistanceUnit, VolumeUnit } from '../../../types';
 import { buildImportPlan, type ImportVehicle } from '../import-csv';
 import { applyMapping, type ColumnMapping } from '../import-mapping';
 import {
-  detectDateFormat,
   detectImportFormat,
   detectSource,
   findImportFormat,
   IMPORT_FORMATS,
   type ImportFormat,
+  inferDateOrder,
   MAPPING_PRESETS,
   normalizeHeader,
   presetToMapping,
@@ -342,21 +342,21 @@ function nativeRow(
 describe('the date order a preset file is read in', () => {
   test('a first number over 12 means day first, a second one over 12 means month first', () => {
     expect(
-      detectDateFormat(`${FUELLY_HEADER}\n03/01/2026,1,1,1,Gas\n25/01/2026,2,1,1,Gas`, 'Date')
+      inferDateOrder(`${FUELLY_HEADER}\n03/01/2026,1,1,1,Gas\n25/01/2026,2,1,1,Gas`, 'Date')
     ).toBe('dmy');
     expect(
-      detectDateFormat(`${FUELLY_HEADER}\n01/03/2026,1,1,1,Gas\n01/25/2026,2,1,1,Gas`, 'Date')
+      inferDateOrder(`${FUELLY_HEADER}\n01/03/2026,1,1,1,Gas\n01/25/2026,2,1,1,Gas`, 'Date')
     ).toBe('mdy');
   });
 
   test('dates that fit either order, or disagree, settle nothing', () => {
     expect(
-      detectDateFormat(`${FUELLY_HEADER}\n03/01/2026,1,1,1,Gas\n04/02/2026,2,1,1,Gas`, 'Date')
+      inferDateOrder(`${FUELLY_HEADER}\n03/01/2026,1,1,1,Gas\n04/02/2026,2,1,1,Gas`, 'Date')
     ).toBeNull();
     expect(
-      detectDateFormat(`${FUELLY_HEADER}\n25/01/2026,1,1,1,Gas\n01/25/2026,2,1,1,Gas`, 'Date')
+      inferDateOrder(`${FUELLY_HEADER}\n25/01/2026,1,1,1,Gas\n01/25/2026,2,1,1,Gas`, 'Date')
     ).toBeNull();
-    expect(detectDateFormat(`${FUELLY_HEADER}\n25/01/2026,1,1,1,Gas`, 'When')).toBeNull();
+    expect(inferDateOrder(`${FUELLY_HEADER}\n25/01/2026,1,1,1,Gas`, 'When')).toBeNull();
   });
 
   test("detection offers the file's own date order, or the preset's marked unresolved", () => {
@@ -365,11 +365,15 @@ describe('the date order a preset file is read in', () => {
       dateFormat: 'dmy',
       distanceUnit: DistanceUnit.MILES,
       volumeUnit: VolumeUnit.GALLONS_US,
-      unresolved: ['distanceUnit', 'volumeUnit'],
+      unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit'],
     });
     expect(fuelly.defaults?.(`${FUELLY_HEADER}\n03/04/2026,30000,9,36.00,Gas`)).toMatchObject({
       dateFormat: 'mdy',
       unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit'],
+    });
+    expect(fuelly.defaults?.(`${FUELLY_HEADER}\n03/25/2026,30000,9,36.00,Gas`)).toMatchObject({
+      dateFormat: 'mdy',
+      unresolved: ['distanceUnit', 'volumeUnit'],
     });
     const drivvo = 'Date,Odometer,Volume,Total price,Type of fuel\n03/04/2026,100,10,20,Gas';
     expect(format('drivvo').defaults?.(drivvo)).toEqual({
@@ -386,7 +390,7 @@ describe('the date order a preset file is read in', () => {
       '02/04/2026,30320,8.5,34.10,"half',
     ];
     const sample = `${FUELLY_HEADER.replace('Fuel Type', 'Notes')}\n${rows.join('\n')}`;
-    expect(detectDateFormat(sample, 'Date')).toBe('dmy');
+    expect(inferDateOrder(sample, 'Date')).toBe('dmy');
     expect(format('fuelly').defaults?.(sample)?.dateFormat).toBe('dmy');
   });
 

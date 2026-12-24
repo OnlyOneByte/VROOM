@@ -93,7 +93,7 @@
 					<ImportFormatChoices
 						{form}
 						idPrefix="preset"
-						dateFormats={['mdy', 'dmy', 'iso']}
+						dateFormats={['mdy', 'dmy']}
 						showDate={!!defaults?.dateFormat}
 						showDistance={!!defaults?.distanceUnit}
 						showVolume={!!defaults?.volumeUnit}

@@ -9,10 +9,10 @@ import {
 import { seedVehicle } from '../../../test-helpers/seed';
 import { DistanceUnit, VolumeUnit } from '../../../types';
 import { buildImportPlan } from '../import-csv';
-import { applyMapping, type ColumnMapping, type TargetUnits } from '../import-mapping';
+import type { ColumnMapping, TargetUnits } from '../import-mapping';
 import { findImportFormat, type ImportChoices } from '../import-mapping-presets';
 import DIALOG_REQUESTS from './fixtures/preset-dialog-requests.json';
-import { devPresetNativeCsv } from './reference/dev-preset-matcher';
+import { DEV_REFERENCE_COMMIT, devPresetNativeCsv } from './reference/dev-preset-matcher';
 
 let ctx: TestApp;
 
@@ -130,8 +130,20 @@ interface DialogCase {
   name: string;
   csv: string;
   defaults: ImportChoices;
+  notices: string[];
+  importedOnDev: boolean;
   request: ColumnMapping;
 }
+
+const DEV_DIALOG_KEYS = [
+  'categoryMap',
+  'columns',
+  'dateFormat',
+  'distanceUnit',
+  'source',
+  'targetVehicle',
+  'volumeUnit',
+];
 
 const DIALOG_CASES = DIALOG_REQUESTS as DialogCase[];
 
@@ -207,19 +219,20 @@ function presetNative(
 }
 
 describe('every request in the dialog fixture', () => {
-  for (const { name, csv, defaults, request } of DIALOG_CASES) {
-    test(`${name}: the fixture's detected choices are what detection returns`, () => {
+  for (const { name, csv, defaults, notices, request } of DIALOG_CASES) {
+    test(`${name}: the fixture's detected choices and notices are what the import returns`, () => {
       expect(findImportFormat(request.source)?.defaults?.(csv)).toEqual(defaults);
+      const native = presetNative(csv, request, () => CAR_UNITS, TIME_ZONE);
+      expect(native.notices ?? []).toEqual(notices);
     });
   }
 });
 
-describe('a detected ISO file accepted unchanged in the dialog', () => {
-  for (const name of ['fuelly-iso-accepted', 'drivvo-iso-accepted']) {
-    test(`${name}: the dialog sends the old request, so a file imported on dev is not imported again`, async () => {
-      const { csv } = dialogCase(name);
+describe('a dialog request replayed on a file imported on dev', () => {
+  for (const { name, csv, request } of DIALOG_CASES.filter((c) => c.importedOnDev)) {
+    test(`${name}: sends only the keys dev sent and imports no new rows`, async () => {
+      expect(Object.keys(request).sort()).toEqual(DEV_DIALOG_KEYS);
       const mapping = dialogRequest(name, await seedUsCar());
-      expect(mapping.dateFormatPicked).toBeUndefined();
 
       const dev = await planFor(csv, mapping, devPresetNativeCsv);
       const next = await planFor(csv, mapping);
@@ -228,6 +241,7 @@ describe('a detected ISO file accepted unchanged in the dialog', () => {
 
       await saveDevRows(dev);
       const saved = await countExpenses();
+      expect(saved).toBe(dev.rows.length);
       expect(await importThrough(csv, mapping)).toMatchObject({
         imported: 0,
         duplicates: saved,
@@ -235,147 +249,90 @@ describe('a detected ISO file accepted unchanged in the dialog', () => {
       expect(await countExpenses()).toBe(saved);
     });
   }
-
-  test('a two-digit year-first date keeps the day-month reading dev gave it', async () => {
-    const { csv } = dialogCase('drivvo-iso-accepted');
-    const plan = await planFor(csv, dialogRequest('drivvo-iso-accepted', await seedUsCar()));
-    expect(plan.rows.map((row) => row.expense?.date.toISOString().slice(0, 10))).toEqual([
-      '2026-03-25',
-      '2005-04-26',
-      '2026-04-02',
-    ]);
-  });
 });
 
-const LABELLED_ISO_INSTANTS: Record<string, string[]> = {
-  'fuelly-iso-labelled-accepted': [
-    '2026-03-25T06:30:00.000Z',
-    '2026-03-24T22:30:00.000Z',
-    '2026-03-26T08:30:00.000Z',
-    '2026-03-27T12:00:00.000Z',
-  ],
-  'drivvo-iso-labelled-accepted': [
-    '2026-03-25T13:30:00.000Z',
-    '2026-03-26T08:30:00.000Z',
-    '2026-03-27T12:00:00.000Z',
-  ],
-};
-
-describe('a detected ISO file whose dates the native importer cannot read as written', () => {
-  for (const [name, instants] of Object.entries(LABELLED_ISO_INSTANTS)) {
-    test(`${name}: imports as detected, keeps each offset, and adds nothing the second time`, async () => {
-      const { csv } = dialogCase(name);
+describe('a dialog request for a file dev could not import', () => {
+  for (const { name, csv, request } of DIALOG_CASES.filter((c) => !c.importedOnDev)) {
+    test(`${name}: sends only the keys dev sent, and a second import adds nothing`, async () => {
+      expect(Object.keys(request).sort()).toEqual(DEV_DIALOG_KEYS);
       const mapping = dialogRequest(name, await seedUsCar());
+      const dev = await planFor(csv, mapping, devPresetNativeCsv);
+      expect(dev.rows.some((row) => row.status !== 'ready')).toBe(true);
 
-      const plan = await planFor(csv, mapping);
-      expect(plan.rows.map((row) => row.expense?.date.toISOString())).toEqual(instants);
-      expect(await importThrough(csv, mapping)).toMatchObject({
-        imported: instants.length,
-        duplicates: 0,
-      });
+      const first = await importThrough(csv, mapping);
+      expect(first.imported).toBeGreaterThan(0);
       expect(await importThrough(csv, mapping)).toMatchObject({
         imported: 0,
-        duplicates: instants.length,
+        duplicates: first.imported,
       });
     });
   }
 });
 
-describe('a legacy request that names the day-month order', () => {
-  const csv = [
-    'Date,Odometer,Fill Amount,Price',
-    '25/03/2026,1000,10,40.00',
-    '2026-03-25T08:00:00Z,1100,10,44.00',
-  ].join('\n');
+const ISO_DATES_FROM_DEV_TESTS = [
+  '2024-03-15',
+  '2024-03-15 08:30',
+  '2024-03-15T08:30:00Z',
+  '2024-03-15T08:30:00.000Z',
+  '2024-03-15T00:00:00+02:00',
+  '2024-06-01T00:00:00.000Z',
+];
 
-  test('gets the keys dev gave its ISO row, so replaying it imports nothing', async () => {
-    const car = await seedUsCar();
-    const mapping: ColumnMapping = {
-      source: 'fuelly',
-      columns: {},
-      targetVehicle: car,
-      dateFormat: 'dmy',
-    };
-    const dev = await planFor(csv, mapping, devPresetNativeCsv);
-    const next = await planFor(csv, mapping);
-    expect(dev.rows.map((row) => row.status)).toEqual(['ready', 'ready']);
-    expect(keysOf(next)).toEqual(keysOf(dev));
+const ISO_SHAPES_DEV_READ_ITS_OWN_WAY = [
+  '2024-03-16 08:30:00+02:00',
+  '2024-03-16 8:30:00+02:00',
+  '2024-03-16 00:30:00+02:99',
+  '2024/03/17',
+  '2024-02-30T08:00:00Z',
+  '2024-03-18T24:00:00Z',
+];
 
-    await saveDevRows(dev);
-    expect(await importThrough(csv, mapping)).toMatchObject({ imported: 0, duplicates: 2 });
-    expect(await countExpenses()).toBe(2);
-  });
-});
+const ISO_LOOKING_DATES = [...ISO_DATES_FROM_DEV_TESTS, ...ISO_SHAPES_DEV_READ_ITS_OWN_WAY];
 
-describe('a file imported on dev, re-imported with its date format picked', () => {
-  for (const [name, newRows] of [
-    ['fuelly-mixed-picked-iso', 0],
-    ['fuelly-mixed-picked-dmy', 1],
-    ['drivvo-mixed-picked-iso', 0],
-    ['drivvo-mixed-picked-mdy', 1],
-  ] as const) {
-    test(`${name}: does not import the row dev read as written again`, async () => {
-      const { csv, request } = dialogCase(name);
-      const car = await seedUsCar();
-      const legacy = { ...legacyRequest(request.source ?? ''), targetVehicle: car };
-      const dev = await planFor(csv, legacy, devPresetNativeCsv);
-      expect(dev.rows.map((row) => row.status)).toEqual(['ready', 'ready']);
-      await saveDevRows(dev);
+const ISO_PRESET_FILES = [
+  {
+    source: 'fuelly',
+    csv: [
+      'Date,Odometer,Fill Amount,Price,Fuel Type',
+      ...ISO_LOOKING_DATES.map((date, i) => `${date},${1000 + i * 100},10,40.00,Gas`),
+    ].join('\n'),
+  },
+  {
+    source: 'drivvo',
+    csv: [
+      'Date,Odometer,Total price,Volume,Type of fuel',
+      ...ISO_LOOKING_DATES.map((date, i) => `${date},${1000 + i * 100},40.00,10,Gas`),
+    ].join('\n'),
+  },
+];
 
-      const result = await importThrough(csv, dialogRequest(name, car));
+const REQUESTED_DATE_FORMATS: ColumnMapping['dateFormat'][] = ['iso', 'mdy', 'dmy', 'epoch'];
 
-      expect(result).toMatchObject({ imported: newRows, duplicates: 1 });
-      expect(await countExpenses()).toBe(2 + newRows);
-    });
+describe(`a preset reads ISO-looking dates exactly as dev ${DEV_REFERENCE_COMMIT} did`, () => {
+  for (const { source, csv } of ISO_PRESET_FILES) {
+    for (const dateFormat of REQUESTED_DATE_FORMATS) {
+      test(`${source}, requested ${dateFormat}: the same native rows, keys and replay`, async () => {
+        const mapping: ColumnMapping = {
+          source,
+          columns: {},
+          targetVehicle: await seedUsCar(),
+          dateFormat,
+        };
+        const dev = devPresetNativeCsv(csv, mapping, () => CAR_UNITS, TIME_ZONE);
+        const next = presetNative(csv, mapping, () => CAR_UNITS, TIME_ZONE);
+        expect(next.csv).toBe(dev.csv);
+        expect([...next.rowErrors]).toEqual([...dev.rowErrors]);
+        expect([...next.wallClockRows]).toEqual([...dev.wallClockRows]);
+        expect(next.unmappedCategories).toEqual(dev.unmappedCategories);
+
+        const devPlan = await planFor(csv, mapping, devPresetNativeCsv);
+        expect(keysOf(await planFor(csv, mapping))).toEqual(keysOf(devPlan));
+        await saveDevRows(devPlan);
+        const saved = await countExpenses();
+        expect(saved).toBeGreaterThan(0);
+        expect(await importThrough(csv, mapping)).toMatchObject({ imported: 0 });
+        expect(await countExpenses()).toBe(saved);
+      });
+    }
   }
-});
-
-describe('a manual ISO mapping imported on dev, replayed on this code', () => {
-  const csv = 'Date,Category,Amount\n2026-03-25 00:30:00+02:00,misc,40.00';
-
-  test('keeps the wall-clock reading and key dev gave a space-separated offset', async () => {
-    const car = await seedUsCar();
-    const cars = await ownCars();
-    const devNative = `date,vehicle,category,amount\n2026-03-25T00:30:00.000Z,${car},misc,40.00`;
-    const devWall = new Map([[0, Date.UTC(2026, 2, 25, 0, 30, 0)]]);
-    const dev = buildImportPlan(devNative, cars, new Map(), TIME_ZONE, 100, devWall);
-    expect(dev.rows.map((row) => row.status)).toEqual(['ready']);
-    await saveDevRows(dev);
-
-    const mapping: ColumnMapping = {
-      columns: { date: 'Date', category: 'Category', amount: 'Amount' },
-      targetVehicle: car,
-      dateFormat: 'iso',
-    };
-    const native = applyMapping(csv, mapping, () => CAR_UNITS, TIME_ZONE);
-    const next = buildImportPlan(
-      native.csv,
-      cars,
-      native.rowErrors,
-      TIME_ZONE,
-      100,
-      native.wallClockRows
-    );
-    expect(keysOf(next)).toEqual(keysOf(dev));
-    expect(await importThrough(csv, mapping)).toMatchObject({ imported: 0, duplicates: 1 });
-    expect(await countExpenses()).toBe(1);
-  });
-});
-
-describe('a manual ISO mapping with an end-of-day time, replayed on this code', () => {
-  test('still reads 24:00 as the next midnight, as dev did', async () => {
-    const car = await seedUsCar();
-    const csv = 'Date,Category,Amount\n2026-03-25T24:00:00Z,misc,40.00';
-    const mapping: ColumnMapping = {
-      columns: { date: 'Date', category: 'Category', amount: 'Amount' },
-      targetVehicle: car,
-      dateFormat: 'iso',
-    };
-    const native = applyMapping(csv, mapping, () => CAR_UNITS, TIME_ZONE);
-    const plan = buildImportPlan(native.csv, await ownCars(), native.rowErrors, TIME_ZONE);
-    expect(plan.rows.map((row) => row.expense?.date.toISOString())).toEqual([
-      '2026-03-26T00:00:00.000Z',
-    ]);
-    expect(await importThrough(csv, mapping)).toMatchObject({ imported: 1, duplicates: 0 });
-  });
 });

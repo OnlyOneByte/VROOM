@@ -8,7 +8,6 @@ import type {
 } from '#lib/types/index.ts';
 import type {
 	DetectedImportFormat,
-	ImportColumnMapping,
 	ImportFormatChoices,
 	ImportFormatList
 } from '#lib/types/import-mapping.ts';
@@ -25,8 +24,6 @@ const IMPORT_MAX_BYTES = 5_000_000;
 export type ImportChoiceField = 'dateFormat' | 'distanceUnit' | 'volumeUnit';
 
 type PresetDefaults = ImportFormatChoices & { unresolved?: ImportChoiceField[] };
-
-type PresetImportMapping = ImportColumnMapping & { dateFormatPicked?: true };
 
 export const FILE_TOO_LARGE_MESSAGE =
 	'That file is over 5 MB, the most one import can take. Split it into smaller files and import each one.';
@@ -68,7 +65,6 @@ export class ImportExpensesForm {
 	manualDistanceUnit = $state<DistanceUnit>('miles');
 	manualVolumeUnit = $state<VolumeUnit>('gallons_us');
 	pendingChoices = $state<ImportChoiceField[]>([]);
-	dateFormatPicked = $state(false);
 
 	categoryRemap = $state<Record<string, ExpenseCategory>>({});
 	unmappedCategories = $state<string[]>([]);
@@ -81,20 +77,18 @@ export class ImportExpensesForm {
 
 	targetVehicle = $derived(this.#findTargetVehicle());
 	mapping = $derived(
-		this.#withDatePick(
-			buildImportMapping({
-				preset: this.detectedPreset,
-				targetVehicle: this.targetVehicle,
-				manual: {
-					enabled: this.manualMapping,
-					columns: this.manualColumns,
-					dateFormat: this.manualDateFormat,
-					distanceUnit: this.manualDistanceUnit,
-					volumeUnit: this.manualVolumeUnit
-				},
-				categoryRemap: this.categoryRemap
-			})
-		)
+		buildImportMapping({
+			preset: this.detectedPreset,
+			targetVehicle: this.targetVehicle,
+			manual: {
+				enabled: this.manualMapping,
+				columns: this.manualColumns,
+				dateFormat: this.manualDateFormat,
+				distanceUnit: this.manualDistanceUnit,
+				volumeUnit: this.manualVolumeUnit
+			},
+			categoryRemap: this.categoryRemap
+		})
 	);
 	needsTargetVehicle = $derived(!!this.detectedPreset && !this.targetVehicle);
 	needsChoices = $derived(!!this.detectedPreset && this.pendingChoices.length > 0);
@@ -130,7 +124,6 @@ export class ImportExpensesForm {
 		this.manualDistanceUnit = 'miles';
 		this.manualVolumeUnit = 'gallons_us';
 		this.pendingChoices = [];
-		this.dateFormatPicked = false;
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 	}
@@ -205,7 +198,6 @@ export class ImportExpensesForm {
 		this.manualDistanceUnit = 'miles';
 		this.manualVolumeUnit = 'gallons_us';
 		this.pendingChoices = [];
-		this.dateFormatPicked = false;
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 		this.fileHeaders = [];
@@ -304,7 +296,6 @@ export class ImportExpensesForm {
 
 	setManualDateFormat(format: ImportDateFormat) {
 		this.manualDateFormat = format;
-		this.dateFormatPicked = true;
 		this.#settle('dateFormat');
 		this.runPreview();
 	}
@@ -377,14 +368,5 @@ export class ImportExpensesForm {
 
 	#settle(field: ImportChoiceField) {
 		this.pendingChoices = this.pendingChoices.filter(pending => pending !== field);
-	}
-
-	#withDatePick(mapping: ImportColumnMapping | null): PresetImportMapping | null {
-		const defaults = this.detectedPreset?.defaults;
-		const presetMapping = mapping?.source === this.detectedPreset?.id;
-		if (!mapping || !defaults?.dateFormat || !presetMapping || !this.dateFormatPicked) {
-			return mapping;
-		}
-		return { ...mapping, dateFormatPicked: true };
 	}
 }

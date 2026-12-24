@@ -1,4 +1,5 @@
 import { apiClient } from '#lib/services/api-client.ts';
+import type { AccountSyncStatus } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import {
@@ -113,14 +114,7 @@ export function startAutoSync(): () => void {
 export async function fetchLastSyncTime(): Promise<void> {
 	const requestedFor = syncAccount();
 	try {
-		const result = await apiClient.get<{
-			lastSyncDate?: string;
-			lastBackupDate?: string;
-			lastDataChangeDate?: string;
-			sheetsSyncEnabled?: boolean;
-			providerNeedsAttention?: boolean;
-			backupEnabled?: boolean;
-		}>('/sync/status');
+		const result = await apiClient.get<AccountSyncStatus>('/sync/status');
 
 		if (result && requestedFor === syncAccount()) {
 			const syncDate = result.lastSyncDate ? new Date(result.lastSyncDate) : null;
