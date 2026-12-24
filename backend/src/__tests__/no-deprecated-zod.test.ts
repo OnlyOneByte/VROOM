@@ -6,6 +6,7 @@ import type {
   Expression,
   ImportDeclaration,
   MemberName,
+  ModuleExportName,
   Node,
   SourceFile,
 } from 'typescript/unstable/ast';
@@ -115,11 +116,32 @@ function chainedFormat(call: CallExpression, zod: Set<string>): MemberName | und
   return calls?.some((c) => isStringFactory(c, zod)) ? callee.name : undefined;
 }
 
-function isIssueCodeReference(node: Node): boolean {
-  if (isIdentifier(node)) return node.text === 'ZodIssueCode';
-  if (!isElementAccessExpression(node)) return false;
+const ISSUE_CODE = 'ZodIssueCode';
+
+function issueCodeImports(source: SourceFile): ModuleExportName[] {
+  return source.statements
+    .filter(isImportDeclaration)
+    .filter(isZodModule)
+    .flatMap((declaration) => {
+      const bindings = declaration.importClause?.namedBindings;
+      if (!bindings || !isNamedImports(bindings)) return [];
+      return bindings.elements
+        .map((element) => element.propertyName ?? element.name)
+        .filter((name) => name.text === ISSUE_CODE);
+    });
+}
+
+function zodIssueCodeMember(node: Node, zod: Set<string>): Node | undefined {
+  if (isPropertyAccessExpression(node)) {
+    return node.name.text === ISSUE_CODE && isZodIdentifier(node.expression, zod)
+      ? node.name
+      : undefined;
+  }
+  if (!isElementAccessExpression(node)) return undefined;
   const key = node.argumentExpression;
-  return isStringLiteral(key) && key.text === 'ZodIssueCode';
+  return isStringLiteral(key) && key.text === ISSUE_CODE && isZodIdentifier(node.expression, zod)
+    ? key
+    : undefined;
 }
 
 function sitesIn({ file, source, zod }: ZodFile): string[] {
@@ -128,8 +150,10 @@ function sitesIn({ file, source, zod }: ZodFile): string[] {
     const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
     sites.push(`${file}:${line} · ${what}`);
   };
+  for (const name of issueCodeImports(source)) at(name, ISSUE_CODE);
   const visit = (node: Node): void => {
-    if (isIssueCodeReference(node)) at(node, 'ZodIssueCode');
+    const issueCode = zodIssueCodeMember(node, zod);
+    if (issueCode) at(issueCode, ISSUE_CODE);
     if (isCallExpression(node)) {
       const format = chainedFormat(node, zod);
       if (format) at(format, `chained .${format.text}()`);
@@ -191,6 +215,8 @@ const POSITIVE: Record<string, string[]> = {
   [`${ZOD}ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'm' });`]: ['ZodIssueCode'],
   [`${ZOD}ctx.addIssue({ code: z['ZodIssueCode'].custom, message: 'm' });`]: ['ZodIssueCode'],
   [`import { ZodIssueCode } from 'zod';`]: ['ZodIssueCode'],
+  [`import { ZodIssueCode as Codes } from 'zod/v4';`]: ['ZodIssueCode'],
+  ["import * as v from 'zod'; const c = v.ZodIssueCode.custom;"]: ['ZodIssueCode'],
   ["import { z as zod } from 'zod'; const a = zod.string().datetime();"]: ['chained .datetime()'],
   ["import * as v from 'zod/v4'; const a = v.string().email();"]: ['chained .email()'],
 };
@@ -207,6 +233,12 @@ const NEGATIVE = [
   `${ZOD}const h = z.catch(z.object({ message: z.string() }), { message: 'fallback' });`,
   `${ZOD}const i = z.string().check(z.meta({ message: 'display label' }));`,
   `${ZOD}const codes = { ZodIssueCodeLike: 'custom' }['ZodIssueCodeLike'];`,
+  "const labels = { 'ZodIssueCode': 'Issue code' }; export const label = labels['ZodIssueCode'];",
+  "const metricLabels: Record<string, string> = {}; export const label = metricLabels['ZodIssueCode'];",
+  `${ZOD}const labels = { ZodIssueCode: 'Issue code' }; const l = labels['ZodIssueCode'];`,
+  `${ZOD}const l = labels.ZodIssueCode;`,
+  `${ZOD}const ZodIssueCode = 'local'; const l = ZodIssueCode;`,
+  "import { ZodIssueCode } from './issue-codes';",
   `${ZOD}const text = "z.string().email() z.ZodIssueCode";`,
   `${ZOD}// z.string().email() and z.ZodIssueCode`,
   'const z = other; const a = z.string().email();',
@@ -216,7 +248,7 @@ const NEGATIVE = [
 const live = Object.fromEntries(
   backendSources()
     .map((file) => [relative(SRC_ROOT, file), readFileSync(file, 'utf8')] as const)
-    .filter(([, text]) => /\bzod\b|ZodIssueCode/.test(text))
+    .filter(([, text]) => /\bzod\b/.test(text))
 );
 const probes = Object.fromEntries(
   [...Object.keys(POSITIVE), ...NEGATIVE].map((text, i) => [`probe-${i}.ts`, text])
