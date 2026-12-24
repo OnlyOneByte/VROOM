@@ -78,7 +78,7 @@ export async function rotateProviderKeys(
 
 if (import.meta.main) {
   const { dbCapabilities } = await import('../db/dialect/active');
-  if (dbCapabilities().opensAtStartup) await (await import('../db/boot')).runMigrations();
+  if (dbCapabilities().opensAtStartup) await (await import('../boot')).bootDatabase();
   const { appContext } = await import('../app-context');
   const report = await rotateProviderKeys(appContext().asyncDb);
   console.log(

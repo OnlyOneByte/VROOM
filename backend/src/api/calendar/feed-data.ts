@@ -3,7 +3,6 @@ import {
   type Column,
   eq,
   type GetColumnData,
-  getTableColumns,
   gte,
   inArray,
   isNotNull,
@@ -194,19 +193,28 @@ export interface FeedCarLinks {
   terms: Map<string, string[]>;
 }
 
-const LINK_OWNER = 'linkOwner';
+interface CarLink {
+  owner: string;
+  vehicleId: string;
+}
 
-function wholeLinkRows(table: Table, owner: Column, ownerIds: string[]): SQL {
+const byCodeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+function linkRows(table: Table, owner: Column, vehicleId: Column, ownerIds: string[]): SQL {
   if (ownerIds.length === 0) return NONE;
-  const row = jsonRecord({ ...getTableColumns(table), [LINK_OWNER]: owner });
+  const row = jsonRecord({ owner, vehicleId });
   return sql`(select ${jsonAggregate(row)} from ${table} where ${inArray(owner, ownerIds)})`;
 }
 
 function carsByOwner(value: unknown): Map<string, string[]> {
+  const links = (rawJsonValue<Partial<CarLink>[]>(value) ?? []).map((row) => ({
+    owner: String(row.owner ?? ''),
+    vehicleId: String(row.vehicleId ?? ''),
+  }));
+  links.sort((a, b) => byCodeUnits(a.vehicleId, b.vehicleId));
   const byOwner = new Map<string, string[]>();
-  for (const row of rawJsonValue<Record<string, string>[]>(value) ?? []) {
-    const owner = row[LINK_OWNER] ?? '';
-    byOwner.set(owner, [...(byOwner.get(owner) ?? []), row.vehicleId ?? '']);
+  for (const link of links) {
+    byOwner.set(link.owner, [...(byOwner.get(link.owner) ?? []), link.vehicleId]);
   }
   return byOwner;
 }
@@ -218,9 +226,11 @@ export async function loadFeedCarLinks(
   if (reminderIds.length === 0 && termIds.length === 0) {
     return { reminders: new Map(), terms: new Map() };
   }
+  const { reminderId, vehicleId: reminderCar } = reminderVehicles;
+  const { termId, vehicleId: termCar } = insuranceTermVehicles;
   const [row] = await rawAll<{ reminder_links: unknown; term_links: unknown }>(
     appContext().asyncDb,
-    sql`select ${wholeLinkRows(reminderVehicles, reminderVehicles.reminderId, reminderIds)} as reminder_links, ${wholeLinkRows(insuranceTermVehicles, insuranceTermVehicles.termId, termIds)} as term_links`
+    sql`select ${linkRows(reminderVehicles, reminderId, reminderCar, reminderIds)} as reminder_links, ${linkRows(insuranceTermVehicles, termId, termCar, termIds)} as term_links`
   );
   return { reminders: carsByOwner(row?.reminder_links), terms: carsByOwner(row?.term_links) };
 }

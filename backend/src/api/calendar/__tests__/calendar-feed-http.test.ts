@@ -16,13 +16,14 @@ import {
   vehicleFinancing,
   vehicles,
 } from '../../../db/schema';
-import { seedGarage } from '../../../db/seed';
 import { errorHandler } from '../../../middleware';
 import { assignServerRole } from '../../../permissions/grants';
+import { seedGarage } from '../../../scripts/seed';
 import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   requestAs,
   SETUP_TIMEOUT_MS,
   socketFrom,
@@ -556,8 +557,68 @@ async function seedSharedReminders(count: number): Promise<void> {
   }
 }
 
-const bothCars = (summary: string) =>
-  expect.stringMatching(new RegExp(`^${summary} · (?:Van\\\\, Car|Car\\\\, Van)$`));
+const CAR_ID_BY_NAME = new Map(VAN_THEN_CAR.map((id) => [id === 'z-van' ? 'Van' : 'Car', id]));
+
+const CARS_IN_ID_ORDER = 'Car\\, Van';
+
+function withCarsInIdOrder(ics: string): string {
+  return ics.replace(/^(SUMMARY:.+? · )(.+)$/gm, (line, head: string, list: string) => {
+    const names = list.split('\\, ');
+    if (names.length < 2 || !names.every((name) => CAR_ID_BY_NAME.has(name))) return line;
+    const idOf = (name: string) => CAR_ID_BY_NAME.get(name) ?? '';
+    const sorted = [...names].sort((a, b) => (idOf(a) < idOf(b) ? -1 : 1));
+    return `${head}${sorted.join('\\, ')}`;
+  });
+}
+
+async function crowdLinkTables(links: number): Promise<void> {
+  const ownerId = 'crowd-owner';
+  await db()
+    .insert(users)
+    .values({ id: ownerId, email: 'crowd@example.com', displayName: 'Crowd' });
+  await db()
+    .insert(vehicles)
+    .values({ id: 'crowd-car', userId: ownerId, make: 'Fiat', model: 'Uno', year: 2001 });
+  const [policy] = await db()
+    .insert(insurancePolicies)
+    .values({ userId: ownerId, company: 'Crowd' })
+    .returning();
+  for (let start = 0; start < links; start += 250) {
+    const ids = Array.from(
+      { length: Math.min(250, links - start) },
+      (_, i) => `crowd-${start + i}`
+    );
+    await db()
+      .insert(reminders)
+      .values(
+        ids.map((id) => ({
+          id,
+          userId: ownerId,
+          name: id,
+          type: 'notification',
+          frequency: 'yearly',
+          startDate: SHARED_DAY,
+          nextDueDate: SHARED_DAY,
+        }))
+      );
+    await db()
+      .insert(reminderVehicles)
+      .values(ids.map((id) => ({ reminderId: id, vehicleId: 'crowd-car' })));
+    await db()
+      .insert(insuranceTerms)
+      .values(
+        ids.map((id) => ({
+          id,
+          policyId: policy?.id ?? '',
+          startDate: new Date('2024-03-10T12:00:00.000Z'),
+          endDate: SHARED_DAY,
+        }))
+      );
+    await db()
+      .insert(insuranceTermVehicles)
+      .values(ids.map((id) => ({ termId: id, vehicleId: 'crowd-car' })));
+  }
+}
 
 async function seedDailyRemindersPastTheStepCap(): Promise<void> {
   const ids = [
@@ -667,17 +728,38 @@ async function devAndNew(path: string): Promise<{ dev: FeedAnswer; next: FeedAns
   return { dev: await answerFrom(DEV_FEED, url), next: await answerFrom(NEW_FEED, url) };
 }
 
-async function devSummariesBeforeAndAfterStats(): Promise<string[][]> {
+const SHARED_LINK_FEEDS: Record<string, boolean>[] = [
+  { vehicleNames: true, reminders: true, insurance: false },
+  { vehicleNames: true, reminders: false, insurance: true },
+  { vehicleNames: true, reminders: true, insurance: true },
+];
+
+async function expectDevWithCarsInIdOrder(stage: string, path: string): Promise<string[]> {
+  const { dev, next } = await devAndNew(path);
+  expect(`${stage} ${dev.status}`).toBe(`${stage} 200`);
+  expect({ stage, ...next }).toEqual({ stage, ...dev, body: withCarsInIdOrder(dev.body) });
+  if (stage === 'before stats' && !ON_POSTGRES) expect(withCarsInIdOrder(dev.body)).toBe(dev.body);
+  return summariesOf(next.body);
+}
+
+async function sharedCarSummariesThroughPlanChanges(): Promise<string[]> {
+  const summaries: string[] = [];
   const path = await createFeed({ vehicleNames: true });
-  const summaries: string[][] = [];
-  for (const stage of ['before stats', 'after stats']) {
-    if (stage === 'after stats') await ctx.sql.run('ANALYZE');
-    const { dev, next } = await devAndNew(path);
-    expect(`${stage} ${dev.status}`).toBe(`${stage} 200`);
-    expect({ stage, ...next }).toEqual({ stage, ...dev });
-    summaries.push(summariesOf(dev.body));
+  summaries.push(...(await expectDevWithCarsInIdOrder('before stats', path)));
+  await ctx.sql.run('ANALYZE');
+  summaries.push(...(await expectDevWithCarsInIdOrder('after stats', path)));
+  await crowdLinkTables(1_500);
+  await ctx.sql.run('ANALYZE');
+  for (let round = 0; round < 8; round++) {
+    for (const options of SHARED_LINK_FEEDS) {
+      const stage = `warmed ${round} ${JSON.stringify(options)}`;
+      const seen = await expectDevWithCarsInIdOrder(stage, await createFeed(options));
+      if (options.reminders && options.insurance)
+        expect(`${stage} ${seen.length > 0}`).toBe(`${stage} true`);
+      summaries.push(...seen);
+    }
   }
-  return summaries;
+  return [...new Set(summaries)];
 }
 
 describe('with the clock frozen', () => {
@@ -745,42 +827,40 @@ describe('with the clock frozen', () => {
     ]);
   });
 
-  test('a one-renewal policy covering two cars is dev’s body byte for byte, before and after planner stats', async () => {
+  test('a one-renewal policy covering two cars names them in car id order, as dev does with its link index', async () => {
     await seedVanAndCar();
     await seedSharedRenewals(1);
 
-    expect(await devSummariesBeforeAndAfterStats()).toEqual([
-      [bothCars('Insurance renews: Acme')],
-      [bothCars('Insurance renews: Acme')],
+    expect(await sharedCarSummariesThroughPlanChanges()).toEqual([
+      `Insurance renews: Acme · ${CARS_IN_ID_ORDER}`,
     ]);
   });
 
-  test('twenty renewals of a two-car policy are dev’s body byte for byte, before and after planner stats', async () => {
+  test('twenty renewals of a two-car policy name the cars in car id order through planner and plan-cache changes', async () => {
     await seedVanAndCar();
     await seedSharedRenewals(20);
 
-    expect(await devSummariesBeforeAndAfterStats()).toEqual([
-      [bothCars('Insurance renews: Acme')],
-      [bothCars('Insurance renews: Acme')],
+    expect(await sharedCarSummariesThroughPlanChanges()).toEqual([
+      `Insurance renews: Acme · ${CARS_IN_ID_ORDER}`,
     ]);
   });
 
-  test('a reminder shared by two cars is dev’s body byte for byte, before and after planner stats', async () => {
+  test('a reminder shared by two cars names them in car id order, as dev does with its link index', async () => {
     await seedVanAndCar();
     await seedSharedReminders(1);
 
-    expect(await devSummariesBeforeAndAfterStats()).toEqual([
-      [bothCars('Reminder: Shared 000')],
-      [bothCars('Reminder: Shared 000')],
+    expect(await sharedCarSummariesThroughPlanChanges()).toEqual([
+      `Reminder: Shared 000 · ${CARS_IN_ID_ORDER}`,
     ]);
   });
 
-  test('twenty reminders shared by two cars are dev’s body byte for byte, before and after planner stats', async () => {
+  test('twenty reminders shared by two cars name the cars in car id order through planner and plan-cache changes', async () => {
     await seedVanAndCar();
     await seedSharedReminders(20);
-    const [before, after] = await devSummariesBeforeAndAfterStats();
 
-    expect([before?.length, after?.length]).toEqual([20, 20]);
+    expect(await sharedCarSummariesThroughPlanChanges()).toEqual(
+      Array.from({ length: 20 }, (_, i) => `Reminder: Shared ${nth(i)} · ${CARS_IN_ID_ORDER}`)
+    );
   });
 
   test('reminders spend the shared schedule cap in the database’s id order, as on dev', async () => {
