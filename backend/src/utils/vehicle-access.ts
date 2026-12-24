@@ -290,6 +290,20 @@ export function assertMayTouchFinancialExpense(
   }
 }
 
+const carsSeenAtCheck = new WeakMap<Context, string[]>();
+
+export function rememberCarsAtCheck(c: Context, resources: Resource[]): Resource[] {
+  carsSeenAtCheck.set(
+    c,
+    resources.flatMap((resource) => (resource.kind === 'vehicle' ? [resource.vehicleId] : []))
+  );
+  return resources;
+}
+
+export function carsAtCheck(c: Context): string[] {
+  return carsSeenAtCheck.get(c) ?? [];
+}
+
 export async function exceptOwnArchived(c: Context, all: Resource[]): Promise<Resource[]> {
   const resolver = await loadResolver(c, all);
   const actorId = c.get('user').id;

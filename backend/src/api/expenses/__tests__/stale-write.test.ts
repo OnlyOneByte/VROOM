@@ -333,6 +333,7 @@ describe('DELETE /expenses/:id with expectedUpdatedAt', () => {
 
     const refused = repos().expenses.delete(row.id, {
       ownerId: ctx.user.id,
+      vehicleId,
       expectedUpdatedAt: new Date(row.updatedAt),
     });
 

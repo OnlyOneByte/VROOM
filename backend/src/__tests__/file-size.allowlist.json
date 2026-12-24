@@ -3,7 +3,7 @@
   "backend/src/api/analytics/query-repository.ts": 1381,
   "backend/src/api/auth/routes.ts": 1101,
   "backend/src/api/expenses/repository.ts": 1185,
-  "backend/src/api/expenses/routes.ts": 1341,
+  "backend/src/api/expenses/routes.ts": 1336,
   "backend/src/api/reminders/trigger-service.ts": 831,
   "backend/src/api/sync/restore.ts": 1424,
   "backend/src/api/vehicles/routes.ts": 853,

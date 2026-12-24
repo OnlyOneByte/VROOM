@@ -52,11 +52,11 @@ import { type DeleteGuard, deleteExpenseWithPhotos, type FilesCleanup } from './
 import { searchCondition } from './expense-search';
 import { assertOdometerInOrder } from './odometer-order';
 import {
+  assertLegsOnCarsAtCheck,
   expenseSplitService,
   lockedSplitLegIds,
   lockedSplitLegs,
   lockedSplitLegsForEdit,
-  sameCars,
 } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import type { OdometerCheck, SplitConfig } from './validation';
@@ -563,17 +563,16 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     return and(eq(expenses.groupId, groupId), eq(expenses.userId, userId));
   }
 
-  async lockedGroupLegIdsOnCars(
-    groupId: string,
-    userId: string,
-    authorizedCars: readonly string[]
-  ): Promise<string[]> {
-    const legs = await lockedSplitLegs(this.db, groupId, userId);
-    if (legs.length === 0) throw new NotFoundError('Split expense');
-    if (!sameCars(legs, authorizedCars)) {
-      throw new ConflictError('This split changed while deleting. Reload and try again.');
-    }
-    return legs.map((leg) => leg.id);
+  splitDeleteOnCarsAtCheck(groupId: string, userId: string, carsAtCheck: readonly string[]) {
+    let legIds: string[] = [];
+    const photoOwners = async () => {
+      const legs = await lockedSplitLegs(this.db, groupId, userId);
+      if (legs.length === 0) throw new NotFoundError('Split expense');
+      assertLegsOnCarsAtCheck(legs, carsAtCheck);
+      legIds = legs.map((leg) => leg.id);
+      return [{ entityType: 'expense', entityIds: legIds }];
+    };
+    return { photoOwners, deleteRows: () => this.deleteSplitExpense(groupId, userId, { legIds }) };
   }
 
   async getSplitGroupAccessInfo(
@@ -1136,37 +1135,38 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     userId: string,
     expectedUpdatedAt?: Date
   ): Promise<Expense[]> {
-    try {
-      return await this.db.transaction(async (tx) => {
-        const { legs, carsOwned } = await lockedSplitLegsForEdit(
-          tx,
-          groupId,
-          userId,
-          splitCars(data.splitConfig)
-        );
-        const [firstOld, ...restOld] = legs;
-        if (!firstOld) {
-          throw new NotFoundError('Split expense');
-        }
-        const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
-        assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
-        if (!carsOwned) throw carChangedHands();
+    const update = async (tx: AppHandle) => {
+      const { legs, carsOwned } = await lockedSplitLegsForEdit(
+        tx,
+        groupId,
+        userId,
+        splitCars(data.splitConfig)
+      );
+      const [firstOld, ...restOld] = legs;
+      if (!firstOld) {
+        throw new NotFoundError('Split expense');
+      }
+      const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
+      assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
+      if (!carsOwned) throw carChangedHands();
 
-        const totalAmount =
-          data.splitConfig.method === 'absolute'
-            ? data.splitConfig.allocations.reduce((sum, a) => sum + a.amount, 0)
-            : (data.totalAmount ?? firstOld.groupTotal ?? firstOld.expenseAmount);
+      const totalAmount =
+        data.splitConfig.method === 'absolute'
+          ? data.splitConfig.allocations.reduce((sum, a) => sum + a.amount, 0)
+          : (data.totalAmount ?? firstOld.groupTotal ?? firstOld.expenseAmount);
 
-        return expenseSplitService.updateSiblings(tx, {
-          groupId,
-          existing: [firstOld, ...restOld],
-          createdBy: firstOld.createdBy,
-          splitMethod: data.splitConfig.method,
-          groupTotal: totalAmount,
-          allocations: expenseSplitService.computeAllocations(data.splitConfig, totalAmount),
-          updatedAt: nextUpdatedAt(legTimes),
-        });
+      return expenseSplitService.updateSiblings(tx, {
+        groupId,
+        existing: [firstOld, ...restOld],
+        createdBy: firstOld.createdBy,
+        splitMethod: data.splitConfig.method,
+        groupTotal: totalAmount,
+        allocations: expenseSplitService.computeAllocations(data.splitConfig, totalAmount),
+        updatedAt: nextUpdatedAt(legTimes),
       });
+    };
+    try {
+      return await (inAsyncTransaction() ? update(this.db) : this.db.transaction(update));
     } catch (error) {
       if (
         error instanceof NotFoundError ||
