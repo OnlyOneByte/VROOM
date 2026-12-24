@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type {
 	CreateClaimRequest,
 	CreatePolicyRequest,
-	CreateTermRequest,
-	InsuranceTerm
+	CreateTermRequest
 } from '#lib/types/index.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
 
@@ -87,27 +86,9 @@ describe('insuranceApi terms', () => {
 });
 
 describe('insuranceApi term premium check', () => {
-	const monthly: InsuranceTerm = {
-		id: 't1',
-		policyId: 'p1',
-		startDate: '2025-09-30T23:00:00.000Z',
-		endDate: '2026-03-31T23:00:00.000Z',
-		monthlyCost: 100,
-		totalCost: null,
-		createdAt: '2025-09-30T23:00:00.000Z',
-		updatedAt: '2025-09-30T23:00:00.000Z'
-	};
-	const offsetMinutes = (minutes: number) =>
-		vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(minutes);
-
-	afterEach(() => {
-		vi.restoreAllMocks();
-	});
-
-	test('in a zone more than 12 hours from UTC, GETs the check with the zone', async () => {
-		offsetMinutes(-13 * 60);
+	test('always asks the server with the viewing zone and returns its verdict', async () => {
 		get.mockResolvedValueOnce({ stored: 700, recalculated: 600, offer: true });
-		await expect(insuranceApi.checkTermPremium('p1', monthly)).resolves.toEqual({
+		await expect(insuranceApi.checkTermPremium('p1', 't1')).resolves.toEqual({
 			stored: 700,
 			recalculated: 600,
 			offer: true
@@ -117,13 +98,12 @@ describe('insuranceApi term premium check', () => {
 		);
 	});
 
-	test('skips the request where the zone cannot change the month count or the term is priced by its total', async () => {
-		offsetMinutes(-12 * 60);
-		await expect(insuranceApi.checkTermPremium('p1', monthly)).resolves.toBeNull();
-		offsetMinutes(-14 * 60);
-		const byTotal = { ...monthly, totalCost: 600 };
-		await expect(insuranceApi.checkTermPremium('p1', byTotal)).resolves.toBeNull();
-		expect(get).not.toHaveBeenCalled();
+	test('a term the viewer does not own reads as no check, other failures propagate', async () => {
+		get.mockRejectedValueOnce(new ApiError('Not found', 404));
+		await expect(insuranceApi.checkTermPremium('p1', 't1')).resolves.toBeNull();
+		const failure = new ApiError('Unavailable', 503);
+		get.mockRejectedValueOnce(failure);
+		await expect(insuranceApi.checkTermPremium('p1', 't1')).rejects.toBe(failure);
 	});
 });
 

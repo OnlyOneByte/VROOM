@@ -5,10 +5,10 @@ import { ApiError } from '#lib/utils/error-handling.ts';
 import { chooseTermAction, makeTerm as term, settle } from './insurance-fixtures.ts';
 
 const checkTermPremium =
-	vi.fn<(policyId: string, term: InsuranceTerm) => Promise<TermPremiumCheck | null>>();
+	vi.fn<(policyId: string, termId: string) => Promise<TermPremiumCheck | null>>();
 vi.mock('#lib/services/insurance-api.ts', () => ({
 	insuranceApi: {
-		checkTermPremium: (policyId: string, t: InsuranceTerm) => checkTermPremium(policyId, t)
+		checkTermPremium: (policyId: string, termId: string) => checkTermPremium(policyId, termId)
 	}
 }));
 
@@ -165,40 +165,53 @@ describe('PolicyTermCard actions', () => {
 
 const MONTHLY = term({ id: 't-monthly', monthlyCost: 100, totalCost: null });
 const NOTICE =
-	"This premium is higher than VROOM calculates from the term's dates and rate (stored $700.00, calculated $600.00). Premiums saved from UTC+13 or UTC+14 before the first VROOM release after 0.2.0 could be one month too high. Review and save the term to correct it.";
+	"This premium is higher than VROOM calculates from the term's dates and rate (stored $700.00, calculated $600.00). Premiums saved from UTC+13 or UTC+14 before the first VROOM release after 0.2.0 could be one month too high. If yours is, edit the term and enter $600.00. Saving a new premium replaces this term's premium expenses, including their receipts and payer assignments.";
+
+function renderWithCheck(onEditPremium?: (t: InsuranceTerm) => void) {
+	return render(PolicyTermCard, {
+		props: { term: MONTHLY, isCurrent: true, policyId: 'p1', onEditPremium }
+	});
+}
 
 describe('PolicyTermCard premium check', () => {
-	test('an offered term shows the stored and calculated premium and reviews with the calculated one', async () => {
+	test('an offered term shows the exact notice and one Edit term button that opens the edit form', async () => {
 		checkTermPremium.mockResolvedValue({ stored: 700, recalculated: 600, offer: true });
-		const onReviewPremium = vi.fn<(t: InsuranceTerm) => void>();
-		render(PolicyTermCard, {
-			props: { term: MONTHLY, isCurrent: true, policyId: 'p1', onReviewPremium }
-		});
+		const onEditPremium = vi.fn<(t: InsuranceTerm) => void>();
+		renderWithCheck(onEditPremium);
 		await settle();
-		expect(checkTermPremium).toHaveBeenCalledWith('p1', MONTHLY);
+		expect(checkTermPremium).toHaveBeenCalledWith('p1', 't-monthly');
 		const notice = screen.getByTestId('premium-check');
-		expect(notice.textContent?.replace(/\s+/g, ' ')).toContain(NOTICE);
-		expect(within(notice).queryByText(/saved before|was wrong|is wrong/i)).toBeNull();
-		await fireEvent.click(within(notice).getByRole('button', { name: 'Review term' }));
-		expect(onReviewPremium).toHaveBeenCalledWith(MONTHLY);
+		expect(notice.textContent?.replace(/\s+/g, ' ').trim()).toBe(`${NOTICE} Edit term`);
+		const buttons = within(notice).getAllByRole('button');
+		expect(buttons.map(b => b.textContent?.trim())).toEqual(['Edit term']);
+		await fireEvent.click(buttons[0] as HTMLElement);
+		expect(onEditPremium).toHaveBeenCalledWith(MONTHLY);
 	});
 
-	test('a term the check does not offer shows no notice', async () => {
-		checkTermPremium.mockResolvedValue({ stored: 600, recalculated: 600, offer: false });
-		render(PolicyTermCard, {
-			props: { term: MONTHLY, isCurrent: true, policyId: 'p1', onReviewPremium: vi.fn() }
-		});
+	test.each([
+		['the server does not offer it', { stored: 700, recalculated: 700, offer: false }],
+		[
+			'the stored premium is lower but the server does not offer it',
+			{
+				stored: 600,
+				recalculated: 700,
+				offer: false
+			}
+		],
+		['the viewer does not own it', null]
+	])('no notice when %s', async (_case, result) => {
+		checkTermPremium.mockResolvedValue(result);
+		renderWithCheck(vi.fn());
 		await settle();
 		expect(checkTermPremium).toHaveBeenCalledTimes(1);
 		expect(screen.queryByTestId('premium-check')).toBeNull();
+		expect(screen.queryByText(/This premium is higher/)).toBeNull();
 	});
 
 	test('a failed check shows a recoverable error, keeps the card, and retries', async () => {
 		checkTermPremium.mockRejectedValueOnce(new ApiError('Service unavailable', 503));
 		checkTermPremium.mockResolvedValueOnce({ stored: 700, recalculated: 600, offer: true });
-		render(PolicyTermCard, {
-			props: { term: MONTHLY, isCurrent: true, policyId: 'p1', onReviewPremium: vi.fn() }
-		});
+		renderWithCheck(vi.fn());
 		await settle();
 		const failure = screen.getByTestId('premium-check-error');
 		expect(failure).toHaveTextContent("Couldn't check this term's premium");
@@ -211,9 +224,9 @@ describe('PolicyTermCard premium check', () => {
 		expect(screen.getByTestId('premium-check')).toBeInTheDocument();
 	});
 
-	test('a card without a review action does not check', async () => {
+	test('a card without an edit action does not check', async () => {
 		checkTermPremium.mockResolvedValue({ stored: 700, recalculated: 600, offer: true });
-		render(PolicyTermCard, { props: { term: MONTHLY, isCurrent: true, policyId: 'p1' } });
+		renderWithCheck();
 		await settle();
 		expect(checkTermPremium).not.toHaveBeenCalled();
 		expect(screen.queryByTestId('premium-check')).toBeNull();

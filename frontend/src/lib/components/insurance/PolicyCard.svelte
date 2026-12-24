@@ -147,11 +147,6 @@
 		else goto(base);
 	}
 
-	function handleReviewPremium(term: import('#lib/types/index.ts').InsuranceTerm) {
-		const base = resolve(paramRoutes.insuranceTermEdit, { id: policy.id, termId: term.id });
-		gotoDynamic(`${base}${withReturn({ review: 'premium' })}`);
-	}
-
 	function handleRenew() {
 		if (!latestTerm) return;
 		const base = resolve(paramRoutes.insuranceTermNew, { id: policy.id });
@@ -270,7 +265,7 @@
 					vehicleNames={latestTermVehicleNames}
 					premiumShares={latestPremiumShares}
 					policyId={policy.id}
-					onReviewPremium={canDelete ? handleReviewPremium : undefined}
+					onEditPremium={canDelete ? handleEditTerm : undefined}
 				/>
 			</div>
 		{/if}
@@ -312,7 +307,7 @@
 					{onRefresh}
 					onDeleteTerm={readOnly || authStore.user?.demo === true ? undefined : handleDeleteTerm}
 					onEditTerm={handleEditTerm}
-					onReviewPremium={canDelete ? handleReviewPremium : undefined}
+					onEditPremium={canDelete ? handleEditTerm : undefined}
 					{readOnly}
 					level={childLevel}
 				/>

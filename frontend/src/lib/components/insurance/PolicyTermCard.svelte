@@ -27,7 +27,7 @@
 		onEdit?: (_term: InsuranceTerm) => void;
 		onDelete?: (_term: InsuranceTerm) => void;
 		policyId?: string;
-		onReviewPremium?: (_term: InsuranceTerm) => void;
+		onEditPremium?: (_term: InsuranceTerm) => void;
 	}
 
 	let {
@@ -38,7 +38,7 @@
 		onEdit,
 		onDelete,
 		policyId,
-		onReviewPremium
+		onEditPremium
 	}: Props = $props();
 
 	let confirmOpen = $state(false);
@@ -195,8 +195,8 @@
 		{/if}
 	</dl>
 
-	{#if policyId && onReviewPremium}
-		<PremiumRecalculationNotice {policyId} {term} onReview={() => onReviewPremium(term)} />
+	{#if policyId && onEditPremium}
+		<PremiumRecalculationNotice {policyId} termId={term.id} onEdit={() => onEditPremium(term)} />
 	{/if}
 
 	{#if term.coverageDescription}

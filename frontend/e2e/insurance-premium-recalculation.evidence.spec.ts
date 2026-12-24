@@ -12,11 +12,7 @@ const TERM_ID = 'term-inflated';
 const ZONE = 'Pacific/Kiritimati';
 const TERM_PATH = `/api/v1/insurance/${POLICY_ID}/terms/${TERM_ID}`;
 const NOTICE =
-	"This premium is higher than VROOM calculates from the term's dates and rate (stored $700.00, calculated $600.00). Premiums saved from UTC+13 or UTC+14 before the first VROOM release after 0.2.0 could be one month too high. Review and save the term to correct it.";
-const CASCADE =
-	"Saving a new premium replaces this term's 2 premium expenses. Receipts and photos attached to them are permanently deleted, and their descriptions and tags go back to the defaults.";
-const ACKNOWLEDGEMENT = 'Replace the premium expenses and delete their receipts';
-const ACKNOWLEDGE_FIRST = 'Confirm that the premium expenses can be replaced, or cancel.';
+	"This premium is higher than VROOM calculates from the term's dates and rate (stored $700.00, calculated $600.00). Premiums saved from UTC+13 or UTC+14 before the first VROOM release after 0.2.0 could be one month too high. If yours is, edit the term and enter $600.00. Saving a new premium replaces this term's premium expenses, including their receipts and payer assignments.";
 
 const WIDTHS = [375, 1280] as const;
 const THEMES = ['light', 'dark'] as const;
@@ -89,7 +85,7 @@ test.describe('Insurance premium check', () => {
 
 	for (const width of WIDTHS) {
 		for (const theme of THEMES) {
-			test(`a premium above the calculated one is reviewed in the term edit form at ${width}px in ${theme}`, async ({
+			test(`a premium above the calculated one shows the notice and opens the term edit form at ${width}px in ${theme}`, async ({
 				page,
 				context
 			}, testInfo) => {
@@ -111,24 +107,15 @@ test.describe('Insurance premium check', () => {
 				await notice.scrollIntoViewIfNeeded();
 				await capture(page, testInfo, `premium-check-notice-${width}-${theme}`);
 
-				const checksBeforeReview = server.checks.length;
-				await notice.getByRole('button', { name: 'Review term' }).click();
-				await expect(page).toHaveURL(/\/terms\/term-inflated\/edit\?review=premium$/);
-				await expect(page.locator('#total-cost')).toHaveValue('600');
-				expect(server.checks.length).toBeGreaterThan(checksBeforeReview);
-				const review = page.getByTestId('premium-review');
-				await expect(review.getByTestId('premium-replacement-cascade')).toHaveText(CASCADE);
-				expect(server.edits).toHaveLength(0);
-				await review.scrollIntoViewIfNeeded();
+				await notice.getByRole('button', { name: 'Edit term' }).click();
+				await expect(page).toHaveURL(url => url.pathname.endsWith(`/terms/${TERM_ID}/edit`));
+				const editUrl = new URL(page.url());
+				expect(editUrl.searchParams.get('review')).toBeNull();
+				expect(editUrl.searchParams.get('returnTo')).toBe(`/insurance/${POLICY_ID}`);
+				await expect(page.getByRole('button', { name: /Update term/ })).toBeVisible();
+				await expect(page.getByTestId('premium-check')).toHaveCount(0);
 				await capture(page, testInfo, `premium-check-edit-form-${width}-${theme}`);
-
-				await page.getByRole('button', { name: /Update term/ }).click();
-				await expect(page.getByText(ACKNOWLEDGE_FIRST)).toBeVisible();
 				expect(server.edits).toHaveLength(0);
-				await review.getByRole('checkbox', { name: ACKNOWLEDGEMENT }).click();
-				await page.getByRole('button', { name: /Update term/ }).click();
-				await expect.poll(() => server.edits.length).toBe(1);
-				expect(server.edits[0]).toMatchObject({ totalCost: 600, timeZone: ZONE });
 			});
 		}
 	}
