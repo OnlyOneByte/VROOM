@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { shareRoleId } from '../../../permissions/grants';
 import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
@@ -147,6 +148,28 @@ describe('accepting an ownership offer', () => {
         { id: former, user_id: member.id, created_by: null, created_by_deleted_at: 1700000500 },
       ].sort((a, b) => a.id.localeCompare(b.id))
     );
+  });
+
+  test("a former member's expense stays the new owner's to delete, not an editor's", async () => {
+    const mine = await addExpense(ctx.authed);
+    const former = await addExpense(member.request);
+    await ctx.sql.run(
+      'UPDATE expenses SET created_by = NULL, created_by_deleted_at = 1700000500 WHERE id = ?',
+      [former]
+    );
+    await accepted();
+    await ctx.sql.run(
+      "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES ('share-back', ?, ?, ?, 'editor', 'accepted', ?)",
+      [car, member.id, ctx.user.id, ctx.user.email]
+    );
+    await ctx.sql.run(
+      "INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES ('ra-back', ?, ?, ?, ?)",
+      [ctx.user.id, shareRoleId('editor'), car, member.id]
+    );
+
+    expect((await ctx.authed('DELETE', `/api/v1/expenses/${former}`)).status).toBe(403);
+    expect((await ctx.authed('DELETE', `/api/v1/expenses/${mine}`)).status).toBe(200);
+    expect((await member.request('DELETE', `/api/v1/expenses/${former}`)).status).toBe(200);
   });
 
   test('makes the recipient the owner and ends their membership', async () => {

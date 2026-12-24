@@ -133,7 +133,8 @@ async function setDriver(
   entry: BackfilledEntry,
   from: string | null,
   to: string | null,
-  hideFinancials: boolean
+  hideFinancials: boolean,
+  skipFormerMembers = false
 ): Promise<boolean> {
   const match = (column: Column) => (from === null ? isNull(column) : eq(column, from));
   if (entry.kind === 'trip') {
@@ -162,7 +163,8 @@ async function setDriver(
     eq(expenses.id, entry.id),
     eq(expenses.vehicleId, vehicleId),
     match(expenses.paidByDriverId),
-    visibleExpenses(hideFinancials)
+    visibleExpenses(hideFinancials),
+    skipFormerMembers ? isNull(expenses.createdByDeletedAt) : undefined
   );
   const current = await tx
     .select({ groupId: expenses.groupId, userId: expenses.userId })
@@ -206,7 +208,17 @@ export function applyBackfill(
     const drivers = await driverIds(tx, vehicleId);
     const applied: BackfilledEntry[] = [];
     for (const entry of planned.filter((e) => drivers.has(e.driverId))) {
-      if (await setDriver(tx, vehicleId, entry, null, entry.driverId, hideFinancials))
+      if (
+        await setDriver(
+          tx,
+          vehicleId,
+          entry,
+          null,
+          entry.driverId,
+          hideFinancials,
+          mode === 'logged'
+        )
+      )
         applied.push(entry);
     }
     if (applied.length === 0) return { batchId: null, entries: applied };
