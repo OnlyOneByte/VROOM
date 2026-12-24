@@ -68,7 +68,14 @@ async function createdId(ctx: TestApp, path: string, body: object): Promise<stri
   return parsed.data.id;
 }
 
+async function sharedCarGuest(ctx: TestApp, carId: string): Promise<string> {
+  const sharing = await ctx.authed('PUT', `/api/v1/vehicles/${carId}/car-share`, { enabled: true });
+  expect(sharing.status).toBe(200);
+  return createdId(ctx, `/api/v1/vehicles/${carId}/drivers`, { name: 'Budget guest' });
+}
+
 async function readingPastReminderDue(ctx: TestApp, carId: string): Promise<PreparedCall> {
+  const driverId = await sharedCarGuest(ctx, carId);
   const reading = await createdId(ctx, `/api/v1/odometer/${carId}`, {
     odometer: 2_000,
     recordedAt: '2024-06-15T12:00:00.000Z',
@@ -83,7 +90,7 @@ async function readingPastReminderDue(ctx: TestApp, carId: string): Promise<Prep
     "INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES ('budget-oil-by-mileage', ?)",
     [carId]
   );
-  return { path: `/api/v1/odometer/${reading}`, call: { body: { odometer: 2_600 } } };
+  return { path: `/api/v1/odometer/${reading}`, call: { body: { odometer: 2_600, driverId } } };
 }
 
 const TRIP_DAY = '2024-06-20T12:00:00.000Z';
@@ -113,9 +120,10 @@ async function tripWithReadingPhoto(ctx: TestApp, carId: string, label: string):
 }
 
 async function tripEndOntoExistingReading(ctx: TestApp, carId: string): Promise<PreparedCall> {
+  const driverId = await sharedCarGuest(ctx, carId);
   const trip = await tripWithReadingPhoto(ctx, carId, 'budget-replaced-dash');
   await createdId(ctx, `/api/v1/odometer/${carId}`, { odometer: 2_850, recordedAt: TRIP_DAY });
-  return { path: `/api/v1/trips/${trip}`, call: { body: { endOdometer: 2_850 } } };
+  return { path: `/api/v1/trips/${trip}`, call: { body: { endOdometer: 2_850, driverId } } };
 }
 
 async function tripDeleteWithReadingPhoto(ctx: TestApp, carId: string): Promise<PreparedCall> {

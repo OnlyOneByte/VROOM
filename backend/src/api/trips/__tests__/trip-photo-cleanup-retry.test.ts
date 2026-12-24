@@ -254,3 +254,90 @@ describe('a storage provider that refuses the delete leaves the replaced photo r
     });
   }
 });
+
+async function addPendingBackup(primary: FakeStorageProvider): Promise<FakeStorageProvider> {
+  const backupId = 'dash-backup';
+  await ctx.sql.run(
+    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+     VALUES (?, ?, 'storage', 's3', 'Backup storage', 'unused', 'active')`,
+    [backupId, ctx.user.id]
+  );
+  await ctx.sql.run(
+    `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+     VALUES ('photo-dash-backup', 'photo-dash', ?, '', 'pending')`,
+    [backupId]
+  );
+  const backup = new FakeStorageProvider();
+  getStorageProviderRegistry().createProviderInstance = async (row) =>
+    row.id === backupId ? backup : primary;
+  return backup;
+}
+
+async function finishBackupUpload(backup: FakeStorageProvider): Promise<void> {
+  const file = await backup.upload({
+    fileName: 'dash.jpg',
+    buffer: Buffer.from('dash'),
+    mimeType: 'image/jpeg',
+    entityType: 'odometer_entry',
+    entityId: 'photo-dash',
+    pathHint: 'photos',
+    rawPath: 'photos',
+  });
+  await ctx.sql.run(
+    `UPDATE photo_refs SET status = 'active', storage_ref = ? WHERE id = 'photo-dash-backup'`,
+    [file.externalId]
+  );
+}
+
+const backupFinishesFirst = {
+  current: (backup: FakeStorageProvider) => {
+    const real = photoService.tryDeleteStoredPhotoObjects;
+    return spyOn(photoService, 'tryDeleteStoredPhotoObjects').mockImplementationOnce(
+      async (...args) => {
+        await finishBackupUpload(backup);
+        return real(...args);
+      }
+    );
+  },
+  dev: (backup: FakeStorageProvider) => {
+    const real = photoService.deletePhotosForEntities;
+    return spyOn(photoService, 'deletePhotosForEntities').mockImplementationOnce(
+      async (...args) => {
+        await finishBackupUpload(backup);
+        return real(...args);
+      }
+    );
+  },
+};
+
+describe('a backup that finishes uploading while the trip is deleted is not lost', () => {
+  for (const app of ['current', 'dev'] as const) {
+    test(`the backup file is deleted from storage or its ref stays recoverable (${app})`, async () => {
+      const tripId = await tripWithOdometerPhoto();
+      const stored = await storeDashPhoto();
+      const backup = await addPendingBackup(stored.storage);
+      const spy = backupFinishesFirst[app](backup);
+      try {
+        const res = await deleteOn[app](`/api/v1/trips/${tripId}?keepOdometer=false`);
+        expect(res.status, await res.text()).toBe(200);
+      } finally {
+        spy.mockRestore();
+      }
+      try {
+        const backupFiles = (await backup.list('')).map((file) => file.key);
+        const backupRefs = await ctx.sql.all(
+          `SELECT id FROM photo_refs WHERE id = 'photo-dash-backup'`
+        );
+        expect(
+          backupFiles.length === 0 || backupRefs.length === 1,
+          JSON.stringify({ backupFiles, backupRefs })
+        ).toBe(true);
+        expect(await stored.files()).toEqual([]);
+        await photoService.removeOrphanedPhotos(ctx.user.id);
+        expect([await photoCount(), (await backup.list('')).length]).toEqual([0, 0]);
+      } finally {
+        stored.restore();
+      }
+    });
+  }
+});

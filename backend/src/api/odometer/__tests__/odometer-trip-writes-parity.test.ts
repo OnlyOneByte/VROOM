@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } f
 import { asc, eq } from 'drizzle-orm';
 import { appContext, repos } from '../../../app-context';
 import { CONFIG } from '../../../config';
-import { odometerEntries, photos, tripCheckins, trips } from '../../../db/schema';
+import {
+  odometerEntries,
+  photoRefs,
+  photos,
+  tripCheckins,
+  trips,
+  userProviders,
+} from '../../../db/schema';
 import * as grants from '../../../permissions/grants';
 import * as routeGuard from '../../../permissions/route-guard';
 import {
@@ -13,6 +20,8 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 import * as tripService from '../../trips/service';
 import { referenceApp } from './reference/app';
 
@@ -283,6 +292,7 @@ async function seedEdits(car: string): Promise<Ids> {
     mimeType: 'image/jpeg',
     fileSize: 1_234,
   });
+  await seedLinkedPhotos(car, ids);
   ids.checkin = `${car}-checkin`;
   await db.insert(tripCheckins).values({
     id: ids.checkin,
@@ -296,6 +306,59 @@ async function seedEdits(car: string): Promise<Ids> {
     kind: 'manual',
   });
   return ids;
+}
+
+const linkedStorage = new FakeStorageProvider();
+const LINKED_TRIPS = ['T1', 'T2', 'T3'];
+
+async function seedLinkedPhotos(car: string, ids: Ids): Promise<void> {
+  const db = appContext().asyncDb;
+  const providerId = `${car}-store`;
+  await db.insert(userProviders).values({
+    id: providerId,
+    userId: ctx.user.id,
+    domain: 'storage',
+    providerType: 's3',
+    displayName: 'Parity storage',
+    credentials: 'unused',
+    status: 'active',
+  });
+  for (const label of LINKED_TRIPS) {
+    const linked = await db
+      .select({ id: odometerEntries.id })
+      .from(odometerEntries)
+      .where(eq(odometerEntries.sourceTripId, ids[label] as string));
+    const [entry] = linked;
+    if (!entry) continue;
+    ids[`${label}reading`] = entry.id;
+    const photoId = `${car}-${label}-photo`;
+    ids[`${label}photo`] = photoId;
+    await db.insert(photos).values({
+      id: photoId,
+      userId: ctx.user.id,
+      entityType: 'odometer_entry',
+      entityId: entry.id,
+      fileName: 'dash.jpg',
+      mimeType: 'image/jpeg',
+      fileSize: 4,
+    });
+    const file = await linkedStorage.upload({
+      fileName: `${label}-dash.jpg`,
+      buffer: Buffer.from(label),
+      mimeType: 'image/jpeg',
+      entityType: 'odometer_entry',
+      entityId: entry.id,
+      pathHint: car,
+      rawPath: car,
+    });
+    await db.insert(photoRefs).values({
+      id: `${photoId}-ref`,
+      photoId,
+      providerId,
+      storageRef: file.externalId,
+      status: 'active',
+    });
+  }
 }
 
 function labelled(car: string, ids: Ids, value: unknown): unknown {
@@ -337,7 +400,22 @@ async function editedState(car: string, ids: Ids) {
   for (const entry of entries) {
     if (!known.has(entry.id)) ids[`new${Object.keys(ids).length}`] = entry.id;
   }
-  const photoRows = await db.select({ id: photos.id, entityId: photos.entityId }).from(photos);
+  const photoRows = await db
+    .select({ id: photos.id, entityId: photos.entityId, userId: photos.userId })
+    .from(photos)
+    .orderBy(asc(photos.id));
+  const ownPhotos = photoRows.filter((row) => row.id.startsWith(car));
+  const refRows = await db
+    .select({
+      id: photoRefs.id,
+      photoId: photoRefs.photoId,
+      providerId: photoRefs.providerId,
+      storageRef: photoRefs.storageRef,
+      status: photoRefs.status,
+    })
+    .from(photoRefs)
+    .orderBy(asc(photoRefs.id));
+  const stored = (await linkedStorage.list(car)).map((file) => file.key).sort();
   const checkins = await db
     .select({ id: tripCheckins.id, tripId: tripCheckins.tripId })
     .from(tripCheckins)
@@ -345,7 +423,9 @@ async function editedState(car: string, ids: Ids) {
   return labelled(car, ids, {
     entries,
     trips: tripRows,
-    photos: photoRows.filter((row) => row.id === ids.photo),
+    photos: ownPhotos,
+    refs: refRows.filter((row) => row.photoId.startsWith(car)),
+    stored,
     checkins,
   });
 }
@@ -415,11 +495,14 @@ describe('odometer and trip edits and deletes', () => {
       ];
       const limits = CONFIG as { disableRateLimit: boolean };
       const limited = limits.disableRateLimit;
+      const registry = getStorageProviderRegistry();
+      registry.createProviderInstance = async () => linkedStorage;
       limits.disableRateLimit = true;
       setSystemTime(new Date('2025-03-01T15:00:00.000Z'));
       try {
         for (const [who, request, cookie] of callers) await compareEdits(who, request(), cookie());
       } finally {
+        Reflect.deleteProperty(registry, 'createProviderInstance');
         setSystemTime();
         limits.disableRateLimit = limited;
       }

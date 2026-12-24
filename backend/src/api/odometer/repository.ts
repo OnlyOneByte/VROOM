@@ -9,6 +9,7 @@ import {
   isNull,
   lt,
   ne,
+  notInArray,
   or,
   type SQL,
   type SQLWrapper,
@@ -102,6 +103,14 @@ function removedPhotoLegs(entryIds: SQL, ownerId: string): SQL {
   const gone = sql.identifier('gone_photos');
   return sql`${gone} as (delete from ${photos} where ${ownedEntryPhotos(entryIds, ownerId)} returning ${photos.id} as photo_id),
       ${photoRefsLeg(gone, ownerId)}`;
+}
+
+function noLiveRefBesides(cleanedRefIds: string[]): SQL {
+  return sql`not exists (select 1 from ${photoRefs} where ${and(
+    eq(photoRefs.photoId, photos.id),
+    eq(photoRefs.status, 'active'),
+    cleanedRefIds.length > 0 ? notInArray(photoRefs.id, cleanedRefIds) : undefined
+  )})`;
 }
 
 export function keptPhotoLegs(entryIds: SQL, ownerId: string): SQL {
@@ -363,18 +372,26 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     );
   }
 
-  async deleteEntryPhotos(photoIds: string[], ownerId: string, vehicleId: string): Promise<void> {
-    if (photoIds.length === 0) return;
-    await this.db
+  async deleteEntryPhotos(
+    photoIds: string[],
+    ownerId: string,
+    vehicleId: string,
+    cleanedRefIds?: string[]
+  ): Promise<string[]> {
+    if (photoIds.length === 0) return [];
+    const deleted = await this.db
       .delete(photos)
       .where(
         and(
           ownedCarLocked(vehicleId, ownerId),
           inArray(photos.id, photoIds),
           eq(photos.entityType, ODOMETER_PHOTO_ENTITY),
-          eq(photos.userId, ownerId)
+          eq(photos.userId, ownerId),
+          cleanedRefIds && noLiveRefBesides(cleanedRefIds)
         )
-      );
+      )
+      .returning({ id: photos.id });
+    return deleted.map((row) => row.id);
   }
 
   async deleteIfUnchanged(seen: OdometerEntry, ownerId: string, expected?: Date): Promise<void> {

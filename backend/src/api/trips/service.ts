@@ -59,9 +59,25 @@ export type UpdateTripInput = Omit<z.infer<typeof updateTripSchema>, 'timeZone' 
 const PHOTO_CLEANUP_ATTEMPTS = 3;
 
 class PhotosLeftInStorage extends Error {
-  constructor(readonly left: RemovedPhotos) {
-    super(`${left.refs.length} stored photo objects could not be deleted`);
+  constructor(readonly left: EntryRemoval) {
+    super(`${left.photos?.photoIds.length ?? 0} entry photos are still stored`);
   }
+}
+
+async function refsAddedSince(
+  removed: EntryRemoval,
+  photoIds: string[],
+  ownerId: string,
+  cleaned: Set<string>
+): Promise<RemovedPhotos> {
+  if (photoIds.length === 0) return { photoIds: [], refs: [], providers: [] };
+  const wanted = new Set(photoIds);
+  const fresh = await repos().odometer.findEntryPhotos(removed.entryIds, ownerId);
+  return {
+    photoIds: fresh.photoIds.filter((id) => wanted.has(id)),
+    refs: fresh.refs.filter((ref) => wanted.has(ref.photoId) && !cleaned.has(ref.id)),
+    providers: fresh.providers,
+  };
 }
 
 async function removeEntryPhotos(
@@ -73,12 +89,28 @@ async function removeEntryPhotos(
     removed.photos ?? (await repos().odometer.findEntryPhotos(removed.entryIds, ownerId));
   if (found.photoIds.length === 0) return;
   const failed = await tryDeleteStoredPhotoObjects(found.refs, ownerId, found.providers);
-  const kept = new Set(failed.map((ref) => ref.photoId));
-  const gone = found.photoIds.filter((id) => !kept.has(id));
-  await repos().odometer.deleteEntryPhotos(gone, ownerId, vehicleId);
-  if (failed.length > 0) {
-    throw new PhotosLeftInStorage({ ...found, photoIds: [...kept], refs: failed });
+  const failedIds = new Set(failed.map((ref) => ref.id));
+  const cleaned = new Set(removed.cleanedRefIds);
+  for (const ref of found.refs) {
+    if (ref.status === 'active' && !failedIds.has(ref.id)) cleaned.add(ref.id);
   }
+  const kept = new Set(failed.map((ref) => ref.photoId));
+  const candidates = found.photoIds.filter((id) => !kept.has(id));
+  const deleted = new Set(
+    await repos().odometer.deleteEntryPhotos(candidates, ownerId, vehicleId, [...cleaned])
+  );
+  const changed = candidates.filter((id) => !deleted.has(id));
+  if (failed.length === 0 && changed.length === 0) return;
+  const added = await refsAddedSince(removed, changed, ownerId, cleaned);
+  throw new PhotosLeftInStorage({
+    entryIds: removed.entryIds,
+    cleanedRefIds: [...cleaned],
+    photos: {
+      photoIds: [...kept, ...added.photoIds],
+      refs: [...failed, ...added.refs],
+      providers: [...found.providers, ...added.providers],
+    },
+  });
 }
 
 async function deleteEntryPhotosWithRetry(
@@ -92,7 +124,7 @@ async function deleteEntryPhotosWithRetry(
       await removeEntryPhotos(pending, userId, context.vehicleId);
       return;
     } catch (error) {
-      if (error instanceof PhotosLeftInStorage) pending = { ...removed, photos: error.left };
+      if (error instanceof PhotosLeftInStorage) pending = error.left;
       if (attempt === PHOTO_CLEANUP_ATTEMPTS) {
         logger.warn('Photos left on a deleted odometer entry: trip photo cleanup gave up', {
           ...context,
@@ -120,7 +152,7 @@ async function assertNoOverlap(
   }
 }
 
-type EntryRemoval = { entryIds: string[]; photos?: RemovedPhotos };
+type EntryRemoval = { entryIds: string[]; photos?: RemovedPhotos; cleanedRefIds?: string[] };
 
 // Logged, not thrown: a 500 after the write would invite a duplicate retry.
 async function afterOdometerChange(

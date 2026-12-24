@@ -116,6 +116,7 @@ async function seedCar(nickname: string): Promise<{ car: string; ids: Ids }> {
   });
   const ids: Ids = {
     driver: await created(`/api/v1/vehicles/${car}/drivers`, { name: `${nickname} guest` }),
+    relief: await created(`/api/v1/vehicles/${car}/drivers`, { name: `${nickname} relief` }),
     A: await created(odometer, at(5_000, '2025-01-10')),
     B: await created(odometer, at(6_000, '2025-02-01')),
     C: await created(odometer, at(4_000, '2025-01-05')),
@@ -208,11 +209,11 @@ const steps: Step[] = [
     after: noMileageReminder,
   },
   {
-    name: "odometer move past an active reminder's due mileage",
+    name: "odometer move past an active reminder's due mileage with a driver change",
     route: ROUTE.editReading,
     method: 'PUT',
     path: reading('B'),
-    body: () => ({ odometer: 6_200, timeZone: NY }),
+    body: (ids) => ({ odometer: 6_200, driverId: ids.driver, timeZone: NY }),
     before: mileageReminderDueAt(6_150),
     after: notifiedThenNoReminder,
   },
@@ -245,18 +246,23 @@ const steps: Step[] = [
     body: () => ({ tripDate: day('2025-01-15'), timeZone: NY }),
   },
   {
-    name: 'date and end edit',
+    name: 'date and end edit with a driver change',
     route: ROUTE.editTrip,
     method: 'PUT',
     path: trip('T2'),
-    body: () => ({ endOdometer: 5_280, tripDate: day('2025-01-14'), timeZone: NY }),
+    body: (ids) => ({
+      endOdometer: 5_280,
+      tripDate: day('2025-01-14'),
+      driverId: ids.relief,
+      timeZone: NY,
+    }),
   },
   {
-    name: 'end move onto an existing reading, photo on the replaced reading',
+    name: 'end move onto an existing reading with a driver change, photo on the replaced reading',
     route: ROUTE.editTrip,
     method: 'PUT',
     path: trip('T4'),
-    body: () => ({ endOdometer: 5_550, timeZone: NY }),
+    body: (ids) => ({ endOdometer: 5_550, driverId: ids.driver, timeZone: NY }),
     after: replacedReadingPhotoRemoved,
   },
   {
