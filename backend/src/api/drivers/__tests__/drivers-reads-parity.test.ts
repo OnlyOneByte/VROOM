@@ -26,9 +26,12 @@ import {
 import { overrideOn, shareCar } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
+import * as vehicleAccessModule from '../../../utils/vehicle-access';
 import { PreferencesRepository } from '../../settings/repository';
 import { VehicleRepository } from '../../vehicles/repository';
+import * as driversRepository from '../repository';
 import * as statsModule from '../stats';
+import * as devDriversRepository from './reference/dev-drivers-repository';
 import { DEV_REFERENCE_SHA, devDriverRoutes } from './reference/dev-routes';
 
 pinProcessTimeZone('America/New_York');
@@ -225,6 +228,19 @@ async function answer(app: Hono, path: string, cookie: string) {
   return { status: res.status, body: await res.text() };
 }
 
+type Answer = { status: number; body: string };
+type BalanceDrivers = DataEnvelope<{ drivers: { driverId: string; paid: number }[] }>;
+
+function devInPayerOrder(path: string, mine: Answer, dev: Answer): Answer {
+  if (!path.includes('/balances') || mine.status !== 200 || dev.status !== 200) return dev;
+  const reference = JSON.parse(dev.body) as BalanceDrivers;
+  const byId = new Map(reference.data.drivers.map((d) => [d.driverId, d]));
+  const order = (JSON.parse(mine.body) as BalanceDrivers).data.drivers.map((d) => d.driverId);
+  const drivers = order.flatMap((id) => byId.get(id) ?? []);
+  if (drivers.length !== byId.size || order.length !== byId.size) return dev;
+  return { ...dev, body: JSON.stringify({ ...reference, data: { ...reference.data, drivers } }) };
+}
+
 async function setRules(rules: (typeof RULES)[number]) {
   await appContext()
     .asyncDb.update(vehicles)
@@ -248,7 +264,7 @@ afterEach(() => {
 });
 
 describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} did`, () => {
-  test('stats, rules and balances match the reference byte for byte, for every caller and rule', async () => {
+  test('stats, rules and balances match the reference byte for byte for every caller and rule, balances payers in (date, created_at, id) order', async () => {
     let compared = 0;
     for (const rules of RULES) {
       await setRules(rules);
@@ -259,13 +275,20 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
           expect({ caller: caller.name, path, ...actual }).toEqual({
             caller: caller.name,
             path,
-            ...expected,
+            ...devInPayerOrder(path, actual, expected),
           });
           if (actual.status === 200) compared++;
         }
       }
     }
     expect(compared).toBeGreaterThan(RULES.length * callers.length * 4);
+  });
+
+  test("under the payer rule, the seeded costs' payers come in (date, created_at, id) order from the aggregate and dev's separate reads alike", async () => {
+    await setRules(RULES[3]);
+    const payers = await payersInRuledOrder();
+    expect(payers.length).toBeGreaterThan(5);
+    for (const path of BALANCES) expect(await payersFromBothReads(path)).toEqual(payers);
   });
 
   test('a currency with another minor unit is scaled the same way', async () => {
@@ -326,7 +349,7 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
         expect({ caller: caller.name, path, ...actual }).toEqual({
           caller: caller.name,
           path,
-          ...expected,
+          ...devInPayerOrder(path, actual, expected),
         });
         if (actual.status === 200) compared++;
       }
@@ -418,13 +441,81 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
       ['rp-own-a', 'financial', '2024-03-01', D.coOwner, 900, 0],
     ]);
 
-  test('costs on distinct dates saved out of date order answer exactly as dev, payer order included', async () => {
+  const BALANCES = [`${BASE}/balances?${PERIOD}`, `${BASE}/balances?${PERIOD}&estimates=false`];
+  const PERIOD_MS = {
+    from: Date.parse('2024-02-25T00:00:00.000Z'),
+    to: Date.parse('2024-03-15T23:59:59.000Z'),
+  };
+  const OWNERSHIP = new Set(['financial', 'regulatory']);
+
+  type SavedCost = {
+    category: string;
+    payer: string | null;
+    at: number;
+    created: number;
+    id: string;
+  };
+
+  const inRuledOrder = (a: SavedCost, b: SavedCost) =>
+    a.at - b.at ||
+    (a.created === b.created ? 0 : a.created < b.created ? -1 : 1) ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+  async function payersInRuledOrder(): Promise<string[]> {
+    const rows = await appContext()
+      .asyncDb.select({
+        category: expenses.category,
+        payer: expenses.paidByDriverId,
+        date: expenses.date,
+        createdAt: expenses.createdAt,
+        id: expenses.id,
+      })
+      .from(expenses)
+      .where(eq(expenses.vehicleId, CAR));
+    const saved = rows
+      .map((r) => ({
+        ...r,
+        at: r.date.getTime(),
+        created: r.createdAt?.getTime() ?? Number.NEGATIVE_INFINITY,
+      }))
+      .filter((r) => r.at >= PERIOD_MS.from && r.at <= PERIOD_MS.to)
+      .sort(inRuledOrder);
+    const running = saved.filter((r) => !OWNERSHIP.has(r.category));
+    const ownership = saved.filter((r) => OWNERSHIP.has(r.category));
+    return [...new Set([...running, ...ownership].flatMap((r) => (r.payer ? [r.payer] : [])))];
+  }
+
+  const payersOf = (answered: Answer) =>
+    (JSON.parse(answered.body) as BalanceDrivers).data.drivers.map((d) => d.driverId);
+
+  async function payersFromBothReads(path: string): Promise<string[]> {
+    const usual = await callsWhile(() => answer(ctx.app, path, ctx.cookie));
+    expect({ path, calls: usual.calls }).toEqual({ path, calls: { aggregate: 1, separate: 0 } });
+    const stale = staleCurrency('JPY');
+    try {
+      const fallback = await callsWhile(() => answer(ctx.app, path, ctx.cookie));
+      expect({ path, calls: fallback.calls }).toEqual({
+        path,
+        calls: ONE_AGGREGATE_THEN_DEV_READS,
+      });
+      expect({ path, ...fallback.result }).toEqual({ path, ...usual.result });
+    } finally {
+      stale.mockRestore();
+    }
+    expect(usual.result.status).toBe(200);
+    return payersOf(usual.result);
+  }
+
+  test('costs on distinct dates saved out of date order answer as dev, with payers in date order', async () => {
     await saveOnDistinctDatesOutOfOrder();
-    const balances = [`${BASE}/balances?${PERIOD}`, `${BASE}/balances?${PERIOD}&estimates=false`];
     for (const rules of RULES) {
       await setRules(rules);
-      expect(await compareAll(balances)).toBeGreaterThan(0);
+      expect(await compareAll(BALANCES)).toBeGreaterThan(0);
     }
+    await setRules(RULES[3]);
+    const dated = [D.guest, D.viewer, D.editor, D.coOwner, D.owner, D.noFinancials];
+    expect(await payersInRuledOrder()).toEqual(dated);
+    for (const path of BALANCES) expect(await payersFromBothReads(path)).toEqual(dated);
   });
 
   test('running costs on distinct dates keep dev order when one shares its date with an ownership cost', async () => {
@@ -434,71 +525,50 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
       ['rp-mix-c', 'regulatory', '2024-03-05', D.coOwner, 200, 1],
     ]);
     await setRules(RULES[3]);
-    const balances = [`${BASE}/balances?${PERIOD}`, `${BASE}/balances?${PERIOD}&estimates=false`];
-    expect(await compareAll(balances)).toBeGreaterThan(0);
+    expect(await compareAll(BALANCES)).toBeGreaterThan(0);
   });
 
-  const PAYER_ORDER_ACROSS_DATES: [string, Parameters<typeof saveCosts>[0]][] = [
+  const PAYER_ORDER: [string, Parameters<typeof saveCosts>[0], string[]][] = [
     [
-      'a cost on another date between two same-date costs keeps both payers in dev order',
+      'two costs tied on their date, saved apart by a cost on another date, come back in (created_at, id) order',
       [
         ['rp-run-a', 'maintenance', '2024-03-05', D.editor, 400, 5],
         ['rp-run-b', 'maintenance', '2024-03-06', D.guest, 300, 3],
         ['rp-run-c', 'maintenance', '2024-03-05', D.coOwner, 200, 1],
       ],
+      [D.coOwner, D.editor, D.guest],
     ],
     [
-      'a repeated payer whose earlier-created cost comes later in dev order leaves the untied guest in place',
+      'a repeated payer whose earlier-created cost shares a later date stays first, by its first date',
       [
         ['rp-rep-a', 'maintenance', '2024-03-04', D.owner, 100, 2],
         ['rp-rep-b', 'maintenance', '2024-03-05', D.editor, 200, 9],
         ['rp-rep-c', 'maintenance', '2024-03-06', D.guest, 300, 4],
         ['rp-rep-d', 'maintenance', '2024-03-05', D.owner, 400, 1],
       ],
+      [D.owner, D.editor, D.guest],
+    ],
+    [
+      'costs that share a date come back in created_at order, then by id',
+      [
+        ['rp-tie-b', 'maintenance', '2024-03-05', D.owner, 400, 5],
+        ['rp-tie-y', 'maintenance', '2024-03-05', D.guest, 300, 1],
+        ['rp-tie-z', 'maintenance', '2024-03-05', D.editor, 200, 0],
+        ['rp-tie-a', 'maintenance', '2024-03-05', D.coOwner, 100, 0],
+      ],
+      [D.coOwner, D.editor, D.guest, D.owner],
     ],
   ];
 
-  for (const [name, saved] of PAYER_ORDER_ACROSS_DATES) {
-    test(`under the payer rule, ${name}`, async () => {
+  for (const [name, saved, payers] of PAYER_ORDER) {
+    test(`under the payer rule, ${name}, from the aggregate and dev's separate reads alike, the only change from dev`, async () => {
       await saveCosts(saved);
       await setRules(RULES[3]);
-      const balances = [`${BASE}/balances?${PERIOD}`, `${BASE}/balances?${PERIOD}&estimates=false`];
-      expect(await compareAll(balances)).toBeGreaterThan(0);
+      expect(await payersInRuledOrder()).toEqual(payers);
+      for (const path of BALANCES) expect(await payersFromBothReads(path)).toEqual(payers);
+      expect(await compareAll(BALANCES)).toBeGreaterThan(0);
     });
   }
-
-  type BalanceDrivers = DataEnvelope<{ drivers: { driverId: string; paid: number }[] }>;
-
-  test('payers whose costs share a date come back in (created_at, id) order, the only change from dev', async () => {
-    await saveCosts([
-      ['rp-tie-b', 'maintenance', '2024-03-05', D.owner, 400, 5],
-      ['rp-tie-y', 'maintenance', '2024-03-05', D.guest, 300, 1],
-      ['rp-tie-z', 'maintenance', '2024-03-05', D.editor, 200, 0],
-      ['rp-tie-a', 'maintenance', '2024-03-05', D.coOwner, 100, 0],
-    ]);
-    await setRules(RULES[3]);
-    const path = `${BASE}/balances?${PERIOD}`;
-    const actual = await answer(ctx.app, path, ctx.cookie);
-    expect(actual.status).toBe(200);
-    const mine = JSON.parse(actual.body) as BalanceDrivers;
-    expect(mine.data.drivers.map((d) => [d.driverId, d.paid])).toEqual([
-      [D.coOwner, 1],
-      [D.editor, 2],
-      [D.guest, 3],
-      [D.owner, 4],
-    ]);
-    const dev = await answer(referenceApp, path, ctx.cookie);
-    const reference = JSON.parse(dev.body) as BalanceDrivers;
-    const inRuledOrder = mine.data.drivers.flatMap((d) =>
-      reference.data.drivers.filter((r) => r.driverId === d.driverId)
-    );
-    expect(reference.data.drivers).toHaveLength(inRuledOrder.length);
-    expect({ status: actual.status, ...mine }).toEqual({
-      status: dev.status,
-      ...reference,
-      data: { ...reference.data, drivers: inRuledOrder },
-    });
-  });
 
   const MINUTE = 60;
   const DAY_SECONDS = 24 * 60 * MINUTE;
@@ -726,7 +796,7 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     expect({ caller: caller.name, path, ...usual.result }).toEqual({
       caller: caller.name,
       path,
-      ...expected,
+      ...devInPayerOrder(path, usual.result, expected),
     });
     if (expected.status !== 200) return false;
     expect({ path, calls: usual.calls }).toEqual({ path, calls: { aggregate: 1, separate: 0 } });
@@ -737,7 +807,7 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
         caller: caller.name,
         path,
         calls: ONE_AGGREGATE_THEN_DEV_READS,
-        ...expected,
+        ...usual.result,
       });
     } finally {
       stale.mockRestore();
@@ -870,6 +940,105 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
       compared += await mismatchesAnsweredAsDev();
     }
     expect(compared).toBeGreaterThan(20);
+  });
+
+  test('the balances fallback reads the scale for the owner the permission check resolved, as dev does', async () => {
+    const db = appContext().asyncDb;
+    await db
+      .insert(users)
+      .values({ id: 'rp-resolved', email: 'rp-resolved@test.invalid', displayName: 'Res' });
+    await db.insert(userPreferences).values({ userId: 'rp-resolved', currencyUnit: 'BHD' });
+    await saveCosts([['rp-res-run', 'maintenance', '2024-03-05', D.editor, 1234, 0]]);
+    await setRules(RULES[3]);
+    const original = vehicleAccessModule.vehicleAccess;
+    const resolved = spyOn(vehicleAccessModule, 'vehicleAccess').mockImplementation(
+      async (c, vehicleId) => ({ ...(await original(c, vehicleId)), ownerId: 'rp-resolved' })
+    );
+    const scales = spyOn(PreferencesRepository.prototype, 'moneyScale');
+    try {
+      for (const path of BALANCES) {
+        const dev = await answer(referenceApp, path, ctx.cookie);
+        scales.mockClear();
+        const stale = staleCurrency('JPY');
+        let run: Awaited<ReturnType<typeof callsWhile<Answer>>>;
+        try {
+          run = await callsWhile(() => answer(ctx.app, path, ctx.cookie));
+        } finally {
+          stale.mockRestore();
+        }
+        expect({ path, calls: run.calls }).toEqual({ path, calls: ONE_AGGREGATE_THEN_DEV_READS });
+        expect(scales.mock.calls).toEqual([['rp-resolved']]);
+        expect({ path, ...run.result }).toEqual({ path, ...dev });
+        expect(JSON.parse(run.result.body)).toMatchObject({ data: { total: 1.234 } });
+      }
+    } finally {
+      resolved.mockRestore();
+      scales.mockRestore();
+    }
+  });
+
+  const LATE_DRIVER = 'rp-d-late';
+  const LATE_TRIP = 'rp-t3';
+
+  async function lateDriverTakesTrip() {
+    const db = appContext().asyncDb;
+    await db.insert(vehicleDrivers).values({
+      id: LATE_DRIVER,
+      vehicleId: CAR,
+      userId: null,
+      name: 'Late',
+      color: null,
+      createdAt: new Date(Date.UTC(2024, 0, 2)),
+    });
+    await db.update(trips).set({ driverId: LATE_DRIVER }).where(eq(trips.id, LATE_TRIP));
+  }
+
+  async function lateDriverLeaves() {
+    const db = appContext().asyncDb;
+    await db.update(trips).set({ driverId: D.viewer }).where(eq(trips.id, LATE_TRIP));
+    await db.delete(vehicleDrivers).where(eq(vehicleDrivers.id, LATE_DRIVER));
+  }
+
+  function afterFirstDriverList(module: typeof driversRepository | typeof devDriversRepository) {
+    const original = module.listDrivers;
+    let fired = false;
+    return spyOn(module, 'listDrivers').mockImplementation(async (db, vehicleId) => {
+      const listed = await original(db, vehicleId);
+      if (!fired) {
+        fired = true;
+        await lateDriverTakesTrip();
+      }
+      return listed;
+    });
+  }
+
+  test("the balances fallback splits by dev's second driver read, not its first driver list", async () => {
+    await setRules(RULES[1]);
+    for (const path of BALANCES) {
+      const before = await answer(ctx.app, path, ctx.cookie);
+      const devHook = afterFirstDriverList(devDriversRepository);
+      let dev: Answer;
+      try {
+        dev = await answer(referenceApp, path, ctx.cookie);
+      } finally {
+        devHook.mockRestore();
+      }
+      await lateDriverLeaves();
+      const hook = afterFirstDriverList(driversRepository);
+      const stale = staleCurrency('JPY');
+      let run: Awaited<ReturnType<typeof callsWhile<Answer>>>;
+      try {
+        run = await callsWhile(() => answer(ctx.app, path, ctx.cookie));
+      } finally {
+        stale.mockRestore();
+        hook.mockRestore();
+      }
+      await lateDriverLeaves();
+      expect({ path, calls: run.calls }).toEqual({ path, calls: ONE_AGGREGATE_THEN_DEV_READS });
+      expect(payersOf(dev)).toContain(LATE_DRIVER);
+      expect(dev.body).not.toBe(before.body);
+      expect({ path, ...run.result }).toEqual({ path, ...devInPayerOrder(path, run.result, dev) });
+    }
   });
 
   test("dev's separate reads take more than three round trips, which only the scale mismatch pays", async () => {
