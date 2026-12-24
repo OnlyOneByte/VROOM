@@ -106,11 +106,10 @@ function removedPhotoLegs(entryIds: SQL, ownerId: string): SQL {
 }
 
 function noLiveRefBesides(cleanedRefIds: string[]): SQL {
-  return sql`not exists (select 1 from ${photoRefs} where ${and(
+  return sql`'active' not in (select ${photoRefs.status} from ${photoRefs} where ${and(
     eq(photoRefs.photoId, photos.id),
-    eq(photoRefs.status, 'active'),
     cleanedRefIds.length > 0 ? notInArray(photoRefs.id, cleanedRefIds) : undefined
-  )})`;
+  )}${rowLock('share')})`;
 }
 
 export function keptPhotoLegs(entryIds: SQL, ownerId: string): SQL {
