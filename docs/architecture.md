@@ -180,7 +180,8 @@ Two alternatives were rejected:
 
 On Postgres the same `transaction(async (tx) => …)` signature runs through
 `src/db/async-postgres.ts`, so call sites are the same on both databases. Each backend process
-reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 4, from 1 to 64) at startup.
+reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 1, from 1 to 64) at startup;
+`4` is the documented opt-in for parallel transactions.
 Transactions that read a row and then write it by id lock that row, take an advisory key, or
 check the value they read in the write's `WHERE` clause, so overlapping requests on different
 connections wait for each other or get a conflict instead of losing a write. With more than one
@@ -188,10 +189,10 @@ connection:
 
 - A transaction or a `pipeline` claims a free connection for its whole life. Its statements,
   savepoints and any query on the plain handle from inside its callback run there, so they see its
-  uncommitted rows. When every connection is claimed, the next database call waits for one to end.
-  A call still waiting after a second logs a warning with the wait and the pool size, and one
-  still waiting after 15 seconds fails with `PoolBusyError`, which the error handler answers
-  with a 503.
+  uncommitted rows. A statement outside a transaction holds a connection while it runs, too. When
+  every connection is in use, the next database call waits for one. A call still waiting after a
+  second logs a warning with the wait and the pool size, and one still waiting 15 seconds after it
+  started fails with `PoolBusyError`, which the error handler answers with a 503.
 - A query outside any transaction, including one run through `outsideTransaction(fn)`, runs on a
   connection no transaction holds. It doesn't wait for open transactions and never sees their
   uncommitted rows. With `DATABASE_POOL_SIZE=1` it waits for the open transaction, as on SQLite.
@@ -200,6 +201,26 @@ connection:
   across backend processes alike.
 - The pool changes which connection a statement uses, not how many statements a request sends,
   so the query budgets hold for any pool size.
+
+**Lock order.** Every guarded path takes its locks in one order, so overlapping requests wait for
+each other instead of deadlocking:
+
+1. At most one entity key first, before any row lock: `account-currency:<user>` (restore and
+   currency change), `split-group:<owner>:<group>`, `role-permissions:<role>`,
+   `role-names:<scope>:<owner>`, `overrides:<person>:<scope>:<id>` (the override routes),
+   `provider:…`, `server-invite:<email>` or `first-admin`.
+2. Row locks, parents first: the owner's preferences, cars in id order, people, the share, then
+   the rows under a car (split legs, insurance policies, expenses that photos attach to) and the
+   provider row.
+3. The share flows (accepting an invitation, the money setting) take the `overrides:` key after
+   the share row. The override routes take it first, and while they hold it they wait on no car,
+   share or preferences row.
+4. `role-managers` comes last. Server-scope role, override and assignment writes take it inside
+   their own key and recheck the author's authority under it, and nothing holding it waits for
+   another key.
+
+A statement that deletes a parent together with its photos runs after a lock statement in the same
+pipeline, so its snapshot starts after any upload holding the parent has committed.
 
 Each connection is a Postgres backend, so the instances times the pool size must stay under the
 server's `max_connections`. With a pool above 1, a long transaction (an import, a currency

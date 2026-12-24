@@ -300,14 +300,29 @@ Each write test reads its result back from the server through a separate request
   `POLICY_EXPIRED`, `dataEnvelope`, `pageEnvelope`, `errorEnvelope`) have the real responses'
   shape. Every key the mock sends exists in the backend's response, with the same JSON type
   unless one side is null. And both the mock and the backend carry every key the app's type
-  requires (`AuthMeResponse`, `Vehicle`, `BackendExpenseResponse`, `ApiErrorEnvelope` and so on),
-  listed in `contracts.ts`. `requiredKeys<T>()` fails the type-check when a list leaves out a
-  required key of `T`, so the lists can't fall behind the types. A refused demo write must also
+  requires (`AuthMeResponse`, `Vehicle`, `BackendExpenseResponse`, `UserSettingsResponse`,
+  `ApiErrorEnvelope` and so on), listed in `contracts.ts`. `requiredKeys<T>()` fails the
+  type-check when a list leaves out a required key of `T`, so the lists can't fall behind the
+  types, and `contractOf<T>()` also fails it when a required object or list key of `T` has no
+  nested contract, or when that contract's `nullable` doesn't match whether `T` allows null
+  (`contracts.type-guard.ts` holds the cases). A null where a required nested object or list
+  belongs (`/auth/me`'s `user`, a policy's `terms`, the settings' `checkinSettings`, a list's
+  `data`, a page's `pagination`) counts as a break, on either side, in every row of a list; a
+  required key sent as `undefined` counts as missing, since JSON drops it. The settings'
+  `storageConfig`, `backupConfig` and `providerDefaults`, and an expense's `tags` (a split row
+  stores them as null), may be null, as the server can send them. A refused demo write must also
   answer `DEMO_READ_ONLY` and leave the expense unchanged;
 - Leave the demo signs out.
 
+`smoke-writes.spec.ts` also compares, as its throwaway account, the mock's `SYNC_STATUS` with the
+real `GET /sync/status` and `createdVehicleReply` with the real `POST /vehicles` reply for a
+catalogue-backed car (`catalogModelId: 'honda-civic'`): every key
+the mock sends exists with the same JSON type, and every key the backend sends, null ones included,
+is in the mock's answer as serialized to JSON too.
+
 `smoke-contracts.spec.ts` checks the parity helper itself (an `/auth/me` without its metadata,
-an error without its `code`) and the mock's write replies, and needs neither server.
+an error without its `code`, null for a required nested object or list) and the mock's write
+replies, and needs neither server.
 
 **Runtime target.** The whole smoke suite finishes inside 3 minutes at its 2 workers, and each test
 inside 60 seconds. Both are enforced in `smoke.config.ts`: `globalTimeout` is 180 000 ms, so a run
@@ -351,14 +366,20 @@ quarantined smoke test runs nowhere until it is fixed, as the table there says f
   comes back. The envelopes satisfy `ApiDataEnvelope`, `ApiPageEnvelope`, `ApiMessageEnvelope`
   and `ApiErrorEnvelope`, and `fulfillError` takes the backend's error `code`
   (`BACKEND_ERROR_CODES`) as well as the message, because `apiClient` classifies failures by it.
-  `/auth/me`, `/expenses/count` and `/sync/status` use the types the app reads them as
-  (`AuthMeResponse`, `ExpenseCountResponse`, `AccountSyncStatus`). Where the app
+  `/auth/me`, `/expenses/count`, `/settings` and `/sync/status` use the types the app reads them
+  as (`AuthMeResponse`, `ExpenseCountResponse`, `UserSettingsResponse`, `AccountSyncStatus`):
+  `SETTINGS` and `SYNC_STATUS` fill in every field the server always sends, with an unset date as
+  `null`. Where the app
   types an answer only on its service method, `Answer<typeof authApi.getProviders>` takes it from
   there. `mockApi`'s `vehicles` and
   `expenses` options take `Vehicle[]` and `BackendExpenseResponse[]`. So a fixture that drifts from
   the app's shape fails `npx tsc -p tsconfig.e2e.json` (the "Type check the E2E harness" step of
   Frontend checks), not a test 90 seconds later. Fill in every field the type requires with what
-  the backend really sends; the one `Omit` left is `SETTINGS`' `id`, which the backend never sends.
+  the backend really sends. `createdVehicleReply` also keeps the fields the server adds to its
+  reply (`vehicleKind`, `catalogModelId`, `unitPreferences`, `ownerCurrency`, `carShareEnabled`, and the
+  archive fields as null), and sends null for an unset plate, nickname, VIN, mileage, purchase
+  price or purchase date, as the server does, defaulting them
+  the way the server does when the request leaves them out.
   `vehicleType` is the fuel (`gas`, `electric`, `hybrid`); the body style is `vehicleKind`.
   `support/mock-api.type-guard.ts` holds `@ts-expect-error` cases that fail the type-check if the
   options are loosened again. A new route in `mockApi` gets a `satisfies` too.

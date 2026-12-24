@@ -50,5 +50,87 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    async function accountWithReading(id: string) {
+      const user = await server.signIn(id);
+      expect((await user('PUT', '/api/v1/settings', { currencyUnit: 'JPY' })).status).toBe(200);
+      const car = await user('POST', '/api/v1/vehicles', { make: 'Yen', model: 'Car', year: 2020 });
+      const carId = ((await car.json()) as { data: { id: string } }).data.id;
+      const expense = await user('POST', '/api/v1/expenses', {
+        vehicleId: carId,
+        category: 'maintenance',
+        date: '2024-02-01T00:00:00.000Z',
+        expenseAmount: 500,
+      });
+      expect(expense.status).toBe(201);
+      const inYen = await backupService.exportAsZip(id);
+      expect((await user('PUT', '/api/v1/settings', { currencyUnit: 'USD' })).status).toBe(200);
+      const readingId = `${id}-reading`;
+      await server.query(
+        'insert into odometer_entries (id, vehicle_id, user_id, odometer, recorded_at) values (?, ?, ?, 1000, 1704110400)',
+        [readingId, carId, id]
+      );
+      return { user, inYen, readingId };
+    }
+
+    async function account(id: string) {
+      const [row] = await server.query<{ currency: string; amount: number }>(
+        'select p.currency_unit as currency, e.expense_amount::int as amount from user_preferences p join expenses e on e.user_id = p.user_id where p.user_id = ?',
+        [id]
+      );
+      return row;
+    }
+
+    const outcomeOf = (restore: Promise<unknown>) =>
+      restore.then(
+        () => 'restored',
+        (error: unknown) => (error instanceof ConflictError ? 'refused' : String(error))
+      );
+
+    test(
+      'a merge that waits on a replace restore checks the currency the replace wrote',
+      async () => {
+        const id = 'restore-merge-user';
+        const { inYen, readingId } = await accountWithReading(id);
+        const inDollars = await backupService.exportAsZip(id);
+        const outcomes = await server.whileHolding(
+          'select 1 from odometer_entries where id = ? for update',
+          [readingId],
+          [
+            () => outcomeOf(restoreService.restoreFromBackup(id, inYen, 'replace')),
+            () => outcomeOf(restoreService.restoreFromBackup(id, inDollars, 'merge')),
+          ],
+          150,
+          2
+        );
+        expect(outcomes).toEqual(['restored', 'refused']);
+        expect(await account(id)).toEqual({ currency: 'JPY', amount: 500 });
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a currency change that waits on a replace restore rescales from the restored currency',
+      async () => {
+        const id = 'restore-rescale-user';
+        const { user, inYen, readingId } = await accountWithReading(id);
+        const outcomes = await server.whileHolding(
+          'select 1 from odometer_entries where id = ? for update',
+          [readingId],
+          [
+            () => outcomeOf(restoreService.restoreFromBackup(id, inYen, 'replace')),
+            () =>
+              user('PUT', '/api/v1/settings', { currencyUnit: 'USD' }).then((r) =>
+                String(r.status)
+              ),
+          ],
+          150,
+          2
+        );
+        expect(outcomes).toEqual(['restored', '200']);
+        expect(await account(id)).toEqual({ currency: 'USD', amount: 50_000 });
+      },
+      TIMEOUT_MS
+    );
   }
 );

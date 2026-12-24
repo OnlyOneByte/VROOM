@@ -1,20 +1,11 @@
-import { and, countDistinct, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext } from '../../app-context';
-import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
-import { lockKey } from '../../db/row-locks';
-import {
-  permissionOverrides,
-  type Role,
-  roleAssignments,
-  rolePermissions,
-  roles,
-  users,
-  vehicles,
-} from '../../db/schema';
+import { lockKey, lockOverridesOf } from '../../db/row-locks';
+import { type Role, roles } from '../../db/schema';
 import {
   ConflictError,
   ForbiddenError,
@@ -32,6 +23,7 @@ import {
   refuseUngrantable,
   refuseUnheld,
   requestResolver,
+  resolverFor,
 } from '../../permissions/grants';
 import { PERMISSION_REGISTRY } from '../../permissions/registry';
 import type { Resource } from '../../permissions/resolve';
@@ -41,6 +33,7 @@ import { readJsonBody } from '../../utils/request-body';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { type AuditEntry, recordAudit } from '../audit/audit-log';
 import { DEMO_USER_ID } from '../auth/demo-account';
+import * as repo from './repository';
 
 const SCOPES = ['server', 'vehicle'] as const;
 const SERVER: Resource = { kind: 'server' };
@@ -75,45 +68,32 @@ function auditServerScope(tx: AppHandle, scope: RoleScope, entry: AuditEntry): P
 function writeAt<T>(
   tx: AppHandle,
   scope: RoleScope,
-  change: (tx: AppHandle) => Promise<T>
+  change: (tx: AppHandle) => Promise<T>,
+  recheck: (tx: AppHandle) => Promise<void> = async () => undefined
 ): Promise<T> {
-  return scope === 'server' ? keepingARoleManager(appContext().asyncDb, change) : change(tx);
+  if (scope !== 'server') return change(tx);
+  return keepingARoleManager(appContext().asyncDb, async (write) => {
+    await recheck(write);
+    return change(write);
+  });
 }
 
-async function permissionsOf(db: AppHandle, roleId: string): Promise<string[]> {
-  const rows = await db
-    .select({ permission: rolePermissions.permission })
-    .from(rolePermissions)
-    .where(eq(rolePermissions.roleId, roleId));
-  return rows.map((row) => row.permission);
+function stillManagesServer(c: Context, permission: string) {
+  return async (tx: AppHandle): Promise<void> => {
+    const fresh = await resolverFor(c.get('user').id, [SERVER], tx);
+    enforce(fresh.can(ROLE_MANAGE_PERMISSION, SERVER), 'Role');
+    refuseUnheld([permission], (p) => fresh.can(p, SERVER).allow);
+  };
 }
 
 async function roleView(db: AppHandle, role: Role) {
   const { id, scope, key, name, color, builtIn, ownerUserId } = role;
-  const permissions = await permissionsOf(db, id);
+  const permissions = await repo.permissionsOf(db, id);
   return { id, scope, key, name, color, builtIn, ownerUserId, permissions };
 }
 
-async function holdersOf(
-  db: AppHandle,
-  scope: RoleScope,
-  userId: string
-): Promise<Map<string, number>> {
-  const ownCars = db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, userId));
-  const rows = await db
-    .select({ roleId: roleAssignments.roleId, holders: countDistinct(roleAssignments.userId) })
-    .from(roleAssignments)
-    .where(
-      scope === 'server'
-        ? isNull(roleAssignments.scopeId)
-        : inArray(roleAssignments.scopeId, ownCars)
-    )
-    .groupBy(roleAssignments.roleId);
-  return new Map(rows.map((row) => [row.roleId, Number(row.holders)]));
-}
-
 async function findRole(db: AppHandle, id: string): Promise<Role> {
-  const role = await db.select().from(roles).where(eq(roles.id, id)).then(firstRow);
+  const role = await repo.findRole(db, id);
   if (!role) throw new NotFoundError('Role');
   return role;
 }
@@ -139,14 +119,9 @@ async function authorityAt(
   if (!scopeId) throw new ValidationError('A vehicle role or override needs the vehicle id');
   const vehicle: Resource = { kind: 'vehicle', vehicleId: scopeId };
   enforce(resolver.can('vehicle.share.manage', vehicle), 'Vehicle');
-  const owner = await db
-    .select({ id: vehicles.userId })
-    .from(vehicles)
-    .where(eq(vehicles.id, scopeId))
-    .then(firstRow);
   return {
     scopeId,
-    ownerId: owner?.id ?? null,
+    ownerId: await repo.vehicleOwnerId(db, scopeId),
     holds: (p) => resolver.can(p, vehicle).allow,
   };
 }
@@ -178,12 +153,7 @@ async function requireTarget(db: AppHandle, authority: Authority, userId: string
     if (!(await isVehicleMember(db, authority.scopeId, userId))) throw new NotFoundError('Member');
     return;
   }
-  const user = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.id, userId))
-    .then(firstRow);
-  if (!user) throw new NotFoundError('User');
+  if (!(await repo.userExists(db, userId))) throw new NotFoundError('User');
 }
 
 function requireRoleManager(c: Context): null {
@@ -210,6 +180,11 @@ async function roleFor(c: Context, db: AppHandle, id: string, change: boolean): 
   return role;
 }
 
+async function lockedRoleFor(c: Context, tx: AppHandle, id: string): Promise<Role> {
+  const role = await roleFor(c, tx, id, true);
+  return (await lockKey(tx, `role-permissions:${id}`)) ? roleFor(c, tx, id, true) : role;
+}
+
 function visibleRoles(c: Context, scope: RoleScope) {
   if (scope === 'server') {
     requireRoleManager(c);
@@ -228,24 +203,10 @@ async function refuseTakenName(
   name: string,
   exceptId?: string
 ): Promise<void> {
-  await lockKey(db, `role-name:${scope}:${ownerUserId ?? ''}:${name.toLowerCase()}`);
-  const library =
-    scope === 'vehicle' && ownerUserId
-      ? or(eq(roles.builtIn, true), eq(roles.ownerUserId, ownerUserId))
-      : undefined;
-  const taken = await db
-    .select({ id: roles.id })
-    .from(roles)
-    .where(
-      and(
-        eq(roles.scope, scope),
-        library,
-        sql`lower(${roles.name}) = lower(${name})`,
-        exceptId ? ne(roles.id, exceptId) : undefined
-      )
-    )
-    .then(firstRow);
-  if (taken) throw new ConflictError('A role with this name already exists');
+  await lockKey(db, `role-names:${scope}:${ownerUserId ?? ''}`);
+  if (await repo.roleNameTaken(db, scope, ownerUserId, name, exceptId)) {
+    throw new ConflictError('A role with this name already exists');
+  }
 }
 
 function holdsForRole(c: Context, scope: RoleScope): (permission: string) => boolean {
@@ -287,8 +248,8 @@ roleRoutes.use('*', loadRoleScopes);
 roleRoutes.get('/', zValidator('query', z.object({ scope: z.enum(SCOPES) })), async (c) => {
   const { scope } = c.req.valid('query');
   const db = appContext().asyncDb;
-  const rows = await db.select().from(roles).where(visibleRoles(c, scope)).orderBy(roles.createdAt);
-  const holders = await holdersOf(db, scope, c.get('user').id);
+  const rows = await repo.listRoles(db, visibleRoles(c, scope));
+  const holders = await repo.holdersOf(db, scope, c.get('user').id);
   const data = [];
   for (const row of rows) {
     data.push({ ...(await roleView(db, row)), holders: holders.get(row.id) ?? 0 });
@@ -307,23 +268,18 @@ roleRoutes.post('/', zValidator('json', createRoleSchema), async (c) => {
     }
     const permissions = [
       ...new Set([
-        ...(copied ? await permissionsOf(tx, copied.id) : []),
+        ...(copied ? await repo.permissionsOf(tx, copied.id) : []),
         ...c.req.valid('json').permissions,
       ]),
     ];
     refuseUngrantable(scope, permissions);
     refuseUnheld(permissions, holdsForRole(c, scope));
     await refuseTakenName(tx, scope, ownerUserId, name);
-    const [created] = await tx
-      .insert(roles)
-      .values({ scope, name, color: color ?? null, ownerUserId })
-      .returning();
-    if (!created) throw new Error('Role insert returned no row');
-    if (permissions.length > 0) {
-      await tx
-        .insert(rolePermissions)
-        .values(permissions.map((permission) => ({ roleId: created.id, permission })));
-    }
+    const created = await repo.insertRole(
+      tx,
+      { scope, name, color: color ?? null, ownerUserId },
+      permissions
+    );
     await auditServerScope(tx, scope, {
       action: 'role.created',
       actorUserId: c.get('user').id,
@@ -345,11 +301,7 @@ roleRoutes.patch(
       const role = await roleFor(c, tx, c.req.valid('param').id, true);
       const { name } = c.req.valid('json');
       if (name) await refuseTakenName(tx, role.scope, role.ownerUserId, name, role.id);
-      const [updated] = await tx
-        .update(roles)
-        .set({ ...c.req.valid('json'), updatedAt: new Date() })
-        .where(eq(roles.id, role.id))
-        .returning();
+      const updated = await repo.updateRole(tx, role.id, c.req.valid('json'));
       return roleView(tx, updated ?? role);
     });
     return c.json({ success: true, data });
@@ -358,9 +310,8 @@ roleRoutes.patch(
 
 roleRoutes.delete('/:id', zValidator('param', commonSchemas.idParam), async (c) => {
   await inTransaction(async (tx) => {
-    await lockKey(tx, `role-permissions:${c.req.valid('param').id}`);
-    const role = await roleFor(c, tx, c.req.valid('param').id, true);
-    await writeAt(tx, role.scope, (write) => write.delete(roles).where(eq(roles.id, role.id)));
+    const role = await lockedRoleFor(c, tx, c.req.valid('param').id);
+    await writeAt(tx, role.scope, (write) => repo.deleteRole(write, role.id));
     await auditServerScope(tx, role.scope, {
       action: 'role.deleted',
       actorUserId: c.get('user').id,
@@ -375,7 +326,7 @@ roleRoutes.delete('/:id', zValidator('param', commonSchemas.idParam), async (c) 
 roleRoutes.get('/:id/permissions', zValidator('param', commonSchemas.idParam), async (c) => {
   const db = appContext().asyncDb;
   const role = await roleFor(c, db, c.req.valid('param').id, false);
-  return c.json({ success: true, data: { permissions: await permissionsOf(db, role.id) } });
+  return c.json({ success: true, data: { permissions: await repo.permissionsOf(db, role.id) } });
 });
 
 roleRoutes.put(
@@ -385,21 +336,15 @@ roleRoutes.put(
   async (c) => {
     const permissions = [...new Set(c.req.valid('json').permissions)];
     await inTransaction(async (tx) => {
-      await lockKey(tx, `role-permissions:${c.req.valid('param').id}`);
-      const role = await roleFor(c, tx, c.req.valid('param').id, true);
-      const current = new Set(await permissionsOf(tx, role.id));
+      const role = await lockedRoleFor(c, tx, c.req.valid('param').id);
+      const current = new Set(await repo.permissionsOf(tx, role.id));
       const added = permissions.filter((p) => !current.has(p));
       const removed = [...current].filter((p) => !permissions.includes(p));
       refuseUngrantable(role.scope, permissions);
       refuseUnheld(added, holdsForRole(c, role.scope));
-      await writeAt(tx, role.scope, async (write) => {
-        await write.delete(rolePermissions).where(eq(rolePermissions.roleId, role.id));
-        if (permissions.length > 0) {
-          await write
-            .insert(rolePermissions)
-            .values(permissions.map((permission) => ({ roleId: role.id, permission })));
-        }
-      });
+      await writeAt(tx, role.scope, (write) =>
+        repo.replacePermissions(write, role.id, permissions)
+      );
       if (added.length === 0 && removed.length === 0) return;
       await auditServerScope(tx, role.scope, {
         action: 'role.permissions_changed',
@@ -440,7 +385,7 @@ async function assignable(
     throw new NotFoundError('Role');
   }
   await requireTarget(tx, authority, input.userId);
-  const permissions = await permissionsOf(tx, role.id);
+  const permissions = await repo.permissionsOf(tx, role.id);
   refuseUnheld(permissions, authority.holds);
   await refuseOverManager(tx, managerGuard(c, authority, input.userId), permissions);
   return { role, scopeId: authority.scopeId, authority };
@@ -460,10 +405,12 @@ assignmentRoutes.post(
     try {
       const created = await inTransaction(async (tx) => {
         const { role, scopeId } = await assignable(c, tx, input, 'given out');
-        const [row] = await tx
-          .insert(roleAssignments)
-          .values({ userId: input.userId, roleId: role.id, scopeId, grantedBy: c.get('user').id })
-          .returning();
+        const row = await repo.insertAssignment(tx, {
+          userId: input.userId,
+          roleId: role.id,
+          scopeId,
+          grantedBy: c.get('user').id,
+        });
         await auditServerScope(tx, role.scope, {
           action: 'role.assigned',
           actorUserId: c.get('user').id,
@@ -489,15 +436,11 @@ assignmentRoutes.delete(
     const input = c.req.valid('query');
     await inTransaction(async (tx) => {
       const { role, scopeId, authority } = await assignable(c, tx, input, 'removed');
-      const where = and(
-        eq(roleAssignments.userId, input.userId),
-        eq(roleAssignments.roleId, role.id),
-        scopeId ? eq(roleAssignments.scopeId, scopeId) : isNull(roleAssignments.scopeId)
-      );
-      const existing = await tx.select().from(roleAssignments).where(where).then(firstRow);
+      const key = { userId: input.userId, roleId: role.id, scopeId };
+      const existing = await repo.findAssignment(tx, key);
       if (!existing) throw new NotFoundError('Role assignment');
       refuseOverOwner(c, authority, existing.grantedBy);
-      await writeAt(tx, role.scope, (write) => write.delete(roleAssignments).where(where));
+      await writeAt(tx, role.scope, (write) => repo.deleteAssignment(write, key));
       await auditServerScope(tx, role.scope, {
         action: 'role.removed',
         actorUserId: c.get('user').id,
@@ -516,23 +459,6 @@ const overrideTargetSchema = z.object({
   scopeId: z.string().min(1).nullish(),
 });
 
-function overrideKey(
-  userId: string,
-  scope: RoleScope,
-  scopeId: string | null | undefined,
-  permission: string
-): string {
-  return `override:${userId}:${scope}:${scope === 'server' ? '' : (scopeId ?? '')}:${permission}`;
-}
-
-function overrideWhere(scope: RoleScope, userId: string, scopeId: string | null) {
-  return and(
-    eq(permissionOverrides.userId, userId),
-    eq(permissionOverrides.scope, scope),
-    scopeId ? eq(permissionOverrides.scopeId, scopeId) : isNull(permissionOverrides.scopeId)
-  );
-}
-
 export const overrideRoutes = new Hono();
 overrideRoutes.use('*', requireAuth);
 overrideRoutes.use('*', changeTracker);
@@ -544,10 +470,11 @@ overrideRoutes.get('/', zValidator('query', overrideTargetSchema), async (c) => 
   if (userId !== c.get('user').id) {
     await requireTarget(db, await authorityAt(c, db, scope, scopeId), userId);
   }
-  const rows = await db
-    .select()
-    .from(permissionOverrides)
-    .where(overrideWhere(scope, userId, scope === 'server' ? null : (scopeId ?? null)));
+  const rows = await repo.findOverrides(db, {
+    scope,
+    userId,
+    scopeId: scope === 'server' ? null : (scopeId ?? null),
+  });
   return c.json({ success: true, data: rows });
 });
 
@@ -564,7 +491,7 @@ overrideRoutes.put(
   async (c) => {
     const { userId, scope, scopeId, permission, effect } = c.req.valid('json');
     const saved = await inTransaction(async (tx) => {
-      await lockKey(tx, overrideKey(userId, scope, scopeId, permission));
+      await lockOverridesOf(tx, userId, scope, scopeId);
       const authority = await authorityAt(c, tx, scope, scopeId);
       await requireTarget(tx, authority, userId);
       refuseUngrantable(scope, [permission]);
@@ -574,27 +501,15 @@ overrideRoutes.put(
         managerGuard(c, authority, userId),
         effect === 'allow' ? [permission] : []
       );
-      const where = and(
-        overrideWhere(scope, userId, authority.scopeId),
-        eq(permissionOverrides.permission, permission)
-      );
-      const existing = await tx.select().from(permissionOverrides).where(where).then(firstRow);
+      const key = { scope, userId, scopeId: authority.scopeId, permission };
+      const existing = await repo.findOverride(tx, key);
       refuseOverOwner(c, authority, existing?.setBy);
-      const row = await writeAt(tx, scope, async (write) => {
-        await write.delete(permissionOverrides).where(where);
-        const [inserted] = await write
-          .insert(permissionOverrides)
-          .values({
-            userId,
-            scope,
-            scopeId: authority.scopeId,
-            permission,
-            effect,
-            setBy: c.get('user').id,
-          })
-          .returning();
-        return inserted;
-      });
+      const row = await writeAt(
+        tx,
+        scope,
+        (write) => repo.replaceOverride(write, key, { effect, setBy: c.get('user').id }),
+        stillManagesServer(c, permission)
+      );
       await auditServerScope(tx, scope, {
         action: 'override.set',
         actorUserId: c.get('user').id,
@@ -616,18 +531,20 @@ overrideRoutes.delete(
     const { userId, scope, scopeId, permission } = c.req.valid('query');
     refuseDemoTarget(userId);
     await inTransaction(async (tx) => {
-      await lockKey(tx, overrideKey(userId, scope, scopeId, permission));
+      await lockOverridesOf(tx, userId, scope, scopeId);
       const authority = await authorityAt(c, tx, scope, scopeId);
       refuseUnheld([permission], authority.holds);
       await refuseOverManager(tx, managerGuard(c, authority, userId), []);
-      const where = and(
-        overrideWhere(scope, userId, authority.scopeId),
-        eq(permissionOverrides.permission, permission)
-      );
-      const existing = await tx.select().from(permissionOverrides).where(where).then(firstRow);
+      const key = { scope, userId, scopeId: authority.scopeId, permission };
+      const existing = await repo.findOverride(tx, key);
       if (!existing) throw new NotFoundError('Override');
       refuseOverOwner(c, authority, existing.setBy);
-      await writeAt(tx, scope, (write) => write.delete(permissionOverrides).where(where));
+      await writeAt(
+        tx,
+        scope,
+        (write) => repo.deleteOverride(write, key),
+        stillManagesServer(c, permission)
+      );
       await auditServerScope(tx, scope, {
         action: 'override.cleared',
         actorUserId: c.get('user').id,

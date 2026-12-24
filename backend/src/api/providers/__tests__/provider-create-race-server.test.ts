@@ -45,6 +45,21 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         (error: unknown) => (error instanceof ConflictError ? 'refused' : String(error))
       );
 
+    const webdav = (userId: string) => () =>
+      insertProvider({
+        id: crypto.randomUUID(),
+        userId,
+        domain: 'storage',
+        providerType: 'webdav',
+        displayName: 'NAS',
+        credentials: 'sealed',
+        config: { url: 'https://nas.example.test/dav' },
+        status: 'active',
+      }).then(
+        (row) => row.id,
+        (error: unknown) => String(error)
+      );
+
     test(
       'the same account added twice at once: one lands, the other is refused',
       async () => {
@@ -77,6 +92,63 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const prefs = await repos().preferences.getOrCreate(userId);
         const configured = Object.keys(prefs.storageConfig?.providerCategories ?? {});
         expect(configured.sort()).toEqual([...ids].sort());
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'two storage providers of different types added at once both get photo settings',
+      async () => {
+        const userId = await person();
+        const ids = await server.whileHolding(
+          'select 1 from user_preferences where user_id = ? for update',
+          [userId],
+          [drive(userId, 'mixed@vroom.test'), webdav(userId)],
+          100,
+          2
+        );
+        const prefs = await repos().preferences.getOrCreate(userId);
+        const configured = Object.keys(prefs.storageConfig?.providerCategories ?? {});
+        expect(configured.sort()).toEqual([...ids].sort());
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a storage settings save while a provider is added keeps the settings of the new provider',
+      async () => {
+        const id = `provider-owner-${++round}`;
+        const user = await server.signIn(id);
+        await repos().preferences.getOrCreate(id);
+        const first = await drive(id, 'first@vroom.test')();
+        const custom = { enabled: true, folderPath: '/Custom' };
+        const statuses = await server.whileHolding(
+          'select 1 from user_preferences where user_id = ? for update',
+          [id],
+          [
+            webdav(id),
+            () =>
+              user('PUT', '/api/v1/settings', {
+                storageConfig: {
+                  providerCategories: {
+                    [first]: {
+                      vehicle_photos: custom,
+                      expense_receipts: custom,
+                      insurance_docs: custom,
+                      odometer_readings: custom,
+                    },
+                  },
+                },
+              }).then((r) => String(r.status)),
+          ],
+          100,
+          2
+        );
+        expect(statuses[1]).toBe('200');
+        const prefs = await repos().preferences.getOrCreate(id);
+        const categories = prefs.storageConfig?.providerCategories ?? {};
+        expect(Object.keys(categories).sort()).toEqual([first, statuses[0]].sort());
+        expect(categories[first]?.vehicle_photos?.folderPath).toBe('/Custom');
       },
       TIMEOUT_MS
     );

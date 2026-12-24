@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { appContext } from '../../../app-context';
+import { appContext, repos } from '../../../app-context';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import {
   openServerApp,
@@ -136,6 +136,79 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         );
         expect(outcomes).toEqual(['saved', '200']);
         expect((await legsOf(groupId)).length).toBe(0);
+      },
+      TIMEOUT_MS
+    );
+
+    async function moreCars(models: string[]): Promise<string[]> {
+      const ids: string[] = [];
+      for (const model of models) {
+        const res = await owner('POST', '/api/v1/vehicles', { make: 'Split', model, year: 2022 });
+        ids.push(((await res.json()) as { data: { id: string } }).data.id);
+      }
+      return ids;
+    }
+
+    const edit = (groupId: string, vehicleIds: string[]) => () =>
+      owner('PUT', `/api/v1/expenses/split/${groupId}`, {
+        splitConfig: { method: 'even', vehicleIds },
+        totalAmount: 30,
+      }).then((r) => r.status);
+
+    test(
+      'edits queued behind a full replacement of the legs see the new legs and add a car once',
+      async () => {
+        const [a, b, c, d, e] = await moreCars(['RA', 'RB', 'RC', 'RD', 'RE']);
+        const { groupId, legIds } = await split([a ?? '', b ?? '']);
+        const replaced = [c ?? '', d ?? ''];
+        const widened = [c ?? '', d ?? '', e ?? ''];
+        const statuses = await server.raceOn(
+          'expenses',
+          legIds,
+          [edit(groupId, replaced), edit(groupId, widened), edit(groupId, widened)],
+          150,
+          3
+        );
+        expect(statuses).toEqual([200, 200, 200]);
+        expect((await legsOf(groupId)).map((leg) => leg.vehicle_id)).toEqual([...widened].sort());
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a delete and an edit that drops a leg with a receipt both finish without a deadlock',
+      async () => {
+        const [a, b, c] = await moreCars(['PA', 'PB', 'PC']);
+        const { groupId, legIds } = await split([a ?? '', b ?? '', c ?? '']);
+        const [dropped] = await server.query<{ id: string }>(
+          'select id from expenses where group_id = ? and vehicle_id = ?',
+          [groupId, c ?? '']
+        );
+        await repos().photos.create({
+          id: `receipt-${groupId}`,
+          userId: 'split-owner',
+          entityType: 'expense',
+          entityId: dropped?.id ?? '',
+          fileName: 'receipt.jpg',
+          mimeType: 'image/jpeg',
+          fileSize: 10,
+        });
+        const [edited, deleted] = await server.raceOn(
+          'expenses',
+          legIds,
+          [
+            edit(groupId, [a ?? '', b ?? '']),
+            () => owner('DELETE', `/api/v1/expenses/split/${groupId}`).then((r) => r.status),
+          ],
+          150,
+          2
+        );
+        expect(edited).toBe(200);
+        expect(deleted).toBe(200);
+        expect((await legsOf(groupId)).length).toBe(0);
+        expect(
+          await server.query('select id from photos where id = ?', [`receipt-${groupId}`])
+        ).toEqual([]);
       },
       TIMEOUT_MS
     );

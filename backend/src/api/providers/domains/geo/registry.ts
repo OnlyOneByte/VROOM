@@ -25,7 +25,7 @@ const OSM_ATTRIBUTION = 'Data © OpenStreetMap contributors';
 const geoConfigSchema = z
   .strictObject({
     baseUrl: z
-      .string({ message: 'A geocoder needs a base URL' })
+      .string({ error: 'A geocoder needs a base URL' })
       .min(1, 'A geocoder needs a base URL'),
   })
   .superRefine((config, ctx) => {

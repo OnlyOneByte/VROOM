@@ -102,18 +102,12 @@ import {
   summarizeImportPlan,
   vehicleNameKey,
 } from './import-csv';
-import {
-  applyMapping,
-  CsvMappingError,
-  columnMappingSchema,
-  type TargetUnitsResolver,
-} from './import-mapping';
+import { columnMappingSchema, type TargetUnitsResolver } from './import-mapping';
 import {
   detectImportFormat,
-  findImportFormat,
   IMPORT_DETECT_SAMPLE_LENGTH,
   importFormatList,
-  type NativeCsvResult,
+  toNativeImportCsv,
 } from './import-mapping-presets';
 import {
   clearFuelFieldsIfNotFuel,
@@ -243,7 +237,7 @@ const createExpenseSchemaBase = baseExpenseSchema.omit({
 
 const pointRefine = (data: { latE6?: number | null; lngE6?: number | null }) =>
   pairIsComplete({ lat: data.latE6, lng: data.lngE6 });
-const POINT_MSG = { message: PAIR_MESSAGE, path: ['latE6'] };
+const POINT_MSG = { error: PAIR_MESSAGE, path: ['latE6'] };
 
 const createExpenseSchema = createExpenseSchemaBase
   .extend({ forceOverwrite: z.boolean().optional(), timeZone: timeZoneSchema })
@@ -255,7 +249,7 @@ const createExpenseSchema = createExpenseSchemaBase
       return hasType === hasId;
     },
     {
-      message: 'sourceType and sourceId must both be provided or both omitted',
+      error: 'sourceType and sourceId must both be provided or both omitted',
       path: ['sourceType'],
     }
   );
@@ -278,7 +272,7 @@ const updateExpenseSchema = createExpenseSchemaBase
       (data.sourceType === undefined) === (data.sourceId === undefined) &&
       (data.sourceType === null) === (data.sourceId === null),
     {
-      message: 'sourceType and sourceId must both be provided or both omitted',
+      error: 'sourceType and sourceId must both be provided or both omitted',
       path: ['sourceType'],
     }
   );
@@ -658,10 +652,10 @@ routes.delete(
       async () => [
         {
           entityType: 'expense',
-          entityIds: await repos().expenses.findIdsByGroupId(id, groupInfo.ownerId),
+          entityIds: await repos().expenses.lockedGroupLegIds(id, groupInfo.ownerId),
         },
       ],
-      () => repos().expenses.deleteSplitExpense(id, groupInfo.ownerId)
+      () => repos().expenses.deleteSplitExpense(id, groupInfo.ownerId, { groupLocked: true })
     );
 
     return c.json({ success: true, message: 'Split expense deleted successfully' });
@@ -899,30 +893,16 @@ routes.post(
     }
     const scale = minorUnitScale(accountCurrency);
 
-    let importCsv = csv;
-    let unmappedCategories: string[] = [];
-    let rowErrors = new Map<number, string>();
-    let notices: string[] = [];
-    let wallClockRows: Map<number, number> | undefined;
-    if (mapping) {
-      const targetUnitsFor = targetUnitsResolver(vehicles);
-      try {
-        const format = findImportFormat(mapping.source);
-        const result: NativeCsvResult = format
-          ? format.toNativeCsv(csv, { mapping, targetUnitsFor, timeZone, scale })
-          : applyMapping(csv, mapping, targetUnitsFor, timeZone);
-        importCsv = result.csv;
-        unmappedCategories = result.unmappedCategories;
-        rowErrors = result.rowErrors;
-        notices = result.notices ?? [];
-        wallClockRows = result.wallClockRows;
-      } catch (err) {
-        if (err instanceof CsvMappingError) {
-          throw new ValidationError(err.message);
-        }
-        throw err;
-      }
-    }
+    const targetUnitsFor = targetUnitsResolver(vehicles);
+    const mapped = mapping
+      ? toNativeImportCsv(csv, { mapping, targetUnitsFor, timeZone, scale })
+      : undefined;
+    const importCsv = mapped?.csv ?? csv;
+    const unmappedCategories = mapped?.unmappedCategories ?? [];
+    const rowErrors = mapped?.rowErrors ?? new Map<number, string>();
+    const notices = mapped?.notices ?? [];
+    const reimportWarning = mapped?.reimportWarning;
+    const wallClockRows = mapped?.wallClockRows;
 
     let plan: ReturnType<typeof buildImportPlan>;
     try {
@@ -940,6 +920,7 @@ routes.post(
           imported: 0,
           unmappedCategories,
           notices,
+          ...(reimportWarning && { reimportWarning }),
           ...summarizeImportPlan(plan, accountCurrency),
         },
       });
@@ -966,6 +947,7 @@ routes.post(
         duplicates,
         unmappedCategories,
         notices,
+        ...(reimportWarning && { reimportWarning }),
         ...summarizeImportPlan(plan, accountCurrency),
       },
     });

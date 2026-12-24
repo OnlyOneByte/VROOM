@@ -4,6 +4,8 @@ import { positionalPlaceholders, type SqlParam } from './test-sql';
 export const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const POOL_SIZE = 4;
 const LINE_UP_MS = 300;
+const BLOCKED_WITHIN_MS = 10_000;
+const POLL_MS = 10;
 
 type Request = (method: string, path: string, body?: unknown) => Promise<Response>;
 
@@ -15,14 +17,19 @@ export interface ServerApp {
     table: string,
     ids: string | readonly string[],
     runs: readonly (() => Promise<T>)[],
-    staggerMs?: number
+    staggerMs?: number,
+    blocked?: number
   ): Promise<T[]>;
   whileHolding<T>(
     statement: string,
     params: readonly SqlParam[],
     runs: readonly (() => Promise<T>)[],
-    staggerMs?: number
+    staggerMs?: number,
+    blocked?: number
   ): Promise<T[]>;
+  lockWaiters(): Promise<number>;
+  untilBlocked(count: number, met?: () => boolean): Promise<void>;
+  meetingPoint(parties: number): () => Promise<void>;
   close(): Promise<void>;
 }
 
@@ -33,16 +40,6 @@ function databaseUrl(base: string, name: string): string {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-export function meetingPoint(parties: number, waitMs = LINE_UP_MS): () => Promise<void> {
-  let arrived = 0;
-  const all = Promise.withResolvers<void>();
-  return () => {
-    arrived++;
-    if (arrived === parties) all.resolve();
-    return Promise.race([all.promise, sleep(waitMs).then(() => undefined)]);
-  };
-}
 
 export async function openServerApp(): Promise<ServerApp> {
   const base = SERVER_URL ?? '';
@@ -90,35 +87,75 @@ export async function openServerApp(): Promise<ServerApp> {
       });
   }
 
+  async function lockWaiters(): Promise<number> {
+    const [row] = await query<{ n: number }>(
+      "select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'"
+    );
+    return row?.n ?? 0;
+  }
+
+  async function untilBlocked(count: number, met = () => false): Promise<void> {
+    const deadline = performance.now() + BLOCKED_WITHIN_MS;
+    while (!met() && (await lockWaiters()) < count) {
+      if (performance.now() > deadline) {
+        throw new Error(
+          `Expected ${count} database calls waiting on a lock; the race never formed`
+        );
+      }
+      await sleep(POLL_MS);
+    }
+  }
+
+  function meetingPoint(parties: number): () => Promise<void> {
+    let arrived = 0;
+    return async () => {
+      arrived++;
+      const missing = parties - arrived;
+      if (missing > 0) await untilBlocked(missing, () => arrived === parties);
+    };
+  }
+
   function raceOn<T>(
     table: string,
     ids: string | readonly string[],
     runs: readonly (() => Promise<T>)[],
-    staggerMs = 0
+    staggerMs = 0,
+    blocked = 1
   ) {
     const held = [ids].flat();
     const slots = held.map((_, i) => `$${i + 1}`).join(', ');
     const lock = `select 1 from "${table}" where id in (${slots}) for update`;
-    return whileHolding(lock, held, runs, staggerMs);
+    return whileHolding(lock, held, runs, staggerMs, blocked);
   }
 
   async function whileHolding<T>(
     statement: string,
     params: readonly SqlParam[],
     runs: readonly (() => Promise<T>)[],
-    staggerMs = 0
+    staggerMs = 0,
+    blocked = 1
   ) {
     const holder = await side.reserve();
     await holder.unsafe('BEGIN');
     await holder.unsafe(positionalPlaceholders(statement), [...params]);
     const results: Promise<T>[] = [];
-    for (const run of runs) {
-      results.push(run());
-      if (staggerMs > 0) await sleep(staggerMs);
+    const commit = async () => {
+      await holder.unsafe('COMMIT');
+      holder.release();
+    };
+    try {
+      for (const run of runs) {
+        results.push(run());
+        if (staggerMs > 0) await sleep(staggerMs);
+      }
+      await untilBlocked(blocked);
+      await sleep(LINE_UP_MS);
+    } catch (error) {
+      await commit();
+      await Promise.allSettled(results);
+      throw error;
     }
-    await sleep(LINE_UP_MS);
-    await holder.unsafe('COMMIT');
-    holder.release();
+    await commit();
     return Promise.all(results);
   }
 
@@ -128,6 +165,9 @@ export async function openServerApp(): Promise<ServerApp> {
     signIn,
     raceOn,
     whileHolding,
+    lockWaiters,
+    untilBlocked,
+    meetingPoint,
     async close() {
       await side.close();
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);

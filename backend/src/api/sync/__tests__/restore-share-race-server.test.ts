@@ -98,7 +98,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             [() => status(owner('DELETE', `/api/v1/shares/${id}`)), restoring(zip, mode)],
             150
           );
-          expect(outcomes[0]).toBe('200');
+          expect(outcomes).toEqual(['200', 'restored']);
           expect(await deadlocks()).toBe(before);
         },
         TIMEOUT_MS
@@ -128,9 +128,29 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           'insert into odometer_entries (id, vehicle_id, user_id, odometer, recorded_at) values (?, ?, ?, 1000, 1704110400)',
           [reading, vehicleId, OWNER]
         );
+        const categories = { enabled: true, folderPath: '/VROOM' };
         await server.query(
-          'update user_preferences set backup_config = ?::jsonb where user_id = ?',
-          [JSON.stringify({ providers: { [provider]: { enabled: true } } }), OWNER]
+          'update user_preferences set backup_config = ?::jsonb, storage_config = ?::jsonb where user_id = ?',
+          [
+            JSON.stringify({ providers: { [provider]: { enabled: true } } }),
+            JSON.stringify({
+              defaults: {
+                vehicle_photos: provider,
+                expense_receipts: provider,
+                insurance_docs: provider,
+                odometer_readings: provider,
+              },
+              providerCategories: {
+                [provider]: {
+                  vehicle_photos: categories,
+                  expense_receipts: categories,
+                  insurance_docs: categories,
+                  odometer_readings: categories,
+                },
+              },
+            }),
+            OWNER,
+          ]
         );
         const zip = await backupService.exportAsZip(OWNER);
         const before = await deadlocks();
@@ -141,10 +161,17 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             () => status(owner('DELETE', `/api/v1/providers/${provider}?force=true`)),
             restoring(zip, 'replace'),
           ],
-          150
+          150,
+          2
         );
-        expect(outcomes[0]).toBe('204');
+        expect(outcomes).toEqual(['204', 'restored']);
         expect(await deadlocks()).toBe(before);
+        const [prefs] = await server.query<{ storage: string | null; backup: string | null }>(
+          'select storage_config::text as storage, backup_config::text as backup from user_preferences where user_id = ?',
+          [OWNER]
+        );
+        expect(prefs?.storage ?? '').not.toContain(provider);
+        expect(prefs?.backup ?? '').not.toContain(provider);
       },
       TIMEOUT_MS
     );

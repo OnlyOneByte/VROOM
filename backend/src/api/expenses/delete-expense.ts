@@ -2,7 +2,7 @@ import { and, eq, type SQL, sql } from 'drizzle-orm';
 import { aliasedColumns, decodeAliased, rawAll } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { carChangedHands, ownsCar } from '../../db/row-locks';
+import { carChangedHands, lockTargets, ownsCar, writeUnderLocks } from '../../db/row-locks';
 import {
   expenses,
   type PhotoRef,
@@ -80,8 +80,9 @@ async function refusedDelete(db: AppHandle, target: ExpenseDelete): Promise<Erro
 }
 
 async function deleteInOneStatement(db: AppDb, target: ExpenseDelete): Promise<RemovedPhotos> {
-  const rows = await rawAll<Record<string, unknown>>(
+  const rows = await writeUnderLocks<Record<string, unknown>>(
     db,
+    lockTargets('update', [sql`select 1 from ${expenses} where ${eq(expenses.id, target.id)}`]),
     sql`with gone as (delete from ${expenses} where ${expenseRow(target)} returning ${expenses.id} as expense_id),
     gone_photos as (delete from ${photos} where ${eq(photos.entityType, 'expense')} and ${photos.entityId} in (select expense_id from gone) returning ${photos.id} as photo_id),
     refs as (${refsWithProviders(sql`select photo_id from gone_photos`, ownerOf(target))})

@@ -1,10 +1,10 @@
-import { and, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
+import { and, eq, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { ConflictError } from '../errors';
 import { rawAll, writerLock } from './dialect';
 import { dbCapabilities } from './dialect/active';
 import type { AppHandle } from './handle';
 import { inAsyncTransaction } from './handle';
-import { userPreferences, vehicles } from './schema';
+import { expenses, userPreferences, vehicles } from './schema';
 
 export type LockStrength = 'update' | 'no key update' | 'share' | 'key share';
 
@@ -135,16 +135,62 @@ export async function lockPreferencesRow(
   if ((await rawAll(db, row)).length === 0) await rawAll(db, row);
 }
 
-export async function holdAccountForRestore(
+const accountCurrencyKey = (userId: string) => `account-currency:${userId}`;
+
+export async function holdAccountCurrency(
   db: AppHandle,
   userId: string
 ): Promise<string | undefined> {
+  await lockKey(db, accountCurrencyKey(userId));
   const [row] = await rawAll<{ currency: string }>(
     db,
     sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`
   );
+  return row?.currency;
+}
+
+export async function holdAccountForRestore(
+  db: AppHandle,
+  userId: string
+): Promise<string | undefined> {
+  const currency = await holdAccountCurrency(db, userId);
   await lockRows(db, 'update', [
     sql`select 1 from ${vehicles} where ${vehicles.userId} = ${userId} order by ${vehicles.id}`,
   ]);
-  return row?.currency;
+  return currency;
+}
+
+export async function lockSplitGroup(
+  db: AppHandle,
+  groupId: string,
+  userId: string,
+  addedCars: readonly string[] = []
+): Promise<void> {
+  if (!dbCapabilities().rowLocks) return;
+  await lockKey(db, `split-group:${userId}:${groupId}`);
+  const group = and(eq(expenses.groupId, groupId), eq(expenses.userId, userId));
+  const current = await rawAll<{ vehicleId: string }>(
+    db,
+    sql`select ${expenses.vehicleId} as "vehicleId" from ${expenses} where ${group}`
+  );
+  const cars = [...new Set([...current.map((leg) => leg.vehicleId), ...addedCars])].sort();
+  await lockAll(db, [
+    ...lockTargets('key share', [
+      sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`,
+    ]),
+    ...lockTargets(
+      'share',
+      cars.map((car) => sql`${vehicleRow(car)} and ${eq(vehicles.userId, userId)}`)
+    ),
+    ...lockTargets('update', [sql`select 1 from ${expenses} where ${group}`]),
+  ]);
+}
+
+export function lockOverridesOf(
+  db: AppHandle,
+  userId: string,
+  scope: 'server' | 'vehicle',
+  scopeId: string | null | undefined
+): Promise<boolean> {
+  return lockKey(db, `overrides:${userId}:${scope}:${scope === 'server' ? '' : (scopeId ?? '')}`);
 }

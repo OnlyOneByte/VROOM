@@ -49,6 +49,19 @@ export async function addStorageDefaults(created: UserProvider): Promise<void> {
   await repos().preferences.update(created.userId, { storageConfig });
 }
 
+export function saveStorageConfig(
+  userId: string,
+  merge: (current: StorageConfig | null) => StorageConfig,
+  validate: (merged: StorageConfig) => Promise<void>
+): Promise<void> {
+  return appContext().asyncDb.transaction(async () => {
+    const prefs = await heldPreferences(userId);
+    const merged = merge(prefs.storageConfig ?? null);
+    await validate(merged);
+    await repos().preferences.update(userId, { storageConfig: merged });
+  });
+}
+
 export function cleanupStorageConfig(userId: string, providerId: string): Promise<void> {
   return appContext().asyncDb.transaction(() => dropStorageProvider(userId, providerId));
 }

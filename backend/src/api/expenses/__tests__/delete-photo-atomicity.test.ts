@@ -283,8 +283,10 @@ describe('DELETE /expenses/:id with stored photos', () => {
     expect(trace.sql.filter(accountCount)).toEqual([]);
     expect(trace.detachedSql.filter(accountCount)).toHaveLength(1);
     expect(trace.roundTrips).toBeLessThanOrEqual(2);
-    const [session, write] = trace.sql;
+    const [session, ...pipelined] = trace.sql;
     expect(session).toContain('as s0');
-    expect(write).toStartWith('with gone as (delete from "expenses"');
+    expect(pipelined[0]).toBe('BEGIN');
+    expect(pipelined[1]).toContain('from "expenses" where "expenses"."id" = $1 for update');
+    expect(pipelined[2]).toStartWith('with gone as (delete from "expenses"');
   });
 });

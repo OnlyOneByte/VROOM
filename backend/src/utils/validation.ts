@@ -73,7 +73,7 @@ export const dateInput = z
   })
   .pipe(z.coerce.date({ error: INVALID_DATE_MESSAGE }))
   .refine((date) => isDateInputYear(date.getUTCFullYear()), {
-    message: DATE_OUT_OF_RANGE_MESSAGE,
+    error: DATE_OUT_OF_RANGE_MESSAGE,
   });
 
 export const WHOLE_DISTANCE_MESSAGE = 'Enter whole kilometres or miles';

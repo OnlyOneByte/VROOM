@@ -9,6 +9,7 @@ import {
 } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb } from '../../db/handle';
+import { lockTargets, vehicleRow, writeUnderLocks } from '../../db/row-locks';
 import type {
   NewVehicle,
   PhotoRef,
@@ -33,6 +34,7 @@ import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { nextUpdatedAt } from '../expenses/updated-at';
+import { pruneSplitConfigsForDeletedVehicle } from '../reminders/prune-split-configs';
 import {
   absoluteTotalAfterPrune,
   pruneVehicleFromSplitConfig,
@@ -65,8 +67,9 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
       union all select ${photos.id} from ${photos} where ${and(eq(photos.entityType, 'odometer_entry'), sql`${photos.entityId} in (select ${odometerEntries.id} from ${odometerEntries} where ${eq(odometerEntries.vehicleId, vehicleId)})`)}`;
     const groups = sql`select distinct ${expenses.groupId} from ${expenses} where ${and(eq(expenses.vehicleId, vehicleId), eq(expenses.userId, userId), isNotNull(expenses.groupId))}`;
     const otherCars = sql`select 1 from ${reminderVehicles} where ${reminderVehicles.reminderId} = ${reminders.id} and ${reminderVehicles.vehicleId} <> ${vehicleId}`;
-    const rows = await rawAll<Record<string, unknown>>(
+    const rows = await writeUnderLocks<Record<string, unknown>>(
       this.db,
+      lockTargets('update', [vehicleRow(vehicleId)]),
       sql`with doomed as (${doomed}), gone_vehicle as (delete from ${vehicles} where ${eq(vehicles.id, vehicleId)} returning 1),
       gone_photos as (delete from ${photos} where ${photos.id} in (select id from doomed) and exists (select 1 from ${vehicles} where ${eq(vehicles.id, vehicleId)}) returning 1),
       info as (select (select count(*) from gone_vehicle) as deleted,
@@ -129,11 +132,13 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
     }
     const orphans = new Set(deleted.orphanReminderIds);
     const pruned = new Set<string>();
+    const prunes: string[] = [];
     for (const { id, config } of deleted.splitReminders) {
       const next = pruneVehicleFromSplitConfig(config, vehicleId);
       if (next === config) continue;
       const absoluteTotal = absoluteTotalAfterPrune(config, vehicleId);
       pruned.add(id);
+      prunes.push(`w${writes.length}`);
       writes.push(
         this.db
           .update(reminders)
@@ -143,7 +148,13 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
             ...(orphans.has(id) && { isActive: false }),
             updatedAt: now,
           })
-          .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
+          .where(
+            and(
+              eq(reminders.id, id),
+              eq(reminders.userId, userId),
+              eq(reminders.expenseSplitConfig, config)
+            )
+          )
           .getSQL()
       );
     }
@@ -161,7 +172,14 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
     const ctes = writes.map(
       (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`
     );
-    await rawAll(this.db, sql`with ${sql.join(ctes, sql`, `)} select 1`);
+    const missed = prunes.map((name) => sql`(select count(*) from ${sql.identifier(name)}) = 0`);
+    const [row] = await rawAll<{ missed: unknown }>(
+      this.db,
+      sql`with ${sql.join(ctes, sql`, `)} select ${missed.length > 0 ? sql.join(missed, sql` or `) : sql`false`} as missed`
+    );
+    if (row?.missed === true || row?.missed === 1) {
+      await pruneSplitConfigsForDeletedVehicle(this.db, userId, vehicleId);
+    }
   }
 
   async archiveIfCurrency(

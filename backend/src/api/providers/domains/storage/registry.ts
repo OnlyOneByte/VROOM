@@ -101,7 +101,7 @@ function buildS3Provider(
 }
 
 const S3_CONFIG_MESSAGE = 'S3 config must include endpoint, bucket, and region';
-const requiredS3Text = z.string({ message: S3_CONFIG_MESSAGE }).min(1, S3_CONFIG_MESSAGE);
+const requiredS3Text = z.string({ error: S3_CONFIG_MESSAGE }).min(1, S3_CONFIG_MESSAGE);
 
 const storageRoots = {
   providerRootPath: storagePathSchema.optional(),
@@ -125,9 +125,7 @@ const s3ConfigSchema = z
   });
 
 const WEBDAV_CONFIG_MESSAGE = 'WebDAV config must include url and username';
-const requiredWebDavText = z
-  .string({ message: WEBDAV_CONFIG_MESSAGE })
-  .min(1, WEBDAV_CONFIG_MESSAGE);
+const requiredWebDavText = z.string({ error: WEBDAV_CONFIG_MESSAGE }).min(1, WEBDAV_CONFIG_MESSAGE);
 
 const webDavConfigSchema = z
   .strictObject({ ...storageRoots, url: requiredWebDavText, username: requiredWebDavText })
@@ -574,13 +572,3 @@ export function getStorageProviderRegistry(): StorageProviderRegistry {
   }
   return _registryInstance;
 }
-
-// Keep this lazy: getDb() must not run at import time.
-export const storageProviderRegistry: StorageProviderRegistry = new Proxy(
-  {} as StorageProviderRegistry,
-  {
-    get(_target, prop, receiver) {
-      return Reflect.get(getStorageProviderRegistry(), prop, receiver);
-    },
-  }
-);

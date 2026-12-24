@@ -1,20 +1,18 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray, notExists, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { countNum } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
-import { lockPreferencesRow } from '../../db/row-locks';
-import { photoRefs, photos, type UserProvider, userProviders } from '../../db/schema';
+import { lockPreferencesRow, lockRows } from '../../db/row-locks';
+import { type UserProvider, userProviders } from '../../db/schema';
 import { AppError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import type { PhotoCategory, StorageConfig } from '../../types';
 import { PHOTO_CATEGORIES } from '../../types';
 import { encrypt } from '../../utils/encryption';
-import { logger } from '../../utils/logger';
 import { privateEndpointPolicyFor } from '../../utils/outbound-url';
 import { consumePending, getPendingEmail } from '../../utils/pending-credentials';
 import { commonSchemas, zValidator } from '../../utils/validation';
@@ -128,7 +126,7 @@ function creatableProviderTypes(domain: string): string[] {
 
 const createProviderSchema = z.object({
   domain: z.enum(PROVIDER_DOMAINS, {
-    message: `Domain must be one of: ${PROVIDER_DOMAINS.join(', ')}`,
+    error: `Domain must be one of: ${PROVIDER_DOMAINS.join(', ')}`,
   }),
   providerType: z.string().min(1, 'Provider type is required'),
   displayName: z
@@ -137,7 +135,7 @@ const createProviderSchema = z.object({
     .max(100, 'Display name must be 100 characters or less'),
   credentials: z.record(z.string(), z.unknown()),
   config: z.record(z.string(), z.unknown()).optional(),
-  nonce: z.string().uuid().optional(),
+  nonce: z.uuid().optional(),
 });
 
 const updateProviderSchema = z.object({
@@ -416,25 +414,16 @@ routes.delete(
       throw new ValidationError('Auth providers cannot be modified through this endpoint');
     }
 
-    if (existing.domain === 'storage') {
-      await assertNoPhotosOnlyHere(id, force);
-      await cleanupStorageConfig(user.id, id);
-
-      try {
-        await repos().photoRefs.deleteByProvider(id);
-      } catch (err) {
-        logger.warn('Failed to delete photo refs during provider cleanup', {
-          providerId: id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-
+    const owned = and(eq(userProviders.id, id), eq(userProviders.userId, user.id));
     await db.transaction(async () => {
       await lockPreferencesRow(db, user.id, 'no key update');
-      await db
-        .delete(userProviders)
-        .where(and(eq(userProviders.id, id), eq(userProviders.userId, user.id)));
+      if (existing.domain === 'storage') {
+        await lockRows(db, 'update', [sql`select 1 from ${userProviders} where ${owned}`]);
+        await assertNoPhotosOnlyHere(id, force);
+        await cleanupStorageConfig(user.id, id);
+        await repos().photoRefs.deleteByProvider(id);
+      }
+      await db.delete(userProviders).where(owned);
       if (existing.domain === 'storage') await cleanupBackupConfig(user.id, id);
     });
     await cleanupProviderDefaults(user.id, id);
@@ -497,39 +486,10 @@ routes.post(
       return c.json({ success: true, data: { created: 0 } });
     }
 
-    let created = 0;
-    await asyncDb.transaction(async (tx) => {
-      for (const [category, setting] of Object.entries(providerCategories)) {
-        if (!setting?.enabled || !isPhotoCategory(category)) continue;
-        const entityTypes = CATEGORY_TO_ENTITY_TYPES[category];
-
-        for (const entityType of entityTypes) {
-          const notExistsClause = notExists(
-            tx
-              .select({ one: sql`1` })
-              .from(photoRefs)
-              .where(and(eq(photoRefs.photoId, photos.id), eq(photoRefs.providerId, id)))
-          );
-
-          const missingPhotos = await tx
-            .select({ id: photos.id })
-            .from(photos)
-            .where(
-              and(eq(photos.entityType, entityType), eq(photos.userId, user.id), notExistsClause)
-            );
-
-          for (const photo of missingPhotos) {
-            await tx.insert(photoRefs).values({
-              photoId: photo.id,
-              providerId: id,
-              storageRef: '',
-              status: 'pending',
-            });
-            created++;
-          }
-        }
-      }
-    });
+    const entityTypes = Object.entries(providerCategories).flatMap(([category, setting]) =>
+      setting?.enabled && isPhotoCategory(category) ? CATEGORY_TO_ENTITY_TYPES[category] : []
+    );
+    const created = await repos().photoRefs.queueMissingForProvider(user.id, id, entityTypes);
 
     return c.json({ success: true, data: { created } });
   }
@@ -551,26 +511,13 @@ routes.get(
       PHOTO_CATEGORIES.map((category) => [category, { total: 0, synced: 0, failed: 0 }])
     ) as Record<PhotoCategory, { total: number; synced: number; failed: number }>;
 
-    const photoTotals = await db
-      .select({ entityType: photos.entityType, count: countNum() })
-      .from(photos)
-      .where(eq(photos.userId, user.id))
-      .groupBy(photos.entityType);
+    const photoTotals = await repos().photos.countByEntityType(user.id);
     for (const row of photoTotals) {
       const category = ENTITY_TO_CATEGORY[row.entityType];
       if (category) result[category].total += row.count;
     }
 
-    const refCounts = await db
-      .select({
-        entityType: photos.entityType,
-        status: photoRefs.status,
-        count: countNum(),
-      })
-      .from(photoRefs)
-      .innerJoin(photos, eq(photoRefs.photoId, photos.id))
-      .where(and(eq(photoRefs.providerId, id), inArray(photoRefs.status, ['active', 'failed'])))
-      .groupBy(photos.entityType, photoRefs.status);
+    const refCounts = await repos().photoRefs.statusCountsForProvider(id);
     for (const row of refCounts) {
       const category = ENTITY_TO_CATEGORY[row.entityType];
       if (!category) continue;

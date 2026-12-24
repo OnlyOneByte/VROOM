@@ -1,16 +1,11 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
-import { lockAll, lockTargets } from '../../db/row-locks';
-import {
-  permissionOverrides,
-  users,
-  type VehicleShare,
-  vehicleShares,
-  vehicles,
-} from '../../db/schema';
+import { lockAll, lockOverridesOf, lockTargets } from '../../db/row-locks';
+import { users, type VehicleShare, vehicleShares, vehicles } from '../../db/schema';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../errors';
 import { FINANCIAL_READS, refuseOverManager, setShownFinancials } from '../../permissions/grants';
+import * as roleRepo from '../roles/repository';
 import { isActiveShareStatus } from './repository';
 
 interface FinancialsChange {
@@ -64,21 +59,15 @@ export async function setMemberFinancials(tx: AppHandle, change: FinancialsChang
   const { share, show, actorId, ownerId } = change;
   if (!share.sharedWithId) throw new ConflictError('This share is no longer active');
   const member = { vehicleId: share.vehicleId, userId: share.sharedWithId };
+  await lockOverridesOf(tx, member.userId, 'vehicle', member.vehicleId);
   const guard = { ...member, ownerId, actorId, targetId: share.sharedWithId };
   await refuseOverManager(tx, guard, show ? [...FINANCIAL_READS] : []);
-  const setByOwner = await tx
-    .select({ id: permissionOverrides.id })
-    .from(permissionOverrides)
-    .where(
-      and(
-        eq(permissionOverrides.userId, member.userId),
-        eq(permissionOverrides.scope, 'vehicle'),
-        eq(permissionOverrides.scopeId, member.vehicleId),
-        inArray(permissionOverrides.permission, [...FINANCIAL_READS]),
-        eq(permissionOverrides.setBy, ownerId ?? '')
-      )
-    )
-    .then(firstRow);
+  const setByOwner = await roleRepo.hasVehicleOverridesSetBy(
+    tx,
+    member,
+    ownerId ?? '',
+    FINANCIAL_READS
+  );
   if (setByOwner && actorId !== ownerId) throw new ForbiddenError(OWNER_SET);
   await setShownFinancials(tx, { ...member, setBy: actorId }, show);
 }

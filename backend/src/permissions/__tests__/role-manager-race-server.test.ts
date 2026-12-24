@@ -3,12 +3,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { roleAssignments } from '../../db/schema';
-import {
-  meetingPoint,
-  openServerApp,
-  SERVER_URL,
-  type ServerApp,
-} from '../../test-helpers/postgres-server-app';
+import { openServerApp, SERVER_URL, type ServerApp } from '../../test-helpers/postgres-server-app';
 import { keepingARoleManager } from '../role-managers';
 
 const TIMEOUT_MS = 30_000;
@@ -29,7 +24,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     test(
       'two removals of each other at once leave someone who can manage roles',
       async () => {
-        const meet = meetingPoint(2);
+        const meet = server.meetingPoint(2);
         const removeServerRoles = (userId: string) =>
           keepingARoleManager(appContext().asyncDb, async (tx) => {
             await meet();

@@ -310,5 +310,107 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    const orphanPremiums = () =>
+      server.query(
+        "select id from expenses where user_id = 'term-owner' and source_type = 'insurance_term' and source_id not in (select id from insurance_terms)"
+      );
+
+    test(
+      'two terms for different cars on a policy one short of the term cap: one is added, the other refused',
+      async () => {
+        const policyId = await policy(await car());
+        await server.query(
+          "insert into insurance_terms (id, policy_id, start_date, end_date) select 'filler-' || g || '-' || ?, ?, g * 1000, g * 1000 + 500 from generate_series(1, 48) g",
+          [policyId, policyId]
+        );
+        const [left, right] = [await car(), await car()];
+        const statuses = await server.raceOn(
+          'insurance_policies',
+          policyId,
+          [() => addTerm(policyId, left), () => addTerm(policyId, right)],
+          0,
+          2
+        );
+        expect([...statuses].sort()).toEqual([201, 400]);
+        const terms = await server.query('select 1 from insurance_terms where policy_id = ?', [
+          policyId,
+        ]);
+        expect(terms).toHaveLength(50);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a policy delete that waits on an added term also removes the premium of that term',
+      async () => {
+        const policyId = await policy(await car());
+        const added = await car();
+        const outcomes = await server.whileHolding(
+          'select 1 from insurance_policies where id = ? for no key update',
+          [policyId],
+          [
+            () =>
+              owner('POST', `/api/v1/insurance/${policyId}/terms`, {
+                startDate: '2025-01-01T00:00:00.000Z',
+                endDate: '2026-01-01T00:00:00.000Z',
+                totalCost: 600,
+                vehicleCoverage: { vehicleIds: [added] },
+              }).then((r) => r.status),
+            () => owner('DELETE', `/api/v1/insurance/${policyId}`).then((r) => r.status),
+          ],
+          150,
+          2
+        );
+        expect(outcomes).toEqual([201, 200]);
+        expect(await orphanPremiums()).toEqual([]);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a coverage edit that waits on a price edit rebuilds the premium from the saved price',
+      async () => {
+        const [first, second] = [await car(), await car()];
+        const created = await owner('POST', '/api/v1/insurance', {
+          company: 'Premium Mutual',
+          terms: [
+            {
+              startDate: '2024-01-01T00:00:00.000Z',
+              endDate: '2025-01-01T00:00:00.000Z',
+              totalCost: 100,
+              vehicleCoverage: { vehicleIds: [first] },
+            },
+          ],
+        });
+        expect(created.status).toBe(201);
+        const body = (await created.json()) as {
+          data: { id: string; terms: { id: string }[] };
+        };
+        const policyId = body.data.id;
+        const termId = body.data.terms[0]?.id ?? '';
+        const path = `/api/v1/insurance/${policyId}/terms/${termId}`;
+        const statuses = await server.whileHolding(
+          'select 1 from insurance_policies where id = ? for no key update',
+          [policyId],
+          [
+            () => owner('PUT', path, { totalCost: 200 }).then((r) => r.status),
+            () =>
+              owner('PUT', path, { vehicleCoverage: { vehicleIds: [first, second] } }).then(
+                (r) => r.status
+              ),
+          ],
+          150,
+          2
+        );
+        expect(statuses).toEqual([200, 200]);
+        const [premium] = await server.query<{ total: number }>(
+          "select coalesce(sum(expense_amount), 0)::int as total from expenses where source_type = 'insurance_term' and source_id = ?",
+          [termId]
+        );
+        expect(premium?.total).toBe(20_000);
+      },
+      TIMEOUT_MS
+    );
   }
 );

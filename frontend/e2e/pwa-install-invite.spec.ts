@@ -129,7 +129,7 @@ test.describe('Install invite in a browser that can install', () => {
 			route =>
 				fulfillData(route, {
 					user: E2E_USER,
-					session: { id: 'e2e-session', expiresAt: '2099-01-01T00:00:00.000Z' },
+					session: { expiresAt: '2099-01-01T00:00:00.000Z' },
 					setupPending: true
 				})
 		);

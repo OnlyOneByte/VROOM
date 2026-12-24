@@ -22,6 +22,7 @@
 		calculatePayoffDate,
 		loanTimeline,
 		paymentEntriesFromSchedule,
+		projectedPayoffDate,
 		resolveCurrentOdometer
 	} from '#lib/utils/financing-calculations.ts';
 	import type { Expense, Vehicle, VehicleStats, DerivedPaymentEntry } from '#lib/types/index.ts';
@@ -94,6 +95,14 @@
 		}
 	});
 
+	let loanPayoffDate = $derived.by(() => {
+		const financing = vehicle?.financing;
+		if (!financing?.isActive) return null;
+		return (
+			timeline?.payoffDate ?? projectedPayoffDate(financing, nextPayment, vehicle.ownerCurrency)
+		);
+	});
+
 	let hasNextPayment = $derived((vehicle?.financing?.paymentAmount ?? 0) > 0);
 	let hasSchedule = $derived(
 		(vehicle?.financing?.apr ?? 0) > 0 && (timeline?.rows.length ?? 0) > 0
@@ -162,7 +171,7 @@
 				{payments}
 				{paymentsLoaded}
 				paymentsLoading={isLoadingPayments || !hasAttemptedPaymentLoad}
-				payoffDate={estimatedPayoffDate}
+				payoffDate={loanPayoffDate}
 				{timeline}
 			/>
 		{/if}

@@ -16,8 +16,8 @@ describe('userPreferences RMW inventory', () => {
 
   test('storage config updates read the preferences only after locking them', async () => {
     const src = await Bun.file(`${import.meta.dir}/../../providers/storage-config.ts`).text();
-    expect(await countRmwUpdates('api/providers/storage-config.ts')).toBe(2);
-    expect(src.match(/heldPreferences\(/g)?.length).toBe(3);
+    expect(await countRmwUpdates('api/providers/storage-config.ts')).toBe(3);
+    expect(src.match(/heldPreferences\(/g)?.length).toBe(4);
     expect(src).not.toMatch(/preferences\.getOrCreate\([^)]*\);\n\s*if \(!prefs/);
   });
 

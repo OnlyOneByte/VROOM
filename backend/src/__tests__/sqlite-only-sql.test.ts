@@ -36,12 +36,11 @@ const PATTERNS: Record<string, RegExp> = {
 };
 
 const BASELINE: Record<string, number> = {
-  'api/providers/routes.ts · sql`0`/sql`1` predicate': 1,
   'api/sync/backup.ts · json_agg': 1,
   'db/async-sqlite.ts · builder .all()/.get()/.run()': 1,
   'db/connection.ts · builder .all()/.get()/.run()': 2,
   'db/connection.ts · PRAGMA': 7,
-  'db/postgres-move-smoke.ts · builder .all()/.get()/.run()': 1,
+  'db/sqlite-file-session.ts · builder .all()/.get()/.run()': 1,
   'utils/chunk.ts · SQLITE_': 5,
 };
 

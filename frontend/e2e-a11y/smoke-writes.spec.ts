@@ -1,4 +1,6 @@
 import type { Page, Route } from '@playwright/test';
+import { SYNC_STATUS, createdVehicleReply, dataEnvelope } from '../e2e/support/mock-api';
+import { CONTRACTS, missingKeys, shapeMismatches } from './contracts';
 import { expect, test } from './writable-account';
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -33,6 +35,39 @@ async function pickDate(page: Page, label: string, typed: string) {
 	await popup.getByLabel('Type a date').press('Enter');
 	await expect(popup).toBeHidden();
 }
+
+const asSent = (reply: object): Record<string, unknown> => JSON.parse(JSON.stringify(reply));
+
+const fieldsTheMockLeavesOut = (mocked: object, real: object) => {
+	const sent = asSent(mocked);
+	return Object.keys(real).filter(key => !(key in sent));
+};
+
+test.describe("The mock's signed-in replies have the real backend's shape", () => {
+	test("/sync/status carries every field the server always sends, and the mock's match", async ({
+		account
+	}) => {
+		const status = await account.server.syncStatus();
+		expect([
+			...missingKeys("the backend's GET /sync/status", CONTRACTS.syncStatus, dataEnvelope(status)),
+			...shapeMismatches('GET /sync/status', SYNC_STATUS, status)
+		]).toEqual([]);
+		expect(fieldsTheMockLeavesOut(SYNC_STATUS, status)).toEqual([]);
+	});
+
+	test("the mock's vehicle POST reply keeps every field the backend's reply carries", async ({
+		account
+	}) => {
+		const nickname = `Smoke reply ${account.tag}`;
+		const civic = { make: 'Honda', model: 'Civic EX', year: 2019, catalogModelId: 'honda-civic' };
+		const created = await account.server.createVehicle(nickname, civic);
+		const mocked = createdVehicleReply({ ...civic, nickname });
+		expect(created.catalogModelId).toBe('honda-civic');
+		expect(mocked.catalogModelId).toBe('honda-civic');
+		expect(shapeMismatches('POST /vehicles', asSent(mocked), created)).toEqual([]);
+		expect(fieldsTheMockLeavesOut(mocked, created)).toEqual([]);
+	});
+});
 
 test.describe('Real-backend smoke: writes that must persist', () => {
 	test.use({ serviceWorkers: 'block', locale: 'en-US' });

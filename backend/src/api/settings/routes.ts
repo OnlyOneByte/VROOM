@@ -32,6 +32,7 @@ import {
 import { communityStatsMode } from '../admin/server-features';
 import { LOCAL_OCR_PROVIDER_ID, localOcrEnabled } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
+import { saveStorageConfig } from '../providers/storage-config';
 import { RETENTION_CHOICES } from '../trips/retention';
 import { updatePreferencesWithCurrency } from './repository';
 import {
@@ -291,12 +292,6 @@ routes.put('/', authorize(ownAccount), async (c) => {
     partialUnitPrefs
   );
 
-  let mergedStorageConfig: StorageConfig | undefined;
-  if (storageConfig) {
-    mergedStorageConfig = mergeStorageConfig(existingSettings.storageConfig, storageConfig);
-    await validateStorageConfig(mergedStorageConfig, user.id);
-  }
-
   if (backupConfig) {
     await assertProvidersOwned(Object.keys(backupConfig.providers), user.id);
   }
@@ -312,13 +307,19 @@ routes.put('/', authorize(ownAccount), async (c) => {
       restUpdates.businessMileageRate
     ),
     ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
-    ...(mergedStorageConfig && { storageConfig: mergedStorageConfig }),
     ...(checkinSettings && {
       checkinSettings: mergeCheckinSettings(existingSettings.checkinSettings, checkinSettings),
     }),
     ...consentUpdate(existingSettings, communityStatsOptIn),
     ...locationConsentUpdate(existingSettings, locationEnabled),
   };
+  if (storageConfig) {
+    await saveStorageConfig(
+      user.id,
+      (current) => mergeStorageConfig(current, storageConfig),
+      (merged) => validateStorageConfig(merged, user.id)
+    );
+  }
   const { currencyUnit } = preferenceUpdates;
   let updatedSettings = currencyUnit
     ? await updatePreferencesWithCurrency(appContext().asyncDb, user.id, {

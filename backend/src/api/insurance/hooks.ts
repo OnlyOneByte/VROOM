@@ -15,7 +15,7 @@ export function vehicleIdsForTerm(
   return termVehicleCoverage.filter((tc) => tc.termId === termId).map((tc) => tc.vehicleId);
 }
 
-interface TermExpenseParams {
+export interface TermExpenseParams {
   termId: string;
   vehicleIds: string[];
   totalCost: number;
@@ -45,7 +45,7 @@ export function effectiveTermCost(params: {
   return 0;
 }
 
-function termPremium(params: TermExpenseParams): number {
+export function termPremium(params: TermExpenseParams): number {
   return params.premium ?? effectiveTermCost(params);
 }
 
@@ -153,7 +153,10 @@ function sameTime(a: Date | null | undefined, b: Date | null | undefined): boole
   return (a?.getTime() ?? null) === (b?.getTime() ?? null);
 }
 
-function termExpenseInputsChanged(previous: TermExpenseParams, next: TermExpenseParams): boolean {
+export function termExpenseInputsChanged(
+  previous: TermExpenseParams,
+  next: TermExpenseParams
+): boolean {
   return (
     previous.totalCost !== next.totalCost ||
     (previous.monthlyCost ?? null) !== (next.monthlyCost ?? null) ||

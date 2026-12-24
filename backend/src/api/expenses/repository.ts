@@ -28,20 +28,17 @@ import {
   sumNum,
   writerLock,
 } from '../../db/dialect';
-import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { inAsyncTransaction } from '../../db/handle';
 import {
   carChangedHands,
   ownerCurrency as currencyOfOwner,
-  lockAll,
-  lockTargets,
+  lockSplitGroup,
   ownsCar,
   ownsCars,
-  vehicleRow,
 } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import { expenses, photos, userPreferences, users, vehicles } from '../../db/schema';
+import { expenses, photos, users } from '../../db/schema';
 import { ConflictError, DatabaseError, ExpenseChangedError, NotFoundError } from '../../errors';
 import { zonedCalendar } from '../../utils/analytics-charts';
 import { getPeriodStartDate } from '../../utils/calculations';
@@ -561,31 +558,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     return and(eq(expenses.groupId, groupId), eq(expenses.userId, userId));
   }
 
-  private async lockGroup(
-    tx: AppHandle,
-    groupId: string,
-    userId: string,
-    addedCars: readonly string[] = []
-  ): Promise<void> {
-    if (!dbCapabilities().rowLocks) return;
-    const current = await tx
-      .select({ vehicleId: expenses.vehicleId })
-      .from(expenses)
-      .where(this.groupOwnedBy(groupId, userId));
-    const cars = [...new Set([...current.map((leg) => leg.vehicleId), ...addedCars])].sort();
-    const legs = sql`select 1 from ${expenses} where ${this.groupOwnedBy(groupId, userId)}`;
-    const preferences = sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`;
-    await lockAll(tx, [
-      ...lockTargets('key share', [preferences]),
-      ...lockTargets(
-        'share',
-        cars.map((car) => sql`${vehicleRow(car)} and ${eq(vehicles.userId, userId)}`)
-      ),
-      ...lockTargets('update', [legs]),
-    ]);
-  }
-
-  async findIdsByGroupId(groupId: string, userId: string): Promise<string[]> {
+  async lockedGroupLegIds(groupId: string, userId: string): Promise<string[]> {
+    if (inAsyncTransaction()) await lockSplitGroup(this.db, groupId, userId);
     const rows = await this.db
       .select({ id: expenses.id })
       .from(expenses)
@@ -1123,10 +1097,14 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     return siblings;
   }
 
-  async deleteSplitExpense(groupId: string, userId: string): Promise<void> {
+  async deleteSplitExpense(
+    groupId: string,
+    userId: string,
+    { groupLocked = false }: { groupLocked?: boolean } = {}
+  ): Promise<void> {
     try {
       await this.db.transaction(async (tx) => {
-        await this.lockGroup(tx, groupId, userId);
+        if (!groupLocked) await lockSplitGroup(tx, groupId, userId);
         const siblings = await tx
           .select({ id: expenses.id })
           .from(expenses)
@@ -1156,7 +1134,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<Expense[]> {
     try {
       return await this.db.transaction(async (tx) => {
-        await this.lockGroup(tx, groupId, userId, splitCars(data.splitConfig));
+        await lockSplitGroup(tx, groupId, userId, splitCars(data.splitConfig));
         const owned = ownsCars(splitCars(data.splitConfig), userId);
         const rows = await tx
           .select({ leg: expenses, owned: sql<number>`case when ${owned} then 1 else 0 end` })

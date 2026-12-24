@@ -1,20 +1,12 @@
-import { and, eq, notInArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle, AppTx } from '../../db/handle';
-import { lockRows } from '../../db/row-locks';
-import {
-  type NewVehicleShare,
-  permissionOverrides,
-  roleAssignments,
-  rolePermissions,
-  type VehicleShare,
-  vehicleShares,
-  vehicles,
-} from '../../db/schema';
+import { lockAll, lockOverridesOf, lockTargets } from '../../db/row-locks';
+import { type NewVehicleShare, type VehicleShare, vehicleShares, vehicles } from '../../db/schema';
 import type { ApiResponse } from '../../errors';
 import {
   ConflictError,
@@ -55,6 +47,7 @@ import { commonSchemas, zValidator } from '../../utils/validation';
 import { ARCHIVED_CAR_MESSAGE } from '../../utils/vehicle-access';
 import { isReservedAccount } from '../auth/demo-account';
 import { carShareEnabled, ensureMemberDriver } from '../drivers/repository';
+import * as roleRepo from '../roles/repository';
 import { lockedShare, setInvitationFinancials, setMemberFinancials } from './financials-change';
 import {
   listShareNotifications,
@@ -116,9 +109,13 @@ function transitionShare(
   { check, afterwards }: Transition
 ): Promise<VehicleShare> {
   return appContext().asyncDb.transaction(async (tx) => {
-    const car = sql`select ${vehicleShares.vehicleId} from ${vehicleShares} where ${eq(vehicleShares.id, id)}`;
-    await lockRows(tx, 'key share', [
-      sql`select 1 from ${vehicles} where ${vehicles.id} in (${car})`,
+    const thisShare = eq(vehicleShares.id, id);
+    const car = sql`select ${vehicleShares.vehicleId} from ${vehicleShares} where ${thisShare}`;
+    await lockAll(tx, [
+      ...lockTargets('key share', [
+        sql`select 1 from ${vehicles} where ${vehicles.id} in (${car})`,
+      ]),
+      ...lockTargets('no key update', [sql`select 1 from ${vehicleShares} where ${thisShare}`]),
     ]);
     const before = await tx
       .select()
@@ -190,7 +187,7 @@ function createInvite(values: NewVehicleShare, pushes: PendingPush[]): Promise<V
 
 const inviteSchema = z.object({
   vehicleId: z.string().min(1, 'Vehicle ID is required'),
-  email: z.string().email('A valid invitee email is required'),
+  email: z.string().check(z.email('A valid invitee email is required')),
   level: z.enum(LEVELS),
   showFinancials: z.boolean().optional(),
 });
@@ -278,42 +275,20 @@ async function refuseOverSharee(
     },
     []
   );
-  const heldRows = await tx
-    .select({ permission: rolePermissions.permission })
-    .from(roleAssignments)
-    .innerJoin(rolePermissions, eq(rolePermissions.roleId, roleAssignments.roleId))
-    .where(
-      and(
-        eq(roleAssignments.userId, share.sharedWithId),
-        eq(roleAssignments.scopeId, share.vehicleId)
-      )
-    );
-  const held = heldRows.map((row) => row.permission);
+  const held = await roleRepo.vehiclePermissionsHeld(tx, share.sharedWithId, share.vehicleId);
   refuseUnheld([...new Set(held)], holdsOn(c, share.vehicleId));
-  const ownerSet = await tx
-    .select({ id: roleAssignments.id })
-    .from(roleAssignments)
-    .where(
-      and(
-        eq(roleAssignments.userId, share.sharedWithId),
-        eq(roleAssignments.scopeId, share.vehicleId),
-        eq(roleAssignments.grantedBy, ownerId),
-        notInArray(roleAssignments.roleId, [shareRoleId('editor'), shareRoleId('viewer')])
-      )
-    )
-    .then(firstRow);
+  const ownerSet = await roleRepo.hasVehicleRolesGrantedBy(
+    tx,
+    { userId: share.sharedWithId, vehicleId: share.vehicleId },
+    ownerId,
+    [shareRoleId('editor'), shareRoleId('viewer')]
+  );
   if (ownerSet) throw new ForbiddenError('Only the owner can change what the owner set');
   if (!removesOverrides) return;
-  const overrides = await tx
-    .select({ permission: permissionOverrides.permission, setBy: permissionOverrides.setBy })
-    .from(permissionOverrides)
-    .where(
-      and(
-        eq(permissionOverrides.userId, share.sharedWithId),
-        eq(permissionOverrides.scope, 'vehicle'),
-        eq(permissionOverrides.scopeId, share.vehicleId)
-      )
-    );
+  const overrides = await roleRepo.vehicleOverridesOf(tx, {
+    userId: share.sharedWithId,
+    vehicleId: share.vehicleId,
+  });
   refuseUnheld(
     [...new Set(overrides.map((override) => override.permission))],
     holdsOn(c, share.vehicleId)
@@ -715,6 +690,7 @@ routes.post(
         afterwards: async (tx, before, row) => {
           const ownerId = await vehicleOwnerId(tx, row.vehicleId);
           if (!ownerId) throw new NotFoundError('Share');
+          await lockOverridesOf(tx, user.id, 'vehicle', row.vehicleId);
           await endVehicleMembership(tx, row.vehicleId, user.id);
           await grantShareRole(tx, {
             vehicleId: row.vehicleId,

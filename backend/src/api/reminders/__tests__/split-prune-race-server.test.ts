@@ -55,5 +55,49 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      'a car delete keeps a split edit committed while its cleanup waits',
+      async () => {
+        const owner = await server.signIn('prune-route-owner');
+        const cars: string[] = [];
+        for (const model of ['A', 'B', 'C']) {
+          const res = await owner('POST', '/api/v1/vehicles', { make: 'Prune', model, year: 2021 });
+          cars.push(((await res.json()) as { data: { id: string } }).data.id);
+        }
+        const [a, b, c] = cars as [string, string, string];
+        const reminder = 'prune-route-reminder';
+        await server.query(
+          "insert into reminders (id, user_id, name, type, frequency, start_date, expense_split_config) values (?, 'prune-route-owner', 'Split', 'expense', 'monthly', ?, ?::jsonb)",
+          [reminder, Date.now(), JSON.stringify({ method: 'even', vehicleIds: cars })]
+        );
+        const edited = {
+          method: 'absolute',
+          allocations: [
+            { vehicleId: a, amount: 100 },
+            { vehicleId: b, amount: 200 },
+            { vehicleId: c, amount: 300 },
+          ],
+        };
+        const [status] = await server.whileHolding(
+          'update reminders set expense_split_config = ?::jsonb where id = ?',
+          [JSON.stringify(edited), reminder],
+          [() => owner('DELETE', `/api/v1/vehicles/${c}`).then((r) => r.status)]
+        );
+        expect(status).toBe(200);
+        const [row] = await server.query<{ config: string; amount: unknown }>(
+          "select expense_split_config #>> '{}' as config, expense_amount as amount from reminders where id = ?",
+          [reminder]
+        );
+        const saved = JSON.parse(row?.config ?? '{}') as typeof edited;
+        expect(saved.method).toBe('absolute');
+        expect(saved.allocations).toEqual([
+          { vehicleId: a, amount: 100 },
+          { vehicleId: b, amount: 200 },
+        ]);
+        expect(Number(row?.amount)).toBe(300);
+      },
+      TIMEOUT_MS
+    );
   }
 );

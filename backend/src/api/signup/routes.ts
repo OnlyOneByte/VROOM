@@ -47,7 +47,7 @@ const settingsSchema = z
 
 const inviteSchema = z
   .object({
-    email: z.string().trim().toLowerCase().email().max(254),
+    email: z.string().trim().toLowerCase().check(z.email()).max(254),
     expiresInDays: z.number().int().min(1).max(CONFIG.signup.maxInviteTtlDays).optional(),
   })
   .strict();

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { appContext, repos } from '../../../app-context';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import {
   openServerApp,
@@ -97,6 +98,47 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           150
         );
         expect(outcomes).toEqual(['restored', '200']);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a photo upload in flight on a car makes the restore wait, so its wipe sees the photo',
+      async () => {
+        const vehicleId = await car();
+        const zip = await backupService.exportAsZip(USER);
+        const res = await owner('POST', '/api/v1/expenses', {
+          vehicleId,
+          category: 'maintenance',
+          date: '2024-03-01T00:00:00.000Z',
+          expenseAmount: 12,
+        });
+        expect(res.status).toBe(201);
+        const expenseId = ((await res.json()) as { data: { id: string } }).data.id;
+        const stored = Promise.withResolvers<void>();
+        const gate = Promise.withResolvers<void>();
+        const upload = appContext().asyncDb.transaction(async () => {
+          await repos().photos.create({
+            id: `restore-photo-${round}`,
+            userId: USER,
+            entityType: 'expense',
+            entityId: expenseId,
+            fileName: 'receipt.jpg',
+            mimeType: 'image/jpeg',
+            fileSize: 10,
+          });
+          stored.resolve();
+          await gate.promise;
+        });
+        await stored.promise;
+        const restore = restoring(zip)();
+        await server.untilBlocked(1);
+        gate.resolve();
+        await upload;
+        expect(await restore).toBe('restored');
+        expect(
+          await server.query('select id from photos where entity_id = ?', [expenseId])
+        ).toEqual([]);
       },
       TIMEOUT_MS
     );

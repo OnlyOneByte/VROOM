@@ -71,6 +71,7 @@ import { ENTRY_POINT_PAIRS, restoredLocation, TRIP_POINT_PAIRS } from '../locati
 import { type HeldHandOvers, holdHandOvers, putBackHandOvers } from '../photos/hand-over-restore';
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
+import { createSheetsServiceForProvider } from '../providers/services/google-sheets-service';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { isKnownRegion } from '../settings/validation';
 import { inviteExpiry, notExpired } from '../shares/repository';
@@ -142,7 +143,7 @@ class MergePreviewRollback extends Error {
 
 const EXPENSE_SOURCES = new Set(['reminder', 'financing', 'insurance_term']);
 
-const inviteEmail = z.string().email();
+const inviteEmail = z.email();
 
 const inviteEmailOf = (share: Record<string, unknown>): string => {
   const email =
@@ -483,9 +484,6 @@ class RestoreService {
     mode: RestoreMode,
     signal?: AbortSignal
   ): Promise<RestoreResponse> {
-    const { createSheetsServiceForProvider } = await import(
-      '../providers/services/google-sheets-service'
-    );
     const sheetsService = await createSheetsServiceForProvider(providerId, userId);
     const { metadata, ...sheetTables } =
       await sheetsService.readSpreadsheetData(sheetsSpreadsheetId);

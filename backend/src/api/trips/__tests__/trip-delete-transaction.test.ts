@@ -9,6 +9,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { oneStatementTrip } from '../service';
 
 let ctx: TestApp;
 
@@ -42,10 +43,15 @@ async function readings(): Promise<{ odometer: number; source_trip_id: string | 
   )) as { odometer: number; source_trip_id: string | null }[];
 }
 
+function onTransactionPath(): { mockRestore(): void } {
+  return spyOn(oneStatementTrip, 'delete').mockResolvedValue(null);
+}
+
 describe('a trip delete and its reading change commit or roll back together', () => {
   test('a failed reading delete keeps the trip and its reading', async () => {
     const vehicleId = await seedVehicle(ctx);
     const tripId = await createTrip(vehicleId);
+    const path = onTransactionPath();
     const spy = spyOn(repos().odometer, 'deleteLinkedTripEntry').mockImplementation(() => {
       throw new Error('disk I/O error');
     });
@@ -54,6 +60,7 @@ describe('a trip delete and its reading change commit or roll back together', ()
       expect(res.status).toBe(500);
     } finally {
       spy.mockRestore();
+      path.mockRestore();
     }
 
     expect(await tripIds()).toEqual([tripId]);
@@ -64,6 +71,7 @@ describe('a trip delete and its reading change commit or roll back together', ()
     const vehicleId = await seedVehicle(ctx);
     const first = await createTrip(vehicleId);
     const second = await createTrip(vehicleId, 1080);
+    const path = onTransactionPath();
     const spy = spyOn(repos().odometer, 'handOverLinkedTripEntry').mockImplementation(() => {
       throw new Error('disk I/O error');
     });
@@ -72,6 +80,7 @@ describe('a trip delete and its reading change commit or roll back together', ()
       expect(res.status).toBe(500);
     } finally {
       spy.mockRestore();
+      path.mockRestore();
     }
 
     expect(await tripIds()).toEqual([first, second].sort());
@@ -106,12 +115,14 @@ describe('the shared-reading lookup runs inside the reading change transaction',
     const vehicleId = await seedVehicle(ctx);
     const first = await createTrip(vehicleId);
     await createTrip(vehicleId, 1080);
+    const path = onTransactionPath();
     const lookup = spyInTransaction();
     try {
       const res = await ctx.authed('DELETE', `/api/v1/trips/${first}`);
       expect(res.status).toBe(200);
     } finally {
       lookup.restore();
+      path.mockRestore();
     }
     expect(lookup.inTransaction).toEqual([true]);
   });

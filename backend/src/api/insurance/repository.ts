@@ -1,11 +1,12 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, notInArray, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
+import { carChangedHands, lockAll, ownsCar, ownsCars, writeUnderLocks } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
+  insuranceCoverages,
   insurancePolicies,
   insuranceTerms,
   insuranceTermVehicleSelectionOrder,
@@ -29,12 +30,51 @@ import type {
   UpdatePolicyData,
   UpdateTermInput,
 } from './policy-types';
+import { unlessRolledBack } from './write-rollback';
+import {
+  decodeWrite,
+  policyDeleteStatement,
+  policyWriteLocks,
+  type RemovedFiles,
+} from './write-statement';
 
 export type { TermCoverageRow } from './policy-types';
+
+function notBefore(...previous: (Date | null | undefined)[]): Date {
+  return new Date(Math.max(Date.now(), ...previous.map((at) => at?.getTime() ?? 0)));
+}
 
 // Owner-scoped lookups keep writes safe even if a caller skips the route ownership check.
 function ownedPolicy(policyId: string, userId: string) {
   return and(eq(insurancePolicies.id, policyId), eq(insurancePolicies.userId, userId));
+}
+
+const COVERED_CAR_REMOVED =
+  "This car has coverages saved on this term. Remove this car's coverages first";
+
+function coverageOfDroppedCars(termId: string, keptVehicleIds: string[]) {
+  return and(
+    eq(insuranceCoverages.termId, termId),
+    isNotNull(insuranceCoverages.vehicleId),
+    notInArray(insuranceCoverages.vehicleId, keptVehicleIds)
+  );
+}
+
+async function unlinkTermCars(tx: AppHandle, termId: string, keptVehicleIds: string[]) {
+  const dropped = coverageOfDroppedCars(termId, keptVehicleIds);
+  const termLinks = eq(insuranceTermVehicles.termId, termId);
+  const unlinked = await tx
+    .delete(insuranceTermVehicles)
+    .where(and(termLinks, sql`not exists (select 1 from ${insuranceCoverages} where ${dropped})`))
+    .returning({ vehicleId: insuranceTermVehicles.vehicleId });
+  if (unlinked.length > 0) return;
+  const covered = await tx
+    .select({ id: insuranceCoverages.id })
+    .from(insuranceCoverages)
+    .where(dropped)
+    .limit(1);
+  if (covered.length > 0) throw new ConflictError(COVERED_CAR_REMOVED);
+  await tx.delete(insuranceTermVehicles).where(termLinks);
 }
 
 export class InsurancePolicyRepository {
@@ -254,7 +294,7 @@ export class InsurancePolicyRepository {
       logger.error('Failed to create insurance policy', {
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to create insurance policy');
+      throw new DatabaseError('Failed to create insurance policy', error);
     }
   }
 
@@ -296,7 +336,7 @@ export class InsurancePolicyRepository {
       return this.attachTermsAndCoverage(policies);
     } catch (error) {
       logger.error('Error finding insurance policies for user', { error });
-      throw new DatabaseError('Failed to find insurance policies for user');
+      throw new DatabaseError('Failed to find insurance policies for user', error);
     }
   }
 
@@ -314,7 +354,7 @@ export class InsurancePolicyRepository {
       return this.attachTermsAndCoverage(policies);
     } catch (error) {
       logger.error('Error finding insurance policies for vehicle', { vehicleId, error });
-      throw new DatabaseError('Failed to find insurance policies for vehicle');
+      throw new DatabaseError('Failed to find insurance policies for vehicle', error);
     }
   }
 
@@ -325,6 +365,7 @@ export class InsurancePolicyRepository {
   ): Promise<InsurancePolicyWithVehicles> {
     try {
       const updated = await this.db.transaction(async (tx) => {
+        await lockAll(tx, policyWriteLocks(userId, id));
         const existing = await tx
           .select()
           .from(insurancePolicies)
@@ -356,7 +397,7 @@ export class InsurancePolicyRepository {
         id,
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to update insurance policy');
+      throw new DatabaseError('Failed to update insurance policy', error);
     }
   }
 
@@ -381,8 +422,20 @@ export class InsurancePolicyRepository {
         id,
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to delete insurance policy');
+      throw new DatabaseError('Failed to delete insurance policy', error);
     }
+  }
+
+  async deleteWithChildren(id: string, userId: string): Promise<RemovedFiles | null> {
+    const rows = await unlessRolledBack('policy delete', () =>
+      writeUnderLocks<Record<string, unknown>>(
+        this.db,
+        policyWriteLocks(userId, id),
+        policyDeleteStatement(id, userId)
+      )
+    );
+    const removed = rows && decodeWrite(rows);
+    return removed?.ok ? { refs: removed.refs, providers: removed.providers } : null;
   }
 
   async addTerm(
@@ -458,7 +511,7 @@ export class InsurancePolicyRepository {
         policyId,
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to add term to insurance policy');
+      throw new DatabaseError('Failed to add term to insurance policy', error);
     }
   }
 
@@ -488,6 +541,7 @@ export class InsurancePolicyRepository {
         if (!storedTerm) {
           throw new NotFoundError('Term');
         }
+        const now = notBefore(existing[0]?.updatedAt, storedTerm.updatedAt);
         const archivedCovered = await tx
           .select({ id: vehicles.id })
           .from(insuranceTermVehicles)
@@ -522,7 +576,7 @@ export class InsurancePolicyRepository {
           );
         }
 
-        const setFields: Record<string, unknown> = { updatedAt: new Date() };
+        const setFields: Record<string, unknown> = { updatedAt: now };
         if (termFields.startDate !== undefined) setFields.startDate = termFields.startDate;
         if (termFields.endDate !== undefined) setFields.endDate = termFields.endDate;
         if (termFields.policyNumber !== undefined) setFields.policyNumber = termFields.policyNumber;
@@ -561,7 +615,7 @@ export class InsurancePolicyRepository {
         }
 
         if (vehicleCoverage) {
-          await tx.delete(insuranceTermVehicles).where(eq(insuranceTermVehicles.termId, termId));
+          await unlinkTermCars(tx, termId, vehicleCoverage.vehicleIds);
           await this.insertJunctionRows(
             tx,
             { termId, ownerId: userId },
@@ -571,7 +625,7 @@ export class InsurancePolicyRepository {
 
         await tx
           .update(insurancePolicies)
-          .set({ updatedAt: new Date() })
+          .set({ updatedAt: now })
           .where(eq(insurancePolicies.id, policyId));
       });
 
@@ -597,7 +651,7 @@ export class InsurancePolicyRepository {
         termId,
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to update term in insurance policy');
+      throw new DatabaseError('Failed to update term in insurance policy', error);
     }
   }
 
@@ -643,7 +697,7 @@ export class InsurancePolicyRepository {
         termId,
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to delete term from insurance policy');
+      throw new DatabaseError('Failed to delete term from insurance policy', error);
     }
   }
 }

@@ -53,5 +53,125 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    let day = 1;
+
+    async function trip(startOdometer: number, endOdometer: number, date?: string) {
+      day++;
+      const res = await owner('POST', '/api/v1/trips', {
+        vehicleId,
+        startOdometer,
+        endOdometer,
+        tripDate: date ?? `2024-07-${String(day).padStart(2, '0')}T00:00:00.000Z`,
+        purpose: 'business',
+      });
+      expect(res.status).toBe(201);
+      return ((await res.json()) as { data: { id: string } }).data.id;
+    }
+
+    const stale = [
+      { field: 'note', column: 'note', values: ['first note', 'second note'] },
+      { field: 'purpose', column: 'purpose', values: ['personal', 'commute'] },
+      { field: 'startLocation', column: 'start_location', values: ['Home', 'Work'] },
+      {
+        field: 'tripDate',
+        column: 'trip_date',
+        values: ['2024-05-01T00:00:00.000Z', '2024-05-02T00:00:00.000Z'],
+      },
+    ] as const;
+
+    for (const { field, column, values } of stale) {
+      test(
+        `two ${field} edits made from the same reading: one saves, the other is refused`,
+        async () => {
+          const base = 5000 + day * 1000;
+          const id = await trip(base, base + 100);
+          const statuses = await server.raceOn(
+            'trips',
+            id,
+            values.map(
+              (value) => () =>
+                owner('PUT', `/api/v1/trips/${id}`, { [field]: value }).then((r) => r.status)
+            ),
+            0,
+            2
+          );
+          expect([...statuses].sort()).toEqual([200, 409]);
+          const [row] = await server.query<{ value: unknown }>(
+            `select ${column} as value from trips where id = ?`,
+            [id]
+          );
+          const winner = String(values[statuses.indexOf(200)]);
+          if (column === 'trip_date') {
+            const savedDay = new Date(Number(row?.value) * 1000).toISOString().slice(0, 10);
+            expect(savedDay).toBe(winner.slice(0, 10));
+          } else {
+            expect(row?.value).toBe(winner);
+          }
+        },
+        TIMEOUT_MS
+      );
+    }
+
+    test(
+      'an end odometer race keeps the linked reading on the saved trip end',
+      async () => {
+        const base = 5000 + day * 1000;
+        const id = await trip(base, base + 100);
+        const ends = [base + 200, base + 300];
+        const statuses = await server.raceOn(
+          'vehicles',
+          vehicleId,
+          ends.map(
+            (endOdometer) => () =>
+              owner('PUT', `/api/v1/trips/${id}`, { endOdometer }).then((r) => r.status)
+          ),
+          0,
+          2
+        );
+        expect([...statuses].sort()).toEqual([200, 409]);
+        const rows = await server.query<{ trip_end: number; reading: number }>(
+          'select t.end_odometer::int as trip_end, o.odometer::int as reading from trips t join odometer_entries o on o.source_trip_id = t.id where t.id = ?',
+          [id]
+        );
+        expect(rows).toEqual([
+          { trip_end: ends[statuses.indexOf(200)] ?? 0, reading: ends[statuses.indexOf(200)] ?? 0 },
+        ]);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a delete that waits on an edit cleans up the reading the edit left, not an older key',
+      async () => {
+        const date = '2024-08-01T00:00:00.000Z';
+        const edited = await trip(90_000, 90_100, date);
+        const sameDay = await trip(90_100, 90_100, date);
+        const outcomes = await server.raceOn(
+          'vehicles',
+          vehicleId,
+          [
+            () =>
+              owner('PUT', `/api/v1/trips/${edited}`, { endOdometer: 90_050 }).then(
+                (r) => r.status
+              ),
+            () => owner('DELETE', `/api/v1/trips/${edited}`).then((r) => r.status),
+          ],
+          150,
+          2
+        );
+        expect(outcomes).toEqual([200, 200]);
+        const handed = await server.query<{ odometer: number }>(
+          'select odometer::int as odometer from odometer_entries where source_trip_id = ?',
+          [sameDay]
+        );
+        expect(handed.every((row) => row.odometer === 90_100)).toBe(true);
+        const left = await server.query('select 1 from odometer_entries where source_trip_id = ?', [
+          edited,
+        ]);
+        expect(left).toEqual([]);
+      },
+      TIMEOUT_MS
+    );
   }
 );

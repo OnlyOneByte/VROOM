@@ -14,7 +14,9 @@ import {
   seedMembers,
 } from '../../../test-helpers/members';
 import type { SettlementEntry } from '../ledger';
-import { computeBalances } from '../split';
+import { computeBalances, parseRules } from '../split';
+import { loadCarShareData } from '../stats';
+import { computeBalances as devComputeBalances } from './reference/dev-split';
 
 let ctx: TestApp;
 let m: Members;
@@ -33,6 +35,11 @@ interface Balances {
   unpaid: number | null;
 }
 
+async function balancesWith(period: { from: number; to: number }, settlements: SettlementEntry[]) {
+  const data = await loadCarShareData(appContext().asyncDb, CAR, period, { hideFinancials: false });
+  return computeBalances(data, parseRules(data.car?.carShareRules), { settlements });
+}
+
 let owner = '';
 let editor = '';
 
@@ -48,13 +55,19 @@ async function expense(
   category: string,
   cents: number,
   payer: string | null,
-  source?: string
+  source?: string,
+  day = '2024-03-10'
 ) {
   await ctx.sql.run(
     'INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, paid_by_driver_id, source_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [id, CAR, ctx.user.id, category, at('2024-03-10'), cents, payer, source ?? null]
+    [id, CAR, ctx.user.id, category, at(day), cents, payer, source ?? null]
   );
 }
+
+const paidOn = (day: string, id: string, category: string, cents: number, payer: string) =>
+  expense(id, category, cents, payer, undefined, day);
+
+const PAYER_RULES = { running: { kind: 'payer' }, ownership: { kind: 'payer' } };
 
 async function balances(as: { request: TestApp['authed'] } | null = null): Promise<Balances> {
   const res = as
@@ -182,6 +195,138 @@ describe('split rules and balances', () => {
     expect((await ctx.authed('GET', `${base}/balances${PERIOD}`)).status).toBe(404);
   });
 
+  test('with a guest and five members the whole response is exactly the balances, in driver order', async () => {
+    const added = await ctx.authed('POST', base, { name: 'Guest' });
+    const guest = (await json<DataEnvelope<{ id: string }>>(added)).data.id;
+    await expense('sp-wash', 'misc', 3000, guest);
+    const listed = await json<DataEnvelope<{ id: string; name: string; color: string }[]>>(
+      await ctx.authed('GET', base)
+    );
+    expect(listed.data.length).toBeGreaterThanOrEqual(6);
+    const nameOf = (id: string) => listed.data.find((d) => d.id === id)?.name;
+    const figures: Record<string, { owed: number; paid: number; balance: number }> = {
+      [owner]: { owed: 202.5, paid: 200, balance: 2.5 },
+      [editor]: { owed: 27.5, paid: 0, balance: 27.5 },
+      [guest]: { owed: 0, paid: 30, balance: -30 },
+    };
+    const expected = {
+      success: true,
+      data: {
+        scope: 'everyone',
+        rules: { running: { kind: 'distance' }, ownership: { kind: 'payer' } },
+        drivers: listed.data.map((d) => ({
+          driverId: d.id,
+          name: d.name,
+          color: d.color,
+          guest: d.id === guest,
+          you: d.id === owner,
+          ...(figures[d.id] ?? { owed: 0, paid: 0, balance: 0 }),
+        })),
+        transfers: [
+          {
+            fromDriverId: editor,
+            fromName: nameOf(editor),
+            toDriverId: guest,
+            toName: 'Guest',
+            amount: 27.5,
+          },
+          {
+            fromDriverId: owner,
+            fromName: nameOf(owner),
+            toDriverId: guest,
+            toName: 'Guest',
+            amount: 2.5,
+          },
+        ],
+        total: 230,
+        unassigned: 0,
+        unpaid: 0,
+      },
+    };
+    expect(await (await ctx.authed('GET', `${base}/balances${PERIOD}`)).text()).toBe(
+      JSON.stringify(expected)
+    );
+  });
+
+  test('a shared car with no drivers has no balances, and its costs are all unpaid', async () => {
+    await seedCar(ctx, 'sp-empty');
+    await ctx.sql.run('UPDATE vehicles SET car_share_enabled = TRUE WHERE id = ?', ['sp-empty']);
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES ('sp-empty-fuel', 'sp-empty', ?, 'fuel', ?, 4000)",
+      [ctx.user.id, at('2024-03-10')]
+    );
+    const empty = '/api/v1/vehicles/sp-empty/drivers';
+    const rules = { running: { kind: 'distance' }, ownership: { kind: 'payer' } };
+    expect(await (await ctx.authed('GET', `${empty}/rules`)).text()).toBe(
+      JSON.stringify({ success: true, data: rules })
+    );
+    const expected = {
+      success: true,
+      data: {
+        scope: 'everyone',
+        rules,
+        drivers: [],
+        transfers: [],
+        total: 40,
+        unassigned: 0,
+        unpaid: 40,
+      },
+    };
+    expect(await (await ctx.authed('GET', `${empty}/balances${PERIOD}`)).text()).toBe(
+      JSON.stringify(expected)
+    );
+  });
+
+  async function payerOrder(hideFinancials: boolean) {
+    const period = {
+      from: Date.parse('2024-03-01T00:00:00.000Z'),
+      to: Date.parse('2024-03-31T23:59:59.000Z'),
+    };
+    await ctx.sql.run('ANALYZE');
+    const data = await loadCarShareData(appContext().asyncDb, CAR, period, { hideFinancials });
+    const mine = computeBalances(data, parseRules(data.car?.carShareRules));
+    const dev = await devComputeBalances(appContext().asyncDb, CAR, { period, hideFinancials });
+    return { mine: [...mine.balances], dev: [...dev.balances] };
+  }
+
+  test("under the payer rule, drivers whose costs fall on distinct dates come in date order, with dev's amounts", async () => {
+    const added = await ctx.authed('POST', base, { name: 'Guest' });
+    const guest = (await json<DataEnvelope<{ id: string }>>(added)).data.id;
+    expect((await ctx.authed('PUT', `${base}/rules`, PAYER_RULES)).status).toBe(200);
+    await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
+    await paidOn('2024-03-25', 'sp-a', 'fuel', 500, owner);
+    await paidOn('2024-03-11', 'sp-b', 'fuel', 500, guest);
+    await paidOn('2024-03-15', 'sp-c', 'misc', 400, editor);
+    await paidOn('2024-03-01', 'sp-d', 'fuel', 300, editor);
+    await expense('sp-e', 'financial', 900, guest, 'insurance_term', '2024-03-20');
+    await expense('sp-f', 'regulatory', 200, owner, undefined, '2024-03-02');
+    for (const hideFinancials of [false, true]) {
+      const { mine, dev } = await payerOrder(hideFinancials);
+      expect(mine.map(([id]) => id)).toEqual([editor, guest, owner]);
+      expect(new Map(mine)).toEqual(new Map(dev));
+    }
+  });
+
+  test('under the payer rule, same-day costs come in (created_at, id) order, the only change from dev', async () => {
+    const added = await ctx.authed('POST', base, { name: 'Guest' });
+    const guest = (await json<DataEnvelope<{ id: string }>>(added)).data.id;
+    expect((await ctx.authed('PUT', `${base}/rules`, PAYER_RULES)).status).toBe(200);
+    await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
+    for (const [id, cents, payer, createdAt] of [
+      ['sp-tie-m', 700, owner, 500],
+      ['sp-tie-a', 500, editor, 500],
+      ['sp-tie-z', 300, guest, null],
+    ] as const) {
+      await ctx.sql.run(
+        "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, paid_by_driver_id, created_at) VALUES (?, ?, ?, 'fuel', ?, ?, ?, ?)",
+        [id, CAR, ctx.user.id, at('2024-03-10'), cents, payer, createdAt]
+      );
+    }
+    const { mine, dev } = await payerOrder(false);
+    expect(mine.map(([id]) => id)).toEqual([guest, editor, owner]);
+    expect(new Map(mine)).toEqual(new Map(dev));
+  });
+
   test('balances need permission to see costs', async () => {
     await overrideOn(ctx, CAR, m.editor, 'vehicle.expense.read', 'deny');
     expect((await m.editor.request('GET', `${base}/balances${PERIOD}`)).status).toBe(403);
@@ -198,8 +343,7 @@ describe('split rules and balances', () => {
       note: null,
       createdAt: new Date('2024-03-20'),
     });
-    const run = (settlements: SettlementEntry[]) =>
-      computeBalances(appContext().asyncDb, CAR, { period, hideFinancials: false, settlements });
+    const run = (settlements: SettlementEntry[]) => balancesWith(period, settlements);
 
     const part = await run([paid(500)]);
     expect([part.balances.get(owner), part.balances.get(editor)]).toEqual([-1500, 1500]);
@@ -224,11 +368,7 @@ describe('split rules and balances', () => {
       note: null,
       createdAt: new Date('2024-05-10'),
     };
-    const result = await computeBalances(appContext().asyncDb, CAR, {
-      period,
-      hideFinancials: false,
-      settlements: [payment],
-    });
+    const result = await balancesWith(period, [payment]);
     expect(result.total).toBe(0);
     expect(result.balances.get(editor)).toBe(-900);
     expect(result.balances.get(owner)).toBe(900);

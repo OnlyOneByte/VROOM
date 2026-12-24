@@ -116,7 +116,7 @@ describe('bun run providers:rotate-key', () => {
     expect((await rotateProviderKeys(asyncDb)).unchanged).toBe(3);
 
     await useKeys(undefined, `next=${NEW_KEY}`);
-    const { storageProviderRegistry, decryptRefreshToken } = await import(
+    const { getStorageProviderRegistry, decryptRefreshToken } = await import(
       '../../api/providers/domains/storage/registry'
     );
     const { resolveModelSettings } = await import(
@@ -127,7 +127,7 @@ describe('bun run providers:rotate-key', () => {
     const byId = new Map(all.map((row) => [row.id, row]));
 
     expect(
-      await storageProviderRegistry.createProviderInstance(byId.get('a-s3') as never)
+      await getStorageProviderRegistry().createProviderInstance(byId.get('a-s3') as never)
     ).toBeDefined();
     expect(decryptRefreshToken(byId.get('b-drive') as never)).toBe('rt');
     expect((await resolveModelSettings(byId.get('c-llm') as never, 'LLM')).apiKey).toBe('sk-llm');
