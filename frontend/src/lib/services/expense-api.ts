@@ -51,6 +51,7 @@ export interface ExpenseImportResult {
 	duplicates?: number;
 	unmappedCategories?: string[];
 	notices?: string[];
+	reimportWarning?: string;
 	currencyWarning?: string;
 }
 

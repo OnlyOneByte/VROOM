@@ -147,7 +147,7 @@ describe('a pending invite attaches when that email signs up', () => {
     const ownerList = `/api/v1/shares/vehicle/${vehicleId}`;
     const grantedBefore = await (await ctx.authed('GET', ownerList)).text();
 
-    const { resolveNewUser } = await import('../../auth/routes');
+    const { resolveNewUser } = await import('../../auth/new-user');
     const result = await resolveNewUser('google', {
       providerAccountId: 'g-later',
       email: 'Later@Example.com',
@@ -162,7 +162,7 @@ describe('a pending invite attaches when that email signs up', () => {
 
 describe('an invite only reaches the account with exactly its email', () => {
   async function signUp(email: string, providerAccountId: string) {
-    const { resolveNewUser } = await import('../../auth/routes');
+    const { resolveNewUser } = await import('../../auth/new-user');
     const result = await resolveNewUser('google', {
       providerAccountId,
       email,
@@ -176,7 +176,7 @@ describe('an invite only reaches the account with exactly its email', () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     await seedUser('u-exact', 'twin@example.com');
 
-    const { resolveNewUser } = await import('../../auth/routes');
+    const { resolveNewUser } = await import('../../auth/new-user');
     const result = await resolveNewUser('google', {
       providerAccountId: 'g-twin',
       email: 'Twin@Example.com',

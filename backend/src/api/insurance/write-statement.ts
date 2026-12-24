@@ -88,6 +88,7 @@ export interface PolicyChanges {
   covDeletes: string[];
   expenseTerms: string[];
   expenseInserts: NewExpense[];
+  expenseUpdates: KeyedSet[];
   stampAfter?: StampAfter;
   audit?: Values;
 }
@@ -107,6 +108,7 @@ export function noChanges(): PolicyChanges {
     covDeletes: [],
     expenseTerms: [],
     expenseInserts: [],
+    expenseUpdates: [],
   };
 }
 
@@ -379,6 +381,7 @@ function expenseCtes(changes: PolicyChanges, userId: string): Cte[] {
       changes.expenseInserts.length,
     ]);
   }
+  ctes.push(...updateCtes('exp', expenses, 'prem', changes.expenseUpdates));
   return ctes;
 }
 
@@ -387,7 +390,7 @@ function auditCte(row: Values): Cte {
 }
 
 const RETURNING_PREFIXES = ['pol_', 'term_ins', 'term_upd', 'tv_ins', 'tv_reset', 'tv_upd'];
-const RETURNING_MORE = ['cov_ins', 'cov_upd', 'exp_ins'];
+const RETURNING_MORE = ['cov_ins', 'cov_upd', 'exp_ins', 'exp_upd'];
 
 function returnsRows(name: string): boolean {
   return [...RETURNING_PREFIXES, ...RETURNING_MORE].some((prefix) => name.startsWith(prefix));

@@ -118,6 +118,7 @@ src/api/expenses/__tests__/import-atomicity.test.ts
 src/api/expenses/__tests__/import-concurrency.test.ts
 src/api/expenses/__tests__/import-csv.test.ts
 src/api/expenses/__tests__/import-mapping-route.test.ts
+src/api/expenses/__tests__/import-preset-replay.test.ts
 src/api/expenses/__tests__/import-time-zone.test.ts
 src/api/expenses/__tests__/missing-row-status.test.ts
 src/api/expenses/__tests__/monthly-totals.test.ts
@@ -167,6 +168,8 @@ src/api/insurance/__tests__/one-statement-write-conflict.test.ts
 src/api/insurance/__tests__/one-statement-writes-guards.test.ts
 src/api/insurance/__tests__/one-statement-writes-parity.test.ts
 src/api/insurance/__tests__/policy-delete-cascade.test.ts
+src/api/insurance/__tests__/policy-details-storage.test.ts
+src/api/insurance/__tests__/policy-details.test.ts
 src/api/insurance/__tests__/policy-visibility.test.ts
 src/api/insurance/__tests__/premium-recalculation.test.ts
 src/api/insurance/__tests__/shared-insurance-read.test.ts

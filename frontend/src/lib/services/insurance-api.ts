@@ -6,12 +6,14 @@ import type {
 	InsurancePolicy,
 	PaginatedResponse,
 	Photo,
+	PremiumRecalculation,
 	UpdateClaimRequest,
 	UpdatePolicyRequest,
 	UpdateTermRequest
 } from '#lib/types/index.ts';
 import { userTimeZone } from './analytics-api';
 import { apiClient } from './api-client';
+import { buildQueryString } from './api-utils';
 import { entityPhotos } from './photo-api';
 
 export const insuranceApi = {
@@ -63,6 +65,28 @@ export const insuranceApi = {
 
 	async deleteTerm(policyId: string, termId: string): Promise<InsurancePolicy> {
 		return apiClient.delete<InsurancePolicy>(`/insurance/${policyId}/terms/${termId}`);
+	},
+
+	async getPremiumRecalculations(policyId: string): Promise<PremiumRecalculation[]> {
+		const query = buildQueryString({ timeZone: userTimeZone() });
+		return apiClient.get<PremiumRecalculation[]>(
+			`/insurance/${policyId}/premium-recalculations${query}`
+		);
+	},
+
+	async confirmPremiumRecalculation(
+		policyId: string,
+		recalculation: PremiumRecalculation
+	): Promise<InsurancePolicy> {
+		return apiClient.post<InsurancePolicy>(
+			`/insurance/${policyId}/terms/${recalculation.termId}/premium-recalculation`,
+			{
+				timeZone: userTimeZone(),
+				revision: recalculation.revision,
+				storedPremium: recalculation.storedPremium,
+				recalculatedPremium: recalculation.recalculatedPremium
+			}
+		);
 	},
 
 	getEntityDocuments(

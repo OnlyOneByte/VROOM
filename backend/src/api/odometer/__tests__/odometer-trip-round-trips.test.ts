@@ -254,11 +254,8 @@ async function noMileageReminder(car: string): Promise<void> {
 }
 
 async function replacedReadingPhotoRemoved(car: string): Promise<void> {
-  const [nickname] = (await ctx.sql.all('SELECT nickname FROM vehicles WHERE id = ?', [car])) as {
-    nickname: string;
-  }[];
   expect(
-    await ctx.sql.all('SELECT id FROM photos WHERE id = ?', [`${nickname?.nickname}-t4-photo`])
+    await ctx.sql.all('SELECT id FROM photos WHERE id = ?', [`${await nicknameOf(car)}-t4-photo`])
   ).toEqual([]);
 }
 
@@ -266,6 +263,73 @@ async function replacedReadingPhotoRemovedUntriggered(car: string): Promise<void
   await replacedReadingPhotoRemoved(car);
   await untriggeredThenNoReminder(car);
 }
+
+async function nicknameOf(car: string): Promise<string> {
+  const row = (await ctx.sql.get('SELECT nickname FROM vehicles WHERE id = ?', [car])) as {
+    nickname: string;
+  };
+  return row.nickname;
+}
+
+async function readVersion(ids: Ids, label: string): Promise<void> {
+  const res = await ctx.authed('GET', `/api/v1/odometer/entry/${ids[label]}`);
+  const entry = await json<DataEnvelope<{ updatedAt: string }>>(res);
+  expect(res.status, JSON.stringify(entry)).toBe(200);
+  ids[`${label}version`] = entry.data.updatedAt;
+}
+
+const readingForm =
+  (label: string, change: { odometer: number; date: string; driver: string }) => (ids: Ids) => ({
+    odometer: change.odometer,
+    recordedAt: day(change.date),
+    note: 'form save',
+    driverId: ids[change.driver],
+    expectedUpdatedAt: ids[`${label}version`],
+    timeZone: NY,
+  });
+
+const tripForm =
+  (change: { start: number; end: number; date: string; driver: string }) => (ids: Ids) => ({
+    startOdometer: change.start,
+    endOdometer: change.end,
+    purpose: 'business',
+    tripDate: day(change.date),
+    startLocation: null,
+    endLocation: null,
+    note: null,
+    driverId: ids[change.driver],
+    timeZone: NY,
+  });
+
+const notifiedThenNoReminder = (dueOdometer: number) => async (car: string) => {
+  expect(await remindersDueAt(car)).toEqual([{ due_odometer: dueOdometer }]);
+  await noMileageReminder(car);
+};
+
+const photoOnTripReading = (label: string) => async (car: string, ids: Ids) => {
+  const photo = `${await nicknameOf(car)}-${label}-photo`;
+  await storedPhoto(photo, await linkedReading(ids[label] as string));
+};
+
+const expenseReminderOnPhotographedTrip =
+  (label: string, dueOdometer: number, existingReading?: { odometer: number; date: string }) =>
+  async (car: string, ids: Ids) => {
+    await photoOnTripReading(label)(car, ids);
+    if (existingReading) {
+      ids.G = await created(`/api/v1/odometer/${car}`, {
+        odometer: existingReading.odometer,
+        recordedAt: day(existingReading.date),
+        timeZone: NY,
+      });
+    }
+    await timeOrMileageExpenseDueAt(dueOdometer)(car);
+  };
+
+const tripPhotoRemovedThenBooked = (label: string, dueOdometer: number) => async (car: string) => {
+  const photo = `${await nicknameOf(car)}-${label}-photo`;
+  expect(await ctx.sql.all('SELECT id FROM photos WHERE id = ?', [photo])).toEqual([]);
+  await bookedThenNoReminder(dueOdometer)(car);
+};
 
 const steps: Step[] = [
   {
@@ -326,6 +390,38 @@ const steps: Step[] = [
       await bookedThenNoReminder(6_650)(car);
       await ctx.sql.run('DELETE FROM odometer_entries WHERE id = ?', [ids.E]);
     },
+  },
+  {
+    name: 'form save moving the odometer and date with a driver change',
+    route: ROUTE.editReading,
+    method: 'PUT',
+    path: reading('A'),
+    body: readingForm('A', { odometer: 5_060, date: '2025-01-11', driver: 'relief' }),
+    before: (_car, ids) => readVersion(ids, 'A'),
+  },
+  {
+    name: "form save moving past an active mileage reminder's due mileage, which creates its notification, with a date move and a driver change",
+    route: ROUTE.editReading,
+    method: 'PUT',
+    path: reading('B'),
+    body: readingForm('B', { odometer: 6_260, date: '2025-02-02', driver: 'relief' }),
+    before: async (car, ids) => {
+      await readVersion(ids, 'B');
+      await mileageReminderDueAt(6_250)(car);
+    },
+    after: notifiedThenNoReminder(6_250),
+  },
+  {
+    name: "form save moving past an active time-or-mileage expense reminder's due mileage, which books and re-arms it, with a date move and a driver change",
+    route: ROUTE.editReading,
+    method: 'PUT',
+    path: reading('B'),
+    body: readingForm('B', { odometer: 6_320, date: '2025-02-03', driver: 'driver' }),
+    before: async (car, ids) => {
+      await readVersion(ids, 'B');
+      await timeOrMileageExpenseDueAt(6_300)(car);
+    },
+    after: bookedThenNoReminder(6_300),
   },
   {
     name: 'note edit',
@@ -403,6 +499,22 @@ const steps: Step[] = [
     body: (ids) => ({ driverId: ids.driver }),
   },
   {
+    name: 'form save moving the start, end and date with a driver change',
+    route: ROUTE.editTrip,
+    method: 'PUT',
+    path: trip('T2'),
+    body: tripForm({ start: 5_240, end: 5_285, date: '2025-01-15', driver: 'relief' }),
+  },
+  {
+    name: 'form save moving the end onto an existing reading with a driver change, photo on the replaced reading, an active time-or-mileage expense reminder that books and re-arms',
+    route: ROUTE.editTrip,
+    method: 'PUT',
+    path: trip('T5'),
+    body: tripForm({ start: 6_300, end: 6_550, date: '2025-02-10', driver: 'driver' }),
+    before: expenseReminderOnPhotographedTrip('T5', 6_550, { odometer: 6_550, date: '2025-02-10' }),
+    after: tripPhotoRemovedThenBooked('T5', 6_550),
+  },
+  {
     name: 'keeping its reading',
     route: ROUTE.deleteTrip,
     method: 'DELETE',
@@ -421,6 +533,14 @@ const steps: Step[] = [
     path: trip('T2', `?keepOdometer=false&${zone}`),
     before: mileageReminderDueAt(50_000),
     after: untriggeredThenNoReminder,
+  },
+  {
+    name: 'removing its reading with photo refs, an active time-or-mileage expense reminder that books and re-arms',
+    route: ROUTE.deleteTrip,
+    method: 'DELETE',
+    path: trip('T6', `?keepOdometer=false&${zone}`),
+    before: expenseReminderOnPhotographedTrip('T6', 6_450),
+    after: tripPhotoRemovedThenBooked('T6', 6_450),
   },
   {
     name: 'without photos',

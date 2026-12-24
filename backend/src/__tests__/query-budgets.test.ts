@@ -151,26 +151,35 @@ async function tripWithReadingPhoto(ctx: TestApp, carId: string, label: string):
   return trip;
 }
 
-async function tripEndPastReminderDue(ctx: TestApp, carId: string): Promise<PreparedCall> {
+async function tripEndOntoReadingPastReminderDue(
+  ctx: TestApp,
+  carId: string
+): Promise<PreparedCall> {
   const driverId = await sharedCarGuest(ctx, carId);
   const trip = await tripWithReadingPhoto(ctx, carId, 'budget-kept-dash');
-  await mileageReminder(ctx, carId, 2_850, 'expense');
+  await createdId(ctx, `/api/v1/odometer/${carId}`, { odometer: 2_900, recordedAt: TRIP_DAY });
+  await mileageReminder(ctx, carId, 2_850, 'expense', 'both');
   return { path: `/api/v1/trips/${trip}`, call: { body: { endOdometer: 2_900, driverId } } };
 }
 
 async function tripDeleteWithReadingPhoto(ctx: TestApp, carId: string): Promise<PreparedCall> {
+  await createdId(ctx, `/api/v1/odometer/${carId}`, {
+    odometer: 2_650,
+    recordedAt: '2024-06-18T12:00:00.000Z',
+  });
   const trip = await tripWithReadingPhoto(ctx, carId, 'budget-deleted-dash');
-  await mileageReminder(ctx, carId, 50_000, 'notification');
+  await mileageReminder(ctx, carId, 2_650, 'expense', 'both');
   return { path: `/api/v1/trips/${trip}?keepOdometer=false`, call: {} };
 }
 
+const UTC_PLUS_13 = 'Etc/GMT-13';
 const UTC_PLUS_13_TERM = {
   startDate: '2025-09-30T23:00:00.000Z',
   endDate: '2026-03-31T23:00:00.000Z',
   monthlyCost: 100,
 };
 
-async function inflatedPremium(ctx: TestApp): Promise<PreparedCall> {
+async function inflatedPolicy(ctx: TestApp): Promise<{ policyId: string; termId: string }> {
   const carId = await createdId(ctx, '/api/v1/vehicles', {
     make: 'Toyota',
     model: 'Hilux',
@@ -182,18 +191,43 @@ async function inflatedPremium(ctx: TestApp): Promise<PreparedCall> {
   });
   const policy = await json<DataEnvelope<{ id: string; terms: { id: string }[] }>>(res);
   expect(res.status, JSON.stringify(policy)).toBe(201);
+  return { policyId: policy.data.id, termId: policy.data.terms[0]?.id as string };
+}
+
+const recalculationsPath = (policyId: string) =>
+  `/api/v1/insurance/${policyId}/premium-recalculations?timeZone=${UTC_PLUS_13}`;
+
+async function inflatedPremiumPreview(ctx: TestApp): Promise<PreparedCall> {
+  const { policyId } = await inflatedPolicy(ctx);
+  return { path: recalculationsPath(policyId), call: {} };
+}
+
+async function inflatedPremium(ctx: TestApp): Promise<PreparedCall> {
+  const { policyId, termId } = await inflatedPolicy(ctx);
+  const preview = await ctx.authed('GET', recalculationsPath(policyId));
+  const offers = await json<DataEnvelope<{ revision: string }[]>>(preview);
+  expect(offers.data).toHaveLength(1);
   return {
-    path: `/api/v1/insurance/${policy.data.id}/terms/${policy.data.terms[0]?.id}/premium-recalculation`,
-    call: { body: { timeZone: 'Etc/GMT-13', storedPremium: 700, recalculatedPremium: 600 } },
+    path: `/api/v1/insurance/${policyId}/terms/${termId}/premium-recalculation`,
+    call: {
+      body: {
+        timeZone: UTC_PLUS_13,
+        revision: offers.data[0]?.revision,
+        storedPremium: 700,
+        recalculatedPremium: 600,
+      },
+    },
   };
 }
 
 const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
   'PUT /api/v1/odometer/:id': (ctx, data) =>
     readingPastReminderDue(ctx, data.vehicleIds[4] as string),
-  'PUT /api/v1/trips/:id': (ctx, data) => tripEndPastReminderDue(ctx, data.vehicleIds[2] as string),
+  'PUT /api/v1/trips/:id': (ctx, data) =>
+    tripEndOntoReadingPastReminderDue(ctx, data.vehicleIds[2] as string),
   'DELETE /api/v1/trips/:id': (ctx, data) =>
     tripDeleteWithReadingPhoto(ctx, data.vehicleIds[3] as string),
+  'GET /api/v1/insurance/:id/premium-recalculations': (ctx) => inflatedPremiumPreview(ctx),
   'POST /api/v1/insurance/:id/terms/:termId/premium-recalculation': (ctx) => inflatedPremium(ctx),
 };
 

@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, type Mock, setSystemTime, spyOn, test } from 'bun:test';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { repos } from '../../../app-context';
+import type { LockTarget } from '../../../db/row-locks';
 import { activityChecksSettled } from '../../../middleware/activity';
 import { ON_POSTGRES, SETUP_TIMEOUT_MS } from '../../../test-helpers/http-client';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { insuranceOneStatement } from '../one-statement';
+import * as writeStatement from '../write-statement';
 import { CARS, createPolicy, fileClaim, type Harness, newHarness, ZONE } from './parity-harness';
 
 const [A, B] = CARS as [string, string];
@@ -377,5 +380,79 @@ describe('an insurance read by an account with no preferences row', () => {
         SETUP_TIMEOUT_MS
       );
     }
+  }
+});
+
+const UTC_PLUS_13 = 'Etc/GMT-13';
+
+async function inflatedTerm(): Promise<{ harness: Harness; path: string; body: object }> {
+  const harness = await newHarness();
+  await createPolicy(harness, {
+    company: 'Recalculated Mutual',
+    terms: [
+      {
+        startDate: '2025-09-30T23:00:00.000Z',
+        endDate: '2026-03-31T23:00:00.000Z',
+        monthlyCost: 100,
+        vehicleCoverage: { vehicleIds: [B, A] },
+      },
+    ],
+  });
+  const preview = await harness.request(
+    'GET',
+    `/api/v1/insurance/${harness.policyId}/premium-recalculations?timeZone=${UTC_PLUS_13}`
+  );
+  const offers = (await preview.json()) as { data: { revision: string }[] };
+  expect(offers.data).toHaveLength(1);
+  return {
+    harness,
+    path: `/api/v1/insurance/${harness.policyId}/terms/${harness.termIds[0]}/premium-recalculation`,
+    body: {
+      timeZone: UTC_PLUS_13,
+      revision: offers.data[0]?.revision,
+      storedPremium: 700,
+      recalculatedPremium: 600,
+    },
+  };
+}
+
+const lockedCarIds = (targets: readonly LockTarget[]) =>
+  targets
+    .filter((target) => target.strength === 'share')
+    .map((target) => new PgDialect().sqlToQuery(target.rows).params[0]);
+
+describe.skipIf(!ON_POSTGRES)('a premium recalculation', () => {
+  for (const fast of [true, false]) {
+    const path = fast ? 'one statement' : 'transaction path';
+    test(
+      `locks the owner's currency, every covered car in id order, the policy and then only its term before it writes (${path})`,
+      async () => {
+        const confirm = await inflatedTerm();
+        h = confirm.harness;
+        const harness = h;
+        const locks = spyOn(writeStatement, 'policyWriteLocks');
+        try {
+          const trace = await traceOn(harness, fast, (on) =>
+            on.request('POST', confirm.path, confirm.body)
+          );
+          const statements = inTransaction(trace.sql);
+          expectPreferencesLockedFirst(statements);
+          expectPolicyLockOrder(statements);
+          const lock = statements.find((text) => text.includes('from "insurance_policies"'));
+          expect((lock ?? '').split('from "vehicles"')).toHaveLength(3);
+          expect(termLockOf(statements)).toMatch(/"insurance_terms"."id" in \(\$\d+\) and/);
+          expect(locks).toHaveBeenCalledTimes(1);
+          expect(lockedCarIds(locks.mock.results[0]?.value as LockTarget[])).toEqual([A, B]);
+          expect(locks.mock.calls[0]?.[3]).toEqual([harness.termIds[0]]);
+        } finally {
+          locks.mockRestore();
+        }
+        const audits = await harness.ctx.sql.all(
+          "SELECT id FROM audit_events WHERE action = 'insurance.premium_recalculated'"
+        );
+        expect(audits).toHaveLength(1);
+      },
+      SETUP_TIMEOUT_MS
+    );
   }
 });

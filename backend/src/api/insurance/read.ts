@@ -1,4 +1,4 @@
-import { type Column, getTableColumns, type SQL, sql, type Table } from 'drizzle-orm';
+import { type Column, getTableColumns, getTableName, type SQL, sql, type Table } from 'drizzle-orm';
 import { insertionOrder, typed } from '../../db/dialect';
 import type { InsuranceClaim, InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
@@ -43,7 +43,12 @@ export interface FullPolicy extends InsurancePolicy {
   drivers: InsurancePolicyDriver[];
 }
 
-export type PolicyScope = { userId: string } | { policyId: string } | { vehicleId: string };
+export type PolicyScope =
+  | { userId: string }
+  | { policyId: string }
+  | { policyId: string; userId: string }
+  | { vehicleId: string }
+  | { vehicleId: string; userId: string };
 
 type Cells = [string, Column][];
 const tableCells = (table: Table): Cells => Object.entries(getTableColumns(table));
@@ -122,11 +127,34 @@ export function decodeItems(rows: Record<string, unknown>[], layout: Layout): It
 }
 
 function policyIdsIn(scope: PolicyScope): SQL {
+  if ('vehicleId' in scope && 'userId' in scope) {
+    return sql`select ${insuranceTerms.policyId} from ${insuranceTerms} inner join ${insuranceTermVehicles} on ${insuranceTermVehicles.termId} = ${insuranceTerms.id} inner join ${insurancePolicies} on ${insurancePolicies.id} = ${insuranceTerms.policyId} where ${insuranceTermVehicles.vehicleId} = ${scope.vehicleId} and ${insurancePolicies.userId} = ${scope.userId}`;
+  }
+  if ('policyId' in scope && 'userId' in scope) {
+    return sql`select ${insurancePolicies.id} from ${insurancePolicies} where ${insurancePolicies.id} = ${scope.policyId} and ${insurancePolicies.userId} = ${scope.userId}`;
+  }
   if ('userId' in scope) {
     return sql`select ${insurancePolicies.id} from ${insurancePolicies} where ${insurancePolicies.userId} = ${scope.userId}`;
   }
   if ('policyId' in scope) return sql`select cast(${scope.policyId} as text)`;
   return sql`select ${insuranceTerms.policyId} from ${insuranceTerms} inner join ${insuranceTermVehicles} on ${insuranceTermVehicles.termId} = ${insuranceTerms.id} where ${insuranceTermVehicles.vehicleId} = ${scope.vehicleId}`;
+}
+
+export type WrittenKind = 'pol' | 'term' | 'cov' | 'drv' | 'disc';
+export type Replaced = Partial<Record<WrittenKind, SQL>>;
+
+const WRITTEN_TABLES: Record<WrittenKind, Table> = {
+  pol: insurancePolicies,
+  term: insuranceTerms,
+  cov: insuranceCoverages,
+  drv: insurancePolicyDrivers,
+  disc: insuranceTermDiscounts,
+};
+
+export function writtenRows(kind: WrittenKind, written: string): SQL {
+  const table = sql.identifier(getTableName(WRITTEN_TABLES[kind]));
+  const order = kind === 'term' ? TERM_ORDER : NO_ORDER;
+  return sql`select ${selectList(kind, order)} from ${sql.identifier(written)} as ${table}`;
 }
 
 export interface ClaimsScope {
@@ -141,8 +169,13 @@ function claimsPart(policyIds: SQL, layout: Layout, claims: ClaimsScope): SQL {
 export function policiesStatement(
   scope: PolicyScope,
   layout: Layout = POLICY_LAYOUT,
-  claims?: ClaimsScope
+  claims?: ClaimsScope,
+  replaced: Replaced = {}
 ): SQL {
+  const kept = (kind: WrittenKind, where: SQL) => {
+    const gone = replaced[kind];
+    return gone ? sql`${where} and not (${gone})` : where;
+  };
   const policyIds = policyIdsIn(scope);
   const termIds = sql`select ${insuranceTerms.id} from ${insuranceTerms} where ${insuranceTerms.policyId} in (${policyIds})`;
   const owners =
@@ -152,12 +185,12 @@ export function policiesStatement(
   const none = NO_ORDER;
   const list = (kind: Kind, order: SQL = none) => selectList(kind, order, layout);
   const parts = [
-    sql`select ${list('pol')} from ${insurancePolicies} where ${insurancePolicies.id} in (${policyIds})`,
-    sql`select ${list('term', TERM_ORDER)} from ${insuranceTerms} where ${insuranceTerms.policyId} in (${policyIds})`,
+    sql`select ${list('pol')} from ${insurancePolicies} where ${kept('pol', sql`${insurancePolicies.id} in (${policyIds})`)}`,
+    sql`select ${list('term', TERM_ORDER)} from ${insuranceTerms} where ${kept('term', sql`${insuranceTerms.policyId} in (${policyIds})`)}`,
     sql`select ${list('tv')} from ${insuranceTermVehicles} where ${insuranceTermVehicles.termId} in (${termIds})`,
-    sql`select ${list('cov')} from ${insuranceCoverages} where ${insuranceCoverages.termId} in (${termIds})`,
-    sql`select ${list('drv')} from ${insurancePolicyDrivers} where ${insurancePolicyDrivers.policyId} in (${policyIds})`,
-    sql`select ${list('disc')} from ${insuranceTermDiscounts} where ${insuranceTermDiscounts.termId} in (${termIds})`,
+    sql`select ${list('cov')} from ${insuranceCoverages} where ${kept('cov', sql`${insuranceCoverages.termId} in (${termIds})`)}`,
+    sql`select ${list('drv')} from ${insurancePolicyDrivers} where ${kept('drv', sql`${insurancePolicyDrivers.policyId} in (${policyIds})`)}`,
+    sql`select ${list('disc')} from ${insuranceTermDiscounts} where ${kept('disc', sql`${insuranceTermDiscounts.termId} in (${termIds})`)}`,
     sql`select ${list('prem')} from ${expenses} inner join ${insuranceTerms} on ${insuranceTerms.id} = ${expenses.sourceId} inner join ${insurancePolicies} on ${insurancePolicies.id} = ${insuranceTerms.policyId} where ${expenses.sourceType} = 'insurance_term' and ${expenses.userId} = ${insurancePolicies.userId} and ${insuranceTerms.id} in (${termIds})`,
     sql`select ${list('cur')} from ${userPreferences} where ${userPreferences.userId} in (${owners})`,
     ...(claims ? [claimsPart(policyIds, layout, claims)] : []),

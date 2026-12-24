@@ -180,11 +180,9 @@ async function termExpensesInSync(params: TermExpenseParams): Promise<boolean> {
 export async function updateTermExpenses(
   params: TermExpenseParams,
   previous: TermExpenseParams | undefined,
-  removedPhotos: PhotoObjects,
-  recalculate = false
+  removedPhotos: PhotoObjects
 ): Promise<void> {
   if (
-    !recalculate &&
     previous &&
     !termExpenseInputsChanged(previous, params) &&
     (await termExpensesInSync(params))

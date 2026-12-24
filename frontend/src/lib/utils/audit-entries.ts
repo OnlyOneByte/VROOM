@@ -28,7 +28,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	'server.features_changed': 'Server features changed',
 	'server.private_network_changed': 'Private network list changed',
 	'server.ai_changed': 'Server AI provider changed',
-	'admin.recovered': 'Admin recovered from the host'
+	'admin.recovered': 'Admin recovered from the host',
+	'insurance.premium_recalculated': 'Insurance premium recalculated'
 };
 
 function detail(event: AuditEvent, key: string): unknown {

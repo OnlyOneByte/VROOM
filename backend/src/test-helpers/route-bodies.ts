@@ -96,8 +96,20 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
         vehicleCoverage: coverage,
       },
     },
+    'PUT /api/v1/insurance/:id/terms/:termId/details': {
+      body: {
+        coverages: [
+          { vehicleId: null, code: 'bi', limitPerPerson: 100000, limitPerAccident: 300000 },
+          { vehicleId, code: 'collision', deductible: 500 },
+        ],
+        discounts: [{ label: 'Multi-car', amount: 40 }],
+      },
+    },
+    'PUT /api/v1/insurance/:id/details': {
+      body: { roadsidePhone: '1-800-555-0100', drivers: [{ name: 'Sweep' }] },
+    },
     'POST /api/v1/insurance/:id/terms/:termId/premium-recalculation': {
-      body: { timeZone: 'Etc/GMT-13', storedPremium: 0, recalculatedPremium: 0 },
+      body: { timeZone: 'Etc/GMT-13', revision: 'sweep', storedPremium: 0, recalculatedPremium: 0 },
     },
     'POST /api/v1/insurance/:id/claims': {
       body: { claimDate: DATE, claimType: 'collision', payoutAmount: 100 },
@@ -215,6 +227,9 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
       path: `/api/v1/auth/sessions/${sessionHandleOf(storedSessionId(sweepSessionOf(vehicleId)))}`,
     },
     'GET /api/v1/photos/:entityType/:entityId': { path: `/api/v1/photos/vehicle/${vehicleId}` },
+    'GET /api/v1/insurance/:id/premium-recalculations': {
+      path: `/api/v1/insurance/${vehicleId}/premium-recalculations?timeZone=Etc/GMT-13`,
+    },
     'GET /api/v1/sync/restore/jobs/:jobId': { path: `/api/v1/sync/restore/jobs/${SWEEP_JOB_ID}` },
     'GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail': {
       path: `/api/v1/photos/vehicle/${vehicleId}/${vehicleId}-2/thumbnail`,

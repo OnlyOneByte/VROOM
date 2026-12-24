@@ -4,6 +4,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import PremiumRecalculationNotice from './PremiumRecalculationNotice.svelte';
 	import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 	import {
 		BOOKED_SO_FAR_LABEL,
@@ -11,7 +12,7 @@
 		termFigures,
 		UNASSIGNED_PREMIUM_LABEL
 	} from '#lib/utils/insurance.ts';
-	import type { InsuranceTerm } from '#lib/types/index.ts';
+	import type { InsuranceTerm, PremiumRecalculationView } from '#lib/types/index.ts';
 
 	interface Props {
 		term: InsuranceTerm;
@@ -25,6 +26,8 @@
 		};
 		onEdit?: (_term: InsuranceTerm) => void;
 		onDelete?: (_term: InsuranceTerm) => void;
+		recalculation?: PremiumRecalculationView;
+		onRecalculate?: () => Promise<void>;
 	}
 
 	let {
@@ -33,7 +36,9 @@
 		vehicleNames = [],
 		premiumShares,
 		onEdit,
-		onDelete
+		onDelete,
+		recalculation,
+		onRecalculate
 	}: Props = $props();
 
 	let confirmOpen = $state(false);
@@ -189,6 +194,10 @@
 			{/if}
 		{/if}
 	</dl>
+
+	{#if recalculation && onRecalculate}
+		<PremiumRecalculationNotice {recalculation} onConfirm={onRecalculate} />
+	{/if}
 
 	{#if term.coverageDescription}
 		<p class="text-xs text-muted-foreground line-clamp-2">

@@ -83,6 +83,31 @@ describe('insuranceApi terms', () => {
 		});
 		expect(del).toHaveBeenCalledWith('/insurance/p1/terms/t1');
 	});
+
+	test('premium recalculation reads with the current zone, then confirms the values shown', async () => {
+		const offer = {
+			termId: 't1',
+			revision: 'rev-1',
+			storedPremium: 700,
+			recalculatedPremium: 600,
+			shares: [{ vehicleId: 'v1', storedPremium: 700, recalculatedPremium: 600 }]
+		};
+		get.mockResolvedValueOnce([offer]);
+		post.mockResolvedValueOnce({ id: 'p1' });
+		await expect(insuranceApi.getPremiumRecalculations('p1')).resolves.toEqual([offer]);
+		await expect(insuranceApi.confirmPremiumRecalculation('p1', offer)).resolves.toEqual({
+			id: 'p1'
+		});
+		expect(get).toHaveBeenCalledWith(
+			`/insurance/p1/premium-recalculations?timeZone=${encodeURIComponent(ZONE)}`
+		);
+		expect(post).toHaveBeenCalledWith('/insurance/p1/terms/t1/premium-recalculation', {
+			timeZone: ZONE,
+			revision: 'rev-1',
+			storedPremium: 700,
+			recalculatedPremium: 600
+		});
+	});
 });
 
 describe('insuranceApi claims', () => {

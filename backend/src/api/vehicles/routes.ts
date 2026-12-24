@@ -76,7 +76,7 @@ import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { withComputedBalance } from '../financing/repository';
 import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
-import { vehiclePeople } from '../roles/routes';
+import { vehiclePeople } from '../roles/vehicle-people';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { photoRoutes } from './photo-routes';

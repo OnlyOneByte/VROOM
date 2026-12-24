@@ -5,7 +5,12 @@
 	import InsuranceTermCard from './PolicyTermCard.svelte';
 	import { sortTermsByEndDateDesc } from '#lib/utils/insurance.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
-	import type { InsuranceTerm, Vehicle, TermCoverageRow } from '#lib/types/index.ts';
+	import type {
+		InsuranceTerm,
+		PremiumRecalculationView,
+		Vehicle,
+		TermCoverageRow
+	} from '#lib/types/index.ts';
 
 	interface Props {
 		terms: InsuranceTerm[];
@@ -17,6 +22,8 @@
 		onEditTerm?: (_term: InsuranceTerm) => void;
 		readOnly?: boolean;
 		level?: 4 | 5;
+		recalculationFor?: (_termId: string) => PremiumRecalculationView | undefined;
+		onRecalculate?: (_termId: string) => Promise<void>;
 	}
 
 	let {
@@ -28,7 +35,9 @@
 		onDeleteTerm,
 		onEditTerm,
 		readOnly = false,
-		level = 4
+		level = 4,
+		recalculationFor,
+		onRecalculate
 	}: Props = $props();
 
 	let sortedTerms = $derived(sortTermsByEndDateDesc(terms));
@@ -65,6 +74,8 @@
 					vehicleNames={getTermVehicleNames(t.id)}
 					onEdit={readOnly ? undefined : handleEdit}
 					onDelete={readOnly ? undefined : onDeleteTerm}
+					recalculation={recalculationFor?.(t.id)}
+					onRecalculate={onRecalculate ? () => onRecalculate(t.id) : undefined}
 				/>
 			{/each}
 		</div>

@@ -13,11 +13,7 @@ import {
   insuranceTermFromApi,
   minorUnitScale,
 } from '../../utils/money';
-import {
-  knownTimeZoneOrNone,
-  validateInsuranceOwnership,
-  zValidator,
-} from '../../utils/validation';
+import { validateInsuranceOwnership, zValidator } from '../../utils/validation';
 import {
   ARCHIVED_CAR_MESSAGE,
   requireVehicleOwner,
@@ -70,11 +66,12 @@ import { ownerPolicyToApi, sharedPolicyToApi } from './payload';
 import { readPolicies } from './policy-reads';
 import {
   type ConfirmedRecalculation,
+  confirmedRepair,
   confirmRecalculationRequest,
   policyRecalculations,
-  premiumRecalculation,
   recalculationAudit,
-  requireConfirmedPair,
+  recalculationQuery,
+  staleRecalculation,
 } from './premium-recalculation';
 import { confirmFromBefore, syncStructuredInsurance } from './structured-sync';
 import { newTermSplit, type TermEditUpdates, termEditPricing } from './term-pricing';
@@ -132,75 +129,33 @@ function termExpenseParams(
   };
 }
 
-interface TermRewrite {
-  policyId: string;
-  termId: string;
-  scale: number;
-  timeZone: string | undefined;
-  updates: TermEditUpdates;
-  split?: SplitConfig;
-  confirmed?: ConfirmedRecalculation;
-}
-
 async function termBeforeUpdate(
-  rewrite: TermRewrite,
-  userId: string
+  target: {
+    policyId: string;
+    termId: string;
+    userId: string;
+    scale: number;
+    timeZone: string | undefined;
+  },
+  updates: TermEditUpdates,
+  split: SplitConfig | undefined
 ): Promise<{
   previous?: ReturnType<typeof termExpenseParams> & { splitConfig?: TermSplit };
   splitConfig?: TermSplit;
   premium?: number;
 }> {
-  const { policyId, termId, scale, timeZone, updates, split, confirmed } = rewrite;
+  const { policyId, termId, userId, scale, timeZone } = target;
   const existing = await repos().insurancePolicies.findById(policyId);
   const previousTerm = existing?.terms.find((t) => t.id === termId);
   if (!existing || !previousTerm) return {};
   const rows = await repos().expenses.findBySource('insurance_term', termId, userId);
   const params = termExpenseParams(existing, previousTerm, userId, timeZone);
-  if (confirmed) {
-    const pair = premiumRecalculation(previousTerm, rows, params.vehicleIds, timeZone);
-    requireConfirmedPair(pair, confirmed, scale);
-  }
-  const recalculate = confirmed !== undefined;
-  const pricing = termEditPricing(params, rows, { updates, split, scale, timeZone, recalculate });
+  const pricing = termEditPricing(params, rows, { updates, split, scale, timeZone });
   return {
     previous: { ...params, splitConfig: pricing.storedSplit },
     splitConfig: pricing.splitConfig,
     premium: pricing.premium,
   };
-}
-
-async function rewriteTerm(c: Context, rewrite: TermRewrite) {
-  const user = c.get('user');
-  const { policyId, termId, scale, timeZone, updates, confirmed } = rewrite;
-  const coveredCars = await carsOnTerm(c, policyId, termId);
-  return insuranceWrite(user.id, scale, async (removedPhotos) => {
-    await lockPolicyForWrite(user.id, policyId, [
-      ...coveredCars,
-      ...(updates.vehicleCoverage?.vehicleIds ?? []),
-    ]);
-    const { previous, splitConfig, premium } = await termBeforeUpdate(rewrite, user.id);
-    const updated = await repos().insurancePolicies.updateTerm(
-      policyId,
-      termId,
-      updates,
-      user.id,
-      premium === undefined ? timeZone : undefined
-    );
-    const updatedTerm = updated.terms.find((t) => t.id === termId);
-    if (updatedTerm) {
-      await updateTermExpenses(
-        { ...termExpenseParams(updated, updatedTerm, user.id, timeZone), splitConfig, premium },
-        previous,
-        removedPhotos,
-        confirmed !== undefined
-      );
-    }
-    await syncStructuredInsurance(updated);
-    if (confirmed) {
-      await recordAudit(appContext().asyncDb, recalculationAudit(user.id, policyId, termId));
-    }
-    return ownPolicyResponse(updated.id, scale);
-  });
 }
 
 const idParamSchema = z.object({
@@ -278,7 +233,7 @@ routes.get(
       kind: 'vehicle',
       vehicleId,
     }).allow;
-    const { policies, scaleOf } = await readPolicies({ vehicleId });
+    const { policies, scaleOf } = await readPolicies({ vehicleId, userId: access.ownerId });
     const scale = scaleOf(access.ownerId);
     const data = policies.map((p) =>
       access.role === 'owner'
@@ -471,13 +426,34 @@ routes.put(
     const scale = await pricingScale(c);
     const { timeZone, ...body } = c.req.valid('json');
     const { term: updates, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
-    const policy = await rewriteTerm(c, {
-      policyId: id,
-      termId,
-      scale,
-      timeZone,
-      updates,
-      split,
+    const coveredCars = await carsOnTerm(c, id, termId);
+    const policy = await insuranceWrite(user.id, scale, async (removedPhotos) => {
+      await lockPolicyForWrite(user.id, id, [
+        ...coveredCars,
+        ...(updates.vehicleCoverage?.vehicleIds ?? []),
+      ]);
+      const { previous, splitConfig, premium } = await termBeforeUpdate(
+        { policyId: id, termId, userId: user.id, scale, timeZone },
+        updates,
+        split
+      );
+      const updated = await repos().insurancePolicies.updateTerm(
+        id,
+        termId,
+        updates,
+        user.id,
+        premium === undefined ? timeZone : undefined
+      );
+      const updatedTerm = updated.terms.find((t) => t.id === termId);
+      if (updatedTerm) {
+        await updateTermExpenses(
+          { ...termExpenseParams(updated, updatedTerm, user.id, timeZone), splitConfig, premium },
+          previous,
+          removedPhotos
+        );
+      }
+      await syncStructuredInsurance(updated);
+      return ownPolicyResponse(updated.id, scale);
     });
 
     return c.json({
@@ -488,7 +464,35 @@ routes.put(
   }
 );
 
-const recalculationQuery = z.object({ timeZone: knownTimeZoneOrNone });
+async function recalculatePremium(
+  c: Context,
+  target: { policyId: string; termId: string },
+  confirmed: ConfirmedRecalculation
+) {
+  const user = c.get('user');
+  const { policyId, termId } = target;
+  await validateInsuranceOwnership(policyId, user.id);
+  const scale = await pricingScale(c);
+  const lockedCars = await carsOnTerm(c, policyId, termId);
+  return insuranceWrite(user.id, scale, async () => {
+    await lockPolicyForWrite(user.id, policyId, lockedCars, [termId]);
+    const policy = (await readPolicies({ policyId })).policies[0];
+    if (!policy || policy.userId !== user.id) throw new NotFoundError('Insurance policy');
+    const repair = confirmedRepair(policy, termId, confirmed, scale);
+    if (repair.shares.some((share) => !lockedCars.includes(share.vehicleId))) {
+      throw staleRecalculation();
+    }
+    const term = policy.terms.find((t) => t.id === termId);
+    await repos().insurancePolicies.repriceTermPremium(
+      { policy: policy.updatedAt, term: term?.updatedAt ?? null },
+      { policyId, ownerId: user.id },
+      repair,
+      staleRecalculation
+    );
+    await recordAudit(appContext().asyncDb, recalculationAudit(user.id, policyId, termId));
+    return ownPolicyResponse(policyId, scale);
+  });
+}
 
 routes.get(
   '/:id/premium-recalculations',
@@ -510,21 +514,19 @@ routes.post(
   zValidator('json', confirmRecalculationRequest),
   authorize(fromPolicySnapshotOwner),
   async (c) => {
-    const user = c.get('user');
-    const { id, termId } = c.req.valid('param');
+    const target = c.req.valid('param');
     const confirmed = c.req.valid('json');
-    const fast = await recalculatePremiumFast(c, { policyId: id, termId }, confirmed);
+    const fast = await recalculatePremiumFast(
+      c,
+      { policyId: target.id, termId: target.termId },
+      confirmed
+    );
     if (fast) return fast;
-    await validateInsuranceOwnership(id, user.id);
-    const scale = await pricingScale(c);
-    const policy = await rewriteTerm(c, {
-      policyId: id,
-      termId,
-      scale,
-      timeZone: confirmed.timeZone,
-      updates: {},
-      confirmed,
-    });
+    const policy = await recalculatePremium(
+      c,
+      { policyId: target.id, termId: target.termId },
+      confirmed
+    );
     return c.json({ success: true, data: policy, message: 'Premium recalculated' });
   }
 );

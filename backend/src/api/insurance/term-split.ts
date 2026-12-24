@@ -9,7 +9,10 @@ function sameVehicles(split: TermSplit, vehicleIds: string[]): boolean {
   return ids.length === vehicleIds.length && ids.every((id) => vehicleIds.includes(id));
 }
 
-function percentagesFrom(rows: { vehicleId: string; expenseAmount: number }[], total: number) {
+export function percentagesFrom(
+  rows: { vehicleId: string; expenseAmount: number }[],
+  total: number
+) {
   const allocations = rows.map((row) => ({
     vehicleId: row.vehicleId,
     percentage: Math.round((row.expenseAmount * 10_000) / total) / 100,

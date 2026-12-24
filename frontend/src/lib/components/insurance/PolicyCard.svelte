@@ -31,7 +31,12 @@
 	import { getLatestTerm, isPolicyInForce, termPremiumShares } from '#lib/utils/insurance.ts';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
-	import type { InsurancePolicy, Vehicle } from '#lib/types/index.ts';
+	import type {
+		InsurancePolicy,
+		PremiumRecalculation,
+		PremiumRecalculationView,
+		Vehicle
+	} from '#lib/types/index.ts';
 
 	interface Props {
 		policy: InsurancePolicy;
@@ -161,6 +166,58 @@
 			handleErrorWithNotification(error, "Couldn't delete the term");
 		}
 	}
+
+	let recalculations = $state<PremiumRecalculation[]>([]);
+	let recalculationLoad = 0;
+	let mayHaveInflatedPremium = $derived(
+		canDelete && policy.terms.some(t => (t.monthlyCost ?? 0) > 0 && !((t.totalCost ?? 0) > 0))
+	);
+
+	async function loadRecalculations(policyId: string) {
+		const load = ++recalculationLoad;
+		try {
+			const found = await insuranceApi.getPremiumRecalculations(policyId);
+			if (load === recalculationLoad) recalculations = found;
+		} catch {
+			if (load === recalculationLoad) recalculations = [];
+		}
+	}
+
+	$effect(() => {
+		const policyId = policy.id;
+		if (mayHaveInflatedPremium) void loadRecalculations(policyId);
+		else recalculations = [];
+	});
+
+	function recalculationFor(termId: string): PremiumRecalculationView | undefined {
+		const found = recalculations.find(r => r.termId === termId);
+		if (!found) return undefined;
+		const archived = found.shares.some(s => vehicles.find(v => v.id === s.vehicleId)?.archivedAt);
+		if (archived) return undefined;
+		return {
+			storedPremium: found.storedPremium,
+			recalculatedPremium: found.recalculatedPremium,
+			shares: found.shares.map(s => ({
+				name: vehicleName(s.vehicleId),
+				storedPremium: s.storedPremium,
+				recalculatedPremium: s.recalculatedPremium
+			}))
+		};
+	}
+
+	async function handleRecalculate(termId: string) {
+		const found = recalculations.find(r => r.termId === termId);
+		if (!found) return;
+		try {
+			await insuranceApi.confirmPremiumRecalculation(policy.id, found);
+		} catch (error) {
+			handleErrorWithNotification(error, "Couldn't recalculate the premium");
+			await loadRecalculations(policy.id);
+			throw error;
+		}
+		await onRefresh();
+		recalculations = recalculations.filter(r => r.termId !== termId);
+	}
 </script>
 
 <Card class="py-0" data-in-force={isPolicyInForce(policy)}>
@@ -258,12 +315,15 @@
 		</div>
 
 		{#if latestTerm}
+			{@const current = latestTerm}
 			<div class="mt-3">
 				<InsuranceTermCard
-					term={latestTerm}
+					term={current}
 					isCurrent={true}
 					vehicleNames={latestTermVehicleNames}
 					premiumShares={latestPremiumShares}
+					recalculation={recalculationFor(current.id)}
+					onRecalculate={canDelete ? () => handleRecalculate(current.id) : undefined}
 				/>
 			</div>
 		{/if}
@@ -307,6 +367,8 @@
 					onEditTerm={handleEditTerm}
 					{readOnly}
 					level={childLevel}
+					{recalculationFor}
+					onRecalculate={canDelete ? handleRecalculate : undefined}
 				/>
 			</div>
 		{/if}

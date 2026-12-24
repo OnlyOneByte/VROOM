@@ -144,6 +144,26 @@ export interface UpdateTermRequest {
 	splitConfig?: SplitConfig;
 }
 
+export interface PremiumShareRecalculation {
+	vehicleId: string;
+	storedPremium: number;
+	recalculatedPremium: number;
+}
+
+export interface PremiumRecalculation {
+	termId: string;
+	revision: string;
+	storedPremium: number;
+	recalculatedPremium: number;
+	shares: PremiumShareRecalculation[];
+}
+
+export interface PremiumRecalculationView {
+	storedPremium: number;
+	recalculatedPremium: number;
+	shares: { name: string; storedPremium: number; recalculatedPremium: number }[];
+}
+
 export const CLAIM_TYPES = ['collision', 'theft', 'weather', 'vandalism', 'other'] as const;
 export type ClaimType = (typeof CLAIM_TYPES)[number];
 

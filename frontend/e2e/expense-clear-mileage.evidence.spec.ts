@@ -7,6 +7,7 @@ import {
 	fulfillData,
 	mockApi
 } from './support/mock-api';
+import { leavingIsHeld } from './support/leave-guard';
 
 const EXPENSE_ID = 'expense-oil';
 const DESCRIPTION = 'Oil and filter';
@@ -34,6 +35,16 @@ function storedExpense(): BackendExpenseResponse {
 
 async function capture(page: Page, testInfo: TestInfo, name: string) {
 	await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
+}
+
+function waitForExpensePut(page: Page) {
+	return page.waitForResponse(
+		response =>
+			response.request().method() === 'PUT' &&
+			new URL(response.url()).pathname === `/api/v1/expenses/${EXPENSE_ID}` &&
+			response.status() >= 200 &&
+			response.status() < 300
+	);
 }
 
 async function mockExpenseServer(page: Page) {
@@ -88,11 +99,14 @@ test.describe('Clearing the mileage on an expense', () => {
 				await capture(page, testInfo, `before-edit-${width}-${theme}`);
 
 				await mileage.fill('');
+				const saved = waitForExpensePut(page);
 				await page.getByRole('button', { name: 'Save changes' }).click();
-				await expect.poll(() => server.puts.length).toBe(1);
+				await saved;
+				expect(server.puts).toHaveLength(1);
 				expect(server.puts[0]).toHaveProperty('mileage', null);
 				expect(server.puts[0]).not.toHaveProperty('volume');
-				await expect(page).toHaveURL(/\/expenses$/);
+				await expect(page).toHaveURL(url => url.pathname === '/expenses');
+				await expect.poll(() => leavingIsHeld(page)).toBe(false);
 
 				await page.reload();
 				await expect(row).toBeVisible();

@@ -1,11 +1,13 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, notInArray, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { carChangedHands, lockAll, ownsCar, ownsCars, writeUnderLocks } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
+  expenses,
+  insuranceCoverages,
   insurancePolicies,
   insuranceTerms,
   insuranceTermVehicleSelectionOrder,
@@ -28,6 +30,7 @@ import type {
   UpdatePolicyData,
   UpdateTermInput,
 } from './policy-types';
+import type { PremiumRepair } from './premium-recalculation';
 import { unlessRolledBack } from './write-rollback';
 import {
   decodeWrite,
@@ -45,6 +48,34 @@ function notBefore(...previous: (Date | null | undefined)[]): Date {
 // Owner-scoped lookups keep writes safe even if a caller skips the route ownership check.
 function ownedPolicy(policyId: string, userId: string) {
   return and(eq(insurancePolicies.id, policyId), eq(insurancePolicies.userId, userId));
+}
+
+const COVERED_CAR_REMOVED =
+  "This car has coverages saved on this term. Remove this car's coverages first";
+
+function coverageOfDroppedCars(termId: string, keptVehicleIds: string[]) {
+  return and(
+    eq(insuranceCoverages.termId, termId),
+    isNotNull(insuranceCoverages.vehicleId),
+    notInArray(insuranceCoverages.vehicleId, keptVehicleIds)
+  );
+}
+
+async function unlinkTermCars(tx: AppHandle, termId: string, keptVehicleIds: string[]) {
+  const dropped = coverageOfDroppedCars(termId, keptVehicleIds);
+  const termLinks = eq(insuranceTermVehicles.termId, termId);
+  const unlinked = await tx
+    .delete(insuranceTermVehicles)
+    .where(and(termLinks, sql`not exists (select 1 from ${insuranceCoverages} where ${dropped})`))
+    .returning({ vehicleId: insuranceTermVehicles.vehicleId });
+  if (unlinked.length > 0) return;
+  const covered = await tx
+    .select({ id: insuranceCoverages.id })
+    .from(insuranceCoverages)
+    .where(dropped)
+    .limit(1);
+  if (covered.length > 0) throw new ConflictError(COVERED_CAR_REMOVED);
+  await tx.delete(insuranceTermVehicles).where(termLinks);
 }
 
 export class InsurancePolicyRepository {
@@ -599,7 +630,7 @@ export class InsurancePolicyRepository {
         }
 
         if (vehicleCoverage) {
-          await tx.delete(insuranceTermVehicles).where(eq(insuranceTermVehicles.termId, termId));
+          await unlinkTermCars(tx, termId, vehicleCoverage.vehicleIds);
           await this.insertJunctionRows(
             tx,
             { termId, ownerId: userId },
@@ -637,6 +668,69 @@ export class InsurancePolicyRepository {
       });
       throw new DatabaseError('Failed to update term in insurance policy');
     }
+  }
+
+  async repriceTermPremium(
+    stamps: { policy: Date | null; term: Date | null },
+    target: { policyId: string; ownerId: string },
+    repair: PremiumRepair,
+    stale: () => Error
+  ): Promise<void> {
+    const { policyId, ownerId } = target;
+    const { termId } = repair;
+    const archived = await this.db
+      .select({ id: vehicles.id })
+      .from(insuranceTermVehicles)
+      .innerJoin(vehicles, eq(vehicles.id, insuranceTermVehicles.vehicleId))
+      .where(and(eq(insuranceTermVehicles.termId, termId), isNotNull(vehicles.archivedAt)))
+      .limit(1);
+    if (archived.length > 0) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
+    const now = notBefore(stamps.policy, stamps.term);
+    for (const share of repair.shares) {
+      const repriced = await this.db
+        .update(expenses)
+        .set({
+          expenseAmount: share.recalculated,
+          groupTotal: share.groupTotal === null ? null : repair.recalculated,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(expenses.sourceType, 'insurance_term'),
+            eq(expenses.sourceId, termId),
+            eq(expenses.vehicleId, share.vehicleId),
+            eq(expenses.userId, ownerId),
+            eq(expenses.expenseAmount, share.stored)
+          )
+        )
+        .returning({ id: expenses.id });
+      if (repriced.length !== 1) throw stale();
+      await this.db
+        .update(insuranceTermVehicles)
+        .set({ premiumAmount: share.recalculated })
+        .where(
+          and(
+            eq(insuranceTermVehicles.termId, termId),
+            eq(insuranceTermVehicles.vehicleId, share.vehicleId)
+          )
+        );
+    }
+    const saved = await this.db
+      .update(insuranceTerms)
+      .set({ premiumTotal: repair.recalculated, updatedAt: now })
+      .where(
+        and(
+          eq(insuranceTerms.id, termId),
+          eq(insuranceTerms.policyId, policyId),
+          ownsCoveredCars(termId, ownerId)
+        )
+      )
+      .returning({ id: insuranceTerms.id });
+    if (saved.length !== 1) throw stale();
+    await this.db
+      .update(insurancePolicies)
+      .set({ updatedAt: now })
+      .where(ownedPolicy(policyId, ownerId));
   }
 
   async deleteTerm(

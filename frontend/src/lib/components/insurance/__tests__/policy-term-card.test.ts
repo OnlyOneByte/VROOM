@@ -152,3 +152,87 @@ describe('PolicyTermCard actions', () => {
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 	});
 });
+
+const RECALCULATION = {
+	storedPremium: 700,
+	recalculatedPremium: 600,
+	shares: [
+		{ name: 'Daily', storedPremium: 350, recalculatedPremium: 300 },
+		{ name: '2019 Honda Civic', storedPremium: 350, recalculatedPremium: 300 }
+	]
+};
+
+describe('PolicyTermCard premium recalculation', () => {
+	test('a term without a recalculation offers no Recalculate premium action', () => {
+		const onRecalculate = vi.fn<() => Promise<void>>(() => Promise.resolve());
+		render(PolicyTermCard, {
+			props: { term: term({ monthlyCost: 100 }), isCurrent: true, onRecalculate }
+		});
+		expect(screen.queryByRole('button', { name: 'Recalculate premium' })).toBeNull();
+		expect(screen.queryByTestId('premium-recalculation')).toBeNull();
+	});
+
+	test('shows the stored next to the recalculated premium and saves only after confirming', async () => {
+		const onRecalculate = vi.fn<() => Promise<void>>(() => Promise.resolve());
+		render(PolicyTermCard, {
+			props: {
+				term: term({ monthlyCost: 100 }),
+				isCurrent: true,
+				recalculation: RECALCULATION,
+				onRecalculate
+			}
+		});
+		const notice = screen.getByTestId('premium-recalculation');
+		expect(within(notice).getByText(/\$700\.00/)).toBeInTheDocument();
+		expect(within(notice).getByText(/\$600\.00/)).toBeInTheDocument();
+		await fireEvent.click(within(notice).getByRole('button', { name: 'Recalculate premium' }));
+		await settle();
+		expect(onRecalculate).not.toHaveBeenCalled();
+		const dialog = screen.getByRole('alertdialog');
+		expect(within(dialog).getByText('Recalculate premium?')).toBeInTheDocument();
+		const premium = within(dialog).getByRole('row', { name: /^Premium/ });
+		expect(within(premium).getByText('$700.00')).toBeInTheDocument();
+		expect(within(premium).getByText('$600.00')).toBeInTheDocument();
+		const civic = within(dialog).getByRole('row', { name: /2019 Honda Civic/ });
+		expect(within(civic).getByText('$350.00')).toBeInTheDocument();
+		expect(within(civic).getByText('$300.00')).toBeInTheDocument();
+		await fireEvent.click(
+			within(dialog).getByRole('button', { name: 'Save recalculated premium' })
+		);
+		await settle();
+		expect(onRecalculate).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+	});
+
+	test('cancelling the recalculation saves nothing', async () => {
+		const onRecalculate = vi.fn<() => Promise<void>>(() => Promise.resolve());
+		render(PolicyTermCard, {
+			props: { term: term(), recalculation: RECALCULATION, onRecalculate }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Recalculate premium' }));
+		await settle();
+		await fireEvent.click(
+			within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' })
+		);
+		await settle();
+		expect(onRecalculate).not.toHaveBeenCalled();
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+	});
+
+	test('a failed save keeps the dialog open to retry', async () => {
+		const onRecalculate = vi.fn<() => Promise<void>>(() => Promise.reject(new Error('409')));
+		render(PolicyTermCard, {
+			props: { term: term(), recalculation: RECALCULATION, onRecalculate }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Recalculate premium' }));
+		await settle();
+		await fireEvent.click(
+			within(screen.getByRole('alertdialog')).getByRole('button', {
+				name: 'Save recalculated premium'
+			})
+		);
+		await settle();
+		expect(onRecalculate).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+	});
+});

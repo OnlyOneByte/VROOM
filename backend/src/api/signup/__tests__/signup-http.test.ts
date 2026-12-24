@@ -14,7 +14,7 @@ import { seedVehicle } from '../../../test-helpers/seed';
 import { SIGNUP_MODES } from '../policy';
 
 let ctx: TestApp;
-let resolveNewUser: typeof import('../../auth/routes').resolveNewUser;
+let resolveNewUser: typeof import('../../auth/new-user').resolveNewUser;
 let frontend: string;
 let signupConfig: { mode?: string; allowedDomains?: string };
 let adminConfig: { adminEmails: string[] };
@@ -78,7 +78,7 @@ async function serverRoles(userId: string): Promise<string[]> {
 
 beforeEach(async () => {
   ctx = await createTestApp();
-  ({ resolveNewUser } = await import('../../auth/routes'));
+  ({ resolveNewUser } = await import('../../auth/new-user'));
   const { CONFIG } = await import('../../../config');
   frontend = CONFIG.frontend.url;
   signupConfig = CONFIG.signup as typeof signupConfig;
@@ -321,7 +321,7 @@ describe('approval', () => {
     );
     const { userId } = (await signUp('later@example.com')) as { userId: string };
     expect(await shareHolder('s1')).toBeNull();
-    const { attachPendingInvitesOnSignIn } = await import('../../auth/routes');
+    const { attachPendingInvitesOnSignIn } = await import('../../auth/new-user');
     await attachPendingInvitesOnSignIn(userId);
     expect(await shareHolder('s1')).toBeNull();
     await admin('POST', `/api/v1/admin/pending-accounts/${userId}/approve`);

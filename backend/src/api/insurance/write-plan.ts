@@ -239,7 +239,6 @@ export interface TermEditInput {
   scale: number;
   timeZone?: string;
   now: Date;
-  recalculate?: boolean;
 }
 
 const TERM_FIELDS = [
@@ -271,7 +270,7 @@ interface Before extends TermEditPricing {
 }
 
 function termBefore(snapshot: FullPolicy, current: TermState, input: TermEditInput): Before {
-  const { updates, userId, timeZone, scale, split, recalculate } = input;
+  const { updates, userId, timeZone, scale, split } = input;
   const rows = snapshot.terms.find((t) => t.id === current.term.id)?.premiumRows ?? [];
   const params = expenseParams(snapshot, current.term, current.cars, userId, timeZone);
   const pricing = termEditPricing({ ...params, endDate: current.term.endDate }, rows, {
@@ -279,7 +278,6 @@ function termBefore(snapshot: FullPolicy, current: TermState, input: TermEditInp
     split,
     scale,
     timeZone,
-    recalculate,
   });
   return { ...pricing, previous: { ...params, splitConfig: pricing.storedSplit } };
 }
@@ -309,6 +307,11 @@ function updatedTermFits(
   );
 }
 
+function dropsCoveredCar(snapshot: FullPolicy, termId: string, cars: string[] | undefined) {
+  const coverages = snapshot.terms.find((t) => t.id === termId)?.coverages ?? [];
+  return cars !== undefined && coverages.some((c) => c.vehicleId && !cars.includes(c.vehicleId));
+}
+
 function recoverCars(draft: Draft, current: TermState, cars: string[]): TermState {
   const termId = current.term.id;
   draft.changes.replacedTermRows.push(termId);
@@ -324,13 +327,9 @@ function recoverCars(draft: Draft, current: TermState, cars: string[]): TermStat
   return { ...current, cars, shares: new Map(cars.map((car) => [car, null])) };
 }
 
-function replacedPremium(
-  params: TermExpenseParams,
-  before: Before,
-  recalculate: boolean
-): NewExpense[] | null {
+function replacedPremium(params: TermExpenseParams, before: Before): NewExpense[] | null {
   const expects = termPremium(params) > 0 && params.vehicleIds.length > 0;
-  const unchanged = !recalculate && !termExpenseInputsChanged(before.previous, params);
+  const unchanged = !termExpenseInputsChanged(before.previous, params);
   if (unchanged && expects === before.storedCount > 0) return null;
   const totalCost = termPremium(params);
   return expects ? premiumExpenseRows(params, totalCost) : [];
@@ -340,6 +339,9 @@ export function planUpdateTerm(snapshot: FullPolicy, input: TermEditInput): Plan
   const state = stateOf(snapshot);
   const current = state.terms.find((t) => t.term.id === input.termId);
   if (!current) return null;
+  if (dropsCoveredCar(snapshot, input.termId, input.updates.vehicleCoverage?.vehicleIds)) {
+    return null;
+  }
   const before = termBefore(snapshot, current, input);
   if (!updatedTermFits(state, current, input, before)) return null;
   const draft = emptyDraft(noChanges());
@@ -359,7 +361,7 @@ export function planUpdateTerm(snapshot: FullPolicy, input: TermEditInput): Plan
     splitConfig: before.splitConfig,
     premium: before.premium,
   };
-  const rows = replacedPremium(params, before, input.recalculate === true);
+  const rows = replacedPremium(params, before);
   const others = state.terms.map((t) => (t.term.id === current.term.id ? updated : t));
   let premiums = state.premiums;
   if (rows) {

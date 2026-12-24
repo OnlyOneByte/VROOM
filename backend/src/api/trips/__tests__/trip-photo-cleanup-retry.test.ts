@@ -13,6 +13,7 @@ import { referenceApp } from '../../odometer/__tests__/reference/app';
 import * as photoService from '../../photos/photo-service';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import * as tripService from '../service';
 
 let ctx: TestApp;
 
@@ -337,6 +338,59 @@ describe('a backup that finishes uploading while the trip is deleted is not lost
         expect(await stored.files()).toEqual([]);
         await photoService.removeOrphanedPhotos(ctx.user.id);
         expect([await photoCount(), (await backup.list('')).length]).toEqual([0, 0]);
+      } finally {
+        stored.restore();
+      }
+    });
+  }
+});
+
+function backupFinishesOnTheLastCleanupAttempt(backup: FakeStorageProvider) {
+  const real = photoService.tryDeleteStoredPhotoObjects;
+  return spyOn(photoService, 'tryDeleteStoredPhotoObjects')
+    .mockImplementationOnce(() => Promise.reject(new Error('database is locked')))
+    .mockImplementationOnce(() => Promise.reject(new Error('database is locked')))
+    .mockImplementationOnce(async (...args) => {
+      await finishBackupUpload(backup);
+      return real(...args);
+    });
+}
+
+const tripDeletePaths = {
+  'one statement': () => undefined,
+  locked: () => spyOn(tripService.oneStatementTrip, 'delete').mockResolvedValue(null),
+};
+
+describe('a backup that finishes uploading after the photo snapshot survives the trip delete', () => {
+  for (const [path, choose] of Object.entries(tripDeletePaths)) {
+    test(`its ref and file stay for orphan cleanup (${path})`, async () => {
+      const tripId = await tripWithOdometerPhoto();
+      const stored = await storeDashPhoto();
+      const backup = await addPendingBackup(stored.storage);
+      const forced = choose();
+      const cleanup = backupFinishesOnTheLastCleanupAttempt(backup);
+      try {
+        const res = await ctx.authed('DELETE', `/api/v1/trips/${tripId}?keepOdometer=false`);
+        expect(res.status, await res.text()).toBe(200);
+        expect(cleanup).toHaveBeenCalledTimes(3);
+      } finally {
+        cleanup.mockRestore();
+        forced?.mockRestore();
+      }
+      try {
+        expect(await ctx.sql.get('SELECT COUNT(*) AS n FROM odometer_entries')).toEqual({ n: 0 });
+        expect(await ctx.sql.all('SELECT id, status FROM photo_refs')).toEqual([
+          { id: 'photo-dash-backup', status: 'active' },
+        ]);
+        expect(await stored.files()).toEqual([]);
+        expect(await backup.list('')).toHaveLength(1);
+        expect(await photoService.countOrphanedPhotos(ctx.user.id)).toBe(1);
+
+        expect(await photoService.removeOrphanedPhotos(ctx.user.id)).toEqual({
+          removed: 1,
+          failed: 0,
+        });
+        expect([await photoCount(), await backup.list('')]).toEqual([0, []]);
       } finally {
         stored.restore();
       }
