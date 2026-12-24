@@ -7,6 +7,7 @@ import {
 	fulfillData,
 	mockApi
 } from './support/mock-api';
+import { leavingIsHeld } from './support/leave-guard';
 
 const EXPENSE_ID = 'expense-oil';
 const DESCRIPTION = 'Oil and filter';
@@ -105,6 +106,7 @@ test.describe('Clearing the mileage on an expense', () => {
 				expect(server.puts[0]).toHaveProperty('mileage', null);
 				expect(server.puts[0]).not.toHaveProperty('volume');
 				await expect(page).toHaveURL(/\/expenses$/);
+				await expect.poll(() => leavingIsHeld(page)).toBe(false);
 
 				await page.reload();
 				await expect(row).toBeVisible();

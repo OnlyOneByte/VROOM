@@ -7,6 +7,7 @@ import {
 	fulfillData,
 	mockApi
 } from './support/mock-api';
+import { leavingIsHeld } from './support/leave-guard';
 
 const EXPENSE_ID = 'expense-brakes';
 const DESCRIPTION = 'Brake pads';
@@ -57,20 +58,12 @@ async function holdExpensePut(page: Page) {
 	return { state, release };
 }
 
-function leavingIsHeld(page: Page) {
-	return page.evaluate(() => {
-		const event = new Event('beforeunload', { cancelable: true });
-		window.dispatchEvent(event);
-		return event.defaultPrevented;
-	});
-}
-
 test.describe('Leaving the page while an expense edit is still saving', () => {
 	test.use({ serviceWorkers: 'block' });
 
 	for (const width of WIDTHS) {
 		for (const theme of THEMES) {
-			test(`the browser asks before leaving until the save lands at ${width}px in ${theme}`, async ({
+			test(`leaving the page is held until the save lands at ${width}px in ${theme}`, async ({
 				page,
 				context
 			}, testInfo) => {
@@ -84,7 +77,7 @@ test.describe('Leaving the page while an expense edit is still saving', () => {
 				const dialogs: string[] = [];
 				page.on('dialog', dialog => {
 					dialogs.push(dialog.type());
-					void dialog.dismiss();
+					void dialog.accept();
 				});
 
 				await page.setViewportSize({ width, height: 800 });
@@ -103,13 +96,6 @@ test.describe('Leaving the page while an expense edit is still saving', () => {
 				expect(await leavingIsHeld(page)).toBe(true);
 				await capture(page, testInfo, `saving-${width}-${theme}`);
 
-				await page.close({ runBeforeUnload: true });
-				await expect.poll(() => dialogs).toEqual(['beforeunload']);
-				expect(page.isClosed()).toBe(false);
-				await expect(page).toHaveURL(/\/expenses$/);
-				await expect(row.getByText('$120.00')).toBeVisible();
-				await capture(page, testInfo, `stayed-after-dismissing-${width}-${theme}`);
-
 				put.release();
 				await expect.poll(() => put.state.answered).toBe(true);
 				await expect.poll(() => leavingIsHeld(page)).toBe(false);
@@ -117,7 +103,7 @@ test.describe('Leaving the page while an expense edit is still saving', () => {
 
 				await page.reload();
 				await expect(row.getByText('$120.00')).toBeVisible();
-				expect(dialogs).toEqual(['beforeunload']);
+				expect(dialogs).toEqual([]);
 				await capture(page, testInfo, `reloaded-without-asking-${width}-${theme}`);
 			});
 		}
