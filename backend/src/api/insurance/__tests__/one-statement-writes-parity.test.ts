@@ -531,6 +531,36 @@ function expectOneStampAfterLocks(outcome: Outcome, termIndex: number) {
   expect(stamps.storedTerm).toBeGreaterThanOrEqual(Math.floor(NOW.getTime() / 1000));
 }
 
+function expectSameOutcomes(fast: Outcome, slow: Outcome, dev: Outcome) {
+  if (fast.devPolicy !== undefined) {
+    expect((fast.body as { data: unknown }).data).toEqual(fast.devPolicy);
+  }
+  expect(normalized({ ...fast, roundTrips: 0 })).toBe(normalized({ ...slow, roundTrips: 0 }));
+  expect(normalized({ ...fast, roundTrips: 0 })).toBe(normalized({ ...dev, roundTrips: 0 }));
+}
+
+function expectStampsInOrder(scenario: Scenario, outcomes: Outcome[]) {
+  for (const outcome of outcomes) {
+    expect(stampsOutOfOrder(outcome)).toBe(0);
+    if (scenario.editsTerm !== undefined) {
+      expectOneStampAfterLocks(outcome, scenario.editsTerm);
+    }
+  }
+}
+
+function expectWithinBudget(scenario: Scenario, fast: Outcome, slow: Outcome) {
+  if (scenario.status >= 400) {
+    return;
+  }
+  if (ON_POSTGRES) {
+    expect(fast.roundTrips).toBeLessThanOrEqual(3);
+    expect(slow.roundTrips).toBeGreaterThan(3);
+  }
+  if (scenario.route) {
+    expect(fast.roundTrips).toBeLessThanOrEqual(budgetOf(scenario.route));
+  }
+}
+
 for (const [group, scenarios] of GROUPS) {
   describe(`${group} in one statement matches the transaction path`, () => {
     for (const scenario of scenarios) {
@@ -542,28 +572,9 @@ for (const [group, scenarios] of GROUPS) {
           const slow = await outcomeOf(setup, scenario.send, false);
           const dev = await outcomeOf(setup, scenario.send, 'dev');
           expect(fast.status, JSON.stringify(fast.body)).toBe(scenario.status);
-          if (fast.devPolicy !== undefined) {
-            expect((fast.body as { data: unknown }).data).toEqual(fast.devPolicy);
-          }
-          expect(normalized({ ...fast, roundTrips: 0 })).toBe(
-            normalized({ ...slow, roundTrips: 0 })
-          );
-          expect(normalized({ ...fast, roundTrips: 0 })).toBe(
-            normalized({ ...dev, roundTrips: 0 })
-          );
-          for (const outcome of [fast, slow, dev]) {
-            expect(stampsOutOfOrder(outcome)).toBe(0);
-            if (scenario.editsTerm !== undefined) {
-              expectOneStampAfterLocks(outcome, scenario.editsTerm);
-            }
-          }
-          if (ON_POSTGRES && scenario.status < 400) {
-            expect(fast.roundTrips).toBeLessThanOrEqual(3);
-            expect(slow.roundTrips).toBeGreaterThan(3);
-          }
-          if (scenario.route && scenario.status < 400) {
-            expect(fast.roundTrips).toBeLessThanOrEqual(budgetOf(scenario.route));
-          }
+          expectSameOutcomes(fast, slow, dev);
+          expectStampsInOrder(scenario, [fast, slow, dev]);
+          expectWithinBudget(scenario, fast, slow);
         },
         SETUP_TIMEOUT_MS
       );

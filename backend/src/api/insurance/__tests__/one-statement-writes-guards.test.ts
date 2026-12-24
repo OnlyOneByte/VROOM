@@ -29,13 +29,17 @@ const policy = {
   ],
 };
 
-const withPolicy: Step = async (h) => {
-  await h.ctx.sql.run(
-    "INSERT INTO user_preferences (user_id, currency_unit) VALUES (?, 'USD') ON CONFLICT (user_id) DO UPDATE SET currency_unit = 'USD'",
-    [h.ctx.user.id]
-  );
-  await createPolicy(h, policy);
-};
+const withPolicyOf =
+  (body: typeof policy): Step =>
+  async (h) => {
+    await h.ctx.sql.run(
+      "INSERT INTO user_preferences (user_id, currency_unit) VALUES (?, 'USD') ON CONFLICT (user_id) DO UPDATE SET currency_unit = 'USD'",
+      [h.ctx.user.id]
+    );
+    await createPolicy(h, body);
+  };
+
+const withPolicy = withPolicyOf(policy);
 
 const withClaim: Step = async (h) => {
   await withPolicy(h);
@@ -393,16 +397,20 @@ describe('a car handed over after a claim edit is checked', () => {
   }
 });
 
-const filedOnTermForB: Send = (h) =>
-  h.request('POST', `/api/v1/insurance/${h.policyId}/claims`, {
-    claimDate: '2024-03-01',
-    claimType: 'collision',
-    vehicleId: B,
-    termId: h.termIds[0],
-  });
+const filing =
+  (body: (h: Harness) => Record<string, unknown>): Send =>
+  (h) =>
+    h.request('POST', `/api/v1/insurance/${h.policyId}/claims`, {
+      claimDate: '2024-03-01',
+      claimType: 'collision',
+      ...body(h),
+    });
+
+const filedOnTermForB = filing((h) => ({ vehicleId: B, termId: h.termIds[0] }));
+const filedOnTermOnly = filing((h) => ({ termId: h.termIds[0] }));
 
 const racedFiling =
-  (race: Step): Send =>
+  (send: Send, race: Step): Send =>
   async (h) => {
     const claims = repos().insuranceClaims;
     const createIfCurrency = claims.createIfCurrency.bind(claims);
@@ -411,34 +419,77 @@ const racedFiling =
       return createIfCurrency(...args);
     });
     try {
-      return await filedOnTermForB(h);
+      return await send(h);
     } finally {
       raced.mockRestore();
     }
   };
 
-const UNCOVER_CAR = 'DELETE FROM insurance_term_vehicles WHERE term_id = ? AND vehicle_id = ?';
+const withBOnTwoTerms = withPolicyOf({
+  ...policy,
+  terms: [
+    ...policy.terms,
+    {
+      startDate: '2025-01-01T00:00:00.000Z',
+      endDate: '2026-01-01T00:00:00.000Z',
+      totalCost: 1200,
+      policyNumber: 'RACE-2',
+      vehicleCoverage: { vehicleIds: [B] },
+    },
+  ],
+});
 
-const COVERAGE_RACES: [string, Step, string][] = [
-  [
-    'the car taken off the term',
-    (h) => h.ctx.sql.run(UNCOVER_CAR, [h.termIds[0], B]),
-    'That term does not cover this vehicle',
-  ],
-  [
-    'the term deleted',
-    (h) => h.ctx.sql.run('DELETE FROM insurance_terms WHERE id = ?', [h.termIds[0]]),
-    'That term is not on this policy',
-  ],
+const UNCOVER_CAR = 'DELETE FROM insurance_term_vehicles WHERE term_id = ? AND vehicle_id = ?';
+const uncoverBOnFirstTerm: Step = (h) => h.ctx.sql.run(UNCOVER_CAR, [h.termIds[0], B]);
+const deleteFirstTerm: Step = (h) =>
+  h.ctx.sql.run('DELETE FROM insurance_terms WHERE id = ?', [h.termIds[0]]);
+
+interface CoverageRace {
+  name: string;
+  setup: Step;
+  send: Send;
+  race: Step;
+  message: string;
+}
+
+const COVERAGE_RACES: CoverageRace[] = [
+  {
+    name: 'the car taken off the term',
+    setup: withPolicy,
+    send: filedOnTermForB,
+    race: uncoverBOnFirstTerm,
+    message: 'That term does not cover this vehicle',
+  },
+  {
+    name: 'the car taken off the term but still covered by another term',
+    setup: withBOnTwoTerms,
+    send: filedOnTermForB,
+    race: uncoverBOnFirstTerm,
+    message: 'That term does not cover this vehicle',
+  },
+  {
+    name: 'the term deleted',
+    setup: withPolicy,
+    send: filedOnTermForB,
+    race: deleteFirstTerm,
+    message: 'That term is not on this policy',
+  },
+  {
+    name: 'the term deleted from a filing with no car',
+    setup: withPolicy,
+    send: filedOnTermOnly,
+    race: deleteFirstTerm,
+    message: 'That term is not on this policy',
+  },
 ];
 
 describe('a claim filed while its coverage changes after the check', () => {
-  for (const [name, race, message] of COVERAGE_RACES) {
+  for (const { name, setup, send, race, message } of COVERAGE_RACES) {
     test(
       `rejects the filing with ${name} on both paths and stores no claim`,
       async () => {
-        const fast = await outcomeOf(withPolicy, racedFiling(race), true);
-        const slow = await outcomeOf(withPolicy, filedOnTermForB, false, race, undefined, true);
+        const fast = await outcomeOf(setup, racedFiling(send, race), true);
+        const slow = await outcomeOf(setup, send, false, race, undefined, true);
         for (const outcome of [fast, slow]) {
           expect(outcome.status, JSON.stringify(outcome.body)).toBe(400);
           expect(JSON.stringify(outcome.body)).toContain(message);
