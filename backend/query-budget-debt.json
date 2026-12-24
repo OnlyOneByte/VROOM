@@ -1,17 +1,5 @@
 {
   "overBudget": {
-    "GET /api/v1/vehicles/:vehicleId/drivers/stats": {
-      "issue": "#3326",
-      "postgres": 9
-    },
-    "GET /api/v1/vehicles/:vehicleId/drivers/rules": {
-      "issue": "#3326",
-      "postgres": 5
-    },
-    "GET /api/v1/vehicles/:vehicleId/drivers/balances": {
-      "issue": "#3326",
-      "postgres": 13
-    },
     "GET /api/v1/insurance/:id/claims": {
       "issue": "#3317",
       "postgres": 8

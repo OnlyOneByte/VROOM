@@ -54,7 +54,7 @@ test.describe('Saving an expense edit waits for the server', () => {
 					await page.setViewportSize({ width, height: 800 });
 				});
 
-				test('Save shows Saving until the PUT answers, then the list and the saved toast', async ({
+				test('Save shows Saving with the fields locked until the PUT answers, then the list and the saved toast', async ({
 					page
 				}, testInfo) => {
 					let release: () => void = () => undefined;
@@ -68,6 +68,7 @@ test.describe('Saving an expense edit waits for the server', () => {
 
 					await editAmount(page, theme);
 					await expect(page.getByRole('button', { name: 'Saving...' })).toBeDisabled();
+					await expect(page.getByLabel('Amount *')).toBeDisabled();
 					await expect(page).toHaveURL(ON_FORM);
 					await capture(page, testInfo, `saving-${width}-${theme}`);
 
@@ -94,7 +95,7 @@ test.describe('Saving an expense edit waits for the server', () => {
 					await capture(page, testInfo, `server-error-${width}-${theme}`);
 				});
 
-				test('a network failure keeps the edit on the device and returns to the list', async ({
+				test('a network failure keeps the edit on the device through a reload and returns to the list', async ({
 					page
 				}, testInfo) => {
 					await answerPut(page, route => route.abort('internetdisconnected'));
@@ -104,6 +105,11 @@ test.describe('Saving an expense edit waits for the server', () => {
 					await expect(page).toHaveURL(/\/expenses$/);
 					await expect(toast(page, NOT_SAVED)).toHaveCount(0);
 					await capture(page, testInfo, `queued-${width}-${theme}`);
+
+					await page.reload();
+					const row = page.getByTestId('expense-row').filter({ hasText: 'Oil change' });
+					await expect(row.getByText('$120.00')).toBeVisible();
+					await capture(page, testInfo, `queued-after-reload-${width}-${theme}`);
 				});
 			});
 		}

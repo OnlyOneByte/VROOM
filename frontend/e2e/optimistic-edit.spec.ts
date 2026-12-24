@@ -6,13 +6,17 @@ const QUEUED = "Changes saved offline. They'll sync when you're back online.";
 const EDIT_URL = /\/expenses\/expense-maint\/edit/;
 
 async function holdPut(page: Page, answer: 'ok' | 'fail') {
-	const state = { answered: false, sent: 0 };
+	let release: () => void = () => undefined;
+	const held = new Promise<void>(resolve => {
+		release = resolve;
+	});
+	const state = { answered: false, sent: 0, release };
 	await page.route(
 		url => url.pathname === '/api/v1/expenses/expense-maint',
 		async route => {
 			if (route.request().method() !== 'PUT') return route.fallback();
 			state.sent++;
-			await new Promise(resolve => setTimeout(resolve, 2000));
+			await held;
 			state.answered = true;
 			if (answer === 'ok') return route.fallback();
 			return route.fulfill({
@@ -68,7 +72,7 @@ test.describe('Editing an expense waits for the server', () => {
 		await mockApi(page);
 	});
 
-	test('with a 2 s PUT, the form shows Saving until the PUT answers, then the list shows the new amount', async ({
+	test('with the PUT held, the form shows Saving until the PUT answers, then the list shows the new amount', async ({
 		page
 	}) => {
 		const put = await holdPut(page, 'ok');
@@ -76,9 +80,12 @@ test.describe('Editing an expense waits for the server', () => {
 		await editOilChangeAmount(page);
 
 		await expect(page.getByRole('button', { name: 'Saving...' })).toBeDisabled();
+		await expect(page.getByLabel('Amount *')).toBeDisabled();
 		await expect(page).toHaveURL(EDIT_URL);
+		await expect.poll(() => put.sent).toBe(1);
 		expect(put.answered).toBe(false);
 
+		put.release();
 		await expect(page).toHaveURL(/\/expenses$/);
 		expect(put.answered).toBe(true);
 		await expect(toast(page, /Saved \$120\.00/)).toBeVisible();
@@ -90,6 +97,7 @@ test.describe('Editing an expense waits for the server', () => {
 		page
 	}) => {
 		const put = await holdPut(page, 'fail');
+		put.release();
 
 		await editOilChangeAmount(page);
 

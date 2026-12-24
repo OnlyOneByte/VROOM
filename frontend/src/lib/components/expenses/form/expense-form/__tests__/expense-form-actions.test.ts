@@ -38,7 +38,7 @@ const { listReminders, vehicleStats } = vi.hoisted(() => ({
 }));
 vi.mock('#lib/services/reminder-api.ts', () => ({ reminderApi: { list: listReminders } }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicleStats: vehicleStats } }));
-const auth = vi.hoisted(() => ({ user: null as { demo?: boolean } | null }));
+const auth = vi.hoisted(() => ({ user: null as { id?: string; demo?: boolean } | null }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth, onSignOut: vi.fn() }));
 const scheduleDelete = vi.hoisted(() => vi.fn());
 vi.mock('#lib/utils/pending-deletes.svelte.ts', () => ({ scheduleDelete, UNDO_WINDOW_MS: 5000 }));
@@ -47,7 +47,11 @@ const { loadOfflineExpenses, removeOfflineExpense, syncState } = vi.hoisted(() =
 	removeOfflineExpense: vi.fn(),
 	syncState: { current: 'idle' }
 }));
-const queueExpenseEdit = vi.hoisted(() => vi.fn(async () => true));
+const queueExpenseEdit = vi.hoisted(() =>
+	vi.fn(async (_target: unknown, _changes: object, _owner?: string | null) => true)
+);
+const clearQueuedLocations = vi.hoisted(() => vi.fn(async (_labels: boolean) => true));
+const queue = vi.hoisted(() => ({ owner: 'alice' as string | null }));
 const hasRoomForQueuedPhotos = vi.hoisted(() => vi.fn(async (_photos: File[]) => true));
 const shrinkPhotos = vi.hoisted(() =>
 	vi.fn(async (files: File[]) => files.map(file => new File(['x'], `small-${file.name}`)))
@@ -57,11 +61,12 @@ vi.mock('#lib/utils/shrink-photo.ts', () => ({ shrinkPhotos }));
 vi.mock('#lib/utils/device-storage.ts', () => ({ keepDeviceDataOnce }));
 vi.mock('#lib/utils/sync/expense-outbox.ts', () => ({
 	queueExpenseEdit,
+	clearQueuedLocations,
 	addOfflineExpense,
 	loadOfflineExpenses,
 	removeOfflineExpense
 }));
-vi.mock('#lib/utils/offline-owner.ts', () => ({ currentOfflineQueueOwner: () => 'alice' }));
+vi.mock('#lib/utils/offline-owner.ts', () => ({ currentOfflineQueueOwner: () => queue.owner }));
 vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({ hasRoomForQueuedPhotos }));
 vi.mock('#lib/stores/offline.svelte.ts', () => ({ onlineStatus: online, syncState }));
 vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
@@ -78,6 +83,7 @@ const {
 } = await import('../expense-form-actions');
 const { resetPendingEdits } = await import('#lib/utils/pending-edits.svelte.ts');
 const { syncManager } = await import('#lib/utils/sync/sync-manager.ts');
+const { markLocationsCleared } = await import('#lib/location/location-cleared.ts');
 const OFFLINE_EDIT_NEEDS_CONNECTION = offlineEditNeedsConnection();
 const OFFLINE_EDIT_NOT_SAVED = offlineEditNotSaved();
 const OFFLINE_EDIT_QUEUED = offlineEditQueued();
@@ -124,6 +130,7 @@ async function pressUndo(): Promise<void> {
 beforeEach(() => {
 	vi.clearAllMocks();
 	online.current = true;
+	queue.owner = 'alice';
 	addOfflineExpense.mockReturnValue(true);
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -528,7 +535,8 @@ describe('submitExpense — editing offline', () => {
 		expect(expenseApiMock.updateExpense).not.toHaveBeenCalled();
 		expect(queueExpenseEdit).toHaveBeenCalledExactlyOnceWith(
 			{ serverId: 'e1', vehicleId: 'v1', updatedAt: '2025-03-10T12:00:00.000Z' },
-			expect.objectContaining({ amount: 120.5 })
+			expect.objectContaining({ amount: 120.5 }),
+			'alice'
 		);
 		const [, queued] = queueExpenseEdit.mock.calls[0] as unknown as [unknown, object];
 		expect(Object.keys(queued)).not.toContain('description');
@@ -637,7 +645,8 @@ describe('submitExpense — editing online', () => {
 
 			expect(queueExpenseEdit).toHaveBeenCalledExactlyOnceWith(
 				{ serverId: 'e1', vehicleId: 'v1', updatedAt: '2025-03-10T12:00:00.000Z' },
-				expect.objectContaining({ amount: 120.5 })
+				expect.objectContaining({ amount: 120.5 }),
+				'alice'
 			);
 			notified('info', OFFLINE_EDIT_QUEUED);
 			expect(syncManager.requestAutoSync).toHaveBeenCalledTimes(1);
@@ -691,6 +700,179 @@ describe('submitExpense — editing online', () => {
 		expect(queueExpenseEdit).not.toHaveBeenCalled();
 		expect(gotoDynamic).not.toHaveBeenCalled();
 		expect(state.isSubmitting).toBe(false);
+	});
+
+	describe('after a failed PUT', () => {
+		function withNewPoint(state: ReturnType<typeof onlineEdit>) {
+			state.formData.point = { latE6: 51_500_000, lngE6: -120_000, accuracyM: 5 };
+			state.formData.pointPrecision = 'exact';
+			state.formData.pointEdited = true;
+			state.formData.location = 'Main St';
+			return state;
+		}
+
+		function holdPut() {
+			let fail: (error: unknown) => void = () => undefined;
+			expenseApiMock.updateExpense.mockReturnValueOnce(
+				new Promise((_resolve, reject) => {
+					fail = reject;
+				})
+			);
+			return (error: unknown = new NetworkError(new TypeError('Failed to fetch'))) => fail(error);
+		}
+
+		function holdOutboxWrite() {
+			let store: (stored: boolean) => void = () => undefined;
+			queueExpenseEdit.mockReturnValueOnce(
+				new Promise(resolve => {
+					store = resolve;
+				})
+			);
+			return (stored: boolean) => store(stored);
+		}
+
+		function queuedChanges(): Record<string, unknown> {
+			return (queueExpenseEdit.mock.calls[0] as unknown as [unknown, Record<string, unknown>])[1];
+		}
+
+		beforeEach(() => {
+			localStorage.clear();
+			auth.user = { id: 'alice' };
+		});
+
+		afterEach(() => {
+			auth.user = null;
+			localStorage.clear();
+		});
+
+		test('a network failure is acknowledged only once the device has stored the edit', async () => {
+			expenseApiMock.updateExpense.mockRejectedValueOnce(
+				new NetworkError(new TypeError('offline'))
+			);
+			const store = holdOutboxWrite();
+			const state = onlineEdit();
+			const submitting = submitExpense(state);
+
+			await vi.waitFor(() => expect(queueExpenseEdit).toHaveBeenCalledTimes(1));
+			expect(addNotification).not.toHaveBeenCalled();
+			expect(gotoDynamic).not.toHaveBeenCalled();
+			expect(state.isSubmitting).toBe(true);
+
+			store(true);
+			await submitting;
+			notified('info', OFFLINE_EDIT_QUEUED);
+			expect(gotoDynamic).toHaveBeenCalledExactlyOnceWith('/expenses');
+		});
+
+		test.each([
+			['the user signed out', null],
+			['another account signed in', 'bob']
+		])(
+			'when %s while the PUT was out, the edit is stored for no one and the form does nothing more',
+			async (_name, nextOwner) => {
+				const fail = holdPut();
+				const state = onlineEdit();
+				const submitting = submitExpense(state);
+				await vi.waitFor(() => expect(expenseApiMock.updateExpense).toHaveBeenCalledTimes(1));
+
+				queue.owner = nextOwner;
+				auth.user = nextOwner ? { id: nextOwner } : null;
+				fail();
+				await submitting;
+
+				expect(queueExpenseEdit).not.toHaveBeenCalled();
+				expect(addNotification).not.toHaveBeenCalled();
+				expect(syncManager.requestAutoSync).not.toHaveBeenCalled();
+				expect(gotoDynamic).not.toHaveBeenCalled();
+				expect(state.submitError).toBeNull();
+			}
+		);
+
+		test('when the user signs out while the edit is being stored, it stays in their own queue with no toast or return', async () => {
+			expenseApiMock.updateExpense.mockRejectedValueOnce(
+				new NetworkError(new TypeError('offline'))
+			);
+			const store = holdOutboxWrite();
+			const state = onlineEdit();
+			const submitting = submitExpense(state);
+			await vi.waitFor(() => expect(queueExpenseEdit).toHaveBeenCalledTimes(1));
+
+			queue.owner = null;
+			auth.user = null;
+			store(true);
+			await submitting;
+
+			expect(queueExpenseEdit.mock.calls[0]?.[2]).toBe('alice');
+			expect(addNotification).not.toHaveBeenCalled();
+			expect(syncManager.requestAutoSync).not.toHaveBeenCalled();
+			expect(gotoDynamic).not.toHaveBeenCalled();
+		});
+
+		test('a PUT that lands after the user signed out shows no toast and does not navigate', async () => {
+			let answer: (saved: unknown) => void = () => undefined;
+			expenseApiMock.updateExpense.mockReturnValueOnce(
+				new Promise(resolve => {
+					answer = resolve;
+				})
+			);
+			const state = onlineEdit();
+			const submitting = submitExpense(state);
+			await vi.waitFor(() => expect(expenseApiMock.updateExpense).toHaveBeenCalledTimes(1));
+
+			queue.owner = null;
+			auth.user = null;
+			answer({ ...state.originalExpense, amount: 120.5, updatedAt: '2025-03-11T12:00:00.000Z' });
+			await submitting;
+
+			expect(addNotification).not.toHaveBeenCalled();
+			expect(gotoDynamic).not.toHaveBeenCalled();
+		});
+
+		test.each([
+			['points only', false],
+			['points and labels', true]
+		])(
+			'location data (%s) deleted while the PUT was out is not written to the device',
+			async (_name, labels) => {
+				const fail = holdPut();
+				const state = withNewPoint(onlineEdit());
+				const submitting = submitExpense(state);
+				await vi.waitFor(() => expect(expenseApiMock.updateExpense).toHaveBeenCalledTimes(1));
+				expect(expenseApiMock.updateExpense.mock.calls[0]?.[1]).toHaveProperty('latE6', 51_500_000);
+
+				markLocationsCleared('alice', labels);
+				fail();
+				await submitting;
+
+				const changes = queuedChanges();
+				expect(changes).toHaveProperty('amount', 120.5);
+				expect(changes).not.toHaveProperty('latE6');
+				expect(changes).not.toHaveProperty('lngE6');
+				expect(changes).not.toHaveProperty('locPrecision');
+				if (labels) expect(changes).not.toHaveProperty('location');
+				else expect(changes).toHaveProperty('location', 'Main St');
+				expect(clearQueuedLocations).not.toHaveBeenCalled();
+				notified('info', OFFLINE_EDIT_QUEUED);
+			}
+		);
+
+		test('location data deleted while the edit is being stored is scrubbed from the queue once it is written', async () => {
+			expenseApiMock.updateExpense.mockRejectedValueOnce(
+				new NetworkError(new TypeError('offline'))
+			);
+			const store = holdOutboxWrite();
+			const state = withNewPoint(onlineEdit());
+			const submitting = submitExpense(state);
+			await vi.waitFor(() => expect(queueExpenseEdit).toHaveBeenCalledTimes(1));
+			expect(queuedChanges()).toHaveProperty('latE6', 51_500_000);
+
+			markLocationsCleared('alice', true);
+			store(true);
+			await submitting;
+
+			expect(clearQueuedLocations).toHaveBeenCalledExactlyOnceWith(true);
+			notified('info', OFFLINE_EDIT_QUEUED);
+		});
 	});
 });
 

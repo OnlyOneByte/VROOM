@@ -79,6 +79,7 @@
 		onCancel
 	}: Props = $props();
 
+	const savingEdit = $derived(form.isEditMode && form.isSubmitting);
 	const showsOdometerCheckDeferred = $derived(
 		form.historyCheckDeferred && form.showFuelFields && !form.vehicleError
 	);
@@ -277,7 +278,7 @@
 		</p>
 	{/if}
 	<fieldset
-		disabled={!mayEdit}
+		disabled={!mayEdit || savingEdit}
 		aria-describedby={mayEdit ? undefined : 'read-only-note'}
 		class="min-w-0 {quickAdd ? 'space-y-4 sm:space-y-6' : 'space-y-5'} {mayEdit
 			? ''

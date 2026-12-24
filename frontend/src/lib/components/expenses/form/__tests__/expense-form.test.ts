@@ -1,3 +1,4 @@
+import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { warmCalendars } from '../../../../../test-utils/date-picker';
@@ -991,6 +992,30 @@ describe('ExpenseForm edit mode', () => {
 		expect(refusals[0]?.description).toBe('Mileage must be less than 30,500 (from later entry).');
 		expect(notificationMessages()).not.toContainEqual(expect.stringMatching(/^Saved /));
 		expect(goto).not.toHaveBeenCalled();
+		expect(field('amount')).not.toBeDisabled();
+	});
+
+	test('while an edit is saving, its fields are locked so nothing typed meanwhile is dropped', async () => {
+		let answer: (saved: Expense) => void = () => undefined;
+		updateExpense.mockReturnValue(
+			new Promise<Expense>(resolve => {
+				answer = resolve;
+			})
+		);
+		await renderEdit();
+		await type('amount', '120.00');
+		expect(field('amount')).not.toBeDisabled();
+
+		await save();
+
+		await screen.findByRole('button', { name: 'Saving...' });
+		expect(field('amount')).toBeDisabled();
+		expect(field('mileage')).toBeDisabled();
+		expect(goto).not.toHaveBeenCalled();
+
+		answer({ ...EXISTING, amount: 120, updatedAt: '2026-05-11T12:00:00.000Z' });
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
+		expect(updateExpense).toHaveBeenCalledTimes(1);
 	});
 
 	test('validation guards updates too', async () => {
@@ -1548,5 +1573,45 @@ describe('ExpenseForm financing and insurance links', () => {
 		await screen.findByRole('heading', { name: 'Insurance expense' });
 		expect(screen.getByRole('button', { name: /Back to Expenses/ })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /Force delete/ })).toBeNull();
+	});
+});
+
+describe('ExpenseForm edit whose PUT fails on the network', () => {
+	beforeEach(() => {
+		vi.stubGlobal('indexedDB', new IDBFactory());
+		setOfflineQueueOwner('u1');
+	});
+
+	afterEach(() => {
+		setOfflineQueueOwner(null);
+		vi.unstubAllGlobals();
+	});
+
+	test('is still queued when the outbox is opened again from scratch', async () => {
+		updateExpense.mockRejectedValue(new NetworkError(new TypeError('Failed to fetch')));
+		await renderEdit();
+		await type('amount', '120.00');
+
+		await save();
+
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
+		expect(notificationMessages()).toContain(
+			"Changes saved offline. They'll sync when you're back online."
+		);
+		cleanup();
+		vi.resetModules();
+		const reopened = await import('#lib/utils/sync/expense-outbox.ts');
+		reopened.setOfflineQueueOwner('u1');
+		await reopened.offlineQueueReady();
+
+		expect(reopened.loadOfflineChanges()).toEqual([
+			expect.objectContaining({
+				kind: 'update',
+				serverId: 'exp-1',
+				baseUpdatedAt: EXISTING.updatedAt,
+				changes: expect.objectContaining({ amount: 120 })
+			})
+		]);
+		reopened.setOfflineQueueOwner(null);
 	});
 });

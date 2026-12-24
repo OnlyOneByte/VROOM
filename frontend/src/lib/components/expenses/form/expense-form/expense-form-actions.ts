@@ -2,9 +2,13 @@ import { expenseApi } from '#lib/services/expense-api.ts';
 import { isOdometerOrderError } from '#lib/services/odometer-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
-import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
+import { clearedSinceFormOpened, type LocationsCleared } from '#lib/location/location-cleared.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
-import { addOfflineExpense, queueExpenseEdit } from '#lib/utils/sync/expense-outbox.ts';
+import {
+	addOfflineExpense,
+	clearQueuedLocations,
+	queueExpenseEdit
+} from '#lib/utils/sync/expense-outbox.ts';
 import { currentOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { hasRoomForQueuedPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
@@ -62,18 +66,37 @@ function reportUnqueuedSave(state: ExpenseFormState, sessionEnded = false): void
 	});
 }
 
+interface DeviceEdit {
+	before: Expense;
+	expenseData: ParsedExpenseForm;
+	needsConnection: boolean;
+	owner: string | null;
+}
+
+function withoutClearedPlace(
+	expenseData: ParsedExpenseForm,
+	cleared: LocationsCleared | null
+): ParsedExpenseForm {
+	if (!cleared) return expenseData;
+	const { latE6: _lat, lngE6: _lng, locPrecision: _precision, ...kept } = expenseData;
+	return cleared.labels ? { ...kept, location: undefined } : kept;
+}
+
 async function queueEditOnDevice(
 	state: ExpenseFormState,
-	before: Expense,
-	expenseData: ParsedExpenseForm,
-	needsConnection: boolean
+	{ before, expenseData, needsConnection, owner }: DeviceEdit
 ): Promise<boolean> {
 	if (needsConnection) {
 		state.submitError = offlineEditNeedsConnection();
 		return false;
 	}
-	const changes = offlineEditChanges(before, expenseData);
-	if (!(await queueExpenseEdit(syncedExpenseRef(before), changes))) {
+	const clearedBefore = clearedSinceFormOpened(owner, state.openedAt);
+	const changes = offlineEditChanges(before, withoutClearedPlace(expenseData, clearedBefore));
+	const stored = await queueExpenseEdit(syncedExpenseRef(before), changes, owner);
+	if (currentOfflineQueueOwner() !== owner) return false;
+	const clearedDuringWrite = !clearedBefore && clearedSinceFormOpened(owner, state.openedAt);
+	if (stored && clearedDuringWrite) await clearQueuedLocations(clearedDuringWrite.labels);
+	if (!stored) {
 		state.submitError = offlineEditNotSaved();
 		return false;
 	}
@@ -177,9 +200,11 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 			};
 			const before = state.originalExpense;
 			const needsConnection = payerChanged || state.clearsFinancingLink;
-			if (before && !onlineStatus.current) {
-				if (!(await queueEditOnDevice(state, before, expenseData, needsConnection))) return;
-			} else if (before) {
+			const deviceEdit = before && { before, expenseData, needsConnection, owner: queueOwner };
+			const sameAccount = () => currentOfflineQueueOwner() === queueOwner;
+			if (deviceEdit && !onlineStatus.current) {
+				if (!(await queueEditOnDevice(state, deviceEdit))) return;
+			} else if (before && deviceEdit) {
 				const paidBy = payerChanged ? { paidByDriverId: state.paidByDriverId } : {};
 				try {
 					await saveEdit(
@@ -190,10 +215,12 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 						state.openedAt
 					);
 				} catch (error) {
+					if (!sameAccount()) return;
 					if (!isNetworkFailure(error)) throw error;
-					if (!(await queueEditOnDevice(state, before, expenseData, needsConnection))) return;
+					if (!(await queueEditOnDevice(state, deviceEdit))) return;
 					await withSyncManager(manager => manager.requestAutoSync());
 				}
+				if (!sameAccount()) return;
 			} else {
 				await expenseApi.updateExpense(expenseId!, payload);
 				appStore.addNotification({ type: 'success', message: m.expf_expense_updated() });

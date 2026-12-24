@@ -30,6 +30,9 @@ function cappedExpiry(sessionId: string, expiresAt: Date): Date {
 
 type SessionAndUser = [session: DatabaseSession | null, user: DatabaseUser | null];
 type SessionLookup = (storedId: string) => Promise<SessionAndUser>;
+type SessionRenewal = (storedId: string, expiresAt: Date) => Promise<void>;
+
+const secondsNow = () => Math.floor(Date.now() / 1000);
 
 const prefetchedSessions = new AsyncLocalStorage<Map<string, SessionAndUser>>();
 
@@ -48,7 +51,8 @@ export function withPrefetchedSession<T>(prefetched: PrefetchedSession, run: () 
 class SessionAdapter implements Adapter {
   constructor(
     private readonly inner: Adapter,
-    private readonly lookup: SessionLookup
+    private readonly lookup: SessionLookup,
+    private readonly renew: SessionRenewal
   ) {}
 
   async getSessionAndUser(
@@ -83,7 +87,7 @@ class SessionAdapter implements Adapter {
 
   async updateSessionExpiration(sessionId: string, expiresAt: Date): Promise<void> {
     if (demoSessionExpiresAt(sessionId)) return;
-    await this.inner.updateSessionExpiration(storedSessionId(sessionId), expiresAt);
+    await this.renew(storedSessionId(sessionId), expiresAt);
   }
 
   deleteSession(sessionId: string): Promise<void> {
@@ -133,6 +137,23 @@ function asDatabaseUser(user: Record<string, unknown>, demo: unknown): DatabaseU
   const { id, ...attributes } = user;
   const withDemo = { ...attributes, demo: Boolean(demo) } as unknown as DatabaseUserAttributes;
   return { id: String(id), attributes: withDemo };
+}
+
+function sessionRenewal(database: SessionDatabase): SessionRenewal {
+  if (database.dialect === 'pg') {
+    return async (storedId, expiresAt) => {
+      await database.db
+        .update(pgSessions)
+        .set({ expiresAt, lastSeenAt: secondsNow() })
+        .where(eq(pgSessions.id, storedId));
+    };
+  }
+  return async (storedId, expiresAt) => {
+    await database.db
+      .update(sqlite.sessions)
+      .set({ expiresAt: Math.floor(expiresAt.getTime() / 1000), lastSeenAt: secondsNow() })
+      .where(eq(sqlite.sessions.id, storedId));
+  };
 }
 
 function sessionLookup(database: SessionDatabase): SessionLookup {
@@ -232,7 +253,8 @@ export function createLucia(
 }
 
 function luciaFor(target: SessionDatabase) {
-  return new Lucia(new SessionAdapter(driverAdapter(target), sessionLookup(target)), {
+  const renew = sessionRenewal(target);
+  return new Lucia(new SessionAdapter(driverAdapter(target), sessionLookup(target), renew), {
     sessionCookie: {
       attributes: {
         secure: CONFIG.env === 'production',
