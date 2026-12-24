@@ -56,7 +56,7 @@ export async function applyPlan(
   const rows = await unlessRolledBack('policy write', () =>
     writeUnderLocks<Record<string, unknown>>(
       appContext().asyncDb,
-      policyWriteLocks(guard.userId, guard.policyId, plan.activeCars),
+      policyWriteLocks(guard.userId, guard.policyId, plan.activeCars, plan.lockedTerms),
       statement
     )
   );

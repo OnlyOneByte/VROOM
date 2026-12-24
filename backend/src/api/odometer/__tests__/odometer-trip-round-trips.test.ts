@@ -322,7 +322,7 @@ const expenseReminderOnPhotographedTrip =
         timeZone: NY,
       });
     }
-    await mileageReminderDueAt(dueOdometer, 'expense')(car);
+    await timeOrMileageExpenseDueAt(dueOdometer)(car);
   };
 
 const tripPhotoRemovedThenBooked = (label: string, dueOdometer: number) => async (car: string) => {
@@ -506,11 +506,11 @@ const steps: Step[] = [
     body: tripForm({ start: 5_240, end: 5_285, date: '2025-01-15', driver: 'relief' }),
   },
   {
-    name: 'form save moving the end onto an existing reading with a driver change, photo on the replaced reading, an active expense reminder that books',
+    name: 'form save moving the end onto an existing reading with a driver change, photo on the replaced reading, an active time-or-mileage expense reminder that books and re-arms',
     route: ROUTE.editTrip,
     method: 'PUT',
     path: trip('T5'),
-    body: tripForm({ start: 6_300, end: 6_550, date: '2025-02-10', driver: 'relief' }),
+    body: tripForm({ start: 6_300, end: 6_550, date: '2025-02-10', driver: 'driver' }),
     before: expenseReminderOnPhotographedTrip('T5', 6_550, { odometer: 6_550, date: '2025-02-10' }),
     after: tripPhotoRemovedThenBooked('T5', 6_550),
   },
@@ -535,7 +535,7 @@ const steps: Step[] = [
     after: untriggeredThenNoReminder,
   },
   {
-    name: 'removing its reading with photo refs, an active expense reminder that books',
+    name: 'removing its reading with photo refs, an active time-or-mileage expense reminder that books and re-arms',
     route: ROUTE.deleteTrip,
     method: 'DELETE',
     path: trip('T6', `?keepOdometer=false&${zone}`),

@@ -158,7 +158,7 @@ async function tripEndOntoReadingPastReminderDue(
   const driverId = await sharedCarGuest(ctx, carId);
   const trip = await tripWithReadingPhoto(ctx, carId, 'budget-kept-dash');
   await createdId(ctx, `/api/v1/odometer/${carId}`, { odometer: 2_900, recordedAt: TRIP_DAY });
-  await mileageReminder(ctx, carId, 2_850, 'expense');
+  await mileageReminder(ctx, carId, 2_850, 'expense', 'both');
   return { path: `/api/v1/trips/${trip}`, call: { body: { endOdometer: 2_900, driverId } } };
 }
 
@@ -168,7 +168,7 @@ async function tripDeleteWithReadingPhoto(ctx: TestApp, carId: string): Promise<
     recordedAt: '2024-06-18T12:00:00.000Z',
   });
   const trip = await tripWithReadingPhoto(ctx, carId, 'budget-deleted-dash');
-  await mileageReminder(ctx, carId, 2_650, 'expense');
+  await mileageReminder(ctx, carId, 2_650, 'expense', 'both');
   return { path: `/api/v1/trips/${trip}?keepOdometer=false`, call: {} };
 }
 
