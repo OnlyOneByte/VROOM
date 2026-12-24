@@ -16,7 +16,7 @@
 		formatPaymentFrequency,
 		paymentPlanningAvailable
 	} from '#lib/utils/financing-calculations.ts';
-	import { MONTHLY_ONLY_MESSAGE } from '#lib/utils/payment-planner.ts';
+	import { paymentPeriodSuffix, plannerUnavailableMessage } from '#lib/utils/payment-planner.ts';
 	import type { VehicleFinancing, DerivedPaymentEntry } from '#lib/types/index.ts';
 
 	interface Props {
@@ -113,7 +113,7 @@
 		financing.originalAmount > 0 ? Math.min(100, (amountPaid / financing.originalAmount) * 100) : 0
 	);
 	let canEditPayment = $derived(isOwner && !!onChangePayment && isLoan);
-	let planning = $derived(paymentPlanningAvailable(financing));
+	let planning = $derived(paymentPlanningAvailable(financing, currency));
 </script>
 
 <section aria-labelledby="next-payment-heading" class="space-y-1">
@@ -163,7 +163,9 @@
 			</div>
 			<div class="shrink-0 text-right">
 				<p class="font-semibold tabular-nums" data-testid="payment-amount">
-					{formatCurrency(financing.paymentAmount, currency)}
+					{formatCurrency(financing.paymentAmount, currency)}{paymentPeriodSuffix(
+						financing.paymentFrequency
+					)}
 				</p>
 				{#if showMinimum}
 					<p class="text-xs font-semibold text-muted-foreground tabular-nums">
@@ -209,7 +211,9 @@
 						</p>
 					{:else}
 						<p class="font-semibold">Payment amount</p>
-						<p class="text-sm text-muted-foreground">{MONTHLY_ONLY_MESSAGE}</p>
+						<p class="text-sm text-muted-foreground">
+							{plannerUnavailableMessage(financing, currency)}
+						</p>
 					{/if}
 				</div>
 				<Button

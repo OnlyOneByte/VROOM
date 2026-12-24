@@ -1,21 +1,5 @@
 {
   "overBudget": {
-    "GET /api/v1/vehicles/:vehicleId/drivers/stats": {
-      "issue": "#3326",
-      "postgres": 9
-    },
-    "GET /api/v1/vehicles/:vehicleId/drivers/rules": {
-      "issue": "#3326",
-      "postgres": 5
-    },
-    "GET /api/v1/vehicles/:vehicleId/drivers/balances": {
-      "issue": "#3326",
-      "postgres": 13
-    },
-    "GET /api/v1/insurance/:id/claims": {
-      "issue": "#3317",
-      "postgres": 8
-    },
     "GET /api/v1/reminders/:id/expenses": {
       "issue": "#3443",
       "postgres": 8
@@ -80,14 +64,6 @@
       "issue": "#3345",
       "postgres": 6
     },
-    "POST /api/v1/insurance": {
-      "issue": "#3317",
-      "postgres": 21
-    },
-    "POST /api/v1/insurance/:id/terms": {
-      "issue": "#3317",
-      "postgres": 28
-    },
     "POST /api/v1/calendar/feed": {
       "issue": "#0",
       "postgres": 5
@@ -95,18 +71,6 @@
     "POST /api/v1/reminders/:id/mark-serviced": {
       "issue": "#3318",
       "postgres": 9
-    },
-    "PUT /api/v1/insurance/:id": {
-      "issue": "#3317",
-      "postgres": 12
-    },
-    "PUT /api/v1/insurance/:id/terms/:termId": {
-      "issue": "#3317",
-      "postgres": 27
-    },
-    "PUT /api/v1/insurance/:id/claims/:claimId": {
-      "issue": "#3317",
-      "postgres": 11
     },
     "PUT /api/v1/odometer/:id": {
       "issue": "#0",
@@ -127,18 +91,6 @@
     "PUT /api/v1/trips/:id": {
       "issue": "#0",
       "postgres": 25
-    },
-    "DELETE /api/v1/insurance/:id/terms/:termId": {
-      "issue": "#3317",
-      "postgres": 26
-    },
-    "DELETE /api/v1/insurance/:id/claims/:claimId": {
-      "issue": "#3317",
-      "postgres": 11
-    },
-    "DELETE /api/v1/insurance/:id": {
-      "issue": "#3317",
-      "postgres": 20
     },
     "DELETE /api/v1/reminders/:id": {
       "issue": "#3318",
@@ -176,19 +128,7 @@
       "issue": "#3442",
       "postgres": 6
     },
-    "GET /api/v1/analytics/query/items": {
-      "issue": "#0",
-      "postgres": 4
-    },
-    "GET /api/v1/analytics/quick-stats": {
-      "issue": "#0",
-      "postgres": 9
-    },
-    "GET /api/v1/analytics/vehicle-tco": {
-      "issue": "#0",
-      "postgres": 4
-    },
-    "GET /api/v1/analytics/vehicle-expenses": {
+    "GET /api/v1/analytics/vehicle-health": {
       "issue": "#0",
       "postgres": 4
     }

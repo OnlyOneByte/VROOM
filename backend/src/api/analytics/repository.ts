@@ -7,6 +7,7 @@ import {
   insuranceTerms,
   insuranceTermVehicles,
   userPreferences,
+  type Vehicle,
   vehicles,
 } from '../../db/schema';
 import type { ExpenseCategory } from '../../db/types';
@@ -74,7 +75,6 @@ export class AnalyticsRepository {
       preload?: AnalyticsPreload
     ) => this.vehicleNamesOf(userId, filter, readable, preload);
     const units = {
-      userUnits: (userId: string) => this.getUserUnits(userId),
       userUnitsOf: (userId: string, preload?: AnalyticsPreload) =>
         this.userUnitsOf(userId, preload),
       allVehicleUnits: (userId: string) => this.getAllVehicleUnits(userId),
@@ -98,8 +98,6 @@ export class AnalyticsRepository {
     this.summary = new SummaryAnalytics(db, {
       ...units,
       namesOf,
-      allExpenses: (userId, range) => this.queryAllExpenses(userId, range),
-      fuelExpenses: (userId, range) => this.queryFuelExpenses(userId, range),
       coveredVehicleIdsOf: (owners, timeZone) => this.queryCoveredVehicleIdsOf(owners, timeZone),
     });
     this.vehicle = new VehicleAnalytics(db, {
@@ -402,9 +400,10 @@ export class AnalyticsRepository {
     userId: string,
     range: DateRange,
     ytdStart?: number,
-    timeZone?: string
+    timeZone?: string,
+    preload?: AnalyticsPreload
   ): Promise<QuickStatsData> {
-    return this.summary.getQuickStats(userId, range, ytdStart, timeZone);
+    return this.summary.getQuickStats(userId, range, ytdStart, timeZone, preload);
   }
 
   async getFuelStats(
@@ -472,9 +471,10 @@ export class AnalyticsRepository {
     vehicleId: string,
     year?: number,
     timeZone?: string,
-    hideFinancials = false
+    hideFinancials = false,
+    known?: Vehicle
   ): Promise<VehicleTCOData> {
-    return this.vehicle.getVehicleTCO(userId, vehicleId, year, timeZone, hideFinancials);
+    return this.vehicle.getVehicleTCO(userId, vehicleId, year, timeZone, hideFinancials, known);
   }
 
   async getVehicleExpenses(

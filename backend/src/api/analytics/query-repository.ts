@@ -35,7 +35,7 @@ import {
   tripLaneFrom,
 } from './annotations';
 import type { AnalyticsPreload } from './repository';
-import { ownedScope, readableDriver, readableRowsOf, vehicleName } from './vehicle-scope';
+import { inList, ownedScope, readableDriver, readableRowsOf, vehicleName } from './vehicle-scope';
 
 export const QUERY_METRICS = [
   'cost',
@@ -477,13 +477,6 @@ function unitsCte(ctx: QueryContext): SQL {
     return sql`(${typedParam(id, 'text')}, ${typedParam(canonical.distance, 'real')}, ${typedParam(canonical.volume, 'real')}, ${typedParam(distToUser, 'real')}, ${typedParam(volToUser, 'real')})`;
   });
   return sql`vu(vehicle_id, dist_canon, vol_canon, dist_user, vol_user) AS (VALUES ${sql.join(rows, sql`, `)})`;
-}
-
-function inList(values: readonly string[]): SQL {
-  return sql.join(
-    values.map((v) => sql`${v}`),
-    sql`, `
-  );
 }
 
 function electricFilter(energy: QueryEnergy): SQL {
@@ -997,10 +990,11 @@ export class AnalyticsQueryRepository {
   async items(
     userId: string,
     query: BucketItemsQuery,
-    readable?: ReadableVehicle[]
+    readable?: ReadableVehicle[],
+    names?: ReadonlyMap<string, string>
   ): Promise<BucketItems> {
     try {
-      return await this.loadItems(query, readable ?? (await this.ownedOnly(userId, query)));
+      return await this.loadItems(query, readable ?? (await this.ownedOnly(userId, query)), names);
     } catch (error) {
       logger.error('Failed to load bucket items', {
         userId,
@@ -1012,12 +1006,13 @@ export class AnalyticsQueryRepository {
 
   private async loadItems(
     query: BucketItemsQuery,
-    wanted: ReadableVehicle[]
+    wanted: ReadableVehicle[],
+    knownNames: ReadonlyMap<string, string> | undefined
   ): Promise<BucketItems> {
     const groupBy = query.groupBy ?? 'none';
     const keys = query.keys;
-    const found = await this.selectVehicles(wanted);
-    const names = new Map(found.map((v) => [v.id, vehicleName(v)]));
+    const names =
+      knownNames ?? new Map((await this.selectVehicles(wanted)).map((v) => [v.id, vehicleName(v)]));
     const readable = wanted.filter(
       (v) =>
         names.has(v.vehicleId) && (groupBy !== 'vehicle' || !keys || keys.includes(v.vehicleId))

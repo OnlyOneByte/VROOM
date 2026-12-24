@@ -66,7 +66,6 @@ import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake } from '../../utils/vehicle-catalog';
 import { isReservedAccount } from '../auth/demo-account';
 import { DRIVER_COLORS } from '../drivers/repository';
-import { termCarPairsHeld } from '../insurance/repository';
 import { ENTRY_POINT_PAIRS, restoredLocation, TRIP_POINT_PAIRS } from '../location/point';
 import { type HeldHandOvers, holdHandOvers, putBackHandOvers } from '../photos/hand-over-restore';
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
@@ -670,6 +669,21 @@ class RestoreService {
     return Number(row?.last ?? 0);
   }
 
+  private async termCarPairs(tx: AppHandle, termIds: Set<string>): Promise<Set<string>> {
+    const pairs = new Set<string>();
+    for (const batch of chunk([...termIds])) {
+      const rows = await tx
+        .select({
+          termId: insuranceTermVehicles.termId,
+          vehicleId: insuranceTermVehicles.vehicleId,
+        })
+        .from(insuranceTermVehicles)
+        .where(inArray(insuranceTermVehicles.termId, batch));
+      for (const row of rows) pairs.add(`${row.termId}:${row.vehicleId}`);
+    }
+    return pairs;
+  }
+
   private async ownersAmong(
     tx: AppHandle,
     table: AppTable,
@@ -899,7 +913,7 @@ class RestoreService {
             policies: policyOk,
             terms: termOk,
             cars: carOk,
-            termCars: await termCarPairsHeld(tx, termOk),
+            termCars: await this.termCarPairs(tx, termOk),
           }
         : null,
       insert

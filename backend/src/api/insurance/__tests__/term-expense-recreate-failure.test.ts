@@ -8,7 +8,9 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { transactionPathSwitch } from './transaction-path';
 
+const transactionPath = transactionPathSwitch();
 let ctx: TestApp;
 
 beforeEach(async () => {
@@ -71,6 +73,7 @@ const receiptCount = async () =>
 
 describe('insurance term update premium recreate failure', () => {
   test('reports the failure instead of answering 200', async () => {
+    transactionPath.use();
     const { policyId, termId } = await seedCostedTerm();
     await attachReceipt(termId);
     const spy = spyOn(repos().expenses, 'createSplitExpense').mockImplementation(() => {
@@ -112,6 +115,7 @@ describe('insurance term update premium recreate failure', () => {
   });
 
   test('a currency change during the update keeps the old premium and its photo', async () => {
+    transactionPath.use();
     const { policyId, termId } = await seedCostedTerm();
     await attachReceipt(termId);
     const preferences = repos().preferences;

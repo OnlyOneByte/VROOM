@@ -25,12 +25,14 @@ import {
 } from './details-guard';
 import type { PolicyDetailsInput, TermDetailsInput } from './details-validation';
 import {
-  assemblePolicies,
+  assembleItems,
+  decodeItems,
   type FullPolicy,
   type FullTerm,
   type InsuranceCoverage,
   type InsurancePolicyDriver,
   type InsuranceTermDiscount,
+  POLICY_LAYOUT,
   policiesStatement,
   type Replaced,
   type WrittenKind,
@@ -133,7 +135,8 @@ type Rows = Record<string, unknown>[];
 const policyRead = (policyId: string) => policiesStatement({ policyId });
 
 function readBack({ parts, replaced, written }: PgWrite, policyId: string): SQL {
-  const rows = sql.join([policiesStatement({ policyId }, replaced), ...written], sql` union all `);
+  const kept = policiesStatement({ policyId }, POLICY_LAYOUT, undefined, replaced);
+  const rows = sql.join([kept, ...written], sql` union all `);
   return sql`with ${sql.join(parts, sql`, `)} select * from (${rows}) as saved where ${passed}`;
 }
 
@@ -203,7 +206,7 @@ export interface SavedPolicy {
 }
 
 function savedPolicy(rows: Rows): SavedPolicy {
-  const { policies, currencies } = assemblePolicies(rows);
+  const { policies, currencies } = assembleItems(decodeItems(rows, POLICY_LAYOUT));
   const policy = policies[0] as FullPolicy;
   return {
     policy,

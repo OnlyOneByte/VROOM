@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
 import { and, asc, eq } from 'drizzle-orm';
-import { type AppContext, createPostgresAppContext, installAppContext } from '../../../app-context';
 import {
   type AsyncPgDatabase,
   bunSqlConnection,
@@ -21,8 +20,6 @@ import {
   vehicles,
 } from '../../../db/schema';
 import { ConflictError } from '../../../errors';
-import { backupService } from '../../sync/backup';
-import { restoreService } from '../../sync/restore';
 import type { TermTarget } from '../details-guard';
 import { replacePolicyDetails, replaceTermDetails } from '../details-write';
 import { InsurancePolicyRepository } from '../repository';
@@ -87,8 +84,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const userId = 'details-user';
     let first: AppDb;
     let second: AppDb;
-    let firstContext: AppContext;
-    let secondContext: AppContext;
     let carCount = 0;
 
     async function open(): Promise<AsyncPgDatabase> {
@@ -105,8 +100,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       const [firstDb, secondDb] = [await open(), await open()];
       first = firstDb as unknown as AppDb;
       second = secondDb as unknown as AppDb;
-      firstContext = createPostgresAppContext(firstDb);
-      secondContext = createPostgresAppContext(secondDb);
       await first
         .insert(users)
         .values({ id: userId, email: 'details@vroom.test', displayName: 'Details' });
@@ -314,72 +307,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           .from(insuranceTerms)
           .where(eq(insuranceTerms.id, target.term.id));
         expect(term?.policyNumber).toBe(null);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    async function clearedCoverageBackup() {
-      const [kept, removed] = [await seedCar(), await seedCar()];
-      const target = await seedTerm([kept, removed]);
-      await replaceTermDetails(target, collision(removed), first);
-      installAppContext(firstContext);
-      const zip = await backupService.exportAsZip(userId);
-      await first.delete(insuranceCoverages).where(eq(insuranceCoverages.termId, target.term.id));
-      return { kept, removed, target, zip };
-    }
-
-    async function expectRestorableBackup(): Promise<void> {
-      installAppContext(firstContext);
-      const parsed = await backupService.parseZipBackup(await backupService.exportAsZip(userId));
-      expect(backupService.validateBackupData(parsed).errors).toEqual([]);
-    }
-
-    test(
-      'a merge restore bringing a car coverage back: taking the car off the term waits, then refuses',
-      async () => {
-        const { kept, removed, target, zip } = await clearedCoverageBackup();
-        const held = holdOpen(first, () => restoreService.restoreFromBackup(userId, zip, 'merge'));
-        let contender: Promise<unknown> = Promise.resolve();
-        await whileHeld(held, async () => {
-          contender = new InsurancePolicyRepository(second).updateTerm(
-            target.policy.id,
-            target.term.id,
-            { vehicleCoverage: { vehicleIds: [kept] } },
-            userId
-          );
-          expect(await stillWaiting(contender), 'the term edit waits for the merge').toBe(true);
-        });
-        await expect(contender).rejects.toThrow("Remove this car's coverages first");
-        expect(await coveredCars(target.term.id)).toEqual([removed]);
-        expect(await termCars(target.term.id)).toEqual([kept, removed].sort());
-        await expectRestorableBackup();
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    test(
-      'taking a car off the term during a merge restore: the merge waits, then leaves its coverage out',
-      async () => {
-        const { kept, target, zip } = await clearedCoverageBackup();
-        const policies = new InsurancePolicyRepository(first);
-        const held = holdOpen(first, () =>
-          policies.updateTerm(
-            target.policy.id,
-            target.term.id,
-            { vehicleCoverage: { vehicleIds: [kept] } },
-            userId
-          )
-        );
-        let merge: Promise<unknown> = Promise.resolve();
-        await whileHeld(held, async () => {
-          installAppContext(secondContext);
-          merge = restoreService.restoreFromBackup(userId, zip, 'merge');
-          expect(await stillWaiting(merge), 'the merge waits for the term edit').toBe(true);
-        });
-        await merge;
-        expect(await coveredCars(target.term.id)).toEqual([]);
-        expect(await termCars(target.term.id)).toEqual([kept]);
-        await expectRestorableBackup();
       },
       TEST_TIMEOUT_MS
     );

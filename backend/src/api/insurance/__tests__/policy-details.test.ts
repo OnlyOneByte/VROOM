@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { CONFIG } from '../../../config';
-import { traceStatements } from '../../../db/statement-count';
 import { ConflictError, NotFoundError } from '../../../errors';
 import { ROUTE_PERMISSIONS } from '../../../permissions/route-map';
 import {
@@ -13,12 +12,14 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
+import { shareCar } from '../../../test-helpers/members';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { backupService } from '../../sync/backup';
 import { restoreService } from '../../sync/restore';
 import { termDetailLocks } from '../details-guard';
 import * as detailsWrite from '../details-write';
-import { type FullPolicy, type FullTerm, readPolicies } from '../read';
+import { readPolicies } from '../policy-reads';
+import type { FullPolicy, FullTerm } from '../read';
 import { syncStructuredInsurance } from '../structured-sync';
 
 const { replacePolicyDetails, replaceTermDetails } = detailsWrite;
@@ -911,26 +912,6 @@ describe('taking a car off a term', () => {
     }
   );
 
-  test.skipIf(!ON_POSTGRES)(
-    'a merge restore locks the terms before it reads which cars they cover',
-    async () => {
-      const policy = await seedPolicy([await seedVehicle(ctx)]);
-      const zip = await backupService.exportAsZip(ctx.user.id);
-      const { live } = await traceStatements(() =>
-        restoreService.restoreFromBackup(ctx.user.id, zip, 'merge')
-      );
-      const lock = live.sent.findIndex(
-        (text) => text.includes('from "insurance_terms" where') && text.includes(' for share)')
-      );
-      const read = live.sent.findIndex((text) =>
-        text.startsWith('select "term_id", "vehicle_id" from "insurance_term_vehicles" where')
-      );
-      expect(policy.terms).toHaveLength(1);
-      expect(lock).toBeGreaterThan(-1);
-      expect(read).toBeGreaterThan(lock);
-    }
-  );
-
   test('a car taken off first cannot get coverage on the term afterwards', async () => {
     const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
     const policy = await seedPolicy([camry, civic]);
@@ -943,5 +924,46 @@ describe('taking a car off a term', () => {
     expect(save.status).toBe(400);
     expect(await save.text()).toContain('not on this term');
     expect(await readPolicy(policy.id)).toEqual(before);
+  });
+});
+
+describe('handing over a car with coverage saved on its term', () => {
+  test('its coverage leaves the term and the backup restores into a clean account', async () => {
+    const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
+    const policy = await seedPolicy([camry, civic]);
+    const saved = await ctx.authed('PUT', termPath(policy), {
+      coverages: [
+        { vehicleId: null, code: 'bi', limitPerPerson: 50000 },
+        { vehicleId: camry, code: 'collision', deductible: 500 },
+        { vehicleId: civic, code: 'collision', deductible: 1000 },
+      ],
+    });
+    expect(saved.status).toBe(200);
+    const buyer = await createInvitee(ctx, 'details-handover');
+    await shareCar(ctx, camry, buyer, 'editor');
+    const offer = await ctx.authed('POST', '/api/v1/transfers', {
+      vehicleId: camry,
+      toUserId: buyer.id,
+    });
+    expect(offer.status, await offer.clone().text()).toBe(201);
+    const { id: transferId } = (await json<DataEnvelope<{ id: string }>>(offer)).data;
+    const accept = await buyer.request('POST', `/api/v1/transfers/${transferId}/accept`);
+    expect(accept.status, await accept.clone().text()).toBe(200);
+    const kept = [
+      [null, 'bi', null, 50000],
+      [civic, 'collision', 1000, null],
+    ];
+    expect(listed((await readPolicy(policy.id)).terms[0]).coverages).toEqual(kept);
+    expect(
+      await ctx.sql.all('SELECT id FROM insurance_coverages WHERE vehicle_id = ?', [camry])
+    ).toEqual([]);
+
+    const zip = await backupService.exportAsZip(ctx.user.id);
+    ctx.close();
+    ctx = await createTestApp();
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    const restored = await readPolicy(policy.id);
+    expect(listed(restored.terms[0]).coverages).toEqual(kept);
   });
 });

@@ -12,6 +12,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { paymentPlanFor } from '../structured-sync';
+import { transactionPathSwitch } from './transaction-path';
 
 const FILL = readFileSync(
   join(
@@ -26,6 +27,7 @@ const FILL = readFileSync(
   .map((statement) => statement.trim())
   .filter(Boolean);
 
+const transactionPath = transactionPathSwitch();
 let ctx: TestApp;
 
 beforeEach(async () => {
@@ -179,6 +181,7 @@ describe('saving a policy keeps its structured fields in step with the old ones'
   });
 
   test('a renewal that fails to save leaves no premium expenses behind', async () => {
+    transactionPath.use();
     const { policy, cars } = await twoCarPolicy();
     const before = await rows(
       "SELECT id FROM expenses WHERE source_type = 'insurance_term' ORDER BY id"

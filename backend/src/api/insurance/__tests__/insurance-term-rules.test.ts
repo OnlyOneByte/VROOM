@@ -5,6 +5,7 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
@@ -137,7 +138,10 @@ describe('insurance term rules', () => {
 describe('deleting a policy', () => {
   test('keeps its premium expenses when the policy delete fails', async () => {
     const id = await policyId();
-    const spy = spyOn(repos().insurancePolicies, 'delete').mockImplementation(() => {
+    const spy = spyOn(
+      repos().insurancePolicies,
+      ON_POSTGRES ? 'deleteWithChildren' : 'delete'
+    ).mockImplementation(() => {
       throw new Error('disk I/O error');
     });
     try {
