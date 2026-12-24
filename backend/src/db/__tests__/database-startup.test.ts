@@ -7,12 +7,17 @@ import * as sessionIds from '../../api/auth/session-id';
 import { storedSessionId } from '../../api/auth/session-id';
 import * as signupStore from '../../api/signup/store';
 import { type AppContext, appContext, installAppContext } from '../../app-context';
-import { bootDatabase } from '../../boot';
+import {
+  bootDatabase,
+  checkDatabaseHealth,
+  openPostgresAppContext,
+  runMigrations,
+} from '../../boot';
 import * as grants from '../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
 import { pgliteConnection } from '../async-postgres';
 import * as dbBoot from '../boot';
-import { checkDatabaseHealth, runMigrations, startPostgres } from '../boot';
+import { startPostgres } from '../boot';
 import { bunSqlStart, databaseTarget, describeDatabase, driverReason } from '../connection';
 import { ACTIVE_DIALECT, dialectFromUrl } from '../dialect/active';
 
@@ -115,7 +120,11 @@ describe('a Postgres server that cannot be reached', () => {
   test('stops startup quickly, saying where, without the password', async () => {
     const url = `postgres://vroom:${PASSWORD}@127.0.0.1:1/cars`;
     const started = Date.now();
-    const failure = await startPostgres(bunSqlStart(url), describeDatabase(databaseTarget(url)))
+    const failure = await startPostgres(
+      bunSqlStart(url),
+      describeDatabase(databaseTarget(url)),
+      openPostgresAppContext
+    )
       .then(() => null)
       .catch((error: unknown) => error as Error);
     expect(Date.now() - started).toBeLessThan(15_000);
@@ -255,7 +264,7 @@ describe('app setup runs after the migrations', () => {
   test('bootDatabase migrates first, then hashes sessions, syncs the roles and picks the admin', async () => {
     const steps: string[] = [];
     const spies = [
-      spyOn(dbBoot, 'runMigrations').mockImplementation(async () => {
+      spyOn(dbBoot, 'migrateDatabase').mockImplementation(async () => {
         steps.push('migrate');
         return appContext().asyncDb;
       }),
@@ -272,7 +281,7 @@ describe('app setup runs after the migrations', () => {
   test('a failed migration runs none of the app setup', async () => {
     const steps: string[] = [];
     const spies = [
-      spyOn(dbBoot, 'runMigrations').mockRejectedValue(new Error('migration exploded')),
+      spyOn(dbBoot, 'migrateDatabase').mockRejectedValue(new Error('migration exploded')),
       ...recordSteps(steps),
     ];
     try {
@@ -290,7 +299,7 @@ describe('app setup runs after the migrations', () => {
       ctx.user.id,
       Math.floor(Date.now() / 1000) + 86_400,
     ]);
-    const migrated = spyOn(dbBoot, 'runMigrations').mockResolvedValue(appContext().asyncDb);
+    const migrated = spyOn(dbBoot, 'migrateDatabase').mockResolvedValue(appContext().asyncDb);
     try {
       await bootDatabase();
     } finally {
@@ -310,7 +319,7 @@ describe('app setup runs after the migrations', () => {
   });
 
   test('bootDatabase with chooseFirstAdmin off leaves the server without an admin', async () => {
-    const migrated = spyOn(dbBoot, 'runMigrations').mockResolvedValue(appContext().asyncDb);
+    const migrated = spyOn(dbBoot, 'migrateDatabase').mockResolvedValue(appContext().asyncDb);
     try {
       await bootDatabase(undefined, { chooseFirstAdmin: false });
     } finally {

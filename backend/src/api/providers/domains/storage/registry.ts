@@ -550,13 +550,3 @@ export function getStorageProviderRegistry(): StorageProviderRegistry {
   }
   return _registryInstance;
 }
-
-// Keep this lazy: getDb() must not run at import time.
-export const storageProviderRegistry: StorageProviderRegistry = new Proxy(
-  {} as StorageProviderRegistry,
-  {
-    get(_target, prop, receiver) {
-      return Reflect.get(getStorageProviderRegistry(), prop, receiver);
-    },
-  }
-);

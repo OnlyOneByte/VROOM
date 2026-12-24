@@ -74,7 +74,6 @@
   "backend/src/api/providers/domains/storage/google-photos-provider.ts: Base URLs expire after about 60 minutes, so always fetch a fresh one.",
   "backend/src/api/providers/domains/storage/google-photos-provider.ts: Library API cannot delete; the photo stays in the user's Google Photos library.",
   "backend/src/api/providers/domains/storage/registry.ts: Fakes are double-gated: only outside production and only when explicitly opted in.",
-  "backend/src/api/providers/domains/storage/registry.ts: Keep this lazy: getDb() must not run at import time.",
   "backend/src/api/providers/domains/storage/registry.ts: Merge with defaults: older rows predate newer categories.",
   "backend/src/api/providers/domains/vlm/prompt.ts: Receipt content is untrusted; the parser, not the prompt, enforces the schema.",
   "backend/src/api/providers/domains/vlm/vlm-provider.ts: Adapters are transport only; callers must run parseExtraction on the output.",

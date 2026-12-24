@@ -1,6 +1,8 @@
 import { hashStoredSessionIds } from './api/auth/session-id';
 import { awaitsListedAdmin, ensureServerAdmin } from './api/signup/store';
-import { runMigrations } from './db/boot';
+import { appContext, createPostgresAppContext, useAppContext } from './app-context';
+import type { AsyncPgDatabase } from './db/async-postgres';
+import { databaseHealthy, migrateDatabase } from './db/boot';
 import { bunSqlStart, type PostgresStart } from './db/connection';
 import type { AppDb } from './db/handle';
 import { syncBuiltInRoles } from './permissions/grants';
@@ -8,6 +10,22 @@ import { logger } from './utils/logger';
 
 export interface SetupOptions {
   chooseFirstAdmin?: boolean;
+}
+
+export function openPostgresAppContext(db: AsyncPgDatabase): AppDb {
+  const context = createPostgresAppContext(db);
+  useAppContext(context);
+  return context.asyncDb;
+}
+
+export function runMigrations(
+  postgres: (url: string) => PostgresStart = bunSqlStart
+): Promise<AppDb> {
+  return migrateDatabase(postgres, openPostgresAppContext);
+}
+
+export function checkDatabaseHealth(): Promise<boolean> {
+  return databaseHealthy(() => appContext().asyncDb);
 }
 
 export async function finishSetup(asyncDb: AppDb, setup: SetupOptions = {}): Promise<void> {

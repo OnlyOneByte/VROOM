@@ -1,10 +1,10 @@
-import { Database } from 'bun:sqlite';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parse } from 'csv-parse/sync';
 import { resolveNewUser } from '../api/auth/routes';
 import { storedSessionId } from '../api/auth/session-id';
 import { appContext } from '../app-context';
 import { bootDatabase } from '../boot';
+import { addSessionForOldestAccount } from '../db/sqlite-file-session';
 import { readZipEntries } from '../utils/zip';
 
 export const MOVE_ORIGIN = 'http://127.0.0.1:4173';
@@ -15,18 +15,11 @@ function newId(): string {
 }
 
 export function sqliteSession(path: string): string {
-  const db = new Database(path);
-  const user = db.query('SELECT id FROM users ORDER BY created_at, id LIMIT 1').get() as {
-    id: string;
-  } | null;
-  if (!user) throw new Error(`No account in ${path}; run bun run db:seed first`);
   const session = newId();
-  db.query('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)').run(
-    storedSessionId(session),
-    user.id,
-    Math.floor(Date.now() / 1000) + DAY_SECONDS
-  );
-  db.close();
+  const expiresAt = Math.floor(Date.now() / 1000) + DAY_SECONDS;
+  if (!addSessionForOldestAccount(path, storedSessionId(session), expiresAt)) {
+    throw new Error(`No account in ${path}; run bun run db:seed first`);
+  }
   return session;
 }
 

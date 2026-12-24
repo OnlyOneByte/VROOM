@@ -1,9 +1,8 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { storedSessionId } from '../../api/auth/session-id';
 import { CONFIG } from '../../config';
-import { seedGarage } from '../../db/seed';
-import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
-import { ZipArchive } from '../../test-helpers/zip-archive';
 import {
   compareBackups,
   exportBackup,
@@ -11,7 +10,11 @@ import {
   restoreBackup,
   rowCounts,
   signUpSession,
-} from '../postgres-move-smoke';
+  sqliteSession,
+} from '../../scripts/postgres-move-smoke';
+import { seedGarage } from '../../scripts/seed';
+import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
+import { ZipArchive } from '../../test-helpers/zip-archive';
 
 let ctx: TestApp;
 let server: ReturnType<typeof Bun.serve>;
@@ -77,11 +80,29 @@ describe('the SQLite to Postgres move script', () => {
   }, 60_000);
 });
 
+describe('the SQLite session the move starts from', () => {
+  test('signs in as the oldest account, storing the session id hashed, and needs an account', () => {
+    const path = join(process.env.TMPDIR ?? '/tmp', `move-session-${process.pid}.db`);
+    const file = new Database(path);
+    file.run('DROP TABLE IF EXISTS users');
+    file.run('DROP TABLE IF EXISTS sessions');
+    file.run('CREATE TABLE users (id TEXT PRIMARY KEY, created_at INTEGER)');
+    file.run('CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, expires_at INTEGER)');
+    expect(() => sqliteSession(path)).toThrow(`No account in ${path}; run bun run db:seed first`);
+    file.run("INSERT INTO users VALUES ('newer', 2), ('oldest', 1)");
+    const session = sqliteSession(path);
+    expect(file.query('SELECT id, user_id FROM sessions').all()).toEqual([
+      { id: storedSessionId(session), user_id: 'oldest' },
+    ]);
+    file.close();
+  });
+});
+
 describe('the move script command line', () => {
   test('a session command prints only the session id on stdout, even with info logging', () => {
     const dir = process.env.TMPDIR ?? '/tmp';
     const { TEST_DB: _testDb, ...env } = process.env;
-    const run = Bun.spawnSync(['bun', 'src/db/postgres-move-smoke.ts', 'session-postgres'], {
+    const run = Bun.spawnSync(['bun', 'src/scripts/postgres-move-smoke.ts', 'session-postgres'], {
       cwd: join(import.meta.dir, '..', '..', '..'),
       env: { ...env, DATABASE_URL: join(dir, `move-cli-${process.pid}.db`), LOG_LEVEL: 'info' },
     });

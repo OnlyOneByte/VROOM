@@ -7,6 +7,46 @@ export interface RatchetSpec {
   guidance: string;
   probe: () => void;
   kind?: 'debt' | 'exclusion';
+  shrinkOnly?: ShrinkOnlySpec;
+}
+
+export interface ShrinkOnlySpec {
+  baseRef: string | undefined;
+  readBase: (ref: string) => string[];
+  withoutBase: string;
+}
+
+export function addedSince(base: Iterable<string>, head: Iterable<string>): string[] {
+  const before = new Set(base);
+  return [...new Set(head)].filter((entry) => !before.has(entry)).sort();
+}
+
+export function jsonListAt(ref: string, repoPath: string): string[] {
+  const shown = Bun.spawnSync(['git', 'show', `${ref}:${repoPath}`]);
+  if (shown.exitCode !== 0) {
+    throw new Error(`git show ${ref}:${repoPath} failed: ${shown.stderr.toString().trim()}`);
+  }
+  const list: unknown = JSON.parse(shown.stdout.toString());
+  if (!Array.isArray(list) || !list.every((entry) => typeof entry === 'string')) {
+    throw new Error(`${ref}:${repoPath} is not a JSON list of strings`);
+  }
+  return list;
+}
+
+function shrinkOnlyTest(spec: ShrinkOnlySpec, tolerated: string[], kind: string): void {
+  const name = `no entry added to the tolerated ${kind} list since the base revision`;
+  const { baseRef } = spec;
+  if (!baseRef) {
+    test.skip(`${name} (${spec.withoutBase})`, () => {});
+    return;
+  }
+  test(name, () => {
+    const added = addedSince(spec.readBase(baseRef), tolerated);
+    expect(
+      added,
+      `The tolerated list only shrinks. These entries are not in ${baseRef}; fix the code instead:\n${added.join('\n')}`
+    ).toEqual([]);
+  });
 }
 
 function staleAdvice(kind: 'debt' | 'exclusion'): string {
@@ -37,6 +77,8 @@ export function ratchet(spec: RatchetSpec): void {
       const stale = tolerated.filter((t) => !offenders.includes(t));
       expect(stale, `These ${staleAdvice(kind)}:\n${stale.join('\n')}`).toEqual([]);
     });
+
+    if (spec.shrinkOnly) shrinkOnlyTest(spec.shrinkOnly, tolerated, kind);
   });
 }
 

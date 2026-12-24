@@ -1,10 +1,12 @@
-import { expect } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix, relative } from 'node:path';
-import { ratchet } from '../test-helpers/debt-ratchet';
+import { addedSince, jsonListAt, ratchet } from '../test-helpers/debt-ratchet';
 import CYCLE_ALLOWLIST from './import-cycles.allowlist.json';
 
 const REPO_ROOT = join(import.meta.dir, '../../../');
+const BASELINE_PATH = 'backend/src/__tests__/import-cycles.allowlist.json';
+const BASELINE_BASE_REF = process.env.CYCLE_BASELINE_REF || undefined;
 
 interface TreeSpec {
   root: string;
@@ -188,6 +190,11 @@ function fixture(files: Record<string, string>): Map<string, string> {
 ratchet({
   name: 'no new import cycle',
   tolerated: CYCLE_ALLOWLIST,
+  shrinkOnly: {
+    baseRef: BASELINE_BASE_REF,
+    readBase: (ref) => jsonListAt(ref, BASELINE_PATH),
+    withoutBase: 'skipped: set CYCLE_BASELINE_REF to the base revision to compare the baseline',
+  },
   guidance:
     'These imports close a module cycle (static or lazy import(), type-only imports excluded). ' +
     'Move the shared code down into a module both sides can import, or invert the dependency by ' +
@@ -251,4 +258,20 @@ ratchet({
     expect(sourceFiles(BACKEND).length).toBeGreaterThan(200);
     expect(sourceFiles(FRONTEND).length).toBeGreaterThan(500);
   },
+});
+
+describe('the cycle baseline only shrinks against the base revision', () => {
+  test('an added entry, or one replaced by another, counts as added; removals do not', () => {
+    const base = ['a -> b', 'b -> a', 'c -> d'];
+    expect(addedSince(base, ['a -> b'])).toEqual([]);
+    expect(addedSince(base, [...base, 'e -> f', 'f -> e'])).toEqual(['e -> f', 'f -> e']);
+    expect(addedSince(base, ['a -> b', 'b -> a', 'c -> x'])).toEqual(['c -> x']);
+  });
+
+  test('it reads the baseline as committed at a revision, and refuses a revision it cannot see', () => {
+    expect(jsonListAt('HEAD', BASELINE_PATH).length).toBeGreaterThan(0);
+    expect(() => jsonListAt('no-such-revision-vr', BASELINE_PATH)).toThrow(
+      'git show no-such-revision-vr:'
+    );
+  });
 });
