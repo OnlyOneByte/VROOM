@@ -36,6 +36,16 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
 	await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
 }
 
+function waitForExpensePut(page: Page) {
+	return page.waitForResponse(
+		response =>
+			response.request().method() === 'PUT' &&
+			new URL(response.url()).pathname === `/api/v1/expenses/${EXPENSE_ID}` &&
+			response.status() >= 200 &&
+			response.status() < 300
+	);
+}
+
 async function mockExpenseServer(page: Page) {
 	const stored = storedExpense();
 	const puts: Array<Record<string, unknown>> = [];
@@ -88,8 +98,10 @@ test.describe('Clearing the mileage on an expense', () => {
 				await capture(page, testInfo, `before-edit-${width}-${theme}`);
 
 				await mileage.fill('');
+				const saved = waitForExpensePut(page);
 				await page.getByRole('button', { name: 'Save changes' }).click();
-				await expect.poll(() => server.puts.length).toBe(1);
+				await saved;
+				expect(server.puts).toHaveLength(1);
 				expect(server.puts[0]).toHaveProperty('mileage', null);
 				expect(server.puts[0]).not.toHaveProperty('volume');
 				await expect(page).toHaveURL(/\/expenses$/);
