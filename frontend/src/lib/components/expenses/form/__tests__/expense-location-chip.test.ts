@@ -191,6 +191,34 @@ describe('expense form location chip', () => {
 		});
 	});
 
+	test('an edit cannot be saved while its location is still being found, so the pin is not left out of the save', async () => {
+		withSettings({ locationEnabled: true, locationPrecision: 'exact' });
+		let answer = (): void => undefined;
+		getCurrentPosition.mockImplementationOnce(ok => {
+			answer = () => ok({ coords: { latitude: 47.6062, longitude: -122.3321, accuracy: 9 } });
+		});
+		getExpense.mockResolvedValue({ ...EXISTING, id: 'x5' });
+		render(ExpenseForm, { props: { expenseId: 'x5', returnTo: '/expenses' } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Remove location' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
+		const save = screen.getByRole('button', { name: 'Save changes' });
+		await vi.waitFor(() => expect(save).toBeDisabled());
+		await fireEvent.submit(save.closest('form')!);
+		await new Promise(resolve => setTimeout(resolve, 20));
+		expect(updateExpense).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeEnabled();
+
+		answer();
+		await screen.findByText('Pinned location');
+		await vi.waitFor(() => expect(save).toBeEnabled());
+		await fireEvent.click(save);
+		await vi.waitFor(() => expect(updateExpense).toHaveBeenCalledOnce());
+		expect((updateExpense.mock.calls[0] as unknown[])[1]).toMatchObject({
+			latE6: 47_606_200,
+			lngE6: -122_332_100
+		});
+	});
+
 	test('follows the server on who may change an existing entry’s location', async () => {
 		withSettings({ locationEnabled: true });
 		const { userId: _userId, ...shared } = EXISTING;

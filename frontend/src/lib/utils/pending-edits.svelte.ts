@@ -154,7 +154,7 @@ function landed(id: string, seq: number, saved: Expense | undefined): void {
 				message: 'Expense updated successfully',
 				toastId: toastId(id),
 				duration: UNDO_WINDOW_MS,
-				action: { label: 'Undo', onClick: () => undoEdit(id) }
+				action: { label: 'Undo', onClick: () => undoEdit(id, seq) }
 			});
 		}
 	} else if (entry.undo && entry.undoSeq === seq) {
@@ -305,6 +305,22 @@ export function scheduleEdit(
 	send(before.id);
 }
 
+function queueBehind(id: string): { previous: Promise<void> | undefined; release: () => void } {
+	const previous = inFlight.get(id);
+	let release!: () => void;
+	const done = new Promise<void>(resolve => {
+		release = resolve;
+	});
+	const next = (previous ?? Promise.resolve()).then(() => done);
+	inFlight.set(id, next);
+	void next.finally(() => {
+		if (inFlight.get(id) === next) inFlight.delete(id);
+	});
+	return { previous, release };
+}
+
+const supersededBy = (id: string, seq: number) => (edits.get(id)?.seq ?? 0) > seq;
+
 export async function saveEdit(
 	before: Expense,
 	after: Expense,
@@ -315,44 +331,52 @@ export async function saveEdit(
 ): Promise<boolean> {
 	const at = account();
 	const { id } = before;
-	await inFlight.get(id);
-	if (account() !== at) return false;
-	noteVersion(id, before.updatedAt);
-	const clearedFields = clearedMeasurements(before, payload);
-	const { reply, stop } = startRequest(
-		id,
-		{ payload: withoutClearedLocation(payload, openedAt), clearedFields },
-		before.updatedAt
-	);
-	let saved: Expense | undefined;
-	try {
-		saved = await reply;
-	} catch (error) {
-		if (account() === at && stillOpen()) {
-			appStore.addNotification({
-				type: 'error',
-				message: "Your changes to the expense weren't saved",
-				description: userFacingErrorMessage(error),
-				toastId: toastId(id)
-			});
-		}
-		throw error;
-	} finally {
-		stop();
-	}
-	if (account() !== at) return false;
 	const seq = ++nextSeq;
-	edits.set(id, { before, after, payload, clearedFields, openedAt, status: 'saving', seq });
-	landed(id, seq, saved);
-	if (!stillOpen()) return false;
-	appStore.addNotification({
-		type: 'success',
-		...toast,
-		toastId: toastId(id),
-		duration: UNDO_WINDOW_MS,
-		action: { label: 'Undo', onClick: () => undoEdit(id) }
-	});
-	return true;
+	const { previous, release } = queueBehind(id);
+	try {
+		await previous;
+		if (account() !== at) return false;
+		noteVersion(id, before.updatedAt);
+		const clearedFields = clearedMeasurements(before, payload);
+		const { reply, stop } = startRequest(
+			id,
+			{ payload: withoutClearedLocation(payload, openedAt), clearedFields },
+			before.updatedAt
+		);
+		let saved: Expense | undefined;
+		try {
+			saved = await reply;
+		} catch (error) {
+			if (account() === at && stillOpen()) {
+				appStore.addNotification({
+					type: 'error',
+					message: "Your changes to the expense weren't saved",
+					description: userFacingErrorMessage(error),
+					toastId: toastId(id)
+				});
+			}
+			throw error;
+		} finally {
+			stop();
+		}
+		if (account() !== at) return false;
+		const current = !supersededBy(id, seq);
+		if (current) {
+			edits.set(id, { before, after, payload, clearedFields, openedAt, status: 'saving', seq });
+		}
+		landed(id, seq, saved);
+		if (!stillOpen()) return false;
+		appStore.addNotification({
+			type: 'success',
+			...toast,
+			toastId: toastId(id),
+			duration: UNDO_WINDOW_MS,
+			...(current && { action: { label: 'Undo', onClick: () => undoEdit(id, seq) } })
+		});
+		return true;
+	} finally {
+		release();
+	}
 }
 
 function restorePayload({ before, payload }: PendingEdit): EditPayload {
@@ -382,9 +406,9 @@ function restorePayload({ before, payload }: PendingEdit): EditPayload {
 	};
 }
 
-export function undoEdit(id: string): void {
+export function undoEdit(id: string, seq?: number): void {
 	const entry = edits.get(id);
-	if (!entry || entry.undo) return;
+	if (!entry || entry.undo || (seq !== undefined && entry.seq !== seq)) return;
 	appStore.dismissToast(toastId(id));
 	edits.set(id, {
 		before: entry.before,

@@ -1,5 +1,11 @@
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
-import { addSessionCookie, mockApi } from './support/mock-api';
+import {
+	addSessionCookie,
+	BACKEND_EXPENSES,
+	fulfillData,
+	mockApi,
+	SETTINGS
+} from './support/mock-api';
 
 const EXPENSE_PATH = '/api/v1/expenses/expense-maint';
 const EDIT_URL = '/expenses/expense-maint/edit?returnTo=/expenses';
@@ -34,6 +40,42 @@ async function holdPut(page: Page) {
 		await route.fallback();
 	});
 	return { release: () => release() };
+}
+
+async function holdLocation(page: Page) {
+	await page.addInitScript(() => {
+		type OnPosition = (position: GeolocationPosition) => void;
+		const asked: OnPosition[] = [];
+		Object.defineProperty(navigator, 'geolocation', {
+			configurable: true,
+			value: { getCurrentPosition: (ok: OnPosition) => asked.push(ok) }
+		});
+		Object.assign(window, {
+			answerFix: () => {
+				const position = {
+					coords: { latitude: 45, longitude: -100, accuracy: 8 },
+					timestamp: Date.now()
+				} as GeolocationPosition;
+				for (const ok of asked.splice(0)) ok(position);
+			}
+		});
+	});
+	await page.route(
+		url => url.pathname === '/api/v1/settings',
+		route => fulfillData(route, { ...SETTINGS, locationEnabled: true })
+	);
+	await page.route(
+		url => url.pathname === EXPENSE_PATH,
+		route =>
+			route.request().method() === 'GET'
+				? fulfillData(route, {
+						...BACKEND_EXPENSES[1],
+						canEdit: true,
+						canDelete: true,
+						canEditLocation: true
+					})
+				: route.fallback()
+	);
 }
 
 async function editAmount(page: Page, theme: (typeof THEMES)[number]) {
@@ -80,6 +122,31 @@ test.describe('Saving an expense edit waits for the server', () => {
 					await expect(toast(page, /Saved \$120\.00/)).toBeVisible();
 					await expect(page).toHaveURL(/\/expenses$/);
 					await capture(page, testInfo, `saved-${width}-${theme}`);
+				});
+
+				test('Save waits while a location is being found, then sends the pin', async ({
+					page
+				}, testInfo) => {
+					await holdLocation(page);
+					await page.goto(EDIT_URL);
+					await expect(page.getByLabel('Amount *')).toHaveValue('89.99');
+					await page.getByRole('button', { name: 'Add location' }).click();
+					const save = page.getByRole('button', { name: 'Save changes' });
+					await expect(save).toBeDisabled();
+					await capture(page, testInfo, `locating-${width}-${theme}`);
+
+					await page.evaluate(() => (window as unknown as { answerFix: () => void }).answerFix());
+					await expect(page.getByText('Pinned location')).toBeVisible();
+					await expect(save).toBeEnabled();
+					const sent = page.waitForRequest(
+						request =>
+							new URL(request.url()).pathname === EXPENSE_PATH && request.method() === 'PUT'
+					);
+					await save.click();
+					expect((await sent).postDataJSON()).toMatchObject({ latE6: 45_000_000 });
+					await expect(toast(page, /Saved \$/)).toBeVisible();
+					await expect(page).toHaveURL(/\/expenses$/);
+					await capture(page, testInfo, `located-then-saved-${width}-${theme}`);
 				});
 
 				test('a server error keeps the form open with the reason', async ({ page }, testInfo) => {

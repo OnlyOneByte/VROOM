@@ -749,6 +749,103 @@ describe('submitExpense — editing online', () => {
 		);
 	});
 
+	function undoButtons() {
+		return addNotification.mock.calls
+			.map(([n]) => n as { action?: { label: string; onClick: () => void } })
+			.flatMap(n => (n.action?.label === 'Undo' ? [n.action.onClick] : []));
+	}
+
+	function reopenedAt(amount: string, updatedAt: string, from: number) {
+		const state = onlineEdit();
+		state.originalExpense = { ...state.originalExpense!, amount: from, updatedAt };
+		state.formData.amount = amount;
+		openExpenseForm(state);
+		return state;
+	}
+
+	const V1 = '2025-03-11T12:00:00.000Z';
+	const V2 = '2025-03-12T12:00:00.000Z';
+
+	test('a save made while an earlier one is still unanswered waits for it, so its Undo restores the value it replaced', async () => {
+		const first = holdPut();
+		const a = onlineEdit();
+		const closeA = openExpenseForm(a);
+		const savingA = submitExpense(a);
+		await putSent();
+		closeA();
+
+		const b = reopenedAt('130.00', V1, 120.5);
+		const second = holdPut();
+		const savingB = submitExpense(b);
+		await new Promise(resolve => setTimeout(resolve, 20));
+		expect(expenseApiMock.updateExpense).toHaveBeenCalledTimes(1);
+
+		first.answer({ ...a.originalExpense, amount: 120.5, updatedAt: V1 });
+		await savingA;
+		await vi.waitFor(() => expect(expenseApiMock.updateExpense).toHaveBeenCalledTimes(2));
+		expect(expenseApiMock.updateExpense).toHaveBeenLastCalledWith(
+			'e1',
+			expect.objectContaining({ amount: 130 }),
+			expect.objectContaining({ expectedUpdatedAt: V1 })
+		);
+		second.answer({ ...b.originalExpense, amount: 130, updatedAt: V2 });
+		await savingB;
+
+		expect(undoButtons()).toHaveLength(1);
+		undoButtons()[0]?.();
+		await vi.waitFor(() => expect(expenseApiMock.updateExpense).toHaveBeenCalledTimes(3));
+		expect(expenseApiMock.updateExpense).toHaveBeenLastCalledWith(
+			'e1',
+			expect.objectContaining({ amount: 120.5 }),
+			expect.objectContaining({ expectedUpdatedAt: V2 })
+		);
+	});
+
+	test('Undo on an older saved toast does nothing once a newer save has landed', async () => {
+		expenseApiMock.updateExpense.mockResolvedValueOnce({ ...makeExpense('e1'), ...LANDED });
+		await submitExpense(onlineEdit());
+		expenseApiMock.updateExpense.mockResolvedValueOnce({
+			...makeExpense('e1'),
+			amount: 130,
+			updatedAt: V2
+		});
+		await submitExpense(reopenedAt('130.00', LANDED.updatedAt, LANDED.amount));
+
+		const [olderUndo, newerUndo] = undoButtons();
+		olderUndo?.();
+		await new Promise(resolve => setTimeout(resolve, 20));
+		expect(expenseApiMock.updateExpense).toHaveBeenCalledTimes(2);
+
+		newerUndo?.();
+		await vi.waitFor(() => expect(expenseApiMock.updateExpense).toHaveBeenCalledTimes(3));
+		expect(expenseApiMock.updateExpense).toHaveBeenLastCalledWith(
+			'e1',
+			expect.objectContaining({ amount: LANDED.amount }),
+			expect.objectContaining({ expectedUpdatedAt: V2 })
+		);
+	});
+
+	test('a save that lands after an Undo pressed while it was pending keeps that Undo and offers no other', async () => {
+		expenseApiMock.updateExpense.mockResolvedValueOnce({ ...makeExpense('e1'), ...LANDED });
+		await submitExpense(onlineEdit());
+		const [olderUndo] = undoButtons();
+
+		const pending = holdPut();
+		const saving = submitExpense(reopenedAt('130.00', LANDED.updatedAt, LANDED.amount));
+		await vi.waitFor(() => expect(expenseApiMock.updateExpense).toHaveBeenCalledTimes(2));
+		olderUndo?.();
+		pending.answer({ ...makeExpense('e1'), amount: 130, updatedAt: V2 });
+		await saving;
+
+		expect(undoButtons()).toHaveLength(1);
+		await vi.waitFor(() => expect(expenseApiMock.updateExpense).toHaveBeenCalledTimes(3));
+		expect(expenseApiMock.updateExpense).toHaveBeenLastCalledWith(
+			'e1',
+			expect.objectContaining({ amount: 99 }),
+			expect.objectContaining({ expectedUpdatedAt: V2 })
+		);
+	});
+
 	test('a form opened again on the same expense still returns to the list after its own save', async () => {
 		expenseApiMock.updateExpense.mockResolvedValueOnce({ ...makeExpense('e1'), ...LANDED });
 		const state = onlineEdit();

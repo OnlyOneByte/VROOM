@@ -10,9 +10,10 @@
 		form: ExpenseFormState;
 		demo: boolean;
 		locationChip: LazyChunk<typeof import('#lib/location/LocationChip.svelte')>;
+		locating?: boolean;
 	}
 
-	let { form, demo, locationChip }: Props = $props();
+	let { form, demo, locationChip, locating = $bindable(false) }: Props = $props();
 
 	const locationPrecision = $derived(settingsStore.settings?.locationPrecision ?? 'exact');
 	const showsLocation = $derived(
@@ -49,6 +50,7 @@
 			prefer={form.showFuelFields ? 'fuel' : undefined}
 			onChange={setPoint}
 			onLabel={picked => (form.formData.location = picked)}
+			onLocating={busy => (locating = busy)}
 		/>
 	{:catch}
 		<LoadErrorCard

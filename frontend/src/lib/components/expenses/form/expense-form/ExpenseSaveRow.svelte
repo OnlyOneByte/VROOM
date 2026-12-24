@@ -14,6 +14,7 @@
 		edit?: boolean;
 		disabled?: boolean;
 		readOnly?: boolean;
+		saveBlocked?: boolean;
 	}
 
 	let {
@@ -22,7 +23,8 @@
 		quick = false,
 		edit = false,
 		disabled = false,
-		readOnly = false
+		readOnly = false,
+		saveBlocked = false
 	}: Props = $props();
 	const demo = $derived(authStore.user?.demo === true);
 
@@ -58,7 +60,7 @@
 		<Button
 			type="submit"
 			onmousedown={keepFieldFocus}
-			disabled={isSubmitting}
+			disabled={saveBlocked || isSubmitting}
 			aria-disabled={demo || undefined}
 			aria-describedby={demo ? DEMO_SAVE_NOTE_ID : undefined}
 			class="h-12 w-full rounded-full text-base"
@@ -95,7 +97,7 @@
 		<Button
 			type="submit"
 			onmousedown={keepFieldFocus}
-			disabled={isSubmitting || disabled}
+			disabled={saveBlocked || isSubmitting || disabled}
 			aria-disabled={demo || undefined}
 			aria-describedby={demo ? DEMO_SAVE_NOTE_ID : undefined}
 			class="h-12 w-full text-base sm:h-10 sm:w-auto sm:px-5 sm:text-sm"

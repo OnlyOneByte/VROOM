@@ -36,6 +36,7 @@
 		onChange: (_value: LocationFix | null) => void;
 		onExact?: (_fix: LocationFix | null) => void;
 		onLabel?: (_label: string) => void;
+		onLocating?: (_busy: boolean) => void;
 	}
 
 	let {
@@ -52,7 +53,8 @@
 		maxAgeMs,
 		onChange,
 		onExact,
-		onLabel
+		onLabel,
+		onLocating
 	}: Props = $props();
 
 	let locating = $state(false);
@@ -99,6 +101,7 @@
 	async function locate() {
 		if (locating) return;
 		locating = true;
+		onLocating?.(true);
 		problem = null;
 		try {
 			const fix = await currentFix({ demo, maxAgeMs });
@@ -108,6 +111,7 @@
 			problem = error instanceof LocationFixFailed ? error.message : FIX_MESSAGES.unavailable;
 		} finally {
 			locating = false;
+			onLocating?.(false);
 		}
 	}
 

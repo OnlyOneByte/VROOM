@@ -86,6 +86,8 @@
 	);
 	let retryButton = $state<HTMLButtonElement | null>(null);
 	let formEl = $state<HTMLFormElement | null>(null);
+	let locating = $state(false);
+	const waitsForLocation = $derived(form.isEditMode && locating);
 
 	const showsSplit = $derived(form.canSplit && !form.isSplit);
 	const sinceLast = $derived(distanceSinceLast(form.formData.mileage, form.previousFuelHint));
@@ -124,7 +126,7 @@
 	}
 
 	async function save() {
-		if (demo || !mayEdit) return;
+		if (demo || !mayEdit || waitsForLocation) return;
 		await (form.queuedExpense ? saveQueuedExpense(form) : submitExpense(form));
 		if (form.errors['vehicleDetails']) {
 			focusInView(retryButton);
@@ -444,7 +446,7 @@
 			{/if}
 		</fieldset>
 
-		<ExpenseLocationField {form} {demo} {locationChip} />
+		<ExpenseLocationField {form} {demo} {locationChip} bind:locating />
 
 		<ExpenseDetailsSection
 			{form}
@@ -484,6 +486,7 @@
 		quick={quickAdd}
 		edit={form.isEditMode}
 		disabled={form.isDeleting}
+		saveBlocked={waitsForLocation}
 		readOnly={!mayEdit}
 	/>
 </form>
