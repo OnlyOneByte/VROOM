@@ -42,7 +42,7 @@ backend drivable in-process from tests via `app.request()`.
 ### Middleware order
 
 Composed in `src/app.ts`, in this order, after the error handler (`app.onError`): compression
-(`/api/*`) → body limit (10MB; 50MB plus `BACKUP_MAX_PHOTO_MB` plus 1MB for the backup restore upload; checked on `Content-Length`, or counted as the body is read when there is none) → a default
+(`/api/*`) → body limit (10MB; 50MB plus `BACKUP_MAX_PHOTO_MB` plus 1MB for the backup restore upload; 50MB for each part of a restore uploaded in parts; checked on `Content-Length`, or counted as the body is read when there is none) → a default
 `Cache-Control: private, no-store` on `/api/*` responses that set none (and
 `Referrer-Policy: no-referrer` on the calendar feed) → secure headers (CSP, HSTS,
 `X-Frame-Options`) → optional auth (`/api/*`) → route guard (`/api/*`) → rate limiter → CORS →
@@ -69,8 +69,12 @@ takes settings only, and an OAuth provider takes two production files;
 `AppError` is the base (500) with `ValidationError` (400), `NoProviderError` (400),
 `AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
 `AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
-`ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
+`ExpenseChangedError`, `OdometerChangedError`, `ReminderChangedError` and `VehicleChangedError`
+(409, the row changed since the `expectedUpdatedAt` the client sent),
+`QueuedForOtherAccountError` (412, an offline write queued for another account),
+`PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
 `OpenInvitesFullError` (429, too many open share invites for one vehicle),
+`ServerAiLimitError` (429, the account used this month's requests on the server's AI provider),
 `DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
@@ -90,8 +94,8 @@ Each database is a descriptor in `DATABASES` (`src/db/dialect/registry.ts`): how
 read, its SQL helpers, its upkeep queries, its error codes and its capability flags. Startup,
 the health check and WAL checkpoints go through it. Code outside `src/db/` branches on
 `dbCapabilities()` rather than the dialect name. A ratchet in `db-handle-imports.test.ts`
-tolerates the five files that still name it (the Lucia adapter choice and four JSON SQL sites
-waiting on #3297), and it allows no new ones. The registry also backs the hidden `database` provider kind, and the
+tolerates the one file that still names it (`api/auth/lucia.ts`, the Lucia adapter choice), and
+it allows no new ones. The registry also backs the hidden `database` provider kind, and the
 database contract kit runs on SQLite and Postgres alike. [Adding a database](conventions/AddingADatabase.md)
 lists what a third one needs.
 
@@ -102,7 +106,9 @@ migrate in place; the deployment guide covers how to move one forward.
 
 On SQLite, PRAGMAs set in `src/db/connection.ts`: WAL journaling for concurrent reads, `synchronous =
 NORMAL`, `foreign_keys = ON`, a large page cache, and `wal_autocheckpoint`. A timer
-checkpoints the WAL periodically, plus forced checkpoints on startup and shutdown. A copy of
+checkpoints the WAL periodically, plus forced checkpoints on startup and shutdown;
+`WAL_CHECKPOINTS=off` turns all three off, so a replication tool such as Litestream can own
+them. A copy of
 `vroom.db` taken while the backend runs must include its `-wal` and `-shm` files, or it can miss
 recent writes.
 
@@ -374,10 +380,18 @@ Everything the user brings their own account for sits under `src/api/providers/d
 one registry per capability:
 
 - **storage** — Google Drive, Google Photos, S3-compatible, WebDAV (Nextcloud, ownCloud, NAS), plus an in-memory fake for tests and local development
-- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
+- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when it is picked as the default, or when the account has no vision provider of its own and the server's provider is not on offer or this month's server requests are used up
 - **llm** — the assistant (the same providers, plus tool-calling)
 
-The assistant always answers with the asker's own AI provider. A tool that reads one car
+`domains/model/` holds what the two AI capabilities share: the model descriptor, settings and
+HTTP transport.
+
+`resolveProvider` (`src/api/providers/resolve.ts`) picks the AI provider for a request: the
+account's default, else its oldest provider of that kind. With `SERVER_AI` on (the default), an
+admin can offer one of their own AI providers to the whole server (Admin → Server settings). An
+account with no provider of its own then uses it, up to a monthly cap per account counted in
+`server_ai_usage`, and gets `ServerAiLimitError` once the cap is reached. Receipts from Google
+Photos never use the server's provider. A tool that reads one car
 (`src/api/providers/domains/llm/tools.ts`) needs `vehicle.expense.read` and
 `vehicle.assistant.use` on it. Co-owners hold that permission; Editor, Viewer and custom vehicle
 roles don't, so a car owner turns questions on for one person with an allow override (Share →
@@ -404,7 +418,7 @@ backup settings left on them.
 Every provider is a `ProviderDescriptor` (`src/api/providers/descriptor.ts`): label, config
 schema and field specs, secret names, connect kind, availability and features.
 `GET /api/v1/providers/catalog` serves the available descriptors as JSON (storage, the two
-model capabilities, the sign-in providers, and the built-in import formats, which `GET /expenses/import/formats`
+model capabilities, the geocoders, the sign-in providers, and the built-in import formats, which `GET /expenses/import/formats`
 still lists for the import dialog), and the frontend
 reads labels, fields and features from it (`lib/stores/provider-catalog.svelte.ts`). The
 frontend keeps only what can't travel as JSON in `PROVIDER_UI`: a custom icon or a custom
@@ -420,7 +434,7 @@ Those counts are for the usual case of each kind. Three cases take more by desig
 - a CSV preset that needs a new mapping option also changes `import-mapping.ts`.
 
 Every provider also passes the contract kit for its capability
-(`backend/src/test-helpers/provider-contracts/`: storage, model, auth, import, database and descriptor), run by
+(`backend/src/test-helpers/provider-contracts/`: storage, model, auth, import, geo, ocr, database and descriptor), run by
 `provider-contracts.test.ts` and `auth-provider-contracts.test.ts`; both fail when a registry
 entry has no contract subject. The `database` kind is server-only and hidden from the catalog:
 `DATABASE_URL` picks the database, and its kit is described in
@@ -477,7 +491,7 @@ A release replaces the `scope='local'` rows and their member tags in one transac
   `amount`, and the backend's single `volume` column split into `volume` or `charge` by fuel
   type. An expense read that skips `fromBackendExpense` gets raw column names and loses the
   electric split, so route all of them through it.
-- `stores/` holds cross-route state (app, auth, offline, settings, theme). Component-local
+- `stores/` holds cross-route state (app, auth, offline, provider-catalog, settings, theme). Component-local
   state stays in the component.
 
 `src/lib/routes.ts` centralizes route paths; navigation goes through `resolve()` from
@@ -498,10 +512,15 @@ Full conventions, including the Svelte 5 decision trees, are in `docs/convention
 
 ### Offline
 
-The PWA accepts writes while offline. Entries are queued locally with a client-generated
-`client_id`, and the create route inserts idempotently on `(user_id, client_id)` — backed by
-a partial unique index — so replaying a queued write after a flaky reconnect returns the
-original row instead of creating a duplicate.
+The PWA accepts writes while offline. Four outboxes queue them locally: expenses, odometer
+readings, reminders and vehicles (`lib/utils/sync/outboxes.ts`). Expense, odometer and reminder
+creates carry a client-generated `client_id`, and the create route inserts idempotently on
+`(user_id, client_id)`, backed by a partial unique index, so replaying a queued write after a
+flaky reconnect returns the original row instead of creating a duplicate. Queued edits and
+deletes carry the `expectedUpdatedAt` the user saw, and a row changed since then answers 409
+for the conflict resolver. Each queued write names the account it was queued for
+(`X-Queued-For`), and any other signed-in account gets 412 `QUEUED_FOR_OTHER_ACCOUNT`.
+[PWA](conventions/PWA.md) covers the outboxes in full.
 
 ## Key design decisions
 

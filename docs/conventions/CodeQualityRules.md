@@ -24,8 +24,10 @@ contract.
 - A status or accent color is a theme token too, including in a plain `.ts` helper that returns
   class strings — `utils/sync/sync-status.ts` is the reference: `text-destructive` for
   offline/failed, `text-warning` for pending/syncing/conflicts, `text-success` for synced. Never
-  `text-green-500` / `bg-blue-100` for a status pill or a financing/payment accent. The guard only
-  scans `.svelte` files, so a palette class returned from a `.ts` helper still passes the build.
+  `text-green-500` / `bg-blue-100` for a status pill or a financing/payment accent.
+  `no-theme-clashing-colors` only scans `.svelte` files, so a palette class returned from a `.ts`
+  helper still passes the build. `status-uses-warning-token` does scan `.ts` files, but only
+  for `chart-5`.
 - Guard `console.error` in client error handlers (`hooks.client.ts` `handleError`) with
   `import.meta.env.DEV`. A production build must not dump raw error objects to the console.
 - Never switch an ESLint rule off globally in `eslint.config.js` to clear a warning. Scope the
@@ -41,7 +43,10 @@ working around a failure.
 
 | Guard | Fails on | Use instead |
 |---|---|---|
-| `no-theme-clashing-colors` | a bare `bg-`/`text-`/`border-` + `white`, `black` or any Tailwind palette colour (`gray-N`, `yellow-N`, `green-N`…, read from `tailwindcss/theme.css`) in a `.svelte`; an `rgb()`/`hsl()`/hex literal in an `app.css` declaration | a semantic theme token or `var(--token)` (a `dark:`-prefixed variant is fine; five fixed-contrast sites are allowlisted) |
+| `no-theme-clashing-colors` | a bare `bg-`/`text-`/`border-` + `white`, `black` or any Tailwind palette colour (`gray-N`, `yellow-N`, `green-N`…, read from `tailwindcss/theme.css`) in a `.svelte`; an `rgb()`/`hsl()`/hex literal in an `app.css` declaration | a semantic theme token or `var(--token)` (a `dark:`-prefixed variant is fine; the three dialog, alert-dialog and sheet scrim overlays are allowlisted) |
+| `status-uses-warning-token` | `chart-5` in a `.svelte` or `.ts` file outside `components/charts/` and `theme/`, beyond its category uses in `expense-helpers.ts` and `chart-colors.ts` | `text-warning` / `bg-warning` for a pending, due-soon or attention status |
+| `no-faint-focus-ring` | a ring or outline colour with an alpha modifier (`ring-ring/50`, `outline-ring/50`) in a `.svelte`, `.ts` or `.css` file, which falls below 3:1 | `focus-visible:ring-[3px] focus-visible:ring-ring` (or `ring-foreground` on a tinted surface) |
+| `button-override-hazards` | a kit `Button` whose label is `hidden sm:inline` with no `aria-label`, so it has no name on mobile; a `variant="outline"` `Button` given a bare `bg-*` with no `dark:bg-*` | `max-sm:sr-only` on the label; theme the background through the variant or set both modes |
 | `no-hardcoded-currency` | a literal `($)` / `(€)` / `(£)` label suffix | `getCurrencySymbol` / `formatCurrency` (`utils/formatters`) |
 | `no-utc-date-input` | `.toISOString().split('T')[0]` or `.slice(0, 10)` as an `<input type="date">` value | `toDateInputValue` (`utils/formatters`) — date-only values persist at noon local, so the UTC date is off by a day |
 | `no-utc-month-parse` | `new Date(month + '-01')` | `parseMonthToDate` (`utils/chart-formatters`) |
@@ -53,6 +58,9 @@ working around a failure.
 | `no-hand-written-load-error` | an error message beside a Retry or Try again button written by hand in a `.svelte` file (a ratchet: the listed files are the ones still to convert) | `common/LoadErrorCard.svelte` |
 | `no-icon-barrel-in-modules` | a plain `.ts` module (tests excluded) importing the whole `@lucide/svelte` barrel | one import per icon, `import Car from '@lucide/svelte/icons/car'`; `.svelte` components may keep the barrel |
 | `no-hand-rolled-page-title` | an `<h1>` in a `.svelte` file outside the tolerated pages (landing, auth, legal) | `common/page-header.svelte` (title, description, back and actions snippets) |
+| `await-blocks-catch` | an `{#await}` block with no `{:catch}` branch, so a failed load crashes the page | a `{:catch}` branch; for a lazy-loaded part, `lazyChunk` (`utils/lazy-chunk.svelte.ts`) with `LoadErrorCard` and `onRetry={chunk.retry}` |
+| `lazy-popups-load` | a `Select` or `Popover` outside `components/ui/` that never starts loading its popup | the shared `Trigger`, or `selectPopup.load()` / `popoverPopup.load()` before opening |
+| `page-title-style` | a top-level page whose `PageHeader` lacks `variant="display"`, a form or sub-page that uses it, a `PageHeader` on neither list, an `eyebrow=` label, or a hand-built "year make model" vehicle name | `variant="display"` on top-level pages only, adding the page to its list in the test; `getVehicleModelName` / `getVehicleDisplayName` (`utils/vehicle-helpers`) |
 | `assistant-safe-render` | `{@html}` on the assistant surface, which renders untrusted LLM output | a plain-text node with `whitespace-pre-wrap` |
 | `_helpers/no-duplicate-file-walker` | a new guard re-declaring `collectSvelteFiles` | import `__tests__/_helpers/collect-svelte-files` |
 

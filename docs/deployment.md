@@ -137,7 +137,8 @@ These have defaults, but the defaults only suit localhost.
 | `SHARE_OPEN_INVITES_PER_VEHICLE` | `10` | Most open invitations (pending and not yet expired) one vehicle can have at once. Accepted, declined, cancelled and expired invitations don't count. Over it, the API answers 429 until one is answered, cancelled or expires |
 | `BACKUP_MAX_PHOTO_MB` | `1024` | Most photo bytes, in MB, that a backup made with "Include photos" carries. From `0` to `3072` (a ZIP can't pass 4 GiB). Past it, the oldest photos are left out and the backup records how many. `0` leaves every photo out |
 | `COMMUNITY_STATS` | `local` | `off` or `local`. With `local`, users can opt in from Settings › Community comparisons to compare their vehicles with other opted-in owners on this server. Everyone starts opted out. `off` stops the daily job and hides both the settings card and the vehicle comparison. When unset, an admin can switch it in Server settings (see [Features you can switch on the page](#features-you-can-switch-on-the-page)). See [Community stats](#community-stats) |
-| `LOCAL_OCR` | `on` | `on` or `off`. The built-in text reader scans receipts on this server's CPU, with no AI model or key, and is every user's receipt scanner until they add a vision provider. `off` removes it: Settings no longer offers it, a default saved as the built-in reader is ignored, and users without a vision provider are asked to add one. See [Rate limits](#rate-limits) |
+| `LOCAL_OCR` | `on` | `on` or `off`. The built-in text reader scans receipts on this server's CPU, with no AI model or key, and scans for every user who has no vision provider of their own. When the server offers its AI provider for receipt scanning (see [Server AI provider](#server-ai-provider-on-the-page)), those users use that instead, and the built-in reader takes over again once they have used this month's server requests. `off` removes it: Settings no longer offers it, a default saved as the built-in reader is ignored, and users with no vision provider of their own or from the server are asked to add one. See [Rate limits](#rate-limits) |
+| `SERVER_AI` | `on` | `on` or `off`. `on` lets an admin offer one of their own AI providers to every account that has none (see [Server AI provider](#server-ai-provider-on-the-page)). `off` stops every account using it after a restart, and the page can't set one |
 | `COMMUNITY_STATS_MIN_GROUP` | `30` | The publication threshold T: a group is published only when its noisy owner count reaches it. The guarantee's δ is ½·e^(−(T − 1)/2), about 2.5e-7 at `30` and 4e-5 at `20`. You can raise it but not lower it below `20`, where the backend refuses to start |
 | `GOOGLE_PROVIDER_REDIRECT_URI` | derived from `GOOGLE_REDIRECT_URI` | Storage-connect callback. Override only if it must differ from the derived `.../callback/provider/google` |
 | `GOOGLE_LINK_REDIRECT_URI`, `GITHUB_LINK_REDIRECT_URI` | derived from `GOOGLE_REDIRECT_URI` / `GITHUB_REDIRECT_URI` | Callback for linking a second sign-in account on Profile. Override only if it must differ from the derived `.../callback/link/google` or `.../callback/link/github` |
@@ -811,6 +812,10 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   its funding date, and asks for the first payment due date. Existing loans stay on monthly
   interest, so their balances and payments do not change; switch one in its edit form if your
   lender charges daily. The API still treats a loan saved without `interestMethod` as monthly.
+- **Admins can offer an AI provider to the whole server.** Accounts without an AI provider of
+  their own can use one an admin picks under Admin → Server settings, up to a monthly cap per
+  account. Nothing changes until an admin picks one; set `SERVER_AI=off` to remove the option
+  (see [Server AI provider](#server-ai-provider-on-the-page)).
 - **The backend healthcheck now actually detects a down backend.** The image and both example
   stacks ran it as `bun run -e`, which only printed usage and passed, so the backend always
   showed healthy and `depends_on: condition: service_healthy` never waited for it. It now runs
@@ -911,7 +916,8 @@ Admin actions are recorded in an audit log. Anyone whose role holds `server.audi
 - accounts turned off and back on, and accounts signed out everywhere;
 - server roles created, deleted or given different permissions;
 - server roles and server permission overrides assigned, set and removed;
-- the first admin being chosen;
+- the first admin being chosen, and first-run setup being completed;
+- server settings changed: the features, the private network list and the server AI provider;
 - an admin recovered from the host (shown as "recovery").
 
 Each row has the time, who acted (or "system"), what they did and to whom. It never holds email addresses, network addresses or tokens.
@@ -933,7 +939,7 @@ It never shows anyone's data: no names, accounts, provider settings or secrets.
 
 ## Settings set by the environment
 
-Anyone whose role holds `server.settings.read` (admins, by default) sees, on **More → Admin → Server settings**, which settings the server's environment sets (API: `GET /api/v1/admin/server-settings`). Each one reads only **Set** / **Not set** or **On** / **Off**, never its value: `PROVIDER_ENCRYPTION_KEY` (or `PROVIDER_ENCRYPTION_KEYS`), `ADMIN_EMAILS`, `SIGNUP_MODE`, `SIGNUP_ALLOWED_DOMAINS`, `FRONTEND_URL`, `TRUSTED_PROXY_IPS`, `DISABLE_RATE_LIMIT`, `DEMO_MODE`, `COMMUNITY_STATS`, `PRIVATE_PROVIDER_ENDPOINTS`, `BLOCK_PRIVATE_PROVIDER_ENDPOINTS`, push notifications (`VAPID_*`) and `LOCAL_OCR`. The rate limiting row says whether rate limiting is in effect: `DISABLE_RATE_LIMIT` switches it off only outside production. A role with `server.settings.read` but not `server.signup.manage` sees this list without the sign-up settings. To change one, edit the environment on the host and restart the server.
+Anyone whose role holds `server.settings.read` (admins, by default) sees, on **More → Admin → Server settings**, which settings the server's environment sets (API: `GET /api/v1/admin/server-settings`). Each one reads only **Set** / **Not set** or **On** / **Off**, never its value: `PROVIDER_ENCRYPTION_KEY` (or `PROVIDER_ENCRYPTION_KEYS`), `ADMIN_EMAILS`, `SIGNUP_MODE`, `SIGNUP_ALLOWED_DOMAINS`, `FRONTEND_URL`, `TRUSTED_PROXY_IPS`, `DISABLE_RATE_LIMIT`, `DEMO_MODE`, `COMMUNITY_STATS`, `PRIVATE_PROVIDER_ENDPOINTS`, `BLOCK_PRIVATE_PROVIDER_ENDPOINTS`, push notifications (`VAPID_*`), `LOCAL_OCR` and `SERVER_AI`. The rate limiting row says whether rate limiting is in effect: `DISABLE_RATE_LIMIT` switches it off only outside production. A role with `server.settings.read` but not `server.signup.manage` sees this list without the sign-up settings. To change one, edit the environment on the host and restart the server.
 
 ### Features you can switch on the page
 
@@ -942,6 +948,10 @@ Community stats and the demo garage can also be switched on or off under **Featu
 ### Private network list on the page
 
 When neither `PRIVATE_PROVIDER_ENDPOINTS` nor `BLOCK_PRIVATE_PROVIDER_ENDPOINTS` is set, anyone whose role holds `server.settings.write` (admins, by default) can save a list of private addresses under **Private network** on the same page (API: `PUT /api/v1/admin/server-settings/private-network` with `entries`, a list, or `null` to follow the environment again). Each entry is checked exactly like a `PRIVATE_PROVIDER_ENDPOINTS` entry, except that `allow` is not accepted: to allow every private target, follow the environment instead. The list can only narrow what the environment allows: where the server would allow every LAN and loopback host, providers may then reach only the listed ones, and where it refuses private targets, it still does. Cloud metadata and link-local addresses stay refused. The change takes effect at once, is kept across restarts and is in the audit log, which records how many entries were saved but not which. Among those who can see server settings, anyone who can save the list or whose role holds `server.private_network.use` sees its entries; the rest see only whether a list is in use. When either variable is set, the list is locked on the page, which names the variable, and the environment wins.
+
+### Server AI provider on the page
+
+With `SERVER_AI` on (the default), anyone whose role holds `server.settings.write` (admins, by default) can offer AI to accounts that have no AI provider of their own, under **Server AI provider** on the same page (API: `PUT /api/v1/admin/server-settings/ai` with `llmProviderId` for the assistant, `visionProviderId` for receipt scanning, either `null` to stop offering it, and `monthlyCap`). Only the saving admin's own AI providers can be picked, and not disabled ones. Each account may send up to `monthlyCap` requests a month (200 by default) through it, counted per calendar month in UTC; after that it gets a message to add its own provider, and receipt scans fall back to the built-in text reader when `LOCAL_OCR` is on. An account with a provider of its own always uses that one, and receipts from Google Photos never use the server's provider. Requests go to the AI service on the admin's key, so that service sees those accounts' questions and receipt images. The change takes effect at once, is kept across restarts and is in the audit log, which records whether each one is offered and the cap but not which provider. With `SERVER_AI=off`, no account uses the server's provider and the page can't change it.
 
 ## Calendar links
 
@@ -984,13 +994,14 @@ Every signed-in user has these limits on the routes that cost the server the mos
 | Receipt scan (`POST /receipts/parse`) | 30 per 15 minutes, at most 2 at once |
 | Receipts from Google Photos (`GET /photos/receipt-drafts`) | 10 per 15 minutes, 1 at once |
 | Assistant (`POST /assistant/chat`) | 60 per 15 minutes |
-| CSV import (`POST /expenses/import`) | 20 per 15 minutes; the previews the import form sends while you map columns have their own 300 |
+| CSV import (`POST /expenses/import`) | 20 per 15 minutes; the previews the import form sends while you map columns have their own 300, at most 2 at once |
 | Photo upload | 120 per 15 minutes |
 | Provider test (`POST /providers/:id/test`) | 30 per 15 minutes |
+| Place lookup (`POST /location/reverse`) | 120 per 15 minutes |
 | Restore | 10 per 10 minutes |
 | Vehicle-share invitations (`POST /shares`, `POST /shares/:id/resend`) | 20 per hour (`SHARE_INVITES_PER_HOUR`), and at most 10 open invitations per vehicle (`SHARE_OPEN_INVITES_PER_VEHICLE`), restores included. The per-vehicle cap answers 429 without `Retry-After`: it clears when an invitation is answered, cancelled or expires |
 
-A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), which bounds how many large uploads are held at once. The limits are kept in each backend process's memory unless `RATE_LIMIT_STORE_URL` is set (see [Several backend instances](#several-backend-instances)); the "at once" counts always stay per process. A restore sent in one request reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
+Import previews run at most 4 at once on the whole server (503 over that). A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), which bounds how many large uploads are held at once. The limits are kept in each backend process's memory unless `RATE_LIMIT_STORE_URL` is set (see [Several backend instances](#several-backend-instances)); the "at once" counts always stay per process. A restore sent in one request reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
 
 ### Several backend instances
 
@@ -1031,7 +1042,7 @@ A backup made with **Include photos** carries the photo files, up to `BACKUP_MAX
 
 Limits that apply before sign-in (sign-in itself, calendar feeds, and the global limit for requests without a session) key on the client's address. An IPv6 client is keyed on its /64 network, because one client usually holds a whole /64; an IPv4-mapped IPv6 address counts as its IPv4 address.
 
-Receipt scans with the built-in text reader run on the server's CPU. On a public server, `LOCAL_OCR=off` turns the reader off, so every user scans with a vision provider of their own.
+Receipt scans with the built-in text reader run on the server's CPU. On a public server, `LOCAL_OCR=off` turns the reader off, so every user scans with a vision provider of their own, or with the server's AI provider while their monthly requests last.
 
 ## Public instance
 
@@ -1050,6 +1061,9 @@ or a home server you share:
     before anyone else signs up: without it, the first account to sign up becomes admin. It
     also keeps private network targets for the admin alone;
   - `LOCAL_OCR=off` on a small server, so receipt scans don't compete for its CPU;
+  - no server AI provider, or `SERVER_AI=off`, unless you mean to pay for other people's AI
+    requests: the server AI provider sends them on your key, up to its monthly cap per account
+    (see [Server AI provider](#server-ai-provider-on-the-page));
   - `DEMO_MODE` unset unless you want a public demo.
 - **Logs:** give Docker's log driver a cap, or the request log fills the disk:
 

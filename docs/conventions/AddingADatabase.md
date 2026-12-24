@@ -4,8 +4,8 @@ VROOM runs on SQLite by default, or on Postgres when `DATABASE_URL` is a `postgr
 Each database is one entry in `DATABASES` (`backend/src/db/dialect/registry.ts`). Code outside
 `backend/src/db/` asks what the database can do, through `dbCapabilities()` and
 `ACTIVE_DATABASE` in `backend/src/db/dialect/active.ts`, and writes SQL through the helpers in
-`backend/src/db/dialect/`. Five files outside `db/` still ask which database is running. The
-ratchet tolerates them, and row 10 of the checklist lists them.
+`backend/src/db/dialect/`. One file outside `db/`, `api/auth/lucia.ts`, still asks which
+database is running. The ratchet tolerates it, and row 10 of the checklist covers it.
 
 A third database is a bounded job, not a free one. Drizzle has no query builder that works on
 every database, so the repositories are written against one builder type and each database
@@ -19,14 +19,14 @@ the contract kit and the Postgres-style CI lane, not from the type checker.
 |---|---|---|
 | 1 | `db/dialect/registry.ts` | A `DatabaseTarget` variant, `{ kind: '<name>'; … }`. Add it first: see [the target type](#the-target-type). |
 | 2 | `db/dialect/registry.ts` | A `DATABASES` entry: `label`, `description`, `urlHint`, `schemes`, `target`, `describe`, `sql`, `upkeep`, `errorCodes` and `capabilities`. Setting every capability flag is covered [below](#capability-flags). |
-| 3 | `db/dialect/sql.ts` | A `DialectSql` implementation: dates in UTC, JSON arrays, typed parameters, JSON merge patch, adding missing JSON entries, and `writerLock` (return `null` if the database needs none). |
+| 3 | `db/dialect/sql.ts` | A `DialectSql` implementation: dates in UTC (`extractMonth`, `formatYearMonth`, `toDateTimeString`), JSON arrays, typed parameters, JSON merge patch, adding missing JSON entries, `writerLock` (return `null` if the database needs none), and JSON aggregation, tuples, records and equality (`jsonAggregate`, `jsonTuple`, `jsonRecord`, `jsonEquals`). |
 | 4 | `db/<name>/schema.ts` | The table twins, built from `db/sqlite/schema.ts` the way `db/pg/schema.ts` builds the Postgres ones. |
 | 5 | `drizzle-<name>/`, `drizzle.<name>.config.ts`, `package.json` | A migration folder and its drizzle config, next to `drizzle/` and `drizzle-pg/`, and a `db:generate:<name>` script like `db:generate:pg`. `test-helpers/migration-guard.ts` checks only `drizzle/` and `drizzle-pg/`, so teach it the new folder too. |
 | 6 | `db/async-<name>.ts` | A connection adapter with the same transaction contract as `db/async-postgres.ts`: `mode: 'read' \| 'write'`, nested transactions as savepoints, raw `BEGIN`/`COMMIT` refused, and late queries refused and reported. |
 | 7 | `db/boot.ts` | A `STARTUP` entry: `start` (open, migrate, finish setup) and `healthy`. The type requires one per database. `start` gets a Postgres driver factory today, so the new database needs its own way for tests to inject a driver. |
 | 8 | `db/` dialect branches | Each of these picks between SQLite and Postgres today. Give the new database its own branch: `schema.ts` (which table twins) and `dialect/index.ts` (`rawAll`, `typed`, column defaults, `refreshPlannerStats`), where it would otherwise get SQLite's branch. `connection.ts` refuses the SQLite handle with a message that names Postgres. `app-context.ts` needs a sibling of `createPostgresAppContext`. |
 | 9 | `db/dialect/index.ts` error codes | `codeOf()` accepts only `SQLITE_*` codes and five-character SQLSTATEs, and `looksLikeDriverError()` knows only `SQLITE_` and `ERR_POSTGRES`. A driver with other codes, such as MySQL's `ER_DUP_ENTRY` (errno 1062), needs both taught to read them. Otherwise `classifyDbError` returns null and a constraint violation becomes a 500, whatever `errorCodes` says. |
-| 10 | Ratchet-tolerated sites | `api/auth/lucia.ts` picks the Lucia adapter and session table, and its `sessionFromRow` call fails type-checking until the new name is handled. The JSON aggregation in `reminders/repository.ts`, `sync/status-read.ts` and `transfers/accept-records.ts`, and the JSON equality in `reminders/claim-expectation.ts`, test for Postgres. Each needs the new database's form until the JSON helpers in #3297 replace them. |
+| 10 | Ratchet-tolerated site | `api/auth/lucia.ts` picks the Lucia adapter and session table, and its `sessionFromRow` call fails type-checking until the new name is handled. It is the only file outside `db/` that `db-handle-imports.test.ts` lets name the dialect. |
 | 11 | `test-helpers/provider-contracts/database-subjects.ts` | A contract subject that opens a fresh, migrated database. `DATABASE_SUBJECTS` is typed per database, so type-checking fails until it exists. |
 | 12 | Test harness and CI | The Postgres lane hangs on `TEST_DB=postgres`: `test-helpers/preload.ts` picks the test `DATABASE_URL` from it, and `ON_POSTGRES` in `test-helpers/http-client.ts` and `test-helpers/test-db.ts` picks the test database and its migrations. Add a `TEST_DB` value for the new database there, a script like `test:postgres-suites`, and a CI lane like Backend Tests (Postgres) that runs `test-helpers/postgres-suites.txt` against it. |
 | 13 | Docs | `docs/deployment.md` (the `DATABASE_URL` form and an example compose file), `architecture.md` and the README. |
