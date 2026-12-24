@@ -52,11 +52,10 @@ import { type DeleteGuard, deleteExpenseWithPhotos, type FilesCleanup } from './
 import { searchCondition } from './expense-search';
 import { assertOdometerInOrder } from './odometer-order';
 import {
-  assertLegsOnCarsAtCheck,
   expenseSplitService,
   lockedSplitLegIds,
-  lockedSplitLegs,
   lockedSplitLegsForEdit,
+  lockedSplitLegsOnCars,
 } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import type { OdometerCheck, SplitConfig } from './validation';
@@ -566,9 +565,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
   splitDeleteOnCarsAtCheck(groupId: string, userId: string, carsAtCheck: readonly string[]) {
     let legIds: string[] = [];
     const photoOwners = async () => {
-      const legs = await lockedSplitLegs(this.db, groupId, userId);
-      if (legs.length === 0) throw new NotFoundError('Split expense');
-      assertLegsOnCarsAtCheck(legs, carsAtCheck);
+      const legs = await lockedSplitLegsOnCars(this.db, groupId, userId, carsAtCheck);
       legIds = legs.map((leg) => leg.id);
       return [{ entityType: 'expense', entityIds: legIds }];
     };

@@ -161,7 +161,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
               owner('PUT', `/api/v1/trips/${edited}`, { endOdometer: 90_050 }).then(
                 (r) => r.status
               ),
-            () => owner('DELETE', `/api/v1/trips/${edited}`).then((r) => r.status),
+            () =>
+              owner('DELETE', `/api/v1/trips/${edited}?keepOdometer=false`).then((r) => r.status),
           ],
           150,
           2

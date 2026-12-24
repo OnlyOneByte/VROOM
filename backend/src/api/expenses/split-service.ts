@@ -6,7 +6,7 @@ import { type AppHandle, inAsyncTransaction } from '../../db/handle';
 import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
-import { ConflictError, ValidationError } from '../../errors';
+import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
 
 interface SiblingParams {
@@ -272,15 +272,26 @@ export async function lockedSplitLegIds(
   return (await lockedSplitLegs(db, groupId, userId)).map((leg) => leg.id);
 }
 
-export function assertLegsOnCarsAtCheck(
-  legs: readonly LockedSplitLeg[],
-  carsAtCheck: readonly string[]
-): void {
+function onCarsAtCheck(legs: readonly LockedSplitLeg[], carsAtCheck: readonly string[]): boolean {
   const cars = new Set(legs.map((leg) => leg.vehicleId));
   const checked = new Set(carsAtCheck);
-  if (cars.size !== checked.size || [...cars].some((car) => !checked.has(car))) {
+  return cars.size === checked.size && [...cars].every((car) => checked.has(car));
+}
+
+export async function lockedSplitLegsOnCars(
+  db: AppHandle,
+  groupId: string,
+  userId: string,
+  carsAtCheck: readonly string[]
+): Promise<LockedSplitLeg[]> {
+  const legs = await lockedSplitLegs(db, groupId, userId);
+  if (legs.length > 0 && onCarsAtCheck(legs, carsAtCheck)) return legs;
+  const settled = dbCapabilities().rowLocks ? await lockedSplitLegs(db, groupId, userId) : legs;
+  if (settled.length === 0) throw new NotFoundError('Split expense');
+  if (!onCarsAtCheck(settled, carsAtCheck)) {
     throw new ConflictError('This split changed while deleting. Reload and try again.');
   }
+  return settled;
 }
 
 export async function lockedSplitLegsForEdit(

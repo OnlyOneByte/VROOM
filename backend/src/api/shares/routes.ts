@@ -1,11 +1,11 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle, AppTx } from '../../db/handle';
-import { lockAll, lockOverridesOf, lockTargets } from '../../db/row-locks';
+import { lockOverridesOf } from '../../db/row-locks';
 import { type NewVehicleShare, type VehicleShare, vehicleShares, vehicles } from '../../db/schema';
 import type { ApiResponse } from '../../errors';
 import {
@@ -48,7 +48,13 @@ import { ARCHIVED_CAR_MESSAGE } from '../../utils/vehicle-access';
 import { isReservedAccount } from '../auth/demo-account';
 import { carShareEnabled, ensureMemberDriver } from '../drivers/repository';
 import * as roleRepo from '../roles/repository';
-import { lockedShare, setInvitationFinancials, setMemberFinancials } from './financials-change';
+import {
+  changedSinceSeen,
+  lockedShare,
+  lockShareAsSeen,
+  setInvitationFinancials,
+  setMemberFinancials,
+} from './financials-change';
 import {
   listShareNotifications,
   markShareNotificationsRead,
@@ -109,20 +115,13 @@ function transitionShare(
   { check, afterwards }: Transition
 ): Promise<VehicleShare> {
   return appContext().asyncDb.transaction(async (tx) => {
-    const thisShare = eq(vehicleShares.id, id);
-    const car = sql`select ${vehicleShares.vehicleId} from ${vehicleShares} where ${thisShare}`;
-    await lockAll(tx, [
-      ...lockTargets('key share', [
-        sql`select 1 from ${vehicles} where ${vehicles.id} in (${car})`,
-      ]),
-      ...lockTargets('no key update', [sql`select 1 from ${vehicleShares} where ${thisShare}`]),
-    ]);
+    const seen = await lockShareAsSeen(tx, id);
     const before = await tx
       .select()
       .from(vehicleShares)
       .where(eq(vehicleShares.id, id))
       .then(firstRow);
-    if (!before || !from.includes(before.status)) {
+    if (!before || !from.includes(before.status) || changedSinceSeen(seen, before)) {
       throw new ConflictError('This share changed in the meantime. Reload and try again');
     }
     await check?.(tx, before);
