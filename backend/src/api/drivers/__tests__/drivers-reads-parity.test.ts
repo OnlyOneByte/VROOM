@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../../app-context';
 import {
@@ -33,6 +33,7 @@ import * as driversRepository from '../repository';
 import * as statsModule from '../stats';
 import * as devDriversRepository from './reference/dev-drivers-repository';
 import { DEV_REFERENCE_SHA, devDriverRoutes } from './reference/dev-routes';
+import { appliedTieOrder } from './reference/dev-split';
 
 pinProcessTimeZone('America/New_York');
 
@@ -231,14 +232,19 @@ async function answer(app: Hono, path: string, cookie: string) {
 type Answer = { status: number; body: string };
 type BalanceDrivers = DataEnvelope<{ drivers: { driverId: string; paid: number }[] }>;
 
-function devInPayerOrder(path: string, mine: Answer, dev: Answer): Answer {
-  if (!path.includes('/balances') || mine.status !== 200 || dev.status !== 200) return dev;
-  const reference = JSON.parse(dev.body) as BalanceDrivers;
-  const byId = new Map(reference.data.drivers.map((d) => [d.driverId, d]));
-  const order = (JSON.parse(mine.body) as BalanceDrivers).data.drivers.map((d) => d.driverId);
-  const drivers = order.flatMap((id) => byId.get(id) ?? []);
-  if (drivers.length !== byId.size || order.length !== byId.size) return dev;
-  return { ...dev, body: JSON.stringify({ ...reference, data: { ...reference.data, drivers } }) };
+const RULED_TIE_ORDER = [
+  sql`${expenses.date}`,
+  sql`${expenses.createdAt} asc nulls first`,
+  sql`${expenses.id}`,
+];
+
+function balancesDriversInIdOrder(path: string, answered: Answer): Answer {
+  if (!path.includes('/balances') || answered.status !== 200) return answered;
+  const parsed = JSON.parse(answered.body) as BalanceDrivers;
+  const drivers = [...parsed.data.drivers].sort((a, b) =>
+    a.driverId < b.driverId ? -1 : a.driverId > b.driverId ? 1 : 0
+  );
+  return { ...answered, body: JSON.stringify({ ...parsed, data: { ...parsed.data, drivers } }) };
 }
 
 async function setRules(rules: (typeof RULES)[number]) {
@@ -256,15 +262,17 @@ beforeEach(async () => {
   });
   setSystemTime(NOW);
   await seed();
+  appliedTieOrder.splice(0, appliedTieOrder.length, ...RULED_TIE_ORDER);
 }, SETUP_TIMEOUT_MS);
 
 afterEach(() => {
   setSystemTime();
+  appliedTieOrder.length = 0;
   ctx.close();
 });
 
 describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} did`, () => {
-  test('stats, rules and balances match the reference byte for byte for every caller and rule, balances payers in (date, created_at, id) order', async () => {
+  test("stats, rules and balances match the reference byte for byte for every caller and rule, with the reference's spending read ordered by (date, created_at, id)", async () => {
     let compared = 0;
     for (const rules of RULES) {
       await setRules(rules);
@@ -275,7 +283,7 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
           expect({ caller: caller.name, path, ...actual }).toEqual({
             caller: caller.name,
             path,
-            ...devInPayerOrder(path, actual, expected),
+            ...expected,
           });
           if (actual.status === 200) compared++;
         }
@@ -349,7 +357,7 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
         expect({ caller: caller.name, path, ...actual }).toEqual({
           caller: caller.name,
           path,
-          ...devInPayerOrder(path, actual, expected),
+          ...expected,
         });
         if (actual.status === 200) compared++;
       }
@@ -506,7 +514,40 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     return payersOf(usual.result);
   }
 
-  test('costs on distinct dates saved out of date order answer as dev, with payers in date order', async () => {
+  async function compareWithUnorderedDev(paths: readonly string[]) {
+    let compared = 0;
+    for (const caller of callers) {
+      for (const path of paths) {
+        const expected = await answer(referenceApp, path, caller.cookie);
+        const actual = await answer(ctx.app, path, caller.cookie);
+        expect({ caller: caller.name, path, ...balancesDriversInIdOrder(path, actual) }).toEqual({
+          caller: caller.name,
+          path,
+          ...balancesDriversInIdOrder(path, expected),
+        });
+        if (actual.status === 200) compared++;
+      }
+    }
+    return compared;
+  }
+
+  const SEEDS: [string, () => Promise<void>][] = [
+    ['the shared seed', async () => {}],
+    ['costs on distinct dates saved out of date order', () => saveOnDistinctDatesOutOfOrder()],
+  ];
+
+  for (const [name, saved] of SEEDS) {
+    test(`against dev's unordered spending read, ${name} answers byte for byte apart from the order of the balances drivers`, async () => {
+      await saved();
+      appliedTieOrder.length = 0;
+      for (const rules of RULES) {
+        await setRules(rules);
+        expect(await compareWithUnorderedDev(PATHS)).toBeGreaterThan(callers.length * 4);
+      }
+    });
+  }
+
+  test('costs on distinct dates saved out of date order answer as dev, with payers in date order rather than in the order they were saved', async () => {
     await saveOnDistinctDatesOutOfOrder();
     for (const rules of RULES) {
       await setRules(rules);
@@ -518,7 +559,7 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     for (const path of BALANCES) expect(await payersFromBothReads(path)).toEqual(dated);
   });
 
-  test('running costs on distinct dates keep dev order when one shares its date with an ownership cost', async () => {
+  test('running costs on distinct dates come back in date order when one shares its date with an ownership cost', async () => {
     await saveCosts([
       ['rp-mix-a', 'maintenance', '2024-03-05', D.editor, 400, 5],
       ['rp-mix-b', 'maintenance', '2024-03-06', D.guest, 300, 3],
@@ -796,7 +837,7 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     expect({ caller: caller.name, path, ...usual.result }).toEqual({
       caller: caller.name,
       path,
-      ...devInPayerOrder(path, usual.result, expected),
+      ...expected,
     });
     if (expected.status !== 200) return false;
     expect({ path, calls: usual.calls }).toEqual({ path, calls: { aggregate: 1, separate: 0 } });
@@ -1037,7 +1078,7 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
       expect({ path, calls: run.calls }).toEqual({ path, calls: ONE_AGGREGATE_THEN_DEV_READS });
       expect(payersOf(dev)).toContain(LATE_DRIVER);
       expect(dev.body).not.toBe(before.body);
-      expect({ path, ...run.result }).toEqual({ path, ...devInPayerOrder(path, run.result, dev) });
+      expect({ path, ...run.result }).toEqual({ path, ...dev });
     }
   });
 

@@ -145,7 +145,13 @@ const paths: DeletePath[] = [
       return { url: `/api/v1/insurance/${policyId}`, photos: 1 };
     },
     failRows: () =>
-      spyOn(repos().insurancePolicies, 'delete').mockRejectedValue(new Error('forced row failure')),
+      ON_POSTGRES
+        ? spyOn(repos().insurancePolicies, 'deleteWithChildren').mockRejectedValue(
+            new Error('forced row failure')
+          )
+        : spyOn(repos().insurancePolicies, 'delete').mockRejectedValue(
+            new Error('forced row failure')
+          ),
   },
 ];
 
