@@ -1,8 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
+import { type MigrationMeta, readMigrationFiles } from 'drizzle-orm/migrator';
+import { PgDialect, type PgSession } from 'drizzle-orm/pg-core';
 import { drizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
 
 export const STARTUP_ATTEMPTS = 3;
 const CLOSE_WAIT_MS = 2_000;
@@ -63,15 +63,8 @@ export function rememberedDataDir(key: string, build: () => Promise<Blob>): Prom
   return pending;
 }
 
-export function migrationInputsKey(folder: string): string {
-  const files = [
-    join('meta', '_journal.json'),
-    ...readdirSync(folder)
-      .filter((file) => file.endsWith('.sql'))
-      .sort(),
-  ];
-  const contents = files.map((file) => `${file}\0${readFileSync(join(folder, file), 'utf-8')}`);
-  return `${folder}\0${Bun.hash(contents.join('\0'))}`;
+function snapshotKey(folder: string, migrations: MigrationMeta[]): string {
+  return `${folder}\0${Bun.hash(JSON.stringify(migrations))}`;
 }
 
 function cloneOf(loadDataDir: Blob): Promise<PGlite> {
@@ -83,8 +76,13 @@ export async function freshPglite(): Promise<PGlite> {
 }
 
 export async function migratedPglite(migrationsFolder = PG_MIGRATIONS): Promise<PGlite> {
-  const dataDir = await rememberedDataDir(migrationInputsKey(migrationsFolder), () =>
-    buildDataDir((engine) => migrate(drizzle(engine), { migrationsFolder }))
+  const migrations = readMigrationFiles({ migrationsFolder });
+  const dataDir = await rememberedDataDir(snapshotKey(migrationsFolder, migrations), () =>
+    buildDataDir((engine) =>
+      new PgDialect().migrate(migrations, drizzle(engine)._.session as PgSession, {
+        migrationsFolder,
+      })
+    )
   );
   return cloneOf(dataDir);
 }

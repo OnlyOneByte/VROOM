@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,9 +21,6 @@ const CLOCK_DEPENDENT_MIGRATIONS = [
 const STAMPED_ON_A_BLANK_DATABASE = new Set(['roles.created_at', 'roles.updated_at']);
 
 const quoteName = (name: string) => `"${name.replaceAll('"', '""')}"`;
-
-const clockSecond = (db: Database) =>
-  (db.prepare("SELECT CAST(strftime('%s', 'now') AS INTEGER) AS s").get() as { s: number }).s;
 
 function tableRows(db: Database, table: string): unknown[] {
   const cells = (db.prepare(`PRAGMA table_xinfo(${quoteName(table)})`).all() as { name: string }[])
@@ -94,21 +91,31 @@ describe('openMigratedDatabase', () => {
     opened.close();
   });
 
-  test('stamps seed rows with the time the image was built, and reuses that image', () => {
+  test('builds the image once for unchanged migration files and reuses it', () => {
     const folder = migrationsFolder({
-      '0000_stamp':
-        "CREATE TABLE t (at INTEGER, v BLOB);--> statement-breakpoint\nINSERT INTO t VALUES (CAST(strftime('%s', 'now') AS INTEGER), randomblob(8))",
+      '0000_seed':
+        "CREATE TABLE t (v TEXT);--> statement-breakpoint\nINSERT INTO t VALUES ('seed')",
     });
-    const probe = new Database(':memory:');
-    const before = clockSecond(probe);
-    const first = openMigratedDatabase(folder);
-    const after = clockSecond(probe);
-    const second = openMigratedDatabase(folder);
-    const [stamp] = first.prepare('SELECT at, v FROM t').all() as { at: number; v: Uint8Array }[];
-    expect(stamp?.at).toBeGreaterThanOrEqual(before);
-    expect(stamp?.at).toBeLessThanOrEqual(after);
-    expect(second.prepare('SELECT at, v FROM t').all()).toEqual([stamp]);
-    for (const db of [probe, first, second]) db.close();
+    const builds = spyOn(Database.prototype, 'serialize');
+    try {
+      const first = openMigratedDatabase(folder);
+      const second = openMigratedDatabase(folder);
+      expect(builds).toHaveBeenCalledTimes(1);
+      for (const db of [first, second]) {
+        expect(db.prepare('SELECT v FROM t').values()).toEqual([['seed']]);
+        db.close();
+      }
+      writeMigrations(folder, { '0001_more': "INSERT INTO t VALUES ('more')" });
+      const third = openMigratedDatabase(folder);
+      expect(builds).toHaveBeenCalledTimes(2);
+      expect(third.prepare('SELECT v FROM t ORDER BY rowid').values()).toEqual([
+        ['seed'],
+        ['more'],
+      ]);
+      third.close();
+    } finally {
+      builds.mockRestore();
+    }
   });
 
   test('follows edits to the migration files and new ones', () => {

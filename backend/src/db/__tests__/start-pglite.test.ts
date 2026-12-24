@@ -136,9 +136,9 @@ describe('PGlite clones', () => {
 
   test('a migrated clone follows edits to the migration files and the journal', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'pg-migrations-'));
-    const writeMigrations = (migrations: Record<string, string>) => {
-      mkdirSync(join(folder, 'meta'), { recursive: true });
-      const entries = Object.keys(migrations).map((tag, idx) => ({
+    mkdirSync(join(folder, 'meta'));
+    const writeJournal = (...tags: string[]) => {
+      const entries = tags.map((tag, idx) => ({
         idx,
         version: '7',
         when: 1_700_000_000_000 + idx,
@@ -149,24 +149,51 @@ describe('PGlite clones', () => {
         join(folder, 'meta', '_journal.json'),
         JSON.stringify({ version: '7', dialect: 'postgresql', entries })
       );
+    };
+    const writeSql = (migrations: Record<string, string>) => {
       for (const [tag, sql] of Object.entries(migrations)) {
         writeFileSync(join(folder, `${tag}.sql`), sql);
       }
     };
-    const tablesAfter = (migrations: Record<string, string>) =>
-      withPglites(async (pglites) => {
-        writeMigrations(migrations);
-        return publicTables(await pglites.migrated(folder));
-      });
+    const tablesNow = () =>
+      withPglites(async (pglites) => publicTables(await pglites.migrated(folder)));
     try {
-      expect(await tablesAfter({ '0000_a': 'CREATE TABLE a (id text)' })).toEqual(['a']);
-      expect(await tablesAfter({ '0000_a': 'CREATE TABLE b (id text)' })).toEqual(['b']);
-      expect(
-        await tablesAfter({
-          '0000_a': 'CREATE TABLE b (id text)',
-          '0001_c': 'CREATE TABLE c (id text)',
-        })
-      ).toEqual(['b', 'c']);
+      writeSql({ '0000_a': 'CREATE TABLE a (id text)', '0001_c': 'CREATE TABLE c (id text)' });
+      writeJournal('0000_a');
+      expect(await tablesNow()).toEqual(['a']);
+      writeJournal('0000_a', '0001_c');
+      expect(await tablesNow()).toEqual(['a', 'c']);
+      writeSql({ '0000_a': 'CREATE TABLE b (id text)' });
+      expect(await tablesNow()).toEqual(['b', 'c']);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  test('a migrated clone is built from the files read when it was asked for', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'pg-migrations-'));
+    mkdirSync(join(folder, 'meta'));
+    writeFileSync(
+      join(folder, 'meta', '_journal.json'),
+      JSON.stringify({
+        version: '7',
+        dialect: 'postgresql',
+        entries: [
+          { idx: 0, version: '7', when: 1_700_000_000_000, tag: '0000_a', breakpoints: true },
+        ],
+      })
+    );
+    const sqlFile = join(folder, '0000_a.sql');
+    try {
+      writeFileSync(sqlFile, 'CREATE TABLE a (id text)');
+      const tables = await withPglites(async (pglites) => {
+        const opening = pglites.migrated(folder);
+        writeFileSync(sqlFile, 'CREATE TABLE b (id text)');
+        const during = await opening;
+        writeFileSync(sqlFile, 'CREATE TABLE a (id text)');
+        return [await publicTables(during), await publicTables(await pglites.migrated(folder))];
+      });
+      expect(tables).toEqual([['a'], ['a']]);
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
