@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import type {
 	CreateTermRequest,
@@ -901,73 +901,23 @@ describe('InsuranceTermForm edit mode', () => {
 		await clickSave(/Update term/);
 		expect(showError).toHaveBeenCalledWith(`Couldn't update the term. ${SERVER_FAILURE_MESSAGE}`);
 	});
-});
 
-describe('InsuranceTermForm taking a car with saved coverage off the term', () => {
-	const coverage = (id: string, vehicleId: string | null, code: string) => ({
-		id,
-		vehicleId,
-		code,
-		label: null,
-		limitPerPerson: null,
-		limitPerAccident: null,
-		limitAmount: null,
-		limitPerDay: null,
-		deductible: 500,
-		fromBefore: false
-	});
-
-	beforeEach(() => {
-		getPolicy.mockResolvedValue(
-			makePolicy({
-				terms: [
-					makeTerm({
-						id: 't1',
-						coverages: [coverage('cov-0', null, 'bi'), coverage('cov-1', 'v2', 'collision')]
-					})
-				],
-				termVehicleCoverage: [
-					{ termId: 't1', vehicleId: 'v1' },
-					{ termId: 't1', vehicleId: 'v2' }
-				]
-			})
+	test('taking off a car that still has coverage on the term reports the conflict and stays', async () => {
+		updateTerm.mockRejectedValue(
+			new ApiError(
+				"This car has coverages saved on this term. Remove this car's coverages first",
+				409
+			)
 		);
-	});
-
-	const dialog = () => screen.queryByRole('alertdialog');
-	const dialogButton = (name: string) =>
-		within(screen.getByRole('alertdialog')).getByRole('button', { name });
-
-	test('names the car whose coverage will be deleted and saves only after the confirm', async () => {
-		await mount({ termId: 't1' });
-		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
-		await clickSave(/Update term/);
-		expect(updateTerm).not.toHaveBeenCalled();
-		expect(dialog()).toHaveTextContent(
-			"Saving deletes the coverage saved on this term for 2019 Honda Civic. Adding the vehicle back later won't bring it back."
-		);
-
-		await fireEvent.click(dialogButton('Delete and save'));
-		await settle();
-		expect(updateTerm.mock.calls[0]?.[2].vehicleCoverage).toStrictEqual({ vehicleIds: ['v1'] });
-		expect(showSuccess).toHaveBeenCalledWith('Term updated successfully');
-	});
-
-	test('cancelling the confirm saves nothing', async () => {
-		await mount({ termId: 't1' });
-		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
-		await clickSave(/Update term/);
-		await fireEvent.click(dialogButton('Cancel'));
-		await settle();
-		expect(updateTerm).not.toHaveBeenCalled();
-	});
-
-	test('taking off a car with no saved coverage saves without asking', async () => {
 		await mount({ termId: 't1' });
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
 		await clickSave(/Update term/);
-		expect(dialog()).toBeNull();
-		expect(updateTerm.mock.calls[0]?.[2].vehicleCoverage).toStrictEqual({ vehicleIds: ['v2'] });
+		expect(updateTerm.mock.calls[0]?.[2].vehicleCoverage).toStrictEqual({ vehicleIds: ['v1'] });
+		expect(showError).toHaveBeenCalledWith(
+			"Couldn't update the term. This car has coverages saved on this term. Remove this car's coverages first."
+		);
+		expect(gotoDynamic).not.toHaveBeenCalled();
 	});
 });
 

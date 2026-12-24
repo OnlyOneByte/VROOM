@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { ConflictError, NotFoundError } from '../../../errors';
 import { ROUTE_PERMISSIONS } from '../../../permissions/route-map';
@@ -12,10 +12,11 @@ import {
 import { createInvitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { termDetailLocks } from '../details-guard';
-import { replacePolicyDetails, replaceTermDetails } from '../details-write';
-import { ownerPolicyToApi } from '../payload';
+import * as detailsWrite from '../details-write';
 import { type FullPolicy, type FullTerm, readPolicies } from '../read';
 import { syncStructuredInsurance } from '../structured-sync';
+
+const { replacePolicyDetails, replaceTermDetails } = detailsWrite;
 
 let ctx: TestApp;
 
@@ -670,6 +671,21 @@ describe('a policy whose cars are all archived', () => {
 
     expect((await ctx.authed('PUT', detailsPath(shared), body)).status).toBe(200);
   });
+
+  test('refuses a save with every field omitted', async () => {
+    const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
+    const lone = await seedPolicy([camry]);
+    const shared = await seedPolicy([camry, civic]);
+    expect((await ctx.authed('PUT', `/api/v1/vehicles/${camry}/archive`, {})).status).toBe(200);
+
+    const refused = await ctx.authed('PUT', detailsPath(lone), {});
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain('archived');
+
+    const allowed = await ctx.authed('PUT', detailsPath(shared), {});
+    expect(allowed.status).toBe(200);
+    expect((await json<DataEnvelope<Policy>>(allowed)).data).toEqual(await readPolicy(shared.id));
+  });
 });
 
 describe('a missing policy and another account’s policy look the same', () => {
@@ -726,25 +742,36 @@ describe('the saved policy in the response is the one now stored', () => {
     expect(term?.coverages.map((c) => [c.code, c.deductible])).toEqual([['collision', 5000]]);
   });
 
-  test('a phone save loaded before a currency change answers in the new currency', async () => {
+  test('a phone save whose currency changes after the load answers like a fresh read', async () => {
     const camry = await seedVehicle(ctx);
     const policy = await seedPolicy([camry]);
     const discount = await ctx.authed('PUT', termPath(policy), {
       discounts: [{ label: 'Paperless', amount: 15 }],
     });
     expect(discount.status).toBe(200);
-    const stale = await ownerLoad(policy.id);
-    expect(stale.scale).toBe(100);
-    expect((await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' })).status).toBe(200);
-
-    const saved = await replacePolicyDetails(stale, { roadsidePhone: '1-800-555-0100' });
-    const answered = ownerPolicyToApi(saved.policy, saved.scale) as unknown as Policy;
+    const write = detailsWrite.replacePolicyDetails;
+    let changedBetween = 0;
+    const moveCurrency: typeof write = async (loaded, input, db) => {
+      expect(loaded.scale).toBe(100);
+      const moved = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
+      expect(moved.status).toBe(200);
+      changedBetween += 1;
+      return write(loaded, input, db);
+    };
+    const spy = spyOn(detailsWrite, 'replacePolicyDetails').mockImplementation(moveCurrency);
+    let res: Response;
+    try {
+      res = await ctx.authed('PUT', detailsPath(policy), { roadsidePhone: '1-800-555-0100' });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(changedBetween).toBe(1);
+    expect(res.status).toBe(200);
+    const answered = (await json<DataEnvelope<Policy>>(res)).data;
     const fresh = await readPolicy(policy.id);
-    expect(saved.scale).toBe(1);
     expect(fresh.terms[0]?.deductibleAmount).toBe(500);
     expect(answered.terms[0]?.deductibleAmount).toBe(500);
-    expect(answered.terms[0]?.discounts).toEqual(fresh.terms[0]?.discounts as Term['discounts']);
-    expect(answered.roadsidePhone).toBe('1-800-555-0100');
+    expect(answered).toEqual(fresh);
   });
 });
 
@@ -772,7 +799,11 @@ describe('the cars on a term changed after the load', () => {
 });
 
 describe('taking a car off a term', () => {
-  test('drops that car’s coverage on the term, and the backup still restores', async () => {
+  const termEditPath = (policy: Policy) =>
+    `/api/v1/insurance/${policy.id}/terms/${policy.terms[0]?.id}`;
+  const keepOnly = (vehicleId: string) => ({ vehicleCoverage: { vehicleIds: [vehicleId] } });
+
+  test('a car with coverage saved on the term is a 409 that writes nothing', async () => {
     const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
     const policy = await seedPolicy([camry, civic]);
     const saved = await ctx.authed('PUT', termPath(policy), {
@@ -783,23 +814,57 @@ describe('taking a car off a term', () => {
       ],
     });
     expect(saved.status).toBe(200);
-    const removed = await ctx.authed(
-      'PUT',
-      `/api/v1/insurance/${policy.id}/terms/${policy.terms[0]?.id}`,
-      { vehicleCoverage: { vehicleIds: [camry] } }
-    );
-    expect(removed.status).toBe(200);
+    const before = await readPolicy(policy.id);
+
+    const removed = await ctx.authed('PUT', termEditPath(policy), keepOnly(camry));
+    expect(removed.status).toBe(409);
+    expect(await removed.text()).toContain("Remove this car's coverages first");
+    const after = await readPolicy(policy.id);
+    expect(after).toEqual(before);
+    expect(listed(after.terms[0]).coverages).toEqual([
+      [null, 'bi', null, 50000],
+      [camry, 'collision', 500, null],
+      [civic, 'collision', 1000, null],
+    ]);
+  });
+
+  test('a car whose term has only term-wide or other cars’ coverage comes off', async () => {
+    const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
+    const policy = await seedPolicy([camry, civic]);
     const kept = [
       [null, 'bi', null, 50000],
       [camry, 'collision', 500, null],
     ];
-    expect(listed((await readPolicy(policy.id)).terms[0]).coverages).toEqual(kept);
+    const saved = await ctx.authed('PUT', termPath(policy), {
+      coverages: [
+        { vehicleId: null, code: 'bi', limitPerPerson: 50000 },
+        { vehicleId: camry, code: 'collision', deductible: 500 },
+      ],
+    });
+    expect(saved.status).toBe(200);
 
-    const { backupService } = await import('../../sync/backup');
-    const { restoreService } = await import('../../sync/restore');
-    const zip = await backupService.exportAsZip(ctx.user.id);
-    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
-    expect(result.success, JSON.stringify(result)).toBe(true);
-    expect(listed((await readPolicy(policy.id)).terms[0]).coverages).toEqual(kept);
+    const removed = await ctx.authed('PUT', termEditPath(policy), keepOnly(camry));
+    expect(removed.status).toBe(200);
+    const after = await readPolicy(policy.id);
+    expect(listed(after.terms[0]).coverages).toEqual(kept);
+    const cars = await ctx.sql.all(
+      'SELECT vehicle_id FROM insurance_term_vehicles WHERE term_id = ?',
+      [policy.terms[0]?.id]
+    );
+    expect(cars).toEqual([{ vehicle_id: camry }]);
+  });
+
+  test('a car taken off first cannot get coverage on the term afterwards', async () => {
+    const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
+    const policy = await seedPolicy([camry, civic]);
+    expect((await ctx.authed('PUT', termEditPath(policy), keepOnly(camry))).status).toBe(200);
+    const before = await readPolicy(policy.id);
+
+    const save = await ctx.authed('PUT', termPath(policy), {
+      coverages: [{ vehicleId: civic, code: 'collision', deductible: 1000 }],
+    });
+    expect(save.status).toBe(400);
+    expect(await save.text()).toContain('not on this term');
+    expect(await readPolicy(policy.id)).toEqual(before);
   });
 });

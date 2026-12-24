@@ -37,6 +37,37 @@ function ownedPolicy(policyId: string, userId: string) {
   return and(eq(insurancePolicies.id, policyId), eq(insurancePolicies.userId, userId));
 }
 
+const COVERED_CAR_REMOVED =
+  "This car has coverages saved on this term. Remove this car's coverages first";
+
+function coverageOfDroppedCars(termId: string, keptVehicleIds: string[]) {
+  return and(
+    eq(insuranceCoverages.termId, termId),
+    isNotNull(insuranceCoverages.vehicleId),
+    notInArray(insuranceCoverages.vehicleId, keptVehicleIds)
+  );
+}
+
+async function unlinkTermCars(tx: AppHandle, termId: string, keptVehicleIds: string[]) {
+  const dropped = coverageOfDroppedCars(termId, keptVehicleIds);
+  const unlinked = await tx
+    .delete(insuranceTermVehicles)
+    .where(
+      and(
+        eq(insuranceTermVehicles.termId, termId),
+        sql`not exists (select 1 from ${insuranceCoverages} where ${dropped})`
+      )
+    )
+    .returning({ vehicleId: insuranceTermVehicles.vehicleId });
+  if (unlinked.length > 0) return;
+  const covered = await tx
+    .select({ id: insuranceCoverages.id })
+    .from(insuranceCoverages)
+    .where(dropped)
+    .limit(1);
+  if (covered.length > 0) throw new ConflictError(COVERED_CAR_REMOVED);
+}
+
 export class InsurancePolicyRepository {
   constructor(private db: AppDb) {}
 
@@ -575,16 +606,7 @@ export class InsurancePolicyRepository {
         }
 
         if (vehicleCoverage) {
-          await tx.delete(insuranceTermVehicles).where(eq(insuranceTermVehicles.termId, termId));
-          await tx
-            .delete(insuranceCoverages)
-            .where(
-              and(
-                eq(insuranceCoverages.termId, termId),
-                isNotNull(insuranceCoverages.vehicleId),
-                notInArray(insuranceCoverages.vehicleId, vehicleCoverage.vehicleIds)
-              )
-            );
+          await unlinkTermCars(tx, termId, vehicleCoverage.vehicleIds);
           await this.insertJunctionRows(
             tx,
             { termId, ownerId: userId },

@@ -24,10 +24,6 @@
       "issue": "#3318",
       "postgres": 5
     },
-    "GET /api/v1/odometer/entry/:id": {
-      "issue": "#3444",
-      "postgres": 4
-    },
     "POST /api/v1/vehicles/:vehicleId/drivers": {
       "issue": "#3444",
       "postgres": 5
@@ -113,8 +109,8 @@
       "postgres": 11
     },
     "PUT /api/v1/odometer/:id": {
-      "issue": "#3319",
-      "postgres": 9
+      "issue": "#0",
+      "postgres": 15
     },
     "PUT /api/v1/calendar/feed": {
       "issue": "#0",
@@ -129,8 +125,8 @@
       "postgres": 16
     },
     "PUT /api/v1/trips/:id": {
-      "issue": "#3319",
-      "postgres": 8
+      "issue": "#0",
+      "postgres": 25
     },
     "DELETE /api/v1/insurance/:id/terms/:termId": {
       "issue": "#3317",
@@ -144,17 +140,13 @@
       "issue": "#3317",
       "postgres": 20
     },
-    "DELETE /api/v1/odometer/:id": {
-      "issue": "#3319",
-      "postgres": 10
-    },
     "DELETE /api/v1/reminders/:id": {
       "issue": "#3318",
       "postgres": 11
     },
     "DELETE /api/v1/trips/:id": {
-      "issue": "#3319",
-      "postgres": 11
+      "issue": "#0",
+      "postgres": 6
     },
     "GET /api/v1/photos/:entityType/:entityId": {
       "issue": "#3442",

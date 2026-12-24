@@ -331,7 +331,6 @@ export async function replacePolicyDetails(
     drivers: driverRows(policy, input, now),
     now,
   };
-  if (Object.keys(changes.contacts).length === 0 && !changes.drivers) return loaded;
   let rows: Rows;
   if (dbCapabilities().oneStatement) {
     rows = await writeUnderLocks<Rows[number]>(

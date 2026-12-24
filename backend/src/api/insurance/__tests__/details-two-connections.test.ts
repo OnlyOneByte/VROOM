@@ -10,6 +10,7 @@ import {
   insurancePolicies,
   insurancePolicyDrivers,
   insuranceTerms,
+  insuranceTermVehicles,
   userPreferences,
   users,
   vehicles,
@@ -150,6 +151,15 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return rows.map((row) => row.vehicleId);
     }
 
+    async function termCars(termId: string): Promise<string[]> {
+      const rows = await first
+        .select({ vehicleId: insuranceTermVehicles.vehicleId })
+        .from(insuranceTermVehicles)
+        .where(eq(insuranceTermVehicles.termId, termId))
+        .orderBy(asc(insuranceTermVehicles.vehicleId));
+      return rows.map((row) => row.vehicleId);
+    }
+
     async function driverNames(policyId: string): Promise<string[]> {
       const rows = await first
         .select({ name: insurancePolicyDrivers.name })
@@ -266,7 +276,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'saving coverage first: taking the car off the term waits, then drops that car’s row',
+      'saving coverage first: taking the car off the term waits, then refuses and keeps the row',
       async () => {
         const [kept, removed] = [await seedCar(), await seedCar()];
         const target = await seedTerm([kept, removed]);
@@ -283,8 +293,10 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           );
           expect(await stillWaiting(contender), 'the term edit waits for the save').toBe(true);
         });
-        await contender;
-        expect(await coveredCars(target.term.id)).toEqual([kept]);
+        await expect(contender).rejects.toBeInstanceOf(ConflictError);
+        await expect(contender).rejects.toThrow("Remove this car's coverages first");
+        expect(await coveredCars(target.term.id)).toEqual([kept, removed]);
+        expect(await termCars(target.term.id)).toEqual([kept, removed].sort());
       },
       TEST_TIMEOUT_MS
     );

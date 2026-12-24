@@ -35,7 +35,7 @@
     "test:tz": "TZ=Pacific/Auckland bun test --timeout 30000 src/api/trips src/api/odometer src/api/expenses src/utils/__tests__/money-capture.test.ts src/utils/__tests__/term-billing-months-zone.test.ts src/utils/__tests__/insurance-premium-trend-zone.test.ts src/utils/__tests__/insurance-premium-zone-http.test.ts",
     "test:postgres": "PG_PORTABILITY=1 bun test --timeout 120000 src/db/__tests__/postgres-portability.test.ts",
     "test:postgres-suites": "TEST_DB=postgres bun test --timeout 30000 $(cat src/test-helpers/postgres-suites.txt)",
-    "test:postgres-locks": "TEST_DB=postgres REQUIRE_POSTGRES_LOCK_TEST=1 bun test --timeout 30000 src/db/__tests__/row-locks-two-connections.test.ts src/db/__tests__/postgres-pool-server.test.ts src/api/insurance/__tests__/details-two-connections.test.ts",
+    "test:postgres-locks": "TEST_DB=postgres REQUIRE_POSTGRES_LOCK_TEST=1 bun test --timeout 30000 src/db/__tests__/row-locks-two-connections.test.ts src/db/__tests__/postgres-pool-server.test.ts src/api/odometer/__tests__/odometer-trip-guards-two-connections.test.ts src/api/insurance/__tests__/details-two-connections.test.ts",
     "lint": "biome lint src/",
     "lint:fix": "biome lint --write src/",
     "format": "biome format src/",
