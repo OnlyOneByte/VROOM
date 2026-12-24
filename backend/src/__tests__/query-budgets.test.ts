@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
+import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
 import { appContext } from '../app-context';
 import * as schema from '../db/schema';
-import { assignServerRole } from '../permissions/grants';
+import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import {
   createTestApp,
@@ -197,6 +198,11 @@ async function inflatedPremiumTerm(ctx: TestApp, carIds: string[]): Promise<Prep
 const DELETION_CONFIRM: SweepCall = { body: { confirm: 'DELETE' } };
 
 async function budgetAdmins(ctx: TestApp): Promise<[Invitee, Invitee]> {
+  const delegate = await createInvitee(ctx, 'budget-a-delegate');
+  await ctx.sql.run(
+    "INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES ('budget-delegate', ?, 'server', NULL, ?, 'allow')",
+    [delegate.id, ROLE_MANAGE_PERMISSION]
+  );
   const pair: Invitee[] = [];
   for (const role of ['first', 'second']) {
     const admin = await createInvitee(ctx, `budget-leaver-${role}`);
@@ -245,6 +251,8 @@ function importFile(carId: string, rows: number): string {
 
 const MEMBER_SAVE = 'POST /api/v1/expenses (car-share member)';
 const CURRENCY_CHANGE = 'PUT /api/v1/settings (currency change)';
+const CURRENCY_WITH_STORAGE = 'PUT /api/v1/settings (currency change with storage settings)';
+const STORAGE_PATCH = { defaults: { vehicle_photos: null }, providerCategories: {} };
 const LANDING = 'GET /api/v1/analytics/query';
 const LANDING_CHART = `${LANDING} (landing chart)`;
 const LANDING_PARAMS = '&compare=prevPeriod&annotations=services,trips';
@@ -340,6 +348,15 @@ beforeAll(async () => {
   traces[CURRENCY_CHANGE] = await traceRequest(
     () =>
       sendSweepCall(ctx.app, cookie, 'PUT', '/api/v1/settings', { body: { currencyUnit: 'BHD' } }),
+    false
+  );
+  await seedStorageDestinations(ctx.user.id);
+  await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
+  traces[CURRENCY_WITH_STORAGE] = await traceRequest(
+    () =>
+      sendSweepCall(ctx.app, cookie, 'PUT', '/api/v1/settings', {
+        body: { currencyUnit: 'JPY', storageConfig: STORAGE_PATCH },
+      }),
     false
   );
   traces[CALENDAR_FEED] = await traceCalendarFeed(ctx, data.vehicleIds[1] as string);

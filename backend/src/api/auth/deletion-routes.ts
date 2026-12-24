@@ -5,8 +5,6 @@ import { appContext } from '../../app-context';
 import { DemoReadOnlyError } from '../../errors';
 import { requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
-import { ROLE_MANAGE_PERMISSION, requestResolver } from '../../permissions/grants';
-import { FULL_ADMIN_PERMISSIONS } from '../../permissions/server-admins';
 import { zValidator } from '../../utils/validation';
 import {
   cancelDeletion,
@@ -33,14 +31,7 @@ function ownUser(c: Context) {
 }
 
 function accountOf(c: Context): DeletionAccount {
-  const resolver = requestResolver(c);
-  const can = (permission: string) => resolver.can(permission, { kind: 'server' }).allow;
-  return {
-    id: ownUser(c).id,
-    sessionId: storedSessionId(c.get('session').id),
-    managesRoles: can(ROLE_MANAGE_PERMISSION),
-    fullAdmin: FULL_ADMIN_PERMISSIONS.every(can),
-  };
+  return { id: ownUser(c).id, sessionId: storedSessionId(c.get('session').id) };
 }
 
 export const deletionRoutes = new Hono();
@@ -63,7 +54,6 @@ deletionRoutes.post(
 );
 
 deletionRoutes.post('/cancel', requireAuth, authorize(ownAccount), async (c) => {
-  const user = ownUser(c);
-  const cancelled = await cancelDeletion(appContext().asyncDb, user.id);
+  const cancelled = await cancelDeletion(accountOf(c));
   return c.json({ success: true, data: { cancelled } });
 });

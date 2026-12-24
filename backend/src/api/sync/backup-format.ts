@@ -108,10 +108,26 @@ function isEpochSecondsColumn(col: Column): boolean {
   return col.columnType === 'PgCustomColumn' && col.getSQLType() === 'bigint';
 }
 
+const COLUMNS_OUTSIDE_THE_FORMAT: Readonly<Record<string, readonly string[]>> = {
+  expenses: ['createdByDeletedAt'],
+};
+
+function outsideTheFormat(table: Table): readonly string[] {
+  return COLUMNS_OUTSIDE_THE_FORMAT[getTableName(table)] ?? [];
+}
+
+export function backupColumns(table: Table): string[] {
+  const outside = outsideTheFormat(table);
+  return Object.keys(getTableColumns(table)).filter((key) => !outside.includes(key));
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Column type coercion requires checking multiple column types
 export function coerceRow(row: Record<string, unknown>, table: Table): Record<string, unknown> {
-  const columns = getTableColumns(table);
-  const coerced: Record<string, unknown> = { ...row };
+  const outside = outsideTheFormat(table);
+  const columns = Object.entries(getTableColumns(table)).filter(([key]) => !outside.includes(key));
+  const coerced: Record<string, unknown> = Object.fromEntries(
+    Object.entries(row).filter(([key]) => !outside.includes(key))
+  );
 
   const BOOLEAN_TYPES = new Set(['SQLiteBoolean', 'PgBoolean']);
   const TIMESTAMP_TYPES = new Set(['SQLiteTimestamp', 'PgTimestamp', 'PgTimestampString']);
@@ -120,7 +136,7 @@ export function coerceRow(row: Record<string, unknown>, table: Table): Record<st
   const REAL_TYPES = new Set(['SQLiteReal', 'PgDoublePrecision', 'PgNumeric', 'PgReal']);
   const TEXT_TYPES = new Set(['SQLiteText', 'PgText', 'PgVarchar']);
 
-  for (const [columnName, col] of Object.entries(columns)) {
+  for (const [columnName, col] of columns) {
     const val = coerced[columnName];
 
     const hasStaticDefault = col.notNull && col.hasDefault && col.default !== undefined;

@@ -1,4 +1,4 @@
-import { and, eq, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
+import { and, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { ConflictError } from '../errors';
 import { rawAll, writerLock } from './dialect';
 import { dbCapabilities } from './dialect/active';
@@ -37,6 +37,16 @@ export async function lockRows(
   queries: readonly SQL[]
 ): Promise<void> {
   await lockAll(db, lockTargets(strength, queries));
+}
+
+const accountCurrencyKey = (userId: string) => `account-currency:${userId}`;
+
+export async function lockAccountMoney(db: AppHandle, userId: string): Promise<void> {
+  const lock = writerLock(accountCurrencyKey(userId));
+  if (!lock) return;
+  if (!inAsyncTransaction())
+    throw new Error('The account money lock lasts only inside a transaction');
+  await rawAll(db, lock);
 }
 
 export async function lockAll(db: AppHandle, targets: readonly LockTarget[]): Promise<void> {
@@ -135,34 +145,13 @@ export async function lockPreferencesRow(
   if ((await rawAll(db, row)).length === 0) await rawAll(db, row);
 }
 
-const accountCurrencyKey = (userId: string) => `account-currency:${userId}`;
-
-export async function holdAccountCurrency(
-  db: AppHandle,
-  userId: string
-): Promise<string | undefined> {
-  const currencyRow = (gate?: SQL) =>
-    sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${and(eq(userPreferences.userId, userId), gate)}${rowLock('update')}`;
-  const read = async (query: SQL) => (await rawAll<{ currency: string }>(db, query))[0]?.currency;
-  const key = writerLock(accountCurrencyKey(userId));
-  if (!key) return read(currencyRow());
-  if (!inAsyncTransaction()) throw new Error('A key lock lasts only inside a transaction');
-  const [afterKey] = await rawAll<{ currency: string }>(
-    db,
-    sql`with key_held as (${key}) ${currencyRow(sql`(select count(*) from key_held) >= 0`)}`
-  );
-  return afterKey ? afterKey.currency : read(currencyRow());
-}
-
-export async function holdAccountForRestore(
-  db: AppHandle,
-  userId: string
-): Promise<string | undefined> {
-  const currency = await holdAccountCurrency(db, userId);
+export async function lockAccountRowsForRestore(db: AppHandle, userId: string): Promise<void> {
+  if (!dbCapabilities().rowLocks) return;
+  if (!inAsyncTransaction()) throw new Error('Row locks last only inside a transaction');
+  await lockPreferencesRow(db, userId, 'update');
   await lockRows(db, 'update', [
     sql`select 1 from ${vehicles} where ${vehicles.userId} = ${userId} order by ${vehicles.id}`,
   ]);
-  return currency;
 }
 
 export function lockOverridesOf(

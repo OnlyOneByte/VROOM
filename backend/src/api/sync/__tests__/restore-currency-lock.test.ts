@@ -1,0 +1,255 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { appContext } from '../../../app-context';
+import * as dialect from '../../../db/dialect';
+import { lockAccountMoney } from '../../../db/row-locks';
+import { traceStatements } from '../../../db/statement-count';
+import {
+  createTestApp,
+  ON_POSTGRES,
+  SETUP_TIMEOUT_MS,
+  type TestApp,
+} from '../../../test-helpers/http-client';
+import * as currencyRescale from '../../settings/currency-rescale';
+import * as settingsRepository from '../../settings/repository';
+import { restoreService } from '../restore';
+import {
+  BACKUP_CAR,
+  BACKUP_EXPENSE,
+  backupOf,
+  CURRENCY_CHANGED,
+  expectConflict,
+  gateNextTransaction,
+  moneyState,
+  pauseFirstCallAfter,
+  pauseFirstCallBefore,
+  reachedWithin,
+  rejectionOf,
+  SEED_CAR,
+  SEED_EXPENSE,
+  seedMoney,
+  setCurrency,
+  settledTurns,
+  tracked,
+} from './money-lock-fixtures';
+
+const LOCK_SQL = 'select pg_advisory_xact_lock(hashtextextended($1, 0))';
+
+let ctx: TestApp;
+
+beforeEach(async () => {
+  ctx = await createTestApp();
+}, SETUP_TIMEOUT_MS);
+afterEach(() => ctx.close());
+
+const changeToYen = () => ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
+
+async function usdAccountWithBackup(): Promise<Buffer> {
+  await setCurrency(ctx.user.id, 'USD');
+  const zip = await backupOf(ctx.user.id, 'USD', 1234);
+  await seedMoney(ctx.user.id);
+  return zip;
+}
+
+function lockPositions(sent: string[]): { locks: number; afterBegin: boolean[] } {
+  const positions = sent.flatMap((text, index) => (text === LOCK_SQL ? [index] : []));
+  return {
+    locks: positions.length,
+    afterBegin: positions.map((index) => sent[index - 1] === 'BEGIN'),
+  };
+}
+
+describe('the account money lock', () => {
+  test('is the first statement of merge, replace, a replace without settings and the currency change on Postgres only, and preview never takes it', async () => {
+    const bareZip = await backupOf(ctx.user.id, null, 4321);
+    const zip = await usdAccountWithBackup();
+    const traced = async (run: () => Promise<unknown>) =>
+      lockPositions((await traceStatements(run)).live.sent);
+
+    const preview = await traced(() =>
+      restoreService.restoreFromBackup(ctx.user.id, zip, 'preview')
+    );
+    const merge = await traced(() => restoreService.restoreFromBackup(ctx.user.id, zip, 'merge'));
+    const replace = await traced(() =>
+      restoreService.restoreFromBackup(ctx.user.id, zip, 'replace')
+    );
+    const bareReplace = await traced(() =>
+      restoreService.restoreFromBackup(ctx.user.id, bareZip, 'replace')
+    );
+    const change = await traced(async () => {
+      const res = await changeToYen();
+      expect(res.status, await res.text()).toBe(200);
+    });
+
+    const once = ON_POSTGRES ? { locks: 1, afterBegin: [true] } : { locks: 0, afterBegin: [] };
+    expect({ preview, merge, replace, bareReplace, change }).toEqual({
+      preview: { locks: 0, afterBegin: [] },
+      merge: once,
+      replace: once,
+      bareReplace: once,
+      change: once,
+    });
+  });
+
+  test('restore and the currency change share one account-currency key', async () => {
+    const zip = await usdAccountWithBackup();
+    const keys = spyOn(dialect, 'writerLock');
+    try {
+      await restoreService.restoreFromBackup(ctx.user.id, zip, 'merge');
+      await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
+      const res = await changeToYen();
+      expect(res.status, await res.text()).toBe(200);
+      expect(keys.mock.calls).toEqual([
+        [`account-currency:${ctx.user.id}`],
+        [`account-currency:${ctx.user.id}`],
+        [`account-currency:${ctx.user.id}`],
+      ]);
+    } finally {
+      keys.mockRestore();
+    }
+  });
+
+  test('after the lock, a restore locks the settings row and then the cars in statements of their own', async () => {
+    const zip = await usdAccountWithBackup();
+    const rowLocksOf = async (mode: 'preview' | 'merge' | 'replace') => {
+      const { sent } = (
+        await traceStatements(() => restoreService.restoreFromBackup(ctx.user.id, zip, mode))
+      ).live;
+      const begin = sent.indexOf('BEGIN');
+      return sent.slice(begin + 1, begin + (mode === 'preview' ? 3 : 4));
+    };
+    const settingsRow = /^select 1 as found from "user_preferences" where .* for update$/;
+    const cars =
+      /^with "locked_0" as \(select 1 from "vehicles" where .* order by "vehicles"."id" for update\) select/;
+    const expected = ON_POSTGRES
+      ? {
+          preview: [settingsRow, cars],
+          merge: [LOCK_SQL, settingsRow, cars],
+          replace: [LOCK_SQL, settingsRow, cars],
+        }
+      : null;
+    const sent = {
+      preview: await rowLocksOf('preview'),
+      merge: await rowLocksOf('merge'),
+      replace: await rowLocksOf('replace'),
+    };
+    if (!expected) {
+      expect(Object.values(sent).flat()).not.toContain(LOCK_SQL);
+      expect(
+        Object.values(sent)
+          .flat()
+          .some((text) => / for update/.test(text))
+      ).toBe(false);
+      return;
+    }
+    for (const [mode, statements] of Object.entries(expected)) {
+      const texts = sent[mode as keyof typeof sent];
+      expect(texts, mode).toHaveLength(statements.length);
+      statements.forEach((statement, i) => {
+        if (typeof statement === 'string') expect(texts[i], mode).toBe(statement);
+        else expect(texts[i], mode).toMatch(statement);
+      });
+    }
+  });
+
+  test('sends its key only inside a transaction on Postgres and nothing on SQLite', async () => {
+    const db = appContext().asyncDb;
+    const outside = lockAccountMoney(db, ctx.user.id);
+    if (ON_POSTGRES) {
+      await expect(outside).rejects.toThrow(
+        'The account money lock lasts only inside a transaction'
+      );
+    } else {
+      await expect(outside).resolves.toBeUndefined();
+    }
+    const { live } = await traceStatements(() =>
+      db.transaction((tx) => lockAccountMoney(tx, ctx.user.id))
+    );
+    expect(live.sent.includes(LOCK_SQL)).toBe(ON_POSTGRES);
+  });
+});
+
+describe('a restore and a currency change in one account run one after the other', () => {
+  test('a currency change staged before a held merge waits for it, then rescales the merged rows too', async () => {
+    const zip = await usdAccountWithBackup();
+    const rescales = spyOn(currencyRescale, 'rescaleOwnedMoney');
+    const staged = pauseFirstCallBefore(settingsRepository, 'updatePreferencesWithCurrency');
+    const held = pauseFirstCallAfter(restoreService, 'insertBackupData');
+    let entering: ReturnType<typeof gateNextTransaction> | undefined;
+    try {
+      const change = tracked(changeToYen());
+      expect(await reachedWithin(staged.reached), 'the change parked before its transaction').toBe(
+        true
+      );
+      const merge = tracked(restoreService.restoreFromBackup(ctx.user.id, zip, 'merge'));
+      expect(await reachedWithin(held.reached), 'the merge parked inside its transaction').toBe(
+        true
+      );
+      entering = gateNextTransaction();
+      staged.resume();
+      expect(await reachedWithin(entering.called), 'the change asked for its transaction').toBe(
+        true
+      );
+      await settledTurns();
+      expect(rescales).not.toHaveBeenCalled();
+      expect(change.isSettled()).toBe(false);
+
+      held.resume();
+      const [merged, changed] = await Promise.all([merge.done, change.done]);
+      expect(merged.success).toBe(true);
+      expect(changed.status, await changed.text()).toBe(200);
+    } finally {
+      entering?.restore();
+      staged.restore();
+      held.restore();
+      rescales.mockRestore();
+    }
+
+    expect(await moneyState(ctx.user.id)).toEqual({
+      currency: ['JPY'],
+      carPrice: { [SEED_CAR]: 50, [BACKUP_CAR]: null },
+      expenses: { [SEED_EXPENSE]: 30, [BACKUP_EXPENSE]: 12 },
+      loan: { originalAmount: 4000, paymentAmount: 20 },
+    });
+  });
+
+  test('a merge staged before a held currency change waits for it, then refuses with the existing currency message', async () => {
+    const zip = await usdAccountWithBackup();
+    const staged = pauseFirstCallBefore(restoreService, 'applyRestore');
+    const held = pauseFirstCallAfter(currencyRescale, 'rescaleOwnedMoney');
+    let entering: ReturnType<typeof gateNextTransaction> | undefined;
+    try {
+      const merge = tracked(restoreService.restoreFromBackup(ctx.user.id, zip, 'merge'));
+      expect(await reachedWithin(staged.reached), 'the merge parked before its transaction').toBe(
+        true
+      );
+      const change = tracked(changeToYen());
+      expect(await reachedWithin(held.reached), 'the change parked inside its transaction').toBe(
+        true
+      );
+      entering = gateNextTransaction();
+      staged.resume();
+      expect(await reachedWithin(entering.called), 'the merge asked for its transaction').toBe(
+        true
+      );
+      await settledTurns();
+      expect(merge.isSettled()).toBe(false);
+
+      held.resume();
+      const changed = await change.done;
+      expect(changed.status, await changed.text()).toBe(200);
+      const [refused] = await Promise.allSettled([merge.done]);
+      expectConflict(rejectionOf(refused), CURRENCY_CHANGED);
+    } finally {
+      entering?.restore();
+      staged.restore();
+      held.restore();
+    }
+
+    expect(await moneyState(ctx.user.id)).toEqual({
+      currency: ['JPY'],
+      carPrice: { [SEED_CAR]: 50 },
+      expenses: { [SEED_EXPENSE]: 30 },
+      loan: { originalAmount: 4000, paymentAmount: 20 },
+    });
+  });
+});

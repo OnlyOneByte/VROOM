@@ -10,7 +10,12 @@ import { openAsyncPostgres } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { serverSettings, users } from '../../../db/schema';
-import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
+import {
+  assignServerRole,
+  ROLE_MANAGE_PERMISSION,
+  syncBuiltInRoles,
+} from '../../../permissions/grants';
+import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
 import { scheduleDeletion } from '../deletion';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
@@ -124,10 +129,29 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return { leaving, staying, sessionId: await signedIn(leaving) };
     }
 
-    function leaveAsAdmin(leaving: string, sessionId: string): Promise<string> {
-      return scheduleDeletion({ id: leaving, sessionId, managesRoles: true, fullAdmin: true }).then(
+    function requestLeave(leaving: string, sessionId: string): Promise<string> {
+      return scheduleDeletion({ id: leaving, sessionId }).then(
         () => 'scheduled',
         (error: Error) => error.message
+      );
+    }
+
+    const ROLE_LOCK = "select pg_advisory_xact_lock(hashtextextended('role-managers', 0))";
+    const FULL_ADMIN_ONLY = FULL_ADMIN_PERMISSIONS.find(
+      (p) => p !== ROLE_MANAGE_PERMISSION
+    ) as string;
+
+    async function holderOverride(userId: string, permission: string, effect: 'allow' | 'deny') {
+      await holder.unsafe(
+        "insert into permission_overrides (id, user_id, scope, scope_id, permission, effect) values ($1, $2, 'server', null, $3, $4)",
+        [`${userId}-${effect}-${permission}`, userId, permission, effect]
+      );
+    }
+
+    async function holderMakesAdmin(userId: string) {
+      await holder.unsafe(
+        "insert into role_assignments (id, user_id, role_id, scope_id) values ($1, $2, 'builtin_admin', null)",
+        [`${userId}-made-admin`, userId]
       );
     }
 
@@ -145,12 +169,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           userId,
           Math.floor(Date.now() / 1000) + 3600,
         ]);
-        const scheduled = scheduleDeletion({
-          id: userId,
-          sessionId,
-          managesRoles: false,
-          fullAdmin: false,
-        });
+        const scheduled = scheduleDeletion({ id: userId, sessionId });
         expect(await untilWaiting()).toBe(true);
         await holder.unsafe('commit');
         expect((await scheduled).dueAt).toBeGreaterThan(0);
@@ -167,12 +186,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       async () => {
         const { leaving, staying, sessionId } = await twoAdmins();
         await holder.unsafe('begin');
-        await holder.unsafe("select pg_advisory_xact_lock(hashtextextended('role-managers', 0))");
+        await holder.unsafe(ROLE_LOCK);
         await holder.unsafe('update users set disabled_at = $1 where id = $2', [
           Math.floor(Date.now() / 1000),
           staying,
         ]);
-        const leave = leaveAsAdmin(leaving, sessionId);
+        const leave = requestLeave(leaving, sessionId);
         expect(await untilWaiting()).toBe(true);
         await holder.unsafe('commit');
         expect(await leave).toBe(LAST_ADMIN);
@@ -186,12 +205,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       async () => {
         const { leaving, staying, sessionId } = await twoAdmins();
         await holder.unsafe('begin');
-        await holder.unsafe("select pg_advisory_xact_lock(hashtextextended('role-managers', 0))");
+        await holder.unsafe(ROLE_LOCK);
         await holder.unsafe(
           "delete from role_assignments where user_id = $1 and scope_id is null and role_id = 'builtin_admin'",
           [staying]
         );
-        const leave = leaveAsAdmin(leaving, sessionId);
+        const leave = requestLeave(leaving, sessionId);
         expect(await untilWaiting()).toBe(true);
         await holder.unsafe('commit');
         expect(await leave).toBe(LAST_ADMIN);
@@ -205,12 +224,79 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       async () => {
         const { leaving, sessionId } = await twoAdmins();
         await holder.unsafe('begin');
-        await holder.unsafe("select pg_advisory_xact_lock(hashtextextended('role-managers', 0))");
-        const leave = leaveAsAdmin(leaving, sessionId);
+        await holder.unsafe(ROLE_LOCK);
+        const leave = requestLeave(leaving, sessionId);
         expect(await untilWaiting()).toBe(true);
         await holder.unsafe('commit');
         expect(await leave).toBe('scheduled');
         expect(await dueAt(leaving)).not.toBeNull();
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    async function adminAndMember(): Promise<{ admin: string; member: string; sessionId: string }> {
+      await watcher.unsafe(
+        "delete from role_assignments where scope_id is null and role_id = 'builtin_admin'"
+      );
+      const admin = await account('admin');
+      const member = await account('member');
+      return { admin, member, sessionId: await signedIn(member) };
+    }
+
+    test(
+      'an uncommitted hand-over that makes a plain member the last full admin holds the request, which then refuses',
+      async () => {
+        const { admin, member, sessionId } = await adminAndMember();
+        await holder.unsafe('begin');
+        await holder.unsafe(ROLE_LOCK);
+        await holderMakesAdmin(member);
+        await holderOverride(admin, FULL_ADMIN_ONLY, 'deny');
+        const leave = requestLeave(member, sessionId);
+        expect(await untilWaiting()).toBe(true);
+        await holder.unsafe('commit');
+        expect(await leave).toBe(LAST_ADMIN);
+        expect(await dueAt(member)).toBeNull();
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'an uncommitted hand-over that makes a role-manage delegate the last full admin holds the request, which then refuses',
+      async () => {
+        const { admin, member, sessionId } = await adminAndMember();
+        await watcher.unsafe(
+          "insert into permission_overrides (id, user_id, scope, scope_id, permission, effect) values ($1, $2, 'server', null, $3, 'allow')",
+          [`${member}-delegate`, member, ROLE_MANAGE_PERMISSION]
+        );
+        await holder.unsafe('begin');
+        await holder.unsafe(ROLE_LOCK);
+        await holderMakesAdmin(member);
+        await holderOverride(admin, FULL_ADMIN_ONLY, 'deny');
+        const leave = requestLeave(member, sessionId);
+        expect(await untilWaiting()).toBe(true);
+        await holder.unsafe('commit');
+        expect(await leave).toBe(LAST_ADMIN);
+        expect(await dueAt(member)).toBeNull();
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'an uncommitted schedule by the other admin holds the request, which then refuses',
+      async () => {
+        const { leaving, staying, sessionId } = await twoAdmins();
+        const now = Math.floor(Date.now() / 1000);
+        await holder.unsafe('begin');
+        await holder.unsafe(ROLE_LOCK);
+        await holder.unsafe(
+          'update users set deletion_requested_at = $1, deletion_due_at = $2 where id = $3',
+          [now, now + 604_800, staying]
+        );
+        const leave = requestLeave(leaving, sessionId);
+        expect(await untilWaiting()).toBe(true);
+        await holder.unsafe('commit');
+        expect(await leave).toBe(LAST_ADMIN);
+        expect(await dueAt(leaving)).toBeNull();
       },
       TEST_TIMEOUT_MS
     );

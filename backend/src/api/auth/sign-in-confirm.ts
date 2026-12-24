@@ -1,7 +1,7 @@
 import { and, eq, exists, sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { sessions, userProviders, users } from '../../db/schema';
-import { cancelDeletion } from './deletion';
+import { clearDeletion } from './deletion';
 import { holdSignInMethods } from './session-routes';
 
 export function confirmSignIn(
@@ -37,7 +37,7 @@ export function confirmSignIn(
     const allowed =
       link !== undefined && owner !== undefined && owner.disabledAt === null && owner.sessionLive;
     if (!allowed) await tx.delete(sessions).where(eq(sessions.id, storedId));
-    else await cancelDeletion(tx, userId);
+    else await clearDeletion(tx, userId);
     return allowed;
   });
 }

@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
 import { AuthenticationError } from '../../../errors';
-import { assignServerRole } from '../../../permissions/grants';
+import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../../../permissions/grants';
+import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
 import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
@@ -18,9 +19,10 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedCar, shareCar } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
-import { scheduleDeletion } from '../deletion';
+import { cancelDeletion, scheduleDeletion } from '../deletion';
 import { prepareDemoGarage } from '../demo';
 import type { OAuthProviderConfig } from '../providers/types';
+import { storedSessionId } from '../session-id';
 
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -184,6 +186,20 @@ async function grantOnlyRoleManage(userId: string): Promise<void> {
     [userId]
   );
 }
+
+const NOT_ROLE_MANAGE = FULL_ADMIN_PERMISSIONS.find((p) => p !== ROLE_MANAGE_PERMISSION) as string;
+
+async function overrideServer(userId: string, permission: string, effect: 'allow' | 'deny') {
+  await ctx.sql.run(
+    'INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES (?, ?, ?, NULL, ?, ?)',
+    [`deletion-${effect}-${userId}-${permission}`, userId, 'server', permission, effect]
+  );
+}
+
+const allowServer = (userId: string, permission: string) =>
+  overrideServer(userId, permission, 'allow');
+const denyServer = (userId: string, permission: string) =>
+  overrideServer(userId, permission, 'deny');
 
 describe('the deletion preview', () => {
   test('counts the five kinds of records without listing them', async () => {
@@ -376,6 +392,21 @@ describe('requesting deletion', () => {
     expect(await audits()).toEqual([]);
   });
 
+  test('a delayed request whose session was ended ends no newer session while deletion is pending', async () => {
+    const [delayedSession] = await storedSessionsOf();
+    const first = await scheduled();
+    const fresh = await appContext().lucia.createSession(ctx.user.id, {});
+
+    at(5_000);
+    const delayed = scheduleDeletion({
+      id: ctx.user.id,
+      sessionId: delayedSession as string,
+    });
+    await expect(delayed).rejects.toBeInstanceOf(AuthenticationError);
+    expect(await storedSessionsOf()).toEqual([storedSessionId(fresh.id)]);
+    expect(await deadline()).toEqual(first);
+    expect(await audits()).toEqual([scheduledBy(ctx.user.id)]);
+  });
   test('asking again keeps the first deadline', async () => {
     const first = await scheduled();
     at(60_000);
@@ -427,6 +458,54 @@ describe('requesting deletion', () => {
     expect((await requestDeletion()).status).toBe(200);
   });
 
+  test('an admin who is already leaving does not count as the remaining full admin', async () => {
+    await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
+    const other = await createInvitee(ctx, 'deletion-leaving-admin');
+    await assignServerRole(appContext().asyncDb, other.id, 'admin');
+    const first = await other.request('POST', '/api/v1/auth/deletion', CONFIRM);
+    expect(first.status, await first.clone().text()).toBe(200);
+
+    const refused = await requestDeletion();
+    expect(refused.status).toBe(409);
+    expect((await json<ErrorBody>(refused)).error.code).toBe('LAST_ADMIN');
+    expect(await deadline()).toEqual(NOTHING_PENDING);
+    expect(await sessionCount()).toBe(1);
+    expect(await audits()).toEqual([]);
+
+    await ctx.sql.run(
+      'UPDATE users SET deletion_requested_at = NULL, deletion_due_at = NULL WHERE id = ?',
+      [other.id]
+    );
+    expect((await requestDeletion()).status).toBe(200);
+  });
+
+  test('an admin missing one full-admin permission does not count as a full admin', async () => {
+    await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
+    const other = await createInvitee(ctx, 'deletion-partial-admin');
+    await assignServerRole(appContext().asyncDb, other.id, 'admin');
+    await denyServer(other.id, NOT_ROLE_MANAGE);
+    const refused = await requestDeletion();
+    expect(refused.status).toBe(409);
+    expect((await json<ErrorBody>(refused)).error.code).toBe('LAST_ADMIN');
+    expect(await deadline()).toEqual(NOTHING_PENDING);
+    expect(await sessionCount()).toBe(1);
+    expect(await audits()).toEqual([]);
+
+    await ctx.sql.run('DELETE FROM permission_overrides WHERE user_id = ?', [other.id]);
+    expect((await requestDeletion()).status).toBe(200);
+  });
+
+  test('a role manager who is not a full admin needs another role manager to stay', async () => {
+    const other = await createInvitee(ctx, 'deletion-other-manager');
+    await grantOnlyRoleManage(ctx.user.id);
+    const refused = await requestDeletion();
+    expect(refused.status).toBe(409);
+    expect((await json<ErrorBody>(refused)).error.code).toBe('LAST_ADMIN');
+
+    await allowServer(other.id, ROLE_MANAGE_PERMISSION);
+    expect((await requestDeletion()).status).toBe(200);
+  });
+
   test('the demo garage cannot be deleted', async () => {
     const demo = CONFIG.demo as { enabled: boolean };
     demo.enabled = true;
@@ -474,6 +553,13 @@ describe('cancelling deletion', () => {
     expect(await deadline()).toEqual(NOTHING_PENDING);
   });
 
+  test('a cancel whose session a schedule ended in the meantime clears nothing', async () => {
+    const [cancelSession] = await storedSessionsOf();
+    const first = await scheduled();
+    const late = cancelDeletion({ id: ctx.user.id, sessionId: cancelSession as string });
+    await expect(late).rejects.toBeInstanceOf(AuthenticationError);
+    expect(await deadline()).toEqual(first);
+  });
   test('needs a signed-in session', async () => {
     myCookie = '';
     expect((await cancel()).status).toBe(401);
@@ -557,8 +643,6 @@ describe('signing in during the grace period', () => {
     const delayed = scheduleDeletion({
       id: ctx.user.id,
       sessionId: delayedSession as string,
-      managesRoles: false,
-      fullAdmin: false,
     });
     await expect(delayed).rejects.toBeInstanceOf(AuthenticationError);
     expect(await deadline()).toEqual(NOTHING_PENDING);
@@ -625,7 +709,7 @@ describe('round trips', () => {
     );
   }
 
-  test('a member request costs three round trips on Postgres, an admin request ten', async () => {
+  test('a member request costs three round trips on Postgres, an admin request eight with any number of role managers', async () => {
     const warm = await createInvitee(ctx, 'deletion-warm');
     await warm.request('POST', '/api/v1/auth/deletion', CONFIRM);
     const leaver = await createInvitee(ctx, 'deletion-traced');
@@ -634,15 +718,20 @@ describe('round trips', () => {
     expect(member.status).toBe(200);
 
     const admin = await createInvitee(ctx, 'deletion-traced-admin');
+    const delegates = [
+      await createInvitee(ctx, 'deletion-a-delegate'),
+      await createInvitee(ctx, 'deletion-b-delegate'),
+    ];
     const second = await createInvitee(ctx, 'deletion-second-admin');
     await assignServerRole(appContext().asyncDb, admin.id, 'admin');
     await assignServerRole(appContext().asyncDb, second.id, 'admin');
+    for (const delegate of delegates) await allowServer(delegate.id, ROLE_MANAGE_PERMISSION);
     await admin.request('GET', '/api/v1/auth/me');
     const byAdmin = await traced(admin.cookie);
     expect(byAdmin.status).toBe(200);
 
     expect({ member: member.roundTrips, admin: byAdmin.roundTrips }).toEqual(
-      ON_POSTGRES ? { member: 3, admin: 10 } : { member: 8, admin: 11 }
+      ON_POSTGRES ? { member: 3, admin: 8 } : { member: 9, admin: 9 }
     );
   });
 });

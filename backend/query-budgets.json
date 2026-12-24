@@ -4,7 +4,7 @@
   "routes": {
     "GET /api/v1/auth/me": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/auth/deletion": { "sqlite": 3, "postgres": 3, "detached": 0 },
-    "POST /api/v1/auth/deletion": { "sqlite": 11, "postgres": 10, "detached": 2 },
+    "POST /api/v1/auth/deletion": { "sqlite": 9, "postgres": 8, "detached": 2 },
     "POST /api/v1/auth/deletion/cancel": { "sqlite": 3, "postgres": 3, "detached": 2 },
     "GET /api/v1/admin/users": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/admin/audit": { "sqlite": 3, "postgres": 3, "detached": 0 },
@@ -76,6 +76,7 @@
     "PUT /api/v1/expenses/:id": { "sqlite": 3, "postgres": 3, "detached": 4 },
     "POST /api/v1/expenses/import": { "sqlite": 5, "postgres": 6, "detached": 3 },
     "PUT /api/v1/settings (currency change)": { "sqlite": 16, "postgres": 16, "detached": 3 },
+    "PUT /api/v1/settings (currency change with storage settings)": { "sqlite": 22, "postgres": 17, "detached": 3 },
     "POST /api/v1/vehicles": { "sqlite": 3, "postgres": 3, "detached": 4 },
     "PUT /api/v1/vehicles/:vehicleId/car-share": { "sqlite": 10, "postgres": 3, "detached": 5 },
     "POST /api/v1/odometer/:vehicleId": { "sqlite": 3, "postgres": 3, "detached": 4 },

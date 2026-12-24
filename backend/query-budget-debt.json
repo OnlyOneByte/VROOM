@@ -2,7 +2,7 @@
   "overBudget": {
     "POST /api/v1/auth/deletion": {
       "issue": "#0",
-      "postgres": 10
+      "postgres": 8
     },
     "GET /api/v1/reminders/:id/expenses": {
       "issue": "#3443",
@@ -87,6 +87,10 @@
     "PUT /api/v1/settings (currency change)": {
       "issue": "#3338",
       "postgres": 16
+    },
+    "PUT /api/v1/settings (currency change with storage settings)": {
+      "issue": "#0",
+      "postgres": 17
     },
     "PUT /api/v1/trips/:id": {
       "issue": "#0",
