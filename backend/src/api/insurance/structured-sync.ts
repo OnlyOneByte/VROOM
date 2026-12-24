@@ -1,6 +1,8 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, type Column, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { insertSelectFields } from '../../db/dialect';
+import type { AppHandle } from '../../db/handle';
+import { rowLock } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   expenses,
@@ -56,10 +58,10 @@ function policyFields(terms: InsuranceTerm[]) {
   ) as Record<(typeof POLICY_FIELDS)[number], string | null>;
 }
 
-async function premiumsByTerm(termIds: string[], userId: string) {
+async function premiumsByTerm(db: AppHandle, termIds: string[], userId: string) {
   if (termIds.length === 0) return [];
-  const rows = await appContext()
-    .asyncDb.select({
+  const rows = await db
+    .select({
       termId: expenses.sourceId,
       vehicleId: expenses.vehicleId,
       amount: sql<number | string>`sum(${expenses.expenseAmount})`,
@@ -103,9 +105,8 @@ function changed<T extends Record<string, unknown>>(row: Record<string, unknown>
 
 type LegacyRow = { id: string; deductible: number | null; limitAmount: number | null };
 
-async function currentRows(termIds: string[]) {
+async function currentRows(db: AppHandle, termIds: string[]) {
   if (termIds.length === 0) return { legacy: [], shares: [] };
-  const db = appContext().asyncDb;
   const [legacy, shares] = await Promise.all([
     db
       .select({
@@ -142,13 +143,18 @@ function legacyInSync(
   return value !== null && (kind === 'ded' ? row.deductible : row.limitAmount) === value;
 }
 
+function legacyStillStored(termId: string, stored: Column, value: number): SQL {
+  const held = and(eq(insuranceTerms.id, termId), eq(stored, value));
+  return sql`exists (select 1 from ${insuranceTerms} where ${held}${rowLock('update')})`;
+}
+
 async function syncLegacyCoverage(
+  db: AppHandle,
   term: InsuranceTerm,
   kind: 'ded' | 'lim',
   value: number | null,
   rows: (LegacyRow & { fromBefore: boolean })[]
 ): Promise<void> {
-  const db = appContext().asyncDb;
   const id = `legacy-${kind}-${term.id}`;
   if (legacyInSync(rows, id, kind, value)) return;
   if (value === null) {
@@ -177,7 +183,9 @@ async function syncLegacyCoverage(
         qb
           .select(insertSelectFields(insuranceCoverages, row))
           .from(insuranceTerms)
-          .where(and(eq(insuranceTerms.id, term.id), eq(stored, value))) as never
+          .where(
+            and(eq(insuranceTerms.id, term.id), legacyStillStored(term.id, stored, value))
+          ) as never
     )
     .onConflictDoUpdate({
       target: insuranceCoverages.id,
@@ -219,12 +227,14 @@ export async function confirmFromBefore<
 
 type SyncedPolicy = InsurancePolicy & { terms: InsuranceTerm[] };
 
-export async function syncStructuredInsurance(policy: SyncedPolicy): Promise<void> {
-  const db = appContext().asyncDb;
+export async function syncStructuredInsurance(
+  policy: SyncedPolicy,
+  db: AppHandle = appContext().asyncDb
+): Promise<void> {
   const termIds = policy.terms.map((t) => t.id);
   const [premiums, current] = await Promise.all([
-    premiumsByTerm(termIds, policy.userId),
-    currentRows(termIds),
+    premiumsByTerm(db, termIds, policy.userId),
+    currentRows(db, termIds),
   ]);
   const lifted = policyFields(policy.terms);
   await db.transaction(async () => {
@@ -236,8 +246,8 @@ export async function syncStructuredInsurance(policy: SyncedPolicy): Promise<voi
       if (changed(term, next)) {
         await db.update(insuranceTerms).set(next).where(eq(insuranceTerms.id, term.id));
       }
-      await syncLegacyCoverage(term, 'ded', term.deductibleAmount, current.legacy);
-      await syncLegacyCoverage(term, 'lim', term.coverageLimit, current.legacy);
+      await syncLegacyCoverage(db, term, 'ded', term.deductibleAmount, current.legacy);
+      await syncLegacyCoverage(db, term, 'lim', term.coverageLimit, current.legacy);
     }
     for (const link of current.shares) {
       const share = premiums.find(

@@ -1,20 +1,24 @@
 import { z } from 'zod';
 import { CONFIG } from '../../config';
 import { COVERAGE_CODES } from '../../db/types';
-import { boundedDollarsToCents, expenseDollarsToCents } from '../../utils/money';
+import {
+  boundedDollarsToCents,
+  expenseDollarsToCents,
+  PARSED_SCALE,
+  toParsedUnits,
+} from '../../utils/money';
 
-const ins = {
-  ...CONFIG.validation.insurance,
-  coverageLabelMaxLength: 100,
-  maxCoverageRows: 60,
-  maxDrivers: 20,
-  portalUrlMaxLength: 500,
-};
+const ins = CONFIG.validation.insurance;
+
+const exactInParsedUnits = (major: number) => toParsedUnits(major) / PARSED_SCALE === major;
+
+const exact = (label: string) => (n: z.ZodNumber) =>
+  n
+    .min(0, `${label} can't be negative`)
+    .refine(exactInParsedUnits, `${label} has too many decimal places for any currency`);
 
 const limit = (label: string) =>
-  boundedDollarsToCents(label, ins.maxCoverageLimit, (n) => n.min(0, `${label} can't be negative`))
-    .nullable()
-    .optional();
+  boundedDollarsToCents(label, ins.maxCoverageLimit, exact(label)).nullable().optional();
 
 const coverageSchema = z.object({
   vehicleId: z.string().min(1).nullable(),
@@ -24,9 +28,7 @@ const coverageSchema = z.object({
   limitPerAccident: limit('Limit per accident'),
   limitAmount: limit('Limit'),
   limitPerDay: limit('Limit per day'),
-  deductible: boundedDollarsToCents('Deductible', ins.maxDeductible, (n) =>
-    n.min(0, "Deductible can't be negative")
-  )
+  deductible: boundedDollarsToCents('Deductible', ins.maxDeductible, exact('Deductible'))
     .nullable()
     .optional(),
 });
@@ -37,9 +39,7 @@ const coverageKey = (c: CoverageInput) => `${c.vehicleId ?? ''}:${c.code}`;
 
 const discountSchema = z.object({
   label: z.string().trim().min(1, 'Name the discount').max(ins.coverageLabelMaxLength),
-  amount: expenseDollarsToCents((n) => n.min(0, "Discount can't be negative"))
-    .nullable()
-    .optional(),
+  amount: expenseDollarsToCents(exact('Discount')).nullable().optional(),
 });
 
 export const termDetailsSchema = z.object({

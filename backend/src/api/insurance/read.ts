@@ -135,7 +135,7 @@ function newestFirst(a: { term: InsuranceTerm; order: unknown }, b: typeof a): n
   return b.term.endDate.getTime() - a.term.endDate.getTime() || byNumber(b.order, a.order);
 }
 
-function assemble(rows: Record<string, unknown>[]) {
+export function assemblePolicies(rows: Record<string, unknown>[]) {
   const of = <T>(kind: Kind) =>
     rows
       .filter((row) => row.k === kind)
@@ -215,7 +215,7 @@ export async function readPolicies(scope: PolicyScope) {
     appContext().asyncDb,
     policiesStatement(scope)
   );
-  const { policies, currencies } = assemble(rows);
+  const { policies, currencies } = assemblePolicies(rows);
   const currencyOf = (userId: string) => currencies.get(userId) ?? DEFAULT_CURRENCY;
   return {
     policies,

@@ -452,7 +452,7 @@ describe('the save rechecks what it was loaded with', () => {
       ['share', 'vehicles', 'car-a'],
       ['share', 'vehicles', 'car-b'],
       ['key share', 'insurance_policies', 'pol-1'],
-      ['no key update', 'insurance_terms', 'term-1'],
+      ['update', 'insurance_terms', 'term-1'],
     ]);
   });
 });
@@ -490,10 +490,13 @@ describe('the carried-over rows stay gone after a save to another term', () => {
     });
     expect(saved.status).toBe(200);
 
+    const asSaved = { legacy: [null, null], fromBefore: [], codes: ['collision'] };
+
     const edit = await ctx.authed('PUT', `/api/v1/insurance/${policy.id}/terms/${second}`, {
       policyNumber: 'HM-2',
     });
     expect(edit.status).toBe(200);
+    expect(await firstTermRows(policy.id, first)).toEqual(asSaved);
     const third = await ctx.authed('POST', `/api/v1/insurance/${policy.id}/terms`, {
       startDate: '2026-01-01T00:00:00.000Z',
       endDate: '2027-01-01T00:00:00.000Z',
@@ -501,12 +504,7 @@ describe('the carried-over rows stay gone after a save to another term', () => {
       vehicleCoverage: { vehicleIds: [camry] },
     });
     expect(third.status).toBe(201);
-
-    expect(await firstTermRows(policy.id, first)).toEqual({
-      legacy: [null, null],
-      fromBefore: [],
-      codes: ['collision'],
-    });
+    expect(await firstTermRows(policy.id, first)).toEqual(asSaved);
   });
 
   test('a resync from a snapshot taken before the save does not bring them back', async () => {
@@ -526,5 +524,237 @@ describe('the carried-over rows stay gone after a save to another term', () => {
       fromBefore: [],
       codes: ['collision'],
     });
+  });
+});
+
+const detailsPath = (policy: Policy) => `/api/v1/insurance/${policy.id}/details`;
+
+const listed = (term: Term | undefined) => ({
+  coverages: term?.coverages.map((c) => [c.vehicleId, c.code, c.deductible, c.limitPerPerson]),
+  discounts: term?.discounts.map((d) => [d.label, d.amount]),
+});
+
+describe('a list that is sent replaces, an omitted one stays, an empty one clears', () => {
+  test('on a term with coverages and discounts already saved', async () => {
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    const put = async (body: unknown) => {
+      expect((await ctx.authed('PUT', termPath(policy), body)).status).toBe(200);
+      return listed((await readPolicy(policy.id)).terms[0]);
+    };
+    await put({
+      coverages: [{ vehicleId: camry, code: 'collision', deductible: 500 }],
+      discounts: [{ label: 'Multi-car', amount: 40 }],
+    });
+
+    expect(
+      await put({ coverages: [{ vehicleId: null, code: 'bi', limitPerPerson: 50000 }] })
+    ).toEqual({ coverages: [[null, 'bi', null, 50000]], discounts: [['Multi-car', 40]] });
+    expect(await put({ discounts: [{ label: 'Paperless', amount: 15 }] })).toEqual({
+      coverages: [[null, 'bi', null, 50000]],
+      discounts: [['Paperless', 15]],
+    });
+    expect(await put({ coverages: [] })).toEqual({
+      coverages: [],
+      discounts: [['Paperless', 15]],
+    });
+    expect(await put({ discounts: [] })).toEqual({ coverages: [], discounts: [] });
+  });
+
+  test('on a policy with phone numbers and drivers already saved', async () => {
+    const policy = await seedPolicy([await seedVehicle(ctx)]);
+    const put = async (body: unknown) => {
+      expect((await ctx.authed('PUT', detailsPath(policy), body)).status).toBe(200);
+      const saved = await readPolicy(policy.id);
+      return {
+        phones: [saved.claimsPhone, saved.roadsidePhone, saved.portalUrl],
+        drivers: saved.drivers.map((d) => [d.name, d.position]),
+      };
+    };
+    await put({
+      claimsPhone: '1-800-555-0142',
+      roadsidePhone: '1-800-555-0143',
+      portalUrl: 'https://example.com/policy',
+      drivers: [{ name: 'Sam' }, { name: 'Alex' }],
+    });
+
+    expect(await put({ claimsPhone: '1-800-555-0199' })).toEqual({
+      phones: ['1-800-555-0199', '1-800-555-0143', 'https://example.com/policy'],
+      drivers: [
+        ['Sam', 0],
+        ['Alex', 1],
+      ],
+    });
+    expect(await put({ drivers: [{ name: 'Jo' }] })).toEqual({
+      phones: ['1-800-555-0199', '1-800-555-0143', 'https://example.com/policy'],
+      drivers: [['Jo', 0]],
+    });
+    expect(await put({ drivers: [] })).toEqual({
+      phones: ['1-800-555-0199', '1-800-555-0143', 'https://example.com/policy'],
+      drivers: [],
+    });
+  });
+});
+
+describe('an amount the currency cannot hold refuses the whole save', () => {
+  const saved = {
+    coverages: [{ vehicleId: null, code: 'bi', limitPerPerson: 50000 }],
+    discounts: [{ label: 'Multi-car', amount: 40 }],
+  };
+
+  test('a limit with more decimals than any currency has is a 400, not a rounded save', async () => {
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    expect((await ctx.authed('PUT', termPath(policy), saved)).status).toBe(200);
+    const before = listed((await readPolicy(policy.id)).terms[0]);
+
+    const res = await ctx.authed('PUT', termPath(policy), {
+      coverages: [{ vehicleId: null, code: 'bi', limitPerPerson: 99999999.99999 }],
+      discounts: [{ label: 'Paperless', amount: 10 }],
+    });
+    expect(res.status).toBe(400);
+    expect(listed((await readPolicy(policy.id)).terms[0])).toEqual(before);
+  });
+
+  test('a fractional yen discount is a 400 that leaves both lists as they were', async () => {
+    expect((await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' })).status).toBe(200);
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    expect((await ctx.authed('PUT', termPath(policy), saved)).status).toBe(200);
+    const before = listed((await readPolicy(policy.id)).terms[0]);
+
+    const res = await ctx.authed('PUT', termPath(policy), {
+      coverages: [{ vehicleId: camry, code: 'collision', deductible: 50000 }],
+      discounts: [{ label: 'Multi-car', amount: 40.5 }],
+    });
+    expect(res.status).toBe(400);
+    expect(listed((await readPolicy(policy.id)).terms[0])).toEqual(before);
+  });
+});
+
+describe('a policy whose cars are all archived', () => {
+  test('refuses a phone or driver save, and allows it while one car is still active', async () => {
+    const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
+    const lone = await seedPolicy([camry]);
+    const shared = await seedPolicy([camry, civic]);
+    expect((await ctx.authed('PUT', `/api/v1/vehicles/${camry}/archive`, {})).status).toBe(200);
+    const before = await readPolicy(lone.id);
+    const body = { roadsidePhone: '1-800-555-0100', drivers: [{ name: 'Sam' }] };
+
+    const refused = await ctx.authed('PUT', detailsPath(lone), body);
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain('archived');
+    expect(await readPolicy(lone.id)).toEqual(before);
+
+    expect((await ctx.authed('PUT', detailsPath(shared), body)).status).toBe(200);
+  });
+});
+
+describe('a missing policy and another account’s policy look the same', () => {
+  test('both saves answer 404 with the same body', async () => {
+    const policy = await seedPolicy([await seedVehicle(ctx)]);
+    const stranger = await createInvitee(ctx, 'details-stranger');
+    const missing = { ...policy, id: 'no-such-policy' };
+    const answer = async (path: string, body: unknown) => {
+      const res = await stranger.request('PUT', path, body);
+      return { status: res.status, body: await res.json() };
+    };
+    const termBody = { discounts: [{ label: 'Paperless' }] };
+    const policyBody = { drivers: [{ name: 'Mallory' }] };
+
+    const foreignTerm = await answer(termPath(policy), termBody);
+    expect(foreignTerm.status).toBe(404);
+    expect(foreignTerm).toEqual(await answer(termPath(missing), termBody));
+    const foreignPolicy = await answer(detailsPath(policy), policyBody);
+    expect(foreignPolicy.status).toBe(404);
+    expect(foreignPolicy).toEqual(await answer(detailsPath(missing), policyBody));
+    expect(await readPolicy(policy.id)).toMatchObject({ drivers: [] });
+  });
+});
+
+describe('the saved policy in the response is the one now stored', () => {
+  test('a phone save loaded before a driver save returns those drivers', async () => {
+    const policy = await seedPolicy([await seedVehicle(ctx)]);
+    const stale = (await ownerLoad(policy.id)).policy;
+    const drivers = await ctx.authed('PUT', detailsPath(policy), { drivers: [{ name: 'Ann' }] });
+    expect(drivers.status).toBe(200);
+
+    const saved = await replacePolicyDetails(stale, { roadsidePhone: '1-800-555-0100' });
+    expect(saved.drivers.map((d) => d.name)).toEqual(['Ann']);
+    expect(saved.roadsidePhone).toBe('1-800-555-0100');
+    expect((await readPolicy(policy.id)).drivers.map((d) => d.name)).toEqual(['Ann']);
+  });
+
+  test('a coverage save loaded before a discount save returns those discounts', async () => {
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    const stale = await ownerLoad(policy.id);
+    const discounts = await ctx.authed('PUT', termPath(policy), {
+      discounts: [{ label: 'Paperless', amount: 15 }],
+    });
+    expect(discounts.status).toBe(200);
+
+    const saved = await replaceTermDetails(stale, {
+      coverages: [{ vehicleId: camry, code: 'collision', deductible: 50000 }],
+    });
+    const term = saved.terms[0];
+    expect(term?.discounts.map((d) => [d.label, d.amount])).toEqual([['Paperless', 1500]]);
+    expect(term?.coverages.map((c) => [c.code, c.deductible])).toEqual([['collision', 5000]]);
+  });
+});
+
+describe('the cars on a term changed after the load', () => {
+  test('a car added since then refuses the save with a conflict and writes nothing', async () => {
+    const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
+    const policy = await seedPolicy([camry]);
+    const loaded = await ownerLoad(policy.id);
+    const added = await ctx.authed(
+      'PUT',
+      `/api/v1/insurance/${policy.id}/terms/${policy.terms[0]?.id}`,
+      { vehicleCoverage: { vehicleIds: [camry, civic] } }
+    );
+    expect(added.status).toBe(200);
+    expect((await ctx.authed('PUT', `/api/v1/vehicles/${civic}/archive`, {})).status).toBe(200);
+    const before = await readPolicy(policy.id);
+
+    const save = replaceTermDetails(loaded, {
+      coverages: [{ vehicleId: null, code: 'bi', limitPerPerson: 50000 }],
+    });
+    await expect(save).rejects.toBeInstanceOf(ConflictError);
+    await expect(save).rejects.toThrow('cars on this policy changed');
+    expect((await readPolicy(policy.id)).terms).toEqual(before.terms);
+  });
+});
+
+describe('taking a car off a term', () => {
+  test('drops that car’s coverage on the term, and the backup still restores', async () => {
+    const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
+    const policy = await seedPolicy([camry, civic]);
+    const saved = await ctx.authed('PUT', termPath(policy), {
+      coverages: [
+        { vehicleId: null, code: 'bi', limitPerPerson: 50000 },
+        { vehicleId: camry, code: 'collision', deductible: 500 },
+        { vehicleId: civic, code: 'collision', deductible: 1000 },
+      ],
+    });
+    expect(saved.status).toBe(200);
+    const removed = await ctx.authed(
+      'PUT',
+      `/api/v1/insurance/${policy.id}/terms/${policy.terms[0]?.id}`,
+      { vehicleCoverage: { vehicleIds: [camry] } }
+    );
+    expect(removed.status).toBe(200);
+    const kept = [
+      [null, 'bi', null, 50000],
+      [camry, 'collision', 500, null],
+    ];
+    expect(listed((await readPolicy(policy.id)).terms[0]).coverages).toEqual(kept);
+
+    const { backupService } = await import('../../sync/backup');
+    const { restoreService } = await import('../../sync/restore');
+    const zip = await backupService.exportAsZip(ctx.user.id);
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    expect(listed((await readPolicy(policy.id)).terms[0]).coverages).toEqual(kept);
   });
 });

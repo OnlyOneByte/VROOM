@@ -1,11 +1,12 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, notInArray, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
+  insuranceCoverages,
   insurancePolicies,
   insuranceTerms,
   insuranceTermVehicleSelectionOrder,
@@ -575,6 +576,15 @@ export class InsurancePolicyRepository {
 
         if (vehicleCoverage) {
           await tx.delete(insuranceTermVehicles).where(eq(insuranceTermVehicles.termId, termId));
+          await tx
+            .delete(insuranceCoverages)
+            .where(
+              and(
+                eq(insuranceCoverages.termId, termId),
+                isNotNull(insuranceCoverages.vehicleId),
+                notInArray(insuranceCoverages.vehicleId, vehicleCoverage.vehicleIds)
+              )
+            );
           await this.insertJunctionRows(
             tx,
             { termId, ownerId: userId },

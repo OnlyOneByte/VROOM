@@ -66,3 +66,12 @@ export const fromPolicyReaders: ResourceOf = async (c) => {
   const resolver = await loadResolver(c, vehicles);
   return vehicles.find((resource) => resolver.can('vehicle.read', resource).allow) ?? first;
 };
+
+export const fromOwnPolicy: ResourceOf = deferrable(
+  async (c) => {
+    const { policy } = await loadPolicy(c, c.req.param('id') ?? '');
+    if (policy.userId !== c.get('user').id) throw new NotFoundError('Insurance policy');
+    return { kind: 'account', userId: policy.userId };
+  },
+  () => []
+);

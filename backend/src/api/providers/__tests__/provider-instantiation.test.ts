@@ -589,7 +589,7 @@ describe('the auth kind instantiates through the shared path', () => {
   test('a config that fails the schema is refused before create', () => {
     const message = 'sign-in needs an issuer';
     const { create } = withSignIn({
-      config: { schema: z.strictObject({ issuer: z.string({ message }) }), fields: [] },
+      config: { schema: z.strictObject({ issuer: z.string({ error: message }) }), fields: [] },
     });
     expect(() => SIGN_IN_REGISTRY.instantiate(signInRow(TEST_ID))).toThrow(message);
     expect(create).not.toHaveBeenCalled();

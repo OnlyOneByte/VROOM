@@ -13,7 +13,7 @@ export const settlementSchema = z
     note: z.string().trim().max(200).optional(),
   })
   .refine((s) => s.fromDriverId !== s.toDriverId, {
-    message: "A driver can't pay themselves",
+    error: "A driver can't pay themselves",
     path: ['toDriverId'],
   });
 

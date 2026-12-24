@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { seedGarage } from '../../../db/seed';
+import { seedGarage } from '../../../scripts/seed';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { buildFeedEvents } from '../feed-events';
 

@@ -4,9 +4,7 @@ import { addGuestDriver, ownDriverId, setCarShare } from '../api/drivers/reposit
 import { nextUpdatedAtFor } from '../api/expenses/updated-at';
 import { createTermExpenses } from '../api/insurance/hooks';
 import { appContext } from '../app-context';
-import { assignServerRole } from '../permissions/grants';
-import { logger } from '../utils/logger';
-import { dollarsToCents } from '../utils/money';
+import { bootDatabase, checkDatabaseHealth } from '../boot';
 import {
   expenses,
   insuranceClaims,
@@ -24,7 +22,10 @@ import {
   type VehicleFinancing,
   vehicleFinancing,
   vehicles,
-} from './schema.js';
+} from '../db/schema';
+import { assignServerRole } from '../permissions/grants';
+import { logger } from '../utils/logger';
+import { dollarsToCents } from '../utils/money';
 
 function seedDb() {
   return appContext().asyncDb;
@@ -412,4 +413,36 @@ async function seedGarageRows(userId: string) {
     logger.error('Error seeding database', { error });
     throw error;
   }
+}
+
+async function initializeDatabase() {
+  try {
+    console.log('🚀 Initializing VROOM database...');
+
+    await bootDatabase();
+
+    const isHealthy = await checkDatabaseHealth();
+    if (!isHealthy) {
+      throw new Error('Database health check failed after migration');
+    }
+
+    console.log('✅ Database initialized successfully');
+
+    const shouldSeed = process.argv.includes('--seed');
+
+    if (shouldSeed) {
+      console.log('🌱 Seeding database with sample data...');
+      await seedDatabase();
+      console.log('✅ Database seeded successfully');
+    } else {
+      console.log('💡 To seed with sample data, run: bun run db:seed');
+    }
+  } catch (error) {
+    console.error('❌ Database initialization failed:', error);
+    process.exit(1);
+  }
+}
+
+if (import.meta.main) {
+  await initializeDatabase();
 }
