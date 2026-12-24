@@ -17,6 +17,7 @@
     "GET /api/v1/vehicles": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/vehicles/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/vehicles/:id/people": { "sqlite": 3, "postgres": 3, "detached": 0 },
+    "PUT /api/v1/vehicles/:id": { "sqlite": 7, "postgres": 7, "detached": 3 },
     "GET /api/v1/expenses": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/expenses/summary": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/expenses/count": { "sqlite": 2, "postgres": 2, "detached": 0 },
@@ -102,6 +103,28 @@
     "GET /api/v1/vehicles/:vehicleId/drivers/rules": { "sqlite": 5, "postgres": 5, "detached": 0 },
     "GET /api/v1/vehicles/:vehicleId/drivers/balances": { "sqlite": 13, "postgres": 13, "detached": 0 },
     "GET /api/v1/vehicles/:vehicleId/drivers/backfill": { "sqlite": 3, "postgres": 3, "detached": 0 },
+    "POST /api/v1/vehicles/:vehicleId/drivers": { "sqlite": 5, "postgres": 5, "detached": 4 },
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview": {
+      "sqlite": 8,
+      "postgres": 8,
+      "detached": 4
+    },
+    "PUT /api/v1/vehicles/:vehicleId/drivers/rules": { "sqlite": 4, "postgres": 4, "detached": 4 },
+    "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId": {
+      "sqlite": 5,
+      "postgres": 5,
+      "detached": 4
+    },
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill": {
+      "sqlite": 12,
+      "postgres": 12,
+      "detached": 4
+    },
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/:batchId/undo": {
+      "sqlite": 7,
+      "postgres": 7,
+      "detached": 4
+    },
     "GET /api/v1/financing/:financingId/payments": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/financing/vehicles/:vehicleId/financing": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "PUT /api/v1/financing/:financingId/payoff": { "sqlite": 12, "postgres": 12, "detached": 3 },
@@ -121,7 +144,7 @@
     "PUT /api/v1/shares/notifications/read": { "sqlite": 3, "postgres": 3, "detached": 4 },
     "PUT /api/v1/shares/notifications/:id/read": { "sqlite": 3, "postgres": 3, "detached": 4 },
     "GET /api/v1/calendar/feed": { "sqlite": 3, "postgres": 3, "detached": 0 },
-    "GET /api/v1/calendar/feed/:file": { "sqlite": 11, "postgres": 11, "detached": 0 },
+    "GET /api/v1/calendar/feed/:file": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "POST /api/v1/insurance": { "sqlite": 21, "postgres": 21, "detached": 4 },
     "POST /api/v1/insurance/:id/terms": { "sqlite": 28, "postgres": 28, "detached": 4 },
     "POST /api/v1/reminders/:id/mark-serviced": { "sqlite": 9, "postgres": 9, "detached": 4 },
