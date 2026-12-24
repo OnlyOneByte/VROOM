@@ -8,6 +8,7 @@ import {
   DRIVER_OWNERSHIP_CATEGORIES,
   DRIVER_RUNNING_CATEGORIES,
   driverStats,
+  sameDateInCreatedIdOrder,
 } from './stats';
 
 export const GROUP_CATEGORIES = {
@@ -188,7 +189,9 @@ export function computeBalances(
   let total = 0;
   for (const group of Object.keys(GROUP_CATEGORIES) as Group[]) {
     const categories: readonly string[] = GROUP_CATEGORIES[group];
-    const inGroup = data.costs.filter((r) => categories.includes(r.category));
+    const inGroup = sameDateInCreatedIdOrder(
+      data.costs.filter((r) => categories.includes(r.category))
+    );
     const paidBy = new Map<string | null, number>();
     for (const r of inGroup) paidBy.set(r.payer, (paidBy.get(r.payer) ?? 0) + r.cents);
     const groupTotal = inGroup.reduce((sum, r) => sum + r.cents, 0);

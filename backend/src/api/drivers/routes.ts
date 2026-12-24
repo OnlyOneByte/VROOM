@@ -39,6 +39,7 @@ import {
 } from './split';
 import {
   type CarShareData,
+  type CarShareSettings,
   driverStats,
   loadCarShareData,
   loadCarShareDataInSeparateReads,
@@ -99,24 +100,16 @@ async function carShareData(
   const car = requireEnabled(data.car);
   const known = snapshotScale(c, car.userId, vehicleId);
   if (known === null || known === data.scale) return data;
-  return carShareDataInSeparateReads(vehicleId, period, split);
+  return loadCarShareDataInSeparateReads(appContext().asyncDb, vehicleId, period, split, {
+    car: () => enabledCar(vehicleId),
+    scale: (ownerId) => repos().preferences.moneyScale(ownerId),
+  });
 }
 
-async function carShareDataInSeparateReads(
-  vehicleId: string,
-  period: Period,
-  split: SplitScope | null
-): Promise<CarShareData> {
+async function enabledCar(vehicleId: string): Promise<CarShareSettings> {
   const car = requireEnabled(await repos().vehicles.findById(vehicleId));
-  const data = await loadCarShareDataInSeparateReads(
-    appContext().asyncDb,
-    vehicleId,
-    period,
-    split
-  );
-  const scale = await repos().preferences.moneyScale(car.userId);
   const { userId, carShareEnabled, carShareRules } = car;
-  return { ...data, car: { userId, carShareEnabled, carShareRules }, scale };
+  return { userId, carShareEnabled, carShareRules };
 }
 
 function ownDriverIn(c: Context, data: CarShareData): string | null {

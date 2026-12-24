@@ -26,6 +26,7 @@ import {
 import { overrideOn, shareCar } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
+import { PreferencesRepository } from '../../settings/repository';
 import * as statsModule from '../stats';
 import { DEV_REFERENCE_SHA, devDriverRoutes } from './reference/dev-routes';
 
@@ -425,6 +426,17 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     }
   });
 
+  test('running costs on distinct dates keep dev order when one shares its date with an ownership cost', async () => {
+    await saveCosts([
+      ['rp-mix-a', 'maintenance', '2024-03-05', D.editor, 400, 5],
+      ['rp-mix-b', 'maintenance', '2024-03-06', D.guest, 300, 3],
+      ['rp-mix-c', 'regulatory', '2024-03-05', D.coOwner, 200, 1],
+    ]);
+    await setRules(RULES[3]);
+    const balances = [`${BASE}/balances?${PERIOD}`, `${BASE}/balances?${PERIOD}&estimates=false`];
+    expect(await compareAll(balances)).toBeGreaterThan(0);
+  });
+
   type BalanceDrivers = DataEnvelope<{ drivers: { driverId: string; paid: number }[] }>;
 
   test('payers whose costs share a date come back in (created_at, id) order, the only change from dev', async () => {
@@ -706,6 +718,58 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     }
     return compared;
   }
+
+  async function setCurrency(currency: string) {
+    const res = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: currency });
+    expect(res.status).toBe(200);
+  }
+
+  function atFirstScaleRead(change: () => Promise<void>) {
+    const original = PreferencesRepository.prototype.moneyScale;
+    let fired = false;
+    return spyOn(PreferencesRepository.prototype, 'moneyScale').mockImplementation(async function (
+      this: PreferencesRepository,
+      userId: string
+    ) {
+      if (!fired) {
+        fired = true;
+        await change();
+      }
+      return original.call(this, userId);
+    });
+  }
+
+  async function switchedAtScaleRead(app: Hono, path: string) {
+    await setCurrency('JPY');
+    await saveCosts([['rp-scale-run', 'maintenance', '2024-03-05', D.editor, 40, 0]]);
+    const hook = atFirstScaleRead(() => setCurrency('USD'));
+    try {
+      return await answer(app, path, ctx.cookie);
+    } finally {
+      hook.mockRestore();
+    }
+  }
+
+  test("a currency change landing at dev's scale read is answered as dev: stats read the scale before costs, balances after", async () => {
+    await setRules(RULES[3]);
+    const answers: Record<string, unknown> = {};
+    for (const path of [`${BASE}/stats?${PERIOD}`, `${BASE}/balances?${PERIOD}`]) {
+      const stale = staleCurrency('USD');
+      let mine: { status: number; body: string };
+      try {
+        const run = await callsWhile(() => switchedAtScaleRead(ctx.app, path));
+        expect({ path, calls: run.calls }).toEqual({ path, calls: ONE_AGGREGATE_THEN_DEV_READS });
+        mine = run.result;
+      } finally {
+        stale.mockRestore();
+      }
+      const dev = await switchedAtScaleRead(referenceApp, path);
+      expect({ path, ...mine }).toEqual({ path, ...dev });
+      answers[path] = JSON.parse(mine.body);
+    }
+    expect(answers[`${BASE}/stats?${PERIOD}`]).toMatchObject({ data: { runningCosts: 40 } });
+    expect(answers[`${BASE}/balances?${PERIOD}`]).toMatchObject({ data: { total: 0.4 } });
+  });
 
   const MISMATCH_CASES = [
     [async () => {}, RULES[1]],

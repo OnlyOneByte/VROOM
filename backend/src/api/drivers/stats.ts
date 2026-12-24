@@ -35,6 +35,9 @@ export interface SplitCost {
   category: string;
   cents: number;
   payer: string | null;
+  date: number;
+  createdAt: number;
+  id: string;
 }
 
 export interface SplitScope {
@@ -202,26 +205,23 @@ function spendingOf(rows: Tuple[]): Spending[] {
     .filter((e) => RUNNING_CATEGORIES.has(e.category));
 }
 
-interface DatedCost {
-  cost: SplitCost;
-  date: number;
-  createdAt: number;
-  id: string;
-}
-
-const byCreatedThenId = (a: DatedCost, b: DatedCost) =>
+const byCreatedThenId = (a: SplitCost, b: SplitCost) =>
   (a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? -1 : 1) ||
   (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-function sameDateCostsInCreatedIdOrder(rows: readonly DatedCost[]): SplitCost[] {
-  const sameDate = new Map<number, DatedCost[]>();
-  for (const row of rows) sameDate.set(row.date, [...(sameDate.get(row.date) ?? []), row]);
+export function sameDateInCreatedIdOrder(rows: readonly SplitCost[]): SplitCost[] {
+  const sameDate = new Map<number, SplitCost[]>();
+  for (const row of rows) {
+    const group = sameDate.get(row.date);
+    if (group) group.push(row);
+    else sameDate.set(row.date, [row]);
+  }
   for (const group of sameDate.values()) group.sort(byCreatedThenId);
   const taken = new Map<number, number>();
   return rows.map((row) => {
     const place = taken.get(row.date) ?? 0;
     taken.set(row.date, place + 1);
-    return (sameDate.get(row.date)?.[place] ?? row).cost;
+    return sameDate.get(row.date)?.[place] ?? row;
   });
 }
 
@@ -229,14 +229,14 @@ const createdMs = (raw: unknown) =>
   raw === null || raw === undefined ? Number.NEGATIVE_INFINITY : msOf(expenses.createdAt, raw);
 
 function costsOf(rows: Tuple[]): SplitCost[] {
-  return sameDateCostsInCreatedIdOrder(
-    rows.map(([category, cents, payer, date, createdAt, id]) => ({
-      cost: { category: String(category), cents: num(cents), payer: idOf(payer) },
-      date: msOf(expenses.date, date),
-      createdAt: createdMs(createdAt),
-      id: String(id),
-    }))
-  );
+  return rows.map(([category, cents, payer, date, createdAt, id]) => ({
+    category: String(category),
+    cents: num(cents),
+    payer: idOf(payer),
+    date: msOf(expenses.date, date),
+    createdAt: createdMs(createdAt),
+    id: String(id),
+  }));
 }
 
 function driversOf(vehicleId: string, records: DriverRecord[]): DriverView[] {
@@ -358,28 +358,60 @@ async function entriesReadAlone(db: AppDb, vehicleId: string, period: Period) {
   return { points, spans, spending };
 }
 
-export async function loadCarShareDataInSeparateReads(
+export interface DevReadSteps {
+  car: () => Promise<CarShareSettings>;
+  scale: (ownerId: string) => Promise<number>;
+}
+
+async function statsReadAsDev(
   db: AppDb,
   vehicleId: string,
   period: Period,
-  split: SplitScope | null = null
-): Promise<Omit<CarShareData, 'car' | 'scale'>> {
+  steps: DevReadSteps
+): Promise<CarShareData> {
+  const car = await steps.car();
+  const scale = await steps.scale(car.userId);
   const entries = await entriesReadAlone(db, vehicleId, period);
   const drivers = await listDrivers(db, vehicleId);
-  const costs = split ? await splitCostsReadAlone(db, vehicleId, period, split) : [];
+  return { car, period, ...entries, drivers, costs: [], scale };
+}
+
+async function balancesReadAsDev(
+  db: AppDb,
+  vehicleId: string,
+  period: Period,
+  split: SplitScope,
+  steps: DevReadSteps
+): Promise<CarShareData> {
+  const car = await steps.car();
+  const entries = await entriesReadAlone(db, vehicleId, period);
+  const drivers = await listDrivers(db, vehicleId);
+  const costs = await splitCostsReadAlone(db, vehicleId, period, split);
+  const scale = await steps.scale(car.userId);
   return {
+    car,
     period,
     ...entries,
     drivers,
-    costs: sameDateCostsInCreatedIdOrder(
-      costs.map(({ date, createdAt, id, ...cost }) => ({
-        cost,
-        date: date.getTime(),
-        createdAt: createdAt === null ? Number.NEGATIVE_INFINITY : createdAt.getTime(),
-        id,
-      }))
-    ),
+    costs: costs.map((cost) => ({
+      ...cost,
+      date: cost.date.getTime(),
+      createdAt: cost.createdAt === null ? Number.NEGATIVE_INFINITY : cost.createdAt.getTime(),
+    })),
+    scale,
   };
+}
+
+export function loadCarShareDataInSeparateReads(
+  db: AppDb,
+  vehicleId: string,
+  period: Period,
+  split: SplitScope | null,
+  steps: DevReadSteps
+): Promise<CarShareData> {
+  return split
+    ? balancesReadAsDev(db, vehicleId, period, split, steps)
+    : statsReadAsDev(db, vehicleId, period, steps);
 }
 
 export interface StatsOptions {
