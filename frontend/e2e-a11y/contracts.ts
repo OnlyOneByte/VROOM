@@ -6,7 +6,9 @@ import type {
 	ApiPageEnvelope,
 	AuthMeResponse,
 	BackendExpenseResponse,
+	BackupConfig,
 	InsurancePolicy,
+	StorageConfig,
 	UnitPreferences,
 	User,
 	UserSettingsResponse,
@@ -68,7 +70,20 @@ export const contractOf =
 		fields ? { required: keys, fields } : { required: keys };
 
 const LIST = {} as const satisfies ListContract;
+const ANY_OBJECT = { required: [] } as const satisfies ObjectContract;
 const NULLABLE_OBJECT = { required: [], nullable: true } as const satisfies ObjectContract;
+
+const orNull = <C extends Omit<ObjectContract, 'nullable'>>(contract: C) => ({
+	...contract,
+	nullable: true as const
+});
+
+const STORAGE_CONFIG = contractOf<StorageConfig>()(['defaults', 'providerCategories'], {
+	defaults: ANY_OBJECT,
+	providerCategories: ANY_OBJECT
+});
+
+const BACKUP_CONFIG = contractOf<BackupConfig>()(['providers'], { providers: ANY_OBJECT });
 
 const USER = contractOf<User>()(['id', 'email', 'displayName', 'createdAt', 'updatedAt']);
 
@@ -145,8 +160,8 @@ const SETTINGS = contractOf<UserSettingsResponse>()(
 	],
 	{
 		unitPreferences: contractOf<UnitPreferences>()(['distanceUnit', 'volumeUnit', 'chargeUnit']),
-		storageConfig: NULLABLE_OBJECT,
-		backupConfig: NULLABLE_OBJECT,
+		storageConfig: orNull(STORAGE_CONFIG),
+		backupConfig: orNull(BACKUP_CONFIG),
 		providerDefaults: NULLABLE_OBJECT,
 		checkinSettings: contractOf<CheckinSettings>()(['intervalMin', 'distanceM', 'wakeLock'])
 	}

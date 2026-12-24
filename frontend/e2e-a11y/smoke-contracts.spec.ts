@@ -167,6 +167,46 @@ test.describe('The parity check names every required key a response leaves out',
 		).toEqual(['/settings.data.backupConfig: expected an object']);
 	});
 
+	test('a required object inside a settings config that is sent is checked', () => {
+		const { defaults: _defaults, ...storageWithoutDefaults } = SETTINGS.storageConfig ?? {};
+		expect([
+			...missingKeys(
+				'/settings',
+				CONTRACTS.settings,
+				dataEnvelope({ ...SETTINGS, backupConfig: { providers: null } })
+			),
+			...missingKeys(
+				'/settings',
+				CONTRACTS.settings,
+				dataEnvelope({ ...SETTINGS, backupConfig: {} })
+			),
+			...missingKeys(
+				'/settings',
+				CONTRACTS.settings,
+				dataEnvelope({ ...SETTINGS, storageConfig: storageWithoutDefaults })
+			),
+			...missingKeys(
+				'/settings',
+				CONTRACTS.settings,
+				dataEnvelope({
+					...SETTINGS,
+					storageConfig: { ...SETTINGS.storageConfig, providerCategories: null }
+				})
+			),
+			...missingKeys(
+				'/settings',
+				CONTRACTS.settings,
+				dataEnvelope({ ...SETTINGS, backupConfig: { providers: [] } })
+			)
+		]).toEqual([
+			'/settings.data.backupConfig.providers: null where an object belongs',
+			'/settings.data.backupConfig.providers: missing',
+			'/settings.data.storageConfig.defaults: missing',
+			'/settings.data.storageConfig.providerCategories: null where an object belongs',
+			'/settings.data.backupConfig.providers: expected an object'
+		]);
+	});
+
 	test('null for a nested value the contract does not require is accepted', () => {
 		const optionalPartner: Contract = {
 			required: ['id'],
