@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { ON_POSTGRES, SETUP_TIMEOUT_MS } from '../../../test-helpers/http-client';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
@@ -14,6 +14,7 @@ afterEach(() => {
   restore = undefined;
   h?.ctx.close();
   h = undefined;
+  setSystemTime();
 });
 
 async function storedFiles(harness: Harness, entityType?: string): Promise<string[]> {

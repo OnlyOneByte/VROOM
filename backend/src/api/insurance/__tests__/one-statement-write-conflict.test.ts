@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import { rawAll } from '../../../db/dialect';
 import { ON_POSTGRES, SETUP_TIMEOUT_MS } from '../../../test-helpers/http-client';
@@ -13,6 +13,7 @@ let h: Harness | undefined;
 afterEach(() => {
   h?.ctx.close();
   h = undefined;
+  setSystemTime();
 });
 
 async function seeded(): Promise<Harness> {

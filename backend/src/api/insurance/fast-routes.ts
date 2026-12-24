@@ -178,20 +178,31 @@ export async function deleteClaimFast(
   return done ? c.json({ success: true, message: 'Claim deleted successfully' }) : null;
 }
 
-type ClaimRefs = { vehicleId: string | null; termId: string | null };
+export type ClaimRefs = { vehicleId?: string | null; termId?: string | null };
 
-function refsCovered(refs: ClaimRefs, policy: FullPolicy): boolean {
-  if (refs.termId && !policy.terms.some((t) => t.id === refs.termId)) return false;
-  if (!refs.vehicleId) return true;
-  return policy.termVehicleCoverage.some(
-    (tc) => tc.vehicleId === refs.vehicleId && (!refs.termId || tc.termId === refs.termId)
-  );
+export interface ClaimRefPolicy {
+  terms: { id: string }[];
+  termVehicleCoverage: { termId: string; vehicleId: string }[];
 }
 
-function mergedRefs(
+export function claimRefsProblem(refs: ClaimRefs, policy: ClaimRefPolicy): string | null {
+  if (refs.termId && !policy.terms.some((t) => t.id === refs.termId)) {
+    return 'That term is not on this policy';
+  }
+  if (!refs.vehicleId) return null;
+  const covers = policy.termVehicleCoverage.some(
+    (tc) => tc.vehicleId === refs.vehicleId && (!refs.termId || tc.termId === refs.termId)
+  );
+  if (covers) return null;
+  return refs.termId
+    ? 'That term does not cover this vehicle'
+    : 'This policy does not cover this vehicle';
+}
+
+export function mergedRefs(
   existing: InsuranceClaim,
   updates: z.infer<typeof updateClaimSchema>
-): { refs: ClaimRefs; changed: boolean } {
+): { refs: Required<ClaimRefs>; changed: boolean } {
   const carChanged =
     updates.vehicleId !== undefined && (updates.vehicleId ?? null) !== existing.vehicleId;
   const termChanged = updates.termId !== undefined && (updates.termId ?? null) !== existing.termId;
@@ -213,7 +224,7 @@ export async function updateClaimFast(
   const existing = loaded?.claims?.find((claim) => claim.id === target.claimId);
   if (!loaded || !existing) return null;
   const { refs, changed } = mergedRefs(existing, updates);
-  if (changed && !refsCovered(refs, loaded.policy)) return null;
+  if (changed && claimRefsProblem(refs, loaded.policy) !== null) return null;
   const claim = await updateClaimInOneStatement({
     loaded,
     existing,

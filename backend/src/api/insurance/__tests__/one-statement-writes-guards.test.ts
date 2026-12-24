@@ -351,3 +351,43 @@ describe('a policy delete whose premium delete fails', () => {
     SETUP_TIMEOUT_MS
   );
 });
+
+const withUnassignedClaim: Step = async (h) => {
+  await withPolicy(h);
+  await fileClaim(h, { claimDate: '2024-03-01', claimType: 'collision' });
+};
+
+const handOverB: Step = async (h) => {
+  const [owner] = (await h.ctx.sql.all('SELECT user_id FROM vehicles WHERE id = ?', [
+    STRANGER_CAR,
+  ])) as { user_id: string }[];
+  await h.ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [owner?.user_id, B]);
+  await h.ctx.sql.run('DELETE FROM insurance_term_vehicles WHERE vehicle_id = ?', [B]);
+  await h.ctx.sql.run('UPDATE insurance_claims SET vehicle_id = NULL WHERE vehicle_id = ?', [B]);
+};
+
+const claimMovedToB: Send = (h) =>
+  h.request('PUT', `/api/v1/insurance/${h.policyId}/claims/${h.claimIds[0]}`, { vehicleId: B });
+
+describe('a car handed over after a claim edit is checked', () => {
+  for (const fast of [true, false]) {
+    test(
+      `never stores the handed-over car on the claim (${fast ? 'one statement' : 'transaction path'})`,
+      async () => {
+        const outcome = await outcomeOf(
+          withUnassignedClaim,
+          claimMovedToB,
+          fast,
+          handOverB,
+          undefined,
+          true
+        );
+        expect(outcome.status, JSON.stringify(outcome.body)).toBe(404);
+        expect(outcome.tables.claims).toEqual([
+          expect.objectContaining({ id: outcome.seeded.claimIds[0], vehicle_id: null }),
+        ]);
+      },
+      SETUP_TIMEOUT_MS
+    );
+  }
+});

@@ -581,6 +581,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       TEST_TIMEOUT_MS
     );
 
+    async function removePremiums(termIds: readonly string[]) {
+      await watcher.unsafe(
+        "delete from expenses where source_type = 'insurance_term' and source_id in ($1, $2)",
+        [...termIds]
+      );
+    }
+
     async function policyWithClaimOnFirstTerm() {
       const { policyId, termId } = await newPolicy();
       const renewed = await send(
@@ -600,14 +607,14 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       });
       expect(filed.status).toBe(201);
       const claimId = ((await filed.json()) as { data: { id: string } }).data.id;
-      return { policyId, nextTermId, claimId };
+      return { policyId, termIds: [termId, nextTermId], nextTermId, claimId };
     }
 
     for (const [path, fallsBack] of PATHS) {
       test(
         `a claim moved to another term waits for a held policy delete instead of deadlocking (${path})`,
         async () => {
-          const { policyId, nextTermId, claimId } = await policyWithClaimOnFirstTerm();
+          const { policyId, termIds, nextTermId, claimId } = await policyWithClaimOnFirstTerm();
           const fallbacks = fallsBack
             ? spyOn(fastWrites, 'updateClaimInOneStatement').mockResolvedValueOnce(null)
             : null;
@@ -636,6 +643,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           } finally {
             await holder.unsafe('rollback').catch(() => undefined);
             fallbacks?.mockRestore();
+            await removePremiums(termIds);
           }
         },
         TEST_TIMEOUT_MS

@@ -14,6 +14,7 @@ import {
   userPreferences,
   userProviders,
 } from '../../db/schema';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import type { TermCoverageRow } from './policy-types';
 
 export type InsuranceCoverage = typeof insuranceCoverages.$inferSelect;
@@ -165,7 +166,9 @@ export function policiesStatement(
 }
 
 export function policyFingerprint(policyId: string): SQL {
-  return sql`(select md5(string_agg(snap::text, '|' order by snap::text)) from (${policiesStatement({ policyId })}) as snap)`;
+  const owner = sql`select ${insurancePolicies.userId} from ${insurancePolicies} where ${insurancePolicies.id} = ${policyId}`;
+  const currency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} in (${owner})), ${DEFAULT_CURRENCY})`;
+  return sql`(select md5(string_agg(snap::text, '|' order by snap::text) || '|' || ${currency}) from (${policiesStatement({ policyId })}) as snap where snap.k <> 'cur')`;
 }
 
 const byNumber = (a: unknown, b: unknown) =>

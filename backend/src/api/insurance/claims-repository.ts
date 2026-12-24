@@ -1,10 +1,13 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { aliasedColumns, decodeAliased, insertSelect } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
+import { writeUnderLocks } from '../../db/row-locks';
 import type { InsuranceClaim } from '../../db/schema';
-import { insuranceClaims, insurancePolicies } from '../../db/schema';
+import { insuranceClaims, insurancePolicies, users } from '../../db/schema';
 import { DatabaseError, NotFoundError } from '../../errors';
 import { logger } from '../../utils/logger';
-import { insertIfCurrency } from '../settings/repository';
+import { ownerCurrencyIs } from '../settings/repository';
+import { ownPolicy, policyWriteLocks, usableCar } from './write-statement';
 
 interface CreateClaimInput {
   claimDate: Date;
@@ -133,14 +136,25 @@ export class InsuranceClaimRepository {
     ownerId: string,
     currency: string
   ): Promise<InsuranceClaim | null> {
+    const car = data.vehicleId ?? null;
+    const guard = and(
+      eq(users.id, ownerId),
+      sql`exists (${ownPolicy(policyId, ownerId)})`,
+      ownerCurrencyIs(ownerId, currency),
+      car ? usableCar(car, ownerId) : undefined
+    );
+    const insert = insertSelect(
+      insuranceClaims,
+      claimValues(policyId, data),
+      sql`from ${users} where ${guard}`
+    );
     try {
-      return await insertIfCurrency<InsuranceClaim>(
+      const [row] = await writeUnderLocks<Record<string, unknown>>(
         this.db,
-        insuranceClaims,
-        claimValues(policyId, data),
-        ownerId,
-        currency
+        policyWriteLocks(ownerId, policyId, car ? [car] : []),
+        sql`${insert} returning ${aliasedColumns(insuranceClaims, 'c')}`
       );
+      return row ? decodeAliased<InsuranceClaim>(insuranceClaims, row, 'c') : null;
     } catch (error) {
       logger.error('Error creating insurance claim', { policyId, error });
       throw new DatabaseError('Failed to create insurance claim', error);

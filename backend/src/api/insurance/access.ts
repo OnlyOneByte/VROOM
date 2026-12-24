@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
-import { repos } from '../../app-context';
+import { appContext } from '../../app-context';
 import { dbCapabilities } from '../../db/dialect/active';
-import type { InsuranceClaim } from '../../db/schema';
+import { type InsuranceClaim, userPreferences } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { preferencesAtCheck } from '../../middleware/auth';
 import { bodyCarIds, deferrable, type ResourceOf } from '../../permissions/authorize';
@@ -57,8 +57,16 @@ export async function policyDocumentResources(
 const writesInOneStatement = (c: Context) =>
   c.req.method !== 'GET' && insuranceOneStatement.applies();
 
+const ensuresPreferences = (c: Context): PolicyReadOptions =>
+  c.req.method !== 'GET' && dbCapabilities().rowLocks
+    ? { ensurePreferencesOf: c.get('user').id }
+    : {};
+
 const ownerOf = async (c: Context, options: PolicyReadOptions): Promise<Resource> => {
-  const { policy } = await loadPolicy(c, c.req.param('id') ?? '', options);
+  const { policy } = await loadPolicy(c, c.req.param('id') ?? '', {
+    ...options,
+    ...ensuresPreferences(c),
+  });
   return { kind: 'account', userId: policy.userId };
 };
 
@@ -89,19 +97,12 @@ export function loadedPolicyAtCheck(c: Context, policyId: string): Promise<Loade
   return loadPolicy(c, policyId);
 }
 
-async function preferencesRowKnown(c: Context, userId: string, policyId?: string) {
-  const preferences = preferencesAtCheck(c);
-  if (preferences !== undefined) return preferences !== null;
-  if (!policyId) return false;
-  const { items } = await loadPolicy(c, policyId);
-  return items.some((item) => item.kind === 'cur' && item.row.userId === userId);
-}
-
-export async function withOwnPreferencesRow(c: Context, policyId?: string): Promise<void> {
-  if (!dbCapabilities().rowLocks) return;
-  const userId = c.get('user').id;
-  if (await preferencesRowKnown(c, userId, policyId)) return;
-  await repos().preferences.getOrCreate(userId);
+export async function withOwnPreferencesRow(c: Context): Promise<void> {
+  if (!dbCapabilities().rowLocks || preferencesAtCheck(c)) return;
+  await appContext()
+    .asyncDb.insert(userPreferences)
+    .values({ userId: c.get('user').id })
+    .onConflictDoNothing();
 }
 
 const readersOf = async (c: Context, options: PolicyReadOptions): Promise<Resource> => {

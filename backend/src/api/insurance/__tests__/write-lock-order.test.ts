@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, type Mock, setSystemTime, spyOn, test } from 'bun:test';
+import { repos } from '../../../app-context';
 import { activityChecksSettled } from '../../../middleware/activity';
 import { ON_POSTGRES, SETUP_TIMEOUT_MS } from '../../../test-helpers/http-client';
 import { traceRequest } from '../../../test-helpers/query-trace';
@@ -16,6 +17,7 @@ let h: Harness | undefined;
 afterEach(() => {
   h?.ctx.close();
   h = undefined;
+  setSystemTime();
 });
 
 const term = (start: string, end: string, totalCost: number) => ({
@@ -50,66 +52,104 @@ type Send = (harness: Harness) => Promise<Response>;
 const claimPath = (harness: Harness) =>
   `/api/v1/insurance/${harness.policyId}/claims/${harness.claimIds[0]}`;
 
-const POLICY_WRITES: [string, Send][] = [
-  [
-    'a renewal',
-    (harness) =>
+type Write = { name: string; route: string; send: Send };
+
+const POLICY_WRITES: Write[] = [
+  {
+    name: 'a renewal',
+    route: 'POST /api/v1/insurance/:id/terms',
+    send: (harness) =>
       harness.request(
         'POST',
         `/api/v1/insurance/${harness.policyId}/terms`,
         term('2026-01-01', '2027-01-01', 1200)
       ),
-  ],
-  [
-    'a term edit',
-    (harness) =>
+  },
+  {
+    name: 'a term edit',
+    route: 'PUT /api/v1/insurance/:id/terms/:termId',
+    send: (harness) =>
       harness.request('PUT', `/api/v1/insurance/${harness.policyId}/terms/${harness.termIds[0]}`, {
         totalCost: 1500,
         vehicleCoverage: { vehicleIds: [A, B] },
       }),
-  ],
-  [
-    'a term delete',
-    (harness) =>
+  },
+  {
+    name: 'a term delete',
+    route: 'DELETE /api/v1/insurance/:id/terms/:termId',
+    send: (harness) =>
       harness.request(
         'DELETE',
         `/api/v1/insurance/${harness.policyId}/terms/${harness.termIds[0]}`
       ),
-  ],
-  [
-    'a policy edit',
-    (harness) =>
+  },
+  {
+    name: 'a policy edit',
+    route: 'PUT /api/v1/insurance/:id',
+    send: (harness) =>
       harness.request('PUT', `/api/v1/insurance/${harness.policyId}`, {
         company: 'Renamed Mutual',
       }),
-  ],
-  [
-    'a policy delete',
-    (harness) => harness.request('DELETE', `/api/v1/insurance/${harness.policyId}`),
-  ],
-  ['a claim edit', (harness) => harness.request('PUT', claimPath(harness), { payoutAmount: 650 })],
-  [
-    'a claim moved to another term',
-    (harness) => harness.request('PUT', claimPath(harness), { termId: harness.termIds[1] }),
-  ],
-  [
-    'a claim moved to another car',
-    (harness) =>
+  },
+  {
+    name: 'a policy delete',
+    route: 'DELETE /api/v1/insurance/:id',
+    send: (harness) => harness.request('DELETE', `/api/v1/insurance/${harness.policyId}`),
+  },
+  {
+    name: 'a claim filing',
+    route: 'POST /api/v1/insurance/:id/claims',
+    send: (harness) =>
+      harness.request('POST', `/api/v1/insurance/${harness.policyId}/claims`, {
+        claimDate: '2024-04-01',
+        claimType: 'theft',
+        payoutAmount: 300,
+        termId: harness.termIds[0],
+        vehicleId: A,
+      }),
+  },
+  {
+    name: 'a claim filing with no car',
+    route: 'POST /api/v1/insurance/:id/claims',
+    send: (harness) =>
+      harness.request('POST', `/api/v1/insurance/${harness.policyId}/claims`, {
+        claimDate: '2024-04-01',
+        claimType: 'theft',
+        payoutAmount: 300,
+      }),
+  },
+  {
+    name: 'a claim edit',
+    route: 'PUT /api/v1/insurance/:id/claims/:claimId',
+    send: (harness) => harness.request('PUT', claimPath(harness), { payoutAmount: 650 }),
+  },
+  {
+    name: 'a claim moved to another term',
+    route: 'PUT /api/v1/insurance/:id/claims/:claimId',
+    send: (harness) => harness.request('PUT', claimPath(harness), { termId: harness.termIds[1] }),
+  },
+  {
+    name: 'a claim moved to another car',
+    route: 'PUT /api/v1/insurance/:id/claims/:claimId',
+    send: (harness) =>
       harness.request('PUT', claimPath(harness), { termId: harness.termIds[1], vehicleId: B }),
-  ],
-  ['a claim delete', (harness) => harness.request('DELETE', claimPath(harness))],
+  },
+  {
+    name: 'a claim delete',
+    route: 'DELETE /api/v1/insurance/:id/claims/:claimId',
+    send: (harness) => harness.request('DELETE', claimPath(harness)),
+  },
 ];
 
-const PRICED_WRITES: [string, Send][] = [
-  [
-    'a policy create',
-    (harness) =>
-      harness.request('POST', '/api/v1/insurance', {
-        company: 'Second Mutual',
-        terms: [term('2024-01-01', '2025-01-01', 800)],
-      }),
-  ],
-];
+const POLICY_CREATE: Write = {
+  name: 'a policy create',
+  route: 'POST /api/v1/insurance',
+  send: (harness) =>
+    harness.request('POST', '/api/v1/insurance', {
+      company: 'Second Mutual',
+      terms: [term('2024-01-01', '2025-01-01', 800)],
+    }),
+};
 
 function inTransaction(sql: readonly string[]): string[] {
   const begin = sql.findIndex((text) => /^BEGIN\b/i.test(text));
@@ -141,26 +181,38 @@ function expectPolicyLockOrder(statements: readonly string[]) {
   if (cars > -1) {
     expect(cars).toBeGreaterThan(preferences);
     expect(cars).toBeLessThan(policy);
+    expect(lock.slice(cars, policy)).toContain('"vehicles"."user_id" = ');
+  }
+}
+
+function forcedPath(fast: boolean): Mock<(...args: never[]) => unknown>[] {
+  if (fast) return [];
+  return [
+    spyOn(insuranceOneStatement, 'applies').mockReturnValue(false),
+    spyOn(repos().insuranceClaims, 'createIfCurrency').mockResolvedValue(null),
+  ] as Mock<(...args: never[]) => unknown>[];
+}
+
+async function traceOn(harness: Harness, fast: boolean, send: Send) {
+  const forced = forcedPath(fast);
+  try {
+    const trace = await traceRequest(() => send(harness), false);
+    expect(trace.status).toBeLessThan(300);
+    return trace;
+  } finally {
+    for (const spy of forced) spy.mockRestore();
   }
 }
 
 async function traced(fast: boolean, send: Send) {
   h = await seeded();
-  const harness = h;
-  const forced = fast ? null : spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
-  try {
-    const trace = await traceRequest(() => send(harness), false);
-    expect(trace.status).toBeLessThan(300);
-    return inTransaction(trace.sql);
-  } finally {
-    forced?.mockRestore();
-  }
+  return inTransaction((await traceOn(h, fast, send)).sql);
 }
 
 describe.skipIf(!ON_POSTGRES)('insurance writes take their locks in one global order', () => {
   for (const fast of [true, false]) {
     const path = fast ? 'one statement' : 'transaction path';
-    for (const [name, send] of POLICY_WRITES) {
+    for (const { name, send } of POLICY_WRITES) {
       test(
         `${name} locks the owner's currency, the cars, the policy and then its terms before it reads any of them (${path})`,
         async () => {
@@ -171,47 +223,19 @@ describe.skipIf(!ON_POSTGRES)('insurance writes take their locks in one global o
         SETUP_TIMEOUT_MS
       );
     }
-    for (const [name, send] of PRICED_WRITES) {
-      test(
-        `${name} locks the owner's currency before any insurance row (${path})`,
-        async () => {
-          expectPreferencesLockedFirst(await traced(fast, send));
-        },
-        SETUP_TIMEOUT_MS
-      );
-    }
+    test(
+      `${POLICY_CREATE.name} locks the owner's currency before any insurance row (${path})`,
+      async () => {
+        expectPreferencesLockedFirst(await traced(fast, POLICY_CREATE.send));
+      },
+      SETUP_TIMEOUT_MS
+    );
   }
 });
 
-const FIRST_PRICED_WRITES: [string, Send][] = [
-  ...PRICED_WRITES,
-  [
-    'a renewal',
-    (harness) =>
-      harness.request(
-        'POST',
-        `/api/v1/insurance/${harness.policyId}/terms`,
-        term('2026-01-01', '2027-01-01', 1200)
-      ),
-  ],
-  [
-    'a term edit',
-    (harness) =>
-      harness.request('PUT', `/api/v1/insurance/${harness.policyId}/terms/${harness.termIds[0]}`, {
-        totalCost: 1500,
-      }),
-  ],
-  [
-    'a claim filing',
-    (harness) =>
-      harness.request('POST', `/api/v1/insurance/${harness.policyId}/claims`, {
-        claimDate: '2024-04-01',
-        claimType: 'theft',
-        payoutAmount: 300,
-      }),
-  ],
-  ['a claim edit', (harness) => harness.request('PUT', claimPath(harness), { payoutAmount: 650 })],
-];
+const budgets: { routes: Record<string, { postgres: number }> } = await Bun.file(
+  `${import.meta.dir}/../../../../query-budgets.json`
+).json();
 
 async function preferenceRows(harness: Harness) {
   return (await harness.ctx.sql.all(
@@ -220,41 +244,74 @@ async function preferenceRows(harness: Harness) {
   )) as { currency_unit: string }[];
 }
 
-describe.skipIf(!ON_POSTGRES)(
-  'a priced insurance write by an account with no preferences row',
-  () => {
-    for (const fast of [true, false]) {
-      const path = fast ? 'one statement' : 'transaction path';
-      for (const [name, send] of FIRST_PRICED_WRITES) {
-        test(
-          `${name} creates the default preferences row before it locks it (${path})`,
-          async () => {
-            h = await seeded();
-            const harness = h;
-            await activityChecksSettled();
-            await harness.ctx.sql.run('DELETE FROM user_preferences WHERE user_id = ?', [
-              harness.ctx.user.id,
-            ]);
-            const forced = fast
-              ? null
-              : spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
-            try {
-              const trace = await traceRequest(() => send(harness), false);
-              expect(trace.status).toBeLessThan(300);
-              const begin = trace.sql.findIndex((text) => /^BEGIN\b/i.test(text));
-              const created = trace.sql.findIndex((text) =>
-                /^insert into "user_preferences"/i.test(text)
-              );
-              expect(created).toBeGreaterThan(-1);
-              if (begin > -1) expect(created).toBeLessThan(begin);
-              expect(await preferenceRows(harness)).toEqual([{ currency_unit: 'USD' }]);
-            } finally {
-              forced?.mockRestore();
-            }
-          },
-          SETUP_TIMEOUT_MS
-        );
-      }
+describe.skipIf(!ON_POSTGRES)('an insurance write by an account with no preferences row', () => {
+  for (const fast of [true, false]) {
+    const path = fast ? 'one statement' : 'transaction path';
+    for (const write of [POLICY_CREATE, ...POLICY_WRITES]) {
+      test(
+        `${write.name} creates the default preferences row, then locks it before any insurance row (${path})`,
+        async () => {
+          h = await seeded();
+          const harness = h;
+          await activityChecksSettled();
+          await harness.ctx.sql.run('DELETE FROM user_preferences WHERE user_id = ?', [
+            harness.ctx.user.id,
+          ]);
+          const trace = await traceOn(harness, fast, write.send);
+          const begin = trace.sql.findIndex((text) => /^BEGIN\b/i.test(text));
+          const created = trace.sql.findIndex((text) =>
+            /insert into "user_preferences"/i.test(text)
+          );
+          expect(created).toBeGreaterThan(-1);
+          expect(created).toBeLessThan(begin);
+          const statements = inTransaction(trace.sql);
+          expectPreferencesLockedFirst(statements);
+          if (write !== POLICY_CREATE) expectPolicyLockOrder(statements);
+          if (fast) expect(trace.roundTrips).toBeLessThanOrEqual(budgetOf(write.route));
+          expect(await preferenceRows(harness)).toEqual([{ currency_unit: 'USD' }]);
+        },
+        SETUP_TIMEOUT_MS
+      );
     }
   }
-);
+});
+
+function budgetOf(route: string): number {
+  const budget = budgets.routes[route]?.postgres;
+  expect(budget).toBeDefined();
+  return budget as number;
+}
+
+async function preferencesRow(harness: Harness) {
+  const [row] = (await harness.ctx.sql.all('SELECT * FROM user_preferences WHERE user_id = ?', [
+    harness.ctx.user.id,
+  ])) as Record<string, unknown>[];
+  const { created_at, updated_at, ...settings } = row ?? {};
+  expect(created_at).not.toBeNull();
+  expect(updated_at).not.toBeNull();
+  return settings;
+}
+
+describe.skipIf(!ON_POSTGRES)('the preferences row an insurance write creates', () => {
+  for (const write of [POLICY_CREATE, ...POLICY_WRITES.slice(0, 1)]) {
+    test(
+      `after ${write.name} matches the row settings would create`,
+      async () => {
+        h = await seeded();
+        const harness = h;
+        await activityChecksSettled();
+        const removeRow = () =>
+          harness.ctx.sql.run('DELETE FROM user_preferences WHERE user_id = ?', [
+            harness.ctx.user.id,
+          ]);
+        await removeRow();
+        await repos().preferences.getOrCreate(harness.ctx.user.id);
+        const fromSettings = await preferencesRow(harness);
+        await removeRow();
+        await traceOn(harness, true, write.send);
+        expect(await preferencesRow(harness)).toEqual(fromSettings);
+      },
+      SETUP_TIMEOUT_MS
+    );
+  }
+});

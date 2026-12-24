@@ -35,12 +35,16 @@ import { createClaimSchema, updateClaimSchema } from './claims-validation';
 import {
   addTermFast,
   addTermRequest,
+  type ClaimRefPolicy,
+  type ClaimRefs,
+  claimRefsProblem,
   claimsAtCheckResponse,
   createPolicyFast,
   createPolicyRequest,
   deleteClaimFast,
   deletePolicyFast,
   deleteTermFast,
+  mergedRefs,
   updateClaimFast,
   updatePolicyFast,
   updateTermFast,
@@ -154,9 +158,14 @@ const claimParamsSchema = z.object({
   claimId: z.string().min(1, 'Claim ID is required'),
 });
 
+function requireRefsOnPolicy(data: ClaimRefs, policy: ClaimRefPolicy): void {
+  const problem = claimRefsProblem(data, policy);
+  if (problem) throw new ValidationError(problem);
+}
+
 async function validateClaimRefs(
-  data: { vehicleId?: string | null; termId?: string | null },
-  policy: Awaited<ReturnType<typeof policyAtCheck>>,
+  data: ClaimRefs,
+  policy: ClaimRefPolicy,
   userId: string,
   c: Context
 ): Promise<void> {
@@ -165,21 +174,18 @@ async function validateClaimRefs(
     await requireVehicleOwner(data.vehicleId, userId);
   }
   if (loaded?.archivedAt != null) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
-  if (!data.vehicleId && !data.termId) return;
-  if (data.termId && !policy?.terms.some((t) => t.id === data.termId)) {
-    throw new ValidationError('That term is not on this policy');
-  }
-  if (!data.vehicleId) return;
-  const covers = (policy?.termVehicleCoverage ?? []).some(
-    (tc) => tc.vehicleId === data.vehicleId && (!data.termId || tc.termId === data.termId)
-  );
-  if (!covers) {
-    throw new ValidationError(
-      data.termId
-        ? 'That term does not cover this vehicle'
-        : 'This policy does not cover this vehicle'
-    );
-  }
+  requireRefsOnPolicy(data, policy);
+}
+
+async function validateClaimRefsUnderLock(
+  data: ClaimRefs,
+  policyId: string,
+  userId: string
+): Promise<void> {
+  if (data.vehicleId) await requireVehicleOwner(data.vehicleId, userId);
+  const policy = await repos().insurancePolicies.findById(policyId);
+  if (policy?.userId !== userId) throw new NotFoundError('Insurance policy');
+  requireRefsOnPolicy(data, policy);
 }
 
 const vehiclePoliciesParamSchema = z.object({
@@ -348,7 +354,6 @@ routes.post(
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
-    await withOwnPreferencesRow(c, id);
     const fast = await addTermFast(c, id, c.req.valid('json'));
     if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
@@ -394,7 +399,6 @@ routes.put(
   async (c) => {
     const user = c.get('user');
     const { id, termId } = c.req.valid('param');
-    await withOwnPreferencesRow(c, id);
     const fast = await updateTermFast(c, { policyId: id, termId }, c.req.valid('json'));
     if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
@@ -487,7 +491,6 @@ routes.post(
     const { id } = c.req.valid('param');
     const policy = await policyAtCheck(c, id);
     if (policy.userId !== user.id) throw new NotFoundError('Insurance policy');
-    await withOwnPreferencesRow(c, id);
     const data = c.req.valid('json');
     await validateClaimRefs(data, policy, user.id, c);
     const currency = currencyAtCheck(c, user.id);
@@ -496,9 +499,11 @@ routes.post(
     const claim =
       (currency &&
         (await repos().insuranceClaims.createIfCurrency(id, values, user.id, currency))) ||
-      (await repos().preferences.writeAtScale(user.id, scale, () =>
-        repos().insuranceClaims.create(id, values)
-      ));
+      (await repos().preferences.writeAtScale(user.id, scale, async () => {
+        await lockPolicyForWrite(user.id, id, values.vehicleId ? [values.vehicleId] : []);
+        await validateClaimRefsUnderLock(data, id, user.id);
+        return repos().insuranceClaims.create(id, values);
+      }));
     return c.json(
       {
         success: true,
@@ -518,31 +523,18 @@ routes.put(
   async (c) => {
     const user = c.get('user');
     const { id, claimId } = c.req.valid('param');
-    await withOwnPreferencesRow(c, id);
     const fast = await updateClaimFast(c, { policyId: id, claimId }, c.req.valid('json'));
     if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
     const updates = c.req.valid('json');
-    const existing = await repos().insuranceClaims.findById(id, claimId);
-    const carChanged =
-      updates.vehicleId !== undefined && (updates.vehicleId ?? null) !== existing.vehicleId;
-    const termChanged =
-      updates.termId !== undefined && (updates.termId ?? null) !== existing.termId;
-    if (carChanged || termChanged) {
-      await validateClaimRefs(
-        {
-          vehicleId: updates.vehicleId !== undefined ? updates.vehicleId : existing.vehicleId,
-          termId: updates.termId !== undefined ? updates.termId : existing.termId,
-        },
-        await policyAtCheck(c, id),
-        user.id,
-        c
-      );
-    }
     const scale = await pricingScale(c);
-    const movedTo = carChanged ? updates.vehicleId : null;
     const claim = await repos().preferences.writeAtScale(user.id, scale, async () => {
-      await lockPolicyForWrite(user.id, id, movedTo ? [movedTo] : []);
+      await lockPolicyForWrite(user.id, id, updates.vehicleId ? [updates.vehicleId] : []);
+      const { refs, changed } = mergedRefs(
+        await repos().insuranceClaims.findById(id, claimId),
+        updates
+      );
+      if (changed) await validateClaimRefsUnderLock(refs, id, user.id);
       return repos().insuranceClaims.update(id, claimId, insuranceClaimFromApi(updates, scale));
     });
     return c.json({

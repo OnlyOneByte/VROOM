@@ -4,6 +4,7 @@ import {
   type LockTarget,
   lockTargets,
   ownerCurrency,
+  ownsCar,
   ownsCars,
   vehicleRow,
 } from '../../db/row-locks';
@@ -455,6 +456,10 @@ export function photosDeleteStatement(ctes: SQL, userId: string): SQL {
   return sql`with ${ctes} select ${list('ok')} from gone union all ${sql.join(photosGone(userId, sql`select id from photo_gone`), sql` union all `)}`;
 }
 
+export function usableCar(vehicleId: string, userId: string): SQL {
+  return sql`${ownsCar(vehicleId, userId)} and exists (select 1 from ${vehicles} inner join ${users} on ${users.id} = ${vehicles.userId} where ${vehicles.id} = ${vehicleId} and ${vehicles.archivedAt} is null and ${users.disabledAt} is null)`;
+}
+
 export function ownPolicy(policyId: string, userId: string): SQL {
   return sql`select ${insurancePolicies.id} as id from ${insurancePolicies} where ${insurancePolicies.id} = ${policyId} and ${insurancePolicies.userId} = ${userId}`;
 }
@@ -485,7 +490,8 @@ export function policyWriteLocks(
   policyId: string | undefined,
   cars: readonly string[] = []
 ): LockTarget[] {
-  const carLocks = lockTargets('share', [...new Set(cars)].sort().map(vehicleRow));
+  const ownedCar = (car: string) => sql`${vehicleRow(car)} and ${vehicles.userId} = ${ownerId}`;
+  const carLocks = lockTargets('share', [...new Set(cars)].sort().map(ownedCar));
   const policyLocks = policyId ? [policyLock(policyId), policyTermsLock(policyId)] : [];
   return [preferencesLock(ownerId), ...carLocks, ...policyLocks];
 }

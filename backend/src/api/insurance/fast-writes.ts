@@ -2,8 +2,8 @@ import { and, type Column, eq, type SQL, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { appContext } from '../../app-context';
 import { aliasedColumns, decodeAliased } from '../../db/dialect';
-import { ownerCurrency, ownsCar, writeUnderLocks } from '../../db/row-locks';
-import { type InsuranceClaim, insuranceClaims, photos, users, vehicles } from '../../db/schema';
+import { ownerCurrency, writeUnderLocks } from '../../db/row-locks';
+import { type InsuranceClaim, insuranceClaims, photos } from '../../db/schema';
 import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import type { LoadedPolicy } from './access';
@@ -18,6 +18,7 @@ import {
   ownPolicy,
   photosDeleteStatement,
   policyWriteLocks,
+  usableCar,
   type WriteGuard,
   writeStatement,
 } from './write-statement';
@@ -100,10 +101,6 @@ export async function deleteClaimInOneStatement(
 
 function sameRef(column: Column, value: string | null): SQL {
   return value === null ? sql`${column} is null` : sql`${column} = ${value}`;
-}
-
-function usableCar(vehicleId: string, userId: string): SQL {
-  return sql`${ownsCar(vehicleId, userId)} and exists (select 1 from ${vehicles} inner join ${users} on ${users.id} = ${vehicles.userId} where ${vehicles.id} = ${vehicleId} and ${vehicles.archivedAt} is null and ${users.disabledAt} is null)`;
 }
 
 export interface ClaimEdit {
