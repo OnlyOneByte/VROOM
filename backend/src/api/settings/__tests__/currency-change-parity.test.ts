@@ -653,3 +653,28 @@ describe('a change from a stored currency other than the one the settings read s
     SETUP_TIMEOUT_MS * 2
   );
 });
+
+describe('a restore checks the account currency the way a currency change serializes with', () => {
+  test(
+    'its first statement in the transaction reads the currency holding the preferences row, so a change waits for it or it waits for the change',
+    async () => {
+      const app = await createTestApp();
+      ctx = app;
+      const { backupService } = await import('../../sync/backup');
+      const { restoreService } = await import('../../sync/restore');
+      const zip = await backupService.exportAsZip(app.user.id);
+      const trace = await traceRequest(async () => {
+        await restoreService.restoreFromBackup(app.user.id, zip, 'merge');
+        return new Response(null);
+      }, false);
+      const begin = trace.sql.findIndex((text) => /^begin\b/i.test(text));
+      const check = trace.sql[begin + 1] ?? '';
+      expect(begin).toBeGreaterThanOrEqual(0);
+      expect(check).toStartWith(
+        'select "user_preferences"."currency_unit" as currency from "user_preferences" where'
+      );
+      expect(check.endsWith(' for no key update')).toBe(ON_POSTGRES);
+    },
+    SETUP_TIMEOUT_MS
+  );
+});

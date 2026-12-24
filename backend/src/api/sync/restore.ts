@@ -70,7 +70,8 @@ import { ENTRY_POINT_PAIRS, restoredLocation, TRIP_POINT_PAIRS } from '../locati
 import { type HeldHandOvers, holdHandOvers, putBackHandOvers } from '../photos/hand-over-restore';
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
-import { DEFAULT_CURRENCY } from '../settings/repository';
+import { createSheetsServiceForProvider } from '../providers/services/google-sheets-service';
+import { DEFAULT_CURRENCY, lockedCurrency } from '../settings/repository';
 import { isKnownRegion } from '../settings/validation';
 import { inviteExpiry, notExpired } from '../shares/repository';
 import { DEFAULT_RETENTION_DAYS } from '../trips/retention';
@@ -141,7 +142,7 @@ class MergePreviewRollback extends Error {
 
 const EXPENSE_SOURCES = new Set(['reminder', 'financing', 'insurance_term']);
 
-const inviteEmail = z.string().email();
+const inviteEmail = z.email();
 
 const inviteEmailOf = (share: Record<string, unknown>): string => {
   const email =
@@ -362,7 +363,7 @@ class RestoreService {
       await this.db.transaction(async (tx) => {
         signal?.throwIfAborted();
         if (
-          minorUnitScale((await this.accountCurrency(userId, tx)) ?? DEFAULT_CURRENCY) !==
+          minorUnitScale(await lockedCurrency(tx, userId)) !==
           minorUnitScale(parsedWithCurrency ?? DEFAULT_CURRENCY)
         ) {
           throw new ConflictError(
@@ -418,11 +419,8 @@ class RestoreService {
     return { success: true, imported, ...skippedRows(), ...(grants && { grants }) };
   }
 
-  private async accountCurrency(
-    userId: string,
-    db: AppHandle = this.db
-  ): Promise<string | undefined> {
-    const row = await db
+  private async accountCurrency(userId: string): Promise<string | undefined> {
+    const row = await this.db
       .select({ currency: userPreferences.currencyUnit })
       .from(userPreferences)
       .where(eq(userPreferences.userId, userId))
@@ -487,9 +485,6 @@ class RestoreService {
     mode: RestoreMode,
     signal?: AbortSignal
   ): Promise<RestoreResponse> {
-    const { createSheetsServiceForProvider } = await import(
-      '../providers/services/google-sheets-service'
-    );
     const sheetsService = await createSheetsServiceForProvider(providerId, userId);
     const { metadata, ...sheetTables } =
       await sheetsService.readSpreadsheetData(sheetsSpreadsheetId);

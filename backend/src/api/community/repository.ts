@@ -18,12 +18,9 @@ import {
 } from '../../db/schema';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences } from '../../types';
 import { chunk, rowsPerInsert } from '../../utils/chunk';
-import {
-  COMMUNITY_SCHEMA_VERSION,
-  type CommunityExpense,
-  type CommunityVehicle,
-  type InsurancePremium,
-} from './aggregator';
+import type { CommunityExpense, CommunityVehicle, InsurancePremium } from './aggregator';
+
+export const COMMUNITY_SCHEMA_VERSION = 2;
 
 export interface CommunityInput {
   optedInOwners: number;

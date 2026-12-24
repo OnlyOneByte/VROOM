@@ -59,6 +59,25 @@ jobs:
       - name: Validate code
         run: bun run type-check && bun run check
 
+      - name: Check the import-cycle baseline only shrinks against the base
+        # Fails when the cycle allowlist gains an entry the base revision does not have, including a
+        # replaced one. With no base revision (a new branch) the comparison is skipped.
+        if: contains(fromJSON('["pull_request", "push", "merge_group"]'), github.event_name)
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            merge_group) base="$QUEUE_BASE" ;;
+            *) base="$PUSH_BEFORE" ;;
+          esac
+          if [ "$base" = 0000000000000000000000000000000000000000 ]; then base=; fi
+          if [ -n "$base" ]; then git fetch --no-tags --depth=1 origin "$base"; fi
+          CYCLE_BASELINE_REF="$base" bun run check:cycles
+
       - name: Check migrations already on main are unchanged
         # main is what production has applied. A PR that removes migrations (the release squash)
         # must also build the same schema as its base, on SQLite and on Postgres.
@@ -203,11 +222,11 @@ jobs:
       - name: Seed an account on SQLite and export its backup
         run: |
           DATABASE_URL="$RUNNER_TEMP/move.db" bun run db:seed
-          session=$(DATABASE_URL="$RUNNER_TEMP/move.db" bun src/db/postgres-move-smoke.ts session-sqlite "$RUNNER_TEMP/move.db")
+          session=$(DATABASE_URL="$RUNNER_TEMP/move.db" bun src/scripts/postgres-move-smoke.ts session-sqlite "$RUNNER_TEMP/move.db")
           DATABASE_URL="$RUNNER_TEMP/move.db" nohup bun src/index.ts > "$RUNNER_TEMP/sqlite.log" 2>&1 &
           pid=$!
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3001/health
-          bun src/db/postgres-move-smoke.ts export http://127.0.0.1:3001 "$session" "$RUNNER_TEMP/sqlite.zip"
+          bun src/scripts/postgres-move-smoke.ts export http://127.0.0.1:3001 "$session" "$RUNNER_TEMP/sqlite.zip"
           kill "$pid"
           wait "$pid" || true
 
@@ -217,8 +236,8 @@ jobs:
           pid=$!
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3001/health | tee "$RUNNER_TEMP/health.json"
           jq -e '.status == "ok"' "$RUNNER_TEMP/health.json"
-          session=$(DATABASE_URL="$POSTGRES_URL" bun src/db/postgres-move-smoke.ts session-postgres)
-          bun src/db/postgres-move-smoke.ts restore http://127.0.0.1:3001 "$session" "$RUNNER_TEMP/sqlite.zip"
+          session=$(DATABASE_URL="$POSTGRES_URL" bun src/scripts/postgres-move-smoke.ts session-postgres)
+          bun src/scripts/postgres-move-smoke.ts restore http://127.0.0.1:3001 "$session" "$RUNNER_TEMP/sqlite.zip"
           echo "MOVE_SESSION=$session" >> "$GITHUB_ENV"
           kill "$pid"
           wait "$pid" || true
@@ -228,10 +247,10 @@ jobs:
           DATABASE_URL="$POSTGRES_URL" nohup bun src/index.ts > "$RUNNER_TEMP/postgres-again.log" 2>&1 &
           pid=$!
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3001/health
-          bun src/db/postgres-move-smoke.ts export http://127.0.0.1:3001 "$MOVE_SESSION" "$RUNNER_TEMP/postgres.zip"
+          bun src/scripts/postgres-move-smoke.ts export http://127.0.0.1:3001 "$MOVE_SESSION" "$RUNNER_TEMP/postgres.zip"
           kill "$pid"
           wait "$pid" || true
-          bun src/db/postgres-move-smoke.ts compare "$RUNNER_TEMP/sqlite.zip" "$RUNNER_TEMP/postgres.zip"
+          bun src/scripts/postgres-move-smoke.ts compare "$RUNNER_TEMP/sqlite.zip" "$RUNNER_TEMP/postgres.zip"
 
       - name: Upload the backend logs
         if: ${{ !cancelled() }}
@@ -347,6 +366,9 @@ jobs:
 
       - name: Run linting
         run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
 
       - name: Run the time-zone tests
         run: npm run test:tz
