@@ -7,15 +7,24 @@ import {
   isNotNull,
   isNull,
   type SQL,
+  type SQLWrapper,
   sql,
+  type Table,
 } from 'drizzle-orm';
 import { appContext } from '../../app-context';
-import { jsonAggregate, jsonRecord, rawJsonValue } from '../../db/dialect';
+import {
+  insertionOrder,
+  jsonAggregate,
+  jsonRecord,
+  jsonTuple,
+  rawJsonValue,
+} from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import {
   type CalendarFeedOptions,
   insurancePolicies,
   insuranceTerms,
+  insuranceTermVehicleSelectionOrder,
   insuranceTermVehicles,
   reminders,
   reminderVehicles,
@@ -94,11 +103,44 @@ export interface FeedData {
 
 const DAY_MS = 86_400_000;
 
-const reminderCars = sql`(select ${jsonAggregate(reminderVehicles.vehicleId)} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, reminders.id)})`;
+const DUE = sql.identifier('due');
+const LINKED = sql.identifier('linked');
+const RANK = sql.identifier('feed_rank');
 
-const termCars = sql`(select ${jsonAggregate(insuranceTermVehicles.vehicleId)} from ${insuranceTermVehicles} where ${eq(insuranceTermVehicles.termId, insuranceTerms.id)})`;
+interface CarLinks {
+  table: Table;
+  owner: Column;
+  vehicleId: Column;
+  chosenOrder: Column | null;
+}
 
-function rowsOf(fields: Fields, extra: Record<string, SQL> = {}): SQL {
+const REMINDER_CARS: CarLinks = {
+  table: reminderVehicles,
+  owner: reminderVehicles.reminderId,
+  vehicleId: reminderVehicles.vehicleId,
+  chosenOrder: null,
+};
+
+const TERM_CARS: CarLinks = {
+  table: insuranceTermVehicles,
+  owner: insuranceTermVehicles.termId,
+  vehicleId: insuranceTermVehicles.vehicleId,
+  chosenOrder: insuranceTermVehicleSelectionOrder,
+};
+
+const columnOf = (from: SQLWrapper, column: Column) => sql`${from}.${sql.identifier(column.name)}`;
+
+function linkedCars(links: CarLinks, ownerId: SQLWrapper): SQL {
+  const order = [
+    ...(links.chosenOrder ? [sql`${links.chosenOrder}`] : []),
+    insertionOrder(links.table, links.vehicleId),
+  ];
+  const ranked = sql`select ${links.vehicleId}, row_number() over (order by ${sql.join(order, sql`, `)}) as ${RANK} from ${links.table} where ${eq(links.owner, ownerId)}`;
+  const pair = jsonTuple([columnOf(LINKED, links.vehicleId), sql`${LINKED}.${RANK}`]);
+  return sql`(select ${jsonAggregate(pair)} from (${ranked}) as ${LINKED})`;
+}
+
+function rowsOf(fields: Record<string, SQLWrapper>, extra: Record<string, SQL> = {}): SQL {
   return jsonAggregate(jsonRecord({ ...fields, ...extra }));
 }
 
@@ -114,26 +156,45 @@ function decodeAll<F extends Fields>(fields: F, value: unknown): Decoded<F>[] {
   return (rawJsonValue<Record<string, unknown>[]>(value) ?? []).map((row) => decode(fields, row));
 }
 
-function decodeLinked<F extends Fields>(fields: F, value: unknown): Linked<F>[] {
-  return (rawJsonValue<Record<string, unknown>[]>(value) ?? [])
-    .map((row) => ({
-      ...decode(fields, row),
-      vehicleIds: rawJsonValue<string[]>(row.vehicleIds) ?? [],
-    }))
-    .sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+function vehicleIdsOf(value: unknown): string[] {
+  const pairs = rawJsonValue<[string, number][]>(value) ?? [];
+  return [...pairs].sort((a, b) => a[1] - b[1]).map(([vehicleId]) => vehicleId);
+}
+
+function decodeLinked<F extends Fields>(
+  fields: F,
+  value: unknown
+): (Linked<F> & { rank: number })[] {
+  return (rawJsonValue<Record<string, unknown>[]>(value) ?? []).map((row) => ({
+    ...decode(fields, row),
+    vehicleIds: vehicleIdsOf(row.vehicleIds),
+    rank: Number(row.rank ?? 0),
+  }));
+}
+
+function inSqlIdOrder<T extends { rank: number }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => a.rank - b.rank);
 }
 
 function reminderRows(userId: string): SQL {
-  return sql`(select ${rowsOf(REMINDER_FIELDS, { vehicleIds: reminderCars })} from ${reminders} where ${and(
+  const due = sql`select ${reminders}.*, row_number() over (order by ${reminders.id}) as ${RANK} from ${reminders} where ${and(
     eq(reminders.userId, userId),
     eq(reminders.isActive, true),
     isNotNull(reminders.nextDueDate),
     notPausedByArchive
-  )})`;
+  )}`;
+  const fields = Object.fromEntries(
+    Object.entries(REMINDER_FIELDS).map(([key, column]) => [key, columnOf(DUE, column)])
+  );
+  const extra = {
+    vehicleIds: linkedCars(REMINDER_CARS, columnOf(DUE, reminders.id)),
+    rank: sql`${DUE}.${RANK}`,
+  };
+  return sql`(select ${rowsOf(fields, extra)} from (${due}) as ${DUE})`;
 }
 
 function termRows(userId: string, today: Date): SQL {
-  return sql`(select ${rowsOf(TERM_FIELDS, { vehicleIds: termCars })} from ${insuranceTerms} inner join ${insurancePolicies} on ${eq(insuranceTerms.policyId, insurancePolicies.id)} where ${and(
+  return sql`(select ${rowsOf(TERM_FIELDS, { vehicleIds: linkedCars(TERM_CARS, insuranceTerms.id) })} from ${insuranceTerms} inner join ${insurancePolicies} on ${eq(insuranceTerms.policyId, insurancePolicies.id)} where ${and(
     eq(insurancePolicies.userId, userId),
     eq(insurancePolicies.isActive, true),
     gte(insuranceTerms.endDate, new Date(today.getTime() - DAY_MS))
@@ -171,7 +232,7 @@ export async function loadFeedData(
   return {
     currency: row?.currency ?? 'USD',
     cars: decodeAll(CAR_FIELDS, row?.cars),
-    reminders: decodeLinked(REMINDER_FIELDS, row?.reminders),
+    reminders: inSqlIdOrder(decodeLinked(REMINDER_FIELDS, row?.reminders)),
     terms: decodeLinked(TERM_FIELDS, row?.terms),
     loans: decodeAll(LOAN_FIELDS, row?.loans),
   };

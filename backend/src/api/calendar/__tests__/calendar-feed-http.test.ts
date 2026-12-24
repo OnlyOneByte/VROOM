@@ -9,6 +9,7 @@ import {
   insurancePolicies,
   insuranceTerms,
   insuranceTermVehicles,
+  nextInsuranceTermVehiclePosition,
   reminders,
   reminderVehicles,
   users,
@@ -22,6 +23,7 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   requestAs,
   SETUP_TIMEOUT_MS,
   socketFrom,
@@ -487,6 +489,105 @@ async function seedSameDayRecords(): Promise<void> {
   await tieReminder('aa-made-last', madeLast);
 }
 
+const VAN_THEN_CAR = ['z-van', 'a-car'];
+
+async function seedVanAndCar(): Promise<void> {
+  await db()
+    .insert(vehicles)
+    .values([
+      {
+        id: 'z-van',
+        userId: ctx.user.id,
+        make: 'Ford',
+        model: 'Transit',
+        year: 2020,
+        nickname: 'Van',
+      },
+      { id: 'a-car', userId: ctx.user.id, make: 'Kia', model: 'Niro', year: 2022, nickname: 'Car' },
+    ]);
+}
+
+const nth = (i: number) => String(i).padStart(3, '0');
+
+async function seedSharedRenewals(count: number): Promise<void> {
+  const [policy] = await db()
+    .insert(insurancePolicies)
+    .values({ userId: ctx.user.id, company: 'Acme' })
+    .returning();
+  for (let i = 0; i < count; i++) {
+    await db()
+      .insert(insuranceTerms)
+      .values({
+        id: `term-${nth(i)}`,
+        policyId: policy?.id ?? '',
+        startDate: new Date(Date.UTC(2024, 3, 1 + i, 12)),
+        endDate: new Date(Date.UTC(2025, 3, 1 + i, 12)),
+      });
+    for (const vehicleId of VAN_THEN_CAR) {
+      await db()
+        .insert(insuranceTermVehicles)
+        .values({
+          termId: `term-${nth(i)}`,
+          vehicleId,
+          position: nextInsuranceTermVehiclePosition,
+        });
+    }
+  }
+}
+
+async function seedSharedReminders(count: number): Promise<void> {
+  for (let i = 0; i < count; i++) {
+    const due = new Date(Date.UTC(2025, 5, 1 + i, 12));
+    await db()
+      .insert(reminders)
+      .values({
+        id: `shared-${nth(i)}`,
+        userId: ctx.user.id,
+        name: `Shared ${nth(i)}`,
+        type: 'notification',
+        frequency: 'yearly',
+        startDate: due,
+        nextDueDate: due,
+      });
+    for (const vehicleId of VAN_THEN_CAR) {
+      await db()
+        .insert(reminderVehicles)
+        .values({ reminderId: `shared-${nth(i)}`, vehicleId });
+    }
+  }
+}
+
+const LINKED_ORDER = '· Van\\, Car';
+const ID_ORDER = '· Car\\, Van';
+const PINNED_REMINDER_ORDER = ON_POSTGRES ? ID_ORDER : LINKED_ORDER;
+
+async function seedDailyRemindersPastTheStepCap(): Promise<void> {
+  const ids = [
+    ...Array.from({ length: 165 }, (_, i) => `a${String(i).padStart(3, '0')}`),
+    '\uFF21-daily',
+    '\u{1F697}-daily',
+  ];
+  await db()
+    .insert(reminders)
+    .values(
+      ids.map((id) => ({
+        id,
+        userId: ctx.user.id,
+        name: id,
+        type: 'notification',
+        frequency: 'custom',
+        intervalValue: 1,
+        intervalUnit: 'day',
+        startDate: SHARED_DAY,
+        nextDueDate: SHARED_DAY,
+      }))
+    );
+}
+
+const summariesOf = (ics: string) => [
+  ...new Set([...ics.matchAll(/SUMMARY:(.+)\r\n/g)].map((m) => m[1])),
+];
+
 const eventBlocks = (ics: string) => ics.match(/BEGIN:VEVENT\r\n[\s\S]*?END:VEVENT\r\n/g) ?? [];
 
 const uidOf = (block: string) => /UID:(.+)\r\n/.exec(block)?.[1] ?? '';
@@ -631,6 +732,59 @@ describe('with the clock frozen', () => {
       'reminder-bb-made-last-20250310@vroom',
       'insurance-zz-made-last-20250310@vroom',
     ]);
+  });
+
+  test('with planner stats, cars on shared renewals are named as on dev', async () => {
+    await seedVanAndCar();
+    await seedSharedRenewals(20);
+    await ctx.sql.run('ANALYZE');
+    const { dev, next } = await devAndNew(await createFeed({ vehicleNames: true }));
+
+    expect(summariesOf(dev.body)).toEqual([`Insurance renews: Acme ${LINKED_ORDER}`]);
+    expect(eventBlocks(dev.body)).toHaveLength(20);
+    expect(next).toEqual(dev);
+  });
+
+  test('a shared renewal names its cars in the order they were picked, without planner stats too', async () => {
+    await seedVanAndCar();
+    await seedSharedRenewals(1);
+    const ics = await (await fetchFeed(await createFeed({ vehicleNames: true }))).text();
+
+    expect(summariesOf(ics)).toEqual([`Insurance renews: Acme ${LINKED_ORDER}`]);
+  });
+
+  test('with planner stats, shared reminders are dev’s bodies with their cars in the pinned link order', async () => {
+    await seedVanAndCar();
+    await seedSharedReminders(20);
+    await ctx.sql.run('ANALYZE');
+    const { dev, next } = await devAndNew(await createFeed({ vehicleNames: true }));
+    const summaries = summariesOf(dev.body);
+
+    expect(summaries).toHaveLength(20);
+    expect(summaries.filter((summary) => !summary.endsWith(LINKED_ORDER))).toEqual([]);
+    expect(next).toEqual({
+      ...dev,
+      body: dev.body.replaceAll(LINKED_ORDER, PINNED_REMINDER_ORDER),
+    });
+  });
+
+  test('a shared reminder names its cars in the pinned link order, without planner stats too', async () => {
+    await seedVanAndCar();
+    await seedSharedReminders(1);
+    const ics = await (await fetchFeed(await createFeed({ vehicleNames: true }))).text();
+
+    expect(summariesOf(ics)).toEqual([`Reminder: Shared 000 ${PINNED_REMINDER_ORDER}`]);
+  });
+
+  test('reminders spend the shared schedule cap in the database’s id order, as on dev', async () => {
+    await seedDailyRemindersPastTheStepCap();
+    const { dev, next } = await devAndNew(await createFeed());
+    const reordered = withSameDayTiesByCreation(dev.body, await creationTimesById());
+    const lastDays = (ics: string, id: string) =>
+      eventBlocks(ics).filter((block) => uidOf(block).startsWith(`reminder-${id}-`)).length;
+
+    expect(lastDays(dev.body, '\uFF21-daily')).not.toBe(lastDays(dev.body, '\u{1F697}-daily'));
+    expect(next).toEqual({ ...dev, body: reordered });
   });
 
   test('made-up, malformed, revoked and disabled-owner links answer exactly as on dev', async () => {
