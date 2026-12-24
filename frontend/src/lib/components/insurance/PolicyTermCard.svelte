@@ -27,7 +27,7 @@
 		onEdit?: (_term: InsuranceTerm) => void;
 		onDelete?: (_term: InsuranceTerm) => void;
 		policyId?: string;
-		onReviewPremium?: (_term: InsuranceTerm, _recalculated: number) => void;
+		onReviewPremium?: (_term: InsuranceTerm) => void;
 	}
 
 	let {
@@ -196,11 +196,7 @@
 	</dl>
 
 	{#if policyId && onReviewPremium}
-		<PremiumRecalculationNotice
-			{policyId}
-			{term}
-			onReview={recalculated => onReviewPremium(term, recalculated)}
-		/>
+		<PremiumRecalculationNotice {policyId} {term} onReview={() => onReviewPremium(term)} />
 	{/if}
 
 	{#if term.coverageDescription}

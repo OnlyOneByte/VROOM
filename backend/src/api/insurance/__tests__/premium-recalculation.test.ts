@@ -15,8 +15,9 @@ const HOUR_MS = 3_600_000;
 const UTC_PLUS_13 = 'Etc/GMT-13';
 const TONGATAPU = 'Pacific/Tongatapu';
 const KIRITIMATI = 'Pacific/Kiritimati';
-const LOS_ANGELES = 'America/Los_Angeles';
+const PAGO_PAGO = 'Pacific/Pago_Pago';
 const SIX_MONTHS = { start: '2025-10-01', end: '2026-04-01' };
+const MID_MONTH_SIX_MONTHS = { start: '2025-10-15', end: '2026-04-15' };
 const SEPTEMBER_TO_MARCH = { start: '2025-09-30', end: '2026-03-31' };
 const MUTATION = /\b(insert into|delete from)\b|\bupdate "/i;
 
@@ -77,7 +78,8 @@ async function savedPolicy(term: Row, sentZone: string | undefined): Promise<Tar
   return { policyId: body.data.id, termId: body.data.terms[0]?.id as string };
 }
 
-const savedBeforeTheFix = (zone = UTC_PLUS_13) => savedPolicy(monthlyTerm(zone), undefined);
+const savedBeforeTheFix = (zone = UTC_PLUS_13, dates = SIX_MONTHS) =>
+  savedPolicy(monthlyTerm(zone, dates), undefined);
 const savedWithItsZone = (zone = UTC_PLUS_13, dates = SIX_MONTHS) =>
   savedPolicy(monthlyTerm(zone, dates), zone);
 
@@ -105,6 +107,7 @@ async function storedRows(target: Target) {
       "SELECT * FROM expenses WHERE source_type = 'insurance_term' AND source_id = ? ORDER BY vehicle_id",
       [target.termId]
     ),
+    audit: await ctx.sql.all('SELECT * FROM audit_events ORDER BY id'),
   };
 }
 
@@ -128,10 +131,22 @@ describe('a premium stored one month too high under UTC+13 or UTC+14', () => {
     });
   });
 
-  test('writes nothing', async () => {
+  test('an inflated UTC+13 term opened from UTC+14 is offered', async () => {
+    const target = await savedBeforeTheFix();
+    expect(await checked(target, KIRITIMATI)).toEqual({
+      stored: 700,
+      recalculated: 600,
+      offer: true,
+    });
+  });
+
+  test('writes nothing, the first time a term is checked', async () => {
     const target = await savedBeforeTheFix();
     const before = await storedRows(target);
-    const trace = await traceRequest(() => ctx.authed('GET', checkPath(target, UTC_PLUS_13)));
+    const trace = await traceRequest(
+      () => ctx.authed('GET', checkPath(target, UTC_PLUS_13)),
+      false
+    );
     expect(trace.status).toBe(200);
     expect([...trace.sql, ...trace.detachedSql].filter((text) => MUTATION.test(text))).toEqual([]);
     expect(await storedRows(target)).toEqual(before);
@@ -168,21 +183,18 @@ describe('a premium that is not offered', () => {
     expect(await checked(target)).toEqual({ stored: 600, recalculated: 600, offer: false });
   });
 
-  test('a recalculated premium at or above the stored one', async () => {
-    const target = await savedWithItsZone();
-    expect(await checked(target, 'UTC')).toEqual({ stored: 600, recalculated: 700, offer: false });
-    expect((await checked(target, UTC_PLUS_13)).offer).toBe(false);
+  test('a recalculated premium equal to the stored one', async () => {
+    const target = await savedBeforeTheFix(UTC_PLUS_13, MID_MONTH_SIX_MONTHS);
+    expect(await checked(target, UTC_PLUS_13)).toEqual({
+      stored: 600,
+      recalculated: 600,
+      offer: false,
+    });
   });
 
-  test('a correct term saved in another zone and opened in UTC+13', async () => {
-    for (const zone of [LOS_ANGELES, 'UTC']) {
-      const target = await savedWithItsZone(zone, SEPTEMBER_TO_MARCH);
-      expect(await checked(target, TONGATAPU)).toEqual({
-        stored: 700,
-        recalculated: 600,
-        offer: false,
-      });
-    }
+  test('a recalculated premium above the stored one', async () => {
+    const target = await savedWithItsZone();
+    expect(await checked(target, 'UTC')).toEqual({ stored: 600, recalculated: 700, offer: false });
   });
 
   test('a term covering an archived car', async () => {
@@ -204,6 +216,23 @@ describe('a premium that is not offered', () => {
       undefined
     );
     expect(await checked(target)).toEqual({ stored: 700, recalculated: 700, offer: false });
+  });
+});
+
+describe('the stored dates carry no zone, so the check reads them in the zone it is asked from', () => {
+  test('a term saved from Pago Pago reads like the inflated Tonga term from Tonga, and as correct from Pago Pago', async () => {
+    const pagoPago = await savedWithItsZone(PAGO_PAGO, SEPTEMBER_TO_MARCH);
+    const tonga = await savedBeforeTheFix(TONGATAPU);
+    const rowDates = 'SELECT start_date, end_date FROM insurance_terms WHERE id = ?';
+    expect(await ctx.sql.get(rowDates, [pagoPago.termId])).toEqual(
+      await ctx.sql.get(rowDates, [tonga.termId])
+    );
+    expect(await checked(pagoPago, PAGO_PAGO)).toEqual({
+      stored: 700,
+      recalculated: 700,
+      offer: false,
+    });
+    expect(await checked(pagoPago, TONGATAPU)).toEqual(await checked(tonga, TONGATAPU));
   });
 });
 

@@ -15,7 +15,7 @@
 		onRefresh?: () => Promise<void>;
 		onDeleteTerm?: (_term: InsuranceTerm) => void;
 		onEditTerm?: (_term: InsuranceTerm) => void;
-		onReviewPremium?: (_term: InsuranceTerm, _recalculated: number) => void;
+		onReviewPremium?: (_term: InsuranceTerm) => void;
 		readOnly?: boolean;
 		level?: 4 | 5;
 	}

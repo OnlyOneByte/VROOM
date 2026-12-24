@@ -147,12 +147,9 @@
 		else goto(base);
 	}
 
-	function handleReviewPremium(
-		term: import('#lib/types/index.ts').InsuranceTerm,
-		recalculated: number
-	) {
+	function handleReviewPremium(term: import('#lib/types/index.ts').InsuranceTerm) {
 		const base = resolve(paramRoutes.insuranceTermEdit, { id: policy.id, termId: term.id });
-		gotoDynamic(`${base}${withReturn({ premium: String(recalculated) })}`);
+		gotoDynamic(`${base}${withReturn({ review: 'premium' })}`);
 	}
 
 	function handleRenew() {

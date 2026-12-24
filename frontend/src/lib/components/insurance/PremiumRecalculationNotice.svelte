@@ -2,37 +2,53 @@
 	import { Calculator } from '@lucide/svelte';
 	import { Alert, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import type { InsuranceTerm, TermPremiumCheck } from '#lib/types/index.ts';
 
 	interface Props {
 		policyId: string;
 		term: InsuranceTerm;
-		onReview: (_recalculated: number) => void;
+		onReview: () => void;
 	}
 
 	let { policyId, term, onReview }: Props = $props();
 
 	let check = $state<TermPremiumCheck | null>(null);
+	let checkError = $state<string | null>(null);
 	let latestRequest = 0;
 
 	async function loadCheck(request: number, forPolicy: string, forTerm: InsuranceTerm) {
 		try {
 			const found = await insuranceApi.checkTermPremium(forPolicy, forTerm);
 			if (request === latestRequest) check = found;
-		} catch {
-			if (request === latestRequest) check = null;
+		} catch (err) {
+			if (request === latestRequest) checkError = userFacingErrorMessage(err);
 		}
 	}
 
-	$effect(() => {
+	function startCheck(forPolicy: string, forTerm: InsuranceTerm) {
 		check = null;
-		void loadCheck(++latestRequest, policyId, term);
+		checkError = null;
+		return loadCheck(++latestRequest, forPolicy, forTerm);
+	}
+
+	$effect(() => {
+		void startCheck(policyId, term);
 	});
 </script>
 
-{#if check?.offer}
+{#if checkError}
+	<LoadErrorCard
+		compact
+		title="Couldn't check this term's premium"
+		message={checkError}
+		onRetry={() => startCheck(policyId, term)}
+		data-testid="premium-check-error"
+	/>
+{:else if check?.offer}
 	{@const offer = check}
 	<Alert role="note" data-testid="premium-check">
 		<Calculator class="h-4 w-4" aria-hidden="true" />
@@ -44,9 +60,7 @@
 				before the first VROOM release after 0.2.0 could be one month too high. Review and save the
 				term to correct it.
 			</p>
-			<Button variant="outline" size="sm" class="h-10" onclick={() => onReview(offer.recalculated)}>
-				Review term
-			</Button>
+			<Button variant="outline" size="sm" class="h-10" onclick={onReview}>Review term</Button>
 		</AlertDescription>
 	</Alert>
 {/if}
