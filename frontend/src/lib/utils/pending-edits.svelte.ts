@@ -73,6 +73,20 @@ const timedOut = new SvelteMap<string, SentEdit>();
 let nextSeq = 0;
 let owner: string | undefined;
 let epoch = 0;
+let guardingLeave = false;
+
+function confirmLeave(event: BeforeUnloadEvent): void {
+	event.preventDefault();
+	event.returnValue = '';
+}
+
+function guardLeaveWhileSaving(): void {
+	const saving = inFlight.size > 0;
+	if (saving === guardingLeave) return;
+	guardingLeave = saving;
+	if (saving) window.addEventListener('beforeunload', confirmLeave);
+	else window.removeEventListener('beforeunload', confirmLeave);
+}
 
 function account(): number {
 	const id = authStore.user?.id;
@@ -261,8 +275,10 @@ function send(id: string): void {
 			: undefined
 	);
 	inFlight.set(id, next);
+	guardLeaveWhileSaving();
 	void next.finally(() => {
 		if (inFlight.get(id) === next) inFlight.delete(id);
+		guardLeaveWhileSaving();
 	});
 }
 
@@ -511,4 +527,5 @@ export function resetPendingEdits(): void {
 	latest.clear();
 	ownStamps.clear();
 	timedOut.clear();
+	guardLeaveWhileSaving();
 }

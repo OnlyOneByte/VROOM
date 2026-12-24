@@ -967,3 +967,142 @@ describe('which edits a summary still needs applied', () => {
 		expect(summaryEdits(500, [])).toEqual({ before: [], after: [] });
 	});
 });
+
+describe('leaving the page while an edit is still saving', () => {
+	const guards = new Set<Parameters<typeof window.addEventListener>[1]>();
+
+	beforeEach(() => {
+		vi.resetAllMocks();
+		guards.clear();
+		vi.mocked(window.addEventListener).mockImplementation((name, listener) => {
+			if (name === 'beforeunload' && listener) guards.add(listener);
+		});
+		vi.mocked(window.removeEventListener).mockImplementation((name, listener) => {
+			if (name === 'beforeunload' && listener) guards.delete(listener);
+		});
+	});
+	afterEach(() => resetPendingEdits());
+
+	const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+	const leaveGuards = () => [...guards];
+	const other = { ...saved, id: 'e2' };
+
+	test('nothing guards the page when no edit is saving', () => {
+		shownExpense(saved);
+		retryEdit('e1');
+		undoEdit('e1');
+		resetPendingEdits();
+
+		expect(leaveGuards()).toEqual([]);
+		expect(window.addEventListener).not.toHaveBeenCalledWith('beforeunload', expect.anything());
+	});
+
+	test('the first saving edit asks the browser to confirm before leaving', () => {
+		vi.mocked(expenseApi.updateExpense).mockReturnValue(deferred().promise);
+
+		scheduleEdit(saved, changed, payload);
+
+		const [guard] = leaveGuards();
+		expect(leaveGuards()).toHaveLength(1);
+		expect(guard).toBeTypeOf('function');
+		const event = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+		event.returnValue = 'unset';
+		if (typeof guard === 'function') guard(event);
+		expect(event.defaultPrevented).toBe(true);
+		expect(event.returnValue).toBe('');
+	});
+
+	test('with two edits saving, the guard stays when one lands and goes after the other', async () => {
+		const first = deferred();
+		const second = deferred();
+		vi.mocked(expenseApi.updateExpense)
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise);
+
+		scheduleEdit(saved, changed, payload);
+		scheduleEdit(other, { ...other, amount: 70 }, payload);
+		await vi.waitFor(() => expect(expenseApi.updateExpense).toHaveBeenCalledTimes(2));
+		expect(leaveGuards()).toHaveLength(1);
+
+		first.resolve(changed);
+		await flush();
+		expect(leaveGuards()).toHaveLength(1);
+
+		second.resolve({ ...other, amount: 70 });
+		await flush();
+		expect(leaveGuards()).toEqual([]);
+		expect(
+			vi.mocked(window.addEventListener).mock.calls.filter(([name]) => name === 'beforeunload')
+		).toHaveLength(1);
+	});
+
+	test('the guard goes once the save lands', async () => {
+		const put = deferred();
+		vi.mocked(expenseApi.updateExpense).mockReturnValue(put.promise);
+		scheduleEdit(saved, changed, payload);
+		expect(leaveGuards()).toHaveLength(1);
+
+		put.resolve(changed);
+		await flush();
+
+		expect(leaveGuards()).toEqual([]);
+	});
+
+	test('the guard goes once the save fails', async () => {
+		const put = deferred();
+		vi.mocked(expenseApi.updateExpense).mockReturnValue(put.promise);
+		scheduleEdit(saved, changed, payload);
+		expect(leaveGuards()).toHaveLength(1);
+
+		put.reject(new ApiError('down', 500));
+		await flush();
+
+		expect(editFailureStates([saved])).toHaveLength(1);
+		expect(leaveGuards()).toEqual([]);
+	});
+
+	test('an Undo guards the page while it saves and the guard goes once it lands', async () => {
+		vi.mocked(expenseApi.updateExpense).mockResolvedValueOnce(changed);
+		scheduleEdit(saved, changed, payload);
+		await flush();
+		expect(leaveGuards()).toEqual([]);
+
+		const restore = deferred();
+		vi.mocked(expenseApi.updateExpense).mockReturnValueOnce(restore.promise);
+		undoEdit('e1');
+		expect(leaveGuards()).toHaveLength(1);
+
+		restore.resolve(saved);
+		await flush();
+		expect(expenseApi.updateExpense).toHaveBeenCalledTimes(2);
+		expect(leaveGuards()).toEqual([]);
+	});
+
+	test('an Undo pressed while the edit is saving keeps the guard until both land', async () => {
+		const edit = deferred();
+		const restore = deferred();
+		vi.mocked(expenseApi.updateExpense)
+			.mockReturnValueOnce(edit.promise)
+			.mockReturnValueOnce(restore.promise);
+		scheduleEdit(saved, changed, payload);
+		undoEdit('e1');
+
+		edit.resolve(changed);
+		await vi.waitFor(() => expect(expenseApi.updateExpense).toHaveBeenCalledTimes(2));
+		expect(leaveGuards()).toHaveLength(1);
+
+		restore.resolve(saved);
+		await flush();
+		expect(leaveGuards()).toEqual([]);
+	});
+
+	test('signing out or switching account drops the guard with the pending edits', () => {
+		vi.mocked(expenseApi.updateExpense).mockReturnValue(deferred().promise);
+		scheduleEdit(saved, changed, payload);
+		expect(leaveGuards()).toHaveLength(1);
+
+		resetPendingEdits();
+
+		expect(leaveGuards()).toEqual([]);
+	});
+});
