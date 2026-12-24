@@ -76,9 +76,9 @@ async function signIn(owner: string) {
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
 	const data = await import('../../device-data');
-	const { OUTBOXES, OUTBOX_KINDS } = await import('../outboxes');
-	const { emptyResult } = await import('../outboxes');
-	return { storage, data, updateOutbox, OUTBOXES, OUTBOX_KINDS, emptyResult };
+	const { OUTBOX_KINDS, emptyResult } = await import('../outboxes');
+	const { outboxQueue } = await import('../outbox-queues');
+	return { storage, data, updateOutbox, outboxQueue, OUTBOX_KINDS, emptyResult };
 }
 
 beforeEach(() => {
@@ -101,11 +101,11 @@ describe('every offline outbox', () => {
 	});
 
 	it('counts as unsynced and is removed with the unsynced items', async () => {
-		const { data, updateOutbox, OUTBOXES, OUTBOX_KINDS } = await signIn('user-a');
+		const { data, updateOutbox, outboxQueue, OUTBOX_KINDS } = await signIn('user-a');
 		expect(await data.countUnsyncedItems('user-a')).toBe(OUTBOX_KINDS.length);
 
 		for (const kind of OUTBOX_KINDS) {
-			expect(await (await OUTBOXES[kind].queue()).load('user-a')).toHaveLength(1);
+			expect(await (await outboxQueue(kind)).load('user-a')).toHaveLength(1);
 		}
 
 		await data.clearOfflineQueue('user-a');
@@ -117,7 +117,8 @@ describe('every offline outbox', () => {
 	});
 
 	it('sends the items an earlier version queued on this device', async () => {
-		const { storage, updateOutbox, OUTBOXES, OUTBOX_KINDS, emptyResult } = await signIn('user-a');
+		const { storage, updateOutbox, outboxQueue, OUTBOX_KINDS, emptyResult } =
+			await signIn('user-a');
 		await import('../sync-manager');
 		const saved = { id: 's1', clientId: 'c1', createdAt: 't', updatedAt: 't' };
 		vi.stubGlobal(
@@ -127,7 +128,7 @@ describe('every offline outbox', () => {
 		const run = { result: emptyResult(), skipConflicted: false, owner: 'user-a' };
 
 		for (const kind of OUTBOX_KINDS) {
-			expect(await (await OUTBOXES[kind].queue()).send(run)).toBe(true);
+			expect(await (await outboxQueue(kind)).send(run)).toBe(true);
 		}
 
 		expect(run.result.synced).toBe(1);
@@ -150,13 +151,13 @@ describe('every offline outbox', () => {
 	});
 
 	it('sends no expenses for a run started before the account changed', async () => {
-		const { storage, OUTBOXES, emptyResult } = await signIn('user-a');
+		const { storage, outboxQueue, emptyResult } = await signIn('user-a');
 		await import('../sync-manager');
 		const fetch = vi.fn(async () => Response.json({ success: true, data: {} }, { status: 201 }));
 		vi.stubGlobal('fetch', fetch);
 		const run = { result: emptyResult(), skipConflicted: false, owner: 'user-b' };
 
-		expect(await (await OUTBOXES.expenses.queue()).send(run)).toBe(true);
+		expect(await (await outboxQueue('expenses')).send(run)).toBe(true);
 
 		expect(fetch).not.toHaveBeenCalled();
 		expect(run.result.synced).toBe(0);

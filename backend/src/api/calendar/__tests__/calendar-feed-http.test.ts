@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+import { Hono } from 'hono';
 import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
 import {
@@ -15,27 +16,22 @@ import {
   vehicles,
 } from '../../../db/schema';
 import { seedGarage } from '../../../db/seed';
+import { errorHandler } from '../../../middleware';
 import { assignServerRole } from '../../../permissions/grants';
 import {
   createTestApp,
   type DataEnvelope,
   json,
-  ON_POSTGRES,
   requestAs,
   SETUP_TIMEOUT_MS,
   socketFrom,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { routes as calendarRoutes } from '../routes';
+import { devFeedRoutes } from './reference/feed-dev';
 
 const db = () => appContext().asyncDb;
 
-const BASELINE_ENGINE = ON_POSTGRES ? 'postgres' : 'sqlite';
-const CAPTURING_BASELINE = process.env.CAPTURE_FEED_BASELINE === '1';
-const baselineFile = (name: string) => `${import.meta.dir}/fixtures/seeded-feed.${name}`;
-const TIED_RENEWALS = [
-  'insurance-term-geico-20250502@vroom',
-  'insurance-term-state-farm-20250502@vroom',
-];
 const FROZEN_NOW = new Date('2025-03-01T09:00:00.000Z');
 const SHARED_DAY = new Date('2025-03-10T12:00:00.000Z');
 
@@ -436,53 +432,141 @@ async function seedFixedGarage(): Promise<void> {
     .where(eq(vehicleFinancing.vehicleId, daily?.id ?? ''));
 }
 
+async function seedSameDayRecords(): Promise<void> {
+  const [car] = await db()
+    .insert(vehicles)
+    .values({ userId: ctx.user.id, make: 'Kia', model: 'Niro', year: 2022 })
+    .returning();
+  const carId = car?.id ?? '';
+  const tieReminder = async (id: string, createdAt: Date) => {
+    await db().insert(reminders).values({
+      id,
+      userId: ctx.user.id,
+      name: id,
+      type: 'notification',
+      frequency: 'yearly',
+      startDate: SHARED_DAY,
+      nextDueDate: SHARED_DAY,
+      createdAt,
+    });
+    await db().insert(reminderVehicles).values({ reminderId: id, vehicleId: carId });
+  };
+  const tieRenewal = async (id: string, createdAt: Date) => {
+    const [policy] = await db()
+      .insert(insurancePolicies)
+      .values({ userId: ctx.user.id, company: 'Acme' })
+      .returning();
+    await db()
+      .insert(insuranceTerms)
+      .values({
+        id,
+        policyId: policy?.id ?? '',
+        startDate: new Date('2024-03-10T12:00:00.000Z'),
+        endDate: SHARED_DAY,
+        createdAt,
+      });
+    await db().insert(insuranceTermVehicles).values({ termId: id, vehicleId: carId });
+  };
+  await tieRenewal('term-made-third', new Date('2024-03-01T00:00:00.000Z'));
+  await db()
+    .insert(vehicleFinancing)
+    .values({
+      id: 'loan-made-second',
+      vehicleId: carId,
+      provider: 'Bank',
+      originalAmount: 1_200_000,
+      termMonths: 1,
+      startDate: new Date('2025-02-10T12:00:00.000Z'),
+      paymentAmount: 1_200_000,
+      createdAt: new Date('2024-02-01T00:00:00.000Z'),
+    });
+  await tieReminder('zz-made-first', new Date('2024-01-01T00:00:00.000Z'));
+  const madeLast = new Date('2024-04-01T00:00:00.000Z');
+  await tieRenewal('zz-made-last', madeLast);
+  await tieReminder('bb-made-last', madeLast);
+  await tieReminder('aa-made-last', madeLast);
+}
+
 const eventBlocks = (ics: string) => ics.match(/BEGIN:VEVENT\r\n[\s\S]*?END:VEVENT\r\n/g) ?? [];
 
 const uidOf = (block: string) => /UID:(.+)\r\n/.exec(block)?.[1] ?? '';
 
-function withTiesOrderedById(ics: string, tied: string[]): string {
-  const blocks = eventBlocks(ics);
-  const slots = blocks.flatMap((block, i) => (tied.includes(uidOf(block)) ? [i] : []));
-  const byId = slots.map((i) => blocks[i]).sort((a, b) => uidOf(a).localeCompare(uidOf(b)));
-  const reordered = blocks.map((block, i) => (slots.includes(i) ? byId[slots.indexOf(i)] : block));
-  const tail = ics.slice(ics.lastIndexOf('END:VEVENT\r\n') + 'END:VEVENT\r\n'.length);
-  return `${ics.slice(0, ics.indexOf('BEGIN:VEVENT'))}${reordered.join('')}${tail}`;
-}
+const startOf = (block: string) => /DTSTART;VALUE=DATE:(\d{8})\r\n/.exec(block)?.[1] ?? '';
 
-async function matchesCapturedBaseline(variant: 'plain' | 'rich', body: string): Promise<void> {
-  const file = baselineFile(`${BASELINE_ENGINE}.${variant}.ics`);
-  if (CAPTURING_BASELINE) {
-    await Bun.write(file, body);
-    return;
-  }
-  const baseline = await Bun.file(file).text();
-  const expected = withTiesOrderedById(baseline, TIED_RENEWALS);
-  expect(eventBlocks(expected).sort()).toEqual(eventBlocks(baseline).sort());
-  expect(dayUids(expected, '20250502')).toEqual(TIED_RENEWALS);
-  expect(body).toBe(expected);
-}
-
-async function recordBaselineSource(): Promise<void> {
-  if (!CAPTURING_BASELINE) return;
-  const git = (...args: string[]) =>
-    Bun.spawnSync(['git', ...args])
-      .stdout.toString()
-      .trim();
-  const source = {
-    commit: git('rev-parse', 'HEAD'),
-    branch: git('rev-parse', '--abbrev-ref', 'HEAD'),
-    engine: BASELINE_ENGINE,
-    now: FROZEN_NOW.toISOString(),
-    timeZone: process.env.TZ,
-  };
-  await Bun.write(
-    baselineFile(`${BASELINE_ENGINE}.source.json`),
-    `${JSON.stringify(source, null, 2)}\n`
-  );
-}
+const sourceIdOf = (uid: string) => /^(?:reminder|insurance|loan)-(.+)-\d{8}@vroom$/.exec(uid)?.[1];
 
 const dayUids = (ics: string, day: string) =>
   [...ics.matchAll(/UID:(.+)\r\n/g)].map((m) => m[1]).filter((uid) => uid.includes(`-${day}@`));
+
+async function creationTimesById(): Promise<Map<string, number>> {
+  const owned = [
+    ...(await db()
+      .select({ id: reminders.id, createdAt: reminders.createdAt })
+      .from(reminders)
+      .where(eq(reminders.userId, ctx.user.id))),
+    ...(await db()
+      .select({ id: insuranceTerms.id, createdAt: insuranceTerms.createdAt })
+      .from(insuranceTerms)
+      .innerJoin(insurancePolicies, eq(insuranceTerms.policyId, insurancePolicies.id))
+      .where(eq(insurancePolicies.userId, ctx.user.id))),
+    ...(await db()
+      .select({ id: vehicleFinancing.id, createdAt: vehicleFinancing.createdAt })
+      .from(vehicleFinancing)
+      .innerJoin(vehicles, eq(vehicleFinancing.vehicleId, vehicles.id))
+      .where(eq(vehicles.userId, ctx.user.id))),
+  ];
+  return new Map(owned.map((row) => [row.id, row.createdAt?.getTime() ?? 0]));
+}
+
+function withSameDayTiesByCreation(ics: string, createdAt: Map<string, number>): string {
+  const keyOf = (block: string) => {
+    const uid = uidOf(block);
+    const id = sourceIdOf(uid);
+    if (id === undefined || !createdAt.has(id)) throw new Error(`No source record for ${uid}`);
+    return { day: startOf(block), created: createdAt.get(id) ?? 0, id, uid };
+  };
+  const blocks = eventBlocks(ics).map((block) => ({ block, key: keyOf(block) }));
+  const reordered = [...blocks].sort(
+    (a, b) =>
+      a.key.day.localeCompare(b.key.day) ||
+      a.key.created - b.key.created ||
+      a.key.id.localeCompare(b.key.id) ||
+      a.key.uid.localeCompare(b.key.uid)
+  );
+  const head = ics.slice(0, ics.indexOf('BEGIN:VEVENT'));
+  const tail = ics.slice(ics.lastIndexOf('END:VEVENT\r\n') + 'END:VEVENT\r\n'.length);
+  return `${head}${reordered.map((entry) => entry.block).join('')}${tail}`;
+}
+
+const feedHarness = (feedRoutes: Hono) =>
+  new Hono().onError(errorHandler).route('/api/v1/calendar', feedRoutes);
+
+const DEV_FEED = feedHarness(devFeedRoutes);
+const NEW_FEED = feedHarness(calendarRoutes);
+
+interface FeedAnswer {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  lastUsedAt: number | null;
+}
+
+async function answerFrom(harness: Hono, path: string): Promise<FeedAnswer> {
+  await db().update(calendarFeeds).set({ lastUsedAt: null });
+  const res = await harness.request(path, {}, socketFrom(`203.0.113.${++visitor % 250}`));
+  const [feed] = await db().select().from(calendarFeeds);
+  return {
+    status: res.status,
+    headers: Object.fromEntries(res.headers),
+    body: await res.text(),
+    lastUsedAt: feed?.lastUsedAt?.getTime() ?? null,
+  };
+}
+
+async function devAndNew(path: string): Promise<{ dev: FeedAnswer; next: FeedAnswer }> {
+  const url = path.startsWith('/api/') ? path : `/api/v1${path}`;
+  return { dev: await answerFrom(DEV_FEED, url), next: await answerFrom(NEW_FEED, url) };
+}
 
 describe('with the clock frozen', () => {
   const hostZone = process.env.TZ;
@@ -496,81 +580,47 @@ describe('with the clock frozen', () => {
     else process.env.TZ = hostZone;
   });
 
-  test('the seeded feed is the captured baseline byte for byte, same-day renewals ordered by id', async () => {
+  test('the seeded plain and rich feeds are dev’s bodies byte for byte; tied renewals keep id order', async () => {
     await seedFixedGarage();
-    const created = await db()
-      .select({ createdAt: insuranceTerms.createdAt })
-      .from(insuranceTerms)
-      .where(inArray(insuranceTerms.id, ['term-geico', 'term-state-farm']));
-    expect(created.map((t) => t.createdAt?.getTime())).toEqual([
+    const created = await creationTimesById();
+    expect([created.get('term-geico'), created.get('term-state-farm')]).toEqual([
       FROZEN_NOW.getTime(),
       FROZEN_NOW.getTime(),
     ]);
 
-    const plain = await (await fetchFeed(await createFeed({ timeZone: 'UTC' }))).text();
-    await matchesCapturedBaseline('plain', plain);
+    const variants: (Record<string, boolean | string> | undefined)[] = [
+      undefined,
+      { timeZone: 'UTC', vehicleNames: true, amounts: true },
+      { timeZone: 'America/New_York', locale: 'de-DE', vehicleNames: true, amounts: true },
+    ];
+    for (const options of variants) {
+      const { dev, next } = await devAndNew(await createFeed(options));
+      const label = JSON.stringify(options ?? 'plain');
+      expect(`${label} ${dev.status}`).toBe(`${label} 200`);
+      expect(eventBlocks(dev.body).length).toBeGreaterThan(10);
+      expect(dev.body).toContain(`DTSTAMP:20250301T090000Z`);
+      expect(dayUids(dev.body, '20250502')).toEqual([
+        'insurance-term-geico-20250502@vroom',
+        'insurance-term-state-farm-20250502@vroom',
+      ]);
+      expect(withSameDayTiesByCreation(dev.body, created)).toBe(dev.body);
+      expect(next).toEqual(dev);
+    }
+  });
 
-    const rich = await (
-      await fetchFeed(await createFeed({ timeZone: 'UTC', vehicleNames: true, amounts: true }))
-    ).text();
-    await matchesCapturedBaseline('rich', rich);
-    await recordBaselineSource();
+  test('a same-day feed is dev’s body with that day re-sorted by (created_at, id)', async () => {
+    await seedSameDayRecords();
+    const { dev, next } = await devAndNew(await createFeed());
+    const reordered = withSameDayTiesByCreation(dev.body, await creationTimesById());
+
+    expect(next.body).not.toBe(dev.body);
+    expect(eventBlocks(next.body).map(startOf)).toEqual(eventBlocks(dev.body).map(startOf));
+    expect([...eventBlocks(next.body)].sort()).toEqual([...eventBlocks(dev.body)].sort());
+    expect(next).toEqual({ ...dev, body: reordered });
   });
 
   test('events on one day are ordered by when their record was created, then by its id', async () => {
-    const [car] = await db()
-      .insert(vehicles)
-      .values({ userId: ctx.user.id, make: 'Kia', model: 'Niro', year: 2022 })
-      .returning();
-    const carId = car?.id ?? '';
-    const tieReminder = async (id: string, createdAt: Date) => {
-      await db().insert(reminders).values({
-        id,
-        userId: ctx.user.id,
-        name: id,
-        type: 'notification',
-        frequency: 'yearly',
-        startDate: SHARED_DAY,
-        nextDueDate: SHARED_DAY,
-        createdAt,
-      });
-      await db().insert(reminderVehicles).values({ reminderId: id, vehicleId: carId });
-    };
-    const tieRenewal = async (id: string, createdAt: Date) => {
-      const [policy] = await db()
-        .insert(insurancePolicies)
-        .values({ userId: ctx.user.id, company: 'Acme' })
-        .returning();
-      await db()
-        .insert(insuranceTerms)
-        .values({
-          id,
-          policyId: policy?.id ?? '',
-          startDate: new Date('2024-03-10T12:00:00.000Z'),
-          endDate: SHARED_DAY,
-          createdAt,
-        });
-      await db().insert(insuranceTermVehicles).values({ termId: id, vehicleId: carId });
-    };
-    await tieRenewal('term-made-third', new Date('2024-03-01T00:00:00.000Z'));
-    await db()
-      .insert(vehicleFinancing)
-      .values({
-        id: 'loan-made-second',
-        vehicleId: carId,
-        provider: 'Bank',
-        originalAmount: 1_200_000,
-        termMonths: 1,
-        startDate: new Date('2025-02-10T12:00:00.000Z'),
-        paymentAmount: 1_200_000,
-        createdAt: new Date('2024-02-01T00:00:00.000Z'),
-      });
-    await tieReminder('zz-made-first', new Date('2024-01-01T00:00:00.000Z'));
-    const madeLast = new Date('2024-04-01T00:00:00.000Z');
-    await tieRenewal('zz-made-last', madeLast);
-    await tieReminder('bb-made-last', madeLast);
-    await tieReminder('aa-made-last', madeLast);
-
+    await seedSameDayRecords();
     const ics = await (await fetchFeed(await createFeed())).text();
 
     expect(dayUids(ics, '20250310')).toEqual([
@@ -581,6 +631,34 @@ describe('with the clock frozen', () => {
       'reminder-bb-made-last-20250310@vroom',
       'insurance-zz-made-last-20250310@vroom',
     ]);
+  });
+
+  test('made-up, malformed, revoked and disabled-owner links answer exactly as on dev', async () => {
+    await seedFixedGarage();
+    const replaced = await createFeed();
+    const current = await createFeed();
+    const misses = [
+      `/api/v1/calendar/feed/${'A'.repeat(43)}.ics`,
+      '/api/v1/calendar/feed/short.ics',
+      `/api/v1/calendar/feed/${'A'.repeat(43)}.txt`,
+      '/api/v1/calendar/feed/..%2F.ics',
+      `${current.replace(/\.ics$/, '')}%2E.ics`,
+      replaced,
+    ];
+    const expectSameAsDev = async (path: string, status: number) => {
+      const { dev, next } = await devAndNew(path);
+      expect(`${path} ${dev.status}`).toBe(`${path} ${status}`);
+      expect(next).toEqual(dev);
+    };
+    for (const path of misses) await expectSameAsDev(path, 404);
+    await expectSameAsDev(current, 200);
+
+    await db().update(users).set({ disabledAt: FROZEN_NOW }).where(eq(users.id, ctx.user.id));
+    await expectSameAsDev(current, 404);
+
+    await db().update(users).set({ disabledAt: null }).where(eq(users.id, ctx.user.id));
+    await ctx.authed('DELETE', '/api/v1/calendar/feed');
+    await expectSameAsDev(current, 404);
   });
 });
 

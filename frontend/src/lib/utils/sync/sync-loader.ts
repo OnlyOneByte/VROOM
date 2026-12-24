@@ -1,4 +1,5 @@
 import { apiClient } from '#lib/services/api-client.ts';
+import type { AccountSyncStatus } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import {
@@ -11,48 +12,6 @@ import {
 	sheetsSyncEnabled,
 	syncAccount
 } from './sync-state.svelte';
-
-export async function fetchLastSyncTime(): Promise<void> {
-	const requestedFor = syncAccount();
-	try {
-		const result = await apiClient.get<{
-			lastSyncDate?: string;
-			lastBackupDate?: string;
-			lastDataChangeDate?: string;
-			sheetsSyncEnabled?: boolean;
-			providerNeedsAttention?: boolean;
-			backupEnabled?: boolean;
-		}>('/sync/status');
-
-		if (result && requestedFor === syncAccount()) {
-			const syncDate = result.lastSyncDate ? new Date(result.lastSyncDate) : null;
-			const backupDate = result.lastBackupDate ? new Date(result.lastBackupDate) : null;
-			const changeDate = result.lastDataChangeDate ? new Date(result.lastDataChangeDate) : null;
-
-			lastSheetsSync.current = syncDate;
-			lastBackupTime.current = backupDate;
-			lastDataChangeTime.current = changeDate;
-			sheetsSyncEnabled.current = result.sheetsSyncEnabled || false;
-			providerNeedsAttention.current = result.providerNeedsAttention === true;
-			backupEnabled.current = result.backupEnabled || false;
-
-			let mostRecentSync: Date | null = null;
-			if (syncDate && backupDate) {
-				mostRecentSync = syncDate > backupDate ? syncDate : backupDate;
-			} else if (syncDate) {
-				mostRecentSync = syncDate;
-			} else if (backupDate) {
-				mostRecentSync = backupDate;
-			}
-
-			if (mostRecentSync) {
-				lastSyncTime.current = mostRecentSync;
-			}
-		}
-	} catch (error) {
-		if (import.meta.env.DEV) console.error('Failed to fetch last sync time:', error);
-	}
-}
 
 export const SYNC_RETRY_MS = 30000;
 export const LOAD_FAILURES_BEFORE_RELOAD = 3;
@@ -150,4 +109,39 @@ export function startAutoSync(): () => void {
 	window.addEventListener('online', attempt);
 	attempt();
 	return stop;
+}
+
+export async function fetchLastSyncTime(): Promise<void> {
+	const requestedFor = syncAccount();
+	try {
+		const result = await apiClient.get<AccountSyncStatus>('/sync/status');
+
+		if (result && requestedFor === syncAccount()) {
+			const syncDate = result.lastSyncDate ? new Date(result.lastSyncDate) : null;
+			const backupDate = result.lastBackupDate ? new Date(result.lastBackupDate) : null;
+			const changeDate = result.lastDataChangeDate ? new Date(result.lastDataChangeDate) : null;
+
+			lastSheetsSync.current = syncDate;
+			lastBackupTime.current = backupDate;
+			lastDataChangeTime.current = changeDate;
+			sheetsSyncEnabled.current = result.sheetsSyncEnabled || false;
+			providerNeedsAttention.current = result.providerNeedsAttention === true;
+			backupEnabled.current = result.backupEnabled || false;
+
+			let mostRecentSync: Date | null = null;
+			if (syncDate && backupDate) {
+				mostRecentSync = syncDate > backupDate ? syncDate : backupDate;
+			} else if (syncDate) {
+				mostRecentSync = syncDate;
+			} else if (backupDate) {
+				mostRecentSync = backupDate;
+			}
+
+			if (mostRecentSync) {
+				lastSyncTime.current = mostRecentSync;
+			}
+		}
+	} catch (error) {
+		if (import.meta.env.DEV) console.error('Failed to fetch last sync time:', error);
+	}
 }

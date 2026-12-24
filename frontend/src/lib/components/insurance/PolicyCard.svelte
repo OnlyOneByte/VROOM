@@ -130,7 +130,9 @@
 		if (!result) return undefined;
 		return {
 			custom: result.custom,
-			rows: result.shares.map(s => ({ name: vehicleName(s.vehicleId), amount: s.amount }))
+			rows: result.shares.map(s => ({ name: vehicleName(s.vehicleId), amount: s.amount })),
+			booked: result.booked,
+			unassigned: result.unassigned
 		};
 	});
 

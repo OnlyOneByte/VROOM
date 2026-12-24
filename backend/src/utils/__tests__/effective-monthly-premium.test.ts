@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { effectiveTermCost } from '../../api/insurance/hooks';
-import { effectiveMonthlyPremium } from '../analytics-charts';
+import { effectiveMonthlyPremium } from '../calculations';
 
 describe('effectiveMonthlyPremium', () => {
   test('a total cost above 0 wins over the monthly cost, like the premium expense', () => {

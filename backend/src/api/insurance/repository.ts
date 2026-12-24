@@ -121,11 +121,11 @@ export class InsurancePolicyRepository {
   private async assertTermFits(
     tx: AppHandle,
     policyId: string,
-    term: { startDate: Date; endDate: Date; vehicleIds: string[] },
+    term: { startDate: Date; endDate: Date; vehicleIds: string[]; timeZone?: string },
     excludeTermId?: string
   ): Promise<void> {
     const limits = CONFIG.validation.insurance;
-    if (termBillingMonths(term.startDate, term.endDate) > limits.maxTermMonths) {
+    if (termBillingMonths(term.startDate, term.endDate, term.timeZone) > limits.maxTermMonths) {
       throw new ValidationError(`A term can be at most ${limits.maxTermMonths} months long`);
     }
     if (!excludeTermId) {
@@ -159,7 +159,11 @@ export class InsurancePolicyRepository {
     }
   }
 
-  async create(data: CreatePolicyData, userId: string): Promise<InsurancePolicyWithVehicles> {
+  async create(
+    data: CreatePolicyData,
+    userId: string,
+    timeZone?: string
+  ): Promise<InsurancePolicyWithVehicles> {
     try {
       const allVehicleIds = [...new Set(data.terms.flatMap((t) => t.vehicleCoverage.vehicleIds))];
 
@@ -192,6 +196,7 @@ export class InsurancePolicyRepository {
             startDate: term.startDate,
             endDate: term.endDate,
             vehicleIds: term.vehicleCoverage.vehicleIds,
+            timeZone,
           });
           const termId = createId();
           const [insertedTerm] = await tx
@@ -382,7 +387,8 @@ export class InsurancePolicyRepository {
   async addTerm(
     policyId: string,
     term: CreateTermInput,
-    userId: string
+    userId: string,
+    timeZone?: string
   ): Promise<InsurancePolicyWithVehicles & { newTermId: string }> {
     try {
       const termId = createId();
@@ -402,6 +408,7 @@ export class InsurancePolicyRepository {
           startDate: term.startDate,
           endDate: term.endDate,
           vehicleIds: term.vehicleCoverage.vehicleIds,
+          timeZone,
         });
 
         const now = new Date();
@@ -466,7 +473,8 @@ export class InsurancePolicyRepository {
     policyId: string,
     termId: string,
     updates: UpdateTermInput,
-    userId: string
+    userId: string,
+    timeZone?: string
   ): Promise<InsurancePolicyWithVehicles> {
     try {
       const { vehicleCoverage, ...termFields } = updates;
@@ -524,7 +532,7 @@ export class InsurancePolicyRepository {
           await this.assertTermFits(
             tx,
             policyId,
-            { startDate: nextStartDate, endDate: nextEndDate, vehicleIds },
+            { startDate: nextStartDate, endDate: nextEndDate, vehicleIds, timeZone },
             termId
           );
         }

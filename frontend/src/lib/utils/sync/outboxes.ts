@@ -37,36 +37,14 @@ export interface OutboxQueue {
 
 interface OutboxEntry {
 	key: (owner: string) => string;
-	noun: string;
 	counted: boolean;
-	queue: () => Promise<OutboxQueue>;
 }
 
 export const OUTBOXES: Record<OutboxKind, OutboxEntry> = {
-	expenses: {
-		key: owner => owner,
-		noun: 'Expense',
-		counted: false,
-		queue: () => import('./expense-queue').then(module => module.outbox)
-	},
-	readings: {
-		key: owner => `odometer:${owner}`,
-		noun: 'Odometer',
-		counted: true,
-		queue: () => import('./odometer-outbox').then(module => module.outbox)
-	},
-	reminders: {
-		key: owner => `reminders:${owner}`,
-		noun: 'Reminder',
-		counted: true,
-		queue: () => import('./reminder-outbox').then(module => module.outbox)
-	},
-	vehicles: {
-		key: owner => `vehicles:${owner}`,
-		noun: 'Vehicle',
-		counted: true,
-		queue: () => import('./vehicle-outbox').then(module => module.outbox)
-	}
+	expenses: { key: owner => owner, counted: false },
+	readings: { key: owner => `odometer:${owner}`, counted: true },
+	reminders: { key: owner => `reminders:${owner}`, counted: true },
+	vehicles: { key: owner => `vehicles:${owner}`, counted: true }
 };
 
 export const OUTBOX_KINDS = Object.keys(OUTBOXES) as OutboxKind[];

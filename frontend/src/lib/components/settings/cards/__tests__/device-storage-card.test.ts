@@ -145,7 +145,9 @@ describe("Remove this device's data", () => {
 
 		await fireEvent.click(await screen.findByRole('button', REMOVE));
 
-		await vi.waitFor(() => expect(device.remove).toHaveBeenCalledWith('u1', { keepUnsynced: keep }));
+		await vi.waitFor(() =>
+			expect(device.remove).toHaveBeenCalledWith('u1', { keepUnsynced: keep })
+		);
 		expect(device.choose).toHaveBeenCalledWith('remove');
 	});
 
@@ -168,7 +170,9 @@ test("says so when it can't check for unsynced items, and the button works again
 	await fireEvent.click(await screen.findByRole('button', REMOVE));
 
 	await vi.waitFor(() =>
-		expect(showError).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't remove this device's data\./))
+		expect(showError).toHaveBeenCalledWith(
+			expect.stringMatching(/^Couldn't remove this device's data\./)
+		)
 	);
 	expect(device.remove).not.toHaveBeenCalled();
 	expect(screen.getByRole('button', REMOVE)).toBeEnabled();

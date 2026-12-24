@@ -10,6 +10,7 @@ import type {
 	UpdatePolicyRequest,
 	UpdateTermRequest
 } from '#lib/types/index.ts';
+import { userTimeZone } from './analytics-api';
 import { apiClient } from './api-client';
 import { entityPhotos } from './photo-api';
 
@@ -31,7 +32,7 @@ export const insuranceApi = {
 	},
 
 	async createPolicy(data: CreatePolicyRequest): Promise<InsurancePolicy> {
-		return apiClient.post<InsurancePolicy>('/insurance', data);
+		return apiClient.post<InsurancePolicy>('/insurance', { ...data, timeZone: userTimeZone() });
 	},
 
 	async updatePolicy(policyId: string, data: UpdatePolicyRequest): Promise<InsurancePolicy> {
@@ -43,7 +44,10 @@ export const insuranceApi = {
 	},
 
 	async addTerm(policyId: string, term: CreateTermRequest): Promise<InsurancePolicy> {
-		return apiClient.post<InsurancePolicy>(`/insurance/${policyId}/terms`, term);
+		return apiClient.post<InsurancePolicy>(`/insurance/${policyId}/terms`, {
+			...term,
+			timeZone: userTimeZone()
+		});
 	},
 
 	async updateTerm(
@@ -51,7 +55,10 @@ export const insuranceApi = {
 		termId: string,
 		data: UpdateTermRequest
 	): Promise<InsurancePolicy> {
-		return apiClient.put<InsurancePolicy>(`/insurance/${policyId}/terms/${termId}`, data);
+		return apiClient.put<InsurancePolicy>(`/insurance/${policyId}/terms/${termId}`, {
+			...data,
+			timeZone: userTimeZone()
+		});
 	},
 
 	async deleteTerm(policyId: string, termId: string): Promise<InsurancePolicy> {

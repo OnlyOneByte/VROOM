@@ -1,19 +1,72 @@
 #!/usr/bin/env sh
 # Enable with: git config core.hooksPath .husky
-#
-# `set -e` is load-bearing: without it every check below runs regardless of the previous
-# one's result and the hook exits with the status of the LAST command, so a failing
-# frontend type-check would not block the commit.
 set -e
 
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+LIST_DIR="$(mktemp -d)"
+trap 'rm -rf "$LIST_DIR"' EXIT
+trap 'exit 1' INT TERM
+
+FRONTEND_PRETTIER_LIST="$LIST_DIR/frontend-prettier"
+FRONTEND_ESLINT_LIST="$LIST_DIR/frontend-eslint"
+BACKEND_BIOME_LIST="$LIST_DIR/backend-biome"
+PARTIALLY_STAGED_LIST="$LIST_DIR/partially-staged"
+
+list_staged_paths() {
+	app_dir="$1"
+	list="$2"
+	shift 2
+	git -C "$REPO_ROOT/$app_dir" diff --cached --name-only -z --relative --diff-filter=ACMR -- "$@" >"$list"
+}
+
+run_on_paths() {
+	app_dir="$1"
+	list="$2"
+	shift 2
+	if [ ! -s "$list" ]; then
+		return 0
+	fi
+	(cd "$REPO_ROOT/$app_dir" && xargs -0 "$@" <"$list")
+}
+
+attempt_fix() {
+	run_on_paths "$@" || echo "pre-commit: $3 reported problems it could not fix; the check below lists them." >&2
+}
+
+list_staged_paths frontend "$FRONTEND_PRETTIER_LIST"
+list_staged_paths frontend "$FRONTEND_ESLINT_LIST" '*.js' '*.ts' '*.svelte'
+list_staged_paths backend "$BACKEND_BIOME_LIST" 'src/*.ts' 'src/*.js'
+
+: >"$PARTIALLY_STAGED_LIST"
+run_on_paths frontend "$FRONTEND_PRETTIER_LIST" git --literal-pathspecs diff --name-only -z -- >>"$PARTIALLY_STAGED_LIST"
+run_on_paths backend "$BACKEND_BIOME_LIST" git --literal-pathspecs diff --name-only -z -- >>"$PARTIALLY_STAGED_LIST"
+
+if [ -s "$PARTIALLY_STAGED_LIST" ]; then
+	echo "pre-commit: these staged files also have unstaged changes:" >&2
+	tr '\0' '\n' <"$PARTIALLY_STAGED_LIST" | sed 's/^/  /' >&2
+	echo "The hook lints and formats whole files, so it cannot fix or check only the staged part." >&2
+	echo "Stage the rest (git add) or set it aside (git stash push --keep-index), then commit again." >&2
+	exit 1
+fi
+
+attempt_fix frontend "$FRONTEND_ESLINT_LIST" ./node_modules/.bin/eslint --no-warn-ignored --fix --
+attempt_fix frontend "$FRONTEND_PRETTIER_LIST" ./node_modules/.bin/prettier --ignore-unknown --write --
+attempt_fix backend "$BACKEND_BIOME_LIST" ./node_modules/.bin/biome check --write --no-errors-on-unmatched
+
+run_on_paths frontend "$FRONTEND_PRETTIER_LIST" git --literal-pathspecs add --
+run_on_paths backend "$BACKEND_BIOME_LIST" git --literal-pathspecs add --
+
+run_on_paths frontend "$FRONTEND_ESLINT_LIST" ./node_modules/.bin/eslint --no-warn-ignored --
+run_on_paths frontend "$FRONTEND_PRETTIER_LIST" ./node_modules/.bin/prettier --ignore-unknown --check --
+run_on_paths backend "$BACKEND_BIOME_LIST" ./node_modules/.bin/biome check --no-errors-on-unmatched
 
 cd "$REPO_ROOT/frontend"
-npm run lint:fix
-npm run format
 npm run type-check
 
 cd "$REPO_ROOT/backend"
-bun run check:fix
 bun run test
 bun run type-check

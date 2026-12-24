@@ -12,14 +12,6 @@
       "issue": "#3326",
       "postgres": 13
     },
-    "GET /api/v1/financing/:financingId/payments": {
-      "issue": "#3320",
-      "postgres": 8
-    },
-    "GET /api/v1/financing/vehicles/:vehicleId/financing": {
-      "issue": "#3320",
-      "postgres": 6
-    },
     "GET /api/v1/insurance/:id/claims": {
       "issue": "#3317",
       "postgres": 8
@@ -27,6 +19,30 @@
     "GET /api/v1/reminders/notifications": {
       "issue": "#3318",
       "postgres": 5
+    },
+    "GET /api/v1/expenses/split/:id": {
+      "issue": "#3438",
+      "postgres": 6
+    },
+    "PUT /api/v1/expenses/split/:id": {
+      "issue": "#3438",
+      "postgres": 15
+    },
+    "DELETE /api/v1/expenses/split/:id": {
+      "issue": "#3438",
+      "postgres": 14
+    },
+    "PUT /api/v1/financing/:financingId/payoff": {
+      "issue": "#3439",
+      "postgres": 12
+    },
+    "PATCH /api/v1/financing/:financingId/payment-amount": {
+      "issue": "#3439",
+      "postgres": 12
+    },
+    "DELETE /api/v1/financing/:financingId": {
+      "issue": "#3439",
+      "postgres": 10
     },
     "POST /api/v1/expenses/import": {
       "issue": "#3345",
@@ -84,10 +100,6 @@
       "issue": "#3317",
       "postgres": 20
     },
-    "DELETE /api/v1/expenses/:id": {
-      "issue": "#3320",
-      "postgres": 7
-    },
     "DELETE /api/v1/odometer/:id": {
       "issue": "#3319",
       "postgres": 10
@@ -99,6 +111,34 @@
     "DELETE /api/v1/trips/:id": {
       "issue": "#3319",
       "postgres": 11
+    },
+    "GET /api/v1/photos/:entityType/:entityId": {
+      "issue": "#3442",
+      "postgres": 6
+    },
+    "GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail": {
+      "issue": "#3442",
+      "postgres": 11
+    },
+    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail": {
+      "issue": "#3442",
+      "postgres": 10
+    },
+    "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover": {
+      "issue": "#3442",
+      "postgres": 9
+    },
+    "DELETE /api/v1/vehicles/:vehicleId/photos/:photoId": {
+      "issue": "#3442",
+      "postgres": 18
+    },
+    "DELETE /api/v1/photos/:entityType/:entityId/:photoId": {
+      "issue": "#3442",
+      "postgres": 13
+    },
+    "DELETE /api/v1/photos/orphans": {
+      "issue": "#3442",
+      "postgres": 6
     }
   },
   "unbudgeted": [
@@ -110,21 +150,12 @@
     "GET /api/v1/auth/accounts",
     "GET /api/v1/auth/providers/connect/google",
     "GET /api/v1/auth/callback/provider/google",
-    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail",
-    "GET /api/v1/expenses/count",
-    "GET /api/v1/expenses/monthly-totals",
-    "GET /api/v1/expenses/import/formats",
-    "GET /api/v1/expenses/split/:id",
     "GET /api/v1/odometer/entry/:id",
     "GET /api/v1/photos/receipt-drafts",
-    "GET /api/v1/photos/orphans",
-    "GET /api/v1/photos/:entityType/:entityId",
-    "GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail",
     "GET /api/v1/providers",
     "GET /api/v1/providers/catalog",
     "GET /api/v1/providers/pending/:nonce",
     "GET /api/v1/providers/:id/sync-status",
-    "GET /api/v1/assistant/server-ai",
     "GET /api/v1/sync/backups/providers",
     "GET /api/v1/sync/restore/providers",
     "GET /api/v1/sync/restore/photos",
@@ -137,11 +168,9 @@
     "GET /api/v1/community/compare",
     "GET /api/v1/reminders/recurring-cost",
     "GET /api/v1/reminders/:id/expenses",
-    "GET /api/v1/shares/received",
     "GET /api/v1/roles",
     "GET /api/v1/roles/:id/permissions",
     "GET /api/v1/overrides",
-    "GET /api/v1/admin/signup",
     "GET /api/v1/admin/invites",
     "GET /api/v1/admin/pending-accounts",
     "GET /api/v1/push/vapid-public-key",
@@ -152,7 +181,6 @@
     "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview",
     "POST /api/v1/vehicles/:vehicleId/drivers/backfill",
     "POST /api/v1/vehicles/:vehicleId/drivers/backfill/:batchId/undo",
-    "POST /api/v1/expenses/import/detect",
     "POST /api/v1/photos/:entityType/:entityId",
     "POST /api/v1/providers",
     "POST /api/v1/providers/:id/test",
@@ -178,38 +206,25 @@
     "POST /api/v1/push/subscribe",
     "POST /api/v1/calendar/feed",
     "PUT /api/v1/vehicles/:id",
-    "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover",
     "PUT /api/v1/vehicles/:vehicleId/drivers/rules",
-    "PUT /api/v1/financing/:financingId/payoff",
-    "PUT /api/v1/expenses/split/:id",
     "PUT /api/v1/providers/:id",
-    "PUT /api/v1/settings",
     "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
     "PUT /api/v1/reminders/notifications/:id/read",
     "PUT /api/v1/shares/:id",
     "PUT /api/v1/shares/:id/financials",
-    "PUT /api/v1/shares/notifications/read",
-    "PUT /api/v1/shares/notifications/:id/read",
     "PUT /api/v1/roles/:id/permissions",
     "PUT /api/v1/overrides",
     "PUT /api/v1/admin/signup",
-    "PUT /api/v1/admin/server-settings/ai",
     "PUT /api/v1/calendar/feed",
     "PATCH /api/v1/auth/me",
     "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId",
-    "PATCH /api/v1/financing/:financingId/payment-amount",
     "PATCH /api/v1/roles/:id",
-    "DELETE /api/v1/vehicles/:vehicleId/photos/:photoId",
-    "DELETE /api/v1/photos/:entityType/:entityId/:photoId",
     "DELETE /api/v1/sync/restore/uploads/:uploadId",
     "DELETE /api/v1/auth/sessions/:id",
     "DELETE /api/v1/auth/accounts/:id",
-    "DELETE /api/v1/expenses/split/:id",
     "DELETE /api/v1/admin/invites/:id",
     "DELETE /api/v1/admin/pending-accounts/:id",
     "DELETE /api/v1/auth/sessions",
-    "DELETE /api/v1/financing/:financingId",
-    "DELETE /api/v1/photos/orphans",
     "DELETE /api/v1/providers/:id",
     "DELETE /api/v1/shares/:id",
     "DELETE /api/v1/roles/:id",

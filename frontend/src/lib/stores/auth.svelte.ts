@@ -1,4 +1,4 @@
-import type { User } from '../types/index.js';
+import type { AuthMeResponse, User } from '../types/index.js';
 import { apiClient, getApiBaseUrl, setReadCacheOwner } from '#lib/services/api-client.ts';
 import { ApiError, extractErrorMessage } from '#lib/utils/error-handling.ts';
 import {
@@ -14,6 +14,7 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import { applyLanguage } from '#lib/utils/language.ts';
 
 import { runSignOutHooks } from '#lib/stores/sign-out-hooks.ts';
+import { provideSessionEnd } from '#lib/stores/session-end.ts';
 
 export { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 
@@ -191,14 +192,10 @@ function createAuthStore() {
 				isLoading = user === null;
 			}
 			try {
-				const result = await apiClient.get<{
-					user: User;
-					session: { expiresAt: string };
-					pendingApproval?: boolean;
-					setupPending?: boolean;
-					demo?: boolean;
-					language?: string | null;
-				}>('/auth/me', isInstalledApp() ? { headers: { 'X-Vroom-App': 'installed' } } : {});
+				const result = await apiClient.get<AuthMeResponse>(
+					'/auth/me',
+					isInstalledApp() ? { headers: { 'X-Vroom-App': 'installed' } } : {}
+				);
 				signIn({
 					...result.user,
 					...(result.pendingApproval ? { pendingApproval: true } : {}),
@@ -282,3 +279,5 @@ function createAuthStore() {
 }
 
 export const authStore = createAuthStore();
+
+provideSessionEnd(() => authStore.clearUser());
