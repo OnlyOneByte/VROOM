@@ -10,11 +10,14 @@ import {
 } from '../../../test-helpers/http-client';
 import { ChargeUnit, DistanceUnit, VolumeUnit } from '../../../types';
 import {
+  CURRENCY_AND_BACKUP_PUT,
   changeLlmDefault,
+  deletePhotoProvider,
   disableReceiptDestination,
   GEO_AND_LLM_DEFAULTS,
   MIXED_CURRENCY_PUT,
   PHOTO_BACKUP,
+  PHOTO_PROVIDER,
   pauseFirstCallAfter,
   pauseFirstCallBefore,
   photosOffReceiptsOff,
@@ -23,7 +26,9 @@ import {
   savedSettings,
   seedDefaultProviders,
   seedStorageDestinations,
+  setCurrency,
 } from '../../sync/__tests__/money-lock-fixtures';
+import * as currencyRescale from '../currency-rescale';
 import * as settingsRepository from '../repository';
 
 let ctx: TestApp;
@@ -136,6 +141,42 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')(
       });
       expect(atCommit?.providerDefaults).toEqual(GEO_AND_LLM_DEFAULTS);
       expect(atCommit?.backupConfig).toMatchObject(PHOTO_BACKUP);
+    });
+
+    test('a backup entry for a storage provider deleted after the ownership check is dropped by the live check in the locked transaction', async () => {
+      await seedStorageDestinations(ctx.user.id);
+      await setCurrency(ctx.user.id, 'USD');
+      await activityChecksSettled();
+      const preferences = repos().preferences;
+      const liveCheck = preferences.liveBackupProviders.bind(preferences);
+      const rescale = currencyRescale.rescaleOwnedMoney;
+      const order: string[] = [];
+      const spies = [
+        spyOn(currencyRescale, 'rescaleOwnedMoney').mockImplementation(async (...args) => {
+          order.push('rescale');
+          await rescale(...args);
+        }),
+        spyOn(preferences, 'liveBackupProviders').mockImplementation(async (...args) => {
+          order.push('live check');
+          await deletePhotoProvider();
+          return liveCheck(...args);
+        }),
+      ];
+      try {
+        const res = await ctx.authed('PUT', '/api/v1/settings', CURRENCY_AND_BACKUP_PUT);
+        expect(res.status, await res.clone().text()).toBe(200);
+        await activityChecksSettled();
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+      expect(order).toEqual(['rescale', 'live check']);
+      const saved = await savedProviderSettings(ctx.user.id);
+      expect(
+        (saved.backupConfig as { providers?: Record<string, unknown> } | null)?.providers?.[
+          PHOTO_PROVIDER
+        ]
+      ).toBeUndefined();
+      expect((await savedSettings(ctx.user.id)).currencyUnit).toBe('JPY');
     });
 
     test('a unit patch keeps a unit another request committed while it waited', async () => {

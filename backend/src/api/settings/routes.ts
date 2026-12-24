@@ -323,7 +323,10 @@ async function lockedRowUpdate(
   const { providerDefaults, backupConfig } = updates;
   const preferences = await preferenceUpdatesFrom(locked, updates, userId);
   const backupProviders = backupConfig
-    ? clientBackupConfigPatch(locked.backupConfig, backupConfig)
+    ? await repos().preferences.liveBackupProviders(
+        userId,
+        clientBackupConfigPatch(locked.backupConfig, backupConfig)
+      )
     : {};
   return {
     ...preferences,

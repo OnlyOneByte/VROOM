@@ -237,7 +237,7 @@ export function fulfilledValue<T>(outcome: PromiseSettledResult<T>): T {
   return outcome.value;
 }
 
-const PHOTO_PROVIDER = 'money-lock-photo-provider';
+export const PHOTO_PROVIDER = 'money-lock-photo-provider';
 const RECEIPT_PROVIDER = 'money-lock-receipt-provider';
 
 function categoriesEnabled(enabled: readonly PhotoCategory[]) {
@@ -328,6 +328,11 @@ export const MIXED_CURRENCY_PUT = {
   providerDefaults: { geo: GEO_PROVIDER },
   backupConfig: PHOTO_BACKUP,
 };
+
+export const CURRENCY_AND_BACKUP_PUT = { currencyUnit: 'JPY', backupConfig: PHOTO_BACKUP };
+
+export const deletePhotoProvider = () =>
+  appContext().asyncDb.delete(userProviders).where(eq(userProviders.id, PHOTO_PROVIDER));
 
 export async function seedDefaultProviders(userId: string): Promise<void> {
   await appContext()

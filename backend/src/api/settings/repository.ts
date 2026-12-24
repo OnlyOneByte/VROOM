@@ -209,20 +209,27 @@ export class PreferencesRepository {
     }
   }
 
+  async liveBackupProviders(
+    userId: string,
+    providers: Record<string, Record<string, unknown>>
+  ): Promise<Record<string, Record<string, unknown>>> {
+    const ids = Object.keys(providers);
+    if (ids.length === 0) return {};
+    const rows = await this.db
+      .select({ id: userProviders.id })
+      .from(userProviders)
+      .where(and(eq(userProviders.userId, userId), inArray(userProviders.id, ids)));
+    const live = new Set(rows.map((row) => row.id));
+    return Object.fromEntries(Object.entries(providers).filter(([id]) => live.has(id)));
+  }
+
   mergeLiveBackupProviders(
     userId: string,
     providers: Record<string, Record<string, unknown>>,
     defaultsIfMissing?: Record<string, unknown>
   ): Promise<UserPreferences | null> {
     return this.db.transaction(async () => {
-      const ids = Object.keys(providers);
-      if (ids.length === 0) return null;
-      const rows = await this.db
-        .select({ id: userProviders.id })
-        .from(userProviders)
-        .where(and(eq(userProviders.userId, userId), inArray(userProviders.id, ids)));
-      const live = new Set(rows.map((row) => row.id));
-      const kept = Object.fromEntries(Object.entries(providers).filter(([id]) => live.has(id)));
+      const kept = await this.liveBackupProviders(userId, providers);
       if (Object.keys(kept).length === 0) return null;
       const addMissing = defaultsIfMissing && {
         parent: 'providers',
@@ -253,10 +260,10 @@ export function updatePreferencesWithCurrency(
     );
     if (!row) throw new DatabaseError(VANISHED_DURING_CURRENCY_CHANGE);
     const locked = decodeAliased<UserPreferences>(userPreferences, row, 'p');
-    const patch = await patchLocked(locked);
     const from = minorUnitScale(locked.currencyUnit);
     const to = minorUnitScale(updates.currencyUnit);
     if (from !== to) await rescaleOwnedMoney(tx, userId, from, to);
+    const patch = await patchLocked(locked);
     const [updated] = await tx
       .update(userPreferences)
       .set({ ...patch, ...updates, updatedAt: new Date() })

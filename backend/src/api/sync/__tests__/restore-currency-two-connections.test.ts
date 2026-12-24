@@ -1,17 +1,19 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
+import { eq } from 'drizzle-orm';
 import { app } from '../../../app';
 import {
   type AppContext,
   appContext,
   createPostgresAppContext,
   installAppContext,
+  repos,
 } from '../../../app-context';
 import { openAsyncPostgres, type PgConnection } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import * as rowLocks from '../../../db/row-locks';
-import { serverSettings, users, vehicles } from '../../../db/schema';
+import { serverSettings, userProviders, users, vehicles } from '../../../db/schema';
 import { activityChecksSettled } from '../../../middleware/activity';
 import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
@@ -21,6 +23,7 @@ import {
   BACKUP_CAR,
   BACKUP_EXPENSE,
   backupOf,
+  CURRENCY_AND_BACKUP_PUT,
   CURRENCY_CHANGED,
   changeLlmDefault,
   disableReceiptDestination,
@@ -30,6 +33,7 @@ import {
   MIXED_CURRENCY_PUT,
   moneyState,
   PHOTO_BACKUP,
+  PHOTO_PROVIDER,
   pauseCallAfter,
   pauseFirstCallAfter,
   pauseFirstCallBefore,
@@ -743,6 +747,54 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const saved = await savedProviderSettings(userId);
         expect(saved.providerDefaults).toEqual(GEO_AND_LLM_DEFAULTS);
         expect(saved.backupConfig).toMatchObject(PHOTO_BACKUP);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T10: a currency PUT enabling backups drops the entry for a storage provider whose delete committed during its transaction',
+      async () => {
+        await freshUser();
+        await setCurrency(userId, 'USD');
+        await seedStorageDestinations(userId);
+        await seedMoney(userId);
+        const deleteHeld = pauseFirstCallBefore(repos().photoRefs, 'deleteByProvider');
+        const liveCheckHeld = pauseFirstCallBefore(repos().preferences, 'liveBackupProviders');
+        let removal: ReturnType<typeof watched<Response>> | undefined;
+        let change: ReturnType<typeof watched<Response>> | undefined;
+        try {
+          removal = watched(send('DELETE', `/api/v1/providers/${PHOTO_PROVIDER}`));
+          expect(await reachedWithin(deleteHeld.reached), 'the delete cleaned storage').toBe(true);
+          startWindow();
+          change = watched(send('PUT', '/api/v1/settings', CURRENCY_AND_BACKUP_PUT));
+          expect(await reachedWithin(liveCheckHeld.reached), 'the PUT reached its live check').toBe(
+            true
+          );
+          const putTransaction = heldTransaction();
+          expect(transactionOf(putTransaction).some(isAccountLock)).toBe(true);
+          deleteHeld.resume();
+          const removed = await removal.done;
+          expect(removed.status, await removed.clone().text()).toBe(204);
+          expect(change.isSettled(), 'the PUT still holds its transaction').toBe(false);
+        } finally {
+          deleteHeld.restore();
+          liveCheckHeld.restore();
+        }
+        const [changed] = await Promise.allSettled([change.done]);
+        await activityChecksSettled();
+        expect(await statusOf(changed)).toBe(200);
+        const left = await appContext()
+          .asyncDb.select({ id: userProviders.id })
+          .from(userProviders)
+          .where(eq(userProviders.id, PHOTO_PROVIDER));
+        expect(left).toEqual([]);
+        const saved = await savedProviderSettings(userId);
+        expect(
+          (saved.backupConfig as { providers?: Record<string, unknown> } | null)?.providers?.[
+            PHOTO_PROVIDER
+          ]
+        ).toBeUndefined();
+        expect((await moneyState(userId)).currency).toEqual(['JPY']);
       },
       TEST_TIMEOUT_MS
     );
