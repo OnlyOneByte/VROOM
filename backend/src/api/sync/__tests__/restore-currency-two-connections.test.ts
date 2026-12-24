@@ -14,6 +14,7 @@ import { bunSqlStart } from '../../../db/connection';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import * as rowLocks from '../../../db/row-locks';
 import { serverSettings, userProviders, users, vehicles } from '../../../db/schema';
+import { ConflictError } from '../../../errors';
 import { activityChecksSettled } from '../../../middleware/activity';
 import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
@@ -504,47 +505,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'T5b: a replace that meets a default row rolls back, and a car written after the wipe keeps its amount',
-      async () => {
-        const zip = await noRowAccount(12000);
-        let lateCar = '';
-        const result = await race({
-          hold: pauseFirstCallAfter(restoreService, 'deleteUserData'),
-          first: () => restoreService.restoreFromBackup(userId, zip, 'replace'),
-          between: async () => {
-            const posted = await send('POST', '/api/v1/vehicles', {
-              make: 'Late',
-              model: 'Car',
-              year: 2022,
-              purchasePrice: 50,
-            });
-            const body = (await posted.json()) as { data: { id: string } };
-            expect(posted.status, JSON.stringify(body)).toBe(201);
-            lateCar = body.data.id;
-            await activityChecksSettled();
-            const [stored] = (await observer.unsafe(
-              'select purchase_price from vehicles where id = $1',
-              [lateCar]
-            )) as { purchase_price: number }[];
-            expect(Number(stored?.purchase_price)).toBe(5000);
-          },
-          second: changeToYen,
-          gate: lockGate,
-        });
-        expectConflict(rejectionOf(result.first), RECORDS_CONFLICT);
-        expect(await statusOf(result.second)).toBe(200);
-        expectLockEntries(result, true);
-        expect(await moneyState(userId)).toEqual({
-          currency: ['JPY'],
-          carPrice: { [lateCar]: 50 },
-          expenses: {},
-          loan: null,
-        });
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    test(
       'T6: a currency change in an account with no settings row waits on the replace and rescales from the restored currency',
       async () => {
         const zip = await noRowAccount(12000);
@@ -815,6 +775,93 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           () => pauseFirstCallBefore(currencyRescale, 'rescaleOwnedMoney'),
           'its rescale'
         ),
+      TEST_TIMEOUT_MS
+    );
+
+    function errorChain(error: unknown): string[] {
+      const chain: string[] = [];
+      for (let e: unknown = error; e instanceof Error; e = e.cause) {
+        chain.push(`${e.name} ${sqlState(e)}: ${e.message}`);
+      }
+      return chain.length > 0 ? chain : [String(error)];
+    }
+
+    function restoreOutcome(outcome: PromiseSettledResult<unknown>) {
+      if (outcome.status === 'fulfilled') return { restored: outcome.value };
+      const reason = outcome.reason as { statusCode?: unknown; message?: unknown };
+      if (reason instanceof ConflictError) {
+        return { refused: { statusCode: reason.statusCode, message: reason.message } };
+      }
+      return { failed: errorChain(outcome.reason) };
+    }
+
+    async function responseOutcome(outcome: PromiseSettledResult<Response>) {
+      if (outcome.status === 'rejected') return { failed: errorChain(outcome.reason) };
+      const res = outcome.value;
+      return res.status < 300
+        ? { status: res.status }
+        : { status: res.status, body: await res.text() };
+    }
+
+    test(
+      'T5b: a replace that meets a default row rolls back, and a car written after the wipe keeps its amount',
+      async () => {
+        const zip = await noRowAccount(12000);
+        let lateCar = '';
+        const written: Record<string, unknown> = {};
+        const result = await race({
+          hold: pauseFirstCallAfter(restoreService, 'deleteUserData'),
+          first: () => restoreService.restoreFromBackup(userId, zip, 'replace'),
+          between: async () => {
+            try {
+              const posted = await send('POST', '/api/v1/vehicles', {
+                make: 'Late',
+                model: 'Car',
+                year: 2022,
+                purchasePrice: 50,
+              });
+              const text = await posted.text();
+              written.status = posted.status;
+              if (posted.status !== 201) written.body = text;
+              else lateCar = (JSON.parse(text) as { data: { id: string } }).data.id;
+              await activityChecksSettled();
+              const [stored] = (await observer.unsafe(
+                'select purchase_price from vehicles where id = $1',
+                [lateCar]
+              )) as { purchase_price: number }[];
+              written.stored = stored ? Number(stored.purchase_price) : null;
+            } catch (error) {
+              written.failed = errorChain(error);
+            }
+          },
+          second: changeToYen,
+          gate: lockGate,
+        });
+        const locks = log.filter((e) => e.text === LOCK_SQL);
+        expect({
+          written,
+          replace: restoreOutcome(result.first),
+          change: await responseOutcome(result.second),
+          gate: result.gate,
+          holderEnd: transactionOf(result.holder).at(-1)?.text,
+          locks: locks.length,
+          money: await moneyState(userId),
+        }).toEqual({
+          written: { status: 201, stored: 5000 },
+          replace: { refused: { statusCode: 409, message: RECORDS_CONFLICT } },
+          change: { status: 200 },
+          gate: 'gate',
+          holderEnd: 'ROLLBACK',
+          locks: 2,
+          money: {
+            currency: ['JPY'],
+            carPrice: { [lateCar]: 50 },
+            expenses: {},
+            loan: null,
+          },
+        });
+        expectLockEntries(result, true);
+      },
       TEST_TIMEOUT_MS
     );
   }
