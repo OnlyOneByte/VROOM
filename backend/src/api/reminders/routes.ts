@@ -17,7 +17,7 @@ import {
   vehicleEntry,
 } from '../../permissions/authorize';
 import { loadResolver, vehicleResources } from '../../permissions/grants';
-import type { Resource } from '../../permissions/resolve';
+import type { Resolver, Resource } from '../../permissions/resolve';
 import { logger } from '../../utils/logger';
 import {
   expenseToApi,
@@ -42,8 +42,9 @@ import { expenseSplitService } from '../expenses/split-service';
 import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { withMileageDue } from './mileage-due';
+import type { ReminderEdit } from './one-statement-writes';
 import { recurringCostSummary } from './reminder-cost';
-import type { ReminderWithVehicles } from './repository';
+import type { FeedNotification, ReminderWithVehicles } from './repository';
 import {
   endOfDayIn,
   firstDueOnOrAfter,
@@ -145,9 +146,12 @@ const fromBodyVehicles: ResourceOf = deferrable(
   (c) => bodyCarIds(c, 'vehicleIds')
 );
 
+const loadedAtCheck = new WeakMap<Context, ReminderWithVehicles>();
+
 async function reminderResources(c: Context): Promise<Resource[]> {
   const existing = await repos().reminders.findByIdWithVehicles(c.req.param('id') ?? '');
   if (!existing) throw new NotFoundError('Reminder');
+  loadedAtCheck.set(c, existing);
   const { reminder, vehicleIds } = existing;
   if (vehicleIds.length > 0) {
     return vehicleIds.map((vehicleId) =>
@@ -158,7 +162,17 @@ async function reminderResources(c: Context): Promise<Resource[]> {
   return [{ kind: 'account', userId: reminder.userId }];
 }
 
-const fromReminder: ResourceOf = reminderResources;
+async function reminderAtCheck(c: Context, id: string): Promise<ReminderWithVehicles> {
+  const loaded = loadedAtCheck.get(c);
+  const existing =
+    loaded?.reminder.id === id ? loaded : await repos().reminders.findByIdWithVehicles(id);
+  if (!existing) throw new NotFoundError('Reminder');
+  return existing;
+}
+
+const myCars = () => 'mine' as const;
+
+const fromReminder: ResourceOf = deferrable(reminderResources, myCars);
 
 const fromReminderReadable: ResourceOf = async (c) => {
   const all = await reminderResources(c);
@@ -167,26 +181,44 @@ const fromReminderReadable: ResourceOf = async (c) => {
   return readable.length > 0 ? readable : all.slice(0, 1);
 };
 
-const fromReminderDeletable: ResourceOf = async (c) =>
-  exceptOwnArchived(c, await reminderResources(c));
+const fromReminderDeletable: ResourceOf = deferrable(
+  async (c) => exceptOwnArchived(c, await reminderResources(c)),
+  myCars
+);
 
 type ReminderScope = {
   reminder: { userId: string; expenseCategory?: string | null };
   vehicleIds: readonly string[];
 };
 
+function needsFinancialAccess(c: Context, existing: ReminderScope): boolean {
+  return (
+    isFinancialCategory(existing.reminder.expenseCategory) &&
+    existing.reminder.userId !== c.get('user').id
+  );
+}
+
+function financialReminderAllowed(
+  c: Context,
+  resolver: Resolver,
+  existing: ReminderScope,
+  mode: 'read' | 'write'
+): boolean {
+  if (!needsFinancialAccess(c, existing)) return true;
+  return (
+    existing.vehicleIds.length > 0 &&
+    existing.vehicleIds.every((vehicleId) => financialAccessOf(resolver, vehicleId)[mode])
+  );
+}
+
 async function mayTouchFinancialReminder(
   c: Context,
   existing: ReminderScope,
   mode: 'read' | 'write'
 ): Promise<boolean> {
-  if (!isFinancialCategory(existing.reminder.expenseCategory)) return true;
-  if (existing.reminder.userId === c.get('user').id) return true;
+  if (!needsFinancialAccess(c, existing)) return true;
   const resolver = await loadResolver(c, vehicleResources(existing.vehicleIds));
-  return (
-    existing.vehicleIds.length > 0 &&
-    existing.vehicleIds.every((vehicleId) => financialAccessOf(resolver, vehicleId)[mode])
-  );
+  return financialReminderAllowed(c, resolver, existing, mode);
 }
 
 async function assertMayWriteReminder(c: Context, existing: ReminderScope): Promise<void> {
@@ -310,6 +342,35 @@ function rescheduledFields(
   return ended ? { nextDueDate, isActive: false } : { nextDueDate };
 }
 
+interface OwnerMoney {
+  currency: string | null;
+  scale: number;
+}
+
+async function ownerMoneyAtCheck(
+  c: Context,
+  ownerId: string,
+  vehicleId: string | undefined
+): Promise<OwnerMoney> {
+  const currency = currencyAtCheck(c, ownerId, vehicleId);
+  const scale = currency ? minorUnitScale(currency) : await repos().preferences.moneyScale(ownerId);
+  return { currency, scale };
+}
+
+async function saveReminderEdit(
+  edit: ReminderEdit,
+  version: { seen: Date | null; expected?: Date | undefined },
+  money: OwnerMoney
+): Promise<ReminderWithVehicles> {
+  const saved =
+    money.currency &&
+    (await repos().reminders.updateWithVehiclesIfCurrency(edit, version, money.currency));
+  if (saved) return saved;
+  return repos().preferences.writeAtScale(edit.ownerId, money.scale, () =>
+    repos().reminders.updateWithVehiclesInOpenTransaction(edit, version)
+  );
+}
+
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
 
@@ -357,34 +418,21 @@ routes.get('/recurring-cost', authorize(ownAccount), async (c) => {
 
 routes.post(
   '/:id/mark-serviced',
-  triggerRateLimiter,
   zValidator('param', commonSchemas.idParam),
   zValidator('query', timeZoneQuerySchema),
   authorize(fromReminder),
+  triggerRateLimiter,
   async (c) => {
     const { id } = c.req.valid('param');
     const timeZone = knownTimeZone(c.req.valid('query').timeZone);
 
-    const existing = await repos().reminders.findByIdWithVehicles(id);
-    if (!existing) throw new NotFoundError('Reminder');
+    const existing = await reminderAtCheck(c, id);
     const { reminder, vehicleIds } = existing;
     const { ownerId } = await requireExistingReminderWrite(c, existing);
     await assertMayWriteReminder(c, existing);
+    const scale = await moneyScaleAtCheck(c, ownerId, vehicleIds[0]);
 
-    const fields: { lastServiceOdometer?: number; nextDueOdometer?: number; nextDueDate?: Date } =
-      {};
-
-    if (reminder.triggerMode === 'mileage' || reminder.triggerMode === 'both') {
-      // Shared-vehicle odometer rows are owner-stamped, so reads must use ownerId, not the actor.
-      const vehicleId = vehicleIds[0];
-      const current = vehicleId
-        ? await repos().odometer.getCurrentOdometer(vehicleId, ownerId)
-        : null;
-      const lastServiceOdometer = current ?? reminder.lastServiceOdometer ?? 0;
-      fields.lastServiceOdometer = lastServiceOdometer;
-      fields.nextDueOdometer = lastServiceOdometer + (reminder.intervalMileage ?? 0);
-    }
-
+    const fields: { nextDueDate?: Date } = {};
     if (
       (reminder.triggerMode === 'time' || reminder.triggerMode === 'both') &&
       reminder.nextDueDate
@@ -394,50 +442,59 @@ routes.post(
         await repos().reminders.deactivate(id, ownerId);
         return c.json({
           success: true,
-          data: withoutOwnerIds(
-            c,
-            reminderToApi(
-              { ...reminder, isActive: false },
-              await repos().preferences.moneyScale(ownerId)
-            )
-          ),
+          data: withoutOwnerIds(c, reminderToApi({ ...reminder, isActive: false }, scale)),
         });
       }
       fields.nextDueDate = nextDue;
     }
 
-    const updated = await repos().reminders.markServiced(id, ownerId, fields);
-    return c.json({
-      success: true,
-      data: withoutOwnerIds(
-        c,
-        reminderToApi(updated, await repos().preferences.moneyScale(ownerId))
-      ),
-    });
+    const tracksMileage = reminder.triggerMode === 'mileage' || reminder.triggerMode === 'both';
+    // Shared-vehicle odometer rows are owner-stamped, so reads must use ownerId, not the actor.
+    const serviceOdometer = tracksMileage
+      ? {
+          vehicleId: vehicleIds[0],
+          fallback: reminder.lastServiceOdometer ?? 0,
+          interval: reminder.intervalMileage ?? 0,
+        }
+      : undefined;
+    const updated = await repos().reminders.markServiced(id, ownerId, fields, serviceOdometer);
+    return c.json({ success: true, data: withoutOwnerIds(c, reminderToApi(updated, scale)) });
   }
 );
 
 routes.get('/notifications', authorize(ownAccount), async (c) => {
   const user = c.get('user');
   const unreadOnly = c.req.query('unreadOnly') === 'true';
-  const notifications = await repos().reminders.findNotifications(user.id, unreadOnly);
-  const names = new Map<string, string | null>();
-  for (const reminderId of new Set(notifications.map((n) => n.reminderId))) {
-    names.set(reminderId, await readableReminderName(c, reminderId));
-  }
+  const feed = await repos().reminders.findNotifications(user.id, unreadOnly);
+  const othersCars = feed.flatMap((row) =>
+    row.reminder && row.reminder.userId !== user.id ? row.vehicleIds : []
+  );
+  const resolver =
+    othersCars.length > 0 ? await loadResolver(c, vehicleResources(othersCars)) : null;
   return c.json({
     success: true,
-    data: notifications.map((n) => ({ ...n, reminderName: names.get(n.reminderId) ?? null })),
+    data: feed.map((row) => ({
+      ...row.notification,
+      reminderName: readableReminderName(c, resolver, row),
+    })),
   });
 });
 
-async function readableReminderName(c: Context, reminderId: string): Promise<string | null> {
-  const existing = await repos().reminders.findByIdWithVehicles(reminderId);
-  if (!existing) return null;
-  if (existing.reminder.userId === c.get('user').id) return existing.reminder.name;
-  const visible = await visibleVehicleIds(c, existing.vehicleIds);
-  if (visible.length === 0 || !(await mayTouchFinancialReminder(c, existing, 'read'))) return null;
-  return existing.reminder.name;
+function readableReminderName(
+  c: Context,
+  resolver: Resolver | null,
+  { reminder, vehicleIds }: FeedNotification
+): string | null {
+  if (!reminder) return null;
+  if (reminder.userId === c.get('user').id) return reminder.name;
+  if (!resolver) return null;
+  const visible = vehicleIds.some(
+    (vehicleId) => resolver.can('vehicle.reminder.read', vehicleResource(vehicleId)).allow
+  );
+  if (!visible || !financialReminderAllowed(c, resolver, { reminder, vehicleIds }, 'read')) {
+    return null;
+  }
+  return reminder.name;
 }
 
 routes.put(
@@ -565,8 +622,7 @@ routes.get(
   authorize(fromReminderReadable),
   async (c) => {
     const { id } = c.req.valid('param');
-    const existing = await repos().reminders.findByIdWithVehicles(id);
-    if (!existing) throw new NotFoundError('Reminder');
+    const existing = await reminderAtCheck(c, id);
     const materialized = await repos().expenses.findBySource(
       'reminder',
       id,
@@ -603,13 +659,13 @@ routes.put(
   async (c) => {
     const { id } = c.req.valid('param');
 
-    const existing = await repos().reminders.findByIdWithVehicles(id);
-    if (!existing) throw new NotFoundError('Reminder');
+    const existing = await reminderAtCheck(c, id);
     const { ownerId } = await requireExistingReminderWrite(c, existing);
     await assertMayWriteReminder(c, existing);
     const { expectedUpdatedAt, ...edits } = c.req.valid('json');
     assertReminderUnchanged(existing.reminder, expectedUpdatedAt);
-    const scale = await repos().preferences.moneyScale(ownerId);
+    const money = await ownerMoneyAtCheck(c, ownerId, existing.vehicleIds[0]);
+    const { scale } = money;
     const partialUpdate = reminderFromApi(
       keepStoredDatesOnSameDay(edits, existing.reminder),
       scale
@@ -669,19 +725,15 @@ routes.put(
       rescheduledFields(existing.reminder, reminderFields, merged, timeZone)
     );
 
-    const result = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().reminders.updateWithVehicles(id, ownerId, updateFields, mergedVehicleIds, {
-        seen: existing.reminder.updatedAt,
-        expected: expectedUpdatedAt,
-      })
+    const result = await saveReminderEdit(
+      { id, ownerId, fields: updateFields, vehicleIds: mergedVehicleIds },
+      { seen: existing.reminder.updatedAt, expected: expectedUpdatedAt },
+      money
     );
 
     return c.json({
       success: true,
-      data: memberReminder(
-        c,
-        reminderWithVehiclesToApi(result, await repos().preferences.moneyScale(ownerId))
-      ),
+      data: memberReminder(c, reminderWithVehiclesToApi(result, scale)),
     });
   }
 );
@@ -695,16 +747,22 @@ routes.delete(
     const { id } = c.req.valid('param');
     const { expectedUpdatedAt } = c.req.valid('query');
 
-    const existing = await repos().reminders.findByIdWithVehicles(id);
-    if (!existing) throw new NotFoundError('Reminder');
+    const existing = await reminderAtCheck(c, id);
     const { ownerId } = await requireExistingReminderWrite(c, existing);
     await assertMayWriteReminder(c, existing);
     assertReminderUnchanged(existing.reminder, expectedUpdatedAt);
 
-    // clearSource must run before the delete: a dangling sourceId fails backup validation on restore.
-    await repos().reminders.deleteOwned(id, ownerId, expectedUpdatedAt, (tx) =>
-      repos().expenses.clearSource('reminder', id, ownerId, tx)
+    const deleted = await repos().reminders.deleteOwnedInOneStatement(
+      id,
+      ownerId,
+      expectedUpdatedAt
     );
+    // clearSource must run before the delete: a dangling sourceId fails backup validation on restore.
+    if (!deleted) {
+      await repos().reminders.deleteOwned(id, ownerId, expectedUpdatedAt, (tx) =>
+        repos().expenses.clearSource('reminder', id, ownerId, tx)
+      );
+    }
     return c.json({ success: true, message: 'Reminder deleted successfully' });
   }
 );

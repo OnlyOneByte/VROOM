@@ -20,10 +20,6 @@
       "issue": "#3389",
       "postgres": 11
     },
-    "GET /api/v1/reminders/notifications": {
-      "issue": "#3318",
-      "postgres": 5
-    },
     "POST /api/v1/expenses/import": {
       "issue": "#3345",
       "postgres": 6
@@ -35,10 +31,6 @@
     "POST /api/v1/insurance/:id/terms": {
       "issue": "#3317",
       "postgres": 28
-    },
-    "POST /api/v1/reminders/:id/mark-serviced": {
-      "issue": "#3318",
-      "postgres": 9
     },
     "PUT /api/v1/insurance/:id": {
       "issue": "#3317",
@@ -55,10 +47,6 @@
     "PUT /api/v1/odometer/:id": {
       "issue": "#3319",
       "postgres": 9
-    },
-    "PUT /api/v1/reminders/:id": {
-      "issue": "#3318",
-      "postgres": 16
     },
     "PUT /api/v1/settings (currency change)": {
       "issue": "#3338",
@@ -83,10 +71,6 @@
     "DELETE /api/v1/odometer/:id": {
       "issue": "#3319",
       "postgres": 10
-    },
-    "DELETE /api/v1/reminders/:id": {
-      "issue": "#3318",
-      "postgres": 11
     },
     "DELETE /api/v1/trips/:id": {
       "issue": "#3319",
