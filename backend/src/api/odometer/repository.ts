@@ -24,20 +24,78 @@ import {
 import { dbCapabilities } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { carChangedHands, ownsCar, vehicleLocks, writeUnderLocks } from '../../db/row-locks';
-import type { NewOdometerEntry, OdometerEntry, PhotoRef, Vehicle } from '../../db/schema';
-import { odometerEntries, photoRefs, photos, vehicles } from '../../db/schema';
+import {
+  carChangedHands,
+  lockVehicles,
+  ownsCar,
+  rowLock,
+  vehicleLocks,
+  writeUnderLocks,
+} from '../../db/row-locks';
+import type {
+  NewOdometerEntry,
+  OdometerEntry,
+  PhotoRef,
+  UserProvider,
+  Vehicle,
+} from '../../db/schema';
+import { odometerEntries, photoRefs, photos, userProviders, vehicles } from '../../db/schema';
 import { DatabaseError, NotFoundError, OdometerChangedError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
-import { belowInitialMileage, clearlyInOrder } from '../expenses/repository';
+import {
+  assertOdometerInOrderLocked,
+  belowInitialMileage,
+  clearlyInOrder,
+} from '../expenses/repository';
 import { nextUpdatedAt } from '../expenses/updated-at';
 import type { OdometerCheck } from '../expenses/validation';
 import type { WithStoredLocation } from '../location/point';
 import { localDayWindow } from './day-window';
 
 export const ODOMETER_PHOTO_ENTITY = 'odometer_entry';
+
+export const STALE_ENTRY = Symbol('stale odometer entry');
+
+export interface EntryEdit {
+  changes: Partial<WithStoredLocation<NewOdometerEntry>>;
+  check: OdometerCheck | null;
+}
+
+export interface RemovedPhotos {
+  refs: PhotoRef[];
+  providers: UserProvider[];
+}
+
+function sameVersion(fresh: OdometerEntry, seen: OdometerEntry): boolean {
+  return (
+    fresh.odometer === seen.odometer &&
+    fresh.recordedAt.getTime() === seen.recordedAt.getTime() &&
+    fresh.updatedAt?.getTime() === seen.updatedAt?.getTime()
+  );
+}
+
+function notBelowInitialMileage(check: OdometerCheck): SQL {
+  return sql`not exists (select 1 from ${vehicles} where ${eq(vehicles.id, check.vehicleId)} and ${vehicles.initialMileage} > ${check.mileage})`;
+}
+
+export function removedPhotoLegs(entryIds: SQL, ownerId: string): SQL {
+  return sql`gone_photos as (delete from ${photos} where ${eq(photos.entityType, ODOMETER_PHOTO_ENTITY)} and ${photos.entityId} in (${entryIds}) returning ${photos.id} as photo_id),
+      refs as (select ${aliasedColumns(photoRefs, 'r')}, ${aliasedColumns(userProviders, 'p')} from ${photoRefs} left join ${userProviders} on ${and(eq(userProviders.id, photoRefs.providerId), eq(userProviders.userId, ownerId))} where ${photoRefs.photoId} in (select photo_id from gone_photos))`;
+}
+
+export function removedPhotosOf(rows: Record<string, unknown>[]): RemovedPhotos {
+  const refs = new Map<string, PhotoRef>();
+  const providers = new Map<string, UserProvider>();
+  for (const row of rows) {
+    if (row.r0 != null) refs.set(String(row.r0), decodeAliased<PhotoRef>(photoRefs, row, 'r'));
+    if (row.p0 != null) {
+      providers.set(String(row.p0), decodeAliased<UserProvider>(userProviders, row, 'p'));
+    }
+  }
+  return { refs: [...refs.values()], providers: [...providers.values()] };
+}
 
 interface OdometerHistoryEntry {
   odometer: number;
@@ -144,39 +202,22 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     return created ?? null;
   }
 
-  async updateChecked(
-    id: string,
-    data: Partial<WithStoredLocation<NewOdometerEntry>>,
-    check: (tx: AppHandle) => Promise<void>,
-    version: { seen: Date | null; expected?: Date | undefined } = { seen: null }
-  ): Promise<OdometerEntry> {
-    return this.db.transaction(async (tx) => {
-      await check(tx);
-      const [updated] = await tx
-        .update(odometerEntries)
-        .set({ ...data, updatedAt: nextUpdatedAt([version.seen]) })
-        .where(and(eq(odometerEntries.id, id), this.unchangedSince(version.expected)))
-        .returning();
-      if (!updated) await this.throwChangedOrGone(id, tx);
-      return updated as OdometerEntry;
-    });
-  }
-
   async updateInOneStatement(
-    id: string,
-    data: Partial<WithStoredLocation<NewOdometerEntry>>,
-    check: OdometerCheck | null,
-    version: { seen: Date | null; expected?: Date | undefined; recheck: SQL }
+    seen: OdometerEntry,
+    ownerId: string,
+    edit: EntryEdit,
+    version: { expected?: Date | undefined; recheck: SQL }
   ): Promise<{ entry: OdometerEntry; recheck: boolean } | null> {
+    const { changes, check } = edit;
     if (!dbCapabilities().oneStatement || (check && belowInitialMileage(check))) return null;
     const update = this.db
       .update(odometerEntries)
-      .set({ ...data, updatedAt: nextUpdatedAt([version.seen]) })
+      .set({ ...changes, updatedAt: nextUpdatedAt([seen.updatedAt]) })
       .where(
         and(
-          eq(odometerEntries.id, id),
+          this.ownedAsSeen(seen, ownerId),
           this.unchangedSince(version.expected),
-          check ? clearlyInOrder(check) : undefined
+          check ? and(clearlyInOrder(check), notBelowInitialMileage(check)) : undefined
         )
       )
       .getSQL();
@@ -192,39 +233,109 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     };
   }
 
-  async deleteInOneStatement(id: string, expected?: Date): Promise<PhotoRef[] | null> {
+  async updateLocked(
+    seen: OdometerEntry,
+    ownerId: string,
+    edit: EntryEdit,
+    expected?: Date
+  ): Promise<OdometerEntry | typeof STALE_ENTRY> {
+    return this.db.transaction(async (tx) => {
+      const fresh = await this.lockedEntry(tx, seen, ownerId);
+      if (expected && expected.getTime() !== fresh.entry.updatedAt?.getTime()) {
+        throw new OdometerChangedError(fresh.entry.updatedAt);
+      }
+      if (!sameVersion(fresh.entry, seen)) return STALE_ENTRY;
+      await assertOdometerInOrderLocked(
+        tx,
+        edit.check && { ...edit.check, initialMileage: fresh.initialMileage }
+      );
+      const [updated] = await tx
+        .update(odometerEntries)
+        .set({ ...edit.changes, updatedAt: nextUpdatedAt([seen.updatedAt]) })
+        .where(eq(odometerEntries.id, seen.id))
+        .returning();
+      return updated as OdometerEntry;
+    });
+  }
+
+  private async lockedEntry(
+    tx: AppHandle,
+    seen: OdometerEntry,
+    ownerId: string
+  ): Promise<{ entry: OdometerEntry; initialMileage: number | null }> {
+    await lockVehicles(tx, [seen.vehicleId]);
+    const [row] = await rawAll<Record<string, unknown>>(
+      tx,
+      sql`select ${aliasedColumns(odometerEntries, 'o')}, (select ${vehicles.userId} from ${vehicles} where ${eq(vehicles.id, odometerEntries.vehicleId)}) as car_owner, (select ${vehicles.initialMileage} from ${vehicles} where ${eq(vehicles.id, odometerEntries.vehicleId)}) as initial_mileage from ${odometerEntries} where ${eq(odometerEntries.id, seen.id)}${rowLock('update')}`
+    );
+    if (!row) throw new NotFoundError('Odometer entry');
+    const entry = decodeAliased<OdometerEntry>(odometerEntries, row, 'o');
+    if (entry.userId !== ownerId || row.car_owner !== ownerId) throw carChangedHands();
+    const initial = row.initial_mileage;
+    return { entry, initialMileage: initial == null ? null : Number(initial) };
+  }
+
+  private ownedAsSeen(seen: OdometerEntry, ownerId: string): SQL | undefined {
+    return and(
+      eq(odometerEntries.id, seen.id),
+      eq(odometerEntries.userId, ownerId),
+      ownsCar(seen.vehicleId, ownerId),
+      eq(odometerEntries.odometer, seen.odometer),
+      eq(odometerEntries.recordedAt, seen.recordedAt),
+      seen.updatedAt
+        ? eq(odometerEntries.updatedAt, seen.updatedAt)
+        : isNull(odometerEntries.updatedAt)
+    );
+  }
+
+  async deleteInOneStatement(
+    seen: OdometerEntry,
+    ownerId: string,
+    expected?: Date
+  ): Promise<RemovedPhotos | null> {
     if (!dbCapabilities().oneStatement) return null;
+    const owned = and(
+      eq(odometerEntries.id, seen.id),
+      eq(odometerEntries.userId, ownerId),
+      ownsCar(seen.vehicleId, ownerId),
+      this.unchangedSince(expected)
+    );
     const rows = await rawAll<Record<string, unknown>>(
       this.db,
-      sql`with gone as (delete from ${odometerEntries} where ${and(eq(odometerEntries.id, id), this.unchangedSince(expected))} returning ${odometerEntries.id} as entry_id),
-      gone_photos as (delete from ${photos} where ${eq(photos.entityType, ODOMETER_PHOTO_ENTITY)} and ${photos.entityId} in (select entry_id from gone) returning ${photos.id} as photo_id),
-      refs as (select ${aliasedColumns(photoRefs, 'r')} from ${photoRefs} where ${photoRefs.photoId} in (select photo_id from gone_photos))
+      sql`with gone as (delete from ${odometerEntries} where ${owned} returning ${odometerEntries.id} as entry_id),
+      ${removedPhotoLegs(sql`select entry_id from gone`, ownerId)}
       select (select count(*) from gone) as deleted, refs.* from (select 1 as one) as info left join refs on true`
     );
     if (Number(rows[0]?.deleted ?? 0) === 0) return null;
-    return rows
-      .filter((row) => row.r0 != null)
-      .map((row) => decodeAliased<PhotoRef>(photoRefs, row, 'r'));
+    return removedPhotosOf(rows);
   }
 
-  async deleteIfUnchanged(id: string, expected?: Date): Promise<void> {
+  async deleteIfUnchanged(seen: OdometerEntry, ownerId: string, expected?: Date): Promise<void> {
     const deleted = await this.db
       .delete(odometerEntries)
-      .where(and(eq(odometerEntries.id, id), this.unchangedSince(expected)))
+      .where(
+        and(
+          eq(odometerEntries.id, seen.id),
+          eq(odometerEntries.userId, ownerId),
+          ownsCar(seen.vehicleId, ownerId),
+          this.unchangedSince(expected)
+        )
+      )
       .returning({ id: odometerEntries.id });
-    if (deleted.length === 0) await this.throwChangedOrGone(id);
+    if (deleted.length === 0) await this.throwChangedOrGone(seen.id, ownerId);
   }
 
   private unchangedSince(expected: Date | undefined): SQL | undefined {
     return expected ? eq(odometerEntries.updatedAt, expected) : undefined;
   }
 
-  private async throwChangedOrGone(id: string, db: AppHandle = this.db): Promise<never> {
-    const [now] = await db
-      .select({ updatedAt: odometerEntries.updatedAt })
+  private async throwChangedOrGone(id: string, ownerId: string): Promise<never> {
+    const [now] = await this.db
+      .select({ updatedAt: odometerEntries.updatedAt, userId: odometerEntries.userId })
       .from(odometerEntries)
       .where(eq(odometerEntries.id, id));
     if (!now) throw new NotFoundError('Odometer entry');
+    if (now.userId !== ownerId) throw carChangedHands();
     throw new OdometerChangedError(now.updatedAt);
   }
 

@@ -445,6 +445,21 @@ describe.if(ON_POSTGRES)('odometer and trip edits and deletes on Postgres', () =
     for (const row of counted) {
       expect({ ...row, ok: row.status === 200 && row.roundTrips <= 3 }).toMatchObject({ ok: true });
     }
+    const opensTransaction = (sql: string[]) => sql.some((text) => /^\s*begin/i.test(text));
+    const unlocked = [counted[1], counted[2]].map((row) => opensTransaction(row?.sql ?? []));
+    expect(unlocked, 'an unlocked single-statement write sends no BEGIN/COMMIT').toEqual([
+      false,
+      false,
+    ]);
+    const cascade = (counted[4]?.sql ?? []).filter(
+      (text) =>
+        text.includes('delete from "trips"') &&
+        text.includes('delete from "trip_checkins"') &&
+        text.includes('"odometer_entries"')
+    );
+    expect(cascade, 'the trip, its check-ins and its reading change in one statement').toHaveLength(
+      1
+    );
     const left = await appContext()
       .asyncDb.select({ id: photos.id })
       .from(photos)

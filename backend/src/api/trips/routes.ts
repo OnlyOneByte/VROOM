@@ -29,8 +29,15 @@ import {
   TRIP_POINT_KEYS,
 } from '../location/point';
 import { seesLocation, withoutHiddenLocation } from '../location/visibility';
+import { authorizedOwner } from '../vehicles/authorized-owner';
 import { savedCheckins } from './checkins';
-import { createTrip, deleteTrip, updateTrip } from './service';
+import {
+  createTrip,
+  deleteTrip,
+  STALE_TRIP,
+  saveTripEdit,
+  tripChangedWhileSaving,
+} from './service';
 import {
   createTripSchema,
   draftVehicleQuerySchema,
@@ -209,6 +216,43 @@ routes.get(
   }
 );
 
+const MAX_EDIT_ATTEMPTS = 3;
+
+type TripUpdateBody = Omit<z.infer<typeof updateTripSchema>, 'timeZone'>;
+
+async function tripChanges(c: Context, existing: Trip, data: TripUpdateBody) {
+  const { driverId: requested, ...edits } = data;
+  const { coordinates, rest } = splitCoordinates(edits, TRIP_POINT_KEYS);
+  const actorId = c.get('user').id;
+  const authored = authoredCoordinates(existing, actorId, coordinates);
+  const changes = { ...rest, ...storedCoordinates(actorId, authored) };
+  const driverId = await attributedDriver(c, existing.vehicleId, requested, existing.driverId);
+  return driverId === undefined ? changes : { ...changes, driverId };
+}
+
+async function saveEdit(
+  c: Context,
+  seen: Trip,
+  ownerId: string,
+  data: TripUpdateBody,
+  timeZone: string | undefined
+): Promise<Trip> {
+  let current = seen;
+  for (let attempt = 1; ; attempt++) {
+    const saved = await saveTripEdit(
+      ownerId,
+      current,
+      await tripChanges(c, current, data),
+      timeZone
+    );
+    if (saved !== STALE_TRIP) return saved;
+    if (attempt === MAX_EDIT_ATTEMPTS) throw tripChangedWhileSaving();
+    const fresh = await repos().trips.findById(current.id);
+    if (!fresh || fresh.userId !== ownerId) throw new NotFoundError('Trip');
+    current = fresh;
+  }
+}
+
 routes.put(
   '/:id',
   zValidator('param', commonSchemas.idParam),
@@ -218,21 +262,9 @@ routes.put(
     const { timeZone, ...data } = c.req.valid('json');
 
     const existing = await tripOf(c);
-    const { driverId: requested, ...edits } = data;
-    const { coordinates, rest } = splitCoordinates(edits, TRIP_POINT_KEYS);
-    const actorId = c.get('user').id;
-    const authored = authoredCoordinates(existing, actorId, coordinates);
-    const changes = { ...rest, ...storedCoordinates(actorId, authored) };
-    const driverId = await attributedDriver(c, existing.vehicleId, requested, existing.driverId);
-
-    const updated = await updateTrip(
-      existing.userId,
-      existing,
-      driverId === undefined ? changes : { ...changes, driverId },
-      timeZone
-    );
+    const ownerId = await authorizedOwner(c, existing);
+    const updated = await saveEdit(c, existing, ownerId, data, timeZone);
     return c.json({
-      success: true,
       data: (await present(c, [hideDriverFields(c, updated.vehicleId, updated)]))[0],
       message: 'Trip updated',
     });
@@ -266,8 +298,9 @@ routes.delete(
     const { keepOdometer, timeZone } = c.req.valid('query');
 
     const existing = await tripOf(c);
+    const ownerId = await authorizedOwner(c, existing);
 
-    await deleteTrip(existing.userId, existing, { keepOdometer, timeZone });
+    await deleteTrip(ownerId, existing, { keepOdometer, timeZone });
     return c.json({ success: true, message: 'Trip deleted' });
   }
 );
