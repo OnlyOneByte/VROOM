@@ -38,7 +38,7 @@
     },
     "PUT /api/v1/expenses/split/:id": {
       "issue": "#3438",
-      "postgres": 15
+      "postgres": 14
     },
     "DELETE /api/v1/expenses/split/:id": {
       "issue": "#3438",

@@ -32,6 +32,12 @@ const PHOTO_CAR: Record<string, (entityId: string) => SQL> = {
     sql`(select vehicle_id from odometer_entries where id = ${entityId})`,
 };
 
+const PHOTO_PARENT: Record<string, (entityId: string) => SQL> = {
+  expense: (entityId) => sql`select 1 from ${expenses} where ${expenses.id} = ${entityId}`,
+  odometer_entry: (entityId) =>
+    sql`select 1 from ${odometerEntries} where ${odometerEntries.id} = ${entityId}`,
+};
+
 export function photoCarGuard(entityType: string, entityId: string, ownerId: string) {
   const car = PHOTO_CAR[entityType]?.(entityId);
   if (!car) return null;
@@ -147,10 +153,14 @@ export class PhotoRepository {
       const result = await this.db.insert(photos).values(data).returning();
       return result[0];
     }
+    const parent = PHOTO_PARENT[data.entityType]?.(data.entityId);
     const [row] = await writeUnderLocks<Record<string, unknown>>(
       this.db,
-      lockTargets('share', [sql`select 1 from ${vehicles} where ${vehicles.id} = ${car}`]),
-      sql`${insertSelect(photos, data, sql`where not exists (select 1 from ${vehicles} where ${vehicles.id} = ${car} and ${vehicles.userId} <> ${data.userId})`)} returning ${aliasedColumns(photos, 'p')}`
+      [
+        ...lockTargets('share', [sql`select 1 from ${vehicles} where ${vehicles.id} = ${car}`]),
+        ...lockTargets('key share', parent ? [parent] : []),
+      ],
+      sql`${insertSelect(photos, data, sql`where not exists (select 1 from ${vehicles} where ${vehicles.id} = ${car} and ${vehicles.userId} <> ${data.userId})${parent ? sql` and exists (${parent})` : sql``}`)} returning ${aliasedColumns(photos, 'p')}`
     );
     if (!row) throw new ConflictError('This car changed while the photo was uploading. Try again.');
     return decodeAliased<Photo>(photos, row, 'p');

@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { CONFIG } from '../../../config';
 import { NotFoundError } from '../../../errors';
 import {
   createTestApp,
@@ -10,7 +11,11 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { ENTITY_TO_CATEGORY } from '../../providers/domains/storage/storage-provider';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import {
+  ENTITY_TO_CATEGORY,
+  type StorageProvider,
+} from '../../providers/domains/storage/storage-provider';
 
 let ctx: TestApp;
 
@@ -405,6 +410,114 @@ describe.skipIf(!ON_POSTGRES)('the one-statement delete', () => {
       NotFoundError
     );
     expect(await photoCount('vehicle', vehicleId)).toBe(1);
+  });
+
+  test('a car that changed owners before the delete ran keeps the car and every photo row', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    const expenseId = await seedExpense(vehicleId);
+    await seedPhoto({ id: 'car-photo', entityType: 'vehicle', entityId: vehicleId });
+    await seedPhoto({ id: 'receipt', entityType: 'expense', entityId: expenseId });
+    await ctx.sql.run(
+      `INSERT INTO users (id, email, display_name) VALUES ('new-owner', 'new@x.invalid', 'New')`
+    );
+    await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', ['new-owner', vehicleId]);
+
+    await expect(repos().vehicles.deleteInOneStatement(vehicleId, ctx.user.id)).rejects.toThrow(
+      NotFoundError
+    );
+
+    const left = (await ctx.sql.get('SELECT COUNT(*) AS n FROM vehicles WHERE id = ?', [
+      vehicleId,
+    ])) as { n: number };
+    expect(Number(left.n)).toBe(1);
+    expect(await photoCount('vehicle', vehicleId)).toBe(1);
+    expect(await photoCount('expense', expenseId)).toBe(1);
+  });
+
+  async function withFakeStorage<T>(
+    run: (storage: StorageProvider, providerId: string) => Promise<T>
+  ) {
+    const config = CONFIG as {
+      allowFakeStorageProvider: boolean;
+      privateProviderEndpoints: { block: boolean; allow: string };
+    };
+    const endpoints = { ...config.privateProviderEndpoints };
+    const fake = config.allowFakeStorageProvider;
+    config.allowFakeStorageProvider = true;
+    Object.assign(config.privateProviderEndpoints, { block: false, allow: '' });
+    try {
+      const providerId = `prov-${crypto.randomUUID()}`;
+      await ctx.sql.run(
+        `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+         VALUES (?, ?, 'storage', 'fake', 'Fake storage', 'unused', 'active')`,
+        [providerId, ctx.user.id]
+      );
+      return await run(
+        await getStorageProviderRegistry().getProvider(providerId, ctx.user.id),
+        providerId
+      );
+    } finally {
+      config.allowFakeStorageProvider = fake;
+      Object.assign(config.privateProviderEndpoints, endpoints);
+    }
+  }
+
+  test('a hand-over committed after the permission check answers 404 and runs no cleanup', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    await seedPhoto({ id: 'kept-car-photo', entityType: 'vehicle', entityId: vehicleId });
+    await withFakeStorage(async (storage, providerId) => {
+      const stored = await storage.upload({
+        fileName: 'kept-car-photo.jpg',
+        buffer: Buffer.from('kept-car-photo'),
+        mimeType: 'image/jpeg',
+        entityType: 'vehicle',
+        entityId: vehicleId,
+        pathHint: 'photos',
+        rawPath: 'photos',
+      });
+      await ctx.sql.run(
+        `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+         VALUES ('kept-car-photo-ref', 'kept-car-photo', ?, ?, 'active')`,
+        [providerId, stored.externalId]
+      );
+      await ctx.sql.run(
+        `INSERT INTO users (id, email, display_name) VALUES ('later-owner', 'later@x.invalid', 'Later')`
+      );
+      const vehiclesRepo = repos().vehicles;
+      const deleteCar = vehiclesRepo.deleteInOneStatement.bind(vehiclesRepo);
+      const handOverFirst = spyOn(vehiclesRepo, 'deleteInOneStatement').mockImplementationOnce(
+        async (...args) => {
+          await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [
+            'later-owner',
+            vehicleId,
+          ]);
+          return deleteCar(...args);
+        }
+      );
+      const cleanup = spyOn(vehiclesRepo, 'cleanUpAfterDeleteInOneStatement');
+
+      const res = await ctx.authed('DELETE', `/api/v1/vehicles/${vehicleId}`);
+      handOverFirst.mockRestore();
+      const cleanups = cleanup.mock.calls.length;
+      cleanup.mockRestore();
+
+      expect(res.status, await res.text()).toBe(404);
+      expect(cleanups).toBe(0);
+      const left = (await ctx.sql.get('SELECT user_id FROM vehicles WHERE id = ?', [
+        vehicleId,
+      ])) as {
+        user_id: string;
+      };
+      expect(left.user_id).toBe('later-owner');
+      expect(await photoCount('vehicle', vehicleId)).toBe(1);
+      const refs = (await ctx.sql.get(
+        "SELECT COUNT(*) AS n FROM photo_refs WHERE photo_id = 'kept-car-photo'"
+      )) as { n: number | string };
+      expect(Number(refs.n)).toBe(1);
+      expect((await storage.list('')).map((file) => file.key)).toEqual([
+        'photos/kept-car-photo.jpg',
+      ]);
+    });
   });
 });
 
