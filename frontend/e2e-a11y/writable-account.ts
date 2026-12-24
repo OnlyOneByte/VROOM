@@ -22,6 +22,13 @@ const DISPOSABLE_FLAG = 'E2E_DISPOSABLE_DB';
 
 type Env = Partial<Record<string, string>>;
 
+interface CatalogueModel {
+	make: string;
+	model: string;
+	year: number;
+	catalogModelId: string;
+}
+
 const HOW_TO_RUN =
 	`Start the backend with DATABASE_URL set to a new SQLite file under ${tmpdir()}, then run ` +
 	`Playwright with ${DISPOSABLE_FLAG}=1 and the same DATABASE_URL.`;
@@ -145,11 +152,12 @@ export class ServerTruth {
 		return ((await response.json()) as ApiDataEnvelope<T>).data;
 	}
 
-	createVehicle(nickname: string): Promise<Vehicle> {
+	createVehicle(nickname: string, model: Partial<CatalogueModel> = {}): Promise<Vehicle> {
 		return this.answer('POST', '/vehicles', {
 			make: 'Toyota',
 			model: 'Corolla',
 			year: 2021,
+			...model,
 			nickname
 		});
 	}

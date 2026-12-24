@@ -1,5 +1,6 @@
 import type {
 	AccountSyncStatus,
+	CheckinSettings,
 	ApiDataEnvelope,
 	ApiErrorEnvelope,
 	ApiPageEnvelope,
@@ -23,37 +24,68 @@ type EveryRequiredKey<T, Keys extends readonly string[]> = [
 	? Keys
 	: { missing: Exclude<RequiredKey<T>, Keys[number]> };
 
-export interface Contract {
+export interface ObjectContract {
 	required: readonly string[];
 	fields?: Readonly<Record<string, Contract>>;
-	items?: Contract;
+	nullable?: boolean;
 }
+
+export interface ListContract {
+	required?: never;
+	items?: Contract;
+	nullable?: boolean;
+}
+
+export type Contract = ObjectContract | ListContract;
+
+type ContainerKey<T> = {
+	[K in RequiredKey<T>]: NonNullable<T[K]> extends object ? K : never;
+}[RequiredKey<T>];
+
+type ContainerFor<V> = NonNullable<V> extends readonly unknown[] ? ListContract : ObjectContract;
+
+type FieldFor<V> = ContainerFor<V> & (null extends V ? { nullable: true } : { nullable?: false });
+
+type FieldsFor<T> = { [K in ContainerKey<T>]: FieldFor<T[K]> } & {
+	[K in Exclude<keyof T & string, ContainerKey<T>>]?: FieldFor<T[K]>;
+};
+
+type FieldsArg<T> = [ContainerKey<T>] extends [never]
+	? [fields?: FieldsFor<T>]
+	: [fields: FieldsFor<T>];
 
 export const requiredKeys =
 	<T>() =>
 	<const Keys extends readonly RequiredKey<T>[]>(keys: Keys & EveryRequiredKey<T, Keys>) =>
 		keys;
 
-const USER = {
-	required: requiredKeys<User>()(['id', 'email', 'displayName', 'createdAt', 'updatedAt'])
-};
+export const contractOf =
+	<T>() =>
+	<const Keys extends readonly RequiredKey<T>[]>(
+		keys: Keys & EveryRequiredKey<T, Keys>,
+		...[fields]: FieldsArg<T>
+	): Omit<ObjectContract, 'nullable'> =>
+		fields ? { required: keys, fields } : { required: keys };
 
-const VEHICLE = {
-	required: requiredKeys<Vehicle>()([
-		'id',
-		'make',
-		'model',
-		'year',
-		'vehicleType',
-		'trackFuel',
-		'trackCharging',
-		'createdAt',
-		'updatedAt'
-	])
-};
+const LIST = {} as const satisfies ListContract;
+const NULLABLE_OBJECT = { required: [], nullable: true } as const satisfies ObjectContract;
 
-const EXPENSE = {
-	required: requiredKeys<BackendExpenseResponse>()([
+const USER = contractOf<User>()(['id', 'email', 'displayName', 'createdAt', 'updatedAt']);
+
+const VEHICLE = contractOf<Vehicle>()([
+	'id',
+	'make',
+	'model',
+	'year',
+	'vehicleType',
+	'trackFuel',
+	'trackCharging',
+	'createdAt',
+	'updatedAt'
+]);
+
+const EXPENSE = contractOf<BackendExpenseResponse>()(
+	[
 		'id',
 		'vehicleId',
 		'userId',
@@ -63,11 +95,12 @@ const EXPENSE = {
 		'date',
 		'createdAt',
 		'updatedAt'
-	])
-};
+	],
+	{ tags: LIST }
+);
 
-const POLICY = {
-	required: requiredKeys<InsurancePolicy>()([
+const POLICY = contractOf<InsurancePolicy>()(
+	[
 		'id',
 		'company',
 		'isActive',
@@ -76,11 +109,12 @@ const POLICY = {
 		'termVehicleCoverage',
 		'createdAt',
 		'updatedAt'
-	])
-};
+	],
+	{ vehicleIds: LIST, terms: LIST, termVehicleCoverage: LIST }
+);
 
-const SETTINGS = {
-	required: requiredKeys<UserSettingsResponse>()([
+const SETTINGS = contractOf<UserSettingsResponse>()(
+	[
 		'userId',
 		'unitPreferences',
 		'currencyUnit',
@@ -108,86 +142,78 @@ const SETTINGS = {
 		'checkinSettings',
 		'createdAt',
 		'updatedAt'
-	]),
-	fields: {
-		unitPreferences: {
-			required: requiredKeys<UnitPreferences>()(['distanceUnit', 'volumeUnit', 'chargeUnit'])
-		}
+	],
+	{
+		unitPreferences: contractOf<UnitPreferences>()(['distanceUnit', 'volumeUnit', 'chargeUnit']),
+		storageConfig: NULLABLE_OBJECT,
+		backupConfig: NULLABLE_OBJECT,
+		providerDefaults: NULLABLE_OBJECT,
+		checkinSettings: contractOf<CheckinSettings>()(['intervalMin', 'distanceM', 'wakeLock'])
 	}
-};
+);
 
-const AUTH_ME = {
-	required: requiredKeys<AuthMeResponse>()([
-		'user',
-		'session',
-		'demo',
-		'pendingApproval',
-		'setupPending',
-		'language'
-	]),
-	fields: {
-		user: USER,
-		session: { required: requiredKeys<AuthMeResponse['session']>()(['expiresAt']) }
-	}
-};
+const AUTH_ME = contractOf<AuthMeResponse>()(
+	['user', 'session', 'demo', 'pendingApproval', 'setupPending', 'language'],
+	{ user: USER, session: contractOf<AuthMeResponse['session']>()(['expiresAt']) }
+);
 
-const SYNC_STATUS = {
-	required: requiredKeys<AccountSyncStatus>()([
-		'backupEnabled',
-		'sheetsSyncEnabled',
-		'providerNeedsAttention',
-		'syncOnInactivity',
-		'syncInactivityMinutes',
-		'lastSyncDate',
-		'lastBackupDate',
-		'lastDataChangeDate',
-		'syncInProgress'
-	])
-};
+const SYNC_STATUS = contractOf<AccountSyncStatus>()([
+	'backupEnabled',
+	'sheetsSyncEnabled',
+	'providerNeedsAttention',
+	'syncOnInactivity',
+	'syncInactivityMinutes',
+	'lastSyncDate',
+	'lastBackupDate',
+	'lastDataChangeDate',
+	'syncInProgress'
+]);
 
-const dataOf = (data: Contract): Contract => ({
+const dataOf = (data: Contract): ObjectContract => ({
 	required: requiredKeys<ApiDataEnvelope<unknown>>()(['success', 'data']),
 	fields: { data }
 });
 
-const pageOf = (items: Contract): Contract => ({
+const pageOf = (items: Contract): ObjectContract => ({
 	required: requiredKeys<ApiPageEnvelope<unknown>>()(['success', 'data', 'pagination']),
 	fields: {
-		data: { required: [], items },
-		pagination: {
-			required: requiredKeys<ApiPageEnvelope<unknown>['pagination']>()([
-				'totalCount',
-				'limit',
-				'offset',
-				'hasMore'
-			])
-		}
+		data: { items },
+		pagination: contractOf<ApiPageEnvelope<unknown>['pagination']>()([
+			'totalCount',
+			'limit',
+			'offset',
+			'hasMore'
+		])
 	}
 });
 
 export const CONTRACTS = {
 	authMe: dataOf(AUTH_ME),
-	vehicles: dataOf({ required: [], items: VEHICLE }),
+	vehicles: dataOf({ items: VEHICLE }),
 	expenses: pageOf(EXPENSE),
 	settings: dataOf(SETTINGS),
 	syncStatus: dataOf(SYNC_STATUS),
-	policies: dataOf({ required: [], items: POLICY }),
-	error: {
-		required: requiredKeys<ApiErrorEnvelope>()(['success', 'error']),
-		fields: {
-			error: { required: requiredKeys<ApiErrorEnvelope['error']>()(['code', 'message']) }
-		}
-	}
+	policies: dataOf({ items: POLICY }),
+	error: contractOf<ApiErrorEnvelope>()(['success', 'error'], {
+		error: contractOf<ApiErrorEnvelope['error']>()(['code', 'message'])
+	})
 } satisfies Record<string, Contract>;
 
+const isList = (contract: Contract): contract is ListContract => contract.required === undefined;
+
+const nullProblem = (path: string, field: Contract) =>
+	`${path}: null where ${isList(field) ? 'a list' : 'an object'} belongs`;
+
 export function missingKeys(path: string, contract: Contract, value: unknown): string[] {
-	if (contract.items) {
+	if (isList(contract)) {
 		if (!Array.isArray(value)) return [`${path}: expected a list`];
 		const [first] = value as unknown[];
-		return first === undefined ? [] : missingKeys(`${path}[0]`, contract.items, first);
+		return first === undefined || !contract.items
+			? []
+			: missingKeys(`${path}[0]`, contract.items, first);
 	}
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return contract.required.length > 0 ? [`${path}: expected an object`] : [];
+		return [`${path}: expected an object`];
 	}
 	const record = value as Record<string, unknown>;
 	return [
@@ -196,8 +222,8 @@ export function missingKeys(path: string, contract: Contract, value: unknown): s
 			const nested = record[key];
 			if (nested === undefined) return [];
 			if (nested !== null) return missingKeys(`${path}.${key}`, field, nested);
-			return contract.required.includes(key)
-				? [`${path}.${key}: null where ${field.items ? 'a list' : 'an object'} belongs`]
+			return contract.required.includes(key) && !field.nullable
+				? [nullProblem(`${path}.${key}`, field)]
 				: [];
 		})
 	];

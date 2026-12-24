@@ -57,13 +57,11 @@ test.describe("The mock's signed-in replies have the real backend's shape", () =
 		account
 	}) => {
 		const nickname = `Smoke reply ${account.tag}`;
-		const created = await account.server.createVehicle(nickname);
-		const mocked = createdVehicleReply({
-			make: created.make,
-			model: created.model,
-			year: created.year,
-			nickname
-		});
+		const civic = { make: 'Honda', model: 'Civic EX', year: 2019, catalogModelId: 'honda-civic' };
+		const created = await account.server.createVehicle(nickname, civic);
+		const mocked = createdVehicleReply({ ...civic, nickname });
+		expect(created.catalogModelId).toBe('honda-civic');
+		expect(mocked.catalogModelId).toBe('honda-civic');
 		expect(shapeMismatches('POST /vehicles', mocked, created)).toEqual([]);
 		expect(fieldsTheMockLeavesOut(mocked, created)).toEqual([]);
 	});

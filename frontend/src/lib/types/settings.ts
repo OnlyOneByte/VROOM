@@ -140,6 +140,8 @@ export interface AccountSyncStatus {
 	lastActivity?: string;
 }
 
+export type ProviderDefaults = Partial<Record<FormCapability, string | null>>;
+
 export interface UserSettings {
 	userId: string;
 	unitPreferences: UnitPreferences;
@@ -153,9 +155,9 @@ export interface UserSettings {
 	syncOnInactivity?: boolean;
 	syncInactivityMinutes?: number;
 	lastSyncDate?: string;
-	storageConfig?: StorageConfig;
-	backupConfig?: BackupConfig;
-	providerDefaults?: Partial<Record<FormCapability, string | null>>;
+	storageConfig?: StorageConfig | null;
+	backupConfig?: BackupConfig | null;
+	providerDefaults?: ProviderDefaults | null;
 	communityStatsOptIn?: boolean;
 	communityStatsConsentedAt?: string | null;
 	communityRegion?: string | null;
@@ -182,9 +184,9 @@ export interface UserSettingsResponse {
 	backupFrequency: UserSettings['backupFrequency'];
 	syncOnInactivity: boolean;
 	syncInactivityMinutes: number;
-	storageConfig: StorageConfig;
-	backupConfig: BackupConfig;
-	providerDefaults: Partial<Record<FormCapability, string | null>>;
+	storageConfig: StorageConfig | null;
+	backupConfig: BackupConfig | null;
+	providerDefaults: ProviderDefaults | null;
 	communityStatsOptIn: boolean;
 	communityStatsConsentedAt: string | null;
 	communityRegion: string | null;

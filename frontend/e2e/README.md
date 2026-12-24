@@ -303,13 +303,18 @@ Each write test reads its result back from the server through a separate request
   requires (`AuthMeResponse`, `Vehicle`, `BackendExpenseResponse`, `UserSettingsResponse`,
   `ApiErrorEnvelope` and so on), listed in `contracts.ts`. `requiredKeys<T>()` fails the
   type-check when a list leaves out a required key of `T`, so the lists can't fall behind the
-  types. A null where a required nested object or list belongs (`/auth/me`'s `user`, a list's
-  `data`, a page's `pagination`) counts as a break, on either side. A refused demo write must also
+  types, and `contractOf<T>()` also fails it when a required object or list key of `T` has no
+  nested contract, or when that contract's `nullable` doesn't match whether `T` allows null
+  (`contracts.type-guard.ts` holds the cases). A null where a required nested object or list
+  belongs (`/auth/me`'s `user`, a policy's `terms`, the settings' `checkinSettings`, a list's
+  `data`, a page's `pagination`) counts as a break, on either side; the settings'
+  `storageConfig`, `backupConfig` and `providerDefaults` may be null, as the server can send them. A refused demo write must also
   answer `DEMO_READ_ONLY` and leave the expense unchanged;
 - Leave the demo signs out.
 
 `smoke-writes.spec.ts` also compares, as its throwaway account, the mock's `SYNC_STATUS` with the
-real `GET /sync/status` and `createdVehicleReply` with the real `POST /vehicles` reply: every key
+real `GET /sync/status` and `createdVehicleReply` with the real `POST /vehicles` reply for a
+catalogue-backed car (`catalogModelId: 'honda-civic'`): every key
 the mock sends exists with the same JSON type, and every non-null key the backend sends is in the
 mock's answer too.
 
@@ -368,7 +373,8 @@ quarantined smoke test runs nowhere until it is fixed, as the table there says f
   the app's shape fails `npx tsc -p tsconfig.e2e.json` (the "Type check the E2E harness" step of
   Frontend checks), not a test 90 seconds later. Fill in every field the type requires with what
   the backend really sends. `createdVehicleReply` also keeps the fields the server adds to its
-  reply (`vehicleKind`, `unitPreferences`, `ownerCurrency`, `carShareEnabled`), defaulting them
+  reply (`vehicleKind`, `catalogModelId`, `unitPreferences`, `ownerCurrency`, `carShareEnabled`, and the
+  archive fields as null), defaulting them
   the way the server does when the request leaves them out.
   `vehicleType` is the fuel (`gas`, `electric`, `hybrid`); the body style is `vehicleKind`.
   `support/mock-api.type-guard.ts` holds `@ts-expect-error` cases that fail the type-check if the

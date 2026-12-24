@@ -91,6 +91,82 @@ test.describe('The parity check names every required key a response leaves out',
 		).toEqual(['/expenses.data: null where a list belongs']);
 	});
 
+	test('a required list inside a row that is null or missing is caught', () => {
+		const { terms: _terms, ...policyWithoutTerms } = POLICY_EXPIRED;
+		expect([
+			...missingKeys(
+				'/insurance',
+				CONTRACTS.policies,
+				dataEnvelope([{ ...POLICY_EXPIRED, terms: null }])
+			),
+			...missingKeys('/insurance', CONTRACTS.policies, dataEnvelope([policyWithoutTerms])),
+			...missingKeys(
+				'/expenses',
+				CONTRACTS.expenses,
+				pageEnvelope([{ ...BACKEND_EXPENSES[0], tags: null }])
+			)
+		]).toEqual([
+			'/insurance.data[0].terms: null where a list belongs',
+			'/insurance.data[0].terms: missing',
+			'/expenses.data[0].tags: null where a list belongs'
+		]);
+		expect(
+			missingKeys(
+				'/insurance',
+				CONTRACTS.policies,
+				dataEnvelope([{ ...POLICY_EXPIRED, vehicleIds: {} }])
+			)
+		).toEqual(['/insurance.data[0].vehicleIds: expected a list']);
+	});
+
+	test('a required settings object that is null or missing is caught', () => {
+		const { checkinSettings: _checkin, ...settingsWithoutCheckin } = SETTINGS;
+		expect([
+			...missingKeys(
+				'/settings',
+				CONTRACTS.settings,
+				dataEnvelope({ ...SETTINGS, checkinSettings: null })
+			),
+			...missingKeys('/settings', CONTRACTS.settings, dataEnvelope(settingsWithoutCheckin)),
+			...missingKeys(
+				'/settings',
+				CONTRACTS.settings,
+				dataEnvelope({ ...SETTINGS, checkinSettings: { intervalMin: 5 } })
+			)
+		]).toEqual([
+			'/settings.data.checkinSettings: null where an object belongs',
+			'/settings.data.checkinSettings: missing',
+			'/settings.data.checkinSettings.distanceM: missing',
+			'/settings.data.checkinSettings.wakeLock: missing'
+		]);
+	});
+
+	test('null is accepted where the settings type allows it, and the key must still be sent', () => {
+		expect(
+			missingKeys(
+				'/settings',
+				CONTRACTS.settings,
+				dataEnvelope({
+					...SETTINGS,
+					storageConfig: null,
+					backupConfig: null,
+					providerDefaults: null
+				})
+			)
+		).toEqual([]);
+		const { backupConfig: _backup, ...settingsWithoutBackup } = SETTINGS;
+		expect(
+			missingKeys('/settings', CONTRACTS.settings, dataEnvelope(settingsWithoutBackup))
+		).toEqual(['/settings.data.backupConfig: missing']);
+		expect(
+			missingKeys(
+				'/settings',
+				CONTRACTS.settings,
+				dataEnvelope({ ...SETTINGS, backupConfig: 'none' })
+			)
+		).toEqual(['/settings.data.backupConfig: expected an object']);
+	});
+
 	test('null for a nested value the contract does not require is accepted', () => {
 		const optionalPartner: Contract = {
 			required: ['id'],
@@ -189,6 +265,26 @@ test.describe("The mock's write replies carry only checked response fields", () 
 			carShareEnabled: false
 		});
 		expect(JSON.parse(JSON.stringify(reply))).not.toHaveProperty('color');
+	});
+
+	test('the vehicle POST reply keeps the catalogue model of a catalogue-backed vehicle', () => {
+		expect(
+			createdVehicleReply({
+				make: 'Honda',
+				model: 'Civic EX',
+				year: 2019,
+				catalogModelId: 'honda-civic'
+			})
+		).toMatchObject({ make: 'Honda', model: 'Civic EX', catalogModelId: 'honda-civic' });
+		const sent = JSON.parse(JSON.stringify(createdVehicleReply({ make: 'Honda', model: 'Civic' })));
+		expect(sent).toMatchObject({
+			catalogModelId: null,
+			archivedAt: null,
+			soldAt: null,
+			salePrice: null,
+			archiveNote: null
+		});
+		expect(createdVehicleReply({ catalogModelId: 7 }).catalogModelId).toBeNull();
 	});
 
 	test('the vehicle POST reply ignores values the server would refuse and keeps its defaults', () => {
