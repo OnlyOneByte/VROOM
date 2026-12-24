@@ -24,7 +24,6 @@ function storedExpense(): BackendExpenseResponse {
 		category: 'maintenance',
 		expenseAmount: 89.99,
 		date: '2024-03-12T12:00:00.000Z',
-		mileage: 12000,
 		description: DESCRIPTION,
 		tags: [],
 		createdAt: '2024-03-12T12:00:00.000Z',
@@ -88,7 +87,7 @@ test.describe('Leaving the page while an expense edit is still saving', () => {
 				await page.getByLabel('Amount *').fill('120.00');
 				await page.getByRole('button', { name: 'Save changes' }).click();
 
-				await expect(page).toHaveURL(/\/expenses$/);
+				await expect(page).toHaveURL(url => url.pathname === '/expenses');
 				const row = page.getByTestId('expense-row').filter({ hasText: DESCRIPTION });
 				await expect(row.getByText('$120.00')).toBeVisible();
 				await expect.poll(() => put.state.sent).toBe(1);
