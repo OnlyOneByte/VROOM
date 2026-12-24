@@ -128,8 +128,15 @@ function toleratedAt(ref: string): Record<string, number> | null {
   return toleratedIn(git(['show', `${ref}:${THIS_FILE}`]).stdout.toString());
 }
 
-const BASE_REF =
-  process.env.ROUTE_QUERY_BASELINE_REF || process.env.CYCLE_BASELINE_REF || undefined;
+const PULL_REQUEST_EVENTS = new Set(['pull_request', 'merge_group']);
+
+function baseRefFrom(env: Record<string, string | undefined>): string | undefined {
+  if (env.ROUTE_QUERY_BASELINE_REF) return env.ROUTE_QUERY_BASELINE_REF;
+  if (!PULL_REQUEST_EVENTS.has(env.GITHUB_EVENT_NAME ?? '')) return undefined;
+  return env.CYCLE_BASELINE_REF || undefined;
+}
+
+const BASE_REF = baseRefFrom(process.env);
 
 describe('the route-query allowances only go down against the base revision', () => {
   test('a raised or added allowance is reported; lowered and removed ones are not', () => {
@@ -144,6 +151,19 @@ describe('the route-query allowances only go down against the base revision', ()
   test('the allowances are read from this file as it is committed', () => {
     expect(toleratedIn(readFileSync(import.meta.path, 'utf-8'))).toEqual(TOLERATED);
     expect(() => toleratedIn('const OTHER = {};')).toThrow('no TOLERATED block');
+  });
+
+  test('the cycle-step base is used only on pull requests and the merge queue', () => {
+    const ref = 'abc123';
+    expect(baseRefFrom({ GITHUB_EVENT_NAME: 'pull_request', CYCLE_BASELINE_REF: ref })).toBe(ref);
+    expect(baseRefFrom({ GITHUB_EVENT_NAME: 'merge_group', CYCLE_BASELINE_REF: ref })).toBe(ref);
+    expect(baseRefFrom({ GITHUB_EVENT_NAME: 'push', CYCLE_BASELINE_REF: ref })).toBeUndefined();
+    expect(baseRefFrom({ CYCLE_BASELINE_REF: ref })).toBeUndefined();
+    expect(
+      baseRefFrom({ GITHUB_EVENT_NAME: 'pull_request', CYCLE_BASELINE_REF: '' })
+    ).toBeUndefined();
+    expect(baseRefFrom({ GITHUB_EVENT_NAME: 'push', ROUTE_QUERY_BASELINE_REF: ref })).toBe(ref);
+    expect(baseRefFrom({})).toBeUndefined();
   });
 
   test.skipIf(Bun.which('git') === null)('a base revision this checkout lacks fails', () => {
