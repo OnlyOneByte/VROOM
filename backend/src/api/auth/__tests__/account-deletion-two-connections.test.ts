@@ -11,12 +11,11 @@ import { bunSqlStart } from '../../../db/connection';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { serverSettings, users } from '../../../db/schema';
 import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
-import { DELETION_GRACE_DAYS, purgeAccount, scheduleDeletion } from '../deletion';
+import { scheduleDeletion } from '../deletion';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const TEST_TIMEOUT_MS = 30_000;
 const WAIT_LIMIT_MS = 10_000;
-const GRACE_MS = DELETION_GRACE_DAYS * 24 * 60 * 60 * 1000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -99,45 +98,46 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return false;
     }
 
-    async function exists(userId: string): Promise<boolean> {
-      const rows = (await watcher.unsafe('select id from users where id = $1', [userId])) as {
-        id: string;
-      }[];
-      return rows.length === 1;
-    }
-
-    async function requestDueNow(userId: string): Promise<Date> {
-      const requestedAt = Math.floor(Date.now() / 1000);
-      await watcher.unsafe('update users set deletion_requested_at = $1 where id = $2', [
-        requestedAt,
+    async function signedIn(userId: string): Promise<string> {
+      const sessionId = `${userId}-session`;
+      await watcher.unsafe('insert into sessions (id, user_id, expires_at) values ($1, $2, $3)', [
+        sessionId,
         userId,
+        Math.floor(Date.now() / 1000) + 3600,
       ]);
-      return new Date(requestedAt * 1000 + GRACE_MS);
+      return sessionId;
     }
 
-    test(
-      'a sign-in that cancels while the purge waits for the account keeps the account',
-      async () => {
-        const userId = await account('member');
-        const due = await requestDueNow(userId);
-        await holder.unsafe('begin');
-        await holder.unsafe('select id from users where id = $1 for no key update', [userId]);
-        await holder.unsafe('update users set deletion_requested_at = null where id = $1', [
-          userId,
-        ]);
-        const purge = purgeAccount(userId, due);
-        expect(await untilWaiting()).toBe(true);
-        await holder.unsafe('commit');
-        expect(await purge).toBe('not_due');
-        expect(await exists(userId)).toBe(true);
-      },
-      TEST_TIMEOUT_MS
-    );
+    async function dueAt(userId: string): Promise<unknown> {
+      const rows = (await watcher.unsafe('select deletion_due_at from users where id = $1', [
+        userId,
+      ])) as { deletion_due_at: unknown }[];
+      return rows[0]?.deletion_due_at ?? null;
+    }
+
+    async function twoAdmins(): Promise<{ leaving: string; staying: string; sessionId: string }> {
+      await watcher.unsafe(
+        "delete from role_assignments where scope_id is null and role_id = 'builtin_admin'"
+      );
+      const leaving = await account('admin');
+      const staying = await account('admin');
+      return { leaving, staying, sessionId: await signedIn(leaving) };
+    }
+
+    function leaveAsAdmin(leaving: string, sessionId: string): Promise<string> {
+      return scheduleDeletion({ id: leaving, sessionId, managesRoles: true, fullAdmin: true }).then(
+        () => 'scheduled',
+        (error: Error) => error.message
+      );
+    }
+
+    const LAST_ADMIN = 'Make someone else a full admin before this account is deleted';
 
     test(
       'a session a sign-in commits while the request waits is ended with the others',
       async () => {
         const userId = await account('member');
+        const sessionId = await signedIn(userId);
         await holder.unsafe('begin');
         await holder.unsafe('select id from users where id = $1 for no key update', [userId]);
         await holder.unsafe('insert into sessions (id, user_id, expires_at) values ($1, $2, $3)', [
@@ -145,11 +145,15 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           userId,
           Math.floor(Date.now() / 1000) + 3600,
         ]);
-        const target = { id: userId, managesRoles: false, fullAdmin: false };
-        const scheduled = scheduleDeletion(target, target);
+        const scheduled = scheduleDeletion({
+          id: userId,
+          sessionId,
+          managesRoles: false,
+          fullAdmin: false,
+        });
         expect(await untilWaiting()).toBe(true);
         await holder.unsafe('commit');
-        expect((await scheduled).purgeAt).toBeGreaterThan(0);
+        expect((await scheduled).dueAt).toBeGreaterThan(0);
         const left = (await watcher.unsafe('select id from sessions where user_id = $1', [
           userId,
         ])) as unknown[];
@@ -159,28 +163,54 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'the purge of one admin and the demotion of the other cannot both go through',
+      'an uncommitted turn-off of the other admin holds the request, which then refuses',
       async () => {
-        await watcher.unsafe(
-          "delete from role_assignments where scope_id is null and role_id = 'builtin_admin'"
-        );
-        const leaving = await account('admin');
-        const staying = await account('admin');
-        const due = await requestDueNow(leaving);
+        const { leaving, staying, sessionId } = await twoAdmins();
+        await holder.unsafe('begin');
+        await holder.unsafe("select pg_advisory_xact_lock(hashtextextended('role-managers', 0))");
+        await holder.unsafe('update users set disabled_at = $1 where id = $2', [
+          Math.floor(Date.now() / 1000),
+          staying,
+        ]);
+        const leave = leaveAsAdmin(leaving, sessionId);
+        expect(await untilWaiting()).toBe(true);
+        await holder.unsafe('commit');
+        expect(await leave).toBe(LAST_ADMIN);
+        expect(await dueAt(leaving)).toBeNull();
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'an uncommitted demotion of the other admin holds the request, which then refuses',
+      async () => {
+        const { leaving, staying, sessionId } = await twoAdmins();
         await holder.unsafe('begin');
         await holder.unsafe("select pg_advisory_xact_lock(hashtextextended('role-managers', 0))");
         await holder.unsafe(
           "delete from role_assignments where user_id = $1 and scope_id is null and role_id = 'builtin_admin'",
           [staying]
         );
-        const purge = purgeAccount(leaving, due).then(
-          (outcome) => outcome,
-          (error: Error) => error.message
-        );
+        const leave = leaveAsAdmin(leaving, sessionId);
         expect(await untilWaiting()).toBe(true);
         await holder.unsafe('commit');
-        expect(await purge).toBe('Make someone else a full admin before this account is deleted');
-        expect(await exists(leaving)).toBe(true);
+        expect(await leave).toBe(LAST_ADMIN);
+        expect(await dueAt(leaving)).toBeNull();
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'with the other admin left in place the held request goes through once the holder commits',
+      async () => {
+        const { leaving, sessionId } = await twoAdmins();
+        await holder.unsafe('begin');
+        await holder.unsafe("select pg_advisory_xact_lock(hashtextextended('role-managers', 0))");
+        const leave = leaveAsAdmin(leaving, sessionId);
+        expect(await untilWaiting()).toBe(true);
+        await holder.unsafe('commit');
+        expect(await leave).toBe('scheduled');
+        expect(await dueAt(leaving)).not.toBeNull();
       },
       TEST_TIMEOUT_MS
     );

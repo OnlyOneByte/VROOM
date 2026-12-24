@@ -43,7 +43,7 @@ export const SHEET_HEADERS = {
     'vehicleId',
     'userId',
     'createdBy',
-    'createdByFormerMember',
+    'createdByDeletedAt',
     'clientId',
     'tags',
     'category',

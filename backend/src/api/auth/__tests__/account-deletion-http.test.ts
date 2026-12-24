@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } f
 import { randomUUID } from 'node:crypto';
 import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
+import { AuthenticationError } from '../../../errors';
 import { assignServerRole } from '../../../permissions/grants';
+import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
   type DataEnvelope,
   json,
   ON_POSTGRES,
+  requestAs,
   SETUP_TIMEOUT_MS,
   socketFrom,
   type TestApp,
@@ -15,28 +18,31 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedCar, shareCar } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
-import { purgeDueAccountDeletions } from '../deletion';
+import { scheduleDeletion } from '../deletion';
 import { prepareDemoGarage } from '../demo';
 import type { OAuthProviderConfig } from '../providers/types';
-import { purgeExpiredSessions } from '../session-purge';
 
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OWN_CAR = 'deletion-own-car';
-const OTHER_CAR = 'deletion-other-car';
 const CONFIRM = { confirm: 'DELETE' };
 
 interface Preview {
   graceDays: number;
   sharedVehicles: { id: string; name: string; people: number }[];
   sharedVehicleCount: number;
-  purgeAt: number | null;
+  dueAt: number | null;
   removes: Record<string, number>;
 }
 
 interface Scheduled {
   requestedAt: number;
-  purgeAt: number;
+  dueAt: number;
+}
+
+interface Deadline {
+  requestedAt: number | null;
+  dueAt: number | null;
 }
 
 interface ErrorBody {
@@ -78,19 +84,25 @@ afterEach(() => {
 });
 
 const startSecond = () => startMs / 1000 - 0.4;
+const NOTHING_PENDING: Deadline = { requestedAt: null, dueAt: null };
 
 async function requestDeletion(body: unknown = CONFIRM) {
   return asMe('POST', '/api/v1/auth/deletion', body);
+}
+
+async function cancel(): Promise<{ status: number; cancelled?: boolean }> {
+  const res = await asMe('POST', '/api/v1/auth/deletion/cancel');
+  if (res.status !== 200) return { status: res.status };
+  return {
+    status: 200,
+    cancelled: (await json<{ data: { cancelled: boolean } }>(res)).data.cancelled,
+  };
 }
 
 async function preview(): Promise<Preview> {
   const res = await asMe('GET', '/api/v1/auth/deletion');
   expect(res.status).toBe(200);
   return (await json<{ data: Preview }>(res)).data;
-}
-
-async function userExists(id = ctx.user.id): Promise<boolean> {
-  return (await ctx.sql.get('SELECT id FROM users WHERE id = ?', [id])) != null;
 }
 
 async function sessionCount(id = ctx.user.id): Promise<number> {
@@ -101,12 +113,26 @@ async function sessionCount(id = ctx.user.id): Promise<number> {
   return Number(row?.n);
 }
 
-async function pendingSince(id = ctx.user.id): Promise<number | null> {
-  const row = await ctx.sql.get<{ at: number | string | null }>(
-    'SELECT deletion_requested_at AS at FROM users WHERE id = ?',
+async function deadline(id = ctx.user.id): Promise<Deadline> {
+  const row = await ctx.sql.get<{ requested: number | string | null; due: number | string | null }>(
+    'SELECT deletion_requested_at AS requested, deletion_due_at AS due FROM users WHERE id = ?',
     [id]
   );
-  return row?.at == null ? null : Number(row.at);
+  const seconds = (value: number | string | null | undefined) =>
+    value == null ? null : Number(value);
+  return { requestedAt: seconds(row?.requested), dueAt: seconds(row?.due) };
+}
+
+async function markPending(id: string): Promise<void> {
+  await ctx.sql.run(
+    'UPDATE users SET deletion_requested_at = ?, deletion_due_at = ? WHERE id = ?',
+    [startSecond(), startSecond() + WEEK_SECONDS, id]
+  );
+}
+
+async function storedSessionsOf(id = ctx.user.id): Promise<string[]> {
+  const rows = await ctx.sql.all<{ id: string }>('SELECT id FROM sessions WHERE user_id = ?', [id]);
+  return rows.map((row) => row.id);
 }
 
 interface AuditRow {
@@ -127,7 +153,6 @@ const scheduledBy = (actor: string | null): AuditRow => ({
   actor,
   kind: 'user',
 });
-const DELETED: AuditRow = { action: 'account.deletion_completed', actor: null, kind: 'system' };
 
 async function seedExpense(id: string, vehicleId: string, ownerId: string, createdBy: string) {
   await ctx.sql.run(
@@ -143,7 +168,6 @@ async function scheduled(): Promise<Scheduled> {
 }
 
 async function signedInAgain(): Promise<void> {
-  const { requestAs } = await import('../../../test-helpers/http-client');
   const { cookie } = await requestAs(ctx, ctx.user.id);
   myCookie = cookie;
 }
@@ -194,7 +218,7 @@ describe('the deletion preview', () => {
       graceDays: 7,
       sharedVehicles: [{ id: OWN_CAR, name: '2022 Toyota Camry', people: 1 }],
       sharedVehicleCount: 1,
-      purgeAt: null,
+      dueAt: null,
       removes: { vehicles: 2, expenses: 2, photos: 3, trips: 1, insurancePolicies: 3 },
     });
     const asMember = await member.request('GET', '/api/v1/auth/deletion');
@@ -202,7 +226,7 @@ describe('the deletion preview', () => {
       graceDays: 7,
       sharedVehicles: [],
       sharedVehicleCount: 0,
-      purgeAt: null,
+      dueAt: null,
       removes: { vehicles: 0, expenses: 0, photos: 0, trips: 0, insurancePolicies: 1 },
     });
   });
@@ -227,9 +251,18 @@ describe('requesting deletion', () => {
     for (const body of [{}, { confirm: 'delete' }, { confirmEmail: ctx.user.email }]) {
       expect((await requestDeletion(body)).status).toBe(400);
     }
-    expect(await pendingSince()).toBeNull();
+    expect(await deadline()).toEqual(NOTHING_PENDING);
     expect(await audits()).toEqual([]);
     expect(await sessionCount()).toBe(1);
+  });
+
+  test('only ever schedules the signed-in account', async () => {
+    const other = await createInvitee(ctx, 'deletion-other');
+    expect((await requestDeletion({ ...CONFIRM, userId: other.id })).status).toBe(400);
+    expect((await requestDeletion({ ...CONFIRM, id: other.id })).status).toBe(400);
+    expect(await deadline(other.id)).toEqual(NOTHING_PENDING);
+    expect(await deadline()).toEqual(NOTHING_PENDING);
+    expect(await sessionCount(other.id)).toBe(1);
   });
 
   test('waits for a shared car until the sharee accepts it through a transfer', async () => {
@@ -250,15 +283,12 @@ describe('requesting deletion', () => {
     expect(offer.status, await offer.clone().text()).toBe(201);
     const offerId = (await json<DataEnvelope<{ id: string }>>(offer)).data.id;
     expect((await requestDeletion()).status).toBe(409);
-    expect(await pendingSince()).toBeNull();
+    expect(await deadline()).toEqual(NOTHING_PENDING);
     expect(await sessionCount()).toBe(1);
 
     const accepted = await member.request('POST', `/api/v1/transfers/${offerId}/accept`);
     expect(accepted.status, await accepted.clone().text()).toBe(200);
-    const { requestedAt } = await scheduled();
-
-    expect(await purgeDueAccountDeletions(new Date((requestedAt + WEEK_SECONDS) * 1000))).toBe(1);
-    expect(await userExists()).toBe(false);
+    await scheduled();
     expect(await ctx.sql.get('SELECT user_id FROM vehicles WHERE id = ?', [OWN_CAR])).toEqual({
       user_id: member.id,
     });
@@ -289,7 +319,7 @@ describe('requesting deletion', () => {
     expect((await requestDeletion()).status).toBe(200);
   });
 
-  test('signs the account out everywhere and sets the purge exactly seven days out', async () => {
+  test('signs the account out everywhere and stores a deadline exactly seven days out', async () => {
     const other = await createInvitee(ctx, 'deletion-bystander');
     await appContext().lucia.createSession(ctx.user.id, {});
     expect(await sessionCount()).toBe(2);
@@ -298,15 +328,52 @@ describe('requesting deletion', () => {
     expect(res.status).toBe(200);
     expect((await json<{ data: Scheduled }>(res)).data).toEqual({
       requestedAt: startSecond(),
-      purgeAt: startSecond() + 604_800,
+      dueAt: startSecond() + 604_800,
     });
     expect(res.headers.get('set-cookie')).toMatch(/Max-Age=0/i);
     expect(await sessionCount()).toBe(0);
     expect(await sessionCount(other.id)).toBe(1);
     expect((await asMe('GET', '/api/v1/auth/me')).status).toBe(401);
-    expect(await pendingSince()).toBe(startSecond());
+    const stored = await deadline();
+    expect(stored).toEqual({ requestedAt: startSecond(), dueAt: startSecond() + 7 * 24 * 3600 });
+    expect((stored.dueAt ?? 0) - (stored.requestedAt ?? 0)).toBe(604_800);
     expect(await audits()).toEqual([scheduledBy(ctx.user.id)]);
-    expect(await userExists()).toBe(true);
+    expect(await ctx.sql.get('SELECT id FROM users WHERE id = ?', [ctx.user.id])).not.toBeNull();
+  });
+
+  test('a refused audit row leaves the deadline unset and the sessions live', async () => {
+    const restore = await failWrites(ctx.sql, {
+      name: 'deletion_refuse_audit',
+      table: 'audit_events',
+      event: 'INSERT',
+      message: 'audit refused',
+      when: "NEW.action = 'account.deletion_scheduled'",
+    });
+    try {
+      expect((await requestDeletion()).status).toBe(500);
+    } finally {
+      await restore();
+    }
+    expect(await deadline()).toEqual(NOTHING_PENDING);
+    expect(await sessionCount()).toBe(1);
+    expect(await audits()).toEqual([]);
+  });
+
+  test('a refused sign-out leaves the deadline unset and writes no audit row', async () => {
+    const restore = await failWrites(ctx.sql, {
+      name: 'deletion_refuse_signout',
+      table: 'sessions',
+      event: 'DELETE',
+      message: 'sign-out refused',
+    });
+    try {
+      expect((await requestDeletion()).status).toBe(500);
+    } finally {
+      await restore();
+    }
+    expect(await deadline()).toEqual(NOTHING_PENDING);
+    expect(await sessionCount()).toBe(1);
+    expect(await audits()).toEqual([]);
   });
 
   test('asking again keeps the first deadline', async () => {
@@ -314,7 +381,7 @@ describe('requesting deletion', () => {
     at(60_000);
     await signedInAgain();
     expect(await scheduled()).toEqual(first);
-    expect(await pendingSince()).toBe(first.requestedAt);
+    expect(await deadline()).toEqual(first);
     expect(await audits()).toEqual([scheduledBy(ctx.user.id)]);
   });
 
@@ -325,7 +392,8 @@ describe('requesting deletion', () => {
     );
     expect((await requestDeletion()).status).toBe(403);
     expect((await asMe('GET', '/api/v1/auth/deletion')).status).toBe(403);
-    expect(await pendingSince()).toBeNull();
+    expect((await cancel()).status).toBe(403);
+    expect(await deadline()).toEqual(NOTHING_PENDING);
   });
 
   test('the last full admin must make another admin first', async () => {
@@ -336,10 +404,26 @@ describe('requesting deletion', () => {
     expect(refused.status).toBe(409);
     expect((await json<ErrorBody>(refused)).error.code).toBe('LAST_ADMIN');
     expect(await sessionCount()).toBe(1);
-    expect(await pendingSince()).toBeNull();
+    expect(await deadline()).toEqual(NOTHING_PENDING);
     expect(await audits()).toEqual([]);
 
     await assignServerRole(appContext().asyncDb, other.id, 'admin');
+    expect((await requestDeletion()).status).toBe(200);
+  });
+
+  test('a turned-off admin does not count as another full admin', async () => {
+    await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
+    const other = await createInvitee(ctx, 'deletion-disabled-admin');
+    await assignServerRole(appContext().asyncDb, other.id, 'admin');
+    await ctx.sql.run('UPDATE users SET disabled_at = ? WHERE id = ?', [startSecond(), other.id]);
+    const refused = await requestDeletion();
+    expect(refused.status).toBe(409);
+    expect((await json<ErrorBody>(refused)).error.code).toBe('LAST_ADMIN');
+    expect(await deadline()).toEqual(NOTHING_PENDING);
+    expect(await sessionCount()).toBe(1);
+    expect(await audits()).toEqual([]);
+
+    await ctx.sql.run('UPDATE users SET disabled_at = NULL WHERE id = ?', [other.id]);
     expect((await requestDeletion()).status).toBe(200);
   });
 
@@ -370,106 +454,29 @@ describe('requesting deletion', () => {
   });
 });
 
-describe('the purge after the grace period', () => {
-  test('waits the full seven days, then removes the account', async () => {
-    const owner = await createInvitee(ctx, 'deletion-owner');
-    await seedCar(ctx, OWN_CAR);
-    await seedCar(ctx, OTHER_CAR, owner.id);
-    await seedExpense('deletion-own-exp', OWN_CAR, ctx.user.id, ctx.user.id);
-    await seedExpense('deletion-member-exp', OTHER_CAR, owner.id, ctx.user.id);
+describe('cancelling deletion', () => {
+  test('clears the signed-in account’s deadline and nobody else’s', async () => {
+    const other = await createInvitee(ctx, 'deletion-other-pending');
+    await markPending(other.id);
     await scheduled();
+    await signedInAgain();
 
-    expect(await purgeDueAccountDeletions(at(WEEK_SECONDS * 1000 - 1400))).toBe(0);
-    expect(await userExists()).toBe(true);
-    expect(await purgeDueAccountDeletions(at(WEEK_SECONDS * 1000 - 400))).toBe(1);
-    expect(await userExists()).toBe(false);
-    expect(await ctx.sql.get("SELECT id FROM expenses WHERE id = 'deletion-own-exp'")).toBeNull();
-    expect(
-      await ctx.sql.get(
-        "SELECT id, created_by, created_by_former_member AS former FROM expenses WHERE id = 'deletion-member-exp'"
-      )
-    ).toEqual({ id: 'deletion-member-exp', created_by: null, former: 1 });
-    expect(await userExists(owner.id)).toBe(true);
-    expect(await audits()).toEqual([scheduledBy(null), DELETED]);
-
-    await seedExpense('deletion-owner-exp', OTHER_CAR, owner.id, owner.id);
-    await ctx.sql.run("UPDATE expenses SET created_by = NULL WHERE id = 'deletion-owner-exp'");
-    const listed = await owner.request('GET', `/api/v1/expenses?vehicleId=${OTHER_CAR}`);
-    expect(listed.status).toBe(200);
-    const rows = (
-      await json<{
-        data: { id: string; createdBy: string | null; createdByFormerMember: boolean }[];
-      }>(listed)
-    ).data;
-    expect(
-      rows
-        .map(({ id, createdBy, createdByFormerMember }) => ({
-          id,
-          createdBy,
-          createdByFormerMember,
-        }))
-        .sort((x, y) => x.id.localeCompare(y.id))
-    ).toEqual([
-      { id: 'deletion-member-exp', createdBy: null, createdByFormerMember: true },
-      { id: 'deletion-owner-exp', createdBy: null, createdByFormerMember: false },
-    ]);
+    expect(await cancel()).toEqual({ status: 200, cancelled: true });
+    expect(await deadline()).toEqual(NOTHING_PENDING);
+    expect(await deadline(other.id)).toEqual({
+      requestedAt: startSecond(),
+      dueAt: startSecond() + WEEK_SECONDS,
+    });
   });
 
-  test('keeps an account whose car became shared during the grace period', async () => {
-    const member = await createInvitee(ctx, 'deletion-member');
-    await seedCar(ctx, OWN_CAR);
-    await scheduled();
-    await shareCar(ctx, OWN_CAR, member, 'viewer');
-    expect(await purgeDueAccountDeletions(at(WEEK_SECONDS * 1000 + DAY_MS))).toBe(0);
-    expect(await userExists()).toBe(true);
-    expect(await audits()).toEqual([scheduledBy(ctx.user.id)]);
+  test('says so when nothing was pending', async () => {
+    expect(await cancel()).toEqual({ status: 200, cancelled: false });
+    expect(await deadline()).toEqual(NOTHING_PENDING);
   });
 
-  test('keeps the last full admin even when a request slipped through', async () => {
-    const other = await createInvitee(ctx, 'deletion-admin');
-    await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
-    await assignServerRole(appContext().asyncDb, other.id, 'admin');
-    await scheduled();
-    await ctx.sql.run('DELETE FROM role_assignments WHERE user_id = ? AND scope_id IS NULL', [
-      other.id,
-    ]);
-    await grantOnlyRoleManage(other.id);
-    expect(await purgeDueAccountDeletions(at(WEEK_SECONDS * 1000 + DAY_MS))).toBe(0);
-    expect(await userExists()).toBe(true);
-    expect(await audits()).toEqual([scheduledBy(ctx.user.id)]);
-  });
-
-  test('a request older than the activity history still runs with the daily cleanup', async () => {
-    const longAgo = Math.floor((Date.now() - 120 * DAY_MS) / 1000);
-    await ctx.sql.run('UPDATE users SET deletion_requested_at = ? WHERE id = ?', [
-      longAgo,
-      ctx.user.id,
-    ]);
-    await ctx.sql.run(
-      "INSERT INTO account_events (id, user_id, kind, occurred_at) VALUES ('deletion-old-event', ?, 'signed_in', ?)",
-      [ctx.user.id, longAgo]
-    );
-    const { purgeOldAccountEvents } = await import('../account-events');
-    await purgeOldAccountEvents();
-    expect(await pendingSince()).toBe(longAgo);
-    await purgeExpiredSessions();
-    expect(await userExists()).toBe(false);
-  });
-
-  test('works through due accounts oldest first, a bounded batch at a time', async () => {
-    const { DUE_DELETION_BATCH } = await import('../deletion');
-    expect(DUE_DELETION_BATCH).toBe(100);
-    const late = await createInvitee(ctx, 'deletion-late');
-    const early = await createInvitee(ctx, 'deletion-early');
-    const due = Math.floor(startMs / 1000) - WEEK_SECONDS;
-    await ctx.sql.run('UPDATE users SET deletion_requested_at = ? WHERE id = ?', [due, late.id]);
-    await ctx.sql.run('UPDATE users SET deletion_requested_at = ? WHERE id = ?', [
-      due - 60,
-      early.id,
-    ]);
-    expect(await purgeDueAccountDeletions(at(0))).toBe(2);
-    expect([await userExists(early.id), await userExists(late.id)]).toEqual([false, false]);
-    expect(await userExists()).toBe(true);
+  test('needs a signed-in session', async () => {
+    myCookie = '';
+    expect((await cancel()).status).toBe(401);
   });
 });
 
@@ -536,28 +543,46 @@ describe('signing in during the grace period', () => {
     const res = await signIn();
     expect(res.status).toBe(302);
     expect(await sessionCount()).toBe(1);
-    expect(await pendingSince()).toBeNull();
-    expect(await purgeDueAccountDeletions(at(WEEK_SECONDS * 1000 + DAY_MS))).toBe(0);
-    expect(await userExists()).toBe(true);
+    expect(await deadline()).toEqual(NOTHING_PENDING);
+  });
+
+  test('a schedule request delayed past the cancelling sign-in does not re-arm it', async () => {
+    const [delayedSession] = await storedSessionsOf();
+    expect(delayedSession).toBeDefined();
+    await scheduled();
+    expect((await signIn()).status).toBe(302);
+    expect(await deadline()).toEqual(NOTHING_PENDING);
+
+    at(5_000);
+    const delayed = scheduleDeletion({
+      id: ctx.user.id,
+      sessionId: delayedSession as string,
+      managesRoles: false,
+      fullAdmin: false,
+    });
+    await expect(delayed).rejects.toBeInstanceOf(AuthenticationError);
+    expect(await deadline()).toEqual(NOTHING_PENDING);
+    expect(await sessionCount()).toBe(1);
+    expect(await audits()).toEqual([scheduledBy(ctx.user.id)]);
   });
 
   test('a new request in the same second as the cancelling sign-in still counts', async () => {
     await scheduled();
     expect((await signIn()).status).toBe(302);
-    await signedInAgain();
     expect(await scheduled()).toEqual({
       requestedAt: startSecond(),
-      purgeAt: startSecond() + WEEK_SECONDS,
+      dueAt: startSecond() + WEEK_SECONDS,
     });
-    expect(await pendingSince()).toBe(startSecond());
+    expect(await deadline()).toEqual({
+      requestedAt: startSecond(),
+      dueAt: startSecond() + WEEK_SECONDS,
+    });
     expect(await audits()).toEqual([scheduledBy(ctx.user.id), scheduledBy(ctx.user.id)]);
-    expect(await purgeDueAccountDeletions(at(WEEK_SECONDS * 1000))).toBe(1);
-    expect(await userExists()).toBe(false);
   });
 
   test('leaves an account with nothing pending as it was', async () => {
     expect((await signIn()).status).toBe(302);
-    expect(await pendingSince()).toBeNull();
+    expect(await deadline()).toEqual(NOTHING_PENDING);
     expect(await audits()).toEqual([]);
   });
 });
@@ -571,12 +596,13 @@ describe('a member leaving', () => {
     await shareCar(ctx, OWN_CAR, member, 'editor');
   });
 
-  test('can delete their account while the owner keeps the car', async () => {
+  test('can schedule their deletion while the owner keeps the car', async () => {
     const res = await member.request('POST', '/api/v1/auth/deletion', CONFIRM);
     expect(res.status).toBe(200);
-    expect(await purgeDueAccountDeletions(at(WEEK_SECONDS * 1000 + DAY_MS))).toBe(1);
-    expect(await userExists(member.id)).toBe(false);
-    expect(await ctx.sql.get('SELECT id FROM vehicles WHERE id = ?', [OWN_CAR])).not.toBeNull();
+    expect((await deadline(member.id)).dueAt).toBe(startSecond() + WEEK_SECONDS);
+    expect(await ctx.sql.get('SELECT user_id FROM vehicles WHERE id = ?', [OWN_CAR])).toEqual({
+      user_id: ctx.user.id,
+    });
   });
 });
 
@@ -616,7 +642,7 @@ describe('round trips', () => {
     expect(byAdmin.status).toBe(200);
 
     expect({ member: member.roundTrips, admin: byAdmin.roundTrips }).toEqual(
-      ON_POSTGRES ? { member: 3, admin: 10 } : { member: 7, admin: 10 }
+      ON_POSTGRES ? { member: 3, admin: 10 } : { member: 8, admin: 11 }
     );
   });
 });

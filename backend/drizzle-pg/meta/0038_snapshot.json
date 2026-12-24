@@ -1,5 +1,5 @@
 {
-  "id": "705b1b8e-6b00-4317-b693-391898255a13",
+  "id": "e243de20-094f-4dfb-a6d0-66674ac623c8",
   "prevId": "052ea353-ac64-48d5-a7f9-31f908286f04",
   "version": "7",
   "dialect": "postgresql",
@@ -929,12 +929,11 @@
           "primaryKey": false,
           "notNull": false
         },
-        "created_by_former_member": {
-          "name": "created_by_former_member",
-          "type": "boolean",
+        "created_by_deleted_at": {
+          "name": "created_by_deleted_at",
+          "type": "bigint",
           "primaryKey": false,
-          "notNull": true,
-          "default": false
+          "notNull": false
         },
         "paid_by_driver_id": {
           "name": "paid_by_driver_id",
@@ -5631,6 +5630,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "deletion_due_at": {
+          "name": "deletion_due_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "bigint",
@@ -5656,28 +5661,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "users_deletion_due_idx": {
-          "name": "users_deletion_due_idx",
-          "columns": [
-            {
-              "expression": "deletion_requested_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"users\".\"deletion_requested_at\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

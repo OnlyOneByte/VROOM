@@ -42,7 +42,7 @@ describe('GET /api/v1/auth/capabilities', () => {
 
     const inUse = PERMISSION_REGISTRY.list.filter((d) => !d.planned);
     expect(body.data.permissions.map((p) => p.id)).toEqual(inUse.map((d) => d.id));
-    expect(body.data.permissions.find((p) => p.id === 'server.ai.use')).toBeUndefined();
+    expect(body.data.permissions.find((p) => p.id === 'server.users.delete')).toBeUndefined();
     expect(body.data.permissions.find((p) => p.id === 'vehicle.financing.read')).toEqual({
       id: 'vehicle.financing.read',
       label: 'See loan and lease details',

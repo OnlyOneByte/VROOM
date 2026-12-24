@@ -4,9 +4,8 @@
   "routes": {
     "GET /api/v1/auth/me": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/auth/deletion": { "sqlite": 3, "postgres": 3, "detached": 0 },
-    "POST /api/v1/auth/deletion": { "sqlite": 10, "postgres": 10, "detached": 2 },
-    "GET /api/v1/auth/deletion/accounts/:id": { "sqlite": 6, "postgres": 6, "detached": 0 },
-    "POST /api/v1/auth/deletion/accounts/:id": { "sqlite": 13, "postgres": 13, "detached": 2 },
+    "POST /api/v1/auth/deletion": { "sqlite": 11, "postgres": 10, "detached": 2 },
+    "POST /api/v1/auth/deletion/cancel": { "sqlite": 3, "postgres": 3, "detached": 2 },
     "GET /api/v1/admin/users": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/admin/audit": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/admin/health": { "sqlite": 3, "postgres": 3, "detached": 0 },

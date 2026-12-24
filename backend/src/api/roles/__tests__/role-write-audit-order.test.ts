@@ -15,8 +15,7 @@ import { seedVehicle } from '../../../test-helpers/seed';
 
 const ROLE_TABLES = 'roles|role_permissions|role_assignments|permission_overrides|audit_events';
 const WRITE = new RegExp(`^(insert into|delete from|update) "(${ROLE_TABLES})"`, 'i');
-const GUARD_READ =
-  /^\(?select "role_assignments"\."user_id" from "role_assignments" inner join "role_permissions"/i;
+const GUARD_READ = /^select distinct "role_assignments"\."user_id"/i;
 const CONTROL: [RegExp, string][] = [
   [/^begin\b/i, 'begin'],
   [/^savepoint\b/i, 'guard begins'],

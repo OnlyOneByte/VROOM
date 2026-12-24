@@ -11,7 +11,6 @@ src/__tests__/query-budgets.test.ts
 src/__tests__/shared-limits.test.ts
 src/__tests__/vehicle-access-routes.test.ts
 src/api/__tests__/one-statement-writes-parity.test.ts
-src/api/admin/__tests__/admin-account-deletion.test.ts
 src/api/admin/__tests__/admin-private-network.test.ts
 src/api/admin/__tests__/admin-server-settings.test.ts
 src/api/admin/__tests__/admin-users.test.ts
@@ -54,7 +53,6 @@ src/api/assistant/__tests__/assistant-chat-route.test.ts
 src/api/assistant/__tests__/assistant-tool-roundtrip.test.ts
 src/api/audit/__tests__/audit-log.test.ts
 src/api/auth/__tests__/account-deletion-http.test.ts
-src/api/auth/__tests__/account-deletion-purge.test.ts
 src/api/auth/__tests__/account-events.test.ts
 src/api/auth/__tests__/auth-provider-repository.property.test.ts
 src/api/auth/__tests__/capabilities-http.test.ts

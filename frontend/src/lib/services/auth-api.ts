@@ -1,7 +1,6 @@
 import type { LinkedAuthProvider, User } from '#lib/types/index.ts';
 import { apiClient } from '#lib/services/api-client.ts';
 import type { SignupMode } from '#lib/services/signup-api.ts';
-import { DELETION_CONFIRMATION } from '#lib/utils/account-deletion.ts';
 
 export interface PublicSignupInfo {
 	mode: SignupMode;
@@ -39,34 +38,6 @@ export interface AccountEvent {
 	count: number | null;
 	session: { id: string; current: boolean } | null;
 }
-
-export interface DeletionSharedVehicle {
-	id: string;
-	name: string;
-	people: number;
-}
-
-export interface DeletionPreview {
-	graceDays: number;
-	sharedVehicles: DeletionSharedVehicle[];
-	sharedVehicleCount: number;
-	purgeAt: number | null;
-	removes: {
-		vehicles: number;
-		expenses: number;
-		photos: number;
-		trips: number;
-		insurancePolicies: number;
-	};
-}
-
-export interface ScheduledDeletion {
-	requestedAt: number;
-	purgeAt: number;
-}
-
-const deletionPath = (accountId?: string) =>
-	accountId ? `/auth/deletion/accounts/${encodeURIComponent(accountId)}` : '/auth/deletion';
 
 export const authApi = {
 	getProviders(): Promise<{ id: string; displayName: string }[]> {
@@ -111,15 +82,5 @@ export const authApi = {
 
 	async endOtherSessions(): Promise<number> {
 		return (await apiClient.delete<{ ended: number }>('/auth/sessions')).ended;
-	},
-
-	getDeletionPreview(accountId?: string): Promise<DeletionPreview> {
-		return apiClient.get<DeletionPreview>(deletionPath(accountId));
-	},
-
-	scheduleDeletion(accountId?: string): Promise<ScheduledDeletion> {
-		return apiClient.post<ScheduledDeletion>(deletionPath(accountId), {
-			confirm: DELETION_CONFIRMATION
-		});
 	}
 };

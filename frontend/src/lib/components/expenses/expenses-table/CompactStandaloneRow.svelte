@@ -4,7 +4,6 @@
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import RecurringExpenseBadge from '../RecurringExpenseBadge.svelte';
-	import FormerMemberBadge from '../FormerMemberBadge.svelte';
 	import type { Expense, Vehicle } from '#lib/types/index.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
 	import { getCategoryIcon } from '#lib/utils/expense-helpers.ts';
@@ -87,11 +86,6 @@
 		{#if expense.sourceType === 'reminder'}
 			<div class="mt-1.5">
 				<RecurringExpenseBadge />
-			</div>
-		{/if}
-		{#if expense.createdByFormerMember}
-			<div class="mt-1.5">
-				<FormerMemberBadge />
 			</div>
 		{/if}
 		{#if shownTags.length > 0}

@@ -11,7 +11,6 @@ const AUDIT_DETAIL_KEYS = {
   'account.enabled': [],
   'account.sessions_ended': ['count'],
   'account.deletion_scheduled': ['graceDays'],
-  'account.deletion_completed': [],
   'role.created': ['permissionCount', 'roleName'],
   'role.deleted': ['roleName'],
   'role.permissions_changed': ['added', 'removed', 'roleName'],
@@ -49,7 +48,6 @@ export const AUDITED_ROUTES: Record<string, readonly AuditAction[]> = {
   'POST /api/v1/admin/users/:id/disable': ['account.disabled'],
   'POST /api/v1/admin/users/:id/enable': ['account.enabled'],
   'POST /api/v1/admin/users/:id/sessions/end': ['account.sessions_ended'],
-  'POST /api/v1/auth/deletion/accounts/:id': ['account.deletion_scheduled'],
   'POST /api/v1/roles': ['role.created'],
   'DELETE /api/v1/roles/:id': ['role.deleted'],
   'PUT /api/v1/roles/:id/permissions': ['role.permissions_changed'],
@@ -59,6 +57,10 @@ export const AUDITED_ROUTES: Record<string, readonly AuditAction[]> = {
   'DELETE /api/v1/overrides': ['override.cleared'],
 };
 
+export const ACCOUNT_AUDITED_ROUTES: Record<string, readonly AuditAction[]> = {
+  'POST /api/v1/auth/deletion': ['account.deletion_scheduled'],
+};
+
 export const UNAUDITED_ADMIN_WRITES: Record<string, string> = {
   'PATCH /api/v1/roles/:id': 'Only renames or recolours a role; what it grants is unchanged',
 };
@@ -66,7 +68,6 @@ export const UNAUDITED_ADMIN_WRITES: Record<string, string> = {
 export const SYSTEM_AUDIT_ACTIONS: readonly AuditAction[] = [
   'admin.first_assigned',
   'admin.recovered',
-  'account.deletion_completed',
 ];
 export type AuditActorKind = 'user' | 'system' | 'recovery';
 type DetailValue = string | number | boolean;

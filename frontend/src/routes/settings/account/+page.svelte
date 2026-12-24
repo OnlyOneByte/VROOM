@@ -1,9 +1,5 @@
 <script lang="ts">
-	import { formatDate, formatDateWith } from '#lib/utils/formatters.ts';
-	import { goto } from '$app/navigation';
-	import { toast } from 'svelte-sonner';
-	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
-	import type { ScheduledDeletion } from '#lib/services/auth-api.ts';
+	import { formatDateWith } from '#lib/utils/formatters.ts';
 	import { onMount } from 'svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
@@ -23,6 +19,7 @@
 		CardHeader,
 		CardTitle
 	} from '#lib/components/ui/card/index.ts';
+	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -66,19 +63,6 @@
 	let unlinkConfirmOpen = $state(false);
 	let pendingUnlink = $state<LinkedAuthProvider | null>(null);
 	let linkingProvider = $state<string | null>(null);
-	let deletingAccount = $state(false);
-	const deletionFlow = lazyChunk(
-		() => import('#lib/components/profile/delete-account-flow.svelte'),
-		"Couldn't open account deletion"
-	);
-
-	async function deletionScheduled(scheduled: ScheduledDeletion) {
-		toast.success(
-			`Your account is deleted on ${formatDate(new Date(scheduled.purgeAt * 1000))}. Sign in before then to keep it.`
-		);
-		await authStore.logout();
-		await goto(resolve(routes.auth));
-	}
 	let sessionsCard = $state<ReturnType<typeof SessionsCard>>();
 	let activityCard = $state<ReturnType<typeof AccountActivityCard>>();
 	const importActivityCard = () =>
@@ -512,44 +496,10 @@
 							<ChevronRight class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
 						</a>
 					</li>
-					{#if !demo}
-						<li class="space-y-3 py-2">
-							<div class="flex min-h-14 items-center justify-between gap-3">
-								<span class="min-w-0">
-									<span class="block text-sm font-medium">Delete account</span>
-									<span class="block text-sm text-muted-foreground">
-										Scheduled for a week later. Signing in again cancels it.
-									</span>
-								</span>
-								{#if !deletingAccount}
-									<Button
-										variant="outline"
-										onclick={() => (deletingAccount = true)}
-										data-testid="delete-account-start"
-									>
-										Delete account
-									</Button>
-								{/if}
-							</div>
-							{#if deletingAccount}
-								{#await deletionFlow.promise}
-									<Skeleton class="h-24 w-full" />
-								{:then { default: DeleteAccountFlow }}
-									<DeleteAccountFlow
-										onScheduled={deletionScheduled}
-										onCancel={() => (deletingAccount = false)}
-									/>
-								{:catch}
-									<LoadErrorCard
-										compact
-										title="Couldn't open account deletion"
-										message={deletionFlow.message}
-										onRetry={deletionFlow.retry}
-									/>
-								{/await}
-							{/if}
-						</li>
-					{/if}
+					<li class="flex min-h-14 items-center justify-between gap-3 py-2">
+						<p class="text-sm font-medium">Delete account</p>
+						<Badge variant="outline">Coming soon</Badge>
+					</li>
 				</ul>
 			</CardContent>
 		</Card>

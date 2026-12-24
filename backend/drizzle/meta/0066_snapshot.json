@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "0c51acde-d53a-4075-88c2-eb8a6a670b51",
+  "id": "67f7b604-a511-4ec5-85ca-d9f51923165d",
   "prevId": "6b517f3e-e698-43ca-a59f-a79b3d3e40c2",
   "tables": {
     "account_events": {
@@ -863,13 +863,12 @@
           "notNull": false,
           "autoincrement": false
         },
-        "created_by_former_member": {
-          "name": "created_by_former_member",
+        "created_by_deleted_at": {
+          "name": "created_by_deleted_at",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
+          "notNull": false,
+          "autoincrement": false
         },
         "paid_by_driver_id": {
           "name": "paid_by_driver_id",
@@ -5094,6 +5093,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "deletion_due_at": {
+          "name": "deletion_due_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -5123,15 +5129,6 @@
             "lower(\"email\")"
           ],
           "isUnique": true
-        },
-        "users_deletion_due_idx": {
-          "name": "users_deletion_due_idx",
-          "columns": [
-            "deletion_requested_at",
-            "id"
-          ],
-          "isUnique": false,
-          "where": "\"users\".\"deletion_requested_at\" IS NOT NULL"
         }
       },
       "foreignKeys": {},

@@ -1,58 +1,31 @@
 import { createId } from '@paralleldrive/cuid2';
-import {
-  aliasedTable,
-  and,
-  asc,
-  eq,
-  exists,
-  isNotNull,
-  isNull,
-  lte,
-  ne,
-  notExists,
-  or,
-  type SQL,
-  sql,
-} from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, notExists, or, type SQL, sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { insertSelect, rawAll, sqlTrue } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import { type AppHandle, inAsyncTransaction } from '../../db/handle';
-import { type LockTarget, rowLock, writeUnderLocks } from '../../db/row-locks';
+import { type LockTarget, writeUnderLocks } from '../../db/row-locks';
 import {
   auditEvents,
   expenses,
   insurancePolicies,
-  photoRefs,
   photos,
   sessions,
   trips,
-  userProviders,
   users,
   vehicleShares,
   vehicles,
 } from '../../db/schema';
-import { AppError, ForbiddenError, NotFoundError } from '../../errors';
-import { ROLE_MANAGE_PERMISSION, resolverFor } from '../../permissions/grants';
-import type { Resource } from '../../permissions/resolve';
-import {
-  hasRoleManager,
-  holdRoleManagers,
-  keepingARoleManager,
-} from '../../permissions/role-managers';
+import { AppError, AuthenticationError } from '../../errors';
+import { hasRoleManager, holdRoleManagers } from '../../permissions/role-managers';
 import { FULL_ADMIN_PERMISSIONS } from '../../permissions/server-admins';
-import { logger } from '../../utils/logger';
 import { auditRow } from '../audit/audit-log';
-import { nextUpdatedAtFor } from '../expenses/updated-at';
 import { notExpired } from '../shares/repository';
 import { vehicleLabel } from '../transfers/repository';
-import { DEMO_USER_ID } from './demo';
 
 export const DELETION_GRACE_DAYS = 7;
+export const DELETION_GRACE_SECONDS = DELETION_GRACE_DAYS * 24 * 60 * 60;
 export const SHARED_VEHICLE_LIST_LIMIT = 50;
-export const DUE_DELETION_BATCH = 100;
-const GRACE_SECONDS = DELETION_GRACE_DAYS * 24 * 60 * 60;
-const SERVER: Resource = { kind: 'server' };
 
 const secondsOf = (now: Date) => Math.floor(now.getTime() / 1000);
 const countOf = (query: SQL) => sql<number>`(${query})`.mapWith(Number);
@@ -67,7 +40,7 @@ export interface DeletionPreview {
   graceDays: number;
   sharedVehicles: SharedVehicle[];
   sharedVehicleCount: number;
-  purgeAt: number | null;
+  dueAt: number | null;
   removes: {
     vehicles: number;
     expenses: number;
@@ -79,7 +52,14 @@ export interface DeletionPreview {
 
 export interface ScheduledDeletion {
   requestedAt: number;
-  purgeAt: number;
+  dueAt: number;
+}
+
+export interface DeletionAccount {
+  id: string;
+  sessionId: string;
+  managesRoles: boolean;
+  fullAdmin: boolean;
 }
 
 export class SharedVehiclesError extends AppError {
@@ -120,37 +100,6 @@ function sharedCarsOf(db: AppHandle, ownerId: string, now: Date) {
     .from(vehicleShares)
     .innerJoin(vehicles, eq(vehicles.id, vehicleShares.vehicleId))
     .where(and(eq(vehicles.userId, ownerId), activeShare(now)));
-}
-
-const otherRefs = aliasedTable(photoRefs, 'other_refs');
-const otherProviders = aliasedTable(userProviders, 'other_providers');
-
-function photosOthersReadFrom(db: AppHandle, userId: string) {
-  return db
-    .select({ id: photoRefs.id })
-    .from(photoRefs)
-    .innerJoin(userProviders, eq(userProviders.id, photoRefs.providerId))
-    .innerJoin(photos, eq(photos.id, photoRefs.photoId))
-    .where(
-      and(
-        eq(userProviders.userId, userId),
-        eq(photoRefs.status, 'active'),
-        ne(photos.userId, userId),
-        notExists(
-          db
-            .select({ id: otherRefs.id })
-            .from(otherRefs)
-            .innerJoin(otherProviders, eq(otherProviders.id, otherRefs.providerId))
-            .where(
-              and(
-                eq(otherRefs.photoId, photoRefs.photoId),
-                eq(otherRefs.status, 'active'),
-                ne(otherProviders.userId, userId)
-              )
-            )
-        )
-      )
-    );
 }
 
 function ownedCount(
@@ -198,7 +147,7 @@ export async function deletionPreview(userId: string, now = new Date()): Promise
       photos: ownedCount(photos, userId),
       trips: ownedCount(trips, userId),
       insurancePolicies: ownedCount(insurancePolicies, userId),
-      requestedAt: users.deletionRequestedAt,
+      dueAt: users.deletionDueAt,
     })
     .from(users)
     .leftJoin(shared, sqlTrue())
@@ -224,7 +173,7 @@ export async function deletionPreview(userId: string, now = new Date()): Promise
           ]
     ),
     sharedVehicleCount: first?.sharedVehicleCount ?? 0,
-    purgeAt: first?.requestedAt ? secondsOf(first.requestedAt) + GRACE_SECONDS : null,
+    dueAt: first?.dueAt ? secondsOf(first.dueAt) : null,
     removes: {
       vehicles: first?.vehicles ?? 0,
       expenses: first?.expenses ?? 0,
@@ -235,251 +184,138 @@ export async function deletionPreview(userId: string, now = new Date()): Promise
   };
 }
 
-export interface DeletionTarget {
-  id: string;
-  managesRoles: boolean;
-  fullAdmin: boolean;
+async function refuseLastAdmin(tx: AppHandle, account: DeletionAccount): Promise<void> {
+  const needs = account.fullAdmin ? FULL_ADMIN_PERMISSIONS : undefined;
+  if (!(await hasRoleManager(tx, account.id, needs))) throw new LastAdminError();
 }
 
-export interface DeletionActor {
-  id: string;
-  managesRoles: boolean;
-}
+type ScheduleOutcome = ScheduledDeletion | 'shared' | 'signed_out';
 
-async function targetOf(tx: AppHandle, userId: string): Promise<DeletionTarget> {
-  const resolver = await resolverFor(userId, [SERVER], tx);
-  return {
-    id: userId,
-    managesRoles: resolver.can(ROLE_MANAGE_PERMISSION, SERVER).allow,
-    fullAdmin: FULL_ADMIN_PERMISSIONS.every((permission) => resolver.can(permission, SERVER).allow),
-  };
+interface DeadlineRow {
+  requested_at: number | string | null;
+  due_at: number | string | null;
 }
-
-async function refuseLastAdmin(tx: AppHandle, target: DeletionTarget): Promise<void> {
-  if (!target.managesRoles) return;
-  const needs = target.fullAdmin ? FULL_ADMIN_PERMISSIONS : undefined;
-  if (!(await hasRoleManager(tx, target.id, needs))) throw new LastAdminError();
-}
-
-type ScheduleOutcome = ScheduledDeletion | { shared: true };
 
 const REQUESTED_AT = sql.identifier(users.deletionRequestedAt.name);
+const DUE_AT = sql.identifier(users.deletionDueAt.name);
+const DEADLINE = sql`${REQUESTED_AT} as requested_at, ${DUE_AT} as due_at`;
 
 const userLock = (userId: string): LockTarget => ({
   strength: 'no key update',
   rows: sql`select 1 from ${users} where ${users.id} = ${userId}`,
 });
 
-function requestUpdate(db: AppHandle, userId: string, now: Date): SQL {
+function liveSession(sessionId: string): SQL {
+  return sql`select 1 from ${sessions} where ${sessions.id} = ${sessionId}`;
+}
+
+function armUpdate(db: AppHandle, account: DeletionAccount, now: Date): SQL {
+  const requestedAt = secondsOf(now);
   const open = and(
-    eq(users.id, userId),
-    isNull(users.deletionRequestedAt),
-    notExists(sharedCarsOf(db, userId, now))
+    eq(users.id, account.id),
+    isNull(users.deletionDueAt),
+    sql`exists (${liveSession(account.sessionId)})`,
+    notExists(sharedCarsOf(db, account.id, now))
   );
-  return sql`update ${users} set ${REQUESTED_AT} = ${secondsOf(now)} where ${open} returning ${REQUESTED_AT}`;
+  return sql`update ${users} set ${REQUESTED_AT} = ${requestedAt}, ${DUE_AT} = ${requestedAt + DELETION_GRACE_SECONDS} where ${open} returning ${DEADLINE}`;
 }
 
-function pendingRequest(userId: string): SQL {
-  return sql`select ${REQUESTED_AT} from ${users} where ${and(eq(users.id, userId), isNotNull(users.deletionRequestedAt))}`;
+function pendingDeadline(userId: string): SQL {
+  return sql`select ${DEADLINE} from ${users} where ${and(eq(users.id, userId), isNotNull(users.deletionDueAt))}`;
 }
 
-function scheduledAudit(actorId: string, targetId: string, now: Date) {
+function scheduledAudit(userId: string, now: Date) {
   return {
     id: createId(),
     ...auditRow({
       action: 'account.deletion_scheduled',
-      actorUserId: actorId,
+      actorUserId: userId,
       targetType: 'user',
-      targetId,
+      targetId: userId,
       details: { graceDays: DELETION_GRACE_DAYS },
     }),
     occurredAt: now.getTime(),
   };
 }
 
-function outcomeOf(requestedAt: number | string | Date | null | undefined): ScheduleOutcome {
-  if (requestedAt === null || requestedAt === undefined) return { shared: true };
-  const at = requestedAt instanceof Date ? secondsOf(requestedAt) : Number(requestedAt);
-  return { requestedAt: at, purgeAt: at + GRACE_SECONDS };
+function outcomeOf(row: DeadlineRow | undefined, live: boolean): ScheduleOutcome {
+  if (row?.requested_at != null && row.due_at != null) {
+    return { requestedAt: Number(row.requested_at), dueAt: Number(row.due_at) };
+  }
+  return live ? 'shared' : 'signed_out';
 }
 
-async function writeRequestInOneStatement(
+async function writeInOneStatement(
   db: AppHandle,
-  actorId: string,
-  userId: string,
+  account: DeletionAccount,
   now: Date
 ): Promise<ScheduleOutcome> {
   const audit = insertSelect(
     auditEvents,
-    scheduledAudit(actorId, userId, now),
+    scheduledAudit(account.id, now),
     sql`where exists (select 1 from r)`
   );
-  const write = sql`with r as (${requestUpdate(db, userId, now)}), p as (${pendingRequest(userId)}), a as (${audit} returning 1), d as (delete from ${sessions} where ${sessions.userId} = ${userId} and (exists (select 1 from r) or exists (select 1 from p)) returning 1) select coalesce((select ${REQUESTED_AT} from r), (select ${REQUESTED_AT} from p limit 1)) as requested_at`;
-  const [row] = await writeUnderLocks<{ requested_at: number | string | null }>(
+  const write = sql`with s as (${liveSession(account.sessionId)}), r as (${armUpdate(db, account, now)}), p as (${pendingDeadline(account.id)}), a as (${audit} returning 1), d as (delete from ${sessions} where ${sessions.userId} = ${account.id} and (exists (select 1 from r) or exists (select 1 from p)) returning 1) select coalesce((select requested_at from r), (select requested_at from p)) as requested_at, coalesce((select due_at from r), (select due_at from p)) as due_at, exists (select 1 from s) as live`;
+  const [row] = await writeUnderLocks<DeadlineRow & { live: boolean }>(
     db,
-    [userLock(userId)],
+    [userLock(account.id)],
     write
   );
-  return outcomeOf(row?.requested_at);
+  return outcomeOf(row, Boolean(row?.live));
 }
 
-async function writeRequestInSteps(
+async function writeInSteps(
   tx: AppHandle,
-  actorId: string,
-  userId: string,
+  account: DeletionAccount,
   now: Date
 ): Promise<ScheduleOutcome> {
-  const [inserted] = await rawAll<{ deletion_requested_at: number | string }>(
-    tx,
-    requestUpdate(tx, userId, now)
-  );
-  if (inserted) await tx.insert(auditEvents).values(scheduledAudit(actorId, userId, now));
-  const [existing] = inserted
-    ? []
-    : await tx
-        .select({ at: users.deletionRequestedAt })
-        .from(users)
-        .where(and(eq(users.id, userId), isNotNull(users.deletionRequestedAt)));
-  const outcome = outcomeOf(inserted?.deletion_requested_at ?? existing?.at);
-  if (!('shared' in outcome)) await tx.delete(sessions).where(eq(sessions.userId, userId));
+  const live = (await rawAll(tx, liveSession(account.sessionId))).length > 0;
+  const [armed] = live ? await rawAll<DeadlineRow>(tx, armUpdate(tx, account, now)) : [];
+  if (armed) await tx.insert(auditEvents).values(scheduledAudit(account.id, now));
+  const [pending] = armed ? [] : await rawAll<DeadlineRow>(tx, pendingDeadline(account.id));
+  const outcome = outcomeOf(armed ?? pending, live);
+  if (typeof outcome !== 'string') {
+    await tx.delete(sessions).where(eq(sessions.userId, account.id));
+  }
   return outcome;
 }
 
 function writeRequest(
   db: AppHandle,
-  actorId: string,
-  userId: string,
+  account: DeletionAccount,
   now: Date
 ): Promise<ScheduleOutcome> {
-  if (dbCapabilities().oneStatement) return writeRequestInOneStatement(db, actorId, userId, now);
-  if (inAsyncTransaction()) return writeRequestInSteps(db, actorId, userId, now);
-  return appContext().asyncDb.transaction((tx) => writeRequestInSteps(tx, actorId, userId, now));
+  if (dbCapabilities().oneStatement) return writeInOneStatement(db, account, now);
+  if (inAsyncTransaction()) return writeInSteps(db, account, now);
+  return appContext().asyncDb.transaction((tx) => writeInSteps(tx, account, now));
 }
 
 export async function scheduleDeletion(
-  actor: DeletionActor,
-  target: DeletionTarget,
+  account: DeletionAccount,
   now = new Date()
 ): Promise<ScheduledDeletion> {
   const db = appContext().asyncDb;
-  const outcome = target.managesRoles
+  const outcome = account.managesRoles
     ? await db.transaction(async (tx) => {
         await holdRoleManagers(tx);
-        await refuseLastAdmin(tx, target);
-        return writeRequest(tx, actor.id, target.id, now);
+        await refuseLastAdmin(tx, account);
+        return writeRequest(tx, account, now);
       })
-    : await writeRequest(db, actor.id, target.id, now);
-  if ('shared' in outcome) {
-    throw new SharedVehiclesError((await deletionPreview(target.id, now)).sharedVehicles);
+    : await writeRequest(db, account, now);
+  if (outcome === 'signed_out') {
+    throw new AuthenticationError('Sign in again to delete this account');
+  }
+  if (outcome === 'shared') {
+    throw new SharedVehiclesError((await deletionPreview(account.id, now)).sharedVehicles);
   }
   return outcome;
 }
 
-export async function adminTarget(actor: DeletionActor, targetId: string): Promise<DeletionTarget> {
-  if (targetId === DEMO_USER_ID) throw new NotFoundError('Account');
-  if (targetId === actor.id) throw new ForbiddenError('Use your own account settings to delete it');
-  const db = appContext().asyncDb;
-  const [found] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.id, targetId))
-    .limit(1);
-  if (!found) throw new NotFoundError('Account');
-  const target = await targetOf(db, targetId);
-  if (target.managesRoles && !actor.managesRoles) {
-    throw new ForbiddenError('Only someone who can manage roles can delete this account');
-  }
-  return target;
-}
-
-export async function cancelPendingDeletion(db: AppHandle, userId: string): Promise<boolean> {
+export async function cancelDeletion(db: AppHandle, userId: string): Promise<boolean> {
   const cancelled = await db
     .update(users)
-    .set({ deletionRequestedAt: null })
-    .where(and(eq(users.id, userId), isNotNull(users.deletionRequestedAt)))
+    .set({ deletionRequestedAt: null, deletionDueAt: null })
+    .where(and(eq(users.id, userId), isNotNull(users.deletionDueAt)))
     .returning({ id: users.id });
   return cancelled.length > 0;
-}
-
-function dueBy(cutoff: number): SQL {
-  return and(
-    isNotNull(users.deletionRequestedAt),
-    lte(users.deletionRequestedAt, new Date(cutoff * 1000))
-  ) as SQL;
-}
-
-async function dueUserIds(cutoff: number): Promise<string[]> {
-  const rows = await appContext()
-    .asyncDb.select({ userId: users.id })
-    .from(users)
-    .where(and(dueBy(cutoff), ne(users.id, DEMO_USER_ID)))
-    .orderBy(asc(users.deletionRequestedAt), asc(users.id))
-    .limit(DUE_DELETION_BATCH);
-  return rows.map((row) => row.userId);
-}
-
-type PurgeOutcome = 'purged' | 'not_due' | 'shared_vehicles' | 'photos_handed_over';
-
-async function purgeUnderLocks(
-  tx: AppHandle,
-  userId: string,
-  cutoff: number,
-  now: Date
-): Promise<PurgeOutcome> {
-  const [due] = await rawAll(
-    tx,
-    sql`select ${users.id} from ${users} where ${and(eq(users.id, userId), dueBy(cutoff))}${rowLock('update')}`
-  );
-  if (!due) return 'not_due';
-  const [blocking] = await tx
-    .select({
-      shared: sql<boolean>`${exists(sharedCarsOf(tx, userId, now))}`.mapWith(Boolean),
-      photos: sql<boolean>`${exists(photosOthersReadFrom(tx, userId))}`.mapWith(Boolean),
-    })
-    .from(users)
-    .where(eq(users.id, userId));
-  if (blocking?.shared) return 'shared_vehicles';
-  if (blocking?.photos) return 'photos_handed_over';
-  await refuseLastAdmin(tx, await targetOf(tx, userId));
-  const authored = and(eq(expenses.createdBy, userId), ne(expenses.userId, userId));
-  await tx
-    .update(expenses)
-    .set({ createdByFormerMember: true, updatedAt: await nextUpdatedAtFor(tx, authored) })
-    .where(authored);
-  await tx.insert(auditEvents).values({
-    ...auditRow({
-      action: 'account.deletion_completed',
-      actorUserId: null,
-      actorKind: 'system',
-      targetType: 'user',
-      targetId: userId,
-    }),
-    occurredAt: now.getTime(),
-  });
-  await tx.delete(users).where(eq(users.id, userId));
-  return 'purged';
-}
-
-export async function purgeAccount(userId: string, now = new Date()): Promise<PurgeOutcome> {
-  const cutoff = secondsOf(now) - GRACE_SECONDS;
-  return keepingARoleManager(appContext().asyncDb, (tx) =>
-    purgeUnderLocks(tx, userId, cutoff, now)
-  );
-}
-
-export async function purgeDueAccountDeletions(now = new Date()): Promise<number> {
-  let purged = 0;
-  for (const userId of await dueUserIds(secondsOf(now) - GRACE_SECONDS)) {
-    try {
-      const outcome = await purgeAccount(userId, now);
-      if (outcome === 'purged') purged++;
-      else logger.warn('A requested account deletion is waiting', { userId, outcome });
-    } catch (error) {
-      logger.warn('A requested account deletion was refused', {
-        userId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-  return purged;
 }

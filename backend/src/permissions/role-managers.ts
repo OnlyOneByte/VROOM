@@ -19,21 +19,19 @@ export async function hasRoleManager(
   leaving?: string,
   needs = MANAGE
 ): Promise<boolean> {
+  const activeAccount = and(isNull(users.pendingApprovalAt), isNull(users.disabledAt));
   const viaRoles = tx
     .select({ userId: roleAssignments.userId })
     .from(roleAssignments)
     .innerJoin(rolePermissions, eq(rolePermissions.roleId, roleAssignments.roleId))
-    .innerJoin(users, and(eq(users.id, roleAssignments.userId), isNull(users.pendingApprovalAt)))
+    .innerJoin(users, and(eq(users.id, roleAssignments.userId), activeAccount))
     .where(
       and(isNull(roleAssignments.scopeId), eq(rolePermissions.permission, ROLE_MANAGE_PERMISSION))
     );
   const viaOverrides = tx
     .select({ userId: permissionOverrides.userId })
     .from(permissionOverrides)
-    .innerJoin(
-      users,
-      and(eq(users.id, permissionOverrides.userId), isNull(users.pendingApprovalAt))
-    )
+    .innerJoin(users, and(eq(users.id, permissionOverrides.userId), activeAccount))
     .where(
       and(
         eq(permissionOverrides.scope, 'server'),

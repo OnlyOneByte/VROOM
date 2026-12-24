@@ -4,12 +4,18 @@ import { z } from 'zod';
 import { appContext } from '../../app-context';
 import { DemoReadOnlyError } from '../../errors';
 import { requireAuth } from '../../middleware';
-import { authorize, ownAccount, serverResource } from '../../permissions/authorize';
+import { authorize, ownAccount } from '../../permissions/authorize';
 import { ROLE_MANAGE_PERMISSION, requestResolver } from '../../permissions/grants';
 import { FULL_ADMIN_PERMISSIONS } from '../../permissions/server-admins';
-import { commonSchemas, zValidator } from '../../utils/validation';
-import { adminTarget, type DeletionTarget, deletionPreview, scheduleDeletion } from './deletion';
+import { zValidator } from '../../utils/validation';
+import {
+  cancelDeletion,
+  type DeletionAccount,
+  deletionPreview,
+  scheduleDeletion,
+} from './deletion';
 import { DEMO_USER_ID } from './demo';
+import { storedSessionId } from './session-id';
 import { clearSessionCookie } from './utils';
 
 export const DELETION_CONFIRMATION = 'DELETE';
@@ -26,11 +32,12 @@ function ownUser(c: Context) {
   return user;
 }
 
-function actorOf(c: Context): DeletionTarget {
+function accountOf(c: Context): DeletionAccount {
   const resolver = requestResolver(c);
   const can = (permission: string) => resolver.can(permission, { kind: 'server' }).allow;
   return {
     id: ownUser(c).id,
+    sessionId: storedSessionId(c.get('session').id),
     managesRoles: can(ROLE_MANAGE_PERMISSION),
     fullAdmin: FULL_ADMIN_PERMISSIONS.every(can),
   };
@@ -49,33 +56,14 @@ deletionRoutes.post(
   authorize(ownAccount),
   zValidator('json', confirmSchema),
   async (c) => {
-    const actor = actorOf(c);
-    const scheduled = await scheduleDeletion(actor, actor);
+    const scheduled = await scheduleDeletion(accountOf(c));
     clearSessionCookie(c, appContext().lucia.sessionCookieName);
     return c.json({ success: true, data: scheduled });
   }
 );
 
-deletionRoutes.get(
-  '/accounts/:id',
-  requireAuth,
-  authorize(serverResource),
-  zValidator('param', commonSchemas.idParam),
-  async (c) => {
-    const target = await adminTarget(actorOf(c), c.req.valid('param').id);
-    return c.json({ success: true, data: await deletionPreview(target.id) });
-  }
-);
-
-deletionRoutes.post(
-  '/accounts/:id',
-  requireAuth,
-  authorize(serverResource),
-  zValidator('param', commonSchemas.idParam),
-  zValidator('json', confirmSchema),
-  async (c) => {
-    const actor = actorOf(c);
-    const target = await adminTarget(actor, c.req.valid('param').id);
-    return c.json({ success: true, data: await scheduleDeletion(actor, target) });
-  }
-);
+deletionRoutes.post('/cancel', requireAuth, authorize(ownAccount), async (c) => {
+  const user = ownUser(c);
+  const cancelled = await cancelDeletion(appContext().asyncDb, user.id);
+  return c.json({ success: true, data: { cancelled } });
+});

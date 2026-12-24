@@ -9,47 +9,22 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 	import { accountName } from '#lib/utils/admin-accounts.ts';
-	import { formatDate } from '#lib/utils/formatters.ts';
-	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
-	import type { ScheduledDeletion } from '#lib/services/auth-api.ts';
 
 	interface Props {
 		account: ServerAccount | null;
 		adminRole: { id: string; name: string } | null;
 		canManageRoles: boolean;
-		canDeleteAccounts: boolean;
 		onClose: () => void;
 		onChanged: () => Promise<void>;
 	}
 
-	let { account, adminRole, canManageRoles, canDeleteAccounts, onClose, onChanged }: Props =
-		$props();
+	let { account, adminRole, canManageRoles, onClose, onChanged }: Props = $props();
 
 	const wide = new MediaQuery('min-width: 64rem');
 	let confirmDisable = $state(false);
 	let confirmSessions = $state(false);
 	let confirmAdmin = $state(false);
 	let busy = $state<'enable' | 'role' | null>(null);
-	let deletingId = $state<string | null>(null);
-	const deletionFlow = lazyChunk(
-		() => import('#lib/components/profile/delete-account-flow.svelte'),
-		"Couldn't open account deletion"
-	);
-	let offersDeletion = $derived(
-		canDeleteAccounts && account !== null && account.id !== authStore.user?.id
-	);
-
-	async function deletionScheduled(scheduled: ScheduledDeletion) {
-		const when = formatDate(new Date(scheduled.purgeAt * 1000));
-		appStore.showSuccess(
-			`${name} is deleted on ${when}. If they sign in before then, that cancels it.`
-		);
-		deletingId = null;
-		await onChanged();
-	}
 
 	let name = $derived(account ? accountName(account) : '');
 	let admin = $derived(account?.admin ?? false);
@@ -201,46 +176,6 @@
 						Sign out everywhere
 					</Button>
 				</section>
-
-				{#if offersDeletion && account}
-					<section class="space-y-3 py-4" aria-labelledby="manage-delete-title">
-						<div class="flex items-center justify-between gap-4">
-							<div class="min-w-0">
-								<h3 id="manage-delete-title" class="text-sm font-medium">Delete account</h3>
-								<p class="text-sm text-muted-foreground">Scheduled for a week later.</p>
-							</div>
-							{#if deletingId !== account.id}
-								<Button
-									variant="outline"
-									size="lg"
-									onclick={() => (deletingId = account?.id ?? null)}
-									data-testid="manage-delete-start"
-								>
-									Delete account
-								</Button>
-							{/if}
-						</div>
-						{#if deletingId === account.id}
-							{#await deletionFlow.promise}
-								<Skeleton class="h-24 w-full" />
-							{:then { default: DeleteAccountFlow }}
-								<DeleteAccountFlow
-									accountId={account.id}
-									accountName={name}
-									onScheduled={deletionScheduled}
-									onCancel={() => (deletingId = null)}
-								/>
-							{:catch}
-								<LoadErrorCard
-									compact
-									title="Couldn't open account deletion"
-									message={deletionFlow.message}
-									onRetry={deletionFlow.retry}
-								/>
-							{/await}
-						{/if}
-					</section>
-				{/if}
 
 				<section class="py-4" aria-labelledby="manage-owns-title">
 					<h3 id="manage-owns-title" class="text-sm font-medium">Owns</h3>

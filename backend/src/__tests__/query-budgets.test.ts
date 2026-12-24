@@ -196,10 +196,10 @@ async function inflatedPremiumTerm(ctx: TestApp, carIds: string[]): Promise<Prep
 
 const DELETION_CONFIRM: SweepCall = { body: { confirm: 'DELETE' } };
 
-async function budgetAdmins(ctx: TestApp, label: string): Promise<[Invitee, Invitee]> {
+async function budgetAdmins(ctx: TestApp): Promise<[Invitee, Invitee]> {
   const pair: Invitee[] = [];
   for (const role of ['first', 'second']) {
-    const admin = await createInvitee(ctx, `budget-${label}-${role}`);
+    const admin = await createInvitee(ctx, `budget-leaver-${role}`);
     await assignServerRole(appContext().asyncDb, admin.id, 'admin');
     expect((await admin.request('GET', '/api/v1/settings')).status).toBe(200);
     pair.push(admin);
@@ -208,19 +208,23 @@ async function budgetAdmins(ctx: TestApp, label: string): Promise<[Invitee, Invi
 }
 
 async function adminLeaving(ctx: TestApp): Promise<PreparedCall> {
-  const [leaver] = await budgetAdmins(ctx, 'leaver');
+  const [leaver] = await budgetAdmins(ctx);
   return { call: DELETION_CONFIRM, cookie: leaver.cookie };
 }
 
-async function adminDeletingAnAdmin(ctx: TestApp, call: SweepCall): Promise<PreparedCall> {
-  const [actor, target] = await budgetAdmins(ctx, `deleter-${call.body ? 'post' : 'get'}`);
-  return { path: `/api/v1/auth/deletion/accounts/${target.id}`, call, cookie: actor.cookie };
+async function pendingDeletion(ctx: TestApp): Promise<PreparedCall> {
+  const leaver = await createInvitee(ctx, 'budget-pending-deletion');
+  expect((await leaver.request('GET', '/api/v1/settings')).status).toBe(200);
+  await ctx.sql.run(
+    'UPDATE users SET deletion_requested_at = 1767225600, deletion_due_at = 1767830400 WHERE id = ?',
+    [leaver.id]
+  );
+  return { call: {}, cookie: leaver.cookie };
 }
 
 const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
   'POST /api/v1/auth/deletion': (ctx) => adminLeaving(ctx),
-  'GET /api/v1/auth/deletion/accounts/:id': (ctx) => adminDeletingAnAdmin(ctx, {}),
-  'POST /api/v1/auth/deletion/accounts/:id': (ctx) => adminDeletingAnAdmin(ctx, DELETION_CONFIRM),
+  'POST /api/v1/auth/deletion/cancel': (ctx) => pendingDeletion(ctx),
   'GET /api/v1/insurance/:id/terms/:termId/premium-check': (ctx, data) =>
     inflatedPremiumTerm(ctx, data.vehicleIds.slice(0, 2)),
   'PUT /api/v1/odometer/:id': (ctx, data) =>

@@ -152,7 +152,6 @@ export function fromBackendExpense(backendExpense: BackendExpenseResponse): Expe
 	if (backendExpense.mileage !== undefined) {
 		frontendExpense.mileage = backendExpense.mileage;
 	}
-	if (backendExpense.createdByFormerMember) frontendExpense.createdByFormerMember = true;
 	if (backendExpense.canEdit !== undefined) frontendExpense.canEdit = backendExpense.canEdit;
 	if (backendExpense.canDelete !== undefined) frontendExpense.canDelete = backendExpense.canDelete;
 	if (backendExpense.canEditLocation !== undefined) {

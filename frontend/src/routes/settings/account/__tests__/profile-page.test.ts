@@ -3,12 +3,7 @@ import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { LinkedAuthProvider, User } from '#lib/types/index.ts';
-import type {
-	AccountEvent,
-	DeletionPreview,
-	ScheduledDeletion,
-	SignInSession
-} from '#lib/services/auth-api.ts';
+import type { AccountEvent, SignInSession } from '#lib/services/auth-api.ts';
 
 const { page, showError, showSuccess, authApi } = vi.hoisted(() => ({
 	page: { url: new URL('https://app.example/profile') },
@@ -21,9 +16,7 @@ const { page, showError, showSuccess, authApi } = vi.hoisted(() => ({
 		updateProfile: vi.fn<(data: { displayName: string }) => Promise<{ user: User }>>(),
 		getSessions: vi.fn<() => Promise<SignInSession[]>>(),
 		getAccountEvents: vi.fn<() => Promise<AccountEvent[]>>(),
-		endOtherSessions: vi.fn<() => Promise<number>>(),
-		getDeletionPreview: vi.fn<() => Promise<DeletionPreview>>(),
-		scheduleDeletion: vi.fn<() => Promise<ScheduledDeletion>>()
+		endOtherSessions: vi.fn<() => Promise<number>>()
 	}
 }));
 
@@ -491,37 +484,15 @@ describe('Profile connected accounts', () => {
 		expect(status).toHaveTextContent('');
 	});
 
-	test('Sessions is a section, Sharing and Notifications are not, and nothing says Coming soon', async () => {
+	test('Sessions is a section, Sharing and Notifications are not, and one item says Coming soon', async () => {
 		await mount();
 		const titles = screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent?.trim());
 		expect(titles).toContain('Sessions');
 		expect(titles).not.toContain('Sharing');
 		expect(titles).not.toContain('Notifications');
 		expect(screen.queryByText('Invite household member')).toBeNull();
-		expect(screen.queryByText('Coming soon')).toBeNull();
+		expect(screen.getAllByText('Coming soon')).toHaveLength(1);
 		expect(screen.queryByText('Coming Soon')).toBeNull();
-	});
-
-	test('Delete account opens the three steps, starting with the export', async () => {
-		authApi.getDeletionPreview.mockResolvedValue({
-			graceDays: 7,
-			sharedVehicles: [],
-			sharedVehicleCount: 0,
-			purgeAt: null,
-			removes: { vehicles: 1, expenses: 2, photos: 0, trips: 0, insurancePolicies: 0 }
-		});
-		await mount();
-		expect(authApi.getDeletionPreview).not.toHaveBeenCalled();
-		await fireEvent.click(screen.getByTestId('delete-account-start'));
-		await waitFor(() => expect(authApi.getDeletionPreview).toHaveBeenCalledWith(undefined));
-		expect(await screen.findByText('Step 1 of 3')).toBeInTheDocument();
-		expect(screen.getByTestId('delete-account-export')).toHaveAttribute(
-			'href',
-			'/settings/data#export'
-		);
-		const flow = screen.getByTestId('delete-account-flow');
-		await fireEvent.click(within(flow).getByRole('button', { name: 'Cancel' }));
-		expect(screen.queryByTestId('delete-account-flow')).toBeNull();
 	});
 });
 
