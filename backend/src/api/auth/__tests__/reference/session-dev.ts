@@ -1,4 +1,4 @@
-// Dev's session path: lucia.ts and validateAndRefreshSession from git at d8bc05521bf4f07bd47b14659084128a2522de07, with lucia@3.2.2 dist/core.js, date.js, crypto.js and @lucia-auth/adapter-drizzle@1.1.0 dist/drivers/{sqlite,postgresql}.js.
+// Dev's session path: lucia.ts and validateAndRefreshSession from git at d8bc05521bf4f07bd47b14659084128a2522de07, with lucia@3.2.2 dist/core.js, date.js, crypto.js and @lucia-auth/adapter-drizzle@1.1.0 dist/drivers/{sqlite,postgresql}.js; see LICENSE-lucia.md.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { eq, lte, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { bigint, boolean, pgTable, text } from 'drizzle-orm/pg-core';
