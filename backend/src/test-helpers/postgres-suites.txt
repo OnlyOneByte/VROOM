@@ -163,6 +163,7 @@ src/api/insurance/__tests__/claim-photos-http.test.ts
 src/api/insurance/__tests__/claims-http.test.ts
 src/api/insurance/__tests__/claims-read-parity.test.ts
 src/api/insurance/__tests__/confirm-from-before.test.ts
+src/api/insurance/__tests__/delete-covered-cars.test.ts
 src/api/insurance/__tests__/insurance-financing-authorize.test.ts
 src/api/insurance/__tests__/insurance-repository.property.test.ts
 src/api/insurance/__tests__/insurance-term-rules.test.ts

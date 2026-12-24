@@ -408,3 +408,63 @@ describe('the settings row of a replace restore', () => {
     expect(await currencies()).toEqual(['KWD']);
   });
 });
+
+describe('a split edit authorized before a same-currency replace', () => {
+  const CAR_CHANGED = 'This car changed owners or was removed while saving. Reload and try again.';
+
+  async function car(model: string): Promise<string> {
+    const res = await ctx.authed('POST', '/api/v1/vehicles', { make: 'Rest', model, year: 2020 });
+    expect(res.status).toBe(201);
+    return ((await res.json()) as { data: { id: string } }).data.id;
+  }
+
+  const legRows = (groupId: string) =>
+    ctx.sql.all<{ car: string; amount: number }>(
+      'SELECT vehicle_id AS car, expense_amount AS amount FROM expenses WHERE group_id = ? ORDER BY vehicle_id',
+      [groupId]
+    );
+
+  test("is refused when the replace moved the split's legs to another car, and the backup's legs stay", async () => {
+    await setCurrency(ctx.user.id, 'USD');
+    const cars = [await car('Kept'), await car('Moved')];
+    const otherCar = await car('Other');
+    const created = await ctx.authed('POST', '/api/v1/expenses/split', {
+      splitConfig: { method: 'even', vehicleIds: cars },
+      category: 'maintenance',
+      date: '2024-02-01T00:00:00.000Z',
+      totalAmount: 30,
+    });
+    expect(created.status).toBe(201);
+    const { groupId } = ((await created.json()) as { data: { groupId: string } }).data;
+    const moveLeg = (from: string, to: string) =>
+      ctx.sql.run('UPDATE expenses SET vehicle_id = ? WHERE group_id = ? AND vehicle_id = ?', [
+        to,
+        groupId,
+        from,
+      ]);
+    await moveLeg(cars[1] ?? '', otherCar);
+    const zip = await backupOf(ctx.user.id, 'USD', 1234);
+    const backupLegs = await legRows(groupId);
+    await moveLeg(otherCar, cars[1] ?? '');
+    expect(backupLegs.map((leg) => leg.car)).toEqual([cars[0], otherCar].sort());
+
+    const paused = pauseFirstCallBefore(appContext().repos.preferences, 'writeAtScale');
+    try {
+      const edit = ctx.authed('PUT', `/api/v1/expenses/split/${groupId}`, {
+        splitConfig: { method: 'even', vehicleIds: cars },
+        totalAmount: 12,
+      });
+      expect(await reachedWithin(paused.reached), 'the edit was authorized and paused').toBe(true);
+      await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
+      paused.resume();
+      const response = await edit;
+      expect({
+        status: response.status,
+        message: ((await response.json()) as { error?: { message: string } }).error?.message,
+      }).toEqual({ status: 409, message: CAR_CHANGED });
+    } finally {
+      paused.restore();
+    }
+    expect(await legRows(groupId)).toEqual(backupLegs);
+  });
+});

@@ -312,3 +312,29 @@ export async function lockedSplitLegsForEdit(
     carsOwned: Number(rows[0]?.owned) === 1,
   };
 }
+
+type SplitScopeLeg = Pick<
+  Expense,
+  'id' | 'vehicleId' | 'createdBy' | 'sourceType' | 'sourceId' | 'category'
+>;
+
+function scopeOf(legs: readonly SplitScopeLeg[]): string {
+  const keys = legs.map((leg) =>
+    JSON.stringify([
+      leg.id,
+      leg.vehicleId,
+      leg.createdBy,
+      leg.sourceType,
+      leg.sourceId,
+      leg.category,
+    ])
+  );
+  return JSON.stringify(keys.sort());
+}
+
+export function sameSplitScope(
+  locked: readonly SplitScopeLeg[],
+  authorized: readonly SplitScopeLeg[] | undefined
+): boolean {
+  return authorized === undefined || scopeOf(authorized) === scopeOf(locked);
+}

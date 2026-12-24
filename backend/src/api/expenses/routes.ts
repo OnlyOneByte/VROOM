@@ -574,12 +574,10 @@ routes.put(
 
     const scale = await repos().preferences.moneyScale(groupInfo.ownerId);
     const siblings = await repos().preferences.writeAtScale(groupInfo.ownerId, scale, () =>
-      repos().expenses.updateSplitExpense(
-        id,
-        splitFromApi(data, scale),
-        groupInfo.ownerId,
-        data.expectedUpdatedAt
-      )
+      repos().expenses.updateSplitExpense(id, splitFromApi(data, scale), groupInfo.ownerId, {
+        updatedAt: data.expectedUpdatedAt,
+        legs: existing,
+      })
     );
     const first = siblings[0];
     if (!first?.groupId || first.groupTotal == null || !first.splitMethod) {

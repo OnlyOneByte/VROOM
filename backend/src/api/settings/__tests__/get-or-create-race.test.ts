@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { repos } from '../../../app-context';
 import { traceStatements } from '../../../db/statement-count';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
@@ -78,6 +78,47 @@ describe('lazy row creation under concurrency', () => {
       repos().preferences.writeAtScale(ctx.user.id, 1, async () => 'written')
     ).rejects.toThrow('The currency changed while this was being saved. Reload and try again');
     expect(await rowCount('user_preferences')).toBe(1);
+  });
+
+  test('a money write whose ensured settings row is gone before the lock writes nothing and is refused', async () => {
+    const ensure = spyOn(repos().preferences, 'getOrCreate').mockImplementation(
+      async () => ({}) as never
+    );
+    let wrote = false;
+    try {
+      await expect(
+        repos().preferences.writeAtScale(ctx.user.id, 100, async () => {
+          wrote = true;
+          return 'written';
+        })
+      ).rejects.toThrow('The currency changed while this was being saved. Reload and try again');
+      expect(ensure).toHaveBeenCalledTimes(1);
+    } finally {
+      ensure.mockRestore();
+    }
+    expect(wrote).toBe(false);
+    expect(await rowCount('user_preferences')).toBe(0);
+  });
+
+  test('a money write runs only after its transaction has locked a committed settings row', async () => {
+    await repos().preferences.getOrCreate(ctx.user.id);
+    const { live } = await traceStatements(() =>
+      repos().preferences.writeAtScale(ctx.user.id, 100, () =>
+        repos().preferences.language(ctx.user.id)
+      )
+    );
+    const write = live.sent.findIndex((text) =>
+      /^select "language" from "user_preferences"/.test(text)
+    );
+    expect(write).toBeGreaterThan(-1);
+    const statementsBeforeWrite = live.sent.slice(0, write);
+    const begin = lastBegin(statementsBeforeWrite);
+    expect(begin).toBeGreaterThan(-1);
+    expect(statementsBeforeWrite.slice(begin + 1)).toEqual([
+      expect.stringMatching(
+        /^select "user_preferences"\."currency_unit" as currency from "user_preferences" where/
+      ),
+    ]);
   });
 
   test('a money write in an account with a settings row reads it in one locked statement and creates nothing', async () => {

@@ -56,6 +56,7 @@ import {
   lockedSplitLegIds,
   lockedSplitLegsForEdit,
   lockedSplitLegsOnCars,
+  sameSplitScope,
 } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import type { OdometerCheck, SplitConfig } from './validation';
@@ -1130,7 +1131,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     groupId: string,
     data: { splitConfig: SplitConfig; totalAmount?: number },
     userId: string,
-    expectedUpdatedAt?: Date
+    expected: { updatedAt?: Date; legs?: readonly Expense[] } = {}
   ): Promise<Expense[]> {
     const update = async (tx: AppHandle) => {
       const { legs, carsOwned } = await lockedSplitLegsForEdit(
@@ -1140,12 +1141,10 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
         splitCars(data.splitConfig)
       );
       const [firstOld, ...restOld] = legs;
-      if (!firstOld) {
-        throw new NotFoundError('Split expense');
-      }
+      if (!firstOld) throw new NotFoundError('Split expense');
       const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
-      assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
-      if (!carsOwned) throw carChangedHands();
+      assertNotChanged(latestOf(legTimes), expected.updatedAt);
+      if (!carsOwned || !sameSplitScope(legs, expected.legs)) throw carChangedHands();
 
       const totalAmount =
         data.splitConfig.method === 'absolute'

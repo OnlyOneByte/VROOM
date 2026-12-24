@@ -1,5 +1,7 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { repos } from '../../../app-context';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { sql } from 'drizzle-orm';
+import { appContext, repos } from '../../../app-context';
+import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { ConflictError, ValidationError } from '../../../errors';
 import {
@@ -7,6 +9,7 @@ import {
   SERVER_URL,
   type ServerApp,
 } from '../../../test-helpers/postgres-server-app';
+import { insuranceOneStatement } from '../one-statement';
 
 const TIMEOUT_MS = 30_000;
 
@@ -34,13 +37,14 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return ((await res.json()) as { data: { id: string } }).data.id;
     }
 
-    async function policy(vehicleId: string): Promise<string> {
+    async function policy(vehicleId: string, totalCost?: number): Promise<string> {
       const res = await owner('POST', '/api/v1/insurance', {
         company: 'Race Mutual',
         terms: [
           {
             startDate: '2024-01-01',
             endDate: '2025-01-01',
+            totalCost,
             vehicleCoverage: { vehicleIds: [vehicleId] },
           },
         ],
@@ -412,5 +416,221 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    const handOverLock = 'select 1 from vehicles where id = ? for no key update';
+
+    test(
+      "a policy delete waits for a hand-over's car lock",
+      async () => {
+        const vehicleId = await car();
+        const policyId = await policy(vehicleId);
+        const before = await server.deadlocks();
+        const statuses = await server.whileHolding(
+          handOverLock,
+          [vehicleId],
+          [() => owner('DELETE', `/api/v1/insurance/${policyId}`).then((r) => r.status)]
+        );
+        expect(statuses).toEqual([200]);
+        expect(
+          await server.query('select 1 from insurance_policies where id = ?', [policyId])
+        ).toEqual([]);
+        expect(await server.deadlocks()).toBe(before);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      "a term delete waits for a hand-over's car lock",
+      async () => {
+        const vehicleId = await car();
+        const policyId = await policy(vehicleId);
+        expect(await addTerm(policyId, vehicleId)).toBe(201);
+        const [first] = await server.query<{ id: string }>(
+          'select id from insurance_terms where policy_id = ? order by start_date',
+          [policyId]
+        );
+        const termId = first?.id ?? '';
+        const before = await server.deadlocks();
+        const statuses = await server.whileHolding(
+          handOverLock,
+          [vehicleId],
+          [
+            () =>
+              owner('DELETE', `/api/v1/insurance/${policyId}/terms/${termId}`).then(
+                (r) => r.status
+              ),
+          ]
+        );
+        expect(statuses).toEqual([200]);
+        expect(await server.query('select 1 from insurance_terms where id = ?', [termId])).toEqual(
+          []
+        );
+        expect(await server.deadlocks()).toBe(before);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      "a policy delete that meets a term added for a new car waits for that car's hand-over",
+      async () => {
+        const policyId = await policy(await car());
+        const added = await car();
+        const policies = repos().insurancePolicies;
+        const deleteWithChildren = policies.deleteWithChildren.bind(policies);
+        const reached = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const paused = spyOn(policies, 'deleteWithChildren').mockImplementationOnce(
+          async (...args) => {
+            reached.resolve();
+            await resume.promise;
+            return deleteWithChildren(...args);
+          }
+        );
+        try {
+          const before = await server.deadlocks();
+          const deleting = owner('DELETE', `/api/v1/insurance/${policyId}`).then((r) => r.status);
+          await reached.promise;
+          expect(await addTerm(policyId, added)).toBe(201);
+          const statuses = await server.whileHolding(
+            handOverLock,
+            [added],
+            [
+              () => {
+                resume.resolve();
+                return deleting;
+              },
+            ]
+          );
+          expect(statuses).toEqual([200]);
+          expect(
+            await server.query('select 1 from insurance_term_vehicles where vehicle_id = ?', [
+              added,
+            ])
+          ).toEqual([]);
+          expect(await server.deadlocks()).toBe(before);
+        } finally {
+          resume.resolve();
+          paused.mockRestore();
+        }
+      },
+      TIMEOUT_MS
+    );
+
+    const deleteTargets = async (policyId: string) => ({
+      terms: await server.query('select id from insurance_terms where policy_id = ? order by id', [
+        policyId,
+      ]),
+      cars: await server.query(
+        'select term_id, vehicle_id from insurance_term_vehicles where term_id in (select id from insurance_terms where policy_id = ?) order by term_id, vehicle_id',
+        [policyId]
+      ),
+      premiums: await server.query(
+        "select id from expenses where source_type = 'insurance_term' and source_id in (select id from insurance_terms where policy_id = ?) order by id",
+        [policyId]
+      ),
+    });
+
+    const fallbacks = [
+      ['a policy delete', (policyId: string) => `/api/v1/insurance/${policyId}`],
+      [
+        'a term delete',
+        (policyId: string, termId: string) => `/api/v1/insurance/${policyId}/terms/${termId}`,
+      ],
+    ] as const;
+
+    const queueBehind = (vehicleId: string) =>
+      rawAll(
+        appContext().asyncDb,
+        sql`select 1 from vehicles where id = ${vehicleId} for no key update`
+      ).then(() => 0);
+
+    function pauseAfterTheCarRead() {
+      const policies = repos().insurancePolicies;
+      const findById = policies.findById.bind(policies);
+      const reached = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const spy = spyOn(policies, 'findById').mockImplementationOnce(async (...args) => {
+        const read = await findById(...args);
+        reached.resolve();
+        await resume.promise;
+        return read;
+      });
+      return {
+        reached: reached.promise,
+        resume: () => resume.resolve(),
+        restore: () => {
+          resume.resolve();
+          spy.mockRestore();
+        },
+      };
+    }
+
+    for (const [name, path] of fallbacks) {
+      test(
+        `${name} on the transaction path refuses a car covered while it waited for the car lock`,
+        async () => {
+          const vehicleId = await car();
+          const waitedOn = await car();
+          const joined = await car();
+          const policyId = await policy(vehicleId, 600);
+          const [term] = await server.query<{ id: string }>(
+            'select id from insurance_terms where policy_id = ?',
+            [policyId]
+          );
+          const termId = term?.id ?? '';
+          expect(await addTerm(policyId, waitedOn)).toBe(201);
+          const before = await deleteTargets(policyId);
+          expect(before.premiums).not.toEqual([]);
+          const fallback = spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
+          const pause = pauseAfterTheCarRead();
+          try {
+            const deleting = owner('DELETE', path(policyId, termId)).then(async (res) => ({
+              status: res.status,
+              message: ((await res.json()) as { error?: { message: string } }).error?.message ?? '',
+            }));
+            await pause.reached;
+            const [refused] = await server.whileHolding(
+              handOverLock,
+              [waitedOn],
+              [
+                () => {
+                  pause.resume();
+                  return deleting;
+                },
+                async () => {
+                  await server.untilBlocked(1);
+                  await server.query(
+                    'insert into insurance_term_vehicles (term_id, vehicle_id) values (?, ?)',
+                    [termId, joined]
+                  );
+                  return { status: await queueBehind(waitedOn), message: '' };
+                },
+              ],
+              0,
+              2
+            );
+            expect(refused).toEqual({
+              status: 409,
+              message:
+                'The cars on this policy changed while this was being saved. Reload and try again',
+            });
+            expect(
+              await server.query('select 1 from insurance_policies where id = ?', [policyId])
+            ).toHaveLength(1);
+            const after = await deleteTargets(policyId);
+            expect(after.terms).toEqual(before.terms);
+            expect(after.premiums).toEqual(before.premiums);
+            expect(after.cars).toHaveLength(before.cars.length + 1);
+            expect(after.cars).toEqual(
+              expect.arrayContaining([...before.cars, { term_id: termId, vehicle_id: joined }])
+            );
+          } finally {
+            pause.restore();
+            fallback.mockRestore();
+          }
+        },
+        TIMEOUT_MS
+      );
+    }
   }
 );
