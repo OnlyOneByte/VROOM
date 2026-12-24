@@ -19,6 +19,7 @@ const LAZY_IMPORT_FREE = [
   'src/api/sync/backup-format.ts',
   'src/api/sync/backup-read.ts',
   'src/api/sync/backup-service.ts',
+  'src/api/sync/money-rescale.ts',
   'src/api/sync/backup-orchestrator.ts',
   'src/api/sync/restore.ts',
   'src/api/providers/services/google-sheets-service.ts',
