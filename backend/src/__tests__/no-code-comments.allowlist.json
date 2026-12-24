@@ -28,7 +28,7 @@
   "backend/src/api/auth/utils.ts: Lucia extends the DB expiry without rewriting the cookie; re-issue it or the browser drops a live session.",
   "backend/src/api/auth/utils.ts: Shared by every write and delete: a browser only clears a cookie whose attributes match the write.",
   "backend/src/api/auth/utils.ts: Single-use: the entry is deleted even on mismatch, so a replayed state cannot be retried.",
-  "backend/src/api/calendar/__tests__/reference/feed-dev.ts: Dev's feed-events.ts, ics.ts and GET /feed/:file handler, copied verbatim from git at 67bcaf80e338132f1be99870b3697fe693e306ce.",
+  "backend/src/api/calendar/__tests__/reference/feed-dev.ts: Dev's feed-events.ts, ics.ts and GET /feed/:file handler, copied verbatim from git at 06bf0234a58105cdb7afa10ad1433b0e5da01008.",
   "backend/src/api/expenses/fuelio-import.ts: Fuelio's numeric fuel-type codes have no reliable VROOM mapping, so the field stays blank.",
   "backend/src/api/expenses/import-csv.ts: Only the apostrophe the export adds to formula-like cells is stripped, so a genuine leading apostrophe survives.",
   "backend/src/api/expenses/import-csv.ts: new Date(\"YYYY-MM-DD\") parses as UTC and would shift the day west of UTC.",

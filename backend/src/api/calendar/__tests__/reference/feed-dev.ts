@@ -1,4 +1,4 @@
-// Dev's feed-events.ts, ics.ts and GET /feed/:file handler, copied verbatim from git at 67bcaf80e338132f1be99870b3697fe693e306ce.
+// Dev's feed-events.ts, ics.ts and GET /feed/:file handler, copied verbatim from git at 06bf0234a58105cdb7afa10ad1433b0e5da01008.
 import { and, eq, gte, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../../../app-context';

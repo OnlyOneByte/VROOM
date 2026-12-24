@@ -3,7 +3,9 @@ import {
   type Column,
   eq,
   type GetColumnData,
+  getTableColumns,
   gte,
+  inArray,
   isNotNull,
   isNull,
   type SQL,
@@ -12,19 +14,12 @@ import {
   type Table,
 } from 'drizzle-orm';
 import { appContext } from '../../app-context';
-import {
-  insertionOrder,
-  jsonAggregate,
-  jsonRecord,
-  jsonTuple,
-  rawJsonValue,
-} from '../../db/dialect';
+import { jsonAggregate, jsonRecord, rawAll, rawJsonValue } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import {
   type CalendarFeedOptions,
   insurancePolicies,
   insuranceTerms,
-  insuranceTermVehicleSelectionOrder,
   insuranceTermVehicles,
   reminders,
   reminderVehicles,
@@ -38,8 +33,6 @@ import { notPausedByArchive } from '../reminders/repository';
 type Fields = Record<string, Column>;
 
 type Decoded<F extends Fields> = { [K in keyof F]: GetColumnData<F[K]> };
-
-type Linked<F extends Fields> = Decoded<F> & { vehicleIds: string[] };
 
 const CAR_FIELDS = {
   id: vehicles.id,
@@ -89,8 +82,8 @@ const LOAN_FIELDS = {
 };
 
 export type FeedCar = Decoded<typeof CAR_FIELDS>;
-export type FeedReminder = Linked<typeof REMINDER_FIELDS>;
-export type FeedTerm = Linked<typeof TERM_FIELDS>;
+export type FeedReminder = Decoded<typeof REMINDER_FIELDS>;
+export type FeedTerm = Decoded<typeof TERM_FIELDS>;
 export type FeedLoan = Decoded<typeof LOAN_FIELDS>;
 
 export interface FeedData {
@@ -104,41 +97,9 @@ export interface FeedData {
 const DAY_MS = 86_400_000;
 
 const DUE = sql.identifier('due');
-const LINKED = sql.identifier('linked');
 const RANK = sql.identifier('feed_rank');
 
-interface CarLinks {
-  table: Table;
-  owner: Column;
-  vehicleId: Column;
-  chosenOrder: Column | null;
-}
-
-const REMINDER_CARS: CarLinks = {
-  table: reminderVehicles,
-  owner: reminderVehicles.reminderId,
-  vehicleId: reminderVehicles.vehicleId,
-  chosenOrder: null,
-};
-
-const TERM_CARS: CarLinks = {
-  table: insuranceTermVehicles,
-  owner: insuranceTermVehicles.termId,
-  vehicleId: insuranceTermVehicles.vehicleId,
-  chosenOrder: insuranceTermVehicleSelectionOrder,
-};
-
 const columnOf = (from: SQLWrapper, column: Column) => sql`${from}.${sql.identifier(column.name)}`;
-
-function linkedCars(links: CarLinks, ownerId: SQLWrapper): SQL {
-  const order = [
-    ...(links.chosenOrder ? [sql`${links.chosenOrder}`] : []),
-    insertionOrder(links.table, links.vehicleId),
-  ];
-  const ranked = sql`select ${links.vehicleId}, row_number() over (order by ${sql.join(order, sql`, `)}) as ${RANK} from ${links.table} where ${eq(links.owner, ownerId)}`;
-  const pair = jsonTuple([columnOf(LINKED, links.vehicleId), sql`${LINKED}.${RANK}`]);
-  return sql`(select ${jsonAggregate(pair)} from (${ranked}) as ${LINKED})`;
-}
 
 function rowsOf(fields: Record<string, SQLWrapper>, extra: Record<string, SQL> = {}): SQL {
   return jsonAggregate(jsonRecord({ ...fields, ...extra }));
@@ -156,18 +117,12 @@ function decodeAll<F extends Fields>(fields: F, value: unknown): Decoded<F>[] {
   return (rawJsonValue<Record<string, unknown>[]>(value) ?? []).map((row) => decode(fields, row));
 }
 
-function vehicleIdsOf(value: unknown): string[] {
-  const pairs = rawJsonValue<[string, number][]>(value) ?? [];
-  return [...pairs].sort((a, b) => a[1] - b[1]).map(([vehicleId]) => vehicleId);
-}
-
-function decodeLinked<F extends Fields>(
+function decodeRanked<F extends Fields>(
   fields: F,
   value: unknown
-): (Linked<F> & { rank: number })[] {
+): (Decoded<F> & { rank: number })[] {
   return (rawJsonValue<Record<string, unknown>[]>(value) ?? []).map((row) => ({
     ...decode(fields, row),
-    vehicleIds: vehicleIdsOf(row.vehicleIds),
     rank: Number(row.rank ?? 0),
   }));
 }
@@ -186,15 +141,11 @@ function reminderRows(userId: string): SQL {
   const fields = Object.fromEntries(
     Object.entries(REMINDER_FIELDS).map(([key, column]) => [key, columnOf(DUE, column)])
   );
-  const extra = {
-    vehicleIds: linkedCars(REMINDER_CARS, columnOf(DUE, reminders.id)),
-    rank: sql`${DUE}.${RANK}`,
-  };
-  return sql`(select ${rowsOf(fields, extra)} from (${due}) as ${DUE})`;
+  return sql`(select ${rowsOf(fields, { rank: sql`${DUE}.${RANK}` })} from (${due}) as ${DUE})`;
 }
 
 function termRows(userId: string, today: Date): SQL {
-  return sql`(select ${rowsOf(TERM_FIELDS, { vehicleIds: linkedCars(TERM_CARS, insuranceTerms.id) })} from ${insuranceTerms} inner join ${insurancePolicies} on ${eq(insuranceTerms.policyId, insurancePolicies.id)} where ${and(
+  return sql`(select ${rowsOf(TERM_FIELDS)} from ${insuranceTerms} inner join ${insurancePolicies} on ${eq(insuranceTerms.policyId, insurancePolicies.id)} where ${and(
     eq(insurancePolicies.userId, userId),
     eq(insurancePolicies.isActive, true),
     gte(insuranceTerms.endDate, new Date(today.getTime() - DAY_MS))
@@ -232,8 +183,44 @@ export async function loadFeedData(
   return {
     currency: row?.currency ?? 'USD',
     cars: decodeAll(CAR_FIELDS, row?.cars),
-    reminders: inSqlIdOrder(decodeLinked(REMINDER_FIELDS, row?.reminders)),
-    terms: decodeLinked(TERM_FIELDS, row?.terms),
+    reminders: inSqlIdOrder(decodeRanked(REMINDER_FIELDS, row?.reminders)),
+    terms: decodeAll(TERM_FIELDS, row?.terms),
     loans: decodeAll(LOAN_FIELDS, row?.loans),
   };
+}
+
+export interface FeedCarLinks {
+  reminders: Map<string, string[]>;
+  terms: Map<string, string[]>;
+}
+
+const LINK_OWNER = 'linkOwner';
+
+function wholeLinkRows(table: Table, owner: Column, ownerIds: string[]): SQL {
+  if (ownerIds.length === 0) return NONE;
+  const row = jsonRecord({ ...getTableColumns(table), [LINK_OWNER]: owner });
+  return sql`(select ${jsonAggregate(row)} from ${table} where ${inArray(owner, ownerIds)})`;
+}
+
+function carsByOwner(value: unknown): Map<string, string[]> {
+  const byOwner = new Map<string, string[]>();
+  for (const row of rawJsonValue<Record<string, string>[]>(value) ?? []) {
+    const owner = row[LINK_OWNER] ?? '';
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), row.vehicleId ?? '']);
+  }
+  return byOwner;
+}
+
+export async function loadFeedCarLinks(
+  reminderIds: string[],
+  termIds: string[]
+): Promise<FeedCarLinks> {
+  if (reminderIds.length === 0 && termIds.length === 0) {
+    return { reminders: new Map(), terms: new Map() };
+  }
+  const [row] = await rawAll<{ reminder_links: unknown; term_links: unknown }>(
+    appContext().asyncDb,
+    sql`select ${wholeLinkRows(reminderVehicles, reminderVehicles.reminderId, reminderIds)} as reminder_links, ${wholeLinkRows(insuranceTermVehicles, insuranceTermVehicles.termId, termIds)} as term_links`
+  );
+  return { reminders: carsByOwner(row?.reminder_links), terms: carsByOwner(row?.term_links) };
 }

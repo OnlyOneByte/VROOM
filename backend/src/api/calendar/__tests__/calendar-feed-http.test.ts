@@ -23,7 +23,6 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
-  ON_POSTGRES,
   requestAs,
   SETUP_TIMEOUT_MS,
   socketFrom,
@@ -557,9 +556,8 @@ async function seedSharedReminders(count: number): Promise<void> {
   }
 }
 
-const LINKED_ORDER = '· Van\\, Car';
-const ID_ORDER = '· Car\\, Van';
-const PINNED_REMINDER_ORDER = ON_POSTGRES ? ID_ORDER : LINKED_ORDER;
+const bothCars = (summary: string) =>
+  expect.stringMatching(new RegExp(`^${summary} · (?:Van\\\\, Car|Car\\\\, Van)$`));
 
 async function seedDailyRemindersPastTheStepCap(): Promise<void> {
   const ids = [
@@ -669,6 +667,19 @@ async function devAndNew(path: string): Promise<{ dev: FeedAnswer; next: FeedAns
   return { dev: await answerFrom(DEV_FEED, url), next: await answerFrom(NEW_FEED, url) };
 }
 
+async function devSummariesBeforeAndAfterStats(): Promise<string[][]> {
+  const path = await createFeed({ vehicleNames: true });
+  const summaries: string[][] = [];
+  for (const stage of ['before stats', 'after stats']) {
+    if (stage === 'after stats') await ctx.sql.run('ANALYZE');
+    const { dev, next } = await devAndNew(path);
+    expect(`${stage} ${dev.status}`).toBe(`${stage} 200`);
+    expect({ stage, ...next }).toEqual({ stage, ...dev });
+    summaries.push(summariesOf(dev.body));
+  }
+  return summaries;
+}
+
 describe('with the clock frozen', () => {
   const hostZone = process.env.TZ;
   beforeEach(() => {
@@ -734,46 +745,42 @@ describe('with the clock frozen', () => {
     ]);
   });
 
-  test('with planner stats, cars on shared renewals are named as on dev', async () => {
-    await seedVanAndCar();
-    await seedSharedRenewals(20);
-    await ctx.sql.run('ANALYZE');
-    const { dev, next } = await devAndNew(await createFeed({ vehicleNames: true }));
-
-    expect(summariesOf(dev.body)).toEqual([`Insurance renews: Acme ${LINKED_ORDER}`]);
-    expect(eventBlocks(dev.body)).toHaveLength(20);
-    expect(next).toEqual(dev);
-  });
-
-  test('a shared renewal names its cars in the order they were picked, without planner stats too', async () => {
+  test('a one-renewal policy covering two cars is dev’s body byte for byte, before and after planner stats', async () => {
     await seedVanAndCar();
     await seedSharedRenewals(1);
-    const ics = await (await fetchFeed(await createFeed({ vehicleNames: true }))).text();
 
-    expect(summariesOf(ics)).toEqual([`Insurance renews: Acme ${LINKED_ORDER}`]);
+    expect(await devSummariesBeforeAndAfterStats()).toEqual([
+      [bothCars('Insurance renews: Acme')],
+      [bothCars('Insurance renews: Acme')],
+    ]);
   });
 
-  test('with planner stats, shared reminders are dev’s bodies with their cars in the pinned link order', async () => {
+  test('twenty renewals of a two-car policy are dev’s body byte for byte, before and after planner stats', async () => {
     await seedVanAndCar();
-    await seedSharedReminders(20);
-    await ctx.sql.run('ANALYZE');
-    const { dev, next } = await devAndNew(await createFeed({ vehicleNames: true }));
-    const summaries = summariesOf(dev.body);
+    await seedSharedRenewals(20);
 
-    expect(summaries).toHaveLength(20);
-    expect(summaries.filter((summary) => !summary.endsWith(LINKED_ORDER))).toEqual([]);
-    expect(next).toEqual({
-      ...dev,
-      body: dev.body.replaceAll(LINKED_ORDER, PINNED_REMINDER_ORDER),
-    });
+    expect(await devSummariesBeforeAndAfterStats()).toEqual([
+      [bothCars('Insurance renews: Acme')],
+      [bothCars('Insurance renews: Acme')],
+    ]);
   });
 
-  test('a shared reminder names its cars in the pinned link order, without planner stats too', async () => {
+  test('a reminder shared by two cars is dev’s body byte for byte, before and after planner stats', async () => {
     await seedVanAndCar();
     await seedSharedReminders(1);
-    const ics = await (await fetchFeed(await createFeed({ vehicleNames: true }))).text();
 
-    expect(summariesOf(ics)).toEqual([`Reminder: Shared 000 ${PINNED_REMINDER_ORDER}`]);
+    expect(await devSummariesBeforeAndAfterStats()).toEqual([
+      [bothCars('Reminder: Shared 000')],
+      [bothCars('Reminder: Shared 000')],
+    ]);
+  });
+
+  test('twenty reminders shared by two cars are dev’s body byte for byte, before and after planner stats', async () => {
+    await seedVanAndCar();
+    await seedSharedReminders(20);
+    const [before, after] = await devSummariesBeforeAndAfterStats();
+
+    expect([before?.length, after?.length]).toEqual([20, 20]);
   });
 
   test('reminders spend the shared schedule cap in the database’s id order, as on dev', async () => {
