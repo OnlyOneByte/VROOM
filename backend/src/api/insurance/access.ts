@@ -54,36 +54,33 @@ export async function policyDocumentResources(
   return vehicles.length > 0 ? vehicles : owner;
 }
 
-const writesInOneStatement = (c: Context) =>
-  c.req.method !== 'GET' && insuranceOneStatement.applies();
-
-const ensuresPreferences = (c: Context): PolicyReadOptions =>
-  c.req.method !== 'GET' && dbCapabilities().rowLocks
-    ? { ensurePreferencesOf: c.get('user').id }
-    : {};
+const writerPreferences = (c: Context): PolicyReadOptions =>
+  dbCapabilities().rowLocks ? { ensurePreferencesOf: c.get('user').id } : {};
 
 const ownerOf = async (c: Context, options: PolicyReadOptions): Promise<Resource> => {
-  const { policy } = await loadPolicy(c, c.req.param('id') ?? '', {
-    ...options,
-    ...ensuresPreferences(c),
-  });
+  const { policy } = await loadPolicy(c, c.req.param('id') ?? '', options);
   return { kind: 'account', userId: policy.userId };
 };
 
+const writerOf = (c: Context, options: PolicyReadOptions): Promise<Resource> =>
+  ownerOf(c, { ...options, ...writerPreferences(c) });
+
 const bodyCar = (c: Context) => bodyCarIds(c, 'vehicleId');
 
-export const fromPolicyOwner: ResourceOf = deferrable((c) => ownerOf(c, {}), bodyCar);
+export const fromPolicyOwnerReading: ResourceOf = deferrable((c) => ownerOf(c, {}), bodyCar);
+
+export const fromPolicyOwner: ResourceOf = deferrable((c) => writerOf(c, {}), bodyCar);
 
 export const fromPolicySnapshotOwner: ResourceOf = deferrable(
-  (c) => ownerOf(c, { fingerprint: writesInOneStatement(c) }),
+  (c) => writerOf(c, { fingerprint: insuranceOneStatement.applies() }),
   bodyCar
 );
 
 const oneClaim = (c: Context): PolicyReadOptions =>
-  writesInOneStatement(c) ? { claims: { claimId: c.req.param('claimId') ?? '' } } : {};
+  insuranceOneStatement.applies() ? { claims: { claimId: c.req.param('claimId') ?? '' } } : {};
 
 export const fromPolicyOwnerWithClaim: ResourceOf = deferrable(
-  (c) => ownerOf(c, oneClaim(c)),
+  (c) => writerOf(c, oneClaim(c)),
   bodyCar
 );
 

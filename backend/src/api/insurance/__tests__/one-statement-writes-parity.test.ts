@@ -27,6 +27,21 @@ interface Scenario {
   send: Send;
   status: number;
   editsTerm?: number;
+  route?: string;
+}
+
+const FILE_CLAIM = 'POST /api/v1/insurance/:id/claims';
+const EDIT_CLAIM = 'PUT /api/v1/insurance/:id/claims/:claimId';
+const DELETE_CLAIM = 'DELETE /api/v1/insurance/:id/claims/:claimId';
+
+const budgets: { routes: Record<string, { sqlite: number; postgres: number }> } = await Bun.file(
+  `${import.meta.dir}/../../../../query-budgets.json`
+).json();
+
+function budgetOf(route: string): number {
+  const budget = budgets.routes[route]?.[ON_POSTGRES ? 'postgres' : 'sqlite'];
+  expect(budget, route).toBeDefined();
+  return budget as number;
 }
 
 const term = (start: string, end: string, extra: Record<string, unknown> = {}) => ({
@@ -88,7 +103,8 @@ const withClaims: Step = async (h) => {
 
 const policyPath = (h: Harness) => `/api/v1/insurance/${h.policyId}`;
 const termPath = (h: Harness, i: number) => `${policyPath(h)}/terms/${h.termIds[i]}`;
-const claimPath = (h: Harness, i: number) => `${policyPath(h)}/claims/${h.claimIds[i]}`;
+const claimsPath = (h: Harness) => `${policyPath(h)}/claims`;
+const claimPath = (h: Harness, i: number) => `${claimsPath(h)}/${h.claimIds[i]}`;
 
 const CREATE: Scenario[] = [
   {
@@ -363,56 +379,135 @@ const POLICY: Scenario[] = [
 
 const CLAIMS: Scenario[] = [
   {
+    name: 'a claim filed for a covered car on a term, with every field',
+    setup: withTwoTerms,
+    send: (h) =>
+      h.request('POST', claimsPath(h), {
+        claimDate: '2024-04-01',
+        claimType: 'collision',
+        description: 'Rear-ended',
+        status: 'in_progress',
+        payoutAmount: 1234.56,
+        faultDesignation: 'not_at_fault',
+        vehicleId: B,
+        termId: h.termIds[0],
+      }),
+    route: FILE_CLAIM,
+    status: 201,
+  },
+  {
+    name: 'a claim filed with no car or term',
+    setup: withTwoTerms,
+    send: (h) => h.request('POST', claimsPath(h), { claimDate: '2024-04-01', claimType: 'theft' }),
+    route: FILE_CLAIM,
+    status: 201,
+  },
+  {
+    name: 'a claim filed for a covered car without a term',
+    setup: withTwoTerms,
+    send: (h) =>
+      h.request('POST', claimsPath(h), {
+        claimDate: '2024-04-01',
+        claimType: 'weather',
+        payoutAmount: 80,
+        vehicleId: A,
+      }),
+    route: FILE_CLAIM,
+    status: 201,
+  },
+  {
+    name: 'a claim filed for an uncovered car',
+    setup: withTwoTerms,
+    send: (h) =>
+      h.request('POST', claimsPath(h), {
+        claimDate: '2024-04-01',
+        claimType: 'collision',
+        vehicleId: C,
+      }),
+    status: 400,
+  },
+  {
+    name: 'a claim filed on a term that is not on the policy',
+    setup: withTwoTerms,
+    send: (h) =>
+      h.request('POST', claimsPath(h), {
+        claimDate: '2024-04-01',
+        claimType: 'collision',
+        termId: 'missing-term',
+      }),
+    status: 400,
+  },
+  {
+    name: 'a claim filed for an archived car',
+    setup: withTwoTerms,
+    send: (h) =>
+      h.request('POST', claimsPath(h), {
+        claimDate: '2024-04-01',
+        claimType: 'collision',
+        vehicleId: ARCHIVED_CAR,
+      }),
+    status: 400,
+  },
+  {
     name: 'a claim status and payout edit',
     setup: withClaims,
+    route: EDIT_CLAIM,
     send: (h) => h.request('PUT', claimPath(h, 0), { status: 'settled', payoutAmount: 300 }),
     status: 200,
   },
   {
     name: 'a claim moved to a covered car and term',
     setup: withClaims,
+    route: EDIT_CLAIM,
     send: (h) => h.request('PUT', claimPath(h, 0), { vehicleId: B, termId: h.termIds[0] }),
     status: 200,
   },
   {
     name: 'a claim moved to an uncovered car',
     setup: withClaims,
+    route: EDIT_CLAIM,
     send: (h) => h.request('PUT', claimPath(h, 0), { vehicleId: C }),
     status: 400,
   },
   {
     name: 'a claim moved to an archived car',
     setup: withClaims,
+    route: EDIT_CLAIM,
     send: (h) => h.request('PUT', claimPath(h, 1), { vehicleId: ARCHIVED_CAR }),
     status: 400,
   },
   {
     name: 'a claim moved to a term that is not on the policy',
     setup: withClaims,
+    route: EDIT_CLAIM,
     send: (h) => h.request('PUT', claimPath(h, 1), { termId: 'missing-term' }),
     status: 400,
   },
   {
     name: 'a claim that is not on the policy',
     setup: withClaims,
+    route: EDIT_CLAIM,
     send: (h) => h.request('PUT', `${policyPath(h)}/claims/missing-claim`, { status: 'settled' }),
     status: 404,
   },
   {
     name: 'a claim type change from collision to theft',
     setup: withClaims,
+    route: EDIT_CLAIM,
     send: (h) => h.request('PUT', claimPath(h, 0), { claimType: 'theft', description: 'Stolen' }),
     status: 200,
   },
   {
     name: 'a claim delete with its photo',
     setup: withClaims,
+    route: DELETE_CLAIM,
     send: (h) => h.request('DELETE', claimPath(h, 0)),
     status: 200,
   },
   {
     name: 'a delete of a claim that is not on the policy',
     setup: withClaims,
+    route: DELETE_CLAIM,
     send: (h) => h.request('DELETE', `${policyPath(h)}/claims/missing-claim`),
     status: 404,
   },
@@ -424,7 +519,7 @@ const GROUPS: [string, Scenario[]][] = [
   ['editing a term', UPDATE_TERM],
   ['deleting a term', DELETE_TERM],
   ['editing and deleting a policy', POLICY],
-  ['editing and deleting a claim', CLAIMS],
+  ['filing, editing and deleting a claim', CLAIMS],
 ];
 
 const none: Step = async () => {};
@@ -465,6 +560,9 @@ for (const [group, scenarios] of GROUPS) {
           if (ON_POSTGRES && scenario.status < 400) {
             expect(fast.roundTrips).toBeLessThanOrEqual(3);
             expect(slow.roundTrips).toBeGreaterThan(3);
+          }
+          if (scenario.route && scenario.status < 400) {
+            expect(fast.roundTrips).toBeLessThanOrEqual(budgetOf(scenario.route));
           }
         },
         SETUP_TIMEOUT_MS

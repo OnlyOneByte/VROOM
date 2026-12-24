@@ -1,5 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import type { Vehicle } from '#lib/types/index.ts';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
@@ -11,23 +10,12 @@ vi.mock('#lib/utils/error-handling.ts', async importOriginal => ({
 	handleErrorWithNotification: (...args: unknown[]) => notify(...args)
 }));
 
-const menu = vi.hoisted(() => ({
+const menu = {
 	requests: 0,
 	fail: true,
 	hold: null as Promise<void> | null
-}));
-vi.mock('#lib/components/vehicles/VehicleActionsMenu.svelte', async importOriginal => {
-	menu.requests += 1;
-	if (menu.hold) await menu.hold;
-	if (menu.fail) throw new Error('chunk failed to load');
-	return importOriginal();
-});
-
-const requested = vi.hoisted(() => new Set<string>());
-vi.mock('#lib/components/vehicles/FinanceTab.svelte', () => {
-	requested.add('finance');
-	return { default: () => {} };
-});
+};
+const requested = new Set<string>();
 vi.mock('#lib/components/vehicles/OdometerTab.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/vehicles/ShareVehicleDialog.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/common/MediaCaptureDialog.svelte', () => ({ default: () => {} }));
@@ -84,10 +72,6 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 	analyticsApi: { getFuelEfficiency: () => Promise.resolve({ fuelEfficiencyTrend: [] }) }
 }));
 
-import Page from '../+page.svelte';
-await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
-await import('#lib/components/ui/popover/index.ts');
-
 const pause = () => new Promise(resolve => setTimeout(resolve, 200));
 
 function screenWidth(wide: boolean) {
@@ -102,8 +86,26 @@ function screenWidth(wide: boolean) {
 }
 
 async function mount() {
-	render(Page, { props: { data: { vehicleId: 'v1' } } });
-	return screen.findByRole('button', { name: 'More actions' });
+	vi.resetModules();
+	vi.doMock('#lib/components/vehicles/VehicleActionsMenu.svelte', async importOriginal => {
+		menu.requests += 1;
+		if (menu.hold) await menu.hold;
+		if (menu.fail) throw new Error('chunk failed to load');
+		return importOriginal();
+	});
+	vi.doMock('#lib/components/vehicles/FinanceTab.svelte', () => {
+		requested.add('finance');
+		return { default: () => {} };
+	});
+	const testingLibrary = await import('@testing-library/svelte');
+	const { default: Page } = await import('../+page.svelte');
+	await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
+	await import('#lib/components/ui/popover/index.ts');
+	onTestFinished(() => testingLibrary.cleanup());
+
+	testingLibrary.render(Page, { props: { data: { vehicleId: 'v1' } } });
+	const more = await testingLibrary.screen.findByRole('button', { name: 'More actions' });
+	return { ...testingLibrary, more };
 }
 
 let narrowDefault: ((query: string) => MediaQueryList) | undefined;
@@ -118,14 +120,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	cleanup();
 	if (narrowDefault) vi.mocked(window.matchMedia).mockImplementation(narrowDefault);
 });
 
 describe('the More actions menu is prefetched only where it can show', () => {
 	test('on a wide screen, where the menu is hidden, the idle prefetch skips it', async () => {
 		screenWidth(true);
-		await mount();
+		const { waitFor } = await mount();
 		await waitFor(() => expect(requested.has('finance')).toBe(true), { timeout: 3000 });
 		await pause();
 		expect(menu.requests).toBe(0);
@@ -133,7 +134,7 @@ describe('the More actions menu is prefetched only where it can show', () => {
 
 	test('on a phone the idle prefetch loads it, and a failed prefetch says nothing', async () => {
 		screenWidth(false);
-		await mount();
+		const { waitFor } = await mount();
 		await waitFor(() => expect(menu.requests).toBeGreaterThan(0), { timeout: 3000 });
 		await pause();
 		expect(notify).not.toHaveBeenCalled();
@@ -146,7 +147,7 @@ describe('a failed menu load', () => {
 	test('pressing More again while the load is still failing shows one error, not two', async () => {
 		let release: () => void = () => {};
 		menu.hold = new Promise(resolve => (release = resolve));
-		const more = await mount();
+		const { more, fireEvent, waitFor } = await mount();
 
 		await fireEvent.click(more);
 		await fireEvent.click(more);
@@ -161,7 +162,7 @@ describe('a failed menu load', () => {
 	});
 
 	test('leaves the menu closed, says so once, and the next press opens it', async () => {
-		const more = await mount();
+		const { more, fireEvent, screen, waitFor } = await mount();
 
 		await fireEvent.click(more);
 		await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));

@@ -315,3 +315,33 @@ describe.skipIf(!ON_POSTGRES)('the preferences row an insurance write creates', 
     );
   }
 });
+
+const POLICY_READS: [string, (harness: Harness) => string][] = [
+  ['the policy detail', (harness) => `/api/v1/insurance/${harness.policyId}`],
+  ['the policy claims', (harness) => `/api/v1/insurance/${harness.policyId}/claims`],
+  ['the policy list', () => '/api/v1/insurance'],
+  ['the car policies', () => `/api/v1/insurance/vehicles/${A}/policies`],
+];
+
+describe('an insurance read by an account with no preferences row', () => {
+  for (const method of ['GET', 'HEAD']) {
+    for (const [name, path] of POLICY_READS) {
+      test(
+        `${method} on ${name} leaves the preferences row absent`,
+        async () => {
+          h = await seeded();
+          const harness = h;
+          await activityChecksSettled();
+          await harness.ctx.sql.run('DELETE FROM user_preferences WHERE user_id = ?', [
+            harness.ctx.user.id,
+          ]);
+          const res = await harness.request(method, path(harness));
+          expect(res.status).toBe(200);
+          await activityChecksSettled();
+          expect(await preferenceRows(harness)).toEqual([]);
+        },
+        SETUP_TIMEOUT_MS
+      );
+    }
+  }
+});

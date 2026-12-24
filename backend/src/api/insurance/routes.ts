@@ -23,6 +23,7 @@ import { deleteWithPhotos } from '../photos/photo-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import {
   fromPolicyOwner,
+  fromPolicyOwnerReading,
   fromPolicyOwnerWithBodyCar,
   fromPolicyOwnerWithClaim,
   fromPolicyReadersWithClaims,
@@ -44,6 +45,7 @@ import {
   deleteClaimFast,
   deletePolicyFast,
   deleteTermFast,
+  heldRefsProblem,
   mergedRefs,
   updateClaimFast,
   updatePolicyFast,
@@ -182,10 +184,12 @@ async function validateClaimRefsUnderLock(
   policyId: string,
   userId: string
 ): Promise<void> {
-  if (data.vehicleId) await requireVehicleOwner(data.vehicleId, userId);
-  const policy = await repos().insurancePolicies.findById(policyId);
-  if (policy?.userId !== userId) throw new NotFoundError('Insurance policy');
-  requireRefsOnPolicy(data, policy);
+  const held = await repos().insuranceClaims.refsHeld(policyId, userId, data);
+  if (data.vehicleId && !held.carOwned) throw new NotFoundError('Vehicle');
+  if (held.carArchived) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
+  if (!held.policyOwned) throw new NotFoundError('Insurance policy');
+  const problem = heldRefsProblem(data, held);
+  if (problem) throw new ValidationError(problem);
 }
 
 const vehiclePoliciesParamSchema = z.object({
@@ -260,12 +264,17 @@ routes.post('/', zValidator('json', createPolicyRequest), authorize(ownAccount),
   );
 });
 
-routes.get('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOwner), async (c) => {
-  const { id } = c.req.valid('param');
-  const { policy, scale } = await loadedPolicyAtCheck(c, id);
-  if (policy.userId !== c.get('user').id) throw new NotFoundError('Insurance policy');
-  return c.json({ success: true, data: ownerPolicyToApi(policy, scale) });
-});
+routes.get(
+  '/:id',
+  zValidator('param', idParamSchema),
+  authorize(fromPolicyOwnerReading),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const { policy, scale } = await loadedPolicyAtCheck(c, id);
+    if (policy.userId !== c.get('user').id) throw new NotFoundError('Insurance policy');
+    return c.json({ success: true, data: ownerPolicyToApi(policy, scale) });
+  }
+);
 
 routes.post(
   '/:id/coverages/confirm',

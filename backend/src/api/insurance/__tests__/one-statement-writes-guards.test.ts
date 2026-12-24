@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { repos } from '../../../app-context';
 import { ON_POSTGRES, SETUP_TIMEOUT_MS } from '../../../test-helpers/http-client';
 import {
   attachPhoto,
@@ -386,6 +387,64 @@ describe('a car handed over after a claim edit is checked', () => {
         expect(outcome.tables.claims).toEqual([
           expect.objectContaining({ id: outcome.seeded.claimIds[0], vehicle_id: null }),
         ]);
+      },
+      SETUP_TIMEOUT_MS
+    );
+  }
+});
+
+const filedOnTermForB: Send = (h) =>
+  h.request('POST', `/api/v1/insurance/${h.policyId}/claims`, {
+    claimDate: '2024-03-01',
+    claimType: 'collision',
+    vehicleId: B,
+    termId: h.termIds[0],
+  });
+
+const racedFiling =
+  (race: Step): Send =>
+  async (h) => {
+    const claims = repos().insuranceClaims;
+    const createIfCurrency = claims.createIfCurrency.bind(claims);
+    const raced = spyOn(claims, 'createIfCurrency').mockImplementationOnce(async (...args) => {
+      await race(h);
+      return createIfCurrency(...args);
+    });
+    try {
+      return await filedOnTermForB(h);
+    } finally {
+      raced.mockRestore();
+    }
+  };
+
+const UNCOVER_CAR = 'DELETE FROM insurance_term_vehicles WHERE term_id = ? AND vehicle_id = ?';
+
+const COVERAGE_RACES: [string, Step, string][] = [
+  [
+    'the car taken off the term',
+    (h) => h.ctx.sql.run(UNCOVER_CAR, [h.termIds[0], B]),
+    'That term does not cover this vehicle',
+  ],
+  [
+    'the term deleted',
+    (h) => h.ctx.sql.run('DELETE FROM insurance_terms WHERE id = ?', [h.termIds[0]]),
+    'That term is not on this policy',
+  ],
+];
+
+describe('a claim filed while its coverage changes after the check', () => {
+  for (const [name, race, message] of COVERAGE_RACES) {
+    test(
+      `rejects the filing with ${name} on both paths and stores no claim`,
+      async () => {
+        const fast = await outcomeOf(withPolicy, racedFiling(race), true);
+        const slow = await outcomeOf(withPolicy, filedOnTermForB, false, race, undefined, true);
+        for (const outcome of [fast, slow]) {
+          expect(outcome.status, JSON.stringify(outcome.body)).toBe(400);
+          expect(JSON.stringify(outcome.body)).toContain(message);
+          expect(outcome.tables.claims).toEqual([]);
+        }
+        expect(normalized({ ...fast, roundTrips: 0 })).toBe(normalized({ ...slow, roundTrips: 0 }));
       },
       SETUP_TIMEOUT_MS
     );

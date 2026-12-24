@@ -298,7 +298,7 @@ async function pinnedOutcomeOf(
       claimIds: [...h.claimIds],
     };
     const issuedBeforeSend = fixedIds.issued;
-    const forced = fast ? null : spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
+    const forced = forcedTransactionPath(mode);
     const storage = spyOn(photoService, 'deleteStoredPhotoObjects').mockResolvedValue();
     const transactionPath = !fast || !insuranceOneStatement.applies();
     const racing = race ? raceBeforeWrite(h, race, fast) : [];
@@ -330,13 +330,23 @@ async function pinnedOutcomeOf(
     } finally {
       storage.mockRestore();
       for (const spy of racing) spy.mockRestore();
-      forced?.mockRestore();
+      for (const spy of forced) spy.mockRestore();
     }
   } finally {
     await cleanup?.(h);
     h.ctx.close();
     setSystemTime();
   }
+}
+
+function forcedTransactionPath(mode: Mode): Mock<(...args: never[]) => unknown>[] {
+  if (mode === 'fast') return [];
+  const applies = spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
+  if (mode === 'dev') return [applies] as Mock<(...args: never[]) => unknown>[];
+  return [
+    applies,
+    spyOn(repos().insuranceClaims, 'createIfCurrency').mockResolvedValue(null),
+  ] as Mock<(...args: never[]) => unknown>[];
 }
 
 async function devPolicyOf(body: unknown): Promise<unknown> {

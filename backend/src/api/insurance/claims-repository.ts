@@ -1,9 +1,16 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
-import { aliasedColumns, decodeAliased, insertSelect } from '../../db/dialect';
+import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
+import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
 import { writeUnderLocks } from '../../db/row-locks';
 import type { InsuranceClaim } from '../../db/schema';
-import { insuranceClaims, insurancePolicies, users } from '../../db/schema';
+import {
+  insuranceClaims,
+  insurancePolicies,
+  insuranceTerms,
+  insuranceTermVehicles,
+  users,
+  vehicles,
+} from '../../db/schema';
 import { DatabaseError, NotFoundError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { ownerCurrencyIs } from '../settings/repository';
@@ -62,6 +69,31 @@ function claimValues(policyId: string, data: CreateClaimInput) {
     termId: data.termId ?? null,
     vehicleId: data.vehicleId ?? null,
   };
+}
+
+function termOnPolicy(policyId: string, termId: string): SQL {
+  return sql`exists (select 1 from ${insuranceTerms} where ${insuranceTerms.id} = ${termId} and ${insuranceTerms.policyId} = ${policyId})`;
+}
+
+function carCoveredByPolicy(policyId: string, car: string, termId: string | null): SQL {
+  const onTerm = termId ? sql` and ${insuranceTermVehicles.termId} = ${termId}` : sql``;
+  return sql`exists (select 1 from ${insuranceTermVehicles} inner join ${insuranceTerms} on ${insuranceTerms.id} = ${insuranceTermVehicles.termId} where ${insuranceTerms.policyId} = ${policyId} and ${insuranceTermVehicles.vehicleId} = ${car}${onTerm})`;
+}
+
+const HOLDS = sql`1 = 1`;
+const FAILS = sql`1 = 0`;
+const flag = (condition: SQL) => sql`case when ${condition} then 1 else 0 end`;
+
+function ownedCar(car: string, ownerId: string, also: SQL = HOLDS): SQL {
+  return sql`exists (select 1 from ${vehicles} inner join ${users} on ${users.id} = ${vehicles.userId} where ${vehicles.id} = ${car} and ${vehicles.userId} = ${ownerId} and ${users.disabledAt} is null and ${also})`;
+}
+
+export interface ClaimRefsHeld {
+  policyOwned: boolean;
+  termOnPolicy: boolean;
+  covered: boolean;
+  carOwned: boolean;
+  carArchived: boolean;
 }
 
 export class InsuranceClaimRepository {
@@ -137,11 +169,14 @@ export class InsuranceClaimRepository {
     currency: string
   ): Promise<InsuranceClaim | null> {
     const car = data.vehicleId ?? null;
+    const termId = data.termId ?? null;
     const guard = and(
       eq(users.id, ownerId),
       sql`exists (${ownPolicy(policyId, ownerId)})`,
       ownerCurrencyIs(ownerId, currency),
-      car ? usableCar(car, ownerId) : undefined
+      termId ? termOnPolicy(policyId, termId) : undefined,
+      car ? usableCar(car, ownerId) : undefined,
+      car ? carCoveredByPolicy(policyId, car, termId) : undefined
     );
     const insert = insertSelect(
       insuranceClaims,
@@ -159,6 +194,33 @@ export class InsuranceClaimRepository {
       logger.error('Error creating insurance claim', { policyId, error });
       throw new DatabaseError('Failed to create insurance claim', error);
     }
+  }
+
+  async refsHeld(
+    policyId: string,
+    ownerId: string,
+    refs: { termId?: string | null; vehicleId?: string | null }
+  ): Promise<ClaimRefsHeld> {
+    const car = refs.vehicleId ?? null;
+    const termId = refs.termId ?? null;
+    const archived = sql`${vehicles.archivedAt} is not null`;
+    const policyOwned = sql`exists (${ownPolicy(policyId, ownerId)})`;
+    const [row] = await rawAll<Record<string, unknown>>(
+      this.db,
+      sql`select ${flag(policyOwned)} as policy_owned,
+        ${flag(termId ? termOnPolicy(policyId, termId) : HOLDS)} as term_on_policy,
+        ${flag(car ? carCoveredByPolicy(policyId, car, termId) : HOLDS)} as covered,
+        ${flag(car ? ownedCar(car, ownerId) : HOLDS)} as car_owned,
+        ${flag(car ? ownedCar(car, ownerId, archived) : FAILS)} as car_archived`
+    );
+    const held = (column: string) => Number(row?.[column]) === 1;
+    return {
+      policyOwned: held('policy_owned'),
+      termOnPolicy: held('term_on_policy'),
+      covered: held('covered'),
+      carOwned: held('car_owned'),
+      carArchived: held('car_archived'),
+    };
   }
 
   async update(

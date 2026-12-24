@@ -186,14 +186,20 @@ export interface ClaimRefPolicy {
 }
 
 export function claimRefsProblem(refs: ClaimRefs, policy: ClaimRefPolicy): string | null {
-  if (refs.termId && !policy.terms.some((t) => t.id === refs.termId)) {
-    return 'That term is not on this policy';
-  }
-  if (!refs.vehicleId) return null;
-  const covers = policy.termVehicleCoverage.some(
-    (tc) => tc.vehicleId === refs.vehicleId && (!refs.termId || tc.termId === refs.termId)
-  );
-  if (covers) return null;
+  return heldRefsProblem(refs, {
+    termOnPolicy: policy.terms.some((t) => t.id === refs.termId),
+    covered: policy.termVehicleCoverage.some(
+      (tc) => tc.vehicleId === refs.vehicleId && (!refs.termId || tc.termId === refs.termId)
+    ),
+  });
+}
+
+export function heldRefsProblem(
+  refs: ClaimRefs,
+  held: { termOnPolicy: boolean; covered: boolean }
+): string | null {
+  if (refs.termId && !held.termOnPolicy) return 'That term is not on this policy';
+  if (!refs.vehicleId || held.covered) return null;
   return refs.termId
     ? 'That term does not cover this vehicle'
     : 'This policy does not cover this vehicle';
