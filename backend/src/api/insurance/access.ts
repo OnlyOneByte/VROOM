@@ -1,37 +1,24 @@
 import type { Context } from 'hono';
-import type { InsuranceClaim } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { bodyCarIds, deferrable, type ResourceOf } from '../../permissions/authorize';
-import { loadResolver, vehicleResources } from '../../permissions/grants';
+import { loadResolver } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
-import { insuranceOneStatement } from './one-statement';
-import { type PolicyReadOptions, readPolicies } from './policy-reads';
-import type { FullPolicy, Item } from './read';
+import { type FullPolicy, readPolicies } from './read';
 
-export interface LoadedPolicy {
+interface LoadedPolicy {
   policy: FullPolicy;
   scale: number;
-  items: Item[];
-  claims?: InsuranceClaim[];
-  fingerprint?: string;
 }
 
 const loadedAtCheck = new WeakMap<Context, LoadedPolicy>();
 
-async function loadPolicy(
-  c: Context | undefined,
-  policyId: string,
-  options: PolicyReadOptions = {}
-): Promise<LoadedPolicy> {
+async function loadPolicy(c: Context | undefined, policyId: string): Promise<LoadedPolicy> {
   const cached = c ? loadedAtCheck.get(c) : undefined;
   if (cached?.policy.id === policyId) return cached;
-  const { policies, scaleOf, items, claims, fingerprint } = await readPolicies(
-    { policyId },
-    options
-  );
+  const { policies, scaleOf } = await readPolicies({ policyId });
   const policy = policies[0];
   if (!policy) throw new NotFoundError('Insurance policy');
-  const loaded = { policy, scale: scaleOf(policy.userId), items, claims, fingerprint };
+  const loaded = { policy, scale: scaleOf(policy.userId) };
   if (c) loadedAtCheck.set(c, loaded);
   return loaded;
 }
@@ -51,32 +38,14 @@ export async function policyDocumentResources(
   return vehicles.length > 0 ? vehicles : owner;
 }
 
-const writesInOneStatement = (c: Context) =>
-  c.req.method !== 'GET' && insuranceOneStatement.applies();
-
-const ownerOf = async (c: Context, options: PolicyReadOptions): Promise<Resource> => {
-  const { policy } = await loadPolicy(c, c.req.param('id') ?? '', options);
+export const fromPolicyOwner: ResourceOf = async (c) => {
+  const { policy } = await loadPolicy(c, c.req.param('id') ?? '');
   return { kind: 'account', userId: policy.userId };
 };
 
-const bodyCar = (c: Context) => bodyCarIds(c, 'vehicleId');
-
-export const fromPolicyOwner: ResourceOf = deferrable((c) => ownerOf(c, {}), bodyCar);
-
-export const fromPolicySnapshotOwner: ResourceOf = deferrable(
-  (c) => ownerOf(c, { fingerprint: writesInOneStatement(c) }),
-  bodyCar
+export const fromPolicyOwnerWithBodyCar: ResourceOf = deferrable(fromPolicyOwner, (c) =>
+  bodyCarIds(c, 'vehicleId')
 );
-
-const oneClaim = (c: Context): PolicyReadOptions =>
-  writesInOneStatement(c) ? { claims: { claimId: c.req.param('claimId') ?? '' } } : {};
-
-export const fromPolicyOwnerWithClaim: ResourceOf = deferrable(
-  (c) => ownerOf(c, oneClaim(c)),
-  bodyCar
-);
-
-export const fromPolicyOwnerWithBodyCar: ResourceOf = fromPolicyOwner;
 
 export async function policyAtCheck(c: Context, policyId: string): Promise<FullPolicy> {
   return (await loadPolicy(c, policyId)).policy;
@@ -86,16 +55,13 @@ export function loadedPolicyAtCheck(c: Context, policyId: string): Promise<Loade
   return loadPolicy(c, policyId);
 }
 
-const readersOf = async (c: Context, options: PolicyReadOptions): Promise<Resource> => {
-  const { policy, claims = [] } = await loadPolicy(c, c.req.param('id') ?? '', options);
+export const fromPolicyReaders: ResourceOf = async (c) => {
+  const { policy } = await loadPolicy(c, c.req.param('id') ?? '');
   const vehicles = coveredVehicles(policy);
   const first = vehicles[0];
   if (policy.userId === c.get('user').id || !first) {
     return { kind: 'account', userId: policy.userId };
   }
-  const claimCars = vehicleResources(claims.flatMap((claim) => claim.vehicleId ?? []));
-  const resolver = await loadResolver(c, [...vehicles, ...claimCars]);
+  const resolver = await loadResolver(c, vehicles);
   return vehicles.find((resource) => resolver.can('vehicle.read', resource).allow) ?? first;
 };
-
-export const fromPolicyReadersWithClaims: ResourceOf = (c) => readersOf(c, { claims: {} });

@@ -3,7 +3,7 @@ import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizz
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { carChangedHands, ownsCar, ownsCars, writeUnderLocks } from '../../db/row-locks';
+import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -28,13 +28,6 @@ import type {
   UpdatePolicyData,
   UpdateTermInput,
 } from './policy-types';
-import { unlessRolledBack } from './write-rollback';
-import {
-  decodeWrite,
-  policyDeleteStatement,
-  policyLock,
-  type RemovedFiles,
-} from './write-statement';
 
 export type { TermCoverageRow } from './policy-types';
 
@@ -389,18 +382,6 @@ export class InsurancePolicyRepository {
       });
       throw new DatabaseError('Failed to delete insurance policy');
     }
-  }
-
-  async deleteWithChildren(id: string, userId: string): Promise<RemovedFiles | null> {
-    const rows = await unlessRolledBack('policy delete', () =>
-      writeUnderLocks<Record<string, unknown>>(
-        this.db,
-        [policyLock(id)],
-        policyDeleteStatement(id, userId)
-      )
-    );
-    const removed = rows && decodeWrite(rows);
-    return removed?.ok ? { refs: removed.refs, providers: removed.providers } : null;
   }
 
   async addTerm(

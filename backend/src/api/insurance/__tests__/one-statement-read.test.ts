@@ -10,7 +10,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { readPolicies } from '../policy-reads';
+import { readPolicies } from '../read';
 
 let ctx: TestApp;
 let cars: string[];

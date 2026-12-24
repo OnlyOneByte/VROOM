@@ -9,9 +9,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { transactionPathSwitch } from './transaction-path';
 
-const transactionPath = transactionPathSwitch();
 let ctx: TestApp;
 
 beforeEach(async () => {
@@ -51,7 +49,6 @@ async function attachReceipt(expenseId: string): Promise<void> {
 
 describe('insurance term update and a photo attached as it starts', () => {
   test('the stored file of a photo attached just before the premium replace is deleted with its row', async () => {
-    transactionPath.use();
     const vehicleId = await seedVehicle(ctx, { nickname: 'Insured' });
     const created = await ctx.authed('POST', '/api/v1/insurance', {
       company: 'Acme Mutual',

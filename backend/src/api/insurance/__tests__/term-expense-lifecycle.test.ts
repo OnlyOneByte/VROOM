@@ -8,9 +8,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { transactionPathSwitch } from './transaction-path';
 
-const transactionPath = transactionPathSwitch();
 let ctx: TestApp;
 
 beforeEach(async () => {
@@ -94,7 +92,6 @@ async function seedCostedTerm(): Promise<{ policyId: string; termId: string; exp
 
 describe('insurance term premium expense lifecycle', () => {
   test('a failed premium create rolls the new policy back instead of answering 201', async () => {
-    transactionPath.use();
     const vehicleId = await seedVehicle(ctx);
     const spy = spyOn(repos().expenses, 'createSplitExpense').mockImplementation(() => {
       throw new Error('forced create failure');
@@ -115,7 +112,6 @@ describe('insurance term premium expense lifecycle', () => {
   });
 
   test('a failure after the premium is written rolls back the added term and its premium', async () => {
-    transactionPath.use();
     const { policyId } = await seedCostedTerm();
     const vehicleId = await seedVehicle(ctx, { nickname: 'Second' });
     const sync = await import('../structured-sync');
@@ -143,7 +139,6 @@ describe('insurance term premium expense lifecycle', () => {
   });
 
   test('a failed premium create on an added term removes that term', async () => {
-    transactionPath.use();
     const { policyId } = await seedCostedTerm();
     const vehicleId = await seedVehicle(ctx, { nickname: 'Second' });
     const spy = spyOn(repos().expenses, 'createSplitExpense').mockImplementation(() => {

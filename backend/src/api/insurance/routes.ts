@@ -5,46 +5,39 @@ import type { SplitConfig } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, ownAccount, vehicleParam } from '../../permissions/authorize';
-import { carAtCheck, requestResolver } from '../../permissions/grants';
+import {
+  carAtCheck,
+  loadResolver,
+  requestResolver,
+  vehicleResources,
+} from '../../permissions/grants';
 import {
   insuranceClaimFromApi,
   insuranceClaimToApi,
   insuranceTermFromApi,
   minorUnitScale,
+  splitConfigFromApi,
 } from '../../utils/money';
-import { validateInsuranceOwnership, zValidator } from '../../utils/validation';
+import {
+  knownTimeZoneOrNone,
+  validateInsuranceOwnership,
+  zValidator,
+} from '../../utils/validation';
 import {
   ARCHIVED_CAR_MESSAGE,
   requireVehicleOwner,
   vehicleAccess,
 } from '../../utils/vehicle-access';
 import { deleteWithPhotos } from '../photos/photo-service';
-import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
+import { currencyAtCheck } from '../settings/money-scale';
 import {
   fromPolicyOwner,
   fromPolicyOwnerWithBodyCar,
-  fromPolicyOwnerWithClaim,
-  fromPolicyReadersWithClaims,
-  fromPolicySnapshotOwner,
+  fromPolicyReaders,
   loadedPolicyAtCheck,
   policyAtCheck,
 } from './access';
 import { createClaimSchema, updateClaimSchema } from './claims-validation';
-import {
-  addTermFast,
-  addTermRequest,
-  claimsAtCheckResponse,
-  createPolicyFast,
-  createPolicyRequest,
-  deleteClaimFast,
-  deletePolicyFast,
-  deleteTermFast,
-  updateClaimFast,
-  updatePolicyFast,
-  updateTermFast,
-  updateTermRequest,
-  withoutSplit,
-} from './fast-routes';
 import {
   assertTermPremiumWithinCap,
   createTermExpenses,
@@ -55,21 +48,38 @@ import {
   vehicleIdsForTerm,
 } from './hooks';
 import { ownerPolicyToApi, sharedPolicyToApi } from './payload';
-import { readPolicies } from './policy-reads';
+import { readPolicies } from './read';
 import { confirmFromBefore, syncStructuredInsurance } from './structured-sync';
 import { keptTermSplit, requestedTermSplit, storedTermPremium, type TermSplit } from './term-split';
-import { updatePolicySchema } from './validation';
+import {
+  addTermSchema,
+  createPolicySchema,
+  updatePolicySchema,
+  updateTermSchema,
+} from './validation';
 
 const routes = new Hono();
 
 const ownScale = (c: Context) => repos().preferences.moneyScale(c.get('user').id);
-const pricingScale = (c: Context) => moneyScaleAtCheck(c, c.get('user').id);
+
+const savingClientZone = { timeZone: knownTimeZoneOrNone };
+const createPolicyRequest = createPolicySchema.extend(savingClientZone);
+const addTermRequest = addTermSchema.safeExtend(savingClientZone);
+const updateTermRequest = updateTermSchema.safeExtend(savingClientZone);
 
 async function ownPolicyResponse(policyId: string, scale: number) {
   const { policies } = await readPolicies({ policyId });
   const policy = policies[0];
   if (!policy) throw new NotFoundError('Insurance policy');
   return ownerPolicyToApi(policy, scale);
+}
+
+function withoutSplit<T extends { splitConfig?: SplitConfig }>(
+  term: T,
+  scale: number
+): { term: Omit<T, 'splitConfig'>; split?: SplitConfig } {
+  const { splitConfig, ...rest } = term;
+  return { term: rest, split: splitConfig && splitConfigFromApi(splitConfig, scale) };
 }
 
 function termExpenseParams(
@@ -245,10 +255,8 @@ routes.get(
 );
 
 routes.post('/', zValidator('json', createPolicyRequest), authorize(ownAccount), async (c) => {
-  const fast = await createPolicyFast(c, c.req.valid('json'));
-  if (fast) return fast;
   const user = c.get('user');
-  const scale = await pricingScale(c);
+  const scale = await ownScale(c);
   const { timeZone, ...body } = c.req.valid('json');
   const parts = body.terms.map((t) => withoutSplit(insuranceTermFromApi(t, scale), scale));
   const data = { ...body, terms: parts.map((part) => part.term) };
@@ -303,12 +311,10 @@ routes.put(
   '/:id',
   zValidator('param', idParamSchema),
   zValidator('json', updatePolicySchema),
-  authorize(fromPolicySnapshotOwner),
+  authorize(fromPolicyOwner),
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
-    const fast = await updatePolicyFast(c, id, c.req.valid('json'));
-    if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
     const data = c.req.valid('json');
     const policy = await repos().insurancePolicies.update(id, data, user.id);
@@ -323,8 +329,6 @@ routes.put(
 routes.delete('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOwner), async (c) => {
   const user = c.get('user');
   const { id } = c.req.valid('param');
-  const fast = await deletePolicyFast(c, id);
-  if (fast) return fast;
   await validateInsuranceOwnership(id, user.id);
 
   let termIds: string[] = [];
@@ -368,14 +372,12 @@ routes.post(
   '/:id/terms',
   zValidator('param', idParamSchema),
   zValidator('json', addTermRequest),
-  authorize(fromPolicySnapshotOwner),
+  authorize(fromPolicyOwner),
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
-    const fast = await addTermFast(c, id, c.req.valid('json'));
-    if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
-    const scale = await pricingScale(c);
+    const scale = await ownScale(c);
     const { timeZone, ...body } = c.req.valid('json');
     const { term: termData, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
     const priced = { ...termData, totalCost: termData.totalCost ?? 0, timeZone };
@@ -418,14 +420,12 @@ routes.put(
   '/:id/terms/:termId',
   zValidator('param', termParamsSchema),
   zValidator('json', updateTermRequest),
-  authorize(fromPolicySnapshotOwner),
+  authorize(fromPolicyOwner),
   async (c) => {
     const user = c.get('user');
     const { id, termId } = c.req.valid('param');
-    const fast = await updateTermFast(c, { policyId: id, termId }, c.req.valid('json'));
-    if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
-    const scale = await pricingScale(c);
+    const scale = await ownScale(c);
     const { timeZone, ...body } = c.req.valid('json');
     const { term: updates, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
     const policy = await insuranceWrite(user.id, scale, async (removedPhotos) => {
@@ -464,12 +464,10 @@ routes.put(
 routes.delete(
   '/:id/terms/:termId',
   zValidator('param', termParamsSchema),
-  authorize(fromPolicySnapshotOwner),
+  authorize(fromPolicyOwner),
   async (c) => {
     const user = c.get('user');
     const { id, termId } = c.req.valid('param');
-    const fast = await deleteTermFast(c, { policyId: id, termId });
-    if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
 
     // Premium expenses link to terms by text, not FK, so they must be deleted explicitly.
@@ -491,10 +489,31 @@ routes.delete(
 routes.get(
   '/:id/claims',
   zValidator('param', idParamSchema),
-  authorize(fromPolicyReadersWithClaims),
+  authorize(fromPolicyReaders),
   async (c) => {
     const { id } = c.req.valid('param');
-    return claimsAtCheckResponse(c, id);
+    const policy = await repos().insurancePolicies.findById(id);
+    if (!policy) throw new NotFoundError('Insurance policy');
+    const claims = await repos().insuranceClaims.findByPolicyId(id);
+    const resolver = await loadResolver(
+      c,
+      vehicleResources(claims.flatMap((cl) => (cl.vehicleId === null ? [] : [cl.vehicleId])))
+    );
+    const scoped =
+      policy.userId === c.get('user').id
+        ? claims
+        : claims.filter(
+            (cl) =>
+              cl.vehicleId !== null &&
+              resolver.can('vehicle.insurance.read', { kind: 'vehicle', vehicleId: cl.vehicleId })
+                .allow
+          );
+    const scale = await repos().preferences.moneyScale(policy.userId);
+    return c.json({
+      success: true,
+      data: scoped.map((cl) => insuranceClaimToApi(cl, scale)),
+      count: scoped.length,
+    });
   }
 );
 
@@ -534,12 +553,10 @@ routes.put(
   '/:id/claims/:claimId',
   zValidator('param', claimParamsSchema),
   zValidator('json', updateClaimSchema),
-  authorize(fromPolicyOwnerWithClaim),
+  authorize(fromPolicyOwner),
   async (c) => {
     const user = c.get('user');
     const { id, claimId } = c.req.valid('param');
-    const fast = await updateClaimFast(c, { policyId: id, claimId }, c.req.valid('json'));
-    if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
     const updates = c.req.valid('json');
     const existing = await repos().insuranceClaims.findById(id, claimId);
@@ -558,7 +575,7 @@ routes.put(
         c
       );
     }
-    const scale = await pricingScale(c);
+    const scale = await ownScale(c);
     const claim = await repos().preferences.writeAtScale(user.id, scale, () =>
       repos().insuranceClaims.update(id, claimId, insuranceClaimFromApi(updates, scale))
     );
@@ -577,8 +594,6 @@ routes.delete(
   async (c) => {
     const user = c.get('user');
     const { id, claimId } = c.req.valid('param');
-    const fast = await deleteClaimFast(c, { policyId: id, claimId });
-    if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
     await deleteWithPhotos(
       user.id,
