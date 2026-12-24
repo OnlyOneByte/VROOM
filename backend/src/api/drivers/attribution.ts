@@ -48,7 +48,10 @@ async function assertMayAttribute(
 ): Promise<void> {
   await loadResolver(c, [{ kind: 'vehicle', vehicleId }]);
   if (mayRecordOthers(c, vehicleId)) return;
-  const own = await ownDriverId(appContext().asyncDb, vehicleId, c.get('user').id);
+  const car = carAtCheck(c, vehicleId);
+  const own = car
+    ? car.ownDriverId
+    : await ownDriverId(appContext().asyncDb, vehicleId, c.get('user').id);
   if (current && current !== own) {
     throw new ForbiddenError("Only people who record drivers can change someone else's entry");
   }

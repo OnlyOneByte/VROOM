@@ -15,13 +15,14 @@ import { minorUnitScale } from '../../utils/money';
 import { canonicalScale, convertDistance, convertVolume } from '../../utils/unit-conversions';
 import { communityStatsJobEnabled } from '../admin/server-features';
 import FUEL_ECONOMY from './fuel-economy-ratings.json';
-import type { CommunityStatsRepository } from './repository';
+import { COMMUNITY_SCHEMA_VERSION, type CommunityStatsRepository } from './repository';
 import USD_RATE_TABLE from './usd-rates.json';
+
+export { COMMUNITY_SCHEMA_VERSION };
 
 export type CommunityMetric = 'efficiency' | 'running_cost' | 'maintenance' | 'insurance';
 export type CommunityUnit = 'km_per_l' | 'km_per_kwh' | 'cents_per_km' | 'cents_per_year';
 
-export const COMMUNITY_SCHEMA_VERSION = 2;
 const NOISE_RELEASE_VERSION = 1;
 export const COMMUNITY_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
 export const LOCAL_SCOPE = 'local';

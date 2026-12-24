@@ -29,7 +29,7 @@ const baseTermFields = {
   coverageLimit: coverageLimit.optional(),
   agentName: z.string().max(ins.agentNameMaxLength).optional(),
   agentPhone: z.string().max(ins.agentPhoneMaxLength).optional(),
-  agentEmail: z.string().email().max(ins.agentEmailMaxLength).optional(),
+  agentEmail: z.email().max(ins.agentEmailMaxLength).optional(),
   totalCost: expenseDollarsToCents((n) => n.min(0, 'Total cost must be non-negative')).optional(),
   monthlyCost: expenseDollarsToCents((n) =>
     n.min(0, 'Monthly cost must be non-negative')
@@ -47,7 +47,7 @@ export const createTermSchema = z
     vehicleCoverage: termVehicleCoverageSchema,
   })
   .refine((data) => data.endDate > data.startDate, {
-    message: 'End date must be after start date',
+    error: 'End date must be after start date',
   });
 
 export const updateTermSchema = z
@@ -60,7 +60,7 @@ export const updateTermSchema = z
     coverageLimit: coverageLimit.nullish(),
     agentName: z.string().max(ins.agentNameMaxLength).nullish(),
     agentPhone: z.string().max(ins.agentPhoneMaxLength).nullish(),
-    agentEmail: z.string().email().max(ins.agentEmailMaxLength).nullish(),
+    agentEmail: z.email().max(ins.agentEmailMaxLength).nullish(),
     totalCost: expenseDollarsToCents((n) => n.min(0, 'Total cost must be non-negative')).nullish(),
     monthlyCost: expenseDollarsToCents((n) =>
       n.min(0, 'Monthly cost must be non-negative')
@@ -79,7 +79,7 @@ export const updateTermSchema = z
       }
       return true;
     },
-    { message: 'End date must be after start date' }
+    { error: 'End date must be after start date' }
   );
 
 export const createPolicySchema = z.object({

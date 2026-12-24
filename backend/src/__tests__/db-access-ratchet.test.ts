@@ -5,7 +5,7 @@ import { countRatchet } from '../test-helpers/debt-ratchet';
 
 const SRC_ROOT = join(import.meta.dir, '..');
 
-const OWNERS = new Set(['app-context.ts', 'db/boot.ts', 'db/connection.ts', 'db/seed.ts']);
+const OWNERS = new Set(['app-context.ts', 'db/boot.ts', 'db/connection.ts', 'scripts/seed.ts']);
 
 const DECLARED_INSTANCE =
   /^(?:export )?(?:const|let) \w+(?:\s*:[^=\n]+)?\s*=\s*new \w+Repository\(/gm;
