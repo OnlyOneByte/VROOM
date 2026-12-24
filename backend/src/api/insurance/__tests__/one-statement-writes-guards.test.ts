@@ -1,5 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test';
-import { repos } from '../../../app-context';
+import { describe, expect, test } from 'bun:test';
 import { ON_POSTGRES, SETUP_TIMEOUT_MS } from '../../../test-helpers/http-client';
 import {
   attachPhoto,
@@ -70,6 +69,7 @@ interface Race {
   setup: Step;
   race: Step;
   send: Send;
+  atScale?: boolean;
 }
 
 const RACES: Race[] = [
@@ -106,18 +106,21 @@ const RACES: Race[] = [
     name: 'a currency change to the same scale after the check',
     setup: withPolicy,
     race: currency('EUR'),
+    atScale: true,
     send: termEdit,
   },
   {
     name: 'a currency change to another scale after the check',
     setup: withPolicy,
     race: currency('JPY'),
+    atScale: true,
     send: renewal,
   },
   {
     name: 'a currency change while creating a policy',
     setup: withPolicy,
     race: currency('JPY'),
+    atScale: true,
     send: (h) => h.request('POST', '/api/v1/insurance', { ...policy, company: 'Second Mutual' }),
   },
   {
@@ -152,6 +155,7 @@ const RACES: Race[] = [
     name: 'a claim currency change after the check',
     setup: withClaim,
     race: currency('JPY'),
+    atScale: true,
     send: (h) =>
       h.request('PUT', `/api/v1/insurance/${h.policyId}/claims/${h.claimIds[0]}`, {
         payoutAmount: 10,
@@ -164,8 +168,22 @@ describe('a change between the check and the one-statement write', () => {
     test(
       `${race.name} writes nothing and takes the transaction path`,
       async () => {
-        const raced = await outcomeOf(race.setup, race.send, true, race.race);
-        const slow = await outcomeOf(race.setup, race.send, false, race.race);
+        const raced = await outcomeOf(
+          race.setup,
+          race.send,
+          true,
+          race.race,
+          undefined,
+          race.atScale
+        );
+        const slow = await outcomeOf(
+          race.setup,
+          race.send,
+          false,
+          race.race,
+          undefined,
+          race.atScale
+        );
         expect(normalized({ ...raced, roundTrips: 0 }, raced.userId)).toBe(
           normalized({ ...slow, roundTrips: 0 }, slow.userId)
         );
@@ -174,6 +192,33 @@ describe('a change between the check and the one-statement write', () => {
       SETUP_TIMEOUT_MS
     );
   }
+});
+
+describe('a currency change to another scale after a term edit is priced', () => {
+  test(
+    'answers 409 and keeps the premium and its receipt',
+    async () => {
+      const withReceipt: Step = async (h) => {
+        await withPolicy(h);
+        const [premium] = await h.premiumIds(h.termIds[0] as string);
+        await attachPhoto(h, 'expense', premium as string);
+      };
+      const send: Send = (h) =>
+        h.request('PUT', `/api/v1/insurance/${h.policyId}/terms/${h.termIds[0]}`, {
+          totalCost: 1500,
+        });
+      const fast = await outcomeOf(withReceipt, send, true, currency('JPY'), undefined, true);
+      const slow = await outcomeOf(withReceipt, send, false, currency('JPY'), undefined, true);
+      expect(fast.status).toBe(409);
+      expect(fast.tables.premiums).toHaveLength(2);
+      expect(fast.tables.photos).toHaveLength(1);
+      expect(fast.deletedFiles).toEqual([]);
+      expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
+        normalized({ ...slow, roundTrips: 0 }, slow.userId)
+      );
+    },
+    SETUP_TIMEOUT_MS
+  );
 });
 
 async function failingPremiumInserts(h: Harness): Promise<void> {
@@ -220,28 +265,98 @@ describe('a one-statement write that fails', () => {
   );
 });
 
-describe('a policy delete whose statement fails', () => {
+async function failingPremiumDeletes(h: Harness): Promise<void> {
+  if (ON_POSTGRES) {
+    await h.ctx.sql.run(
+      "CREATE FUNCTION fail_premium_delete() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'fail'; END $$ LANGUAGE plpgsql"
+    );
+    await h.ctx.sql.run(
+      'CREATE TRIGGER fail_premium_delete BEFORE DELETE ON expenses FOR EACH ROW EXECUTE FUNCTION fail_premium_delete()'
+    );
+    return;
+  }
+  await h.ctx.sql.run(
+    "CREATE TRIGGER fail_premium_delete BEFORE DELETE ON expenses BEGIN SELECT RAISE(ABORT, 'fail'); END"
+  );
+}
+
+async function workingPremiumDeletes(h: Harness): Promise<void> {
+  if (ON_POSTGRES) {
+    await h.ctx.sql.run('DROP TRIGGER fail_premium_delete ON expenses');
+    await h.ctx.sql.run('DROP FUNCTION fail_premium_delete()');
+    return;
+  }
+  await h.ctx.sql.run('DROP TRIGGER fail_premium_delete');
+}
+
+const withReceipt: Step = async (h) => {
+  await withPolicy(h);
+  const [premium] = await h.premiumIds(h.termIds[0] as string);
+  await attachPhoto(h, 'expense', premium as string);
+};
+
+const repriced: Send = (h) =>
+  h.request('PUT', `/api/v1/insurance/${h.policyId}/terms/${h.termIds[0]}`, { totalCost: 1500 });
+
+describe('a premium replacement on the one-statement path', () => {
   test(
-    'keeps its photos and their stored files',
+    'that fails keeps the old premium and its receipt, like the transaction path',
+    async () => {
+      const failing: Step = async (h) => {
+        await withReceipt(h);
+        await failingPremiumInserts(h);
+      };
+      const fast = await outcomeOf(failing, repriced, true, undefined, workingPremiumInserts);
+      const slow = await outcomeOf(failing, repriced, false, undefined, workingPremiumInserts);
+      expect(fast.status).toBe(500);
+      expect(fast.tables.premiums).toHaveLength(2);
+      expect(fast.tables.photos).toHaveLength(1);
+      expect(fast.deletedFiles).toEqual([]);
+      expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
+        normalized({ ...slow, roundTrips: 0 }, slow.userId)
+      );
+    },
+    SETUP_TIMEOUT_MS
+  );
+
+  test(
+    'removes a receipt attached after the permission check, like the transaction path',
+    async () => {
+      const lateReceipt: Step = async (h) => {
+        const [premium] = await h.premiumIds(h.termIds[0] as string);
+        await attachPhoto(h, 'expense', premium as string);
+      };
+      const fast = await outcomeOf(withPolicy, repriced, true, lateReceipt);
+      const slow = await outcomeOf(withPolicy, repriced, false, lateReceipt);
+      expect(fast.status).toBe(200);
+      expect(fast.tables.photos).toEqual([]);
+      expect(fast.deletedFiles).toEqual(['files/photo-1.jpg']);
+      expect(normalized(fast, fast.userId)).toBe(
+        normalized({ ...slow, roundTrips: fast.roundTrips }, slow.userId)
+      );
+      if (ON_POSTGRES) expect(fast.roundTrips).toBeLessThanOrEqual(3);
+    },
+    SETUP_TIMEOUT_MS
+  );
+});
+
+describe('a policy delete whose premium delete fails', () => {
+  test(
+    'answers like the transaction path and keeps the rows and stored files it had',
     async () => {
       const failing: Step = async (h) => {
         await withPolicy(h);
         await attachPhoto(h, 'insurance_policy', h.policyId);
+        await failingPremiumDeletes(h);
       };
-      const send: Send = async (h) => {
-        const failed = spyOn(repos().insurancePolicies, 'delete');
-        failed.mockRejectedValue(new Error('forced row failure'));
-        try {
-          return await h.request('DELETE', `/api/v1/insurance/${h.policyId}`);
-        } finally {
-          failed.mockRestore();
-        }
-      };
-      const outcome = await outcomeOf(failing, send, true);
-      expect(outcome.status).toBe(500);
-      expect(outcome.tables.photos).toHaveLength(1);
-      expect(outcome.tables.policies).toHaveLength(1);
-      expect(outcome.deletedFiles).toEqual([]);
+      const send: Send = (h) => h.request('DELETE', `/api/v1/insurance/${h.policyId}`);
+      const fast = await outcomeOf(failing, send, true, undefined, workingPremiumDeletes);
+      const slow = await outcomeOf(failing, send, false, undefined, workingPremiumDeletes);
+      expect(fast.status).toBe(500);
+      expect(fast.tables.premiums).toHaveLength(2);
+      expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
+        normalized({ ...slow, roundTrips: 0 }, slow.userId)
+      );
     },
     SETUP_TIMEOUT_MS
   );

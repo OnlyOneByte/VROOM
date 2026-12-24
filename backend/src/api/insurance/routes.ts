@@ -5,12 +5,7 @@ import type { SplitConfig } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, ownAccount, vehicleParam } from '../../permissions/authorize';
-import {
-  carAtCheck,
-  loadResolver,
-  requestResolver,
-  vehicleResources,
-} from '../../permissions/grants';
+import { carAtCheck, requestResolver } from '../../permissions/grants';
 import {
   insuranceClaimFromApi,
   insuranceClaimToApi,
@@ -24,7 +19,7 @@ import {
   vehicleAccess,
 } from '../../utils/vehicle-access';
 import { deleteWithPhotos } from '../photos/photo-service';
-import { currencyAtCheck } from '../settings/money-scale';
+import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import {
   fromPolicyOwner,
   fromPolicyOwnerWithBodyCar,
@@ -60,7 +55,7 @@ import {
   vehicleIdsForTerm,
 } from './hooks';
 import { ownerPolicyToApi, sharedPolicyToApi } from './payload';
-import { readPolicies } from './read';
+import { readPolicies } from './policy-reads';
 import { confirmFromBefore, syncStructuredInsurance } from './structured-sync';
 import { keptTermSplit, requestedTermSplit, storedTermPremium, type TermSplit } from './term-split';
 import { updatePolicySchema } from './validation';
@@ -68,6 +63,7 @@ import { updatePolicySchema } from './validation';
 const routes = new Hono();
 
 const ownScale = (c: Context) => repos().preferences.moneyScale(c.get('user').id);
+const pricingScale = (c: Context) => moneyScaleAtCheck(c, c.get('user').id);
 
 async function ownPolicyResponse(policyId: string, scale: number) {
   const { policies } = await readPolicies({ policyId });
@@ -252,7 +248,7 @@ routes.post('/', zValidator('json', createPolicyRequest), authorize(ownAccount),
   const fast = await createPolicyFast(c, c.req.valid('json'));
   if (fast) return fast;
   const user = c.get('user');
-  const scale = await ownScale(c);
+  const scale = await pricingScale(c);
   const { timeZone, ...body } = c.req.valid('json');
   const parts = body.terms.map((t) => withoutSplit(insuranceTermFromApi(t, scale), scale));
   const data = { ...body, terms: parts.map((part) => part.term) };
@@ -379,7 +375,7 @@ routes.post(
     const fast = await addTermFast(c, id, c.req.valid('json'));
     if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
-    const scale = await ownScale(c);
+    const scale = await pricingScale(c);
     const { timeZone, ...body } = c.req.valid('json');
     const { term: termData, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
     const priced = { ...termData, totalCost: termData.totalCost ?? 0, timeZone };
@@ -429,7 +425,7 @@ routes.put(
     const fast = await updateTermFast(c, { policyId: id, termId }, c.req.valid('json'));
     if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
-    const scale = await ownScale(c);
+    const scale = await pricingScale(c);
     const { timeZone, ...body } = c.req.valid('json');
     const { term: updates, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
     const policy = await insuranceWrite(user.id, scale, async (removedPhotos) => {
@@ -498,30 +494,7 @@ routes.get(
   authorize(fromPolicyReadersWithClaims),
   async (c) => {
     const { id } = c.req.valid('param');
-    const fast = await claimsAtCheckResponse(c, id);
-    if (fast) return fast;
-    const policy = await repos().insurancePolicies.findById(id);
-    if (!policy) throw new NotFoundError('Insurance policy');
-    const claims = await repos().insuranceClaims.findByPolicyId(id);
-    const resolver = await loadResolver(
-      c,
-      vehicleResources(claims.flatMap((cl) => (cl.vehicleId === null ? [] : [cl.vehicleId])))
-    );
-    const scoped =
-      policy.userId === c.get('user').id
-        ? claims
-        : claims.filter(
-            (cl) =>
-              cl.vehicleId !== null &&
-              resolver.can('vehicle.insurance.read', { kind: 'vehicle', vehicleId: cl.vehicleId })
-                .allow
-          );
-    const scale = await repos().preferences.moneyScale(policy.userId);
-    return c.json({
-      success: true,
-      data: scoped.map((cl) => insuranceClaimToApi(cl, scale)),
-      count: scoped.length,
-    });
+    return claimsAtCheckResponse(c, id);
   }
 );
 
@@ -585,7 +558,7 @@ routes.put(
         c
       );
     }
-    const scale = await ownScale(c);
+    const scale = await pricingScale(c);
     const claim = await repos().preferences.writeAtScale(user.id, scale, () =>
       repos().insuranceClaims.update(id, claimId, insuranceClaimFromApi(updates, scale))
     );

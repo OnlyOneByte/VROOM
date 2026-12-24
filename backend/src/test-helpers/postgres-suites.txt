@@ -152,11 +152,16 @@ src/api/financing/__tests__/refinance-cross-type-field-reset.test.ts
 src/api/insurance/__tests__/claim-coverage-refs.test.ts
 src/api/insurance/__tests__/claim-photos-http.test.ts
 src/api/insurance/__tests__/claims-http.test.ts
+src/api/insurance/__tests__/claims-read-parity.test.ts
 src/api/insurance/__tests__/confirm-from-before.test.ts
 src/api/insurance/__tests__/insurance-financing-authorize.test.ts
 src/api/insurance/__tests__/insurance-repository.property.test.ts
 src/api/insurance/__tests__/insurance-term-rules.test.ts
 src/api/insurance/__tests__/one-statement-read.test.ts
+src/api/insurance/__tests__/one-statement-stored-files.test.ts
+src/api/insurance/__tests__/one-statement-write-conflict.test.ts
+src/api/insurance/__tests__/one-statement-writes-guards.test.ts
+src/api/insurance/__tests__/one-statement-writes-parity.test.ts
 src/api/insurance/__tests__/policy-delete-cascade.test.ts
 src/api/insurance/__tests__/policy-visibility.test.ts
 src/api/insurance/__tests__/shared-insurance-read.test.ts

@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import type { z } from 'zod';
+import { repos } from '../../app-context';
 import type { InsuranceClaim } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { loadResolver, vehicleResources } from '../../permissions/grants';
@@ -11,13 +12,13 @@ import {
   splitConfigFromApi,
 } from '../../utils/money';
 import { knownTimeZoneOrNone } from '../../utils/validation';
+import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { currencyAtCheck } from '../settings/money-scale';
 import { type LoadedPolicy, loadedPolicyAtCheck } from './access';
 import type { updateClaimSchema } from './claims-validation';
 import {
   applyPlan,
   deleteClaimInOneStatement,
-  deletePolicyInOneStatement,
   planned,
   snapshotGuard,
   updateClaimInOneStatement,
@@ -172,8 +173,11 @@ export async function updatePolicyFast(
 
 export async function deletePolicyFast(c: Context, policyId: string): Promise<Response | null> {
   if (!insuranceOneStatement.applies()) return null;
-  const done = await deletePolicyInOneStatement(policyId, c.get('user').id);
-  return done ? c.json({ success: true, message: 'Insurance policy deleted successfully' }) : null;
+  const userId = c.get('user').id;
+  const removed = await repos().insurancePolicies.deleteWithChildren(policyId, userId);
+  if (!removed) return null;
+  await deleteStoredPhotoObjects(removed.refs, userId, removed.providers);
+  return c.json({ success: true, message: 'Insurance policy deleted successfully' });
 }
 
 export async function deleteClaimFast(
@@ -236,13 +240,9 @@ export async function updateClaimFast(
   });
 }
 
-export async function claimsAtCheckResponse(
-  c: Context,
-  policyId: string
-): Promise<Response | null> {
+export async function claimsAtCheckResponse(c: Context, policyId: string): Promise<Response> {
   const loaded = await loadedPolicyAtCheck(c, policyId);
-  const claims = loaded.claims;
-  if (!claims) return null;
+  const claims = loaded.claims ?? [];
   const owned = loaded.policy.userId === c.get('user').id;
   const scoped = owned ? claims : await readableClaims(c, claims);
   return c.json({

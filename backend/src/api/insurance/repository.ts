@@ -1,9 +1,9 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, type SQL, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
+import { carChangedHands, ownsCar, ownsCars, writeUnderLocks } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -28,6 +28,13 @@ import type {
   UpdatePolicyData,
   UpdateTermInput,
 } from './policy-types';
+import { unlessRolledBack } from './write-rollback';
+import {
+  decodeWrite,
+  policyDeleteStatement,
+  policyLock,
+  type RemovedFiles,
+} from './write-statement';
 
 export type { TermCoverageRow } from './policy-types';
 
@@ -359,13 +366,8 @@ export class InsurancePolicyRepository {
     }
   }
 
-  async delete(
-    id: string,
-    userId: string,
-    withRelatedRows?: SQL
-  ): Promise<Record<string, unknown>[]> {
+  async delete(id: string, userId: string): Promise<void> {
     try {
-      if (withRelatedRows) return await rawAll<Record<string, unknown>>(this.db, withRelatedRows);
       await this.db.transaction(async (tx) => {
         const existing = await tx
           .select()
@@ -379,7 +381,6 @@ export class InsurancePolicyRepository {
 
         await tx.delete(insurancePolicies).where(ownedPolicy(id, userId));
       });
-      return [];
     } catch (error) {
       if (error instanceof NotFoundError) throw error;
       logger.error('Failed to delete insurance policy', {
@@ -388,6 +389,18 @@ export class InsurancePolicyRepository {
       });
       throw new DatabaseError('Failed to delete insurance policy');
     }
+  }
+
+  async deleteWithChildren(id: string, userId: string): Promise<RemovedFiles | null> {
+    const rows = await unlessRolledBack('policy delete', () =>
+      writeUnderLocks<Record<string, unknown>>(
+        this.db,
+        [policyLock(id)],
+        policyDeleteStatement(id, userId)
+      )
+    );
+    const removed = rows && decodeWrite(rows);
+    return removed?.ok ? { refs: removed.refs, providers: removed.providers } : null;
   }
 
   async addTerm(

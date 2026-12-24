@@ -54,7 +54,14 @@ const twoTermPolicy = {
   ],
 };
 
-const withTwoTerms: Step = (h) => createPolicy(h, twoTermPolicy);
+const withTwoTerms: Step = async (h) => {
+  await createPolicy(h, twoTermPolicy);
+  const [first] = h.termIds as [string];
+  await h.ctx.sql.run(
+    "INSERT INTO insurance_term_discounts (id, term_id, label, amount) VALUES ('disc-z', ?, 'Safe driver', 5000), ('disc-a', ?, 'Multi car', 2500)",
+    [first, first]
+  );
+};
 
 const withReceipt: Step = async (h) => {
   await withTwoTerms(h);
@@ -415,6 +422,9 @@ for (const [group, scenarios] of GROUPS) {
           const fast = await outcomeOf(setup, scenario.send, true);
           const slow = await outcomeOf(setup, scenario.send, false);
           expect(fast.status, JSON.stringify(fast.body)).toBe(scenario.status);
+          if (fast.devPolicy !== undefined) {
+            expect((fast.body as { data: unknown }).data).toEqual(fast.devPolicy);
+          }
           expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
             normalized({ ...slow, roundTrips: 0 }, slow.userId)
           );

@@ -2,10 +2,11 @@ import type { Context } from 'hono';
 import type { InsuranceClaim } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { bodyCarIds, deferrable, type ResourceOf } from '../../permissions/authorize';
-import { loadResolver } from '../../permissions/grants';
+import { loadResolver, vehicleResources } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
-import { claimsWithPolicy, insuranceOneStatement } from './one-statement';
-import { type FullPolicy, type Item, type PolicyReadOptions, readPolicies } from './read';
+import { insuranceOneStatement } from './one-statement';
+import { type PolicyReadOptions, readPolicies } from './policy-reads';
+import type { FullPolicy, Item } from './read';
 
 export interface LoadedPolicy {
   policy: FullPolicy;
@@ -86,15 +87,15 @@ export function loadedPolicyAtCheck(c: Context, policyId: string): Promise<Loade
 }
 
 const readersOf = async (c: Context, options: PolicyReadOptions): Promise<Resource> => {
-  const { policy } = await loadPolicy(c, c.req.param('id') ?? '', options);
+  const { policy, claims = [] } = await loadPolicy(c, c.req.param('id') ?? '', options);
   const vehicles = coveredVehicles(policy);
   const first = vehicles[0];
   if (policy.userId === c.get('user').id || !first) {
     return { kind: 'account', userId: policy.userId };
   }
-  const resolver = await loadResolver(c, vehicles);
+  const claimCars = vehicleResources(claims.flatMap((claim) => claim.vehicleId ?? []));
+  const resolver = await loadResolver(c, [...vehicles, ...claimCars]);
   return vehicles.find((resource) => resolver.can('vehicle.read', resource).allow) ?? first;
 };
 
-export const fromPolicyReadersWithClaims: ResourceOf = (c) =>
-  readersOf(c, claimsWithPolicy.applies() ? { claims: {} } : {});
+export const fromPolicyReadersWithClaims: ResourceOf = (c) => readersOf(c, { claims: {} });

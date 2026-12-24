@@ -1,4 +1,5 @@
 import { expect, type Mock, setSystemTime, spyOn } from 'bun:test';
+import { repos } from '../../../app-context';
 import {
   createTestApp,
   type DataEnvelope,
@@ -12,6 +13,8 @@ import { sendSweepCall } from '../../../test-helpers/route-bodies';
 import * as photoService from '../../photos/photo-service';
 import * as fastWrites from '../fast-writes';
 import { insuranceOneStatement } from '../one-statement';
+import { ownerPolicyToApi } from '../payload';
+import { readPolicies as devReadPolicies } from './reference/dev-read';
 
 export const NOW = new Date('2025-06-15T12:00:00.000Z');
 export const CARS = ['car-a', 'car-b', 'car-c'];
@@ -34,6 +37,7 @@ export interface Outcome {
   tables: Record<string, unknown[]>;
   deletedFiles: string[];
   roundTrips: number;
+  devPolicy?: unknown;
 }
 
 export type Step = (h: Harness) => Promise<void>;
@@ -155,7 +159,8 @@ export async function outcomeOf(
   send: Send,
   fast: boolean,
   race?: Step,
-  cleanup?: Step
+  cleanup?: Step,
+  raceAtScale = false
 ): Promise<Outcome & { userId: string }> {
   photoSerial = 0;
   const h = await newHarness();
@@ -168,8 +173,10 @@ export async function outcomeOf(
     }
     const forced = fast ? null : spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
     const storage = spyOn(photoService, 'deleteStoredPhotoObjects').mockResolvedValue();
+    const transactionPath = !fast || !insuranceOneStatement.applies();
     const racing = race ? raceBeforeWrite(h, race, fast) : [];
-    if (race && (!fast || !insuranceOneStatement.applies())) await race(h);
+    if (race && transactionPath)
+      racing.push(...(await raceOnTransactionPath(h, race, raceAtScale)));
     let response: Response | undefined;
     await traceRequest(() => h.request('GET', '/api/v1/auth/me'), false);
     try {
@@ -181,9 +188,11 @@ export async function outcomeOf(
         .flatMap(([refs]) => refs.map((ref) => ref.storageRef))
         .sort();
       const res = response as Response;
+      const body = await res.json();
       return {
         status: res.status,
-        body: await res.json(),
+        body,
+        devPolicy: await devPolicyOf(body),
         tables: await tables(h.ctx),
         deletedFiles: files,
         roundTrips: trace.roundTrips,
@@ -199,6 +208,34 @@ export async function outcomeOf(
     h.ctx.close();
     setSystemTime();
   }
+}
+
+async function devPolicyOf(body: unknown): Promise<unknown> {
+  const data = (body as { data?: { id?: unknown; terms?: unknown } }).data;
+  if (typeof data?.id !== 'string' || !Array.isArray(data.terms)) return undefined;
+  const { policies, scaleOf } = await devReadPolicies({ policyId: data.id });
+  const policy = policies[0];
+  if (!policy) return null;
+  return JSON.parse(JSON.stringify(ownerPolicyToApi(policy as never, scaleOf(policy.userId))));
+}
+
+async function raceOnTransactionPath(
+  h: Harness,
+  race: Step,
+  atScale: boolean
+): Promise<Mock<(...args: never[]) => unknown>[]> {
+  if (!atScale) {
+    await race(h);
+    return [];
+  }
+  const preferences = repos().preferences;
+  const writeAtScale = preferences.writeAtScale.bind(preferences);
+  return [
+    spyOn(preferences, 'writeAtScale').mockImplementationOnce(async (...args) => {
+      await race(h);
+      return writeAtScale(...args);
+    }),
+  ] as Mock<(...args: never[]) => unknown>[];
 }
 
 function raceBeforeWrite(
