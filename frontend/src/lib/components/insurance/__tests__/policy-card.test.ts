@@ -4,10 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type {
 	InsuranceClaim,
 	InsurancePolicy,
-	InsuranceTerm,
 	PaginatedResponse,
 	Photo,
-	TermPremiumCheck,
 	Vehicle
 } from '#lib/types/index.ts';
 import {
@@ -34,8 +32,6 @@ const getClaims = vi.fn<(policyId: string) => Promise<InsuranceClaim[]>>();
 const getEntityDocuments =
 	vi.fn<(entityType: string, entityId: string) => Promise<PaginatedResponse<Photo>>>();
 const deleteTerm = vi.fn<(policyId: string, termId: string) => Promise<InsurancePolicy>>();
-const checkTermPremium =
-	vi.fn<(policyId: string, term: InsuranceTerm) => Promise<TermPremiumCheck | null>>();
 
 vi.mock('#lib/services/insurance-api.ts', () => ({
 	insuranceApi: {
@@ -43,7 +39,6 @@ vi.mock('#lib/services/insurance-api.ts', () => ({
 		getEntityDocuments: (entityType: string, entityId: string) =>
 			getEntityDocuments(entityType, entityId),
 		deleteTerm: (policyId: string, termId: string) => deleteTerm(policyId, termId),
-		checkTermPremium: (policyId: string, term: InsuranceTerm) => checkTermPremium(policyId, term),
 		updateClaim: vi.fn(() => Promise.resolve({})),
 		getEntityDocumentThumbnailUrl: () => '/thumb',
 		uploadEntityDocument: vi.fn(),
@@ -116,7 +111,6 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	getClaims.mockResolvedValue([]);
 	getEntityDocuments.mockResolvedValue(photoPage([]));
-	checkTermPremium.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -523,59 +517,5 @@ describe('PolicyCard details', () => {
 		expect(screen.getByText(/Premium per vehicle/)).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Change split' })).toBeNull();
 		expect(screen.getByRole('button', { name: 'File claim' })).toBeInTheDocument();
-	});
-});
-
-describe('PolicyCard premium check', () => {
-	const OFFER: TermPremiumCheck = { stored: 700, recalculated: 600, offer: true };
-	const offeredFor = (termId: string) => (_policyId: string, term: InsuranceTerm) =>
-		Promise.resolve(term.id === termId ? OFFER : { ...OFFER, offer: false });
-
-	test('reviewing an offered current term opens its edit form to review the premium', async () => {
-		checkTermPremium.mockImplementation(offeredFor('t-current'));
-		mount();
-		await settle();
-		expect(checkTermPremium).toHaveBeenCalledWith('p1', CURRENT);
-		await fireEvent.click(screen.getByRole('button', { name: 'Review term' }));
-		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t-current/edit?review=premium');
-	});
-
-	test('an offered past term is reviewed from the history, keeping the return address', async () => {
-		checkTermPremium.mockImplementation(offeredFor('t-past'));
-		render(PolicyCard, {
-			props: {
-				policy: makePolicy({ terms: [PAST, CURRENT] }),
-				returnTo: '/insurance/p1',
-				onEdit: vi.fn(),
-				onRefresh: () => Promise.resolve()
-			}
-		});
-		await settle();
-		expect(screen.queryByRole('button', { name: 'Review term' })).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: '1 past term' }));
-		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Review term' }));
-		expect(goto).toHaveBeenCalledWith(
-			'/insurance/p1/terms/t-past/edit?review=premium&returnTo=%2Finsurance%2Fp1'
-		);
-	});
-
-	test('a read-only policy and the demo garage do not check', async () => {
-		checkTermPremium.mockResolvedValue(OFFER);
-		mount({ readOnly: true });
-		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: '1 past term' }));
-		await settle();
-		cleanup();
-		const signOut = signInAsDemo();
-		try {
-			mount();
-			await settle();
-			expect(checkTermPremium).not.toHaveBeenCalled();
-			expect(screen.queryByRole('button', { name: 'Review term' })).toBeNull();
-		} finally {
-			cleanup();
-			signOut();
-		}
 	});
 });

@@ -172,28 +172,7 @@ async function tripDeleteWithReadingPhoto(ctx: TestApp, carId: string): Promise<
   return { path: `/api/v1/trips/${trip}?keepOdometer=false`, call: {} };
 }
 
-async function inflatedPremiumTerm(ctx: TestApp, carIds: string[]): Promise<PreparedCall> {
-  const res = await ctx.authed('POST', '/api/v1/insurance', {
-    company: 'Budget Pacific',
-    terms: [
-      {
-        startDate: '2025-09-30T23:00:00.000Z',
-        endDate: '2026-03-31T23:00:00.000Z',
-        monthlyCost: 100,
-        vehicleCoverage: { vehicleIds: carIds },
-      },
-    ],
-  });
-  const body = await json<DataEnvelope<{ id: string; terms: { id: string }[] }>>(res);
-  expect(res.status, JSON.stringify(body)).toBe(201);
-  const termId = body.data.terms[0]?.id;
-  const path = `/api/v1/insurance/${body.data.id}/terms/${termId}/premium-check?timeZone=Etc/GMT-13`;
-  return { path, call: {} };
-}
-
 const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
-  'GET /api/v1/insurance/:id/terms/:termId/premium-check': (ctx, data) =>
-    inflatedPremiumTerm(ctx, data.vehicleIds.slice(0, 2)),
   'PUT /api/v1/odometer/:id': (ctx, data) =>
     readingPastReminderDue(ctx, data.vehicleIds[4] as string),
   'PUT /api/v1/trips/:id': (ctx, data) =>

@@ -173,7 +173,6 @@ src/api/insurance/__tests__/policy-delete-cascade.test.ts
 src/api/insurance/__tests__/policy-details-storage.test.ts
 src/api/insurance/__tests__/policy-details.test.ts
 src/api/insurance/__tests__/policy-visibility.test.ts
-src/api/insurance/__tests__/premium-recalculation.test.ts
 src/api/insurance/__tests__/shared-insurance-read.test.ts
 src/api/insurance/__tests__/structured-sync.test.ts
 src/api/insurance/__tests__/term-delete-photos.test.ts

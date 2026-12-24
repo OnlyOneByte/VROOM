@@ -4,32 +4,15 @@ import type {
 	CreateTermRequest,
 	InsuranceClaim,
 	InsurancePolicy,
-	InsuranceTerm,
 	PaginatedResponse,
 	Photo,
-	TermPremiumCheck,
 	UpdateClaimRequest,
 	UpdatePolicyRequest,
 	UpdateTermRequest
 } from '#lib/types/index.ts';
 import { userTimeZone } from './analytics-api';
 import { apiClient } from './api-client';
-import { buildQueryString } from './api-utils';
 import { entityPhotos } from './photo-api';
-
-const HALF_DAY_MINUTES = 12 * 60;
-
-function pricedByMonth(term: InsuranceTerm): boolean {
-	return !((term.totalCost ?? 0) > 0) && (term.monthlyCost ?? 0) > 0;
-}
-
-function localNoonFallsOnAnotherUtcDay(date: string): boolean {
-	return Math.abs(new Date(date).getTimezoneOffset()) > HALF_DAY_MINUTES;
-}
-
-function premiumMayDependOnZone(term: InsuranceTerm): boolean {
-	return pricedByMonth(term) && [term.startDate, term.endDate].some(localNoonFallsOnAnotherUtcDay);
-}
 
 export const insuranceApi = {
 	async getAllPolicies(): Promise<InsurancePolicy[]> {
@@ -76,14 +59,6 @@ export const insuranceApi = {
 			...data,
 			timeZone: userTimeZone()
 		});
-	},
-
-	async checkTermPremium(policyId: string, term: InsuranceTerm): Promise<TermPremiumCheck | null> {
-		if (!premiumMayDependOnZone(term)) return null;
-		const query = buildQueryString({ timeZone: userTimeZone() });
-		return apiClient.get<TermPremiumCheck>(
-			`/insurance/${policyId}/terms/${term.id}/premium-check${query}`
-		);
 	},
 
 	async deleteTerm(policyId: string, termId: string): Promise<InsurancePolicy> {

@@ -189,9 +189,3 @@ export interface UpdateClaimRequest {
 	termId?: string | null;
 	vehicleId?: string | null;
 }
-
-export interface TermPremiumCheck {
-	stored: number;
-	recalculated: number;
-	offer: boolean;
-}

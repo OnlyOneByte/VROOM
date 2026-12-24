@@ -2,13 +2,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import type {
 	CreateTermRequest,
 	InsurancePolicy,
 	InsuranceTerm,
-	TermPremiumCheck,
 	UpdateTermRequest,
 	Vehicle
 } from '#lib/types/index.ts';
@@ -53,12 +52,9 @@ const getPolicy = vi.fn<(id: string) => Promise<InsurancePolicy>>();
 const addTerm = vi.fn<(policyId: string, term: CreateTermRequest) => Promise<InsurancePolicy>>();
 const updateTerm =
 	vi.fn<(policyId: string, termId: string, term: UpdateTermRequest) => Promise<InsurancePolicy>>();
-const checkTermPremium =
-	vi.fn<(policyId: string, term: InsuranceTerm) => Promise<TermPremiumCheck | null>>();
 vi.mock('#lib/services/insurance-api.ts', () => ({
 	insuranceApi: {
 		getPolicy: (id: string) => getPolicy(id),
-		checkTermPremium: (policyId: string, term: InsuranceTerm) => checkTermPremium(policyId, term),
 		addTerm: (policyId: string, term: CreateTermRequest) => addTerm(policyId, term),
 		updateTerm: (policyId: string, termId: string, term: UpdateTermRequest) =>
 			updateTerm(policyId, termId, term)
@@ -1025,122 +1021,3 @@ async function splitFieldLoaded() {
 	await settle();
 	await screen.findByRole('heading', { name: 'Premium per vehicle' });
 }
-
-describe('InsuranceTermForm premium review', () => {
-	const TWO_CARS = [
-		{ vehicleId: 'v1', amount: 350 },
-		{ vehicleId: 'v2', amount: 350 }
-	];
-	const OFFER: TermPremiumCheck = { stored: 700, recalculated: 600, offer: true };
-	const CASCADE_TWO =
-		"Saving a new premium replaces this term's 2 premium expenses. Receipts and photos attached to them are permanently deleted, and their descriptions and tags go back to the defaults.";
-	const CASCADE_ONE =
-		"Saving a new premium replaces this term's premium expense. Receipts and photos attached to it are permanently deleted, and its description and tags go back to the defaults.";
-	const acknowledgement = () =>
-		screen.getByRole('checkbox', {
-			name: 'Replace the premium expenses and delete their receipts'
-		});
-
-	function termWith(shares: StoredShares, overrides: Partial<InsuranceTerm> = {}) {
-		return makeTerm({
-			id: 't1',
-			startDate: dateOnlyToISO('2025-10-01'),
-			endDate: dateOnlyToISO('2026-04-01'),
-			totalCost: null,
-			monthlyCost: 100,
-			premiumSplit: { method: 'even', vehicleIds: shares.map(share => share.vehicleId) },
-			premiumShares: shares,
-			...overrides
-		});
-	}
-
-	function policyWith(term: InsuranceTerm) {
-		getPolicy.mockResolvedValue(
-			makePolicy({
-				terms: [term],
-				termVehicleCoverage: (term.premiumShares ?? []).map(share => ({
-					termId: 't1',
-					vehicleId: share.vehicleId
-				}))
-			})
-		);
-	}
-
-	beforeEach(() => {
-		policyWith(termWith(TWO_CARS));
-		checkTermPremium.mockResolvedValue(OFFER);
-	});
-
-	test('rechecks the freshly loaded term and pre-fills the calculated premium', async () => {
-		await mount({ termId: 't1', reviewPremium: true });
-		expect(checkTermPremium).toHaveBeenCalledTimes(1);
-		expect(checkTermPremium).toHaveBeenCalledWith('p1', termWith(TWO_CARS));
-		expect(field('total-cost')).toHaveValue(600);
-		expect(field('monthly-cost')).toHaveValue(100);
-		expect(screen.getByTestId('premium-review').textContent?.replace(/\s+/g, ' ')).toContain(
-			"Total cost is filled in with $600.00, the premium VROOM calculates from this term's dates and rate. The stored premium is $700.00."
-		);
-		expect(updateTerm).not.toHaveBeenCalled();
-	});
-
-	test('discloses the replaced expenses and their receipts and saves only once the owner confirms', async () => {
-		await mount({ termId: 't1', reviewPremium: true });
-		expect(screen.getByTestId('premium-replacement-cascade')).toHaveTextContent(CASCADE_TWO);
-		await clickSave(/Update term/);
-		expect(updateTerm).not.toHaveBeenCalled();
-		expect(
-			screen.getByText('Confirm that the premium expenses can be replaced, or cancel.')
-		).toBeInTheDocument();
-		await fireEvent.click(acknowledgement());
-		await clickSave(/Update term/);
-		expect(updateTerm).toHaveBeenCalledWith('p1', 't1', {
-			totalCost: 600,
-			splitConfig: { method: 'even', vehicleIds: ['v1', 'v2'] }
-		});
-	});
-
-	test('a one-car term discloses its single replaced expense too', async () => {
-		policyWith(termWith([{ vehicleId: 'v1', amount: 700 }]));
-		await mount({ termId: 't1', reviewPremium: true });
-		expect(screen.getByTestId('premium-replacement-cascade')).toHaveTextContent(CASCADE_ONE);
-		await clickSave(/Update term/);
-		expect(updateTerm).not.toHaveBeenCalled();
-		await fireEvent.click(acknowledgement());
-		await clickSave(/Update term/);
-		expect(updateTerm).toHaveBeenCalledWith(
-			'p1',
-			't1',
-			expect.objectContaining({ totalCost: 600 })
-		);
-	});
-
-	test('a term the recheck no longer offers keeps its saved premium, as from a stale review link', async () => {
-		policyWith(termWith(TWO_CARS, { totalCost: 660 }));
-		checkTermPremium.mockResolvedValue({ stored: 660, recalculated: 660, offer: false });
-		await mount({ termId: 't1', reviewPremium: true });
-		expect(field('total-cost')).toHaveValue(660);
-		expect(screen.getByTestId('premium-review-none')).toBeInTheDocument();
-		expect(screen.queryByTestId('premium-replacement-cascade')).toBeNull();
-		await clickSave(/Update term/);
-		expect(updateTerm).toHaveBeenCalledWith('p1', 't1', {});
-	});
-
-	test('a failed recheck pre-fills nothing and can be retried', async () => {
-		checkTermPremium.mockRejectedValueOnce(new ApiError('Service unavailable', 503));
-		await mount({ termId: 't1', reviewPremium: true });
-		expect(field('total-cost')).toHaveValue(null);
-		const failure = screen.getByTestId('premium-review-error');
-		expect(failure).toHaveTextContent("Couldn't check this term's premium");
-		await fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }));
-		await settle();
-		expect(screen.queryByTestId('premium-review-error')).toBeNull();
-		expect(field('total-cost')).toHaveValue(600);
-	});
-
-	test('an ordinary edit does not check the premium', async () => {
-		await mount({ termId: 't1' });
-		expect(checkTermPremium).not.toHaveBeenCalled();
-		expect(field('total-cost')).toHaveValue(null);
-		expect(screen.queryByTestId('premium-review')).toBeNull();
-	});
-});
