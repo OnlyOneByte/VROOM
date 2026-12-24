@@ -233,6 +233,40 @@ describe.skipIf(!ON_POSTGRES)('insurance writes take their locks in one global o
   }
 });
 
+const TERM_DELETE = POLICY_WRITES.find((write) => write.name === 'a term delete') as Write;
+
+function termLockOf(statements: readonly string[]): string {
+  const lock = statements.find((text) => text.includes('from "insurance_policies"')) ?? '';
+  const start = lock.indexOf('from "insurance_terms"');
+  expect(start).toBeGreaterThan(-1);
+  return lock.slice(start, lock.indexOf(' for update', start));
+}
+
+describe.skipIf(!ON_POSTGRES)('a term delete', () => {
+  for (const fast of [true, false]) {
+    const path = fast ? 'one statement' : 'transaction path';
+    test(
+      `locks only the term it deletes, not the terms that survive it (${path})`,
+      async () => {
+        const termLock = termLockOf(await traced(fast, TERM_DELETE.send));
+        expect(termLock).toContain('"insurance_terms"."policy_id" = $');
+        expect(termLock).toMatch(/"insurance_terms"."id" in \(\$\d+\) and/);
+      },
+      SETUP_TIMEOUT_MS
+    );
+  }
+  for (const write of POLICY_WRITES.filter((other) => other !== TERM_DELETE).slice(0, 2)) {
+    test(
+      `leaves ${write.name} locking every term on the policy`,
+      async () => {
+        const termLock = termLockOf(await traced(true, write.send));
+        expect(termLock).not.toContain('"insurance_terms"."id"');
+      },
+      SETUP_TIMEOUT_MS
+    );
+  }
+});
+
 const budgets: { routes: Record<string, { postgres: number }> } = await Bun.file(
   `${import.meta.dir}/../../../../query-budgets.json`
 ).json();

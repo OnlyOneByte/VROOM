@@ -29,6 +29,7 @@ export interface Plan {
   changes: PolicyChanges;
   activeCars: string[];
   unarchivedCoverOf?: string;
+  lockedTerms?: string[];
 }
 
 interface Fit {
@@ -389,7 +390,7 @@ export function planDeleteTerm(snapshot: FullPolicy, termId: string, now: Date):
     },
     policySet
   );
-  return { changes: draft.changes, activeCars: [] };
+  return { changes: draft.changes, activeCars: [], lockedTerms: [termId] };
 }
 
 export function planUpdatePolicy(

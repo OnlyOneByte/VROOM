@@ -1,4 +1,4 @@
-import { type Column, getTableColumns, is, SQL, sql, type Table } from 'drizzle-orm';
+import { type Column, getTableColumns, inArray, is, SQL, sql, type Table } from 'drizzle-orm';
 import { insertSelectFields, typed } from '../../db/dialect';
 import {
   type LockTarget,
@@ -471,10 +471,12 @@ export function policyLock(policyId: string): LockTarget {
   };
 }
 
-export function policyTermsLock(policyId: string): LockTarget {
+export function policyTermsLock(policyId: string, termIds?: readonly string[]): LockTarget {
+  const onPolicy = sql`${insuranceTerms.policyId} = ${policyId}`;
+  const only = termIds ? sql` and ${inArray(insuranceTerms.id, [...termIds])}` : sql``;
   return {
     strength: 'update',
-    rows: sql`select 1 from ${insuranceTerms} where ${insuranceTerms.policyId} = ${policyId}`,
+    rows: sql`select 1 from ${insuranceTerms} where ${onPolicy}${only}`,
   };
 }
 
@@ -488,11 +490,12 @@ export function preferencesLock(ownerId: string): LockTarget {
 export function policyWriteLocks(
   ownerId: string,
   policyId: string | undefined,
-  cars: readonly string[] = []
+  cars: readonly string[] = [],
+  terms?: readonly string[]
 ): LockTarget[] {
   const ownedCar = (car: string) => sql`${vehicleRow(car)} and ${vehicles.userId} = ${ownerId}`;
   const carLocks = lockTargets('share', [...new Set(cars)].sort().map(ownedCar));
-  const policyLocks = policyId ? [policyLock(policyId), policyTermsLock(policyId)] : [];
+  const policyLocks = policyId ? [policyLock(policyId), policyTermsLock(policyId, terms)] : [];
   return [preferencesLock(ownerId), ...carLocks, ...policyLocks];
 }
 
