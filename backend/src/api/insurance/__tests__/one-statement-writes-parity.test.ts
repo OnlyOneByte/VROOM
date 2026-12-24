@@ -5,13 +5,17 @@ import {
   attachPhoto,
   CARS,
   createPolicy,
+  editedTermStamps,
   fileClaim,
   type Harness,
+  NOW,
   normalized,
+  type Outcome,
   outcomeOf,
   type Send,
   STRANGER_CAR,
   type Step,
+  stampsOutOfOrder,
   ZONE,
 } from './parity-harness';
 
@@ -22,6 +26,7 @@ interface Scenario {
   setup?: Step;
   send: Send;
   status: number;
+  editsTerm?: number;
 }
 
 const term = (start: string, end: string, extra: Record<string, unknown> = {}) => ({
@@ -237,18 +242,21 @@ const UPDATE_TERM: Scenario[] = [
     setup: withReceipt,
     send: (h) => h.request('PUT', termPath(h, 1), { totalCost: 1500, timeZone: ZONE }),
     status: 200,
+    editsTerm: 1,
   },
   {
     name: 'contact details only, keeping the premium',
     setup: withReceipt,
     send: (h) => h.request('PUT', termPath(h, 1), { agentPhone: '555-0199' }),
     status: 200,
+    editsTerm: 1,
   },
   {
     name: 'a coverage change that removes, adds and reorders cars',
     setup: withReceipt,
     send: (h) => h.request('PUT', termPath(h, 1), { vehicleCoverage: { vehicleIds: [C, A] } }),
     status: 200,
+    editsTerm: 1,
   },
   {
     name: 'old coverages cleared and set',
@@ -256,6 +264,7 @@ const UPDATE_TERM: Scenario[] = [
     send: (h) =>
       h.request('PUT', termPath(h, 0), { deductibleAmount: null, coverageLimit: 75_000 }),
     status: 200,
+    editsTerm: 0,
   },
   {
     name: 'a confirmed old coverage left alone',
@@ -266,6 +275,7 @@ const UPDATE_TERM: Scenario[] = [
     },
     send: (h) => h.request('PUT', termPath(h, 0), { deductibleAmount: 900, policyNumber: null }),
     status: 200,
+    editsTerm: 0,
   },
   {
     name: 'monthly pricing and new dates',
@@ -280,6 +290,7 @@ const UPDATE_TERM: Scenario[] = [
         timeZone: ZONE,
       }),
     status: 200,
+    editsTerm: 1,
   },
   {
     name: 'a fixed split that no longer covers the cars',
@@ -418,6 +429,13 @@ const GROUPS: [string, Scenario[]][] = [
 
 const none: Step = async () => {};
 
+function expectOneStampAfterLocks(outcome: Outcome, termIndex: number) {
+  const termId = outcome.seeded.termIds[termIndex] as string;
+  const stamps = editedTermStamps(outcome, termId);
+  expect(new Set(Object.values(stamps)).size, JSON.stringify(stamps)).toBe(1);
+  expect(stamps.storedTerm).toBeGreaterThanOrEqual(Math.floor(NOW.getTime() / 1000));
+}
+
 for (const [group, scenarios] of GROUPS) {
   describe(`${group} in one statement matches the transaction path`, () => {
     for (const scenario of scenarios) {
@@ -432,12 +450,18 @@ for (const [group, scenarios] of GROUPS) {
           if (fast.devPolicy !== undefined) {
             expect((fast.body as { data: unknown }).data).toEqual(fast.devPolicy);
           }
-          expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
-            normalized({ ...slow, roundTrips: 0 }, slow.userId)
+          expect(normalized({ ...fast, roundTrips: 0 })).toBe(
+            normalized({ ...slow, roundTrips: 0 })
           );
-          expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
-            normalized({ ...dev, roundTrips: 0 }, dev.userId)
+          expect(normalized({ ...fast, roundTrips: 0 })).toBe(
+            normalized({ ...dev, roundTrips: 0 })
           );
+          for (const outcome of [fast, slow, dev]) {
+            expect(stampsOutOfOrder(outcome)).toBe(0);
+            if (scenario.editsTerm !== undefined) {
+              expectOneStampAfterLocks(outcome, scenario.editsTerm);
+            }
+          }
           if (ON_POSTGRES && scenario.status < 400) {
             expect(fast.roundTrips).toBeLessThanOrEqual(3);
             expect(slow.roundTrips).toBeGreaterThan(3);

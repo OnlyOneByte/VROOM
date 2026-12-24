@@ -23,12 +23,7 @@ import {
   stored,
   type TermState,
 } from './write-model';
-import {
-  noChanges,
-  type PolicyChanges,
-  secondsAfterLockWait,
-  type Values,
-} from './write-statement';
+import { noChanges, type PolicyChanges, type Values, WRITE_STAMP } from './write-statement';
 
 export interface Plan {
   changes: PolicyChanges;
@@ -261,7 +256,7 @@ const TERM_FIELDS = [
   'paymentAmount',
 ] as const;
 
-function termSetFields(updates: UpdateTermInput, now: Date): Values {
+function termSetFields(updates: UpdateTermInput, now: SQL): Values {
   const set: Values = { updatedAt: now };
   for (const field of TERM_FIELDS) {
     if (updates[field] !== undefined) set[field] = updates[field];
@@ -341,7 +336,8 @@ export function planUpdateTerm(snapshot: FullPolicy, input: TermEditInput): Plan
   const before = termBefore(snapshot, current, input);
   if (!updatedTermFits(state, current, input, before)) return null;
   const draft = emptyDraft(noChanges());
-  const set = termSetFields(input.updates, input.now);
+  draft.changes.stampAfter = { policyId: snapshot.id, termId: current.term.id };
+  const set = termSetFields(input.updates, WRITE_STAMP);
   draft.changes.termUpdates.push({ key: { id: current.term.id }, set });
   draft.updatedTerms.set(current.term.id, set);
   const coverage = input.updates.vehicleCoverage?.vehicleIds;
@@ -350,7 +346,7 @@ export function planUpdateTerm(snapshot: FullPolicy, input: TermEditInput): Plan
     ...placed,
     term: stored(insuranceTerms, { ...current.term, ...set }) as InsuranceTerm,
   };
-  const policySet = bumpedPolicy(draft, snapshot, secondsAfterLockWait(input.now));
+  const policySet = bumpedPolicy(draft, snapshot, WRITE_STAMP);
   const params = {
     ...expenseParams(snapshot, updated.term, updated.cars, input.userId, input.timeZone),
     splitConfig: before.splitConfig,
@@ -382,7 +378,8 @@ export function planDeleteTerm(snapshot: FullPolicy, termId: string, now: Date):
   const draft = emptyDraft(noChanges());
   draft.changes.termDeletes.push(termId);
   draft.changes.expenseTerms.push(termId);
-  const policySet = bumpedPolicy(draft, snapshot, secondsAfterLockWait(now));
+  draft.changes.stampAfter = { policyId: snapshot.id };
+  const policySet = bumpedPolicy(draft, snapshot, WRITE_STAMP);
   applySync(
     draft,
     {

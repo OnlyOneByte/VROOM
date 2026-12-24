@@ -184,8 +184,8 @@ describe('a change between the check and the one-statement write', () => {
           undefined,
           race.atScale
         );
-        expect(normalized({ ...raced, roundTrips: 0 }, raced.userId)).toBe(
-          normalized({ ...slow, roundTrips: 0 }, slow.userId)
+        expect(normalized({ ...raced, roundTrips: 0 })).toBe(
+          normalized({ ...slow, roundTrips: 0 })
         );
         if (ON_POSTGRES) expect(raced.roundTrips).toBeGreaterThan(3);
       },
@@ -213,9 +213,7 @@ describe('a currency change to another scale after a term edit is priced', () =>
       expect(fast.tables.premiums).toHaveLength(2);
       expect(fast.tables.photos).toHaveLength(1);
       expect(fast.deletedFiles).toEqual([]);
-      expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
-        normalized({ ...slow, roundTrips: 0 }, slow.userId)
-      );
+      expect(normalized({ ...fast, roundTrips: 0 })).toBe(normalized({ ...slow, roundTrips: 0 }));
     },
     SETUP_TIMEOUT_MS
   );
@@ -256,9 +254,7 @@ describe('a one-statement write that fails', () => {
       const fast = await outcomeOf(failing, renewal, true, undefined, workingPremiumInserts);
       const slow = await outcomeOf(failing, renewal, false, undefined, workingPremiumInserts);
       expect(fast.status).toBe(500);
-      expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
-        normalized({ ...slow, roundTrips: 0 }, slow.userId)
-      );
+      expect(normalized({ ...fast, roundTrips: 0 })).toBe(normalized({ ...slow, roundTrips: 0 }));
       expect(fast.tables.terms).toHaveLength(1);
     },
     SETUP_TIMEOUT_MS
@@ -312,9 +308,7 @@ describe('a premium replacement on the one-statement path', () => {
       expect(fast.tables.premiums).toHaveLength(2);
       expect(fast.tables.photos).toHaveLength(1);
       expect(fast.deletedFiles).toEqual([]);
-      expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
-        normalized({ ...slow, roundTrips: 0 }, slow.userId)
-      );
+      expect(normalized({ ...fast, roundTrips: 0 })).toBe(normalized({ ...slow, roundTrips: 0 }));
     },
     SETUP_TIMEOUT_MS
   );
@@ -331,9 +325,7 @@ describe('a premium replacement on the one-statement path', () => {
       expect(fast.status).toBe(200);
       expect(fast.tables.photos).toEqual([]);
       expect(fast.deletedFiles).toEqual(['files/photo-1.jpg']);
-      expect(normalized(fast, fast.userId)).toBe(
-        normalized({ ...slow, roundTrips: fast.roundTrips }, slow.userId)
-      );
+      expect(normalized(fast)).toBe(normalized({ ...slow, roundTrips: fast.roundTrips }));
       if (ON_POSTGRES) expect(fast.roundTrips).toBeLessThanOrEqual(3);
     },
     SETUP_TIMEOUT_MS
@@ -354,9 +346,7 @@ describe('a policy delete whose premium delete fails', () => {
       const slow = await outcomeOf(failing, send, false, undefined, workingPremiumDeletes);
       expect(fast.status).toBe(500);
       expect(fast.tables.premiums).toHaveLength(2);
-      expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
-        normalized({ ...slow, roundTrips: 0 }, slow.userId)
-      );
+      expect(normalized({ ...fast, roundTrips: 0 })).toBe(normalized({ ...slow, roundTrips: 0 }));
     },
     SETUP_TIMEOUT_MS
   );

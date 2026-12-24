@@ -2,14 +2,7 @@ import { and, type Column, eq, type SQL, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { appContext } from '../../app-context';
 import { aliasedColumns, decodeAliased, rawAll } from '../../db/dialect';
-import {
-  type LockTarget,
-  lockTargets,
-  ownerCurrency,
-  ownsCar,
-  vehicleRow,
-  writeUnderLocks,
-} from '../../db/row-locks';
+import { ownerCurrency, ownsCar, writeUnderLocks } from '../../db/row-locks';
 import { type InsuranceClaim, insuranceClaims, photos, users, vehicles } from '../../db/schema';
 import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { DEFAULT_CURRENCY } from '../settings/repository';
@@ -24,7 +17,7 @@ import {
   decodeWrite,
   ownPolicy,
   photosDeleteStatement,
-  policyLock,
+  policyWriteLocks,
   type WriteGuard,
   writeStatement,
 } from './write-statement';
@@ -38,11 +31,6 @@ const POSTGRES_BIND_LIMIT = 65_535;
 
 function fitsOneStatement(statement: SQL): boolean {
   return new PgDialect().sqlToQuery(statement).params.length <= POSTGRES_BIND_LIMIT;
-}
-
-function writeLocks(plan: Plan, policyId: string | undefined): LockTarget[] {
-  const cars = lockTargets('share', [...new Set(plan.activeCars)].sort().map(vehicleRow));
-  return policyId ? [...cars, policyLock(policyId)] : cars;
 }
 
 export function planned<T>(plan: () => T | null): T | null {
@@ -67,7 +55,7 @@ export async function applyPlan(
   const rows = await unlessRolledBack('policy write', () =>
     writeUnderLocks<Record<string, unknown>>(
       appContext().asyncDb,
-      writeLocks(plan, guard.policyId),
+      policyWriteLocks(guard.policyId, plan.activeCars),
       statement
     )
   );

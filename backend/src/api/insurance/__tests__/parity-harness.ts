@@ -1,4 +1,5 @@
-import { expect, type Mock, setSystemTime, spyOn } from 'bun:test';
+import { expect, type Mock, mock, setSystemTime, spyOn } from 'bun:test';
+import * as cuid2 from '@paralleldrive/cuid2';
 import { repos } from '../../../app-context';
 import {
   createTestApp,
@@ -18,12 +19,36 @@ import { devApp } from './reference/dev-app';
 import { readPolicies as devReadPolicies } from './reference/dev-read';
 
 export const NOW = new Date('2025-06-15T12:00:00.000Z');
+export const LATER = new Date('2025-06-16T09:30:00.000Z');
+export const PROCESS_ZONE = 'UTC';
+export const OWNER = 'parity-owner';
 export const CARS = ['car-a', 'car-b', 'car-c'];
 export const ARCHIVED_CAR = 'car-archived';
 export const STRANGER_CAR = 'car-stranger';
 export const ZONE = 'America/New_York';
 
 export type Mode = 'fast' | 'transaction' | 'dev';
+
+const realCuid2 = { ...cuid2 };
+const fixedIds = { on: false, issued: 0 };
+
+function nextFixedId(): string {
+  fixedIds.issued += 1;
+  return `fixed${String(fixedIds.issued).padStart(19, '0')}`;
+}
+
+mock.module('@paralleldrive/cuid2', () => ({
+  ...realCuid2,
+  createId: () => (fixedIds.on ? nextFixedId() : realCuid2.createId()),
+}));
+
+function fixedIdsIssuedAfter(issued: number): string[] {
+  const ids: string[] = [];
+  for (let n = issued + 1; n <= fixedIds.issued; n++) {
+    ids.push(`fixed${String(n).padStart(19, '0')}`);
+  }
+  return ids;
+}
 
 export interface Harness {
   ctx: TestApp;
@@ -42,6 +67,8 @@ export interface Outcome {
   deletedFiles: string[];
   roundTrips: number;
   devPolicy?: unknown;
+  seeded: { policyId: string; termIds: string[]; claimIds: string[] };
+  createdIds: string[];
 }
 
 export type Step = (h: Harness) => Promise<void>;
@@ -68,7 +95,7 @@ async function tables(ctx: TestApp): Promise<Record<string, unknown[]>> {
 
 export async function newHarness(mode: Mode = 'fast'): Promise<Harness> {
   setSystemTime(NOW);
-  const ctx = await createTestApp();
+  const ctx = await createTestApp({ id: OWNER, email: 'owner@parity.test' });
   for (const car of CARS) await seedCar(ctx, car);
   await seedCar(ctx, ARCHIVED_CAR);
   await ctx.sql.run('UPDATE vehicles SET archived_at = ? WHERE id = ?', [
@@ -149,24 +176,107 @@ export async function attachPhoto(h: Harness, entityType: string, entityId: stri
   );
 }
 
-const GENERATED_ID = /\b[a-z][a-z0-9]{23}\b/g;
+const STAMP_KEYS = new Set(['createdAt', 'updatedAt', 'created_at', 'updated_at']);
+const FIXED_ID = /\bfixed\d{19}\b/g;
 
-export function normalized(outcome: Outcome, userId: string): string {
-  const text = JSON.stringify(outcome).replaceAll(userId, 'OWNER');
-  const tokens = new Map<string, string>();
-  return text.replace(GENERATED_ID, (id) => {
-    if (!tokens.has(id)) tokens.set(id, `id#${tokens.size + 1}`);
-    return tokens.get(id) as string;
+function stampsPresent(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stampsPresent);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, field]) => [
+      key,
+      STAMP_KEYS.has(key) && field != null ? '<at>' : stampsPresent(field),
+    ])
+  );
+}
+
+export function normalized(outcome: Outcome): string {
+  const { createdIds, ...compared } = outcome;
+  const created = new Set(createdIds);
+  const labels = new Map<string, string>();
+  return JSON.stringify(stampsPresent(compared)).replace(FIXED_ID, (id) => {
+    if (!created.has(id)) return id;
+    if (!labels.has(id)) labels.set(id, `created#${labels.size + 1}`);
+    return labels.get(id) as string;
   });
 }
 
-export async function outcomeOf(
+function seconds(at: unknown): number {
+  return typeof at === 'string' && Number.isNaN(Number(at)) ? Date.parse(at) / 1000 : Number(at);
+}
+
+function stampedObjects(value: unknown): { created: number; updated: number }[] {
+  if (Array.isArray(value)) return value.flatMap(stampedObjects);
+  if (value === null || typeof value !== 'object') return [];
+  const record = value as Record<string, unknown>;
+  const created = record.createdAt ?? record.created_at;
+  const updated = record.updatedAt ?? record.updated_at;
+  const own =
+    created != null && updated != null
+      ? [{ created: seconds(created), updated: seconds(updated) }]
+      : [];
+  return [...own, ...Object.values(record).flatMap(stampedObjects)];
+}
+
+export function stampsOutOfOrder(outcome: Outcome): number {
+  return stampedObjects([outcome.body, outcome.tables]).filter(
+    ({ created, updated }) => !(updated >= created)
+  ).length;
+}
+
+interface StampedPolicy {
+  id: string;
+  updatedAt: string;
+  terms: { id: string; updatedAt: string }[];
+}
+
+export function editedTermStamps(outcome: Outcome, termId: string) {
+  const policy = (outcome.body as { data: StampedPolicy }).data;
+  const term = policy.terms.find((t) => t.id === termId);
+  const row = (table: string, id: string) =>
+    (outcome.tables[table] as { id: string; updated_at: unknown }[]).find((r) => r.id === id);
+  return {
+    returnedPolicy: seconds(policy.updatedAt),
+    returnedTerm: seconds(term?.updatedAt),
+    storedPolicy: seconds(row('policies', policy.id)?.updated_at),
+    storedTerm: seconds(row('terms', termId)?.updated_at),
+  };
+}
+
+async function withFixedIdsAndZone<T>(run: () => Promise<T>): Promise<T> {
+  const processZone = process.env.TZ;
+  fixedIds.on = true;
+  fixedIds.issued = 0;
+  process.env.TZ = PROCESS_ZONE;
+  try {
+    return await run();
+  } finally {
+    fixedIds.on = false;
+    if (processZone === undefined) delete process.env.TZ;
+    else process.env.TZ = processZone;
+  }
+}
+
+export function outcomeOf(
   setup: Step,
   send: Send,
   modeOrFast: boolean | Mode,
   race?: Step,
   cleanup?: Step,
   raceAtScale = false
+): Promise<Outcome & { userId: string }> {
+  return withFixedIdsAndZone(() =>
+    pinnedOutcomeOf(setup, send, modeOrFast, race, cleanup, raceAtScale)
+  );
+}
+
+async function pinnedOutcomeOf(
+  setup: Step,
+  send: Send,
+  modeOrFast: boolean | Mode,
+  race: Step | undefined,
+  cleanup: Step | undefined,
+  raceAtScale: boolean
 ): Promise<Outcome & { userId: string }> {
   photoSerial = 0;
   const mode: Mode =
@@ -180,6 +290,13 @@ export async function outcomeOf(
     } finally {
       slowSetup.mockRestore();
     }
+    setSystemTime(LATER);
+    const seeded = {
+      policyId: h.policyId,
+      termIds: [...h.termIds],
+      claimIds: [...h.claimIds],
+    };
+    const issuedBeforeSend = fixedIds.issued;
     const forced = fast ? null : spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
     const storage = spyOn(photoService, 'deleteStoredPhotoObjects').mockResolvedValue();
     const transactionPath = !fast || !insuranceOneStatement.applies();
@@ -205,6 +322,8 @@ export async function outcomeOf(
         tables: await tables(h.ctx),
         deletedFiles: files,
         roundTrips: trace.roundTrips,
+        seeded,
+        createdIds: fixedIdsIssuedAfter(issuedBeforeSend),
         userId: h.ctx.user.id,
       };
     } finally {

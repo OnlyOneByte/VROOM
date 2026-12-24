@@ -59,12 +59,20 @@ import { confirmFromBefore, syncStructuredInsurance } from './structured-sync';
 import { newTermSplit, type TermEditUpdates, termEditPricing } from './term-pricing';
 import type { TermSplit } from './term-split';
 import { updatePolicySchema } from './validation';
-import { policyLock, policyTermsLock } from './write-statement';
+import { policyWriteLocks } from './write-statement';
 
 const routes = new Hono();
 
 const ownScale = (c: Context) => repos().preferences.moneyScale(c.get('user').id);
 const pricingScale = (c: Context) => moneyScaleAtCheck(c, c.get('user').id);
+
+function lockPolicyForWrite(policyId: string, cars: readonly string[] = []): Promise<void> {
+  return lockAll(appContext().asyncDb, policyWriteLocks(policyId, cars));
+}
+
+async function carsOnTerm(c: Context, policyId: string, termId: string): Promise<string[]> {
+  return vehicleIdsForTerm((await policyAtCheck(c, policyId)).termVehicleCoverage, termId);
+}
 
 async function ownPolicyResponse(policyId: string, scale: number) {
   const { policies } = await readPolicies({ policyId });
@@ -294,7 +302,7 @@ routes.delete('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOw
   await deleteWithPhotos(
     user.id,
     async () => {
-      await lockAll(appContext().asyncDb, [policyLock(id), policyTermsLock(id)]);
+      await lockPolicyForWrite(id);
       termIds = ((await repos().insurancePolicies.findById(id))?.terms ?? []).map((t) => t.id);
       return [
         { entityType: 'insurance_policy', entityIds: [id] },
@@ -342,6 +350,7 @@ routes.post(
     const { term: termData, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
     const splitConfig = newTermSplit(termData, split, scale, timeZone);
     const policy = await insuranceWrite(user.id, scale, async () => {
+      await lockPolicyForWrite(id, termData.vehicleCoverage.vehicleIds);
       const added = await repos().insurancePolicies.addTerm(id, termData, user.id, timeZone);
       await createTermExpenses({
         termId: added.newTermId,
@@ -384,7 +393,12 @@ routes.put(
     const scale = await pricingScale(c);
     const { timeZone, ...body } = c.req.valid('json');
     const { term: updates, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
+    const coveredCars = await carsOnTerm(c, id, termId);
     const policy = await insuranceWrite(user.id, scale, async (removedPhotos) => {
+      await lockPolicyForWrite(id, [
+        ...coveredCars,
+        ...(updates.vehicleCoverage?.vehicleIds ?? []),
+      ]);
       const { previous, splitConfig, premium } = await termBeforeUpdate(
         { policyId: id, termId, userId: user.id, scale, timeZone },
         updates,
@@ -430,6 +444,7 @@ routes.delete(
 
     // Premium expenses link to terms by text, not FK, so they must be deleted explicitly.
     const policy = await insuranceWrite(user.id, undefined, async (removedPhotos) => {
+      await lockPolicyForWrite(id);
       const remaining = await repos().insurancePolicies.deleteTerm(id, termId, user.id);
       if (!remaining) throw new NotFoundError('Term');
       await removeTermExpenses(termId, user.id, removedPhotos);

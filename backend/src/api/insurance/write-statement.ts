@@ -1,6 +1,12 @@
 import { type Column, getTableColumns, is, SQL, sql, type Table } from 'drizzle-orm';
 import { insertSelectFields, typed } from '../../db/dialect';
-import { type LockTarget, ownerCurrency, ownsCars } from '../../db/row-locks';
+import {
+  type LockTarget,
+  lockTargets,
+  ownerCurrency,
+  ownsCars,
+  vehicleRow,
+} from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -32,9 +38,23 @@ import {
 
 export type Values = Record<string, unknown>;
 
-export function secondsAfterLockWait(sampled: Date): SQL {
-  const waited = sql`extract(epoch from (clock_timestamp() - transaction_timestamp())) * 1000`;
-  return sql`cast(floor((cast(${sampled.getTime()} as numeric) + ${waited}) / 1000) as bigint)`;
+export const WRITE_STAMP = sql`(select at from stamp)`;
+
+export interface StampAfter {
+  policyId: string;
+  termId?: string;
+}
+
+function stampStatement({ policyId, termId }: StampAfter): SQL {
+  const previous = [
+    sql`(select ${insurancePolicies.updatedAt} from ${insurancePolicies} where ${insurancePolicies.id} = ${policyId})`,
+  ];
+  if (termId) {
+    previous.push(
+      sql`(select ${insuranceTerms.updatedAt} from ${insuranceTerms} where ${insuranceTerms.id} = ${termId})`
+    );
+  }
+  return sql`select greatest(cast(floor(extract(epoch from clock_timestamp())) as bigint), ${sql.join(previous, sql`, `)}) as at`;
 }
 
 export interface KeyedSet {
@@ -65,6 +85,7 @@ export interface PolicyChanges {
   covDeletes: string[];
   expenseTerms: string[];
   expenseInserts: NewExpense[];
+  stampAfter?: StampAfter;
 }
 
 export function noChanges(): PolicyChanges {
@@ -388,6 +409,7 @@ export function allApplied(checks: readonly [string, number][], guarded = sql`gu
 export function writeStatement(changes: PolicyChanges, guard: WriteGuard): SQL {
   const ctes: Cte[] = [
     ['guard', guardStatement(guard)],
+    ...(changes.stampAfter ? [['stamp', stampStatement(changes.stampAfter)] as Cte] : []),
     ...policyCtes(changes),
     ...termCtes(changes),
     ...termVehicleCtes(changes),
@@ -448,6 +470,11 @@ export function policyTermsLock(policyId: string): LockTarget {
     strength: 'update',
     rows: sql`select 1 from ${insuranceTerms} where ${insuranceTerms.policyId} = ${policyId}`,
   };
+}
+
+export function policyWriteLocks(policyId: string | undefined, cars: readonly string[] = []) {
+  const carLocks = lockTargets('share', [...new Set(cars)].sort().map(vehicleRow));
+  return policyId ? [...carLocks, policyLock(policyId), policyTermsLock(policyId)] : carLocks;
 }
 
 export function policyDeleteStatement(policyId: string, userId: string): SQL {
