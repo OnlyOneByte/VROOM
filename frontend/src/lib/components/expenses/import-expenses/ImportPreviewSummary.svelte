@@ -13,6 +13,7 @@
 		status: string;
 		needsTargetVehicle: boolean;
 		needsManualMapping: boolean;
+		needsChoices?: boolean;
 		hasCsv: boolean;
 		vehicleColumn?: string;
 	}
@@ -25,6 +26,7 @@
 		status,
 		needsTargetVehicle,
 		needsManualMapping,
+		needsChoices = false,
 		hasCsv,
 		vehicleColumn
 	}: Props = $props();
@@ -59,6 +61,12 @@
 		{#if preview.currencyWarning}
 			<Alert variant="warning" role="status" class="mt-3" data-testid="import-currency-warning">
 				<AlertDescription>{preview.currencyWarning}</AlertDescription>
+			</Alert>
+		{/if}
+
+		{#if preview.reimportWarning}
+			<Alert variant="warning" role="status" class="mt-3" data-testid="import-reimport-warning">
+				<AlertDescription>{preview.reimportWarning}</AlertDescription>
 			</Alert>
 		{/if}
 
@@ -110,7 +118,7 @@
 		<FileText class="h-4 w-4" />
 		Map Date, Amount, and a vehicle above to preview the import.
 	</p>
-{:else if hasCsv}
+{:else if hasCsv && !needsChoices}
 	<p class="flex items-center gap-2 text-sm text-muted-foreground">
 		<FileText class="h-4 w-4" />
 		Click outside the box to preview.

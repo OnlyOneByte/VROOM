@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { createPostgresAppContext, installAppContext } from '../../../app-context';
@@ -15,14 +15,20 @@ import { lockVehicles } from '../../../db/row-locks';
 import {
   type OdometerEntry,
   odometerEntries,
+  photoRefs,
+  photos,
   type Trip,
   trips,
+  userProviders,
   users,
   vehicleDrivers,
   vehicles,
 } from '../../../db/schema';
 import { ValidationError } from '../../../errors';
-import { saveTripEdit } from '../../trips/service';
+import * as photoService from '../../photos/photo-service';
+import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import { createTrip, deleteTrip, saveTripEdit } from '../../trips/service';
 import { OdometerRepository, readingCheck, STALE_ENTRY } from '../repository';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
@@ -30,6 +36,24 @@ const BLOCKED_WITHIN_MS = 10_000;
 const TEST_TIMEOUT_MS = 30_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const DASH_UPLOAD = {
+  fileName: 'dash.jpg',
+  buffer: Buffer.from('dash'),
+  mimeType: 'image/jpeg',
+  entityType: 'odometer_entry',
+  entityId: 'late-photo',
+  pathHint: 'photos',
+  rawPath: 'photos',
+};
+
+function failingTwiceThenReal() {
+  const real = photoService.tryDeleteStoredPhotoObjects;
+  return spyOn(photoService, 'tryDeleteStoredPhotoObjects')
+    .mockImplementationOnce(() => Promise.reject(new Error('database is locked')))
+    .mockImplementationOnce(() => Promise.reject(new Error('database is locked')))
+    .mockImplementation(real);
+}
 
 function databaseUrl(base: string, name: string): string {
   const url = new URL(base);
@@ -280,6 +304,119 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           .from(odometerEntries)
           .where(eq(odometerEntries.id, 'reading-d'));
         expect(stored).toEqual({ driverId: 'backfilled-driver', note: null });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a backup ref that turns active while the trip delete removes the photo row stays recoverable',
+      async () => {
+        const vehicleId = await car('late-ref-car');
+        const created = await createTrip(
+          userId,
+          {
+            vehicleId,
+            startOdometer: 500,
+            endOdometer: 620,
+            purpose: 'business',
+            tripDate: new Date('2025-04-01T12:00:00.000Z'),
+          },
+          null,
+          first
+        );
+        const [entry] = await first
+          .select({ id: odometerEntries.id })
+          .from(odometerEntries)
+          .where(eq(odometerEntries.vehicleId, vehicleId));
+        await first.insert(userProviders).values(
+          ['late-primary', 'late-backup'].map((id) => ({
+            id,
+            userId,
+            domain: 'storage',
+            providerType: 's3',
+            displayName: id,
+            credentials: 'unused',
+            status: 'active',
+          }))
+        );
+        await first.insert(photos).values({
+          id: 'late-photo',
+          userId,
+          entityType: 'odometer_entry',
+          entityId: entry?.id ?? '',
+          fileName: 'dash.jpg',
+          mimeType: 'image/jpeg',
+          fileSize: 1,
+        });
+        const primary = new FakeStorageProvider();
+        const backup = new FakeStorageProvider();
+        const stored = await primary.upload(DASH_UPLOAD);
+        await first.insert(photoRefs).values([
+          {
+            id: 'late-primary-ref',
+            photoId: 'late-photo',
+            providerId: 'late-primary',
+            storageRef: stored.externalId,
+            status: 'active',
+          },
+          {
+            id: 'late-backup-ref',
+            photoId: 'late-photo',
+            providerId: 'late-backup',
+            storageRef: '',
+            status: 'pending',
+          },
+        ]);
+        const registry = getStorageProviderRegistry();
+        registry.createProviderInstance = async (row) =>
+          row.id === 'late-backup' ? backup : primary;
+        const cleanup = failingTwiceThenReal();
+        const original = OdometerRepository.prototype.deleteEntryPhotos;
+        const racedDelete = spyOn(
+          OdometerRepository.prototype,
+          'deleteEntryPhotos'
+        ).mockImplementationOnce(async function (this: OdometerRepository, ...args) {
+          const uploaded = await backup.upload(DASH_UPLOAD);
+          const held = holdWhile((tx) =>
+            tx
+              .update(photoRefs)
+              .set({ status: 'active', storageRef: uploaded.externalId })
+              .where(eq(photoRefs.id, 'late-backup-ref'))
+          );
+          const outcome = await raceHeldWrite(held, () => original.apply(this, args));
+          if (outcome instanceof Error) throw outcome;
+          return outcome as string[];
+        });
+        try {
+          await deleteTrip(userId, created, { keepOdometer: false, timeZone: 'UTC' }, first);
+          expect(racedDelete).toHaveBeenCalled();
+          expect(cleanup).toHaveBeenCalledTimes(3);
+        } finally {
+          racedDelete.mockRestore();
+          cleanup.mockRestore();
+        }
+        try {
+          expect(
+            await first
+              .select({ id: odometerEntries.id })
+              .from(odometerEntries)
+              .where(eq(odometerEntries.vehicleId, vehicleId))
+          ).toEqual([]);
+          expect(
+            await first.select({ id: photoRefs.id, status: photoRefs.status }).from(photoRefs)
+          ).toEqual([{ id: 'late-backup-ref', status: 'active' }]);
+          expect(await primary.list('')).toEqual([]);
+          expect(await backup.list('')).toHaveLength(1);
+          expect(await photoService.countOrphanedPhotos(userId)).toBe(1);
+
+          expect(await photoService.removeOrphanedPhotos(userId)).toEqual({
+            removed: 1,
+            failed: 0,
+          });
+          expect([await first.select().from(photos), await backup.list('')]).toEqual([[], []]);
+        } finally {
+          Reflect.deleteProperty(registry, 'createProviderInstance');
+        }
       },
       TEST_TIMEOUT_MS
     );

@@ -9,6 +9,8 @@ import {
   tripCheckins,
   trips,
   userProviders,
+  vehicleDrivers,
+  vehicles,
 } from '../../../db/schema';
 import * as grants from '../../../permissions/grants';
 import * as routeGuard from '../../../permissions/route-guard';
@@ -182,7 +184,7 @@ interface EditStep {
   method: 'PUT' | 'DELETE';
   area: 'odometer' | 'trips';
   target: string;
-  body?: Record<string, unknown>;
+  body?: Record<string, unknown> | ((ids: Ids) => Record<string, unknown>);
   query?: Record<string, string>;
   version?: 'current' | 'stale';
 }
@@ -190,6 +192,26 @@ interface EditStep {
 const NY = 'America/New_York';
 const STALE = '2020-01-01T00:00:00.000Z';
 const day = (date: string) => `${date}T12:00:00.000Z`;
+
+const readingForm = (odometer: number, date: string, driverId: string | undefined) => ({
+  odometer,
+  recordedAt: day(date),
+  note: 'form save',
+  driverId,
+  timeZone: NY,
+});
+
+const tripForm = (start: number, end: number, date: string, driverId: string | undefined) => ({
+  startOdometer: start,
+  endOdometer: end,
+  purpose: 'business',
+  tripDate: day(date),
+  startLocation: null,
+  endLocation: null,
+  note: null,
+  driverId,
+  timeZone: NY,
+});
 
 const editSteps: EditStep[] = [
   { method: 'PUT', area: 'odometer', target: 'A', body: {} },
@@ -203,6 +225,20 @@ const editSteps: EditStep[] = [
   { method: 'PUT', area: 'odometer', target: 'E', body: { recordedAt: day('2025-01-06') } },
   { method: 'PUT', area: 'odometer', target: 'A', body: { note: 'stale' }, version: 'stale' },
   { method: 'PUT', area: 'odometer', target: 'A', body: { note: 'fresh' }, version: 'current' },
+  {
+    method: 'PUT',
+    area: 'odometer',
+    target: 'A',
+    body: (ids) => readingForm(5_060, '2025-01-11', ids.relief),
+    version: 'current',
+  },
+  {
+    method: 'PUT',
+    area: 'odometer',
+    target: 'C',
+    body: (ids) => readingForm(4_050, '2025-01-06', ids.driver),
+    version: 'current',
+  },
   { method: 'PUT', area: 'odometer', target: 'missing', body: { note: 'nobody' } },
   { method: 'DELETE', area: 'odometer', target: 'B', version: 'stale' },
   { method: 'DELETE', area: 'odometer', target: 'B', version: 'current' },
@@ -215,6 +251,19 @@ const editSteps: EditStep[] = [
   { method: 'PUT', area: 'trips', target: 'T2', body: { startOdometer: 5_300 } },
   { method: 'PUT', area: 'trips', target: 'T2', body: { endOdometer: 5_400, timeZone: NY } },
   { method: 'PUT', area: 'trips', target: 'T2', body: { tripDate: day('2025-01-16') } },
+  { method: 'PUT', area: 'trips', target: 'T2', body: (ids) => ({ driverId: ids.driver }) },
+  {
+    method: 'PUT',
+    area: 'trips',
+    target: 'T2',
+    body: (ids) => tripForm(5_300, 5_420, '2025-01-17', ids.relief),
+  },
+  {
+    method: 'PUT',
+    area: 'trips',
+    target: 'T2',
+    body: (ids) => tripForm(5_300, 5_450, '2025-01-17', ids.driver),
+  },
   { method: 'PUT', area: 'trips', target: 'missing', body: { note: 'nobody' } },
   { method: 'DELETE', area: 'trips', target: 'T1', query: { timeZone: NY } },
   { method: 'DELETE', area: 'trips', target: 'T3', query: { keepOdometer: 'false', timeZone: NY } },
@@ -293,6 +342,8 @@ async function seedEdits(car: string): Promise<Ids> {
     fileSize: 1_234,
   });
   await seedLinkedPhotos(car, ids);
+  ids.G = await created(ctx.authed, odometer, reading(5_450, '2025-01-17'));
+  await seedDrivers(car, ids);
   ids.checkin = `${car}-checkin`;
   await db.insert(tripCheckins).values({
     id: ids.checkin,
@@ -306,6 +357,17 @@ async function seedEdits(car: string): Promise<Ids> {
     kind: 'manual',
   });
   return ids;
+}
+
+async function seedDrivers(car: string, ids: Ids): Promise<void> {
+  const db = appContext().asyncDb;
+  await db.update(vehicles).set({ carShareEnabled: true }).where(eq(vehicles.id, car));
+  ids.driver = `${car}-guest-driver`;
+  ids.relief = `${car}-relief-driver`;
+  await db.insert(vehicleDrivers).values([
+    { id: ids.driver, vehicleId: car, name: 'Guest', createdBy: ctx.user.id },
+    { id: ids.relief, vehicleId: car, name: 'Relief', createdBy: ctx.user.id },
+  ]);
 }
 
 const linkedStorage = new FakeStorageProvider();
@@ -380,7 +442,8 @@ async function sendEdit(request: RequestFn, step: EditStep, ids: Ids) {
   const query =
     step.method === 'DELETE' ? new URLSearchParams({ ...step.query, ...expected }).toString() : '';
   const path = `/api/v1/${step.area}/${id}${query ? `?${query}` : ''}`;
-  const res = await request(step.method, path, step.body && { ...step.body, ...expected });
+  const body = typeof step.body === 'function' ? step.body(ids) : step.body;
+  const res = await request(step.method, path, body && { ...body, ...expected });
   return { status: res.status, body: await res.json() };
 }
 
@@ -400,21 +463,9 @@ async function editedState(car: string, ids: Ids) {
   for (const entry of entries) {
     if (!known.has(entry.id)) ids[`new${Object.keys(ids).length}`] = entry.id;
   }
-  const photoRows = await db
-    .select({ id: photos.id, entityId: photos.entityId, userId: photos.userId })
-    .from(photos)
-    .orderBy(asc(photos.id));
+  const photoRows = await db.select().from(photos).orderBy(asc(photos.id));
   const ownPhotos = photoRows.filter((row) => row.id.startsWith(car));
-  const refRows = await db
-    .select({
-      id: photoRefs.id,
-      photoId: photoRefs.photoId,
-      providerId: photoRefs.providerId,
-      storageRef: photoRefs.storageRef,
-      status: photoRefs.status,
-    })
-    .from(photoRefs)
-    .orderBy(asc(photoRefs.id));
+  const refRows = await db.select().from(photoRefs).orderBy(asc(photoRefs.id));
   const stored = (await linkedStorage.list(car)).map((file) => file.key).sort();
   const checkins = await db
     .select({ id: tripCheckins.id, tripId: tripCheckins.tripId })

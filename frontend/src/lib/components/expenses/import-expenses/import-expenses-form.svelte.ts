@@ -8,6 +8,7 @@ import type {
 } from '#lib/types/index.ts';
 import type {
 	DetectedImportFormat,
+	ImportChoiceField,
 	ImportFormatChoices,
 	ImportFormatList
 } from '#lib/types/import-mapping.ts';
@@ -20,6 +21,12 @@ import { detectionOutcome } from './import-detection';
 import { buildImportMapping, type ManualColumns } from './import-mapping';
 
 const IMPORT_MAX_BYTES = 5_000_000;
+
+const CHOICE_NAMES: Record<ImportChoiceField, string> = {
+	dateFormat: 'date format',
+	distanceUnit: 'odometer unit',
+	volumeUnit: 'volume unit'
+};
 
 export const FILE_TOO_LARGE_MESSAGE =
 	'That file is over 5 MB, the most one import can take. Split it into smaller files and import each one.';
@@ -60,6 +67,7 @@ export class ImportExpensesForm {
 	manualDateFormat = $state<ImportDateFormat>('iso');
 	manualDistanceUnit = $state<DistanceUnit>('miles');
 	manualVolumeUnit = $state<VolumeUnit>('gallons_us');
+	pendingChoices = $state<ImportChoiceField[]>([]);
 
 	categoryRemap = $state<Record<string, ExpenseCategory>>({});
 	unmappedCategories = $state<string[]>([]);
@@ -86,6 +94,8 @@ export class ImportExpensesForm {
 		})
 	);
 	needsTargetVehicle = $derived(!!this.detectedPreset && !this.targetVehicle);
+	needsChoices = $derived(!!this.detectedPreset && this.pendingChoices.length > 0);
+	pendingChoiceHint = $derived(this.#pendingChoiceHint());
 	needsManualMapping = $derived(this.manualMapping && !this.mapping);
 	errorRows = $derived(
 		(this.preview?.rows ?? [])
@@ -117,6 +127,7 @@ export class ImportExpensesForm {
 		this.manualDateFormat = 'iso';
 		this.manualDistanceUnit = 'miles';
 		this.manualVolumeUnit = 'gallons_us';
+		this.pendingChoices = [];
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 	}
@@ -190,6 +201,7 @@ export class ImportExpensesForm {
 		this.manualDateFormat = 'iso';
 		this.manualDistanceUnit = 'miles';
 		this.manualVolumeUnit = 'gallons_us';
+		this.pendingChoices = [];
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 		this.fileHeaders = [];
@@ -233,7 +245,10 @@ export class ImportExpensesForm {
 	async #preview(flow: number) {
 		this.isPreviewing = false;
 		const cannotPreview =
-			!this.csvText.trim() || this.needsTargetVehicle || this.needsManualMapping;
+			!this.csvText.trim() ||
+			this.needsTargetVehicle ||
+			this.needsManualMapping ||
+			this.needsChoices;
 		if (cannotPreview) {
 			this.preview = null;
 			return;
@@ -285,16 +300,19 @@ export class ImportExpensesForm {
 
 	setManualDateFormat(format: ImportDateFormat) {
 		this.manualDateFormat = format;
+		this.#settle('dateFormat');
 		this.runPreview();
 	}
 
 	setManualDistanceUnit(unit: DistanceUnit) {
 		this.manualDistanceUnit = unit;
+		this.#settle('distanceUnit');
 		this.runPreview();
 	}
 
 	setManualVolumeUnit(unit: VolumeUnit) {
 		this.manualVolumeUnit = unit;
+		this.#settle('volumeUnit');
 		this.runPreview();
 	}
 
@@ -304,7 +322,8 @@ export class ImportExpensesForm {
 	}
 
 	async commit(onImported: () => void): Promise<boolean> {
-		if (this.isPreviewing || !this.preview || this.preview.readyCount === 0) return false;
+		const blocked = this.isPreviewing || this.needsChoices;
+		if (blocked || !this.preview || this.preview.readyCount === 0) return false;
 		this.isImporting = true;
 		try {
 			const result = await expenseApi.importExpensesCsv(
@@ -323,8 +342,16 @@ export class ImportExpensesForm {
 		}
 	}
 
+	#pendingChoiceHint(): string {
+		if (!this.needsChoices) return '';
+		const names = new Intl.ListFormat('en', { type: 'conjunction' }).format(
+			this.pendingChoices.map(field => CHOICE_NAMES[field])
+		);
+		return `Pick the ${names} your file uses to see the preview.`;
+	}
+
 	#previewStatus(): string {
-		if (!this.preview) return '';
+		if (!this.preview) return this.pendingChoiceHint;
 		if (this.isPreviewing) return 'Updating the preview…';
 		const { readyCount, errorCount } = this.preview;
 		const errors =
@@ -348,5 +375,10 @@ export class ImportExpensesForm {
 		if (defaults.dateFormat) this.manualDateFormat = defaults.dateFormat;
 		if (defaults.distanceUnit) this.manualDistanceUnit = defaults.distanceUnit;
 		if (defaults.volumeUnit) this.manualVolumeUnit = defaults.volumeUnit;
+		this.pendingChoices = (defaults.unresolved ?? []).filter(field => !!defaults[field]);
+	}
+
+	#settle(field: ImportChoiceField) {
+		this.pendingChoices = this.pendingChoices.filter(pending => pending !== field);
 	}
 }
