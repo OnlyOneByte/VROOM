@@ -44,19 +44,21 @@ export function planned<T>(plan: () => T | null): T | null {
 
 export async function applyPlan(
   plan: Plan,
-  guard: Omit<WriteGuard, 'activeCars' | 'unarchivedCoverOf'>,
+  guard: Omit<WriteGuard, 'activeCars' | 'unarchivedCoverOf' | 'coverWithin'>,
   snapshot: readonly Item[]
 ): Promise<FullPolicy | null> {
   const statement = writeStatement(plan.changes, {
     ...guard,
     activeCars: plan.activeCars,
     unarchivedCoverOf: plan.unarchivedCoverOf,
+    coverWithin: plan.coverWithin,
   });
+  const cars = [...plan.activeCars, ...(plan.coverWithin?.cars ?? [])];
   if (!fitsOneStatement(statement)) return null;
   const rows = await unlessRolledBack('policy write', () =>
     writeUnderLocks<Record<string, unknown>>(
       appContext().asyncDb,
-      policyWriteLocks(guard.userId, guard.policyId, plan.activeCars, plan.lockedTerms),
+      policyWriteLocks(guard.userId, guard.policyId, cars, plan.lockedTerms),
       statement
     )
   );

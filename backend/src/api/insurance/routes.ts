@@ -1,6 +1,7 @@
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
+import { dbCapabilities } from '../../db/dialect/active';
 import { lockAll } from '../../db/row-locks';
 import type { SplitConfig } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
@@ -61,6 +62,7 @@ import {
   vehicleIdsForTerm,
 } from './hooks';
 import { ownerPolicyToApi, sharedPolicyToApi } from './payload';
+import { refuseChangedCars } from './policy-locks';
 import { readPolicies } from './policy-reads';
 import { premiumCheck, premiumCheckQuery, premiumCheckToApi } from './premium-recalculation';
 import { confirmFromBefore, syncStructuredInsurance } from './structured-sync';
@@ -81,6 +83,11 @@ function lockPolicyForWrite(
   terms?: readonly string[]
 ): Promise<void> {
   return lockAll(appContext().asyncDb, policyWriteLocks(ownerId, policyId, cars, terms));
+}
+
+async function ownedCarsToHold(policyId: string, userId: string): Promise<string[] | undefined> {
+  const { vehicleIds } = await validateInsuranceOwnership(policyId, userId);
+  return dbCapabilities().rowLocks ? vehicleIds : undefined;
 }
 
 async function carsOnTerm(c: Context, policyId: string, termId: string): Promise<string[]> {
@@ -317,7 +324,7 @@ routes.delete('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOw
   const { id } = c.req.valid('param');
   const fast = await deletePolicyFast(c, id);
   if (fast) return fast;
-  await validateInsuranceOwnership(id, user.id);
+  const held = await ownedCarsToHold(id, user.id);
 
   let termIds: string[] = [];
 
@@ -325,8 +332,10 @@ routes.delete('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOw
   await deleteWithPhotos(
     user.id,
     async () => {
-      await lockPolicyForWrite(user.id, id);
-      termIds = ((await repos().insurancePolicies.findById(id))?.terms ?? []).map((t) => t.id);
+      await lockPolicyForWrite(user.id, id, held);
+      const policy = await repos().insurancePolicies.findById(id);
+      if (held && policy) refuseChangedCars(policy.vehicleIds, held);
+      termIds = (policy?.terms ?? []).map((t) => t.id);
       return [
         { entityType: 'insurance_policy', entityIds: [id] },
         {
@@ -483,12 +492,12 @@ routes.delete(
     const { id, termId } = c.req.valid('param');
     const fast = await deleteTermFast(c, { policyId: id, termId });
     if (fast) return fast;
-    await validateInsuranceOwnership(id, user.id);
+    const held = await ownedCarsToHold(id, user.id);
 
     // Premium expenses link to terms by text, not FK, so they must be deleted explicitly.
     const policy = await insuranceWrite(user.id, undefined, async (removedPhotos) => {
-      await lockPolicyForWrite(user.id, id, [], [termId]);
-      const remaining = await repos().insurancePolicies.deleteTerm(id, termId, user.id);
+      await lockPolicyForWrite(user.id, id, held, [termId]);
+      const remaining = await repos().insurancePolicies.deleteTerm(id, termId, user.id, held);
       if (!remaining) throw new NotFoundError('Term');
       await removeTermExpenses(termId, user.id, removedPhotos);
       await syncStructuredInsurance(remaining);

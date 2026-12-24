@@ -3,8 +3,46 @@ import { rawAll } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
 import { ownsCars, rowLock } from '../../db/row-locks';
-import { insurancePolicies, insuranceTermVehicles, vehicles } from '../../db/schema';
-import { NotFoundError } from '../../errors';
+import {
+  insurancePolicies,
+  insuranceTerms,
+  insuranceTermVehicles,
+  vehicles,
+} from '../../db/schema';
+import { ConflictError, NotFoundError } from '../../errors';
+
+export const CARS_CHANGED =
+  'The cars on this policy changed while this was being saved. Reload and try again';
+
+export const termCarRows = (where: SQL | undefined) =>
+  sql`select 1 from ${insuranceTermVehicles} inner join ${vehicles} on ${eq(vehicles.id, insuranceTermVehicles.vehicleId)} where ${where}`;
+
+export const policyCarRows = (policyId: string, where?: SQL) =>
+  termCarRows(
+    and(
+      sql`${insuranceTermVehicles.termId} in (select ${insuranceTerms.id} from ${insuranceTerms} where ${eq(insuranceTerms.policyId, policyId)})`,
+      where
+    )
+  );
+
+export const outside = (ids: string[]) =>
+  ids.length > 0 ? notInArray(insuranceTermVehicles.vehicleId, ids) : undefined;
+
+export function policyCarsWithin(policyId: string, cars: string[]): SQL {
+  return sql`not exists (${policyCarRows(policyId, outside(cars))})`;
+}
+
+export function termCarsWithin(termId: string, cars: string[]): SQL {
+  const others = and(eq(insuranceTermVehicles.termId, termId), outside(cars));
+  return sql`not exists (${termCarRows(others)})`;
+}
+
+export function refuseChangedCars(covered: readonly string[], held: readonly string[]): void {
+  const locked = new Set(held);
+  const read = new Set(covered);
+  const same = read.size === locked.size && [...read].every((car) => locked.has(car));
+  if (!same) throw new ConflictError(CARS_CHANGED);
+}
 
 export async function lockOwnedPolicy(
   tx: AppHandle,
