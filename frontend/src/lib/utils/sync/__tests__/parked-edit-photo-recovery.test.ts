@@ -8,7 +8,8 @@ const BOB = 'bob';
 
 const ls = window.localStorage as Storage & { __reset: () => void };
 
-type PhotoOp = { read?: () => unknown; write?: () => void };
+type PhotoRequest = { result?: unknown; onsuccess?: () => void };
+type PhotoOp = { request: PhotoRequest; run: () => unknown };
 
 function photoStore() {
 	const photos = new Map<string, unknown>();
@@ -18,7 +19,11 @@ function photoStore() {
 		close: () => {},
 		transaction: (_name: string, mode: 'readonly' | 'readwrite') => {
 			const ops: PhotoOp[] = [];
-			const request = { result: undefined as unknown };
+			const queue = (run: () => unknown) => {
+				const request: PhotoRequest = {};
+				ops.push({ request, run });
+				return request;
+			};
 			const transaction: {
 				error: DOMException | null;
 				oncomplete?: () => void;
@@ -28,13 +33,12 @@ function photoStore() {
 			} = {
 				error: null,
 				objectStore: () => ({
-					get: (key: string) => (ops.push({ read: () => photos.get(key) }), request),
-					getAll: () => (ops.push({ read: () => [...photos.values()] }), request),
-					put: (value: unknown, key: string) => (
-						ops.push({ write: () => (photos.set(key, value), health.afterPut()) }),
-						request
-					),
-					delete: (key: string) => (ops.push({ write: () => photos.delete(key) }), request)
+					get: (key: string) => queue(() => photos.get(key)),
+					getAll: () => queue(() => [...photos.values()]),
+					getAllKeys: () => queue(() => [...photos.keys()]),
+					put: (value: unknown, key: string) =>
+						queue(() => (photos.set(key, value), health.afterPut())),
+					delete: (key: string) => queue(() => photos.delete(key))
 				})
 			};
 			queueMicrotask(() => {
@@ -45,8 +49,8 @@ function photoStore() {
 					return;
 				}
 				for (const op of ops) {
-					if (op.read) request.result = op.read();
-					op.write?.();
+					op.request.result = op.run();
+					op.request.onsuccess?.();
 				}
 				transaction.oncomplete?.();
 			});
@@ -83,12 +87,32 @@ function devices() {
 	return { ...store, outbox };
 }
 
+type Device = ReturnType<typeof devices>;
+
+function serialLocks() {
+	let tail: Promise<unknown> = Promise.resolve();
+	const locks = {
+		request<T>(_name: string, options: unknown, run?: () => Promise<T>): Promise<T> {
+			const task = run ?? (options as () => Promise<T>);
+			const result = tail.then(task);
+			tail = result.catch(() => undefined);
+			return result;
+		}
+	};
+	Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+}
+
 async function start(owner = OWNER) {
 	vi.resetModules();
 	const storage = await import('#lib/utils/sync/expense-outbox.ts');
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
 	return storage;
+}
+
+async function sweepDone() {
+	const { sweepUnqueuedPhotos } = await import('#lib/utils/sync/outbox-photos.ts');
+	await sweepUnqueuedPhotos();
 }
 
 function parkedEntry(overrides: Partial<OfflineExpense> = {}): OfflineExpense {
@@ -110,8 +134,8 @@ function parkedEntry(overrides: Partial<OfflineExpense> = {}): OfflineExpense {
 }
 
 const edit = { vehicleId: 'v1', tags: [], category: 'misc', amount: 5, date: '2026-01-06' };
-const before = new File(['old'], 'before.jpg', { type: 'image/jpeg' });
-const edited = new File(['new'], 'edited.jpg', { type: 'image/jpeg' });
+const before = new File(['old'], 'before.jpg', { type: 'image/jpeg', lastModified: 1 });
+const edited = new File(['new'], 'edited.jpg', { type: 'image/jpeg', lastModified: 2 });
 
 function seed(overrides: Partial<OfflineExpense> = {}, owner = OWNER) {
 	const device = devices();
@@ -120,92 +144,76 @@ function seed(overrides: Partial<OfflineExpense> = {}, owner = OWNER) {
 	return device;
 }
 
-function photoStoreBreaksAfterTheEditsPhotos(
-	device: ReturnType<typeof devices>,
-	{ refuseQueueWrite }: { refuseQueueWrite: boolean }
-) {
+function photoStoreBreaksAfterTheEditsPhotos(device: Device, { refuseQueueWrite = false } = {}) {
 	device.health.afterPut = () => {
 		device.health.writes = false;
 		if (refuseQueueWrite) device.outbox.up = false;
 	};
 }
 
-function recover(device: ReturnType<typeof devices>) {
+function recover(device: Device) {
 	device.health.writes = true;
 	device.health.afterPut = () => {};
 	device.outbox.up = true;
 }
 
-function photoKeys(device: ReturnType<typeof devices>) {
-	return [...device.photos.keys()].filter(key => !key.startsWith('edit:')).sort();
-}
+const photoKeys = (device: Device) => [...device.photos.keys()].sort();
 
-function pendingEdits(device: ReturnType<typeof devices>) {
-	return [...device.photos.keys()].filter(key => key.startsWith('edit:'));
-}
-
-async function settlesTo(device: ReturnType<typeof devices>, keys: string[]) {
-	await vi.waitFor(() => {
-		expect(photoKeys(device)).toEqual([...keys].sort());
-		expect(pendingEdits(device)).toEqual([]);
-	});
-}
-
-async function storedRows(owner = OWNER) {
-	const { allOutboxRows } = await import('#lib/utils/offline-outbox-db.ts');
-	const local = JSON.parse(ls.getItem(`vroom_offline_expenses:${owner}`) ?? '[]');
-	return [...local, ...(await allOutboxRows())] as OfflineExpense[];
-}
-
-async function refusedMoveWithBrokenStore(owner = OWNER) {
-	const device = seed({ vehicleId: 'v2' }, owner);
-	const storage = await start(owner);
+async function refusedEditWithBrokenStore(overrides: Partial<OfflineExpense> = {}) {
+	const device = seed(overrides);
+	const storage = await start();
+	await sweepDone();
 	photoStoreBreaksAfterTheEditsPhotos(device, { refuseQueueWrite: true });
+
 	expect(await storage.replaceParkedExpense('parked', edit, [edited])).toBe('failed');
+
+	expect(device.photos.get('c1')).toEqual([before]);
 	expect(photoKeys(device)).toHaveLength(2);
-	expect(pendingEdits(device)).toHaveLength(1);
-	return device;
+	return { device, storage };
 }
 
 beforeEach(() => {
 	ls.__reset();
 	vi.stubGlobal('BroadcastChannel', undefined);
+	serialLocks();
 });
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	Reflect.deleteProperty(navigator, 'locks');
 });
 
 describe('a refused parked-entry edit when the photo store fails', () => {
 	it(
-		'a same-day edit has its original photos back after the next start',
+		'a same-day edit keeps the entry on its original photos, and the next start removes the copy',
 		async () => {
-			const device = seed();
-			const storage = await start();
-			photoStoreBreaksAfterTheEditsPhotos(device, { refuseQueueWrite: true });
+			const { device, storage } = await refusedEditWithBrokenStore();
+			expect(storage.findParkedExpense('parked')).toMatchObject({ clientId: 'c1', amount: 12 });
 
-			expect(await storage.replaceParkedExpense('parked', edit, [edited])).toBe('failed');
-
-			expect(device.photos.get('c1')).toEqual([edited]);
-			expect(pendingEdits(device)).toHaveLength(1);
 			recover(device);
 			const next = await start();
-			await settlesTo(device, ['c1']);
+			await sweepDone();
+
+			expect(photoKeys(device)).toEqual(['c1']);
 			expect(device.photos.get('c1')).toEqual([before]);
-			expect(next.findParkedExpense('parked')).toMatchObject({ clientId: 'c1', amount: 12 });
+			const row = next.findParkedExpense('parked');
+			expect(row).toMatchObject({ clientId: 'c1', amount: 12 });
+			const { loadPendingPhotos } = await import('#lib/utils/sync/outbox-photos.ts');
+			expect(await loadPendingPhotos(row!.clientId!)).toEqual([before]);
 		},
 		MODULE_LOAD_TIMEOUT_MS
 	);
 
 	it(
-		'an edit that moves the entry leaves the originals, and the next start drops the copy',
+		'an edit that moves the entry keeps the originals, and the next start removes the copy',
 		async () => {
-			const device = await refusedMoveWithBrokenStore();
-			expect(device.photos.get('c1')).toEqual([before]);
+			const { device } = await refusedEditWithBrokenStore({ vehicleId: 'v2' });
 
 			recover(device);
 			const next = await start();
-			await settlesTo(device, ['c1']);
+			await sweepDone();
+
+			expect(photoKeys(device)).toEqual(['c1']);
 			expect(device.photos.get('c1')).toEqual([before]);
 			expect(next.findParkedExpense('parked')).toMatchObject({ clientId: 'c1', vehicleId: 'v2' });
 		},
@@ -213,212 +221,177 @@ describe('a refused parked-entry edit when the photo store fails', () => {
 	);
 
 	it(
-		'a start while the photo store still fails keeps the cleanup for a later start',
+		'a start where the photo store still cannot write removes nothing, and a later start does',
 		async () => {
-			const device = await refusedMoveWithBrokenStore();
+			const { device } = await refusedEditWithBrokenStore();
 			device.outbox.up = true;
-
 			const refusedBefore = device.health.refused;
+
 			await start();
-			await vi.waitFor(() => expect(device.health.refused).toBeGreaterThan(refusedBefore));
+			await sweepDone();
+			expect(device.health.refused).toBeGreaterThan(refusedBefore);
 			expect(photoKeys(device)).toHaveLength(2);
-			expect(pendingEdits(device)).toHaveLength(1);
-
-			recover(device);
-			await start();
-			await settlesTo(device, ['c1']);
-		},
-		MODULE_LOAD_TIMEOUT_MS
-	);
-
-	it(
-		'a start with no photo store at all keeps the cleanup for a start that has one',
-		async () => {
-			const device = await refusedMoveWithBrokenStore();
-			recover(device);
-			const indexedDB = globalThis.indexedDB;
-			vi.stubGlobal('indexedDB', undefined);
-			await start();
-			expect(pendingEdits(device)).toHaveLength(1);
-
-			vi.stubGlobal('indexedDB', indexedDB);
-			await start();
-			await settlesTo(device, ['c1']);
-		},
-		MODULE_LOAD_TIMEOUT_MS
-	);
-
-	it(
-		"another account's start never touches the cleanup, and the account's own next start does it",
-		async () => {
-			const device = await refusedMoveWithBrokenStore();
-			recover(device);
-
-			await start(BOB);
-			await new Promise(resolve => setTimeout(resolve, 0));
-			expect(photoKeys(device)).toHaveLength(2);
-			expect(pendingEdits(device)).toHaveLength(1);
-
-			await start(OWNER);
-			await settlesTo(device, ['c1']);
-		},
-		MODULE_LOAD_TIMEOUT_MS
-	);
-
-	it(
-		"signing out does the departing account's cleanup once the photo store works again",
-		async () => {
-			const device = seed({ vehicleId: 'v2' });
-			const storage = await start();
-			photoStoreBreaksAfterTheEditsPhotos(device, { refuseQueueWrite: true });
-			expect(await storage.replaceParkedExpense('parked', edit, [edited])).toBe('failed');
-			recover(device);
-
-			storage.setOfflineQueueOwner(null);
-
-			await settlesTo(device, ['c1']);
-		},
-		MODULE_LOAD_TIMEOUT_MS
-	);
-
-	it(
-		"removing the account's queued data from the device also removes the edit's copies",
-		async () => {
-			const device = seed({ vehicleId: 'v2' });
-			const storage = await start();
-			photoStoreBreaksAfterTheEditsPhotos(device, { refuseQueueWrite: true });
-			expect(await storage.replaceParkedExpense('parked', edit, [edited])).toBe('failed');
-			recover(device);
-
-			const { outbox } = await import('#lib/utils/sync/expense-queue.ts');
-			await outbox.clear(OWNER);
-
-			await settlesTo(device, []);
-		},
-		MODULE_LOAD_TIMEOUT_MS
-	);
-});
-
-describe('a saved parked-entry edit when the photo store fails', () => {
-	it(
-		'an edit that moves the entry has its old photos deleted at the next start',
-		async () => {
-			const device = seed({ vehicleId: 'v2' });
-			const storage = await start();
-			photoStoreBreaksAfterTheEditsPhotos(device, { refuseQueueWrite: false });
-
-			expect(await storage.replaceParkedExpense('parked', edit, [edited])).toBe('saved');
-
-			recover(device);
-			const next = await start();
-			const [row] = next.loadOfflineExpenses();
-			expect(row?.clientId).not.toBe('c1');
-			await settlesTo(device, [row!.clientId!]);
-			expect(device.photos.get(row!.clientId!)).toEqual([edited]);
-		},
-		MODULE_LOAD_TIMEOUT_MS
-	);
-
-	it(
-		'a same-day edit keeps the edited photos under the same client id after the next start',
-		async () => {
-			const device = seed();
-			const storage = await start();
-			photoStoreBreaksAfterTheEditsPhotos(device, { refuseQueueWrite: false });
-
-			expect(await storage.replaceParkedExpense('parked', edit, [edited])).toBe('saved');
-
-			recover(device);
-			const next = await start();
-			await settlesTo(device, ['c1']);
-			expect(device.photos.get('c1')).toEqual([edited]);
-			expect(next.loadOfflineExpenses()[0]).toMatchObject({ clientId: 'c1', amount: 5 });
-		},
-		MODULE_LOAD_TIMEOUT_MS
-	);
-});
-
-describe('a tab closed in the middle of a parked-entry edit', () => {
-	async function editInterrupted(device: ReturnType<typeof devices>) {
-		const { beginPhotoEdit } = await import('#lib/utils/sync/outbox-photos.ts');
-		const pending = {
-			editId: 'e1',
-			owner: OWNER,
-			entryId: 'parked',
-			clientId: 'c1',
-			before: [before]
-		};
-		expect(await beginPhotoEdit(pending, [edited])).toBe(true);
-		expect(device.photos.get('c1')).toEqual([edited]);
-	}
-
-	it(
-		'before the queue write: the next start puts the original photos back',
-		async () => {
-			const device = seed();
-			await editInterrupted(device);
-
-			const next = await start();
-
-			await settlesTo(device, ['c1']);
 			expect(device.photos.get('c1')).toEqual([before]);
-			expect(next.findParkedExpense('parked')).toMatchObject({ amount: 12 });
+
+			recover(device);
+			await start();
+			await sweepDone();
+			expect(photoKeys(device)).toEqual(['c1']);
 		},
 		MODULE_LOAD_TIMEOUT_MS
 	);
 
 	it(
-		'after the queue write: the next start keeps the edited photos',
+		'a start where the outbox cannot be read removes nothing',
 		async () => {
-			const device = seed({ amount: 5, needsAttention: false, photoEditId: 'e1' });
-			await editInterrupted(device);
+			const { device } = await refusedEditWithBrokenStore();
+			device.health.writes = true;
+			device.health.afterPut = () => {};
 
 			await start();
+			await sweepDone();
 
-			await settlesTo(device, ['c1']);
-			expect(device.photos.get('c1')).toEqual([edited]);
+			expect(photoKeys(device)).toHaveLength(2);
+			expect(device.photos.get('c1')).toEqual([before]);
 		},
 		MODULE_LOAD_TIMEOUT_MS
 	);
 });
 
-describe('photo cleanup after a parked-entry edit', () => {
+describe('a saved parked-entry edit', () => {
 	it(
-		'never deletes old photos that another stored copy of the entry still uses',
+		'whose old photos cannot be deleted leaves no copy after the next start',
+		async () => {
+			const device = seed();
+			const storage = await start();
+			await sweepDone();
+			photoStoreBreaksAfterTheEditsPhotos(device);
+
+			expect(await storage.replaceParkedExpense('parked', edit, [edited])).toBe('saved');
+
+			const saved = storage.loadOfflineExpenses().find(row => row.id === 'parked')!;
+			expect(saved.clientId).not.toBe('c1');
+			expect(photoKeys(device)).toEqual([saved.clientId, 'c1'].sort());
+
+			recover(device);
+			await start();
+			await sweepDone();
+			expect(photoKeys(device)).toEqual([saved.clientId]);
+			expect(device.photos.get(saved.clientId!)).toEqual([edited]);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+
+	it(
+		'is kept through later edits that leave its photos alone',
+		async () => {
+			const device = seed();
+			const storage = await start();
+			await sweepDone();
+			photoStoreBreaksAfterTheEditsPhotos(device);
+			expect(await storage.replaceParkedExpense('parked', edit, [edited])).toBe('saved');
+			recover(device);
+			const { clientId } = storage.loadOfflineExpenses().find(row => row.id === 'parked')!;
+
+			await storage.markExpenseNeedsAttention('parked', 'Refused again');
+			expect(await storage.replaceParkedExpense('parked', { ...edit, amount: 6 }, null)).toBe(
+				'saved'
+			);
+			await storage.markExpenseNeedsAttention('parked', 'Refused again');
+			const reread = new File(['new'], 'edited.jpg', { type: 'image/jpeg', lastModified: 2 });
+			expect(await storage.replaceParkedExpense('parked', { ...edit, amount: 7 }, [reread])).toBe(
+				'saved'
+			);
+
+			const next = await start();
+			await sweepDone();
+			expect(next.loadOfflineExpenses().find(row => row.id === 'parked')).toMatchObject({
+				clientId,
+				amount: 7
+			});
+			expect(photoKeys(device)).toEqual([clientId]);
+			expect(device.photos.get(clientId!)).toEqual([edited]);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+});
+
+describe('the start sweep', () => {
+	it(
+		'runs at each start once the queue has loaded',
+		async () => {
+			const device = seed();
+			device.photos.set('orphan', [edited]);
+
+			await start();
+
+			await vi.waitFor(() => expect(photoKeys(device)).toEqual(['c1']));
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+
+	it(
+		'never removes photos that a queued row of any account or outbox names',
 		async () => {
 			const device = devices();
-			device.photos.set('c1', [before]);
 			const { updateOutbox } = await import('#lib/utils/offline-outbox-db.ts');
-			const migrated = parkedEntry({ vehicleId: 'v2' });
-			await updateOutbox(OWNER, () => [migrated]);
-			ls.setItem(`vroom_offline_expenses:${OWNER}`, JSON.stringify([migrated]));
-			device.outbox.up = false;
-			const storage = await start();
+			const kept = ['c1', 'bob-c', 'reading-c', 'legacy-id', 'corrupt-c'];
+			for (const key of [...kept, 'orphan']) device.photos.set(key, [before]);
+			ls.setItem(`vroom_offline_expenses:${OWNER}`, JSON.stringify([parkedEntry()]));
+			ls.setItem(
+				`vroom_offline_expenses:${BOB}`,
+				JSON.stringify([parkedEntry({ id: 'b', clientId: 'bob-c' })])
+			);
+			ls.setItem(`vroom_offline_expenses:${OWNER}.corrupt`, '[{"clientId":"corrupt-c",');
+			await updateOutbox(`odometer:${BOB}`, () => [{ clientId: 'reading-c', vehicleId: 'v1' }]);
+			await updateOutbox(BOB, () => [{ ...parkedEntry({ id: 'legacy-id' }), clientId: undefined }]);
 
-			expect(await storage.replaceParkedExpense('parked', edit, [edited])).toBe('saved');
+			await start();
+			await sweepDone();
 
-			expect(device.photos.get('c1')).toEqual([before]);
-			device.outbox.up = true;
-			const next = await start();
-			await settlesTo(device, ['c1']);
-			expect(next.findParkedExpense('parked')).toMatchObject({ clientId: 'c1' });
-			expect(device.photos.get('c1')).toEqual([before]);
-			expect((await storedRows()).map(row => row.clientId)).toEqual(['c1']);
+			expect(photoKeys(device)).toEqual([...kept].sort());
 		},
 		MODULE_LOAD_TIMEOUT_MS
 	);
 
 	it(
-		'deletes old photos at once when every stored queue can be read',
+		'waits for a write that has stored its photos but not yet its queued row',
 		async () => {
-			const device = seed({ vehicleId: 'v2' });
+			const device = devices();
 			const storage = await start();
+			const { withPhotoWrites, savePendingPhotos, sweepUnqueuedPhotos } =
+				await import('#lib/utils/sync/outbox-photos.ts');
+			let release = () => {};
+			const rowWritten = new Promise<void>(resolve => (release = resolve));
+			const writing = withPhotoWrites(async () => {
+				await savePendingPhotos('fresh', [edited]);
+				await rowWritten;
+				await storage.saveOfflineExpenses([parkedEntry({ clientId: 'fresh' })]);
+			});
+			await vi.waitFor(() => expect(device.photos.has('fresh')).toBe(true));
 
-			expect(await storage.replaceParkedExpense('parked', edit, [edited])).toBe('saved');
+			const sweeping = sweepUnqueuedPhotos();
+			await new Promise(resolve => setTimeout(resolve, 50));
+			expect(device.photos.has('fresh')).toBe(true);
+			release();
+			await Promise.all([writing, sweeping]);
 
-			const [row] = storage.loadOfflineExpenses();
-			expect(photoKeys(device)).toEqual([row!.clientId!]);
-			expect(pendingEdits(device)).toEqual([]);
+			expect(device.photos.get('fresh')).toEqual([edited]);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+
+	it(
+		'removes nothing where the browser has no Web Locks',
+		async () => {
+			const device = devices();
+			device.photos.set('orphan', [before]);
+			Reflect.deleteProperty(navigator, 'locks');
+
+			await start();
+			await sweepDone();
+
+			expect(photoKeys(device)).toEqual(['orphan']);
 		},
 		MODULE_LOAD_TIMEOUT_MS
 	);

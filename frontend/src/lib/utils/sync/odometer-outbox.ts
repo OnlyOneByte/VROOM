@@ -5,7 +5,8 @@ import {
 	deletePendingPhotos,
 	hasRoomForQueuedPhotos,
 	loadPendingPhotos,
-	savePendingPhotos
+	savePendingPhotos,
+	withPhotoWrites
 } from '#lib/utils/sync/outbox-photos.ts';
 import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
@@ -266,21 +267,30 @@ export async function queueReading(
 			: files;
 	try {
 		if (!(await hasRoomForQueuedPhotos(photos))) return PHOTOS_FULL;
-		if (!(await savePendingPhotos(reading.clientId, photos))) return false;
 	} catch {
 		return false;
 	}
+	const queued = await withPhotoWrites(() => storeReading(owner, reading, photos));
+	if (queued) announceQueued("Reading saved on this device. It syncs when you're back online.");
+	return queued;
+}
+
+async function storeReading(
+	owner: string,
+	reading: QueuedReading,
+	photos: File[]
+): Promise<boolean> {
+	if (!(await savePendingPhotos(reading.clientId, photos).catch(() => false))) return false;
 	try {
 		await outbox.update(owner, rows => [
 			...rows.filter(row => row.clientId !== reading.clientId),
 			{ ...reading, ...(photos.length > 0 && { photos: photos.length }) }
 		]);
+		return true;
 	} catch {
 		await deletePendingPhotos(reading.clientId).catch(() => undefined);
 		return false;
 	}
-	announceQueued("Reading saved on this device. It syncs when you're back online.");
-	return true;
 }
 
 async function uploadPhotos(clientId: string, entryId: string, owner: string): Promise<void> {

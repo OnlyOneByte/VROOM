@@ -44,7 +44,8 @@ vi.mock('#lib/utils/offline-owner.ts', async importActual => ({
 vi.mock('#lib/utils/sync/outbox-photos.ts', () => ({
 	loadPendingPhotos: vi.fn(async () => []),
 	savePendingPhotos: vi.fn(async () => true),
-	deletePendingPhotos: vi.fn(async () => undefined)
+	deletePendingPhotos: vi.fn(async () => undefined),
+	sweepUnqueuedPhotos: vi.fn(async () => undefined)
 }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { uploadPhoto: vi.fn(async () => ({ id: 'photo-1' })) }
@@ -55,7 +56,11 @@ import {
 	markExpenseAsSynced,
 	markExpenseNeedsAttention
 } from '#lib/utils/sync/expense-outbox.ts';
-import { loadPendingPhotos, savePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
+import {
+	loadPendingPhotos,
+	savePendingPhotos,
+	sweepUnqueuedPhotos
+} from '#lib/utils/sync/outbox-photos.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { loadServerMessages } from '#lib/utils/error-handling.ts';
 
@@ -162,6 +167,7 @@ describe('Sync Manager', () => {
 			expect(result.synced).toBe(1);
 			expect(result.failed).toBe(0);
 			expect(result.conflicts).toHaveLength(0);
+			expect(sweepUnqueuedPhotos).toHaveBeenCalledTimes(1);
 		});
 
 		it('should handle API errors gracefully', async () => {
@@ -189,6 +195,7 @@ describe('Sync Manager', () => {
 			expect(result.success).toBe(false);
 			expect(result.synced).toBe(0);
 			expect(result.failed).toBe(1);
+			expect(sweepUnqueuedPhotos).not.toHaveBeenCalled();
 		});
 
 		it('reports a conflict only when the server copy of the SAME record was changed', async () => {

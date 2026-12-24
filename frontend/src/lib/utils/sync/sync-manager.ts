@@ -25,6 +25,7 @@ import {
 } from '#lib/utils/sync/expense-outbox.ts';
 import { currentOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
+import { sweepUnqueuedPhotos } from '#lib/utils/sync/outbox-photos.ts';
 import { browser } from '$app/env';
 import { clearSaveFailure } from './announce-failure';
 import { expenseDelivery, retryableExpenses, sendableChanges } from './expense-delivery';
@@ -107,6 +108,7 @@ class SyncManager {
 			if (result.success && result.conflicts.length === 0) {
 				lastSyncTime.current = new Date();
 				syncState.current = 'success';
+				void sweepUnqueuedPhotos();
 			} else if (result.conflicts.length > 0) {
 				syncConflicts.current = result.conflicts;
 				syncState.current = 'error';

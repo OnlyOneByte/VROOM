@@ -1,8 +1,10 @@
 import { browser } from '$app/env';
-import { openStoreDb } from '#lib/utils/offline-outbox-db.ts';
+import { allOutboxRows, openStoreDb } from '#lib/utils/offline-outbox-db.ts';
+import { localQueueBlobs } from '#lib/utils/offline-storage.ts';
 
 const PHOTO_DB_NAME = 'vroom_offline_photos';
 const PHOTO_STORE = 'photos';
+const PHOTO_WRITE_LOCK = 'vroom-offline-photos';
 
 export const MAX_QUEUED_PHOTOS = 30;
 export const MAX_QUEUED_PHOTO_BYTES = 150 * 1024 * 1024;
@@ -12,7 +14,7 @@ export interface QueuedPhotoTotals {
 	bytes: number;
 }
 
-export function hasPhotoStore(): boolean {
+function hasPhotoStore(): boolean {
 	return browser && typeof indexedDB !== 'undefined';
 }
 
@@ -77,69 +79,43 @@ export async function deletePendingPhotos(clientId: string): Promise<void> {
 	await runPhotoStore('readwrite', store => store.delete(clientId));
 }
 
-const PHOTO_EDIT_PREFIX = 'edit:';
-
-export interface PhotoEdit {
-	editId: string;
-	owner: string;
-	entryId: string;
-	clientId: string;
-	replaces?: string;
-	before?: File[];
+export function withPhotoWrites<T>(run: () => Promise<T>): Promise<T> {
+	const locks = globalThis.navigator?.locks;
+	return locks ? locks.request(PHOTO_WRITE_LOCK, { mode: 'shared' }, run) : run();
 }
 
-export interface PhotoEditSettlement {
-	put?: { clientId: string; photos: File[] };
-	remove: string[];
+async function queuedText(): Promise<string> {
+	return [...localQueueBlobs(), JSON.stringify(await allOutboxRows())].join('\n');
 }
 
-function isPhotoEdit(value: unknown): value is PhotoEdit {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-	const edit = value as Partial<PhotoEdit>;
-	return (
-		typeof edit.editId === 'string' &&
-		typeof edit.owner === 'string' &&
-		typeof edit.entryId === 'string' &&
-		typeof edit.clientId === 'string'
-	);
-}
-
-export async function beginPhotoEdit(edit: PhotoEdit, photos: File[]): Promise<boolean> {
-	if (!hasPhotoStore()) return false;
+async function deleteKeysWhere(unused: (key: unknown) => boolean): Promise<void> {
+	const db = await openStoreDb(PHOTO_DB_NAME, PHOTO_STORE);
 	try {
-		await runPhotoStore('readwrite', store => {
-			if (photos.length > 0) store.put(photos, edit.clientId);
-			else store.delete(edit.clientId);
-			return store.put(edit, PHOTO_EDIT_PREFIX + edit.editId);
+		await new Promise<void>((resolve, reject) => {
+			const transaction = db.transaction(PHOTO_STORE, 'readwrite');
+			const store = transaction.objectStore(PHOTO_STORE);
+			const keys = store.getAllKeys();
+			keys.onsuccess = () => {
+				for (const key of keys.result) if (unused(key)) store.delete(key);
+			};
+			transaction.oncomplete = () => resolve();
+			transaction.onerror = () => reject(transaction.error);
+			transaction.onabort = () => reject(transaction.error);
 		});
-		return true;
-	} catch (error) {
-		if (import.meta.env.DEV) console.error('Failed to save offline photos:', error);
-		return false;
+	} finally {
+		db.close();
 	}
 }
 
-export async function settlePhotoEdit(
-	edit: PhotoEdit,
-	settlement: PhotoEditSettlement
-): Promise<boolean> {
+export async function sweepUnqueuedPhotos(): Promise<void> {
+	const locks = globalThis.navigator?.locks;
+	if (!locks || !hasPhotoStore()) return;
 	try {
-		await runPhotoStore('readwrite', store => {
-			const { put } = settlement;
-			if (put && put.photos.length > 0) store.put(put.photos, put.clientId);
-			else if (put) store.delete(put.clientId);
-			for (const clientId of settlement.remove) store.delete(clientId);
-			return store.delete(PHOTO_EDIT_PREFIX + edit.editId);
+		await locks.request(PHOTO_WRITE_LOCK, { mode: 'exclusive' }, async () => {
+			const queued = await queuedText();
+			await deleteKeysWhere(key => !queued.includes(JSON.stringify(key)));
 		});
-		return true;
 	} catch (error) {
-		if (import.meta.env.DEV) console.error('Failed to settle an offline photo edit:', error);
-		return false;
+		if (import.meta.env.DEV) console.error('Failed to clear unqueued offline photos:', error);
 	}
-}
-
-export async function unsettledPhotoEdits(owner: string): Promise<PhotoEdit[]> {
-	if (!hasPhotoStore()) return [];
-	const entries = await runPhotoStore<unknown[]>('readonly', store => store.getAll());
-	return entries.filter(isPhotoEdit).filter(edit => edit.owner === owner);
 }
