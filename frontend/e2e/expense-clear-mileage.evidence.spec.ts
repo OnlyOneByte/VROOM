@@ -12,6 +12,7 @@ const EXPENSE_ID = 'expense-oil';
 const DESCRIPTION = 'Oil and filter';
 const READING = /12,000 mi/;
 const EDIT_URL = `/expenses/${EXPENSE_ID}/edit?returnTo=/expenses`;
+const EXPENSE_PATH = `/api/v1/expenses/${EXPENSE_ID}`;
 
 const WIDTHS = [375, 1280] as const;
 const THEMES = ['light', 'dark'] as const;
@@ -41,7 +42,7 @@ async function mockExpenseServer(page: Page) {
 	const puts: Array<Record<string, unknown>> = [];
 	await mockApi(page, { expenses: [stored] });
 	await page.route(
-		url => url.pathname === `/api/v1/expenses/${EXPENSE_ID}`,
+		url => url.pathname === EXPENSE_PATH,
 		route => {
 			if (route.request().method() !== 'PUT') return route.fallback();
 			const body = (route.request().postDataJSON() ?? {}) as Record<string, unknown>;
@@ -88,10 +89,20 @@ test.describe('Clearing the mileage on an expense', () => {
 				await capture(page, testInfo, `before-edit-${width}-${theme}`);
 
 				await mileage.fill('');
+				await expect(mileage).toHaveValue('');
+				const saved = page.waitForResponse(
+					response =>
+						new URL(response.url()).pathname === EXPENSE_PATH &&
+						response.request().method() === 'PUT'
+				);
 				await page.getByRole('button', { name: 'Save changes' }).click();
-				await expect.poll(() => server.puts.length).toBe(1);
-				expect(server.puts[0]).toHaveProperty('mileage', null);
-				expect(server.puts[0]).not.toHaveProperty('volume');
+				const reply = await saved;
+				expect(reply.ok()).toBe(true);
+				expect(await reply.finished()).toBeNull();
+				const sent = reply.request().postDataJSON() as Record<string, unknown>;
+				expect(sent).toHaveProperty('mileage', null);
+				expect(sent).not.toHaveProperty('volume');
+				expect(server.puts).toHaveLength(1);
 				await expect(page).toHaveURL(/\/expenses$/);
 
 				await page.reload();
