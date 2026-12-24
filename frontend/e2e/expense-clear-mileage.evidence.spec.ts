@@ -13,6 +13,7 @@ const DESCRIPTION = 'Oil and filter';
 const READING = /12,000 mi/;
 const EDIT_URL = `/expenses/${EXPENSE_ID}/edit?returnTo=/expenses`;
 const EXPENSE_PATH = `/api/v1/expenses/${EXPENSE_ID}`;
+const SAVED = /Saved \$64\.50/;
 
 const WIDTHS = [375, 1280] as const;
 const THEMES = ['light', 'dark'] as const;
@@ -31,6 +32,10 @@ function storedExpense(): BackendExpenseResponse {
 		createdAt: '2024-03-12T12:00:00.000Z',
 		updatedAt: '2024-03-12T12:00:00.000Z'
 	};
+}
+
+function savedToast(page: Page) {
+	return page.locator('[data-sonner-toast]').filter({ hasText: SAVED });
 }
 
 async function capture(page: Page, testInfo: TestInfo, name: string) {
@@ -90,20 +95,12 @@ test.describe('Clearing the mileage on an expense', () => {
 
 				await mileage.fill('');
 				await expect(mileage).toHaveValue('');
-				const saved = page.waitForResponse(
-					response =>
-						new URL(response.url()).pathname === EXPENSE_PATH &&
-						response.request().method() === 'PUT'
-				);
 				await page.getByRole('button', { name: 'Save changes' }).click();
-				const reply = await saved;
-				expect(reply.ok()).toBe(true);
-				expect(await reply.finished()).toBeNull();
-				const sent = reply.request().postDataJSON() as Record<string, unknown>;
-				expect(sent).toHaveProperty('mileage', null);
-				expect(sent).not.toHaveProperty('volume');
-				expect(server.puts).toHaveLength(1);
+				await expect(savedToast(page)).toBeVisible();
 				await expect(page).toHaveURL(/\/expenses$/);
+				expect(server.puts).toHaveLength(1);
+				expect(server.puts[0]).toHaveProperty('mileage', null);
+				expect(server.puts[0]).not.toHaveProperty('volume');
 
 				await page.reload();
 				await expect(row).toBeVisible();

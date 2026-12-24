@@ -976,7 +976,7 @@ describe('ExpenseForm edit mode', () => {
 		await vi.waitFor(() => expect(field('amount').value).toBe('85.00'));
 	});
 
-	test('saving returns at once, and a refused update is reported once with its reason and Retry', async () => {
+	test('a refused update keeps the form open and is reported once with its reason', async () => {
 		updateExpense.mockRejectedValue(
 			new ApiError('Mileage must be less than 30,500 (from later entry)', 400)
 		);
@@ -984,13 +984,13 @@ describe('ExpenseForm edit mode', () => {
 
 		await save();
 
-		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
-		await vi.waitFor(() =>
-			expect(notificationMessages()).toContain("Your changes to the expense weren't saved")
-		);
-		const refusal = appStore.notifications.find(n => n.type === 'error');
-		expect(refusal?.description).toBe('Mileage must be less than 30,500 (from later entry).');
-		expect(refusal?.action?.label).toBe('Retry');
+		const error = await screen.findByTestId('submit-error');
+		expect(error.textContent).toContain('Mileage must be less than 30,500 (from later entry).');
+		const refusals = appStore.notifications.filter(n => n.type === 'error');
+		expect(refusals.map(n => n.message)).toEqual(["Your changes to the expense weren't saved"]);
+		expect(refusals[0]?.description).toBe('Mileage must be less than 30,500 (from later entry).');
+		expect(notificationMessages()).not.toContainEqual(expect.stringMatching(/^Saved /));
+		expect(goto).not.toHaveBeenCalled();
 	});
 
 	test('validation guards updates too', async () => {
