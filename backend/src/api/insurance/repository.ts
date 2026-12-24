@@ -529,7 +529,7 @@ export class InsurancePolicyRepository {
         let heldCars: string[] | undefined;
         if (vehicleCoverage) await requireVehiclesOwner(vehicleCoverage.vehicleIds, userId, tx);
         else heldCars = await lockCoveredCars(tx, termId, userId);
-        await lockOwnedPolicy(tx, policyId, userId);
+        const policyUpdatedAt = await lockOwnedPolicy(tx, policyId, userId);
 
         const termRows = await tx
           .select()
@@ -541,7 +541,7 @@ export class InsurancePolicyRepository {
         if (!storedTerm) {
           throw new NotFoundError('Term');
         }
-        const now = notBefore(existing[0]?.updatedAt, storedTerm.updatedAt);
+        const now = notBefore(policyUpdatedAt, storedTerm.updatedAt);
         const archivedCovered = await tx
           .select({ id: vehicles.id })
           .from(insuranceTermVehicles)

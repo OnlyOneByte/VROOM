@@ -10,13 +10,17 @@ export async function lockOwnedPolicy(
   tx: AppHandle,
   policyId: string,
   userId: string
-): Promise<void> {
+): Promise<Date | null> {
   const owned = and(eq(insurancePolicies.id, policyId), eq(insurancePolicies.userId, userId));
-  const rows = await rawAll(
+  const [policy] = await rawAll<{ updated_at: unknown }>(
     tx,
-    sql`select 1 as found from ${insurancePolicies} where ${owned}${rowLock('no key update')}`
+    sql`select ${insurancePolicies.updatedAt} as updated_at from ${insurancePolicies} where ${owned}${rowLock('no key update')}`
   );
-  if (rows.length === 0) throw new NotFoundError('Insurance policy');
+  if (!policy) throw new NotFoundError('Insurance policy');
+  const raw = policy.updated_at;
+  return raw === null || raw === undefined
+    ? null
+    : (insurancePolicies.updatedAt.mapFromDriverValue(raw as never) as Date);
 }
 
 export async function lockCoveredCars(
