@@ -417,11 +417,11 @@ assignmentRoutes.delete(
     const input = c.req.valid('query');
     await inTransaction(async (tx) => {
       const { role, scopeId, authority } = await assignable(c, tx, input, 'removed');
-      const where = repo.assignmentWhere(input.userId, role.id, scopeId);
-      const existing = await repo.findAssignment(tx, where);
+      const key = { userId: input.userId, roleId: role.id, scopeId };
+      const existing = await repo.findAssignment(tx, key);
       if (!existing) throw new NotFoundError('Role assignment');
       refuseOverOwner(c, authority, existing.grantedBy);
-      await writeAt(tx, role.scope, (write) => repo.deleteAssignments(write, where));
+      await writeAt(tx, role.scope, (write) => repo.deleteAssignment(write, key));
       await auditServerScope(tx, role.scope, {
         action: 'role.removed',
         actorUserId: c.get('user').id,
@@ -451,10 +451,11 @@ overrideRoutes.get('/', zValidator('query', overrideTargetSchema), async (c) => 
   if (userId !== c.get('user').id) {
     await requireTarget(db, await authorityAt(c, db, scope, scopeId), userId);
   }
-  const rows = await repo.findOverrides(
-    db,
-    repo.overrideWhere(scope, userId, scope === 'server' ? null : (scopeId ?? null))
-  );
+  const rows = await repo.findOverrides(db, {
+    scope,
+    userId,
+    scopeId: scope === 'server' ? null : (scopeId ?? null),
+  });
   return c.json({ success: true, data: rows });
 });
 
@@ -480,18 +481,11 @@ overrideRoutes.put(
         managerGuard(c, authority, userId),
         effect === 'allow' ? [permission] : []
       );
-      const where = repo.overrideOf(scope, userId, authority.scopeId, permission);
-      const existing = await repo.findOverride(tx, where);
+      const key = { scope, userId, scopeId: authority.scopeId, permission };
+      const existing = await repo.findOverride(tx, key);
       refuseOverOwner(c, authority, existing?.setBy);
       const row = await writeAt(tx, scope, (write) =>
-        repo.replaceOverride(write, where, {
-          userId,
-          scope,
-          scopeId: authority.scopeId,
-          permission,
-          effect,
-          setBy: c.get('user').id,
-        })
+        repo.replaceOverride(write, key, { effect, setBy: c.get('user').id })
       );
       await auditServerScope(tx, scope, {
         action: 'override.set',
@@ -517,11 +511,11 @@ overrideRoutes.delete(
       const authority = await authorityAt(c, tx, scope, scopeId);
       refuseUnheld([permission], authority.holds);
       await refuseOverManager(tx, managerGuard(c, authority, userId), []);
-      const where = repo.overrideOf(scope, userId, authority.scopeId, permission);
-      const existing = await repo.findOverride(tx, where);
+      const key = { scope, userId, scopeId: authority.scopeId, permission };
+      const existing = await repo.findOverride(tx, key);
       if (!existing) throw new NotFoundError('Override');
       refuseOverOwner(c, authority, existing.setBy);
-      await writeAt(tx, scope, (write) => repo.deleteOverrides(write, where));
+      await writeAt(tx, scope, (write) => repo.deleteOverride(write, key));
       await auditServerScope(tx, scope, {
         action: 'override.cleared',
         actorUserId: c.get('user').id,

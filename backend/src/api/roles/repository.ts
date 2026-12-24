@@ -153,11 +153,13 @@ export async function replacePermissions(
   }
 }
 
-export function assignmentWhere(userId: string, roleId: string, scopeId: string | null) {
+export type AssignmentKey = { userId: string; roleId: string; scopeId: string | null };
+
+function assignmentWhere(key: AssignmentKey) {
   return and(
-    eq(roleAssignments.userId, userId),
-    eq(roleAssignments.roleId, roleId),
-    scopeId ? eq(roleAssignments.scopeId, scopeId) : isNull(roleAssignments.scopeId)
+    eq(roleAssignments.userId, key.userId),
+    eq(roleAssignments.roleId, key.roleId),
+    key.scopeId ? eq(roleAssignments.scopeId, key.scopeId) : isNull(roleAssignments.scopeId)
   );
 }
 
@@ -166,12 +168,12 @@ export async function insertAssignment(db: AppHandle, values: NewAssignment) {
   return row;
 }
 
-export function findAssignment(db: AppHandle, where: SQL | undefined) {
-  return db.select().from(roleAssignments).where(where).then(firstRow);
+export function findAssignment(db: AppHandle, key: AssignmentKey) {
+  return db.select().from(roleAssignments).where(assignmentWhere(key)).then(firstRow);
 }
 
-export async function deleteAssignments(db: AppHandle, where: SQL | undefined): Promise<void> {
-  await db.delete(roleAssignments).where(where);
+export async function deleteAssignment(db: AppHandle, key: AssignmentKey): Promise<void> {
+  await db.delete(roleAssignments).where(assignmentWhere(key));
 }
 
 export async function vehiclePermissionsHeld(
@@ -208,39 +210,61 @@ export async function hasVehicleRolesGrantedBy(
   return Boolean(row);
 }
 
-export function overrideWhere(scope: RoleScope, userId: string, scopeId: string | null) {
+export type OverrideTarget = { scope: RoleScope; userId: string; scopeId: string | null };
+export type OverrideKey = OverrideTarget & { permission: string };
+
+function overrideWhere(target: OverrideTarget) {
   return and(
-    eq(permissionOverrides.userId, userId),
-    eq(permissionOverrides.scope, scope),
-    scopeId ? eq(permissionOverrides.scopeId, scopeId) : isNull(permissionOverrides.scopeId)
+    eq(permissionOverrides.userId, target.userId),
+    eq(permissionOverrides.scope, target.scope),
+    target.scopeId
+      ? eq(permissionOverrides.scopeId, target.scopeId)
+      : isNull(permissionOverrides.scopeId)
   );
 }
 
-export function overrideOf(
-  scope: RoleScope,
-  userId: string,
-  scopeId: string | null,
-  permission: string
+function overrideKeyWhere(key: OverrideKey) {
+  return and(overrideWhere(key), eq(permissionOverrides.permission, key.permission));
+}
+
+function vehicleOverridesWhere(member: { userId: string; vehicleId: string }) {
+  return and(
+    eq(permissionOverrides.userId, member.userId),
+    eq(permissionOverrides.scope, 'vehicle'),
+    eq(permissionOverrides.scopeId, member.vehicleId)
+  );
+}
+
+export function findOverrides(db: AppHandle, target: OverrideTarget) {
+  return db.select().from(permissionOverrides).where(overrideWhere(target));
+}
+
+export function findOverride(db: AppHandle, key: OverrideKey) {
+  return db.select().from(permissionOverrides).where(overrideKeyWhere(key)).then(firstRow);
+}
+
+export async function replaceOverride(
+  db: AppHandle,
+  key: OverrideKey,
+  setting: Pick<NewOverride, 'effect' | 'setBy'>
 ) {
-  return and(overrideWhere(scope, userId, scopeId), eq(permissionOverrides.permission, permission));
-}
-
-export function findOverrides(db: AppHandle, where: SQL | undefined) {
-  return db.select().from(permissionOverrides).where(where);
-}
-
-export function findOverride(db: AppHandle, where: SQL | undefined) {
-  return findOverrides(db, where).then(firstRow);
-}
-
-export async function replaceOverride(db: AppHandle, where: SQL | undefined, values: NewOverride) {
-  await db.delete(permissionOverrides).where(where);
-  const [inserted] = await db.insert(permissionOverrides).values(values).returning();
+  await db.delete(permissionOverrides).where(overrideKeyWhere(key));
+  const [inserted] = await db
+    .insert(permissionOverrides)
+    .values({ ...key, ...setting })
+    .returning();
   return inserted;
 }
 
-export async function deleteOverrides(db: AppHandle, where: SQL | undefined): Promise<void> {
-  await db.delete(permissionOverrides).where(where);
+export async function deleteOverride(db: AppHandle, key: OverrideKey): Promise<void> {
+  await db.delete(permissionOverrides).where(overrideKeyWhere(key));
+}
+
+export function vehicleOverridesOf(db: AppHandle, member: { userId: string; vehicleId: string }) {
+  return db
+    .select({ permission: permissionOverrides.permission, setBy: permissionOverrides.setBy })
+    .from(permissionOverrides)
+    .where(vehicleOverridesWhere(member));
 }
 
 export async function hasVehicleOverridesSetBy(
@@ -254,7 +278,7 @@ export async function hasVehicleOverridesSetBy(
     .from(permissionOverrides)
     .where(
       and(
-        overrideWhere('vehicle', member.userId, member.vehicleId),
+        vehicleOverridesWhere(member),
         inArray(permissionOverrides.permission, [...permissions]),
         eq(permissionOverrides.setBy, setBy)
       )

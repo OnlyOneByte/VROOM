@@ -128,7 +128,7 @@ function creatableProviderTypes(domain: string): string[] {
 
 const createProviderSchema = z.object({
   domain: z.enum(PROVIDER_DOMAINS, {
-    message: `Domain must be one of: ${PROVIDER_DOMAINS.join(', ')}`,
+    error: `Domain must be one of: ${PROVIDER_DOMAINS.join(', ')}`,
   }),
   providerType: z.string().min(1, 'Provider type is required'),
   displayName: z
@@ -137,7 +137,7 @@ const createProviderSchema = z.object({
     .max(100, 'Display name must be 100 characters or less'),
   credentials: z.record(z.string(), z.unknown()),
   config: z.record(z.string(), z.unknown()).optional(),
-  nonce: z.string().uuid().optional(),
+  nonce: z.uuid().optional(),
 });
 
 const updateProviderSchema = z.object({

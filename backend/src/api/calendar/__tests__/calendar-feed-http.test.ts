@@ -10,8 +10,8 @@ import {
   vehicleFinancing,
   vehicles,
 } from '../../../db/schema';
-import { seedGarage } from '../../../db/seed';
 import { assignServerRole } from '../../../permissions/grants';
+import { seedGarage } from '../../../scripts/seed';
 import {
   createTestApp,
   type DataEnvelope,

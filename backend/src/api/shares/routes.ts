@@ -171,7 +171,7 @@ function createInvite(values: NewVehicleShare, pushes: PendingPush[]): Promise<V
 
 const inviteSchema = z.object({
   vehicleId: z.string().min(1, 'Vehicle ID is required'),
-  email: z.string().email('A valid invitee email is required'),
+  email: z.string().check(z.email('A valid invitee email is required')),
   level: z.enum(LEVELS),
   showFinancials: z.boolean().optional(),
 });
@@ -269,10 +269,10 @@ async function refuseOverSharee(
   );
   if (ownerSet) throw new ForbiddenError('Only the owner can change what the owner set');
   if (!removesOverrides) return;
-  const overrides = await roleRepo.findOverrides(
-    tx,
-    roleRepo.overrideWhere('vehicle', share.sharedWithId, share.vehicleId)
-  );
+  const overrides = await roleRepo.vehicleOverridesOf(tx, {
+    userId: share.sharedWithId,
+    vehicleId: share.vehicleId,
+  });
   refuseUnheld(
     [...new Set(overrides.map((override) => override.permission))],
     holdsOn(c, share.vehicleId)

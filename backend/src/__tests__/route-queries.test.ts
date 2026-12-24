@@ -1,12 +1,23 @@
-import { expect } from 'bun:test';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { describe, expect, test } from 'bun:test';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { countRatchet } from '../test-helpers/debt-ratchet';
 
 const SRC_ROOT = join(import.meta.dir, '..');
 
-const ROUTE_QUERY =
-  /\)\s*\.from\(|\b(?:\w*[dD]b|tx|write)\s*\.(?:insert|update|delete)\(|\brawAll\(/g;
+const ROUTE_QUERY = new RegExp(
+  [
+    String.raw`\)\s*\.from\(`,
+    String.raw`\b(?:\w*[dD]b|tx|trx|write|inner)\s*\.(?:insert|update|delete|execute|run|all|get)\(`,
+    String.raw`\.(?:insert|update|delete)\(\s*[A-Za-z_$][\w$]*\s*\)\s*\.(?:values|set|where|returning|onConflictDoNothing|onConflictDoUpdate)\(`,
+    String.raw`\.\$count\(`,
+    String.raw`\.query\.\w+\.find(?:First|Many)\(`,
+    String.raw`\brawAll\s*(?:<[^;]*?>)?\s*\(`,
+  ].join('|'),
+  'g'
+);
+
+const THIS_FILE = 'backend/src/__tests__/route-queries.test.ts';
 
 const TOLERATED: Record<string, number> = {
   'api/audit/audit-routes.ts': 1,
@@ -62,9 +73,103 @@ countRatchet({
     expect(routeQueries('await appContext()\n  .asyncDb.update(users).set(v);')).toBe(1);
     expect(routeQueries('await write.delete(roles).where(w);')).toBe(1);
     expect(routeQueries('await rawAll(db, sql`select 1`);')).toBe(1);
+    expect(routeQueries('await rawAll<PeopleRow>(db, query);')).toBe(1);
+    expect(routeQueries('await rawAll<{ ids: Array<string> }>(\n  db,\n  query\n);')).toBe(1);
+    expect(
+      routeQueries(
+        'await appContext().asyncDb.transaction((inner) => inner.insert(users).values(v));'
+      )
+    ).toBe(1);
+    expect(routeQueries('await client.update(users).set(v).where(w).returning();')).toBe(1);
+    expect(routeQueries('await session\n  .insert(users)\n  .values(v);')).toBe(1);
+    expect(routeQueries('await trx.delete(users);')).toBe(1);
+    expect(routeQueries('await db.$count(users); await conn.$count(users, w);')).toBe(2);
+    expect(routeQueries('await db.query.users.findFirst({ where });')).toBe(1);
+    expect(routeQueries('await db.execute(sql`select 1`); await tx.run(q);')).toBe(2);
+    expect(routeQueries('await tx.insert(users).values(v).returning();')).toBe(1);
     expect(routeQueries("routes.delete('/:id', handler);")).toBe(0);
     expect(routeQueries('Array.from(rows); store.delete(key); hasher.update(token);')).toBe(0);
     expect(routeQueries('await repos().expenses.delete(id); repo.update(id, v);')).toBe(0);
+    expect(routeQueries("hasher.update(token).digest('hex'); c.get('user');")).toBe(0);
+    expect(routeQueries('await repo.findOverride(tx, key); orchestrator.execute(job);')).toBe(0);
+    expect(routeQueries('await rawAllRows(db, q); appContext().asyncDb.transaction(work);')).toBe(
+      0
+    );
     expect(routeQueries('// await db.insert(users)\n/* tx.delete(users) */')).toBe(0);
   },
+});
+
+function toleratedIn(source: string): Record<string, number> {
+  const block = /const TOLERATED: Record<string, number> = \{([^}]*)\};/.exec(source);
+  if (!block?.[1]) throw new Error('no TOLERATED block in the route-query ratchet');
+  const entries: Record<string, number> = {};
+  for (const [, file, count] of block[1].matchAll(/'([^']+)':\s*(\d+)/g)) {
+    if (file && count) entries[file] = Number(count);
+  }
+  return entries;
+}
+
+function raisedSince(base: Record<string, number>, head: Record<string, number>): string[] {
+  return Object.entries(head)
+    .filter(([file, count]) => count > (base[file] ?? 0))
+    .map(([file, count]) => `${file}: ${base[file] ?? 0} -> ${count}`)
+    .sort();
+}
+
+function git(args: string[]) {
+  return Bun.spawnSync(['git', ...args]);
+}
+
+function toleratedAt(ref: string): Record<string, number> | null {
+  if (git(['cat-file', '-e', `${ref}^{commit}`]).exitCode !== 0) {
+    throw new Error(`the base revision ${ref} is not in this checkout`);
+  }
+  if (git(['cat-file', '-e', `${ref}:${THIS_FILE}`]).exitCode !== 0) return null;
+  return toleratedIn(git(['show', `${ref}:${THIS_FILE}`]).stdout.toString());
+}
+
+function baseFromGithubEvent(): string | undefined {
+  const path = process.env.GITHUB_EVENT_PATH;
+  if (!path || !existsSync(path)) return undefined;
+  const event = JSON.parse(readFileSync(path, 'utf-8'));
+  const sha: unknown =
+    event.pull_request?.base?.sha ?? event.merge_group?.base_sha ?? event.before ?? undefined;
+  return typeof sha === 'string' && !/^0+$/.test(sha) ? sha : undefined;
+}
+
+const BASE_REF =
+  process.env.ROUTE_QUERY_BASELINE_REF || process.env.CYCLE_BASELINE_REF || baseFromGithubEvent();
+
+describe('the route-query allowances only go down against the base revision', () => {
+  test('a raised or added allowance is reported; lowered and removed ones are not', () => {
+    const base = { 'api/a/routes.ts': 3, 'api/b/routes.ts': 2, 'api/c/routes.ts': 1 };
+    expect(raisedSince(base, { 'api/a/routes.ts': 2, 'api/b/routes.ts': 2 })).toEqual([]);
+    expect(raisedSince(base, { ...base, 'api/b/routes.ts': 3, 'api/d/routes.ts': 1 })).toEqual([
+      'api/b/routes.ts: 2 -> 3',
+      'api/d/routes.ts: 0 -> 1',
+    ]);
+  });
+
+  test('the allowances are read from this file as it is committed', () => {
+    expect(toleratedIn(readFileSync(import.meta.path, 'utf-8'))).toEqual(TOLERATED);
+    expect(() => toleratedIn('const OTHER = {};')).toThrow('no TOLERATED block');
+  });
+
+  test.skipIf(Bun.which('git') === null)('a base revision this checkout lacks fails', () => {
+    expect(() => toleratedAt('0123456789abcdef0123456789abcdef01234567')).toThrow(
+      'is not in this checkout'
+    );
+  });
+
+  test.skipIf(!BASE_REF)(
+    `no allowance is raised or added since the base revision${BASE_REF ? '' : ' (no base revision: set ROUTE_QUERY_BASELINE_REF)'}`,
+    () => {
+      const base = toleratedAt(BASE_REF ?? '');
+      const raised = base ? raisedSince(base, TOLERATED) : [];
+      expect(
+        raised,
+        `Route-query allowances only go down. Move these queries into a repository instead:\n${raised.join('\n')}`
+      ).toEqual([]);
+    }
+  );
 });

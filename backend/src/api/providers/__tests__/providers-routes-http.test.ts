@@ -366,6 +366,47 @@ describe('POST /api/v1/providers/:id/backfill — queues the photos the provider
     expect(await backfill(target.id)).toEqual({ created: 0 });
     expect(await refsOf(target.id)).toHaveLength(4);
   });
+
+  async function rejectingRefInsertsFor(photoId: string, send: () => Promise<Response>) {
+    if (ON_POSTGRES) {
+      await ctx.sql.run(
+        `CREATE FUNCTION reject_ref() RETURNS trigger AS $$ BEGIN IF NEW.photo_id = '${photoId}' THEN RAISE EXCEPTION 'rejected'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`
+      );
+      await ctx.sql.run(
+        'CREATE TRIGGER reject_ref BEFORE INSERT ON photo_refs FOR EACH ROW EXECUTE FUNCTION reject_ref()'
+      );
+    } else {
+      await ctx.sql.run(
+        `CREATE TRIGGER reject_ref BEFORE INSERT ON photo_refs WHEN NEW.photo_id = '${photoId}' BEGIN SELECT RAISE(ABORT, 'rejected'); END`
+      );
+    }
+    return send().finally(async () => {
+      if (ON_POSTGRES) {
+        await ctx.sql.run('DROP TRIGGER reject_ref ON photo_refs');
+        await ctx.sql.run('DROP FUNCTION reject_ref()');
+      } else {
+        await ctx.sql.run('DROP TRIGGER reject_ref');
+      }
+    });
+  }
+
+  test('a ref that fails to insert rolls back every ref the backfill queued', async () => {
+    const target = await createProvider();
+    await seedPhotos([
+      ['bf-policy', ctx.user.id, 'insurance_policy'],
+      ['bf-claim', ctx.user.id, 'insurance_claim'],
+    ]);
+    await setCategories(target.id, { insurance_docs: true });
+
+    const res = await rejectingRefInsertsFor('bf-claim', () =>
+      ctx.authed('POST', `/api/v1/providers/${target.id}/backfill`)
+    );
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(await refsOf(target.id)).toEqual([]);
+
+    expect(await backfill(target.id)).toEqual({ created: 2 });
+    expect((await refsOf(target.id)).map((ref) => ref.photo_id)).toEqual(['bf-claim', 'bf-policy']);
+  });
 });
 
 describe('GET /api/v1/providers/:id/sync-status — owned read + tenant isolation', () => {
@@ -422,6 +463,12 @@ describe('GET /api/v1/providers/:id/sync-status — owned read + tenant isolatio
         [`ref-${photoId}`, photoId, created.id, status]
       );
     }
+    const second = await createProvider({ displayName: 'Second' });
+    await ctx.sql.run(
+      `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+       VALUES ('ref-p3-second', 'p3', ?, 'stored', 'active'), ('ref-p1-second', 'p1', ?, '', 'failed')`,
+      [second.id, second.id]
+    );
 
     const { result: res, statements } = await countStatements(() =>
       ctx.authed('GET', `/api/v1/providers/${created.id}/sync-status`)

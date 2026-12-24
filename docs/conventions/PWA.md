@@ -139,7 +139,8 @@ form on that entry.
   photos are saved under the new one: the form's list when it passes one, even an empty list,
   which leaves the entry with no photos; only when it passes `null` are the stored photos read
   and copied. Once the entry is saved, it tries to delete the photos under the old `clientId`,
-  and a failed delete is ignored;
+  and a failed delete is ignored, which leaves those photos behind with no entry pointing at
+  them;
 - when it keeps the `clientId`, `null` leaves the stored photos as they are, and a list
   replaces them; an empty list starts deleting them without waiting for the delete;
 - returns `photos-unreadable` if, with the `clientId` replaced and `null` passed, the stored
@@ -154,8 +155,17 @@ form on that entry.
   under a new one. That rollback is best effort: it is skipped when the original photos
   couldn't be read before they were replaced, its own write result is not checked, and
   removing photos is a delete it doesn't wait for. So after a `failed` or `not-parked`, an
-  entry whose `clientId` was kept may be left with the edit's photos, and one whose `clientId`
-  was to be replaced may leave copies under the new `clientId`.
+  entry whose `clientId` was kept may be left with the edit's photos instead of its old ones,
+  and one whose `clientId` was to be replaced may leave copies under the new `clientId`.
+
+So rollback and old-photo cleanup on these edits are best effort. When the photo store fails
+during them, an entry's old photos may not be restored, and local photo copies that no entry
+points at (the copies a `failed` or `not-parked` edit saved under its new `clientId`, or a
+saved edit's photos under the old one) may stay in the browser's photo store. Nothing cleans
+those copies up later: no start, sync or retry looks for them, and removing this device's data
+without keeping unsynced items deletes only the photos of entries still in the outbox. Until
+the site's storage is cleared, they count toward the most photos and bytes the outbox lets
+this browser queue (`MAX_QUEUED_PHOTOS`, `MAX_QUEUED_PHOTO_BYTES`).
 
 After a successful requeue, the form starts a sync when online, or leaves the entry for the
 next auto-sync. An entry the server did create (it has a `serverId`, for example when only
