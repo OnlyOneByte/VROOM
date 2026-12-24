@@ -9,6 +9,15 @@ export interface User {
 	demo?: boolean;
 }
 
+export interface AuthMeResponse {
+	user: User;
+	session: { expiresAt: string };
+	demo: boolean;
+	pendingApproval: boolean;
+	setupPending: boolean;
+	language: string | null;
+}
+
 export interface LinkedAuthProvider {
 	id: string;
 	providerType: string;

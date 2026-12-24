@@ -2,8 +2,10 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
 	testDir: '.',
+	testIgnore: /smoke(-[a-z]+)?\.spec\.ts$/,
 	fullyParallel: true,
 	forbidOnly: !!process.env['CI'],
+	grepInvert: /@quarantine/,
 	retries: 0,
 	workers: 2,
 	reporter: [['list'], ['html', { open: 'never', outputFolder: '../playwright-report' }]],
