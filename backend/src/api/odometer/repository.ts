@@ -53,7 +53,7 @@ import {
 import { nextUpdatedAt } from '../expenses/updated-at';
 import type { OdometerCheck } from '../expenses/validation';
 import type { WithStoredLocation } from '../location/point';
-import { lockOwnedCar } from '../vehicles/owned-car-lock';
+import { lockOwnedCar, ownedCarLocked } from '../vehicles/owned-car-lock';
 import { localDayWindow } from './day-window';
 
 export const ODOMETER_PHOTO_ENTITY = 'odometer_entry';
@@ -343,7 +343,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     return this.db.transaction(async (tx) => {
       await lockOwnedCar(tx, seen.vehicleId, ownerId);
       const removed = await this.findEntryPhotos([seen.id], ownerId);
-      await this.deleteEntryPhotos(removed.photoIds, ownerId);
+      await this.deleteEntryPhotos(removed.photoIds, ownerId, seen.vehicleId);
       await this.deleteIfUnchanged(seen, ownerId, expected);
       return removed;
     });
@@ -363,12 +363,13 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     );
   }
 
-  async deleteEntryPhotos(photoIds: string[], ownerId: string): Promise<void> {
+  async deleteEntryPhotos(photoIds: string[], ownerId: string, vehicleId: string): Promise<void> {
     if (photoIds.length === 0) return;
     await this.db
       .delete(photos)
       .where(
         and(
+          ownedCarLocked(vehicleId, ownerId),
           inArray(photos.id, photoIds),
           eq(photos.entityType, ODOMETER_PHOTO_ENTITY),
           eq(photos.userId, ownerId)

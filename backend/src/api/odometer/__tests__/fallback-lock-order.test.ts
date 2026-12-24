@@ -10,6 +10,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { seedVehicle } from '../../../test-helpers/seed';
+import * as photoService from '../../photos/photo-service';
 import { oneStatementTrip } from '../../trips/service';
 
 let ctx: TestApp;
@@ -135,6 +136,78 @@ describe('every locked fallback locks the owned car before any child row', () =>
       expect(first).toMatch(OWNED_CAR_LOCK);
       expect(rest.filter((text) => CHILD_TABLES.test(text))).toEqual([]);
       expect(await childRows()).toEqual(before);
+    });
+  }
+});
+
+const PHOTO_WRITE = /^(delete from|update|insert into) "photos"/;
+const GATED_PHOTO_DELETE = ON_POSTGRES
+  ? /^delete from "photos" where \(exists \(select 1 from "vehicles" where \("vehicles"\."id" = \$1 and "vehicles"\."user_id" = \$2\) for no key update\) and /
+  : /^delete from "photos" where \(exists \(select 1 from "vehicles" where \("vehicles"\."id" = \? and "vehicles"\."user_id" = \?\)\) and /;
+
+const tripDeletePaths = [
+  { name: 'one-statement path', spies: () => [] },
+  {
+    name: 'locked fallback',
+    spies: () => [spyOn(oneStatementTrip, 'delete').mockResolvedValue(null)],
+  },
+];
+
+async function photoOnTripReading(): Promise<void> {
+  const linked = (await ctx.sql.get('SELECT id FROM odometer_entries WHERE source_trip_id = ?', [
+    tripId,
+  ])) as { id: string };
+  await ctx.sql.run(
+    `INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size)
+     VALUES ('trip-dash', ?, 'odometer_entry', ?, 'trip-dash.jpg', 'image/jpeg', 1)`,
+    [ctx.user.id, linked.id]
+  );
+}
+
+function handOverBeforeStorageCleanup() {
+  const real = photoService.tryDeleteStoredPhotoObjects;
+  return spyOn(photoService, 'tryDeleteStoredPhotoObjects').mockImplementation(async (...args) => {
+    await ctx.sql.run(
+      "INSERT INTO users (id, email, display_name) VALUES ('new-owner', 'new@x.invalid', 'New')"
+    );
+    await ctx.sql.run("UPDATE vehicles SET user_id = 'new-owner' WHERE id = ?", [vehicleId]);
+    return real(...args);
+  });
+}
+
+describe("a trip delete removes its reading's photo rows only under the owner-gated car lock", () => {
+  for (const { name, spies } of tripDeletePaths) {
+    test(`the photo row write on the ${name} locks and checks the owned car in the same statement`, async () => {
+      await photoOnTripReading();
+      const active = spies();
+      try {
+        const trace = await traceRequest(
+          () => ctx.authed('DELETE', `/api/v1/trips/${tripId}?keepOdometer=false`),
+          false
+        );
+        expect(trace.status, trace.sql.join('\n')).toBe(200);
+        const photoWrites = trace.sql.filter((text) => PHOTO_WRITE.test(text));
+        expect(photoWrites).toHaveLength(1);
+        expect(photoWrites[0]).toMatch(GATED_PHOTO_DELETE);
+      } finally {
+        for (const spy of active) spy.mockRestore();
+      }
+      expect(await ctx.sql.all('SELECT id FROM photos ORDER BY id')).toEqual([{ id: 'dash' }]);
+    });
+
+    test(`a car handed over before the photo row write on the ${name} keeps the photo row`, async () => {
+      await photoOnTripReading();
+      const active = [...spies(), handOverBeforeStorageCleanup()];
+      try {
+        const res = await ctx.authed('DELETE', `/api/v1/trips/${tripId}?keepOdometer=false`);
+        expect(res.status, await res.text()).toBe(200);
+      } finally {
+        for (const spy of active) spy.mockRestore();
+      }
+      expect(await ctx.sql.all('SELECT id FROM photos ORDER BY id')).toEqual([
+        { id: 'dash' },
+        { id: 'trip-dash' },
+      ]);
     });
   }
 });

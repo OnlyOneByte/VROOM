@@ -44,7 +44,7 @@ import {
   readingCheck,
   removedPhotosOf,
 } from '../odometer/repository';
-import { deleteStoredPhotoObjects } from '../photos/photo-service';
+import { tryDeleteStoredPhotoObjects } from '../photos/photo-service';
 import { hasMileageTracking } from '../reminders/repository';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { lockOwnedCar } from '../vehicles/owned-car-lock';
@@ -58,12 +58,27 @@ export type UpdateTripInput = Omit<z.infer<typeof updateTripSchema>, 'timeZone' 
 
 const PHOTO_CLEANUP_ATTEMPTS = 3;
 
-async function removeEntryPhotos(removed: EntryRemoval, ownerId: string): Promise<void> {
+class PhotosLeftInStorage extends Error {
+  constructor(readonly left: RemovedPhotos) {
+    super(`${left.refs.length} stored photo objects could not be deleted`);
+  }
+}
+
+async function removeEntryPhotos(
+  removed: EntryRemoval,
+  ownerId: string,
+  vehicleId: string
+): Promise<void> {
   const found =
     removed.photos ?? (await repos().odometer.findEntryPhotos(removed.entryIds, ownerId));
   if (found.photoIds.length === 0) return;
-  await deleteStoredPhotoObjects(found.refs, ownerId, found.providers);
-  await repos().odometer.deleteEntryPhotos(found.photoIds, ownerId);
+  const failed = await tryDeleteStoredPhotoObjects(found.refs, ownerId, found.providers);
+  const kept = new Set(failed.map((ref) => ref.photoId));
+  const gone = found.photoIds.filter((id) => !kept.has(id));
+  await repos().odometer.deleteEntryPhotos(gone, ownerId, vehicleId);
+  if (failed.length > 0) {
+    throw new PhotosLeftInStorage({ ...found, photoIds: [...kept], refs: failed });
+  }
 }
 
 async function deleteEntryPhotosWithRetry(
@@ -71,11 +86,13 @@ async function deleteEntryPhotosWithRetry(
   userId: string,
   context: { tripId: string; vehicleId: string }
 ): Promise<void> {
+  let pending = removed;
   for (let attempt = 1; attempt <= PHOTO_CLEANUP_ATTEMPTS; attempt++) {
     try {
-      await removeEntryPhotos(removed, userId);
+      await removeEntryPhotos(pending, userId, context.vehicleId);
       return;
     } catch (error) {
+      if (error instanceof PhotosLeftInStorage) pending = { ...removed, photos: error.left };
       if (attempt === PHOTO_CLEANUP_ATTEMPTS) {
         logger.warn('Photos left on a deleted odometer entry: trip photo cleanup gave up', {
           ...context,

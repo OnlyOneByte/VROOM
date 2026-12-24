@@ -122,28 +122,51 @@ async function seedCar(nickname: string): Promise<{ car: string; ids: Ids }> {
     T1: await created('/api/v1/trips', span(5_000, 5_200, '2025-01-12')),
     T2: await created('/api/v1/trips', span(5_200, 5_300, '2025-01-14')),
     T3: await created('/api/v1/trips', span(5_300, 5_400, '2025-01-16')),
+    T4: await created('/api/v1/trips', span(5_400, 5_500, '2025-01-18')),
+    D: await created(odometer, at(5_550, '2025-01-18')),
   };
   ids.T2reading = await linkedReading(ids.T2 as string);
+  await storedPhoto(`${nickname}-t4-photo`, await linkedReading(ids.T4 as string));
   await storedPhoto(`${nickname}-a-photo`, ids.A as string);
   await storedPhoto(`${nickname}-t2-photo`, ids.T2reading);
   return { car, ids };
 }
 
-async function activeMileageReminder(car: string): Promise<void> {
+const mileageReminderDueAt = (dueOdometer: number) => async (car: string) => {
   await ctx.sql.run(
     `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode,
        interval_mileage, next_due_odometer, start_date, next_due_date, is_active)
-     VALUES (?, ?, 'Oil change', 'notification', 'automatic', 'mileage', 'mileage', 5000, 50000, 0, NULL, TRUE)`,
-    [`${car}-oil`, ctx.user.id]
+     VALUES (?, ?, 'Oil change', 'notification', 'automatic', 'mileage', 'mileage', 5000, ?, 0, NULL, TRUE)`,
+    [`${car}-oil`, ctx.user.id, dueOdometer]
   );
   await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
     `${car}-oil`,
     car,
   ]);
+};
+
+async function remindersDueAt(car: string): Promise<unknown[]> {
+  return ctx.sql.all('SELECT due_odometer FROM reminder_notifications WHERE reminder_id = ?', [
+    `${car}-oil`,
+  ]);
+}
+
+async function notifiedThenNoReminder(car: string): Promise<void> {
+  expect(await remindersDueAt(car)).toEqual([{ due_odometer: 6_150 }]);
+  await noMileageReminder(car);
 }
 
 async function noMileageReminder(car: string): Promise<void> {
   await ctx.sql.run('DELETE FROM reminders WHERE id = ?', [`${car}-oil`]);
+}
+
+async function replacedReadingPhotoRemoved(car: string): Promise<void> {
+  const [nickname] = (await ctx.sql.all('SELECT nickname FROM vehicles WHERE id = ?', [car])) as {
+    nickname: string;
+  }[];
+  expect(
+    await ctx.sql.all('SELECT id FROM photos WHERE id = ?', [`${nickname?.nickname}-t4-photo`])
+  ).toEqual([]);
 }
 
 const steps: Step[] = [
@@ -181,8 +204,17 @@ const steps: Step[] = [
     method: 'PUT',
     path: reading('B'),
     body: () => ({ odometer: 6_100, timeZone: NY }),
-    before: activeMileageReminder,
+    before: mileageReminderDueAt(50_000),
     after: noMileageReminder,
+  },
+  {
+    name: "odometer move past an active reminder's due mileage",
+    route: ROUTE.editReading,
+    method: 'PUT',
+    path: reading('B'),
+    body: () => ({ odometer: 6_200, timeZone: NY }),
+    before: mileageReminderDueAt(6_150),
+    after: notifiedThenNoReminder,
   },
   {
     name: 'note edit',
@@ -218,6 +250,14 @@ const steps: Step[] = [
     method: 'PUT',
     path: trip('T2'),
     body: () => ({ endOdometer: 5_280, tripDate: day('2025-01-14'), timeZone: NY }),
+  },
+  {
+    name: 'end move onto an existing reading, photo on the replaced reading',
+    route: ROUTE.editTrip,
+    method: 'PUT',
+    path: trip('T4'),
+    body: () => ({ endOdometer: 5_550, timeZone: NY }),
+    after: replacedReadingPhotoRemoved,
   },
   {
     name: 'explicit driver change, car sharing on',

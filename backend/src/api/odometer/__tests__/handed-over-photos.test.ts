@@ -10,6 +10,7 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { shareCar } from '../../../test-helpers/members';
 import { seedVehicle } from '../../../test-helpers/seed';
+import * as photoService from '../../photos/photo-service';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 import { oneStatementTrip } from '../../trips/service';
@@ -112,6 +113,29 @@ afterEach(() => {
   return ctx.close();
 });
 
+function forwardedToCleanup() {
+  const forwarded: string[] = [];
+  const odometer = repos().odometer;
+  const realRowDelete = odometer.deleteEntryPhotos.bind(odometer);
+  const realTry = photoService.tryDeleteStoredPhotoObjects;
+  const realDelete = photoService.deleteStoredPhotoObjects;
+  const spies = [
+    spyOn(odometer, 'deleteEntryPhotos').mockImplementation(async (photoIds, ...rest) => {
+      forwarded.push(...photoIds);
+      return realRowDelete(photoIds, ...rest);
+    }),
+    spyOn(photoService, 'tryDeleteStoredPhotoObjects').mockImplementation(async (refs, ...rest) => {
+      forwarded.push(...refs.map((ref) => ref.id));
+      return realTry(refs, ...rest);
+    }),
+    spyOn(photoService, 'deleteStoredPhotoObjects').mockImplementation(async (refs, ...rest) => {
+      forwarded.push(...refs.map((ref) => ref.id));
+      return realDelete(refs, ...rest);
+    }),
+  ];
+  return { forwarded, spies };
+}
+
 const paths = [
   { name: 'one-statement path', spies: () => [] },
   {
@@ -130,7 +154,8 @@ describe("deleting a handed-over car's readings leaves the former owner's photos
       expect(before).toMatchObject({
         refs: [{ id: 'reading-photo-ref' }, { id: 'trip-photo-ref' }],
       });
-      const active = spies();
+      const cleanup = forwardedToCleanup();
+      const active = [...spies(), ...cleanup.spies];
       try {
         const reading = await member.request('DELETE', `/api/v1/odometer/${readingId}`);
         expect(reading.status, await reading.clone().text()).toBe(200);
@@ -141,6 +166,7 @@ describe("deleting a handed-over car's readings leaves the former owner's photos
       }
 
       expect(await ctx.sql.all('SELECT id FROM odometer_entries')).toEqual([]);
+      expect(cleanup.forwarded).toEqual([]);
       expect(await oldOwnerPhotos()).toEqual(before);
     });
   }
