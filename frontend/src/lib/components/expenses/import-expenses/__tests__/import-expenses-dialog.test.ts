@@ -481,25 +481,32 @@ describe('ImportExpensesDialog', () => {
 		);
 		expect(importButton()).toBeDisabled();
 		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
-
-		await fireEvent.click(
-			screen.getByRole('button', {
-				name: 'Confirm the date format, odometer unit, and volume unit'
-			})
+		const filledNote =
+			'Columns are mapped automatically. Units come from the column headers and the date order from the dates. The date order, odometer unit, and volume unit are filled in from your last Drivvo import.';
+		const confirmInstruction =
+			"This file doesn't settle them on its own, so confirm them below or pick another; the preview waits until you do.";
+		const vehicleNote =
+			'This file has no vehicle column, so choose which vehicle these entries belong to.';
+		expect(
+			screen.getByText(`${filledNote} ${confirmInstruction} ${vehicleNote}`)
+		).toBeInTheDocument();
+		const confirmButton = screen.getByRole('button', { name: 'Confirm filled-in choices' });
+		expect(confirmButton).toHaveAccessibleDescription(
+			'Confirm the date format, odometer unit, and volume unit filled in from your last import, or pick another, to see the preview.'
 		);
 
+		await fireEvent.click(confirmButton);
+
 		await waitFor(() => expect(importButton()).toBeEnabled());
+		expect(screen.queryByTestId('confirm-remembered-choices')).toBeNull();
 		expect(screen.queryByTestId('preset-choices-needed')).toBeNull();
 		expect(mocks.importExpensesCsv).toHaveBeenCalledOnce();
 		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(csv, true, request);
 		const warning = screen.getByTestId('import-reimport-warning');
 		expect(warning).toHaveTextContent(reimportWarning);
 		expect(warning).toHaveClass('text-warning');
-		expect(
-			screen.getByText(
-				"Columns are mapped automatically. Units come from the column headers and the date order from the dates. The date order, odometer unit, and volume unit are filled in from your last Drivvo import. This file doesn't settle them on its own, so confirm them below or pick another; the preview waits until you do. This file has no vehicle column, so choose which vehicle these entries belong to."
-			)
-		).toBeInTheDocument();
+		expect(screen.getByText(`${filledNote} ${vehicleNote}`)).toBeInTheDocument();
+		expect(screen.queryByText(/confirm them below/)).toBeNull();
 		expect(screen.queryByText(/Choose…/)).toBeNull();
 	});
 
@@ -573,9 +580,13 @@ describe('ImportExpensesDialog', () => {
 		);
 		expect(importButton()).toBeDisabled();
 
-		await fireEvent.click(
-			screen.getByRole('button', { name: 'Confirm the date format and volume unit' })
-		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Confirm filled-in choices' }));
+
+		expect(
+			screen.getByText(
+				'Columns are mapped automatically. Units come from the column headers and the date order from the dates. The date order and volume unit are filled in from your last Drivvo import. Other choices this file leaves open show Choose… below. This file has no vehicle column, so choose which vehicle these entries belong to.'
+			)
+		).toBeInTheDocument();
 
 		expect(screen.getByLabelText('Odometer unit')).toHaveTextContent('Choose…');
 		expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent(
@@ -618,7 +629,11 @@ describe('ImportExpensesDialog', () => {
 		expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent(
 			'Confirm the volume unit filled in from your last import, or pick another, to see the preview.'
 		);
-		expect(screen.getByRole('button', { name: 'Confirm the volume unit' })).toBeInTheDocument();
+		expect(
+			screen.getByRole('button', { name: 'Confirm filled-in choice' })
+		).toHaveAccessibleDescription(
+			'Confirm the volume unit filled in from your last import, or pick another, to see the preview.'
+		);
 		expect(importButton()).toBeDisabled();
 		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
 

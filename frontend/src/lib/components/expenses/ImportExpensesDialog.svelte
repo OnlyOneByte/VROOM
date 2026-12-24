@@ -78,6 +78,7 @@
 				targetVehicleId={form.targetVehicleId}
 				onVehicleChange={id => form.changeTargetVehicle(id)}
 				remembered={form.rememberedChoices}
+				confirming={form.rememberedToConfirm.length > 0}
 				awaitingChoices={form.choicesToPick.length > 0}
 			>
 				{#snippet choices()}
@@ -105,6 +106,7 @@
 								size="sm"
 								class="h-10"
 								data-testid="confirm-remembered-choices"
+								aria-describedby={PENDING_HINT_ID}
 								onclick={() => form.confirmRememberedChoices()}
 							>
 								{form.confirmRememberedLabel}

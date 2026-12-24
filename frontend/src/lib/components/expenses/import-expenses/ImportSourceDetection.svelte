@@ -14,6 +14,7 @@
 		onVehicleChange: (_id: string) => void;
 		choices?: Snippet;
 		remembered?: ImportChoiceField[];
+		confirming?: boolean;
 		awaitingChoices?: boolean;
 	}
 
@@ -25,6 +26,7 @@
 		onVehicleChange,
 		choices,
 		remembered = [],
+		confirming = false,
 		awaitingChoices = false
 	}: Props = $props();
 
@@ -42,10 +44,14 @@
 			remembered.map(field => CHOICE_NAMES[field])
 		);
 		const [is, them] = remembered.length === 1 ? ['is', 'it'] : ['are', 'them'];
-		const filled = `The ${names} ${is} filled in from your last ${label} import. This file doesn't settle ${them} on its own, so confirm ${them} below or pick another; the preview waits until you do.`;
-		return awaitingChoices
-			? `${filled} Other choices this file leaves open show Choose… below.`
-			: filled;
+		const filled = `The ${names} ${is} filled in from your last ${label} import.`;
+		const toConfirm = confirming
+			? ` This file doesn't settle ${them} on its own, so confirm ${them} below or pick another; the preview waits until you do.`
+			: '';
+		const toPick = awaitingChoices
+			? ' Other choices this file leaves open show Choose… below.'
+			: '';
+		return `${filled}${toConfirm}${toPick}`;
 	}
 
 	const mappedLead = $derived.by(() => {

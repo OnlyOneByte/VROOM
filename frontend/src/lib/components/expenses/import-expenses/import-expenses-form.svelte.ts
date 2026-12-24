@@ -114,7 +114,9 @@ export class ImportExpensesForm {
 	choicesToPick = $derived(
 		this.pendingChoices.filter(field => !this.rememberedChoices.includes(field))
 	);
-	confirmRememberedLabel = $derived(`Confirm the ${choiceNames(this.rememberedToConfirm)}`);
+	confirmRememberedLabel = $derived(
+		this.rememberedToConfirm.length === 1 ? 'Confirm filled-in choice' : 'Confirm filled-in choices'
+	);
 	pendingChoiceHint = $derived(this.#pendingChoiceHint());
 	needsManualMapping = $derived(this.manualMapping && !this.mapping);
 	errorRows = $derived(
