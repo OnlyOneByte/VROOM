@@ -96,6 +96,9 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
         vehicleCoverage: coverage,
       },
     },
+    'POST /api/v1/insurance/:id/terms/:termId/premium-recalculation': {
+      body: { timeZone: 'Etc/GMT-13', storedPremium: 0, recalculatedPremium: 0 },
+    },
     'POST /api/v1/insurance/:id/claims': {
       body: { claimDate: DATE, claimType: 'collision', payoutAmount: 100 },
     },

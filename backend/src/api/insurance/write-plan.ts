@@ -239,6 +239,7 @@ export interface TermEditInput {
   scale: number;
   timeZone?: string;
   now: Date;
+  recalculate?: boolean;
 }
 
 const TERM_FIELDS = [
@@ -270,7 +271,7 @@ interface Before extends TermEditPricing {
 }
 
 function termBefore(snapshot: FullPolicy, current: TermState, input: TermEditInput): Before {
-  const { updates, userId, timeZone, scale, split } = input;
+  const { updates, userId, timeZone, scale, split, recalculate } = input;
   const rows = snapshot.terms.find((t) => t.id === current.term.id)?.premiumRows ?? [];
   const params = expenseParams(snapshot, current.term, current.cars, userId, timeZone);
   const pricing = termEditPricing({ ...params, endDate: current.term.endDate }, rows, {
@@ -278,6 +279,7 @@ function termBefore(snapshot: FullPolicy, current: TermState, input: TermEditInp
     split,
     scale,
     timeZone,
+    recalculate,
   });
   return { ...pricing, previous: { ...params, splitConfig: pricing.storedSplit } };
 }
@@ -322,9 +324,13 @@ function recoverCars(draft: Draft, current: TermState, cars: string[]): TermStat
   return { ...current, cars, shares: new Map(cars.map((car) => [car, null])) };
 }
 
-function replacedPremium(params: TermExpenseParams, before: Before): NewExpense[] | null {
+function replacedPremium(
+  params: TermExpenseParams,
+  before: Before,
+  recalculate: boolean
+): NewExpense[] | null {
   const expects = termPremium(params) > 0 && params.vehicleIds.length > 0;
-  const unchanged = !termExpenseInputsChanged(before.previous, params);
+  const unchanged = !recalculate && !termExpenseInputsChanged(before.previous, params);
   if (unchanged && expects === before.storedCount > 0) return null;
   const totalCost = termPremium(params);
   return expects ? premiumExpenseRows(params, totalCost) : [];
@@ -353,7 +359,7 @@ export function planUpdateTerm(snapshot: FullPolicy, input: TermEditInput): Plan
     splitConfig: before.splitConfig,
     premium: before.premium,
   };
-  const rows = replacedPremium(params, before);
+  const rows = replacedPremium(params, before, input.recalculate === true);
   const others = state.terms.map((t) => (t.term.id === current.term.id ? updated : t));
   let premiums = state.premiums;
   if (rows) {

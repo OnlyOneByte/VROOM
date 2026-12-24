@@ -28,6 +28,7 @@ const AUDIT_DETAIL_KEYS = {
   'server.private_network_changed': ['entryCount', 'followsEnvironment'],
   'server.ai_changed': ['llm', 'vision', 'monthlyCap'],
   'admin.recovered': ['enabled', 'approved', 'promoted', 'clearedDenials'],
+  'insurance.premium_recalculated': ['policyId'],
 } as const;
 
 export type AuditAction = keyof typeof AUDIT_DETAIL_KEYS;
@@ -56,6 +57,12 @@ export const AUDITED_ROUTES: Record<string, readonly AuditAction[]> = {
   'DELETE /api/v1/overrides': ['override.cleared'],
 };
 
+export const AUDITED_ACCOUNT_ROUTES: Record<string, readonly AuditAction[]> = {
+  'POST /api/v1/insurance/:id/terms/:termId/premium-recalculation': [
+    'insurance.premium_recalculated',
+  ],
+};
+
 export const UNAUDITED_ADMIN_WRITES: Record<string, string> = {
   'PATCH /api/v1/roles/:id': 'Only renames or recolours a role; what it grants is unchanged',
 };
@@ -71,7 +78,7 @@ export interface AuditEntry {
   action: AuditAction;
   actorUserId: string | null;
   actorKind?: AuditActorKind;
-  targetType?: 'user' | 'invite' | 'server' | 'role';
+  targetType?: 'user' | 'invite' | 'server' | 'role' | 'insurance_term';
   targetId?: string | null;
   details?: Record<string, DetailValue | null | undefined>;
 }

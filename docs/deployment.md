@@ -913,7 +913,8 @@ Admin actions are recorded in an audit log. Anyone whose role holds `server.audi
 - server roles created, deleted or given different permissions;
 - server roles and server permission overrides assigned, set and removed;
 - the first admin being chosen;
-- an admin recovered from the host (shown as "recovery").
+- an admin recovered from the host (shown as "recovery");
+- an insurance premium recalculated by its owner after a time zone fix (which term and policy, not the amounts).
 
 Each row has the time, who acted (or "system"), what they did and to whom. It never holds email addresses, network addresses or tokens.
 

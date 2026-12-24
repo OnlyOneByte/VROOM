@@ -1,5 +1,5 @@
 import { type Column, getTableColumns, inArray, is, SQL, sql, type Table } from 'drizzle-orm';
-import { insertSelectFields, typed } from '../../db/dialect';
+import { insertSelect, insertSelectFields, typed } from '../../db/dialect';
 import {
   type LockTarget,
   lockTargets,
@@ -9,6 +9,7 @@ import {
   vehicleRow,
 } from '../../db/row-locks';
 import {
+  auditEvents,
   expenses,
   insuranceClaims,
   insuranceCoverages,
@@ -88,6 +89,7 @@ export interface PolicyChanges {
   expenseTerms: string[];
   expenseInserts: NewExpense[];
   stampAfter?: StampAfter;
+  audit?: Values;
 }
 
 export function noChanges(): PolicyChanges {
@@ -380,6 +382,10 @@ function expenseCtes(changes: PolicyChanges, userId: string): Cte[] {
   return ctes;
 }
 
+function auditCte(row: Values): Cte {
+  return ['audit', insertSelect(auditEvents, row, sql`from guard`)];
+}
+
 const RETURNING_PREFIXES = ['pol_', 'term_ins', 'term_upd', 'tv_ins', 'tv_reset', 'tv_upd'];
 const RETURNING_MORE = ['cov_ins', 'cov_upd', 'exp_ins'];
 
@@ -417,6 +423,7 @@ export function writeStatement(changes: PolicyChanges, guard: WriteGuard): SQL {
     ...termVehicleCtes(changes),
     ...coverageCtes(changes),
     ...expenseCtes(changes, guard.userId),
+    ...(changes.audit ? [auditCte(changes.audit)] : []),
   ];
   const checks = ctes.flatMap(([name, , rows]): [string, number][] =>
     rows === undefined ? [] : [[name, rows]]

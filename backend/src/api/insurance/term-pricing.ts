@@ -63,9 +63,15 @@ function samePricing(previous: StoredTermPricing, next: StoredTermPricing): bool
 export function termEditPricing(
   previous: StoredTermPricing,
   premiumRows: readonly StoredPremiumRow[],
-  request: { updates: TermEditUpdates; split?: SplitConfig; scale: number; timeZone?: string }
+  request: {
+    updates: TermEditUpdates;
+    split?: SplitConfig;
+    scale: number;
+    timeZone?: string;
+    recalculate?: boolean;
+  }
 ): TermEditPricing {
-  const { updates, split, scale, timeZone } = request;
+  const { updates, split, scale, timeZone, recalculate } = request;
   const rows = [...premiumRows].sort((a, b) => a.vehicleId.localeCompare(b.vehicleId));
   const storedSplit = splitFromRows(rows);
   const vehicleIds = updates.vehicleCoverage?.vehicleIds ?? previous.vehicleIds;
@@ -77,7 +83,7 @@ export function termEditPricing(
     vehicleIds,
   };
   const premium =
-    samePricing(previous, next) && rows.length > 0
+    !recalculate && samePricing(previous, next) && rows.length > 0
       ? rows.reduce((sum, row) => sum + row.expenseAmount, 0)
       : undefined;
   if (premium === undefined) assertTermPremiumWithinCap({ ...next, timeZone }, scale);

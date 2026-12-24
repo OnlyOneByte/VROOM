@@ -23,8 +23,15 @@ import {
   snapshotGuard,
   updateClaimInOneStatement,
 } from './fast-writes';
+import { vehicleIdsForTerm } from './hooks';
 import { insuranceOneStatement } from './one-statement';
 import { ownerPolicyToApi } from './payload';
+import {
+  type ConfirmedRecalculation,
+  premiumRecalculation,
+  recalculationAuditRow,
+  requireConfirmedPair,
+} from './premium-recalculation';
 import type { FullPolicy } from './read';
 import { newTermSplit } from './term-pricing';
 import {
@@ -268,4 +275,34 @@ async function readableClaims(c: Context, claims: InsuranceClaim[]): Promise<Ins
       claim.vehicleId !== null &&
       resolver.can('vehicle.insurance.read', { kind: 'vehicle', vehicleId: claim.vehicleId }).allow
   );
+}
+
+export async function recalculatePremiumFast(
+  c: Context,
+  target: { policyId: string; termId: string },
+  confirmed: ConfirmedRecalculation
+): Promise<Response | null> {
+  const loaded = await ownedSnapshot(c, target.policyId);
+  const term = loaded?.policy.terms.find((t) => t.id === target.termId);
+  if (!loaded || !term) return null;
+  const { scale } = loaded;
+  const userId = c.get('user').id;
+  const cars = vehicleIdsForTerm(loaded.policy.termVehicleCoverage, term.id);
+  const pair = premiumRecalculation(term, term.premiumRows, cars, confirmed.timeZone);
+  requireConfirmedPair(pair, confirmed, scale);
+  const plan = planned(() =>
+    planUpdateTerm(loaded.policy, {
+      termId: term.id,
+      updates: {},
+      userId,
+      scale,
+      timeZone: confirmed.timeZone,
+      now: new Date(),
+      recalculate: true,
+    })
+  );
+  if (!plan) return null;
+  plan.changes.audit = recalculationAuditRow(userId, loaded.policy.id, term.id);
+  const policy = await applyPlan(plan, snapshotGuard(loaded, userId, true), loaded.items);
+  return policy ? policyJson(c, policy, scale, 'Premium recalculated', 200) : null;
 }
