@@ -1,0 +1,1277 @@
+{
+  "archive vehicle: sale price without date": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "soldAt"
+        ],
+        "message": "Add the sale date to record a sale price"
+      }
+    ]
+  },
+  "archive vehicle: valid sale": {
+    "success": true,
+    "data": {
+      "soldAt": "2024-01-01T00:00:00.000Z",
+      "salePrice": 1000000
+    }
+  },
+  "backup config: bad lastBackupAt": {
+    "success": false,
+    "issues": [
+      {
+        "origin": "string",
+        "code": "invalid_format",
+        "format": "datetime",
+        "pattern": "/^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$/",
+        "path": [
+          "providers",
+          "p",
+          "lastBackupAt"
+        ],
+        "message": "Invalid ISO datetime"
+      }
+    ]
+  },
+  "backup config: lastBackupAt not a string": {
+    "success": false,
+    "issues": [
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "providers",
+          "p",
+          "lastBackupAt"
+        ],
+        "message": "Invalid input: expected string, received number"
+      }
+    ]
+  },
+  "backup config: too many providers": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "providers"
+        ],
+        "message": "Too many provider entries (max 20)"
+      }
+    ]
+  },
+  "backup config: valid lastBackupAt": {
+    "success": true,
+    "data": {
+      "providers": {
+        "p": {
+          "enabled": true,
+          "folderPath": "a",
+          "retentionCount": 1,
+          "lastBackupAt": "2024-01-01T00:00:00Z"
+        }
+      }
+    }
+  },
+  "claim create: bad": {
+    "success": false,
+    "issues": [
+      {
+        "origin": "string",
+        "code": "invalid_format",
+        "format": "regex",
+        "pattern": "/^\\d{4}-\\d{2}-\\d{2}/",
+        "path": [
+          "claimDate"
+        ],
+        "message": "Enter a valid date"
+      },
+      {
+        "code": "invalid_value",
+        "values": [
+          "collision",
+          "theft",
+          "weather",
+          "vandalism",
+          "other"
+        ],
+        "path": [
+          "claimType"
+        ],
+        "message": "Invalid option: expected one of \"collision\"|\"theft\"|\"weather\"|\"vandalism\"|\"other\""
+      }
+    ]
+  },
+  "claim update: empty": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [],
+        "message": "At least one field is required to update"
+      }
+    ]
+  },
+  "date input: out of range": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [],
+        "message": "Date must be between 1900 and 2100"
+      }
+    ]
+  },
+  "driver rules: fixed shares off": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "running",
+          "shares"
+        ],
+        "message": "Fixed shares must add up to 100%"
+      }
+    ]
+  },
+  "env: RATE_LIMIT_STORE_PREFIX": {
+    "exitCode": 1,
+    "lines": [
+      "❌ Environment validation failed:",
+      "  - RATE_LIMIT_STORE_PREFIX: RATE_LIMIT_STORE_PREFIX must be 1-64 letters, digits, colons, dots, dashes or underscores"
+    ]
+  },
+  "env: RATE_LIMIT_STORE_URL": {
+    "exitCode": 1,
+    "lines": [
+      "❌ Environment validation failed:",
+      "  - RATE_LIMIT_STORE_URL: RATE_LIMIT_STORE_URL must be a redis://, rediss://, valkey:// or valkeys:// URL with a host; percent-encode special characters in the password"
+    ]
+  },
+  "env: TRUSTED_CLIENT_IP_HEADER": {
+    "exitCode": 1,
+    "lines": [
+      "❌ Environment validation failed:",
+      "  - TRUSTED_CLIENT_IP_HEADER: TRUSTED_CLIENT_IP_HEADER must be a header name, e.g. CF-Connecting-IP"
+    ]
+  },
+  "expectedUpdatedAt: not a date-time": {
+    "success": false,
+    "issues": [
+      {
+        "origin": "string",
+        "code": "invalid_format",
+        "format": "datetime",
+        "pattern": "/^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$/",
+        "path": [],
+        "message": "expectedUpdatedAt must be an ISO date-time"
+      }
+    ]
+  },
+  "expectedUpdatedAt: not a string": {
+    "success": false,
+    "issues": [
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [],
+        "message": "Invalid input: expected string, received number"
+      }
+    ]
+  },
+  "expectedUpdatedAt: offset accepted": {
+    "success": true,
+    "data": "2024-01-01T08:00:00.000Z"
+  },
+  "geocoder config: empty": {
+    "success": false,
+    "issues": [
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "baseUrl"
+        ],
+        "message": "A geocoder needs a base URL"
+      }
+    ]
+  },
+  "http: admin invite with bad email": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: email: Invalid email address",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "origin": "string",
+              "code": "invalid_format",
+              "format": "email",
+              "pattern": "/^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$/",
+              "path": [
+                "email"
+              ],
+              "message": "Invalid email address"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: admin invite with email not a string": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: email: Invalid input: expected string, received number",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "expected": "string",
+              "code": "invalid_type",
+              "path": [
+                "email"
+              ],
+              "message": "Invalid input: expected string, received number"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: cross-vehicle with reversed range": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid query: endDate: startDate must be before endDate",
+        "details": {
+          "target": "query",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "endDate"
+              ],
+              "message": "startDate must be before endDate"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: driver backfill with reversed range": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: from: The range must start before it ends",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "from"
+              ],
+              "message": "The range must start before it ends"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: driver stats with reversed period": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid query: from: The period must start before it ends",
+        "details": {
+          "target": "query",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "from"
+              ],
+              "message": "The period must start before it ends"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: expense with half point and half source": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: latE6: Send both coordinates of a location, or neither; sourceType: sourceType and sourceId must both be provided or both omitted",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "latE6"
+              ],
+              "message": "Send both coordinates of a location, or neither"
+            },
+            {
+              "code": "custom",
+              "path": [
+                "sourceType"
+              ],
+              "message": "sourceType and sourceId must both be provided or both omitted"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: insights with reversed range": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid query: end: start must be before end",
+        "details": {
+          "target": "query",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "end"
+              ],
+              "message": "start must be before end"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: odometer with half point and future date": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: recordedAt: Date cannot be in the future; latE6: Send both coordinates of a location, or neither",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "recordedAt"
+              ],
+              "message": "Date cannot be in the future"
+            },
+            {
+              "code": "custom",
+              "path": [
+                "latE6"
+              ],
+              "message": "Send both coordinates of a location, or neither"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: provider with bad domain and nonce": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: domain: Domain must be one of: storage, auth, llm, vlm, geo; nonce: Invalid UUID",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "code": "invalid_value",
+              "values": [
+                "storage",
+                "auth",
+                "llm",
+                "vlm",
+                "geo"
+              ],
+              "path": [
+                "domain"
+              ],
+              "message": "Domain must be one of: storage, auth, llm, vlm, geo"
+            },
+            {
+              "origin": "string",
+              "code": "invalid_format",
+              "format": "uuid",
+              "pattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/",
+              "path": [
+                "nonce"
+              ],
+              "message": "Invalid UUID"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: query items with reversed range and bad grouping": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid query: end: start must be before end; groupBy: metric cannot be grouped this way",
+        "details": {
+          "target": "query",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "end"
+              ],
+              "message": "start must be before end"
+            },
+            {
+              "code": "custom",
+              "path": [
+                "groupBy"
+              ],
+              "message": "metric cannot be grouped this way"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: query with reversed range and bad grouping": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid query: end: start must be before end; groupBy: This metric cannot be grouped that way",
+        "details": {
+          "target": "query",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "end"
+              ],
+              "message": "start must be before end"
+            },
+            {
+              "code": "custom",
+              "path": [
+                "groupBy"
+              ],
+              "message": "This metric cannot be grouped that way"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: quick stats with reversed range": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid query: endDate: startDate must be before endDate",
+        "details": {
+          "target": "query",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "endDate"
+              ],
+              "message": "startDate must be before endDate"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: restore job id not a uuid": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid param: jobId: Invalid UUID",
+        "details": {
+          "target": "param",
+          "issues": [
+            {
+              "origin": "string",
+              "code": "invalid_format",
+              "format": "uuid",
+              "pattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/",
+              "path": [
+                "jobId"
+              ],
+              "message": "Invalid UUID"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: restore upload id not a uuid": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid param: uploadId: Invalid UUID",
+        "details": {
+          "target": "param",
+          "issues": [
+            {
+              "origin": "string",
+              "code": "invalid_format",
+              "format": "uuid",
+              "pattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/",
+              "path": [
+                "uploadId"
+              ],
+              "message": "Invalid UUID"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: share invite with bad email": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: email: A valid invitee email is required",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "origin": "string",
+              "code": "invalid_format",
+              "format": "email",
+              "pattern": "/^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$/",
+              "path": [
+                "email"
+              ],
+              "message": "A valid invitee email is required"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: share invite with email not a string": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: email: Invalid input: expected string, received number",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "expected": "string",
+              "code": "invalid_type",
+              "path": [
+                "email"
+              ],
+              "message": "Invalid input: expected string, received number"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "llm config: empty": {
+    "success": false,
+    "issues": [
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "model"
+        ],
+        "message": "LLM config must include a model name"
+      },
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "baseUrl"
+        ],
+        "message": "Self-hosted or OpenAI-compatible LLM requires a base URL"
+      }
+    ]
+  },
+  "odometer: future date": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "recordedAt"
+        ],
+        "message": "Date cannot be in the future"
+      }
+    ]
+  },
+  "oidc ids: duplicate": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [],
+        "message": "OIDC_PROVIDERS lists an id twice"
+      }
+    ]
+  },
+  "oidc ids: reserved word": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          0
+        ],
+        "message": "OIDC_PROVIDERS can't use demo, link, provider"
+      }
+    ]
+  },
+  "policy create: bad agent email": {
+    "success": false,
+    "issues": [
+      {
+        "origin": "string",
+        "code": "invalid_format",
+        "format": "email",
+        "pattern": "/^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$/",
+        "path": [
+          "terms",
+          0,
+          "agentEmail"
+        ],
+        "message": "Invalid email address"
+      }
+    ]
+  },
+  "reminder create: custom without interval, expense without category": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "message": "intervalValue required for custom frequency",
+        "path": [
+          "intervalValue"
+        ]
+      },
+      {
+        "code": "custom",
+        "message": "intervalUnit required for custom frequency",
+        "path": [
+          "intervalUnit"
+        ]
+      },
+      {
+        "code": "custom",
+        "message": "expenseCategory required for expense reminders",
+        "path": [
+          "expenseCategory"
+        ]
+      },
+      {
+        "code": "custom",
+        "message": "Enter an amount greater than 0",
+        "path": [
+          "expenseAmount"
+        ]
+      }
+    ]
+  },
+  "reminder create: fuel split, wrong cars, bad percentages": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "message": "Split config vehicle IDs must match vehicleIds",
+        "path": [
+          "expenseSplitConfig"
+        ]
+      },
+      {
+        "code": "custom",
+        "message": "Percentage allocations must sum to 100",
+        "path": [
+          "expenseSplitConfig",
+          "allocations"
+        ]
+      },
+      {
+        "code": "custom",
+        "message": "Fuel expenses cannot be split. Log the fill-up on one vehicle.",
+        "path": [
+          "expenseCategory"
+        ]
+      }
+    ]
+  },
+  "reminder create: interval over bound, dates reversed": {
+    "success": false,
+    "issues": [
+      {
+        "origin": "number",
+        "code": "too_big",
+        "maximum": 36525,
+        "inclusive": true,
+        "path": [
+          "intervalValue"
+        ],
+        "message": "The interval can be at most 100 years"
+      },
+      {
+        "code": "custom",
+        "message": "The interval can be at most 100 years",
+        "path": [
+          "intervalValue"
+        ]
+      },
+      {
+        "code": "custom",
+        "message": "endDate must be after startDate",
+        "path": [
+          "endDate"
+        ]
+      }
+    ]
+  },
+  "reminder create: mileage without interval, two cars": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "message": "intervalMileage is required (positive) for a mileage reminder",
+        "path": [
+          "intervalMileage"
+        ]
+      },
+      {
+        "code": "custom",
+        "message": "A mileage reminder must be linked to exactly one vehicle",
+        "path": [
+          "vehicleIds"
+        ]
+      }
+    ]
+  },
+  "reminder merge: dates reversed": {
+    "thrown": true,
+    "issues": [
+      {
+        "code": "custom",
+        "message": "endDate must be after startDate",
+        "path": [
+          "endDate"
+        ]
+      }
+    ]
+  },
+  "reminder update: absolute split mismatch": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "message": "Split amounts must total the expense amount",
+        "path": [
+          "expenseSplitConfig",
+          "allocations"
+        ]
+      }
+    ]
+  },
+  "s3 config: empty": {
+    "success": false,
+    "issues": [
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "endpoint"
+        ],
+        "message": "S3 config must include endpoint, bucket, and region"
+      },
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "bucket"
+        ],
+        "message": "S3 config must include endpoint, bucket, and region"
+      },
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "region"
+        ],
+        "message": "S3 config must include endpoint, bucket, and region"
+      }
+    ]
+  },
+  "s3 config: wrong types": {
+    "success": false,
+    "issues": [
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "endpoint"
+        ],
+        "message": "S3 config must include endpoint, bucket, and region"
+      },
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "bucket"
+        ],
+        "message": "S3 config must include endpoint, bucket, and region"
+      },
+      {
+        "origin": "string",
+        "code": "too_small",
+        "minimum": 1,
+        "inclusive": true,
+        "path": [
+          "region"
+        ],
+        "message": "S3 config must include endpoint, bucket, and region"
+      }
+    ]
+  },
+  "settlement: pays themselves": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "toDriverId"
+        ],
+        "message": "A driver can't pay themselves"
+      }
+    ]
+  },
+  "split create: absolute mismatch": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "message": "Absolute allocations must sum to total amount",
+        "path": [
+          "splitConfig",
+          "allocations"
+        ]
+      }
+    ]
+  },
+  "split create: fuel, bad percentages, half source": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "category"
+        ],
+        "message": "Fuel expenses cannot be split. Log the fill-up on one vehicle."
+      },
+      {
+        "code": "custom",
+        "message": "Percentages must sum to 100",
+        "path": [
+          "splitConfig",
+          "allocations"
+        ]
+      },
+      {
+        "code": "custom",
+        "message": "sourceType and sourceId must both be provided or both omitted",
+        "path": [
+          "sourceType"
+        ]
+      }
+    ]
+  },
+  "split update: total out of range, bad expectedUpdatedAt": {
+    "success": false,
+    "issues": [
+      {
+        "origin": "string",
+        "code": "invalid_format",
+        "format": "datetime",
+        "pattern": "/^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$/",
+        "path": [
+          "expectedUpdatedAt"
+        ],
+        "message": "expectedUpdatedAt must be an ISO date-time"
+      },
+      {
+        "code": "custom",
+        "message": "The split total must be more than 0 and at most 1000000",
+        "path": [
+          "splitConfig",
+          "allocations"
+        ]
+      }
+    ]
+  },
+  "storage config: too many providers": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "providerCategories"
+        ],
+        "message": "Too many provider entries (max 20)"
+      }
+    ]
+  },
+  "storage path: traversal": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [],
+        "message": "Path traversal not allowed"
+      }
+    ]
+  },
+  "storage path: valid": {
+    "success": true,
+    "data": "a/b"
+  },
+  "tag: separator": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [],
+        "message": "Tag cannot contain a semicolon or comma"
+      }
+    ]
+  },
+  "term create: agent email not a string": {
+    "success": false,
+    "issues": [
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "agentEmail"
+        ],
+        "message": "Invalid input: expected string, received number"
+      }
+    ]
+  },
+  "term create: bad agent email": {
+    "success": false,
+    "issues": [
+      {
+        "origin": "string",
+        "code": "invalid_format",
+        "format": "email",
+        "pattern": "/^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$/",
+        "path": [
+          "agentEmail"
+        ],
+        "message": "Invalid email address"
+      }
+    ]
+  },
+  "term create: end before start": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [],
+        "message": "End date must be after start date"
+      }
+    ]
+  },
+  "term create: valid": {
+    "success": true,
+    "data": {
+      "startDate": "2024-01-01T00:00:00.000Z",
+      "endDate": "2024-12-31T00:00:00.000Z",
+      "agentEmail": "a@b.co",
+      "vehicleCoverage": {
+        "vehicleIds": [
+          "v1"
+        ]
+      }
+    }
+  },
+  "term update: email cleared": {
+    "success": true,
+    "data": {
+      "agentEmail": null
+    }
+  },
+  "term update: email not a string": {
+    "success": false,
+    "issues": [
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "agentEmail"
+        ],
+        "message": "Invalid input: expected string, received number"
+      }
+    ]
+  },
+  "term update: end before start, bad email": {
+    "success": false,
+    "issues": [
+      {
+        "origin": "string",
+        "code": "invalid_format",
+        "format": "email",
+        "pattern": "/^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$/",
+        "path": [
+          "agentEmail"
+        ],
+        "message": "Invalid email address"
+      },
+      {
+        "code": "custom",
+        "path": [],
+        "message": "End date must be after start date"
+      }
+    ]
+  },
+  "trip create: ends reversed": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "endOdometer"
+        ],
+        "message": "endOdometer must be greater than or equal to startOdometer"
+      }
+    ]
+  },
+  "trip create: ends reversed, half point, future": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "tripDate"
+        ],
+        "message": "tripDate cannot be in the future"
+      },
+      {
+        "code": "custom",
+        "path": [
+          "endOdometer"
+        ],
+        "message": "endOdometer must be greater than or equal to startOdometer"
+      },
+      {
+        "code": "custom",
+        "path": [
+          "startLatE6"
+        ],
+        "message": "Send both coordinates of a location, or neither"
+      }
+    ]
+  },
+  "trip create: half point": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "startLatE6"
+        ],
+        "message": "Send both coordinates of a location, or neither"
+      }
+    ]
+  },
+  "trip end draft: half point": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "endLatE6"
+        ],
+        "message": "Send both coordinates of a location, or neither"
+      }
+    ]
+  },
+  "trip start draft: future moment": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "startedAt"
+        ],
+        "message": "Time cannot be in the future"
+      }
+    ]
+  },
+  "trip start draft: half point": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "startLatE6"
+        ],
+        "message": "Send both coordinates of a location, or neither"
+      }
+    ]
+  },
+  "trip update: future date": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "tripDate"
+        ],
+        "message": "tripDate cannot be in the future"
+      }
+    ]
+  },
+  "trip update: one end only": {
+    "success": false,
+    "issues": [
+      {
+        "code": "custom",
+        "path": [
+          "startLatE6"
+        ],
+        "message": "Send the start and end points together when changing either"
+      }
+    ]
+  },
+  "unit preferences: bad enums": {
+    "success": false,
+    "issues": [
+      {
+        "code": "invalid_value",
+        "values": [
+          "miles",
+          "kilometers"
+        ],
+        "path": [
+          "distanceUnit"
+        ],
+        "message": "Invalid distanceUnit: must be 'miles' or 'kilometers'"
+      },
+      {
+        "code": "invalid_value",
+        "values": [
+          "gallons_us",
+          "gallons_uk",
+          "liters"
+        ],
+        "path": [
+          "volumeUnit"
+        ],
+        "message": "Invalid volumeUnit: must be 'gallons_us', 'gallons_uk', or 'liters'"
+      },
+      {
+        "code": "invalid_value",
+        "values": [
+          "kwh"
+        ],
+        "path": [
+          "chargeUnit"
+        ],
+        "message": "Invalid chargeUnit: must be 'kwh'"
+      }
+    ]
+  },
+  "unit preferences: valid": {
+    "success": true,
+    "data": {
+      "distanceUnit": "miles",
+      "volumeUnit": "liters",
+      "chargeUnit": "kwh"
+    }
+  },
+  "vision config: base url needed": {
+    "success": false,
+    "issues": [
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "model"
+        ],
+        "message": "VLM config must include a model name"
+      },
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "baseUrl"
+        ],
+        "message": "Self-hosted or OpenAI-compatible VLM requires a base URL"
+      }
+    ]
+  },
+  "webdav config: empty": {
+    "success": false,
+    "issues": [
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "url"
+        ],
+        "message": "WebDAV config must include url and username"
+      },
+      {
+        "expected": "string",
+        "code": "invalid_type",
+        "path": [
+          "username"
+        ],
+        "message": "WebDAV config must include url and username"
+      }
+    ]
+  }
+}

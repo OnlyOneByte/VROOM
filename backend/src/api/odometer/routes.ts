@@ -52,7 +52,7 @@ export const odometerCreateSchema = z.object({
     .min(0, 'Odometer cannot be negative')
     .max(MAX_ODOMETER_READING, ODOMETER_TOO_HIGH_MESSAGE),
   recordedAt: dateInput.refine(noonAnchoredDateIsNotInTheFuture, {
-    message: 'Date cannot be in the future',
+    error: 'Date cannot be in the future',
   }),
   note: z.string().max(500).optional(),
 });
@@ -69,7 +69,7 @@ const bodyFields = odometerCreateSchema.extend({
 
 const pointRefine = (data: { latE6?: number | null; lngE6?: number | null }) =>
   pairIsComplete({ lat: data.latE6, lng: data.lngE6 });
-const POINT_MSG = { message: PAIR_MESSAGE, path: ['latE6'] };
+const POINT_MSG = { error: PAIR_MESSAGE, path: ['latE6'] };
 
 const createBodySchema = bodyFields
   .extend({ clientId: z.string().min(1).max(64).optional() })

@@ -21,11 +21,11 @@ const startEndRefine = (data: { startOdometer?: number; endOdometer?: number }):
   data.endOdometer >= data.startOdometer;
 
 const REFINE_MSG = {
-  message: 'endOdometer must be greater than or equal to startOdometer',
+  error: 'endOdometer must be greater than or equal to startOdometer',
   path: ['endOdometer'],
 };
 
-const FUTURE_MSG = { message: 'tripDate cannot be in the future' };
+const FUTURE_MSG = { error: 'tripDate cannot be in the future' };
 
 const tripPointFields = {
   startLatE6: latE6Schema.nullish(),
@@ -40,7 +40,7 @@ const pointsRefine = (data: TripPoints): boolean =>
   pairIsComplete({ lat: data.startLatE6, lng: data.startLngE6 }) &&
   pairIsComplete({ lat: data.endLatE6, lng: data.endLngE6 });
 
-const POINTS_MSG = { message: PAIR_MESSAGE, path: ['startLatE6'] };
+const POINTS_MSG = { error: PAIR_MESSAGE, path: ['startLatE6'] };
 
 const bothEndsRefine = (data: TripPoints): boolean => {
   const sent = Object.keys(tripPointFields).filter(
@@ -50,7 +50,7 @@ const bothEndsRefine = (data: TripPoints): boolean => {
 };
 
 const BOTH_ENDS_MSG = {
-  message: 'Send the start and end points together when changing either',
+  error: 'Send the start and end points together when changing either',
   path: ['startLatE6'],
 };
 
@@ -89,7 +89,7 @@ const CLOCK_SKEW_MS = 5 * 60 * 1000;
 export const MAX_GPS_DISTANCE_M = 100_000_000;
 
 const momentSchema = dateInput.refine((date) => date.getTime() <= Date.now() + CLOCK_SKEW_MS, {
-  message: 'Time cannot be in the future',
+  error: 'Time cannot be in the future',
 });
 
 export const startDraftSchema = z
@@ -123,7 +123,7 @@ export const endDraftSchema = z
   })
   .strict()
   .refine((data) => pairIsComplete({ lat: data.endLatE6, lng: data.endLngE6 }), {
-    message: PAIR_MESSAGE,
+    error: PAIR_MESSAGE,
     path: ['endLatE6'],
   });
 

@@ -23,7 +23,7 @@ const fixed = z
     shares: z.record(z.string().min(1).max(64), z.number().min(0).max(100)),
   })
   .refine((r) => Math.abs(Object.values(r.shares).reduce((a, b) => a + b, 0) - 100) < 0.01, {
-    message: 'Fixed shares must add up to 100%',
+    error: 'Fixed shares must add up to 100%',
     path: ['shares'],
   });
 
