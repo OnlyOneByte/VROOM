@@ -119,6 +119,22 @@
     "DELETE /api/v1/photos/orphans": {
       "issue": "#3442",
       "postgres": 6
+    },
+    "GET /api/v1/analytics/query/items": {
+      "issue": "#0",
+      "postgres": 4
+    },
+    "GET /api/v1/analytics/quick-stats": {
+      "issue": "#0",
+      "postgres": 9
+    },
+    "GET /api/v1/analytics/vehicle-tco": {
+      "issue": "#0",
+      "postgres": 4
+    },
+    "GET /api/v1/analytics/vehicle-expenses": {
+      "issue": "#0",
+      "postgres": 4
     }
   },
   "unbudgeted": [
@@ -144,11 +160,6 @@
     "GET /api/v1/sync/restore/providers",
     "GET /api/v1/sync/restore/photos",
     "GET /api/v1/sync/restore/jobs/:jobId",
-    "GET /api/v1/analytics/query/items",
-    "GET /api/v1/analytics/quick-stats",
-    "GET /api/v1/analytics/vehicle-health",
-    "GET /api/v1/analytics/vehicle-tco",
-    "GET /api/v1/analytics/vehicle-expenses",
     "GET /api/v1/community/compare",
     "GET /api/v1/reminders/recurring-cost",
     "GET /api/v1/reminders/:id/expenses",
