@@ -8,10 +8,6 @@
       "issue": "#3443",
       "postgres": 8
     },
-    "GET /api/v1/calendar/feed/:file": {
-      "issue": "#3389",
-      "postgres": 11
-    },
     "GET /api/v1/reminders/notifications": {
       "issue": "#3318",
       "postgres": 5

@@ -11,7 +11,7 @@ import { ownDriverId } from './dev-drivers-repository';
 import { balancesView, computeBalances, readRules, rulesFor } from './dev-split';
 import { driverStats } from './dev-stats';
 
-export const DEV_REFERENCE_SHA = '761c2700562e553529c3f7b12cddef368e584c21';
+export const DEV_REFERENCE_SHA = '462ce6b43fb1b413abc8cfb88e9592fb4576b5cc';
 
 const vehicleIdParam = z.object({ vehicleId: z.string().min(1).max(64) });
 

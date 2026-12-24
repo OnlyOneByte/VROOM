@@ -15,7 +15,7 @@ import { minorUnitScale } from '../../utils/money';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { attributeDistance, type OdometerPoint, type Period, type TripSpan } from './distance';
-import { type DriverView, driverView } from './repository';
+import { type DriverView, driverView, listDrivers } from './repository';
 
 export const DRIVER_RUNNING_CATEGORIES = ['fuel', 'maintenance', 'misc'] as const;
 export const DRIVER_OWNERSHIP_CATEGORIES = ['financial', 'regulatory'] as const;
@@ -202,31 +202,41 @@ function spendingOf(rows: Tuple[]): Spending[] {
     .filter((e) => RUNNING_CATEGORIES.has(e.category));
 }
 
-interface TiedCost {
+interface DatedCost {
   cost: SplitCost;
   date: number;
   createdAt: number;
   id: string;
 }
 
-const byDateCreatedId = (a: TiedCost, b: TiedCost) =>
-  a.date - b.date ||
+const byCreatedThenId = (a: DatedCost, b: DatedCost) =>
   (a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? -1 : 1) ||
   (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+function sameDateCostsInCreatedIdOrder(rows: readonly DatedCost[]): SplitCost[] {
+  const sameDate = new Map<number, DatedCost[]>();
+  for (const row of rows) sameDate.set(row.date, [...(sameDate.get(row.date) ?? []), row]);
+  for (const group of sameDate.values()) group.sort(byCreatedThenId);
+  const taken = new Map<number, number>();
+  return rows.map((row) => {
+    const place = taken.get(row.date) ?? 0;
+    taken.set(row.date, place + 1);
+    return (sameDate.get(row.date)?.[place] ?? row).cost;
+  });
+}
+
+const createdMs = (raw: unknown) =>
+  raw === null || raw === undefined ? Number.NEGATIVE_INFINITY : msOf(expenses.createdAt, raw);
+
 function costsOf(rows: Tuple[]): SplitCost[] {
-  return rows
-    .map(([category, cents, payer, date, createdAt, id]) => ({
+  return sameDateCostsInCreatedIdOrder(
+    rows.map(([category, cents, payer, date, createdAt, id]) => ({
       cost: { category: String(category), cents: num(cents), payer: idOf(payer) },
       date: msOf(expenses.date, date),
-      createdAt:
-        createdAt === null || createdAt === undefined
-          ? Number.NEGATIVE_INFINITY
-          : msOf(expenses.createdAt, createdAt),
+      createdAt: createdMs(createdAt),
       id: String(id),
     }))
-    .sort(byDateCreatedId)
-    .map((tied) => tied.cost);
+  );
 }
 
 function driversOf(vehicleId: string, records: DriverRecord[]): DriverView[] {
@@ -279,6 +289,96 @@ export async function loadCarShareData(
     costs: costsOf(listOf<Tuple>(row?.costs)),
     drivers: driversOf(vehicleId, listOf<DriverRecord>(row?.drivers)),
     scale: minorUnitScale(row?.currency ?? DEFAULT_CURRENCY),
+  };
+}
+
+function splitCostsReadAlone(db: AppDb, vehicleId: string, period: Period, scope: SplitScope) {
+  return db
+    .select({
+      category: expenses.category,
+      cents: expenses.expenseAmount,
+      payer: expenses.paidByDriverId,
+      date: expenses.date,
+      createdAt: expenses.createdAt,
+      id: expenses.id,
+    })
+    .from(expenses)
+    .where(
+      and(
+        eq(expenses.vehicleId, vehicleId),
+        ...inPeriod(period),
+        inArray(expenses.category, SPLIT_CATEGORIES),
+        scope.hideFinancials ? hiddenFinancialsScope() : undefined
+      )
+    );
+}
+
+async function entriesReadAlone(db: AppDb, vehicleId: string, period: Period) {
+  const to = new Date(period.to);
+  const readings = await db
+    .select({
+      odometer: odometerEntries.odometer,
+      at: odometerEntries.recordedAt,
+      driverId: odometerEntries.driverId,
+    })
+    .from(odometerEntries)
+    .where(and(eq(odometerEntries.vehicleId, vehicleId), lte(odometerEntries.recordedAt, to)));
+  const fillUps = await db
+    .select({ odometer: expenses.mileage, at: expenses.date, driverId: expenses.paidByDriverId })
+    .from(expenses)
+    .where(
+      and(eq(expenses.vehicleId, vehicleId), isNotNull(expenses.mileage), lte(expenses.date, to))
+    );
+  const points = [...readings, ...fillUps].map((p) => ({
+    odometer: p.odometer ?? 0,
+    at: p.at.getTime(),
+    driverId: p.driverId,
+  }));
+  const tripRows = await db
+    .select({
+      start: trips.startOdometer,
+      end: trips.endOdometer,
+      at: trips.tripDate,
+      driverId: trips.driverId,
+    })
+    .from(trips)
+    .where(eq(trips.vehicleId, vehicleId));
+  const spans = tripRows.map((t) => ({ ...t, at: t.at.getTime() }));
+  const expenseRows = await db
+    .select({
+      category: expenses.category,
+      cents: expenses.expenseAmount,
+      volume: expenses.volume,
+      fuelType: expenses.fuelType,
+      payer: expenses.paidByDriverId,
+    })
+    .from(expenses)
+    .where(and(eq(expenses.vehicleId, vehicleId), ...inPeriod(period)));
+  const spending = expenseRows.filter((e) => RUNNING_CATEGORIES.has(e.category));
+  return { points, spans, spending };
+}
+
+export async function loadCarShareDataInSeparateReads(
+  db: AppDb,
+  vehicleId: string,
+  period: Period,
+  split: SplitScope | null = null
+): Promise<Omit<CarShareData, 'car' | 'scale'>> {
+  const entries = await entriesReadAlone(db, vehicleId, period);
+  const drivers = await listDrivers(db, vehicleId);
+  const costs = split ? await splitCostsReadAlone(db, vehicleId, period, split) : [];
+  return {
+    period,
+    ...entries,
+    drivers,
+    costs: sameDateCostsInCreatedIdOrder(
+      costs.map(({ date, createdAt, id, ...cost }) => ({
+        cost,
+        date: date.getTime(),
+        createdAt: createdAt === null ? Number.NEGATIVE_INFINITY : createdAt.getTime(),
+        id,
+      }))
+    ),
   };
 }
 

@@ -16,7 +16,7 @@ import {
 import type { SettlementEntry } from '../ledger';
 import { computeBalances, parseRules } from '../split';
 import { loadCarShareData } from '../stats';
-import { computeBalances as devComputeBalances, RULED_TIE_ORDER } from './reference/dev-split';
+import { computeBalances as devComputeBalances } from './reference/dev-split';
 
 let ctx: TestApp;
 let m: Members;
@@ -289,7 +289,7 @@ describe('split rules and balances', () => {
     return { mine: [...mine.balances], dev: [...dev.balances] };
   }
 
-  test('under the payer rule, drivers come in the date order of their costs, as dev read with the ruled order', async () => {
+  test('under the payer rule, drivers whose costs fall on distinct dates come in the order dev read them', async () => {
     const added = await ctx.authed('POST', base, { name: 'Guest' });
     const guest = (await json<DataEnvelope<{ id: string }>>(added)).data.id;
     expect((await ctx.authed('PUT', `${base}/rules`, PAYER_RULES)).status).toBe(200);
@@ -302,12 +302,12 @@ describe('split rules and balances', () => {
     await expense('sp-f', 'regulatory', 200, owner, undefined, '2024-03-02');
     for (const hideFinancials of [false, true]) {
       const { mine, dev } = await payerOrder(hideFinancials);
-      expect(mine.map(([id]) => id)).toEqual([editor, guest, owner]);
+      expect(new Set(mine.map(([id]) => id))).toEqual(new Set([owner, guest, editor]));
       expect(mine).toEqual(dev);
     }
   });
 
-  test('under the payer rule, same-day costs come in (date, created_at, id) order, the only change from dev', async () => {
+  test('under the payer rule, same-day costs come in (created_at, id) order, the only change from dev', async () => {
     const added = await ctx.authed('POST', base, { name: 'Guest' });
     const guest = (await json<DataEnvelope<{ id: string }>>(added)).data.id;
     expect((await ctx.authed('PUT', `${base}/rules`, PAYER_RULES)).status).toBe(200);
@@ -322,17 +322,9 @@ describe('split rules and balances', () => {
         [id, CAR, ctx.user.id, at('2024-03-10'), cents, payer, createdAt]
       );
     }
-    const ordered = await payerOrder(false);
-    expect(ordered.mine.map(([id]) => id)).toEqual([guest, editor, owner]);
-    expect(ordered.mine).toEqual(ordered.dev);
-    RULED_TIE_ORDER.applied = false;
-    try {
-      const { mine, dev } = await payerOrder(false);
-      expect(dev.map(([id]) => id)).toEqual([owner, editor, guest]);
-      expect(new Map(mine)).toEqual(new Map(dev));
-    } finally {
-      RULED_TIE_ORDER.applied = true;
-    }
+    const { mine, dev } = await payerOrder(false);
+    expect(mine.map(([id]) => id)).toEqual([guest, editor, owner]);
+    expect(new Map(mine)).toEqual(new Map(dev));
   });
 
   test('balances need permission to see costs', async () => {

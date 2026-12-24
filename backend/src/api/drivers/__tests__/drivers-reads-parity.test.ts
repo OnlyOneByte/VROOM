@@ -28,7 +28,6 @@ import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
 import * as statsModule from '../stats';
 import { DEV_REFERENCE_SHA, devDriverRoutes } from './reference/dev-routes';
-import { RULED_TIE_ORDER } from './reference/dev-split';
 
 pinProcessTimeZone('America/New_York');
 
@@ -387,19 +386,10 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     });
   }
 
-  async function saveOutOfOrder() {
+  async function saveCosts(saved: [string, string, string, string | null, number, number][]) {
     const db = appContext().asyncDb;
     await db.delete(expenses).where(eq(expenses.vehicleId, CAR));
-    const saved: [string, string, string, string | null, number][] = [
-      ['rp-late', 'fuel', '2024-03-14', D.owner, 500],
-      ['rp-early', 'fuel', '2024-02-27', D.guest, 500],
-      ['rp-mid', 'maintenance', '2024-03-05', D.editor, 800],
-      ['rp-tie-z', 'misc', '2024-03-05', D.coOwner, 250],
-      ['rp-tie-a', 'misc', '2024-03-05', D.viewer, 250],
-      ['rp-own-b', 'regulatory', '2024-03-12', D.noFinancials, 700],
-      ['rp-own-a', 'financial', '2024-03-01', D.coOwner, 900],
-    ];
-    for (const [i, [id, category, at, payer, cents]] of saved.entries()) {
+    for (const [id, category, at, payer, cents, minute] of saved) {
       await db.insert(expenses).values({
         id,
         vehicleId: CAR,
@@ -408,15 +398,26 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
         date: day(at),
         expenseAmount: cents,
         paidByDriverId: payer,
-        createdAt: new Date(Date.UTC(2024, 3, 1, 0, i % 2)),
+        createdAt: new Date(Date.UTC(2024, 3, 1, 0, minute)),
         ...(category === 'financial' && { sourceType: 'insurance_term' }),
       });
     }
     await ctx.sql.run('ANALYZE');
   }
 
-  test('costs saved out of date order, and same-date costs, answer as dev read them with the ruled order', async () => {
-    await saveOutOfOrder();
+  const saveOnDistinctDatesOutOfOrder = () =>
+    saveCosts([
+      ['rp-late', 'fuel', '2024-03-14', D.owner, 500, 0],
+      ['rp-early', 'fuel', '2024-02-27', D.guest, 500, 1],
+      ['rp-mid', 'maintenance', '2024-03-05', D.editor, 800, 0],
+      ['rp-misc-z', 'misc', '2024-03-08', D.coOwner, 250, 1],
+      ['rp-misc-a', 'misc', '2024-03-03', D.viewer, 250, 0],
+      ['rp-own-b', 'regulatory', '2024-03-12', D.noFinancials, 700, 1],
+      ['rp-own-a', 'financial', '2024-03-01', D.coOwner, 900, 0],
+    ]);
+
+  test('costs on distinct dates saved out of date order answer exactly as dev, payer order included', async () => {
+    await saveOnDistinctDatesOutOfOrder();
     const balances = [`${BASE}/balances?${PERIOD}`, `${BASE}/balances?${PERIOD}&estimates=false`];
     for (const rules of RULES) {
       await setRules(rules);
@@ -424,40 +425,37 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     }
   });
 
-  const byDriver = (body: string) => {
-    const parsed = JSON.parse(body) as DataEnvelope<{ drivers: { driverId: string }[] }>;
-    const drivers = [...parsed.data.drivers].sort((a, b) => a.driverId.localeCompare(b.driverId));
-    return { ...parsed, data: { ...parsed.data, drivers } };
-  };
+  type BalanceDrivers = DataEnvelope<{ drivers: { driverId: string; paid: number }[] }>;
 
-  test('payers with tied costs come back in (date, created_at, id) order, and that order is the only change from dev', async () => {
-    await saveOutOfOrder();
+  test('payers whose costs share a date come back in (created_at, id) order, the only change from dev', async () => {
+    await saveCosts([
+      ['rp-tie-b', 'maintenance', '2024-03-05', D.owner, 400, 5],
+      ['rp-tie-y', 'maintenance', '2024-03-05', D.guest, 300, 1],
+      ['rp-tie-z', 'maintenance', '2024-03-05', D.editor, 200, 0],
+      ['rp-tie-a', 'maintenance', '2024-03-05', D.coOwner, 100, 0],
+    ]);
     await setRules(RULES[3]);
     const path = `${BASE}/balances?${PERIOD}`;
     const actual = await answer(ctx.app, path, ctx.cookie);
     expect(actual.status).toBe(200);
-    const { data } = JSON.parse(actual.body) as DataEnvelope<{
-      drivers: { driverId: string; paid: number }[];
-    }>;
-    expect(data.drivers.map((d) => [d.driverId, d.paid])).toEqual([
-      [D.guest, 5],
-      [D.editor, 8],
-      [D.viewer, 2.5],
-      [D.coOwner, 11.5],
-      [D.owner, 5],
-      [D.noFinancials, 7],
+    const mine = JSON.parse(actual.body) as BalanceDrivers;
+    expect(mine.data.drivers.map((d) => [d.driverId, d.paid])).toEqual([
+      [D.coOwner, 1],
+      [D.editor, 2],
+      [D.guest, 3],
+      [D.owner, 4],
     ]);
-    expect(actual).toEqual(await answer(referenceApp, path, ctx.cookie));
-    RULED_TIE_ORDER.applied = false;
-    try {
-      const dev = await answer(referenceApp, path, ctx.cookie);
-      expect({ status: dev.status, ...byDriver(dev.body) }).toEqual({
-        status: actual.status,
-        ...byDriver(actual.body),
-      });
-    } finally {
-      RULED_TIE_ORDER.applied = true;
-    }
+    const dev = await answer(referenceApp, path, ctx.cookie);
+    const reference = JSON.parse(dev.body) as BalanceDrivers;
+    const inRuledOrder = mine.data.drivers.flatMap((d) =>
+      reference.data.drivers.filter((r) => r.driverId === d.driverId)
+    );
+    expect(reference.data.drivers).toHaveLength(inRuledOrder.length);
+    expect({ status: actual.status, ...mine }).toEqual({
+      status: dev.status,
+      ...reference,
+      data: { ...reference.data, drivers: inRuledOrder },
+    });
   });
 
   const MINUTE = 60;
@@ -557,17 +555,27 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     }
   }
 
-  function atHandler(change: (read: number) => Promise<void>) {
-    const original = statsModule.loadCarShareData;
-    let reads = 0;
-    const spy = spyOn(statsModule, 'loadCarShareData').mockImplementation(async (...args) => {
-      reads++;
-      await change(reads);
-      return original(...args);
-    });
+  function atHandler(change: (read: 'aggregate' | 'separate') => Promise<void>) {
+    const aggregate = statsModule.loadCarShareData;
+    const separate = statsModule.loadCarShareDataInSeparateReads;
+    const calls = { aggregate: 0, separate: 0 };
+    const spies = [
+      spyOn(statsModule, 'loadCarShareData').mockImplementation(async (...args) => {
+        calls.aggregate++;
+        await change('aggregate');
+        return aggregate(...args);
+      }),
+      spyOn(statsModule, 'loadCarShareDataInSeparateReads').mockImplementation(async (...args) => {
+        calls.separate++;
+        await change('separate');
+        return separate(...args);
+      }),
+    ];
     return {
-      reads: () => reads,
-      restore: () => spy.mockRestore(),
+      calls: () => ({ ...calls }),
+      restore: () => {
+        for (const spy of spies) spy.mockRestore();
+      },
     };
   }
 
@@ -587,7 +595,9 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
       });
   }
 
-  test('a currency change committed after the permission check is answered wholly in the new currency', async () => {
+  const ONE_AGGREGATE_THEN_DEV_READS = { aggregate: 1, separate: 1 };
+
+  test("a currency change committed after the permission check is answered wholly in the new currency, from dev's separate reads", async () => {
     await setRules(RULES[1]);
     const currencies = ['BHD', 'JPY', 'USD', 'BHD', 'USD', 'JPY'];
     let changed = 0;
@@ -596,8 +606,10 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
         const currency = currencies[changed % currencies.length] ?? 'USD';
         changed++;
         const before = await answer(ctx.app, path, caller.cookie);
-        const hook = atHandler(async (read) => {
-          if (read === 1) await switchCurrency(currency, `rp-raced-${changed}`);
+        let first = true;
+        const hook = atHandler(async () => {
+          if (first) await switchCurrency(currency, `rp-raced-${changed}`);
+          first = false;
         });
         let raced: { status: number; body: string };
         try {
@@ -605,7 +617,10 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
         } finally {
           hook.restore();
         }
-        expect(hook.reads()).toBe(2);
+        expect({ path, calls: hook.calls() }).toEqual({
+          path,
+          calls: ONE_AGGREGATE_THEN_DEV_READS,
+        });
         expect({ currency, caller: caller.name, path, ...raced }).toEqual({
           currency,
           caller: caller.name,
@@ -618,12 +633,12 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     }
   });
 
-  test('a second currency change landing between the first read and the re-read is answered wholly from the re-read', async () => {
+  test("a second currency change landing between the aggregate and dev's separate reads is answered wholly from the separate reads", async () => {
     await setRules(RULES[1]);
     for (const path of [`${BASE}/stats?${PERIOD}`, `${BASE}/balances?${PERIOD}`]) {
       const tag = path.includes('stats') ? 's' : 'b';
       const hook = atHandler(async (read) => {
-        await switchCurrency(read === 1 ? 'JPY' : 'BHD', `rp-raced-${tag}${read}`);
+        await switchCurrency(read === 'aggregate' ? 'JPY' : 'BHD', `rp-raced-${tag}-${read}`);
       });
       let raced: { status: number; body: string };
       try {
@@ -631,7 +646,7 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
       } finally {
         hook.restore();
       }
-      expect(hook.reads()).toBe(2);
+      expect({ path, calls: hook.calls() }).toEqual({ path, calls: ONE_AGGREGATE_THEN_DEV_READS });
       expect({ path, ...raced }).toEqual({
         path,
         ...(await answer(referenceApp, path, ctx.cookie)),
@@ -648,40 +663,82 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     });
   }
 
-  for (const [name, state] of SESSIONS) {
-    test(`a snapshot currency that differs from the read takes one more read, and a first request from a session ${name} then takes one trip more than usual`, async () => {
-      await setRules(RULES[4]);
-      const reads = spyOn(statsModule, 'loadCarShareData');
-      try {
-        for (const caller of callers.slice(0, 3)) {
-          for (const path of PATHS.filter((p) => !p.includes('/rules'))) {
-            reads.mockClear();
-            const usual = await coldTrace(ctx.app, path, caller.cookie, state);
-            expect({ path, reads: reads.mock.calls.length }).toEqual({ path, reads: 1 });
-            const stale = staleCurrency('JPY');
-            try {
-              reads.mockClear();
-              const mismatched = await coldTrace(ctx.app, path, caller.cookie, state);
-              expect({ path, reads: reads.mock.calls.length }).toEqual({ path, reads: 2 });
-              expect({ path, status: mismatched.status }).toEqual({ path, status: 200 });
-              expect({ path, trips: mismatched.roundTrips }).toEqual({
-                path,
-                trips: usual.roundTrips + 1,
-              });
-              expect(usual.roundTrips).toBeLessThanOrEqual(3);
-              expect(await answer(ctx.app, path, caller.cookie)).toEqual(
-                await answer(referenceApp, path, caller.cookie)
-              );
-            } finally {
-              stale.mockRestore();
-            }
-          }
-        }
-      } finally {
-        reads.mockRestore();
-      }
-    });
+  async function callsWhile<T>(send: () => Promise<T>) {
+    const hook = atHandler(async () => {});
+    try {
+      return { result: await send(), calls: hook.calls() };
+    } finally {
+      hook.restore();
+    }
   }
+
+  async function mismatchAnswersAsDev(caller: Caller, path: string): Promise<boolean> {
+    const expected = await answer(referenceApp, path, caller.cookie);
+    const usual = await callsWhile(() => answer(ctx.app, path, caller.cookie));
+    expect({ caller: caller.name, path, ...usual.result }).toEqual({
+      caller: caller.name,
+      path,
+      ...expected,
+    });
+    if (expected.status !== 200) return false;
+    expect({ path, calls: usual.calls }).toEqual({ path, calls: { aggregate: 1, separate: 0 } });
+    const stale = staleCurrency('JPY');
+    try {
+      const mismatched = await callsWhile(() => answer(ctx.app, path, caller.cookie));
+      expect({ caller: caller.name, path, calls: mismatched.calls, ...mismatched.result }).toEqual({
+        caller: caller.name,
+        path,
+        calls: ONE_AGGREGATE_THEN_DEV_READS,
+        ...expected,
+      });
+    } finally {
+      stale.mockRestore();
+    }
+    return true;
+  }
+
+  async function mismatchesAnsweredAsDev(): Promise<number> {
+    let compared = 0;
+    for (const caller of callers) {
+      for (const path of PATHS.filter((p) => !p.includes('/rules'))) {
+        if (await mismatchAnswersAsDev(caller, path)) compared++;
+      }
+    }
+    return compared;
+  }
+
+  const MISMATCH_CASES = [
+    [async () => {}, RULES[1]],
+    [async () => {}, RULES[4]],
+    [saveOnDistinctDatesOutOfOrder, RULES[3]],
+  ] as const;
+
+  test("a snapshot currency whose scale differs from the aggregate's is answered from dev's separate reads, exactly as dev", async () => {
+    let compared = 0;
+    for (const [fixture, rules] of MISMATCH_CASES) {
+      await fixture();
+      await setRules(rules);
+      compared += await mismatchesAnsweredAsDev();
+    }
+    expect(compared).toBeGreaterThan(20);
+  });
+
+  test("dev's separate reads take more than three round trips, which only the scale mismatch pays", async () => {
+    const [, state] = SESSIONS[0] ?? ['', () => [0, 0] as [number, number]];
+    await setRules(RULES[4]);
+    for (const path of PATHS.filter((p) => !p.includes('/rules'))) {
+      const usual = await coldTrace(ctx.app, path, ctx.cookie, state);
+      const stale = staleCurrency('JPY');
+      try {
+        const mismatched = await coldTrace(ctx.app, path, ctx.cookie, state);
+        expect({ path, status: mismatched.status }).toEqual({ path, status: 200 });
+        expect(usual.roundTrips).toBeLessThanOrEqual(3);
+        expect(mismatched.roundTrips).toBeGreaterThan(usual.roundTrips);
+      } finally {
+        stale.mockRestore();
+      }
+    }
+  });
 
   test('sharing turned off after the permission check is a 404 on stats and balances, as on dev', async () => {
     for (const caller of callers) {
