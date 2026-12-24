@@ -1,6 +1,17 @@
-import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
-import { repos } from '../../../app-context';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from 'bun:test';
+import { eq } from 'drizzle-orm';
+import { appContext, repos } from '../../../app-context';
 import { CONFIG } from '../../../config';
+import { reminders } from '../../../db/schema';
 import { QUEUED_FOR_HEADER } from '../../../middleware/auth';
 import { createTestApp, ON_POSTGRES, type TestApp } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
@@ -16,6 +27,9 @@ const FINANCIAL = 'dev-parity-financial';
 const STORED_VERSION = '2025-06-01T12:00:00.000Z';
 const STALE_VERSION = '2020-01-01T00:00:00.000Z';
 const at = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
+const PINNED_TZ = 'Pacific/Auckland';
+const COMPETITOR_WAIT_MS = 50;
+const ENGINE = ON_POSTGRES ? 'postgres' : 'sqlite';
 
 type Who = 'owner' | 'editor' | 'coOwner' | 'viewer';
 
@@ -25,7 +39,7 @@ interface Step {
   body?: object;
   as?: Who;
   queuedFor?: Who | 'stranger';
-  editLandsAfterRead?: true;
+  winningEdit?: 'before' | 'afterRead';
 }
 
 interface Scenario {
@@ -141,30 +155,40 @@ const SCENARIOS: Scenario[] = [
     name: 'a queued delete replayed for another account',
     steps: [{ method: 'DELETE', path: reminderPath(), queuedFor: 'stranger' }],
   },
-  {
-    name: 'a queued edit whose version goes stale after the reminder was read',
-    steps: [
+  ...(['before', 'afterRead'] as const).flatMap((winningEdit): Scenario[] => {
+    const when =
+      winningEdit === 'before'
+        ? 'is already stale when it is sent'
+        : 'goes stale after the reminder was read';
+    return [
       {
-        method: 'PUT',
-        path: reminderPath(),
-        body: { name: 'Queued', expectedUpdatedAt: STORED_VERSION },
-        queuedFor: 'owner',
-        editLandsAfterRead: true,
+        name: `a queued edit whose version ${when}`,
+        steps: [
+          {
+            method: 'PUT',
+            path: reminderPath(),
+            body: { name: 'Queued', expectedUpdatedAt: STORED_VERSION },
+            queuedFor: 'owner',
+            winningEdit,
+          },
+        ],
       },
-    ],
-  },
-  {
-    name: 'a queued delete whose version goes stale after the reminder was read',
-    steps: [
       {
-        method: 'DELETE',
-        path: reminderPath(REMINDER, `?expectedUpdatedAt=${STORED_VERSION}`),
-        queuedFor: 'owner',
-        editLandsAfterRead: true,
+        name: `a queued delete whose version ${when}`,
+        steps: [
+          {
+            method: 'DELETE',
+            path: reminderPath(REMINDER, `?expectedUpdatedAt=${STORED_VERSION}`),
+            queuedFor: 'owner',
+            winningEdit,
+          },
+        ],
       },
-    ],
-  },
+    ];
+  }),
 ];
+
+const WAITS_FOR_THE_WRITE = { sqlite: [200], postgres: [409] };
 
 const STATUSES: Record<string, number[]> = {
   'a rename': [200],
@@ -186,8 +210,11 @@ const STATUSES: Record<string, number[]> = {
   'a delete by a co-owner': [200],
   'a queued delete replayed after the delete went through': [200, 404],
   'a queued delete replayed for another account': [412],
-  'a queued edit whose version goes stale after the reminder was read': [409],
-  'a queued delete whose version goes stale after the reminder was read': [409],
+  'a queued edit whose version is already stale when it is sent': [409],
+  'a queued delete whose version is already stale when it is sent': [409],
+  'a queued edit whose version goes stale after the reminder was read': WAITS_FOR_THE_WRITE[ENGINE],
+  'a queued delete whose version goes stale after the reminder was read':
+    WAITS_FOR_THE_WRITE[ENGINE],
 };
 
 const WINNING_VERSION = '2025-06-10T12:00:00.000Z';
@@ -199,41 +226,102 @@ async function landWinningEdit(app: TestApp): Promise<void> {
   ]);
 }
 
+interface Race {
+  mockRestore(): void;
+  afterResponse(): Promise<void>;
+}
+
+const NO_RACE: Race = { mockRestore: () => undefined, afterResponse: async () => undefined };
+
+function competingWriterWaitsForTheWrite(): Race {
+  const reminderRepo = repos().reminders;
+  const read = reminderRepo.readForWrite.bind(reminderRepo);
+  let readDone: () => void = () => undefined;
+  const afterRead = new Promise<void>((resolve) => {
+    readDone = resolve;
+  });
+  let landed = false;
+  const competitor = afterRead.then(async () => {
+    await appContext()
+      .asyncDb.update(reminders)
+      .set({ name: 'Winner', updatedAt: new Date(WINNING_VERSION) })
+      .where(eq(reminders.id, REMINDER));
+    landed = true;
+  });
+  const spy = spyOn(reminderRepo, 'readForWrite').mockImplementationOnce(async (request) => {
+    const found = await read(request);
+    readDone();
+    await new Promise((resolve) => setTimeout(resolve, COMPETITOR_WAIT_MS));
+    expect(landed).toBe(false);
+    return found;
+  });
+  return {
+    mockRestore: () => spy.mockRestore(),
+    afterResponse: async () => {
+      await competitor;
+      expect(landed).toBe(true);
+    },
+  };
+}
+
 async function editAfterTheRead(
   app: TestApp,
   target: 'dev' | 'pr',
   method: Step['method']
-): Promise<{ mockRestore(): void }> {
-  const reminders = repos().reminders;
-  if (target === 'pr' && !ON_POSTGRES) {
-    await landWinningEdit(app);
-    return { mockRestore: () => undefined };
+): Promise<Race> {
+  if (!ON_POSTGRES) {
+    if (target === 'pr') return competingWriterWaitsForTheWrite();
+    return { mockRestore: () => undefined, afterResponse: () => landWinningEdit(app) };
   }
   if (target === 'pr') {
-    const read = reminders.findByIdWithVehicles.bind(reminders);
-    return spyOn(reminders, 'findByIdWithVehicles').mockImplementationOnce(async (id) => {
-      const found = await read(id);
+    const reminderRepo = repos().reminders;
+    const read = reminderRepo.readForWrite.bind(reminderRepo);
+    const spy = spyOn(reminderRepo, 'readForWrite').mockImplementationOnce(async (request) => {
+      const found = await read(request);
       await landWinningEdit(app);
       return found;
     });
+    return { mockRestore: () => spy.mockRestore(), afterResponse: async () => undefined };
   }
   if (method === 'PUT') {
     const preferences = repos().preferences;
     const write = preferences.writeAtScale.bind(preferences);
-    return spyOn(preferences, 'writeAtScale').mockImplementationOnce(async (...args) => {
+    const spy = spyOn(preferences, 'writeAtScale').mockImplementationOnce(async (...args) => {
       await landWinningEdit(app);
       return write(...args);
     });
+    return { mockRestore: () => spy.mockRestore(), afterResponse: async () => undefined };
   }
   const remove = DevReminderWrites.prototype.deleteOwned;
-  return spyOn(DevReminderWrites.prototype, 'deleteOwned').mockImplementationOnce(async function (
-    this: DevReminderWrites,
-    ...args
-  ) {
-    await landWinningEdit(app);
-    return remove.apply(this, args);
-  });
+  const spy = spyOn(DevReminderWrites.prototype, 'deleteOwned').mockImplementationOnce(
+    async function (this: DevReminderWrites, ...args) {
+      await landWinningEdit(app);
+      return remove.apply(this, args);
+    }
+  );
+  return { mockRestore: () => spy.mockRestore(), afterResponse: async () => undefined };
 }
+
+async function raceFor(app: TestApp, target: 'dev' | 'pr', step: Step): Promise<Race> {
+  if (step.winningEdit === 'before') {
+    await landWinningEdit(app);
+    return NO_RACE;
+  }
+  if (step.winningEdit === 'afterRead') return editAfterTheRead(app, target, step.method);
+  return NO_RACE;
+}
+
+let previousTz: string | undefined;
+
+beforeAll(() => {
+  previousTz = process.env.TZ;
+  process.env.TZ = PINNED_TZ;
+});
+
+afterAll(() => {
+  if (previousTz === undefined) delete process.env.TZ;
+  else process.env.TZ = previousTz;
+});
 
 let ctx: TestApp | undefined;
 
@@ -310,7 +398,7 @@ async function outcome(scenario: Scenario, target: 'dev' | 'pr') {
   for (const step of scenario.steps) {
     const queuedFor =
       step.queuedFor === 'stranger' ? 'someone-else' : step.queuedFor && people[step.queuedFor].id;
-    const racing = step.editLandsAfterRead && (await editAfterTheRead(app, target, step.method));
+    const racing = await raceFor(app, target, step);
     const res = await server.request(step.path, {
       method: step.method,
       headers: {
@@ -321,7 +409,8 @@ async function outcome(scenario: Scenario, target: 'dev' | 'pr') {
       },
       ...(step.body && { body: JSON.stringify(step.body) }),
     });
-    if (racing) racing.mockRestore();
+    racing.mockRestore();
+    await racing.afterResponse();
     const text = Object.entries(people).reduce(
       (shown, [who, person]) => shown.replaceAll(person.id, who),
       await res.text()

@@ -245,8 +245,14 @@ describe('mark-serviced matches the dev handler', () => {
     expect(route.row).toMatchObject([{ last_service_odometer: 36800, next_due_odometer: 41800 }]);
   });
 
-  test('the session is checked with the permissions and the trigger limit still applies', async () => {
-    expect(DEFERRED_SESSION_ROUTES.has('POST /api/v1/reminders/:id/mark-serviced')).toBe(true);
+  test('the session is checked before the write, as on dev, and the trigger limit still applies', async () => {
+    for (const route of [
+      'POST /api/v1/reminders/:id/mark-serviced',
+      'PUT /api/v1/reminders/:id',
+      'DELETE /api/v1/reminders/:id',
+    ]) {
+      expect(DEFERRED_SESSION_ROUTES.has(route), route).toBe(false);
+    }
     const { app } = await garage();
     const serviced = () => app.authed('POST', '/api/v1/reminders/serviced-time/mark-serviced');
     for (let i = 0; i < CONFIG.rateLimit.trigger.limit; i++) {

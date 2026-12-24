@@ -1,4 +1,4 @@
-import { type Context, Hono, type MiddlewareHandler } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
@@ -52,7 +52,10 @@ import {
   serviceSchedule,
 } from './edit-fields';
 import {
+  checkedReminder,
+  readReminderForWrite,
   reminderResources,
+  requireCarsHeld,
   requireLocksHeld,
   requireRoutePermission,
   serializedOnSqlite,
@@ -128,68 +131,27 @@ const fromBodyVehicles: ResourceOf = deferrable(
   (c) => bodyCarIds(c, 'vehicleIds')
 );
 
-const seenAtCheck = new WeakMap<Context, ReminderWithVehicles>();
-
 async function reminderAtCheck(c: Context): Promise<ReminderWithVehicles> {
   const existing = await repos().reminders.findByIdWithVehicles(c.req.param('id') ?? '');
   if (!existing) throw new NotFoundError('Reminder');
-  seenAtCheck.set(c, existing);
   return existing;
 }
 
-function seenAtCheckOf(c: Context, id: string): ReminderWithVehicles | undefined {
-  const seen = seenAtCheck.get(c);
-  return seen?.reminder.id === id ? seen : undefined;
-}
-
-const checkedResources = async (c: Context): Promise<Resource[]> =>
-  reminderResources(c, await reminderAtCheck(c));
-
-const myCars = () => 'mine' as const;
-
-const fromReminder: ResourceOf = deferrable(checkedResources, myCars);
-
-const triggerLimitHit = new WeakMap<Context, Response>();
-
-function queryAsValidated(c: Context): Record<string, string | string[]> {
-  return Object.fromEntries(
-    Object.entries(c.req.queries()).map(([key, values = []]) => [
-      key,
-      values.length === 1 ? (values[0] as string) : values,
-    ])
-  );
-}
-
-const fromReminderWithinTriggerLimit: ResourceOf = deferrable(async (c) => {
-  const limited = await triggerRateLimiter(c, async () => {});
-  if (limited) {
-    triggerLimitHit.set(c, limited);
-    return { kind: 'account', userId: c.get('user').id };
-  }
-  const malformed =
-    !commonSchemas.idParam.safeParse(c.req.param()).success ||
-    !timeZoneQuerySchema.safeParse(queryAsValidated(c)).success;
-  if (malformed) return { kind: 'account', userId: c.get('user').id };
-  return checkedResources(c);
-}, myCars);
-
-const answerTriggerLimit: MiddlewareHandler = async (c, next) => {
-  const limited = triggerLimitHit.get(c);
-  if (limited) return limited;
-  await next();
-};
+const fromReminderToChange: ResourceOf = async (c) =>
+  reminderResources(c, await readReminderForWrite(c, { needsScale: true, grants: 'mine' }));
 
 const fromReminderReadable: ResourceOf = async (c) => {
-  const all = await checkedResources(c);
+  const all = reminderResources(c, await reminderAtCheck(c));
   const resolver = await loadResolver(c, all);
   const readable = all.filter((r) => resolver.can('vehicle.reminder.read', r).allow);
   return readable.length > 0 ? readable : all.slice(0, 1);
 };
 
-const fromReminderDeletable: ResourceOf = deferrable(
-  async (c) => exceptOwnArchived(c, await checkedResources(c)),
-  myCars
-);
+const fromReminderDeletable: ResourceOf = async (c) =>
+  exceptOwnArchived(
+    c,
+    reminderResources(c, await readReminderForWrite(c, { needsScale: false, grants: 'linked' }))
+  );
 
 const lockedScale = (locked: LockedReminder): number =>
   minorUnitScale(locked.currency ?? DEFAULT_CURRENCY);
@@ -342,17 +304,17 @@ async function markServicedLocked(
 
 routes.post(
   '/:id/mark-serviced',
-  serializedOnSqlite,
-  authorize(fromReminderWithinTriggerLimit),
-  answerTriggerLimit,
+  triggerRateLimiter,
   zValidator('param', commonSchemas.idParam),
   zValidator('query', timeZoneQuerySchema),
+  serializedOnSqlite,
+  authorize(fromReminderToChange),
   async (c) => {
     const { id } = c.req.valid('param');
     const timeZone = knownTimeZone(c.req.valid('query').timeZone);
     const { serviced, scale } = await underReminderLocks(
       c,
-      { seen: seenAtCheckOf(c, id), currency: 'read' },
+      { seen: checkedReminder(c, id), needsScale: true },
       async (locked) => ({
         serviced: await markServicedLocked(c, { id, timeZone }, locked),
         scale: lockedScale(locked),
@@ -579,6 +541,7 @@ async function editReminder(
   requireRoutePermission(c, reminderResources(c, existing));
   const { ownerId } = await requireExistingReminderWrite(c, existing);
   await assertMayWriteReminder(c, existing);
+  requireLocksHeld(locked);
   const { expectedUpdatedAt, ...edits } = body;
   assertReminderUnchanged(existing.reminder, expectedUpdatedAt);
   const partialUpdate = reminderFromApi(
@@ -586,7 +549,10 @@ async function editReminder(
     lockedScale(locked)
   );
 
-  if (partialUpdate.vehicleIds) await requireMoveWithinOwner(c, partialUpdate.vehicleIds, ownerId);
+  if (partialUpdate.vehicleIds) {
+    await requireMoveWithinOwner(c, partialUpdate.vehicleIds, ownerId);
+    requireCarsHeld(locked, partialUpdate.vehicleIds);
+  }
 
   const scheduleZone = scheduleZoneAfter(existing.reminder, partialUpdate);
   const merged = {
@@ -619,7 +585,6 @@ async function editReminder(
     rescheduledFields(existing.reminder, reminderFields, merged, timeZone)
   );
 
-  requireLocksHeld(locked);
   return repos().reminders.updateWithVehiclesInOpenTransaction(
     {
       id,
@@ -638,13 +603,13 @@ routes.put(
   zValidator('param', commonSchemas.idParam),
   zValidator('json', updateReminderSchema),
   serializedOnSqlite,
-  authorize(fromReminder),
+  authorize(fromReminderToChange),
   async (c) => {
     const { id } = c.req.valid('param');
     const body = c.req.valid('json');
     const { saved, scale } = await underReminderLocks(
       c,
-      { seen: seenAtCheckOf(c, id), destinations: body.vehicleIds, currency: 'locked' },
+      { seen: checkedReminder(c, id), destinations: body.vehicleIds, needsScale: true },
       async (locked) => ({ saved: await editReminder(c, body, locked), scale: lockedScale(locked) })
     );
     return c.json({
@@ -664,9 +629,9 @@ async function deleteReminder(
   requireRoutePermission(c, await exceptOwnArchived(c, reminderResources(c, locked)));
   const { ownerId } = await requireExistingReminderWrite(c, locked);
   await assertMayWriteReminder(c, locked);
+  requireLocksHeld(locked);
   assertReminderUnchanged(locked.reminder, expectedUpdatedAt);
 
-  requireLocksHeld(locked);
   // clearSource must run before the delete: a dangling sourceId fails backup validation on restore.
   await repos().expenses.clearSource('reminder', id, ownerId, tx);
   await repos().reminders.deleteOwnedInOpenTransaction(id, ownerId, expectedUpdatedAt);
@@ -681,7 +646,7 @@ routes.delete(
   async (c) => {
     const { id } = c.req.valid('param');
     const { expectedUpdatedAt } = c.req.valid('query');
-    await underReminderLocks(c, { seen: seenAtCheckOf(c, id), currency: 'none' }, (locked, tx) =>
+    await underReminderLocks(c, { seen: checkedReminder(c, id), needsScale: false }, (locked, tx) =>
       deleteReminder(c, expectedUpdatedAt, locked, tx)
     );
     return c.json({ success: true, message: 'Reminder deleted successfully' });

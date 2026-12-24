@@ -34,7 +34,7 @@ import {
   NotFoundError,
   ReminderChangedError,
 } from '../../errors';
-import type { MemberRow } from '../../permissions/grants';
+import type { MemberRow, SnapshotRow } from '../../permissions/grants';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { nextUpdatedAt } from '../expenses/updated-at';
@@ -44,11 +44,14 @@ import { type ClaimExpectation, claimUnchanged } from './claim-expectation';
 import { recipientRowsQuery } from './recipients';
 import {
   inChunks,
-  type LockedRows,
   lockReminder,
   type ReminderEdit,
   type ReminderLockPlan,
+  type ReminderRead,
+  type ReminderSnapshot,
   type ReminderVersion,
+  readGrantRows,
+  readReminderSnapshot,
   type ServiceOdometer,
   serviceOdometerFields,
 } from './reminder-locks';
@@ -233,7 +236,15 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return linked(rows)[0] ?? null;
   }
 
-  lockForWrite(plan: ReminderLockPlan): Promise<LockedRows | null> {
+  readForWrite(read: ReminderRead): Promise<ReminderSnapshot | null> {
+    return readReminderSnapshot(this.db, read);
+  }
+
+  grantRows(grants: SQL): Promise<SnapshotRow[]> {
+    return readGrantRows(this.db, grants);
+  }
+
+  lockForWrite(plan: ReminderLockPlan): Promise<ReminderSnapshot | null> {
     return lockReminder(this.db, plan);
   }
 

@@ -194,7 +194,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return { id, cookie: await cookieFor(id) };
     }
 
-    async function seedReminder(): Promise<string> {
+    async function seedReminder(cars: readonly string[] = [CAR]): Promise<string> {
       const [reminder] = await served
         .insert(reminders)
         .values({
@@ -210,7 +210,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         })
         .returning();
       if (!reminder) throw new Error('seed failed');
-      await served.insert(reminderVehicles).values({ reminderId: reminder.id, vehicleId: CAR });
+      for (const vehicleId of cars) {
+        await served.insert(reminderVehicles).values({ reminderId: reminder.id, vehicleId });
+      }
       return reminder.id;
     }
 
@@ -431,29 +433,24 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a service by an editor during an owner currency change takes no currency lock, so neither waits on the other',
+      'a service by an editor waits for an owner currency change, then saves without a deadlock',
       async () => {
         const service = WRITES[1];
         if (!service) throw new Error('no service case');
         const id = await seedReminder();
         const person = await member(service.level);
-        const held = gate();
-        const release = gate();
-        const change = other.transaction(async (tx) => {
-          await lockOwnerPreferences(tx as unknown as AppDb);
-          held.open();
-          await release.opened;
-          await changeCurrency(tx as unknown as AppDb);
-        });
         try {
-          await held.opened;
-          const answer = await send(person.cookie, service.method, service.path(id));
+          const { answer } = await heldUntilLocked(
+            async (tx, held, release) => {
+              await lockOwnerPreferences(tx);
+              held();
+              await release;
+              await changeCurrency(tx);
+            },
+            () => send(person.cookie, service.method, service.path(id))
+          );
           expect(answer.status).toBe(200);
-          release.open();
-          await change;
         } finally {
-          release.open();
-          await change.catch(() => undefined);
           await served
             .update(userPreferences)
             .set({ currencyUnit: 'USD' })
@@ -462,6 +459,100 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TEST_TIMEOUT_MS
     );
+
+    for (const [name, method, path] of [
+      ['a delete', 'DELETE', (id: string) => `/api/v1/reminders/${id}`],
+      ['a service', 'POST', (id: string) => `/api/v1/reminders/${id}/mark-serviced?timeZone=UTC`],
+    ] as const) {
+      test(
+        `${name} of a two-car reminder waits for a currency change that rescales the second car first, without a deadlock`,
+        async () => {
+          const id = await seedReminder([CAR, VIEWED_CAR]);
+          const owner = await cookieFor(OWNER);
+          try {
+            const { answer } = await heldUntilLocked(
+              async (tx, held, release) => {
+                await lockOwnerPreferences(tx);
+                await tx
+                  .update(vehicles)
+                  .set({ updatedAt: new Date() })
+                  .where(eq(vehicles.id, VIEWED_CAR));
+                held();
+                await release;
+                await tx
+                  .update(vehicles)
+                  .set({ updatedAt: new Date() })
+                  .where(eq(vehicles.id, CAR));
+                await changeCurrency(tx);
+              },
+              () => send(owner, method, path(id))
+            );
+            expect(answer.status).toBe(200);
+          } finally {
+            await served
+              .update(userPreferences)
+              .set({ currencyUnit: 'USD' })
+              .where(eq(userPreferences.userId, OWNER));
+          }
+        },
+        TEST_TIMEOUT_MS
+      );
+    }
+
+    for (const write of WRITES) {
+      test(
+        `${write.name} whose share ends while it waits for the reminder's links reads the grants after the wait and stores nothing`,
+        async () => {
+          const id = await seedReminder();
+          const person = await member(write.level);
+          const before = await stored(id);
+          const { answer } = await heldUntilLocked(
+            async (tx, held, release) => {
+              await rawAll(
+                tx,
+                sql`select 1 from ${reminderVehicles} where ${reminderVehicles.reminderId} = ${id} for update`
+              );
+              await endVehicleMembership(tx, CAR, person.id);
+              await tx
+                .delete(vehicleShares)
+                .where(
+                  and(eq(vehicleShares.vehicleId, CAR), eq(vehicleShares.sharedWithId, person.id))
+                );
+              held();
+              await release;
+            },
+            () => send(person.cookie, write.method, write.path(id), write.body)
+          );
+          expect(answer.status).toBe(404);
+          expect(await stored(id)).toEqual(before);
+        },
+        TEST_TIMEOUT_MS
+      );
+
+      test(
+        `${write.name} whose account is disabled while it waits for the car is refused and stores nothing`,
+        async () => {
+          const id = await seedReminder();
+          const person = await member(write.level);
+          const before = await stored(id);
+          const { answer } = await heldUntilLocked(
+            async (tx, held, release) => {
+              await rawAll(
+                tx,
+                sql`select 1 from ${vehicles} where ${vehicles.id} = ${CAR} for update`
+              );
+              await tx.update(users).set({ disabledAt: new Date() }).where(eq(users.id, person.id));
+              held();
+              await release;
+            },
+            () => send(person.cookie, write.method, write.path(id), write.body)
+          );
+          expect([403, 404]).toContain(answer.status);
+          expect(await stored(id)).toEqual(before);
+        },
+        TEST_TIMEOUT_MS
+      );
+    }
 
     test(
       'a delete that waits behind a materializing claim unlinks the new expense before it deletes',

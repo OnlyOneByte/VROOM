@@ -266,6 +266,7 @@ src/api/reminders/__tests__/notifications-feed.test.ts
 src/api/reminders/__tests__/recheck-on-write.test.ts
 src/api/reminders/__tests__/recheck-time-zone.test.ts
 src/api/reminders/__tests__/recurring-cost-route.test.ts
+src/api/reminders/__tests__/rejected-write-session-renewal.test.ts
 src/api/reminders/__tests__/relink-many-cars.test.ts
 src/api/reminders/__tests__/relinked-before-lock.test.ts
 src/api/reminders/__tests__/reminder-authorize.test.ts

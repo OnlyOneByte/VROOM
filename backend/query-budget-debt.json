@@ -138,7 +138,7 @@
     },
     "DELETE /api/v1/reminders/:id": {
       "issue": "#0",
-      "postgres": 9
+      "postgres": 10
     },
     "DELETE /api/v1/trips/:id": {
       "issue": "#0",

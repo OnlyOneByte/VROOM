@@ -17,6 +17,7 @@ const SECOND_CAR = 'trips-second-car';
 const REMINDER = 'trips-reminder';
 const MILEAGE_REMINDER = 'trips-mileage-reminder';
 const ENDING_REMINDER = 'trips-ending-reminder';
+const CARLESS_REMINDER = 'trips-carless-reminder';
 const VERSION = '2025-06-01T12:00:00.000Z';
 const NOW = new Date('2025-07-01T12:00:00.000Z');
 const ENGINE = ON_POSTGRES ? 'postgres' : 'sqlite';
@@ -37,6 +38,7 @@ interface Variant {
   path: string;
   body?: object;
   roundTrips: Record<typeof ENGINE, number>;
+  devRoundTrips: number;
 }
 
 const PUT: Route = 'PUT /api/v1/reminders/:id';
@@ -49,7 +51,7 @@ const servicePath = (id: string) => `/api/v1/reminders/${id}/mark-serviced?timeZ
 const PLAIN_EDIT = { sqlite: 5, postgres: 7 };
 const RELINK = { sqlite: 7, postgres: 9 };
 const SERVICE = { sqlite: 5, postgres: 7 };
-const REMOVAL = { sqlite: 7, postgres: 9 };
+const REMOVAL = { sqlite: 8, postgres: 10 };
 const NOTIFICATIONS = { sqlite: 2, postgres: 2 };
 const SHARED_NOTIFICATIONS = { sqlite: 3, postgres: 3 };
 
@@ -62,6 +64,7 @@ const VARIANTS: Variant[] = [
     path: reminderPath(),
     body: { name: 'Renamed' },
     roundTrips: PLAIN_EDIT,
+    devRoundTrips: 15,
   },
   {
     name: 'an edit at the expected version',
@@ -71,6 +74,7 @@ const VARIANTS: Variant[] = [
     path: reminderPath(),
     body: { name: 'Renamed', expectedUpdatedAt: VERSION },
     roundTrips: PLAIN_EDIT,
+    devRoundTrips: 15,
   },
   {
     name: 'an edit by a shared-car editor',
@@ -80,6 +84,7 @@ const VARIANTS: Variant[] = [
     path: reminderPath(),
     body: { name: 'By editor' },
     roundTrips: PLAIN_EDIT,
+    devRoundTrips: 15,
   },
   {
     name: 'an edit that switches a time reminder to mileage',
@@ -89,6 +94,7 @@ const VARIANTS: Variant[] = [
     path: reminderPath(),
     body: { triggerMode: 'mileage', intervalMileage: 5000 },
     roundTrips: PLAIN_EDIT,
+    devRoundTrips: 16,
   },
   {
     name: 'a form save that sends the same car',
@@ -98,6 +104,7 @@ const VARIANTS: Variant[] = [
     path: reminderPath(),
     body: { name: 'Form save', vehicleIds: [CAR] },
     roundTrips: RELINK,
+    devRoundTrips: 16,
   },
   {
     name: 'an edit that adds a car',
@@ -107,6 +114,7 @@ const VARIANTS: Variant[] = [
     path: reminderPath(),
     body: { vehicleIds: [CAR, SECOND_CAR] },
     roundTrips: RELINK,
+    devRoundTrips: 18,
   },
   {
     name: 'an edit that moves the reminder to another car',
@@ -116,6 +124,7 @@ const VARIANTS: Variant[] = [
     path: reminderPath(),
     body: { vehicleIds: [SECOND_CAR] },
     roundTrips: RELINK,
+    devRoundTrips: 17,
   },
   {
     name: 'a time reminder marked serviced by the owner',
@@ -124,6 +133,7 @@ const VARIANTS: Variant[] = [
     method: 'POST',
     path: servicePath(REMINDER),
     roundTrips: SERVICE,
+    devRoundTrips: 8,
   },
   {
     name: 'a mileage reminder marked serviced by the owner',
@@ -132,6 +142,7 @@ const VARIANTS: Variant[] = [
     method: 'POST',
     path: servicePath(MILEAGE_REMINDER),
     roundTrips: SERVICE,
+    devRoundTrips: 9,
   },
   {
     name: 'a mileage reminder marked serviced by an editor',
@@ -140,6 +151,7 @@ const VARIANTS: Variant[] = [
     method: 'POST',
     path: servicePath(MILEAGE_REMINDER),
     roundTrips: SERVICE,
+    devRoundTrips: 9,
   },
   {
     name: 'a reminder whose last service ends it',
@@ -148,6 +160,7 @@ const VARIANTS: Variant[] = [
     method: 'POST',
     path: servicePath(ENDING_REMINDER),
     roundTrips: SERVICE,
+    devRoundTrips: 8,
   },
   {
     name: 'a delete by the owner at the expected version',
@@ -156,6 +169,7 @@ const VARIANTS: Variant[] = [
     method: 'DELETE',
     path: reminderPath(REMINDER) + `?expectedUpdatedAt=${VERSION}`,
     roundTrips: REMOVAL,
+    devRoundTrips: 11,
   },
   {
     name: 'a delete by a co-owner',
@@ -164,6 +178,7 @@ const VARIANTS: Variant[] = [
     method: 'DELETE',
     path: reminderPath(),
     roundTrips: REMOVAL,
+    devRoundTrips: 11,
   },
   {
     name: 'a delete of a reminder with a booked expense',
@@ -172,6 +187,16 @@ const VARIANTS: Variant[] = [
     method: 'DELETE',
     path: reminderPath(MILEAGE_REMINDER),
     roundTrips: REMOVAL,
+    devRoundTrips: 11,
+  },
+  {
+    name: 'a delete of a reminder linked to no car',
+    route: DELETE,
+    who: 'owner',
+    method: 'DELETE',
+    path: reminderPath(CARLESS_REMINDER),
+    roundTrips: REMOVAL,
+    devRoundTrips: 11,
   },
   {
     name: "the owner's notification feed",
@@ -180,6 +205,7 @@ const VARIANTS: Variant[] = [
     method: 'GET',
     path: '/api/v1/reminders/notifications',
     roundTrips: NOTIFICATIONS,
+    devRoundTrips: 5,
   },
   {
     name: 'a shared-car editor’s notification feed',
@@ -188,6 +214,7 @@ const VARIANTS: Variant[] = [
     method: 'GET',
     path: '/api/v1/reminders/notifications',
     roundTrips: SHARED_NOTIFICATIONS,
+    devRoundTrips: 6,
   },
 ];
 
@@ -230,6 +257,11 @@ async function garage(): Promise<Garage> {
     `INSERT INTO reminders (id, user_id, name, type, frequency, start_date, next_due_date, end_date, time_zone)
      VALUES (?, ?, 'Last service', 'notification', 'monthly', 1736942400, 1752580800, 1752667200, 'UTC')`,
     [ENDING_REMINDER, app.user.id]
+  );
+  await app.sql.run(
+    `INSERT INTO reminders (id, user_id, name, type, frequency, start_date, next_due_date, time_zone)
+     VALUES (?, ?, 'No car', 'notification', 'monthly', 1736942400, 1752580800, 'UTC')`,
+    [CARLESS_REMINDER, app.user.id]
   );
   for (const reminderId of [REMINDER, MILEAGE_REMINDER, ENDING_REMINDER]) {
     await app.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
@@ -288,18 +320,32 @@ const readsPreferences = (text: string) => /"user_preferences"/.test(text);
 const readsSession = (text: string) => /from "sessions"/i.test(text);
 const readsGrants = (text: string) => /'veh' as k/i.test(text);
 const isLock = (text: string) => /^with "locked_0" as /i.test(text);
-const isLockedRead = (text: string) => /^with "locked_links" as .* for update\)/i.test(text);
+const readsReminderRow = (text: string) =>
+  /^select "reminders"\."id" as r0, .* as actor_enabled, .* as actor_demo/i.test(text);
+const readsReminderSnapshot = (text: string) =>
+  /^select "reminders"\."id" as r0, .* as actor_enabled, .* as actor_demo, snap\.\* from "reminders" left join \(.*'veh' as k/i.test(
+    text
+  );
 const readsReminderById = (text: string) =>
-  /^select .* from "reminders" where "reminders"\."id" = /i.test(text);
+  /^select .* from "reminders" where "reminders"\."id" = /i.test(text) || readsReminderRow(text);
+const checkReads = (variant: Variant): ((text: string) => boolean)[] =>
+  variant.route === DELETE
+    ? [(text) => readsReminderRow(text) && !readsGrants(text), readsGrants]
+    : [readsReminderSnapshot];
 const preferenceReads = (trace: QueryTrace) => trace.sql.filter(readsPreferences).length;
 
-function expectSqliteWrite(trace: QueryTrace, shown: string): void {
-  expect(trace.sql[0], shown).toMatch(/^begin immediate\b/i);
+function expectSqliteWrite(trace: QueryTrace, variant: Variant, shown: string): void {
+  const [session, begin, ...rest] = trace.sql;
+  expect(readsSession(session ?? '') && !readsPreferences(session ?? ''), shown).toBe(true);
+  expect(begin, shown).toMatch(/^begin immediate\b/i);
   expect(trace.sql.at(-1), shown).toMatch(/^commit\b/i);
-  const inside = trace.sql.slice(1, -1);
+  const inside = rest.slice(0, -1);
   expect(inside.filter(isControl), shown).toEqual([]);
-  expect(readsSession(inside[0] ?? ''), shown).toBe(true);
-  expect(readsGrants(inside[0] ?? ''), shown).toBe(true);
+  const reads = checkReads(variant);
+  expect(
+    reads.map((reads, i) => reads(inside[i] ?? '')),
+    shown
+  ).toEqual(reads.map(() => true));
   expect(inside.filter(readsGrants), shown).toHaveLength(1);
   expect(inside.filter(readsReminderById), shown).toHaveLength(1);
   expect(inside.filter(isWrite).length, shown).toBeGreaterThan(0);
@@ -310,23 +356,30 @@ const bodyCars = (variant: Variant): string[] =>
 
 function expectPostgresWrite(trace: QueryTrace, variant: Variant, shown: string): void {
   const begin = trace.sql.findIndex((text) => /^begin\b/i.test(text));
-  const [session, reminder, ...beforeBegin] = trace.sql.slice(0, begin);
-  expect(readsSession(session ?? '') && readsGrants(session ?? ''), shown).toBe(true);
-  expect(readsReminderById(reminder ?? ''), shown).toBe(true);
-  expect(beforeBegin, shown).toEqual([]);
+  const [session, ...check] = trace.sql.slice(0, begin);
+  expect(readsSession(session ?? '') && !readsPreferences(session ?? ''), shown).toBe(true);
+  const reads = checkReads(variant);
+  expect(check.length, shown).toBe(reads.length);
+  expect(
+    reads.map((reads, i) => reads(check[i] ?? '')),
+    shown
+  ).toEqual(reads.map(() => true));
   expect(trace.sql.at(-1), shown).toMatch(/^commit\b/i);
   const [lock, read, ...writes] = trace.sql.slice(begin + 1, -1);
   expect(isLock(lock ?? ''), shown).toBe(true);
   const order = [
     ...(lock ?? '').matchAll(/select 1 from "(\w+)".*? for (key share|no key update|update)\)/g),
   ].map(([, table, strength]) => `${table} ${strength}`);
-  const cars = new Set([CAR, ...bodyCars(variant)]).size;
+  const cars = variant.path.includes(CARLESS_REMINDER)
+    ? 0
+    : new Set([CAR, ...bodyCars(variant)]).size;
   expect(order, shown).toEqual([
-    ...(variant.route === PUT ? ['user_preferences key share'] : []),
+    variant.route === DELETE ? 'user_preferences key share' : 'user_preferences update',
     ...Array.from({ length: cars }, () => 'vehicles no key update'),
     'reminders update',
+    'reminder_vehicles update',
   ]);
-  expect(isLockedRead(read ?? '') && readsGrants(read ?? ''), shown).toBe(true);
+  expect(readsReminderSnapshot(read ?? '') && !isLock(read ?? ''), shown).toBe(true);
   expect(
     writes.filter((text) => !isWrite(text) && !/^select/i.test(text)),
     shown
@@ -342,7 +395,7 @@ function expectPostgresWrite(trace: QueryTrace, variant: Variant, shown: string)
 describe('reminder edits, deletes, services and the feed take the measured round trips', () => {
   for (const variant of VARIANTS) {
     test(
-      `${variant.name}: ${variant.roundTrips[ENGINE]} round trips on ${ENGINE}, below dev`,
+      `${variant.name}: ${variant.roundTrips[ENGINE]} round trips on ${ENGINE}, dev takes ${variant.devRoundTrips}`,
       async () => {
         const dev = await traced('dev', variant);
         const pr = await traced('pr', variant);
@@ -350,6 +403,7 @@ describe('reminder edits, deletes, services and the feed take the measured round
         expect(pr.status, shown).toBe(200);
         expect(dev.status).toBe(200);
         expect(pr.roundTrips, shown).toBe(variant.roundTrips[ENGINE]);
+        expect(dev.roundTrips, dev.sql.join('\n')).toBe(variant.devRoundTrips);
         expect(pr.roundTrips, shown).toBeLessThan(dev.roundTrips);
         expect(
           pr.sql.filter((text) => /^savepoint\b/i.test(text)),
@@ -364,7 +418,7 @@ describe('reminder edits, deletes, services and the feed take the measured round
           return;
         }
         if (ON_POSTGRES) expectPostgresWrite(pr, variant, shown);
-        else expectSqliteWrite(pr, shown);
+        else expectSqliteWrite(pr, variant, shown);
       },
       SETUP_TIMEOUT_MS
     );
@@ -392,6 +446,7 @@ describe('a relink locks only the destination cars the caller may write', () => 
     path: reminderPath(),
     body: { vehicleIds: [CAR, SECOND_CAR, STRANGER_CAR] },
     roundTrips: RELINK,
+    devRoundTrips: 0,
   };
 
   async function answer(target: 'dev' | 'pr') {

@@ -164,7 +164,7 @@
     "DELETE /api/v1/insurance/:id": { "sqlite": 20, "postgres": 20, "detached": 4 },
     "DELETE /api/v1/expenses/:id": { "sqlite": 7, "postgres": 3, "detached": 4 },
     "DELETE /api/v1/odometer/:id": { "sqlite": 8, "postgres": 3, "detached": 4 },
-    "DELETE /api/v1/reminders/:id": { "sqlite": 7, "postgres": 9, "detached": 4 },
+    "DELETE /api/v1/reminders/:id": { "sqlite": 8, "postgres": 10, "detached": 4 },
     "DELETE /api/v1/trips/:id": { "sqlite": 13, "postgres": 6, "detached": 4 },
     "GET /api/v1/photos/:entityType/:entityId": { "sqlite": 6, "postgres": 6, "detached": 0 },
     "GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail": { "sqlite": 11, "postgres": 11, "detached": 0 },
