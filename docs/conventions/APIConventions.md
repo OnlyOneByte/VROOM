@@ -21,8 +21,7 @@ The exceptions: `admin/` has no `routes.ts` (one file per area: `users.ts`, `hea
 `.../car-share`, and `vehicles/photo-routes.ts` under `/api/v1/vehicles/:vehicleId/photos`, both
 by `vehicles/routes.ts`; `/api/v1/receipts` comes from `providers/vlm-routes.ts`;
 `trips/draft-routes.ts` mounts at `/api/v1/trips/active`, before `trips/routes.ts`;
-`photos/receipt-drafts-route.ts` mounts at `/api/v1/photos` and must come before
-`photos/routes.ts`, or its `/:entityType/:entityId` route matches `/receipt-drafts` first; and
+`photos/receipt-drafts-route.ts` mounts at `/api/v1/photos`, before `photos/routes.ts`; and
 `roles/routes.ts` also mounts `/api/v1/role-assignments` and `/api/v1/overrides`.
 
 ## Route File Pattern (`routes.ts`)
@@ -208,7 +207,13 @@ need; don't reshape a repository to qualify.
   the current `details.updatedAt`.
 
 ### Ownership & Authorization
-- Every route checks access *before* the repository call. Don't delegate it downstream.
+- Every route checks access *before* the handler's repository calls. Don't delegate it
+  downstream. The route's permission resolver (`ResourceOf`) may load the record by id before
+  the permission decision, as `fromExpense` does with `repos().expenses.findById`
+  (`api/expenses/routes.ts:348-356`), because it needs the record's vehicle to decide.
+  `authorize()` awaits the resolver, then checks the permission, and calls the handler only
+  after it passes (`permissions/authorize.ts:89-97`). Authorization must complete before the
+  handler's protected reads or writes.
   - **Permission checks** decide what a route may do. `authorize(resourceOf)`
     (`permissions/authorize.ts`) runs the route's `ResourceOf`, which loads the record and returns
     its vehicle, entry or account, and checks the permission `ROUTE_PERMISSIONS` gives the route
