@@ -132,20 +132,30 @@ form on that entry.
 - keeps its `clientId` when the edit leaves the vehicle and the day (the date's first ten
   characters) as they were, so the server's `clientId` dedupe still applies: a send of the
   original that did reach the server gets back the expense it stored, not a second one;
-- gives it a new `clientId` (`crypto.randomUUID()`) when the edit moves it to another vehicle
-  or day, so the server treats it as a new expense and does not dedupe it against an earlier
-  send of the original. Its photos move to the new id: the form's photos, or, when the form
-  passes none, the stored ones, and the photos under the old id are deleted once the entry is
-  saved;
-- returns `photos-unreadable` if photos that have to move to the new id can't be read from
-  the photo store, leaving the entry and its photos as they were;
+- replaces its `clientId` with a new one (`crypto.randomUUID()`) when the entry has a
+  `clientId` and the edit moves it to another vehicle or day, so the server treats it as a new
+  expense and does not dedupe it against an earlier send of the original. An entry without a
+  `clientId` stays without one, whatever the edit changes. When the `clientId` is replaced,
+  photos are saved under the new one: the form's list when it passes one, even an empty list,
+  which leaves the entry with no photos; only when it passes `null` are the stored photos read
+  and copied. Once the entry is saved, it tries to delete the photos under the old `clientId`,
+  and a failed delete is ignored;
+- when it keeps the `clientId`, `null` leaves the stored photos as they are, and a list
+  replaces them; an empty list starts deleting them without waiting for the delete;
+- returns `photos-unreadable` if, with the `clientId` replaced and `null` passed, the stored
+  photos can't be read from the photo store, leaving the entry and its photos as they were;
 - returns `not-parked` if the entry is gone or no longer parked, including when that happens
   during the edit (a sync-panel retry or a sync started, or it was removed), so the edit never
   overwrites an entry that may already be on its way to the server;
 - returns `failed` if photos are added to an entry that has no `clientId`, if the photo store
   can't save them, or if the queue write fails (to the IndexedDB record, or to localStorage
-  when IndexedDB isn't available). After a failed queue write or a late `not-parked`, it puts
-  back the photos it replaced under the same id, or drops the copies it saved under a new one.
+  when IndexedDB isn't available). After a failed queue write or a late `not-parked`, it tries
+  to put back the photos it replaced under the same `clientId`, or to drop the copies it saved
+  under a new one. That rollback is best effort: it is skipped when the original photos
+  couldn't be read before they were replaced, its own write result is not checked, and
+  removing photos is a delete it doesn't wait for. So after a `failed` or `not-parked`, an
+  entry whose `clientId` was kept may be left with the edit's photos, and one whose `clientId`
+  was to be replaced may leave copies under the new `clientId`.
 
 After a successful requeue, the form starts a sync when online, or leaves the entry for the
 next auto-sync. An entry the server did create (it has a `serverId`, for example when only
