@@ -127,8 +127,20 @@ export type RestoreDroppedReason =
 	| 'role_not_assignable'
 	| 'permission_not_grantable';
 
+export interface AccountSyncStatus {
+	backupEnabled: boolean;
+	sheetsSyncEnabled: boolean;
+	providerNeedsAttention: boolean;
+	syncOnInactivity: boolean;
+	syncInactivityMinutes: number;
+	lastSyncDate: string | null;
+	lastBackupDate: string | null;
+	lastDataChangeDate: string | null;
+	syncInProgress: boolean;
+	lastActivity?: string;
+}
+
 export interface UserSettings {
-	id: string;
 	userId: string;
 	unitPreferences: UnitPreferences;
 	currencyUnit: string;
@@ -155,6 +167,36 @@ export interface UserSettings {
 	locationPrecision?: LocationPrecision;
 	locationAutoTag?: boolean;
 	checkinSettings?: CheckinSettings;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface UserSettingsResponse {
+	userId: string;
+	unitPreferences: UnitPreferences;
+	currencyUnit: string;
+	themePreference: string;
+	language: Locale | null;
+	businessMileageRate: number;
+	autoBackupEnabled: boolean;
+	backupFrequency: UserSettings['backupFrequency'];
+	syncOnInactivity: boolean;
+	syncInactivityMinutes: number;
+	storageConfig: StorageConfig;
+	backupConfig: BackupConfig;
+	providerDefaults: Partial<Record<FormCapability, string | null>>;
+	communityStatsOptIn: boolean;
+	communityStatsConsentedAt: string | null;
+	communityRegion: string | null;
+	communityStatsMode: CommunityStatsMode;
+	communityStatsMinGroup: number;
+	backupPhotosAvailable: boolean;
+	locationEnabled: boolean;
+	locationConsentedAt: string | null;
+	locationPrecision: LocationPrecision;
+	locationAutoTag: boolean;
+	locationRetentionDays: number | null;
+	checkinSettings: CheckinSettings;
 	createdAt: string;
 	updatedAt: string;
 }

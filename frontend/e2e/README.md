@@ -64,8 +64,10 @@ attached. Only Chromium runs in CI. The five-project matrix at `workers: 1` cost
 times as much, for regressions that are rarely engine-specific, so the other engines and the
 mobile viewports are a local, pre-release check.
 
-The `Accessibility (axe)` job runs a separate suite against the real backend; see
-[The core-pages axe suite](#the-core-pages-axe-suite-e2e-a11y).
+The `Accessibility (axe)` job runs the core-pages axe suite against the real backend, and then
+the real-backend smoke suite in the same job; see
+[The core-pages axe suite](#the-core-pages-axe-suite-e2e-a11y) and
+[The real-backend smoke suite](#the-real-backend-smoke-suite-e2e-a11ysmokespects).
 
 The harness is also its own type-check program. SvelteKit generates the app's `include`
 list, which covers `src/` only, so `frontend/tsconfig.e2e.json` extends the app's
@@ -247,20 +249,91 @@ binary. The `Accessibility (axe)` CI job starts both servers the same way, runs
 `npm run test:a11y` and uploads the report as `accessibility`. `Frontend Tests` waits on it
 and fails when it fails, so a serious or critical violation blocks the merge.
 
-### The mock contract smoke test (`e2e-a11y/mock-contracts.spec.ts`)
+## The real-backend smoke suite (`e2e-a11y/smoke*.spec.ts`)
 
-The specs in `e2e/` never reach a backend, so a mock can drift from the API and keep passing.
-This smoke test runs in the same `Accessibility (axe)` job, because `npm run test:a11y` runs
-every spec in `e2e-a11y/`. It signs in to the demo garage, then asks `mockApi` and the real
-backend for the same reads (`MOCKED_READS`: the session, settings, cars, expenses and their
-summaries, insurance, trips, reminders, sync status and the analytics summary). It fails when a
-field the mock sends is missing from the backend's answer or has another JSON type, or when
-either side answers anything but 200. `null` on either side matches any type, and an array is
-compared through the backend's first element, so an empty demo list checks nothing. The answers
-from both sides are attached to the report as `mock-contract-answers.json`.
+Everything under `e2e/` answers the API from `support/mock-api.ts`. So a backend change the mock
+does not copy, such as a renamed field or a different envelope, stays green there, and no write
+there ever reaches a server. The smoke suite runs the critical flows against the real backend the
+axe suite uses. It has its own config, `e2e-a11y/smoke.config.ts`, which takes the axe config's
+browser, base URL and workers and runs only the `smoke*.spec.ts` files. The axe config ignores
+them.
 
-When you add a read to `mockApi`, add it to `MOCKED_READS` too, unless the demo garage cannot
-answer it (the admin screens, the session list and the account events refuse the demo user).
+```bash
+E2E_DISPOSABLE_DB=1 DATABASE_URL=/tmp/vroom-smoke/a11y.db \
+  npx playwright test -c e2e-a11y/smoke.config.ts
+```
+
+It needs the axe suite's two servers (see above), with the backend started on the same
+`DATABASE_URL`.
+
+**A throwaway database only.** `smoke-writes.spec.ts` signs each test in as its own new account,
+so the tests can write and can't see each other's data. The `account` fixture
+(`writable-account.ts`) inserts a user with the built-in Member role and a session straight into
+the backend's SQLite file, the way `scripts/web-vitals-seed.mjs` does for the Web Vitals job. It
+refuses to start unless `E2E_DISPOSABLE_DB=1` is set and `DATABASE_URL` names a SQLite file that
+already exists inside the OS temp directory or `RUNNER_TEMP`. With the default config, including
+the backend's own `./data/vroom.db`, each write test fails at once with a message that says how to
+run it, before it opens any file. The fixture deletes the account in a `finally`, so its session,
+role, cars and expenses go with it even when the test or the fixture's own setup fails.
+`smoke-guard.spec.ts` pins both rules and needs neither server.
+
+Each write test reads its result back from the server through a separate request context
+(`account.server`), not from the page:
+
+- an expense entered in the form is saved with its car, category and amount, and an edit to its
+  amount and description is saved too;
+- an edit made offline (API requests aborted, `offline` dispatched) shows as Unsynced while the
+  server still has the old amount and `updatedAt`, and reaches the server once back online;
+- a backup downloaded from `/sync/backups/download`, restored from Settings › Storage with
+  Replace everything, brings back the expense deleted since and drops the one added since;
+- the insurance form creates a policy the server keeps, on the chosen car, with its first term's
+  policy number and total cost.
+
+`smoke.spec.ts` covers the read-only demo garage:
+
+- signed out, a protected page sends you to `/auth`;
+- See a demo garage opens the dashboard with the demo banner;
+- the garage lists every car `GET /vehicles` returns, and picking one opens it;
+- an expense from `GET /expenses` turns up in the list's search, and its edit form shows the
+  backend's `expenseAmount`;
+- the mock's fixtures and envelopes (`AUTH_ME`, `VEHICLE_CAMRY`, `BACKEND_EXPENSES`, `SETTINGS`,
+  `POLICY_EXPIRED`, `dataEnvelope`, `pageEnvelope`, `errorEnvelope`) have the real responses'
+  shape. Every key the mock sends exists in the backend's response, with the same JSON type
+  unless one side is null. And both the mock and the backend carry every key the app's type
+  requires (`AuthMeResponse`, `Vehicle`, `BackendExpenseResponse`, `UserSettingsResponse`,
+  `ApiErrorEnvelope` and so on), listed in `contracts.ts`. `requiredKeys<T>()` fails the
+  type-check when a list leaves out a required key of `T`, so the lists can't fall behind the
+  types. A null where a required nested object or list belongs (`/auth/me`'s `user`, a list's
+  `data`, a page's `pagination`) counts as a break, on either side. A refused demo write must also
+  answer `DEMO_READ_ONLY` and leave the expense unchanged;
+- Leave the demo signs out.
+
+`smoke-writes.spec.ts` also compares, as its throwaway account, the mock's `SYNC_STATUS` with the
+real `GET /sync/status` and `createdVehicleReply` with the real `POST /vehicles` reply: every key
+the mock sends exists with the same JSON type, and every non-null key the backend sends is in the
+mock's answer too.
+
+`smoke-contracts.spec.ts` checks the parity helper itself (an `/auth/me` without its metadata,
+an error without its `code`, null for a required nested object or list) and the mock's write
+replies, and needs neither server.
+
+**Runtime target.** The whole smoke suite finishes inside 3 minutes at its 2 workers, and each test
+inside 60 seconds. Both are enforced in `smoke.config.ts`: `globalTimeout` is 180 000 ms, so a run
+that grows past the budget fails instead of slowly eating the job's 20-minute limit, and
+`timeout` is 60 000 ms per test. The HTML report goes to `playwright-report/smoke/`, inside the
+folder the `Accessibility (axe)` job already uploads as `accessibility`, and lists each test's
+duration.
+
+**In CI.** The `Accessibility (axe)` job starts the backend on `DATABASE_URL=$RUNNER_TEMP/a11y.db`,
+and after the axe scans its "Check the E2E mocks against the backend" step runs
+`npx playwright test -c e2e-a11y/smoke.config.ts` with `E2E_DISPOSABLE_DB=1` and the same
+`DATABASE_URL`, reusing the job's boot steps. It runs on every PR, even when the axe scans fail.
+
+**Flakes.** The suite runs with `retries: 0`, like the axe scans, and the rules in
+`docs/conventions/Flaky-Tests.md` apply unchanged: fix it the same day or quarantine it. The
+config's `grepInvert: /@quarantine/` takes a test tagged `@quarantine`, with its `flaky` issue
+number in the body, out of the required job. No quarantine job runs `e2e-a11y/` yet, so a
+quarantined smoke test runs nowhere until it is fixed, as the table there says for Vitest.
 
 ## Conventions
 
@@ -273,11 +346,33 @@ answer it (the admin screens, the session list and the account events refuse the
   `/vehicles/:id/stats`, `/financing`, `/photos` and `/policies`, and answers each with the vehicle
   body. The caller then reads an unrelated shape, instead of getting the 404 that names the path.
 - Fixtures are BACKEND-shaped (`expenseAmount`, not `amount`) because `fromBackendExpense` renames
-  fields on the way in. The shared fixtures in `support/mock-api.ts` end in `satisfies` the app's
-  response type (`Vehicle`, `BackendExpenseResponse`, `UserSettings`, …), so `tsconfig.e2e.json`
-  rejects a field the type does not have or a value outside it (`vehicleType: 'car'` is a
-  `vehicleKind`). The mock contract smoke test above checks the same fixtures against the backend. Unit values must be real `UnitPreferences` members (`gallons_us`, not
+  fields on the way in. Unit values must be real `UnitPreferences` members (`gallons_us`, not
   `gallons`), or the label helpers throw.
+- Every payload in `support/mock-api.ts` carries `satisfies` with the type the app reads it as:
+  the named fixtures (`satisfies Vehicle`, `satisfies ExpenseSummary` and so on), the inline
+  answers (`[] satisfies Trip[]`, `satisfies TriggerResult`), and the write replies. A write reply
+  never spreads the request: `createdExpenseReply`, `createdVehicleReply` and
+  `signupSettingsReply` copy each response field from the request one by one, through readers
+  that check its JSON type (and its allowed values, for a union), over a complete fixture
+  (`CREATED_EXPENSE`, `CREATED_VEHICLE`). So a request-only field such as `timeZone` never
+  comes back. The envelopes satisfy `ApiDataEnvelope`, `ApiPageEnvelope`, `ApiMessageEnvelope`
+  and `ApiErrorEnvelope`, and `fulfillError` takes the backend's error `code`
+  (`BACKEND_ERROR_CODES`) as well as the message, because `apiClient` classifies failures by it.
+  `/auth/me`, `/expenses/count`, `/settings` and `/sync/status` use the types the app reads them
+  as (`AuthMeResponse`, `ExpenseCountResponse`, `UserSettingsResponse`, `AccountSyncStatus`):
+  `SETTINGS` and `SYNC_STATUS` fill in every field the server always sends, with an unset date as
+  `null`. Where the app
+  types an answer only on its service method, `Answer<typeof authApi.getProviders>` takes it from
+  there. `mockApi`'s `vehicles` and
+  `expenses` options take `Vehicle[]` and `BackendExpenseResponse[]`. So a fixture that drifts from
+  the app's shape fails `npx tsc -p tsconfig.e2e.json` (the "Type check the E2E harness" step of
+  Frontend checks), not a test 90 seconds later. Fill in every field the type requires with what
+  the backend really sends. `createdVehicleReply` also keeps the fields the server adds to its
+  reply (`vehicleKind`, `unitPreferences`, `ownerCurrency`, `carShareEnabled`), defaulting them
+  the way the server does when the request leaves them out.
+  `vehicleType` is the fuel (`gas`, `electric`, `hybrid`); the body style is `vehicleKind`.
+  `support/mock-api.type-guard.ts` holds `@ts-expect-error` cases that fail the type-check if the
+  options are loosened again. A new route in `mockApi` gets a `satisfies` too.
 - Semantic selectors (`getByRole`, `getByLabel`, `getByText`), not CSS. The bits-ui `Select.Trigger`
   exposes role **combobox** (the `aria-haspopup` button), and a combobox takes its name from a
   `<label for>` or `aria-label`, never from its content, so query it as `getByRole('combobox', { name })`.

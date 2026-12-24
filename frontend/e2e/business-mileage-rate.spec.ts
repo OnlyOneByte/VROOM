@@ -1,9 +1,12 @@
 import { type Page, expect, test } from '@playwright/test';
+import type { UserSettingsResponse } from '../src/lib/types/index.ts';
 import {
 	E2E_USER,
+	SETTINGS,
 	VEHICLE_CAMRY,
 	addSessionCookie,
 	fulfillData,
+	BACKEND_ERROR_CODES,
 	fulfillError,
 	fulfillPage,
 	mockApi
@@ -28,22 +31,18 @@ const TRIP = {
 async function mockRateFlow(page: Page, { demo = false } = {}) {
 	await mockApi(page);
 	let rate = 0;
-	const settings = () => ({
-		userId: E2E_USER.id,
-		unitPreferences: { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' },
-		currencyUnit: 'USD',
-		businessMileageRate: rate,
-		autoBackupEnabled: false,
-		backupFrequency: 'weekly',
-		createdAt: '2024-01-01T12:00:00.000Z',
-		updatedAt: '2024-01-01T12:00:00.000Z'
-	});
+	const settings = (): UserSettingsResponse => ({ ...SETTINGS, businessMileageRate: rate });
 	await page.route(
 		url => url.pathname === '/api/v1/settings',
 		async route => {
 			if (route.request().method() === 'PUT') {
 				if (demo) {
-					return fulfillError(route, 403, "This is a demo garage, so changes aren't saved");
+					return fulfillError(
+						route,
+						403,
+						BACKEND_ERROR_CODES.demoReadOnly,
+						"This is a demo garage, so changes aren't saved"
+					);
 				}
 				const body = route.request().postDataJSON() as { businessMileageRate?: number };
 				if (typeof body.businessMileageRate === 'number') rate = body.businessMileageRate;

@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
-import { signInToDemoGarage, type Garage } from './demo-garage';
+import { apiData, enterDemoGarage } from './demo-garage';
 
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const BLOCKING = new Set(['serious', 'critical']);
@@ -10,6 +10,12 @@ const LAYOUTS = [
 	{ label: 'phone', width: 375, height: 812 },
 	{ label: 'desktop', width: 1280, height: 900 }
 ] as const;
+
+interface Garage {
+	vehicleId: string;
+	expenseId: string;
+	fillUpId: string;
+}
 
 type Target = { name: string; path: (g: Garage) => string; tabs?: boolean };
 
@@ -53,7 +59,14 @@ async function drawChartsOnLoad(page: Page) {
 
 async function openDemoGarage(page: Page): Promise<Garage> {
 	await drawChartsOnLoad(page);
-	return signInToDemoGarage(page);
+	await enterDemoGarage(page);
+	const vehicles = await apiData<{ id: string }[]>(page, '/vehicles');
+	const expenses = await apiData<{ id: string; category: string }[]>(page, '/expenses?limit=50');
+	const fillUp = expenses.find(e => e.category === 'fuel');
+	const other = expenses.find(e => e.category !== 'fuel');
+	const vehicleId = vehicles[0]?.id;
+	if (!vehicleId || !fillUp || !other) throw new Error('The demo garage has no car or expenses');
+	return { vehicleId, expenseId: other.id, fillUpId: fillUp.id };
 }
 
 const UNDRAWN_CHART = 'main [data-slot="skeleton"]';
