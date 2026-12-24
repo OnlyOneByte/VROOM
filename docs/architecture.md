@@ -69,8 +69,13 @@ takes settings only, and an OAuth provider takes two production files;
 `AppError` is the base (500) with `ValidationError` (400), `NoProviderError` (400),
 `AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
 `AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
-`ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
+`ExpenseChangedError`, `OdometerChangedError`, `ReminderChangedError` and `VehicleChangedError`
+(409, the record changed elsewhere since the client read it),
+`QueuedForOtherAccountError` (412, `QUEUED_FOR_OTHER_ACCOUNT`, offline changes queued for
+another account), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
 `OpenInvitesFullError` (429, too many open share invites for one vehicle),
+`ServerAiLimitError` (429, `SERVER_AI_LIMIT`, the account has used this month's requests on the
+server's AI provider and nothing else can serve the request),
 `DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
@@ -90,8 +95,8 @@ Each database is a descriptor in `DATABASES` (`src/db/dialect/registry.ts`): how
 read, its SQL helpers, its upkeep queries, its error codes and its capability flags. Startup,
 the health check and WAL checkpoints go through it. Code outside `src/db/` branches on
 `dbCapabilities()` rather than the dialect name. A ratchet in `db-handle-imports.test.ts`
-tolerates the five files that still name it (the Lucia adapter choice and four JSON SQL sites
-waiting on #3297), and it allows no new ones. The registry also backs the hidden `database` provider kind, and the
+tolerates the one file that still names it (`api/auth/lucia.ts`, the Lucia adapter choice),
+and it allows no new ones. The registry also backs the hidden `database` provider kind, and the
 database contract kit runs on SQLite and Postgres alike. [Adding a database](conventions/AddingADatabase.md)
 lists what a third one needs.
 
@@ -175,15 +180,19 @@ Two alternatives were rejected:
 
 On Postgres the same `transaction(async (tx) => …)` signature runs through
 `src/db/async-postgres.ts`, so call sites are the same on both databases. Each backend process
-reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 1, from 1 to 64) at startup.
-The default keeps one transaction at a time per process. Values above 1 are experimental until
-the transactions that read a row and then write it by id are guarded against overlap (#3354).
-With more than one connection:
+reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 1, from 1 to 64) at startup;
+`2` to `4` is the documented, experimental opt-in for parallel transactions.
+Transactions that read a row and then write it by id lock that row, take an advisory key, or
+check the value they read in the write's `WHERE` clause, so overlapping requests on different
+connections wait for each other or get a conflict instead of losing a write. With more than one
+connection:
 
 - A transaction or a `pipeline` claims a free connection for its whole life. Its statements,
   savepoints and any query on the plain handle from inside its callback run there, so they see its
-  uncommitted rows. When every connection is claimed, the next transaction waits for one to end,
-  and one that waited a second or more logs a warning with the wait and the pool size.
+  uncommitted rows. A statement outside a transaction holds a connection while it runs, too. When
+  every connection is in use, the next database call waits for one. A call still waiting after a
+  second logs a warning with the wait and the pool size, and one still waiting 15 seconds after it
+  started fails with `PoolBusyError`, which the error handler answers with a 503.
 - A query outside any transaction, including one run through `outsideTransaction(fn)`, runs on a
   connection no transaction holds. It doesn't wait for open transactions and never sees their
   uncommitted rows. With `DATABASE_POOL_SIZE=1` it waits for the open transaction, as on SQLite.
@@ -193,10 +202,30 @@ With more than one connection:
 - The pool changes which connection a statement uses, not how many statements a request sends,
   so the query budgets hold for any pool size.
 
+**Lock order.** Every guarded path takes its locks in one order, so overlapping requests wait for
+each other instead of deadlocking:
+
+1. At most one entity key first, before any row lock: `account-currency:<user>` (restore and
+   currency change), `split-group:<owner>:<group>`, `role-permissions:<role>`,
+   `role-names:<scope>:<owner>`, `overrides:<person>:<scope>:<id>` (the override routes),
+   `provider:…`, `server-invite:<email>` or `first-admin`.
+2. Row locks, parents first: the owner's preferences, cars in id order, people, the share, then
+   the rows under a car (split legs, insurance policies, expenses that photos attach to) and the
+   provider row.
+3. The share flows (accepting an invitation, the money setting) take the `overrides:` key after
+   the share row. The override routes take it first, and while they hold it they wait on no car,
+   share or preferences row.
+4. `role-managers` comes last. Server-scope role, override and assignment writes take it inside
+   their own key and recheck the author's authority under it, and nothing holding it waits for
+   another key.
+
+A statement that deletes a parent together with its photos runs after a lock statement in the same
+pipeline, so its snapshot starts after any upload holding the parent has committed.
+
 Each connection is a Postgres backend, so the instances times the pool size must stay under the
 server's `max_connections`. With a pool above 1, a long transaction (an import, a currency
 change, a restore) holds one connection, not the whole process. To serve more at once, run more
-instances (or, once #3354 lands, raise the pool size), and keep transactions short. `src/db/__tests__/async-postgres-pool.test.ts` covers the
+instances or raise the pool size, and keep transactions short. `src/db/__tests__/async-postgres-pool.test.ts` covers the
 routing, and `src/db/__tests__/postgres-pool-server.test.ts` proves it against a real server
 (`bun run test:postgres-locks` with `POSTGRES_LOCK_TEST_URL` set).
 
@@ -374,10 +403,13 @@ Everything the user brings their own account for sits under `src/api/providers/d
 one registry per capability:
 
 - **storage** — Google Drive, Google Photos, S3-compatible, WebDAV (Nextcloud, ownCloud, NAS), plus an in-memory fake for tests and local development
-- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
+- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when it is picked as the default, or when the account has no vision provider of its own and the server's AI provider can't take the scan
 - **llm** — the assistant (the same providers, plus tool-calling)
 
-The assistant always answers with the asker's own AI provider. A tool that reads one car
+`resolveProvider` (`src/api/providers/resolve.ts`) picks the provider for each capability on its
+own: the account's own, or, when it has none for that capability, the provider an admin offers
+with `SERVER_AI` (a soft monthly quota per account); the deployment guide's
+[Server AI provider](deployment.md#server-ai-provider-on-the-page) has the full order. A tool that reads one car
 (`src/api/providers/domains/llm/tools.ts`) needs `vehicle.expense.read` and
 `vehicle.assistant.use` on it. Co-owners hold that permission; Editor, Viewer and custom vehicle
 roles don't, so a car owner turns questions on for one person with an allow override (Share →

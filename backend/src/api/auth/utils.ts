@@ -100,7 +100,10 @@ export async function validateAndRefreshSession(
     return null;
   }
 
-  if ((session.lastSeenAt ?? 0) < Math.floor(Date.now() / 1000) - LAST_SEEN_STEP_SECONDS) {
+  const renewalMarkedSeen = session.fresh && !demoExpiresAt;
+  const seenLongAgo =
+    (session.lastSeenAt ?? 0) < Math.floor(Date.now() / 1000) - LAST_SEEN_STEP_SECONDS;
+  if (seenLongAgo && !renewalMarkedSeen) {
     await markSessionSeen(sessionId);
   }
 

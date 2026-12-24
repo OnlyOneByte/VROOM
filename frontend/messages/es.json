@@ -150,6 +150,8 @@
 	"exp_split": "Dividido",
 	"exp_recurring": "Recurrente",
 	"exp_recurring_hint": "Creado automáticamente por un aviso recurrente",
+	"exp_former_member": "Antiguo miembro",
+	"exp_former_member_hint": "Lo registró alguien que ya eliminó su cuenta",
 	"exp_edit": "Editar",
 	"exp_edit_label": "Editar {label}",
 	"exp_delete_expense": "Eliminar gasto",

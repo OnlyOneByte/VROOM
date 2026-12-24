@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, lt, or } from 'drizzle-orm';
+import { and, asc, eq, exists, gte, inArray, lt, or, sql } from 'drizzle-orm';
 import { insertionOrder } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
 import {
@@ -7,6 +7,7 @@ import {
   insuranceTerms,
   insuranceTermVehicles,
   userPreferences,
+  type Vehicle,
   vehicles,
 } from '../../db/schema';
 import type { ExpenseCategory } from '../../db/types';
@@ -37,6 +38,7 @@ import {
   VehicleAnalytics,
   type VehicleExpensesData,
   type VehicleHealthData,
+  type VehicleHealthInputs,
   type VehicleTCOData,
 } from './vehicle';
 import { ownerScope, vehicleName } from './vehicle-scope';
@@ -74,7 +76,6 @@ export class AnalyticsRepository {
       preload?: AnalyticsPreload
     ) => this.vehicleNamesOf(userId, filter, readable, preload);
     const units = {
-      userUnits: (userId: string) => this.getUserUnits(userId),
       userUnitsOf: (userId: string, preload?: AnalyticsPreload) =>
         this.userUnitsOf(userId, preload),
       allVehicleUnits: (userId: string) => this.getAllVehicleUnits(userId),
@@ -98,14 +99,12 @@ export class AnalyticsRepository {
     this.summary = new SummaryAnalytics(db, {
       ...units,
       namesOf,
-      allExpenses: (userId, range) => this.queryAllExpenses(userId, range),
-      fuelExpenses: (userId, range) => this.queryFuelExpenses(userId, range),
       coveredVehicleIdsOf: (owners, timeZone) => this.queryCoveredVehicleIdsOf(owners, timeZone),
     });
     this.vehicle = new VehicleAnalytics(db, {
       nameMap: (userId, filter) => this.queryVehicleNameMap(userId, filter),
-      coveredVehicleIds: (vehicleIds, userId, timeZone) =>
-        this.queryCoveredVehicleIds(vehicleIds, userId, timeZone),
+      healthInputs: (vehicleId, ownerId, timeZone) =>
+        this.queryHealthInputs(vehicleId, ownerId, timeZone),
       allExpenses: (userId, range, filter, hideFinancials) =>
         this.queryAllExpenses(userId, range, filter, hideFinancials),
       allVehicleUnits: (userId) => this.getAllVehicleUnits(userId),
@@ -351,23 +350,39 @@ export class AnalyticsRepository {
       .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id));
   }
 
-  private queryCoveredVehicleIds(
-    vehicleIds: string[],
-    userId: string,
+  private async queryHealthInputs(
+    vehicleId: string,
+    ownerId: string,
     timeZone: string | undefined
-  ): Promise<Set<string>> {
-    return this.queryCoveredVehicleIdsOf(new Map([[userId, vehicleIds]]), timeZone);
+  ): Promise<VehicleHealthInputs> {
+    const covered = this.coveredVehiclesQuery([[ownerId, [vehicleId]]], timeZone);
+    const rows = await this.db
+      .select({
+        covered: sql<boolean>`${exists(covered)}`.mapWith(Boolean),
+        id: expenses.id,
+        date: expenses.date,
+        mileage: expenses.mileage,
+      })
+      .from(vehicles)
+      .leftJoin(
+        expenses,
+        and(eq(expenses.vehicleId, vehicles.id), eq(expenses.category, 'maintenance'))
+      )
+      .where(eq(vehicles.id, vehicleId))
+      .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id));
+    return {
+      covered: rows[0]?.covered === true,
+      maintenance: rows.flatMap(({ id, date, mileage }) =>
+        id === null || date === null ? [] : [{ date, mileage }]
+      ),
+    };
   }
 
-  private async queryCoveredVehicleIdsOf(
-    owners: ReadonlyMap<string, readonly string[]>,
+  private coveredVehiclesQuery(
+    pairs: readonly (readonly [string, readonly string[]])[],
     timeZone: string | undefined
-  ): Promise<Set<string>> {
-    const pairs = [...owners].filter(([, ids]) => ids.length > 0);
-    if (pairs.length === 0) return new Set();
-    const now = new Date();
-
-    const rows = await this.db
+  ) {
+    return this.db
       .select({ vehicleId: insuranceTermVehicles.vehicleId })
       .from(insuranceTermVehicles)
       .innerJoin(insuranceTerms, eq(insuranceTermVehicles.termId, insuranceTerms.id))
@@ -383,10 +398,18 @@ export class AnalyticsRepository {
             )
           ),
           eq(insurancePolicies.isActive, true),
-          termInForceAt(now, timeZone)
+          termInForceAt(new Date(), timeZone)
         )
       );
+  }
 
+  private async queryCoveredVehicleIdsOf(
+    owners: ReadonlyMap<string, readonly string[]>,
+    timeZone: string | undefined
+  ): Promise<Set<string>> {
+    const pairs = [...owners].filter(([, ids]) => ids.length > 0);
+    if (pairs.length === 0) return new Set();
+    const rows = await this.coveredVehiclesQuery(pairs, timeZone);
     return new Set(rows.map((r) => r.vehicleId));
   }
 
@@ -402,9 +425,10 @@ export class AnalyticsRepository {
     userId: string,
     range: DateRange,
     ytdStart?: number,
-    timeZone?: string
+    timeZone?: string,
+    preload?: AnalyticsPreload
   ): Promise<QuickStatsData> {
-    return this.summary.getQuickStats(userId, range, ytdStart, timeZone);
+    return this.summary.getQuickStats(userId, range, ytdStart, timeZone, preload);
   }
 
   async getFuelStats(
@@ -472,9 +496,10 @@ export class AnalyticsRepository {
     vehicleId: string,
     year?: number,
     timeZone?: string,
-    hideFinancials = false
+    hideFinancials = false,
+    known?: Vehicle
   ): Promise<VehicleTCOData> {
-    return this.vehicle.getVehicleTCO(userId, vehicleId, year, timeZone, hideFinancials);
+    return this.vehicle.getVehicleTCO(userId, vehicleId, year, timeZone, hideFinancials, known);
   }
 
   async getVehicleExpenses(

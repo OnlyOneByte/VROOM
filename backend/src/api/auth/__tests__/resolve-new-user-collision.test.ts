@@ -8,13 +8,13 @@ import {
 } from '../../../test-helpers/http-client';
 
 let ctx: TestApp;
-let resolveNewUser: typeof import('../routes').resolveNewUser;
+let resolveNewUser: typeof import('../new-user').resolveNewUser;
 let emailExists: string;
 
 beforeEach(async () => {
   ctx = await createTestApp();
   // App modules must be imported after createTestApp, or they bind the wrong database.
-  ({ resolveNewUser } = await import('../routes'));
+  ({ resolveNewUser } = await import('../new-user'));
   const { CONFIG } = await import('../../../config');
   emailExists = `${CONFIG.frontend.url}/auth?auth_error=email_exists`;
 }, SETUP_TIMEOUT_MS);

@@ -1,4 +1,3 @@
-import { repos } from '../../app-context';
 import type { SplitConfig } from '../../db/types';
 import { ValidationError } from '../../errors';
 import { percentagesSumTo100, splitConfigVehicleIds } from '../expenses/validation';
@@ -19,23 +18,6 @@ function percentagesFrom(rows: { vehicleId: string; expenseAmount: number }[], t
   const last = allocations.at(-1);
   if (last) last.percentage = Math.round((last.percentage + drift) * 100) / 100;
   return allocations;
-}
-
-export async function storedTermPremium(termId: string, userId: string) {
-  const rows = (await repos().expenses.findBySource('insurance_term', termId, userId)).sort(
-    (a, b) => a.vehicleId.localeCompare(b.vehicleId)
-  );
-  return {
-    split: splitFromRows(rows),
-    shares: rows.map((row) => ({ vehicleId: row.vehicleId, amount: row.expenseAmount })),
-  };
-}
-
-export async function storedTermSplit(
-  termId: string,
-  userId: string
-): Promise<TermSplit | undefined> {
-  return (await storedTermPremium(termId, userId)).split;
 }
 
 type TermRows = {

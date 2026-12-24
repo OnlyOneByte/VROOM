@@ -15,6 +15,7 @@ import {
 } from './async-sqlite';
 import { checkTransactionOptions, insideAny, type TxMode } from './handle';
 import * as schema from './pg/schema';
+import { PoolBusyError } from './pool-busy';
 import { noteSent, noteSentTogether, noteStatement, tracedStatement } from './statement-count';
 
 type RowMode = 'array' | 'object';
@@ -66,9 +67,13 @@ function hasSecondStatement(text: string): boolean {
 interface Lane {
   connection: PgConnection;
   open: Scope | null;
-  closed: Promise<void>;
-  close: () => void;
+  running: boolean;
   chain: Promise<unknown>;
+}
+
+interface CallWait {
+  since: number;
+  warned: boolean;
 }
 
 interface Scope {
@@ -86,6 +91,12 @@ interface Scope {
 const RETRY = Symbol('retry');
 
 export const SLOW_CONNECTION_WAIT_MS = 1000;
+export const CONNECTION_WAIT_LIMIT_MS = 15_000;
+
+export interface PoolWaitLimits {
+  slowMs?: number;
+  limitMs?: number;
+}
 
 type Client = (
   text: string,
@@ -95,14 +106,16 @@ type Client = (
   rows: unknown[];
 }>;
 
-export function openAsyncPostgres(connections: PgConnection | readonly PgConnection[]) {
+export function openAsyncPostgres(
+  connections: PgConnection | readonly PgConnection[],
+  { slowMs = SLOW_CONNECTION_WAIT_MS, limitMs = CONNECTION_WAIT_LIMIT_MS }: PoolWaitLimits = {}
+) {
   const scopes = new AsyncLocalStorage<Scope>();
   const outside = new AsyncLocalStorage<true>();
   const lanes: Lane[] = [connections].flat().map((connection) => ({
     connection,
     open: null,
-    closed: Promise.resolve(),
-    close: () => undefined,
+    running: false,
     chain: Promise.resolve(),
   }));
   if (lanes.length === 0) throw new Error('A Postgres pool needs at least one connection');
@@ -117,7 +130,7 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
   function idleLane(): Lane | undefined {
     for (let step = 0; step < lanes.length; step++) {
       const lane = lanes[(cursor + step) % lanes.length];
-      if (lane && !lane.open) {
+      if (lane && !lane.open && !lane.running) {
         cursor = (cursor + step + 1) % lanes.length;
         return lane;
       }
@@ -125,45 +138,72 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
     return undefined;
   }
 
-  const anyClosed = () => Promise.race(lanes.map((lane) => lane.closed));
+  let vacancy = Promise.withResolvers<void>();
 
-  async function anyIdleLane(): Promise<Lane> {
-    for (;;) {
-      const lane = idleLane();
-      if (lane) return lane;
-      await anyClosed();
-    }
+  function vacate(): void {
+    const freed = vacancy;
+    vacancy = Promise.withResolvers<void>();
+    freed.resolve();
   }
 
-  async function claimLane(): Promise<Scope> {
-    const started = performance.now();
-    for (;;) {
-      const lane = idleLane();
-      if (lane) {
-        const scope = rootScope(lane);
-        lane.open = scope;
-        lane.closed = new Promise((resolve) => {
-          lane.close = resolve;
-        });
-        noteWait(performance.now() - started);
-        return scope;
-      }
-      await anyClosed();
-    }
-  }
+  const startWait = (): CallWait => ({ since: performance.now(), warned: false });
 
-  function noteWait(waitMs: number): void {
-    if (waitMs < SLOW_CONNECTION_WAIT_MS) return;
-    logger.warn('A transaction waited for a free Postgres connection', {
-      waitMs: Math.round(waitMs),
+  function giveUp(): never {
+    logger.error('A database call gave up waiting for a free Postgres connection', {
+      waitMs: limitMs,
       poolSize: lanes.length,
     });
+    throw new PoolBusyError({ waitMs: limitMs, poolSize: lanes.length });
+  }
+
+  function warnSlow(wait: CallWait): void {
+    wait.warned = true;
+    logger.warn('A database call has waited for a free Postgres connection and is still waiting', {
+      waitMs: slowMs,
+      poolSize: lanes.length,
+    });
+  }
+
+  async function waitForLane<T>(pick: () => T | undefined, wait: CallWait): Promise<T> {
+    for (;;) {
+      const waited = performance.now() - wait.since;
+      if (waited >= limitMs) giveUp();
+      const picked = pick();
+      if (picked) return picked;
+      const expired = Promise.withResolvers<void>();
+      const limit = setTimeout(expired.resolve, limitMs - waited);
+      const slow = wait.warned
+        ? undefined
+        : setTimeout(() => warnSlow(wait), Math.max(0, slowMs - waited));
+      try {
+        await Promise.race([vacancy.promise, expired.promise]);
+      } finally {
+        clearTimeout(limit);
+        clearTimeout(slow);
+      }
+    }
+  }
+
+  function takeLane(): Lane | undefined {
+    const lane = idleLane();
+    if (lane) lane.running = true;
+    return lane;
+  }
+
+  function claimLane(): Promise<Scope> {
+    return waitForLane(() => {
+      const lane = idleLane();
+      if (!lane) return undefined;
+      const scope = rootScope(lane);
+      lane.open = scope;
+      return scope;
+    }, startWait());
   }
 
   function releaseLane(scope: Scope): void {
     scope.ended = true;
     scope.lane.open = null;
-    scope.lane.close();
+    vacate();
   }
 
   const control = (lane: Lane, text: string) =>
@@ -187,8 +227,7 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
     if (hasSecondStatement(text)) throw new MultipleStatementsError();
   }
 
-  function onConnection(lane: Lane, scope: Scope | undefined): boolean {
-    if (!scope) return lane.open === null;
+  function onConnection(lane: Lane, scope: Scope): boolean {
     return lane.open === scope.root && !scope.nested;
   }
 
@@ -226,6 +265,7 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
     const scope = current(captured);
     refuseRaw(text);
     const rowMode = method === 'all' ? 'array' : 'object';
+    if (!scope) return { rows: await standalone(text, params, rowMode) };
     for (;;) {
       const lane = await waitForTurn(scope);
       const rows = await serial(lane, () => sendIfTurn(lane, scope, text, params, rowMode));
@@ -233,8 +273,21 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
     }
   }
 
-  async function waitForTurn(scope: Scope | undefined): Promise<Lane> {
-    if (!scope) return anyIdleLane();
+  async function standalone(text: string, params: unknown[], rowMode: RowMode) {
+    const lane = await waitForLane(takeLane, startWait());
+    try {
+      return await serial(lane, () => {
+        noteStatement();
+        noteSent(text);
+        return lane.connection.query(text, params, rowMode);
+      });
+    } finally {
+      lane.running = false;
+      vacate();
+    }
+  }
+
+  async function waitForTurn(scope: Scope): Promise<Lane> {
     if (ended(scope)) throw lateQuery();
     while (scope.nested) await scope.nested.catch(() => undefined);
     return scope.root.lane;
@@ -242,17 +295,16 @@ export function openAsyncPostgres(connections: PgConnection | readonly PgConnect
 
   async function sendIfTurn(
     lane: Lane,
-    scope: Scope | undefined,
+    scope: Scope,
     text: string,
     params: unknown[],
     rowMode: RowMode
   ): Promise<unknown[] | typeof RETRY> {
-    if (scope && ended(scope)) throw lateQuery();
-    if (scope && failed(scope)) throw new TransactionRolledBackError();
+    if (ended(scope)) throw lateQuery();
+    if (failed(scope)) throw new TransactionRolledBackError();
     if (!onConnection(lane, scope)) return RETRY;
     noteStatement();
     noteSent(text);
-    if (!scope) return lane.connection.query(text, params, rowMode);
     return statement(scope, text, params, rowMode);
   }
 

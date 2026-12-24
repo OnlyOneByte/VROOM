@@ -100,6 +100,18 @@ describe('audit log wording', () => {
 		expect(auditSentence(event('role.assigned'))).toBe('Role given to Morgan Lee');
 	});
 
+	test('account deletion reads as a sentence before and after the account is gone', () => {
+		expect(auditSentence(event('account.deletion_scheduled'))).toBe(
+			'Morgan Lee scheduled for deletion'
+		);
+		expect(auditSentence(event('account.deletion_scheduled', { targetName: null }))).toBe(
+			'An account scheduled for deletion'
+		);
+		expect(auditSentence(event('account.deletion_completed', { targetName: null }))).toBe(
+			'An account was deleted after its grace period'
+		);
+	});
+
 	test('a gone account or role still reads as a sentence', () => {
 		expect(auditSentence(event('account.enabled', { targetName: null }))).toBe(
 			'An account turned back on'

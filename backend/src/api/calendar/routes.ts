@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq, exists, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext } from '../../app-context';
@@ -19,11 +19,6 @@ import { toIcs } from './ics';
 const routes = new Hono();
 
 const FEED_PATH = '/calendar/feed/';
-const TOKEN_LIKE = /[A-Za-z0-9_%-]{40,}/g;
-
-export function redactFeedTokens(text: string): string {
-  return text.replace(TOKEN_LIKE, '[redacted]');
-}
 const TOKEN_FILE = /^([A-Za-z0-9_-]{43})\.ics$/;
 
 const DEFAULT_OPTIONS: CalendarFeedOptions = {
@@ -61,13 +56,17 @@ function describe(feed: CalendarFeed | undefined) {
   return { options: feed.options, createdAt: feed.createdAt, lastUsedAt: feed.lastUsedAt };
 }
 
-async function ownerIsDisabled(userId: string): Promise<boolean> {
-  const owner = await appContext()
-    .asyncDb.select({ disabledAt: users.disabledAt })
+async function useFeed(token: string): Promise<CalendarFeed | undefined> {
+  const activeOwner = appContext()
+    .asyncDb.select({ id: users.id })
     .from(users)
-    .where(eq(users.id, userId))
+    .where(and(eq(users.id, calendarFeeds.userId), isNull(users.disabledAt)));
+  return appContext()
+    .asyncDb.update(calendarFeeds)
+    .set({ lastUsedAt: new Date() })
+    .where(and(eq(calendarFeeds.tokenHash, hashFeedToken(token)), exists(activeOwner)))
+    .returning()
     .then(firstRow);
-  return !owner || owner.disabledAt !== null;
 }
 
 async function feedOf(userId: string): Promise<CalendarFeed | undefined> {
@@ -81,18 +80,8 @@ async function feedOf(userId: string): Promise<CalendarFeed | undefined> {
 routes.get('/feed/:file', feedRateLimiter, async (c) => {
   const escaped = new URL(c.req.url).pathname.includes('%');
   const token = escaped ? undefined : TOKEN_FILE.exec(c.req.param('file') ?? '')?.[1];
-  const feed = token
-    ? await appContext()
-        .asyncDb.select()
-        .from(calendarFeeds)
-        .where(eq(calendarFeeds.tokenHash, hashFeedToken(token)))
-        .then(firstRow)
-    : undefined;
-  if (!feed || (await ownerIsDisabled(feed.userId))) throw new NotFoundError('Calendar feed');
-  await appContext()
-    .asyncDb.update(calendarFeeds)
-    .set({ lastUsedAt: new Date() })
-    .where(eq(calendarFeeds.id, feed.id));
+  const feed = token ? await useFeed(token) : undefined;
+  if (!feed) throw new NotFoundError('Calendar feed');
   const body = toIcs(await buildFeedEvents(feed.userId, { ...DEFAULT_OPTIONS, ...feed.options }));
   return c.body(body, 200, {
     'Content-Type': 'text/calendar; charset=utf-8',

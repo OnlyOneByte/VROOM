@@ -602,7 +602,7 @@ describe('server roles', () => {
     const roleId = (await json<DataEnvelope<{ id: string }>>(created)).data.id;
     await ctx.sql.run('INSERT INTO role_permissions (role_id, permission) VALUES (?, ?)', [
       roleId,
-      'server.users.delete',
+      'server.ai.use',
     ]);
 
     await syncBuiltInRoles(appContext().asyncDb);
@@ -618,7 +618,7 @@ describe('server roles', () => {
     const rows = await ctx.sql.all('SELECT permission FROM role_permissions WHERE role_id = ?', [
       roleId,
     ]);
-    expect(rows).not.toContainEqual({ permission: 'server.users.delete' });
+    expect(rows).not.toContainEqual({ permission: 'server.ai.use' });
   });
 
   test('members cannot assign server roles', async () => {

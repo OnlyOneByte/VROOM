@@ -211,6 +211,12 @@ export class DatabaseError extends AppError {
   }
 }
 
+export class DatabaseBusyError extends AppError {
+  constructor(details?: unknown) {
+    super('The server is busy. Try again in a moment.', 503, true, details);
+  }
+}
+
 export class ScopeNotLoadedError extends AppError {
   constructor(scope: string) {
     super('A permission check ran before its scope was loaded', 500, false, { scope });

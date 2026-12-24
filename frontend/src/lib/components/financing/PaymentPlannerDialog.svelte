@@ -7,6 +7,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
+	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import {
 		calculateMinimumPayment,
 		formatPaymentFrequency,
@@ -25,7 +26,11 @@
 		computePlannerState,
 		canSave as canSaveCheck,
 		buildSummary,
-		MONTHLY_ONLY_MESSAGE,
+		formatTimeSaved,
+		paymentPeriodSuffix,
+		plannedPayment,
+		previewShowsPayment,
+		plannerUnavailableMessage,
 		type PlannerState
 	} from '#lib/utils/payment-planner.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -57,15 +62,16 @@
 	}: Props = $props();
 
 	const currencySymbol = $derived(getCurrencySymbol(currency));
-	const planning = $derived(paymentPlanningAvailable(financing));
+	const planning = $derived(paymentPlanningAvailable(financing, currency));
 	const periodName = $derived(formatPaymentFrequency(financing.paymentFrequency));
 
 	async function handleSave() {
 		isSaving = true;
 		saveError = '';
 		try {
-			await onPaymentAmountSaved(inputAmount);
-			savedAmount = inputAmount;
+			const amount = inputAmount;
+			await onPaymentAmountSaved(amount);
+			savedAmount = amount;
 			open = false;
 		} catch (err: unknown) {
 			saveError = `Couldn't save the payment amount. ${userFacingErrorMessage(err)}`;
@@ -84,7 +90,9 @@
 
 	onMount(() => trackPendingSave(() => isSaving));
 
-	let inputAmount = $derived(parseFloat(inputValue) || 0);
+	let inputAmount = $derived(
+		plannedPayment(parseFloat(inputValue) || 0, currency, financing.paymentFrequency)
+	);
 	let minimumPayment = $derived(calculateMinimumPayment(financing, currency));
 
 	let debouncedInput = $state(0);
@@ -142,7 +150,16 @@
 	);
 
 	let saveEnabled = $derived(
-		canSaveCheck(inputAmount, minimumPayment ?? 0, savedAmount, isSaving, currency)
+		canSaveCheck(
+			inputAmount,
+			minimumPayment ?? 0,
+			savedAmount,
+			isSaving,
+			currency,
+			financing.paymentFrequency
+		) &&
+			(!planning ||
+				previewShowsPayment(inputAmount, debouncedInput, currency, financing.paymentFrequency))
 	);
 </script>
 
@@ -155,9 +172,9 @@
 			</Dialog.Title>
 			<Dialog.Description>
 				{#if planning}
-					Adjust your monthly payment and see the impact on your loan.
+					Adjust your {periodName.toLowerCase()} payment and see the impact on your loan.
 				{:else}
-					{MONTHLY_ONLY_MESSAGE} Enter the payment your lender set.
+					{plannerUnavailableMessage(financing, currency)} Enter the payment your lender set.
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
@@ -170,23 +187,28 @@
 					type="number"
 					step={amountStep(currency)}
 					min="0"
+					aria-invalid={plannerState.state === 'below-minimum' || undefined}
+					aria-describedby={plannerState.state === 'below-minimum' ? 'payment-error' : undefined}
 					bind:value={inputValue}
 				/>
 				<p class="text-xs text-muted-foreground">
 					{#if planning}
 						Min: {formatCurrency(minimumPayment ?? 0, currency)} ·
 					{/if}
-					Current: {formatCurrency(savedAmount, currency)}
+					Current: {formatCurrency(savedAmount, currency)}{paymentPeriodSuffix(
+						financing.paymentFrequency
+					)}
 				</p>
 			</div>
 
 			{#if plannerState.state === 'below-minimum'}
-				<div
-					class="rounded-lg border border-destructive bg-destructive/10 p-3 text-sm text-destructive"
+				<FormFieldError
+					id="payment-error"
+					class="rounded-lg border border-destructive bg-destructive/10 p-3"
 				>
 					{plannerState.error}
-				</div>
-			{:else if plannerState.state === 'at-minimum'}
+				</FormFieldError>
+			{:else if plannerState.state === 'at-minimum' || plannerState.state === 'no-projection'}
 				<div class="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
 					{plannerState.message}
 				</div>
@@ -207,12 +229,21 @@
 					<div class="rounded-lg border bg-card p-3 text-center">
 						<TrendingDown class="mx-auto mb-1 h-4 w-4 text-chart-2" />
 						<p class="text-sm font-semibold text-foreground">
-							{impact.monthsSaved}
-							{impact.monthsSaved === 1 ? 'mo' : 'mos'}
+							{formatTimeSaved(
+								impact.monthsSaved,
+								impact.periodsSaved,
+								financing.paymentFrequency,
+								'short'
+							)}
 						</p>
 						<p class="text-xs text-muted-foreground">Time saved</p>
 						{#if delta}
-							{@const monthsAbs = Math.abs(delta.monthsDelta)}
+							{@const timeAbs = formatTimeSaved(
+								Math.abs(delta.monthsDelta),
+								Math.abs(delta.periodsDelta),
+								financing.paymentFrequency,
+								'delta'
+							)}
 							<p
 								class="mt-1 text-xs {delta.direction === 'better'
 									? 'text-chart-2'
@@ -220,10 +251,10 @@
 							>
 								{#if delta.direction === 'better'}
 									<ArrowUp class="inline h-3 w-3" />
-									+{monthsAbs} mo vs current
+									+{timeAbs} vs current
 								{:else}
 									<ArrowDown class="inline h-3 w-3" />
-									-{monthsAbs} mo vs current
+									-{timeAbs} vs current
 								{/if}
 							</p>
 						{/if}
@@ -259,7 +290,15 @@
 				{@const impact = plannerState.primaryImpact}
 				{@const delta = plannerState.state === 'with-delta' ? plannerState.secondaryDelta : null}
 				<div class="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
-					{buildSummary(debouncedInput, savedAmount, minimumPayment ?? 0, impact, delta, currency)}
+					{buildSummary(
+						debouncedInput,
+						savedAmount,
+						minimumPayment ?? 0,
+						impact,
+						delta,
+						currency,
+						financing.paymentFrequency
+					)}
 				</div>
 			{/if}
 

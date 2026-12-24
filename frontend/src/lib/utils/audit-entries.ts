@@ -16,6 +16,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	'account.disabled': 'Account turned off',
 	'account.enabled': 'Account turned back on',
 	'account.sessions_ended': 'Signed out everywhere',
+	'account.deletion_scheduled': 'Account deletion scheduled',
+	'account.deletion_completed': 'Account deleted',
 	'role.created': 'Role created',
 	'role.deleted': 'Role deleted',
 	'role.permissions_changed': 'Role permissions changed',
@@ -125,6 +127,10 @@ export function auditSentence(event: AuditEvent): string {
 			const sessions = count === 1 ? '1 session' : `${count} sessions`;
 			return `${capitalized(target)} signed out everywhere (${sessions})`;
 		}
+		case 'account.deletion_scheduled':
+			return `${capitalized(target)} scheduled for deletion`;
+		case 'account.deletion_completed':
+			return 'An account was deleted after its grace period';
 		case 'role.created':
 		case 'role.deleted':
 		case 'role.permissions_changed':

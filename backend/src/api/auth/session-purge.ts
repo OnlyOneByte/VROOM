@@ -22,6 +22,14 @@ export async function purgeExpiredSessions(): Promise<void> {
     });
   }
   try {
+    await purgeDueAccountDeletions();
+  } catch (error) {
+    ok = false;
+    logger.error('Requested account deletion failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  try {
     await purgeOldAccountEvents();
   } catch (error) {
     ok = false;
@@ -34,14 +42,6 @@ export async function purgeExpiredSessions(): Promise<void> {
   } catch (error) {
     ok = false;
     logger.error('Expired trip check-in cleanup failed', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-  try {
-    await purgeDueAccountDeletions();
-  } catch (error) {
-    ok = false;
-    logger.error('Requested account deletion failed', {
       error: error instanceof Error ? error.message : String(error),
     });
   }

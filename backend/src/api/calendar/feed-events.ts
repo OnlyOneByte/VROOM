@@ -1,26 +1,18 @@
-import { and, eq, gte, inArray, isNotNull, isNull } from 'drizzle-orm';
-import { appContext } from '../../app-context';
-import { firstRow } from '../../db/first-row';
-import {
-  type CalendarFeedOptions,
-  insurancePolicies,
-  insuranceTerms,
-  insuranceTermVehicles,
-  type Reminder,
-  reminders,
-  reminderVehicles,
-  userPreferences,
-  vehicleFinancing,
-  vehicles,
-} from '../../db/schema';
+import type { CalendarFeedOptions } from '../../db/schema';
 import { formatMoneyIn, localeOrDefault } from '../../utils/money';
 import { calendarDayIn, isValidTimeZone } from '../../utils/time-zone';
-import { notPausedByArchive } from '../reminders/repository';
 import {
   advanceReminderDueDate,
   computeNextDueDate,
   scheduleZoneOf,
 } from '../reminders/trigger-service';
+import {
+  type FeedLoan,
+  type FeedReminder,
+  type FeedTerm,
+  loadFeedCarLinks,
+  loadFeedData,
+} from './feed-data';
 import type { CalendarEvent } from './ics';
 
 const HORIZON_DAYS = 365;
@@ -29,8 +21,12 @@ const MAX_OCCURRENCES_PER_REMINDER = 60;
 const MAX_SKIPPED_PAST_OCCURRENCES = 600;
 const MAX_SCHEDULE_STEPS_PER_FEED = 10_000;
 
+interface FeedEvent extends CalendarEvent {
+  createdAt: Date | null;
+  sourceId: string;
+}
+
 interface FeedContext {
-  userId: string;
   options: CalendarFeedOptions;
   timeZone: string;
   stepsLeft: { count: number };
@@ -40,6 +36,15 @@ interface FeedContext {
   day: (date: Date) => string;
   today: Date;
   horizon: Date;
+}
+
+function feedOrder(a: FeedEvent, b: FeedEvent): number {
+  return (
+    a.date.localeCompare(b.date) ||
+    (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) ||
+    a.sourceId.localeCompare(b.sourceId) ||
+    a.uid.localeCompare(b.uid)
+  );
 }
 
 function isoDay(date: Date): string {
@@ -65,36 +70,18 @@ function amountFor(ctx: FeedContext, cents: number | null | undefined): string |
   return ctx.options.amounts && typeof cents === 'number' && cents > 0 ? ctx.money(cents) : null;
 }
 
-async function vehiclesByReminder(ids: string[]): Promise<Map<string, string[]>> {
-  const map = new Map<string, string[]>();
-  if (ids.length === 0) return map;
-  const rows = await appContext()
-    .asyncDb.select()
-    .from(reminderVehicles)
-    .where(inArray(reminderVehicles.reminderId, ids));
-  for (const row of rows)
-    map.set(row.reminderId, [...(map.get(row.reminderId) ?? []), row.vehicleId]);
-  return map;
-}
-
-async function reminderEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
-  const rows = await appContext()
-    .asyncDb.select()
-    .from(reminders)
-    .where(
-      and(
-        eq(reminders.userId, ctx.userId),
-        eq(reminders.isActive, true),
-        isNotNull(reminders.nextDueDate),
-        notPausedByArchive
-      )
-    )
-    .orderBy(reminders.id);
+function dueReminders(ctx: FeedContext, rows: FeedReminder[]): FeedReminder[] {
   const lastDay = isoDay(ctx.horizon);
-  const due = rows.filter(
+  return rows.filter(
     (r) => r.triggerMode !== 'mileage' && r.nextDueDate && ctx.day(r.nextDueDate) < lastDay
   );
-  const linked = await vehiclesByReminder(due.map((r) => r.id));
+}
+
+function reminderEvents(
+  ctx: FeedContext,
+  due: FeedReminder[],
+  linked: Map<string, string[]>
+): FeedEvent[] {
   return due.flatMap((r) => {
     const owned = (linked.get(r.id) ?? []).filter((id) => ctx.vehicleNames.has(id));
     const summary = withDetail(`Reminder: ${r.name}`, [
@@ -105,11 +92,13 @@ async function reminderEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
       uid: `reminder-${r.id}-${date.replace(/-/g, '')}@vroom`,
       date,
       summary,
+      createdAt: r.createdAt,
+      sourceId: r.id,
     }));
   });
 }
 
-function nextOccurrence(reminder: Reminder, due: Date, ctx: FeedContext): Date | null {
+function nextOccurrence(reminder: FeedReminder, due: Date, ctx: FeedContext): Date | null {
   if (ctx.stepsLeft.count <= 0) return null;
   ctx.stepsLeft.count -= 1;
   try {
@@ -120,7 +109,7 @@ function nextOccurrence(reminder: Reminder, due: Date, ctx: FeedContext): Date |
   }
 }
 
-function stepInDays(reminder: Reminder): number | null {
+function stepInDays(reminder: FeedReminder): number | null {
   if (reminder.frequency === 'weekly') return 7;
   if (reminder.frequency !== 'custom' || !reminder.intervalValue) return null;
   if (reminder.intervalUnit === 'day') return reminder.intervalValue;
@@ -128,7 +117,7 @@ function stepInDays(reminder: Reminder): number | null {
   return null;
 }
 
-function nearToday(reminder: Reminder, due: Date, ctx: FeedContext): Date {
+function nearToday(reminder: FeedReminder, due: Date, ctx: FeedContext): Date {
   const step = stepInDays(reminder);
   const behind = step ? Math.floor((ctx.today.getTime() - due.getTime()) / DAY_MS / step) - 1 : 0;
   if (!step || behind <= 0) return due;
@@ -140,7 +129,7 @@ function nearToday(reminder: Reminder, due: Date, ctx: FeedContext): Date {
   }
 }
 
-function reminderOccurrences(reminder: Reminder, ctx: FeedContext): string[] {
+function reminderOccurrences(reminder: FeedReminder, ctx: FeedContext): string[] {
   const today = isoDay(ctx.today);
   const lastDay = isoDay(ctx.horizon);
   const ended = (due: Date) => reminder.endDate != null && due > reminder.endDate;
@@ -160,41 +149,30 @@ function reminderOccurrences(reminder: Reminder, ctx: FeedContext): string[] {
   return days;
 }
 
-async function insuranceEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
-  const rows = await appContext()
-    .asyncDb.select({ term: insuranceTerms, company: insurancePolicies.company })
-    .from(insuranceTerms)
-    .innerJoin(insurancePolicies, eq(insuranceTerms.policyId, insurancePolicies.id))
-    .where(
-      and(
-        eq(insurancePolicies.userId, ctx.userId),
-        eq(insurancePolicies.isActive, true),
-        gte(insuranceTerms.endDate, new Date(ctx.today.getTime() - DAY_MS))
-      )
-    )
-    .then((found) => found.filter((r) => ctx.day(r.term.endDate) >= isoDay(ctx.today)));
-  const termIds = rows.map((r) => r.term.id);
-  const covered = new Map<string, string[]>();
-  if (termIds.length > 0) {
-    const links = await appContext()
-      .asyncDb.select()
-      .from(insuranceTermVehicles)
-      .where(inArray(insuranceTermVehicles.termId, termIds));
-    for (const l of links) covered.set(l.termId, [...(covered.get(l.termId) ?? []), l.vehicleId]);
-  }
+function currentTerms(ctx: FeedContext, terms: FeedTerm[]): FeedTerm[] {
+  return terms.filter((term) => ctx.day(term.endDate) >= isoDay(ctx.today));
+}
+
+function insuranceEvents(
+  ctx: FeedContext,
+  current: FeedTerm[],
+  covered: Map<string, string[]>
+): FeedEvent[] {
   const onlyArchived = (ids: string[]) => ids.length > 0 && ids.every((id) => ctx.archived.has(id));
-  return rows
-    .filter((r) => ctx.day(r.term.endDate) < isoDay(ctx.horizon))
-    .filter((r) => !onlyArchived(covered.get(r.term.id) ?? []))
-    .map(({ term, company }) => {
+  return current
+    .filter((term) => ctx.day(term.endDate) < isoDay(ctx.horizon))
+    .filter((term) => !onlyArchived(covered.get(term.id) ?? []))
+    .map((term) => {
       const date = ctx.day(term.endDate);
       return {
         uid: `insurance-${term.id}-${date.replace(/-/g, '')}@vroom`,
         date,
-        summary: withDetail(`Insurance renews: ${company}`, [
+        summary: withDetail(`Insurance renews: ${term.company}`, [
           namesFor(ctx, covered.get(term.id) ?? []),
           amountFor(ctx, term.totalCost),
         ]),
+        createdAt: term.createdAt,
+        sourceId: term.id,
       };
     });
 }
@@ -248,19 +226,8 @@ export function paymentDates(loan: LoanSchedule, from: Date, to: Date): Date[] {
   return dates;
 }
 
-async function loanEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
-  const rows = await appContext()
-    .asyncDb.select({ loan: vehicleFinancing })
-    .from(vehicleFinancing)
-    .innerJoin(vehicles, eq(vehicleFinancing.vehicleId, vehicles.id))
-    .where(
-      and(
-        eq(vehicles.userId, ctx.userId),
-        eq(vehicleFinancing.isActive, true),
-        isNull(vehicles.archivedAt)
-      )
-    );
-  return rows.flatMap(({ loan }) =>
+function loanEvents(ctx: FeedContext, loans: FeedLoan[]): FeedEvent[] {
+  return loans.flatMap((loan) =>
     paymentDates(
       {
         ...loan,
@@ -280,6 +247,8 @@ async function loanEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
           namesFor(ctx, [loan.vehicleId]),
           amountFor(ctx, loan.paymentAmount),
         ]),
+        createdAt: loan.createdAt,
+        sourceId: loan.id,
       };
     })
   );
@@ -290,42 +259,32 @@ export async function buildFeedEvents(
   options: CalendarFeedOptions,
   now: Date = new Date()
 ): Promise<CalendarEvent[]> {
-  const owned = await appContext()
-    .asyncDb.select({
-      id: vehicles.id,
-      nickname: vehicles.nickname,
-      make: vehicles.make,
-      model: vehicles.model,
-      archivedAt: vehicles.archivedAt,
-    })
-    .from(vehicles)
-    .where(eq(vehicles.userId, userId));
-  const prefs = await appContext()
-    .asyncDb.select({ currency: userPreferences.currencyUnit })
-    .from(userPreferences)
-    .where(eq(userPreferences.userId, userId))
-    .then(firstRow);
-  const currency = prefs?.currency ?? 'USD';
   const locale = localeOrDefault(options.locale);
   const timeZone = options.timeZone && isValidTimeZone(options.timeZone) ? options.timeZone : null;
   const day = (date: Date) => (timeZone ? calendarDayIn(date, timeZone) : isoDay(date));
   const today = new Date(`${day(now)}T00:00:00Z`);
+  const { currency, cars, reminders, terms, loans } = await loadFeedData(userId, options, today);
   const ctx: FeedContext = {
-    userId,
     options,
     timeZone: timeZone ?? 'UTC',
     stepsLeft: { count: MAX_SCHEDULE_STEPS_PER_FEED },
-    vehicleNames: new Map(owned.map((v) => [v.id, v.nickname || `${v.make} ${v.model}`])),
-    archived: new Set(owned.filter((v) => v.archivedAt != null).map((v) => v.id)),
+    vehicleNames: new Map(cars.map((v) => [v.id, v.nickname || `${v.make} ${v.model}`])),
+    archived: new Set(cars.filter((v) => v.archivedAt != null).map((v) => v.id)),
     money: (minor) => formatMoneyIn(locale, minor, currency),
     day,
     today,
     horizon: new Date(today.getTime() + HORIZON_DAYS * DAY_MS),
   };
+  const due = dueReminders(ctx, reminders);
+  const current = currentTerms(ctx, terms);
+  const links = await loadFeedCarLinks(
+    due.map((r) => r.id),
+    current.map((term) => term.id)
+  );
   const events = [
-    ...(options.reminders ? await reminderEvents(ctx) : []),
-    ...(options.insurance ? await insuranceEvents(ctx) : []),
-    ...(options.loans ? await loanEvents(ctx) : []),
+    ...reminderEvents(ctx, due, links.reminders),
+    ...insuranceEvents(ctx, current, links.terms),
+    ...loanEvents(ctx, loans),
   ];
-  return events.sort((a, b) => a.date.localeCompare(b.date) || a.uid.localeCompare(b.uid));
+  return events.sort(feedOrder).map(({ uid, date, summary }) => ({ uid, date, summary }));
 }

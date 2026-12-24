@@ -1,5 +1,4 @@
-import { beforeEach, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 import type { Expense, SplitExpenseGroup, Vehicle } from '#lib/types/index.ts';
 
@@ -73,25 +72,31 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 	}
 }));
 
-vi.mock(
-	'#lib/components/expenses/form/expense-form/SplitVehiclePicker.svelte',
-	async importOriginal => {
-		pickerChunk.loads += 1;
-		if (pickerChunk.fails) throw new TypeError('Failed to fetch dynamically imported module');
-		return importOriginal();
-	}
-);
-
-const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
+async function renderFreshForm() {
+	vi.resetModules();
+	vi.doMock(
+		'#lib/components/expenses/form/expense-form/SplitVehiclePicker.svelte',
+		async importOriginal => {
+			pickerChunk.loads += 1;
+			if (pickerChunk.fails) throw new TypeError('Failed to fetch dynamically imported module');
+			return importOriginal();
+		}
+	);
+	const testingLibrary = await import('@testing-library/svelte');
+	const { default: ExpenseForm } = await import('../ExpenseForm.svelte');
+	onTestFinished(() => testingLibrary.cleanup());
+	testingLibrary.render(ExpenseForm, { props: { expenseId: 'e1', returnTo: '/expenses' } });
+	return testingLibrary;
+}
 
 beforeEach(() => {
-	cleanup();
+	pickerChunk.fails = false;
+	pickerChunk.loads = 0;
 });
 
 test('a split picker that fails to load shows a retry card, and Retry brings the picker back', async () => {
 	pickerChunk.fails = true;
-	pickerChunk.loads = 0;
-	render(ExpenseForm, { props: { expenseId: 'e1', returnTo: '/expenses' } });
+	const { fireEvent, screen, within } = await renderFreshForm();
 
 	const card = await screen.findByTestId('split-picker-load-error');
 	expect(card).toHaveTextContent("Couldn't load the vehicle picker");
@@ -107,7 +112,7 @@ test('a split picker that fails to load shows a retry card, and Retry brings the
 });
 
 test('editing a split shows the vehicle picker with both of its vehicles ticked', async () => {
-	render(ExpenseForm, { props: { expenseId: 'e1', returnTo: '/expenses' } });
+	const { screen } = await renderFreshForm();
 
 	await vi.waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(2));
 	for (const box of screen.getAllByRole('checkbox')) {
@@ -124,7 +129,7 @@ test('editing a split offers only your own cars, even with a shared car you may 
 		rules: [['vehicle.expense.read,vehicle.expense.write', 'vehicle']]
 	} as unknown as Vehicle);
 	try {
-		render(ExpenseForm, { props: { expenseId: 'e1', returnTo: '/expenses' } });
+		const { screen } = await renderFreshForm();
 
 		await vi.waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(2));
 		const names = screen.getAllByRole('checkbox').map(box => box.textContent);

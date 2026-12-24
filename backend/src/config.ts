@@ -79,11 +79,11 @@ export const oidcProviderIdsSchema = z
             'OIDC_PROVIDERS ids are lowercase letters, digits and dashes, starting with a letter'
           )
           .refine((id) => !AUTH_ROUTE_WORDS.includes(id), {
-            message: `OIDC_PROVIDERS can't use ${AUTH_ROUTE_WORDS.join(', ')}`,
+            error: `OIDC_PROVIDERS can't use ${AUTH_ROUTE_WORDS.join(', ')}`,
           })
       )
       .refine((ids) => new Set(ids).size === ids.length, {
-        message: 'OIDC_PROVIDERS lists an id twice',
+        error: 'OIDC_PROVIDERS lists an id twice',
       })
       .superRefine((ids, ctx) => {
         const shared = sharedOidcSetting(ids);
@@ -187,7 +187,7 @@ const envSchema = z.object({
     .optional()
     .transform((val) => val?.trim().toLowerCase() || undefined)
     .refine((val) => val === undefined || /^[!#$%&'*+.^_`|~0-9a-z-]+$/.test(val), {
-      message: 'TRUSTED_CLIENT_IP_HEADER must be a header name, e.g. CF-Connecting-IP',
+      error: 'TRUSTED_CLIENT_IP_HEADER must be a header name, e.g. CF-Connecting-IP',
     }),
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
   ALLOW_FAKE_STORAGE: z
@@ -214,7 +214,7 @@ const envSchema = z.object({
     .optional()
     .transform((val) => val?.trim() || undefined)
     .refine((val) => val === undefined || isLimitStoreUrl(val), {
-      message:
+      error:
         'RATE_LIMIT_STORE_URL must be a redis://, rediss://, valkey:// or valkeys:// URL with a host; percent-encode special characters in the password',
     }),
   RATE_LIMIT_STORE_PREFIX: z
@@ -222,7 +222,7 @@ const envSchema = z.object({
     .optional()
     .transform((val) => val?.trim() || 'vroom:')
     .refine(isLimitStorePrefix, {
-      message:
+      error:
         'RATE_LIMIT_STORE_PREFIX must be 1-64 letters, digits, colons, dots, dashes or underscores',
     }),
   DEMO_MODE: z
@@ -484,11 +484,7 @@ export const CONFIG = {
     startHour: env.REMINDER_SCHEDULER_START_HOUR,
     firstRunDelayMs: 60_000,
   },
-  syncWorker: {
-    enabled: env.NODE_ENV !== 'test',
-    pollIntervalMs: 30_000,
-    batchSize: 10,
-  },
+  syncWorker: { enabled: env.NODE_ENV !== 'test', pollIntervalMs: 30_000, batchSize: 10 },
   rateLimit: {
     cleanupInterval: 60_000,
     storeUrl: env.RATE_LIMIT_STORE_URL,
@@ -571,6 +567,10 @@ export const CONFIG = {
       maxDeductible: 1_000_000,
       maxCoverageLimit: 100_000_000,
       maxClaimPayout: 10_000_000,
+      coverageLabelMaxLength: 100,
+      maxCoverageRows: 60,
+      maxDrivers: 20,
+      portalUrlMaxLength: 500,
     },
     financing: {
       providerMaxLength: 100,

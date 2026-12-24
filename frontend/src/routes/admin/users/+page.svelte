@@ -51,6 +51,7 @@
 	let canManage = $state(false);
 	let canApprove = $state(false);
 	let canManageRoles = $state(false);
+	let canDeleteAccounts = $state(false);
 	const opened = page.url.searchParams;
 	let query = $state(opened.get('q')?.trim() ?? '');
 	let filter = $state<AccountFilter>(
@@ -105,6 +106,7 @@
 		canManage = can(rules, 'server.users.manage');
 		canApprove = can(rules, 'server.signup.manage');
 		canManageRoles = can(rules, 'server.roles.manage');
+		canDeleteAccounts = can(rules, 'server.users.delete');
 		void loadAccounts();
 		if (canManageRoles) void loadAdminRole();
 	}
@@ -342,6 +344,7 @@
 	account={managing}
 	{adminRole}
 	{canManageRoles}
+	{canDeleteAccounts}
 	onClose={() => (managingId = null)}
 	onChanged={loadAccounts}
 />

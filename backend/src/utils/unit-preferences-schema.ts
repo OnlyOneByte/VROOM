@@ -3,13 +3,13 @@ import { ChargeUnit, DistanceUnit, type UnitPreferences, VolumeUnit } from '../t
 
 export const unitPreferencesSchema = z.object({
   distanceUnit: z.enum(DistanceUnit, {
-    message: "Invalid distanceUnit: must be 'miles' or 'kilometers'",
+    error: "Invalid distanceUnit: must be 'miles' or 'kilometers'",
   }),
   volumeUnit: z.enum(VolumeUnit, {
-    message: "Invalid volumeUnit: must be 'gallons_us', 'gallons_uk', or 'liters'",
+    error: "Invalid volumeUnit: must be 'gallons_us', 'gallons_uk', or 'liters'",
   }),
   chargeUnit: z.enum(ChargeUnit, {
-    message: "Invalid chargeUnit: must be 'kwh'",
+    error: "Invalid chargeUnit: must be 'kwh'",
   }),
 });
 

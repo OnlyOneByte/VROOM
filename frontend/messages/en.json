@@ -150,6 +150,8 @@
 	"exp_split": "Split",
 	"exp_recurring": "Recurring",
 	"exp_recurring_hint": "Auto-created by a recurring reminder",
+	"exp_former_member": "Former member",
+	"exp_former_member_hint": "Logged by someone who has since deleted their account",
 	"exp_edit": "Edit",
 	"exp_edit_label": "Edit {label}",
 	"exp_delete_expense": "Delete expense",

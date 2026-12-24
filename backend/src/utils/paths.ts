@@ -15,7 +15,7 @@ const hasNoTraversal = (path: string) => !path.includes('..');
 export const storagePathSchema = z
   .string()
   .max(255, 'Folder path must be 255 characters or less')
-  .refine(hasNoTraversal, { message: PATH_TRAVERSAL_MESSAGE });
+  .refine(hasNoTraversal, { error: PATH_TRAVERSAL_MESSAGE });
 
 export function assertSafeStoragePath(path: string | undefined): void {
   if (!hasNoTraversal(path ?? '')) throw new ValidationError(PATH_TRAVERSAL_MESSAGE);

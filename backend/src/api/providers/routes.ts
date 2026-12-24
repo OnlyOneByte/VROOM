@@ -1,27 +1,23 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray, ne, notExists, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { countNum } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
-import { photoRefs, photos, type UserProvider, userProviders } from '../../db/schema';
-import { AppError, ConflictError, NotFoundError, ValidationError } from '../../errors';
+import { lockPreferencesRow, lockRows } from '../../db/row-locks';
+import { type UserProvider, userProviders } from '../../db/schema';
+import { AppError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
-import type { CategorySetting, PhotoCategory, StorageConfig } from '../../types';
-import { DEFAULT_STORAGE_CONFIG, PHOTO_CATEGORIES } from '../../types';
-import { decrypt, encrypt, secretContextOf } from '../../utils/encryption';
-import { logger } from '../../utils/logger';
-import {
-  assertSafeOutboundUrl,
-  explainRefusal,
-  privateEndpointPolicyFor,
-} from '../../utils/outbound-url';
+import type { PhotoCategory, StorageConfig } from '../../types';
+import { PHOTO_CATEGORIES } from '../../types';
+import { encrypt } from '../../utils/encryption';
+import { privateEndpointPolicyFor } from '../../utils/outbound-url';
 import { consumePending, getPendingEmail } from '../../utils/pending-credentials';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { copyingFromProvider } from '../photos/hand-over-source';
+import { insertProvider } from './create-provider';
 import {
   type AnyProviderDescriptor,
   assertSecretsReentered,
@@ -29,11 +25,8 @@ import {
   validateProviderSecrets,
   withoutServerState,
 } from './descriptor';
-import {
-  type StorageProviderDescriptor,
-  storageProviderDescriptor,
-} from './domains/storage/registry';
 import { CATEGORY_TO_ENTITY_TYPES, ENTITY_TO_CATEGORY } from './domains/storage/storage-provider';
+import { enforceOutboundPolicy, readStoredCredentials } from './instantiate';
 import { kindOfDomain, PROVIDER_DOMAINS } from './kinds';
 import {
   checkProviderHealth,
@@ -43,6 +36,7 @@ import {
   recordProviderHealth,
 } from './provider-status';
 import { providerCatalog, userRowDescriptors } from './registries';
+import { cleanupStorageConfig } from './storage-config';
 import { MAX_RETRY_COUNT } from './sync-worker';
 
 function isPhotoCategory(value: string): value is PhotoCategory {
@@ -72,10 +66,7 @@ function readableSecrets(row: UserProvider): string[] | null {
   const descriptor = providerDescriptor(row.domain, row.providerType);
   if (!descriptor || descriptor.secrets.length === 0) return [];
   try {
-    const stored = JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<
-      string,
-      unknown
-    >;
+    const stored = readStoredCredentials(row);
     return descriptor.secrets.map((secret) => secret.key).filter((key) => Boolean(stored[key]));
   } catch {
     return null;
@@ -135,7 +126,7 @@ function creatableProviderTypes(domain: string): string[] {
 
 const createProviderSchema = z.object({
   domain: z.enum(PROVIDER_DOMAINS, {
-    message: `Domain must be one of: ${PROVIDER_DOMAINS.join(', ')}`,
+    error: `Domain must be one of: ${PROVIDER_DOMAINS.join(', ')}`,
   }),
   providerType: z.string().min(1, 'Provider type is required'),
   displayName: z
@@ -144,7 +135,7 @@ const createProviderSchema = z.object({
     .max(100, 'Display name must be 100 characters or less'),
   credentials: z.record(z.string(), z.unknown()),
   config: z.record(z.string(), z.unknown()).optional(),
-  nonce: z.string().uuid().optional(),
+  nonce: z.uuid().optional(),
 });
 
 const updateProviderSchema = z.object({
@@ -152,15 +143,6 @@ const updateProviderSchema = z.object({
   credentials: z.record(z.string(), z.unknown()).optional(),
   config: z.record(z.string(), z.unknown()).optional(),
 });
-
-function defaultCategorySettings(
-  descriptor: StorageProviderDescriptor
-): Record<PhotoCategory, CategorySetting> {
-  const paths = descriptor.features.defaultFolders;
-  return Object.fromEntries(
-    PHOTO_CATEGORIES.map((cat) => [cat, { enabled: true, folderPath: paths[cat] }])
-  ) as Record<PhotoCategory, CategorySetting>;
-}
 
 routes.get('/catalog', authorize(ownAccount), (c) =>
   c.json({
@@ -235,12 +217,10 @@ async function assertOwnerMayReach(
   const entry = kind && 'target' in kind ? kind.target : undefined;
   const target = entry ? config?.[entry[0]] : undefined;
   if (entry && typeof target === 'string') {
-    const policy = await privateEndpointPolicyFor(ownerId);
-    try {
-      assertSafeOutboundUrl(target, entry[1], policy);
-    } catch (error) {
-      throw await explainRefusal(error);
-    }
+    await enforceOutboundPolicy(
+      [{ url: target, label: entry[1] }],
+      await privateEndpointPolicyFor(ownerId)
+    );
   }
 }
 
@@ -276,71 +256,16 @@ routes.post('/', zValidator('json', createProviderSchema), authorize(ownAccount)
   );
   await assertOwnerMayReach(user.id, body.domain, resolvedConfig);
 
-  const created = await appContext().asyncDb.transaction(async (tx) => {
-    const existingProviders = await tx
-      .select({ id: userProviders.id, config: userProviders.config })
-      .from(userProviders)
-      .where(
-        and(
-          eq(userProviders.userId, user.id),
-          eq(userProviders.domain, body.domain),
-          eq(userProviders.providerType, body.providerType)
-        )
-      );
-
-    const newAccountEmail = (resolvedConfig as Record<string, unknown> | null)?.accountEmail as
-      | string
-      | undefined;
-
-    if (newAccountEmail) {
-      const duplicate = existingProviders.find((p) => {
-        const cfg = p.config as Record<string, unknown> | null;
-        return cfg?.accountEmail === newAccountEmail;
-      });
-      if (duplicate) {
-        throw new ConflictError(
-          `A ${body.providerType} provider with this account (${newAccountEmail}) already exists.`
-        );
-      }
-    }
-
-    const [row] = await tx
-      .insert(userProviders)
-      .values({
-        id: rowId,
-        userId: user.id,
-        domain: body.domain,
-        providerType: body.providerType,
-        displayName: body.displayName,
-        credentials: encryptedCredentials,
-        config: resolvedConfig,
-        status: 'active',
-      })
-      .returning();
-    if (!row) throw new Error('Provider insert returned no row');
-    return row;
+  const created = await insertProvider({
+    id: rowId,
+    userId: user.id,
+    domain: body.domain,
+    providerType: body.providerType,
+    displayName: body.displayName,
+    credentials: encryptedCredentials,
+    config: resolvedConfig,
+    status: 'active',
   });
-
-  if (body.domain === 'storage') {
-    const prefs = await repos().preferences.getOrCreate(user.id);
-
-    const storageConfig: StorageConfig = prefs.storageConfig
-      ? { ...prefs.storageConfig }
-      : { ...DEFAULT_STORAGE_CONFIG };
-
-    storageConfig.providerCategories = { ...storageConfig.providerCategories };
-
-    const descriptor = storageProviderDescriptor(body.providerType);
-    if (descriptor) {
-      storageConfig.providerCategories[created.id] = defaultCategorySettings(descriptor);
-      storageConfig.defaults = { ...storageConfig.defaults };
-      for (const cat of PHOTO_CATEGORIES) {
-        storageConfig.defaults[cat] ??= created.id;
-      }
-    }
-
-    await repos().preferences.update(user.id, { storageConfig });
-  }
 
   return c.json({ success: true, data: formatProviderResponse(created) }, 201);
 });
@@ -423,43 +348,6 @@ routes.put(
   }
 );
 
-async function cleanupStorageConfig(userId: string, providerId: string): Promise<void> {
-  const prefs = await repos().preferences.getOrCreate(userId);
-
-  if (!prefs.storageConfig) return;
-
-  const storageConfig: StorageConfig = { ...prefs.storageConfig };
-
-  storageConfig.providerCategories = { ...storageConfig.providerCategories };
-  delete storageConfig.providerCategories[providerId];
-
-  storageConfig.defaults = { ...storageConfig.defaults };
-  const replaced = PHOTO_CATEGORIES.filter((cat) => storageConfig.defaults[cat] === providerId);
-  const usable = replaced.length > 0 ? await usableStorageIds(userId) : new Set<string>();
-  for (const cat of replaced) {
-    const next = Object.entries(storageConfig.providerCategories).find(
-      ([id, categories]) => usable.has(id) && categories[cat]?.enabled
-    );
-    storageConfig.defaults[cat] = next?.[0] ?? null;
-  }
-
-  await repos().preferences.update(userId, { storageConfig });
-}
-
-async function usableStorageIds(userId: string): Promise<Set<string>> {
-  const rows = await appContext()
-    .asyncDb.select({ id: userProviders.id })
-    .from(userProviders)
-    .where(
-      and(
-        eq(userProviders.userId, userId),
-        eq(userProviders.domain, 'storage'),
-        ne(userProviders.status, 'disabled')
-      )
-    );
-  return new Set(rows.map((row) => row.id));
-}
-
 // JSON merge patch, not read-modify-write, so concurrent writes to sibling providers are not clobbered.
 async function cleanupBackupConfig(userId: string, providerId: string): Promise<void> {
   const prefs = await repos().preferences.getOrCreate(userId);
@@ -526,24 +414,16 @@ routes.delete(
       throw new ValidationError('Auth providers cannot be modified through this endpoint');
     }
 
-    if (existing.domain === 'storage') {
-      await assertNoPhotosOnlyHere(id, force);
-      await cleanupStorageConfig(user.id, id);
-
-      try {
-        await repos().photoRefs.deleteByProvider(id);
-      } catch (err) {
-        logger.warn('Failed to delete photo refs during provider cleanup', {
-          providerId: id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-
+    const owned = and(eq(userProviders.id, id), eq(userProviders.userId, user.id));
     await db.transaction(async () => {
-      await db
-        .delete(userProviders)
-        .where(and(eq(userProviders.id, id), eq(userProviders.userId, user.id)));
+      await lockPreferencesRow(db, user.id, 'no key update');
+      if (existing.domain === 'storage') {
+        await lockRows(db, 'update', [sql`select 1 from ${userProviders} where ${owned}`]);
+        await assertNoPhotosOnlyHere(id, force);
+        await cleanupStorageConfig(user.id, id);
+        await repos().photoRefs.deleteByProvider(id);
+      }
+      await db.delete(userProviders).where(owned);
       if (existing.domain === 'storage') await cleanupBackupConfig(user.id, id);
     });
     await cleanupProviderDefaults(user.id, id);
@@ -606,39 +486,10 @@ routes.post(
       return c.json({ success: true, data: { created: 0 } });
     }
 
-    let created = 0;
-    await asyncDb.transaction(async (tx) => {
-      for (const [category, setting] of Object.entries(providerCategories)) {
-        if (!setting?.enabled || !isPhotoCategory(category)) continue;
-        const entityTypes = CATEGORY_TO_ENTITY_TYPES[category];
-
-        for (const entityType of entityTypes) {
-          const notExistsClause = notExists(
-            tx
-              .select({ one: sql`1` })
-              .from(photoRefs)
-              .where(and(eq(photoRefs.photoId, photos.id), eq(photoRefs.providerId, id)))
-          );
-
-          const missingPhotos = await tx
-            .select({ id: photos.id })
-            .from(photos)
-            .where(
-              and(eq(photos.entityType, entityType), eq(photos.userId, user.id), notExistsClause)
-            );
-
-          for (const photo of missingPhotos) {
-            await tx.insert(photoRefs).values({
-              photoId: photo.id,
-              providerId: id,
-              storageRef: '',
-              status: 'pending',
-            });
-            created++;
-          }
-        }
-      }
-    });
+    const entityTypes = Object.entries(providerCategories).flatMap(([category, setting]) =>
+      setting?.enabled && isPhotoCategory(category) ? CATEGORY_TO_ENTITY_TYPES[category] : []
+    );
+    const created = await repos().photoRefs.queueMissingForProvider(user.id, id, entityTypes);
 
     return c.json({ success: true, data: { created } });
   }
@@ -660,26 +511,13 @@ routes.get(
       PHOTO_CATEGORIES.map((category) => [category, { total: 0, synced: 0, failed: 0 }])
     ) as Record<PhotoCategory, { total: number; synced: number; failed: number }>;
 
-    const photoTotals = await db
-      .select({ entityType: photos.entityType, count: countNum() })
-      .from(photos)
-      .where(eq(photos.userId, user.id))
-      .groupBy(photos.entityType);
+    const photoTotals = await repos().photos.countByEntityType(user.id);
     for (const row of photoTotals) {
       const category = ENTITY_TO_CATEGORY[row.entityType];
       if (category) result[category].total += row.count;
     }
 
-    const refCounts = await db
-      .select({
-        entityType: photos.entityType,
-        status: photoRefs.status,
-        count: countNum(),
-      })
-      .from(photoRefs)
-      .innerJoin(photos, eq(photoRefs.photoId, photos.id))
-      .where(and(eq(photoRefs.providerId, id), inArray(photoRefs.status, ['active', 'failed'])))
-      .groupBy(photos.entityType, photoRefs.status);
+    const refCounts = await repos().photoRefs.statusCountsForProvider(id);
     for (const row of refCounts) {
       const category = ENTITY_TO_CATEGORY[row.entityType];
       if (!category) continue;

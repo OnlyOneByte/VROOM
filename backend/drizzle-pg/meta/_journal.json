@@ -267,6 +267,13 @@
       "when": 1797706108557,
       "tag": "0037_user_language",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798128364792,
+      "tag": "0038_account_deletion",
+      "breakpoints": true
     }
   ]
 }

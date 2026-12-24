@@ -8,6 +8,7 @@ import type {
 } from '#lib/types/index.ts';
 import type {
 	DetectedImportFormat,
+	ImportChoiceField,
 	ImportFormatChoices,
 	ImportFormatList
 } from '#lib/types/import-mapping.ts';
@@ -18,8 +19,26 @@ import { DETECT_SAMPLE_LENGTH, parseCsvHeaders } from '#lib/utils/import-mapping
 import { serverMessage } from '#lib/utils/server-messages.ts';
 import { detectionOutcome } from './import-detection';
 import { buildImportMapping, type ManualColumns } from './import-mapping';
+import {
+	holdImportPicks,
+	rememberedPicksFor,
+	type ImportPicks,
+	type PendingImportPicks
+} from './import-picks-memory';
 
 const IMPORT_MAX_BYTES = 5_000_000;
+
+const CHOICE_NAMES: Record<ImportChoiceField, string> = {
+	dateFormat: 'date format',
+	distanceUnit: 'odometer unit',
+	volumeUnit: 'volume unit'
+};
+
+function choiceNames(fields: ImportChoiceField[]): string {
+	return new Intl.ListFormat('en', { type: 'conjunction' }).format(
+		fields.map(field => CHOICE_NAMES[field])
+	);
+}
 
 export const FILE_TOO_LARGE_MESSAGE =
 	'That file is over 5 MB, the most one import can take. Split it into smaller files and import each one.';
@@ -60,6 +79,8 @@ export class ImportExpensesForm {
 	manualDateFormat = $state<ImportDateFormat>('iso');
 	manualDistanceUnit = $state<DistanceUnit>('miles');
 	manualVolumeUnit = $state<VolumeUnit>('gallons_us');
+	pendingChoices = $state<ImportChoiceField[]>([]);
+	rememberedChoices = $state<ImportChoiceField[]>([]);
 
 	categoryRemap = $state<Record<string, ExpenseCategory>>({});
 	unmappedCategories = $state<string[]>([]);
@@ -86,6 +107,17 @@ export class ImportExpensesForm {
 		})
 	);
 	needsTargetVehicle = $derived(!!this.detectedPreset && !this.targetVehicle);
+	needsChoices = $derived(!!this.detectedPreset && this.pendingChoices.length > 0);
+	rememberedToConfirm = $derived(
+		this.pendingChoices.filter(field => this.rememberedChoices.includes(field))
+	);
+	choicesToPick = $derived(
+		this.pendingChoices.filter(field => !this.rememberedChoices.includes(field))
+	);
+	confirmRememberedLabel = $derived(
+		this.rememberedToConfirm.length === 1 ? 'Confirm filled-in choice' : 'Confirm filled-in choices'
+	);
+	pendingChoiceHint = $derived(this.#pendingChoiceHint());
 	needsManualMapping = $derived(this.manualMapping && !this.mapping);
 	errorRows = $derived(
 		(this.preview?.rows ?? [])
@@ -117,6 +149,8 @@ export class ImportExpensesForm {
 		this.manualDateFormat = 'iso';
 		this.manualDistanceUnit = 'miles';
 		this.manualVolumeUnit = 'gallons_us';
+		this.pendingChoices = [];
+		this.rememberedChoices = [];
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 	}
@@ -190,6 +224,8 @@ export class ImportExpensesForm {
 		this.manualDateFormat = 'iso';
 		this.manualDistanceUnit = 'miles';
 		this.manualVolumeUnit = 'gallons_us';
+		this.pendingChoices = [];
+		this.rememberedChoices = [];
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 		this.fileHeaders = [];
@@ -206,7 +242,7 @@ export class ImportExpensesForm {
 			if (flow !== this.#detectFlow) return;
 			this.detectedPreset = preset;
 			this.unrecognized = !preset;
-			if (preset?.defaults) this.#seedChoicesFromPreset(preset.defaults);
+			if (preset?.defaults) this.#seedChoicesFromPreset(preset.id, preset.defaults);
 			if (!preset && headers.length === 0) return;
 			const outcome = detectionOutcome(
 				headers,
@@ -233,7 +269,10 @@ export class ImportExpensesForm {
 	async #preview(flow: number) {
 		this.isPreviewing = false;
 		const cannotPreview =
-			!this.csvText.trim() || this.needsTargetVehicle || this.needsManualMapping;
+			!this.csvText.trim() ||
+			this.needsTargetVehicle ||
+			this.needsManualMapping ||
+			this.needsChoices;
 		if (cannotPreview) {
 			this.preview = null;
 			return;
@@ -285,16 +324,19 @@ export class ImportExpensesForm {
 
 	setManualDateFormat(format: ImportDateFormat) {
 		this.manualDateFormat = format;
+		this.#settle('dateFormat');
 		this.runPreview();
 	}
 
 	setManualDistanceUnit(unit: DistanceUnit) {
 		this.manualDistanceUnit = unit;
+		this.#settle('distanceUnit');
 		this.runPreview();
 	}
 
 	setManualVolumeUnit(unit: VolumeUnit) {
 		this.manualVolumeUnit = unit;
+		this.#settle('volumeUnit');
 		this.runPreview();
 	}
 
@@ -304,14 +346,17 @@ export class ImportExpensesForm {
 	}
 
 	async commit(onImported: () => void): Promise<boolean> {
-		if (this.isPreviewing || !this.preview || this.preview.readyCount === 0) return false;
+		const blocked = this.isPreviewing || this.needsChoices;
+		if (blocked || !this.preview || this.preview.readyCount === 0) return false;
 		this.isImporting = true;
+		const picks = this.#holdPicks();
 		try {
 			const result = await expenseApi.importExpensesCsv(
 				this.csvText,
 				false,
 				this.mapping ?? undefined
 			);
+			picks?.save();
 			announceImport(result.imported, result.duplicates ?? 0);
 			onImported();
 			return true;
@@ -323,8 +368,25 @@ export class ImportExpensesForm {
 		}
 	}
 
+	confirmRememberedChoices() {
+		const confirmed = this.rememberedToConfirm;
+		if (confirmed.length === 0) return;
+		this.pendingChoices = this.pendingChoices.filter(field => !confirmed.includes(field));
+		this.runPreview();
+	}
+
+	#pendingChoiceHint(): string {
+		if (!this.needsChoices) return '';
+		const toPick = choiceNames(this.choicesToPick);
+		const toConfirm = choiceNames(this.rememberedToConfirm);
+		if (!toConfirm) return `Pick the ${toPick} your file uses to see the preview.`;
+		const remembered = `the ${toConfirm} filled in from your last import`;
+		if (!toPick) return `Confirm ${remembered}, or pick another, to see the preview.`;
+		return `Pick the ${toPick} your file uses, and confirm ${remembered}, to see the preview.`;
+	}
+
 	#previewStatus(): string {
-		if (!this.preview) return '';
+		if (!this.preview) return this.pendingChoiceHint;
 		if (this.isPreviewing) return 'Updating the preview…';
 		const { readyCount, errorCount } = this.preview;
 		const errors =
@@ -344,9 +406,32 @@ export class ImportExpensesForm {
 		if (prefs?.volumeUnit) this.manualVolumeUnit = prefs.volumeUnit;
 	}
 
-	#seedChoicesFromPreset(defaults: ImportFormatChoices) {
-		if (defaults.dateFormat) this.manualDateFormat = defaults.dateFormat;
-		if (defaults.distanceUnit) this.manualDistanceUnit = defaults.distanceUnit;
-		if (defaults.volumeUnit) this.manualVolumeUnit = defaults.volumeUnit;
+	#seedChoicesFromPreset(presetId: string, defaults: ImportFormatChoices) {
+		const open = (defaults.unresolved ?? []).filter(field => !!defaults[field]);
+		const remembered = rememberedPicksFor(presetId, { ...defaults, unresolved: open });
+		const dateFormat = remembered.dateFormat ?? defaults.dateFormat;
+		const distanceUnit = remembered.distanceUnit ?? defaults.distanceUnit;
+		const volumeUnit = remembered.volumeUnit ?? defaults.volumeUnit;
+		if (dateFormat) this.manualDateFormat = dateFormat;
+		if (distanceUnit) this.manualDistanceUnit = distanceUnit;
+		if (volumeUnit) this.manualVolumeUnit = volumeUnit;
+		this.rememberedChoices = open.filter(field => !!remembered[field]);
+		this.pendingChoices = open;
+	}
+
+	#holdPicks(): PendingImportPicks | null {
+		const preset = this.detectedPreset;
+		if (!preset?.defaults) return null;
+		const picks: ImportPicks = {
+			...(preset.defaults.dateFormat && { dateFormat: this.manualDateFormat }),
+			...(preset.defaults.distanceUnit && { distanceUnit: this.manualDistanceUnit }),
+			...(preset.defaults.volumeUnit && { volumeUnit: this.manualVolumeUnit })
+		};
+		return holdImportPicks(preset.id, preset.defaults, picks);
+	}
+
+	#settle(field: ImportChoiceField) {
+		this.pendingChoices = this.pendingChoices.filter(pending => pending !== field);
+		this.rememberedChoices = this.rememberedChoices.filter(remembered => remembered !== field);
 	}
 }

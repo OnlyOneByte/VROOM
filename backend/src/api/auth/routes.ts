@@ -6,12 +6,11 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { type AppContext, appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AppHandle } from '../../db/handle';
-import { sessions, userProviders, users } from '../../db/schema';
+import { userProviders, users } from '../../db/schema';
 import { createErrorResponse, isUniqueConstraintError, NotFoundError } from '../../errors';
 import { rateLimiter, requireAuth, sessionFor } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
-import { assignServerRole, loadResolver, resolverFor } from '../../permissions/grants';
+import { loadResolver, resolverFor } from '../../permissions/grants';
 import { PERMISSION_REGISTRY, type PermissionId } from '../../permissions/registry';
 import { ROLE_TEMPLATES } from '../../permissions/roles';
 import { getClientRateKey } from '../../utils/client-ip';
@@ -21,24 +20,11 @@ import { storePending } from '../../utils/pending-credentials';
 import { readJsonBody } from '../../utils/request-body';
 import { withoutIdleTimeout, withTimeout } from '../../utils/timeout';
 import { MAX_PUSH_ENDPOINT_CHARS } from '../push/push-endpoint';
-import { attachPendingInvites } from '../shares/repository';
-import { decideSignup } from '../signup/policy';
-import {
-  activeInviteFor,
-  becomesFirstAdmin,
-  confirmListedAdminOnSignIn,
-  consumeInvite,
-  hasShareInvite,
-  markAdminAssigned,
-  recordFirstAdmin,
-  setupPending,
-  signupSettings,
-} from '../signup/store';
+import { confirmListedAdminOnSignIn, setupPending, signupSettings } from '../signup/store';
 import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
-import { buildAuthProviderConfig } from './auth-provider-repository';
-import { cancelPendingDeletion } from './deletion';
 import { deletionRoutes } from './deletion-routes';
 import { DEMO_USER_ID, isDemoAvailable, startDemoSession } from './demo';
+import { attachPendingInvitesOnSignIn, resolveNewUser } from './new-user';
 import {
   googleStorageClient,
   PHOTOS_SCOPES,
@@ -55,6 +41,7 @@ import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './provider
 import { markInstalledApp, sessionDetailsOf } from './session-details';
 import { storedSessionId } from './session-id';
 import { endSessionsStartedBy, holdSignInMethods, sessionRoutes } from './session-routes';
+import { confirmSignIn } from './sign-in-confirm';
 import {
   clearSessionCookie,
   consumeOAuthState,
@@ -325,119 +312,6 @@ export async function updateExistingUserProfile(
   }
 }
 
-export async function attachPendingInvitesOnSignIn(userId: string): Promise<void> {
-  const { asyncDb } = appContext();
-  try {
-    const [account] = await asyncDb
-      .select({ email: users.email, pendingApprovalAt: users.pendingApprovalAt })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-    if (account?.email && !account.pendingApprovalAt) {
-      await attachPendingInvites(asyncDb, userId, account.email);
-    }
-  } catch (error) {
-    logger.warn('Could not attach pending invites on sign-in', { userId, error });
-  }
-}
-
-async function grantNewUserAccess(
-  tx: AppHandle,
-  user: { id: string; email: string },
-  decision: Extract<ReturnType<typeof decideSignup>, { allow: true }>,
-  invite: Awaited<ReturnType<typeof activeInviteFor>>,
-  now: Date
-): Promise<void> {
-  if (decision.role !== 'pending') await assignServerRole(tx, user.id, 'member');
-  if (decision.role === 'admin') {
-    await assignServerRole(tx, user.id, 'admin');
-    await markAdminAssigned(tx, now);
-    await recordFirstAdmin(tx, user.id, 'sign_up');
-    logger.info('First admin account created', { userId: user.id });
-  }
-  if (invite && decision.via === 'server_invite') await consumeInvite(tx, invite.id, user.id, now);
-  if (decision.role === 'pending') return;
-  try {
-    await appContext().asyncDb.transaction((inner) =>
-      attachPendingInvites(inner, user.id, user.email)
-    );
-  } catch (error) {
-    logger.warn('Could not attach pending invites on signup', { userId: user.id, error });
-  }
-}
-
-export async function resolveNewUser(
-  authProviderId: string,
-  userInfo: { providerAccountId: string; email: string; displayName: string; avatarUrl?: string }
-): Promise<{ userId: string } | { redirect: string }> {
-  const { asyncDb } = appContext();
-  const email = userInfo.email.toLowerCase();
-  const existingByEmail = await asyncDb.select().from(users).where(eq(users.email, email)).limit(1);
-
-  if (existingByEmail.length > 0) {
-    return { redirect: `${CONFIG.frontend.url}/auth?auth_error=email_exists` };
-  }
-
-  try {
-    const result = await asyncDb.transaction(
-      async (tx): Promise<{ userId: string } | { redirect: string }> => {
-        const now = new Date();
-        const firstAdmin = await becomesFirstAdmin(tx, email);
-        const settings = await signupSettings(tx);
-        const invite = await activeInviteFor(tx, email, now);
-        const decision = decideSignup({
-          email,
-          firstAdmin,
-          mode: settings.mode,
-          allowedDomains: settings.allowedDomains,
-          serverInvite: invite !== undefined,
-          shareInvite: await hasShareInvite(tx, email),
-        });
-        if (!decision.allow) {
-          logger.info('Sign-up refused', { reason: decision.reason, mode: settings.mode });
-          return { redirect: `${CONFIG.frontend.url}/auth?auth_error=signup_${decision.reason}` };
-        }
-        const [newUser] = await tx
-          .insert(users)
-          .values({
-            email,
-            displayName: userInfo.displayName,
-            pendingApprovalAt: decision.role === 'pending' ? now : null,
-          })
-          .returning();
-        if (!newUser) throw new Error('User insert returned no row');
-        await tx.insert(userProviders).values({
-          userId: newUser.id,
-          domain: 'auth',
-          providerType: authProviderId,
-          providerAccountId: userInfo.providerAccountId,
-          displayName: userInfo.displayName,
-          credentials: '',
-          config: buildAuthProviderConfig(userInfo.email, userInfo.avatarUrl),
-          status: 'active',
-        });
-        await grantNewUserAccess(tx, newUser, decision, invite, now);
-        return { userId: newUser.id };
-      },
-      { mode: 'write' }
-    );
-    return result;
-  } catch (txErr) {
-    if (isUniqueConstraintError(txErr)) {
-      const retryRow = await repos().authProviders.findByProviderIdentity(
-        authProviderId,
-        userInfo.providerAccountId
-      );
-      if (retryRow) {
-        await attachPendingInvitesOnSignIn(retryRow.userId);
-        return { userId: retryRow.userId };
-      }
-      return { redirect: `${CONFIG.frontend.url}/auth?auth_error=email_exists` };
-    }
-    throw txErr;
-  }
-}
-
 function validateLinkState(stateParam: string | null, authProviderId: string) {
   const storedData = consumeOAuthState(oauthStateStore, stateParam, 'auth-link', authProviderId);
   return storedData ? { data: storedData } : { error: 'invalid_state' as const };
@@ -599,30 +473,12 @@ async function createAuthSession(
 ): Promise<boolean> {
   const details = sessionDetailsOf(c, signInMethod);
   const session = await appContext().lucia.createSession(userId, details);
-  const stillLinked = await appContext().asyncDb.transaction(async (tx) => {
-    await holdSignInMethods(tx, userId);
-    const [owner] = await tx
-      .select({ disabledAt: users.disabledAt })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-    const [link] = await tx
-      .select({ id: userProviders.id })
-      .from(userProviders)
-      .where(
-        and(
-          eq(userProviders.userId, userId),
-          eq(userProviders.domain, 'auth'),
-          eq(userProviders.providerType, signInMethod),
-          eq(userProviders.providerAccountId, providerAccountId)
-        )
-      )
-      .limit(1);
-    const allowed = link !== undefined && owner !== undefined && owner.disabledAt === null;
-    if (!allowed) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
-    else await cancelPendingDeletion(tx, userId);
-    return allowed;
-  });
+  const stillLinked = await confirmSignIn(
+    userId,
+    signInMethod,
+    providerAccountId,
+    storedSessionId(session.id)
+  );
   if (!stillLinked) return false;
   setSessionCookie(c, appContext().lucia.sessionCookieName, session);
   if (!(await hasSignedInFrom(userId, details.device, storedSessionId(session.id)))) {

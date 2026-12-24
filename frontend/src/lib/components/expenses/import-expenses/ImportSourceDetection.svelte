@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { LoaderCircle, Sparkles } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
-	import type { DetectedImportFormat } from '#lib/types/import-mapping.ts';
+	import type { DetectedImportFormat, ImportChoiceField } from '#lib/types/import-mapping.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
 	import TargetVehiclePicker from './TargetVehiclePicker.svelte';
 	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
@@ -13,16 +13,52 @@
 		targetVehicleId: string;
 		onVehicleChange: (_id: string) => void;
 		choices?: Snippet;
+		remembered?: ImportChoiceField[];
+		confirming?: boolean;
+		awaitingChoices?: boolean;
 	}
 
-	let { isDetecting, preset, vehicles, targetVehicleId, onVehicleChange, choices }: Props =
-		$props();
+	let {
+		isDetecting,
+		preset,
+		vehicles,
+		targetVehicleId,
+		onVehicleChange,
+		choices,
+		remembered = [],
+		confirming = false,
+		awaitingChoices = false
+	}: Props = $props();
 
-	const mappedLead = $derived(
-		preset?.defaults
-			? `Columns are mapped automatically. The date format and units start from what ${preset.label} uses, so change them below if your file differs.`
-			: 'Columns, units, and date format are mapped automatically.'
-	);
+	const CHOICE_NAMES: Record<ImportChoiceField, string> = {
+		dateFormat: 'date order',
+		distanceUnit: 'odometer unit',
+		volumeUnit: 'volume unit'
+	};
+
+	const MAPPED = 'Columns are mapped automatically.';
+	const SOURCES = 'Units come from the column headers and the date order from the dates.';
+
+	function rememberedNote(label: string): string {
+		const names = new Intl.ListFormat('en', { type: 'conjunction' }).format(
+			remembered.map(field => CHOICE_NAMES[field])
+		);
+		const [is, them] = remembered.length === 1 ? ['is', 'it'] : ['are', 'them'];
+		const filled = `The ${names} ${is} filled in from your last ${label} import.`;
+		const toConfirm = confirming
+			? ` This file doesn't settle ${them} on its own, so confirm ${them} below or pick another; the preview waits until you do.`
+			: '';
+		const toPick = awaitingChoices
+			? ' Other choices this file leaves open show Choose… below.'
+			: '';
+		return `${filled}${toConfirm}${toPick}`;
+	}
+
+	const mappedLead = $derived.by(() => {
+		if (!preset?.defaults) return 'Columns, units, and date format are mapped automatically.';
+		if (remembered.length > 0) return `${MAPPED} ${SOURCES} ${rememberedNote(preset.label)}`;
+		return `${MAPPED} ${SOURCES} When your file's date order or units differ from what ${preset.label} uses, can't be told apart, or may have been read another way by an earlier import, they show Choose… below, and the preview waits until you pick them.`;
+	});
 </script>
 
 {#if isDetecting}

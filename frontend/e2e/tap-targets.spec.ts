@@ -3,6 +3,7 @@ import {
 	addSessionCookie,
 	BACKEND_EXPENSES,
 	fulfillData,
+	BACKEND_ERROR_CODES,
 	fulfillError,
 	mockApi,
 	VEHICLE_CAMRY
@@ -84,7 +85,7 @@ async function scan(
 	await browserPage.route('**/api/v1/vehicles/*/stats?*', route => fulfillData(route, {}));
 	if (toast) {
 		await browserPage.route('**/api/v1/vehicles/*/photos*', route =>
-			fulfillError(route, 500, 'Photos are unavailable')
+			fulfillError(route, 500, BACKEND_ERROR_CODES.internal, 'Photos are unavailable')
 		);
 	}
 	await browserPage.goto(path);

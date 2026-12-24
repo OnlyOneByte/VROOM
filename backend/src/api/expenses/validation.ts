@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CONFIG } from '../../config';
 import { EXPENSE_CATEGORIES, isElectricFuelType, type SplitConfig } from '../../db/types';
-import { type CodedMessage, codedMessage, schemaMessage } from '../../utils/coded-messages';
+import { schemaMessage } from '../../utils/coded-messages';
 import { expenseDollarsToCents, toParsedUnits } from '../../utils/money';
 import { DUPLICATE_VEHICLE_MESSAGE, dateInput, hasUniqueVehicleIds } from '../../utils/validation';
 
@@ -21,23 +21,6 @@ export interface OdometerCheck {
   initialMileage?: number | null;
 }
 
-export function odometerOrderError(
-  mileage: number,
-  { before, after }: OdometerNeighbours,
-  initialMileage?: number | null
-): CodedMessage | null {
-  if (initialMileage && mileage < initialMileage) {
-    return codedMessage('MILEAGE_BELOW_INITIAL');
-  }
-  if (before != null && mileage <= before) {
-    return codedMessage('MILEAGE_NOT_AFTER_EARLIER', { before });
-  }
-  if (after != null && mileage >= after) {
-    return codedMessage('MILEAGE_NOT_BEFORE_LATER', { after });
-  }
-  return null;
-}
-
 const SPLIT_TOTAL_OUT_OF_RANGE_MESSAGE = schemaMessage('SPLIT_TOTAL_OUT_OF_RANGE', {
   max: CONFIG.validation.expense.maxAmount,
 });
@@ -53,7 +36,7 @@ export const tagElementSchema = z
     `Tag must be ${CONFIG.validation.expense.tagMaxLength} characters or less`
   )
   .refine((t) => !t.includes(';') && !t.includes(','), {
-    message: 'Tag cannot contain a semicolon or comma',
+    error: 'Tag cannot contain a semicolon or comma',
   });
 
 export function clearFuelFieldsIfNotFuel<
@@ -167,7 +150,7 @@ function refineSplitConfig(
   if (splitConfig.method === 'percentage') {
     if (!percentagesSumTo100(splitConfig.allocations)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Percentages must sum to 100',
         path: ['splitConfig', 'allocations'],
       });
@@ -177,7 +160,7 @@ function refineSplitConfig(
     const sum = splitConfig.allocations.reduce((acc, a) => acc + a.amount, 0);
     if (Math.abs(sum - data.totalAmount) >= 0.001) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Absolute allocations must sum to total amount',
         path: ['splitConfig', 'allocations'],
       });
@@ -189,7 +172,7 @@ export const createSplitExpenseSchema = z
   .object({
     splitConfig: splitConfigSchema,
     category: z.enum(EXPENSE_CATEGORIES).refine((category) => category !== 'fuel', {
-      message: FUEL_SPLIT_MESSAGE,
+      error: FUEL_SPLIT_MESSAGE,
     }),
     tags: z.array(tagElementSchema).max(CONFIG.validation.expense.maxTags).optional(),
     date: dateInput,
@@ -209,7 +192,7 @@ export const createSplitExpenseSchema = z
     refineSplitConfig(data, ctx);
     if ((data.sourceType && !data.sourceId) || (!data.sourceType && data.sourceId)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'sourceType and sourceId must both be provided or both omitted',
         path: ['sourceType'],
       });
@@ -218,7 +201,7 @@ export const createSplitExpenseSchema = z
 
 export const expectedUpdatedAtSchema = z
   .string()
-  .datetime({ offset: true, message: 'expectedUpdatedAt must be an ISO date-time' })
+  .check(z.iso.datetime({ offset: true, error: 'expectedUpdatedAt must be an ISO date-time' }))
   .transform((value) => new Date(value))
   .optional();
 
@@ -235,7 +218,7 @@ export const updateSplitSchema = z
     const max = CONFIG.validation.expense.maxAmount;
     if (total <= 0 || total > toParsedUnits(max)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: SPLIT_TOTAL_OUT_OF_RANGE_MESSAGE,
         path: ['splitConfig', 'allocations'],
       });

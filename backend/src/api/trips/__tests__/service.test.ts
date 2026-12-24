@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
-import { NotFoundError } from '../../../errors';
+import { ConflictError, NotFoundError } from '../../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { createTrip, deleteTrip, updateTrip } from '../service';
 
@@ -104,10 +104,10 @@ describe('trips service writes only the caller’s own trips', () => {
     ).rejects.toBeInstanceOf(NotFoundError);
     await expect(
       updateTrip('u-other', created, { endOdometer: 6000 }, undefined)
-    ).rejects.toBeInstanceOf(NotFoundError);
+    ).rejects.toBeInstanceOf(ConflictError);
     await expect(
       deleteTrip('u-other', created, { keepOdometer: false, timeZone: undefined })
-    ).rejects.toBeInstanceOf(NotFoundError);
+    ).rejects.toBeInstanceOf(ConflictError);
 
     const row = await ctx.sql.get('SELECT end_odometer FROM trips WHERE id = ?', [created.id]);
     expect(row).toEqual({ end_odometer: 5000 });

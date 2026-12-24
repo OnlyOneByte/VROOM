@@ -353,6 +353,27 @@ describe('BackupOrchestrator.execute() outcome', () => {
     }
   });
 
+  test('an unreadable change check still runs the scheduled backup', async () => {
+    registerFake('fake-unchecked', true);
+    const { repos } = await import('../../../app-context');
+    const check = spyOn(repos().syncState, 'hasChangesSinceLastSync').mockRejectedValue(
+      new Error('sync_state unreadable')
+    );
+    try {
+      await seedEnabledProvider(ctx, 'punchecked', 'fake-unchecked');
+      const { backupOrchestrator } = await import('../backup-orchestrator');
+      const result = (await backupOrchestrator.execute(ctx.user.id, 'U')) as OrchestratorResult;
+
+      expect(check).toHaveBeenCalledWith(ctx.user.id);
+      expect(result.skipped).toBeUndefined();
+      expect(result.outcome).toBe('success');
+      expect(result.results.punchecked?.success).toBe(true);
+    } finally {
+      check.mockRestore();
+      unregister('fake-unchecked');
+    }
+  });
+
   test('a rejected per-provider attempt counts as a failed provider, not a skip', async () => {
     registerFake('fake-reject', true);
     const { backupStrategyRegistry } = await import('../backup-strategy-registry');

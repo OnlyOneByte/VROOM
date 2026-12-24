@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
 import { appContext } from '../app-context';
 import * as schema from '../db/schema';
+import { assignServerRole } from '../permissions/grants';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import {
   createTestApp,
@@ -11,8 +12,10 @@ import {
   requestAs,
   type TestApp,
 } from '../test-helpers/http-client';
+import { createInvitee, type Invitee } from '../test-helpers/invitee';
 import {
   AUDIT_CARS,
+  type AuditData,
   type QueryTrace,
   seedAuditData,
   traceRequest,
@@ -23,6 +26,7 @@ import {
   sweepConfig,
   sweepRequests,
   TRACED_PUBLIC_KEYS,
+  VEHICLE_ID,
 } from '../test-helpers/route-sweep';
 
 type Budget = { sqlite: number; postgres: number; detached: number };
@@ -53,6 +57,179 @@ const FORM_SAVE: Record<string, (call: SweepCall, plainCarId: string) => SweepCa
 };
 
 const IMPORT_ROWS = 20;
+
+interface PreparedCall {
+  path?: string;
+  call: SweepCall;
+  cookie?: string;
+}
+
+async function createdId(ctx: TestApp, path: string, body: object): Promise<string> {
+  const res = await ctx.authed('POST', path, body);
+  const parsed = await json<DataEnvelope<{ id: string }>>(res);
+  expect(res.status, JSON.stringify(parsed)).toBe(201);
+  return parsed.data.id;
+}
+
+async function sharedCarGuest(ctx: TestApp, carId: string): Promise<string> {
+  const sharing = await ctx.authed('PUT', `/api/v1/vehicles/${carId}/car-share`, { enabled: true });
+  expect(sharing.status).toBe(200);
+  return createdId(ctx, `/api/v1/vehicles/${carId}/drivers`, { name: 'Budget guest' });
+}
+
+const MONTH_SECONDS = 30 * 86_400;
+
+async function mileageReminder(
+  ctx: TestApp,
+  carId: string,
+  dueOdometer: number,
+  type: 'notification' | 'expense',
+  trigger: 'mileage' | 'both' = 'mileage'
+): Promise<void> {
+  const id = `budget-oil-${carId}`;
+  const schedule =
+    trigger === 'both'
+      ? {
+          frequency: 'monthly',
+          unit: 'month',
+          nextDueDate: Math.floor(Date.now() / 1_000) + MONTH_SECONDS,
+        }
+      : { frequency: 'mileage', unit: null, nextDueDate: null };
+  await ctx.sql.run(
+    `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, interval_value, interval_unit,
+       trigger_mode, interval_mileage, next_due_odometer, start_date, next_due_date, is_active,
+       expense_amount, expense_category)
+     VALUES (?, ?, 'Oil change', ?, 'automatic', ?, ?, ?, ?, 5000, ?, 0, ?, TRUE, 8000, 'maintenance')`,
+    [
+      id,
+      ctx.user.id,
+      type,
+      schedule.frequency,
+      schedule.unit && 1,
+      schedule.unit,
+      trigger,
+      dueOdometer,
+      schedule.nextDueDate,
+    ]
+  );
+  await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
+    id,
+    carId,
+  ]);
+}
+
+async function readingPastReminderDue(ctx: TestApp, carId: string): Promise<PreparedCall> {
+  const driverId = await sharedCarGuest(ctx, carId);
+  const reading = await createdId(ctx, `/api/v1/odometer/${carId}`, {
+    odometer: 2_000,
+    recordedAt: '2024-06-15T12:00:00.000Z',
+  });
+  await mileageReminder(ctx, carId, 2_500, 'expense', 'both');
+  return { path: `/api/v1/odometer/${reading}`, call: { body: { odometer: 2_600, driverId } } };
+}
+
+const TRIP_DAY = '2024-06-20T12:00:00.000Z';
+
+async function tripWithReadingPhoto(ctx: TestApp, carId: string, label: string): Promise<string> {
+  const trip = await createdId(ctx, '/api/v1/trips', {
+    vehicleId: carId,
+    startOdometer: 2_700,
+    endOdometer: 2_800,
+    purpose: 'business',
+    tripDate: TRIP_DAY,
+  });
+  const linked = (await ctx.sql.get('SELECT id FROM odometer_entries WHERE source_trip_id = ?', [
+    trip,
+  ])) as { id: string };
+  await ctx.sql.run(
+    `INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size)
+     VALUES (?, ?, 'odometer_entry', ?, 'dash.jpg', 'image/jpeg', 4)`,
+    [label, ctx.user.id, linked.id]
+  );
+  await ctx.sql.run(
+    `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+     VALUES (?, ?, ?, ?, 'active')`,
+    [label, label, `${VEHICLE_ID}-photos`, `sweep/${label}.jpg`]
+  );
+  return trip;
+}
+
+async function tripEndOntoReadingPastReminderDue(
+  ctx: TestApp,
+  carId: string
+): Promise<PreparedCall> {
+  const driverId = await sharedCarGuest(ctx, carId);
+  const trip = await tripWithReadingPhoto(ctx, carId, 'budget-kept-dash');
+  await createdId(ctx, `/api/v1/odometer/${carId}`, { odometer: 2_900, recordedAt: TRIP_DAY });
+  await mileageReminder(ctx, carId, 2_850, 'expense', 'both');
+  return { path: `/api/v1/trips/${trip}`, call: { body: { endOdometer: 2_900, driverId } } };
+}
+
+async function tripDeleteWithReadingPhoto(ctx: TestApp, carId: string): Promise<PreparedCall> {
+  await createdId(ctx, `/api/v1/odometer/${carId}`, {
+    odometer: 2_650,
+    recordedAt: '2024-06-18T12:00:00.000Z',
+  });
+  const trip = await tripWithReadingPhoto(ctx, carId, 'budget-deleted-dash');
+  await mileageReminder(ctx, carId, 2_650, 'expense', 'both');
+  return { path: `/api/v1/trips/${trip}?keepOdometer=false`, call: {} };
+}
+
+async function inflatedPremiumTerm(ctx: TestApp, carIds: string[]): Promise<PreparedCall> {
+  const res = await ctx.authed('POST', '/api/v1/insurance', {
+    company: 'Budget Pacific',
+    terms: [
+      {
+        startDate: '2025-09-30T23:00:00.000Z',
+        endDate: '2026-03-31T23:00:00.000Z',
+        monthlyCost: 100,
+        vehicleCoverage: { vehicleIds: carIds },
+      },
+    ],
+  });
+  const body = await json<DataEnvelope<{ id: string; terms: { id: string }[] }>>(res);
+  expect(res.status, JSON.stringify(body)).toBe(201);
+  const termId = body.data.terms[0]?.id;
+  const path = `/api/v1/insurance/${body.data.id}/terms/${termId}/premium-check?timeZone=Etc/GMT-13`;
+  return { path, call: {} };
+}
+
+const DELETION_CONFIRM: SweepCall = { body: { confirm: 'DELETE' } };
+
+async function budgetAdmins(ctx: TestApp, label: string): Promise<[Invitee, Invitee]> {
+  const pair: Invitee[] = [];
+  for (const role of ['first', 'second']) {
+    const admin = await createInvitee(ctx, `budget-${label}-${role}`);
+    await assignServerRole(appContext().asyncDb, admin.id, 'admin');
+    expect((await admin.request('GET', '/api/v1/settings')).status).toBe(200);
+    pair.push(admin);
+  }
+  return pair as [Invitee, Invitee];
+}
+
+async function adminLeaving(ctx: TestApp): Promise<PreparedCall> {
+  const [leaver] = await budgetAdmins(ctx, 'leaver');
+  return { call: DELETION_CONFIRM, cookie: leaver.cookie };
+}
+
+async function adminDeletingAnAdmin(ctx: TestApp, call: SweepCall): Promise<PreparedCall> {
+  const [actor, target] = await budgetAdmins(ctx, `deleter-${call.body ? 'post' : 'get'}`);
+  return { path: `/api/v1/auth/deletion/accounts/${target.id}`, call, cookie: actor.cookie };
+}
+
+const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
+  'POST /api/v1/auth/deletion': (ctx) => adminLeaving(ctx),
+  'GET /api/v1/auth/deletion/accounts/:id': (ctx) => adminDeletingAnAdmin(ctx, {}),
+  'POST /api/v1/auth/deletion/accounts/:id': (ctx) => adminDeletingAnAdmin(ctx, DELETION_CONFIRM),
+  'GET /api/v1/insurance/:id/terms/:termId/premium-check': (ctx, data) =>
+    inflatedPremiumTerm(ctx, data.vehicleIds.slice(0, 2)),
+  'PUT /api/v1/odometer/:id': (ctx, data) =>
+    readingPastReminderDue(ctx, data.vehicleIds[4] as string),
+  'PUT /api/v1/trips/:id': (ctx, data) =>
+    tripEndOntoReadingPastReminderDue(ctx, data.vehicleIds[2] as string),
+  'DELETE /api/v1/trips/:id': (ctx, data) =>
+    tripDeleteWithReadingPhoto(ctx, data.vehicleIds[3] as string),
+};
 
 function importFile(carId: string, rows: number): string {
   const lines = Array.from(
@@ -138,11 +315,13 @@ beforeAll(async () => {
   );
   for (const [key, method, path, swept] of sweep) {
     if (!budgets.routes[key]) continue;
-    const call = FORM_SAVE[key]?.(swept ?? {}, data.vehicleIds[1] as string) ?? swept ?? {};
-    const { cookie } = await requestAs(ctx, ctx.user.id);
+    const swapped = FORM_SAVE[key]?.(swept ?? {}, data.vehicleIds[1] as string) ?? swept ?? {};
+    const worst = await WORST_PATH[key]?.(ctx, data);
+    const call = worst?.call ?? swapped;
+    const cookie = worst?.cookie ?? (await requestAs(ctx, ctx.user.id)).cookie;
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
     traces[key] = await traceRequest(
-      () => sendSweepCall(ctx.app, cookie, method, path, call),
+      () => sendSweepCall(ctx.app, cookie, method, worst?.path ?? path, call),
       method === 'GET'
     );
     if (key !== LANDING) continue;

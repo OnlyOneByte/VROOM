@@ -41,12 +41,16 @@ export const users = sqliteTable(
     disabledAt: integer('disabled_at', { mode: 'timestamp' }),
     pendingApprovalAt: integer('pending_approval_at', { mode: 'timestamp' }),
     timeZone: text('time_zone'),
+    deletionRequestedAt: integer('deletion_requested_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    emailLowerIdx: uniqueIndex('users_email_lower_idx').on(sql`lower(${table.email})`),
-  })
+  (table) => [
+    uniqueIndex('users_email_lower_idx').on(sql`lower(${table.email})`),
+    index('users_deletion_due_idx')
+      .on(table.deletionRequestedAt, table.id)
+      .where(sql`${table.deletionRequestedAt} IS NOT NULL`),
+  ]
 );
 
 export const vehicles = sqliteTable(
@@ -85,12 +89,12 @@ export const vehicles = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    userIdIdx: index('vehicles_user_id_idx').on(table.userId),
-    userLicensePlateIdx: uniqueIndex('vehicles_user_license_plate_idx')
+  (table) => [
+    index('vehicles_user_id_idx').on(table.userId),
+    uniqueIndex('vehicles_user_license_plate_idx')
       .on(table.userId, table.licensePlate)
       .where(sql`${table.licensePlate} IS NOT NULL`),
-  })
+  ]
 );
 
 export const vehicleDrivers = sqliteTable(
@@ -109,12 +113,12 @@ export const vehicleDrivers = sqliteTable(
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    vehicleIdx: index('vehicle_drivers_vehicle_idx').on(table.vehicleId),
-    vehicleUserIdx: uniqueIndex('vehicle_drivers_vehicle_user_idx')
+  (table) => [
+    index('vehicle_drivers_vehicle_idx').on(table.vehicleId),
+    uniqueIndex('vehicle_drivers_vehicle_user_idx')
       .on(table.vehicleId, table.userId)
       .where(sql`${table.userId} IS NOT NULL`),
-  })
+  ]
 );
 
 export interface BackfilledEntry {
@@ -138,9 +142,7 @@ export const driverBackfills = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     undoneAt: integer('undone_at', { mode: 'timestamp' }),
   },
-  (table) => ({
-    vehicleIdx: index('driver_backfills_vehicle_idx').on(table.vehicleId, table.createdAt),
-  })
+  (table) => [index('driver_backfills_vehicle_idx').on(table.vehicleId, table.createdAt)]
 );
 
 export const vehicleFinancing = sqliteTable(
@@ -172,12 +174,10 @@ export const vehicleFinancing = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    vehicleIdIdx: index('vf_vehicle_id_idx').on(table.vehicleId),
-    activeVehicleIdx: uniqueIndex('vf_active_vehicle_idx')
-      .on(table.vehicleId)
-      .where(sql`${table.isActive} = 1`),
-  })
+  (table) => [
+    index('vf_vehicle_id_idx').on(table.vehicleId),
+    uniqueIndex('vf_active_vehicle_idx').on(table.vehicleId).where(sql`${table.isActive} = 1`),
+  ]
 );
 
 export const insurancePolicies = sqliteTable(
@@ -203,9 +203,7 @@ export const insurancePolicies = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    userIdIdx: index('insurance_policies_user_id_idx').on(table.userId),
-  })
+  (table) => [index('insurance_policies_user_id_idx').on(table.userId)]
 );
 
 export const insurancePolicyDrivers = sqliteTable(
@@ -224,9 +222,7 @@ export const insurancePolicyDrivers = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    policyIdx: index('ipd_policy_idx').on(table.policyId),
-  })
+  (table) => [index('ipd_policy_idx').on(table.policyId)]
 );
 
 export const insuranceTerms = sqliteTable(
@@ -263,10 +259,10 @@ export const insuranceTerms = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    policyIdIdx: index('it_policy_id_idx').on(table.policyId),
-    policyEndDateIdx: index('it_policy_end_date_idx').on(table.policyId, table.endDate),
-  })
+  (table) => [
+    index('it_policy_id_idx').on(table.policyId),
+    index('it_policy_end_date_idx').on(table.policyId, table.endDate),
+  ]
 );
 
 export const insuranceTermVehicles = sqliteTable(
@@ -284,11 +280,11 @@ export const insuranceTermVehicles = sqliteTable(
     removedOn: integer('removed_on', { mode: 'timestamp' }),
     lienholder: text('lienholder'),
   },
-  (table) => ({
-    pk: primaryKey({ columns: [table.termId, table.vehicleId] }),
-    vehicleIdx: index('itv_vehicle_idx').on(table.vehicleId),
-    positionIdx: index('itv_position_idx').on(table.position),
-  })
+  (table) => [
+    primaryKey({ columns: [table.termId, table.vehicleId] }),
+    index('itv_vehicle_idx').on(table.vehicleId),
+    index('itv_position_idx').on(table.position),
+  ]
 );
 
 export const insuranceCoverages = sqliteTable(
@@ -312,16 +308,16 @@ export const insuranceCoverages = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    termIdx: index('icov_term_idx').on(table.termId),
-    vehicleIdx: index('icov_vehicle_idx').on(table.vehicleId),
-    termCodeIdx: uniqueIndex('icov_term_code_idx')
+  (table) => [
+    index('icov_term_idx').on(table.termId),
+    index('icov_vehicle_idx').on(table.vehicleId),
+    uniqueIndex('icov_term_code_idx')
       .on(table.termId, table.code)
       .where(sql`${table.vehicleId} IS NULL AND ${table.code} <> 'other'`),
-    termVehicleCodeIdx: uniqueIndex('icov_term_vehicle_code_idx')
+    uniqueIndex('icov_term_vehicle_code_idx')
       .on(table.termId, table.vehicleId, table.code)
       .where(sql`${table.vehicleId} IS NOT NULL AND ${table.code} <> 'other'`),
-  })
+  ]
 );
 
 export const insuranceTermDiscounts = sqliteTable(
@@ -338,9 +334,7 @@ export const insuranceTermDiscounts = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    termIdx: index('itd_term_idx').on(table.termId),
-  })
+  (table) => [index('itd_term_idx').on(table.termId)]
 );
 
 export const insuranceClaims = sqliteTable(
@@ -363,12 +357,12 @@ export const insuranceClaims = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    policyIdIdx: index('ic_policy_id_idx').on(table.policyId),
-    policyStatusIdx: index('ic_policy_status_idx').on(table.policyId, table.status),
-    vehicleIdx: index('ic_vehicle_idx').on(table.vehicleId),
-    termIdx: index('ic_term_idx').on(table.termId),
-  })
+  (table) => [
+    index('ic_policy_id_idx').on(table.policyId),
+    index('ic_policy_status_idx').on(table.policyId, table.status),
+    index('ic_vehicle_idx').on(table.vehicleId),
+    index('ic_term_idx').on(table.termId),
+  ]
 );
 
 export type SplitMethod = 'even' | 'absolute' | 'percentage';
@@ -399,6 +393,9 @@ export const expenses = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdByFormerMember: integer('created_by_former_member', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     paidByDriverId: text('paid_by_driver_id').references(() => vehicleDrivers.id, {
       onDelete: 'set null',
     }),
@@ -412,27 +409,19 @@ export const expenses = sqliteTable(
     lngE6: integer('lng_e6'),
     locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
   },
-  (table) => ({
-    vehicleDateIdx: index('expenses_vehicle_date_idx').on(table.vehicleId, table.date),
-    vehicleCategoryDateIdx: index('expenses_vehicle_category_date_idx').on(
-      table.vehicleId,
-      table.category,
-      table.date
-    ),
-    categoryDateIdx: index('expenses_category_date_idx').on(table.category, table.date),
-    userDateIdx: index('expenses_user_date_idx').on(table.userId, table.date),
-    userCategoryDateIdx: index('expenses_user_category_date_idx').on(
-      table.userId,
-      table.category,
-      table.date
-    ),
-    groupIdx: index('expenses_group_idx').on(table.groupId),
-    sourceIdx: index('expenses_source_idx').on(table.sourceType, table.sourceId),
-    createdByIdx: index('expenses_created_by_idx').on(table.createdBy),
-    userClientIdx: uniqueIndex('expenses_user_client_idx')
+  (table) => [
+    index('expenses_vehicle_date_idx').on(table.vehicleId, table.date),
+    index('expenses_vehicle_category_date_idx').on(table.vehicleId, table.category, table.date),
+    index('expenses_category_date_idx').on(table.category, table.date),
+    index('expenses_user_date_idx').on(table.userId, table.date),
+    index('expenses_user_category_date_idx').on(table.userId, table.category, table.date),
+    index('expenses_group_idx').on(table.groupId),
+    index('expenses_source_idx').on(table.sourceType, table.sourceId),
+    index('expenses_created_by_idx').on(table.createdBy),
+    uniqueIndex('expenses_user_client_idx')
       .on(table.userId, table.clientId)
       .where(sql`${table.clientId} IS NOT NULL`),
-  })
+  ]
 );
 
 export const userProviders = sqliteTable(
@@ -458,12 +447,12 @@ export const userProviders = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    userDomainIdx: index('up_user_domain_idx').on(table.userId, table.domain),
-    authIdentityIdx: uniqueIndex('up_auth_identity_idx')
+  (table) => [
+    index('up_user_domain_idx').on(table.userId, table.domain),
+    uniqueIndex('up_auth_identity_idx')
       .on(table.providerType, table.providerAccountId)
       .where(sql`${table.domain} = 'auth'`),
-  })
+  ]
 );
 
 export const userPreferences = sqliteTable('user_preferences', {
@@ -535,9 +524,7 @@ export const sessions = sqliteTable(
     signInMethod: text('sign_in_method'),
     installedApp: integer('installed_app', { mode: 'boolean' }).notNull().default(false),
   },
-  (table) => ({
-    userIdx: index('sessions_user_idx').on(table.userId),
-  })
+  (table) => [index('sessions_user_idx').on(table.userId)]
 );
 
 export const auditEvents = sqliteTable(
@@ -554,12 +541,12 @@ export const auditEvents = sqliteTable(
     targetId: text('target_id'),
     details: text('details'),
   },
-  (table) => ({
-    occurredIdx: index('audit_events_occurred_idx').on(table.occurredAt),
-    targetIdx: index('audit_events_target_idx').on(table.targetType, table.targetId),
-    actionIdx: index('audit_events_action_idx').on(table.action, table.occurredAt, table.id),
-    actorIdx: index('audit_events_actor_idx').on(table.actorUserId, table.occurredAt, table.id),
-  })
+  (table) => [
+    index('audit_events_occurred_idx').on(table.occurredAt),
+    index('audit_events_target_idx').on(table.targetType, table.targetId),
+    index('audit_events_action_idx').on(table.action, table.occurredAt, table.id),
+    index('audit_events_actor_idx').on(table.actorUserId, table.occurredAt, table.id),
+  ]
 );
 
 export const accountEvents = sqliteTable(
@@ -579,9 +566,7 @@ export const accountEvents = sqliteTable(
     count: integer('count'),
     sessionId: text('session_id'),
   },
-  (table) => ({
-    userTimeIdx: index('account_events_user_time_idx').on(table.userId, table.occurredAt),
-  })
+  (table) => [index('account_events_user_time_idx').on(table.userId, table.occurredAt)]
 );
 
 export const odometerEntries = sqliteTable(
@@ -610,13 +595,13 @@ export const odometerEntries = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    vehicleDateIdx: index('odometer_vehicle_date_idx').on(table.vehicleId, table.recordedAt),
-    userDateIdx: index('odometer_user_date_idx').on(table.userId, table.recordedAt),
-    userClientIdx: uniqueIndex('odometer_user_client_idx')
+  (table) => [
+    index('odometer_vehicle_date_idx').on(table.vehicleId, table.recordedAt),
+    index('odometer_user_date_idx').on(table.userId, table.recordedAt),
+    uniqueIndex('odometer_user_client_idx')
       .on(table.userId, table.clientId)
       .where(sql`${table.clientId} IS NOT NULL`),
-  })
+  ]
 );
 
 export const trips = sqliteTable(
@@ -652,10 +637,10 @@ export const trips = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    vehicleDateIdx: index('trips_vehicle_date_idx').on(table.vehicleId, table.tripDate),
-    userDateIdx: index('trips_user_date_idx').on(table.userId, table.tripDate),
-  })
+  (table) => [
+    index('trips_vehicle_date_idx').on(table.vehicleId, table.tripDate),
+    index('trips_user_date_idx').on(table.userId, table.tripDate),
+  ]
 );
 
 export const tripDrafts = sqliteTable(
@@ -683,9 +668,7 @@ export const tripDrafts = sqliteTable(
     clientId: text('client_id'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    vehicleIdx: uniqueIndex('trip_drafts_vehicle_idx').on(table.vehicleId),
-  })
+  (table) => [uniqueIndex('trip_drafts_vehicle_idx').on(table.vehicleId)]
 );
 
 export const tripCheckins = sqliteTable(
@@ -713,12 +696,12 @@ export const tripCheckins = sqliteTable(
     clientId: text('client_id'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    tripTimeIdx: index('trip_checkins_trip_time_idx').on(table.tripId, table.recordedAt),
-    tripClientIdx: uniqueIndex('trip_checkins_trip_client_idx')
+  (table) => [
+    index('trip_checkins_trip_time_idx').on(table.tripId, table.recordedAt),
+    uniqueIndex('trip_checkins_trip_client_idx')
       .on(table.tripId, table.clientId)
       .where(sql`${table.clientId} IS NOT NULL`),
-  })
+  ]
 );
 
 export const photos = sqliteTable(
@@ -740,10 +723,10 @@ export const photos = sqliteTable(
     createdBy: text('created_by'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    entityIdx: index('photos_entity_idx').on(table.entityType, table.entityId),
-    userEntityTypeIdx: index('photos_user_entity_type_idx').on(table.userId, table.entityType),
-  })
+  (table) => [
+    index('photos_entity_idx').on(table.entityType, table.entityId),
+    index('photos_user_entity_type_idx').on(table.userId, table.entityType),
+  ]
 );
 
 export const photoRefs = sqliteTable(
@@ -768,13 +751,13 @@ export const photoRefs = sqliteTable(
     syncedAt: integer('synced_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    photoProviderIdx: uniqueIndex('pr_photo_provider_idx').on(table.photoId, table.providerId),
-    providerStatusIdx: index('pr_provider_status_idx').on(table.providerId, table.status),
-    pendingIdx: index('pr_pending_idx')
+  (table) => [
+    uniqueIndex('pr_photo_provider_idx').on(table.photoId, table.providerId),
+    index('pr_provider_status_idx').on(table.providerId, table.status),
+    index('pr_pending_idx')
       .on(table.status, table.createdAt)
       .where(sql`${table.status} IN ('pending', 'failed') AND ${table.retryCount} < 3`),
-  })
+  ]
 );
 
 export const reminders = sqliteTable(
@@ -814,16 +797,12 @@ export const reminders = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    userActiveDueIdx: index('reminders_user_active_due_idx').on(
-      table.userId,
-      table.isActive,
-      table.nextDueDate
-    ),
-    userClientIdx: uniqueIndex('reminders_user_client_idx')
+  (table) => [
+    index('reminders_user_active_due_idx').on(table.userId, table.isActive, table.nextDueDate),
+    uniqueIndex('reminders_user_client_idx')
       .on(table.userId, table.clientId)
       .where(sql`${table.clientId} IS NOT NULL`),
-  })
+  ]
 );
 
 export const reminderVehicles = sqliteTable(
@@ -836,10 +815,10 @@ export const reminderVehicles = sqliteTable(
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
   },
-  (table) => ({
-    pk: primaryKey({ columns: [table.reminderId, table.vehicleId] }),
-    vehicleIdx: index('rv_vehicle_idx').on(table.vehicleId),
-  })
+  (table) => [
+    primaryKey({ columns: [table.reminderId, table.vehicleId] }),
+    index('rv_vehicle_idx').on(table.vehicleId),
+  ]
 );
 
 export const reminderNotifications = sqliteTable(
@@ -860,18 +839,14 @@ export const reminderNotifications = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    userUnreadIdx: index('rn_user_unread_idx').on(table.userId, table.isRead),
+  (table) => [
+    index('rn_user_unread_idx').on(table.userId, table.isRead),
     // SQLite treats NULLs as distinct in a UNIQUE index, so mileage rows (null dueDate) are not constrained here.
-    reminderDueIdx: uniqueIndex('rn_reminder_user_due_idx').on(
-      table.reminderId,
-      table.userId,
-      table.dueDate
-    ),
-    reminderOdoIdx: uniqueIndex('rn_reminder_user_odo_idx')
+    uniqueIndex('rn_reminder_user_due_idx').on(table.reminderId, table.userId, table.dueDate),
+    uniqueIndex('rn_reminder_user_odo_idx')
       .on(table.reminderId, table.userId, table.dueOdometer)
       .where(sql`${table.dueOdometer} IS NOT NULL`),
-  })
+  ]
 );
 
 // Every route that reads a shared vehicle must go through utils/vehicle-access.ts.
@@ -898,17 +873,17 @@ export const vehicleShares = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    activeShareIdx: uniqueIndex('vehicle_shares_active_idx')
+  (table) => [
+    uniqueIndex('vehicle_shares_active_idx')
       .on(table.vehicleId, table.sharedWithId)
       .where(sql`status in ('pending','accepted')`),
-    pendingInviteIdx: uniqueIndex('vehicle_shares_pending_invite_idx')
+    uniqueIndex('vehicle_shares_pending_invite_idx')
       .on(table.vehicleId, table.invitedEmail)
       .where(sql`shared_with_id is null and status = 'pending'`),
-    sharedWithIdx: index('vehicle_shares_shared_with_idx').on(table.sharedWithId, table.status),
-    ownerIdx: index('vehicle_shares_owner_idx').on(table.ownerId),
-    vehicleStatusIdx: index('vehicle_shares_vehicle_status_idx').on(table.vehicleId, table.status),
-  })
+    index('vehicle_shares_shared_with_idx').on(table.sharedWithId, table.status),
+    index('vehicle_shares_owner_idx').on(table.ownerId),
+    index('vehicle_shares_vehicle_status_idx').on(table.vehicleId, table.status),
+  ]
 );
 
 export const shareNotifications = sqliteTable(
@@ -932,10 +907,10 @@ export const shareNotifications = sqliteTable(
       .notNull()
       .$defaultFn(() => new Date()),
   },
-  (table) => ({
-    userUnreadIdx: index('share_notifications_user_unread_idx').on(table.userId, table.isRead),
-    vehicleIdx: index('share_notifications_vehicle_idx').on(table.vehicleId),
-  })
+  (table) => [
+    index('share_notifications_user_unread_idx').on(table.userId, table.isRead),
+    index('share_notifications_vehicle_idx').on(table.vehicleId),
+  ]
 );
 
 export const vehicleTransfers = sqliteTable(
@@ -960,13 +935,11 @@ export const vehicleTransfers = sqliteTable(
     decidedAt: integer('decided_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    pendingIdx: uniqueIndex('vehicle_transfers_pending_idx')
-      .on(table.vehicleId)
-      .where(sql`status = 'pending'`),
-    toIdx: index('vehicle_transfers_to_idx').on(table.toUserId, table.status),
-    fromIdx: index('vehicle_transfers_from_idx').on(table.fromUserId, table.status),
-  })
+  (table) => [
+    uniqueIndex('vehicle_transfers_pending_idx').on(table.vehicleId).where(sql`status = 'pending'`),
+    index('vehicle_transfers_to_idx').on(table.toUserId, table.status),
+    index('vehicle_transfers_from_idx').on(table.fromUserId, table.status),
+  ]
 );
 
 export const photoHandOvers = sqliteTable(
@@ -980,9 +953,7 @@ export const photoHandOvers = sqliteTable(
       .references(() => vehicleTransfers.id, { onDelete: 'cascade' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    transferIdx: index('photo_hand_overs_transfer_idx').on(table.transferId),
-  })
+  (table) => [index('photo_hand_overs_transfer_idx').on(table.transferId)]
 );
 
 export const roles = sqliteTable(
@@ -1000,10 +971,10 @@ export const roles = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    scopeKeyIdx: uniqueIndex('roles_scope_key_idx').on(table.scope, table.key),
-    ownerIdx: index('roles_owner_idx').on(table.ownerUserId),
-  })
+  (table) => [
+    uniqueIndex('roles_scope_key_idx').on(table.scope, table.key),
+    index('roles_owner_idx').on(table.ownerUserId),
+  ]
 );
 
 export const rolePermissions = sqliteTable(
@@ -1014,9 +985,7 @@ export const rolePermissions = sqliteTable(
       .references(() => roles.id, { onDelete: 'cascade' }),
     permission: text('permission').notNull(),
   },
-  (table) => ({
-    pk: primaryKey({ columns: [table.roleId, table.permission] }),
-  })
+  (table) => [primaryKey({ columns: [table.roleId, table.permission] })]
 );
 
 export const roleAssignments = sqliteTable(
@@ -1035,18 +1004,14 @@ export const roleAssignments = sqliteTable(
     grantedBy: text('granted_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    userRoleScopeIdx: uniqueIndex('ra_user_role_scope_idx').on(
-      table.userId,
-      table.roleId,
-      table.scopeId
-    ),
-    serverUserRoleIdx: uniqueIndex('ra_server_user_role_idx')
+  (table) => [
+    uniqueIndex('ra_user_role_scope_idx').on(table.userId, table.roleId, table.scopeId),
+    uniqueIndex('ra_server_user_role_idx')
       .on(table.userId, table.roleId)
       .where(sql`scope_id is null`),
-    roleIdx: index('ra_role_idx').on(table.roleId),
-    scopeIdx: index('ra_scope_idx').on(table.scopeId),
-  })
+    index('ra_role_idx').on(table.roleId),
+    index('ra_scope_idx').on(table.scopeId),
+  ]
 );
 
 export const permissionOverrides = sqliteTable(
@@ -1065,18 +1030,18 @@ export const permissionOverrides = sqliteTable(
     setBy: text('set_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    userScopePermissionIdx: uniqueIndex('po_user_scope_permission_idx').on(
+  (table) => [
+    uniqueIndex('po_user_scope_permission_idx').on(
       table.userId,
       table.scope,
       table.scopeId,
       table.permission
     ),
-    serverUserPermissionIdx: uniqueIndex('po_server_user_permission_idx')
+    uniqueIndex('po_server_user_permission_idx')
       .on(table.userId, table.scope, table.permission)
       .where(sql`scope_id is null`),
-    scopeIdx: index('po_scope_idx').on(table.scopeId),
-  })
+    index('po_scope_idx').on(table.scopeId),
+  ]
 );
 
 export interface CalendarFeedOptions {
@@ -1103,10 +1068,10 @@ export const calendarFeeds = sqliteTable(
     lastUsedAt: integer('last_used_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    userIdx: uniqueIndex('cf_user_idx').on(table.userId),
-    tokenHashIdx: uniqueIndex('cf_token_hash_idx').on(table.tokenHash),
-  })
+  (table) => [
+    uniqueIndex('cf_user_idx').on(table.userId),
+    uniqueIndex('cf_token_hash_idx').on(table.tokenHash),
+  ]
 );
 
 export const pushSubscriptions = sqliteTable(
@@ -1126,10 +1091,10 @@ export const pushSubscriptions = sqliteTable(
     lastSuccessAt: integer('last_success_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => ({
-    userIdx: index('ps_user_idx').on(table.userId),
-    userEndpointIdx: uniqueIndex('ps_user_endpoint_idx').on(table.userId, table.endpoint),
-  })
+  (table) => [
+    index('ps_user_idx').on(table.userId),
+    uniqueIndex('ps_user_endpoint_idx').on(table.userId, table.endpoint),
+  ]
 );
 
 export const communityStats = sqliteTable(
@@ -1153,12 +1118,7 @@ export const communityStats = sqliteTable(
     computedAt: integer('computed_at', { mode: 'timestamp' }).notNull(),
     schemaVersion: integer('schema_version').notNull(),
   },
-  (table) => ({
-    scopeBucketIdx: uniqueIndex('community_stats_scope_bucket_idx').on(
-      table.scope,
-      table.bucketKey
-    ),
-  })
+  (table) => [uniqueIndex('community_stats_scope_bucket_idx').on(table.scope, table.bucketKey)]
 );
 
 export const communityRefreshes = sqliteTable('community_refreshes', {
@@ -1178,9 +1138,7 @@ export const communityReleaseMembers = sqliteTable(
     bucketKey: text('bucket_key').notNull(),
     memberTag: text('member_tag').notNull(),
   },
-  (table) => ({
-    pk: primaryKey({ columns: [table.scope, table.bucketKey, table.memberTag] }),
-  })
+  (table) => [primaryKey({ columns: [table.scope, table.bucketKey, table.memberTag] })]
 );
 
 export const communityCollector = sqliteTable('community_collector', {
@@ -1240,9 +1198,7 @@ export const serverAiUsage = sqliteTable(
     month: text('month').notNull(),
     requests: integer('requests').notNull().default(0),
   },
-  (table) => ({
-    pk: primaryKey({ columns: [table.userId, table.month] }),
-  })
+  (table) => [primaryKey({ columns: [table.userId, table.month] })]
 );
 
 export const serverInvites = sqliteTable(
@@ -1259,9 +1215,7 @@ export const serverInvites = sqliteTable(
     usedBy: text('used_by').references(() => users.id, { onDelete: 'set null' }),
     revokedAt: integer('revoked_at', { mode: 'timestamp' }),
   },
-  (table) => ({
-    emailIdx: index('server_invites_email_idx').on(table.email),
-  })
+  (table) => [index('server_invites_email_idx').on(table.email)]
 );
 
 export type User = typeof users.$inferSelect;

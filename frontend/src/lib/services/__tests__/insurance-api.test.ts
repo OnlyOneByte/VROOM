@@ -85,6 +85,28 @@ describe('insuranceApi terms', () => {
 	});
 });
 
+describe('insuranceApi term premium check', () => {
+	test('always asks the server with the viewing zone and returns its verdict', async () => {
+		get.mockResolvedValueOnce({ stored: 700, recalculated: 600, offer: true });
+		await expect(insuranceApi.checkTermPremium('p1', 't1')).resolves.toEqual({
+			stored: 700,
+			recalculated: 600,
+			offer: true
+		});
+		expect(get).toHaveBeenCalledWith(
+			`/insurance/p1/terms/t1/premium-check?timeZone=${encodeURIComponent(ZONE)}`
+		);
+	});
+
+	test('a term the viewer does not own reads as no check, other failures propagate', async () => {
+		get.mockRejectedValueOnce(new ApiError('Not found', 404));
+		await expect(insuranceApi.checkTermPremium('p1', 't1')).resolves.toBeNull();
+		const failure = new ApiError('Unavailable', 503);
+		get.mockRejectedValueOnce(failure);
+		await expect(insuranceApi.checkTermPremium('p1', 't1')).rejects.toBe(failure);
+	});
+});
+
 describe('insuranceApi claims', () => {
 	test('claim CRUD targets the policy claims paths', async () => {
 		const claim: CreateClaimRequest = { claimDate: '2025-04-01', claimType: 'collision' };

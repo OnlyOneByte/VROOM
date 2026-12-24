@@ -901,6 +901,24 @@ describe('InsuranceTermForm edit mode', () => {
 		await clickSave(/Update term/);
 		expect(showError).toHaveBeenCalledWith(`Couldn't update the term. ${SERVER_FAILURE_MESSAGE}`);
 	});
+
+	test('taking off a car that still has coverage on the term reports the conflict and stays', async () => {
+		updateTerm.mockRejectedValue(
+			new ApiError(
+				"This car has coverages saved on this term. Remove this car's coverages first",
+				409
+			)
+		);
+		await mount({ termId: 't1' });
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
+		await clickSave(/Update term/);
+		expect(updateTerm.mock.calls[0]?.[2].vehicleCoverage).toStrictEqual({ vehicleIds: ['v1'] });
+		expect(showError).toHaveBeenCalledWith(
+			"Couldn't update the term. This car has coverages saved on this term. Remove this car's coverages first."
+		);
+		expect(gotoDynamic).not.toHaveBeenCalled();
+	});
 });
 
 describe('InsuranceTermForm renew mode', () => {

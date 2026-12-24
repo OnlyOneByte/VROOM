@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { sql } from 'drizzle-orm';
 import { repos } from '../../../app-context';
 import { odometerEntries } from '../../../db/schema';
@@ -848,6 +848,31 @@ describe('PUT /api/v1/trips/:id', () => {
     const body = await json<DataEnvelope<{ endOdometer: number }>>(res);
     expect(res.status, JSON.stringify(body)).toBe(200);
     expect(body.data.endOdometer).toBe(1200);
+  });
+
+  test('an edit made from a reading another save has since replaced is refused with 409', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
+    const created = await ctx.authed('POST', '/api/v1/trips', VALID(vehicleId));
+    const { data } = await json<DataEnvelope<{ id: string }>>(created);
+    const trips = repos().trips;
+    const read = trips.findById.bind(trips);
+    const overtaken = spyOn(trips, 'findById').mockImplementationOnce(async (id) => {
+      const seen = await read(id);
+      await ctx.sql.run("UPDATE trips SET note = 'saved first' WHERE id = ?", [id]);
+      return seen;
+    });
+
+    const res = await ctx.authed('PUT', `/api/v1/trips/${data.id}`, { note: 'saved second' });
+    const reads = overtaken.mock.calls.length;
+    overtaken.mockRestore();
+
+    expect(res.status, await res.clone().text()).toBe(409);
+    expect(await res.text()).toContain('changed while saving');
+    expect(reads, 'a refused edit is not re-read and replayed').toBe(1);
+    const row = (await ctx.sql.get('SELECT note FROM trips WHERE id = ?', [data.id])) as {
+      note: string | null;
+    };
+    expect(row.note).toBe('saved first');
   });
 
   test('a foreign trip update returns 404 and writes nothing', async () => {

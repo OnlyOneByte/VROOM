@@ -2,11 +2,13 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repos } from '../../app-context';
 import type { AppHandle } from '../../db/handle';
+import { carChangedHands } from '../../db/row-locks';
 import type { OdometerEntry } from '../../db/schema';
 import { ConflictError, NotFoundError, OdometerChangedError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import {
   authorize,
+  deferrable,
   type ResourceOf,
   vehicleEntry,
   vehicleEntryActions,
@@ -27,7 +29,7 @@ import {
 } from '../../utils/validation';
 import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, memberView } from '../drivers/attribution';
-import { assertOdometerInOrder } from '../expenses/repository';
+import { assertOdometerInOrder } from '../expenses/odometer-order';
 import { expectedUpdatedAtSchema, type OdometerCheck } from '../expenses/validation';
 import {
   authoredCoordinates,
@@ -39,9 +41,10 @@ import {
   splitCoordinates,
   storedCoordinates,
 } from '../location/point';
-import { deleteWithPhotos } from '../photos/photo-service';
+import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
-import { readingCheck } from './repository';
+import { authorizedOwner } from '../vehicles/authorized-owner';
+import { type EntryEdit, readingCheck, STALE_ENTRY } from './repository';
 
 const routes = new Hono();
 
@@ -52,7 +55,7 @@ export const odometerCreateSchema = z.object({
     .min(0, 'Odometer cannot be negative')
     .max(MAX_ODOMETER_READING, ODOMETER_TOO_HIGH_MESSAGE),
   recordedAt: dateInput.refine(noonAnchoredDateIsNotInTheFuture, {
-    message: 'Date cannot be in the future',
+    error: 'Date cannot be in the future',
   }),
   note: z.string().max(500).optional(),
 });
@@ -69,7 +72,7 @@ const bodyFields = odometerCreateSchema.extend({
 
 const pointRefine = (data: { latE6?: number | null; lngE6?: number | null }) =>
   pairIsComplete({ lat: data.latE6, lng: data.lngE6 });
-const POINT_MSG = { message: PAIR_MESSAGE, path: ['latE6'] };
+const POINT_MSG = { error: PAIR_MESSAGE, path: ['latE6'] };
 
 const createBodySchema = bodyFields
   .extend({ clientId: z.string().min(1).max(64).optional() })
@@ -104,11 +107,30 @@ function inOrder(check: OdometerCheck | null) {
   return (tx: AppHandle) => assertOdometerInOrder(tx, check);
 }
 
-const fromEntry: ResourceOf = async (c) => {
-  const entry = await repos().odometer.findById(c.req.param('id') ?? '');
+const entryLoads = new WeakMap<Context, Promise<OdometerEntry | null>>();
+
+function storedEntry(c: Context): Promise<OdometerEntry | null> {
+  let loading = entryLoads.get(c);
+  if (!loading) {
+    loading = repos().odometer.findById(c.req.param('id') ?? '');
+    entryLoads.set(c, loading);
+  }
+  return loading;
+}
+
+async function existingEntry(c: Context): Promise<OdometerEntry> {
+  const entry = await storedEntry(c);
   if (!entry) throw new NotFoundError('Odometer entry');
-  return vehicleEntry(entry.vehicleId, entry.userId, entry.createdBy);
-};
+  return entry;
+}
+
+const fromEntry: ResourceOf = deferrable(
+  async (c) => {
+    const entry = await existingEntry(c);
+    return vehicleEntry(entry.vehicleId, entry.userId, entry.createdBy);
+  },
+  () => 'mine'
+);
 
 const listQuerySchema = z.object({
   ...commonSchemas.clampedPaginationFields,
@@ -175,11 +197,8 @@ routes.get(
   zValidator('param', commonSchemas.idParam),
   authorize(fromEntry),
   async (c) => {
-    const { id } = c.req.valid('param');
-
-    const entry = await repos().odometer.findById(id);
-    if (!entry) throw new NotFoundError('Odometer entry');
-
+    const entry = await existingEntry(c);
+    await authorizedOwner(c, entry);
     return c.json({ success: true, data: entryView(c, entry) });
   }
 );
@@ -242,45 +261,68 @@ routes.post(
   }
 );
 
+const MAX_EDIT_ATTEMPTS = 3;
+
+type UpdateBody = z.infer<typeof updateSchema>;
+
+async function entryEdit(
+  c: Context,
+  existing: OdometerEntry,
+  data: UpdateBody
+): Promise<EntryEdit> {
+  const { timeZone, driverId: requested, expectedUpdatedAt: _expected, ...edits } = data;
+  const { coordinates, rest: fields } = splitCoordinates(edits, POINT_KEYS);
+  const actorId = c.get('user').id;
+  const authored = authoredCoordinates(existing, actorId, coordinates);
+  const rest = { ...fields, ...storedCoordinates(actorId, authored) };
+  const driverId = await attributedDriver(c, existing.vehicleId, requested, existing.driverId);
+  const changes = driverId === undefined ? rest : { ...rest, driverId };
+  const odometer = changes.odometer ?? existing.odometer;
+  const recordedAt = changes.recordedAt ?? existing.recordedAt;
+  const dayOf = (at: Date) => zonedDayWindow(at, timeZone ?? 'UTC').dayStart.getTime();
+  const moved = odometer !== existing.odometer || dayOf(recordedAt) !== dayOf(existing.recordedAt);
+  const car = carAtCheck(c, existing.vehicleId)?.vehicle;
+  const check = moved
+    ? await readingCheck(existing.vehicleId, odometer, recordedAt, timeZone, existing.id, car)
+    : null;
+  return { changes, check };
+}
+
+async function saveEdit(
+  c: Context,
+  seen: OdometerEntry,
+  ownerId: string,
+  data: UpdateBody
+): Promise<OdometerEntry> {
+  const expected = data.expectedUpdatedAt;
+  let current = seen;
+  for (let attempt = 1; ; attempt++) {
+    assertUnchanged(current, expected);
+    const edit = await entryEdit(c, current, data);
+    const fast = await repos().odometer.updateInOneStatement(current, ownerId, edit, expected);
+    if (fast) return fast;
+    const saved = await repos().odometer.updateLocked(current, ownerId, edit, expected);
+    if (saved !== STALE_ENTRY) return saved;
+    const fresh = await repos().odometer.findById(current.id);
+    if (!fresh) throw new NotFoundError('Odometer entry');
+    if (fresh.userId !== ownerId || fresh.vehicleId !== seen.vehicleId) throw carChangedHands();
+    if (attempt === MAX_EDIT_ATTEMPTS) throw new OdometerChangedError(fresh.updatedAt);
+    current = fresh;
+  }
+}
+
 routes.put(
   '/:id',
   zValidator('param', commonSchemas.idParam),
   zValidator('json', updateSchema),
   authorize(fromEntry),
   async (c) => {
-    const { id } = c.req.valid('param');
     const data = c.req.valid('json');
+    const existing = await existingEntry(c);
+    const ownerId = await authorizedOwner(c, existing);
+    const updated = await saveEdit(c, existing, ownerId, data);
 
-    const existing = await repos().odometer.findById(id);
-    if (!existing) throw new NotFoundError('Odometer entry');
-
-    const { timeZone, driverId: requested, expectedUpdatedAt, ...edits } = data;
-    assertUnchanged(existing, expectedUpdatedAt);
-    const { coordinates, rest: fields } = splitCoordinates(edits, POINT_KEYS);
-    const actorId = c.get('user').id;
-    const authored = authoredCoordinates(existing, actorId, coordinates);
-    const rest = { ...fields, ...storedCoordinates(actorId, authored) };
-    const driverId = await attributedDriver(c, existing.vehicleId, requested, existing.driverId);
-    const changes = driverId === undefined ? rest : { ...rest, driverId };
-    const odometer = changes.odometer ?? existing.odometer;
-    const recordedAt = changes.recordedAt ?? existing.recordedAt;
-    const dayOf = (at: Date) => zonedDayWindow(at, timeZone ?? 'UTC').dayStart.getTime();
-    const moved =
-      odometer !== existing.odometer || dayOf(recordedAt) !== dayOf(existing.recordedAt);
-    const updated = await repos().odometer.updateChecked(
-      id,
-      changes,
-      inOrder(
-        moved ? await readingCheck(existing.vehicleId, odometer, recordedAt, timeZone, id) : null
-      ),
-      { seen: existing.updatedAt, expected: expectedUpdatedAt }
-    );
-
-    await reminderTriggerService.recheckMileageReminders(
-      existing.userId,
-      updated.vehicleId,
-      timeZone
-    );
+    await reminderTriggerService.recheckMileageReminders(ownerId, updated.vehicleId, data.timeZone);
 
     return c.json({
       success: true,
@@ -296,18 +338,16 @@ routes.delete(
   zValidator('query', z.object({ expectedUpdatedAt: expectedUpdatedAtSchema })),
   authorize(fromEntry),
   async (c) => {
-    const { id } = c.req.valid('param');
     const { expectedUpdatedAt } = c.req.valid('query');
 
-    const existing = await repos().odometer.findById(id);
-    if (!existing) throw new NotFoundError('Odometer entry');
+    const existing = await existingEntry(c);
+    const ownerId = await authorizedOwner(c, existing);
     assertUnchanged(existing, expectedUpdatedAt);
 
-    await deleteWithPhotos(
-      existing.userId,
-      async () => [{ entityType: 'odometer_entry', entityIds: [id] }],
-      () => repos().odometer.deleteIfUnchanged(id, expectedUpdatedAt)
-    );
+    const removed =
+      (await repos().odometer.deleteInOneStatement(existing, ownerId, expectedUpdatedAt)) ??
+      (await repos().odometer.deleteLocked(existing, ownerId, expectedUpdatedAt));
+    await deleteStoredPhotoObjects(removed.refs, ownerId, removed.providers);
 
     return c.json({ success: true, message: 'Odometer reading deleted' });
   }

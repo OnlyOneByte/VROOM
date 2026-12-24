@@ -43,7 +43,7 @@ import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { withMileageDue } from './mileage-due';
 import { recurringCostSummary } from './reminder-cost';
-import type { ReminderWithVehicles } from './repository';
+import type { NotificationFeedRow, ReminderWithVehicles } from './repository';
 import {
   endOfDayIn,
   firstDueOnOrAfter,
@@ -420,24 +420,30 @@ routes.post(
 routes.get('/notifications', authorize(ownAccount), async (c) => {
   const user = c.get('user');
   const unreadOnly = c.req.query('unreadOnly') === 'true';
-  const notifications = await repos().reminders.findNotifications(user.id, unreadOnly);
-  const names = new Map<string, string | null>();
-  for (const reminderId of new Set(notifications.map((n) => n.reminderId))) {
-    names.set(reminderId, await readableReminderName(c, reminderId));
+  const feed = await repos().reminders.findNotificationFeed(user.id, unreadOnly);
+  const sharedCars = feed.flatMap((row) =>
+    row.reminder && row.reminder.userId !== user.id ? row.vehicleIds : []
+  );
+  if (sharedCars.length > 0) await loadResolver(c, vehicleResources(new Set(sharedCars)));
+  const data = [];
+  for (const row of feed) {
+    data.push({ ...row.notification, reminderName: await readableReminderName(c, row) });
   }
-  return c.json({
-    success: true,
-    data: notifications.map((n) => ({ ...n, reminderName: names.get(n.reminderId) ?? null })),
-  });
+  return c.json({ success: true, data });
 });
 
-async function readableReminderName(c: Context, reminderId: string): Promise<string | null> {
-  const existing = await repos().reminders.findByIdWithVehicles(reminderId);
-  if (!existing) return null;
-  if (existing.reminder.userId === c.get('user').id) return existing.reminder.name;
-  const visible = await visibleVehicleIds(c, existing.vehicleIds);
-  if (visible.length === 0 || !(await mayTouchFinancialReminder(c, existing, 'read'))) return null;
-  return existing.reminder.name;
+async function readableReminderName(c: Context, row: NotificationFeedRow): Promise<string | null> {
+  const { reminder, vehicleIds } = row;
+  if (!reminder) return null;
+  if (reminder.userId === c.get('user').id) return reminder.name;
+  const visible = await visibleVehicleIds(c, vehicleIds);
+  if (
+    visible.length === 0 ||
+    !(await mayTouchFinancialReminder(c, { reminder, vehicleIds }, 'read'))
+  ) {
+    return null;
+  }
+  return reminder.name;
 }
 
 routes.put(

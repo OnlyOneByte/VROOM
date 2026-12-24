@@ -79,6 +79,7 @@ export interface Expense {
 	groupTotal?: number;
 	splitMethod?: string;
 	paidByDriverId?: string | null;
+	createdByFormerMember?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -110,11 +111,15 @@ export interface ExpenseCostBuckets extends CostBucketTotals {
 	byVehicle: Array<CostBucketTotals & { vehicleId: string; previous: CostBucketTotals | null }>;
 }
 
+export interface ExpenseCountResponse {
+	expenseCount: number;
+}
+
 export interface BackendExpenseResponse {
 	id: string;
 	vehicleId: string;
 	userId: string;
-	tags: string[];
+	tags: string[] | null;
 	canEdit?: boolean;
 	canDelete?: boolean;
 	canEditLocation?: boolean;
@@ -132,6 +137,7 @@ export interface BackendExpenseResponse {
 	locPrecision?: LocationPrecision | null;
 	missedFillup?: boolean;
 	paidByDriverId?: string | null;
+	createdByFormerMember?: boolean;
 	sourceType?: string | null;
 	sourceId?: string | null;
 	groupId?: string;

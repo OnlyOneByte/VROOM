@@ -140,8 +140,8 @@
 		{/if}
 		<span class="min-w-0 truncate">{name}</span>
 		<span class="text-muted-foreground tabular-nums">
-			{formatShortDistance(distanceM, distanceUnit)}</span
-		>
+			{formatShortDistance(distanceM, distanceUnit)}
+		</span>
 	</Button>
 {/snippet}
 
@@ -153,8 +153,8 @@
 				<span class="font-medium">{label?.trim() || pinnedLabel}</span>
 				{#if value.accuracyM !== null && precision === 'exact'}
 					<span class="text-muted-foreground">
-						· {formatAccuracy(value.accuracyM, distanceUnit)}</span
-					>
+						· {formatAccuracy(value.accuracyM, distanceUnit)}
+					</span>
 				{/if}
 				<span class="block text-muted-foreground tabular-nums" data-testid="{id}-point">
 					{formatPoint(value.latE6, value.lngE6)}
@@ -190,7 +190,12 @@
 			</div>
 		</div>
 		{#if places.length > 0 && onLabel}
-			<div role="group" aria-label="Your places nearby" class="flex flex-wrap gap-2" data-testid="{id}-places">
+			<div
+				role="group"
+				aria-label="Your places nearby"
+				class="flex flex-wrap gap-2"
+				data-testid="{id}-places"
+			>
 				{#each places as place (place.label)}
 					{@render choice(place.label, place.distanceM, null)}
 				{/each}
