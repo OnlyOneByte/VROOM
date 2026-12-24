@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { Hono } from 'hono';
+import { repos } from '../../../app-context';
 import { CONFIG } from '../../../config';
+import { countStatements } from '../../../db/statement-count';
 import { errorHandler, optionalAuth } from '../../../middleware';
 import { routeGuard } from '../../../permissions/route-guard';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
@@ -8,6 +10,7 @@ import { createInvitee } from '../../../test-helpers/invitee';
 import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
+import { routes as reminderRoutes } from '../routes';
 import { DEV_REFERENCE_SHA, devNotificationRoutes } from './reference/dev-notifications';
 
 pinProcessTimeZone('America/New_York');
@@ -26,6 +29,12 @@ referenceApp.onError(errorHandler);
 referenceApp.use('/api/*', optionalAuth);
 referenceApp.use('/api/*', routeGuard);
 referenceApp.route('/api/v1/reminders', devNotificationRoutes);
+
+const candidateApp = new Hono();
+candidateApp.onError(errorHandler);
+candidateApp.use('/api/*', optionalAuth);
+candidateApp.use('/api/*', routeGuard);
+candidateApp.route('/api/v1/reminders', reminderRoutes);
 
 interface Caller {
   name: string;
@@ -132,10 +141,13 @@ async function bodies(app: { request: TestApp['app']['request'] }, cookie: strin
   };
 }
 
-async function unreadHeader(cookie: string, query = ''): Promise<string | null> {
-  const res = await ctx.app.request(`${FEED}${query}`, { headers: { cookie } });
-  expect(res.status).toBe(200);
-  return res.headers.get('x-unread-count');
+async function response(app: Hono, cookie: string, path: string) {
+  const res = await app.request(path, { headers: { cookie } });
+  return {
+    status: res.status,
+    headers: Object.fromEntries(res.headers),
+    body: await res.text(),
+  };
 }
 
 async function expectParity(who: Caller[] = callers): Promise<void> {
@@ -273,44 +285,80 @@ describe('GET /reminders/notifications matches dev byte for byte', () => {
   });
 });
 
-describe('GET /reminders/notifications unread count', () => {
-  test('counts every unread item of the caller, whatever unreadOnly is', async () => {
-    for (const query of QUERIES) {
-      expect(await unreadHeader(ctx.cookie, query), query).toBe('4');
-      expect(await unreadHeader(m.viewer.cookie, query), query).toBe('2');
-      expect(await unreadHeader(m.stranger.cookie, query), query).toBe('1');
-      expect(await unreadHeader(callerNamed('empty').cookie, query), query).toBe('0');
+describe('GET /reminders/notifications headers match dev', () => {
+  test('the route sets the same headers as dev for every caller and unreadOnly value', async () => {
+    for (const caller of callers) {
+      for (const query of QUERIES) {
+        const path = `${FEED}${query}`;
+        const expected = await response(referenceApp, caller.cookie, path);
+        const actual = await response(candidateApp, caller.cookie, path);
+        expect({ who: caller.name, query, ...actual }).toEqual({
+          who: caller.name,
+          query,
+          ...expected,
+        });
+      }
     }
   });
 
-  test('drops to zero once every item is read', async () => {
-    await ctx.sql.run('UPDATE reminder_notifications SET is_read = TRUE WHERE user_id = ?', [
-      ctx.user.id,
+  test('the full app adds no unread count header', async () => {
+    const res = await ctx.app.request(FEED, { headers: { cookie: ctx.cookie } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-unread-count')).toBeNull();
+  });
+});
+
+describe('ReminderRepository.findNotificationFeed', () => {
+  test("reads the caller's items with each reminder and its cars in one statement", async () => {
+    const { result, statements } = await countStatements(() =>
+      repos().reminders.findNotificationFeed(m.viewer.id)
+    );
+    expect(statements).toBe(1);
+    expect(
+      result.map((row) => [row.notification.id, row.reminder?.name, row.vehicleIds.sort()])
+    ).toEqual([
+      ['nfp-n11', 'Rotate tires', [CAR]],
+      ['nfp-n12', 'Loan payment', [CAR]],
+      ['nfp-n13', 'Wash both', [CAR, CAR_TWO].sort()],
+      ['nfp-n14', 'Private car', [CAR_TWO]],
     ]);
-    expect(await unreadHeader(ctx.cookie)).toBe('0');
-    expect(await unreadHeader(ctx.cookie, '?unreadOnly=true')).toBe('0');
   });
 
-  test('counts unread items past the history limit', async () => {
+  test('keeps only unread items when asked, still in one statement', async () => {
+    const { result, statements } = await countStatements(() =>
+      repos().reminders.findNotificationFeed(ctx.user.id, true)
+    );
+    expect(statements).toBe(1);
+    expect(result.map((row) => [row.notification.id, row.notification.isRead])).toEqual([
+      ['nfp-n01', false],
+      ['nfp-n03', false],
+      ['nfp-n05', false],
+      ['nfp-n06', false],
+    ]);
+    expect(result.find((row) => row.notification.id === 'nfp-n05')?.vehicleIds).toEqual([]);
+  });
+
+  test('returns nothing for an account with no items, in one statement', async () => {
+    const { result, statements } = await countStatements(() =>
+      repos().reminders.findNotificationFeed(callerNamed('empty').id)
+    );
+    expect(statements).toBe(1);
+    expect(result).toEqual([]);
+  });
+
+  test('stops at the history limit', async () => {
     const empty = callerNamed('empty');
     for (let i = 0; i < HISTORY_LIMIT + 1; i++) {
       await notification(`nfp-many-${i}`, 'nfp-r-own', empty.id, 1_700_000_000 + i, false);
     }
-    await notification('nfp-many-read', 'nfp-r-own', empty.id, 1_600_000_000, true);
-    expect(await feed(empty.cookie)).toHaveLength(HISTORY_LIMIT);
-    expect(await unreadHeader(empty.cookie)).toBe(String(HISTORY_LIMIT + 1));
-    expect(await unreadHeader(empty.cookie, '?unreadOnly=true')).toBe(String(HISTORY_LIMIT + 1));
-  });
-
-  test('the reference returned no count, so the body carries none', async () => {
-    const res = await referenceApp.request(FEED, { headers: { cookie: ctx.cookie } });
-    expect(res.headers.get('x-unread-count')).toBeNull();
-    expect(Object.keys((await res.json()) as object)).toEqual(['success', 'data']);
+    const rows = await repos().reminders.findNotificationFeed(empty.id);
+    expect(rows).toHaveLength(HISTORY_LIMIT);
+    expect(rows[0]?.notification.id).toBe(`nfp-many-${HISTORY_LIMIT}`);
   });
 });
 
 describe('GET /reminders/notifications round trips', () => {
-  test('the owner reads every item, its name and the unread count in one statement after the session', async () => {
+  test('the owner reads every item and its name in one statement after the session', async () => {
     const trace = await traceRequest(async () =>
       ctx.app.request(FEED, { headers: { cookie: ctx.cookie } })
     );
@@ -318,7 +366,7 @@ describe('GET /reminders/notifications round trips', () => {
     expect(trace.roundTrips).toBe(2);
     const feedReads = trace.sql.filter((text) => /from "reminder_notifications"/i.test(text));
     expect(feedReads).toHaveLength(1);
-    expect(feedReads[0]).toMatch(/over \(\)/i);
+    expect(feedReads[0]).not.toMatch(/over \(\)/i);
     expect(feedReads[0]).toMatch(/"reminder_vehicles"/);
     expect(feedReads[0]).toMatch(/join "reminders"/i);
   });
