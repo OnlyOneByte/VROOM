@@ -5,7 +5,6 @@
   "backend/src/api/expenses/repository.ts": 1317,
   "backend/src/api/expenses/routes.ts": 1359,
   "backend/src/api/reminders/trigger-service.ts": 831,
-  "backend/src/api/shares/routes.ts": 826,
   "backend/src/api/sync/backup.ts": 1616,
   "backend/src/api/sync/restore.ts": 1428,
   "backend/src/api/vehicles/routes.ts": 853,

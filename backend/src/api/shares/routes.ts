@@ -1,19 +1,11 @@
-import { and, eq, inArray, notInArray } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle, AppTx } from '../../db/handle';
-import {
-  type NewVehicleShare,
-  permissionOverrides,
-  roleAssignments,
-  rolePermissions,
-  type VehicleShare,
-  vehicleShares,
-  vehicles,
-} from '../../db/schema';
+import { type NewVehicleShare, type VehicleShare, vehicleShares, vehicles } from '../../db/schema';
 import type { ApiResponse } from '../../errors';
 import {
   ConflictError,
@@ -54,6 +46,7 @@ import { commonSchemas, zValidator } from '../../utils/validation';
 import { ARCHIVED_CAR_MESSAGE } from '../../utils/vehicle-access';
 import { isReservedAccount } from '../auth/demo-account';
 import { carShareEnabled, ensureMemberDriver } from '../drivers/repository';
+import * as roleRepo from '../roles/repository';
 import {
   listShareNotifications,
   markShareNotificationsRead,
@@ -266,42 +259,20 @@ async function refuseOverSharee(
     },
     []
   );
-  const heldRows = await tx
-    .select({ permission: rolePermissions.permission })
-    .from(roleAssignments)
-    .innerJoin(rolePermissions, eq(rolePermissions.roleId, roleAssignments.roleId))
-    .where(
-      and(
-        eq(roleAssignments.userId, share.sharedWithId),
-        eq(roleAssignments.scopeId, share.vehicleId)
-      )
-    );
-  const held = heldRows.map((row) => row.permission);
+  const held = await roleRepo.vehiclePermissionsHeld(tx, share.sharedWithId, share.vehicleId);
   refuseUnheld([...new Set(held)], holdsOn(c, share.vehicleId));
-  const ownerSet = await tx
-    .select({ id: roleAssignments.id })
-    .from(roleAssignments)
-    .where(
-      and(
-        eq(roleAssignments.userId, share.sharedWithId),
-        eq(roleAssignments.scopeId, share.vehicleId),
-        eq(roleAssignments.grantedBy, ownerId),
-        notInArray(roleAssignments.roleId, [shareRoleId('editor'), shareRoleId('viewer')])
-      )
-    )
-    .then(firstRow);
+  const ownerSet = await roleRepo.hasVehicleRolesGrantedBy(
+    tx,
+    { userId: share.sharedWithId, vehicleId: share.vehicleId },
+    ownerId,
+    [shareRoleId('editor'), shareRoleId('viewer')]
+  );
   if (ownerSet) throw new ForbiddenError('Only the owner can change what the owner set');
   if (!removesOverrides) return;
-  const overrides = await tx
-    .select({ permission: permissionOverrides.permission, setBy: permissionOverrides.setBy })
-    .from(permissionOverrides)
-    .where(
-      and(
-        eq(permissionOverrides.userId, share.sharedWithId),
-        eq(permissionOverrides.scope, 'vehicle'),
-        eq(permissionOverrides.scopeId, share.vehicleId)
-      )
-    );
+  const overrides = await roleRepo.vehicleOverridesOf(tx, {
+    userId: share.sharedWithId,
+    vehicleId: share.vehicleId,
+  });
   refuseUnheld(
     [...new Set(overrides.map((override) => override.permission))],
     holdsOn(c, share.vehicleId)
@@ -591,19 +562,12 @@ async function setMemberFinancials(tx: AppHandle, change: FinancialsChange) {
   const member = { vehicleId: share.vehicleId, userId: share.sharedWithId };
   const guard = { ...member, ownerId, actorId, targetId: share.sharedWithId };
   await refuseOverManager(tx, guard, show ? [...FINANCIAL_READS] : []);
-  const setByOwner = await tx
-    .select({ id: permissionOverrides.id })
-    .from(permissionOverrides)
-    .where(
-      and(
-        eq(permissionOverrides.userId, member.userId),
-        eq(permissionOverrides.scope, 'vehicle'),
-        eq(permissionOverrides.scopeId, member.vehicleId),
-        inArray(permissionOverrides.permission, [...FINANCIAL_READS]),
-        eq(permissionOverrides.setBy, ownerId ?? '')
-      )
-    )
-    .then(firstRow);
+  const setByOwner = await roleRepo.hasVehicleOverridesSetBy(
+    tx,
+    member,
+    ownerId ?? '',
+    FINANCIAL_READS
+  );
   if (setByOwner && actorId !== ownerId) throw new ForbiddenError(OWNER_SET);
   await setShownFinancials(tx, { ...member, setBy: actorId }, show);
 }
