@@ -53,9 +53,10 @@ const minor = (value: number | null | undefined, scale: number) =>
   value === null || value === undefined ? null : parsedToMinor(value, scale);
 
 function coverageRows(term: FullTerm, input: TermDetailsInput, scale: number, now: Date) {
+  const save = createId();
   return input.coverages?.map(
     (c, i): InsuranceCoverage => ({
-      id: `cov-${term.id}-${seq(i)}`,
+      id: `cov-${save}-${seq(i)}`,
       termId: term.id,
       vehicleId: c.vehicleId,
       code: c.code,
@@ -72,9 +73,10 @@ function coverageRows(term: FullTerm, input: TermDetailsInput, scale: number, no
 }
 
 function discountRows(term: FullTerm, input: TermDetailsInput, scale: number, now: Date) {
+  const save = createId();
   return input.discounts?.map(
     (d, i): InsuranceTermDiscount => ({
-      id: `disc-${term.id}-${seq(i)}`,
+      id: `disc-${save}-${seq(i)}`,
       termId: term.id,
       label: d.label,
       amount: minor(d.amount, scale),

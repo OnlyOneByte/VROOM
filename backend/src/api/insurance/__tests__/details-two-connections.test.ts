@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import {
   type AsyncPgDatabase,
   bunSqlConnection,
   openAsyncPostgres,
 } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
+import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import type { AppDb } from '../../../db/handle';
 import {
@@ -26,7 +27,7 @@ import { InsurancePolicyRepository } from '../repository';
 import { syncStructuredInsurance } from '../structured-sync';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
-const STILL_WAITING_MS = 250;
+const BLOCKED_WITHIN_MS = 10_000;
 const TEST_TIMEOUT_MS = 30_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -66,12 +67,9 @@ async function whileHeld(held: Held, body: () => Promise<void>): Promise<void> {
   }
 }
 
-async function stillWaiting(contender: Promise<unknown>): Promise<boolean> {
-  const settled = contender.then(
-    () => false,
-    () => false
-  );
-  return Promise.race([settled, sleep(STILL_WAITING_MS).then(() => true)]);
+async function backendPid(db: AppDb): Promise<number> {
+  const [row] = await rawAll<{ pid: unknown }>(db, sql`select pg_backend_pid() as pid`);
+  return Number(row?.pid);
 }
 
 describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
@@ -84,6 +82,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const userId = 'details-user';
     let first: AppDb;
     let second: AppDb;
+    let firstPid = 0;
+    let secondPid = 0;
     let carCount = 0;
 
     async function open(): Promise<AsyncPgDatabase> {
@@ -100,6 +100,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       const [firstDb, secondDb] = [await open(), await open()];
       first = firstDb as unknown as AppDb;
       second = secondDb as unknown as AppDb;
+      firstPid = await backendPid(first);
+      secondPid = await backendPid(second);
       await first
         .insert(users)
         .values({ id: userId, email: 'details@vroom.test', displayName: 'Details' });
@@ -112,6 +114,19 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await admin.close();
     });
+
+    async function secondBlockedByFirst(what: string): Promise<void> {
+      const deadline = Date.now() + BLOCKED_WITHIN_MS;
+      while (Date.now() < deadline) {
+        const [row] = (await admin.unsafe(
+          'select $2::int = any(pg_blocking_pids($1::int)) as blocked',
+          [secondPid, firstPid]
+        )) as { blocked: boolean }[];
+        if (row?.blocked) return;
+        await sleep(10);
+      }
+      throw new Error(`never blocked on the held lock: ${what}`);
+    }
 
     async function seedCar(): Promise<string> {
       const id = `details-car-${++carCount}`;
@@ -194,7 +209,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         let contender: Promise<unknown> = Promise.resolve();
         await whileHeld(held, async () => {
           contender = replacePolicyDetails(target, { drivers: [{ name: 'Cy' }] }, second);
-          expect(await stillWaiting(contender), 'the second save waits for the first').toBe(true);
+          await secondBlockedByFirst('the second save waits for the first');
         });
         await contender;
         expect(await driverNames(target.policy.id)).toEqual(['Cy']);
@@ -212,7 +227,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         let contender: ReturnType<typeof replacePolicyDetails> | undefined;
         await whileHeld(held, async () => {
           contender = replacePolicyDetails(target, { roadsidePhone: '1-800-555-0100' }, second);
-          expect(await stillWaiting(contender), 'the phone save waits').toBe(true);
+          await secondBlockedByFirst('the phone save waits');
         });
         const saved = (await contender)?.policy;
         expect(saved?.drivers.map((d) => d.name)).toEqual(['Ann']);
@@ -230,7 +245,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         let contender: Promise<unknown> = Promise.resolve();
         await whileHeld(held, async () => {
           contender = replaceTermDetails(target, collision(removed), second);
-          expect(await stillWaiting(contender), 'the save waits for the car removal').toBe(true);
+          await secondBlockedByFirst('the save waits for the car removal');
         });
         await expect(contender).rejects.toBeInstanceOf(ConflictError);
         expect(await coveredCars(target.term.id)).toEqual([]);
@@ -246,8 +261,10 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const held = holdOpen(first, (tx) => replaceTermDetails(target, collision(removed), tx));
         let contender: Promise<unknown> = Promise.resolve();
         await whileHeld(held, async () => {
-          contender = second.delete(vehicles).where(eq(vehicles.id, removed));
-          expect(await stillWaiting(contender), 'the removal waits for the save').toBe(true);
+          contender = (async () => {
+            await second.delete(vehicles).where(eq(vehicles.id, removed));
+          })();
+          await secondBlockedByFirst('the removal waits for the save');
         });
         await contender;
         expect(await coveredCars(target.term.id)).toEqual([]);
@@ -272,7 +289,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         let contender: Promise<unknown> = Promise.resolve();
         await whileHeld(held, async () => {
           contender = replaceTermDetails(target, collision(removed), second);
-          expect(await stillWaiting(contender), 'the save waits for the term edit').toBe(true);
+          await secondBlockedByFirst('the save waits for the term edit');
         });
         await expect(contender).rejects.toBeInstanceOf(ConflictError);
         expect(await coveredCars(target.term.id)).toEqual([]);
@@ -296,7 +313,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             { policyNumber: 'EDITED-1', vehicleCoverage: { vehicleIds: [kept] } },
             userId
           );
-          expect(await stillWaiting(contender), 'the term edit waits for the save').toBe(true);
+          await secondBlockedByFirst('the term edit waits for the save');
         });
         await expect(contender).rejects.toBeInstanceOf(ConflictError);
         await expect(contender).rejects.toThrow("Remove this car's coverages first");
@@ -366,7 +383,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         let resync: Promise<unknown> = Promise.resolve();
         await whileHeld(held, async () => {
           resync = syncStructuredInsurance(stale, second);
-          expect(await stillWaiting(resync), 'the resync waits for the save').toBe(true);
+          await secondBlockedByFirst('the resync waits for the save');
         });
         await resync;
         const fromBefore = await first

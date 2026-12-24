@@ -180,7 +180,9 @@ describe('saving a term’s coverages and discounts', () => {
       ['collision', 750],
       ['bi', null],
     ]);
-    expect(term?.discounts).toEqual(first.terms[0]?.discounts as Term['discounts']);
+    const discount = (d: Term['discounts'][number]) => [d.label, d.amount];
+    expect(term?.discounts.map(discount)).toEqual(first.terms[0]?.discounts.map(discount));
+    expect(term?.discounts).toHaveLength(1);
   });
 
   test('saving the term again later does not bring the carried-over rows back', async () => {

@@ -76,9 +76,10 @@ const pricingScale = (c: Context) => moneyScaleAtCheck(c, c.get('user').id);
 function lockPolicyForWrite(
   ownerId: string,
   policyId: string,
-  cars: readonly string[] = []
+  cars: readonly string[] = [],
+  terms?: readonly string[]
 ): Promise<void> {
-  return lockAll(appContext().asyncDb, policyWriteLocks(ownerId, policyId, cars));
+  return lockAll(appContext().asyncDb, policyWriteLocks(ownerId, policyId, cars, terms));
 }
 
 async function carsOnTerm(c: Context, policyId: string, termId: string): Promise<string[]> {
@@ -221,7 +222,7 @@ routes.get(
       kind: 'vehicle',
       vehicleId,
     }).allow;
-    const { policies, scaleOf } = await readPolicies({ vehicleId });
+    const { policies, scaleOf } = await readPolicies({ vehicleId, userId: access.ownerId });
     const scale = scaleOf(access.ownerId);
     const data = policies.map((p) =>
       access.role === 'owner'
@@ -465,7 +466,7 @@ routes.delete(
 
     // Premium expenses link to terms by text, not FK, so they must be deleted explicitly.
     const policy = await insuranceWrite(user.id, undefined, async (removedPhotos) => {
-      await lockPolicyForWrite(user.id, id);
+      await lockPolicyForWrite(user.id, id, [], [termId]);
       const remaining = await repos().insurancePolicies.deleteTerm(id, termId, user.id);
       if (!remaining) throw new NotFoundError('Term');
       await removeTermExpenses(termId, user.id, removedPhotos);

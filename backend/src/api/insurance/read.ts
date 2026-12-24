@@ -47,7 +47,8 @@ export type PolicyScope =
   | { userId: string }
   | { policyId: string }
   | { policyId: string; userId: string }
-  | { vehicleId: string };
+  | { vehicleId: string }
+  | { vehicleId: string; userId: string };
 
 type Cells = [string, Column][];
 const tableCells = (table: Table): Cells => Object.entries(getTableColumns(table));
@@ -126,6 +127,9 @@ export function decodeItems(rows: Record<string, unknown>[], layout: Layout): It
 }
 
 function policyIdsIn(scope: PolicyScope): SQL {
+  if ('vehicleId' in scope && 'userId' in scope) {
+    return sql`select ${insuranceTerms.policyId} from ${insuranceTerms} inner join ${insuranceTermVehicles} on ${insuranceTermVehicles.termId} = ${insuranceTerms.id} inner join ${insurancePolicies} on ${insurancePolicies.id} = ${insuranceTerms.policyId} where ${insuranceTermVehicles.vehicleId} = ${scope.vehicleId} and ${insurancePolicies.userId} = ${scope.userId}`;
+  }
   if ('policyId' in scope && 'userId' in scope) {
     return sql`select ${insurancePolicies.id} from ${insurancePolicies} where ${insurancePolicies.id} = ${scope.policyId} and ${insurancePolicies.userId} = ${scope.userId}`;
   }

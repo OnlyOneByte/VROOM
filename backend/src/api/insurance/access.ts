@@ -129,7 +129,12 @@ export const fromPolicyReadersWithClaims: ResourceOf = (c) => readersOf(c, { cla
 
 export const fromOwnPolicy: ResourceOf = deferrable(
   async (c) => {
-    const { policy } = await loadPolicy(c, c.req.param('id') ?? '', {}, c.get('user').id);
+    const { policy } = await loadPolicy(
+      c,
+      c.req.param('id') ?? '',
+      writerPreferences(c),
+      c.get('user').id
+    );
     return { kind: 'account', userId: policy.userId };
   },
   () => []

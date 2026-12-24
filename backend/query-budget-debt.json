@@ -4,10 +4,6 @@
       "issue": "#3443",
       "postgres": 8
     },
-    "GET /api/v1/reminders/notifications": {
-      "issue": "#3318",
-      "postgres": 5
-    },
     "POST /api/v1/vehicles/:vehicleId/drivers": {
       "issue": "#3444",
       "postgres": 5

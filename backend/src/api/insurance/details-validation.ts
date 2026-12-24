@@ -10,6 +10,14 @@ import {
 
 const ins = CONFIG.validation.insurance;
 
+const READ_BACK_AS_EMPTY = new Set(['null', 'NULL', 'undefined']);
+
+const storable = (text: z.ZodString) =>
+  text.refine(
+    (v) => !READ_BACK_AS_EMPTY.has(v),
+    "Use other words: null and undefined can't be saved as text"
+  );
+
 const exactInParsedUnits = (major: number) => toParsedUnits(major) / PARSED_SCALE === major;
 
 const exact = (label: string) => (n: z.ZodNumber) =>
@@ -23,7 +31,7 @@ const limit = (label: string) =>
 const coverageSchema = z.object({
   vehicleId: z.string().min(1).nullable(),
   code: z.enum(COVERAGE_CODES),
-  label: z.string().trim().max(ins.coverageLabelMaxLength).nullable().optional(),
+  label: storable(z.string().trim().max(ins.coverageLabelMaxLength)).nullable().optional(),
   limitPerPerson: limit('Limit per person'),
   limitPerAccident: limit('Limit per accident'),
   limitAmount: limit('Limit'),
@@ -38,7 +46,7 @@ export type CoverageInput = z.infer<typeof coverageSchema>;
 const coverageKey = (c: CoverageInput) => `${c.vehicleId ?? ''}:${c.code}`;
 
 const discountSchema = z.object({
-  label: z.string().trim().min(1, 'Name the discount').max(ins.coverageLabelMaxLength),
+  label: storable(z.string().trim().min(1, 'Name the discount').max(ins.coverageLabelMaxLength)),
   amount: expenseDollarsToCents(exact('Discount')).nullable().optional(),
 });
 
@@ -56,11 +64,11 @@ export const termDetailsSchema = z.object({
 
 export type TermDetailsInput = z.infer<typeof termDetailsSchema>;
 
-const phone = z.string().trim().max(ins.agentPhoneMaxLength).nullable().optional();
+const phone = storable(z.string().trim().max(ins.agentPhoneMaxLength)).nullable().optional();
 
 const driverSchema = z.object({
-  name: z.string().trim().min(1, 'Name the driver').max(ins.agentNameMaxLength),
-  relationship: z.string().trim().max(ins.agentNameMaxLength).nullable().optional(),
+  name: storable(z.string().trim().min(1, 'Name the driver').max(ins.agentNameMaxLength)),
+  relationship: storable(z.string().trim().max(ins.agentNameMaxLength)).nullable().optional(),
   excluded: z.boolean().optional(),
 });
 

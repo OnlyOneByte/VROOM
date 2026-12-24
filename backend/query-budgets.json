@@ -144,7 +144,7 @@
     "GET /api/v1/expenses/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/insurance/:id/claims": { "sqlite": 4, "postgres": 3, "detached": 0 },
     "GET /api/v1/odometer/:vehicleId": { "sqlite": 3, "postgres": 3, "detached": 0 },
-    "GET /api/v1/reminders/notifications": { "sqlite": 5, "postgres": 5, "detached": 0 },
+    "GET /api/v1/reminders/notifications": { "sqlite": 2, "postgres": 2, "detached": 0 },
     "GET /api/v1/reminders/:id/expenses": { "sqlite": 8, "postgres": 8, "detached": 0 },
     "GET /api/v1/shares/notifications": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/shares/received": { "sqlite": 3, "postgres": 3, "detached": 0 },
