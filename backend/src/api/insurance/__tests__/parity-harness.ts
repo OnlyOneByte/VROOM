@@ -183,6 +183,8 @@ function stampsPresent(value: unknown): unknown {
   );
 }
 
+const ID_KEY = /^id$|Id$|_id$|Ids$|_ids$/;
+
 export function normalized(outcome: Outcome): string {
   const { createdIds, ...compared } = outcome;
   const created = new Set(createdIds);
@@ -192,15 +194,22 @@ export function normalized(outcome: Outcome): string {
     if (!labels.has(text)) labels.set(text, `created#${labels.size + 1}`);
     return labels.get(text) as string;
   };
-  return JSON.stringify(createdIdsLabelled(stampsPresent(compared), label));
+  return JSON.stringify(createdIdsLabelled(stampsPresent(compared), label, false));
 }
 
-function createdIdsLabelled(value: unknown, label: (text: string) => string): unknown {
-  if (typeof value === 'string') return label(value);
-  if (Array.isArray(value)) return value.map((item) => createdIdsLabelled(item, label));
+function createdIdsLabelled(
+  value: unknown,
+  label: (text: string) => string,
+  idPosition: boolean
+): unknown {
+  if (typeof value === 'string') return idPosition ? label(value) : value;
+  if (Array.isArray(value)) return value.map((item) => createdIdsLabelled(item, label, idPosition));
   if (value === null || typeof value !== 'object') return value;
   return Object.fromEntries(
-    Object.entries(value).map(([key, field]) => [label(key), createdIdsLabelled(field, label)])
+    Object.entries(value).map(([key, field]) => [
+      key,
+      createdIdsLabelled(field, label, ID_KEY.test(key)),
+    ])
   );
 }
 

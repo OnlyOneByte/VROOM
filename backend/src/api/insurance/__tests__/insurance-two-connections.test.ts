@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
-import type { SQL } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { app } from '../../../app';
 import {
@@ -10,7 +10,7 @@ import {
   installAppContext,
   repos,
 } from '../../../app-context';
-import { openAsyncPostgres } from '../../../db/async-postgres';
+import { openAsyncPostgres, type PgConnection } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
 import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
@@ -114,6 +114,27 @@ interface Pipelined {
 
 const isoSeconds = (at: string | undefined) => Math.floor(Date.parse(at ?? '') / 1000);
 
+const DEADLOCK = '40P01';
+
+function sqlState(error: unknown): string {
+  const { errno, code } = error as { errno?: unknown; code?: unknown };
+  if (typeof errno === 'string') return errno;
+  return typeof code === 'string' ? code : String(error);
+}
+
+function recordingServerErrors(connection: PgConnection, errors: string[]): PgConnection {
+  return {
+    async query(text, params, rowMode) {
+      try {
+        return await connection.query(text, params, rowMode);
+      } catch (error) {
+        errors.push(sqlState(error));
+        throw error;
+      }
+    },
+  };
+}
+
 describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
   'insurance writes from two backend connections on a real Postgres server',
   () => {
@@ -126,6 +147,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     let cookie = '';
     let serial = 0;
     const userId = 'two-conn-user';
+    const serverErrors: string[] = [];
 
     async function reserve(): Promise<ReservedSQL> {
       const client = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: 1 });
@@ -143,8 +165,11 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       }
       await admin.unsafe(`CREATE DATABASE ${name}`);
       await bunSqlStart(databaseUrl(SERVER_URL ?? '', name), 1).migrate();
+      const connected = await bunSqlStart(databaseUrl(SERVER_URL ?? '', name), 4).connect();
       const pooled = openAsyncPostgres(
-        await bunSqlStart(databaseUrl(SERVER_URL ?? '', name), 4).connect()
+        (Array.isArray(connected) ? connected : [connected]).map((connection) =>
+          recordingServerErrors(connection, serverErrors)
+        )
       );
       installAppContext(createPostgresAppContext(pooled.db));
       const db = appContext().asyncDb;
@@ -732,6 +757,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       };
     }
 
+    test('every server error on the backend connections is recorded with its SQLSTATE', async () => {
+      serverErrors.length = 0;
+      await rawAll(appContext().asyncDb as never, sql`select 1 / 0`).catch(() => undefined);
+      expect(serverErrors).toEqual(['22012']);
+    });
+
     for (const [path, fallsBack] of PATHS) {
       test(
         `a term delete holds only its own term, so a claim moved to a surviving term waits for it instead of deadlocking (${path})`,
@@ -751,6 +782,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const fixture = await policyWithClaimOnFirstTerm();
           const { policyId, termIds, nextTermId, claimId } = fixture;
           const deletion = pauseTermDeleteAfterLocks(fallsBack);
+          serverErrors.length = 0;
           try {
             const deleting = send('DELETE', `/api/v1/insurance/${policyId}/terms/${termIds[0]}`);
             await deletion.reached;
@@ -765,6 +797,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             const blocked = await waitingStatement(() => settled);
             deletion.resume();
             const [deleted, moved] = await Promise.all([deleting, moving]);
+            expect(serverErrors, 'no attempt, first or retried, hit a deadlock').not.toContain(
+              DEADLOCK
+            );
             expect(survivingFree, 'the surviving term is free for a foreign-key check').toBe(true);
             expect(deletedFree, 'the deleted term is held').toBe(false);
             expectBlockedOnPolicyLock(blocked);
