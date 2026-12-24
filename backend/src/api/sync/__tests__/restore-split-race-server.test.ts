@@ -278,12 +278,23 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       ).map((row) => row.car);
 
     test(
-      "a split edit that waits on a same-currency replace moving the split's legs to other cars is refused",
+      "a split edit that waits on a same-currency replace moving a leg to a car its editor can't write is refused",
       async () => {
         const { id, request } = await account();
+        const editor = await account();
         const split = await splitOf(request);
         const [kept, moved] = split.cars;
         const otherCar = await carOf(request);
+        for (const vehicleId of split.cars) {
+          const invite = await request('POST', '/api/v1/shares', {
+            vehicleId,
+            email: `${editor.id}@vroom.test`,
+            level: 'editor',
+          });
+          const shareId = ((await invite.json()) as { data: { id: string } }).data.id;
+          const accepted = await editor.request('POST', `/api/v1/shares/${shareId}/accept`);
+          expect(accepted.status).toBe(200);
+        }
         expect(await currencies(id), 'the account has a USD settings row').toEqual(['USD']);
         const moveLeg = (from: string, to: string) =>
           server.query('update expenses set vehicle_id = ? where group_id = ? and vehicle_id = ?', [
@@ -301,7 +312,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const outcomes = await server.whileHolding(
           'select 1 from user_preferences where user_id = ? for update',
           [id],
-          [restoring(zip, id), behindWaiters(1, editTo(request, split))],
+          [restoring(zip, id), behindWaiters(1, editTo(editor.request, split))],
           0,
           2
         );

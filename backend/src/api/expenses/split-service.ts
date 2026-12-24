@@ -6,7 +6,7 @@ import { type AppHandle, inAsyncTransaction } from '../../db/handle';
 import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
-import { ConflictError, NotFoundError, ValidationError } from '../../errors';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
 
 interface SiblingParams {
@@ -294,11 +294,30 @@ export async function lockedSplitLegsOnCars(
   return settled;
 }
 
+export type LockedLegsCheck = (legs: readonly Expense[]) => Promise<void>;
+
+async function authorizeLockedLegs(legs: readonly Expense[], authorize: LockedLegsCheck) {
+  if (legs.length === 0) throw carChangedHands();
+  try {
+    await authorize(legs);
+  } catch (error) {
+    if (
+      error instanceof NotFoundError ||
+      error instanceof ForbiddenError ||
+      error instanceof ValidationError
+    ) {
+      throw carChangedHands();
+    }
+    throw error;
+  }
+}
+
 export async function lockedSplitLegsForEdit(
   db: AppHandle,
   groupId: string,
   userId: string,
-  addedCars: readonly string[]
+  addedCars: readonly string[],
+  authorize?: LockedLegsCheck
 ): Promise<{ legs: Expense[]; carsOwned: boolean }> {
   const owned = ownsCars(addedCars, userId);
   const rows = await selectLockedSplitLegs<Record<string, unknown>>(
@@ -307,34 +326,7 @@ export async function lockedSplitLegsForEdit(
     (afterLocks, lock) =>
       sql`select ${aliasedColumns(expenses, 'e')}, case when ${owned} then 1 else 0 end as owned from ${expenses} where ${and(legsOf(groupId, userId), afterLocks)} order by ${expenses.createdAt}, ${expenses.id}${lock}`
   );
-  return {
-    legs: rows.map((row) => decodeAliased<Expense>(expenses, row, 'e')),
-    carsOwned: Number(rows[0]?.owned) === 1,
-  };
-}
-
-type SplitScopeLeg = Pick<
-  Expense,
-  'id' | 'vehicleId' | 'createdBy' | 'sourceType' | 'sourceId' | 'category'
->;
-
-function scopeOf(legs: readonly SplitScopeLeg[]): string {
-  const keys = legs.map((leg) =>
-    JSON.stringify([
-      leg.id,
-      leg.vehicleId,
-      leg.createdBy,
-      leg.sourceType,
-      leg.sourceId,
-      leg.category,
-    ])
-  );
-  return JSON.stringify(keys.sort());
-}
-
-export function sameSplitScope(
-  locked: readonly SplitScopeLeg[],
-  authorized: readonly SplitScopeLeg[] | undefined
-): boolean {
-  return authorized === undefined || scopeOf(authorized) === scopeOf(locked);
+  const legs = rows.map((row) => decodeAliased<Expense>(expenses, row, 'e'));
+  if (authorize) await authorizeLockedLegs(legs, authorize);
+  return { legs, carsOwned: Number(rows[0]?.owned) === 1 };
 }
