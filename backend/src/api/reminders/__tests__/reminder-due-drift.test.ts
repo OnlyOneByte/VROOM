@@ -10,7 +10,7 @@ import { seedVehicle } from '../../../test-helpers/seed';
 
 let ctx: TestApp;
 let vehicleId: string;
-let isSameSubmittedDay: typeof import('../routes').isSameSubmittedDay;
+let isSameSubmittedDay: typeof import('../edit-fields').isSameSubmittedDay;
 
 const BETWEEN_OCCURRENCES = new Date('2026-12-05T12:00:00.000Z');
 const ON_AN_OCCURRENCE = new Date('2026-12-02T12:00:00.000Z');
@@ -18,7 +18,7 @@ const ON_AN_OCCURRENCE = new Date('2026-12-02T12:00:00.000Z');
 beforeEach(async () => {
   setSystemTime(BETWEEN_OCCURRENCES);
   ctx = await createTestApp();
-  ({ isSameSubmittedDay } = await import('../routes'));
+  ({ isSameSubmittedDay } = await import('../edit-fields'));
   vehicleId = await seedVehicle(ctx, { make: 'Mazda', model: 'CX-5', year: 2020 });
 }, SETUP_TIMEOUT_MS);
 afterEach(() => {

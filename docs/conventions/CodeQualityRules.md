@@ -41,7 +41,7 @@ working around a failure.
 
 | Guard | Fails on | Use instead |
 |---|---|---|
-| `no-theme-clashing-colors` | a bare `bg-`/`text-`/`border-` + `white`, `black` or any Tailwind palette colour (`gray-N`, `yellow-N`, `green-N`…, read from `tailwindcss/theme.css`) in a `.svelte`; an `rgb()`/`hsl()`/hex literal in an `app.css` declaration | a semantic theme token or `var(--token)` (a `dark:`-prefixed variant is fine; five fixed-contrast sites are allowlisted) |
+| `no-theme-clashing-colors` | a bare `bg-`/`text-`/`border-` + `white`, `black` or any Tailwind palette colour (`gray-N`, `yellow-N`, `green-N`…, read from `tailwindcss/theme.css`) in a `.svelte`; an `rgb()`/`hsl()`/hex literal in an `app.css` declaration | a semantic theme token or `var(--token)` (a `dark:`-prefixed variant is fine; the three dialog, alert-dialog and sheet scrim overlays are allowlisted) |
 | `no-hardcoded-currency` | a literal `($)` / `(€)` / `(£)` label suffix | `getCurrencySymbol` / `formatCurrency` (`utils/formatters`) |
 | `no-utc-date-input` | `.toISOString().split('T')[0]` or `.slice(0, 10)` as an `<input type="date">` value | `toDateInputValue` (`utils/formatters`) — date-only values persist at noon local, so the UTC date is off by a day |
 | `no-utc-month-parse` | `new Date(month + '-01')` | `parseMonthToDate` (`utils/chart-formatters`) |

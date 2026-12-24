@@ -77,7 +77,7 @@ export async function devNotificationFeed(userId: string, unreadOnly: boolean) {
   return notifications.map((n) => ({ ...n, reminderName: names.get(n.reminderId) ?? null }));
 }
 
-async function devFindNotifications(userId: string, unreadOnly: boolean) {
+export async function devFindNotifications(userId: string, unreadOnly: boolean) {
   const conditions: SQL[] = [eq(reminderNotifications.userId, userId)];
   if (unreadOnly) conditions.push(eq(reminderNotifications.isRead, false));
   return appContext()

@@ -248,6 +248,7 @@ src/api/reminders/__tests__/create-mileage-reminder.test.ts
 src/api/reminders/__tests__/create-replay.test.ts
 src/api/reminders/__tests__/delete-reminder-cascade.test.ts
 src/api/reminders/__tests__/delete-vehicle-absolute-split.test.ts
+src/api/reminders/__tests__/edit-delete-dev-parity.test.ts
 src/api/reminders/__tests__/edit-delete-one-statement-parity.test.ts
 src/api/reminders/__tests__/edit-delete-round-trips.test.ts
 src/api/reminders/__tests__/mark-serviced-parity.test.ts

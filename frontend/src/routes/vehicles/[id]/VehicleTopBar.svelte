@@ -145,7 +145,11 @@
 				</Button>
 				{#if hasOpenedMoreMenu}
 					{#await loadActionsMenu() then { default: VehicleActionsMenu }}
-						<VehicleActionsMenu bind:open={moreMenuOpen} trigger={moreMenuTrigger} id={MORE_MENU_ID}>
+						<VehicleActionsMenu
+							bind:open={moreMenuOpen}
+							trigger={moreMenuTrigger}
+							id={MORE_MENU_ID}
+						>
 							{#if canEditVehicle}
 								<Button
 									variant="ghost"

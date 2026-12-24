@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { sql } from 'drizzle-orm';
 import { logger } from '../../utils/logger';
 import { DEFAULT_DATABASE_POOL_SIZE, parseDatabasePoolSize } from '../../whole-number-setting';
@@ -10,6 +10,7 @@ import {
   pgliteConnection,
   SLOW_CONNECTION_WAIT_MS,
 } from '../async-postgres';
+import { freshPglite } from './start-pglite';
 
 interface Sent {
   lane: number;
@@ -28,7 +29,7 @@ afterEach(async () => {
 async function openPool(size: number) {
   const connections: PgConnection[] = [];
   for (let lane = 0; lane < size; lane++) {
-    const client = new PGlite();
+    const client = await freshPglite();
     clients.push(client);
     await client.exec('create table items (id text primary key)');
     const inner = pgliteConnection(client);

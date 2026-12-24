@@ -19,6 +19,7 @@ export interface ReminderEdit {
   ownerId: string;
   fields: Partial<NewReminder>;
   vehicleIds?: string[] | undefined;
+  odometerAtSave?: ServiceOdometer | undefined;
 }
 
 export interface ReminderVersion {
@@ -26,7 +27,28 @@ export interface ReminderVersion {
   expected?: Date | undefined;
 }
 
+export interface CheckedVersion extends ReminderVersion {
+  row: string;
+}
+
 export const oneStatementReminderWrites = { applies: () => dbCapabilities().oneStatement };
+
+export function reminderRowVersion(): SQL<string | null> {
+  return oneStatementReminderWrites.applies()
+    ? sql<string>`${reminders}.xmin::text`
+    : sql<null>`null`;
+}
+
+const untouchedSince = (row: string): SQL => sql`${reminders}.xmin = ${row}::xid`;
+
+export interface CheckedRow {
+  row: string;
+  currency: string;
+}
+
+export function stillAsChecked(ownerId: string, checked: CheckedRow): SQL | undefined {
+  return and(untouchedSince(checked.row), ownerCurrencyIs(ownerId, checked.currency));
+}
 
 const UPDATED = sql.identifier('updated_reminder');
 const GONE = sql.identifier('deleted_reminder');
@@ -56,18 +78,23 @@ function relinkedCars(reminderId: string, vehicleIds: readonly string[]): SQL {
 export async function updateReminderIfCurrency(
   db: AppDb,
   edit: ReminderEdit,
-  version: ReminderVersion,
+  version: CheckedVersion,
   currency: string
 ): Promise<{ reminder: Reminder; vehicleIds: string[] } | null> {
   if (!oneStatementReminderWrites.applies()) return null;
   const { id, ownerId, fields, vehicleIds } = edit;
   const update = db
     .update(reminders)
-    .set({ ...fields, updatedAt: nextUpdatedAt([version.seen]) })
+    .set({
+      ...fields,
+      ...(edit.odometerAtSave && serviceOdometerFields(edit.odometerAtSave, ownerId)),
+      updatedAt: nextUpdatedAt([version.seen]),
+    })
     .where(
       and(
         eq(reminders.id, id),
         eq(reminders.userId, ownerId),
+        untouchedSince(version.row),
         unchangedSince(version.expected),
         ownerCurrencyIs(ownerId, currency),
         vehicleIds && ownsCars(vehicleIds, ownerId)
@@ -91,24 +118,35 @@ export async function updateReminderIfCurrency(
   };
 }
 
+const LOCKED = sql.identifier('locked_expense');
+
 export async function deleteReminderUnlinkingExpenses(
   db: AppDb,
   id: string,
   ownerId: string,
-  expected?: Date
+  version: { row: string; expected?: Date | undefined }
 ): Promise<boolean> {
   if (!oneStatementReminderWrites.applies()) return false;
-  const remove = db
-    .delete(reminders)
-    .where(and(eq(reminders.id, id), eq(reminders.userId, ownerId), unchangedSince(expected)))
-    .returning({ id: reminders.id })
-    .getSQL();
   const materialized = and(
     eq(expenses.sourceType, 'reminder'),
     eq(expenses.sourceId, id),
     eq(expenses.userId, ownerId)
   );
-  const latest = sql`(select max(${expenses.updatedAt}) from ${expenses} where ${materialized})`;
+  const lock = sql`select ${expenses.id} as id, ${expenses.updatedAt} as updated_at from ${expenses} where ${materialized} for update`;
+  const remove = db
+    .delete(reminders)
+    .where(
+      and(
+        eq(reminders.id, id),
+        eq(reminders.userId, ownerId),
+        untouchedSince(version.row),
+        unchangedSince(version.expected),
+        sql`(select count(*) from ${LOCKED}) >= 0`
+      )
+    )
+    .returning({ id: reminders.id })
+    .getSQL();
+  const latest = sql`(select max(updated_at) from ${LOCKED})`;
   const clear = db
     .update(expenses)
     .set({
@@ -116,11 +154,13 @@ export async function deleteReminderUnlinkingExpenses(
       sourceId: null,
       updatedAt: sql`greatest(${sql.param(new Date(), expenses.updatedAt)}, coalesce(${latest}, 0) + ${UPDATED_AT_STEP_MS / 1000})`,
     })
-    .where(and(materialized, sql`exists (select 1 from ${GONE})`))
+    .where(
+      and(sql`${expenses.id} in (select id from ${LOCKED})`, sql`exists (select 1 from ${GONE})`)
+    )
     .getSQL();
   const rows = await rawAll<{ id: string }>(
     db,
-    sql`with ${GONE} as (${remove}), cleared as (${clear}) select id from ${GONE}`
+    sql`with ${LOCKED} as (${lock}), ${GONE} as (${remove}), cleared as (${clear}) select id from ${GONE}`
   );
   return rows.length > 0;
 }

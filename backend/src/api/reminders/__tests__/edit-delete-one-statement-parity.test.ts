@@ -72,7 +72,7 @@ const SCENARIOS: Scenario[] = [
     name: 'a currency change to another scale mid-edit',
     method: 'PUT',
     body: { expenseAmount: 12.345 },
-    status: 409,
+    status: 400,
     race: 'currency-to-usd',
   },
   {
@@ -164,22 +164,20 @@ function raceBeforeWrites(app: TestApp, kind: Race | undefined): () => void {
     await race(app, kind);
   };
   const fast = repo.updateWithVehiclesIfCurrency.bind(repo);
-  const slow = repo.updateWithVehiclesInOpenTransaction.bind(repo);
+  const reread = repo.findByIdWithVehicles.bind(repo);
   const fastSpy = spyOn(repo, 'updateWithVehiclesIfCurrency').mockImplementation(
     async (...args) => {
       await once();
       return fast(...args);
     }
   );
-  const slowSpy = spyOn(repo, 'updateWithVehiclesInOpenTransaction').mockImplementation(
-    async (...args) => {
-      await once();
-      return slow(...args);
-    }
-  );
+  const rereadSpy = spyOn(repo, 'findByIdWithVehicles').mockImplementation(async (...args) => {
+    await once();
+    return reread(...args);
+  });
   return () => {
     fastSpy.mockRestore();
-    slowSpy.mockRestore();
+    rereadSpy.mockRestore();
   };
 }
 
@@ -238,8 +236,9 @@ describe('reminder edits and deletes in one statement match the transaction path
       const { transactionPathRan: _slowRan, ...slowResult } = slow;
       expect(fastResult).toEqual(slowResult);
       expect(fast.status, JSON.stringify(fast.body)).toBe(scenario.status);
-      const writes = scenario.status === 200 || scenario.race !== undefined;
-      expect(fastFellBack).toBe(writes && (!ON_POSTGRES || scenario.race !== undefined));
+      const raced = scenario.race !== undefined;
+      const reachedWrite = scenario.status === 200 || (raced && scenario.status === 409);
+      expect(fastFellBack).toBe(reachedWrite && (!ON_POSTGRES || raced));
     });
   }
 

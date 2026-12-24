@@ -4,6 +4,7 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
@@ -146,4 +147,48 @@ describe('reminder delete cascade', () => {
     const remRow = await ctx.sql.get('SELECT id FROM reminders WHERE id = ?', [reminderId]);
     expect(remRow).not.toBeNull();
   });
+
+  test('a database failure unlinking the expenses fails the delete and keeps the reminder and its links', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const reminderId = await createOverdueExpenseReminder(vehicleId);
+    expect((await ctx.authed('POST', '/api/v1/reminders/trigger')).status).toBe(200);
+    const ids = await materializedExpenseIds(reminderId);
+    expect(ids.length).toBeGreaterThanOrEqual(1);
+    await refuseUnlinking();
+    const transactionPath = spyOn(repos().reminders, 'deleteOwned');
+    try {
+      const delRes = await ctx.authed('DELETE', `/api/v1/reminders/${reminderId}`);
+      expect(delRes.status).toBeGreaterThanOrEqual(500);
+      expect(transactionPath).toHaveBeenCalledTimes(ON_POSTGRES ? 0 : 1);
+    } finally {
+      transactionPath.mockRestore();
+      await allowUnlinking();
+    }
+    expect(await ctx.sql.get('SELECT id FROM reminders WHERE id = ?', [reminderId])).not.toBeNull();
+    expect(await materializedExpenseIds(reminderId)).toEqual(ids);
+  });
 });
+
+async function refuseUnlinking(): Promise<void> {
+  if (ON_POSTGRES) {
+    await ctx.sql.run(
+      "CREATE FUNCTION refuse_unlink() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'unlink refused'; END $$"
+    );
+    await ctx.sql.run(
+      'CREATE TRIGGER refuse_unlink BEFORE UPDATE ON expenses FOR EACH ROW WHEN (OLD.source_id IS NOT NULL AND NEW.source_id IS NULL) EXECUTE FUNCTION refuse_unlink()'
+    );
+    return;
+  }
+  await ctx.sql.run(
+    "CREATE TRIGGER refuse_unlink BEFORE UPDATE OF source_id ON expenses WHEN OLD.source_id IS NOT NULL AND NEW.source_id IS NULL BEGIN SELECT RAISE(ABORT, 'unlink refused'); END"
+  );
+}
+
+async function allowUnlinking(): Promise<void> {
+  if (ON_POSTGRES) {
+    await ctx.sql.run('DROP TRIGGER IF EXISTS refuse_unlink ON expenses');
+    await ctx.sql.run('DROP FUNCTION IF EXISTS refuse_unlink()');
+    return;
+  }
+  await ctx.sql.run('DROP TRIGGER IF EXISTS refuse_unlink');
+}

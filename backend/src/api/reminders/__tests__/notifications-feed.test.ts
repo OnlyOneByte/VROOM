@@ -184,7 +184,8 @@ describe('reminder names in the notification feed match dev', () => {
         const body = await json<DataEnvelope<Array<{ reminderName: string | null }>>>(res);
         expect(res.status, JSON.stringify(body)).toBe(200);
         const dev = JSON.parse(JSON.stringify(await devNotificationFeed(person.id, unreadOnly)));
-        expect(body.data).toEqual(dev);
+        const unread = dev.filter((n: { isRead: boolean }) => !n.isRead).length;
+        expect(body as unknown).toEqual({ success: true, data: dev, unreadCount: unread });
         if (!unreadOnly) names[person.id] = body.data.map((n) => n.reminderName);
       }
     }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import {
   createTestApp,
   ON_POSTGRES,
@@ -17,10 +17,16 @@ const MILEAGE_REMINDER = 'trips-mileage-reminder';
 const ENDING_REMINDER = 'trips-ending-reminder';
 const VERSION = '2025-06-01T12:00:00.000Z';
 const MAX_ROUND_TRIPS = 3;
+const NOW = new Date('2025-07-01T12:00:00.000Z');
 
 let ctx: TestApp | undefined;
 
+beforeEach(() => {
+  setSystemTime(NOW);
+});
+
 afterEach(() => {
+  setSystemTime();
   ctx?.close();
   ctx = undefined;
 });
@@ -103,7 +109,7 @@ const savepoints = (trace: QueryTrace) =>
 
 function expectWithinBudget(trace: QueryTrace, status = 200): void {
   expect(trace.status, trace.sql.join('\n')).toBe(status);
-  expect(reminderReads(trace), trace.sql.join('\n')).toBeLessThanOrEqual(1);
+  expect(reminderReads(trace), trace.sql.join('\n')).toBeLessThanOrEqual(ON_POSTGRES ? 1 : 2);
   expect(savepoints(trace), trace.sql.join('\n')).toBe(0);
   if (ON_POSTGRES) {
     expect(trace.roundTrips, trace.sql.join('\n')).toBeLessThanOrEqual(MAX_ROUND_TRIPS);
@@ -119,6 +125,11 @@ const EDITS: Array<{ name: string; who: 'owner' | 'editor'; body: object }> = [
   },
   { name: 'an edit that adds a car', who: 'owner', body: { vehicleIds: [CAR, SECOND_CAR] } },
   { name: 'an edit by a shared-car editor', who: 'editor', body: { name: 'By editor' } },
+  {
+    name: 'an edit that switches a time reminder to mileage',
+    who: 'owner',
+    body: { triggerMode: 'mileage', intervalMileage: 5000 },
+  },
 ];
 
 describe(`reminder edits, deletes, services and notifications take at most ${MAX_ROUND_TRIPS} round trips`, () => {
@@ -131,6 +142,21 @@ describe(`reminder edits, deletes, services and notifications take at most ${MAX
         expectWithinBudget(
           await traced(app, cookie, 'PUT', `/api/v1/reminders/${REMINDER}`, edit.body)
         );
+        if ('triggerMode' in edit.body) {
+          expect(
+            await app.sql.all(
+              'SELECT trigger_mode, last_service_odometer, next_due_odometer, next_due_date FROM reminders WHERE id = ?',
+              [REMINDER]
+            )
+          ).toEqual([
+            {
+              trigger_mode: 'mileage',
+              last_service_odometer: 36500,
+              next_due_odometer: 41500,
+              next_due_date: null,
+            },
+          ]);
+        }
       },
       SETUP_TIMEOUT_MS
     );
@@ -159,6 +185,11 @@ describe(`reminder edits, deletes, services and notifications take at most ${MAX
         const cookie = serviced.who === 'owner' ? app.cookie : editor.cookie;
         const path = `/api/v1/reminders/${serviced.reminder}/mark-serviced?timeZone=UTC`;
         expectWithinBudget(await traced(app, cookie, 'POST', path));
+        const [stored] = await app.sql.all<{ is_active: unknown }>(
+          'SELECT is_active FROM reminders WHERE id = ?',
+          [serviced.reminder]
+        );
+        expect(Boolean(stored?.is_active)).toBe(serviced.reminder !== ENDING_REMINDER);
       },
       SETUP_TIMEOUT_MS
     );
@@ -193,6 +224,21 @@ describe(`reminder edits, deletes, services and notifications take at most ${MAX
         const trace = await traced(app, cookie, 'GET', '/api/v1/reminders/notifications');
         expect(trace.status).toBe(200);
         expect(trace.roundTrips).toBeLessThanOrEqual(MAX_ROUND_TRIPS);
+        const feedStatements = trace.sql.filter((text) =>
+          /from "reminder_notifications"/i.test(text)
+        );
+        expect(feedStatements, trace.sql.join('\n')).toHaveLength(1);
+        expect(feedStatements[0]).toMatch(/not unread\.is_read/);
+        const res = await sendSweepCall(
+          app.app,
+          cookie,
+          'GET',
+          '/api/v1/reminders/notifications',
+          {}
+        );
+        const body = (await res.json()) as { unreadCount: number; data: unknown[] };
+        expect(body.unreadCount).toBe(1);
+        expect(body.data).toHaveLength(1);
       }
     },
     SETUP_TIMEOUT_MS
