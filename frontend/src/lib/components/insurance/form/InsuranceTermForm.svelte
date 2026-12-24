@@ -13,7 +13,8 @@
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import { dateOnlyToISO, toDateInputValue } from '#lib/utils/formatters.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
-	import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
+	import { ArrowLeft, Calculator, LoaderCircle } from '@lucide/svelte';
+	import { Alert, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -51,17 +52,34 @@
 		termFieldChanges
 	} from '#lib/utils/insurance.ts';
 	import { amountStep, formatCurrency, getCurrencySymbol } from '#lib/utils/formatters.ts';
-	import type { InsurancePolicy, InsuranceTerm, Vehicle } from '#lib/types/index.ts';
+	import type {
+		InsurancePolicy,
+		InsuranceTerm,
+		TermPremiumCheck,
+		Vehicle
+	} from '#lib/types/index.ts';
 
 	interface Props {
 		policyId: string;
 		termId?: string;
 		renewFrom?: string;
 		returnTo?: string;
-		prefillPremium?: string;
+		reviewPremium?: boolean;
 	}
 
-	let { policyId, termId, renewFrom, returnTo = '/insurance', prefillPremium }: Props = $props();
+	type PremiumReview =
+		| { status: 'checking' }
+		| { status: 'offer'; check: TermPremiumCheck }
+		| { status: 'none' }
+		| { status: 'error'; message: string };
+
+	let {
+		policyId,
+		termId,
+		renewFrom,
+		returnTo = '/insurance',
+		reviewPremium = false
+	}: Props = $props();
 
 	const currencySymbol = $derived(getCurrencySymbol());
 
@@ -94,6 +112,8 @@
 	let splitMethod = $state<'even' | 'absolute' | 'percentage'>('even');
 	let splitAllocations = $state<SplitAllocationDraft[]>([]);
 	let splitEdited = $state(false);
+	let premiumReview = $state<PremiumReview | null>(null);
+	let replacementAcknowledged = $state(false);
 
 	let splitVehicles = $derived(
 		selectedVehicleIds.flatMap(id => vehicles.find(v => v.id === id) ?? [])
@@ -104,6 +124,18 @@
 	let coverageMoved = $derived(coverageChanged(selectedVehicleIds, savedCoverageIds));
 	let savedShares = $derived(
 		keptSavedPremium && !coverageMoved && !splitEdited ? savedTerm?.premiumShares : undefined
+	);
+	let savedPremiumEntries = $derived(savedTerm?.premiumShares?.length ?? 0);
+	let replacesSavedPremium = $derived(
+		savedPremiumEntries > 0 && (!keptSavedPremium || coverageMoved || splitEdited)
+	);
+	let replacementCascade = $derived(
+		savedPremiumEntries === 1
+			? "Saving a new premium replaces this term's premium expense. Receipts and photos attached to it are permanently deleted, and its description and tags go back to the defaults."
+			: `Saving a new premium replaces this term's ${savedPremiumEntries} premium expenses. Receipts and photos attached to them are permanently deleted, and their descriptions and tags go back to the defaults.`
+	);
+	let needsReplacementAcknowledgement = $derived(
+		premiumReview?.status === 'offer' && replacesSavedPremium
 	);
 	let premiumFromMonthlyCost = $derived(!keptSavedPremium && (enteredAmount(totalCost) ?? 0) <= 0);
 	let showSplitEditor = $derived(premiumTotal > 0 && selectedVehicleIds.length >= 2);
@@ -118,6 +150,7 @@
 		monthlyCost?: string;
 		paymentAmount?: string;
 		split?: string;
+		replacement?: string;
 	}
 	let errors = $state<FormErrors>({});
 
@@ -147,12 +180,11 @@
 				}
 				savedTerm = term;
 				populateFromTerm(term);
-				const prefilled = enteredAmount(prefillPremium);
-				if (prefilled !== undefined && prefilled > 0) totalCost = String(prefilled);
 				const coverage = policy.termVehicleCoverage.filter(tc => tc.termId === termId);
 				selectedVehicleIds = coverage.map(tc => tc.vehicleId);
 				savedCoverageIds = [...selectedVehicleIds];
 				loadSplit(term.premiumSplit, term.premiumShares);
+				if (reviewPremium) await loadPremiumReview(term);
 			} else if (renewFrom) {
 				const prev = policy.terms.find(t => t.id === renewFrom);
 				if (prev) {
@@ -179,6 +211,21 @@
 			loadError = userFacingErrorMessage(err);
 		} finally {
 			isLoading = false;
+		}
+	}
+
+	async function loadPremiumReview(term: InsuranceTerm) {
+		premiumReview = { status: 'checking' };
+		try {
+			const check = await insuranceApi.checkTermPremium(policyId, term);
+			if (check?.offer) {
+				totalCost = String(check.recalculated);
+				premiumReview = { status: 'offer', check };
+			} else {
+				premiumReview = { status: 'none' };
+			}
+		} catch (err) {
+			premiumReview = { status: 'error', message: userFacingErrorMessage(err) };
 		}
 	}
 
@@ -260,6 +307,9 @@
 		if (isNegative(paymentAmount)) newErrors.paymentAmount = 'Must be non-negative';
 		const split = splitProblem();
 		if (split) newErrors.split = split;
+		if (needsReplacementAcknowledgement && !replacementAcknowledged) {
+			newErrors.replacement = 'Confirm that the premium expenses can be replaced, or cancel.';
+		}
 		errors = newErrors;
 		return Object.keys(newErrors).length === 0;
 	}
@@ -339,6 +389,53 @@
 		gotoDynamic(returnTo);
 	}
 </script>
+
+{#snippet premiumReviewNote(review: PremiumReview)}
+	{#if review.status === 'checking'}
+		<p class="text-sm text-muted-foreground" role="status">Checking this term's premium…</p>
+	{:else if review.status === 'error'}
+		<LoadErrorCard
+			compact
+			title="Couldn't check this term's premium"
+			message={review.message}
+			onRetry={() => savedTerm && loadPremiumReview(savedTerm)}
+			data-testid="premium-review-error"
+		/>
+	{:else if review.status === 'none'}
+		<p class="text-sm text-muted-foreground" data-testid="premium-review-none">
+			VROOM has no premium change to suggest for this term now, so the form shows it as saved.
+		</p>
+	{:else}
+		<Alert role="note" data-testid="premium-review">
+			<Calculator class="h-4 w-4" aria-hidden="true" />
+			<AlertDescription class="space-y-3">
+				<p>
+					Total cost is filled in with {formatCurrency(review.check.recalculated)}, the premium
+					VROOM calculates from this term's dates and rate. The stored premium is {formatCurrency(
+						review.check.stored
+					)}.
+				</p>
+				{#if replacesSavedPremium}
+					<p data-testid="premium-replacement-cascade">{replacementCascade}</p>
+					<label class="flex min-h-10 items-center gap-2 cursor-pointer">
+						<Checkbox
+							bind:checked={replacementAcknowledged}
+							onCheckedChange={() => (errors.replacement = undefined)}
+							aria-invalid={!!errors.replacement}
+							aria-describedby={errors.replacement ? 'replacement-error' : undefined}
+						/>
+						<span class="text-sm text-foreground">
+							Replace the premium expenses and delete their receipts
+						</span>
+					</label>
+					{#if errors.replacement}
+						<FormFieldError id="replacement-error">{errors.replacement}</FormFieldError>
+					{/if}
+				{/if}
+			</AlertDescription>
+		</Alert>
+	{/if}
+{/snippet}
 
 {#snippet header()}
 	<PageHeader title={pageTitle} description={isLoading || loadError ? undefined : policy?.company}>
@@ -429,6 +526,9 @@
 						<CardDescription>Cost and payment information for this term</CardDescription>
 					</CardHeader>
 					<CardContent class="space-y-4">
+						{#if premiumReview}
+							{@render premiumReviewNote(premiumReview)}
+						{/if}
 						<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 							<div class="space-y-2">
 								<Label for="total-cost">Total cost ({currencySymbol}, optional)</Label>

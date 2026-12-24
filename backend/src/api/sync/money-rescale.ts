@@ -2,7 +2,8 @@ import type { Table } from 'drizzle-orm';
 import { getTableColumns } from 'drizzle-orm';
 import { TABLE_SCHEMA_MAP } from '../../config';
 import type { SplitConfig } from '../../db/types';
-import type { BackupTables } from './backup';
+import { minorUnitScale } from '../../utils/money';
+import type { BackupTables } from './backup-format';
 
 export const MONEY_CENTS_FIELDS = new Set<string>([
   'purchasePrice',
@@ -182,4 +183,30 @@ function rescalePremiumShares(
     });
   }
   return rows;
+}
+
+export function dollarsToCents(tables: BackupTables): BackupTables {
+  const upgraded: BackupTables = { ...tables };
+  for (const [key, rows] of Object.entries(tables)) {
+    const table = TABLE_SCHEMA_MAP[key];
+    if (!table) continue;
+    const moneyColumns = Object.keys(getTableColumns(table)).filter((name) =>
+      MONEY_CENTS_FIELDS.has(name)
+    );
+    upgraded[key] = rows.map((row) => {
+      const out = { ...row };
+      for (const column of moneyColumns) {
+        const dollars = toNumberOrNull(row[column]);
+        if (dollars !== null) out[column] = dollars * 100;
+      }
+      return out;
+    });
+  }
+  return upgraded;
+}
+
+export function centsToMinorUnits(tables: BackupTables, accountCurrency = 'USD'): BackupTables {
+  const currency = tables.userPreferences?.[0]?.currencyUnit ?? accountCurrency;
+  const scale = minorUnitScale(String(currency));
+  return scale === 100 ? tables : rescaleMoneyTables(tables, 100, scale);
 }

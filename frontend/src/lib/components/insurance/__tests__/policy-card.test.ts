@@ -531,13 +531,13 @@ describe('PolicyCard premium check', () => {
 	const offeredFor = (termId: string) => (_policyId: string, term: InsuranceTerm) =>
 		Promise.resolve(term.id === termId ? OFFER : { ...OFFER, offer: false });
 
-	test('reviewing an offered current term opens its edit form with the calculated premium', async () => {
+	test('reviewing an offered current term opens its edit form to review the premium', async () => {
 		checkTermPremium.mockImplementation(offeredFor('t-current'));
 		mount();
 		await settle();
 		expect(checkTermPremium).toHaveBeenCalledWith('p1', CURRENT);
 		await fireEvent.click(screen.getByRole('button', { name: 'Review term' }));
-		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t-current/edit?premium=600');
+		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t-current/edit?review=premium');
 	});
 
 	test('an offered past term is reviewed from the history, keeping the return address', async () => {
@@ -556,7 +556,7 @@ describe('PolicyCard premium check', () => {
 		await settle();
 		await fireEvent.click(screen.getByRole('button', { name: 'Review term' }));
 		expect(goto).toHaveBeenCalledWith(
-			'/insurance/p1/terms/t-past/edit?premium=600&returnTo=%2Finsurance%2Fp1'
+			'/insurance/p1/terms/t-past/edit?review=premium&returnTo=%2Finsurance%2Fp1'
 		);
 	});
 

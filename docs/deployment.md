@@ -822,6 +822,11 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   owner opens such a term in one of those zones and the premium is higher than VROOM now
   calculates, the term card shows both amounts and a button that opens the term's edit form
   with the calculated premium filled in. Nothing changes until the owner saves the term.
+  A term doesn't record the zone it was saved from, so the check reads its dates in the zone
+  it's opened from: a correct term saved west of the date line can be offered too, which is why
+  the notice says the premium could be too high and leaves the decision to the owner. Saving a
+  new premium replaces the term's premium expenses, deleting receipts attached to them and
+  resetting their descriptions and tags; the edit form says so and asks the owner to confirm.
 
 ### Rotating the encryption key
 

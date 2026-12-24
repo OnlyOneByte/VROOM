@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { InsuranceTerm, TermPremiumCheck } from '#lib/types/index.ts';
+import { ApiError } from '#lib/utils/error-handling.ts';
 import { chooseTermAction, makeTerm as term, settle } from './insurance-fixtures.ts';
 
 const checkTermPremium =
@@ -169,7 +170,7 @@ const NOTICE =
 describe('PolicyTermCard premium check', () => {
 	test('an offered term shows the stored and calculated premium and reviews with the calculated one', async () => {
 		checkTermPremium.mockResolvedValue({ stored: 700, recalculated: 600, offer: true });
-		const onReviewPremium = vi.fn<(t: InsuranceTerm, recalculated: number) => void>();
+		const onReviewPremium = vi.fn<(t: InsuranceTerm) => void>();
 		render(PolicyTermCard, {
 			props: { term: MONTHLY, isCurrent: true, policyId: 'p1', onReviewPremium }
 		});
@@ -179,7 +180,7 @@ describe('PolicyTermCard premium check', () => {
 		expect(notice.textContent?.replace(/\s+/g, ' ')).toContain(NOTICE);
 		expect(within(notice).queryByText(/saved before|was wrong|is wrong/i)).toBeNull();
 		await fireEvent.click(within(notice).getByRole('button', { name: 'Review term' }));
-		expect(onReviewPremium).toHaveBeenCalledWith(MONTHLY, 600);
+		expect(onReviewPremium).toHaveBeenCalledWith(MONTHLY);
 	});
 
 	test('a term the check does not offer shows no notice', async () => {
@@ -192,14 +193,22 @@ describe('PolicyTermCard premium check', () => {
 		expect(screen.queryByTestId('premium-check')).toBeNull();
 	});
 
-	test('a failed check shows no notice and keeps the card', async () => {
-		checkTermPremium.mockRejectedValue(new Error('offline'));
+	test('a failed check shows a recoverable error, keeps the card, and retries', async () => {
+		checkTermPremium.mockRejectedValueOnce(new ApiError('Service unavailable', 503));
+		checkTermPremium.mockResolvedValueOnce({ stored: 700, recalculated: 600, offer: true });
 		render(PolicyTermCard, {
 			props: { term: MONTHLY, isCurrent: true, policyId: 'p1', onReviewPremium: vi.fn() }
 		});
 		await settle();
+		const failure = screen.getByTestId('premium-check-error');
+		expect(failure).toHaveTextContent("Couldn't check this term's premium");
 		expect(screen.queryByTestId('premium-check')).toBeNull();
 		expect(screen.getByText('$100.00')).toBeInTheDocument();
+		await fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(checkTermPremium).toHaveBeenCalledTimes(2);
+		expect(screen.queryByTestId('premium-check-error')).toBeNull();
+		expect(screen.getByTestId('premium-check')).toBeInTheDocument();
 	});
 
 	test('a card without a review action does not check', async () => {
