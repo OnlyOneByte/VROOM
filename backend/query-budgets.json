@@ -13,6 +13,22 @@
     "GET /api/v1/vehicles": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/vehicles/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/vehicles/:id/people": { "sqlite": 3, "postgres": 3, "detached": 0 },
+    "PUT /api/v1/vehicles/:id": { "sqlite": 7, "postgres": 7, "detached": 3 },
+    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail": {
+      "sqlite": 10,
+      "postgres": 10,
+      "detached": 0
+    },
+    "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover": {
+      "sqlite": 9,
+      "postgres": 9,
+      "detached": 3
+    },
+    "DELETE /api/v1/vehicles/:vehicleId/photos/:photoId": {
+      "sqlite": 17,
+      "postgres": 18,
+      "detached": 3
+    },
     "GET /api/v1/expenses": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/expenses/summary": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/analytics/summary": { "sqlite": 3, "postgres": 3, "detached": 0 },
@@ -38,6 +54,7 @@
     "GET /api/v1/vehicles/:id/stats": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/expenses/export": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/odometer/:vehicleId/history": { "sqlite": 3, "postgres": 3, "detached": 0 },
+    "GET /api/v1/odometer/entry/:id": { "sqlite": 4, "postgres": 4, "detached": 0 },
     "GET /api/v1/reminders": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/trips": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/trips/summary": { "sqlite": 3, "postgres": 3, "detached": 0 },
@@ -81,6 +98,18 @@
     "GET /api/v1/vehicles/:vehicleId/drivers/rules": { "sqlite": 2, "postgres": 2, "detached": 0 },
     "GET /api/v1/vehicles/:vehicleId/drivers/balances": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/vehicles/:vehicleId/drivers/backfill": { "sqlite": 3, "postgres": 3, "detached": 0 },
+    "POST /api/v1/vehicles/:vehicleId/drivers": { "sqlite": 5, "postgres": 5, "detached": 4 },
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview": {
+      "sqlite": 8,
+      "postgres": 8,
+      "detached": 4
+    },
+    "PUT /api/v1/vehicles/:vehicleId/drivers/rules": { "sqlite": 4, "postgres": 4, "detached": 4 },
+    "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId": {
+      "sqlite": 5,
+      "postgres": 5,
+      "detached": 4
+    },
     "GET /api/v1/financing/:financingId/payments": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/financing/vehicles/:vehicleId/financing": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/expenses/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },
@@ -105,35 +134,6 @@
     "DELETE /api/v1/expenses/:id": { "sqlite": 7, "postgres": 3, "detached": 4 },
     "DELETE /api/v1/odometer/:id": { "sqlite": 10, "postgres": 10, "detached": 4 },
     "DELETE /api/v1/reminders/:id": { "sqlite": 11, "postgres": 11, "detached": 4 },
-    "DELETE /api/v1/trips/:id": { "sqlite": 11, "postgres": 11, "detached": 4 },
-    "GET /api/v1/odometer/entry/:id": { "sqlite": 4, "postgres": 4, "detached": 0 },
-    "POST /api/v1/vehicles/:vehicleId/drivers": { "sqlite": 5, "postgres": 5, "detached": 4 },
-    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview": {
-      "sqlite": 8,
-      "postgres": 8,
-      "detached": 4
-    },
-    "PUT /api/v1/vehicles/:vehicleId/drivers/rules": { "sqlite": 4, "postgres": 4, "detached": 4 },
-    "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId": {
-      "sqlite": 5,
-      "postgres": 5,
-      "detached": 4
-    },
-    "PUT /api/v1/vehicles/:id": { "sqlite": 7, "postgres": 7, "detached": 3 },
-    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail": {
-      "sqlite": 10,
-      "postgres": 10,
-      "detached": 0
-    },
-    "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover": {
-      "sqlite": 9,
-      "postgres": 9,
-      "detached": 3
-    },
-    "DELETE /api/v1/vehicles/:vehicleId/photos/:photoId": {
-      "sqlite": 17,
-      "postgres": 18,
-      "detached": 3
-    }
+    "DELETE /api/v1/trips/:id": { "sqlite": 11, "postgres": 11, "detached": 4 }
   }
 }
