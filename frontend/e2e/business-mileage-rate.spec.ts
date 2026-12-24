@@ -29,7 +29,6 @@ async function mockRateFlow(page: Page, { demo = false } = {}) {
 	await mockApi(page);
 	let rate = 0;
 	const settings = () => ({
-		id: 'settings-1',
 		userId: E2E_USER.id,
 		unitPreferences: { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' },
 		currencyUnit: 'USD',
@@ -75,7 +74,7 @@ async function mockRateFlow(page: Page, { demo = false } = {}) {
 			route =>
 				fulfillData(route, {
 					user: { ...E2E_USER, demo: true },
-					session: { id: 'e2e-session', expiresAt: '2099-01-01T00:00:00.000Z' }
+					session: { expiresAt: '2099-01-01T00:00:00.000Z' }
 				})
 		);
 	}

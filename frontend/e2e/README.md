@@ -247,6 +247,21 @@ binary. The `Accessibility (axe)` CI job starts both servers the same way, runs
 `npm run test:a11y` and uploads the report as `accessibility`. `Frontend Tests` waits on it
 and fails when it fails, so a serious or critical violation blocks the merge.
 
+### The mock contract smoke test (`e2e-a11y/mock-contracts.spec.ts`)
+
+The specs in `e2e/` never reach a backend, so a mock can drift from the API and keep passing.
+This smoke test runs in the same `Accessibility (axe)` job, because `npm run test:a11y` runs
+every spec in `e2e-a11y/`. It signs in to the demo garage, then asks `mockApi` and the real
+backend for the same reads (`MOCKED_READS`: the session, settings, cars, expenses and their
+summaries, insurance, trips, reminders, sync status and the analytics summary). It fails when a
+field the mock sends is missing from the backend's answer or has another JSON type, or when
+either side answers anything but 200. `null` on either side matches any type, and an array is
+compared through the backend's first element, so an empty demo list checks nothing. The answers
+from both sides are attached to the report as `mock-contract-answers.json`.
+
+When you add a read to `mockApi`, add it to `MOCKED_READS` too, unless the demo garage cannot
+answer it (the admin screens, the session list and the account events refuse the demo user).
+
 ## Conventions
 
 - `mockApi(page, …)` first, then any spec-specific `page.route()` override. Playwright runs matching
@@ -258,7 +273,10 @@ and fails when it fails, so a serious or critical violation blocks the merge.
   `/vehicles/:id/stats`, `/financing`, `/photos` and `/policies`, and answers each with the vehicle
   body. The caller then reads an unrelated shape, instead of getting the 404 that names the path.
 - Fixtures are BACKEND-shaped (`expenseAmount`, not `amount`) because `fromBackendExpense` renames
-  fields on the way in. Unit values must be real `UnitPreferences` members (`gallons_us`, not
+  fields on the way in. The shared fixtures in `support/mock-api.ts` end in `satisfies` the app's
+  response type (`Vehicle`, `BackendExpenseResponse`, `UserSettings`, …), so `tsconfig.e2e.json`
+  rejects a field the type does not have or a value outside it (`vehicleType: 'car'` is a
+  `vehicleKind`). The mock contract smoke test above checks the same fixtures against the backend. Unit values must be real `UnitPreferences` members (`gallons_us`, not
   `gallons`), or the label helpers throw.
 - Semantic selectors (`getByRole`, `getByLabel`, `getByText`), not CSS. The bits-ui `Select.Trigger`
   exposes role **combobox** (the `aria-haspopup` button), and a combobox takes its name from a

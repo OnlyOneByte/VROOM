@@ -29,7 +29,6 @@ async function mockStorage(page: Page, { backups }: { backups: boolean }) {
 		route => {
 			if (route.request().method() !== 'GET') return route.fallback();
 			return fulfillData(route, {
-				id: 'settings-1',
 				userId: E2E_USER.id,
 				currencyUnit: 'USD',
 				backupConfig: {

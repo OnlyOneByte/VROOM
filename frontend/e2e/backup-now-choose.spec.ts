@@ -76,7 +76,6 @@ async function mockStorage(page: Page) {
 				return route.fallback();
 			}
 			return fulfillData(route, {
-				id: 'settings-1',
 				userId: E2E_USER.id,
 				currencyUnit: 'USD',
 				backupConfig: BACKUP_CONFIG,

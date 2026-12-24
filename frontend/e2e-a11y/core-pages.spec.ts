@@ -1,21 +1,15 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { signInToDemoGarage, type Garage } from './demo-garage';
 
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const BLOCKING = new Set(['serious', 'critical']);
-const API = process.env['A11Y_API_URL'] ?? 'http://127.0.0.1:3001';
 const FREEZE_MOTION = '*,*::before,*::after{transition:none!important;animation:none!important}';
 
 const LAYOUTS = [
 	{ label: 'phone', width: 375, height: 812 },
 	{ label: 'desktop', width: 1280, height: 900 }
 ] as const;
-
-interface Garage {
-	vehicleId: string;
-	expenseId: string;
-	fillUpId: string;
-}
 
 type Target = { name: string; path: (g: Garage) => string; tabs?: boolean };
 
@@ -59,20 +53,7 @@ async function drawChartsOnLoad(page: Page) {
 
 async function openDemoGarage(page: Page): Promise<Garage> {
 	await drawChartsOnLoad(page);
-	await page.goto('/');
-	await page.getByRole('button', { name: 'See a demo garage' }).click();
-	await page.waitForURL(url => url.pathname === '/dashboard', { timeout: 60_000 });
-	const vehicles = (await (await page.request.get(`${API}/api/v1/vehicles`)).json()) as {
-		data: { id: string }[];
-	};
-	const expenses = (await (await page.request.get(`${API}/api/v1/expenses?limit=50`)).json()) as {
-		data: { id: string; category: string }[];
-	};
-	const fillUp = expenses.data.find(e => e.category === 'fuel');
-	const other = expenses.data.find(e => e.category !== 'fuel');
-	const vehicleId = vehicles.data[0]?.id;
-	if (!vehicleId || !fillUp || !other) throw new Error('The demo garage has no car or expenses');
-	return { vehicleId, expenseId: other.id, fillUpId: fillUp.id };
+	return signInToDemoGarage(page);
 }
 
 const UNDRAWN_CHART = 'main [data-slot="skeleton"]';

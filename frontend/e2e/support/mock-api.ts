@@ -1,10 +1,25 @@
 import type { BrowserContext, Page, Route } from '@playwright/test';
+import type {
+	AnalyticsSummaryResponse,
+	BackendExpenseResponse,
+	ExpenseSummary,
+	InsurancePolicy,
+	RecurringCostSummary,
+	TriggerResult,
+	TripSummary,
+	UnitPreferences,
+	User,
+	UserSettings,
+	Vehicle
+} from '../../src/lib/types/index.ts';
 
 export const E2E_USER = {
 	id: 'e2e-user-1',
 	email: 'e2e@example.com',
-	displayName: 'E2E User'
-};
+	displayName: 'E2E User',
+	createdAt: '2024-01-01T12:00:00.000Z',
+	updatedAt: '2024-01-01T12:00:00.000Z'
+} satisfies User;
 
 export const SESSION_COOKIE = {
 	name: 'auth_session',
@@ -20,7 +35,11 @@ export async function addSessionCookie(context: BrowserContext) {
 	await context.addCookies([SESSION_COOKIE]);
 }
 
-const UNITS = { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' };
+const UNITS = {
+	distanceUnit: 'miles',
+	volumeUnit: 'gallons_us',
+	chargeUnit: 'kwh'
+} satisfies UnitPreferences;
 
 export const vehicleRules = (...permissions: string[]) =>
 	permissions.map(permission => [permission, 'all']);
@@ -31,7 +50,8 @@ export const VEHICLE_CAMRY = {
 	make: 'Toyota',
 	model: 'Camry',
 	year: 2020,
-	vehicleType: 'car',
+	vehicleType: 'gas',
+	vehicleKind: 'car',
 	trackFuel: true,
 	trackCharging: false,
 	licensePlate: 'ABC123',
@@ -39,7 +59,7 @@ export const VEHICLE_CAMRY = {
 	initialMileage: 40000,
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
-};
+} satisfies Vehicle;
 
 export const VEHICLE_CIVIC = {
 	id: 'vehicle-civic',
@@ -47,13 +67,14 @@ export const VEHICLE_CIVIC = {
 	make: 'Honda',
 	model: 'Civic',
 	year: 2019,
-	vehicleType: 'car',
+	vehicleType: 'gas',
+	vehicleKind: 'car',
 	trackFuel: true,
 	trackCharging: false,
 	licensePlate: 'XYZ789',
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
-};
+} satisfies Vehicle;
 
 export const BACKEND_EXPENSES = [
 	{
@@ -83,7 +104,7 @@ export const BACKEND_EXPENSES = [
 		createdAt: '2024-03-10T12:00:00.000Z',
 		updatedAt: '2024-03-10T12:00:00.000Z'
 	}
-];
+] satisfies BackendExpenseResponse[];
 
 export const POLICY_EXPIRED = {
 	id: 'policy-expired',
@@ -108,7 +129,7 @@ export const POLICY_EXPIRED = {
 	termVehicleCoverage: [{ termId: 'term-expired', vehicleId: VEHICLE_CAMRY.id }],
 	createdAt: '2023-07-01T12:00:00.000Z',
 	updatedAt: '2023-07-01T12:00:00.000Z'
-};
+} satisfies InsurancePolicy;
 
 const EXPENSE_SUMMARY = {
 	totalAmount: 135.49,
@@ -119,8 +140,9 @@ const EXPENSE_SUMMARY = {
 		{ category: 'fuel', amount: 45.5, count: 1 },
 		{ category: 'maintenance', amount: 89.99, count: 1 }
 	],
-	monthlyTrend: [{ period: '2024-03', amount: 135.49, count: 2 }]
-};
+	monthlyTrend: [{ period: '2024-03', amount: 135.49, count: 2 }],
+	costBuckets: { ownershipTotal: 0, runningTotal: 135.49, previous: null, byVehicle: [] }
+} satisfies ExpenseSummary;
 
 const SIGNUP_SETTINGS = {
 	mode: 'approval',
@@ -160,7 +182,6 @@ const PENDING_ACCOUNTS = [
 ];
 
 export const SETTINGS = {
-	id: 'settings-1',
 	userId: E2E_USER.id,
 	unitPreferences: UNITS,
 	currencyUnit: 'USD',
@@ -168,7 +189,7 @@ export const SETTINGS = {
 	backupFrequency: 'weekly',
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
-};
+} satisfies Omit<UserSettings, 'id'>;
 
 export const ANALYTICS_SUMMARY = {
 	quickStats: {
@@ -197,8 +218,7 @@ export const ANALYTICS_SUMMARY = {
 		gasPriceHistory: [],
 		fillupCostByVehicle: [],
 		odometerProgression: [],
-		costPerDistance: [],
-		units: UNITS
+		costPerDistance: []
 	},
 	fuelAdvanced: {
 		maintenanceTimeline: [],
@@ -207,6 +227,34 @@ export const ANALYTICS_SUMMARY = {
 		dayOfWeekPatterns: [],
 		fillupIntervals: []
 	}
+} satisfies AnalyticsSummaryResponse;
+
+export const TRIP_SUMMARY = {
+	tripCount: 0,
+	totalDistance: 0,
+	distanceByPurpose: { business: 0, personal: 0, commute: 0, other: 0 },
+	averageTripDistance: 0,
+	businessDistance: 0,
+	businessMileageValue: 0,
+	rate: 0.67
+} satisfies TripSummary;
+
+export const RECURRING_COST = { count: 0, monthlyTotal: 0 } satisfies RecurringCostSummary;
+
+export const NOTHING_DUE = {
+	createdExpenses: [],
+	notifications: [],
+	skipped: []
+} satisfies TriggerResult;
+
+export const SYNC_STATUS = {
+	backupEnabled: false,
+	sheetsSyncEnabled: false,
+	providerNeedsAttention: false,
+	lastSyncDate: null,
+	lastBackupDate: null,
+	lastDataChangeDate: null,
+	syncInProgress: false
 };
 
 const OWNER_ACTIONS = { canEdit: true, canDelete: true };
@@ -466,7 +514,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 			if (method === 'PATCH') return fulfillData(route, { user: E2E_USER });
 			return fulfillData(route, {
 				user: E2E_USER,
-				session: { id: 'e2e-session', expiresAt: '2099-01-01T00:00:00.000Z' }
+				session: { expiresAt: '2099-01-01T00:00:00.000Z' }
 			});
 		}
 		if (path === '/auth/providers') {
@@ -575,17 +623,6 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 				[...months].map(([month, bucket]) => ({ month, ...bucket }))
 			);
 		}
-		if (path === '/expenses/vehicle-stats') {
-			return fulfillData(
-				route,
-				(vehicles as Array<{ id: string }>).map(v => ({
-					vehicleId: v.id,
-					totalAmount: 135.49,
-					recentAmount: 135.49,
-					lastExpenseDate: '2024-03-15T12:00:00.000Z'
-				}))
-			);
-		}
 		if (path === '/expenses') {
 			if (method === 'POST') {
 				const body = (request.postDataJSON() ?? {}) as Record<string, unknown>;
@@ -614,7 +651,6 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 				: fulfillError(route, 404, `No expense fixture for ${expenseId}`);
 		}
 
-		if (path === '/photos') return fulfillData(route, {});
 		if (/^\/photos\/[^/]+\/[^/]+$/.test(path)) return fulfillPage(route, []);
 
 		if (path === '/insurance') return fulfillData(route, [POLICY_EXPIRED]);
@@ -627,39 +663,23 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 		}
 		if (/^\/insurance\/[^/]+\/claims$/.test(path)) return fulfillData(route, []);
 
-		if (path === '/trips/summary') {
-			return fulfillData(route, {
-				tripCount: 0,
-				totalDistance: 0,
-				distanceByPurpose: { business: 0, personal: 0, commute: 0, other: 0 },
-				averageTripDistance: 0,
-				businessDistance: 0,
-				businessMileageValue: 0,
-				rate: 0.67
-			});
-		}
+		if (path === '/trips/summary') return fulfillData(route, TRIP_SUMMARY);
 		if (path === '/trips') return fulfillPage(route, []);
 
-		if (path === '/reminders/recurring-cost') {
-			return fulfillData(route, { count: 0, monthlyTotal: 0 });
-		}
+		if (path === '/reminders/recurring-cost') return fulfillData(route, RECURRING_COST);
 		if (path === '/reminders/notifications') return fulfillData(route, []);
-		if (path === '/reminders/trigger') {
-			return fulfillData(route, { triggered: 0, expensesCreated: 0, results: [] });
-		}
+		if (path === '/reminders/trigger') return fulfillData(route, NOTHING_DUE);
 		if (path === '/reminders') return fulfillData(route, []);
 
 		if (
 			path === '/shares/received' ||
 			path === '/shares/notifications' ||
-			path.startsWith('/shares/vehicle/')
+			/^\/shares\/vehicle\/[^/]+$/.test(path)
 		) {
 			return fulfillData(route, []);
 		}
 
-		if (path === '/sync/status') {
-			return fulfillData(route, { lastSyncDate: null, pendingChanges: false });
-		}
+		if (path === '/sync/status') return fulfillData(route, SYNC_STATUS);
 
 		if (path === '/analytics/summary') return fulfillData(route, ANALYTICS_SUMMARY);
 		if (path === '/analytics/fuel-stats') {
