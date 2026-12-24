@@ -110,6 +110,16 @@
       "postgres": 5,
       "detached": 4
     },
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill": {
+      "sqlite": 12,
+      "postgres": 12,
+      "detached": 4
+    },
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/:batchId/undo": {
+      "sqlite": 7,
+      "postgres": 7,
+      "detached": 4
+    },
     "GET /api/v1/financing/:financingId/payments": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/financing/vehicles/:vehicleId/financing": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/expenses/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },
