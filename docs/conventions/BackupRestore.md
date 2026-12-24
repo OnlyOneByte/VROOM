@@ -45,8 +45,8 @@ There are three steps:
   - A 2.0.0 or 3.0.0 backup holds cents, so `centsToMinorUnits` rescales each money column, rounding halves away from zero.
   - The legs of a split group and the absolute allocations of a reminder split are rescaled together with `rescaleParts`: each part is floored, and the units left are handed out by largest remainder, compared in whole numbers. Ties go to the leg with the lower `id`, and to the earlier allocation in a reminder split. So the parts still add up to the rounded total.
   - An absolute reminder split without an allocations list is left as it is.
-  - A two-decimal currency is left as it is.
-  - Migration `0028_money_minor_units` applies the same rules to stored data, once (`money_unit_migrations` records it). `migration-0028.test.ts` checks that it and this step agree for a forint user.
+  - A two-decimal currency is left as it is. A three-decimal one is multiplied by 10, so 1234 cents of KWD become 12340.
+  - Migration `0028_money_minor_units` applies the same rules to stored data, once (`money_unit_migrations` records it), but only for the zero-decimal currencies it lists. It leaves a three-decimal account's amounts as they were, so for those currencies this step and the migration do not agree. `migration-0028.test.ts` checks that they agree for a forint user.
 - **`4.0.0`, structured insurance** (`structuredInsurance` in `insurance-upgrade.ts`). It fills the 4.0 fields from each term's 3.x values, with the same rules as the `0060` (SQLite) and `0032` (Postgres) backfill:
   - The premium total and each car's share come from the backup's premium expenses, falling back to the term's total cost.
   - The payment plan comes from the free-text frequency.
@@ -57,8 +57,9 @@ There are three steps:
 ### Rollback and old backups
 
 - **Restoring an older backup:** a backup taken before the minor-unit migration is a 2.0.0 or
-  3.0.0 backup in cents. Restoring it on a newer build runs the `3.1.0` step once and gives the same
-  amounts the migration would have stored.
+  3.0.0 backup in cents. Restoring it on a newer build runs the `3.1.0` step once. For a
+  zero- or two-decimal currency that gives the same amounts the migration would have stored; for
+  a three-decimal currency the step multiplies by 10 and the migration doesn't.
 - **Rescaling can't run twice:** a 3.1.0 or later backup is never rescaled again, and an export
   after a restore is written in the current format (`4.0.0` today). For a Sheets mirror this relies on its `Metadata` tab: a mirror whose tab was deleted is read as 2.0.0 and rescaled again.
 - **Merging into another currency:** a merge restore into an account whose currency differs in decimals from the backup's mixes two scales, as it already mixed two currencies before 3.1.0.
@@ -167,10 +168,11 @@ car out in both full and merge mode. It finds those cars by looking for an accep
 1. `parseZipBackup` — compression-ratio and uncompressed-size guards over the entries it inflates
    (`metadata.json` and the table CSVs; `photos/` entries are never inflated here), required-file
    check, CSV parse, `upgradeBackupTables`, then `coerceRow` per row.
-2. `validateBackupData` — metadata and `backupVersionError`, then `createInsertSchema(table)` per
-   row with `validateJsonColumnShapes`, then `validateReferentialIntegrity`, then
-   `validateUniqueConstraints`. Every check runs, and the first that fails, in that order, picks
-   the reason the user sees (`BACKUP_CHECK_REASONS`).
+2. `validateBackupData` — runs every check and returns all their errors: metadata,
+   `backupVersionError`, `createInsertSchema(table)` per row with `validateJsonColumnShapes`,
+   `validateReferentialIntegrity`, and `validateUniqueConstraints`. The first check in that order
+   with an error puts its `BACKUP_CHECK_REASONS` message first, except a version that parses but
+   isn't supported, which leads with its own update message.
 3. `restoreFromBackup` — wipe (replace mode only) and insert in ONE transaction on the async
    session (`appContext().asyncDb`). Inside it, the restore re-checks the guard that must hold at
    write time: the account currency is still the one the backup was parsed with.

@@ -57,15 +57,24 @@ sign-up admin routes (`/api/v1/admin/...`) check `server.signup.manage` against 
 ## Role templates
 
 The built-in roles (Admin, Member, Demo, Co-owner, Editor and Viewer) are permission sets in
-`src/permissions/roles.ts`. All are derived from the registry, so a new vehicle permission
-reaches them without an edit:
+`src/permissions/roles.ts`, built from the registry by a filter per template. A new vehicle
+permission reaches a template without an edit only when it passes that template's filter:
 
-- Co-owner is every grantable vehicle permission except `vehicle.location.read`, which only a
-  per-person allow override grants (`GRANTED_PER_PERSON_ONLY`).
-- Editor is every grantable vehicle permission whose action is `read`, `write`, `delete_own`,
-  `record` or `read_own`, except the reads Viewer hides and `vehicle.write`,
-  `vehicle.financing.write` and `vehicle.insurance.write`.
-- Viewer is every vehicle read except the sensitive ones, plus `vehicle.driver_stats.read_own`.
+- Co-owner is every grantable vehicle permission except those in `GRANTED_PER_PERSON_ONLY`
+  (today only `vehicle.location.read`).
+- Editor is every grantable vehicle permission whose action is in `EDITOR_ACTIONS` (`read`,
+  `write`, `delete_own`, `record`, `read_own`), except those in `EDITOR_HIDDEN`: the
+  `VIEWER_HIDDEN` list plus `vehicle.write`, `vehicle.financing.write` and
+  `vehicle.insurance.write`.
+- Viewer is every vehicle `read` permission except those in `VIEWER_HIDDEN`
+  (`vehicle.location.read`, `vehicle.financing.read`, `vehicle.insurance.read` and
+  `vehicle.driver_stats.read`), plus `vehicle.driver_stats.read_own`. The list is explicit: a new
+  read marked `sensitive` still reaches Viewer unless it is added to `VIEWER_HIDDEN`.
+
+So none of the built-in vehicle roles holds `vehicle.location.read`. It is grantable like any
+other vehicle permission, so a per-person allow override grants it, and so does an owner's custom
+vehicle role that lists it: the roles API applies the usual grant and assignment checks and no
+`GRANTED_PER_PERSON_ONLY` rule.
 
 Check that the result is what you want; the role tests pin the rules, including
 Viewer ⊆ Editor ⊆ Co-owner.
