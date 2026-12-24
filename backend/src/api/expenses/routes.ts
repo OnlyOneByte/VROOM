@@ -65,7 +65,9 @@ import {
 import {
   assertMaySeeExpense,
   assertMayTouchFinancialExpense,
+  carsAtCheck,
   exceptOwnArchived,
+  rememberCarsAtCheck,
   resolveExpenseReadScope,
   seesFinancials,
   type VehicleAccess,
@@ -382,7 +384,7 @@ const fromSplitGroup: ResourceOf = async (c) => {
 };
 
 const fromSplitGroupDeletable: ResourceOf = async (c) =>
-  exceptOwnArchived(c, (await fromSplitGroup(c)) as Resource[]);
+  exceptOwnArchived(c, rememberCarsAtCheck(c, (await fromSplitGroup(c)) as Resource[]));
 
 const fromSplitGroupAndBody: ResourceOf = async (c) => [
   ...((await fromSplitGroup(c)) as Resource[]),
@@ -635,9 +637,10 @@ routes.delete(
   zValidator('param', commonSchemas.idParam),
   authorize(fromSplitGroupDeletable),
   async (c) => {
+    const user = c.get('user');
     const { id } = c.req.valid('param');
 
-    const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, c.get('user').id);
+    const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
     if (!groupInfo) throw new NotFoundError('Split expense');
     const { writesFinancials: mayTouch } = await requireSplitWriteAccess(c, {
       method: 'even',
@@ -646,16 +649,8 @@ routes.delete(
     assertMayTouchFinancialExpense(mayTouch, groupInfo.sourceType);
     assertMaySeeExpense(mayTouch, groupInfo);
 
-    const { ownerId, vehicleIds } = groupInfo;
-    let legIds: string[] = [];
-    await deleteWithPhotos(
-      ownerId,
-      async () => {
-        legIds = await repos().expenses.lockedGroupLegIdsOnCars(id, ownerId, vehicleIds);
-        return [{ entityType: 'expense', entityIds: legIds }];
-      },
-      () => repos().expenses.deleteSplitExpense(id, ownerId, { legIds })
-    );
+    const legs = repos().expenses.splitDeleteOnCarsAtCheck(id, groupInfo.ownerId, carsAtCheck(c));
+    await deleteWithPhotos(groupInfo.ownerId, legs.photoOwners, legs.deleteRows);
 
     return c.json({ success: true, message: 'Split expense deleted successfully' });
   }

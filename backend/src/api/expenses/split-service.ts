@@ -6,7 +6,7 @@ import { type AppHandle, inAsyncTransaction } from '../../db/handle';
 import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
-import { ValidationError } from '../../errors';
+import { ConflictError, ValidationError } from '../../errors';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
 
 interface SiblingParams {
@@ -272,10 +272,15 @@ export async function lockedSplitLegIds(
   return (await lockedSplitLegs(db, groupId, userId)).map((leg) => leg.id);
 }
 
-export function sameCars(legs: readonly LockedSplitLeg[], authorized: readonly string[]): boolean {
+export function assertLegsOnCarsAtCheck(
+  legs: readonly LockedSplitLeg[],
+  carsAtCheck: readonly string[]
+): void {
   const cars = new Set(legs.map((leg) => leg.vehicleId));
-  const allowed = new Set(authorized);
-  return cars.size === allowed.size && [...cars].every((car) => allowed.has(car));
+  const checked = new Set(carsAtCheck);
+  if (cars.size !== checked.size || [...cars].some((car) => !checked.has(car))) {
+    throw new ConflictError('This split changed while deleting. Reload and try again.');
+  }
 }
 
 export async function lockedSplitLegsForEdit(

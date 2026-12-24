@@ -15,15 +15,16 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     let owner: Awaited<ReturnType<ServerApp['signIn']>>;
     let vehicleId: string;
 
+    async function newCar(model: string): Promise<string> {
+      const car = await owner('POST', '/api/v1/vehicles', { make: 'Trip', model, year: 2021 });
+      expect(car.status).toBe(201);
+      return ((await car.json()) as { data: { id: string } }).data.id;
+    }
+
     beforeAll(async () => {
       server = await openServerApp();
       owner = await server.signIn('trip-owner');
-      const car = await owner('POST', '/api/v1/vehicles', {
-        make: 'Trip',
-        model: 'Car',
-        year: 2021,
-      });
-      vehicleId = ((await car.json()) as { data: { id: string } }).data.id;
+      vehicleId = await newCar('Car');
     }, TIMEOUT_MS);
 
     afterAll(() => server?.close());
@@ -56,10 +57,15 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     let day = 1;
 
-    async function trip(startOdometer: number, endOdometer: number, date?: string) {
+    async function trip(
+      startOdometer: number,
+      endOdometer: number,
+      date?: string,
+      car = vehicleId
+    ) {
       day++;
       const res = await owner('POST', '/api/v1/trips', {
-        vehicleId,
+        vehicleId: car,
         startOdometer,
         endOdometer,
         tripDate: date ?? `2024-07-${String(day).padStart(2, '0')}T00:00:00.000Z`,
@@ -85,7 +91,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         `two ${field} edits made from the same reading: one saves, the other is refused`,
         async () => {
           const base = 5000 + day * 1000;
-          const id = await trip(base, base + 100);
+          const id = await trip(base, base + 100, undefined, await newCar(`Stale ${field}`));
           const statuses = await server.raceOn(
             'trips',
             id,

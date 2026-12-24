@@ -62,7 +62,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'an edit and a delete at once leave no legs behind',
+      'an edit and a delete at once end as one of them ran first: no legs, or the edited legs and a refused delete',
       async () => {
         const { groupId, legIds } = await split([cars[0] ?? '', cars[1] ?? '']);
         const body = { splitConfig: { method: 'even', vehicleIds: cars }, totalAmount: 30 };
@@ -70,9 +70,14 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           () => owner('DELETE', `/api/v1/expenses/split/${groupId}`).then((r) => r.status),
           () => owner('PUT', `/api/v1/expenses/split/${groupId}`, body).then((r) => r.status),
         ]);
-        expect(deleted).toBe(200);
-        expect([200, 404, 409]).toContain(edited);
-        expect((await legsOf(groupId)).length).toBe(0);
+        const legs = (await legsOf(groupId)).map((leg) => leg.vehicle_id);
+        if (deleted === 200) {
+          expect([200, 404, 409]).toContain(edited);
+          expect(legs).toEqual([]);
+        } else {
+          expect([deleted, edited]).toEqual([409, 200]);
+          expect(legs).toEqual([...cars].sort());
+        }
       },
       TIMEOUT_MS
     );
@@ -198,9 +203,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           legIds,
           [
             edit(groupId, [a ?? '', b ?? '']),
-            () => owner('DELETE', `/api/v1/expenses/split/${groupId}`).then((r) => r.status),
+            async () => {
+              await server.untilBlocked(1);
+              return owner('DELETE', `/api/v1/expenses/split/${groupId}`).then((r) => r.status);
+            },
           ],
-          150,
+          0,
           2
         );
         expect(edited).toBe(200);
