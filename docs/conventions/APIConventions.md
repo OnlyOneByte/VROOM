@@ -212,7 +212,7 @@ need; don't reshape a repository to qualify.
   the permission decision, as `fromExpense` does with `repos().expenses.findById`
   (`api/expenses/routes.ts:348-356`), because it needs the record's vehicle to decide.
   `authorize()` awaits the resolver, then checks the permission, and calls the handler only
-  after it passes (`permissions/authorize.ts:89-97`). Authorization must complete before the
+  after it passes (`permissions/authorize.ts:89-100`). Authorization must complete before the
   handler's protected reads or writes.
   - **Permission checks** decide what a route may do. `authorize(resourceOf)`
     (`permissions/authorize.ts`) runs the route's `ResourceOf`, which loads the record and returns
