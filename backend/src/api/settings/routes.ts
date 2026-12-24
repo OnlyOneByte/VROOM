@@ -321,12 +321,10 @@ routes.put('/', authorize(ownAccount), async (c) => {
   };
   const { currencyUnit } = preferenceUpdates;
   let updatedSettings = currencyUnit
-    ? await updatePreferencesWithCurrency(
-        appContext().asyncDb,
-        user.id,
-        { ...preferenceUpdates, currencyUnit },
-        existingSettings.currencyUnit
-      )
+    ? await updatePreferencesWithCurrency(appContext().asyncDb, user.id, {
+        ...preferenceUpdates,
+        currencyUnit,
+      })
     : await repos().preferences.update(user.id, preferenceUpdates);
   if (providerDefaults) {
     updatedSettings =

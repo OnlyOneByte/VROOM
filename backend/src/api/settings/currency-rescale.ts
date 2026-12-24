@@ -10,17 +10,10 @@ import {
   sql,
   type Table,
 } from 'drizzle-orm';
-import {
-  type JsonEdits,
-  jsonEdits,
-  jsonObjectInString,
-  jsonStringOf,
-  orderedJson,
-  rawAll,
-  typedParam,
-} from '../../db/dialect';
+import { rawAll, typed, typedParam } from '../../db/dialect';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
-import { type LockTarget, lockTargets } from '../../db/row-locks';
+import { type LockTarget, lockAll, lockTargets } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -34,7 +27,7 @@ import {
   vehicles,
 } from '../../db/schema';
 import { UPDATED_AT_STEP_MS } from '../expenses/updated-at';
-import { MONEY_CENTS_FIELDS } from '../sync/money-rescale';
+import { MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../sync/money-rescale';
 
 const sqlInt = (value: number): SQL => sql.raw(String(Math.trunc(value)));
 
@@ -73,10 +66,7 @@ function sharesOfTotal(source: SQL, from: number, to: number): SQL {
         from (${source}) as source) as remainders) as shares`;
 }
 
-const guarded = (condition: SQL, guard: SQL | undefined): SQL =>
-  guard ? sql`${condition} and ${guard}` : condition;
-
-function rescaleExpenses(userId: string, from: number, to: number, guard?: SQL): SQL {
+function rescaleExpenses(userId: string, from: number, to: number): SQL {
   const now = typedParam(Math.floor(Date.now() / 1000), 'bigint');
   const step = sqlInt(UPDATED_AT_STEP_MS / 1000);
   const bumped = sql`${expenses.updatedAt} + ${step}`;
@@ -88,10 +78,10 @@ function rescaleExpenses(userId: string, from: number, to: number, guard?: SQL):
     ...rescaledAssignments(expenses, from, to, expenses.expenseAmount),
     sql`${sql.identifier(expenses.updatedAt.name)} = case when ${bumped} > ${now} then ${bumped} else ${now} end`,
   ];
-  return sql`update ${expenses} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${guarded(sql`${expenses.id} = shares.ord`, guard)}`;
+  return sql`update ${expenses} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${expenses.id} = shares.ord`;
 }
 
-function rescalePremiumShares(owned: SQL, from: number, to: number, guard?: SQL): SQL {
+function rescalePremiumShares(owned: SQL, from: number, to: number): SQL {
   const shares = insuranceTermVehicles;
   const legs = sql`select ${shares.termId} as grp, ${shares.vehicleId} as ord, ${shares.premiumAmount} as part,
     cast(sum(${shares.premiumAmount}) over (partition by ${shares.termId}) as bigint) as total
@@ -100,86 +90,50 @@ function rescalePremiumShares(owned: SQL, from: number, to: number, guard?: SQL)
     sql`${sql.identifier(shares.premiumAmount.name)} = shares.amount`,
     ...rescaledAssignments(shares, from, to, shares.premiumAmount),
   ];
-  return sql`update ${shares} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${guarded(sql`${shares.termId} = shares.grp and ${shares.vehicleId} = shares.ord`, guard)}`;
+  return sql`update ${shares} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${shares.termId} = shares.grp and ${shares.vehicleId} = shares.ord`;
 }
 
-function floorOf(value: SQL): SQL {
-  const whole = sql`cast(${value} as bigint)`;
-  return sql`(${whole} - case when ${value} < ${whole} then 1 else 0 end)`;
-}
-
-function roundedHalfAway(value: SQL, from: number, to: number): SQL {
-  const ratio = sql`(${value} * ${sqlInt(to)} * 1.0 / ${sqlInt(from)})`;
-  return sql`case when ${ratio} < 0 then -${floorOf(sql`-${ratio} + 0.5`)} else ${floorOf(sql`${ratio} + 0.5`)} end`;
-}
-
-const ALLOCATIONS = 'allocations';
-const AMOUNT = 'amount';
-
-function isRescalableSplit(json: JsonEdits, config: SQLWrapper): SQL {
-  const allocation = json.jsonArrayEntries(config, ALLOCATIONS, 'allocation');
-  const amountType = json.jsonTypeAt(allocation.element, AMOUNT);
-  return sql`${json.jsonTypeAt(config)} = 'object' and ${json.jsonStringAt(config, 'method')} = 'absolute'
-    and exists (select 1 from ${allocation.source})
-    and not exists (select 1 from ${allocation.source} where ${allocation.type} <> 'object' or coalesce(${amountType}, 'missing') <> 'number')`;
-}
-
-function rescaledSplit(
-  json: JsonEdits,
-  config: SQLWrapper,
-  total: Column,
-  from: number,
-  to: number
-): SQL {
-  const allocation = json.jsonArrayEntries(config, ALLOCATIONS, 'allocation');
-  const amount = json.jsonNumberAt(allocation.element, AMOUNT);
-  const [scaleTo, scaleFrom] = [sqlInt(to), sqlInt(from)];
-  const parts = sql`select ${allocation.index} as idx, ${allocation.element} as element,
-    ${floorOf(sql`${amount} + 0.5`)} as part, sum(${amount}) over () as raw_total from ${allocation.source}`;
-  const newTotal = sql`case when ${total} is null then ${roundedHalfAway(sql`raw_total`, from, to)} else ${rescaledMoney(total, from, to)} end`;
-  const remainders = sql`select idx, element, part, ${newTotal} as total,
-    ((part * ${scaleTo}) % ${scaleFrom} + ${scaleFrom}) % ${scaleFrom} as remainder from (${parts}) as parts`;
-  const floored = sql`select idx, element, total, remainder, (part * ${scaleTo} - remainder) / ${scaleFrom} as floored
-    from (${remainders}) as remainders`;
-  const shares = sql`select idx, element, floored + case when row_number() over (order by remainder desc, idx)
-    <= total - cast(sum(floored) over () as bigint) then 1 else 0 end as share from (${floored}) as floored`;
-  const allocations = sql`(select ${json.jsonAggregateInOrder(json.jsonWithNumberAt(sql`element`, AMOUNT, sql`share`), sql`idx`)} from (${shares}) as shares)`;
-  return json.jsonWithJsonAt(config, ALLOCATIONS, allocations);
-}
-
-function rescaledSplitConfig(config: Column, total: Column, from: number, to: number): SQL {
-  const wrapped = jsonObjectInString(config);
-  const rescaledWrapped = jsonStringOf(rescaledSplit(orderedJson, wrapped, total, from, to));
-  return sql`case when ${isRescalableSplit(jsonEdits, config)} then ${rescaledSplit(jsonEdits, config, total, from, to)}
-    when ${isRescalableSplit(orderedJson, wrapped)} then ${rescaledWrapped} else ${config} end`;
-}
-
-function rescaleReminders(db: AppHandle, owned: SQL, from: number, to: number, guard?: SQL): SQL {
-  return db
-    .update(reminders)
-    .set({
-      ...rescaledSet(reminders, from, to),
-      expenseSplitConfig: rescaledSplitConfig(
-        reminders.expenseSplitConfig,
-        reminders.expenseAmount,
-        from,
-        to
-      ),
+async function rescaleReminders(tx: AppHandle, userId: string, from: number, to: number) {
+  const owned = eq(reminders.userId, userId);
+  const splits = await tx
+    .select({
+      id: reminders.id,
+      expenseAmount: reminders.expenseAmount,
+      expenseSplitConfig: reminders.expenseSplitConfig,
     })
-    .where(and(owned, guard))
-    .getSQL();
+    .from(reminders)
+    .where(and(owned, isNotNull(reminders.expenseSplitConfig)));
+  const rescaled =
+    rescaleMoneyTables({ reminders: splits }, from, to, { reminders }).reminders ?? [];
+  const changed = rescaled.filter(
+    (row, i) => row.expenseSplitConfig !== splits[i]?.expenseSplitConfig
+  );
+  const config = (value: unknown) =>
+    typed(sql`${sql.param(value, reminders.expenseSplitConfig)}`, reminders.expenseSplitConfig);
+  const splitConfig = changed.length
+    ? {
+        expenseSplitConfig: sql`case ${reminders.id} ${sql.join(
+          changed.map((row) => sql`when ${String(row.id)} then ${config(row.expenseSplitConfig)}`),
+          sql` `
+        )} else ${reminders.expenseSplitConfig} end`,
+      }
+    : {};
+  await tx
+    .update(reminders)
+    .set({ ...rescaledSet(reminders, from, to), ...splitConfig })
+    .where(owned);
 }
 
-function ownedMoneyRows(db: AppHandle, userId: string) {
-  const ownedVehicles = db
+function ownedMoneyRows(tx: AppHandle, userId: string) {
+  const ownedVehicles = tx
     .select({ id: vehicles.id })
     .from(vehicles)
     .where(eq(vehicles.userId, userId));
-  const ownedPolicies = db
+  const ownedPolicies = tx
     .select({ id: insurancePolicies.id })
     .from(insurancePolicies)
     .where(eq(insurancePolicies.userId, userId));
-  const ownedTerms = db
+  const ownedTerms = tx
     .select({ id: insuranceTerms.id })
     .from(insuranceTerms)
     .where(inArray(insuranceTerms.policyId, ownedPolicies));
@@ -193,48 +147,54 @@ function ownedMoneyRows(db: AppHandle, userId: string) {
   ];
   return {
     plain,
-    termVehicles: inArray(insuranceTermVehicles.termId, ownedTerms) as SQL,
-    reminders: eq(reminders.userId, userId),
+    expenses: eq(expenses.userId, userId),
+    premiumShares: inArray(insuranceTermVehicles.termId, ownedTerms) as SQL,
   };
 }
 
-export function rescaleLockTargets(db: AppHandle, userId: string): LockTarget[] {
-  const owned = ownedMoneyRows(db, userId);
+function moneyRowLocks(tx: AppHandle, userId: string): LockTarget[] {
+  const owned = ownedMoneyRows(tx, userId);
   const rows = (table: Table, where: SQL | undefined) => sql`select 1 from ${table} where ${where}`;
   return lockTargets('no key update', [
     ...owned.plain.map(([table, where]) => rows(table, where)),
-    rows(expenses, eq(expenses.userId, userId)),
+    rows(expenses, owned.expenses),
     rows(
       insuranceTermVehicles,
-      and(isNotNull(insuranceTermVehicles.premiumAmount), owned.termVehicles)
+      and(isNotNull(insuranceTermVehicles.premiumAmount), owned.premiumShares)
     ),
   ]);
 }
 
-export type StepGuard = (step: number) => SQL | undefined;
-
-export function rescaleStatements(
-  db: AppHandle,
-  userId: string,
-  from: number,
-  to: number,
-  guard: StepGuard = () => undefined
-): SQL[] {
-  const owned = ownedMoneyRows(db, userId);
-  const plain = owned.plain.map(([table, rows], step) =>
-    db
-      .update(table)
-      .set(rescaledSet(table, from, to))
-      .where(and(rows, guard(step)))
-      .getSQL()
-  );
-  const next = plain.length;
+function moneyStatements(tx: AppHandle, userId: string, from: number, to: number): SQL[] {
+  const owned = ownedMoneyRows(tx, userId);
   return [
-    ...plain,
-    rescaleExpenses(userId, from, to, guard(next)),
-    rescalePremiumShares(owned.termVehicles, from, to, guard(next + 1)),
-    rescaleReminders(db, owned.reminders, from, to, guard(next + 2)),
+    ...owned.plain.map(([table, where]) =>
+      tx
+        .update(table)
+        .set(rescaledSet(table, from, to))
+        .where(where)
+        .getSQL()
+    ),
+    rescaleExpenses(userId, from, to),
+    rescalePremiumShares(owned.premiumShares, from, to),
   ];
+}
+
+function moneyStatement(statements: readonly SQL[]): SQL {
+  const steps = statements.map(
+    (statement, step) => sql`${sql.identifier(`rescaled_${step}`)} as (${statement})`
+  );
+  return sql`with ${sql.join(steps, sql`, `)} select 1`;
+}
+
+async function rescaleMoneyColumns(tx: AppHandle, userId: string, from: number, to: number) {
+  const statements = moneyStatements(tx, userId, from, to);
+  if (!dbCapabilities().oneStatement) {
+    for (const statement of statements) await rawAll(tx, statement);
+    return;
+  }
+  await lockAll(tx, moneyRowLocks(tx, userId));
+  await rawAll(tx, moneyStatement(statements));
 }
 
 export async function rescaleOwnedMoney(
@@ -243,7 +203,6 @@ export async function rescaleOwnedMoney(
   from: number,
   to: number
 ): Promise<void> {
-  for (const statement of rescaleStatements(tx, userId, from, to)) {
-    await rawAll(tx, statement);
-  }
+  await rescaleMoneyColumns(tx, userId, from, to);
+  await rescaleReminders(tx, userId, from, to);
 }

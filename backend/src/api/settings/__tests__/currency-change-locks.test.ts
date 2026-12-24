@@ -39,6 +39,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const reservations: ReservedSQL[] = [];
     let first: AppDb;
     let second: AppDb;
+    let third: AppDb;
 
     async function open(): Promise<AppDb> {
       const client = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: 1 });
@@ -63,7 +64,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     function holdWhile(
       hold: (tx: AppHandle) => Promise<void>,
-      then: (tx: AppHandle) => Promise<void>
+      then: (tx: AppHandle) => Promise<void>,
+      holderDb: () => AppDb = () => first
     ) {
       let markHeld: () => void = () => undefined;
       let release: () => void = () => undefined;
@@ -73,7 +75,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       const released = new Promise<void>((resolve) => {
         release = resolve;
       });
-      const holder = first.transaction(async (tx) => {
+      const holder = holderDb().transaction(async (tx) => {
         await hold(tx);
         markHeld();
         await released;
@@ -111,6 +113,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       await bunSqlStart(databaseUrl(SERVER_URL ?? '', name)).migrate();
       first = await open();
       second = await open();
+      third = await open();
     }, TEST_TIMEOUT_MS);
 
     afterAll(async () => {
@@ -190,7 +193,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           }
         );
         await held;
-        const change = updatePreferencesWithCurrency(second, owner, { currencyUnit: 'JPY' }, 'USD');
+        const change = updatePreferencesWithCurrency(second, owner, { currencyUnit: 'JPY' });
         await blockedOnALock();
         release();
         await Promise.all([holder, change]);
@@ -206,7 +209,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'the locked fallback, waiting on a car whose delete prunes an absolute split, rescales the surviving allocation and leaves the car deleted',
+      'waiting on a car whose delete prunes an absolute split, it rescales the surviving allocation and leaves the car deleted',
       async () => {
         const owner = 'fallback-owner';
         await seedOwner(owner);
@@ -295,12 +298,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           }
         );
         await held;
-        const change = updatePreferencesWithCurrency(
-          second,
-          'recipient',
-          { currencyUnit: 'JPY' },
-          'USD'
-        );
+        const change = updatePreferencesWithCurrency(second, 'recipient', { currencyUnit: 'JPY' });
         await blockedOnALock();
         release();
         await Promise.all([holder, change]);
@@ -310,6 +308,61 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           .from(vehicleFinancing)
           .where(eq(vehicleFinancing.id, 'handed-loan'));
         expect(loan?.amount).toBe(10000);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a car added while the change waits on the preferences lock and then held for its delete leaves the surviving premium share rescaled as dev did',
+      async () => {
+        const owner = 'late-owner';
+        const term = `${owner}-term`;
+        await seedOwner(owner);
+        await first.insert(vehicles).values(car('a-late-kept', owner));
+        await first
+          .insert(insurancePolicies)
+          .values({ id: `${owner}-policy`, userId: owner, company: 'Co' });
+        await first.insert(insuranceTerms).values({
+          id: term,
+          policyId: `${owner}-policy`,
+          startDate: DAY,
+          endDate: new Date(Date.UTC(2025, 5, 1)),
+        });
+        await first
+          .insert(insuranceTermVehicles)
+          .values({ termId: term, vehicleId: 'a-late-kept', position: 0, premiumAmount: 149 });
+        const preferences = holdWhile(
+          async (tx) => {
+            await rawAll(
+              tx,
+              sql`select 1 from ${userPreferences} where ${userPreferences.userId} = ${owner} for key share`
+            );
+          },
+          async () => undefined
+        );
+        await preferences.held;
+        const change = updatePreferencesWithCurrency(second, owner, { currencyUnit: 'JPY' });
+        await blockedOnALock();
+        await third.insert(vehicles).values(car('z-late-added', owner));
+        await third
+          .insert(insuranceTermVehicles)
+          .values({ termId: term, vehicleId: 'z-late-added', position: 1, premiumAmount: 149 });
+        const removal = holdWhile(
+          async (tx) => {
+            await tx.delete(vehicles).where(eq(vehicles.id, 'z-late-added'));
+          },
+          async () => undefined,
+          () => third
+        );
+        await removal.held;
+        preferences.release();
+        await preferences.holder;
+        await blockedOnALock();
+        removal.release();
+        await Promise.all([removal.holder, change]);
+        expect(await price('a-late-kept')).toBe(3000);
+        expect(await price('z-late-added')).toBeUndefined();
+        expect(await shareAmounts(term)).toEqual([['a-late-kept', 1]]);
       },
       TEST_TIMEOUT_MS
     );

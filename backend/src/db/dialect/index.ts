@@ -11,16 +11,10 @@ import {
 import type { AppHandle } from '../handle';
 import { ACTIVE_DIALECT } from './active';
 import { DATABASES, type DbErrorKind, type DialectName } from './registry';
-import type { DialectSql, JsonEdits } from './sql';
+import type { DialectSql } from './sql';
 
 export type { DbErrorKind } from './registry';
-export {
-  type DialectSql,
-  type JsonArrayEntries,
-  type JsonEdits,
-  type JsonType,
-  sqlTrue,
-} from './sql';
+export { type DialectSql, sqlTrue } from './sql';
 
 const DIALECT_NAMES = Object.keys(DATABASES) as DialectName[];
 
@@ -45,12 +39,7 @@ export const {
   jsonTuple,
   jsonRecord,
   jsonEquals,
-  orderedJson,
-  jsonObjectInString,
-  jsonStringOf,
 } = active;
-
-export const jsonEdits: JsonEdits = active;
 
 export function insertionOrder(table: Table, id: Column): SQL {
   return DATABASES[ACTIVE_DIALECT].capabilities.insertionOrder === 'rowid'

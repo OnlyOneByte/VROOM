@@ -28,7 +28,7 @@ import { sendSweepCall } from '../../../test-helpers/route-bodies';
 import { DEFAULT_UNIT_PREFERENCES } from '../../../types';
 import { minorUnitScale } from '../../../utils/money';
 import { MONEY_CENTS_FIELDS } from '../../sync/money-rescale';
-import { changeCurrencyInOnePipeline, updatePreferencesWithCurrency } from '../repository';
+import { updatePreferencesWithCurrency } from '../repository';
 import { DEV_SHA, devUpdatePreferencesWithCurrency } from './reference/currency-change-dev';
 import { devSettingsRoutes } from './reference/settings-routes-dev';
 
@@ -101,7 +101,7 @@ const absolute = (amounts: unknown[]) => ({
   allocations: amounts.map((amount, i) => ({ vehicleId: `car-${'abc'[i % 3]}`, amount })),
 });
 
-const MALFORMED_SPLITS: Record<string, unknown> = {
+const ODD_SPLITS: Record<string, unknown> = {
   'r-string-amount': absolute(['500', 501]),
   'r-missing-amount': {
     method: 'absolute',
@@ -156,6 +156,21 @@ const WELL_FORMED_SPLITS: [string, number | null, unknown][] = [
     }),
   ],
   ['r-json-string-even', 5005, JSON.stringify({ method: 'even', vehicleIds: ['car-a'] })],
+  [
+    'r-json-string-repeated-amount',
+    700,
+    '{"method":"absolute","allocations":[{"vehicleId":"car-a","amount":200,"amount":700}]}',
+  ],
+  [
+    'r-json-string-escaped-id',
+    500,
+    '{"method":"absolute","allocations":[{"vehicleId":"car-\\u0061","amount":500}]}',
+  ],
+  [
+    'r-json-string-spaced',
+    700,
+    '{"method": "absolute", "allocations": [{"vehicleId": "car-a", "amount": 700}], "note": [1, 2]}',
+  ],
   ['r-json-text', 900, 'plain words'],
 ];
 
@@ -296,7 +311,7 @@ async function seedOwner(owner: string, prefix: string): Promise<void> {
     .insert(reminders)
     .values([
       ...WELL_FORMED_SPLITS.map(([name, amount, split]) => reminder(name, amount, split)),
-      ...Object.entries(MALFORMED_SPLITS).map(([name, split]) => reminder(name, 900, split)),
+      ...Object.entries(ODD_SPLITS).map(([name, split]) => reminder(name, 900, split)),
     ]);
 }
 
@@ -323,25 +338,26 @@ async function snapshot(): Promise<Record<string, Row[]>> {
   return out;
 }
 
+const storedKeyOf = (row: Row) =>
+  row.id === undefined ? `${row.term_id ?? row.user_id}/${row.vehicle_id ?? ''}` : String(row.id);
+
+async function storedRows(): Promise<Record<string, Row[]>> {
+  const out: Record<string, Row[]> = {};
+  for (const table of Object.values(TABLES)) {
+    const name = getTableName(table);
+    const rows = ON_POSTGRES
+      ? (
+          await (ctx as TestApp).sql.all<{ stored: string }>(
+            `select row_to_json(t)::text as stored from "${name}" t`
+          )
+        ).map((row) => ({ stored: row.stored, ...JSON.parse(row.stored) }))
+      : await (ctx as TestApp).sql.all<Row>(`select * from "${name}"`);
+    out[name] = rows.sort((a, b) => storedKeyOf(a).localeCompare(storedKeyOf(b)));
+  }
+  return out;
+}
+
 const json = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
-const isMalformed = (row: Row) =>
-  Object.keys(MALFORMED_SPLITS).includes(String(row.id).replace(/^other-/, ''));
-
-function apartFromMalformedSplits(tables: Record<string, Row[]>): Record<string, Row[]> {
-  return {
-    ...tables,
-    reminders: (tables.reminders ?? []).map((row) =>
-      isMalformed(row) ? { ...row, expenseSplitConfig: 'left as stored' } : row
-    ),
-  };
-}
-
-async function malformedSplits(): Promise<Record<string, unknown>> {
-  const rows = (await snapshot()).reminders ?? [];
-  return Object.fromEntries(
-    rows.filter(isMalformed).map((row) => [row.id, json(row.expenseSplitConfig)])
-  );
-}
 
 const warmApp = () => (ctx as TestApp).app;
 const warmCookie = () => (ctx as TestApp).cookie;
@@ -367,7 +383,7 @@ async function runSteps(send: (body: Record<string, unknown>) => Promise<unknown
     setSystemTime(new Date(FROZEN_AT + (i + 1) * STEP_MS));
     await sendSweepCall(warmApp(), warmCookie(), 'GET', '/api/v1/auth/me', {});
     const response = await send(body);
-    results.push({ body, response, tables: apartFromMalformedSplits(await snapshot()) });
+    results.push({ body, response, tables: await storedRows() });
   }
   return results;
 }
@@ -386,28 +402,69 @@ async function devRun() {
 const updatedTables = (statement: string) =>
   RESCALED_TABLES.filter((name) => statement.includes(`update "${name}"`));
 
+const MONEY_TABLES = RESCALED_TABLES.filter((name) => name !== getTableName(reminders));
+
+const statementAt = (trace: QueryTrace, matches: (text: string) => boolean) =>
+  trace.sql.findIndex(matches);
+
+function expectLockOrder(trace: QueryTrace): void {
+  const currencyLock = statementAt(
+    trace,
+    (text) => text.includes('from "user_preferences"') && text.endsWith(' for update')
+  );
+  const rowLocks = statementAt(trace, (text) => text.includes(' for no key update'));
+  const write = statementAt(
+    trace,
+    (text) => text.startsWith('with') && text.includes('update "vehicles"')
+  );
+  expect(currencyLock).toBeGreaterThanOrEqual(0);
+  expect(rowLocks).toBeGreaterThan(currencyLock);
+  expect(write).toBeGreaterThan(rowLocks);
+  const lockText = trace.sql[rowLocks] ?? '';
+  const lockedTables = MONEY_TABLES.map((name, i) =>
+    lockText.indexOf(`"locked_${i}" as (select 1 from "${name}"`)
+  );
+  expect(lockedTables.every((at) => at >= 0)).toBe(true);
+  expect(lockedTables).toEqual([...lockedTables].sort((a, b) => a - b));
+}
+
 function expectWriteShape(trace: QueryTrace): void {
   const writes = trace.sql.map(updatedTables).filter((tables) => tables.length > 0);
-  expect(writes).toEqual(ON_POSTGRES ? [RESCALED_TABLES] : RESCALED_TABLES.map((name) => [name]));
-  const order = RESCALED_TABLES.map((name) =>
-    (trace.sql.find((text) => text.includes(`update "${name}"`)) ?? '').indexOf(`update "${name}"`)
+  expect(writes).toEqual(
+    ON_POSTGRES ? [MONEY_TABLES, ['reminders']] : RESCALED_TABLES.map((name) => [name])
   );
-  expect(order).toEqual([...order].sort((a, b) => a - b));
-  const touchingReminders = trace.sql.filter((text) => text.includes('"reminders"'));
-  expect(touchingReminders.every((text) => text.includes('update "reminders"'))).toBe(true);
+  const order = RESCALED_TABLES.map((name) => {
+    const statement = trace.sql.findIndex((text) => text.includes(`update "${name}"`));
+    return [statement, (trace.sql[statement] ?? '').indexOf(`update "${name}"`)];
+  });
+  const sorted = [...order].sort(([a = 0, x = 0], [b = 0, y = 0]) => a - b || x - y);
+  expect(order).toEqual(sorted);
+  if (ON_POSTGRES) expectLockOrder(trace);
 }
 
 function expectedRoundTrips(rescales: boolean, accepted: boolean): number {
   if (!accepted) return 1;
-  if (ON_POSTGRES) return 3;
-  return rescales ? 15 : 6;
+  if (!rescales) return 6;
+  return ON_POSTGRES ? 10 : 16;
+}
+
+const isOthers = (row: Row) =>
+  Object.values(row).some(
+    (value) => typeof value === 'string' && (value === OTHER || value.startsWith('other-'))
+  );
+
+async function othersRows(): Promise<Record<string, Row[]>> {
+  const tables = await storedRows();
+  return Object.fromEntries(
+    Object.entries(tables).map(([name, rows]) => [name, rows.filter(isOthers)])
+  );
 }
 
 async function routeRun() {
   const app = await seedBoth();
   ctx = app;
-  const seeded = await malformedSplits();
-  expect(Object.keys(seeded)).toHaveLength(2 * Object.keys(MALFORMED_SPLITS).length);
+  const othersBefore = await othersRows();
+  expect(Object.values(othersBefore).every((rows) => rows.length > 0)).toBe(true);
   let current = 'USD';
   const results = await runSteps(async (body) => {
     let response: unknown;
@@ -424,13 +481,13 @@ async function routeRun() {
     if (rescales) expectWriteShape(trace);
     return response;
   });
-  expect(await malformedSplits()).toEqual(seeded);
+  expect(await othersRows()).toEqual(othersBefore);
   return results;
 }
 
 describe(`a currency change answers and stores exactly what dev ${DEV_SHA.slice(0, 7)} did`, () => {
   test(
-    'every HTTP response and every money table, for both accounts, after each step',
+    'every HTTP response and every stored row of both accounts, as the database holds it, after each step',
     async () => {
       const dev = await devRun();
       const now = await routeRun();
@@ -441,13 +498,15 @@ describe(`a currency change answers and stores exactly what dev ${DEV_SHA.slice(
 });
 
 const OFF_TOTAL = /(^|-)r-off-total$/;
+const isOddSplit = (row: Row) =>
+  Object.keys(ODD_SPLITS).includes(String(row.id).replace(/^other-/, ''));
 
 function moneyOf(tables: Record<string, Row[]>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, rows] of Object.entries(tables)) {
     if (key === 'userPreferences') continue;
     const money = rows
-      .filter((row) => !OFF_TOTAL.test(String(row.id)))
+      .filter((row) => !OFF_TOTAL.test(String(row.id)) && !isOddSplit(row))
       .map((row) =>
         Object.fromEntries(
           Object.entries(row).filter(
@@ -468,7 +527,7 @@ function moneyOf(tables: Record<string, Row[]>): Record<string, unknown> {
 
 describe('a JPY to USD and back round trip', () => {
   test(
-    'leaves every money value, split allocation and total of both accounts as it was, apart from a split that does not add up to its amount',
+    'leaves every money value, split allocation and total of both accounts as it was, apart from a split that does not add up to its amount or has an allocation without a number',
     async () => {
       const app = await seedBoth();
       ctx = app;
@@ -492,8 +551,8 @@ describe('a JPY to USD and back round trip', () => {
 });
 
 const BULK_ROWS = 400;
-const PIPELINE_BINDS = 16;
-const LOCK_BINDS = 9;
+const MONEY_STATEMENT_BINDS = 10;
+const ROW_LOCK_BINDS = 8;
 
 async function addBulkRows(): Promise<void> {
   await db()
@@ -529,9 +588,12 @@ async function addBulkRows(): Promise<void> {
 const highestBind = (text: string) =>
   Math.max(0, ...[...text.matchAll(/\$(\d+)/g)].map((match) => Number(match[1])));
 
-describe.if(ON_POSTGRES)('the one-pipeline change on Postgres', () => {
+const isMoneyStatement = (text: string) =>
+  text.startsWith('with') && text.includes('update "expenses"');
+
+describe.if(ON_POSTGRES)('the one-statement money rescale on Postgres', () => {
   test(
-    'sends the same statements with the same fixed number of binds whatever the account holds',
+    'sends the same row locks and money statement with the same fixed number of binds whatever the account holds',
     async () => {
       const traced = async (bulk: boolean) => {
         const app = await seedBoth();
@@ -544,39 +606,23 @@ describe.if(ON_POSTGRES)('the one-pipeline change on Postgres', () => {
         expect(trace.status).toBe(200);
         app.close();
         ctx = undefined;
-        return trace.sql;
+        return trace.sql.filter((text) => !text.includes('update "reminders"'));
       };
       const small = await traced(false);
       const large = await traced(true);
       expect(large).toEqual(small);
-      const write = small.find((text) => text.includes('update "expenses"')) ?? '';
-      expect(highestBind(write)).toBe(PIPELINE_BINDS);
-      const lock = small.find((text) => text.includes('for no key update')) ?? '';
-      expect(highestBind(lock)).toBe(LOCK_BINDS);
+      const write = small.find(isMoneyStatement) ?? '';
+      expect(highestBind(write)).toBe(MONEY_STATEMENT_BINDS);
+      const lock = small.find((text) => text.includes(' for no key update')) ?? '';
+      expect(highestBind(lock)).toBe(ROW_LOCK_BINDS);
     },
     SETUP_TIMEOUT_MS * 2
   );
+});
 
+describe('a change from a stored currency other than the one the settings read showed', () => {
   test(
-    'writes nothing when the currency it was given is no longer the stored one',
-    async () => {
-      const app = await seedBoth();
-      ctx = app;
-      await app.sql.run("UPDATE user_preferences SET currency_unit = 'JPY' WHERE user_id = ?", [
-        OWNER,
-      ]);
-      const before = await snapshot();
-      const changed = await changeCurrencyInOnePipeline(db(), OWNER, 'USD', {
-        currencyUnit: 'BHD',
-      });
-      expect(changed).toBeNull();
-      expect(await snapshot()).toEqual(before);
-    },
-    SETUP_TIMEOUT_MS
-  );
-
-  test(
-    'with a stale currency it falls back to the locked change and rescales from the stored one',
+    'rescales from the stored currency and stores exactly what dev did',
     async () => {
       const seed = async () => {
         const app = await seedBoth();
@@ -590,14 +636,12 @@ describe.if(ON_POSTGRES)('the one-pipeline change on Postgres', () => {
       const want = json(
         await devUpdatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'BHD' })
       );
-      const wantTables = apartFromMalformedSplits(await snapshot());
+      const wantTables = await storedRows();
       ctx?.close();
       await seed();
-      const got = json(
-        await updatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'BHD' }, 'USD')
-      );
+      const got = json(await updatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'BHD' }));
       expect(got).toEqual(want);
-      expect(apartFromMalformedSplits(await snapshot())).toEqual(wantTables);
+      expect(await storedRows()).toEqual(wantTables);
     },
     SETUP_TIMEOUT_MS * 2
   );
