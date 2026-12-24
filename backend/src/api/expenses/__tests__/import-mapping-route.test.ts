@@ -410,6 +410,38 @@ describe('POST /import — the date order and units picked for a preset file', (
     expect(body.data.reimportWarning).toBeUndefined();
   });
 
+  test('a dry-run that picks the Fuelly gallon for a file labelled in imperial gallons warns it may re-import', async () => {
+    await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
+    const csv = ['Date,Odometer (mi),Fill Amount (gal imp),Price', '03/25/2026,1000,10,40.00'].join(
+      '\n'
+    );
+    expect(await detectDefaults(csv)).toEqual({
+      dateFormat: 'mdy',
+      distanceUnit: 'miles',
+      volumeUnit: 'gallons_uk',
+      unresolved: ['volumeUnit'],
+    });
+    const res = await ctx.authed('POST', '/api/v1/expenses/import', {
+      csv,
+      mapping: {
+        source: 'fuelly',
+        columns: {},
+        targetVehicle: 'Daily Driver',
+        dateFormat: 'mdy',
+        distanceUnit: 'miles',
+        volumeUnit: 'gallons_us',
+      },
+      dryRun: true,
+    });
+    const body = await json<ImportResponse>(res);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.data).toMatchObject({ dryRun: true, imported: 0, readyCount: 1 });
+    expect(body.data.reimportWarning).toBe(
+      'Rows imported from this file before may have been read with another volume unit or without its odometer and volume columns, so they may be imported again.'
+    );
+    expect(await listExpenses()).toEqual([]);
+  });
+
   test('an API request that picks no order keeps the Fuelly month-first order', async () => {
     await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
     const res = await importFuelly({});
