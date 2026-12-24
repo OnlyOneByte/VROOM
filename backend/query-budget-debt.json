@@ -16,6 +16,10 @@
       "issue": "#3317",
       "postgres": 8
     },
+    "GET /api/v1/reminders/:id/expenses": {
+      "issue": "#3443",
+      "postgres": 8
+    },
     "GET /api/v1/calendar/feed/:file": {
       "issue": "#3389",
       "postgres": 11
@@ -60,6 +64,10 @@
       "issue": "#3317",
       "postgres": 28
     },
+    "POST /api/v1/calendar/feed": {
+      "issue": "#0",
+      "postgres": 5
+    },
     "POST /api/v1/reminders/:id/mark-serviced": {
       "issue": "#3318",
       "postgres": 9
@@ -79,6 +87,10 @@
     "PUT /api/v1/odometer/:id": {
       "issue": "#3319",
       "postgres": 9
+    },
+    "PUT /api/v1/calendar/feed": {
+      "issue": "#0",
+      "postgres": 5
     },
     "PUT /api/v1/reminders/:id": {
       "issue": "#3318",
@@ -170,14 +182,11 @@
     "GET /api/v1/analytics/vehicle-tco",
     "GET /api/v1/analytics/vehicle-expenses",
     "GET /api/v1/community/compare",
-    "GET /api/v1/reminders/recurring-cost",
-    "GET /api/v1/reminders/:id/expenses",
     "GET /api/v1/roles",
     "GET /api/v1/roles/:id/permissions",
     "GET /api/v1/overrides",
     "GET /api/v1/admin/invites",
     "GET /api/v1/admin/pending-accounts",
-    "GET /api/v1/push/vapid-public-key",
     "POST /api/v1/auth/logout",
     "POST /api/v1/auth/refresh",
     "POST /api/v1/vehicles/:vehicleId/photos",
@@ -207,19 +216,15 @@
     "POST /api/v1/admin/users/:id/disable",
     "POST /api/v1/admin/users/:id/enable",
     "POST /api/v1/admin/users/:id/sessions/end",
-    "POST /api/v1/push/subscribe",
-    "POST /api/v1/calendar/feed",
     "PUT /api/v1/vehicles/:id",
     "PUT /api/v1/vehicles/:vehicleId/drivers/rules",
     "PUT /api/v1/providers/:id",
     "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
-    "PUT /api/v1/reminders/notifications/:id/read",
     "PUT /api/v1/shares/:id",
     "PUT /api/v1/shares/:id/financials",
     "PUT /api/v1/roles/:id/permissions",
     "PUT /api/v1/overrides",
     "PUT /api/v1/admin/signup",
-    "PUT /api/v1/calendar/feed",
     "PATCH /api/v1/auth/me",
     "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId",
     "PATCH /api/v1/roles/:id",
@@ -232,8 +237,6 @@
     "DELETE /api/v1/providers/:id",
     "DELETE /api/v1/shares/:id",
     "DELETE /api/v1/roles/:id",
-    "DELETE /api/v1/push/subscribe",
-    "DELETE /api/v1/calendar/feed",
     "DELETE /api/v1/role-assignments",
     "DELETE /api/v1/overrides"
   ]
