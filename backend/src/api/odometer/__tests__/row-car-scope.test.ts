@@ -4,10 +4,12 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
+import { traceRequest } from '../../../test-helpers/query-trace';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { oneStatementTrip } from '../../trips/service';
 
@@ -145,6 +147,50 @@ describe('a write authorized on one car never changes a row that moved to anothe
         });
       });
     }
+  }
+});
+
+const CHILD_ROW_LOCKS = [
+  { write: 'PUT /odometer/:id', table: 'odometer_entries' },
+  { write: 'PUT /trips/:id', table: 'trips' },
+];
+
+function scopedRowLock(table: string): RegExp {
+  const p = ON_POSTGRES ? (n: number) => `\\$${n}` : () => '\\?';
+  const lock = ON_POSTGRES ? ' for update' : '';
+  return new RegExp(
+    `^select .* from "${table}" where \\("${table}"\\."id" = ${p(1)} and "${table}"\\."vehicle_id" = ${p(2)} and "${table}"\\."user_id" = ${p(3)}\\)${lock}$`
+  );
+}
+
+describe('a PUT fallback locks a child row only where it sits on the car it locked and authorized', () => {
+  for (const { write: name, table } of CHILD_ROW_LOCKS) {
+    test(`${name} takes its row lock with the car and owner in the locking select`, async () => {
+      const write = writes.find((candidate) => candidate.name === name);
+      if (!write) throw new Error(`no write ${name}`);
+      const active = [
+        ...write.fallback(),
+        movedToThePrivateCarAfterTheRead(write.loader(), write.table),
+      ];
+      let trace: Awaited<ReturnType<typeof traceRequest>>;
+      try {
+        trace = await traceRequest(write.send, false);
+      } finally {
+        for (const spy of active) spy.mockRestore();
+      }
+
+      expect(trace.status, trace.sql.join('\n')).toBe(409);
+      const begin = trace.sql.findIndex((text) => /^begin\b/i.test(text));
+      const rowReads = trace.sql
+        .slice(begin + 1)
+        .filter((text) => text.startsWith('select') && text.includes(`from "${table}"`));
+      expect(rowReads[0], trace.sql.join('\n')).toMatch(scopedRowLock(table));
+      expect(rowReads.slice(1).some((text) => text.includes(' for '))).toBe(false);
+      expect(await rowState(write.table, write.id())).toEqual({
+        vehicle_id: privateCar,
+        note: null,
+      });
+    });
   }
 });
 

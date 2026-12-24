@@ -106,7 +106,7 @@ async function removeEntryPhotos(
   );
   const changed = candidates.filter((id) => !deleted.has(id));
   if (failed.length === 0 && changed.length === 0) return;
-  await repos().odometer.dropCleanedRefs([...cleaned], ownerId);
+  await repos().odometer.dropCleanedRefs([...cleaned], ownerId, vehicleId);
   const added = await refsAddedSince(removed, changed, ownerId, cleaned);
   throw new PhotosLeftInStorage({
     entryIds: removed.entryIds,
@@ -602,14 +602,22 @@ function resyncs(existing: Trip, data: UpdateTripInput): boolean {
 }
 
 async function lockedTrip(tx: AppHandle, seen: Trip, ownerId: string): Promise<Trip> {
+  const onSeenCar = and(
+    eq(trips.id, seen.id),
+    eq(trips.vehicleId, seen.vehicleId),
+    eq(trips.userId, ownerId)
+  );
   const [row] = await rawAll<Record<string, unknown>>(
     tx,
-    sql`select ${aliasedColumns(trips, 't')} from ${trips} where ${eq(trips.id, seen.id)}${rowLock('update')}`
+    sql`select ${aliasedColumns(trips, 't')} from ${trips} where ${onSeenCar}${rowLock('update')}`
   );
-  const trip = row && decodeAliased<Trip>(trips, row, 't');
-  if (!trip || trip.userId !== ownerId) throw new NotFoundError('Trip');
-  if (trip.vehicleId !== seen.vehicleId) throw carChangedHands();
-  return trip;
+  if (row) return decodeAliased<Trip>(trips, row, 't');
+  const [elsewhere] = await rawAll<{ id: string }>(
+    tx,
+    sql`select ${trips.id} as id from ${trips} where ${and(eq(trips.id, seen.id), eq(trips.userId, ownerId))}`
+  );
+  if (!elsewhere) throw new NotFoundError('Trip');
+  throw carChangedHands();
 }
 
 interface ResyncArgs {

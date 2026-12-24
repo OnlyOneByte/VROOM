@@ -3,9 +3,11 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { traceRequest } from '../../../test-helpers/query-trace';
 import { logger } from '../../../utils/logger';
 import { referenceApp } from '../../odometer/__tests__/reference/app';
 import * as photoService from '../../photos/photo-service';
@@ -356,6 +358,11 @@ function failsOnAMissingFile(storage: FakeStorageProvider) {
   });
 }
 
+const PHOTO_REF_WRITE = /^(delete from|update|insert into) "photo_refs"/;
+const GATED_REF_DELETE = ON_POSTGRES
+  ? /^delete from "photo_refs" where \(exists \(select 1 from "vehicles" where \("vehicles"\."id" = \$1 and "vehicles"\."user_id" = \$2\) for no key update\) and /
+  : /^delete from "photo_refs" where \(exists \(select 1 from "vehicles" where \("vehicles"\."id" = \? and "vehicles"\."user_id" = \?\)\) and /;
+
 describe('a trip delete where one provider removes the file and another keeps refusing', () => {
   test('orphan cleanup later removes the photo once the refusing provider recovers', async () => {
     const tripId = await tripWithOdometerPhoto();
@@ -364,9 +371,15 @@ describe('a trip delete where one provider removes the file and another keeps re
     const drive = failsOnAMissingFile(stored.storage);
     const refusing = spyOn(backup, 'delete').mockRejectedValue(new Error('backup unavailable'));
     try {
-      const res = await ctx.authed('DELETE', `/api/v1/trips/${tripId}?keepOdometer=false`);
-      expect(res.status, await res.text()).toBe(200);
+      const trace = await traceRequest(
+        () => ctx.authed('DELETE', `/api/v1/trips/${tripId}?keepOdometer=false`),
+        false
+      );
+      expect(trace.status, trace.sql.join('\n')).toBe(200);
       expect(refusing).toHaveBeenCalledTimes(3);
+      const refWrites = trace.sql.filter((text) => PHOTO_REF_WRITE.test(text));
+      expect(refWrites.length, trace.sql.join('\n')).toBeGreaterThan(0);
+      for (const write of refWrites) expect(write).toMatch(GATED_REF_DELETE);
     } finally {
       refusing.mockRestore();
     }

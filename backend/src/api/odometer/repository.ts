@@ -306,12 +306,19 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     const { initialMileage } = await lockOwnedCar(tx, seen.vehicleId, ownerId);
     const [row] = await rawAll<Record<string, unknown>>(
       tx,
-      sql`select ${aliasedColumns(odometerEntries, 'o')} from ${odometerEntries} where ${eq(odometerEntries.id, seen.id)}${rowLock('update')}`
+      sql`select ${aliasedColumns(odometerEntries, 'o')} from ${odometerEntries} where ${this.seenRow(seen, ownerId)}${rowLock('update')}`
     );
-    if (!row) throw new NotFoundError('Odometer entry');
-    const entry = decodeAliased<OdometerEntry>(odometerEntries, row, 'o');
-    if (entry.userId !== ownerId || entry.vehicleId !== seen.vehicleId) throw carChangedHands();
-    return { entry, initialMileage };
+    if (!row) return this.throwMovedOrGone(tx, seen);
+    return { entry: decodeAliased<OdometerEntry>(odometerEntries, row, 'o'), initialMileage };
+  }
+
+  private async throwMovedOrGone(tx: AppHandle, seen: OdometerEntry): Promise<never> {
+    const [elsewhere] = await rawAll<{ id: string }>(
+      tx,
+      sql`select ${odometerEntries.id} as id from ${odometerEntries} where ${eq(odometerEntries.id, seen.id)}`
+    );
+    if (!elsewhere) throw new NotFoundError('Odometer entry');
+    throw carChangedHands();
   }
 
   private ownedAsSeen(seen: OdometerEntry, ownerId: string): SQL | undefined {
@@ -390,12 +397,13 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     );
   }
 
-  async dropCleanedRefs(refIds: string[], ownerId: string): Promise<void> {
+  async dropCleanedRefs(refIds: string[], ownerId: string, vehicleId: string): Promise<void> {
     if (refIds.length === 0) return;
     await this.db
       .delete(photoRefs)
       .where(
         and(
+          ownedCarLocked(vehicleId, ownerId),
           inArray(photoRefs.id, refIds),
           sql`${photoRefs.photoId} in (select ${photos.id} from ${photos} where ${and(eq(photos.entityType, ODOMETER_PHOTO_ENTITY), eq(photos.userId, ownerId))})`
         )
