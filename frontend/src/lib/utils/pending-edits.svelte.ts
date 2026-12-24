@@ -74,6 +74,7 @@ let nextSeq = 0;
 let owner: string | undefined;
 let epoch = 0;
 let guardingLeave = false;
+let putsOnTheWire = 0;
 
 function confirmLeave(event: BeforeUnloadEvent): void {
 	event.preventDefault();
@@ -81,11 +82,24 @@ function confirmLeave(event: BeforeUnloadEvent): void {
 }
 
 function guardLeaveWhileSaving(): void {
-	const saving = inFlight.size > 0;
+	if (typeof window === 'undefined') return;
+	const saving = inFlight.size > 0 || putsOnTheWire > 0;
 	if (saving === guardingLeave) return;
 	guardingLeave = saving;
 	if (saving) window.addEventListener('beforeunload', confirmLeave);
 	else window.removeEventListener('beforeunload', confirmLeave);
+}
+
+function settledPut(): void {
+	putsOnTheWire--;
+	guardLeaveWhileSaving();
+}
+
+function guardedUntilSettled<T>(request: Promise<T>): Promise<T> {
+	putsOnTheWire++;
+	guardLeaveWhileSaving();
+	void Promise.resolve(request).then(settledPut, settledPut);
+	return request;
 }
 
 function account(): number {
@@ -220,11 +234,13 @@ async function put(id: string, seq: number, sent: SentEdit): Promise<void> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(new RequestTimeoutError()), EDIT_TIMEOUT_MS);
 	try {
-		const saved: Expense | undefined = await expenseApi.updateExpense(id, payload, {
-			expectedUpdatedAt,
-			signal: controller.signal,
-			...(clearedFields?.size && { clearedFields })
-		});
+		const saved: Expense | undefined = await guardedUntilSettled(
+			expenseApi.updateExpense(id, payload, {
+				expectedUpdatedAt,
+				signal: controller.signal,
+				...(clearedFields?.size && { clearedFields })
+			})
+		);
 		if (account() !== at) return;
 		landed(id, seq, saved);
 	} catch (error) {
