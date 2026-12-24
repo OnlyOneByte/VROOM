@@ -175,6 +175,10 @@
     "DELETE /api/v1/photos/orphans": {
       "issue": "#3442",
       "postgres": 6
+    },
+    "GET /api/v1/analytics/vehicle-health": {
+      "issue": "#0",
+      "postgres": 4
     }
   },
   "unbudgeted": [

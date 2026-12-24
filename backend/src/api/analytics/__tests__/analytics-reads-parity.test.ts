@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, setSystemTime, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
 import {
   expenses,
@@ -21,7 +22,7 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { shareCar } from '../../../test-helpers/members';
 import { ChargeUnit, DistanceUnit, VolumeUnit } from '../../../types';
-import { answerOf, onDev, pinnedZone } from './analytics-dev-reference';
+import { answerOf, dataOf, onDev, pinnedZone } from './analytics-dev-reference';
 import { REFERENCE_COMMIT } from './reference/repos';
 
 const NOW = new Date('2030-06-15T12:00:00Z');
@@ -40,8 +41,14 @@ let ctx: TestApp;
 let viewer: Invitee;
 let euro: Invitee;
 let yen: Invitee;
+let usdGuest: Invitee;
+let jpyGuest: Invitee;
+let renamer: Invitee;
+let renameGuest: Invitee;
 let owner: RequestFn;
 let ownerCookie: string;
+
+const NAME_CACHE_EXPIRED = new Date(NOW.getTime() + 6_000);
 
 let carsMade = 0;
 
@@ -188,22 +195,58 @@ beforeAll(async () => {
   await financing('fin-co', 'par-co');
   await shareCar(ctx, 'par-co', viewer, 'co_owner');
   await shareCar(ctx, 'par-gas', viewer, 'viewer');
+  await shareFrom(euro.id, 'par-eur', viewer, 'viewer');
+  usdGuest = await createInvitee(ctx, 'parity-usd-guest');
+  jpyGuest = await createInvitee(ctx, 'parity-jpy-guest');
+  await appContext()
+    .asyncDb.insert(userPreferences)
+    .values({ userId: jpyGuest.id, currencyUnit: 'JPY' });
+  await shareFrom(yen.id, 'par-yen', usdGuest, 'co_owner');
+  await shareFrom(yen.id, 'par-yen-sold', usdGuest, 'viewer');
+  await shareCar(ctx, 'par-gas', jpyGuest, 'co_owner');
+  await shareCar(ctx, 'par-co', jpyGuest, 'viewer');
+  await seedRenameFixture();
+}, SETUP_TIMEOUT_MS);
+
+async function shareFrom(
+  ownerId: string,
+  vehicleId: string,
+  member: Invitee,
+  level: 'viewer' | 'co_owner'
+) {
   await ctx.sql.run(
-    "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, 'viewer', 'accepted', ?)",
-    ['share-par-eur', 'par-eur', euro.id, viewer.id, viewer.email]
+    "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, ?, 'accepted', ?)",
+    [`share-${vehicleId}-${member.id}`, vehicleId, ownerId, member.id, level, member.email]
   );
   await ctx.sql.run(
     'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, ?, ?)',
-    ['ra-par-eur', viewer.id, shareRoleId('viewer'), 'par-eur', euro.id]
+    [`ra-${vehicleId}-${member.id}`, member.id, shareRoleId(level), vehicleId, ownerId]
   );
-}, SETUP_TIMEOUT_MS);
+}
+
+async function seedRenameFixture() {
+  renamer = await createInvitee(ctx, 'parity-renamer');
+  renameGuest = await createInvitee(ctx, 'parity-rename-guest');
+  await car('par-rn-own', renamer.id, { purchasePrice: 1_900_000 });
+  await car('par-rn-co', renamer.id);
+  await fillups('par-rn-own', renamer.id, 'Regular', 290);
+  await fillups('par-rn-co', renamer.id, 'Premium', 260);
+  await others('par-rn-own', renamer.id, 7);
+  await others('par-rn-co', renamer.id, 8);
+  await policy('pol-rn', renamer.id, ['par-rn-own', 'par-rn-co']);
+  await financing('fin-rn', 'par-rn-own');
+  await shareFrom(renamer.id, 'par-rn-co', renameGuest, 'co_owner');
+  await shareFrom(renamer.id, 'par-rn-own', renameGuest, 'viewer');
+}
 
 afterAll(() => {
   setSystemTime();
   ctx.close();
 });
 
-const ROUTES: [string, 'owner' | 'viewer' | 'yen', string][] = [
+type Who = 'owner' | 'viewer' | 'yen' | 'usdGuest' | 'jpyGuest' | 'renamer' | 'renameGuest';
+
+const ROUTES: [string, Who, string][] = [
   ['summary', 'owner', `/summary?${RANGE}`],
   ['summary picked', 'owner', `/summary?${RANGE}&vehicleIds=par-gas,par-ev`],
   ['summary viewer', 'viewer', `/summary?${RANGE}&timeZone=America/New_York`],
@@ -279,15 +322,50 @@ const ROUTES: [string, 'owner' | 'viewer' | 'yen', string][] = [
   ['vehicle expenses sold', 'yen', `/vehicle-expenses?vehicleId=par-yen-sold&${RANGE}`],
   ['items yen', 'yen', `/query/items?includeArchived=1&${QUERY}`],
   ['items yen current', 'yen', `/query/items?${QUERY}`],
+  ['tco yen car, usd co-owner', 'usdGuest', '/vehicle-tco?vehicleId=par-yen'],
+  ['tco yen car year, usd co-owner', 'usdGuest', '/vehicle-tco?vehicleId=par-yen&year=2030'],
+  ['tco sold yen car, usd viewer', 'usdGuest', '/vehicle-tco?vehicleId=par-yen-sold'],
+  [
+    'vehicle expenses yen car, usd co-owner',
+    'usdGuest',
+    `/vehicle-expenses?vehicleId=par-yen&${RANGE}`,
+  ],
+  [
+    'vehicle expenses sold yen car, usd viewer',
+    'usdGuest',
+    `/vehicle-expenses?vehicleId=par-yen-sold&${RANGE}&timeZone=Asia/Tokyo`,
+  ],
+  ['health yen car, usd co-owner', 'usdGuest', '/vehicle-health?vehicleId=par-yen'],
+  ['quick stats usd guest', 'usdGuest', `/quick-stats?${RANGE}`],
+  [
+    'items usd guest',
+    'usdGuest',
+    `/query/items?groupBy=vehicle&include=all&includeArchived=1&${QUERY}`,
+  ],
+  ['tco usd car, yen co-owner', 'jpyGuest', '/vehicle-tco?vehicleId=par-gas'],
+  ['tco usd car year, yen viewer', 'jpyGuest', '/vehicle-tco?vehicleId=par-co&year=2029'],
+  [
+    'vehicle expenses usd car, yen co-owner',
+    'jpyGuest',
+    `/vehicle-expenses?vehicleId=par-gas&${RANGE}`,
+  ],
+  [
+    'vehicle expenses usd car, yen viewer',
+    'jpyGuest',
+    `/vehicle-expenses?vehicleId=par-co&${RANGE}`,
+  ],
+  ['quick stats yen guest', 'jpyGuest', `/quick-stats?${RANGE}`],
 ];
 
-type Who = 'owner' | 'viewer' | 'yen';
+const caller = (who: Who): { request: RequestFn; cookie: string } => {
+  if (who === 'owner') return { request: owner, cookie: ownerCookie };
+  const invitees = { viewer, yen, usdGuest, jpyGuest, renamer, renameGuest };
+  return invitees[who];
+};
 
-const requester = (who: Who): RequestFn =>
-  who === 'owner' ? owner : who === 'viewer' ? viewer.request : yen.request;
+const requester = (who: Who): RequestFn => caller(who).request;
 
-const devRequester = (who: Who): RequestFn =>
-  onDev(who === 'owner' ? ownerCookie : who === 'viewer' ? viewer.cookie : yen.cookie);
+const devRequester = (who: Who): RequestFn => onDev(ctx.app, caller(who).cookie);
 
 function normalized(body: unknown): unknown {
   const text = JSON.stringify(body)
@@ -323,16 +401,18 @@ function withCarListsSorted(value: unknown): unknown {
 const comparable = (value: unknown) => (ON_POSTGRES ? withCarListsSorted(value) : value);
 
 test('analytics reads answer exactly as before the round-trip work', async () => {
-  const actual: Record<string, unknown> = {};
-  const captured = ROUTES.filter(([label]) => label in GOLDEN);
-  expect(captured.length).toBe(Object.keys(GOLDEN).length);
-  for (const [label, who, path] of captured) {
-    const res = await requester(who)('GET', `/api/v1/analytics${path}`);
-    actual[label] = { status: res.status, body: normalized(await res.json()) };
-  }
-  for (const [label] of captured) {
-    expect(comparable(actual[label]), label).toEqual(comparable(GOLDEN[label]));
-  }
+  await pinnedZone('UTC', async () => {
+    const actual: Record<string, unknown> = {};
+    const captured = ROUTES.filter(([label]) => label in GOLDEN);
+    expect(captured.length).toBe(Object.keys(GOLDEN).length);
+    for (const [label, who, path] of captured) {
+      const res = await requester(who)('GET', `/api/v1/analytics${path}`);
+      actual[label] = { status: res.status, body: normalized(await res.json()) };
+    }
+    for (const [label] of captured) {
+      expect(comparable(actual[label]), label).toEqual(comparable(GOLDEN[label]));
+    }
+  });
 });
 
 async function liveAndDev(who: Who, path: string) {
@@ -347,36 +427,74 @@ test(`every analytics read answers exactly as dev at ${REFERENCE_COMMIT.slice(0,
     for (const [label, who, path] of ROUTES) {
       const { live, dev } = await liveAndDev(who, path);
       expect(dev.status, label).toBe(200);
+      expect(dev.headers, label).toContainEqual(['cache-control', 'private, no-store']);
       expect({ label, ...live }).toEqual({ label, ...dev });
     }
   });
 });
 
+const YEN_CAR_FUEL_MINOR = Array.from({ length: 30 }, (_, i) => 3000 + i * 37).reduce(
+  (sum, amount) => sum + amount,
+  0
+);
+
+test("a USD co-owner reads a yen car's spend in the yen owner's units, as dev does", async () => {
+  const { live, dev } = await liveAndDev('usdGuest', '/vehicle-tco?vehicleId=par-yen');
+  expect(dataOf<{ fuelCost: number }>(dev).fuelCost).toBe(YEN_CAR_FUEL_MINOR);
+  expect(live).toEqual(dev);
+});
+
 const NAMED: [string, Who, string][] = [
-  ['health', 'owner', '/vehicle-health?vehicleId=par-gas'],
-  ['health shared car', 'viewer', '/vehicle-health?vehicleId=par-co'],
-  ['tco', 'owner', '/vehicle-tco?vehicleId=par-gas'],
-  ['tco year', 'owner', '/vehicle-tco?vehicleId=par-co&year=2030'],
-  ['tco viewer', 'viewer', '/vehicle-tco?vehicleId=par-gas'],
-  ['tco co-owner', 'viewer', '/vehicle-tco?vehicleId=par-co'],
-  ['vehicle expenses', 'owner', `/vehicle-expenses?vehicleId=par-gas&${RANGE}`],
-  ['items by vehicle', 'owner', `/query/items?groupBy=vehicle&include=all&${QUERY}`],
-  ['items viewer', 'viewer', `/query/items?groupBy=vehicle&include=all&${QUERY}`],
-  ['financing', 'owner', '/financing'],
-  ['cross', 'owner', `/cross-vehicle?${RANGE}`],
+  ['health', 'renamer', '/vehicle-health?vehicleId=par-rn-own'],
+  ['health shared car', 'renameGuest', '/vehicle-health?vehicleId=par-rn-co'],
+  ['tco', 'renamer', '/vehicle-tco?vehicleId=par-rn-own'],
+  ['tco year', 'renamer', '/vehicle-tco?vehicleId=par-rn-co&year=2030'],
+  ['tco viewer', 'renameGuest', '/vehicle-tco?vehicleId=par-rn-own'],
+  ['tco co-owner', 'renameGuest', '/vehicle-tco?vehicleId=par-rn-co'],
+  ['vehicle expenses', 'renamer', `/vehicle-expenses?vehicleId=par-rn-own&${RANGE}`],
+  ['vehicle expenses co-owner', 'renameGuest', `/vehicle-expenses?vehicleId=par-rn-co&${RANGE}`],
+  ['items by vehicle', 'renamer', `/query/items?groupBy=vehicle&include=all&${QUERY}`],
+  ['items guest', 'renameGuest', `/query/items?groupBy=vehicle&include=all&${QUERY}`],
+  ['quick stats', 'renamer', `/quick-stats?${RANGE}`],
+  ['financing', 'renamer', '/financing'],
+  ['cross', 'renamer', `/cross-vehicle?${RANGE}`],
 ];
 
-test('vehicle names match dev after a rename while the name cache is warm', async () => {
+async function namedAnswersMatchDev(phase: string): Promise<Record<string, string>> {
+  const names: Record<string, string> = {};
+  for (const [label, who, path] of NAMED) {
+    const { live, dev } = await liveAndDev(who, path);
+    expect(dev.status, `${phase} ${label}`).toBe(200);
+    expect({ phase, label, ...live }).toEqual({ phase, label, ...dev });
+    const named = dataOf<{ vehicleName?: string }>(dev).vehicleName;
+    if (named !== undefined) names[label] = named;
+  }
+  return names;
+}
+
+async function rename(vehicleId: string, nickname: string | null, model: string) {
+  await appContext()
+    .asyncDb.update(vehicles)
+    .set({ nickname, model })
+    .where(eq(vehicles.id, vehicleId));
+}
+
+test('vehicle names match dev after a rename, with the name cache warm and after it expires', async () => {
   await pinnedZone('Pacific/Auckland', async () => {
-    for (const [label, who, path] of NAMED) {
-      const { live, dev } = await liveAndDev(who, path);
-      expect({ label, ...live }).toEqual({ label, ...dev });
-    }
-    await ctx.sql.run('UPDATE vehicles SET nickname = ? WHERE id = ?', ['Renamed gas', 'par-gas']);
-    await ctx.sql.run('UPDATE vehicles SET model = ? WHERE id = ?', ['Renamed co', 'par-co']);
-    for (const [label, who, path] of NAMED) {
-      const { live, dev } = await liveAndDev(who, path);
-      expect({ label, renamed: true, ...live }).toEqual({ label, renamed: true, ...dev });
+    try {
+      const before = await namedAnswersMatchDev('before');
+      await rename('par-rn-own', 'Renamed own', 'par-rn-own');
+      await rename('par-rn-co', null, 'Renamed co');
+      const warm = await namedAnswersMatchDev('warm');
+      expect(warm).toEqual(before);
+      setSystemTime(NAME_CACHE_EXPIRED);
+      const expired = await namedAnswersMatchDev('expired');
+      expect(expired.health).toBe('Renamed own');
+      expect(expired['health shared car']).toBe('2020 Make Renamed co');
+    } finally {
+      setSystemTime(NOW);
+      await rename('par-rn-own', null, 'par-rn-own');
+      await rename('par-rn-co', null, 'par-rn-co');
     }
   });
 });

@@ -1,13 +1,23 @@
 import { Hono } from 'hono';
-import { errorHandler, optionalAuth } from '../../../../middleware';
-import { routeGuard } from '../../../../permissions/route-guard';
+import { errorHandler } from '../../../../middleware';
 import { routes } from './routes';
 
-export function referenceApp(): Hono {
+const ANALYTICS = '/api/v1/analytics';
+
+const servesAnalytics = (path: string) => path === ANALYTICS || path.startsWith(`${ANALYTICS}/`);
+
+export function referenceApp(live: Hono): Hono {
   const app = new Hono();
   app.onError(errorHandler);
-  app.use('/api/*', optionalAuth);
-  app.use('/api/*', routeGuard);
-  app.route('/api/v1/analytics', routes);
+  let mounted = false;
+  for (const route of live.routes) {
+    if (!servesAnalytics(route.path)) {
+      app.on(route.method, route.path, route.handler);
+    } else if (!mounted) {
+      app.route(ANALYTICS, routes);
+      mounted = true;
+    }
+  }
+  if (!mounted) throw new Error(`The live app serves nothing under ${ANALYTICS}`);
   return app;
 }

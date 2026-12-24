@@ -2,7 +2,7 @@ import { appContext } from '../../../../app-context';
 import { AnalyticsQueryRepository } from './query-repository';
 import { AnalyticsRepository } from './repository';
 
-export const REFERENCE_COMMIT = '635c72280c69aa7d1a16291c08ea5edc6c98b125';
+export const REFERENCE_COMMIT = '6aff9833bd8c806d9a69bf904f0e516eed5d2936';
 
 let built: { analytics: AnalyticsRepository; analyticsQuery: AnalyticsQueryRepository } | undefined;
 let builtOn: unknown;

@@ -9,7 +9,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
-import { answerOf, onDev, pinnedZone } from './analytics-dev-reference';
+import { answerOf, dataOf, onDev, pinnedZone } from './analytics-dev-reference';
 
 const NOW = new Date('2030-06-15T12:00:00Z');
 const SAME_INSTANT = new Date('2030-03-10T08:00:00Z');
@@ -134,7 +134,7 @@ test('same-day rows sum exactly as dev on every changed read', async () => {
       for (const path of pathsFor(car)) {
         const url = `/api/v1/analytics${path}`;
         const live = await answerOf(request, url);
-        const dev = await answerOf(onDev(cookie), url);
+        const dev = await answerOf(onDev(ctx.app, cookie), url);
         expect(dev.status, `${label} ${path}`).toBe(200);
         expect({ label, path, ...live }).toEqual({ label, path, ...dev });
       }
@@ -143,19 +143,21 @@ test('same-day rows sum exactly as dev on every changed read', async () => {
 });
 
 test('same-day totals are the integer minor-unit sums in major units', async () => {
-  for (const [label, car, scale, caller] of CALLERS) {
-    const { request } = caller();
-    const quick = await answerOf(request, `/api/v1/analytics/quick-stats?${RANGE}`);
-    expect({
-      label,
-      ytd: (quick.body as { data: { ytdSpending: number } }).data.ytdSpending,
-    }).toEqual({ label, ytd: TOTAL_MINOR / scale });
-    const tco = await answerOf(request, `/api/v1/analytics/vehicle-tco?vehicleId=${car}`);
-    const data = (tco.body as { data: { fuelCost: number; purchasePrice: number } }).data;
-    expect({ label, fuel: data.fuelCost, purchase: data.purchasePrice }).toEqual({
-      label,
-      fuel: FUEL_MINOR / scale,
-      purchase: 1_234_567 / scale,
-    });
-  }
+  await pinnedZone('Pacific/Auckland', async () => {
+    for (const [label, car, scale, caller] of CALLERS) {
+      const { request } = caller();
+      const quick = await answerOf(request, `/api/v1/analytics/quick-stats?${RANGE}`);
+      expect({
+        label,
+        ytd: dataOf<{ ytdSpending: number }>(quick).ytdSpending,
+      }).toEqual({ label, ytd: TOTAL_MINOR / scale });
+      const tco = await answerOf(request, `/api/v1/analytics/vehicle-tco?vehicleId=${car}`);
+      const data = dataOf<{ fuelCost: number; purchasePrice: number }>(tco);
+      expect({ label, fuel: data.fuelCost, purchase: data.purchasePrice }).toEqual({
+        label,
+        fuel: FUEL_MINOR / scale,
+        purchase: 1_234_567 / scale,
+      });
+    }
+  });
 });

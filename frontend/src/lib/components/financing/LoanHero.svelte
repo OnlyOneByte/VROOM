@@ -14,7 +14,7 @@
 		payments: DerivedPaymentEntry[];
 		paymentsLoaded: boolean;
 		paymentsLoading?: boolean;
-		payoffDate: Date;
+		payoffDate: Date | null;
 		timeline?: LoanTimeline | null;
 		currency?: string | undefined;
 	}
@@ -67,7 +67,11 @@
 		new Intl.DateTimeFormat(currentLocale(), { month: 'short', day: 'numeric', year: 'numeric' })
 	);
 	let payoff = $derived(
-		new Intl.DateTimeFormat(currentLocale(), { month: 'short', year: 'numeric' }).format(payoffDate)
+		payoffDate
+			? new Intl.DateTimeFormat(currentLocale(), { month: 'short', year: 'numeric' }).format(
+					payoffDate
+				)
+			: null
 	);
 
 	let split = $derived(
@@ -96,10 +100,14 @@
 					{#if paymentsLoaded}<strong>{made}</strong> payment{made === 1 ? '' : 's'} made.{/if} The loan
 					is paid off.
 				{:else}
-					{#if paymentsLoaded}<strong>{made} of {financing.termMonths}</strong> payments made.{/if} At
+					{#if paymentsLoaded && financing.paymentFrequency === 'monthly'}<strong>
+							{made} of {financing.termMonths}
+						</strong> payments made.{:else if paymentsLoaded}<strong>{made}</strong>
+						payment{made === 1 ? '' : 's'} made on a {financing.termMonths}-month loan.{/if} At
 					{formatCurrency(financing.paymentAmount, currency)}
-					{PERIOD[financing.paymentFrequency]} it's paid off in
-					<strong>{payoff}</strong>{#if interestLeft !== null}, with <strong>
+					{PERIOD[financing.paymentFrequency]}
+					{#if payoff === null}there's <strong>no projected payoff</strong>{:else}it's paid off in
+						<strong>{payoff}</strong>{/if}{#if interestLeft !== null}, with <strong>
 							{formatCurrency(interestLeft, currency, 0)}
 						</strong> of interest still to go{/if}.
 				{/if}
