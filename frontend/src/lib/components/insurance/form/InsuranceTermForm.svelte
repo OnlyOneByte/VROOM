@@ -58,9 +58,10 @@
 		termId?: string;
 		renewFrom?: string;
 		returnTo?: string;
+		prefillPremium?: string;
 	}
 
-	let { policyId, termId, renewFrom, returnTo = '/insurance' }: Props = $props();
+	let { policyId, termId, renewFrom, returnTo = '/insurance', prefillPremium }: Props = $props();
 
 	const currencySymbol = $derived(getCurrencySymbol());
 
@@ -146,6 +147,8 @@
 				}
 				savedTerm = term;
 				populateFromTerm(term);
+				const prefilled = enteredAmount(prefillPremium);
+				if (prefilled !== undefined && prefilled > 0) totalCost = String(prefilled);
 				const coverage = policy.termVehicleCoverage.filter(tc => tc.termId === termId);
 				selectedVehicleIds = coverage.map(tc => tc.vehicleId);
 				savedCoverageIds = [...selectedVehicleIds];

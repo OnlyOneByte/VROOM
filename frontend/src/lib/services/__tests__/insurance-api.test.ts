@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type {
 	CreateClaimRequest,
 	CreatePolicyRequest,
-	CreateTermRequest
+	CreateTermRequest,
+	InsuranceTerm
 } from '#lib/types/index.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
 
@@ -83,30 +84,46 @@ describe('insuranceApi terms', () => {
 		});
 		expect(del).toHaveBeenCalledWith('/insurance/p1/terms/t1');
 	});
+});
 
-	test('premium recalculation reads with the current zone, then confirms the values shown', async () => {
-		const offer = {
-			termId: 't1',
-			revision: 'rev-1',
-			storedPremium: 700,
-			recalculatedPremium: 600,
-			shares: [{ vehicleId: 'v1', storedPremium: 700, recalculatedPremium: 600 }]
-		};
-		get.mockResolvedValueOnce([offer]);
-		post.mockResolvedValueOnce({ id: 'p1' });
-		await expect(insuranceApi.getPremiumRecalculations('p1')).resolves.toEqual([offer]);
-		await expect(insuranceApi.confirmPremiumRecalculation('p1', offer)).resolves.toEqual({
-			id: 'p1'
+describe('insuranceApi term premium check', () => {
+	const monthly: InsuranceTerm = {
+		id: 't1',
+		policyId: 'p1',
+		startDate: '2025-09-30T23:00:00.000Z',
+		endDate: '2026-03-31T23:00:00.000Z',
+		monthlyCost: 100,
+		totalCost: null,
+		createdAt: '2025-09-30T23:00:00.000Z',
+		updatedAt: '2025-09-30T23:00:00.000Z'
+	};
+	const offsetMinutes = (minutes: number) =>
+		vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(minutes);
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	test('in a zone more than 12 hours from UTC, GETs the check with the zone', async () => {
+		offsetMinutes(-13 * 60);
+		get.mockResolvedValueOnce({ stored: 700, recalculated: 600, offer: true });
+		await expect(insuranceApi.checkTermPremium('p1', monthly)).resolves.toEqual({
+			stored: 700,
+			recalculated: 600,
+			offer: true
 		});
 		expect(get).toHaveBeenCalledWith(
-			`/insurance/p1/premium-recalculations?timeZone=${encodeURIComponent(ZONE)}`
+			`/insurance/p1/terms/t1/premium-check?timeZone=${encodeURIComponent(ZONE)}`
 		);
-		expect(post).toHaveBeenCalledWith('/insurance/p1/terms/t1/premium-recalculation', {
-			timeZone: ZONE,
-			revision: 'rev-1',
-			storedPremium: 700,
-			recalculatedPremium: 600
-		});
+	});
+
+	test('skips the request where the zone cannot change the month count or the term is priced by its total', async () => {
+		offsetMinutes(-12 * 60);
+		await expect(insuranceApi.checkTermPremium('p1', monthly)).resolves.toBeNull();
+		offsetMinutes(-14 * 60);
+		const byTotal = { ...monthly, totalCost: 600 };
+		await expect(insuranceApi.checkTermPremium('p1', byTotal)).resolves.toBeNull();
+		expect(get).not.toHaveBeenCalled();
 	});
 });
 

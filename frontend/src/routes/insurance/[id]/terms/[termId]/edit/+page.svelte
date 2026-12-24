@@ -5,10 +5,11 @@
 	let policyId = $derived(page.params.id ?? '');
 	let termId = $derived(page.params.termId ?? '');
 	let returnTo = $derived(page.url.searchParams.get('returnTo') || '/insurance');
+	let prefillPremium = $derived(page.url.searchParams.get('premium') ?? undefined);
 </script>
 
 <svelte:head>
 	<title>Edit term - VROOM Car Tracker</title>
 </svelte:head>
 
-<InsuranceTermForm {policyId} {termId} {returnTo} />
+<InsuranceTermForm {policyId} {termId} {returnTo} {prefillPremium} />

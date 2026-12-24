@@ -12,7 +12,7 @@
 		termFigures,
 		UNASSIGNED_PREMIUM_LABEL
 	} from '#lib/utils/insurance.ts';
-	import type { InsuranceTerm, PremiumRecalculationView } from '#lib/types/index.ts';
+	import type { InsuranceTerm } from '#lib/types/index.ts';
 
 	interface Props {
 		term: InsuranceTerm;
@@ -26,8 +26,8 @@
 		};
 		onEdit?: (_term: InsuranceTerm) => void;
 		onDelete?: (_term: InsuranceTerm) => void;
-		recalculation?: PremiumRecalculationView;
-		onRecalculate?: () => Promise<void>;
+		policyId?: string;
+		onReviewPremium?: (_term: InsuranceTerm, _recalculated: number) => void;
 	}
 
 	let {
@@ -37,8 +37,8 @@
 		premiumShares,
 		onEdit,
 		onDelete,
-		recalculation,
-		onRecalculate
+		policyId,
+		onReviewPremium
 	}: Props = $props();
 
 	let confirmOpen = $state(false);
@@ -195,8 +195,12 @@
 		{/if}
 	</dl>
 
-	{#if recalculation && onRecalculate}
-		<PremiumRecalculationNotice {recalculation} onConfirm={onRecalculate} />
+	{#if policyId && onReviewPremium}
+		<PremiumRecalculationNotice
+			{policyId}
+			{term}
+			onReview={recalculated => onReviewPremium(term, recalculated)}
+		/>
 	{/if}
 
 	{#if term.coverageDescription}

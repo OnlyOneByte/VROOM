@@ -253,19 +253,11 @@ function removedBy(changes: PolicyChanges) {
     changes.tvDeletes.map((key) => carKey(String(key.termId), String(key.vehicleId)))
   );
   const coverages = new Set(changes.covDeletes);
-  const repriced = new Set(
-    changes.expenseUpdates.map(({ key }) => carKey(String(key.sourceId), String(key.vehicleId)))
-  );
   return (item: Item): boolean => {
     const row = item.row;
     if (item.kind === 'term') return terms.has(String(row.id));
     if (TERM_CHILDREN.has(item.kind) && terms.has(String(row.termId))) return true;
-    if (item.kind === 'prem') {
-      return (
-        premiumTerms.has(String(row.sourceId)) ||
-        repriced.has(carKey(String(row.sourceId), String(row.vehicleId)))
-      );
-    }
+    if (item.kind === 'prem') return premiumTerms.has(String(row.sourceId));
     if (item.kind === 'tv') return cars.has(keyOfItem(item) ?? '');
     if (item.kind === 'cov') return coverages.has(String(row.id));
     return false;

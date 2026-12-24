@@ -4,9 +4,10 @@ import type {
 	CreateTermRequest,
 	InsuranceClaim,
 	InsurancePolicy,
+	InsuranceTerm,
 	PaginatedResponse,
 	Photo,
-	PremiumRecalculation,
+	TermPremiumCheck,
 	UpdateClaimRequest,
 	UpdatePolicyRequest,
 	UpdateTermRequest
@@ -15,6 +16,20 @@ import { userTimeZone } from './analytics-api';
 import { apiClient } from './api-client';
 import { buildQueryString } from './api-utils';
 import { entityPhotos } from './photo-api';
+
+const HALF_DAY_MINUTES = 12 * 60;
+
+function pricedByMonth(term: InsuranceTerm): boolean {
+	return !((term.totalCost ?? 0) > 0) && (term.monthlyCost ?? 0) > 0;
+}
+
+function localNoonFallsOnAnotherUtcDay(date: string): boolean {
+	return Math.abs(new Date(date).getTimezoneOffset()) > HALF_DAY_MINUTES;
+}
+
+function premiumMayDependOnZone(term: InsuranceTerm): boolean {
+	return pricedByMonth(term) && [term.startDate, term.endDate].some(localNoonFallsOnAnotherUtcDay);
+}
 
 export const insuranceApi = {
 	async getAllPolicies(): Promise<InsurancePolicy[]> {
@@ -63,30 +78,16 @@ export const insuranceApi = {
 		});
 	},
 
+	async checkTermPremium(policyId: string, term: InsuranceTerm): Promise<TermPremiumCheck | null> {
+		if (!premiumMayDependOnZone(term)) return null;
+		const query = buildQueryString({ timeZone: userTimeZone() });
+		return apiClient.get<TermPremiumCheck>(
+			`/insurance/${policyId}/terms/${term.id}/premium-check${query}`
+		);
+	},
+
 	async deleteTerm(policyId: string, termId: string): Promise<InsurancePolicy> {
 		return apiClient.delete<InsurancePolicy>(`/insurance/${policyId}/terms/${termId}`);
-	},
-
-	async getPremiumRecalculations(policyId: string): Promise<PremiumRecalculation[]> {
-		const query = buildQueryString({ timeZone: userTimeZone() });
-		return apiClient.get<PremiumRecalculation[]>(
-			`/insurance/${policyId}/premium-recalculations${query}`
-		);
-	},
-
-	async confirmPremiumRecalculation(
-		policyId: string,
-		recalculation: PremiumRecalculation
-	): Promise<InsurancePolicy> {
-		return apiClient.post<InsurancePolicy>(
-			`/insurance/${policyId}/terms/${recalculation.termId}/premium-recalculation`,
-			{
-				timeZone: userTimeZone(),
-				revision: recalculation.revision,
-				storedPremium: recalculation.storedPremium,
-				recalculatedPremium: recalculation.recalculatedPremium
-			}
-		);
 	},
 
 	getEntityDocuments(

@@ -43,7 +43,7 @@
     "GET /api/v1/analytics/vehicle-expenses": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/insurance": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/insurance/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },
-    "GET /api/v1/insurance/:id/premium-recalculations": { "sqlite": 2, "postgres": 2, "detached": 0 },
+    "GET /api/v1/insurance/:id/terms/:termId/premium-check": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "POST /api/v1/insurance/:id/coverages/confirm": { "sqlite": 3, "postgres": 3, "detached": 3 },
     "PUT /api/v1/insurance/:id/terms/:termId/details": { "sqlite": 11, "postgres": 3, "detached": 3 },
     "PUT /api/v1/insurance/:id/details": { "sqlite": 9, "postgres": 3, "detached": 3 },
@@ -158,11 +158,6 @@
     "POST /api/v1/reminders/:id/mark-serviced": { "sqlite": 9, "postgres": 9, "detached": 4 },
     "PUT /api/v1/insurance/:id": { "sqlite": 12, "postgres": 3, "detached": 4 },
     "PUT /api/v1/insurance/:id/terms/:termId": { "sqlite": 26, "postgres": 3, "detached": 4 },
-    "POST /api/v1/insurance/:id/terms/:termId/premium-recalculation": {
-      "sqlite": 14,
-      "postgres": 3,
-      "detached": 3
-    },
     "PUT /api/v1/insurance/:id/claims/:claimId": { "sqlite": 10, "postgres": 3, "detached": 4 },
     "PUT /api/v1/odometer/:id": { "sqlite": 20, "postgres": 15, "detached": 5 },
     "PUT /api/v1/reminders/:id": { "sqlite": 16, "postgres": 16, "detached": 4 },

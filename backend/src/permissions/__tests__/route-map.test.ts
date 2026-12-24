@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import {
   AUDIT_ACTIONS,
-  AUDITED_ACCOUNT_ROUTES,
   AUDITED_ROUTES,
   SYSTEM_AUDIT_ACTIONS,
   UNAUDITED_ADMIN_WRITES,
@@ -85,37 +84,25 @@ describe('admin writes and the audit log', () => {
     expect(Object.values(UNAUDITED_ADMIN_WRITES).filter((reason) => !reason.trim())).toEqual([]);
   });
 
-  test('every audited account route is a mapped write that is not an admin write', () => {
-    const keys = Object.keys(AUDITED_ACCOUNT_ROUTES);
-    expect(keys.filter((key) => key.startsWith('GET ') || !ROUTE_PERMISSIONS[key])).toEqual([]);
-    expect(keys.filter((key) => adminWrites.includes(key))).toEqual([]);
-  });
-
   test('every route-recorded action has a test that checks its row', () => {
     const dirs = [
       '../../api/audit/__tests__',
       '../../api/admin/__tests__',
       '../../api/signup/__tests__',
-      '../../api/insurance/__tests__',
     ].map((dir) => join(import.meta.dir, dir));
     const sources = dirs
       .flatMap((dir) => readdirSync(dir).map((name) => join(dir, name)))
       .filter((path) => path.endsWith('.test.ts'))
       .map((path) => readFileSync(path, 'utf8'))
       .join('\n');
-    const recorded = [...Object.values(AUDITED_ROUTES), ...Object.values(AUDITED_ACCOUNT_ROUTES)];
-    const untested = [...new Set(recorded.flat())].filter(
+    const untested = [...new Set(Object.values(AUDITED_ROUTES).flat())].filter(
       (action) => !sources.includes(`'${action}'`)
     );
     expect(untested).toEqual([]);
   });
 
   test('every audit action comes from a route or from the system', () => {
-    const used = new Set([
-      ...Object.values(AUDITED_ROUTES).flat(),
-      ...Object.values(AUDITED_ACCOUNT_ROUTES).flat(),
-      ...SYSTEM_AUDIT_ACTIONS,
-    ]);
+    const used = new Set([...Object.values(AUDITED_ROUTES).flat(), ...SYSTEM_AUDIT_ACTIONS]);
     expect(AUDIT_ACTIONS.filter((action) => !used.has(action))).toEqual([]);
   });
 });
