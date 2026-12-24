@@ -1,6 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { chunkLoadOrder } from '../../../../test-utils/chunk-load-order.ts';
 
 const { calendarRequested, showError } = vi.hoisted(() => ({
 	calendarRequested: vi.fn(),
@@ -17,7 +16,7 @@ vi.mock('../date-range-calendar.svelte', async importOriginal => {
 
 const DateRangePicker = (await import('../date-range-picker.svelte')).default;
 
-describe('DateRangePicker calendar loading', chunkLoadOrder, () => {
+describe('DateRangePicker calendar loading', () => {
 	test('shows the range without the calendar code, loads it on hover, and retries after a failed open', async () => {
 		render(DateRangePicker, {
 			props: { startValue: '2026-05-10', endValue: '2026-06-02', id: 'range' }

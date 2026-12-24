@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { readFlag, setFlag } from '../local-flag.ts';
 
+const storedGetItem = vi.mocked(localStorage.getItem).getMockImplementation();
+const storedSetItem = vi.mocked(localStorage.setItem).getMockImplementation();
+
 afterEach(() => {
 	vi.restoreAllMocks();
+	if (storedGetItem) vi.mocked(localStorage.getItem).mockImplementation(storedGetItem);
+	if (storedSetItem) vi.mocked(localStorage.setItem).mockImplementation(storedSetItem);
 	localStorage.clear();
 });
 
@@ -15,10 +20,10 @@ describe('local flags', () => {
 	});
 
 	test('blocked storage reads as unset and setting it does not throw', () => {
-		vi.spyOn(localStorage, 'getItem').mockImplementationOnce(() => {
+		vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
 			throw new DOMException('blocked', 'SecurityError');
 		});
-		vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+		vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
 			throw new DOMException('full', 'QuotaExceededError');
 		});
 		expect(setFlag('vroom.test.flag')).toBe(false);

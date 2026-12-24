@@ -92,9 +92,6 @@ export default defineConfig({
 	test: {
 		include: ['src/**/*.{test,spec}.{js,ts}'],
 		environment: 'happy-dom',
-		pool: 'forks',
-		isolate: false,
-		env: { STL_SKIP_AUTO_CLEANUP: '1' },
 		setupFiles: ['src/test-setup.ts'],
 		globals: true,
 		server: {

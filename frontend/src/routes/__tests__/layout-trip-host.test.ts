@@ -100,11 +100,14 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-	await Promise.allSettled(loadHost.mock.results.map(({ value }) => value));
-	await act();
-	await Promise.allSettled(tripInit.mock.results.map(({ value }) => value));
-	tripInit.mockClear();
-	activeTrip.reset();
+	try {
+		await Promise.all(loadHost.mock.results.map(({ value }) => value));
+		await act();
+		await Promise.all(tripInit.mock.results.map(({ value }) => value));
+	} finally {
+		tripInit.mockClear();
+		activeTrip.reset();
+	}
 });
 
 function signIn() {
