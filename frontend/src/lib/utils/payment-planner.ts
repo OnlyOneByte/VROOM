@@ -6,10 +6,12 @@ import {
 	paymentPlanningAvailable
 } from '#lib/utils/financing-calculations.ts';
 import { formatCurrency, minorUnitScale } from '#lib/utils/formatters.ts';
+import type { PaymentFrequency } from '#lib/utils/loan-payments.ts';
 
 const TWO_DECIMAL_SCALE = 100;
 
-export const MONTHLY_ONLY_MESSAGE = 'The payment planner works for monthly loans only.';
+export const PLANNER_UNSUPPORTED_MESSAGE =
+	'The payment planner works for monthly, bi-weekly and weekly loans only.';
 
 function tolerance(currency: string | undefined): number {
 	return 1 / Math.max(TWO_DECIMAL_SCALE, minorUnitScale(currency));
@@ -22,7 +24,7 @@ interface SecondaryDelta {
 }
 
 export type PlannerState =
-	| { state: 'monthly-only'; message: string }
+	| { state: 'unsupported-frequency'; message: string }
 	| { state: 'below-minimum'; error: string }
 	| { state: 'at-minimum'; message: string }
 	| { state: 'normal'; primaryImpact: ExtraPaymentImpact }
@@ -41,7 +43,7 @@ export function computePlannerState(
 	currency?: string
 ): PlannerState {
 	if (!paymentPlanningAvailable(financing)) {
-		return { state: 'monthly-only', message: MONTHLY_ONLY_MESSAGE };
+		return { state: 'unsupported-frequency', message: PLANNER_UNSUPPORTED_MESSAGE };
 	}
 
 	const tol = tolerance(currency);
@@ -96,29 +98,38 @@ function formatMonths(months: number): string {
 	return `${months} months`;
 }
 
+const PER_PERIOD: Record<PaymentFrequency, string> = {
+	monthly: '/mo',
+	'bi-weekly': ' every two weeks',
+	weekly: '/wk',
+	custom: ' per payment'
+};
+
 export function buildSummary(
 	inputAmount: number,
 	savedAmount: number,
 	minimumPayment: number,
 	primaryImpact: ExtraPaymentImpact,
 	secondaryDelta: SecondaryDelta | null,
-	currency?: string
+	currency?: string,
+	frequency: PaymentFrequency = 'monthly'
 ): string {
 	const money = (amount: number) => formatCurrency(amount, currency);
+	const perPeriod = PER_PERIOD[frequency];
 	if (inputAmount <= minimumPayment + tolerance(currency)) {
 		return 'This is the minimum payment. No extra savings.';
 	}
 
 	if (!secondaryDelta) {
-		return `Your current payment of ${money(inputAmount)}/mo saves ${formatMonths(primaryImpact.monthsSaved)} and ${money(primaryImpact.interestSaved)} vs the minimum.`;
+		return `Your current payment of ${money(inputAmount)}${perPeriod} saves ${formatMonths(primaryImpact.monthsSaved)} and ${money(primaryImpact.interestSaved)} vs the minimum.`;
 	}
 
-	const base = `Paying ${money(inputAmount)}/mo saves ${formatMonths(primaryImpact.monthsSaved)} and ${money(primaryImpact.interestSaved)} vs minimum.`;
+	const base = `Paying ${money(inputAmount)}${perPeriod} saves ${formatMonths(primaryImpact.monthsSaved)} and ${money(primaryImpact.interestSaved)} vs minimum.`;
 	const moreOrLess = secondaryDelta.direction === 'better' ? 'more' : 'less';
 	const deltaMonths = Math.abs(secondaryDelta.monthsDelta);
 	const deltaInterest = Math.abs(secondaryDelta.interestDelta);
 
-	return `${base} That's ${formatMonths(deltaMonths)} and ${money(deltaInterest)} ${moreOrLess} than your current ${money(savedAmount)}/mo.`;
+	return `${base} That's ${formatMonths(deltaMonths)} and ${money(deltaInterest)} ${moreOrLess} than your current ${money(savedAmount)}${perPeriod}.`;
 }
 
 export function canSave(

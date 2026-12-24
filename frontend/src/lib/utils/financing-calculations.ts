@@ -14,7 +14,7 @@ import {
 	MS_PER_DAY,
 	type CivilDay
 } from './financing-days';
-import { loanPayment } from './loan-payments';
+import { loanPayment, paymentCount, periodsPerYear } from './loan-payments';
 
 export interface AmortizationEntry {
 	paymentNumber: number;
@@ -37,12 +37,38 @@ export interface ExtraPaymentImpact {
 const DEV = import.meta.env.DEV;
 const MONTHS_PER_YEAR = 12;
 
+const PLANNED_FREQUENCIES: readonly VehicleFinancing['paymentFrequency'][] = [
+	'monthly',
+	'bi-weekly',
+	'weekly'
+];
+
 export function paymentPlanningAvailable(financing: VehicleFinancing): boolean {
-	return financing.financingType === 'loan' && financing.paymentFrequency === 'monthly';
+	return (
+		financing.financingType === 'loan' && PLANNED_FREQUENCIES.includes(financing.paymentFrequency)
+	);
 }
 
 function monthlyRate(financing: VehicleFinancing): number {
 	return financing.apr && financing.apr > 0 ? financing.apr / 100 / MONTHS_PER_YEAR : 0;
+}
+
+function periodRate(financing: VehicleFinancing): number {
+	return financing.apr && financing.apr > 0
+		? financing.apr / 100 / periodsPerYear(financing.paymentFrequency)
+		: 0;
+}
+
+function maxSimulatedPayments(financing: VehicleFinancing): number {
+	return paymentCount(financing.termMonths, financing.paymentFrequency) * 2;
+}
+
+function calendarMonthsBetween(later: Date, earlier: Date): number {
+	return (
+		(later.getFullYear() - earlier.getFullYear()) * MONTHS_PER_YEAR +
+		later.getMonth() -
+		earlier.getMonth()
+	);
 }
 
 function calculateAmortizationScheduleImpl(
@@ -313,8 +339,8 @@ export function calculatePayoffDate(
 			if (last) return last;
 		}
 
-		const rate = monthlyRate(financing);
-		const maxPayments = financing.termMonths * 2;
+		const rate = periodRate(financing);
+		const maxPayments = maxSimulatedPayments(financing);
 		let balance = remainingBalance(financing);
 		let paymentsRemaining = 0;
 
@@ -386,25 +412,34 @@ function calculateExtraPaymentImpactImpl(
 			};
 		}
 
-		const rate = monthlyRate(financing);
+		const rate = periodRate(financing);
 		const newPaymentAmount = financing.paymentAmount + extraPaymentAmount;
 		if (financing.interestMethod === 'daily_simple' && rate > 0) {
 			const daily = dailyExtraPaymentImpact(financing, newPaymentAmount, nextPayment, currency);
 			if (daily) return { extraPaymentAmount, ...daily, totalSavings: daily.interestSaved };
 		}
 		const balance = remainingBalance(financing);
-		const maxPeriods = financing.termMonths * 2;
+		const maxPeriods = maxSimulatedPayments(financing);
 
 		const original = simulateAmortization(balance, rate, financing.paymentAmount, maxPeriods);
 		const accelerated = simulateAmortization(balance, rate, newPaymentAmount, maxPeriods);
 
-		const monthsSaved = Math.max(0, original.periods - accelerated.periods);
 		const interestSaved = Math.max(0, original.totalInterest - accelerated.totalInterest);
 		const newPayoffDate = dueDateOfLastRemainingPayment(
 			financing,
 			Math.max(1, accelerated.periods),
 			nextPayment
 		);
+		const monthsSaved =
+			financing.paymentFrequency === 'monthly'
+				? Math.max(0, original.periods - accelerated.periods)
+				: Math.max(
+						0,
+						calendarMonthsBetween(
+							dueDateOfLastRemainingPayment(financing, Math.max(1, original.periods), nextPayment),
+							newPayoffDate
+						)
+					);
 
 		return {
 			extraPaymentAmount,
@@ -434,10 +469,7 @@ function dailyExtraPaymentImpact(
 	const before = original?.at(-1)?.date;
 	const after = accelerated?.at(-1)?.date;
 	if (!original || !accelerated || !before || !after) return null;
-	const monthsSaved =
-		(before.getFullYear() - after.getFullYear()) * MONTHS_PER_YEAR +
-		before.getMonth() -
-		after.getMonth();
+	const monthsSaved = calendarMonthsBetween(before, after);
 	const interestSaved =
 		sumMinor(original, 'interest', currency) - sumMinor(accelerated, 'interest', currency);
 	return {
@@ -500,6 +532,7 @@ export function calculateMinimumPayment(
 		interestMethod: financing.interestMethod,
 		startDate: financing.startDate,
 		firstPaymentDate: financing.firstPaymentDate,
+		paymentFrequency: financing.paymentFrequency,
 		currency
 	});
 }

@@ -16,7 +16,7 @@
 		formatPaymentFrequency,
 		paymentPlanningAvailable
 	} from '#lib/utils/financing-calculations.ts';
-	import { MONTHLY_ONLY_MESSAGE } from '#lib/utils/payment-planner.ts';
+	import { PLANNER_UNSUPPORTED_MESSAGE } from '#lib/utils/payment-planner.ts';
 	import type { VehicleFinancing, DerivedPaymentEntry } from '#lib/types/index.ts';
 
 	interface Props {
@@ -209,7 +209,7 @@
 						</p>
 					{:else}
 						<p class="font-semibold">Payment amount</p>
-						<p class="text-sm text-muted-foreground">{MONTHLY_ONLY_MESSAGE}</p>
+						<p class="text-sm text-muted-foreground">{PLANNER_UNSUPPORTED_MESSAGE}</p>
 					{/if}
 				</div>
 				<Button

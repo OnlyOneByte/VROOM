@@ -656,6 +656,11 @@ describe('annuityPayment', () => {
 	test('divides the principal evenly at zero apr', () => {
 		expect(annuityPayment(12_000, 0, 48)).toBe(250);
 	});
+
+	test('charges the yearly rate split over the payments made each year', () => {
+		expect(annuityPayment(25_000, 6, 130, 26)).toBeCloseTo(222.814149, 6);
+		expect(annuityPayment(25_000, 6, 260, 52)).toBeCloseTo(111.352046, 6);
+	});
 });
 
 describe('paymentEntriesFromSchedule', () => {
