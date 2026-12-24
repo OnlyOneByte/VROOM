@@ -14,8 +14,11 @@ export const requeueFailedMessage = (): string => m.expf_requeue_failed();
 
 export const requeueNotParkedMessage = (): string => m.expf_requeue_not_parked();
 
+export const requeuePhotosUnreadableMessage = (): string => m.expf_requeue_photos_unreadable();
+
 const REQUEUE_REFUSALS: Record<Exclude<ReplaceParkedResult, 'saved'>, () => string> = {
 	'not-parked': requeueNotParkedMessage,
+	'photos-unreadable': requeuePhotosUnreadableMessage,
 	failed: requeueFailedMessage
 };
 

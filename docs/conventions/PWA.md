@@ -127,28 +127,49 @@ form on that entry.
 `saveQueuedExpense()` (`expense-form/requeue-expense.ts`) validates the form and calls
 `replaceParkedExpense()`, which:
 
-- replaces the entry in place, keeping its `id` and `timestamp`, and clears the needs-attention
-  mark. It keeps the `clientId` too, so the server's `clientId` dedupe still applies, unless
-  the edit moves the entry to another vehicle or day: then the entry gets a fresh `clientId`;
-- never overwrites the stored photos. An entry's photos live under its `photoKey`, or under
-  its `clientId` when it has none (`queuedPhotoKey()`), and delivery, the form and removal all
-  read that key. An edit that brings photos saves them under a fresh key first and switches
-  `photoKey` in the same queue write as the rest of the entry. An edit saved without its
-  photos (the form couldn't read them) keeps the key, so the photos stay with the entry even
-  when it moves. A refused edit therefore always leaves the entry with its original photos;
+- replaces the entry in place, keeping its `id` and `timestamp`, and clears the
+  needs-attention mark. It keeps the `clientId` too, so the server's `clientId` dedupe still
+  applies, unless the edit moves the entry to another vehicle or day: then the entry gets a
+  fresh `clientId` and its photos are copied to it;
 - returns `not-parked` if the entry stopped being parked during the edit (a sync-panel retry
   or a sync started, or it was removed), so the edit never overwrites an entry that may
   already be on its way to the server;
-- returns `failed` if localStorage or the photo store can't save it.
+- returns `photos-unreadable` if a move without new photos can't read the stored ones;
+- returns `failed` if localStorage or the photo store can't save it, or the photo store
+  can't be read when the edit starts.
 
-The photos an edit leaves unused, the new copy after a refusal or the old key after a save,
-are deleted straight away. When the photo store refuses that delete, the key goes on a list in
-localStorage (`vroom_orphaned_photos`). Every start for an account (`setOfflineQueueOwner()`,
-once the queue has loaded) deletes each listed key that no queued row of any kind, in
-localStorage or the outbox, still names, and keeps on the list the keys whose delete fails
-again, for the next start. A key is listed only once nothing can use it any more, so the sweep
-never touches another tab's edit in progress. A tab closed in the middle of an edit, between
-saving the new photos and the queue write, can still leave one unlisted copy behind.
+An entry's photos always live under its `clientId`, so delivery and older builds read them
+there. An edit that changes them (new photos, or a move) is made recoverable by a photo-edit
+record (`outbox-photos.ts`, settled by `parked-photo-edits.ts`), kept in the photo store under
+`edit:<editId>`. It holds the account, the entry, the `clientId` the edit writes, the
+`clientId` a move replaces, and for a same-day edit the original photos. The record and the edit's photos are written in one
+photo-store transaction, and the queue write tags the entry with `photoEditId`. Once the queue
+write is done, one more photo-store transaction settles the edit and deletes the record:
+
+- refused (`failed` or `not-parked`) while the entry is still queued: a same-day edit gets its
+  original photos back, and a move's copy is deleted. When the entry was removed meanwhile, it
+  is settled as at start, below;
+- saved: a move's old photos are deleted once no queued row of any account, in localStorage
+  or the outbox, still names that `clientId`. If the outbox can't be read, they are kept.
+
+When that can't finish (the photo store fails, the outbox can't be read, or the tab closes
+at any point), the record stays. Each start for an account (`setOfflineQueueOwner()`, once
+the queue has loaded), the departing account at sign-out, and **Remove this device's data**
+settle that account's records, and only that account's. An entry whose queued rows all carry
+the record's `photoEditId` was saved: it keeps the new photos and its unused old ones are
+deleted. Otherwise the edit counts as refused: the original photos go back under a
+`clientId` the entry still uses, and photos no queued row names are deleted. A record that
+can't be settled yet (no IndexedDB, or the photo store or outbox fails again) waits for the
+next start. Before an edit, the entry's own leftover records are settled first, and the edit
+is refused if they can't be. Edits and settling run one at a time across tabs, under the
+`vroom-offline-photo-edits` Web Lock.
+
+So a refused edit ends with the entry's original photos, and a saved one with no leftover
+copies, no later than the first start for that account where the photo store and the outbox
+can both be read. Until then a refused same-day edit's entry may hold the edited photos, and
+leftover photos count toward the queued-photo limit. Older builds ignore the records: one
+left behind waits for a build that settles it, and if an older build edits the same entry in
+the meantime, settling puts back the photos from before the earlier edit.
 
 After a successful requeue, the form starts a sync when online, or leaves the entry for the
 next auto-sync. An entry the server did create (it has a `serverId`, for example when only

@@ -12,7 +12,6 @@ import {
 	loadCachedVehicles
 } from '#lib/utils/offline-owner.ts';
 import { loadPendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
-import { queuedPhotoKey } from '#lib/utils/sync/queued-photo-key.ts';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
 import {
 	ApiError,
@@ -115,13 +114,12 @@ export async function loadQueuedExpense(state: ExpenseFormState, id: string): Pr
 	state.formData.missedFillup = queued.missedFillup ?? false;
 	state.sourceType = queued.sourceType ?? null;
 	state.sourceId = queued.sourceId ?? null;
-	const photoKey = queuedPhotoKey(queued);
-	if (photoKey) await loadQueuedPhotos(state, photoKey);
+	if (queued.clientId) await loadQueuedPhotos(state, queued.clientId);
 }
 
-export async function loadQueuedPhotos(state: ExpenseFormState, photoKey: string): Promise<void> {
+export async function loadQueuedPhotos(state: ExpenseFormState, clientId: string): Promise<void> {
 	try {
-		state.pendingFiles = await loadPendingPhotos(photoKey);
+		state.pendingFiles = await loadPendingPhotos(clientId);
 		state.queuedPhotosUnreadable = false;
 	} catch {
 		state.queuedPhotosUnreadable = true;

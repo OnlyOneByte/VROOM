@@ -3,7 +3,6 @@ import { openStoreDb } from '#lib/utils/offline-outbox-db.ts';
 
 const PHOTO_DB_NAME = 'vroom_offline_photos';
 const PHOTO_STORE = 'photos';
-const ORPHANED_PHOTOS_KEY = 'vroom_orphaned_photos';
 
 export const MAX_QUEUED_PHOTOS = 30;
 export const MAX_QUEUED_PHOTO_BYTES = 150 * 1024 * 1024;
@@ -13,7 +12,7 @@ export interface QueuedPhotoTotals {
 	bytes: number;
 }
 
-function hasPhotoStore(): boolean {
+export function hasPhotoStore(): boolean {
 	return browser && typeof indexedDB !== 'undefined';
 }
 
@@ -78,38 +77,69 @@ export async function deletePendingPhotos(clientId: string): Promise<void> {
 	await runPhotoStore('readwrite', store => store.delete(clientId));
 }
 
-export function orphanedPhotoKeys(): string[] {
-	try {
-		const listed: unknown = JSON.parse(localStorage.getItem(ORPHANED_PHOTOS_KEY) ?? '[]');
-		return Array.isArray(listed)
-			? listed.filter((key): key is string => typeof key === 'string')
-			: [];
-	} catch {
-		return [];
-	}
+const PHOTO_EDIT_PREFIX = 'edit:';
+
+export interface PhotoEdit {
+	editId: string;
+	owner: string;
+	entryId: string;
+	clientId: string;
+	replaces?: string;
+	before?: File[];
 }
 
-function listOrphanedPhotoKeys(keys: string[]): void {
+export interface PhotoEditSettlement {
+	put?: { clientId: string; photos: File[] };
+	remove: string[];
+}
+
+function isPhotoEdit(value: unknown): value is PhotoEdit {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+	const edit = value as Partial<PhotoEdit>;
+	return (
+		typeof edit.editId === 'string' &&
+		typeof edit.owner === 'string' &&
+		typeof edit.entryId === 'string' &&
+		typeof edit.clientId === 'string'
+	);
+}
+
+export async function beginPhotoEdit(edit: PhotoEdit, photos: File[]): Promise<boolean> {
+	if (!hasPhotoStore()) return false;
 	try {
-		if (keys.length === 0) localStorage.removeItem(ORPHANED_PHOTOS_KEY);
-		else localStorage.setItem(ORPHANED_PHOTOS_KEY, JSON.stringify(keys));
+		await runPhotoStore('readwrite', store => {
+			if (photos.length > 0) store.put(photos, edit.clientId);
+			else store.delete(edit.clientId);
+			return store.put(edit, PHOTO_EDIT_PREFIX + edit.editId);
+		});
+		return true;
 	} catch (error) {
-		if (import.meta.env.DEV) console.error('Failed to list orphaned offline photos:', error);
+		if (import.meta.env.DEV) console.error('Failed to save offline photos:', error);
+		return false;
 	}
 }
 
-export function forgetOrphanedPhotoKeys(keys: string[]): void {
-	const forgotten = new Set(keys);
-	const listed = orphanedPhotoKeys();
-	if (listed.some(key => forgotten.has(key))) {
-		listOrphanedPhotoKeys(listed.filter(key => !forgotten.has(key)));
-	}
-}
-
-export async function discardOrphanedPhotos(key: string): Promise<void> {
+export async function settlePhotoEdit(
+	edit: PhotoEdit,
+	settlement: PhotoEditSettlement
+): Promise<boolean> {
 	try {
-		await deletePendingPhotos(key);
-	} catch {
-		listOrphanedPhotoKeys([...new Set([...orphanedPhotoKeys(), key])]);
+		await runPhotoStore('readwrite', store => {
+			const { put } = settlement;
+			if (put && put.photos.length > 0) store.put(put.photos, put.clientId);
+			else if (put) store.delete(put.clientId);
+			for (const clientId of settlement.remove) store.delete(clientId);
+			return store.delete(PHOTO_EDIT_PREFIX + edit.editId);
+		});
+		return true;
+	} catch (error) {
+		if (import.meta.env.DEV) console.error('Failed to settle an offline photo edit:', error);
+		return false;
 	}
+}
+
+export async function unsettledPhotoEdits(owner: string): Promise<PhotoEdit[]> {
+	if (!hasPhotoStore()) return [];
+	const entries = await runPhotoStore<unknown[]>('readonly', store => store.getAll());
+	return entries.filter(isPhotoEdit).filter(edit => edit.owner === owner);
 }

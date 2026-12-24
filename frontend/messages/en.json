@@ -412,6 +412,7 @@
 	"expf_vehicle_gone": "That vehicle no longer exists. Pick another one.",
 	"expf_requeue_failed": "Couldn't update this entry on this device. Check your device's free storage and try again.",
 	"expf_requeue_not_parked": "This entry started syncing or was removed while you were editing, so your changes weren't saved. Check it in the expenses list.",
+	"expf_requeue_photos_unreadable": "This entry's photos couldn't be loaded, so it can't move to another vehicle or date yet. Keep its vehicle and date, or try again later.",
 	"expf_requeue_syncing": "Entry updated. Syncing it now.",
 	"expf_requeue_offline": "Entry updated. It will sync when you're back online.",
 	"expf_saved_for": "Saved {amount} for {vehicle}",
