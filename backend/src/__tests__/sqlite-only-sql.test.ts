@@ -36,7 +36,7 @@ const PATTERNS: Record<string, RegExp> = {
 };
 
 const BASELINE: Record<string, number> = {
-  'api/sync/backup.ts · json_agg': 1,
+  'api/sync/backup-read.ts · json_agg': 1,
   'db/async-sqlite.ts · builder .all()/.get()/.run()': 1,
   'db/connection.ts · builder .all()/.get()/.run()': 2,
   'db/connection.ts · PRAGMA': 7,
