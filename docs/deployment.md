@@ -817,6 +817,16 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   showed healthy and `depends_on: condition: service_healthy` never waited for it. It now runs
   `bun -e`, so `depends_on: service_healthy` waits for real. If you copied the `healthcheck:`
   block into your own compose file, change `"run", "-e"` to `"-e"` there too.
+- **Insurance terms can show a premium check.** Premiums for terms priced by the month and
+  saved from UTC+13 or UTC+14 before this release could be one month too high. When the
+  premium the owner has stored is higher than VROOM calculates from the term's dates and rate
+  in the zone the term is opened from, and every car on the term is one of the owner's active
+  cars, the term card shows both amounts and an "Edit term" button that opens the normal edit
+  form. The check only reads; nothing changes until the owner edits the term and saves a new
+  premium. A term doesn't record the zone it was saved from, so a correct term saved west of the
+  date line can be flagged too, which is why the notice says the premium could be too high.
+  Saving a new premium replaces the term's premium expenses, including their receipts and payer
+  assignments, and the notice says so.
 
 ### Rotating the encryption key
 

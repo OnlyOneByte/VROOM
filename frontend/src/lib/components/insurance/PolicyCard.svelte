@@ -264,6 +264,8 @@
 					isCurrent={true}
 					vehicleNames={latestTermVehicleNames}
 					premiumShares={latestPremiumShares}
+					policyId={policy.id}
+					onEditPremium={canDelete ? handleEditTerm : undefined}
 				/>
 			</div>
 		{/if}
@@ -305,6 +307,7 @@
 					{onRefresh}
 					onDeleteTerm={readOnly || authStore.user?.demo === true ? undefined : handleDeleteTerm}
 					onEditTerm={handleEditTerm}
+					onEditPremium={canDelete ? handleEditTerm : undefined}
 					{readOnly}
 					level={childLevel}
 				/>
