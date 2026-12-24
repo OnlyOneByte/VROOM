@@ -26,10 +26,13 @@ export interface ImportColumnMapping {
 	defaultCategory?: ExpenseCategory;
 }
 
+export type ImportChoiceField = 'dateFormat' | 'distanceUnit' | 'volumeUnit';
+
 export interface ImportFormatChoices {
 	dateFormat?: ImportDateFormat;
 	distanceUnit?: DistanceUnit;
 	volumeUnit?: VolumeUnit;
+	unresolved?: ImportChoiceField[];
 }
 
 export interface DetectedImportFormat {
