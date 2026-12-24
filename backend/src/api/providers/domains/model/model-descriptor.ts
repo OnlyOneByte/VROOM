@@ -49,9 +49,9 @@ function modelConfigSchema(domain: ModelDomainLabel, needsBaseUrl: boolean) {
   const baseUrlMessage = `Self-hosted or OpenAI-compatible ${domain} requires a base URL`;
   return z
     .strictObject({
-      model: z.string({ message: modelMessage }).min(1, modelMessage),
+      model: z.string({ error: modelMessage }).min(1, modelMessage),
       baseUrl: needsBaseUrl
-        ? z.string({ message: baseUrlMessage }).min(1, baseUrlMessage)
+        ? z.string({ error: baseUrlMessage }).min(1, baseUrlMessage)
         : z.string().optional(),
     })
     .superRefine((config, ctx) => {

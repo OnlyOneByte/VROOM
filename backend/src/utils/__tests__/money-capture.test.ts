@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { seedGarage } from '../../db/seed';
+import { seedGarage } from '../../scripts/seed';
 import { createTestApp, type TestApp } from '../../test-helpers/http-client';
 import { restoreProcessTimeZone } from './pin-process-time-zone';
 

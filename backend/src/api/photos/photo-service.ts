@@ -9,7 +9,10 @@ import {
 } from '../../errors';
 import { logger } from '../../utils/logger';
 import type { PaginatedResult } from '../../utils/pagination';
-import { storageProviderRegistry } from '../providers/domains/storage/registry';
+import {
+  getStorageProviderRegistry,
+  type StorageProviderRegistry,
+} from '../providers/domains/storage/registry';
 import {
   capabilitiesOf,
   ENTITY_TO_CATEGORY,
@@ -95,9 +98,9 @@ async function ownerDefaultProvider(
   ownerId: string,
   uploaderId: string,
   category: PhotoCategory
-): ReturnType<typeof storageProviderRegistry.getDefaultProvider> {
+): ReturnType<StorageProviderRegistry['getDefaultProvider']> {
   try {
-    return await storageProviderRegistry.getDefaultProvider(ownerId, category);
+    return await getStorageProviderRegistry().getDefaultProvider(ownerId, category);
   } catch (error) {
     const missingProvider = error instanceof ValidationError || error instanceof NotFoundError;
     if (ownerId === uploaderId || !missingProvider) throw error;
@@ -279,7 +282,7 @@ interface PhotoServeMetadata {
 type BackedUpPhoto = Pick<Photo, 'id' | 'userId' | 'entityType' | 'entityId' | 'mimeType'>;
 
 export async function addPendingBackupRefs(photo: BackedUpPhoto, category: PhotoCategory) {
-  const backups = await storageProviderRegistry.getBackupProviders(photo.userId, category);
+  const backups = await getStorageProviderRegistry().getBackupProviders(photo.userId, category);
   for (const backup of backups) {
     if (!capabilitiesOf(backup.provider).arbitraryFiles && !isImageMimeType(photo.mimeType)) {
       continue;
@@ -299,10 +302,8 @@ export async function storeRestoredPhoto(photo: Photo, buffer: Buffer): Promise<
   if (!category) {
     throw new ValidationError(`No photo category mapping for entity type: ${photo.entityType}`);
   }
-  const { provider, providerId, folderPath } = await storageProviderRegistry.getDefaultProvider(
-    photo.userId,
-    category
-  );
+  const { provider, providerId, folderPath } =
+    await getStorageProviderRegistry().getDefaultProvider(photo.userId, category);
   if (!capabilitiesOf(provider).arbitraryFiles && !isImageMimeType(photo.mimeType)) {
     throw new ValidationError(`${provider.type} stores images only`);
   }
@@ -359,10 +360,8 @@ export async function readPhotoBytes(
   let ref = null;
   if (category) {
     try {
-      const { providerId: defaultProviderId } = await storageProviderRegistry.getDefaultProvider(
-        photo.userId,
-        category
-      );
+      const { providerId: defaultProviderId } =
+        await getStorageProviderRegistry().getDefaultProvider(photo.userId, category);
       ref = await repos().photoRefs.findActiveByPhotoAndProvider(photoId, defaultProviderId);
     } catch (error) {
       if (!(error instanceof ValidationError) && !(error instanceof NotFoundError)) {
@@ -451,7 +450,7 @@ async function deleteObjectsFromProvider(
 ): Promise<PhotoRef[]> {
   let provider: StorageProvider;
   try {
-    provider = await storageProviderRegistry.getProvider(providerId, userId, loaded);
+    provider = await getStorageProviderRegistry().getProvider(providerId, userId, loaded);
   } catch (error) {
     logger.warn('Failed to get provider for photo delete', {
       providerId,

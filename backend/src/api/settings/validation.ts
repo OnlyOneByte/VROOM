@@ -20,7 +20,7 @@ const MAX_PROVIDER_ENTRIES = 20;
 
 const providerEntryLimit = (obj: object) => Object.keys(obj).length <= MAX_PROVIDER_ENTRIES;
 const providerEntryLimitMessage = {
-  message: `Too many provider entries (max ${MAX_PROVIDER_ENTRIES})`,
+  error: `Too many provider entries (max ${MAX_PROVIDER_ENTRIES})`,
 };
 
 export const storageConfigSchema = z.object({
@@ -35,7 +35,7 @@ const providerBackupSettingsSchema = z.object({
   enabled: z.boolean(),
   folderPath: storagePathSchema.min(1),
   retentionCount: z.number().int().min(1).max(100),
-  lastBackupAt: z.string().datetime().optional(),
+  lastBackupAt: z.iso.datetime().optional(),
   includePhotos: z.boolean().optional(),
   sheetsSyncEnabled: z.boolean().optional(),
   sheetsSpreadsheetId: z.string().optional(),
