@@ -39,6 +39,31 @@ export function overlapping(span: TripSpan): SQL | undefined {
   );
 }
 
+export interface OdometerKeyArgs {
+  excludeTripId: string;
+  vehicleId: string;
+  userId: string;
+  endOdometer: number;
+  tripDate: Date;
+  timeZone?: string;
+}
+
+function atOdometerKey(args: OdometerKeyArgs): SQL | undefined {
+  const { dayStart, nextDay } = localDayWindow(args.tripDate, args.timeZone);
+  return and(
+    eq(trips.userId, args.userId),
+    eq(trips.vehicleId, args.vehicleId),
+    eq(trips.endOdometer, args.endOdometer),
+    ne(trips.id, args.excludeTripId),
+    gte(trips.tripDate, dayStart),
+    lt(trips.tripDate, nextDay)
+  );
+}
+
+export function otherAtOdometerKeyQuery(args: OdometerKeyArgs): SQL {
+  return sql`select ${trips.id} as id from ${trips} where ${atOdometerKey(args)} order by ${trips.createdAt} asc, ${trips.id} asc limit 1`;
+}
+
 export interface TripTotal {
   vehicleId: string;
   purpose: string;
@@ -81,31 +106,11 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
   }
 
   // Odometer dedup key: do not remove the linked odometer entry while this returns > 0.
-  async findOtherAtOdometerKey(
-    args: {
-      excludeTripId: string;
-      vehicleId: string;
-      userId: string;
-      endOdometer: number;
-      tripDate: Date;
-      timeZone?: string;
-    },
-    db: AppHandle
-  ): Promise<string | null> {
-    const { dayStart, nextDay } = localDayWindow(args.tripDate, args.timeZone);
+  async findOtherAtOdometerKey(args: OdometerKeyArgs, db: AppHandle): Promise<string | null> {
     const result = await db
       .select({ id: trips.id })
       .from(trips)
-      .where(
-        and(
-          eq(trips.userId, args.userId),
-          eq(trips.vehicleId, args.vehicleId),
-          eq(trips.endOdometer, args.endOdometer),
-          ne(trips.id, args.excludeTripId),
-          gte(trips.tripDate, dayStart),
-          lt(trips.tripDate, nextDay)
-        )
-      )
+      .where(atOdometerKey(args))
       .orderBy(asc(trips.createdAt), asc(trips.id))
       .then(firstRow);
     return result?.id ?? null;
