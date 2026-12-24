@@ -1,7 +1,7 @@
 import { and, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { ConflictError } from '../errors';
 import { rawAll, writerLock } from './dialect';
-import { ACTIVE_DIALECT } from './dialect/active';
+import { dbCapabilities } from './dialect/active';
 import type { AppHandle } from './handle';
 import { inAsyncTransaction } from './handle';
 import { userPreferences, vehicles } from './schema';
@@ -9,7 +9,7 @@ import { userPreferences, vehicles } from './schema';
 export type LockStrength = 'update' | 'no key update' | 'share' | 'key share';
 
 export function rowLock(strength: LockStrength): SQL {
-  return ACTIVE_DIALECT === 'pg' ? sql.raw(` for ${strength}`) : sql``;
+  return dbCapabilities().rowLocks ? sql.raw(` for ${strength}`) : sql``;
 }
 
 export interface LockTarget {
@@ -40,7 +40,7 @@ export async function lockRows(
 }
 
 export async function lockAll(db: AppHandle, targets: readonly LockTarget[]): Promise<void> {
-  if (ACTIVE_DIALECT !== 'pg' || targets.length === 0) return;
+  if (!dbCapabilities().rowLocks || targets.length === 0) return;
   if (!inAsyncTransaction()) throw new Error('Row locks last only inside a transaction');
   await rawAll(db, lockStatement(targets));
 }
@@ -71,7 +71,7 @@ export async function writeUnderLocks<T>(
   targets: readonly LockTarget[],
   write: SQL
 ): Promise<T[]> {
-  if (ACTIVE_DIALECT !== 'pg' || targets.length === 0) return rawAll<T>(db, write);
+  if (!dbCapabilities().rowLocks || targets.length === 0) return rawAll<T>(db, write);
   if (inAsyncTransaction()) {
     await lockAll(db, targets);
     return rawAll<T>(db, write);
@@ -130,7 +130,7 @@ export async function lockPreferencesRow(
   userId: string,
   strength: LockStrength
 ): Promise<void> {
-  if (ACTIVE_DIALECT !== 'pg') return;
+  if (!dbCapabilities().rowLocks) return;
   const row = sql`select 1 as found from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock(strength)}`;
   if ((await rawAll(db, row)).length === 0) await rawAll(db, row);
 }

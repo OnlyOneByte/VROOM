@@ -19,6 +19,7 @@
 
 	let latestTerm = $derived(getLatestTerm(policy.terms));
 	let policyNumber = $derived(policy.policyNumber ?? latestTerm?.policyNumber ?? null);
+	let storedTotal = $derived((latestTerm?.totalCost ?? 0) > 0 ? latestTerm?.totalCost : null);
 	let monthly = $derived(latestTerm ? termFigures(latestTerm).monthly : null);
 </script>
 
@@ -45,9 +46,17 @@
 				{:else if latestTerm?.endDate}
 					<ExpirationAlert latestTermEnd={latestTerm.endDate} />
 				{/if}
-				{#if monthly}
-					<p class="text-sm font-medium tabular-nums text-foreground">
-						{formatCurrency(monthly)}/mo
+				{#if storedTotal || monthly}
+					<p
+						class="max-w-40 text-right text-sm font-medium tabular-nums text-foreground sm:max-w-none"
+					>
+						{#if storedTotal}
+							<span class="whitespace-nowrap">{formatCurrency(storedTotal)} per term</span>
+						{/if}
+						{#if storedTotal && monthly}·{/if}
+						{#if monthly}
+							<span class="whitespace-nowrap">{formatCurrency(monthly)}/mo</span>
+						{/if}
 					</p>
 				{/if}
 			</div>

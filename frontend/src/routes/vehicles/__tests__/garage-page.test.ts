@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { ExpenseSummary, ReceivedShare, Vehicle, VehicleStats } from '#lib/types/index.ts';
+import type {
+	ExpenseSummary,
+	ReceivedShare,
+	TransferOffer,
+	TransferOverview,
+	Vehicle,
+	VehicleStats
+} from '#lib/types/index.ts';
 import type { AnalyticsQueryResponse } from '#lib/types/analytics.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
@@ -28,6 +35,12 @@ vi.mock('#lib/services/analytics-api.ts', () => ({ analyticsApi: { query: () => 
 vi.mock('#lib/services/share-api.ts', () => ({
 	shareApi: { listReceived: () => listReceived(), accept: vi.fn(), decline: vi.fn() }
 }));
+const listTransfers = vi.fn<() => Promise<TransferOverview>>();
+const acceptTransfer = vi.fn<(id: string) => Promise<TransferOffer>>();
+vi.mock('#lib/services/transfer-api.ts', () => ({
+	transferApi: { list: () => listTransfers(), accept: (id: string) => acceptTransfer(id) }
+}));
+vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn() } }));
 
 import Page from '../+page.svelte';
 
@@ -94,6 +107,11 @@ beforeEach(() => {
 		Promise.resolve({ currentOdometer: id === 'v1' ? 40360 : null } as VehicleStats)
 	);
 	listReceived.mockResolvedValue([]);
+	listTransfers.mockResolvedValue({
+		offers: [],
+		photoCopies: [],
+		rules: { photosNotCopied: 'keep', copiedOriginals: 'keep', pendingInvites: 'move' }
+	});
 });
 
 describe('the Garage', () => {
@@ -292,6 +310,43 @@ describe('the Garage', () => {
 		);
 		expect(within(archived).getByText(/Sold Sep 1, 2026/)).toBeInTheDocument();
 		expect(getVehicleStats).not.toHaveBeenCalledWith('v4');
+	});
+
+	test('an ownership offer shows at the top, and accepting it reloads the garage', async () => {
+		const offer: TransferOffer = {
+			id: 't1',
+			vehicleId: 'v3',
+			vehicleName: '2019 Honda Civic',
+			direction: 'incoming',
+			personName: 'Sam',
+			expiresAt: '2026-01-08T12:00:00.000Z',
+			createdAt: '2026-01-01T12:00:00.000Z',
+			oldOwnerStays: true,
+			copyRoles: true,
+			reminders: 'copy',
+			copyInsuranceCosts: false,
+			copyPhotos: false
+		};
+		listTransfers.mockResolvedValueOnce({
+			offers: [offer],
+			photoCopies: [],
+			rules: { photosNotCopied: 'keep', copiedOriginals: 'keep', pendingInvites: 'move' }
+		});
+		acceptTransfer.mockResolvedValue(offer);
+		getVehicles.mockResolvedValue([CAMRY, LENT]);
+		render(Page);
+
+		const card = await screen.findByTestId('transfer-incoming');
+		expect(card).toHaveTextContent('Sam wants to make you the owner of “2019 Honda Civic”');
+		expect(card).toHaveTextContent('Sam stays on as a Co-owner.');
+		getVehicles.mockResolvedValue([CAMRY, { ...LENT, sharedAccess: undefined } as Vehicle]);
+		within(card).getByRole('button', { name: 'Accept “2019 Honda Civic”' }).click();
+
+		await waitFor(() => expect(getVehicles).toHaveBeenCalledTimes(2));
+		expect(acceptTransfer).toHaveBeenCalledWith('t1');
+		const owned = await screen.findByRole('list', { name: 'Your vehicles' });
+		expect(within(owned).getByRole('link', { name: '2019 Honda Civic' })).toBeInTheDocument();
+		expect(screen.queryByTestId('transfer-incoming')).toBeNull();
 	});
 
 	test('a failed load offers Retry, which loads again', async () => {

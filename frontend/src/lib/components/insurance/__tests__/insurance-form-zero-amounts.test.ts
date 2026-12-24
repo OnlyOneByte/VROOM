@@ -9,6 +9,8 @@ import type {
 } from '#lib/types/index.ts';
 import { enteredAmount } from '#lib/utils/insurance.ts';
 import { VEHICLES, makePolicy, makeTerm, settle } from './insurance-fixtures.ts';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { useSettingsCurrency } from '#lib/utils/formatters.ts';
 
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn(() => Promise.resolve()),
@@ -28,6 +30,8 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 		}
 	}
 }));
+
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
 vi.mock('#lib/stores/app.svelte.ts', () => ({
 	appStore: { showError: vi.fn(), showSuccess: vi.fn() }
 }));

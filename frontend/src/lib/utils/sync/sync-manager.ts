@@ -30,6 +30,8 @@ import { clearSaveFailure } from './announce-failure';
 import { expenseDelivery, retryableExpenses, sendableChanges } from './expense-delivery';
 import { sendExpensesWith } from './expense-queue';
 import { fetchLastSyncTime } from './sync-loader';
+import { onAutoSyncRequest } from './auto-sync-request';
+import { outboxQueue } from './outbox-queues';
 import {
 	COUNTED_KINDS,
 	OUTBOXES,
@@ -89,7 +91,7 @@ class SyncManager {
 			const { result } = run;
 			for (const kind of OUTBOX_KINDS) {
 				if (OUTBOXES[kind].counted && queuedCount(kind) === 0) continue;
-				if (!(await (await OUTBOXES[kind].queue()).send(run))) result[`${kind}Unsent`] = true;
+				if (!(await (await outboxQueue(kind)).send(run))) result[`${kind}Unsent`] = true;
 			}
 			result.success =
 				result.failed === 0 &&
@@ -277,4 +279,5 @@ class SyncManager {
 
 export const syncManager = new SyncManager();
 expenseDelivery.retry = id => syncManager.retryEntry(id);
+onAutoSyncRequest(() => syncManager.requestAutoSync());
 sendExpensesWith(run => expenseDelivery.send(run));

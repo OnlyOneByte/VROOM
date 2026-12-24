@@ -1,6 +1,6 @@
 import { and, asc, eq, getTableColumns, type SQL, sql } from 'drizzle-orm';
 import { insertSelectFields, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
 import { tripCheckins, tripDrafts, trips, userPreferences } from '../../db/schema';
 import type { CheckinKind } from '../../db/types';
@@ -122,7 +122,7 @@ export async function addCheckins(
   points: readonly CheckinPoint[]
 ): Promise<CheckinResult> {
   const { rows, insert } = insertPoints(draftId, vehicleId, actorId, points);
-  if (ACTIVE_DIALECT === 'pg') {
+  if (dbCapabilities().oneStatement) {
     const [row] = await rawAll<{ saved: unknown; starter: string | null; found: unknown }>(
       db,
       sql`with ${rows}, d as (select coalesce(${tripDrafts.createdBy}, ${tripDrafts.userId}) as starter from ${tripDrafts} where ${and(eq(tripDrafts.id, draftId), eq(tripDrafts.vehicleId, vehicleId))}), ins as (${insert} returning 1) select (select count(*) from ins) as saved, (select starter from d) as starter, (select count(*) from d) as found`

@@ -21,7 +21,7 @@ import {
   rawAll,
   sqlFalse,
 } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { carChangedHands, ownsCar, vehicleLocks, writeUnderLocks } from '../../db/row-locks';
@@ -120,7 +120,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
       eq(vehicles.userId, data.userId),
       clearlyInOrder(check)
     );
-    if (ACTIVE_DIALECT === 'pg') {
+    if (dbCapabilities().oneStatement) {
       const [row] = await writeUnderLocks<Record<string, unknown>>(
         this.db,
         vehicleLocks([data.vehicleId]),

@@ -2,13 +2,15 @@
 
 import { logger } from '../utils/logger';
 import { checkpointWAL, forceCheckpointWAL, walCheckpoints } from './connection.js';
+import { ACTIVE_DATABASE } from './dialect/active';
 
-export const NOT_ON_POSTGRES =
-  'WAL checkpoints apply to SQLite only; this server uses Postgres, so there is nothing to do.';
+export function noWalCheckpoints(label: string): string {
+  return `${label} has no WAL checkpoints, so there is nothing to do.`;
+}
 
 async function manualCheckpoint() {
   if (!walCheckpoints()) {
-    logger.checkpoint(NOT_ON_POSTGRES);
+    logger.checkpoint(noWalCheckpoints(ACTIVE_DATABASE.label));
     return;
   }
   try {

@@ -4,6 +4,7 @@ import {
 	VEHICLE_CAMRY,
 	addSessionCookie,
 	fulfillData,
+	BACKEND_ERROR_CODES,
 	fulfillError,
 	fulfillPage,
 	mockApi
@@ -44,7 +45,12 @@ async function mockRateFlow(page: Page, { demo = false } = {}) {
 		async route => {
 			if (route.request().method() === 'PUT') {
 				if (demo) {
-					return fulfillError(route, 403, "This is a demo garage, so changes aren't saved");
+					return fulfillError(
+						route,
+						403,
+						BACKEND_ERROR_CODES.demoReadOnly,
+						"This is a demo garage, so changes aren't saved"
+					);
 				}
 				const body = route.request().postDataJSON() as { businessMileageRate?: number };
 				if (typeof body.businessMileageRate === 'number') rate = body.businessMileageRate;

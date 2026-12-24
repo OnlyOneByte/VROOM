@@ -10,6 +10,14 @@ export interface UpkeepQueries {
   forceCheckpoint?: string;
 }
 
+export interface DatabaseCapabilities {
+  insertionOrder: 'rowid' | 'id';
+  walCheckpoint: boolean;
+  oneStatement: boolean;
+  rowLocks: boolean;
+  opensAtStartup: boolean;
+}
+
 export interface DatabaseDescriptor<Target extends DatabaseTarget = DatabaseTarget> {
   label: string;
   description: string;
@@ -20,7 +28,7 @@ export interface DatabaseDescriptor<Target extends DatabaseTarget = DatabaseTarg
   sql: DialectSql;
   upkeep: UpkeepQueries;
   errorCodes: Record<string, DbErrorKind>;
-  capabilities: { insertionOrder: 'rowid' | 'id'; walCheckpoint: boolean; writerLock: boolean };
+  capabilities: DatabaseCapabilities;
 }
 
 export const POSTGRES_URL = /^postgres(ql)?:\/\//i;
@@ -48,7 +56,13 @@ const sqlite = {
     SQLITE_CONSTRAINT_FOREIGNKEY: 'foreign_key',
     SQLITE_CONSTRAINT_NOTNULL: 'not_null',
   },
-  capabilities: { insertionOrder: 'rowid', walCheckpoint: true, writerLock: false },
+  capabilities: {
+    insertionOrder: 'rowid',
+    walCheckpoint: true,
+    oneStatement: false,
+    rowLocks: false,
+    opensAtStartup: false,
+  },
 } as const satisfies DatabaseDescriptor<Extract<DatabaseTarget, { kind: 'sqlite' }>>;
 
 const pg = {
@@ -68,7 +82,13 @@ const pg = {
   sql: pgSql,
   upkeep: { health: 'SELECT 1 as health' },
   errorCodes: { '23505': 'unique', '23503': 'foreign_key', '23502': 'not_null' },
-  capabilities: { insertionOrder: 'id', walCheckpoint: false, writerLock: true },
+  capabilities: {
+    insertionOrder: 'id',
+    walCheckpoint: false,
+    oneStatement: true,
+    rowLocks: true,
+    opensAtStartup: true,
+  },
 } as const satisfies DatabaseDescriptor<Extract<DatabaseTarget, { kind: 'pg' }>>;
 
 export const DATABASES = { sqlite, pg };

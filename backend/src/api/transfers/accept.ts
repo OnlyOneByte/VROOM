@@ -1,7 +1,7 @@
 import { createId } from '@paralleldrive/cuid2';
 import { aliasedTable, and, eq, type SQL, sql } from 'drizzle-orm';
 import { insertSelect, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
 import {
   type LockTarget,
@@ -357,7 +357,7 @@ export function lockForMove(
 
 async function runMove(db: AppHandle, m: Move): Promise<PhotoRef[]> {
   const refs = m.doomed ? leavingRefs(m.doomed) : sql`null`;
-  if (ACTIVE_DIALECT === 'pg') {
+  if (dbCapabilities().oneStatement) {
     const moved = sql`exists (select 1 from moved)`;
     const ctes = gatedWrites(m, moved).map(
       (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`

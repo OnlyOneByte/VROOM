@@ -2,7 +2,7 @@ import { and, eq, inArray, isNull, notInArray, or, type SQL, sql } from 'drizzle
 import type { Context } from 'hono';
 import { appContext } from '../app-context';
 import { rawAll, sqlFalse } from '../db/dialect';
-import { ACTIVE_DIALECT } from '../db/dialect/active';
+import { dbCapabilities } from '../db/dialect/active';
 import type { AppHandle } from '../db/handle';
 import { inAsyncTransaction } from '../db/handle';
 import { carChangedHands } from '../db/row-locks';
@@ -113,7 +113,7 @@ export async function requireVehiclesOwner(
   const rows = await read(sql``);
   if (rows.length !== unique.length) throw new NotFoundError('Vehicle');
   if (rows.some((row) => row.archivedAt != null)) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
-  if (ACTIVE_DIALECT !== 'pg' || !inAsyncTransaction()) return;
+  if (!dbCapabilities().rowLocks || !inAsyncTransaction()) return;
   const held = await read(sql` for no key update of ${vehicles}`);
   if (held.length !== unique.length) throw carChangedHands();
   if (held.some((row) => row.archivedAt != null)) throw new ValidationError(ARCHIVED_CAR_MESSAGE);

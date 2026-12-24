@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { repos } from '../../../app-context';
 import { CONFIG } from '../../../config';
 import { NotFoundError } from '../../../errors';
 import {
@@ -12,7 +13,11 @@ import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { shareCar } from '../../../test-helpers/members';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { handOverSourceOwner, providerForRef } from '../../photos/hand-over-source';
-import { storageProviderRegistry } from '../../providers/domains/storage/registry';
+import { queueHandOverCopies } from '../../photos/hand-overs';
+import {
+  getStorageProviderRegistry,
+  storageProviderRegistry,
+} from '../../providers/domains/storage/registry';
 import { MAX_RETRY_COUNT, processBatch } from '../../providers/sync-worker';
 import * as rules from '../hand-over-rules';
 
@@ -41,8 +46,13 @@ async function connectStorage(userId: string, providerId: string): Promise<void>
   );
 }
 
-async function storedPhoto(id: string, vehicleId = car, owner = ctx.user.id): Promise<void> {
-  const provider = await storageProviderRegistry.getProvider(mine, ctx.user.id);
+async function storedPhoto(
+  id: string,
+  vehicleId = car,
+  owner = ctx.user.id,
+  providerId = mine
+): Promise<void> {
+  const provider = await storageProviderRegistry.getProvider(providerId, owner);
   const stored = await provider.upload({
     buffer: Buffer.from(BYTES),
     fileName: `${id}.jpg`,
@@ -57,7 +67,7 @@ async function storedPhoto(id: string, vehicleId = car, owner = ctx.user.id): Pr
   );
   await ctx.sql.run(
     "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES (?, ?, ?, ?, 'active')",
-    [`ref-${id}`, id, mine, stored.externalId]
+    [`ref-${id}`, id, providerId, stored.externalId]
   );
 }
 
@@ -221,6 +231,34 @@ describe('copying handed-over photos', () => {
     expect((await ctx.authed('DELETE', `/api/v1/providers/${mine}?force=true`)).status).toBe(204);
   });
 
+  test('both people see how the copy is going', async () => {
+    async function copies(request: Invitee['request']) {
+      const res = await request('GET', '/api/v1/transfers');
+      return (await json<DataEnvelope<{ photoCopies: unknown[] }>>(res)).data.photoCopies;
+    }
+    const id = await accepted();
+    const status = (direction: string, personName: string, copying: number, stuck: number) => ({
+      transferId: id,
+      vehicleId: car,
+      vehicleName: 'Blue Fit',
+      direction,
+      personName,
+      copying,
+      stuck,
+    });
+    expect(await copies(member.request)).toEqual([status('incoming', ctx.user.displayName, 1, 0)]);
+    expect(await copies(ctx.authed)).toEqual([status('outgoing', 'Sam', 1, 0)]);
+
+    await ctx.sql.run("UPDATE user_providers SET status = 'disabled' WHERE id = ?", [theirs]);
+    expect(await copies(member.request)).toEqual([status('incoming', ctx.user.displayName, 0, 1)]);
+    expect(await copies(ctx.authed)).toEqual([status('outgoing', 'Sam', 0, 1)]);
+
+    await ctx.sql.run("UPDATE user_providers SET status = 'active' WHERE id = ?", [theirs]);
+    await processBatch();
+    expect(await copies(member.request)).toEqual([]);
+    expect(await copies(ctx.authed)).toEqual([]);
+  });
+
   test('a hand-over that no longer applies is cleared', async () => {
     await accepted();
     const other = await seedVehicle(ctx, { nickname: 'Other' });
@@ -228,6 +266,83 @@ describe('copying handed-over photos', () => {
     await processBatch();
     expect(await handOvers()).toEqual([]);
     expect((await ctx.authed('DELETE', `/api/v1/providers/${mine}?force=true`)).status).toBe(204);
+  });
+});
+
+describe('two hand-overs at once', () => {
+  async function photoCopies(request: Invitee['request']) {
+    const res = await request('GET', '/api/v1/transfers');
+    const body = await json<DataEnvelope<{ photoCopies: { vehicleName: string }[] }>>(res);
+    return body.data.photoCopies.sort((a, b) => a.vehicleName.localeCompare(b.vehicleName));
+  }
+
+  async function created(res: Response): Promise<string> {
+    const body = await json<DataEnvelope<{ id: string }>>(res);
+    expect(res.status, JSON.stringify(body)).toBe(201);
+    return body.data.id;
+  }
+
+  async function secondOwnerHandsOver() {
+    const owner = await createInvitee(ctx, 'photo-second-owner', 'Kim');
+    const truck = await created(
+      await owner.request('POST', '/api/v1/vehicles', {
+        make: 'Ford',
+        model: 'Ranger',
+        year: 2020,
+        nickname: 'Red Truck',
+      })
+    );
+    const share = await created(
+      await owner.request('POST', '/api/v1/shares', {
+        vehicleId: truck,
+        email: member.email,
+        level: 'editor',
+      })
+    );
+    expect((await member.request('POST', `/api/v1/shares/${share}/accept`)).status).toBe(200);
+    const storage = `pv-second-${crypto.randomUUID()}`;
+    await connectStorage(owner.id, storage);
+    await storedPhoto('ph-truck-1', truck, owner.id, storage);
+    await storedPhoto('ph-truck-2', truck, owner.id, storage);
+    const id = await created(
+      await owner.request('POST', '/api/v1/transfers', {
+        vehicleId: truck,
+        toUserId: member.id,
+        copyPhotos: true,
+      })
+    );
+    const res = await member.request('POST', `/api/v1/transfers/${id}/accept`);
+    expect(res.status, await res.clone().text()).toBe(200);
+    return { owner, truck, id };
+  }
+
+  test('each person sees only their own hand-over with the count for each car', async () => {
+    const first = await accepted();
+    const second = await secondOwnerHandsOver();
+    const status = (
+      transferId: string,
+      vehicleId: string,
+      vehicleName: string,
+      direction: string,
+      personName: string,
+      copying: number
+    ) => ({ transferId, vehicleId, vehicleName, direction, personName, copying, stuck: 0 });
+    const blueFit = (direction: string, personName: string) =>
+      status(first, car, 'Blue Fit', direction, personName, 1);
+    const redTruck = (direction: string, personName: string) =>
+      status(second.id, second.truck, 'Red Truck', direction, personName, 2);
+
+    expect(await photoCopies(member.request)).toEqual([
+      blueFit('incoming', ctx.user.displayName),
+      redTruck('incoming', 'Kim'),
+    ]);
+    expect(await photoCopies(ctx.authed)).toEqual([blueFit('outgoing', 'Sam')]);
+    expect(await photoCopies(second.owner.request)).toEqual([redTruck('outgoing', 'Sam')]);
+
+    await processBatch();
+    expect(await photoCopies(member.request)).toEqual([]);
+    expect(await photoCopies(ctx.authed)).toEqual([]);
+    expect(await photoCopies(second.owner.request)).toEqual([]);
   });
 });
 
@@ -352,5 +467,71 @@ describe("reading a stored copy on another person's storage", () => {
     await ctx.sql.run("UPDATE photos SET user_id = ? WHERE id = 'ph-1'", [member.id]);
     await ctx.sql.run('UPDATE user_providers SET user_id = ? WHERE id = ?', [outsider.id, mine]);
     expect(await handOverSourceOwner('ref-ph-1', member.id)).toBeNull();
+  });
+});
+
+describe('queueing refs after the car changes owner again', () => {
+  async function moveCarAway(): Promise<void> {
+    const next = await createInvitee(ctx, 'photo-next-owner', 'Kim');
+    await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [next.id, car]);
+  }
+
+  test('no copy ref is queued once the car has moved on', async () => {
+    await accepted();
+    const registry = getStorageProviderRegistry();
+    const lookup = registry.getDefaultProvider.bind(registry);
+    const spy = spyOn(registry, 'getDefaultProvider').mockImplementation(async (...args) => {
+      await moveCarAway();
+      spy.mockRestore();
+      return lookup(...args);
+    });
+    try {
+      await queueHandOverCopies(10);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await refsOf()).map((r) => r.provider_id)).toEqual([mine]);
+  });
+
+  test('backup refs stop at the first refused write', async () => {
+    const backups = [`${theirs}-bk1`, `${theirs}-bk2`];
+    for (const id of backups) {
+      await ctx.sql.run(
+        "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status) VALUES (?, ?, 'storage', 'fake', 'Fake', '', '{}', 'active')",
+        [id, member.id]
+      );
+    }
+    const enabled = { vehicle_photos: { enabled: true, folderPath: 'Cars' } };
+    const storage = JSON.stringify({
+      defaults: { vehicle_photos: theirs },
+      providerCategories: Object.fromEntries([theirs, ...backups].map((id) => [id, enabled])),
+    });
+    await ctx.sql.run('UPDATE user_preferences SET storage_config = ? WHERE user_id = ?', [
+      storage,
+      member.id,
+    ]);
+    await accepted();
+    const registry = getStorageProviderRegistry();
+    const lookup = registry.getBackupProviders.bind(registry);
+    const backupSpy = spyOn(registry, 'getBackupProviders').mockImplementation(async (...args) => {
+      const found = await lookup(...args);
+      await moveCarAway();
+      return found;
+    });
+    const refs = repos().photoRefs;
+    const write = refs.createIfCarOwned.bind(refs);
+    let backupWrites = 0;
+    const writeSpy = spyOn(refs, 'createIfCarOwned').mockImplementation(async (photo, data) => {
+      if (backups.includes(data.providerId)) backupWrites++;
+      return write(photo, data);
+    });
+    try {
+      await queueHandOverCopies(10);
+    } finally {
+      backupSpy.mockRestore();
+      writeSpy.mockRestore();
+    }
+    expect(backupWrites).toBe(1);
+    expect((await refsOf()).map((r) => r.provider_id)).toEqual([mine]);
   });
 });

@@ -375,7 +375,12 @@ describe('settings store — state-management contracts', () => {
 		onTestFinished(() => fromProvider.mockRestore());
 
 		const restore = settingsStore
-			.restoreFromProvider({ providerId: 'p1', sourceType: 'zip', mode: 'merge', idempotencyKey: 'k4' })
+			.restoreFromProvider({
+				providerId: 'p1',
+				sourceType: 'zip',
+				mode: 'merge',
+				idempotencyKey: 'k4'
+			})
 			.catch(e => e);
 
 		expect(settingsStore.restorePhase).toBe('downloading');

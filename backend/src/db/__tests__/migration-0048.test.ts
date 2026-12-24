@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import {
   applyMigration,
   applyMigrationsUpTo,
@@ -12,6 +12,7 @@ import {
   loadMigrations,
   seedCoreData,
 } from './migration-helpers';
+import { pgliteScope } from './start-pglite';
 
 const plan = (db: Database, query: string, ...params: string[]) =>
   (db.query(`EXPLAIN QUERY PLAN ${query}`).all(...params) as { detail: string }[])
@@ -115,10 +116,11 @@ function pgStatements(tag: string): string[] {
 }
 
 describe('Postgres migration 0020: v0.2.0 milestone', () => {
+  const pglites = pgliteScope();
   let db: PGlite;
 
   beforeEach(async () => {
-    db = new PGlite();
+    db = await pglites.fresh();
     const journal = JSON.parse(readFileSync(join(PG_DIR, 'meta/_journal.json'), 'utf8')) as {
       entries: { idx: number; tag: string }[];
     };
@@ -127,9 +129,7 @@ describe('Postgres migration 0020: v0.2.0 milestone', () => {
     }
   });
 
-  afterEach(async () => {
-    await db.close();
-  });
+  afterEach(() => pglites.closeAll());
 
   test('creates the share lookup indexes', async () => {
     const rows = await db.query<{ name: string }>(

@@ -8,6 +8,8 @@ import {
 } from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { cachedReads } from '#lib/stores/offline.svelte.ts';
+import { endLocalSession } from '#lib/stores/session-end.ts';
+import type { ApiDataEnvelope, ApiErrorEnvelope, PaginatedResponse } from '#lib/types/index.ts';
 import { buildQueryString } from './api-utils';
 
 const API_PREFIX = '/api/v1';
@@ -48,12 +50,8 @@ function handleSessionExpiry(url: string): Promise<void> {
 async function endSession(): Promise<void> {
 	const changesLost = hasPendingSave();
 	try {
-		// Dynamic import: auth.svelte.ts imports this module, so a static import of it is circular.
-		const [{ authStore }, { appStore }] = await Promise.all([
-			import('#lib/stores/auth.svelte.ts'),
-			import('#lib/stores/app.svelte.ts')
-		]);
-		authStore.clearUser();
+		const { appStore } = await import('#lib/stores/app.svelte.ts');
+		endLocalSession();
 		appStore.addNotification(
 			changesLost
 				? { type: 'error', message: UNSAVED_ON_EXPIRY_MESSAGE, duration: 15000, urgent: true }
@@ -155,7 +153,7 @@ async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Pro
 		let code: string | undefined;
 		let details: Record<string, unknown> | undefined;
 		try {
-			const errorBody = await response.json();
+			const errorBody = (await response.json()) as Partial<ApiErrorEnvelope> & { message?: string };
 			message = errorBody.error?.message || errorBody.message || message;
 			code = errorBody.error?.code;
 			if (errorBody.error?.details) {
@@ -236,7 +234,7 @@ async function read(url: string, options: ApiOptions): Promise<ReadResult> {
 async function request<T>(url: string, options: ApiOptions = {}): Promise<T> {
 	const result = await read(url, options);
 	if ('response' in result) return result.response as unknown as T;
-	const body = result.json as { data?: T } & T;
+	const body = result.json as Partial<ApiDataEnvelope<T>> & T;
 	return body.data !== undefined ? body.data : body;
 }
 
@@ -267,8 +265,5 @@ export const apiClient = {
 	raw: (url: string, options: Omit<ApiOptions, 'body'> = {}) => fetchOrThrow(url, options, false),
 
 	getPaginated: <T>(url: string, options?: ApiOptions) =>
-		requestFull<{
-			data: T[];
-			pagination: { totalCount: number; limit: number; offset: number; hasMore: boolean };
-		}>(url, { ...options, method: 'GET' })
+		requestFull<PaginatedResponse<T>>(url, { ...options, method: 'GET' })
 };

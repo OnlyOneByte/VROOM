@@ -194,6 +194,7 @@ src/api/photos/__tests__/photo-authorize.test.ts
 src/api/photos/__tests__/photo-change-tracker.test.ts
 src/api/photos/__tests__/photo-repository-finders.test.ts
 src/api/photos/__tests__/photo-repository.property.test.ts
+src/api/photos/__tests__/photo-route-round-trips.test.ts
 src/api/photos/__tests__/photo-serve-conditional-get.test.ts
 src/api/photos/__tests__/photo-serve-headers.test.ts
 src/api/photos/__tests__/photo-service.property.test.ts
@@ -271,6 +272,7 @@ src/api/reminders/__tests__/shared-reminder-read.test.ts
 src/api/reminders/__tests__/shared-reminder-write.test.ts
 src/api/reminders/__tests__/stale-write.test.ts
 src/api/reminders/__tests__/trigger-bad-interval-unit.test.ts
+src/api/reminders/__tests__/trigger-claim-recheck.test.ts
 src/api/reminders/__tests__/trigger-concurrent.test.ts
 src/api/reminders/__tests__/trigger-due-today.test.ts
 src/api/reminders/__tests__/trigger-expense.test.ts
@@ -460,9 +462,12 @@ src/utils/__tests__/admin-email-warnings.test.ts
 src/utils/__tests__/date-input.test.ts
 src/utils/__tests__/duplicate-vehicle-ids.test.ts
 src/utils/__tests__/input-bounds.test.ts
+src/utils/__tests__/insurance-premium-trend-zone.test.ts
+src/utils/__tests__/insurance-premium-zone-http.test.ts
 src/utils/__tests__/money-capture.test.ts
 src/utils/__tests__/readable-vehicles-statements.test.ts
 src/utils/__tests__/request-body.test.ts
+src/utils/__tests__/term-billing-months-zone.test.ts
 src/utils/__tests__/text-field-constraints.test.ts
 src/utils/__tests__/vehicle-access.test.ts
 src/utils/__tests__/whole-distance-message.test.ts

@@ -112,7 +112,7 @@ describe('expense form in the demo garage', () => {
 		render(ExpenseForm, { props: { expenseId: 'x1', returnTo: '/expenses' } });
 		await screen.findByTestId('expense-edit-header');
 
-		expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+		expect(await screen.findByRole('button', { name: 'Delete' })).toBeDisabled();
 		const save = screen.getByRole('button', { name: 'Save changes' });
 		expect(save).toHaveAttribute('aria-disabled', 'true');
 		expect(save).toHaveAccessibleDescription(NOTE);

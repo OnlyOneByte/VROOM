@@ -12,12 +12,14 @@
 	import { formatCurrency } from '#lib/utils/formatters.ts';
 	import type { BucketAmounts } from '#lib/utils/cost-bucket.ts';
 	import { PERIOD_PHRASES, percentChange } from './dashboard-data';
+	import type { KeptApartSpend } from './period-data.ts';
 
 	interface Props {
 		period: TimePeriod;
 		total: number;
 		previousTotal: number | null;
 		buckets: BucketAmounts;
+		keptApart?: KeptApartSpend[];
 		runningPerDistance: number | null;
 		runningScope?: string | null;
 		distanceLabel: string;
@@ -32,6 +34,7 @@
 		total,
 		previousTotal,
 		buckets,
+		keptApart = [],
 		runningPerDistance,
 		runningScope = null,
 		distanceLabel,
@@ -159,6 +162,18 @@
 						{/if}
 					{/if}
 				</div>
+				{#if !isLoading && keptApart.length > 0}
+					<ul class="w-full space-y-1" role="list" data-testid="dashboard-kept-apart">
+						{#each keptApart as row (row.currency)}
+							<li>
+								{m.dash_kept_apart({
+									amount: formatCurrency(row.amount, row.currency),
+									currency: row.currency
+								})}
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			{/snippet}
 		</HeroFigure>
 	</div>

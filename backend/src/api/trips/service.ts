@@ -3,7 +3,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
 import {
   carChangedHands,
@@ -160,7 +160,7 @@ async function createTripInOneStatement(
   check: OdometerCheck,
   draft?: EndedDraft
 ): Promise<{ trip: Trip; recheck: boolean } | null> {
-  if (ACTIVE_DIALECT !== 'pg' || belowInitialMileage(check)) return null;
+  if (!dbCapabilities().oneStatement || belowInitialMileage(check)) return null;
   const tripId = draft?.id ?? createId();
   const span = {
     vehicleId: data.vehicleId,

@@ -1,10 +1,14 @@
 import { describe, expect, test, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 import type { VehicleFinancing } from '#lib/types/index.ts';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { useSettingsCurrency } from '#lib/utils/formatters.ts';
 
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: { settings: { currencyUnit: 'EUR' } }
 }));
+
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
 
 const PaymentPlannerDialog = (await import('../PaymentPlannerDialog.svelte')).default;
 

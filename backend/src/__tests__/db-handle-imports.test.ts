@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { ratchet } from '../test-helpers/debt-ratchet';
+import { countRatchet, ratchet } from '../test-helpers/debt-ratchet';
 
 const SRC_ROOT = join(import.meta.dir, '..');
 
@@ -55,6 +55,46 @@ function offendingSources(offends: (src: string) => boolean): string[] {
     .filter((rel) => !isDialectFile(rel))
     .filter((rel) => offends(readFileSync(join(SRC_ROOT, rel), 'utf-8')));
 }
+
+const DIALECT_NAME = /\b(?:ACTIVE_DIALECT|dialectFromUrl)\b/g;
+
+const DIALECT_NAME_TOLERATED: Record<string, number> = {
+  'api/auth/lucia.ts': 3,
+};
+
+function dialectNameUses(src: string): number {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
+  return code.match(DIALECT_NAME)?.length ?? 0;
+}
+
+countRatchet({
+  name: 'Code outside db/ reads database capabilities, not the dialect name',
+  tolerated: DIALECT_NAME_TOLERATED,
+  guidance:
+    'Branch on dbCapabilities() or ACTIVE_DATABASE from backend/src/db/dialect/active.ts, or ' +
+    'add a dialect helper in backend/src/db/dialect/, instead of testing ACTIVE_DIALECT or ' +
+    'calling dialectFromUrl(). See docs/conventions/AddingADatabase.md. ' +
+    'New or grown sites:',
+  scan: () => {
+    const counts = new Map<string, number>();
+    for (const file of productionSources()) {
+      const rel = relative(SRC_ROOT, file);
+      if (rel.startsWith('db/')) continue;
+      const n = dialectNameUses(readFileSync(file, 'utf-8'));
+      if (n > 0) counts.set(rel, n);
+    }
+    return counts;
+  },
+  probe: () => {
+    expect(dialectNameUses("if (ACTIVE_DIALECT === 'pg') return;")).toBe(1);
+    expect(dialectNameUses("import { ACTIVE_DIALECT } from '../db/dialect/active';")).toBe(1);
+    expect(dialectNameUses('if (dbCapabilities().oneStatement) return;')).toBe(0);
+    expect(dialectNameUses('// ACTIVE_DIALECT in a comment')).toBe(0);
+    expect(dialectNameUses("import { ACTIVE_DIALECT as dialect } from './active';")).toBe(1);
+    expect(dialectNameUses("if (dialectFromUrl(process.env.DATABASE_URL) === 'pg') {}")).toBe(1);
+    expect(dialectNameUses("const { dialectFromUrl } = await import('./active');")).toBe(1);
+  },
+});
 
 ratchet({
   name: 'Only the database adapters import the SQLite adapter module',

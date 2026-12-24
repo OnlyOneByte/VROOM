@@ -1,6 +1,6 @@
 import { and, eq, notInArray, type SQL, sql } from 'drizzle-orm';
 import { rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
 import { ownsCars, rowLock } from '../../db/row-locks';
 import { insurancePolicies, insuranceTermVehicles, vehicles } from '../../db/schema';
@@ -24,7 +24,7 @@ export async function lockCoveredCars(
   termId: string,
   userId: string
 ): Promise<string[] | undefined> {
-  if (ACTIVE_DIALECT !== 'pg') return undefined;
+  if (!dbCapabilities().rowLocks) return undefined;
   const covered = sql`select ${insuranceTermVehicles.vehicleId} from ${insuranceTermVehicles} where ${eq(insuranceTermVehicles.termId, termId)}`;
   const rows = await rawAll<{ id: string }>(
     tx,

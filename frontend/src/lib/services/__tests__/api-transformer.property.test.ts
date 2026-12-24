@@ -1,6 +1,7 @@
 import { EXPENSE_CATEGORIES } from '#lib/constants/expense-categories.ts';
 import { describe, expect, test } from 'vitest';
 import fc from 'fast-check';
+import type { BackendExpenseResponse } from '#lib/types/index.ts';
 import { fromBackendExpense, toBackendExpense } from '../api-transformer';
 import { ELECTRIC_FUEL_TYPES, isElectricFuelType } from '#lib/utils/units.ts';
 
@@ -37,7 +38,7 @@ describe('transformer round-trip preservation', () => {
 						createdAt: new Date().toISOString(),
 						updatedAt: new Date().toISOString()
 					};
-					const roundTripped = fromBackendExpense(backendResponse);
+					const roundTripped = fromBackendExpense(backendResponse as BackendExpenseResponse);
 
 					expect(roundTripped.volume).toBe(expense.volume);
 					expect(roundTripped.charge).toBeUndefined();
@@ -67,7 +68,7 @@ describe('transformer round-trip preservation', () => {
 						createdAt: new Date().toISOString(),
 						updatedAt: new Date().toISOString()
 					};
-					const roundTripped = fromBackendExpense(backendResponse);
+					const roundTripped = fromBackendExpense(backendResponse as BackendExpenseResponse);
 
 					expect(roundTripped.charge).toBe(expense.charge);
 					expect(roundTripped.volume).toBeUndefined();

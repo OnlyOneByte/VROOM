@@ -12,9 +12,10 @@ import {
   sql,
 } from 'drizzle-orm';
 import { decodeAliased, insertSelect, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
 import {
+  photoHandOvers,
   roleAssignments,
   shareNotifications,
   userPreferences,
@@ -29,8 +30,10 @@ import type { TRANSFER_REMINDER_MODES } from '../../db/types';
 import { builtInRoleId } from '../../permissions/grants';
 import { DEMO_ROLE_KEY } from '../../permissions/roles';
 import { DEMO_USER_ID } from '../auth/demo-account';
+import { MAX_RETRY_COUNT } from '../providers/sync-worker';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { type PendingPush, type ShareNotificationKind, sharePush } from '../shares/notifications';
+import { canStillFinish, handedOver, stillValid } from './hand-over-sql';
 
 export interface TransferChoices {
   oldOwnerStays: boolean;
@@ -60,6 +63,7 @@ export interface TransferView extends TransferChoices {
   toUserId?: string;
   expiresAt: Date;
   createdAt: Date | null;
+  pendingInvites?: number;
 }
 
 type Party = 'fromUserId' | 'toUserId';
@@ -168,7 +172,7 @@ async function writeWithNotice(
       notice.personName
     );
   };
-  if (ACTIVE_DIALECT === 'pg') {
+  if (dbCapabilities().oneStatement) {
     const columns = Object.values(getTableColumns(vehicleTransfers)).map(
       (column, i) => sql`t.${sql.identifier(column.name)} as ${sql.raw(`t${i}`)}`
     );
@@ -307,14 +311,46 @@ export function toTransferView(
   };
 }
 
-export async function listTransfers(db: AppHandle, userId: string): Promise<TransferView[]> {
+export interface PhotoCopyStatus {
+  transferId: string;
+  vehicleId: string;
+  vehicleName: string;
+  direction: 'incoming' | 'outgoing';
+  personName: string | null;
+  copying: number;
+  stuck: number;
+}
+
+export interface TransferOverview {
+  offers: TransferView[];
+  photoCopies: PhotoCopyStatus[];
+}
+
+const thisTransfer = sql.raw('"vehicle_transfers"."id"');
+
+function photosHandedOver(finishing: SQL): SQL {
+  return sql`(select count(distinct r.photo_id) from ${handedOver}
+    where h.transfer_id = ${thisTransfer} and ${stillValid} and ${finishing})`;
+}
+
+export async function listTransfers(
+  db: AppHandle,
+  userId: string,
+  now: Date = new Date()
+): Promise<TransferOverview> {
   const fromUser = aliasedTable(users, 'from_user');
   const toUser = aliasedTable(users, 'to_user');
+  const finishing = canStillFinish(now, MAX_RETRY_COUNT);
+  const handingOver = sql`exists (select 1 from ${photoHandOvers} ph where ph.transfer_id = ${thisTransfer})`;
   const rows = await db
     .select({
       transfer: vehicleTransfers,
       fromName: fromUser.displayName,
       toName: toUser.displayName,
+      copying: photosHandedOver(finishing),
+      stuck: photosHandedOver(sql`not (${finishing})`),
+      invites: sql`(select count(*) from ${vehicleShares} s where s.vehicle_id = "vehicle_transfers"."vehicle_id"
+        and s.status = 'pending' and (s.shared_with_id is null or s.shared_with_id <> "vehicle_transfers"."to_user_id"))`,
     })
     .from(vehicleTransfers)
     .leftJoin(fromUser, eq(fromUser.id, vehicleTransfers.fromUserId))
@@ -322,15 +358,34 @@ export async function listTransfers(db: AppHandle, userId: string): Promise<Tran
     .where(
       and(
         or(eq(vehicleTransfers.fromUserId, userId), eq(vehicleTransfers.toUserId, userId)),
-        liveTransfer()
+        or(liveTransfer(), and(eq(vehicleTransfers.status, 'accepted'), handingOver))
       )
     )
     .orderBy(desc(vehicleTransfers.createdAt), desc(vehicleTransfers.id));
-  return rows.map((row) =>
-    toTransferView(
+  const overview: TransferOverview = { offers: [], photoCopies: [] };
+  for (const row of rows) {
+    const view = toTransferView(
       row.transfer,
       userId,
       row.transfer.fromUserId === userId ? row.toName : row.fromName
-    )
-  );
+    );
+    if (row.transfer.status === 'pending') {
+      overview.offers.push(
+        view.direction === 'incoming' ? { ...view, pendingInvites: Number(row.invites) } : view
+      );
+      continue;
+    }
+    const counts = { copying: Number(row.copying), stuck: Number(row.stuck) };
+    if (counts.copying + counts.stuck === 0) continue;
+    const { id, vehicleId, vehicleName, direction, personName } = view;
+    overview.photoCopies.push({
+      transferId: id,
+      vehicleId,
+      vehicleName,
+      direction,
+      personName,
+      ...counts,
+    });
+  }
+  return overview;
 }

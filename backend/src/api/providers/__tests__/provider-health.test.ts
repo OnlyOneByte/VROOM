@@ -13,12 +13,8 @@ import { FakeStorageProvider } from '../domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../domains/storage/registry';
 import { credentialFailureOf, ProviderConfigError } from '../domains/storage/storage-provider';
 import { VISION_PROVIDERS } from '../domains/vlm/registry';
-import {
-  checkProviderHealth,
-  FAILURES_BEFORE_ERROR,
-  HEALTH_CHECK_IMAGE,
-  type HealthResult,
-} from '../provider-status';
+import { HEALTH_CHECK_IMAGE } from '../health-probes';
+import { checkProviderHealth, FAILURES_BEFORE_ERROR, type HealthResult } from '../provider-status';
 import { processBatch, type SyncWorkerDeps } from '../sync-worker';
 
 let ctx: TestApp;

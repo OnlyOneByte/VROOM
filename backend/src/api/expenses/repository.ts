@@ -28,7 +28,7 @@ import {
   sumNum,
   writerLock,
 } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { inAsyncTransaction } from '../../db/handle';
 import {
@@ -52,6 +52,7 @@ import { BaseRepository } from '../../utils/repository';
 import { zonedMidnight } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { WithStoredLocation } from '../location/point';
+import { type DeleteGuard, deleteExpenseWithPhotos, type FilesCleanup } from './delete-expense';
 import { searchCondition } from './expense-search';
 import { assertOdometerInOrder } from './odometer-order';
 import { expenseSplitService } from './split-service';
@@ -566,7 +567,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     userId: string,
     addedCars: readonly string[] = []
   ): Promise<void> {
-    if (ACTIVE_DIALECT !== 'pg') return;
+    if (!dbCapabilities().rowLocks) return;
     const current = await tx
       .select({ vehicleId: expenses.vehicleId })
       .from(expenses)
@@ -765,23 +766,8 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     });
   }
 
-  async delete(id: string, expectedUpdatedAt?: Date): Promise<void> {
-    const deleted = await this.db
-      .delete(expenses)
-      .where(
-        and(
-          eq(expenses.id, id),
-          expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined
-        )
-      )
-      .returning({ id: expenses.id });
-    if (deleted.length > 0) return;
-    const [now] = await this.db
-      .select({ updatedAt: expenses.updatedAt })
-      .from(expenses)
-      .where(eq(expenses.id, id));
-    if (!now) throw new NotFoundError('Resource');
-    throw new ExpenseChangedError(now.updatedAt);
+  delete(id: string, guard?: DeleteGuard, cleanUpFiles?: FilesCleanup): Promise<void> {
+    return deleteExpenseWithPhotos(this.db, id, guard, cleanUpFiles);
   }
 
   async importExpenses(
