@@ -404,6 +404,8 @@ const updatedTables = (statement: string) =>
 
 const MONEY_TABLES = RESCALED_TABLES.filter((name) => name !== getTableName(reminders));
 
+const LOCKED_SPLIT_LEG_READS = 2;
+
 const statementAt = (trace: QueryTrace, matches: (text: string) => boolean) =>
   trace.sql.findIndex(matches);
 
@@ -412,7 +414,7 @@ function expectLockOrder(trace: QueryTrace): void {
     trace,
     (text) => text.includes('from "user_preferences"') && text.endsWith(' for update')
   );
-  const rowLocks = statementAt(trace, (text) => text.includes(' for no key update'));
+  const rowLocks = statementAt(trace, (text) => text.startsWith('with "locked_0" as'));
   const write = statementAt(
     trace,
     (text) => text.startsWith('with') && text.includes('update "vehicles"')
@@ -420,7 +422,12 @@ function expectLockOrder(trace: QueryTrace): void {
   expect(currencyLock).toBeGreaterThanOrEqual(0);
   expect(rowLocks).toBeGreaterThan(currencyLock);
   expect(write).toBeGreaterThan(rowLocks);
+  expect((trace.sql[write] ?? '').split(' for no key update').length - 1).toBe(
+    LOCKED_SPLIT_LEG_READS
+  );
   const lockText = trace.sql[rowLocks] ?? '';
+  expect(lockText.split(' for update)').length - 1).toBe(MONEY_TABLES.length);
+  expect(lockText).not.toContain(' for no key update');
   const lockedTables = MONEY_TABLES.map((name, i) =>
     lockText.indexOf(`"locked_${i}" as (select 1 from "${name}"`)
   );
@@ -613,7 +620,7 @@ describe.if(ON_POSTGRES)('the one-statement money rescale on Postgres', () => {
       expect(large).toEqual(small);
       const write = small.find(isMoneyStatement) ?? '';
       expect(highestBind(write)).toBe(MONEY_STATEMENT_BINDS);
-      const lock = small.find((text) => text.includes(' for no key update')) ?? '';
+      const lock = small.find((text) => text.startsWith('with "locked_0" as')) ?? '';
       expect(highestBind(lock)).toBe(ROW_LOCK_BINDS);
     },
     SETUP_TIMEOUT_MS * 2

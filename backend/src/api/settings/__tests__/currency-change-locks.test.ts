@@ -62,6 +62,24 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       throw new Error('the currency change never waited on a lock');
     }
 
+    async function backendPid(tx: AppHandle): Promise<number> {
+      const [row] = await rawAll<{ pid: number }>(tx, sql`select pg_backend_pid() as pid`);
+      return Number(row?.pid);
+    }
+
+    async function blockedBy(pid: number): Promise<void> {
+      const deadline = Date.now() + TEST_TIMEOUT_MS / 2;
+      while (Date.now() < deadline) {
+        const [row] = await admin.unsafe(
+          `select count(*)::int as n from pg_stat_activity where datname = $1 and $2 = any(pg_blocking_pids(pid))`,
+          [name, pid]
+        );
+        if (Number(row?.n) > 0) return;
+        await Bun.sleep(WAIT_POLL_MS);
+      }
+      throw new Error(`the currency change never waited on backend ${pid}`);
+    }
+
     function holdWhile(
       hold: (tx: AppHandle) => Promise<void>,
       then: (tx: AppHandle) => Promise<void>,
@@ -363,6 +381,81 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         expect(await price('a-late-kept')).toBe(3000);
         expect(await price('z-late-added')).toBeUndefined();
         expect(await shareAmounts(term)).toEqual([['a-late-kept', 1]]);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a car restored while the parent scan waits and then held for its delete leaves the surviving premium share and split leg rescaled as dev did',
+      async () => {
+        const owner = 'restored-owner';
+        const term = `${owner}-term`;
+        await seedOwner(owner);
+        await first
+          .insert(vehicles)
+          .values([car('a-restored-kept', owner), car('m-restored-held', owner)]);
+        await first
+          .insert(insurancePolicies)
+          .values({ id: `${owner}-policy`, userId: owner, company: 'Co' });
+        await first.insert(insuranceTerms).values({
+          id: term,
+          policyId: `${owner}-policy`,
+          startDate: DAY,
+          endDate: new Date(Date.UTC(2025, 5, 1)),
+        });
+        await first
+          .insert(insuranceTermVehicles)
+          .values({ termId: term, vehicleId: 'a-restored-kept', position: 0, premiumAmount: 149 });
+        const otherCar = holdWhile(
+          async (tx) => {
+            await lockVehicles(tx, ['m-restored-held']);
+          },
+          async () => undefined
+        );
+        await otherCar.held;
+        const change = updatePreferencesWithCurrency(second, owner, { currencyUnit: 'JPY' });
+        await blockedOnALock();
+        await third.transaction(async (tx) => {
+          await tx.insert(vehicles).values(car('z-restored-new', owner));
+          await tx.insert(vehicleFinancing).values({
+            id: 'restored-loan',
+            vehicleId: 'z-restored-new',
+            provider: 'Bank',
+            originalAmount: 1000000,
+            termMonths: 36,
+            startDate: DAY,
+            paymentAmount: 30000,
+          });
+          await tx
+            .insert(insuranceTermVehicles)
+            .values({ termId: term, vehicleId: 'z-restored-new', position: 1, premiumAmount: 149 });
+          await tx
+            .insert(expenses)
+            .values([
+              fuel('a-restored-new-leg', owner, 'z-restored-new', 50, 'restored-group'),
+              fuel('z-restored-held-leg', owner, 'm-restored-held', 50, 'restored-group'),
+            ]);
+        });
+        let deleter = 0;
+        const removal = holdWhile(
+          async (tx) => {
+            deleter = await backendPid(tx);
+            await tx.delete(vehicles).where(eq(vehicles.id, 'z-restored-new'));
+          },
+          async () => undefined,
+          () => third
+        );
+        await removal.held;
+        otherCar.release();
+        await otherCar.holder;
+        await blockedBy(deleter);
+        removal.release();
+        await Promise.all([removal.holder, change]);
+        expect(await price('a-restored-kept')).toBe(3000);
+        expect(await price('m-restored-held')).toBe(3000);
+        expect(await price('z-restored-new')).toBeUndefined();
+        expect(await shareAmounts(term)).toEqual([['a-restored-kept', 1]]);
+        expect(await legAmounts(owner)).toEqual([['z-restored-held-leg', 1]]);
       },
       TEST_TIMEOUT_MS
     );

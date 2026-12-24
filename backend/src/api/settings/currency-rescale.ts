@@ -13,7 +13,7 @@ import {
 import { rawAll, typed, typedParam } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
-import { type LockTarget, lockAll, lockTargets } from '../../db/row-locks';
+import { type LockTarget, lockAll, lockTargets, rowLock } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -70,9 +70,12 @@ function rescaleExpenses(userId: string, from: number, to: number): SQL {
   const now = typedParam(Math.floor(Date.now() / 1000), 'bigint');
   const step = sqlInt(UPDATED_AT_STEP_MS / 1000);
   const bumped = sql`${expenses.updatedAt} + ${step}`;
-  const legs = sql`select ${expenses.groupId} as grp, ${expenses.id} as ord, ${expenses.expenseAmount} as part,
-    case when ${expenses.groupId} is null then null else max(${expenses.groupTotal}) over (partition by ${expenses.groupId}) end as total
-    from ${expenses} where ${expenses.userId} = ${userId}`;
+  const locked = sql`select ${expenses.groupId} as grp, ${expenses.id} as ord, ${expenses.expenseAmount} as part,
+    ${expenses.groupTotal} as group_total
+    from ${expenses} where ${expenses.userId} = ${userId}${rowLock('no key update')}`;
+  const legs = sql`select grp, ord, part,
+    case when grp is null then null else max(group_total) over (partition by grp) end as total
+    from (${locked}) as locked`;
   const assignments = [
     sql`${sql.identifier(expenses.expenseAmount.name)} = shares.amount`,
     ...rescaledAssignments(expenses, from, to, expenses.expenseAmount),
@@ -83,9 +86,10 @@ function rescaleExpenses(userId: string, from: number, to: number): SQL {
 
 function rescalePremiumShares(owned: SQL, from: number, to: number): SQL {
   const shares = insuranceTermVehicles;
-  const legs = sql`select ${shares.termId} as grp, ${shares.vehicleId} as ord, ${shares.premiumAmount} as part,
-    cast(sum(${shares.premiumAmount}) over (partition by ${shares.termId}) as bigint) as total
-    from ${shares} where ${shares.premiumAmount} is not null and ${owned}`;
+  const locked = sql`select ${shares.termId} as grp, ${shares.vehicleId} as ord, ${shares.premiumAmount} as part
+    from ${shares} where ${shares.premiumAmount} is not null and ${owned}${rowLock('no key update')}`;
+  const legs = sql`select grp, ord, part, cast(sum(part) over (partition by grp) as bigint) as total
+    from (${locked}) as locked`;
   const assignments = [
     sql`${sql.identifier(shares.premiumAmount.name)} = shares.amount`,
     ...rescaledAssignments(shares, from, to, shares.premiumAmount),
@@ -155,7 +159,7 @@ function ownedMoneyRows(tx: AppHandle, userId: string) {
 function moneyRowLocks(tx: AppHandle, userId: string): LockTarget[] {
   const owned = ownedMoneyRows(tx, userId);
   const rows = (table: Table, where: SQL | undefined) => sql`select 1 from ${table} where ${where}`;
-  return lockTargets('no key update', [
+  return lockTargets('update', [
     ...owned.plain.map(([table, where]) => rows(table, where)),
     rows(expenses, owned.expenses),
     rows(
