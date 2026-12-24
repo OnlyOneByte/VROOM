@@ -108,9 +108,7 @@ function isEpochSecondsColumn(col: Column): boolean {
   return col.columnType === 'PgCustomColumn' && col.getSQLType() === 'bigint';
 }
 
-const COLUMNS_OUTSIDE_THE_FORMAT: Readonly<Record<string, readonly string[]>> = {
-  expenses: ['createdByDeletedAt'],
-};
+const COLUMNS_OUTSIDE_THE_FORMAT: Readonly<Record<string, readonly string[]>> = {};
 
 function outsideTheFormat(table: Table): readonly string[] {
   return COLUMNS_OUTSIDE_THE_FORMAT[getTableName(table)] ?? [];
