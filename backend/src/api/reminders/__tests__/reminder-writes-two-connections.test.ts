@@ -12,6 +12,7 @@ import {
   type AsyncPgDatabase,
   bunSqlConnection,
   openAsyncPostgres,
+  type PgConnection,
 } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
 import { rawAll } from '../../../db/dialect';
@@ -23,6 +24,7 @@ import {
   reminderVehicles,
   roleAssignments,
   serverSettings,
+  userPreferences,
   users,
   vehicleShares,
   vehicles,
@@ -33,16 +35,19 @@ import {
   shareRoleId,
   syncBuiltInRoles,
 } from '../../../permissions/grants';
+import { rescaleOwnedMoney } from '../../settings/currency-rescale';
 import { ReminderRepository } from '../repository';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
-const HOLD_MS = 300;
+const SETTLE_MS = 150;
 const TEST_TIMEOUT_MS = 30_000;
 const OWNER = 'locked-owner';
 const CAR = 'locked-car';
 const VIEWED_CAR = 'locked-viewed-car';
 const DUE = new Date('2025-07-15T12:00:00.000Z');
 const NEXT_DUE = new Date('2025-08-15T12:00:00.000Z');
+const LOCK_STATEMENT = /^with "locked_0" as /i;
+const CLAIM_STATEMENT = /^update "reminders" set "next_due_date"/i;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -68,6 +73,32 @@ function tracked<T>(work: Promise<T>): { done: Promise<T>; settled: () => boolea
   return { done, settled: () => finished };
 }
 
+interface Watch {
+  pattern: RegExp;
+  seen: () => void;
+}
+
+class Dispatches {
+  private readonly watches = new Set<Watch>();
+
+  wrap(inner: PgConnection): PgConnection {
+    return {
+      query: (text, params, rowMode) => {
+        for (const watch of [...this.watches]) {
+          if (!watch.pattern.test(text)) continue;
+          this.watches.delete(watch);
+          watch.seen();
+        }
+        return inner.query(text, params, rowMode);
+      },
+    };
+  }
+
+  next(pattern: RegExp): Promise<void> {
+    return new Promise((resolve) => this.watches.add({ pattern, seen: resolve }));
+  }
+}
+
 interface Server {
   request(path: string, init?: RequestInit): Response | Promise<Response>;
 }
@@ -86,13 +117,15 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     let server: Server;
     let previous: AppContext | null = null;
     let people = 0;
+    const servedSent = new Dispatches();
+    const otherSent = new Dispatches();
 
-    async function connect(): Promise<AsyncPgDatabase> {
+    async function connect(sent: Dispatches): Promise<AsyncPgDatabase> {
       const client = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: 1 });
       clients.push(client);
       const reserved = await client.reserve();
       reservations.push(reserved);
-      return openAsyncPostgres(bunSqlConnection(reserved)).db;
+      return openAsyncPostgres(sent.wrap(bunSqlConnection(reserved))).db;
     }
 
     beforeAll(async () => {
@@ -103,10 +136,10 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       } catch {
         previous = null;
       }
-      const context = createPostgresAppContext(await connect());
+      const context = createPostgresAppContext(await connect(servedSent));
       installAppContext(context);
       served = context.asyncDb;
-      other = (await connect()) as unknown as AppDb;
+      other = (await connect(otherSent)) as unknown as AppDb;
       ({ app: server } = await import('../../../app'));
       await syncBuiltInRoles(served);
       await served
@@ -114,6 +147,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         .values({ id: 1, signupMode: 'open', setupCompletedAt: new Date() })
         .onConflictDoNothing();
       await served.insert(users).values({ id: OWNER, email: 'owner@locks.test', displayName: 'O' });
+      await served.insert(userPreferences).values({ userId: OWNER, currencyUnit: 'USD' });
       await assignServerRole(served, OWNER, 'member');
       await served
         .insert(vehicles)
@@ -258,6 +292,31 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
     ];
 
+    async function heldUntilLocked<T>(
+      hold: (tx: AppDb, held: () => void, release: Promise<void>) => Promise<T>,
+      request: () => Promise<Response>,
+      lockedBy: Promise<void> = servedSent.next(LOCK_STATEMENT)
+    ): Promise<{ held: T; answer: Response }> {
+      const held = gate();
+      const release = gate();
+      const holder = other.transaction((tx) =>
+        hold(tx as unknown as AppDb, held.open, release.opened)
+      );
+      try {
+        await held.opened;
+        const sent = tracked(request());
+        await lockedBy;
+        await sleep(SETTLE_MS);
+        expect(sent.settled()).toBe(false);
+        release.open();
+        const result = await holder;
+        return { held: result, answer: await sent.done };
+      } finally {
+        release.open();
+        await holder.catch(() => undefined);
+      }
+    }
+
     for (const write of WRITES) {
       test(
         `${write.name} whose share ends while it waits for the car answers as a non-member and stores nothing`,
@@ -265,32 +324,26 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const id = await seedReminder();
           const person = await member(write.level);
           const before = await stored(id);
-          const held = gate();
-          const release = gate();
-          const revoke = other.transaction(async (tx) => {
-            await rawAll(
-              tx,
-              sql`select 1 from ${vehicles} where ${vehicles.id} = ${CAR} for update`
-            );
-            await endVehicleMembership(tx, CAR, person.id);
-            await tx
-              .delete(vehicleShares)
-              .where(
-                and(eq(vehicleShares.vehicleId, CAR), eq(vehicleShares.sharedWithId, person.id))
+          const { answer } = await heldUntilLocked(
+            async (tx, held, release) => {
+              await rawAll(
+                tx,
+                sql`select 1 from ${vehicles} where ${vehicles.id} = ${CAR} for update`
               );
-            held.open();
-            await release.opened;
-          });
-          await held.opened;
-          const request = tracked(send(person.cookie, write.method, write.path(id), write.body));
-          await sleep(HOLD_MS);
-          expect(request.settled()).toBe(false);
-          release.open();
-          await revoke;
-          const raced = await request.done;
+              await endVehicleMembership(tx, CAR, person.id);
+              await tx
+                .delete(vehicleShares)
+                .where(
+                  and(eq(vehicleShares.vehicleId, CAR), eq(vehicleShares.sharedWithId, person.id))
+                );
+              held();
+              await release;
+            },
+            () => send(person.cookie, write.method, write.path(id), write.body)
+          );
           const afterwards = await send(person.cookie, write.method, write.path(id), write.body);
-          expect(raced.status).toBe(404);
-          expect(await raced.json()).toEqual(await afterwards.json());
+          expect(answer.status).toBe(404);
+          expect(await answer.json()).toEqual(await afterwards.json());
           expect(await stored(id)).toEqual(before);
         },
         TEST_TIMEOUT_MS
@@ -304,35 +357,29 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const id = await seedReminder();
           const person = await member('co_owner');
           await share(person.id, VIEWED_CAR, 'viewer');
-          const held = gate();
-          const release = gate();
-          const relink = other.transaction(async (tx) => {
-            await rawAll(
-              tx,
-              sql`select 1 from ${vehicles} where ${vehicles.id} = ${CAR} for update`
-            );
-            await tx.delete(reminderVehicles).where(eq(reminderVehicles.reminderId, id));
-            await tx.insert(reminderVehicles).values({ reminderId: id, vehicleId: VIEWED_CAR });
-            await tx
-              .update(reminders)
-              .set({ updatedAt: new Date('2025-06-10T12:00:00.000Z') })
-              .where(eq(reminders.id, id));
-            const state = await stored(id, tx as unknown as AppDb);
-            held.open();
-            await release.opened;
-            return state;
-          });
-          await held.opened;
-          const request = tracked(send(person.cookie, write.method, write.path(id), write.body));
-          await sleep(HOLD_MS);
-          expect(request.settled()).toBe(false);
-          release.open();
-          const relinked = await relink;
-          const raced = await request.done;
+          const { held: relinked, answer } = await heldUntilLocked(
+            async (tx, held, release) => {
+              await rawAll(
+                tx,
+                sql`select 1 from ${vehicles} where ${vehicles.id} = ${CAR} for update`
+              );
+              await tx.delete(reminderVehicles).where(eq(reminderVehicles.reminderId, id));
+              await tx.insert(reminderVehicles).values({ reminderId: id, vehicleId: VIEWED_CAR });
+              await tx
+                .update(reminders)
+                .set({ updatedAt: new Date('2025-06-10T12:00:00.000Z') })
+                .where(eq(reminders.id, id));
+              const state = await stored(id, tx);
+              held();
+              await release;
+              return state;
+            },
+            () => send(person.cookie, write.method, write.path(id), write.body)
+          );
           const afterwards = await send(person.cookie, write.method, write.path(id), write.body);
-          expect([403, 404]).toContain(raced.status);
-          expect(raced.status).toBe(afterwards.status);
-          expect(await raced.json()).toEqual(await afterwards.json());
+          expect([403, 404]).toContain(answer.status);
+          expect(answer.status).toBe(afterwards.status);
+          expect(await answer.json()).toEqual(await afterwards.json());
           expect(relinked.cars).toEqual([{ vehicleId: VIEWED_CAR }]);
           expect(await stored(id)).toEqual(relinked);
         },
@@ -340,25 +387,96 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       );
     }
 
+    async function changeCurrency(tx: AppDb): Promise<void> {
+      await rescaleOwnedMoney(tx, OWNER, 100, 1);
+      await tx
+        .update(userPreferences)
+        .set({ currencyUnit: 'JPY' })
+        .where(eq(userPreferences.userId, OWNER));
+    }
+
+    async function lockOwnerPreferences(tx: AppDb): Promise<void> {
+      await rawAll(
+        tx,
+        sql`select 1 from ${userPreferences} where ${userPreferences.userId} = ${OWNER} for update`
+      );
+    }
+
+    test(
+      'an edit by an editor waits for an owner currency change, then saves without a deadlock',
+      async () => {
+        const [edit] = WRITES;
+        if (!edit) throw new Error('no edit case');
+        const id = await seedReminder();
+        const person = await member(edit.level);
+        try {
+          const { answer } = await heldUntilLocked(
+            async (tx, held, release) => {
+              await lockOwnerPreferences(tx);
+              held();
+              await release;
+              await changeCurrency(tx);
+            },
+            () => send(person.cookie, edit.method, edit.path(id), edit.body)
+          );
+          expect(answer.status).toBe(200);
+        } finally {
+          await served
+            .update(userPreferences)
+            .set({ currencyUnit: 'USD' })
+            .where(eq(userPreferences.userId, OWNER));
+        }
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a service by an editor during an owner currency change takes no currency lock, so neither waits on the other',
+      async () => {
+        const service = WRITES[1];
+        if (!service) throw new Error('no service case');
+        const id = await seedReminder();
+        const person = await member(service.level);
+        const held = gate();
+        const release = gate();
+        const change = other.transaction(async (tx) => {
+          await lockOwnerPreferences(tx as unknown as AppDb);
+          held.open();
+          await release.opened;
+          await changeCurrency(tx as unknown as AppDb);
+        });
+        try {
+          await held.opened;
+          const answer = await send(person.cookie, service.method, service.path(id));
+          expect(answer.status).toBe(200);
+          release.open();
+          await change;
+        } finally {
+          release.open();
+          await change.catch(() => undefined);
+          await served
+            .update(userPreferences)
+            .set({ currencyUnit: 'USD' })
+            .where(eq(userPreferences.userId, OWNER));
+        }
+      },
+      TEST_TIMEOUT_MS
+    );
+
     test(
       'a delete that waits behind a materializing claim unlinks the new expense before it deletes',
       async () => {
         const id = await seedReminder();
         const owner = await cookieFor(OWNER);
-        const held = gate();
-        const release = gate();
-        const trigger = other.transaction(async (tx) => {
-          expect(await materialize(tx as unknown as AppDb, id)).toBe(true);
-          held.open();
-          await release.opened;
-        });
-        await held.opened;
-        const request = tracked(send(owner, 'DELETE', `/api/v1/reminders/${id}`));
-        await sleep(HOLD_MS);
-        expect(request.settled()).toBe(false);
-        release.open();
-        await trigger;
-        expect((await request.done).status).toBe(200);
+        const { answer } = await heldUntilLocked(
+          async (tx, held, release) => {
+            expect(await materialize(tx, id)).toBe(true);
+            held();
+            await release;
+          },
+          () => send(owner, 'DELETE', `/api/v1/reminders/${id}`)
+        );
+        expect(answer.status).toBe(200);
         const after = await stored(id);
         expect(after.reminder).toEqual([]);
         expect(after.linkedExpenses).toEqual([]);
@@ -390,15 +508,18 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         try {
           const request = tracked(send(owner, 'DELETE', `/api/v1/reminders/${id}`));
           await inside.opened;
+          const claimSent = otherSent.next(CLAIM_STATEMENT);
           const trigger = tracked(
             other.transaction((tx) => materialize(tx as unknown as AppDb, id))
           );
-          await sleep(HOLD_MS);
+          await claimSent;
+          await sleep(SETTLE_MS);
           expect(trigger.settled()).toBe(false);
           release.open();
           expect((await request.done).status).toBe(200);
           expect(await trigger.done).toBe(false);
         } finally {
+          release.open();
           paused.mockRestore();
         }
         const after = await stored(id);

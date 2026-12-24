@@ -8,7 +8,7 @@ import type { Resource } from '../../../../permissions/resolve';
 import { financialAccessOf, isFinancialCategory } from '../../../../utils/vehicle-access';
 import type { ReminderWithVehicles } from '../../repository';
 
-export const DEV_REFERENCE_SHA = 'e07a9f5890129a5bbfbe8a6db15109acf46d8529';
+export const DEV_REFERENCE_SHA = '635c72280c69aa7d1a16291c08ea5edc6c98b125';
 
 export async function devFindByIdWithVehicles(id: string): Promise<ReminderWithVehicles | null> {
   const db = appContext().asyncDb;

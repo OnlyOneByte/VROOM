@@ -1,37 +1,34 @@
-import type { Context } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { appContext, repos } from '../../app-context';
 import { dbCapabilities } from '../../db/dialect/active';
-import type { AppHandle } from '../../db/handle';
+import { type AppHandle, inAsyncTransaction } from '../../db/handle';
 import { ForbiddenError, NotFoundError, ReminderChangedError } from '../../errors';
 import { requireCan, routeRuleOf, vehicleEntry } from '../../permissions/authorize';
-import { grantSnapshot, loadingResolverFor, vehicleResources } from '../../permissions/grants';
 import {
-  createLoadingResolver,
-  type LoadingResolver,
-  type Resource,
-} from '../../permissions/resolve';
-import type { LockedReminder } from './reminder-locks';
+  loadingResolverFor,
+  loadResolver,
+  primeRequestResolver,
+  snapshotUnion,
+  vehicleResources,
+} from '../../permissions/grants';
+import type { Resource } from '../../permissions/resolve';
+import { markSafeBeforeSession } from '../../permissions/route-guard';
+import { currencyAtCheck } from '../settings/money-scale';
+import { DEFAULT_CURRENCY } from '../settings/repository';
+import type { LockedReminder, LockedRows } from './reminder-locks';
 import type { ReminderWithVehicles } from './repository';
-
-export interface LockRequest {
-  id: string;
-  knownCars: readonly string[];
-  extraCars?: readonly string[] | undefined;
-  withCurrency: boolean;
-}
 
 export type LockedWrite<T> = (locked: LockedReminder, tx: AppHandle) => Promise<T>;
 
-const ATTEMPTS = 3;
+export type CurrencyUse = 'locked' | 'read' | 'none';
 
-class LinksMoved extends Error {
-  constructor(
-    readonly vehicleIds: string[],
-    readonly updatedAt: Date | null
-  ) {
-    super('The reminder moved to other cars before its lock');
-  }
+export interface LockRequest {
+  seen: ReminderWithVehicles | undefined;
+  destinations?: readonly string[] | undefined;
+  currency: CurrencyUse;
 }
+
+const DESTINATION_PERMISSION = 'vehicle.reminder.write';
 
 export function reminderResources(c: Context, existing: ReminderWithVehicles): Resource[] {
   const { reminder, vehicleIds } = existing;
@@ -50,67 +47,106 @@ export function requireRoutePermission(c: Context, resources: readonly Resource[
   for (const resource of resources) requireCan(c, rule, resource);
 }
 
-function resolverInTransaction(c: Context): Promise<LoadingResolver> | LoadingResolver {
+export function requireLocksHeld(locked: LockedReminder): void {
+  if (!locked.scopeHeld) throw new ReminderChangedError(null);
+}
+
+class RolledBack extends Error {}
+
+export const serializedOnSqlite: MiddlewareHandler = markSafeBeforeSession(async (c, next) => {
+  if (dbCapabilities().rowLocks) return next();
+  const rolledBack = new RolledBack();
+  try {
+    await appContext().asyncDb.transaction(async () => {
+      await next();
+      if (c.error) throw rolledBack;
+    });
+  } catch (error) {
+    if (error !== rolledBack) throw error;
+  }
+});
+
+async function currencyInTransaction(
+  c: Context,
+  seen: ReminderWithVehicles,
+  use: CurrencyUse
+): Promise<string | null> {
+  if (use === 'none') return null;
+  const { reminder, vehicleIds } = seen;
+  const known = currencyAtCheck(c, reminder.userId, vehicleIds[0]);
+  if (known) return known;
+  const preferences = await repos().preferences.getByUserId(reminder.userId);
+  return preferences?.currencyUnit ?? DEFAULT_CURRENCY;
+}
+
+async function writeOnSqlite<T>(
+  c: Context,
+  request: LockRequest,
+  write: LockedWrite<T>
+): Promise<T> {
+  if (!inAsyncTransaction()) {
+    throw new Error('A reminder write on SQLite runs inside the route transaction');
+  }
+  const { seen } = request;
+  if (!seen) throw new NotFoundError('Reminder');
+  const currency = await currencyInTransaction(c, seen, request.currency);
+  return write({ ...seen, currency, scopeHeld: true }, appContext().asyncDb);
+}
+
+async function destinationsMayLock(c: Context, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const resolver = await loadResolver(c, vehicleResources(ids));
+  return ids.filter(
+    (vehicleId) => resolver.can(DESTINATION_PERMISSION, { kind: 'vehicle', vehicleId }).allow
+  );
+}
+
+async function useLockedGrants(c: Context, rows: LockedRows, cars: string[]): Promise<void> {
   const userId = c.get('user').id;
   const actor = c.get('actor');
-  if (actor?.userId !== userId) return loadingResolverFor(userId);
-  const db = appContext().asyncDb;
-  return createLoadingResolver(actor, {
-    snapshot: (user, ids) => grantSnapshot(db, user, ids),
-    serverGrants: async (user) => (await grantSnapshot(db, user, [])).server,
-    vehiclesFacts: async (user, ids) => (await grantSnapshot(db, user, ids)).vehicles,
-  });
-}
-
-async function withGrantsReadNow<T>(
-  c: Context,
-  cars: readonly string[],
-  run: () => Promise<T>
-): Promise<T> {
-  const before = c.get('resolver');
-  const resolver = await resolverInTransaction(c);
-  await resolver.load(vehicleResources(cars));
-  c.set('resolver', resolver);
-  try {
-    return await run();
-  } finally {
-    if (before) c.set('resolver', before);
+  if (actor?.userId === userId) {
+    primeRequestResolver(c, actor, rows.grantRows, cars);
+  } else {
+    c.set('resolver', await loadingResolverFor(userId));
   }
+  await loadResolver(c, vehicleResources([...cars, ...rows.vehicleIds]));
 }
 
-function attempt<T>(
+async function writeOnPostgres<T>(
   c: Context,
   request: LockRequest,
-  cars: readonly string[],
   write: LockedWrite<T>
 ): Promise<T> {
+  const { seen } = request;
+  if (!seen) throw new NotFoundError('Reminder');
+  const ownerId = seen.reminder.userId;
+  const destinations = await destinationsMayLock(c, request.destinations ?? []);
+  const cars = [...new Set([...seen.vehicleIds, ...destinations])].sort();
+  const grantCars = [...new Set([...cars, ...(request.destinations ?? [])])];
   return appContext().asyncDb.transaction(async (tx) => {
-    const locked = await repos().reminders.lockForWrite(request.id, cars, request.withCurrency);
-    if (!locked) throw new NotFoundError('Reminder');
-    const unlocked = locked.vehicleIds.some((vehicleId) => !cars.includes(vehicleId));
-    if (dbCapabilities().rowLocks && unlocked) {
-      throw new LinksMoved(locked.vehicleIds, locked.reminder.updatedAt);
-    }
-    return withGrantsReadNow(c, [...new Set([...cars, ...locked.vehicleIds])], () =>
-      write(locked, tx)
-    );
+    const rows = await repos().reminders.lockForWrite({
+      id: seen.reminder.id,
+      cars,
+      currencyOwner: request.currency === 'locked' ? ownerId : undefined,
+      withCurrency: request.currency !== 'none',
+      grants: snapshotUnion(c.get('user').id, grantCars),
+    });
+    if (!rows) throw new NotFoundError('Reminder');
+    await useLockedGrants(c, rows, grantCars);
+    const scopeHeld =
+      rows.reminder.userId === ownerId &&
+      rows.vehicleIds.every((vehicleId) => cars.includes(vehicleId));
+    const { reminder, vehicleIds, currency } = rows;
+    return write({ reminder, vehicleIds, currency, scopeHeld }, tx);
   });
 }
 
-export async function underReminderLocks<T>(
+export function underReminderLocks<T>(
   c: Context,
   request: LockRequest,
   write: LockedWrite<T>
 ): Promise<T> {
-  let known = request.knownCars;
-  for (let tries = 1; ; tries++) {
-    const cars = [...new Set([...known, ...(request.extraCars ?? [])])].sort();
-    try {
-      return await attempt(c, request, cars, write);
-    } catch (error) {
-      if (!(error instanceof LinksMoved)) throw error;
-      if (tries >= ATTEMPTS) throw new ReminderChangedError(error.updatedAt);
-      known = error.vehicleIds;
-    }
-  }
+  return dbCapabilities().rowLocks
+    ? writeOnPostgres(c, request, write)
+    : writeOnSqlite(c, request, write);
 }

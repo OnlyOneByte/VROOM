@@ -1,14 +1,12 @@
 import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
-import { Hono } from 'hono';
 import { repos } from '../../../app-context';
 import { CONFIG } from '../../../config';
-import { errorHandler, optionalAuth } from '../../../middleware';
 import { QUEUED_FOR_HEADER } from '../../../middleware/auth';
-import { DEFERRED_SESSION_ROUTES, routeGuard } from '../../../permissions/route-guard';
-import { createTestApp, type TestApp } from '../../../test-helpers/http-client';
+import { createTestApp, ON_POSTGRES, type TestApp } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
 import { seedCar, shareCar } from '../../../test-helpers/members';
-import { devReminderRoutes } from './reference/dev-reminder-routes';
+import { devApp, type Server } from './reference/dev-app';
+import { DevReminderWrites } from './reference/dev-reminder-writes';
 
 const NOW = new Date('2025-06-20T12:00:00.000Z');
 const CAR = 'dev-parity-car';
@@ -201,12 +199,16 @@ async function landWinningEdit(app: TestApp): Promise<void> {
   ]);
 }
 
-function editAfterTheRead(
+async function editAfterTheRead(
   app: TestApp,
   target: 'dev' | 'pr',
   method: Step['method']
-): { mockRestore(): void } {
+): Promise<{ mockRestore(): void }> {
   const reminders = repos().reminders;
+  if (target === 'pr' && !ON_POSTGRES) {
+    await landWinningEdit(app);
+    return { mockRestore: () => undefined };
+  }
   if (target === 'pr') {
     const read = reminders.findByIdWithVehicles.bind(reminders);
     return spyOn(reminders, 'findByIdWithVehicles').mockImplementationOnce(async (id) => {
@@ -223,10 +225,13 @@ function editAfterTheRead(
       return write(...args);
     });
   }
-  const remove = reminders.deleteOwned.bind(reminders);
-  return spyOn(reminders, 'deleteOwned').mockImplementationOnce(async (...args) => {
+  const remove = DevReminderWrites.prototype.deleteOwned;
+  return spyOn(DevReminderWrites.prototype, 'deleteOwned').mockImplementationOnce(async function (
+    this: DevReminderWrites,
+    ...args
+  ) {
     await landWinningEdit(app);
-    return remove(...args);
+    return remove.apply(this, args);
   });
 }
 
@@ -237,30 +242,6 @@ afterEach(() => {
   ctx?.close();
   ctx = undefined;
 });
-
-interface Server {
-  request(path: string, init?: RequestInit): Response | Promise<Response>;
-}
-
-function devApp(): Server {
-  const app = new Hono();
-  app.onError(errorHandler);
-  app.use('/api/*', optionalAuth);
-  app.use('/api/*', routeGuard);
-  app.route('/api/v1/reminders', devReminderRoutes);
-  return {
-    async request(path, init) {
-      const sessionFirst = spyOn(DEFERRED_SESSION_ROUTES as Set<string>, 'has').mockReturnValue(
-        false
-      );
-      try {
-        return await app.request(path, init);
-      } finally {
-        sessionFirst.mockRestore();
-      }
-    },
-  };
-}
 
 async function seed(app: TestApp): Promise<Record<Who, { id: string; cookie: string }>> {
   await seedCar(app, CAR);
@@ -329,7 +310,7 @@ async function outcome(scenario: Scenario, target: 'dev' | 'pr') {
   for (const step of scenario.steps) {
     const queuedFor =
       step.queuedFor === 'stranger' ? 'someone-else' : step.queuedFor && people[step.queuedFor].id;
-    const racing = step.editLandsAfterRead && editAfterTheRead(app, target, step.method);
+    const racing = step.editLandsAfterRead && (await editAfterTheRead(app, target, step.method));
     const res = await server.request(step.path, {
       method: step.method,
       headers: {
@@ -371,7 +352,7 @@ describe('reminder edits and deletes answer and store exactly what dev does', ()
     });
   }
 
-  test('the notification feed answers exactly the envelope dev does, with no extra fields', async () => {
+  test('the notification feed answers exactly the envelope dev does, with no extra fields, and leaves the stored feed as dev does', async () => {
     const feedOf = async (target: 'dev' | 'pr') => {
       setSystemTime(NOW);
       ctx = await createTestApp({ id: 'dev-parity-owner' });
@@ -403,14 +384,17 @@ describe('reminder edits and deletes answer and store exactly what dev does', ()
         const text = (await res.text()).replaceAll(people.viewer.id, 'viewer');
         bodies.push({ status: res.status, body: JSON.parse(text) });
       }
+      const rows = await ctx.sql.all('SELECT * FROM reminder_notifications ORDER BY id');
+      const stored = JSON.parse(JSON.stringify(rows).replaceAll(people.viewer.id, 'viewer'));
       ctx.close();
       ctx = undefined;
-      return bodies;
+      return { bodies, stored };
     };
     const dev = await feedOf('dev');
     const pr = await feedOf('pr');
     expect(pr).toEqual(dev);
-    for (const { status, body } of pr) {
+    expect(pr.stored).toHaveLength(3);
+    for (const { status, body } of pr.bodies) {
       expect(status).toBe(200);
       expect(Object.keys(body as object).sort()).toEqual(['data', 'success']);
     }

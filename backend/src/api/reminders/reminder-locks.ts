@@ -5,11 +5,11 @@ import {
   jsonAggregate,
   rawAll,
   rawJsonValue,
+  sqlTrue,
   typedParam,
 } from '../../db/dialect';
-import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
-import { lockAll, lockVehicles, ownerCurrency, rowLock, vehicleLocks } from '../../db/row-locks';
+import { type LockTarget, lockAll, rowLock, vehicleLocks } from '../../db/row-locks';
 import {
   expenses,
   type NewReminder,
@@ -17,7 +17,9 @@ import {
   type Reminder,
   reminders,
   reminderVehicles,
+  userPreferences,
 } from '../../db/schema';
+import type { SnapshotRow } from '../../permissions/grants';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 
 export interface ReminderEdit {
@@ -38,9 +40,25 @@ export interface LockedReminder {
   reminder: Reminder;
   vehicleIds: string[];
   currency: string | null;
+  scopeHeld: boolean;
 }
 
-export const CARS_PER_STATEMENT = 100;
+export interface ReminderLockPlan {
+  id: string;
+  cars: readonly string[];
+  currencyOwner: string | undefined;
+  withCurrency: boolean;
+  grants: SQL;
+}
+
+export interface LockedRows {
+  reminder: Reminder;
+  vehicleIds: string[];
+  currency: string | null;
+  grantRows: SnapshotRow[];
+}
+
+const CARS_PER_STATEMENT = 100;
 
 export function inChunks<T>(items: readonly T[], size = CARS_PER_STATEMENT): T[][] {
   const chunks: T[][] = [];
@@ -53,46 +71,55 @@ const LINKS = sql.identifier('locked_links');
 const reminderRow = (id: string): SQL =>
   sql`select 1 from ${reminders} where ${eq(reminders.id, id)}`;
 
-async function lockCarsThenReminder(db: AppHandle, id: string, cars: string[]): Promise<void> {
-  const chunks = inChunks(cars);
-  const lastChunk = chunks.pop() ?? [];
-  for (const chunk of chunks) await lockVehicles(db, chunk);
-  await lockAll(db, [...vehicleLocks(lastChunk), { strength: 'update', rows: reminderRow(id) }]);
+const preferencesRow = (userId: string): SQL =>
+  sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`;
+
+function lockTargetsInOrder(plan: ReminderLockPlan): LockTarget[] {
+  const currency: LockTarget[] = plan.currencyOwner
+    ? [{ strength: 'key share', rows: preferencesRow(plan.currencyOwner) }]
+    : [];
+  return [
+    ...currency,
+    ...vehicleLocks(plan.cars),
+    { strength: 'update', rows: reminderRow(plan.id) },
+  ];
 }
 
-function lockedReminderQuery(id: string, cars: readonly string[], withCurrency: boolean): SQL {
-  const linked = sql`(select ${jsonAggregate(reminderVehicles.vehicleId)} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, id)})`;
-  const currency = withCurrency ? ownerCurrency(reminders.userId, DEFAULT_CURRENCY) : sql`null`;
-  const columns = sql`${aliasedColumns(reminders, 'r')}, ${linked} as vehicle_ids, ${currency} as currency`;
-  const where = eq(reminders.id, id);
-  if (!dbCapabilities().rowLocks || cars.length === 0) {
-    return sql`select ${columns} from ${reminders} where ${where}`;
-  }
-  const lockedCars = and(
-    eq(reminderVehicles.reminderId, id),
-    inArray(reminderVehicles.vehicleId, [...cars])
+async function lockInOrder(db: AppHandle, plan: ReminderLockPlan): Promise<void> {
+  for (const chunk of inChunks(lockTargetsInOrder(plan))) await lockAll(db, chunk);
+}
+
+const plainOwnerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${reminders.userId}), ${DEFAULT_CURRENCY})`;
+
+function lockedRowsQuery(plan: ReminderLockPlan): SQL {
+  const linked = sql`(select ${jsonAggregate(reminderVehicles.vehicleId)} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, plan.id)})`;
+  const currency = plan.withCurrency ? plainOwnerCurrency : sql`null`;
+  const heldLinks =
+    plan.cars.length > 0 ? sql`, (select count(*) from ${LINKS}) as locked_links` : sql``;
+  const columns = sql`${aliasedColumns(reminders, 'r')}, ${linked} as vehicle_ids, ${currency} as currency${heldLinks}, snap.*`;
+  const grants = sql`left join (${plan.grants}) snap on ${sqlTrue()}`;
+  const select = sql`select ${columns} from ${reminders} ${grants} where ${eq(reminders.id, plan.id)} order by snap.k, snap.a, snap.b, snap.c`;
+  if (plan.cars.length === 0) return select;
+  const ofLockedCars = and(
+    eq(reminderVehicles.reminderId, plan.id),
+    inArray(reminderVehicles.vehicleId, [...plan.cars])
   );
-  const links = sql`${LINKS} as (select 1 from ${reminderVehicles} where ${lockedCars}${rowLock('update')})`;
-  return sql`with ${links} select ${columns}, (select count(*) from ${LINKS}) as locked_links from ${reminders} where ${where}`;
+  return sql`with ${LINKS} as (select 1 from ${reminderVehicles} where ${ofLockedCars}${rowLock('update')}) ${select}`;
 }
 
 export async function lockReminder(
   db: AppHandle,
-  id: string,
-  cars: readonly string[],
-  withCurrency: boolean
-): Promise<LockedReminder | null> {
-  const sorted = [...new Set(cars)].sort();
-  if (dbCapabilities().rowLocks) await lockCarsThenReminder(db, id, sorted);
-  const [row] = await rawAll<Record<string, unknown>>(
-    db,
-    lockedReminderQuery(id, sorted, withCurrency)
-  );
-  if (!row) return null;
+  plan: ReminderLockPlan
+): Promise<LockedRows | null> {
+  await lockInOrder(db, plan);
+  const rows = await rawAll<Record<string, unknown>>(db, lockedRowsQuery(plan));
+  const [first] = rows;
+  if (!first) return null;
   return {
-    reminder: decodeAliased<Reminder>(reminders, row, 'r'),
-    vehicleIds: rawJsonValue<string[]>(row.vehicle_ids) ?? [],
-    currency: row.currency == null ? null : String(row.currency),
+    reminder: decodeAliased<Reminder>(reminders, first, 'r'),
+    vehicleIds: rawJsonValue<string[]>(first.vehicle_ids) ?? [],
+    currency: first.currency == null ? null : String(first.currency),
+    grantRows: rows.filter((row) => row.k != null) as unknown as SnapshotRow[],
   };
 }
 

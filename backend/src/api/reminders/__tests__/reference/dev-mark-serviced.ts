@@ -2,8 +2,11 @@ import { repos } from '../../../../app-context';
 import { reminderToApi } from '../../../../utils/money';
 import { nextDueAfterService } from '../../trigger-service';
 import { devFindByIdWithVehicles } from './dev-reminder-reads';
+import { DevReminderWrites } from './dev-reminder-writes';
 
-export const DEV_MARK_SERVICED_SHA = '0dba81dc021f330ed689055cc4a9b521d70d0ed9';
+const devWrites = new DevReminderWrites();
+
+export const DEV_MARK_SERVICED_SHA = '635c72280c69aa7d1a16291c08ea5edc6c98b125';
 
 function withoutOwnerIdsFor<T extends object>(actorId: string, value: T): T {
   const shown = value as Record<string, unknown>;
@@ -41,7 +44,7 @@ export async function devMarkServiced(
   ) {
     const nextDue = nextDueAfterService(reminder, reminder.nextDueDate, new Date(), timeZone);
     if (reminder.endDate && nextDue > reminder.endDate) {
-      await repos().reminders.deactivate(id, ownerId);
+      await devWrites.deactivate(id, ownerId);
       return {
         success: true,
         data: withoutOwnerIdsFor(
@@ -56,7 +59,7 @@ export async function devMarkServiced(
     fields.nextDueDate = nextDue;
   }
 
-  const updated = await repos().reminders.markServiced(id, ownerId, fields);
+  const updated = await devWrites.markServiced(id, ownerId, fields);
   return {
     success: true,
     data: withoutOwnerIdsFor(

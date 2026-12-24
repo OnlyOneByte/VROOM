@@ -44,9 +44,10 @@ import { type ClaimExpectation, claimUnchanged } from './claim-expectation';
 import { recipientRowsQuery } from './recipients';
 import {
   inChunks,
-  type LockedReminder,
+  type LockedRows,
   lockReminder,
   type ReminderEdit,
+  type ReminderLockPlan,
   type ReminderVersion,
   type ServiceOdometer,
   serviceOdometerFields,
@@ -232,12 +233,8 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return linked(rows)[0] ?? null;
   }
 
-  lockForWrite(
-    id: string,
-    cars: readonly string[],
-    withCurrency: boolean
-  ): Promise<LockedReminder | null> {
-    return lockReminder(this.db, id, cars, withCurrency);
+  lockForWrite(plan: ReminderLockPlan): Promise<LockedRows | null> {
+    return lockReminder(this.db, plan);
   }
 
   async findReplay(clientId: string, userId: string): Promise<ReminderWithVehicles | null> {

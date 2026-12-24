@@ -63,6 +63,9 @@ import {
   updateReminderSchema,
 } from '../../validation';
 import { devFindByIdWithVehicles, devFindNotifications } from './dev-reminder-reads';
+import { DevReminderWrites } from './dev-reminder-writes';
+
+const devWrites = new DevReminderWrites();
 
 const routes = new Hono();
 
@@ -394,7 +397,7 @@ routes.post(
     ) {
       const nextDue = nextDueAfterService(reminder, reminder.nextDueDate, new Date(), timeZone);
       if (reminder.endDate && nextDue > reminder.endDate) {
-        await repos().reminders.deactivate(id, ownerId);
+        await devWrites.deactivate(id, ownerId);
         return c.json({
           success: true,
           data: withoutOwnerIds(
@@ -409,7 +412,7 @@ routes.post(
       fields.nextDueDate = nextDue;
     }
 
-    const updated = await repos().reminders.markServiced(id, ownerId, fields);
+    const updated = await devWrites.markServiced(id, ownerId, fields);
     return c.json({
       success: true,
       data: withoutOwnerIds(
@@ -673,7 +676,7 @@ routes.put(
     );
 
     const result = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().reminders.updateWithVehicles(id, ownerId, updateFields, mergedVehicleIds, {
+      devWrites.updateWithVehicles(id, ownerId, updateFields, mergedVehicleIds, {
         seen: existing.reminder.updatedAt,
         expected: expectedUpdatedAt,
       })
@@ -703,7 +706,7 @@ routes.delete(
     const { ownerId } = await requireExistingReminderWrite(c, existing);
     await assertMayWriteReminder(c, existing);
     assertReminderUnchanged(existing.reminder, expectedUpdatedAt);
-    await repos().reminders.deleteOwned(id, ownerId, expectedUpdatedAt, (tx) =>
+    await devWrites.deleteOwned(id, ownerId, expectedUpdatedAt, (tx) =>
       repos().expenses.clearSource('reminder', id, ownerId, tx)
     );
     return c.json({ success: true, message: 'Reminder deleted successfully' });
@@ -712,4 +715,4 @@ routes.delete(
 
 export { routes as devReminderRoutes };
 
-export const DEV_REMINDER_ROUTES_SHA = '0dba81dc021f330ed689055cc4a9b521d70d0ed9';
+export const DEV_REMINDER_ROUTES_SHA = '635c72280c69aa7d1a16291c08ea5edc6c98b125';

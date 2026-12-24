@@ -150,6 +150,7 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
         vehicleIds: [vehicleId],
       },
     },
+    'PUT /api/v1/reminders/:id': { body: { vehicleIds: [vehicleId] } },
     'POST /api/v1/trips': {
       body: {
         vehicleId,

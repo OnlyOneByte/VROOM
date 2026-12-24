@@ -66,9 +66,8 @@ describe('a reminder can link more cars than one multi-row statement holds', () 
         startDate: '2025-01-15T12:00:00.000Z',
         vehicleIds: CARS,
       });
-      const body = await json<DataEnvelope<{ reminder: { id: string }; vehicleIds: string[] }>>(
-        res
-      );
+      const body =
+        await json<DataEnvelope<{ reminder: { id: string }; vehicleIds: string[] }>>(res);
       expect(res.status, JSON.stringify(body).slice(0, 500)).toBe(201);
       expect([...body.data.vehicleIds].sort()).toEqual(CARS);
       expect(await storedCars(app, body.data.reminder.id)).toEqual(CARS);

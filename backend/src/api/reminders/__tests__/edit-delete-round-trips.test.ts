@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import budgets from '../../../../query-budgets.json';
 import {
   createTestApp,
   ON_POSTGRES,
@@ -9,6 +10,7 @@ import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedCar, shareCar } from '../../../test-helpers/members';
 import { type QueryTrace, traceRequest } from '../../../test-helpers/query-trace';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
+import { devApp, type Server } from './reference/dev-app';
 
 const CAR = 'trips-car';
 const SECOND_CAR = 'trips-second-car';
@@ -16,8 +18,178 @@ const REMINDER = 'trips-reminder';
 const MILEAGE_REMINDER = 'trips-mileage-reminder';
 const ENDING_REMINDER = 'trips-ending-reminder';
 const VERSION = '2025-06-01T12:00:00.000Z';
-const MAX_ROUND_TRIPS = 3;
 const NOW = new Date('2025-07-01T12:00:00.000Z');
+const ENGINE = ON_POSTGRES ? 'postgres' : 'sqlite';
+
+type Route =
+  | 'PUT /api/v1/reminders/:id'
+  | 'DELETE /api/v1/reminders/:id'
+  | 'POST /api/v1/reminders/:id/mark-serviced'
+  | 'GET /api/v1/reminders/notifications';
+
+type Who = 'owner' | 'editor' | 'coOwner';
+
+interface Variant {
+  name: string;
+  route: Route;
+  who: Who;
+  method: 'PUT' | 'DELETE' | 'POST' | 'GET';
+  path: string;
+  body?: object;
+  roundTrips: Record<typeof ENGINE, number>;
+}
+
+const PUT: Route = 'PUT /api/v1/reminders/:id';
+const DELETE: Route = 'DELETE /api/v1/reminders/:id';
+const SERVICED: Route = 'POST /api/v1/reminders/:id/mark-serviced';
+const FEED: Route = 'GET /api/v1/reminders/notifications';
+const reminderPath = (id = REMINDER) => `/api/v1/reminders/${id}`;
+const servicePath = (id: string) => `/api/v1/reminders/${id}/mark-serviced?timeZone=UTC`;
+
+const PLAIN_EDIT = { sqlite: 5, postgres: 7 };
+const RELINK = { sqlite: 7, postgres: 9 };
+const SERVICE = { sqlite: 5, postgres: 7 };
+const REMOVAL = { sqlite: 7, postgres: 9 };
+const NOTIFICATIONS = { sqlite: 2, postgres: 2 };
+const SHARED_NOTIFICATIONS = { sqlite: 3, postgres: 3 };
+
+const VARIANTS: Variant[] = [
+  {
+    name: 'a plain edit by the owner',
+    route: PUT,
+    who: 'owner',
+    method: 'PUT',
+    path: reminderPath(),
+    body: { name: 'Renamed' },
+    roundTrips: PLAIN_EDIT,
+  },
+  {
+    name: 'an edit at the expected version',
+    route: PUT,
+    who: 'owner',
+    method: 'PUT',
+    path: reminderPath(),
+    body: { name: 'Renamed', expectedUpdatedAt: VERSION },
+    roundTrips: PLAIN_EDIT,
+  },
+  {
+    name: 'an edit by a shared-car editor',
+    route: PUT,
+    who: 'editor',
+    method: 'PUT',
+    path: reminderPath(),
+    body: { name: 'By editor' },
+    roundTrips: PLAIN_EDIT,
+  },
+  {
+    name: 'an edit that switches a time reminder to mileage',
+    route: PUT,
+    who: 'owner',
+    method: 'PUT',
+    path: reminderPath(),
+    body: { triggerMode: 'mileage', intervalMileage: 5000 },
+    roundTrips: PLAIN_EDIT,
+  },
+  {
+    name: 'a form save that sends the same car',
+    route: PUT,
+    who: 'owner',
+    method: 'PUT',
+    path: reminderPath(),
+    body: { name: 'Form save', vehicleIds: [CAR] },
+    roundTrips: RELINK,
+  },
+  {
+    name: 'an edit that adds a car',
+    route: PUT,
+    who: 'owner',
+    method: 'PUT',
+    path: reminderPath(),
+    body: { vehicleIds: [CAR, SECOND_CAR] },
+    roundTrips: RELINK,
+  },
+  {
+    name: 'an edit that moves the reminder to another car',
+    route: PUT,
+    who: 'owner',
+    method: 'PUT',
+    path: reminderPath(),
+    body: { vehicleIds: [SECOND_CAR] },
+    roundTrips: RELINK,
+  },
+  {
+    name: 'a time reminder marked serviced by the owner',
+    route: SERVICED,
+    who: 'owner',
+    method: 'POST',
+    path: servicePath(REMINDER),
+    roundTrips: SERVICE,
+  },
+  {
+    name: 'a mileage reminder marked serviced by the owner',
+    route: SERVICED,
+    who: 'owner',
+    method: 'POST',
+    path: servicePath(MILEAGE_REMINDER),
+    roundTrips: SERVICE,
+  },
+  {
+    name: 'a mileage reminder marked serviced by an editor',
+    route: SERVICED,
+    who: 'editor',
+    method: 'POST',
+    path: servicePath(MILEAGE_REMINDER),
+    roundTrips: SERVICE,
+  },
+  {
+    name: 'a reminder whose last service ends it',
+    route: SERVICED,
+    who: 'owner',
+    method: 'POST',
+    path: servicePath(ENDING_REMINDER),
+    roundTrips: SERVICE,
+  },
+  {
+    name: 'a delete by the owner at the expected version',
+    route: DELETE,
+    who: 'owner',
+    method: 'DELETE',
+    path: reminderPath(REMINDER) + `?expectedUpdatedAt=${VERSION}`,
+    roundTrips: REMOVAL,
+  },
+  {
+    name: 'a delete by a co-owner',
+    route: DELETE,
+    who: 'coOwner',
+    method: 'DELETE',
+    path: reminderPath(),
+    roundTrips: REMOVAL,
+  },
+  {
+    name: 'a delete of a reminder with a booked expense',
+    route: DELETE,
+    who: 'owner',
+    method: 'DELETE',
+    path: reminderPath(MILEAGE_REMINDER),
+    roundTrips: REMOVAL,
+  },
+  {
+    name: "the owner's notification feed",
+    route: FEED,
+    who: 'owner',
+    method: 'GET',
+    path: '/api/v1/reminders/notifications',
+    roundTrips: NOTIFICATIONS,
+  },
+  {
+    name: 'a shared-car editor’s notification feed',
+    route: FEED,
+    who: 'editor',
+    method: 'GET',
+    path: '/api/v1/reminders/notifications',
+    roundTrips: SHARED_NOTIFICATIONS,
+  },
+];
 
 let ctx: TestApp | undefined;
 
@@ -31,19 +203,16 @@ afterEach(() => {
   ctx = undefined;
 });
 
-interface Garage {
-  app: TestApp;
-  editor: Invitee;
-  coOwner: Invitee;
-}
+type Garage = { app: TestApp; cookies: Record<Who, string>; ids: Record<Who, string> };
 
 async function garage(): Promise<Garage> {
+  ctx?.close();
   ctx = await createTestApp();
   const app = ctx;
   await seedCar(app, CAR);
   await seedCar(app, SECOND_CAR);
-  const editor = await createInvitee(app, 'trips-editor');
-  const coOwner = await createInvitee(app, 'trips-co-owner');
+  const editor: Invitee = await createInvitee(app, 'trips-editor');
+  const coOwner: Invitee = await createInvitee(app, 'trips-co-owner');
   await shareCar(app, CAR, editor, 'editor');
   await shareCar(app, CAR, coOwner, 'co_owner');
   await app.sql.run(
@@ -51,10 +220,6 @@ async function garage(): Promise<Garage> {
      VALUES (?, ?, 'Service', 'notification', 'monthly', 1736942400, 1752580800, 'UTC', ?)`,
     [REMINDER, app.user.id, Math.floor(new Date(VERSION).getTime() / 1000)]
   );
-  await app.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
-    REMINDER,
-    CAR,
-  ]);
   await app.sql.run(
     `INSERT INTO reminders (id, user_id, name, type, frequency, trigger_mode, interval_mileage,
        last_service_odometer, next_due_odometer, start_date, next_due_date, time_zone)
@@ -66,7 +231,7 @@ async function garage(): Promise<Garage> {
      VALUES (?, ?, 'Last service', 'notification', 'monthly', 1736942400, 1752580800, 1752667200, 'UTC')`,
     [ENDING_REMINDER, app.user.id]
   );
-  for (const reminderId of [MILEAGE_REMINDER, ENDING_REMINDER]) {
+  for (const reminderId of [REMINDER, MILEAGE_REMINDER, ENDING_REMINDER]) {
     await app.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
       reminderId,
       CAR,
@@ -76,6 +241,11 @@ async function garage(): Promise<Garage> {
     'INSERT INTO odometer_entries (id, vehicle_id, user_id, odometer, recorded_at) VALUES (?, ?, ?, 36500, 1750000000)',
     ['trips-odometer', CAR, app.user.id]
   );
+  await app.sql.run(
+    `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, source_type, source_id)
+     VALUES ('trips-booked', ?, ?, 'maintenance', 1750000000, 4200, 'reminder', ?)`,
+    [CAR, app.user.id, MILEAGE_REMINDER]
+  );
   for (const person of [app.user.id, editor.id]) {
     await app.sql.run(
       `INSERT INTO reminder_notifications (id, reminder_id, user_id, due_date, is_read, created_at)
@@ -83,199 +253,177 @@ async function garage(): Promise<Garage> {
       [`trips-n-${person}`, REMINDER, person]
     );
   }
-  return { app, editor, coOwner };
+  return {
+    app,
+    cookies: { owner: app.cookie, editor: editor.cookie, coOwner: coOwner.cookie },
+    ids: { owner: app.user.id, editor: editor.id, coOwner: coOwner.id },
+  };
 }
 
-async function traced(
-  app: TestApp,
-  cookie: string,
-  method: string,
-  path: string,
-  body?: object
-): Promise<QueryTrace> {
-  await traceRequest(() => sendSweepCall(app.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
-  return traceRequest(
-    () => sendSweepCall(app.app, cookie, method, path, body ? { body } : {}),
-    method === 'GET'
+function sendTo(server: Server, cookie: string, variant: Variant): Promise<Response> {
+  return Promise.resolve(
+    server.request(variant.path, {
+      method: variant.method,
+      headers: {
+        Cookie: cookie,
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/json',
+      },
+      ...(variant.body && { body: JSON.stringify(variant.body) }),
+    })
   );
 }
 
+async function traced(target: 'dev' | 'pr', variant: Variant): Promise<QueryTrace> {
+  const { app, cookies } = await garage();
+  const cookie = cookies[variant.who];
+  await traceRequest(() => sendSweepCall(app.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
+  const server: Server = target === 'dev' ? devApp() : app.app;
+  return traceRequest(() => sendTo(server, cookie, variant), variant.method === 'GET');
+}
+
+const isControl = (text: string) => /^(begin|commit|rollback|savepoint|release)\b/i.test(text);
 const isWrite = (text: string) => /^(insert|update|delete)\b/i.test(text);
-const isCarLock = (text: string) => /^with "locked_0" as /i.test(text);
-const isLockedRead = (text: string) => / as vehicle_ids, .+ as currency/i.test(text);
-const isGrantRead = (text: string) => /'veh' as k/i.test(text);
+const readsPreferences = (text: string) => /"user_preferences"/.test(text);
+const readsSession = (text: string) => /from "sessions"/i.test(text);
+const readsGrants = (text: string) => /'veh' as k/i.test(text);
+const isLock = (text: string) => /^with "locked_0" as /i.test(text);
+const isLockedRead = (text: string) => /^with "locked_links" as .* for update\)/i.test(text);
 const readsReminderById = (text: string) =>
   /^select .* from "reminders" where "reminders"\."id" = /i.test(text);
+const preferenceReads = (trace: QueryTrace) => trace.sql.filter(readsPreferences).length;
 
-function expectLocksFirst(inside: string[], shown: string): string[] {
-  if (!ON_POSTGRES) return inside;
-  const [lock, read, ...rest] = inside;
-  expect(isCarLock(lock ?? ''), shown).toBe(true);
-  expect(lock, shown).toMatch(/ for no key update\)/i);
-  expect(lock, shown).toMatch(/from "reminders" where .* for update\)/i);
-  expect(read, shown).toMatch(/\blocked_links\b.* for update\)/i);
-  return [read ?? '', ...rest];
+function expectSqliteWrite(trace: QueryTrace, shown: string): void {
+  expect(trace.sql[0], shown).toMatch(/^begin immediate\b/i);
+  expect(trace.sql.at(-1), shown).toMatch(/^commit\b/i);
+  const inside = trace.sql.slice(1, -1);
+  expect(inside.filter(isControl), shown).toEqual([]);
+  expect(readsSession(inside[0] ?? ''), shown).toBe(true);
+  expect(readsGrants(inside[0] ?? ''), shown).toBe(true);
+  expect(inside.filter(readsGrants), shown).toHaveLength(1);
+  expect(inside.filter(readsReminderById), shown).toHaveLength(1);
+  expect(inside.filter(isWrite).length, shown).toBeGreaterThan(0);
 }
 
-function expectLockedWrite(trace: QueryTrace, devRoundTrips: number): void {
-  const shown = trace.sql.join('\n');
-  expect(trace.status, shown).toBe(200);
+const bodyCars = (variant: Variant): string[] =>
+  (variant.body as { vehicleIds?: string[] } | undefined)?.vehicleIds ?? [];
+
+function expectPostgresWrite(trace: QueryTrace, variant: Variant, shown: string): void {
   const begin = trace.sql.findIndex((text) => /^begin\b/i.test(text));
-  const commit = trace.sql.findIndex((text) => /^commit\b/i.test(text));
-  expect(begin, shown).toBeGreaterThan(0);
-  expect(commit, shown).toBeGreaterThan(begin);
-  const before = trace.sql.slice(0, begin);
-  const inside = trace.sql.slice(begin + 1, commit);
-  expect(before.filter(isWrite), shown).toEqual([]);
-  expect(before.filter(readsReminderById), shown).toHaveLength(1);
-  const [read, grants, ...writes] = expectLocksFirst(inside, shown);
-  expect(isLockedRead(read ?? ''), shown).toBe(true);
-  expect(isGrantRead(grants ?? ''), shown).toBe(true);
-  expect(writes.filter(isWrite).length, shown).toBeGreaterThan(0);
-  expect(inside.filter(isWrite).length, shown).toBe(writes.filter(isWrite).length);
-  expect(writes.filter((text) => isCarLock(text) || isLockedRead(text)), shown).toEqual([]);
-  const rereads = inside.filter((text) => readsReminderById(text) && !isLockedRead(text));
-  expect(rereads, shown).toEqual([]);
-  const readsPreferences = (text: string) => /"user_preferences"/.test(text);
-  const preferenceReads = inside.filter(
-    (text) => readsPreferences(text) && !isLockedRead(text) && !isGrantRead(text)
-  );
-  expect(preferenceReads, shown).toEqual([]);
-  expect(trace.sql.filter((text) => /^savepoint\b/i.test(text)), shown).toEqual([]);
-  expect(trace.sql.slice(commit + 1), shown).toEqual([]);
-  expect(trace.roundTrips, shown).toBeLessThan(devRoundTrips);
+  const [session, reminder, ...beforeBegin] = trace.sql.slice(0, begin);
+  expect(readsSession(session ?? '') && readsGrants(session ?? ''), shown).toBe(true);
+  expect(readsReminderById(reminder ?? ''), shown).toBe(true);
+  expect(beforeBegin, shown).toEqual([]);
+  expect(trace.sql.at(-1), shown).toMatch(/^commit\b/i);
+  const [lock, read, ...writes] = trace.sql.slice(begin + 1, -1);
+  expect(isLock(lock ?? ''), shown).toBe(true);
+  const order = [
+    ...(lock ?? '').matchAll(/select 1 from "(\w+)".*? for (key share|no key update|update)\)/g),
+  ].map(([, table, strength]) => `${table} ${strength}`);
+  const cars = new Set([CAR, ...bodyCars(variant)]).size;
+  expect(order, shown).toEqual([
+    ...(variant.route === PUT ? ['user_preferences key share'] : []),
+    ...Array.from({ length: cars }, () => 'vehicles no key update'),
+    'reminders update',
+  ]);
+  expect(isLockedRead(read ?? '') && readsGrants(read ?? ''), shown).toBe(true);
+  expect(
+    writes.filter((text) => !isWrite(text) && !/^select/i.test(text)),
+    shown
+  ).toEqual([]);
+  expect(
+    writes.filter((text) => isLock(text) || readsGrants(text)),
+    shown
+  ).toEqual([]);
+  expect(writes.filter(readsReminderById), shown).toEqual([]);
+  expect(writes.filter(readsPreferences), shown).toEqual([]);
 }
 
-const DEV_ROUND_TRIPS = { put: 16, delete: 11, serviced: 9, notifications: 5 };
-
-const EDITS: Array<{ name: string; who: 'owner' | 'editor'; body: object }> = [
-  { name: 'a plain edit by the owner', who: 'owner', body: { name: 'Renamed' } },
-  {
-    name: 'an edit at the expected version',
-    who: 'owner',
-    body: { name: 'Renamed', expectedUpdatedAt: VERSION },
-  },
-  { name: 'an edit that adds a car', who: 'owner', body: { vehicleIds: [CAR, SECOND_CAR] } },
-  { name: 'an edit by a shared-car editor', who: 'editor', body: { name: 'By editor' } },
-  {
-    name: 'an edit that switches a time reminder to mileage',
-    who: 'owner',
-    body: { triggerMode: 'mileage', intervalMileage: 5000 },
-  },
-];
-
-describe('reminder edits, deletes and services lock the reminder, its links and cars, then authorize', () => {
-  for (const edit of EDITS) {
+describe('reminder edits, deletes, services and the feed take the measured round trips', () => {
+  for (const variant of VARIANTS) {
     test(
-      edit.name,
+      `${variant.name}: ${variant.roundTrips[ENGINE]} round trips on ${ENGINE}, below dev`,
       async () => {
-        const { app, editor } = await garage();
-        const cookie = edit.who === 'owner' ? app.cookie : editor.cookie;
-        const trace = await traced(app, cookie, 'PUT', `/api/v1/reminders/${REMINDER}`, edit.body);
-        expectLockedWrite(trace, DEV_ROUND_TRIPS.put);
-        if ('vehicleIds' in edit.body) {
-          const [lock] = trace.sql.filter(isCarLock);
-          if (ON_POSTGRES) expect(lock?.match(/ for no key update\)/gi)).toHaveLength(2);
+        const dev = await traced('dev', variant);
+        const pr = await traced('pr', variant);
+        const shown = pr.sql.join('\n');
+        expect(pr.status, shown).toBe(200);
+        expect(dev.status).toBe(200);
+        expect(pr.roundTrips, shown).toBe(variant.roundTrips[ENGINE]);
+        expect(pr.roundTrips, shown).toBeLessThan(dev.roundTrips);
+        expect(
+          pr.sql.filter((text) => /^savepoint\b/i.test(text)),
+          shown
+        ).toEqual([]);
+        if (!ON_POSTGRES)
+          expect(preferenceReads(pr), shown).toBeLessThanOrEqual(preferenceReads(dev));
+        if (variant.route === FEED) {
+          expect(pr.sql.filter((text) => /from "reminder_notifications"/i.test(text))).toHaveLength(
+            1
+          );
+          return;
         }
-        if ('triggerMode' in edit.body) {
-          expect(
-            await app.sql.all(
-              'SELECT trigger_mode, last_service_odometer, next_due_odometer, next_due_date FROM reminders WHERE id = ?',
-              [REMINDER]
-            )
-          ).toEqual([
-            {
-              trigger_mode: 'mileage',
-              last_service_odometer: 36500,
-              next_due_odometer: 41500,
-              next_due_date: null,
-            },
-          ]);
-        }
+        if (ON_POSTGRES) expectPostgresWrite(pr, variant, shown);
+        else expectSqliteWrite(pr, shown);
       },
       SETUP_TIMEOUT_MS
     );
   }
 
-  const SERVICED: Array<{ name: string; who: 'owner' | 'editor'; reminder: string }> = [
-    { name: 'a time reminder marked serviced by the owner', who: 'owner', reminder: REMINDER },
-    {
-      name: 'a mileage reminder marked serviced by the owner',
-      who: 'owner',
-      reminder: MILEAGE_REMINDER,
-    },
-    {
-      name: 'a mileage reminder marked serviced by an editor',
-      who: 'editor',
-      reminder: MILEAGE_REMINDER,
-    },
-    { name: 'a reminder whose last service ends it', who: 'owner', reminder: ENDING_REMINDER },
-  ];
-
-  for (const serviced of SERVICED) {
-    test(
-      serviced.name,
-      async () => {
-        const { app, editor } = await garage();
-        const cookie = serviced.who === 'owner' ? app.cookie : editor.cookie;
-        const path = `/api/v1/reminders/${serviced.reminder}/mark-serviced?timeZone=UTC`;
-        expectLockedWrite(await traced(app, cookie, 'POST', path), DEV_ROUND_TRIPS.serviced);
-        const [stored] = await app.sql.all<{ is_active: unknown }>(
-          'SELECT is_active FROM reminders WHERE id = ?',
-          [serviced.reminder]
-        );
-        expect(Boolean(stored?.is_active)).toBe(serviced.reminder !== ENDING_REMINDER);
-      },
-      SETUP_TIMEOUT_MS
-    );
-  }
-
-  test(
-    'a delete by the owner at the expected version',
-    async () => {
-      const { app } = await garage();
-      const path = `/api/v1/reminders/${REMINDER}?expectedUpdatedAt=${VERSION}`;
-      expectLockedWrite(await traced(app, app.cookie, 'DELETE', path), DEV_ROUND_TRIPS.delete);
-    },
-    SETUP_TIMEOUT_MS
-  );
-
-  test(
-    'a delete by a co-owner',
-    async () => {
-      const { app, coOwner } = await garage();
-      expectLockedWrite(
-        await traced(app, coOwner.cookie, 'DELETE', `/api/v1/reminders/${REMINDER}`),
-        DEV_ROUND_TRIPS.delete
+  for (const route of [PUT, DELETE, SERVICED, FEED]) {
+    test(`the ${route} budget on ${ENGINE} is its worst measured ordinary path`, () => {
+      const worst = Math.max(
+        ...VARIANTS.filter((variant) => variant.route === route).map(
+          (variant) => variant.roundTrips[ENGINE]
+        )
       );
-    },
-    SETUP_TIMEOUT_MS
-  );
+      expect(budgets.routes[route][ENGINE]).toBe(worst);
+    });
+  }
+});
+
+describe('a relink locks only the destination cars the caller may write', () => {
+  const STRANGER_CAR = 'trips-stranger-car';
+  const variant: Variant = {
+    name: 'an editor relinking to a car they only view and a car of another account',
+    route: PUT,
+    who: 'editor',
+    method: 'PUT',
+    path: reminderPath(),
+    body: { vehicleIds: [CAR, SECOND_CAR, STRANGER_CAR] },
+    roundTrips: RELINK,
+  };
+
+  async function answer(target: 'dev' | 'pr') {
+    const { app, cookies, ids } = await garage();
+    const stranger = await createInvitee(app, 'trips-stranger');
+    await seedCar(app, STRANGER_CAR, stranger.id);
+    await app.sql.run(
+      "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES ('trips-view-share', ?, ?, ?, 'viewer', 'accepted', 'viewer@test.invalid')",
+      [SECOND_CAR, app.user.id, ids.editor]
+    );
+    const server: Server = target === 'dev' ? devApp() : app.app;
+    const trace = await traceRequest(() => sendTo(server, cookies.editor, variant), false);
+    const res = await sendTo(server, cookies.editor, variant);
+    return {
+      trace,
+      answer: { status: res.status, body: await res.json() },
+      stored: await app.sql.all('SELECT * FROM reminder_vehicles ORDER BY reminder_id, vehicle_id'),
+    };
+  }
 
   test(
-    "the notification feed with the owner's and a shared reminder reads the feed in one statement",
+    'the answer and stored links match dev, and no lock is taken on a car the caller may not write',
     async () => {
-      const { app, editor } = await garage();
-      for (const cookie of [app.cookie, editor.cookie]) {
-        const trace = await traced(app, cookie, 'GET', '/api/v1/reminders/notifications');
-        expect(trace.status).toBe(200);
-        expect(trace.roundTrips).toBeLessThanOrEqual(MAX_ROUND_TRIPS);
-        expect(trace.roundTrips).toBeLessThan(DEV_ROUND_TRIPS.notifications);
-        const feedStatements = trace.sql.filter((text) =>
-          /from "reminder_notifications"/i.test(text)
-        );
-        expect(feedStatements, trace.sql.join('\n')).toHaveLength(1);
-        const res = await sendSweepCall(
-          app.app,
-          cookie,
-          'GET',
-          '/api/v1/reminders/notifications',
-          {}
-        );
-        const body = (await res.json()) as Record<string, unknown>;
-        expect(Object.keys(body).sort()).toEqual(['data', 'success']);
-        expect(body.data).toHaveLength(1);
-      }
+      const dev = await answer('dev');
+      const pr = await answer('pr');
+      expect(pr.answer).toEqual(dev.answer);
+      expect([403, 404]).toContain(pr.answer.status);
+      expect(pr.stored).toEqual(dev.stored);
+      const locks = pr.trace.sql.filter(isLock).join('\n');
+      expect(locks.match(/from "vehicles"/g)?.length ?? 0, pr.trace.sql.join('\n')).toBe(
+        ON_POSTGRES ? 1 : 0
+      );
     },
     SETUP_TIMEOUT_MS
   );

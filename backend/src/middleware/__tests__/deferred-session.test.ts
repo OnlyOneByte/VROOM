@@ -20,6 +20,8 @@ import { requireAuth } from '../auth';
 import { errorHandler } from '../error-handler';
 import { clearRateLimits } from '../rate-limit';
 
+const TRANSACTION_CONTROL_STATEMENT = /^(begin|commit|rollback)\b/i;
+
 let ctx: TestApp;
 let vehicleId: string;
 let ipCounter = 0;
@@ -182,10 +184,11 @@ describe('a signed-out caller on a route that checks the session with its permis
       const { result, live } = await traceStatements(() =>
         sendSweepCall(ctx.app, cookie, method, path, call ?? {})
       );
-      const onlySession = live.sent.every(
+      const reads = live.sent.filter((text) => !TRANSACTION_CONTROL_STATEMENT.test(text));
+      const onlySession = reads.every(
         (text) => /^select /i.test(text) && text.includes('"sessions"')
       );
-      const ok = result.status === 401 && onlySession && live.sent.length <= (cookie ? 1 : 0);
+      const ok = result.status === 401 && onlySession && reads.length <= (cookie ? 1 : 0);
       return ok ? null : `${key} ${cookie ? 'unknown session' : 'no cookie'}: ${result.status}`;
     };
     const problems: string[] = [];

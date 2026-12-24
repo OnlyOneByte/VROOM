@@ -5,7 +5,8 @@ import type {
 	ProviderBackupList,
 	RestoreProviderInfo,
 	RestoreResult,
-	UserSettings
+	UserSettings,
+	UserSettingsResponse
 } from '#lib/types/settings.ts';
 import { ApiError, NetworkError, RequestTimeoutError } from '#lib/utils/error-handling.ts';
 import { apiClient, pause } from './api-client';
@@ -91,12 +92,12 @@ function restoreAsJob(
 }
 
 export const settingsApi = {
-	async getSettings(): Promise<UserSettings> {
-		return apiClient.get<UserSettings>('/settings');
+	async getSettings(): Promise<UserSettingsResponse> {
+		return apiClient.get<UserSettingsResponse>('/settings');
 	},
 
-	async updateSettings(updates: Partial<UserSettings>): Promise<UserSettings> {
-		return apiClient.put<UserSettings>('/settings', updates);
+	async updateSettings(updates: Partial<UserSettings>): Promise<UserSettingsResponse> {
+		return apiClient.put<UserSettingsResponse>('/settings', updates);
 	},
 
 	async resumeSheetsBackups(providerId: string): Promise<void> {

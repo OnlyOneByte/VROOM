@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { E2E_USER, addSessionCookie, fulfillData, mockApi } from './support/mock-api';
+import type { UserSettingsResponse } from '../src/lib/types/index.ts';
+import { SETTINGS, addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 
 const FOLDERS = {
 	vehicle_photos: 'Vehicle',
@@ -76,15 +77,9 @@ async function mockStorage(page: Page) {
 				return route.fallback();
 			}
 			return fulfillData(route, {
-				id: 'settings-1',
-				userId: E2E_USER.id,
-				currencyUnit: 'USD',
-				backupConfig: BACKUP_CONFIG,
-				syncInactivityMinutes: 5,
-				syncOnInactivity: true,
-				createdAt: '2024-01-01T12:00:00.000Z',
-				updatedAt: '2024-01-01T12:00:00.000Z'
-			});
+				...SETTINGS,
+				backupConfig: BACKUP_CONFIG
+			} satisfies UserSettingsResponse);
 		}
 	);
 	await page.route(
