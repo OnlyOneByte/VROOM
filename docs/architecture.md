@@ -69,8 +69,13 @@ takes settings only, and an OAuth provider takes two production files;
 `AppError` is the base (500) with `ValidationError` (400), `NoProviderError` (400),
 `AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
 `AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
-`ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
+`ExpenseChangedError`, `OdometerChangedError`, `ReminderChangedError` and `VehicleChangedError`
+(409, the record changed elsewhere since the client read it),
+`QueuedForOtherAccountError` (412, `QUEUED_FOR_OTHER_ACCOUNT`, offline changes queued for
+another account), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
 `OpenInvitesFullError` (429, too many open share invites for one vehicle),
+`ServerAiLimitError` (429, `SERVER_AI_LIMIT`, the account has used this month's requests on the
+server's AI provider and nothing else can serve the request),
 `DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
@@ -90,8 +95,8 @@ Each database is a descriptor in `DATABASES` (`src/db/dialect/registry.ts`): how
 read, its SQL helpers, its upkeep queries, its error codes and its capability flags. Startup,
 the health check and WAL checkpoints go through it. Code outside `src/db/` branches on
 `dbCapabilities()` rather than the dialect name. A ratchet in `db-handle-imports.test.ts`
-tolerates the five files that still name it (the Lucia adapter choice and four JSON SQL sites
-waiting on #3297), and it allows no new ones. The registry also backs the hidden `database` provider kind, and the
+tolerates the one file that still names it (`api/auth/lucia.ts`, the Lucia adapter choice),
+and it allows no new ones. The registry also backs the hidden `database` provider kind, and the
 database contract kit runs on SQLite and Postgres alike. [Adding a database](conventions/AddingADatabase.md)
 lists what a third one needs.
 
@@ -374,10 +379,13 @@ Everything the user brings their own account for sits under `src/api/providers/d
 one registry per capability:
 
 - **storage** — Google Drive, Google Photos, S3-compatible, WebDAV (Nextcloud, ownCloud, NAS), plus an in-memory fake for tests and local development
-- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
+- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when it is picked as the default, or when the account has no vision provider of its own and the server's AI provider can't take the scan
 - **llm** — the assistant (the same providers, plus tool-calling)
 
-The assistant always answers with the asker's own AI provider. A tool that reads one car
+`resolveProvider` (`src/api/providers/resolve.ts`) picks the provider for each capability on its
+own: the account's own, or, when it has none for that capability, the provider an admin offers
+with `SERVER_AI` (a soft monthly quota per account); the deployment guide's
+[Server AI provider](deployment.md#server-ai-provider-on-the-page) has the full order. A tool that reads one car
 (`src/api/providers/domains/llm/tools.ts`) needs `vehicle.expense.read` and
 `vehicle.assistant.use` on it. Co-owners hold that permission; Editor, Viewer and custom vehicle
 roles don't, so a car owner turns questions on for one person with an allow override (Share →

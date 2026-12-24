@@ -29,6 +29,26 @@ export interface PaginatedResponse<T> {
 	};
 }
 
+export interface ApiDataEnvelope<T> {
+	success: true;
+	data: T;
+	message?: string;
+}
+
+export interface ApiPageEnvelope<T> extends PaginatedResponse<T> {
+	success: true;
+}
+
+export interface ApiMessageEnvelope {
+	success: true;
+	message: string;
+}
+
+export interface ApiErrorEnvelope {
+	success: false;
+	error: { code: string; message: string; details?: unknown };
+}
+
 export interface Photo {
 	id: string;
 	entityType: string;

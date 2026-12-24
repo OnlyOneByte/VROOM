@@ -55,12 +55,11 @@ describe('language', () => {
 
 	test('a browser that blocks the cookie is reported and never reloads', () => {
 		browserLanguages(['en-US']);
-		const cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
 		Object.defineProperty(document, 'cookie', { configurable: true, get: () => '', set: () => {} });
 		try {
 			expect(applyLanguage('es')).toBe('blocked');
 		} finally {
-			if (cookie) Object.defineProperty(document, 'cookie', cookie);
+			Reflect.deleteProperty(document, 'cookie');
 		}
 		expect(reload).not.toHaveBeenCalled();
 	});

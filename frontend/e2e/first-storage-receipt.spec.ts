@@ -1,5 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
-import { addSessionCookie, fulfillData, fulfillError, mockApi, SETTINGS } from './support/mock-api';
+import {
+	addSessionCookie,
+	fulfillData,
+	BACKEND_ERROR_CODES,
+	fulfillError,
+	mockApi,
+	SETTINGS
+} from './support/mock-api';
 
 const CATEGORIES = ['vehicle_photos', 'expense_receipts', 'insurance_docs', 'odometer_readings'];
 
@@ -76,7 +83,12 @@ async function mockNewAccountStorage(page: Page) {
 	await page.route(/\/api\/v1\/photos\/expense\/[^/]+$/, async route => {
 		if (route.request().method() !== 'POST') return route.fallback();
 		if (!storageConfig.defaults['expense_receipts']) {
-			return fulfillError(route, 400, 'No storage provider configured for this photo category');
+			return fulfillError(
+				route,
+				400,
+				BACKEND_ERROR_CODES.invalid,
+				'No storage provider configured for this photo category'
+			);
 		}
 		uploads.push(Date.now());
 		return fulfillData(
