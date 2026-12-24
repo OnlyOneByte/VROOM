@@ -16,8 +16,8 @@ An id is `<scope>.<resource>.<action>`, or `<scope>.<action>` for the scope itse
 - **Actions**: `read`, `write` (create and update), `delete`, `delete_own` (entries the actor
   added), `read_own` (only the actor's own share of the data), `manage` (change who can do
   things), `run` (trigger a job) and `use` (spend a shared resource). A few verbs that read badly
-  as one of these are listed in `NAMED_ACTIONS` (`vehicle.transfer`, `account.backup.restore`,
-  `vehicle.driver.record`). Add to that list only when no core action fits.
+  as one of these are listed in `NAMED_ACTIONS` (`vehicle.transfer`, `vehicle.archive`,
+  `account.backup.restore`, `vehicle.driver.record`). Add to that list only when no core action fits.
 - Segments are lower-case `snake_case`.
 
 ## Declaring them
@@ -43,7 +43,8 @@ Each descriptor carries:
 | `scope` | required | Must match the first segment of the id |
 | `grantable` | `true` | `false` for permissions only the vehicle owner holds (`vehicle.delete`, `vehicle.archive`, `vehicle.transfer`). No role or override can grant them |
 | `implies` | `[]` | Permissions this one includes. Every `write` implies the `read` on the same resource |
-| `sensitive` | `false` | `true` for data people expect to stay private (`vehicle.financing.read`, `vehicle.insurance.read`, `vehicle.driver_stats.read`) |
+| `sensitive` | `false` | `true` for data people expect to stay private (`vehicle.financing.read`, `vehicle.insurance.read`, `vehicle.driver_stats.read`, `vehicle.location.read`) |
+| `planned` | `false` | `true` for a permission declared ahead of the feature that uses it (`account.delete`, `server.ai.use`). It is never grantable: role templates skip it, `syncBuiltInRoles()` removes it from role rows, the roles API refuses it, and `/auth/capabilities` leaves it out |
 
 Then spread the export into `DECLARED_PERMISSIONS` in `src/permissions/registry.ts`. The registry
 validates every declaration when it loads and throws on a duplicate id, a malformed id, a scope
@@ -56,10 +57,25 @@ sign-up admin routes (`/api/v1/admin/...`) check `server.signup.manage` against 
 ## Role templates
 
 The built-in roles (Admin, Member, Demo, Co-owner, Editor and Viewer) are permission sets in
-`src/permissions/roles.ts`. Most are derived from the registry (Co-owner is every grantable
-vehicle permission, Viewer every vehicle read except the sensitive ones, plus
-`vehicle.driver_stats.read_own`), so a new vehicle
-permission reaches them without an edit. Editor is listed by hand; keep it a superset of Viewer.
+`src/permissions/roles.ts`, built from the registry by a filter per template. A new vehicle
+permission reaches a template without an edit only when it passes that template's filter:
+
+- Co-owner is every grantable vehicle permission except those in `GRANTED_PER_PERSON_ONLY`
+  (today only `vehicle.location.read`).
+- Editor is every grantable vehicle permission whose action is in `EDITOR_ACTIONS` (`read`,
+  `write`, `delete_own`, `record`, `read_own`), except those in `EDITOR_HIDDEN`: the
+  `VIEWER_HIDDEN` list plus `vehicle.write`, `vehicle.financing.write` and
+  `vehicle.insurance.write`.
+- Viewer is every vehicle `read` permission except those in `VIEWER_HIDDEN`
+  (`vehicle.location.read`, `vehicle.financing.read`, `vehicle.insurance.read` and
+  `vehicle.driver_stats.read`), plus `vehicle.driver_stats.read_own`. The list is explicit: a new
+  read marked `sensitive` still reaches Viewer unless it is added to `VIEWER_HIDDEN`.
+
+So none of the built-in vehicle roles holds `vehicle.location.read`. It is grantable like any
+other vehicle permission, so a per-person allow override grants it, and so does an owner's custom
+vehicle role that lists it: the roles API applies the usual grant and assignment checks and no
+`GRANTED_PER_PERSON_ONLY` rule.
+
 Check that the result is what you want; the role tests pin the rules, including
 Viewer ⊆ Editor ⊆ Co-owner.
 
@@ -110,7 +126,8 @@ edited or deleted; the built-in keys are reserved, and a role's scope never chan
    an override grants nothing, not even what it implies.
 5. A `delete` check also passes on `delete_own` when the entry's `createdBy` is the actor.
 6. A grantable vehicle permission checked on the actor's own account means "on my own vehicles":
-   allowed unless the actor is disabled (never `vehicle.delete` or `vehicle.transfer`). Routes with
+   allowed unless the actor is disabled (never `vehicle.delete`, `vehicle.archive` or
+   `vehicle.transfer`, and only reads for a demo actor). Routes with
    no vehicle (an unfiltered list, orphan photos, the notifications inbox, fleet analytics) resolve
    this way, so any route mapped to the account scope must scope its query to the caller's own
    vehicles.
@@ -147,8 +164,8 @@ Every route mounted in `src/app.ts` has one entry in `ROUTE_PERMISSIONS`
 'GET /api/v1/auth/callback/:authProvider': { public: 'Sign-in callback from the provider' },
 ```
 
-- Pick the permission the handler needs today. A handler that calls
-  `requireVehicleAccess(id, user.id, 'write')` on an expense maps to `vehicle.expense.write`.
+- Pick the permission the handler needs today. A handler that edits an expense maps to
+  `vehicle.expense.write`.
 - A delete route maps to `<resource>.delete`; when its resource resolver supplies the entry's
   author, `delete_own` covers the actor's own entries. Expenses, odometer readings, reminders,
   trips and photos record `created_by` (null when the owner added it) for this, and a restore
@@ -180,6 +197,6 @@ entry, naming the route and the file to edit, and on an entry that matches no ro
 
 ## Serving them
 
-`GET /api/v1/auth/capabilities` returns every descriptor (`id`, `label`, `scope`, `grantable`,
-`implies`, `sensitive`) and the role templates, so the frontend can render what each role can do
-from the same source.
+`GET /api/v1/auth/capabilities` returns every descriptor that isn't `planned` (`id`, `label`,
+`scope`, `grantable`, `implies`, `sensitive`), the role templates, and the caller's packed server
+and account `rules`, so the frontend can render what each role can do from the same source.
