@@ -240,9 +240,11 @@ export class PreferencesRepository {
   }
 }
 
-export type LockedPreferencesPatch = (
-  locked: UserPreferences
-) => Promise<PreferencesSet> | PreferencesSet;
+export type PatchBeforeWrite = () => Promise<PreferencesSet>;
+
+export type LockedPreferencesCheck = (locked: UserPreferences) => Promise<PatchBeforeWrite>;
+
+const NO_LOCKED_PATCH: LockedPreferencesCheck = async () => async () => ({});
 
 const VANISHED_DURING_CURRENCY_CHANGE = 'User preferences row vanished during a currency change';
 
@@ -250,7 +252,7 @@ export function updatePreferencesWithCurrency(
   db: AppDb,
   userId: string,
   updates: Partial<NewUserPreferences> & { currencyUnit: string },
-  patchLocked: LockedPreferencesPatch = () => ({})
+  checkLocked: LockedPreferencesCheck = NO_LOCKED_PATCH
 ): Promise<UserPreferences> {
   return db.transaction(async (tx) => {
     await lockAccountMoney(tx, userId);
@@ -262,8 +264,9 @@ export function updatePreferencesWithCurrency(
     const locked = decodeAliased<UserPreferences>(userPreferences, row, 'p');
     const from = minorUnitScale(locked.currencyUnit);
     const to = minorUnitScale(updates.currencyUnit);
+    const patchBeforeWrite = await checkLocked(locked);
     if (from !== to) await rescaleOwnedMoney(tx, userId, from, to);
-    const patch = await patchLocked(locked);
+    const patch = await patchBeforeWrite();
     const [updated] = await tx
       .update(userPreferences)
       .set({ ...patch, ...updates, updatedAt: new Date() })

@@ -34,7 +34,12 @@ import { communityStatsMode } from '../admin/server-features';
 import { LOCAL_OCR_PROVIDER_ID, localOcrEnabled } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { RETENTION_CHOICES } from '../trips/retention';
-import { mergedJsonField, type PreferencesSet, updatePreferencesWithCurrency } from './repository';
+import {
+  mergedJsonField,
+  type PatchBeforeWrite,
+  type PreferencesSet,
+  updatePreferencesWithCurrency,
+} from './repository';
 import {
   type BackupConfigUpdate,
   backupConfigSchema,
@@ -315,28 +320,33 @@ async function preferenceUpdatesFrom(
   };
 }
 
-async function lockedRowUpdate(
+async function checkedLockedRowUpdate(
   locked: UserPreferences,
   updates: SettingsUpdate,
   userId: string
-): Promise<PreferencesSet> {
+): Promise<PatchBeforeWrite> {
   const { providerDefaults, backupConfig } = updates;
   const preferences = await preferenceUpdatesFrom(locked, updates, userId);
-  const backupProviders = backupConfig
-    ? await repos().preferences.liveBackupProviders(
-        userId,
-        clientBackupConfigPatch(locked.backupConfig, backupConfig)
-      )
-    : {};
-  return {
+  return async () => ({
     ...preferences,
     ...(providerDefaults && {
       providerDefaults: mergedJsonField('providerDefaults', providerDefaults),
     }),
-    ...(Object.keys(backupProviders).length > 0 && {
-      backupConfig: mergedJsonField('backupConfig', { providers: backupProviders }),
-    }),
-  };
+    ...(backupConfig && (await liveBackupPatch(userId, locked, backupConfig))),
+  });
+}
+
+async function liveBackupPatch(
+  userId: string,
+  locked: UserPreferences,
+  backupConfig: BackupConfigUpdate
+): Promise<PreferencesSet> {
+  const backupProviders = await repos().preferences.liveBackupProviders(
+    userId,
+    clientBackupConfigPatch(locked.backupConfig, backupConfig)
+  );
+  if (Object.keys(backupProviders).length === 0) return {};
+  return { backupConfig: mergedJsonField('backupConfig', { providers: backupProviders }) };
 }
 
 async function saveCurrencyUnderAccountLock(
@@ -347,7 +357,7 @@ async function saveCurrencyUnderAccountLock(
 ): Promise<UserPreferences> {
   if (!preferencesAtCheck(c)) await repos().preferences.getOrCreate(userId);
   return updatePreferencesWithCurrency(appContext().asyncDb, userId, { currencyUnit }, (locked) =>
-    lockedRowUpdate(locked, updates, userId)
+    checkedLockedRowUpdate(locked, updates, userId)
   );
 }
 

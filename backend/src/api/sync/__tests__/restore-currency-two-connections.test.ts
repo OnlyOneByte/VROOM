@@ -751,51 +751,70 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       TEST_TIMEOUT_MS
     );
 
+    type PutHold = ReturnType<typeof pauseFirstCallBefore>;
+
+    async function providerDeleteCommitsWhilePutHeld(
+      holdPut: () => PutHold,
+      heldAt: string
+    ): Promise<void> {
+      await freshUser();
+      await setCurrency(userId, 'USD');
+      await seedStorageDestinations(userId);
+      await seedMoney(userId);
+      const deleteHeld = pauseFirstCallBefore(repos().photoRefs, 'deleteByProvider');
+      const putHeld = holdPut();
+      let removal: ReturnType<typeof watched<Response>> | undefined;
+      let change: ReturnType<typeof watched<Response>> | undefined;
+      try {
+        removal = watched(send('DELETE', `/api/v1/providers/${PHOTO_PROVIDER}`));
+        expect(await reachedWithin(deleteHeld.reached), 'the delete cleaned storage').toBe(true);
+        startWindow();
+        change = watched(send('PUT', '/api/v1/settings', CURRENCY_AND_BACKUP_PUT));
+        expect(await reachedWithin(putHeld.reached), `the PUT reached ${heldAt}`).toBe(true);
+        const putTransaction = heldTransaction();
+        expect(transactionOf(putTransaction).some(isAccountLock)).toBe(true);
+        deleteHeld.resume();
+        const removed = await removal.done;
+        expect(removed.status, await removed.clone().text()).toBe(204);
+        expect(change.isSettled(), 'the PUT still holds its transaction').toBe(false);
+      } finally {
+        deleteHeld.restore();
+        putHeld.restore();
+      }
+      const [changed] = await Promise.allSettled([change.done]);
+      await activityChecksSettled();
+      expect(await statusOf(changed)).toBe(200);
+      const left = await appContext()
+        .asyncDb.select({ id: userProviders.id })
+        .from(userProviders)
+        .where(eq(userProviders.id, PHOTO_PROVIDER));
+      expect(left).toEqual([]);
+      const saved = await savedProviderSettings(userId);
+      expect(
+        (saved.backupConfig as { providers?: Record<string, unknown> } | null)?.providers?.[
+          PHOTO_PROVIDER
+        ]
+      ).toBeUndefined();
+      expect((await moneyState(userId)).currency).toEqual(['JPY']);
+    }
+
     test(
       'T10: a currency PUT enabling backups drops the entry for a storage provider whose delete committed during its transaction',
-      async () => {
-        await freshUser();
-        await setCurrency(userId, 'USD');
-        await seedStorageDestinations(userId);
-        await seedMoney(userId);
-        const deleteHeld = pauseFirstCallBefore(repos().photoRefs, 'deleteByProvider');
-        const liveCheckHeld = pauseFirstCallBefore(repos().preferences, 'liveBackupProviders');
-        let removal: ReturnType<typeof watched<Response>> | undefined;
-        let change: ReturnType<typeof watched<Response>> | undefined;
-        try {
-          removal = watched(send('DELETE', `/api/v1/providers/${PHOTO_PROVIDER}`));
-          expect(await reachedWithin(deleteHeld.reached), 'the delete cleaned storage').toBe(true);
-          startWindow();
-          change = watched(send('PUT', '/api/v1/settings', CURRENCY_AND_BACKUP_PUT));
-          expect(await reachedWithin(liveCheckHeld.reached), 'the PUT reached its live check').toBe(
-            true
-          );
-          const putTransaction = heldTransaction();
-          expect(transactionOf(putTransaction).some(isAccountLock)).toBe(true);
-          deleteHeld.resume();
-          const removed = await removal.done;
-          expect(removed.status, await removed.clone().text()).toBe(204);
-          expect(change.isSettled(), 'the PUT still holds its transaction').toBe(false);
-        } finally {
-          deleteHeld.restore();
-          liveCheckHeld.restore();
-        }
-        const [changed] = await Promise.allSettled([change.done]);
-        await activityChecksSettled();
-        expect(await statusOf(changed)).toBe(200);
-        const left = await appContext()
-          .asyncDb.select({ id: userProviders.id })
-          .from(userProviders)
-          .where(eq(userProviders.id, PHOTO_PROVIDER));
-        expect(left).toEqual([]);
-        const saved = await savedProviderSettings(userId);
-        expect(
-          (saved.backupConfig as { providers?: Record<string, unknown> } | null)?.providers?.[
-            PHOTO_PROVIDER
-          ]
-        ).toBeUndefined();
-        expect((await moneyState(userId)).currency).toEqual(['JPY']);
-      },
+      () =>
+        providerDeleteCommitsWhilePutHeld(
+          () => pauseFirstCallBefore(repos().preferences, 'liveBackupProviders'),
+          'its live check'
+        ),
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T10b: a storage provider deleted while the currency PUT rescales passed its ownership check, so the PUT commits JPY without its entry',
+      () =>
+        providerDeleteCommitsWhilePutHeld(
+          () => pauseFirstCallBefore(currencyRescale, 'rescaleOwnedMoney'),
+          'its rescale'
+        ),
       TEST_TIMEOUT_MS
     );
   }

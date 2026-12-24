@@ -179,6 +179,36 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')(
       expect((await savedSettings(ctx.user.id)).currencyUnit).toBe('JPY');
     });
 
+    test('a storage provider deleted during the rescale passes the ownership check taken before it and is dropped by the live check', async () => {
+      await seedStorageDestinations(ctx.user.id);
+      await setCurrency(ctx.user.id, 'USD');
+      await activityChecksSettled();
+      const rescale = currencyRescale.rescaleOwnedMoney;
+      let deletedDuringRescale = false;
+      const spy = spyOn(currencyRescale, 'rescaleOwnedMoney').mockImplementation(
+        async (...args) => {
+          await deletePhotoProvider();
+          deletedDuringRescale = true;
+          await rescale(...args);
+        }
+      );
+      try {
+        const res = await ctx.authed('PUT', '/api/v1/settings', CURRENCY_AND_BACKUP_PUT);
+        expect(res.status, await res.clone().text()).toBe(200);
+        await activityChecksSettled();
+      } finally {
+        spy.mockRestore();
+      }
+      expect(deletedDuringRescale).toBe(true);
+      const saved = await savedProviderSettings(ctx.user.id);
+      expect(
+        (saved.backupConfig as { providers?: Record<string, unknown> } | null)?.providers?.[
+          PHOTO_PROVIDER
+        ]
+      ).toBeUndefined();
+      expect((await savedSettings(ctx.user.id)).currencyUnit).toBe('JPY');
+    });
+
     test('a unit patch keeps a unit another request committed while it waited', async () => {
       await repos().preferences.getOrCreate(ctx.user.id);
       await repos().preferences.update(ctx.user.id, {
