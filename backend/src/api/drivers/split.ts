@@ -1,17 +1,20 @@
-import { and, eq, gte, inArray, lte } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { firstRow } from '../../db/first-row';
 import type { AppDb } from '../../db/handle';
-import { expenses, vehicles } from '../../db/schema';
-import { hiddenFinancialsScope } from '../../utils/vehicle-access';
-import type { Period } from './distance';
+import { vehicles } from '../../db/schema';
 import { type SettlementEntry, settledBy } from './ledger';
-import { listDrivers } from './repository';
-import { DRIVER_RUNNING_CATEGORIES, driverStats } from './stats';
+import type { DriverView } from './repository';
+import {
+  type CarShareData,
+  DRIVER_OWNERSHIP_CATEGORIES,
+  DRIVER_RUNNING_CATEGORIES,
+  driverStats,
+  sameDateRunsInCreatedIdOrder,
+} from './stats';
 
 export const GROUP_CATEGORIES = {
   running: DRIVER_RUNNING_CATEGORIES,
-  ownership: ['financial', 'regulatory'],
+  ownership: DRIVER_OWNERSHIP_CATEGORIES,
 } as const;
 
 type Group = keyof typeof GROUP_CATEGORIES;
@@ -45,13 +48,8 @@ export const DEFAULT_RULES: SplitRules = {
   ownership: { kind: 'payer' },
 };
 
-export async function readRules(db: AppDb, vehicleId: string): Promise<SplitRules> {
-  const row = await db
-    .select({ rules: vehicles.carShareRules })
-    .from(vehicles)
-    .where(eq(vehicles.id, vehicleId))
-    .then(firstRow);
-  const parsed = rulesSchema.safeParse(row?.rules);
+export function parseRules(stored: unknown): SplitRules {
+  const parsed = rulesSchema.safeParse(stored);
   return parsed.success ? parsed.data : DEFAULT_RULES;
 }
 
@@ -159,28 +157,8 @@ export function settle(balances: Map<string, number>): Transfer[] {
 }
 
 export interface BalanceOptions {
-  period: Period;
-  hideFinancials: boolean;
   settlements?: readonly SettlementEntry[];
-}
-
-function spending(db: AppDb, vehicleId: string, options: BalanceOptions) {
-  return db
-    .select({
-      category: expenses.category,
-      cents: expenses.expenseAmount,
-      payer: expenses.paidByDriverId,
-    })
-    .from(expenses)
-    .where(
-      and(
-        eq(expenses.vehicleId, vehicleId),
-        gte(expenses.date, new Date(options.period.from)),
-        lte(expenses.date, new Date(options.period.to)),
-        inArray(expenses.category, [...GROUP_CATEGORIES.running, ...GROUP_CATEGORIES.ownership]),
-        options.hideFinancials ? hiddenFinancialsScope() : undefined
-      )
-    );
+  statsDrivers?: DriverView[];
 }
 
 export function netBalances(
@@ -193,19 +171,22 @@ export function netBalances(
   return new Map([...ids].map((id) => [id, of(owed, id) - of(paid, id) - of(settled, id)]));
 }
 
-export async function computeBalances(db: AppDb, vehicleId: string, options: BalanceOptions) {
-  const rules = await readRules(db, vehicleId);
-  const drivers = await listDrivers(db, vehicleId);
-  const stats = await driverStats(db, vehicleId, {
-    period: options.period,
+const withStatsDrivers = (data: CarShareData, statsDrivers: DriverView[] | undefined) =>
+  statsDrivers ? { ...data, drivers: statsDrivers } : data;
+
+export function computeBalances(
+  data: CarShareData,
+  rules: SplitRules,
+  options: BalanceOptions = {}
+) {
+  const { drivers } = data;
+  const stats = driverStats(withStatsDrivers(data, options.statsDrivers), {
     withEstimates: true,
     viewerUserId: '',
     everyone: true,
     includeCarCosts: false,
-    scale: 1,
   });
   const distance = new Map(stats.drivers.map((d) => [d.driverId, d.distance.total]));
-  const rows = await spending(db, vehicleId, options);
   const owed = new Map<string, number>();
   const paid = new Map<string, number>();
   let unassigned = 0;
@@ -213,7 +194,9 @@ export async function computeBalances(db: AppDb, vehicleId: string, options: Bal
   let total = 0;
   for (const group of Object.keys(GROUP_CATEGORIES) as Group[]) {
     const categories: readonly string[] = GROUP_CATEGORIES[group];
-    const inGroup = rows.filter((r) => categories.includes(r.category));
+    const inGroup = sameDateRunsInCreatedIdOrder(
+      data.costs.filter((r) => categories.includes(r.category))
+    );
     const paidBy = new Map<string | null, number>();
     for (const r of inGroup) paidBy.set(r.payer, (paidBy.get(r.payer) ?? 0) + r.cents);
     const groupTotal = inGroup.reduce((sum, r) => sum + r.cents, 0);
@@ -248,7 +231,7 @@ export async function computeBalances(db: AppDb, vehicleId: string, options: Bal
   };
 }
 
-type Balances = Awaited<ReturnType<typeof computeBalances>>;
+type Balances = ReturnType<typeof computeBalances>;
 
 export function balancesView(
   result: Balances,

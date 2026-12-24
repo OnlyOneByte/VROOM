@@ -5,8 +5,10 @@ import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, vehicleParam } from '../../permissions/authorize';
 import { requestResolver } from '../../permissions/grants';
+import { minorUnitScale } from '../../utils/money';
 import { zValidator } from '../../utils/validation';
-import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
+import { seesFinancials, type VehicleAccess, vehicleAccess } from '../../utils/vehicle-access';
+import { currencyAtCheck } from '../settings/money-scale';
 import {
   applyBackfill,
   type BackfillRequest,
@@ -15,26 +17,36 @@ import {
   summarize,
   undoBackfill,
 } from './backfill';
+import type { Period } from './distance';
 import {
   addGuestDriver,
+  carShareRulesFor,
   DRIVER_COLORS,
   type DriverView,
   enableCarShareInTwoStatements,
   findDriver,
   listDrivers,
-  ownDriverId,
   setCarShare,
   updateDriver,
 } from './repository';
 import {
   balancesView,
   computeBalances,
-  readRules,
+  parseRules,
   rulesFor,
   rulesSchema,
   writeRules,
 } from './split';
-import { driverStats } from './stats';
+import {
+  type CarShareData,
+  type CarShareSettings,
+  type DevReadSteps,
+  driverStats,
+  loadBalancesInSeparateReads,
+  loadCarShareData,
+  loadCarShareDataInSeparateReads,
+  type SplitScope,
+} from './stats';
 
 const vehicleIdParam = z.object({ vehicleId: z.string().min(1).max(64) });
 const driverParam = vehicleIdParam.extend({ driverId: z.string().min(1).max(64) });
@@ -57,9 +69,75 @@ async function callerDrivers(c: Context, vehicleId: string) {
   return (await listDrivers(appContext().asyncDb, vehicleId)).map((d) => forCaller(c, d));
 }
 
+function requireEnabled<T extends { carShareEnabled: boolean }>(car: T | null | undefined): T {
+  if (!car?.carShareEnabled) throw new NotFoundError('Car sharing');
+  return car;
+}
+
 async function requireCarShare(vehicleId: string): Promise<void> {
-  const vehicle = await repos().vehicles.findById(vehicleId);
-  if (!vehicle?.carShareEnabled) throw new NotFoundError('Car sharing');
+  requireEnabled(await repos().vehicles.findById(vehicleId));
+}
+
+async function carShareGate<T>(vehicleId: string, refusals: () => Promise<T>) {
+  try {
+    return await refusals();
+  } catch (refusal) {
+    await requireCarShare(vehicleId);
+    throw refusal;
+  }
+}
+
+function snapshotScale(c: Context, ownerId: string, vehicleId: string): number | null {
+  const currency = currencyAtCheck(c, ownerId, vehicleId);
+  return currency === null ? null : minorUnitScale(currency);
+}
+
+function scaleAgrees(c: Context, vehicleId: string, data: CarShareData): boolean {
+  const car = requireEnabled(data.car);
+  const known = snapshotScale(c, car.userId, vehicleId);
+  return known === null || known === data.scale;
+}
+
+const devReadSteps = (vehicleId: string): DevReadSteps => ({
+  car: () => enabledCar(vehicleId),
+  scale: (ownerId) => repos().preferences.moneyScale(ownerId),
+});
+
+async function statsData(c: Context, vehicleId: string, period: Period): Promise<CarShareData> {
+  const { asyncDb } = appContext();
+  const data = await loadCarShareData(asyncDb, vehicleId, period);
+  if (scaleAgrees(c, vehicleId, data)) return data;
+  return loadCarShareDataInSeparateReads(asyncDb, vehicleId, period, devReadSteps(vehicleId));
+}
+
+async function balancesOf(c: Context, vehicleId: string, period: Period, split: SplitScope) {
+  const { asyncDb } = appContext();
+  const data = await loadCarShareData(asyncDb, vehicleId, period, split);
+  if (scaleAgrees(c, vehicleId, data)) {
+    const result = computeBalances(data, parseRules(data.car?.carShareRules));
+    return { result, ownDriver: ownDriverIn(c, data), scale: data.scale };
+  }
+  const read = { period, split, viewerUserId: c.get('user').id };
+  const dev = await loadBalancesInSeparateReads(asyncDb, vehicleId, read, devReadSteps(vehicleId));
+  const result = computeBalances(dev.data, parseRules(dev.data.car?.carShareRules), {
+    statsDrivers: dev.statsDrivers,
+  });
+  return { result, ownDriver: dev.ownDriverId, scale: dev.data.scale };
+}
+
+async function enabledCar(vehicleId: string): Promise<CarShareSettings> {
+  const car = requireEnabled(await repos().vehicles.findById(vehicleId));
+  const { userId, carShareEnabled, carShareRules } = car;
+  return { userId, carShareEnabled, carShareRules };
+}
+
+function ownDriverIn(c: Context, data: CarShareData): string | null {
+  const userId = c.get('user').id;
+  return data.drivers.find((d) => d.userId === userId && !d.archived)?.id ?? null;
+}
+
+async function carShareRules(c: Context, vehicleId: string) {
+  return requireEnabled(await carShareRulesFor(appContext().asyncDb, vehicleId, c.get('user').id));
 }
 
 export const driverRoutes = new Hono();
@@ -89,6 +167,12 @@ const statsQuery = z
     path: ['from'],
   });
 
+function periodOf(query: z.infer<typeof statsQuery>): Period {
+  const to = query.to ? Date.parse(query.to) : Date.now();
+  const from = query.from ? Date.parse(query.from) : to - 30 * DAY;
+  return { from, to };
+}
+
 driverRoutes.get(
   '/stats',
   zValidator('param', vehicleIdParam),
@@ -97,23 +181,16 @@ driverRoutes.get(
   async (c) => {
     const { vehicleId } = c.req.valid('param');
     const query = c.req.valid('query');
-    const { asyncDb } = appContext();
-    const car = await repos().vehicles.findById(vehicleId);
-    if (!car?.carShareEnabled) throw new NotFoundError('Car sharing');
-    const to = query.to ? Date.parse(query.to) : Date.now();
-    const from = query.from ? Date.parse(query.from) : to - 30 * DAY;
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const scale = await repos().preferences.moneyScale(car.userId);
+    const data = await statsData(c, vehicleId, periodOf(query));
     return c.json({
       success: true,
-      data: await driverStats(asyncDb, vehicleId, {
-        period: { from, to },
+      data: driverStats(data, {
         withEstimates: query.estimates === 'true',
         viewerUserId: c.get('user').id,
         everyone: resolver.can('vehicle.driver_stats.read', vehicle).allow,
         includeCarCosts: resolver.can('vehicle.expense.read', vehicle).allow,
-        scale,
       }),
     });
   }
@@ -125,15 +202,13 @@ driverRoutes.get(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(vehicleId);
-    const { asyncDb } = appContext();
+    const car = await carShareRules(c, vehicleId);
     const everyone = requestResolver(c).can('vehicle.driver_stats.read', {
       kind: 'vehicle',
       vehicleId,
     }).allow;
-    const own = await ownDriverId(asyncDb, vehicleId, c.get('user').id);
-    const rules = await readRules(asyncDb, vehicleId);
-    return c.json({ success: true, data: rulesFor(rules, everyone, own) });
+    const rules = parseRules(car.carShareRules);
+    return c.json({ success: true, data: rulesFor(rules, everyone, car.ownDriverId) });
   }
 );
 
@@ -168,27 +243,23 @@ driverRoutes.get(
   async (c) => {
     const { vehicleId } = c.req.valid('param');
     const query = c.req.valid('query');
-    const { asyncDb } = appContext();
-    await requireCarShare(vehicleId);
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    if (!resolver.can('vehicle.expense.read', vehicle).allow) {
-      throw new ForbiddenError("You don't have permission to see this vehicle's costs");
-    }
-    const userId = c.get('user').id;
-    const access = await vehicleAccess(c, vehicleId);
-    const to = query.to ? Date.parse(query.to) : Date.now();
-    const from = query.from ? Date.parse(query.from) : to - 30 * DAY;
-    const result = await computeBalances(asyncDb, vehicleId, {
-      period: { from, to },
+    const access = await carShareGate(vehicleId, async (): Promise<VehicleAccess> => {
+      if (!resolver.can('vehicle.expense.read', vehicle).allow) {
+        throw new ForbiddenError("You don't have permission to see this vehicle's costs");
+      }
+      return vehicleAccess(c, vehicleId);
+    });
+    const { result, ownDriver, scale } = await balancesOf(c, vehicleId, periodOf(query), {
       hideFinancials: !seesFinancials(access),
     });
     return c.json({
       success: true,
       data: balancesView(result, {
         everyone: resolver.can('vehicle.driver_stats.read', vehicle).allow,
-        ownDriver: await ownDriverId(asyncDb, vehicleId, userId),
-        scale: await repos().preferences.moneyScale(access.ownerId),
+        ownDriver,
+        scale,
       }),
     });
   }
