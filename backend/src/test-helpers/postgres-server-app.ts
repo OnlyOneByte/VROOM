@@ -154,21 +154,30 @@ export async function openServerApp(): Promise<ServerApp> {
   ) {
     const holder = await side.reserve();
     const results: Promise<T>[] = [];
+    let failure: { error: unknown } | undefined;
+    const start = (run: () => Promise<T>) => {
+      const result = (async () => run())();
+      result.catch((error: unknown) => {
+        failure ??= { error };
+      });
+      return result;
+    };
     const lineUp = async () => {
       await holder.unsafe('BEGIN');
       await holder.unsafe(positionalPlaceholders(statement), [...params]);
       for (const run of runs) {
-        results.push(run());
+        results.push(start(run));
         if (staggerMs > 0) await sleep(staggerMs);
       }
-      await untilBlocked(blocked);
+      await untilBlocked(blocked, () => failure !== undefined);
+      if (failure) throw failure.error;
       await sleep(LINE_UP_MS);
     };
     try {
       await lineUp().finally(() => endHold(holder));
     } catch (error) {
       await Promise.allSettled(results);
-      throw error;
+      throw failure ? failure.error : error;
     }
     return Promise.all(results);
   }
