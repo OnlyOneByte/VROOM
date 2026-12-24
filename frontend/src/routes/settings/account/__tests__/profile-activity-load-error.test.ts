@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
-import { chunkLoadOrder } from '../../../../test-utils/chunk-load-order.ts';
 
 const { mocks, authApi } = vi.hoisted(() => ({
 	mocks: { fails: true, requested: 0 },
@@ -52,7 +51,7 @@ async function pressRetry() {
 	await fireEvent.click(retry);
 }
 
-describe('Profile Recent activity', chunkLoadOrder, () => {
+describe('Profile Recent activity', () => {
 	test('a Retry that fails again keeps the error card and focus on Retry', async () => {
 		render(ProfilePage);
 		expect(await screen.findByText("Couldn't load Recent activity")).toBeInTheDocument();

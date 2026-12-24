@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 import { DEFAULT_EXPLORE, type ExploreQuery } from '../query-state';
-import { chunkLoadOrder } from '../../../../../test-utils/chunk-load-order.ts';
 
 const mocks = vi.hoisted(() => ({ rankingRequested: vi.fn(), failures: { left: 0 } }));
 
@@ -56,7 +55,7 @@ afterEach(() => {
 	mocks.rankingRequested.mockClear();
 });
 
-describe('the ranking chart', chunkLoadOrder, () => {
+describe('the ranking chart', () => {
 	test('is fetched ahead on first use of the tab', async () => {
 		mocks.failures.left = 1;
 		render(ExploreTab, props(DEFAULT_EXPLORE));
