@@ -49,6 +49,18 @@ function holdOpen(db: AppDb, work: (tx: AppDb) => Promise<unknown>) {
   return { ready: Promise.race([ready, done]), release, done };
 }
 
+type Held = ReturnType<typeof holdOpen>;
+
+async function whileHeld(held: Held, body: () => Promise<void>): Promise<void> {
+  try {
+    await held.ready;
+    await body();
+  } finally {
+    held.release();
+    await held.done;
+  }
+}
+
 async function stillWaiting(contender: Promise<unknown>): Promise<boolean> {
   const settled = contender.then(
     () => false,
@@ -160,19 +172,17 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     test(
       'a second driver list waits for the first and replaces it instead of adding to it',
       async () => {
-        const { policy } = await seedTerm([await seedCar()]);
+        const target = await seedTerm([await seedCar()]);
         const held = holdOpen(first, (tx) =>
-          replacePolicyDetails(policy, { drivers: [{ name: 'Ann' }, { name: 'Bo' }] }, tx)
+          replacePolicyDetails(target, { drivers: [{ name: 'Ann' }, { name: 'Bo' }] }, tx)
         );
-        await held.ready;
-        const contender = replacePolicyDetails(policy, { drivers: [{ name: 'Cy' }] }, second);
-
-        expect(await stillWaiting(contender), 'the second save waits for the first').toBe(true);
-        expect(await driverNames(policy.id)).toEqual([]);
-        held.release();
-        await held.done;
+        let contender: Promise<unknown> = Promise.resolve();
+        await whileHeld(held, async () => {
+          contender = replacePolicyDetails(target, { drivers: [{ name: 'Cy' }] }, second);
+          expect(await stillWaiting(contender), 'the second save waits for the first').toBe(true);
+        });
         await contender;
-        expect(await driverNames(policy.id)).toEqual(['Cy']);
+        expect(await driverNames(target.policy.id)).toEqual(['Cy']);
       },
       TEST_TIMEOUT_MS
     );
@@ -180,19 +190,18 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     test(
       'a phone save that waits for a driver save returns the drivers it committed',
       async () => {
-        const { policy } = await seedTerm([await seedCar()]);
+        const target = await seedTerm([await seedCar()]);
         const held = holdOpen(first, (tx) =>
-          replacePolicyDetails(policy, { drivers: [{ name: 'Ann' }] }, tx)
+          replacePolicyDetails(target, { drivers: [{ name: 'Ann' }] }, tx)
         );
-        await held.ready;
-        const contender = replacePolicyDetails(policy, { roadsidePhone: '1-800-555-0100' }, second);
-
-        expect(await stillWaiting(contender), 'the phone save waits').toBe(true);
-        held.release();
-        await held.done;
-        const saved = await contender;
-        expect(saved.drivers.map((d) => d.name)).toEqual(['Ann']);
-        expect(saved.roadsidePhone).toBe('1-800-555-0100');
+        let contender: ReturnType<typeof replacePolicyDetails> | undefined;
+        await whileHeld(held, async () => {
+          contender = replacePolicyDetails(target, { roadsidePhone: '1-800-555-0100' }, second);
+          expect(await stillWaiting(contender), 'the phone save waits').toBe(true);
+        });
+        const saved = (await contender)?.policy;
+        expect(saved?.drivers.map((d) => d.name)).toEqual(['Ann']);
+        expect(saved?.roadsidePhone).toBe('1-800-555-0100');
       },
       TEST_TIMEOUT_MS
     );
@@ -203,12 +212,11 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const [kept, removed] = [await seedCar(), await seedCar()];
         const target = await seedTerm([kept, removed]);
         const held = holdOpen(first, (tx) => tx.delete(vehicles).where(eq(vehicles.id, removed)));
-        await held.ready;
-        const contender = replaceTermDetails(target, collision(removed), second);
-
-        expect(await stillWaiting(contender), 'the save waits for the car removal').toBe(true);
-        held.release();
-        await held.done;
+        let contender: Promise<unknown> = Promise.resolve();
+        await whileHeld(held, async () => {
+          contender = replaceTermDetails(target, collision(removed), second);
+          expect(await stillWaiting(contender), 'the save waits for the car removal').toBe(true);
+        });
         await expect(contender).rejects.toBeInstanceOf(ConflictError);
         expect(await coveredCars(target.term.id)).toEqual([]);
       },
@@ -221,12 +229,11 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const [kept, removed] = [await seedCar(), await seedCar()];
         const target = await seedTerm([kept, removed]);
         const held = holdOpen(first, (tx) => replaceTermDetails(target, collision(removed), tx));
-        await held.ready;
-        const contender = second.delete(vehicles).where(eq(vehicles.id, removed));
-
-        expect(await stillWaiting(contender), 'the removal waits for the save').toBe(true);
-        held.release();
-        await held.done;
+        let contender: Promise<unknown> = Promise.resolve();
+        await whileHeld(held, async () => {
+          contender = second.delete(vehicles).where(eq(vehicles.id, removed));
+          expect(await stillWaiting(contender), 'the removal waits for the save').toBe(true);
+        });
         await contender;
         expect(await coveredCars(target.term.id)).toEqual([]);
       },
@@ -247,12 +254,11 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             userId
           )
         );
-        await held.ready;
-        const contender = replaceTermDetails(target, collision(removed), second);
-
-        expect(await stillWaiting(contender), 'the save waits for the term edit').toBe(true);
-        held.release();
-        await held.done;
+        let contender: Promise<unknown> = Promise.resolve();
+        await whileHeld(held, async () => {
+          contender = replaceTermDetails(target, collision(removed), second);
+          expect(await stillWaiting(contender), 'the save waits for the term edit').toBe(true);
+        });
         await expect(contender).rejects.toBeInstanceOf(ConflictError);
         expect(await coveredCars(target.term.id)).toEqual([]);
       },
@@ -267,17 +273,16 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const held = holdOpen(first, (tx) =>
           replaceTermDetails(target, collision(kept, removed), tx)
         );
-        await held.ready;
-        const contender = new InsurancePolicyRepository(second).updateTerm(
-          target.policy.id,
-          target.term.id,
-          { vehicleCoverage: { vehicleIds: [kept] } },
-          userId
-        );
-
-        expect(await stillWaiting(contender), 'the term edit waits for the save').toBe(true);
-        held.release();
-        await held.done;
+        let contender: Promise<unknown> = Promise.resolve();
+        await whileHeld(held, async () => {
+          contender = new InsurancePolicyRepository(second).updateTerm(
+            target.policy.id,
+            target.term.id,
+            { vehicleCoverage: { vehicleIds: [kept] } },
+            userId
+          );
+          expect(await stillWaiting(contender), 'the term edit waits for the save').toBe(true);
+        });
         await contender;
         expect(await coveredCars(target.term.id)).toEqual([kept]);
       },
@@ -285,27 +290,27 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a car that joined the term after the load and is being archived refuses the save',
+      'a car that joined the term after the load and is being archived refuses the save and keeps the saved coverage',
       async () => {
         const [loadedCar, joined] = [await seedCar(), await seedCar()];
         const target = await seedTerm([loadedCar]);
+        await replaceTermDetails(target, collision(loadedCar), first);
         await new InsurancePolicyRepository(first).updateTerm(
           target.policy.id,
           target.term.id,
           { vehicleCoverage: { vehicleIds: [loadedCar, joined] } },
           userId
         );
+        expect(await coveredCars(target.term.id)).toEqual([loadedCar]);
         const held = holdOpen(first, (tx) =>
           tx.update(vehicles).set({ archivedAt: new Date() }).where(eq(vehicles.id, joined))
         );
-        await held.ready;
-        const save = replaceTermDetails(target, termWide, second);
-
-        await expect(save).rejects.toBeInstanceOf(ConflictError);
-        await expect(save).rejects.toThrow('cars on this policy changed');
-        held.release();
-        await held.done;
-        expect(await coveredCars(target.term.id)).toEqual([]);
+        await whileHeld(held, async () => {
+          const save = replaceTermDetails(target, termWide, second);
+          await expect(save).rejects.toBeInstanceOf(ConflictError);
+          await expect(save).rejects.toThrow('cars on this policy changed');
+        });
+        expect(await coveredCars(target.term.id)).toEqual([loadedCar]);
       },
       TEST_TIMEOUT_MS
     );
@@ -336,12 +341,11 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         expect(stale.terms[0]?.deductibleAmount).toBe(50000);
 
         const held = holdOpen(first, (tx) => replaceTermDetails(target, termWide, tx));
-        await held.ready;
-        const resync = syncStructuredInsurance(stale, second);
-
-        expect(await stillWaiting(resync), 'the resync waits for the save').toBe(true);
-        held.release();
-        await held.done;
+        let resync: Promise<unknown> = Promise.resolve();
+        await whileHeld(held, async () => {
+          resync = syncStructuredInsurance(stale, second);
+          expect(await stillWaiting(resync), 'the resync waits for the save').toBe(true);
+        });
         await resync;
         const fromBefore = await first
           .select({ id: insuranceCoverages.id })

@@ -179,7 +179,7 @@ export async function refuseTermSave(db: AppHandle, target: TermTarget): Promise
   });
   if (!row.found) throw new NotFoundError('Insurance term');
   if (!row.sameCars) throw new ConflictError(CARS_CHANGED);
-  if (row.archived) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
+  if (row.archived) throw new ConflictError(ARCHIVED_CAR_MESSAGE);
   if (!row.sameCurrency) throw new ConflictError(CURRENCY_CHANGED);
   throw carChangedHands();
 }

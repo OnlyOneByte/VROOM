@@ -1,4 +1,4 @@
-import { type Column, getTableColumns, type SQL, sql, type Table } from 'drizzle-orm';
+import { type Column, getTableColumns, getTableName, type SQL, sql, type Table } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { insertionOrder, rawAll, typed } from '../../db/dialect';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
@@ -106,22 +106,46 @@ function policyIdsIn(scope: PolicyScope): SQL {
   return sql`select ${insuranceTerms.policyId} from ${insuranceTerms} inner join ${insuranceTermVehicles} on ${insuranceTermVehicles.termId} = ${insuranceTerms.id} where ${insuranceTermVehicles.vehicleId} = ${scope.vehicleId}`;
 }
 
-export function policiesStatement(scope: PolicyScope): SQL {
+export type WrittenKind = 'pol' | 'term' | 'cov' | 'drv' | 'disc';
+export type Replaced = Partial<Record<WrittenKind, SQL>>;
+
+const WRITTEN_TABLES: Record<WrittenKind, Table> = {
+  pol: insurancePolicies,
+  term: insuranceTerms,
+  cov: insuranceCoverages,
+  drv: insurancePolicyDrivers,
+  disc: insuranceTermDiscounts,
+};
+
+const orderOf = (kind: Kind): SQL =>
+  kind === 'term'
+    ? insertionOrder(insuranceTerms, insuranceTerms.id)
+    : typedNull(insuranceTerms.id);
+
+export function writtenRows(kind: WrittenKind, written: string): SQL {
+  const table = sql.identifier(getTableName(WRITTEN_TABLES[kind]));
+  return sql`select ${selectList(kind, orderOf(kind))} from ${sql.identifier(written)} as ${table}`;
+}
+
+export function policiesStatement(scope: PolicyScope, replaced: Replaced = {}): SQL {
+  const kept = (kind: WrittenKind, where: SQL) => {
+    const gone = replaced[kind];
+    return gone ? sql`${where} and not (${gone})` : where;
+  };
   const policyIds = policyIdsIn(scope);
   const termIds = sql`select ${insuranceTerms.id} from ${insuranceTerms} where ${insuranceTerms.policyId} in (${policyIds})`;
   const owners =
     'userId' in scope
       ? sql`select cast(${scope.userId} as text)`
       : sql`select ${insurancePolicies.userId} from ${insurancePolicies} where ${insurancePolicies.id} in (${policyIds})`;
-  const none = typedNull(insuranceTerms.id);
-  const termOrder = insertionOrder(insuranceTerms, insuranceTerms.id);
+  const none = orderOf('pol');
   const parts = [
-    sql`select ${selectList('pol', none)} from ${insurancePolicies} where ${insurancePolicies.id} in (${policyIds})`,
-    sql`select ${selectList('term', termOrder)} from ${insuranceTerms} where ${insuranceTerms.policyId} in (${policyIds})`,
+    sql`select ${selectList('pol', none)} from ${insurancePolicies} where ${kept('pol', sql`${insurancePolicies.id} in (${policyIds})`)}`,
+    sql`select ${selectList('term', orderOf('term'))} from ${insuranceTerms} where ${kept('term', sql`${insuranceTerms.policyId} in (${policyIds})`)}`,
     sql`select ${selectList('tv', none)} from ${insuranceTermVehicles} where ${insuranceTermVehicles.termId} in (${termIds})`,
-    sql`select ${selectList('cov', none)} from ${insuranceCoverages} where ${insuranceCoverages.termId} in (${termIds})`,
-    sql`select ${selectList('drv', none)} from ${insurancePolicyDrivers} where ${insurancePolicyDrivers.policyId} in (${policyIds})`,
-    sql`select ${selectList('disc', none)} from ${insuranceTermDiscounts} where ${insuranceTermDiscounts.termId} in (${termIds})`,
+    sql`select ${selectList('cov', none)} from ${insuranceCoverages} where ${kept('cov', sql`${insuranceCoverages.termId} in (${termIds})`)}`,
+    sql`select ${selectList('drv', none)} from ${insurancePolicyDrivers} where ${kept('drv', sql`${insurancePolicyDrivers.policyId} in (${policyIds})`)}`,
+    sql`select ${selectList('disc', none)} from ${insuranceTermDiscounts} where ${kept('disc', sql`${insuranceTermDiscounts.termId} in (${termIds})`)}`,
     sql`select ${selectList('prem', none)} from ${expenses} inner join ${insuranceTerms} on ${insuranceTerms.id} = ${expenses.sourceId} inner join ${insurancePolicies} on ${insurancePolicies.id} = ${insuranceTerms.policyId} where ${expenses.sourceType} = 'insurance_term' and ${expenses.userId} = ${insurancePolicies.userId} and ${insuranceTerms.id} in (${termIds})`,
     sql`select ${selectList('cur', none)} from ${userPreferences} where ${userPreferences.userId} in (${owners})`,
   ];

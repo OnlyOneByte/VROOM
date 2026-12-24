@@ -12,7 +12,8 @@ import {
   insuranceTermDiscounts,
   insuranceTerms,
 } from '../../db/schema';
-import { parsedToMinor } from '../../utils/money';
+import { minorUnitScale, parsedToMinor } from '../../utils/money';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import {
   policyDetailLocks,
   policyStillWritable,
@@ -31,6 +32,9 @@ import {
   type InsurancePolicyDriver,
   type InsuranceTermDiscount,
   policiesStatement,
+  type Replaced,
+  type WrittenKind,
+  writtenRows,
 } from './read';
 
 const MONEY = [
@@ -84,27 +88,54 @@ const ordered = (name: string) => sql`(select count(*) from ${sql.identifier(nam
 const passed = sql`exists (select 1 from guard)`;
 const guarded = (check: SQL) => sql`guard as (select 1 as ok where ${check})`;
 
-function replaceStatement(table: SQL, owner: SQL, gone: string): SQL {
-  return sql`${sql.identifier(gone)} as (delete from ${table} where ${owner} and ${passed} returning 1)`;
+interface PgWrite {
+  parts: SQL[];
+  replaced: Replaced;
+  written: SQL[];
 }
 
-function insertAfter(gone: string, table: Table, rows: Record<string, unknown>[]): SQL[] {
-  if (rows.length === 0) return [];
+const pgWrite = (check: SQL): PgWrite => ({ parts: [guarded(check)], replaced: {}, written: [] });
+
+function replaceRows(
+  write: PgWrite,
+  kind: WrittenKind,
+  table: Table,
+  owner: SQL,
+  rows: Record<string, unknown>[]
+): void {
+  const gone = `gone_${kind}`;
+  write.parts.push(
+    sql`${sql.identifier(gone)} as (delete from ${table} where ${owner} and ${passed} returning 1)`
+  );
+  write.replaced[kind] = owner;
+  if (rows.length === 0) return;
   const columns = Object.values(getTableColumns(table)).map((c) => sql.identifier(c.name));
   const when = sql`where ${ordered(gone)} and ${passed}`;
   const selects = rows.map(
     (row) => sql`select ${sql.join(Object.values(insertSelectFields(table, row)), sql`, `)} ${when}`
   );
   const insert = sql`insert into ${table} (${sql.join(columns, sql`, `)}) ${sql.join(selects, sql` union all `)}`;
-  return [sql`${sql.identifier(`new_${gone}`)} as (${insert} returning 1)`];
+  write.parts.push(sql`${sql.identifier(`new_${kind}`)} as (${insert} returning *)`);
+  write.written.push(writtenRows(kind, `new_${kind}`));
+}
+
+function updateRow(write: PgWrite, kind: WrittenKind, table: Table, sets: SQL, row: SQL): void {
+  const name = `set_${kind}`;
+  write.parts.push(
+    sql`${sql.identifier(name)} as (update ${table} set ${sets} where ${row} and ${passed} returning *)`
+  );
+  write.replaced[kind] = row;
+  write.written.push(writtenRows(kind, name));
 }
 
 type Rows = Record<string, unknown>[];
 
 const policyRead = (policyId: string) => policiesStatement({ policyId });
 
-const readBack = (parts: SQL[], policyId: string) =>
-  sql`with ${sql.join(parts, sql`, `)} select * from (${policyRead(policyId)}) as saved where ${passed}`;
+function readBack({ parts, replaced, written }: PgWrite, policyId: string): SQL {
+  const rows = sql.join([policiesStatement({ policyId }, replaced), ...written], sql` union all `);
+  return sql`with ${sql.join(parts, sql`, `)} select * from (${rows}) as saved where ${passed}`;
+}
 
 function pgTermStatement(
   check: SQL,
@@ -113,21 +144,27 @@ function pgTermStatement(
   disc?: InsuranceTermDiscount[]
 ) {
   const termId = target.term.id;
-  const parts: SQL[] = [guarded(check)];
+  const write = pgWrite(check);
   if (cov) {
-    parts.push(
-      replaceStatement(sql`insurance_coverages`, sql`term_id = ${termId}`, 'gone_cov'),
-      ...insertAfter('gone_cov', insuranceCoverages, cov),
-      sql`legacy as (update insurance_terms set deductible_amount = null, coverage_limit = null where id = ${termId} and ${passed} returning 1)`
+    replaceRows(write, 'cov', insuranceCoverages, eq(insuranceCoverages.termId, termId), cov);
+    updateRow(
+      write,
+      'term',
+      insuranceTerms,
+      sql`deductible_amount = null, coverage_limit = null`,
+      eq(insuranceTerms.id, termId)
     );
   }
   if (disc) {
-    parts.push(
-      replaceStatement(sql`insurance_term_discounts`, sql`term_id = ${termId}`, 'gone_disc'),
-      ...insertAfter('gone_disc', insuranceTermDiscounts, disc)
+    replaceRows(
+      write,
+      'disc',
+      insuranceTermDiscounts,
+      eq(insuranceTermDiscounts.termId, termId),
+      disc
     );
   }
-  return readBack(parts, target.policy.id);
+  return readBack(write, target.policy.id);
 }
 
 async function passesInTransaction(db: AppHandle, check: SQL): Promise<boolean> {
@@ -160,19 +197,18 @@ function writeTermRows(
   });
 }
 
-function withSavedTerm(
-  rows: Rows,
-  termId: string,
-  cov?: InsuranceCoverage[],
-  disc?: InsuranceTermDiscount[]
-): FullPolicy {
-  const policy = assemblePolicies(rows).policies[0] as FullPolicy;
-  const saved = (term: FullTerm): FullTerm => ({
-    ...term,
-    ...(cov ? { coverages: cov, deductibleAmount: null, coverageLimit: null } : {}),
-    ...(disc ? { discounts: disc } : {}),
-  });
-  return { ...policy, terms: policy.terms.map((t) => (t.id === termId ? saved(t) : t)) };
+export interface SavedPolicy {
+  policy: FullPolicy;
+  scale: number;
+}
+
+function savedPolicy(rows: Rows): SavedPolicy {
+  const { policies, currencies } = assemblePolicies(rows);
+  const policy = policies[0] as FullPolicy;
+  return {
+    policy,
+    scale: minorUnitScale(currencies.get(policy.userId) ?? DEFAULT_CURRENCY),
+  };
 }
 
 export async function replaceTermDetails(
@@ -197,7 +233,7 @@ export async function replaceTermDetails(
   } else {
     rows = await writeTermRows(db, target, check, cov, disc);
   }
-  return withSavedTerm(rows, term.id, cov, disc);
+  return savedPolicy(rows).policy;
 }
 
 const CONTACTS = ['claimsPhone', 'roadsidePhone', 'portalUrl'] as const;
@@ -239,22 +275,25 @@ interface PolicyChanges {
 
 function pgPolicyStatement(policy: FullPolicy, { contacts, drivers, now }: PolicyChanges) {
   const policyId = policy.id;
-  const parts: SQL[] = [guarded(policyStillWritable(policy))];
+  const write = pgWrite(policyStillWritable(policy));
   const sets = Object.entries(contacts).map(
     ([f, v]) => sql`${sql.identifier(CONTACT_COLUMNS[f as keyof typeof CONTACT_COLUMNS])} = ${v}`
   );
   if (sets.length > 0) {
-    parts.push(
-      sql`pol as (update insurance_policies set ${sql.join(sets, sql`, `)}, updated_at = ${seconds(now)} where id = ${policyId} and ${passed} returning 1)`
+    const touched = sql`updated_at = ${seconds(now)}`;
+    updateRow(
+      write,
+      'pol',
+      insurancePolicies,
+      sql.join([...sets, touched], sql`, `),
+      eq(insurancePolicies.id, policyId)
     );
   }
   if (drivers) {
-    parts.push(
-      replaceStatement(sql`insurance_policy_drivers`, sql`policy_id = ${policyId}`, 'gone_drv'),
-      ...insertAfter('gone_drv', insurancePolicyDrivers, drivers)
-    );
+    const owner = eq(insurancePolicyDrivers.policyId, policyId);
+    replaceRows(write, 'drv', insurancePolicyDrivers, owner, drivers);
   }
-  return readBack(parts, policyId);
+  return readBack(write, policyId);
 }
 
 function writePolicyRows(
@@ -280,28 +319,19 @@ function writePolicyRows(
   });
 }
 
-function withSavedDetails(rows: Rows, { contacts, drivers, now }: PolicyChanges): FullPolicy {
-  const policy = assemblePolicies(rows).policies[0] as FullPolicy;
-  return {
-    ...policy,
-    ...contacts,
-    ...(Object.keys(contacts).length > 0 ? { updatedAt: now } : {}),
-    ...(drivers ? { drivers } : {}),
-  };
-}
-
 export async function replacePolicyDetails(
-  policy: FullPolicy,
+  loaded: SavedPolicy,
   input: PolicyDetailsInput,
   db: AppHandle = appContext().asyncDb
-): Promise<FullPolicy> {
+): Promise<SavedPolicy> {
+  const { policy } = loaded;
   const now = wholeSeconds();
   const changes: PolicyChanges = {
     contacts: contactChanges(input),
     drivers: driverRows(policy, input, now),
     now,
   };
-  if (Object.keys(changes.contacts).length === 0 && !changes.drivers) return policy;
+  if (Object.keys(changes.contacts).length === 0 && !changes.drivers) return loaded;
   let rows: Rows;
   if (dbCapabilities().oneStatement) {
     rows = await writeUnderLocks<Rows[number]>(
@@ -313,5 +343,5 @@ export async function replacePolicyDetails(
   } else {
     rows = await writePolicyRows(db, policy, changes);
   }
-  return withSavedDetails(rows, changes);
+  return savedPolicy(rows);
 }

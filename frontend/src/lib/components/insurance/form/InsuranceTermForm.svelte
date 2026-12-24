@@ -7,6 +7,7 @@
 	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import FormActionBar from '#lib/components/common/form-action-bar.svelte';
+	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import DemoSaveNote, { DEMO_SAVE_NOTE_ID } from '#lib/components/common/demo-save-note.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
@@ -106,6 +107,7 @@
 	);
 	let premiumFromMonthlyCost = $derived(!keptSavedPremium && (enteredAmount(totalCost) ?? 0) <= 0);
 	let showSplitEditor = $derived(premiumTotal > 0 && selectedVehicleIds.length >= 2);
+	let confirmCoverageLoss = $state(false);
 
 	interface FormErrors {
 		startDate?: string;
@@ -292,7 +294,28 @@
 	async function handleSubmit(event?: Event) {
 		event?.preventDefault();
 		if (demo || !validate()) return;
+		if (isEditMode && carsDroppedWithCoverage().length > 0) {
+			confirmCoverageLoss = true;
+			return;
+		}
+		await saveTerm();
+	}
 
+	function carsDroppedWithCoverage(): string[] {
+		const dropped = (savedTerm?.coverages ?? []).flatMap(c =>
+			c.vehicleId && !selectedVehicleIds.includes(c.vehicleId) ? [c.vehicleId] : []
+		);
+		return [...new Set(dropped)];
+	}
+
+	function coverageLossDescription(): string {
+		const cars = carsDroppedWithCoverage()
+			.map(id => getVehicleDisplayName(vehicles.find(v => v.id === id)))
+			.join(', ');
+		return `Saving deletes the coverage saved on this term for ${cars}. Adding the vehicle back later won't bring it back.`;
+	}
+
+	async function saveTerm() {
 		isSubmitting = true;
 		try {
 			const vehicleCoverage = { vehicleIds: selectedVehicleIds };
@@ -678,3 +701,11 @@
 		</div>
 	{/if}
 </FormLayout>
+
+<ConfirmDialog
+	bind:open={confirmCoverageLoss}
+	title="Delete saved coverage?"
+	description={coverageLossDescription()}
+	confirmLabel="Delete and save"
+	onConfirm={saveTerm}
+/>

@@ -45,9 +45,9 @@ routes.put(
   authorize(fromOwnPolicy),
   async (c) => {
     const { id } = c.req.valid('param');
-    const { policy, scale } = await loadedPolicyAtCheck(c, id);
-    const saved = await replacePolicyDetails(policy, c.req.valid('json'));
-    return c.json({ success: true, data: ownerPolicyToApi(saved, scale) });
+    const loaded = await loadedPolicyAtCheck(c, id);
+    const { policy, scale } = await replacePolicyDetails(loaded, c.req.valid('json'));
+    return c.json({ success: true, data: ownerPolicyToApi(policy, scale) });
   }
 );
 
