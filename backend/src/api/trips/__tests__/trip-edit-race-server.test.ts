@@ -90,8 +90,19 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     const UNMOVED_POINTS = { startLngE6: 13_400_000, endLatE6: 52_400_000, endLngE6: 13_300_000 };
 
+    const isPointEdit = (field: string) => field === 'startLatitude';
+
     const editOf = (field: string, value: string | number) =>
-      field === 'startLatitude' ? { ...UNMOVED_POINTS, startLatE6: value } : { [field]: value };
+      isPointEdit(field) ? { ...UNMOVED_POINTS, startLatE6: value } : { [field]: value };
+
+    async function locateAMinuteAgo(id: string) {
+      const located = await owner('PUT', `/api/v1/trips/${id}`, {
+        ...UNMOVED_POINTS,
+        startLatE6: 51_000_000,
+      });
+      expect(located.status).toBe(200);
+      await server.query('update trips set updated_at = updated_at - 60 where id = ?', [id]);
+    }
 
     for (const { field, column, values } of stale) {
       test(
@@ -99,7 +110,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         async () => {
           const base = 5000 + day * 1000;
           const id = await trip(base, base + 100, undefined, await newCar(`Stale ${field}`));
-          await server.query('update trips set updated_at = updated_at - 60 where id = ?', [id]);
+          if (isPointEdit(field)) await locateAMinuteAgo(id);
           const statuses = await server.raceOn(
             'trips',
             id,

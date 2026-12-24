@@ -53,16 +53,19 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const second = await server.signIn('admin-d', 'admin');
         const meet = server.meetingPoint(2);
         const unspied = roleManagers.keepingARoleManager;
-        const meetingInside = spyOn(roleManagers, 'keepingARoleManager').mockImplementation(
-          (db, change, refusal) =>
-            unspied(
+        let holders = 0;
+        const meetingAtTheGuard = spyOn(roleManagers, 'keepingARoleManager').mockImplementation(
+          async (db, change, refusal) => {
+            await meet();
+            return unspied(
               db,
               async (tx) => {
-                await meet();
+                if (holders++ === 0) await server.untilBlocked(1);
                 return change(tx);
               },
               refusal
-            )
+            );
+          }
         );
         try {
           const responses = await Promise.all([
@@ -71,7 +74,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           ]);
           expect(responses.map((r) => r.status).sort()).toEqual([200, 403]);
         } finally {
-          meetingInside.mockRestore();
+          meetingAtTheGuard.mockRestore();
         }
         const enabled = await server.query(
           "select 1 from users where id in ('admin-c', 'admin-d') and disabled_at is null"
