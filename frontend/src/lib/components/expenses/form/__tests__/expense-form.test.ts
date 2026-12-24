@@ -992,6 +992,7 @@ describe('ExpenseForm edit mode', () => {
 		expect(refusals[0]?.description).toBe('Mileage must be less than 30,500 (from later entry).');
 		expect(notificationMessages()).not.toContainEqual(expect.stringMatching(/^Saved /));
 		expect(field('amount').value).toBe('120.00');
+		expect(field('amount')).toBeEnabled();
 		expect(goto).not.toHaveBeenCalled();
 	});
 
@@ -1010,6 +1011,9 @@ describe('ExpenseForm edit mode', () => {
 		expect(await screen.findByRole('button', { name: 'Saving...' })).toBeDisabled();
 		await vi.waitFor(() => expect(updateExpense).toHaveBeenCalledTimes(1));
 		expect(goto).not.toHaveBeenCalled();
+		expect(field('amount')).toBeDisabled();
+		expect(field('mileage')).toBeDisabled();
+		expect(field('amount').value).toBe('120.00');
 
 		cleanup();
 		answer({ ...EXISTING, amount: 120, updatedAt: '2026-05-11T12:00:00.000Z' });

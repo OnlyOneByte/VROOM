@@ -322,7 +322,7 @@ export async function saveEdit(
 	const { reply, stop } = startRequest(
 		id,
 		{ payload: withoutClearedLocation(payload, openedAt), clearedFields },
-		versions.get(id)
+		before.updatedAt
 	);
 	let saved: Expense | undefined;
 	try {

@@ -279,7 +279,7 @@
 		</p>
 	{/if}
 	<fieldset
-		disabled={!mayEdit}
+		disabled={!mayEdit || (form.isEditMode && form.isSubmitting)}
 		aria-describedby={mayEdit ? undefined : 'read-only-note'}
 		class="min-w-0 {quickAdd ? 'space-y-4 sm:space-y-6' : 'space-y-5'} {mayEdit
 			? ''

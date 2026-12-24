@@ -724,6 +724,31 @@ describe('submitExpense — editing online', () => {
 		}
 	);
 
+	test('a form reopened before an earlier save lands sends the version its own values came from', async () => {
+		const put = holdPut();
+		const first = onlineEdit();
+		const close = openExpenseForm(first);
+		const submitting = submitExpense(first);
+		await putSent();
+		close();
+
+		const second = onlineEdit();
+		second.formData.amount = '99.00';
+		second.formData.description = 'Brake pads';
+		openExpenseForm(second);
+		put.answer({ ...first.originalExpense, ...LANDED });
+		await submitting;
+
+		expenseApiMock.updateExpense.mockResolvedValueOnce({ ...makeExpense('e1'), ...LANDED });
+		await submitExpense(second);
+
+		expect(expenseApiMock.updateExpense).toHaveBeenLastCalledWith(
+			'e1',
+			expect.objectContaining({ amount: 99, description: 'Brake pads' }),
+			expect.objectContaining({ expectedUpdatedAt: '2025-03-10T12:00:00.000Z' })
+		);
+	});
+
 	test('a form opened again on the same expense still returns to the list after its own save', async () => {
 		expenseApiMock.updateExpense.mockResolvedValueOnce({ ...makeExpense('e1'), ...LANDED });
 		const state = onlineEdit();

@@ -73,6 +73,7 @@ test.describe('Saving an expense edit waits for the server', () => {
 					await editAmount(page, theme);
 					await expect(page.getByRole('button', { name: 'Saving...' })).toBeDisabled();
 					await expect(page).toHaveURL(ON_FORM);
+					await expect(page.getByLabel('Amount *')).toBeDisabled();
 					await capture(page, testInfo, `saving-${width}-${theme}`);
 
 					put.release();
@@ -119,7 +120,13 @@ test.describe('Saving an expense edit waits for the server', () => {
 
 					await editAmount(page, theme);
 					await expect(page.getByRole('button', { name: 'Saving...' })).toBeDisabled();
-					await page.getByRole('link', { name: 'Add expense' }).click();
+					await page.getByRole('link', { name: 'VROOM home' }).click();
+					await expect(page).toHaveURL(/\/dashboard/);
+					await page
+						.getByRole('link', { name: 'Add expense' })
+						.filter({ visible: true })
+						.first()
+						.click();
 					await expect(page).toHaveURL(/\/expenses\/new/);
 					const amount = page.getByLabel('Amount *');
 					await amount.fill('42.00');
