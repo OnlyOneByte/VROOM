@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
 	amountPlaceholder,
 	amountStep,
@@ -231,9 +231,18 @@ describe('formatDate', () => {
 	});
 });
 
-describe('formatRelativeTime — branches driven relative to now, host-independent', () => {
-	const DAY = 1000 * 60 * 60 * 24;
-	const daysAgo = (n: number) => new Date(Date.now() - n * DAY);
+describe('formatRelativeTime — local calendar days, host-independent', () => {
+	const NOW = new Date(2024, 5, 15, 12, 0, 0);
+	const daysAgo = (n: number) => new Date(2024, 5, 15 - n, 12, 0, 0);
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.setSystemTime(NOW);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
 
 	test('null → "Never"', () => {
 		expect(formatRelativeTime(null)).toBe('Never');
@@ -257,11 +266,48 @@ describe('formatRelativeTime — branches driven relative to now, host-independe
 	});
 
 	test('a future date clamps to "Today" (the Math.max(0, …) guard, not a negative bucket)', () => {
-		expect(formatRelativeTime(new Date(Date.now() + 5 * DAY))).toBe('Today');
+		expect(formatRelativeTime(new Date(2024, 5, 20, 12, 0, 0))).toBe('Today');
 	});
 
 	test('accepts an ISO string as well as a Date', () => {
 		expect(formatRelativeTime(daysAgo(1).toISOString())).toBe('Yesterday');
+	});
+
+	test('last night is "Yesterday" even when fewer than 24 hours have passed', () => {
+		vi.setSystemTime(new Date(2024, 5, 15, 8, 0, 0));
+		expect(formatRelativeTime(new Date(2024, 5, 14, 23, 30, 0))).toBe('Yesterday');
+		vi.setSystemTime(new Date(2024, 5, 15, 0, 5, 0));
+		expect(formatRelativeTime(new Date(2024, 5, 14, 23, 55, 0))).toBe('Yesterday');
+	});
+
+	test('earlier the same day is "Today" even near a full day ago', () => {
+		vi.setSystemTime(new Date(2024, 5, 15, 23, 59, 0));
+		expect(formatRelativeTime(new Date(2024, 5, 15, 0, 1, 0))).toBe('Today');
+	});
+
+	test('two calendar days back is "2 days ago" even when fewer than 48 hours have passed', () => {
+		vi.setSystemTime(new Date(2024, 5, 15, 1, 0, 0));
+		expect(formatRelativeTime(new Date(2024, 5, 13, 23, 0, 0))).toBe('2 days ago');
+	});
+
+	test('the week bucket starts on the seventh calendar day back', () => {
+		vi.setSystemTime(new Date(2024, 5, 15, 1, 0, 0));
+		expect(formatRelativeTime(new Date(2024, 5, 8, 23, 0, 0))).toBe('1 week ago');
+		expect(formatRelativeTime(new Date(2024, 5, 9, 0, 0, 0))).toBe('6 days ago');
+	});
+
+	test('a date-only string reads as that local calendar day', () => {
+		expect(formatRelativeTime('2024-06-15')).toBe('Today');
+		expect(formatRelativeTime('2024-06-14')).toBe('Yesterday');
+	});
+
+	test.each([
+		['US', 2, 5],
+		['EU', 2, 28],
+		['NZ', 8, 26]
+	])('a week spanning the %s spring-forward night is still "1 week ago"', (_zone, month, day) => {
+		vi.setSystemTime(new Date(2024, month, day + 7, 0, 30, 0));
+		expect(formatRelativeTime(new Date(2024, month, day, 0, 30, 0))).toBe('1 week ago');
 	});
 });
 

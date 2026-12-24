@@ -5,6 +5,7 @@ import {
 	combinePeriodSpend,
 	highestMonth,
 	percentChange,
+	periodSpendIn,
 	RUNNING_CATEGORIES
 } from '../dashboard-data';
 
@@ -60,6 +61,44 @@ describe('dashboard data', () => {
 			['v1', 100],
 			['v2', 40]
 		]);
+	});
+
+	test('shared cars kept in another currency stay out of the total, buckets and period before, but keep their row', () => {
+		const fuel = (vehicleId: string, amount: number) =>
+			summary({
+				totalAmount: amount,
+				categoryBreakdown: [{ category: 'fuel', amount, count: 1 }],
+				costBuckets: {
+					ownershipTotal: 0,
+					runningTotal: amount,
+					previous: { ownershipTotal: 0, runningTotal: amount },
+					byVehicle: [{ vehicleId, ownershipTotal: 0, runningTotal: amount, previous: null }]
+				}
+			});
+		const spend = periodSpendIn(
+			{
+				summaries: [fuel('own', 100)],
+				shared: [
+					{ currency: 'JPY', summary: fuel('kei', 5000) },
+					{ currency: 'JPY', summary: fuel('truck', 2000) },
+					{ currency: 'USD', summary: fuel('van', 7) },
+					{ currency: undefined, summary: fuel('old', 3) }
+				]
+			},
+			'USD'
+		);
+
+		expect(spend.total).toBe(110);
+		expect(spend.previousTotal).toBe(110);
+		expect(spend.buckets).toEqual({ ownership: 0, energy: 110, upkeep: 0 });
+		expect(spend.keptApart).toEqual([{ currency: 'JPY', amount: 7000 }]);
+		expect(Object.fromEntries(spend.byVehicle)).toEqual({
+			own: 100,
+			van: 7,
+			old: 3,
+			kei: 5000,
+			truck: 2000
+		});
 	});
 
 	test('all time has no previous period, so there is no change to show', () => {
@@ -380,5 +419,28 @@ describe('dashboard data', () => {
 			])
 		).toEqual({ date: aug, amount: 812 });
 		expect(highestMonth([{ date: aug, amount: 0 }])).toBeNull();
+	});
+
+	test('a policy stays current through its whole last covered day, like on the Insurance tab', () => {
+		const afternoon = new Date(2026, 5, 1, 15).getTime();
+		const ending = (id: string, endDate: string) => ({
+			id,
+			company: id,
+			isActive: true,
+			terms: [{ endDate }]
+		});
+		const policies = [
+			ending('Ends today', new Date(2026, 5, 1, 12).toISOString()),
+			ending('Date only', '2026-06-01'),
+			ending('Ended yesterday', new Date(2026, 4, 31, 12).toISOString())
+		] as unknown as InsurancePolicy[];
+
+		const items = attentionItems([], policies, () => undefined, String, afternoon);
+
+		expect(Object.fromEntries(items.map(item => [item.id, item.status]))).toEqual({
+			'policy-Ended yesterday': 'overdue',
+			'policy-Date only': 'soon',
+			'policy-Ends today': 'soon'
+		});
 	});
 });

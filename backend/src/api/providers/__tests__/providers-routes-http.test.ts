@@ -280,6 +280,94 @@ describe('DELETE /api/v1/providers/:id', () => {
   });
 });
 
+describe('POST /api/v1/providers/:id/backfill — queues the photos the provider is missing', () => {
+  async function setStorage(providerCategories: Record<string, unknown>) {
+    await ctx.sql.run(
+      'INSERT INTO user_preferences (user_id, storage_config) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET storage_config = excluded.storage_config',
+      [ctx.user.id, JSON.stringify({ defaults: {}, providerCategories })]
+    );
+  }
+
+  async function seedPhotos(rows: [string, string, string][]): Promise<void> {
+    for (const [id, userId, entityType] of rows) {
+      await ctx.sql.run(
+        `INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size)
+         VALUES (?, ?, ?, 'e', 'f.jpg', 'image/jpeg', 1)`,
+        [id, userId, entityType]
+      );
+    }
+  }
+
+  async function backfill(providerId: string): Promise<{ created: number }> {
+    const res = await ctx.authed('POST', `/api/v1/providers/${providerId}/backfill`);
+    expect(res.status).toBe(200);
+    return (await json<DataEnvelope<{ created: number }>>(res)).data;
+  }
+
+  async function refsOf(providerId: string) {
+    return ctx.sql.all<{ photo_id: string; status: string; storage_ref: string }>(
+      'SELECT photo_id, status, storage_ref FROM photo_refs WHERE provider_id = ? ORDER BY photo_id',
+      [providerId]
+    );
+  }
+
+  async function setCategories(providerId: string, categories: Record<string, boolean>) {
+    await setStorage({
+      [providerId]: Object.fromEntries(
+        Object.entries(categories).map(([category, enabled]) => [category, { enabled }])
+      ),
+    });
+  }
+
+  test('a provider with no categories set up creates nothing', async () => {
+    const created = await createProvider();
+    await setStorage({});
+    await seedPhotos([['bf-1', ctx.user.id, 'vehicle']]);
+    expect(await backfill(created.id)).toEqual({ created: 0 });
+    expect(await refsOf(created.id)).toEqual([]);
+  });
+
+  test('queues each own photo of an enabled category that has no ref on this provider', async () => {
+    const target = await createProvider({ displayName: 'Target' });
+    const other = await createProvider({ displayName: 'Other' });
+    await ctx.sql.run(
+      `INSERT INTO users (id, email, display_name) VALUES ('u-bf-other', 'bf@test.invalid', 'Other')`
+    );
+    await seedPhotos([
+      ['bf-1', ctx.user.id, 'vehicle'],
+      ['bf-2', ctx.user.id, 'vehicle'],
+      ['bf-3', ctx.user.id, 'vehicle'],
+      ['bf-4', ctx.user.id, 'expense'],
+      ['bf-5', ctx.user.id, 'insurance_claim'],
+      ['bf-6', 'u-bf-other', 'vehicle'],
+    ]);
+    await ctx.sql.run(
+      `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+       VALUES ('ref-bf-2', 'bf-2', ?, 'stored-2', 'active'), ('ref-bf-3', 'bf-3', ?, 'stored-3', 'active')`,
+      [target.id, other.id]
+    );
+    await setCategories(target.id, {
+      vehicle_photos: true,
+      expense_receipts: false,
+      insurance_docs: true,
+    });
+
+    expect(await backfill(target.id)).toEqual({ created: 3 });
+    expect(await refsOf(target.id)).toEqual([
+      { photo_id: 'bf-1', status: 'pending', storage_ref: '' },
+      { photo_id: 'bf-2', status: 'active', storage_ref: 'stored-2' },
+      { photo_id: 'bf-3', status: 'pending', storage_ref: '' },
+      { photo_id: 'bf-5', status: 'pending', storage_ref: '' },
+    ]);
+    expect(await refsOf(other.id)).toEqual([
+      { photo_id: 'bf-3', status: 'active', storage_ref: 'stored-3' },
+    ]);
+
+    expect(await backfill(target.id)).toEqual({ created: 0 });
+    expect(await refsOf(target.id)).toHaveLength(4);
+  });
+});
+
 describe('GET /api/v1/providers/:id/sync-status — owned read + tenant isolation', () => {
   const SYNC_CATEGORIES = [
     'vehicle_photos',

@@ -4,6 +4,7 @@ import {
 	VEHICLE_CAMRY,
 	addSessionCookie,
 	fulfillData,
+	BACKEND_ERROR_CODES,
 	fulfillError,
 	mockApi
 } from './support/mock-api';
@@ -57,7 +58,7 @@ test('on a short phone the conflict choices stay on screen and easy to tap', asy
 	);
 	await page.route(
 		url => url.pathname === '/api/v1/expenses/server-1',
-		route => fulfillError(route, 500, 'Server Error')
+		route => fulfillError(route, 500, BACKEND_ERROR_CODES.internal, 'Server Error')
 	);
 
 	await page.goto('/dashboard');

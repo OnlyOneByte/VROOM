@@ -1,12 +1,12 @@
 import { createInsertSchema } from 'drizzle-zod';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
-import { type AppContext, repos } from '../../app-context';
+import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { vehicleFinancing } from '../../db/schema';
 import { ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
-import { authorize, type ResourceOf, vehicleParam } from '../../permissions/authorize';
+import { authorize, deferrable, type ResourceOf, vehicleParam } from '../../permissions/authorize';
 import { carAtCheck, requestResolver } from '../../permissions/grants';
 import { schemaMessage } from '../../utils/coded-messages';
 import {
@@ -26,7 +26,12 @@ import {
 } from '../../utils/validation';
 import { currencyAtCheck } from '../settings/money-scale';
 import { deactivateFinancing } from './hooks';
-import { INTEREST_METHODS, withComputedBalance } from './repository';
+import {
+  amortizedSchedule,
+  type FinancingWithPayments,
+  INTEREST_METHODS,
+  withComputedBalance,
+} from './repository';
 
 const routes = new Hono();
 
@@ -125,6 +130,25 @@ const fromFinancing: ResourceOf = async (c) => {
   return { kind: 'vehicle', vehicleId: financing.vehicleId };
 };
 
+const withPaymentsLoads = new WeakMap<Context, Promise<FinancingWithPayments | null>>();
+
+function financingWithPayments(c: Context): Promise<FinancingWithPayments | null> {
+  const loading =
+    withPaymentsLoads.get(c) ??
+    repos().financing.findWithPayments(c.req.param('financingId') ?? '');
+  withPaymentsLoads.set(c, loading);
+  return loading;
+}
+
+const fromFinancingWithPayments: ResourceOf = deferrable(
+  async (c) => {
+    const found = await financingWithPayments(c);
+    if (!found) throw new NotFoundError('Financing');
+    return { kind: 'vehicle', vehicleId: found.financing.vehicleId };
+  },
+  () => 'mine'
+);
+
 async function financingOwner(financingId: string): Promise<string> {
   const financing = await repos().financing.findById(financingId);
   if (!financing) throw new NotFoundError('Financing');
@@ -153,14 +177,6 @@ function replacementFields(financingData: z.infer<typeof vehicleFinancingBodySch
   };
 }
 
-async function enrichWithBalance(
-  financing: NonNullable<Awaited<ReturnType<AppContext['repos']['financing']['findByVehicleId']>>>,
-  timeZone?: string
-) {
-  const computedBalance = await repos().financing.computeBalance(financing.id, timeZone);
-  return withComputedBalance(financing, computedBalance);
-}
-
 async function financingRowToApi<T extends { vehicleId: string }>(row: T): Promise<T> {
   const vehicle = await repos().vehicles.findById(row.vehicleId);
   if (!vehicle) throw new NotFoundError('Financing');
@@ -176,8 +192,8 @@ routes.get(
     const { vehicleId } = c.req.valid('param');
     const { timeZone } = c.req.valid('query');
 
-    const financingData = await repos().financing.findByVehicleId(vehicleId);
-    if (!financingData) {
+    const found = await repos().financing.findByVehicleIdWithBalance(vehicleId, timeZone);
+    if (!found) {
       return c.json({
         success: true,
         data: null,
@@ -185,8 +201,9 @@ routes.get(
       });
     }
 
-    const enriched = await enrichWithBalance(financingData, timeZone);
-    return c.json({ success: true, data: await financingRowToApi(enriched) });
+    const scale = minorUnitScale(found.ownerCurrency);
+    const enriched = withComputedBalance(found.financing, found.balance);
+    return c.json({ success: true, data: financingWithBalanceToApi(enriched, scale) });
   }
 );
 
@@ -280,18 +297,17 @@ routes.get(
   '/:financingId/payments',
   zValidator('param', financingParamsSchema),
   zValidator('query', timeZoneQuerySchema),
-  authorize(fromFinancing),
+  authorize(fromFinancingWithPayments),
   async (c) => {
-    const { financingId } = c.req.valid('param');
     const { timeZone } = c.req.valid('query');
-    const financing = await repos().financing.findById(financingId);
-    const vehicle = financing ? await repos().vehicles.findById(financing.vehicleId) : null;
-    if (!financing || !vehicle) throw new NotFoundError('Financing');
-    const car = { kind: 'vehicle' as const, vehicleId: vehicle.id };
+    const found = await financingWithPayments(c);
+    if (!found) throw new NotFoundError('Financing');
+    const { vehicleId } = found.financing;
+    const car = { kind: 'vehicle' as const, vehicleId };
     if (!requestResolver(c).can('vehicle.expense.read', car).allow) throw new ForbiddenError();
 
-    const scale = await repos().preferences.moneyScale(vehicle.userId);
-    const schedule = await repos().financing.computeSchedule(financingId, timeZone);
+    const scale = minorUnitScale(found.ownerCurrency);
+    const schedule = amortizedSchedule(found.financing, found.payments, timeZone);
     return c.json({
       success: true,
       data: schedule.map((entry) => ({

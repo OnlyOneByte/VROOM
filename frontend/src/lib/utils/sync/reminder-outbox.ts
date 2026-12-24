@@ -11,7 +11,7 @@ import { resolve } from '$app/paths';
 import { queuedFor } from './queued-for';
 import { defineOutbox, type Settled } from './outbox';
 
-import { syncManager } from './sync-manager';
+import { requestAutoSync } from './auto-sync-request';
 
 export type ReminderChanges = Partial<ReminderPayload> & { isActive?: boolean };
 
@@ -146,7 +146,7 @@ export async function queueReminder(
 	}
 	if (deleting) return DELETE_QUEUED;
 	appStore.addNotification({ type: 'info', message: QUEUED_MESSAGE[change.kind] });
-	syncManager.requestAutoSync();
+	requestAutoSync();
 	return true;
 }
 

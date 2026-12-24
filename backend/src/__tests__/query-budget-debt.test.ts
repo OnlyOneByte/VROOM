@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
+import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import { countRatchet, ratchet } from '../test-helpers/debt-ratchet';
-import { SWEPT_KEYS } from '../test-helpers/route-sweep';
+import { BUDGETED_KEYS, TRACED_PUBLIC_KEYS } from '../test-helpers/route-sweep';
 
 type Budget = { sqlite: number; postgres: number; detached: number };
 type Routes = Record<string, Budget>;
@@ -28,8 +29,8 @@ const overLimit = (budgeted: Routes) =>
 const fixture = (postgres: number): Budget => ({ sqlite: postgres, postgres, detached: 0 });
 
 ratchet({
-  name: 'every signed-in route has a round-trip budget',
-  scan: () => unbudgeted(SWEPT_KEYS, routes),
+  name: 'every signed-in route and traced public route has a round-trip budget',
+  scan: () => unbudgeted(BUDGETED_KEYS, routes),
   tolerated: debt.unbudgeted,
   guidance:
     'These routes have no entry in backend/query-budgets.json. Measure them and add a budget ' +
@@ -52,6 +53,14 @@ countRatchet({
   probe: () => {
     expect([...overLimit({ 'GET /a': fixture(3), 'PUT /b': fixture(4) })]).toEqual([['PUT /b', 4]]);
   },
+});
+
+test('every traced public route is a public route in ROUTE_PERMISSIONS', () => {
+  const notPublic = TRACED_PUBLIC_KEYS.filter((key) => {
+    const rule = ROUTE_PERMISSIONS[key];
+    return !rule || !isPublicRule(rule);
+  });
+  expect(notPublic).toEqual([]);
 });
 
 test('every route over the limit names the issue that plans its fix', () => {

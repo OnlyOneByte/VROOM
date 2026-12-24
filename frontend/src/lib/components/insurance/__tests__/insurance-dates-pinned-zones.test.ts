@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { dateOnlyToISO, formatDate, toDateInputValue } from '#lib/utils/formatters.ts';
-import { getDaysRemaining, hasTermEnded } from '#lib/utils/insurance.ts';
+import { effectiveTermCost, getDaysRemaining, hasTermEnded } from '#lib/utils/insurance.ts';
 import { makeTerm } from './insurance-fixtures.ts';
 
 const PolicyTermCard = (await import('../PolicyTermCard.svelte')).default;
@@ -10,6 +10,8 @@ const ORIGINAL_TZ = process.env['TZ'];
 
 const ZONES = [
 	{ label: 'UTC+12', zone: 'Etc/GMT-12', offsetMinutes: -720, dayCrossingHour: 6 },
+	{ label: 'UTC+13', zone: 'Etc/GMT-13', offsetMinutes: -780, dayCrossingHour: 6 },
+	{ label: 'UTC+14', zone: 'Pacific/Kiritimati', offsetMinutes: -840, dayCrossingHour: 6 },
 	{ label: 'UTC-11', zone: 'Etc/GMT+11', offsetMinutes: 660, dayCrossingHour: 20 }
 ];
 
@@ -56,6 +58,13 @@ describe.each(ZONES)(
 			expect(getDaysRemaining(endDate, new Date(2026, 5, 1, 23, 30))).toBe(0);
 			expect(hasTermEnded({ endDate }, new Date(2026, 5, 1, 23, 30))).toBe(false);
 			expect(hasTermEnded({ endDate }, new Date(2026, 5, 2, 0, 30))).toBe(true);
+		});
+
+		test('a monthly-only term typed in this zone bills its calendar months', () => {
+			const monthly = (startDate: string, endDate: string) =>
+				effectiveTermCost({ totalCost: '', monthlyCost: '100', startDate, endDate });
+			expect(monthly('2025-01-15', '2025-07-15')).toBe(600);
+			expect(monthly('2026-03-15', '2026-04-15')).toBe(100);
 		});
 
 		test('the term card shows the saved end date as the current term on its last day', () => {
