@@ -3,11 +3,17 @@ import { CONFIG } from '../../../../config';
 import type { UserProvider } from '../../../../db/schema';
 import type { ProviderDescriptor } from '../../descriptor';
 import {
-  createModelProviderResolver,
+  type InstantiationSpec,
+  instantiateProvider,
+  lookupDescriptor,
+  type ProviderRow,
+} from '../../instantiate';
+import {
   type ModelAdapters,
   type ModelProviderDescriptor,
   modelDescriptor,
-} from '../model/model-registry';
+  modelInstantiation,
+} from '../model/model-descriptor';
 import { AnthropicVlmProvider } from './anthropic';
 import { GeminiVlmProvider } from './gemini';
 import { LocalOcrVlmProvider } from './local-ocr';
@@ -127,7 +133,7 @@ export function builtinVisionRow(userId: string): UserProvider {
   };
 }
 
-const getUserVlmProvider = createModelProviderResolver<'ai.vision', VlmProvider>(
+export const VLM_INSTANTIATION = modelInstantiation<'ai.vision', VlmProvider>(
   'ai.vision',
   VISION_PROVIDERS
 );
@@ -136,7 +142,20 @@ export function localOcrEnabled(): boolean {
   return BUILTIN_VISION_PROVIDERS['local-ocr'].availability() === 'available';
 }
 
-export async function getVlmProvider(row: UserProvider): Promise<VlmProvider> {
-  if (row.id === LOCAL_OCR_PROVIDER_ID) return BUILTIN_VISION_PROVIDERS['local-ocr'].create();
-  return getUserVlmProvider(row);
+const BUILTIN_INSTANTIATION: InstantiationSpec<
+  'ai.vision',
+  Record<string, never>,
+  VlmProvider,
+  Record<string, never>
+> = {
+  descriptorOf: (row) => lookupDescriptor(BUILTIN_VISION_PROVIDERS, row.providerType),
+  unsupported: (providerType) => `Unsupported VLM provider type: ${providerType}`,
+  input: () => ({}),
+};
+
+export async function getVlmProvider(row: ProviderRow): Promise<VlmProvider> {
+  if (row.id === LOCAL_OCR_PROVIDER_ID) {
+    return (await instantiateProvider(BUILTIN_INSTANTIATION, row)).instance;
+  }
+  return (await instantiateProvider(VLM_INSTANTIATION, row)).instance;
 }

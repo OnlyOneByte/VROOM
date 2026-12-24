@@ -12,7 +12,7 @@ import { GeminiLlmProvider } from '../domains/llm/gemini';
 import type { LlmProvider } from '../domains/llm/llm-provider';
 import { OpenAiCompatibleLlmProvider } from '../domains/llm/openai-compatible';
 import { getLlmProvider, LLM_PROVIDERS } from '../domains/llm/registry';
-import { type ModelProviderDescriptor, modelDescriptor } from '../domains/model/model-registry';
+import { type ModelProviderDescriptor, modelDescriptor } from '../domains/model/model-descriptor';
 
 let ctx: TestApp;
 const providers = LLM_PROVIDERS as unknown as Record<

@@ -2,9 +2,8 @@ import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { PGlite } from '@electric-sql/pglite';
+import { PGlite } from '@electric-sql/pglite';
 import { applyMigration, applyMigrationsUpTo, loadMigrations } from './migration-helpers';
-import { pgliteScope } from './start-pglite';
 
 interface Runner {
   run(statement: string): Promise<void>;
@@ -135,7 +134,6 @@ function pgStatements(tag: string): string[] {
 }
 
 describe('Postgres migration 0031: structured insurance terms', () => {
-  const pglites = pgliteScope();
   let pg: PGlite;
   const journal = JSON.parse(readFileSync(join(PG_DIR, 'meta/_journal.json'), 'utf8')) as {
     entries: { idx: number; tag: string }[];
@@ -145,7 +143,7 @@ describe('Postgres migration 0031: structured insurance terms', () => {
 
   behaviours(
     async () => {
-      pg = await pglites.fresh();
+      pg = new PGlite();
       for (const tag of tags(0, 30)) {
         for (const statement of pgStatements(tag)) await pg.exec(statement);
       }
@@ -159,6 +157,6 @@ describe('Postgres migration 0031: structured insurance terms', () => {
         bool: (value) => value === true,
       };
     },
-    () => pglites.closeAll()
+    async () => pg.close()
   );
 });
