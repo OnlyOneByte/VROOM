@@ -46,7 +46,10 @@ export const users = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => [uniqueIndex('users_email_lower_idx').on(sql`lower(${table.email})`)]
+  (table) => [
+    uniqueIndex('users_email_lower_idx').on(sql`lower(${table.email})`),
+    index('users_deletion_due_idx').on(table.deletionDueAt, table.id),
+  ]
 );
 
 export const vehicles = sqliteTable(
@@ -889,9 +892,7 @@ export const shareNotifications = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: text('vehicle_id').references(() => vehicles.id, { onDelete: 'cascade' }),
     kind: text('kind', { enum: SHARE_NOTIFICATION_KINDS }).notNull(),
     vehicleName: text('vehicle_name').notNull(),
     personId: text('person_id').references(() => users.id, { onDelete: 'set null' }),
@@ -1217,9 +1218,7 @@ export type User = typeof users.$inferSelect;
 export type Vehicle = typeof vehicles.$inferSelect;
 export type NewVehicle = typeof vehicles.$inferInsert;
 
-export type VehicleWithFinancing = Vehicle & {
-  financing?: VehicleFinancing;
-};
+export type VehicleWithFinancing = Vehicle & { financing?: VehicleFinancing };
 
 export type VehicleFinancing = typeof vehicleFinancing.$inferSelect;
 export type NewVehicleFinancing = typeof vehicleFinancing.$inferInsert;

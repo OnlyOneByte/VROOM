@@ -41,7 +41,7 @@ import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './provider
 import { markInstalledApp, sessionDetailsOf } from './session-details';
 import { storedSessionId } from './session-id';
 import { endSessionsStartedBy, holdSignInMethods, sessionRoutes } from './session-routes';
-import { confirmSignIn } from './sign-in-confirm';
+import { startConfirmedSession } from './sign-in-confirm';
 import {
   clearSessionCookie,
   consumeOAuthState,
@@ -472,14 +472,8 @@ async function createAuthSession(
   providerAccountId: string
 ): Promise<boolean> {
   const details = sessionDetailsOf(c, signInMethod);
-  const session = await appContext().lucia.createSession(userId, details);
-  const stillLinked = await confirmSignIn(
-    userId,
-    signInMethod,
-    providerAccountId,
-    storedSessionId(session.id)
-  );
-  if (!stillLinked) return false;
+  const session = await startConfirmedSession(userId, details, signInMethod, providerAccountId);
+  if (!session) return false;
   setSessionCookie(c, appContext().lucia.sessionCookieName, session);
   if (!(await hasSignedInFrom(userId, details.device, storedSessionId(session.id)))) {
     await recordAccountEvent(userId, 'signed_in_new_browser', {

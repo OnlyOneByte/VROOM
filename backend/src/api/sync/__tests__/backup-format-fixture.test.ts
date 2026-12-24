@@ -94,7 +94,7 @@ describe('the frozen 2.0.0 backup fixture', () => {
   });
 
   test('a backup from a newer minor version is refused with a clear message', async () => {
-    const details = await restoreError(fixtureZip('4.1.0'));
+    const details = await restoreError(fixtureZip('4.2.0'));
 
     expect(details.join('\n')).toMatch(/newer version of VROOM.*Update VROOM/);
     expect(await count('vehicles')).toBe(0);

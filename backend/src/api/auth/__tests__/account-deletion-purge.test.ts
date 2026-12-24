@@ -1,7 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
-import { CONFIG } from '../../../config';
-import { users, vehicleShares, vehicles } from '../../../db/schema';
+import { photoHandOvers, users, vehicleShares, vehicles } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
 import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
 import { failWrites } from '../../../test-helpers/fail-writes';
@@ -14,8 +13,11 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedCar, shareCar } from '../../../test-helpers/members';
+import { jobStatuses, resetJobStatusesForTest } from '../../../utils/job-status';
+import { copyingFromProvider } from '../../photos/hand-over-source';
+import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
-import { processBatch } from '../../providers/sync-worker';
+import { MAX_RETRY_COUNT, processBatch } from '../../providers/sync-worker';
 import { cancelDeletion } from '../deletion';
 import { PURGE_BATCH_SIZE, purgeAccount, purgeDueDeletions } from '../deletion-purge';
 import { DEMO_USER_ID } from '../demo-account';
@@ -23,6 +25,7 @@ import { storedSessionId } from '../session-id';
 import { purgeExpiredSessions } from '../session-purge';
 import { confirmSignIn } from '../sign-in-confirm';
 
+const MISSING_FOR_FULL = 'server.audit.read';
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
 const OWN_CAR = 'purge-own-car';
 const BYTES = 'handed-over-photo-bytes';
@@ -243,6 +246,43 @@ describe('the last full admin at the deadline', () => {
     expect((await ownedCounts(ctx.user.id)).grants).toBeGreaterThan(0);
   });
 
+  async function partialRoleManager(userId: string): Promise<void> {
+    await ctx.sql.run(
+      "INSERT INTO roles (id, scope, name, built_in) VALUES ('purge-partial', 'server', 'Steward', FALSE)"
+    );
+    for (const permission of FULL_ADMIN_PERMISSIONS.filter((p) => p !== MISSING_FOR_FULL)) {
+      await ctx.sql.run('INSERT INTO role_permissions (role_id, permission) VALUES (?, ?)', [
+        'purge-partial',
+        permission,
+      ]);
+    }
+    await ctx.sql.run(
+      "INSERT INTO role_assignments (id, user_id, role_id, scope_id) VALUES ('purge-steward', ?, 'purge-partial', NULL)",
+      [userId]
+    );
+  }
+
+  test('a role manager who is not a full admin does not count', async () => {
+    const steward = await createInvitee(ctx, 'purge-steward');
+    await partialRoleManager(steward.id);
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('last_admin');
+    expect(await stillThere(ctx.user.id)).toBe(true);
+  });
+
+  test('a leaver disabled during the grace period still holds the only full-admin grant', async () => {
+    const steward = await createInvitee(ctx, 'purge-steward');
+    await partialRoleManager(steward.id);
+    await ctx.sql.run('UPDATE users SET disabled_at = ? WHERE id = ?', [
+      requestedSecond,
+      ctx.user.id,
+    ]);
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('last_admin');
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect((await ownedCounts(ctx.user.id)).grants).toBeGreaterThan(0);
+  });
+
   test('another admin who is also leaving does not count', async () => {
     const other = await createInvitee(ctx, 'purge-other-admin');
     await assignServerRole(appContext().asyncDb, other.id, 'admin');
@@ -287,16 +327,24 @@ describe('the last full admin at the deadline', () => {
 });
 
 describe('photos a hand-over recipient still reads', () => {
-  const config = CONFIG as { allowFakeStorageProvider: boolean };
-  let previousFake: boolean;
+  const buckets = new Map<string, FakeStorageProvider>();
+  let createInstance: { mockRestore: () => void };
   let member: Invitee;
   let mine: string;
   let theirs: string;
 
   async function connectStorage(userId: string, providerId: string): Promise<void> {
     await ctx.sql.run(
-      "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status) VALUES (?, ?, 'storage', 'fake', 'Fake', '', ?, 'active')",
-      [providerId, userId, JSON.stringify({ providerRootPath: 'VROOM' })]
+      "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status) VALUES (?, ?, 'storage', 's3', 'Bucket', '', ?, 'active')",
+      [
+        providerId,
+        userId,
+        JSON.stringify({
+          endpoint: 'https://s3.example.com',
+          bucket: 'b',
+          providerRootPath: 'VROOM',
+        }),
+      ]
     );
     const storage = JSON.stringify({
       defaults: { vehicle_photos: providerId },
@@ -334,8 +382,15 @@ describe('photos a hand-over recipient still reads', () => {
     member.request('GET', `/api/v1/photos/vehicle/${OWN_CAR}/ph-purge/thumbnail`);
 
   beforeEach(async () => {
-    previousFake = config.allowFakeStorageProvider;
-    config.allowFakeStorageProvider = true;
+    buckets.clear();
+    createInstance = spyOn(
+      getStorageProviderRegistry(),
+      'createProviderInstance'
+    ).mockImplementation(async (row) => {
+      const bucket = buckets.get(row.id) ?? new FakeStorageProvider();
+      buckets.set(row.id, bucket);
+      return bucket;
+    });
     await seedCar(ctx, OWN_CAR);
     member = await createInvitee(ctx, 'purge-photo-member');
     await shareCar(ctx, OWN_CAR, member, 'editor');
@@ -357,7 +412,7 @@ describe('photos a hand-over recipient still reads', () => {
   });
 
   afterEach(() => {
-    config.allowFakeStorageProvider = previousFake;
+    createInstance.mockRestore();
   });
 
   test('wait until the copy finishes, then the recipient still reads them after the purge', async () => {
@@ -383,10 +438,123 @@ describe('photos a hand-over recipient still reads', () => {
       await ctx.sql.all("SELECT provider_id, status FROM photo_refs WHERE photo_id = 'ph-purge'")
     ).toEqual([{ provider_id: theirs, status: 'active' }]);
   });
+
+  const stalls: Record<string, () => Promise<void>> = {
+    'is past the copy patience': async () => {
+      await appContext()
+        .asyncDb.update(photoHandOvers)
+        .set({ createdAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) });
+    },
+    'has spent its copy retries': async () => {
+      await ctx.sql.run(
+        "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status, retry_count) VALUES ('ref-ph-stuck', 'ph-purge', ?, '', 'failed', ?)",
+        [theirs, MAX_RETRY_COUNT]
+      );
+    },
+  };
+
+  for (const [stall, run] of Object.entries(stalls)) {
+    test(`a hand-over that ${stall} still blocks the purge while the recipient reads from it`, async () => {
+      await run();
+      expect(await copyingFromProvider(mine, new Date(), MAX_RETRY_COUNT)).toBe(false);
+      await markDue(ctx.user.id);
+
+      expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('handing_over');
+
+      expect(await ctx.sql.all('SELECT id FROM user_providers WHERE id = ?', [mine])).toEqual([
+        { id: mine },
+      ]);
+      const res = await thumbnail();
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe(BYTES);
+      expect(await deletedAudits(ctx.user.id)).toEqual([]);
+    });
+  }
+});
+
+describe('expenses a former member added on cars that stay', () => {
+  const CARS = ['former-car-1', 'former-car-2', 'former-car-3', 'former-car-4'];
+  let former: Invitee;
+
+  interface Attribution {
+    id: string;
+    vehicle: string;
+    by: string | null;
+    deletedAt: number | null;
+  }
+
+  async function attribution(where: string, value: string): Promise<Attribution[]> {
+    const rows = await ctx.sql.all<{
+      id: string;
+      vehicle: string;
+      by: string | null;
+      deleted_at: number | string | null;
+    }>(
+      `SELECT id, vehicle_id AS vehicle, created_by AS by, created_by_deleted_at AS deleted_at FROM expenses WHERE ${where} = ? ORDER BY vehicle_id, id`,
+      [value]
+    );
+    return rows.map(({ deleted_at, ...row }) => ({
+      ...row,
+      deletedAt: deleted_at == null ? null : Number(deleted_at),
+    }));
+  }
+
+  beforeEach(async () => {
+    former = await createInvitee(ctx, 'purge-former-member');
+    for (const car of CARS) await seedCar(ctx, car);
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount) VALUES ('former-single', ?, ?, ?, 'fuel', 1767225600, 4200)",
+      [CARS[0], ctx.user.id, former.id]
+    );
+    for (const [i, car] of CARS.slice(0, 2).entries()) {
+      await ctx.sql.run(
+        "INSERT INTO expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount, group_id, group_total, split_method) VALUES (?, ?, ?, ?, 'maintenance', 1767225600, 4200, 'former-split', 8400, 'even')",
+        [`former-leg-${i}`, car, ctx.user.id, former.id]
+      );
+    }
+    await markDue(former.id);
+    expect(await purgeAccount(former.id, atSecond(dueSecond()))).toBe('purged');
+  });
+
+  test('stay credited to a former member when the car changes hands', async () => {
+    expect(await attribution('id', 'former-single')).toEqual([
+      { id: 'former-single', vehicle: CARS[0], by: null, deletedAt: dueSecond() },
+    ]);
+    const next = await createInvitee(ctx, 'purge-next-owner');
+    await shareCar(ctx, CARS[0], next, 'viewer');
+    const offer = await ctx.authed('POST', '/api/v1/transfers', {
+      vehicleId: CARS[0],
+      toUserId: next.id,
+    });
+    expect(offer.status, await offer.clone().text()).toBe(201);
+    const offerId = (await json<DataEnvelope<{ id: string }>>(offer)).data.id;
+    const accepted = await next.request('POST', `/api/v1/transfers/${offerId}/accept`);
+    expect(accepted.status, await accepted.clone().text()).toBe(200);
+
+    expect(await attribution('id', 'former-single')).toEqual([
+      { id: 'former-single', vehicle: CARS[0], by: null, deletedAt: dueSecond() },
+    ]);
+  });
+
+  test('stay credited to a former member when the owner moves the split to other cars', async () => {
+    const res = await ctx.authed('PUT', '/api/v1/expenses/split/former-split', {
+      splitConfig: { method: 'even', vehicleIds: [CARS[2], CARS[3]] },
+      totalAmount: 84,
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+
+    const legs = await attribution('group_id', 'former-split');
+    expect(legs.map(({ vehicle, by, deletedAt }) => ({ vehicle, by, deletedAt }))).toEqual([
+      { vehicle: CARS[2], by: null, deletedAt: dueSecond() },
+      { vehicle: CARS[3], by: null, deletedAt: dueSecond() },
+    ]);
+  });
 });
 
 describe('blocked requests ahead in the queue', () => {
-  test('a full batch of blocked requests does not hold back an eligible one behind it', async () => {
+  const ELIGIBLE = 'purge-blocked-zzz-eligible';
+
+  test('a full batch of blocked requests does not hold back an eligible one due the same second', async () => {
     const db = appContext().asyncDb;
     const sharee = await createInvitee(ctx, 'purge-sharee');
     for (let i = 0; i < PURGE_BATCH_SIZE; i++) {
@@ -410,7 +578,13 @@ describe('blocked requests ahead in the queue', () => {
         status: 'accepted',
       });
     }
-    await markDue(ctx.user.id, requestedSecond + 30);
+    await db.insert(users).values({
+      id: ELIGIBLE,
+      email: `${ELIGIBLE}@test.invalid`,
+      displayName: ELIGIBLE,
+      deletionRequestedAt: atSecond(requestedSecond - WEEK_SECONDS),
+      deletionDueAt: atSecond(requestedSecond),
+    });
 
     const tally = await purgeDueDeletions(atSecond(requestedSecond + 60));
 
@@ -422,7 +596,7 @@ describe('blocked requests ahead in the queue', () => {
       last_admin: 0,
       failed: 0,
     });
-    expect(await stillThere(ctx.user.id)).toBe(false);
+    expect(await stillThere(ELIGIBLE)).toBe(false);
     const blocked = await ctx.sql.get<{ n: number | string }>(
       "SELECT COUNT(*) AS n FROM users WHERE id LIKE 'purge-blocked-%'"
     );
@@ -437,6 +611,28 @@ describe('the deletion audit', () => {
     expect(await deletedAudits(ctx.user.id)).toEqual([
       { action: 'account.deleted', actor: null, kind: 'system' },
     ]);
+  });
+
+  test('a refused account delete leaves no completion audit', async () => {
+    await seedCar(ctx, OWN_CAR);
+    await seedOwnExpense(OWN_CAR);
+    await markDue(ctx.user.id);
+    const before = await ownedCounts(ctx.user.id);
+    const restore = await failWrites(ctx.sql, {
+      name: 'purge_refuse_delete',
+      table: 'users',
+      event: 'DELETE',
+      message: 'delete refused',
+      when: `OLD.id = '${ctx.user.id}'`,
+    });
+    try {
+      expect((await purgeDueDeletions(atSecond(dueSecond()))).failed).toBe(1);
+    } finally {
+      await restore();
+    }
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect(await ownedCounts(ctx.user.id)).toEqual(before);
+    expect(await deletedAudits(ctx.user.id)).toEqual([]);
   });
 
   test('a refused audit row rolls the purge back', async () => {
@@ -463,10 +659,45 @@ describe('the deletion audit', () => {
 });
 
 describe('the daily cleanup job', () => {
+  const cleanupOk = () => jobStatuses().find((job) => job.name === 'session_cleanup')?.lastOk;
+
+  beforeEach(() => {
+    resetJobStatusesForTest();
+  });
+
   test('purges an account whose deadline has passed', async () => {
     await markDue(ctx.user.id, requestedSecond - 60);
     await purgeExpiredSessions();
     expect(await stillThere(ctx.user.id)).toBe(false);
+    expect(cleanupOk()).toBe(true);
+  });
+
+  test('a blocked request alone leaves the run reported as fine', async () => {
+    const member = await createInvitee(ctx, 'purge-member');
+    await seedCar(ctx, OWN_CAR);
+    await shareCar(ctx, OWN_CAR, member, 'viewer');
+    await markDue(ctx.user.id, requestedSecond - 60);
+    await purgeExpiredSessions();
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect(cleanupOk()).toBe(true);
+  });
+
+  test('reports the run as failed when a due purge fails and rolls back', async () => {
+    await markDue(ctx.user.id, requestedSecond - 60);
+    const restore = await failWrites(ctx.sql, {
+      name: 'purge_job_refuse_audit',
+      table: 'audit_events',
+      event: 'INSERT',
+      message: 'audit refused',
+      when: "NEW.action = 'account.deleted'",
+    });
+    try {
+      await purgeExpiredSessions();
+    } finally {
+      await restore();
+    }
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect(cleanupOk()).toBe(false);
   });
 });
 

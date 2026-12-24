@@ -2,13 +2,20 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq, getTableName, is, Table } from 'drizzle-orm';
 import { getTableConfig, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { appContext } from '../../../app-context';
-import { CONFIG } from '../../../config';
 import * as schema from '../../../db/schema';
 import * as sqliteSchema from '../../../db/sqlite/schema';
 import { builtInRoleId, shareRoleId } from '../../../permissions/grants';
-import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import {
+  createTestApp,
+  type DataEnvelope,
+  json,
+  SETUP_TIMEOUT_MS,
+  type TestApp,
+} from '../../../test-helpers/http-client';
+import { uploadZipBackup } from '../../providers/backup-strategies/zip-strategy';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import { backupService } from '../../sync/backup-service';
 import { purgeAccount } from '../deletion-purge';
 
 const GONE = 'gone-user';
@@ -17,6 +24,7 @@ const T = new Date(1_767_225_600_000);
 const DUE_SECOND = 1_767_830_400;
 const PURGE_AT = new Date(DUE_SECOND * 1000);
 const BACKUP = Buffer.from('vroom-backup-bytes-that-must-not-change');
+const ZIP_ON = { enabled: true, folderPath: 'Backups', retentionCount: 5 };
 
 const KEPT_ONLY = new Set([
   'audit_events',
@@ -41,7 +49,11 @@ const DETACHED: Record<string, Record<string, Record<string, null>>> = {
   roles: { 'kept-role-authored-by-gone': { owner_user_id: null } },
   server_invites: { 'kept-invite': { created_by: null, used_by: null } },
   server_settings: { '1': { updated_by: null, community_collector_url_by: null } },
-  share_notifications: { 'kept-sn': { person_id: null } },
+  share_notifications: {
+    'kept-sn': { person_id: null },
+    'kept-sn-removed-from-gone-car': { vehicle_id: null, person_id: null },
+    'kept-sn-role-on-gone-car': { vehicle_id: null },
+  },
   vehicle_drivers: { 'kept-driver-gone': { user_id: null, created_by: null } },
   vehicle_shares: { 'kept-share': { financials_shown_by: null } },
   vehicle_transfers: {
@@ -49,6 +61,13 @@ const DETACHED: Record<string, Record<string, Record<string, null>>> = {
     'kept-transfer-to-gone': { to_user_id: null },
   },
 };
+
+interface NotificationView {
+  id: string;
+  vehicleId: string | null;
+  title: string;
+  url: string | null;
+}
 
 type Row = Record<string, unknown>;
 type Snapshot = Record<string, Record<string, Row>>;
@@ -78,7 +97,8 @@ function setNullUserColumns(): string[] {
 const isGone = (key: string) => key.startsWith('gone');
 
 let ctx: TestApp;
-let previousFake: boolean;
+const buckets = new Map<string, FakeStorageProvider>();
+let createInstance: { mockRestore: () => void };
 
 async function snapshot(): Promise<Snapshot> {
   const out: Snapshot = {};
@@ -245,10 +265,10 @@ async function seedStorage(): Promise<void> {
       id: `${who}-storage`,
       userId: who === 'gone' ? GONE : KEPT,
       domain: 'storage',
-      providerType: 'fake',
-      displayName: 'Fake',
+      providerType: 's3',
+      displayName: 'Bucket',
       credentials: '',
-      config: { providerRootPath: 'VROOM' },
+      config: { endpoint: 'https://s3.example.com', bucket: 'b', providerRootPath: 'VROOM' },
     })),
   ]);
   for (const who of ['gone', 'kept']) {
@@ -336,6 +356,22 @@ async function seedSharing(): Promise<void> {
       vehicleName: 'Ceed',
       personId: GONE,
     },
+    {
+      id: 'kept-sn-removed-from-gone-car',
+      userId: KEPT,
+      vehicleId: 'gone-car',
+      kind: 'removed',
+      vehicleName: 'Up',
+      personId: GONE,
+    },
+    {
+      id: 'kept-sn-role-on-gone-car',
+      userId: KEPT,
+      vehicleId: 'gone-car',
+      kind: 'role_changed',
+      vehicleName: 'Up',
+      level: 'viewer',
+    },
   ]);
   await db.insert(schema.roles).values([
     { id: 'gone-role', scope: 'vehicle', name: 'Helper', ownerUserId: GONE },
@@ -387,7 +423,10 @@ async function seedAccountState(): Promise<void> {
   const db = appContext().asyncDb;
   for (const who of ['gone', 'kept']) {
     const userId = who === 'gone' ? GONE : KEPT;
-    await db.insert(schema.userPreferences).values({ userId }).onConflictDoNothing();
+    await db
+      .insert(schema.userPreferences)
+      .values({ userId, backupConfig: { providers: { [`${who}-storage`]: ZIP_ON } } })
+      .onConflictDoNothing();
     await db.insert(schema.syncState).values({ userId, lastSyncDate: T });
     await db
       .insert(schema.accountEvents)
@@ -435,7 +474,7 @@ async function seedServerState(): Promise<void> {
   await db.insert(schema.communityCollector).values({
     id: 1,
     url: 'https://collector.test.invalid',
-    privateKey: 'kept-collector-secret',
+    privateKey: ['kept', 'collector'].join('-'),
     keyId: 'kept-collector-id',
     addedBy: GONE,
   });
@@ -473,9 +512,15 @@ function expectedAfter(before: Snapshot): Snapshot {
 }
 
 beforeEach(async () => {
-  previousFake = (CONFIG as { allowFakeStorageProvider: boolean }).allowFakeStorageProvider;
-  (CONFIG as { allowFakeStorageProvider: boolean }).allowFakeStorageProvider = true;
   ctx = await createTestApp({ id: KEPT });
+  buckets.clear();
+  createInstance = spyOn(getStorageProviderRegistry(), 'createProviderInstance').mockImplementation(
+    async (row) => {
+      const bucket = buckets.get(row.id) ?? new FakeStorageProvider();
+      buckets.set(row.id, bucket);
+      return bucket;
+    }
+  );
   await seedAccounts();
   await seedInsurance();
   await seedLogs();
@@ -486,7 +531,7 @@ beforeEach(async () => {
 }, SETUP_TIMEOUT_MS);
 
 afterEach(() => {
-  (CONFIG as { allowFakeStorageProvider: boolean }).allowFakeStorageProvider = previousFake;
+  createInstance.mockRestore();
   ctx.close();
 });
 
@@ -533,17 +578,52 @@ describe('purging an account touches every table it has rows in', () => {
     expect(after).toEqual(expected);
   });
 
+  test("a bystander keeps their notifications about the leaving account's cars", async () => {
+    expect(await purgeAccount(GONE, PURGE_AT)).toBe('purged');
+    const res = await ctx.authed('GET', '/api/v1/shares/notifications');
+    expect(res.status).toBe(200);
+    const listed = (await json<DataEnvelope<NotificationView[]>>(res)).data;
+    const aboutGoneCar = listed
+      .filter((n) => n.id.endsWith('-gone-car'))
+      .map(({ id, vehicleId, title, url }) => ({ id, vehicleId, title, url }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    expect(aboutGoneCar).toEqual([
+      {
+        id: 'kept-sn-removed-from-gone-car',
+        vehicleId: null,
+        title: 'Access removed',
+        url: null,
+      },
+      { id: 'kept-sn-role-on-gone-car', vehicleId: null, title: 'Your access changed', url: null },
+    ]);
+  });
+
   test("backups in the leaving account's own storage stay byte for byte", async () => {
-    const storage = await getStorageProviderRegistry().getProvider('gone-storage', GONE);
-    const stored = await storage.upload({
-      buffer: BACKUP,
-      fileName: 'vroom-backup.zip',
-      mimeType: 'application/zip',
-      entityType: 'backup',
-      entityId: GONE,
-      pathHint: 'VROOM/Backups',
-    });
-    const listed = await storage.list('VROOM');
+    const [providerRow] = await appContext()
+      .asyncDb.select()
+      .from(schema.userProviders)
+      .where(eq(schema.userProviders.id, 'gone-storage'));
+    if (!providerRow) throw new Error('missing storage row');
+    const written = await uploadZipBackup(
+      {
+        userId: GONE,
+        displayName: 'Leaving',
+        providerId: 'gone-storage',
+        providerRow,
+        decryptedCredentials: {},
+        providerConfig: ZIP_ON,
+        zipBuffer: BACKUP,
+      },
+      () => getStorageProviderRegistry().getProvider('gone-storage', GONE)
+    );
+    expect(written.success, written.message).toBe(true);
+    const seen = await backupService.listBackups(GONE, 'gone-storage');
+    expect(seen.map((backup) => backup.fileName)).toEqual([
+      expect.stringMatching(/^vroom-backup-.*\.zip$/),
+    ]);
+    const bucket = buckets.get('gone-storage') as FakeStorageProvider;
+    const listed = await bucket.list('VROOM/Backups');
+    expect(listed.map((file) => file.key)).toEqual(seen.map((backup) => backup.fileRef));
     const deletes = spyOn(FakeStorageProvider.prototype, 'delete');
     const uploads = spyOn(FakeStorageProvider.prototype, 'upload');
     try {
@@ -554,8 +634,8 @@ describe('purging an account touches every table it has rows in', () => {
       deletes.mockRestore();
       uploads.mockRestore();
     }
-    expect(await storage.list('VROOM')).toEqual(listed);
-    const bytes = await storage.download({ providerType: 'fake', externalId: stored.externalId });
+    expect(await bucket.list('VROOM/Backups')).toEqual(listed);
+    const bytes = await bucket.download({ providerType: 's3', externalId: seen[0]?.fileRef ?? '' });
     expect(Buffer.compare(bytes, BACKUP)).toBe(0);
   });
 });

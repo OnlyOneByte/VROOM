@@ -2,9 +2,9 @@ import { zValidator as honoZValidator } from '@hono/zod-validator';
 import type { ValidationTargets } from 'hono';
 import type { ZodError, ZodType } from 'zod';
 import { z } from 'zod';
+import type { InsurancePolicyWithVehicles } from '../api/insurance/policy-types';
 import { repos } from '../app-context';
 import { CONFIG } from '../config';
-import type { InsurancePolicy } from '../db/schema';
 import { isElectricFuelType } from '../db/types';
 import { createErrorResponse, NotFoundError, ValidationError } from '../errors';
 import { markSafeBeforeSession } from '../permissions/route-guard';
@@ -98,7 +98,7 @@ export const commonSchemas = {
 export async function validateInsuranceOwnership(
   insuranceId: string,
   userId: string
-): Promise<InsurancePolicy> {
+): Promise<InsurancePolicyWithVehicles> {
   const insurance = await repos().insurancePolicies.findById(insuranceId);
   if (!insurance) {
     throw new NotFoundError('Insurance policy');

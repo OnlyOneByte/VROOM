@@ -38,7 +38,7 @@ export async function purgeExpiredSessions(): Promise<void> {
     });
   }
   try {
-    await purgeDueDeletions();
+    if ((await purgeDueDeletions()).failed > 0) ok = false;
   } catch (error) {
     ok = false;
     logger.error('Due account deletion failed', {

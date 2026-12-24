@@ -1,14 +1,28 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, asc, eq, exists, gt, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { rawAll } from '../../db/dialect';
 import type { AppHandle } from '../../db/handle';
-import { lockAccountRowsForRestore, lockRows, rowLock } from '../../db/row-locks';
+import { lockAccountRowsForRestore, lockAll, lockTargets, rowLock } from '../../db/row-locks';
 import {
   auditEvents,
   expenses,
   roleAssignments,
   roles,
+  shareNotifications,
   userProviders,
   users,
   vehicles,
@@ -35,15 +49,23 @@ async function lockDueAccount(tx: AppHandle, userId: string, now: Date): Promise
   const due = and(eq(users.id, userId), lte(users.deletionDueAt, now), ne(users.id, DEMO_USER_ID));
   const rows = await rawAll(
     tx,
-    sql`select ${users.id} from ${users} where ${due}${rowLock('update')}`
+    sql`select ${users.id} from ${users} where ${due}${rowLock('no key update')}`
   );
   return rows.length > 0;
 }
 
-async function lockStorage(tx: AppHandle, userId: string): Promise<void> {
+function handedOverPhotos(userId: string) {
+  return sql`select 1 from photos hp where hp.id in (select r.photo_id from ${handedOver} where up.user_id = ${userId})`;
+}
+
+async function lockWhatThePurgeReads(tx: AppHandle, userId: string): Promise<void> {
   await lockAccountRowsForRestore(tx, userId);
-  await lockRows(tx, 'update', [
-    sql`select 1 from ${userProviders} where ${and(eq(userProviders.userId, userId), eq(userProviders.domain, 'storage'))} order by ${userProviders.id}`,
+  await lockAll(tx, [
+    ...lockTargets('update', [
+      sql`select 1 from ${userProviders} where ${and(eq(userProviders.userId, userId), eq(userProviders.domain, 'storage'))} order by ${userProviders.id}`,
+      sql`select 1 from ${roles} where ${eq(roles.ownerUserId, userId)}`,
+    ]),
+    ...lockTargets('share', [handedOverPhotos(userId)]),
   ]);
 }
 
@@ -65,7 +87,7 @@ async function blockerOf(
   now: Date
 ): Promise<Exclude<PurgeOutcome, 'purged'> | null> {
   if (!(await lockDueAccount(tx, userId, now))) return 'not_due';
-  await lockStorage(tx, userId);
+  await lockWhatThePurgeReads(tx, userId);
   if (await hasSharedCar(tx, userId, now)) return 'shared';
   if (await recipientStillReads(tx, userId)) return 'handing_over';
   if (!(await leavesAnAdmin(tx, userId))) return 'last_admin';
@@ -97,9 +119,20 @@ async function attributeToFormerMember(tx: AppHandle, userId: string, now: Date)
     .where(and(eq(expenses.createdBy, userId), ne(expenses.userId, userId)));
 }
 
+async function keepOthersNotifications(tx: AppHandle, userId: string): Promise<void> {
+  const ownCars = tx.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, userId));
+  await tx
+    .update(shareNotifications)
+    .set({ vehicleId: null })
+    .where(
+      and(ne(shareNotifications.userId, userId), inArray(shareNotifications.vehicleId, ownCars))
+    );
+}
+
 async function removeAccount(tx: AppHandle, userId: string, now: Date): Promise<void> {
   await keepRolesOthersHold(tx, userId);
   await attributeToFormerMember(tx, userId, now);
+  await keepOthersNotifications(tx, userId);
   await tx.delete(users).where(eq(users.id, userId));
   await tx.insert(auditEvents).values({
     id: createId(),

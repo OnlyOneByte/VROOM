@@ -28,6 +28,9 @@ function levelName(level: string | null): string {
   return ROLE_TEMPLATES.find((template) => template.key === level)?.name ?? 'a member';
 }
 
+const carPage = (vehicleId: string | null, tab = '') =>
+  vehicleId === null ? null : `/vehicles/${vehicleId}${tab}`;
+
 function describe(
   n: Pick<ShareNotification, 'kind' | 'vehicleId' | 'vehicleName' | 'level'>,
   personName: string | null
@@ -44,13 +47,13 @@ function describe(
       return {
         title: 'Invitation accepted',
         body: `${person} now has access to ${n.vehicleName}`,
-        url: `/vehicles/${n.vehicleId}?tab=people`,
+        url: carPage(n.vehicleId, '?tab=people'),
       };
     case 'role_changed':
       return {
         title: 'Your access changed',
         body: `You are now ${levelName(n.level)} on ${n.vehicleName}`,
-        url: `/vehicles/${n.vehicleId}`,
+        url: carPage(n.vehicleId),
       };
     case 'removed':
       return {
@@ -68,7 +71,7 @@ function describe(
       return {
         title: 'Ownership declined',
         body: `${person} won't take over ${n.vehicleName}`,
-        url: `/vehicles/${n.vehicleId}?tab=people`,
+        url: carPage(n.vehicleId, '?tab=people'),
       };
     case 'transfer_cancelled':
       return {

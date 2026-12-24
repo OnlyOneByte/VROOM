@@ -33,7 +33,12 @@ import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { ARCHIVED_CAR_MESSAGE, requireVehiclesOwner } from '../../utils/vehicle-access';
 import { ownsCoveredCars } from './owner-scope';
-import { coversOnlyHeldCars, lockCoveredCars, lockOwnedPolicy } from './policy-locks';
+import {
+  coversOnlyHeldCars,
+  lockCoveredCars,
+  lockOwnedPolicy,
+  refuseChangedCars,
+} from './policy-locks';
 import type {
   CreatePolicyData,
   CreateTermInput,
@@ -439,12 +444,16 @@ export class InsurancePolicyRepository {
     }
   }
 
-  async deleteWithChildren(id: string, userId: string): Promise<RemovedFiles | null> {
+  async deleteWithChildren(
+    id: string,
+    userId: string,
+    cars: string[]
+  ): Promise<RemovedFiles | null> {
     const rows = await unlessRolledBack('policy delete', () =>
       writeUnderLocks<Record<string, unknown>>(
         this.db,
-        policyWriteLocks(userId, id),
-        policyDeleteStatement(id, userId)
+        policyWriteLocks(userId, id, cars),
+        policyDeleteStatement(id, userId, cars)
       )
     );
     const removed = rows && decodeWrite(rows);
@@ -682,10 +691,21 @@ export class InsurancePolicyRepository {
     return Number(row?.others ?? 0) === 0;
   }
 
+  async coveredCarIds(policyId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectDistinct({ id: insuranceTermVehicles.vehicleId })
+      .from(insuranceTermVehicles)
+      .innerJoin(insuranceTerms, eq(insuranceTerms.id, insuranceTermVehicles.termId))
+      .where(eq(insuranceTerms.policyId, policyId))
+      .orderBy(insuranceTermVehicles.vehicleId);
+    return rows.map((row) => row.id);
+  }
+
   async deleteTerm(
     policyId: string,
     termId: string,
-    userId: string
+    userId: string,
+    heldCars?: readonly string[]
   ): Promise<InsurancePolicyWithVehicles> {
     try {
       const updatedPolicy = await this.db.transaction(async (tx) => {
@@ -700,6 +720,7 @@ export class InsurancePolicyRepository {
         if (termRows.length === 0) {
           throw new NotFoundError('Term');
         }
+        if (heldCars) refuseChangedCars(await this.coveredCarIds(policyId), heldCars);
 
         await tx.delete(insuranceTerms).where(eq(insuranceTerms.id, termId));
 
@@ -718,7 +739,7 @@ export class InsurancePolicyRepository {
       const coverage = await this.fetchTermsAndCoverage(this.db, policyId);
       return { ...updatedPolicy, ...coverage };
     } catch (error) {
-      if (error instanceof NotFoundError) throw error;
+      if (error instanceof NotFoundError || error instanceof ConflictError) throw error;
       logger.error('Failed to delete term from insurance policy', {
         policyId,
         termId,
