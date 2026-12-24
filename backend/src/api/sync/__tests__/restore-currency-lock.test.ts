@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import * as dialect from '../../../db/dialect';
+import * as rowLocks from '../../../db/row-locks';
 import { lockAccountMoney } from '../../../db/row-locks';
 import { traceStatements } from '../../../db/statement-count';
 import {
@@ -251,5 +252,61 @@ describe('a restore and a currency change in one account run one after the other
       expenses: { [SEED_EXPENSE]: 30 },
       loan: { originalAmount: 4000, paymentAmount: 20 },
     });
+  });
+});
+
+describe('the settings row of a replace restore', () => {
+  const settingsWrites = (sent: string[]) =>
+    sent.filter((text) => /^(insert into|update|delete from) "user_preferences"/.test(text));
+  const currencies = async () =>
+    (
+      await ctx.sql.all<{ currency: string }>(
+        'SELECT currency_unit AS currency FROM user_preferences WHERE user_id = ?',
+        [ctx.user.id]
+      )
+    ).map((row) => row.currency);
+
+  test("a replace that locked the settings row updates it with the backup's settings and never deletes it", async () => {
+    await setCurrency(ctx.user.id, 'USD');
+    const zip = await backupOf(ctx.user.id, 'KWD', 12000);
+    const locked = ON_POSTGRES
+      ? spyOn(rowLocks, 'lockAccountRowsForRestore')
+      : spyOn(rowLocks, 'lockAccountRowsForRestore').mockResolvedValue(true);
+    try {
+      const { result, live } = await traceStatements(() =>
+        restoreService.restoreFromBackup(ctx.user.id, zip, 'replace')
+      );
+      expect(await locked.mock.results[0]?.value).toBe(true);
+      expect(result.imported?.userPreferences).toBe(1);
+      const writes = settingsWrites(live.sent);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toMatch(
+        /^update "user_preferences" set .*"currency_unit" = .* where "user_preferences"\."user_id" = (\?|\$\d+) returning/
+      );
+    } finally {
+      locked.mockRestore();
+    }
+    expect(await currencies()).toEqual(['KWD']);
+  });
+
+  test("a replace into an account with no settings row inserts the backup's row, never an upsert", async () => {
+    await setCurrency(ctx.user.id, 'USD');
+    const zip = await backupOf(ctx.user.id, 'KWD', 12000);
+    await ctx.sql.run('DELETE FROM user_preferences WHERE user_id = ?', [ctx.user.id]);
+    const locked = spyOn(rowLocks, 'lockAccountRowsForRestore');
+    try {
+      const { result, live } = await traceStatements(() =>
+        restoreService.restoreFromBackup(ctx.user.id, zip, 'replace')
+      );
+      expect(await locked.mock.results[0]?.value).toBe(false);
+      expect(result.imported?.userPreferences).toBe(1);
+      const writes = settingsWrites(live.sent).filter((text) => !text.startsWith('delete'));
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toMatch(/^insert into "user_preferences"/);
+      expect(writes[0]).not.toMatch(/on conflict/i);
+    } finally {
+      locked.mockRestore();
+    }
+    expect(await currencies()).toEqual(['KWD']);
   });
 });

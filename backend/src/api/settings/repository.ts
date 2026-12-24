@@ -97,8 +97,8 @@ export class PreferencesRepository {
   }
 
   async moneyScale(userId: string): Promise<number> {
-    const prefs = await this.getByUserId(userId);
-    return minorUnitScale(prefs?.currencyUnit ?? DEFAULT_CURRENCY);
+    const prefs = await this.getOrCreate(userId);
+    return minorUnitScale(prefs.currencyUnit);
   }
 
   async lockedMoneyScale(userId: string): Promise<number> {

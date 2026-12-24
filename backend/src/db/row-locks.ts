@@ -139,19 +139,21 @@ export async function lockPreferencesRow(
   db: AppHandle,
   userId: string,
   strength: LockStrength
-): Promise<void> {
-  if (!dbCapabilities().rowLocks) return;
+): Promise<boolean> {
+  if (!dbCapabilities().rowLocks) return false;
   const row = sql`select 1 as found from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock(strength)}`;
-  if ((await rawAll(db, row)).length === 0) await rawAll(db, row);
+  if ((await rawAll(db, row)).length > 0) return true;
+  return (await rawAll(db, row)).length > 0;
 }
 
-export async function lockAccountRowsForRestore(db: AppHandle, userId: string): Promise<void> {
-  if (!dbCapabilities().rowLocks) return;
+export async function lockAccountRowsForRestore(db: AppHandle, userId: string): Promise<boolean> {
+  if (!dbCapabilities().rowLocks) return false;
   if (!inAsyncTransaction()) throw new Error('Row locks last only inside a transaction');
-  await lockPreferencesRow(db, userId, 'update');
+  const lockedPreferences = await lockPreferencesRow(db, userId, 'update');
   await lockRows(db, 'update', [
     sql`select 1 from ${vehicles} where ${vehicles.userId} = ${userId} order by ${vehicles.id}`,
   ]);
+  return lockedPreferences;
 }
 
 export function lockOverridesOf(

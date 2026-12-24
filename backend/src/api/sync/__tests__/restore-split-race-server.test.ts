@@ -8,9 +8,12 @@ import {
 } from '../../../test-helpers/postgres-server-app';
 import { backupService } from '../backup';
 import { restoreService } from '../restore';
+import { pauseFirstCallBefore, reachedWithin } from './money-lock-fixtures';
 
 const TIMEOUT_MS = 30_000;
 const USER = 'restore-split-user';
+
+type Request = Awaited<ReturnType<ServerApp['signIn']>>;
 
 describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
   'a replace restore that overlaps split edits on a pooled Postgres server',
@@ -27,26 +30,31 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     afterAll(() => server?.close());
 
-    async function car(): Promise<string> {
+    async function carOf(request: Request = owner): Promise<string> {
       round++;
-      const res = await owner('POST', '/api/v1/vehicles', {
+      const res = await request('POST', '/api/v1/vehicles', {
         make: 'Rest',
         model: `Split ${round}`,
         year: 2020,
       });
+      expect(res.status).toBe(201);
       return ((await res.json()) as { data: { id: string } }).data.id;
     }
 
-    async function splitWithReading() {
-      const cars = [await car(), await car()];
-      const res = await owner('POST', '/api/v1/expenses/split', {
+    async function splitOf(request: Request = owner) {
+      const cars = [await carOf(request), await carOf(request)];
+      const res = await request('POST', '/api/v1/expenses/split', {
         splitConfig: { method: 'even', vehicleIds: cars },
         category: 'maintenance',
         date: '2024-02-01T00:00:00.000Z',
         totalAmount: 30,
       });
       expect(res.status).toBe(201);
-      const groupId = ((await res.json()) as { data: { groupId: string } }).data.groupId;
+      return { cars, groupId: ((await res.json()) as { data: { groupId: string } }).data.groupId };
+    }
+
+    async function splitWithReading() {
+      const { cars, groupId } = await splitOf();
       const readingId = `restore-reading-${round}`;
       await server.query(
         'insert into odometer_entries (id, vehicle_id, user_id, odometer, recorded_at) values (?, ?, ?, 1000, 1704110400)',
@@ -55,11 +63,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return { cars, groupId, readingId, zip: await backupService.exportAsZip(USER) };
     }
 
-    const restoring = (zip: Buffer) => () =>
-      restoreService.restoreFromBackup(USER, zip, 'replace').then(
-        () => 'restored',
-        (error: unknown) => String(error)
-      );
+    const restoring =
+      (zip: Buffer, userId = USER) =>
+      () =>
+        restoreService.restoreFromBackup(userId, zip, 'replace').then(
+          () => 'restored',
+          (error: unknown) => String(error)
+        );
 
     test(
       'a split delete during the restore waits for it and both finish',
@@ -105,7 +115,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     test(
       'a photo upload in flight on a car makes the restore wait, so its wipe sees the photo',
       async () => {
-        const vehicleId = await car();
+        const vehicleId = await carOf();
         const zip = await backupService.exportAsZip(USER);
         const res = await owner('POST', '/api/v1/expenses', {
           vehicleId,
@@ -139,6 +149,173 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         expect(
           await server.query('select id from photos where entity_id = ?', [expenseId])
         ).toEqual([]);
+      },
+      TIMEOUT_MS
+    );
+
+    let accounts = 0;
+
+    async function account(): Promise<{ id: string; request: Request }> {
+      const id = `restore-split-account-${++accounts}`;
+      return { id, request: await server.signIn(id) };
+    }
+
+    const setCurrencyRow = (userId: string, currency: string) =>
+      server.query('update user_preferences set currency_unit = ? where user_id = ?', [
+        currency,
+        userId,
+      ]);
+
+    async function backupIn(userId: string, currency: string): Promise<Buffer> {
+      const [previous] = await currencies(userId);
+      await setCurrencyRow(userId, currency);
+      const zip = await backupService.exportAsZip(userId);
+      await setCurrencyRow(userId, previous ?? 'USD');
+      return zip;
+    }
+
+    const legs = async (groupId: string) =>
+      (
+        await server.query<{ amount: number }>(
+          'select expense_amount::int as amount from expenses where group_id = ? order by vehicle_id',
+          [groupId]
+        )
+      ).map((row) => row.amount);
+
+    const currencies = async (userId: string) =>
+      (
+        await server.query<{ currency: string }>(
+          'select currency_unit as currency from user_preferences where user_id = ?',
+          [userId]
+        )
+      ).map((row) => row.currency);
+
+    const dropSettingsRow = (userId: string) =>
+      server.query('delete from user_preferences where user_id = ?', [userId]);
+
+    const editTo =
+      (request: Request, { cars, groupId }: { cars: string[]; groupId: string }) =>
+      () =>
+        request('PUT', `/api/v1/expenses/split/${groupId}`, {
+          splitConfig: { method: 'even', vehicleIds: cars },
+          totalAmount: 12,
+        }).then((r) => String(r.status));
+
+    const behindWaiters =
+      <T>(count: number, run: () => Promise<T>) =>
+      async () => {
+        await server.untilBlocked(count);
+        return run();
+      };
+
+    test(
+      'a split edit that waits on a replace into another currency is refused',
+      async () => {
+        const { id, request } = await account();
+        const split = await splitOf(request);
+        const zip = await backupIn(id, 'JPY');
+        const backupLegs = await legs(split.groupId);
+        const outcomes = await server.whileHolding(
+          'select 1 from user_preferences where user_id = ? for update',
+          [id],
+          [restoring(zip, id), behindWaiters(1, editTo(request, split))],
+          0,
+          2
+        );
+        expect({
+          outcomes,
+          legs: await legs(split.groupId),
+          currency: await currencies(id),
+        }).toEqual({ outcomes: ['restored', '409'], legs: backupLegs, currency: ['JPY'] });
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a split edit in an account with no settings row holds the replace off',
+      async () => {
+        const { id, request } = await account();
+        const split = await splitOf(request);
+        const zip = await backupIn(id, 'JPY');
+        const backupLegs = await legs(split.groupId);
+        await dropSettingsRow(id);
+        const paused = pauseFirstCallBefore(repos().expenses, 'updateSplitExpense');
+        try {
+          const edit = editTo(request, split)();
+          expect(await reachedWithin(paused.reached), 'the edit paused').toBe(true);
+          const restore = restoring(zip, id)();
+          const replaceWaited = await server.untilBlocked(1).then(
+            () => true,
+            () => false
+          );
+          paused.resume();
+          const outcomes = await Promise.all([restore, edit]);
+          expect({ replaceWaited, outcomes, legs: await legs(split.groupId) }).toEqual({
+            replaceWaited: true,
+            outcomes: ['restored', '200'],
+            legs: backupLegs,
+          });
+        } finally {
+          paused.restore();
+        }
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'an acceptance and a replace by an owner with no settings row both settle',
+      async () => {
+        const seller = await account();
+        const buyer = await account();
+        const vehicleId = await carOf(seller.request);
+        await dropSettingsRow(seller.id);
+        const zip = await backupService.exportAsZip(seller.id);
+        const invite = await seller.request('POST', '/api/v1/shares', {
+          vehicleId,
+          email: `${buyer.id}@vroom.test`,
+          level: 'editor',
+        });
+        const shareId = ((await invite.json()) as { data: { id: string } }).data.id;
+        expect((await buyer.request('POST', `/api/v1/shares/${shareId}/accept`)).status).toBe(200);
+        const offer = await seller.request('POST', '/api/v1/transfers', {
+          vehicleId,
+          toUserId: buyer.id,
+        });
+        expect(offer.status, await offer.clone().text()).toBe(201);
+        const transferId = ((await offer.json()) as { data: { id: string } }).data.id;
+        await dropSettingsRow(seller.id);
+        const before = await server.deadlocks();
+        const outcomes = await server.whileHolding(
+          'select 1 from vehicles where id = ? for update',
+          [vehicleId],
+          [
+            restoring(zip, seller.id),
+            behindWaiters(1, () =>
+              buyer
+                .request('POST', `/api/v1/transfers/${transferId}/accept`)
+                .then((r) => String(r.status))
+            ),
+          ],
+          0,
+          2
+        );
+        expect({ outcomes, deadlocks: (await server.deadlocks()) - before }).toEqual({
+          outcomes: ['restored', '409'],
+          deadlocks: 0,
+        });
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      "a replace that locked a settings row writes the backup's currency onto it",
+      async () => {
+        const { id, request } = await account();
+        await carOf(request);
+        expect(await currencies(id)).toEqual(['USD']);
+        const zip = await backupIn(id, 'KWD');
+        expect(await restoring(zip, id)()).toBe('restored');
+        expect(await currencies(id)).toEqual(['KWD']);
       },
       TIMEOUT_MS
     );

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { traceStatements } from '../../../db/statement-count';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 
 let ctx: TestApp;
@@ -42,6 +43,21 @@ describe('lazy row creation under concurrency', () => {
       expect(row.userId).toBe(ctx.user.id);
       expect(row.currencyUnit).toBe('USD');
     }
+  });
+
+  test('the money scale of an account with no settings row commits a default row, and reads it in one statement once it exists', async () => {
+    expect(await rowCount('user_preferences')).toBe(0);
+    expect(await repos().preferences.moneyScale(ctx.user.id)).toBe(100);
+    expect(await rowCount('user_preferences')).toBe(1);
+    await ctx.sql.run("UPDATE user_preferences SET currency_unit = 'JPY' WHERE user_id = ?", [
+      ctx.user.id,
+    ]);
+    const { result, live } = await traceStatements(() =>
+      repos().preferences.moneyScale(ctx.user.id)
+    );
+    expect(result).toBe(1);
+    expect(live.sent).toHaveLength(1);
+    expect(live.sent[0]).toMatch(/^select .* from "user_preferences"/);
   });
 
   test('concurrent repos().syncState.getOrCreate returns one shared row', async () => {
