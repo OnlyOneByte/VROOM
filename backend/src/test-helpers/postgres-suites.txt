@@ -21,6 +21,7 @@ src/api/analytics/__tests__/analytics-insights.test.ts
 src/api/analytics/__tests__/analytics-query.test.ts
 src/api/analytics/__tests__/analytics-reads-parity.test.ts
 src/api/analytics/__tests__/analytics-routes-http.test.ts
+src/api/analytics/__tests__/analytics-same-day-parity.test.ts
 src/api/analytics/__tests__/analytics-tie-order.test.ts
 src/api/analytics/__tests__/analytics-units.property.test.ts
 src/api/analytics/__tests__/analytics-user-timezone.test.ts
@@ -82,6 +83,7 @@ src/api/calendar/__tests__/feed-recurrence.test.ts
 src/api/community/__tests__/collector-job.test.ts
 src/api/community/__tests__/community-config.test.ts
 src/api/community/__tests__/compare-http.test.ts
+src/api/drivers/__tests__/backfill-edit-race.test.ts
 src/api/drivers/__tests__/backfill.test.ts
 src/api/drivers/__tests__/delete-user-drivers.test.ts
 src/api/drivers/__tests__/driver-stats.test.ts
@@ -175,14 +177,20 @@ src/api/location/__tests__/location-tags.test.ts
 src/api/odometer/__tests__/create-from-trip.test.ts
 src/api/odometer/__tests__/create-replay.test.ts
 src/api/odometer/__tests__/current-odometer-dialect.test.ts
+src/api/odometer/__tests__/fallback-lock-order.test.ts
 src/api/odometer/__tests__/find-by-vehicle-paginated.test.ts
 src/api/odometer/__tests__/get-current-odometer.test.ts
+src/api/odometer/__tests__/handed-over-photos.test.ts
 src/api/odometer/__tests__/odometer-authorize.test.ts
+src/api/odometer/__tests__/odometer-edit-reminders.test.ts
 src/api/odometer/__tests__/odometer-history-route.test.ts
 src/api/odometer/__tests__/odometer-history.property.test.ts
+src/api/odometer/__tests__/odometer-trip-round-trips.test.ts
 src/api/odometer/__tests__/odometer-trip-writes-parity.test.ts
+src/api/odometer/__tests__/outbox-burst-replay.test.ts
 src/api/odometer/__tests__/recorded-at-today.test.ts
 src/api/odometer/__tests__/repository.property.test.ts
+src/api/odometer/__tests__/row-car-scope.test.ts
 src/api/odometer/__tests__/shared-odometer.test.ts
 src/api/odometer/__tests__/stale-write.test.ts
 src/api/odometer/__tests__/update-route.test.ts
@@ -194,6 +202,7 @@ src/api/photos/__tests__/photo-authorize.test.ts
 src/api/photos/__tests__/photo-change-tracker.test.ts
 src/api/photos/__tests__/photo-repository-finders.test.ts
 src/api/photos/__tests__/photo-repository.property.test.ts
+src/api/photos/__tests__/photo-route-round-trips.test.ts
 src/api/photos/__tests__/photo-serve-conditional-get.test.ts
 src/api/photos/__tests__/photo-serve-headers.test.ts
 src/api/photos/__tests__/photo-service.property.test.ts
@@ -282,7 +291,9 @@ src/api/reminders/__tests__/trigger-nonprogress-frequency.test.ts
 src/api/reminders/__tests__/trigger-one-statement-parity.test.ts
 src/api/reminders/__tests__/trigger-push-hook.test.ts
 src/api/reminders/__tests__/trigger-recipients-preread.test.ts
+src/api/roles/__tests__/grant-keys.test.ts
 src/api/roles/__tests__/member-list-statements.test.ts
+src/api/roles/__tests__/role-write-audit-order.test.ts
 src/api/roles/__tests__/roles-http.test.ts
 src/api/settings/__tests__/account-routes-authorize.test.ts
 src/api/settings/__tests__/backup-config-merge.test.ts

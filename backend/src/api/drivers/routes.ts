@@ -85,7 +85,7 @@ const statsQuery = z
     estimates: z.enum(['true', 'false']).default('true'),
   })
   .refine((q) => !q.from || !q.to || Date.parse(q.from) <= Date.parse(q.to), {
-    message: 'The period must start before it ends',
+    error: 'The period must start before it ends',
     path: ['from'],
   });
 
@@ -219,7 +219,7 @@ const backfillSchema = z.discriminatedUnion('mode', [
       to: z.iso.datetime({ offset: true }),
     })
     .refine((q) => Date.parse(q.from) <= Date.parse(q.to), {
-      message: 'The range must start before it ends',
+      error: 'The range must start before it ends',
       path: ['from'],
     }),
 ]);

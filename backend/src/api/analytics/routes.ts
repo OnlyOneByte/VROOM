@@ -114,7 +114,7 @@ function startBeforeEnd(range: { startDate: number; endDate: number }): boolean 
   return range.startDate < range.endDate;
 }
 
-const RANGE_ORDER_ERROR = { message: 'startDate must be before endDate', path: ['endDate'] };
+const RANGE_ORDER_ERROR = { error: 'startDate must be before endDate', path: ['endDate'] };
 
 const vehicleIdQuerySchema = z.object({
   vehicleId: z.string(),
@@ -184,7 +184,7 @@ const insightsQuerySchema = z
     timeZone,
     locale,
   })
-  .refine((q) => q.start < q.end, { message: 'start must be before end', path: ['end'] });
+  .refine((q) => q.start < q.end, { error: 'start must be before end', path: ['end'] });
 
 const analyticsQuerySchema = z
   .object({
@@ -203,11 +203,11 @@ const analyticsQuerySchema = z
     includeArchived,
   })
   .refine((q) => q.start == null || q.end == null || q.start < q.end, {
-    message: 'start must be before end',
+    error: 'start must be before end',
     path: ['end'],
   })
   .refine((q) => isValidQueryCombination(q.metric, q.groupBy), {
-    message: 'This metric cannot be grouped that way',
+    error: 'This metric cannot be grouped that way',
     path: ['groupBy'],
   });
 
@@ -224,9 +224,9 @@ const bucketItemsSchema = z
     keys: jsonList.optional(),
     includeArchived,
   })
-  .refine((q) => q.start < q.end, { message: 'start must be before end', path: ['end'] })
+  .refine((q) => q.start < q.end, { error: 'start must be before end', path: ['end'] })
   .refine((q) => isValidQueryCombination(q.metric, q.groupBy), {
-    message: 'metric cannot be grouped this way',
+    error: 'metric cannot be grouped this way',
     path: ['groupBy'],
   });
 
@@ -577,12 +577,7 @@ routes.get(
   async (c) => {
     const { vehicleId, timeZone } = c.req.valid('query');
     const scopeId = (await vehicleAccess(c, vehicleId)).ownerId;
-    const data = await repos().analytics.getVehicleHealth(
-      scopeId,
-      vehicleId,
-      timeZone,
-      carAtCheck(c, vehicleId)?.vehicle
-    );
+    const data = await repos().analytics.getVehicleHealth(scopeId, vehicleId, timeZone);
     return c.json({ success: true, data });
   }
 );

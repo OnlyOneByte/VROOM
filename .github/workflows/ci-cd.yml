@@ -59,6 +59,25 @@ jobs:
       - name: Validate code
         run: bun run type-check && bun run check
 
+      - name: Check the import-cycle baseline only shrinks against the base
+        # Fails when the cycle allowlist gains an entry the base revision does not have, including a
+        # replaced one. With no base revision (a new branch) the comparison is skipped.
+        if: contains(fromJSON('["pull_request", "push", "merge_group"]'), github.event_name)
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            merge_group) base="$QUEUE_BASE" ;;
+            *) base="$PUSH_BEFORE" ;;
+          esac
+          if [ "$base" = 0000000000000000000000000000000000000000 ]; then base=; fi
+          if [ -n "$base" ]; then git fetch --no-tags --depth=1 origin "$base"; fi
+          CYCLE_BASELINE_REF="$base" bun run check:cycles
+
       - name: Check migrations already on main are unchanged
         # main is what production has applied. A PR that removes migrations (the release squash)
         # must also build the same schema as its base, on SQLite and on Postgres.
@@ -203,11 +222,11 @@ jobs:
       - name: Seed an account on SQLite and export its backup
         run: |
           DATABASE_URL="$RUNNER_TEMP/move.db" bun run db:seed
-          session=$(DATABASE_URL="$RUNNER_TEMP/move.db" bun src/db/postgres-move-smoke.ts session-sqlite "$RUNNER_TEMP/move.db")
+          session=$(DATABASE_URL="$RUNNER_TEMP/move.db" bun src/scripts/postgres-move-smoke.ts session-sqlite "$RUNNER_TEMP/move.db")
           DATABASE_URL="$RUNNER_TEMP/move.db" nohup bun src/index.ts > "$RUNNER_TEMP/sqlite.log" 2>&1 &
           pid=$!
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3001/health
-          bun src/db/postgres-move-smoke.ts export http://127.0.0.1:3001 "$session" "$RUNNER_TEMP/sqlite.zip"
+          bun src/scripts/postgres-move-smoke.ts export http://127.0.0.1:3001 "$session" "$RUNNER_TEMP/sqlite.zip"
           kill "$pid"
           wait "$pid" || true
 
@@ -217,8 +236,8 @@ jobs:
           pid=$!
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3001/health | tee "$RUNNER_TEMP/health.json"
           jq -e '.status == "ok"' "$RUNNER_TEMP/health.json"
-          session=$(DATABASE_URL="$POSTGRES_URL" bun src/db/postgres-move-smoke.ts session-postgres)
-          bun src/db/postgres-move-smoke.ts restore http://127.0.0.1:3001 "$session" "$RUNNER_TEMP/sqlite.zip"
+          session=$(DATABASE_URL="$POSTGRES_URL" bun src/scripts/postgres-move-smoke.ts session-postgres)
+          bun src/scripts/postgres-move-smoke.ts restore http://127.0.0.1:3001 "$session" "$RUNNER_TEMP/sqlite.zip"
           echo "MOVE_SESSION=$session" >> "$GITHUB_ENV"
           kill "$pid"
           wait "$pid" || true
@@ -228,10 +247,10 @@ jobs:
           DATABASE_URL="$POSTGRES_URL" nohup bun src/index.ts > "$RUNNER_TEMP/postgres-again.log" 2>&1 &
           pid=$!
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3001/health
-          bun src/db/postgres-move-smoke.ts export http://127.0.0.1:3001 "$MOVE_SESSION" "$RUNNER_TEMP/postgres.zip"
+          bun src/scripts/postgres-move-smoke.ts export http://127.0.0.1:3001 "$MOVE_SESSION" "$RUNNER_TEMP/postgres.zip"
           kill "$pid"
           wait "$pid" || true
-          bun src/db/postgres-move-smoke.ts compare "$RUNNER_TEMP/sqlite.zip" "$RUNNER_TEMP/postgres.zip"
+          bun src/scripts/postgres-move-smoke.ts compare "$RUNNER_TEMP/sqlite.zip" "$RUNNER_TEMP/postgres.zip"
 
       - name: Upload the backend logs
         if: ${{ !cancelled() }}
@@ -347,6 +366,9 @@ jobs:
 
       - name: Run linting
         run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
 
       - name: Run the time-zone tests
         run: npm run test:tz
@@ -936,6 +958,21 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Check the release tag matches package.json
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mismatch=0
+          for app in backend frontend; do
+            version=$(jq -r .version "$app/package.json")
+            if [ "$TAG" != "v$version" ]; then
+              echo "::error file=$app/package.json::Release tag $TAG does not match v$version in $app/package.json; bump the version in both package.json files before releasing."
+              mismatch=1
+            fi
+          done
+          exit "$mismatch"
+
       - name: Publish and deploy only a release cut from main
         if: github.event_name == 'release'
         run: |
@@ -1074,6 +1111,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     strategy:
       matrix:
         image: [backend, frontend]
@@ -1137,9 +1176,19 @@ jobs:
     name: Trigger Deployment
     runs-on: ubuntu-latest
     needs: publish-images
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    permissions:
+      contents: read
+      packages: read
 
     steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Trigger deployment webhook
         env:
           DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
@@ -1147,23 +1196,58 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
+          TAG: ${{ github.event.release.tag_name }}
+          IMAGE_TAG: ${{ needs.publish-images.outputs.version }}
         run: |
-          if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
-            jq -n --arg repository "$REPOSITORY" --arg branch "$REF_NAME" \
-              --arg commit "$COMMIT" --arg actor "$ACTOR" \
-              '{event: "deployment", repository: $repository, branch: $branch, commit: $commit, actor: $actor}' |
-              curl -X POST "$DEPLOY_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
-          else
+          if [ -z "$DEPLOY_WEBHOOK_URL" ]; then
             echo "ℹ️  DEPLOY_WEBHOOK_URL not configured, skipping webhook"
+            exit 0
           fi
+          if [ -z "$IMAGE_TAG" ]; then
+            echo "::error::Publish images reported no version tag for $TAG; the webhook was not called."
+            exit 1
+          fi
+          tag="$TAG"
+          image_tag="$IMAGE_TAG"
+          describe_image() {
+            local name="$REGISTRY/${1,,}"
+            local digest
+            if ! digest=$(docker buildx imagetools inspect "$name:$image_tag" --format '{{json .Manifest}}' | jq -er .digest); then
+              echo "::error::Could not read the digest of $name:$image_tag; the webhook was not called." >&2
+              return 1
+            fi
+            jq -nc --arg name "$name" --arg tag "$image_tag" --arg digest "$digest" \
+              '{name: $name, tag: $tag, digest: $digest}'
+          }
+          backend=$(describe_image "$BACKEND_IMAGE_NAME")
+          frontend=$(describe_image "$FRONTEND_IMAGE_NAME")
+          payload=$(jq -n --arg repository "$REPOSITORY" --arg branch "$REF_NAME" \
+            --arg commit "$COMMIT" --arg actor "$ACTOR" --arg tag "$tag" \
+            --argjson backend "$backend" --argjson frontend "$frontend" \
+            '{event: "deployment", repository: $repository, branch: $branch, commit: $commit, actor: $actor, tag: $tag, images: {backend: $backend, frontend: $frontend}}')
+          response=$(mktemp)
+          if ! status=$(curl --fail-with-body -sS --connect-timeout 10 --max-time 60 --retry 2 --retry-connrefused \
+            -o "$response" -w '%{http_code}' -X POST "$DEPLOY_WEBHOOK_URL" \
+            -H "Content-Type: application/json" --data-binary "$payload"); then
+            cat "$response"; echo
+            echo "::error::The deployment webhook failed (HTTP $status); nothing was confirmed as deployed."
+            exit 1
+          fi
+          if [[ "$status" != 2?? ]]; then
+            cat "$response"; echo
+            echo "::error::The deployment webhook answered HTTP $status, not 2xx; the deployment is not confirmed."
+            exit 1
+          fi
+          echo "🚀 Deployment webhook accepted (HTTP $status) for $tag."
 
       - name: Deployment notification
         env:
           DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          IMAGE_TAG: ${{ needs.publish-images.outputs.version }}
         run: |
           echo "✅ Docker images built and pushed successfully"
-          echo "Backend: $REGISTRY/$BACKEND_IMAGE_NAME:latest"
-          echo "Frontend: $REGISTRY/$FRONTEND_IMAGE_NAME:latest"
+          echo "Backend: $REGISTRY/${BACKEND_IMAGE_NAME,,}:$IMAGE_TAG"
+          echo "Frontend: $REGISTRY/${FRONTEND_IMAGE_NAME,,}:$IMAGE_TAG"
           echo ""
           if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
             echo "🚀 Deployment webhook triggered"

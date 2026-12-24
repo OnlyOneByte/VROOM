@@ -37,5 +37,5 @@ export const updateClaimSchema = z
     vehicleId: z.string().min(1).nullish(),
   })
   .refine((data) => Object.keys(data).length > 0, {
-    message: 'At least one field is required to update',
+    error: 'At least one field is required to update',
   });

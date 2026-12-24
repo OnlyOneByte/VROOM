@@ -22,23 +22,35 @@ describe('CachedDataNotice', () => {
 		render(CachedDataNotice, { savedAt: new Date(2024, 5, 15, 7, 0).getTime(), onRetry: vi.fn() });
 
 		expect(screen.getByText("You're offline")).toBeInTheDocument();
-		expect(screen.getByText(/Showing what this device saved today at 7:00\sAM\./)).toBeInTheDocument();
+		expect(
+			screen.getByText(/Showing what this device saved today at 7:00\sAM\./)
+		).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
 	});
 
 	it('says yesterday for a save from late last night, not today', () => {
 		onlineStatus.current = false;
-		render(CachedDataNotice, { savedAt: new Date(2024, 5, 14, 23, 30).getTime(), onRetry: vi.fn() });
+		render(CachedDataNotice, {
+			savedAt: new Date(2024, 5, 14, 23, 30).getTime(),
+			onRetry: vi.fn()
+		});
 
-		expect(screen.getByText(/Showing what this device saved yesterday at 11:30\sPM\./)).toBeInTheDocument();
+		expect(
+			screen.getByText(/Showing what this device saved yesterday at 11:30\sPM\./)
+		).toBeInTheDocument();
 	});
 
 	it('says yesterday just after midnight for a save an hour earlier', () => {
 		vi.setSystemTime(new Date(2024, 5, 15, 0, 30));
 		onlineStatus.current = false;
-		render(CachedDataNotice, { savedAt: new Date(2024, 5, 14, 23, 30).getTime(), onRetry: vi.fn() });
+		render(CachedDataNotice, {
+			savedAt: new Date(2024, 5, 14, 23, 30).getTime(),
+			onRetry: vi.fn()
+		});
 
-		expect(screen.getByText(/Showing what this device saved yesterday at 11:30\sPM\./)).toBeInTheDocument();
+		expect(
+			screen.getByText(/Showing what this device saved yesterday at 11:30\sPM\./)
+		).toBeInTheDocument();
 	});
 
 	it('offers a retry when the server is unreachable but the device is online', async () => {

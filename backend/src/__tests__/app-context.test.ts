@@ -30,6 +30,8 @@ describe('the app context', () => {
       .filter((f) => !/__tests__|test-helpers|\/scripts\/|\.d\.ts$|^src\/index\.ts$/.test(f))
       .map((f) => `./${f}`);
     expect(modules).toContain('./src/api/providers/sync-worker.ts');
+    expect(modules).toContain('./src/api/providers/domains/storage/registry.ts');
+    expect(modules).toContain('./src/boot.ts');
     const dir = mkdtempSync(join(tmpdir(), 'vroom-import-'));
     try {
       const file = join(dir, 'never-opened.db');

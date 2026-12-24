@@ -101,10 +101,7 @@ export class AnalyticsRepository {
       coveredVehicleIdsOf: (owners, timeZone) => this.queryCoveredVehicleIdsOf(owners, timeZone),
     });
     this.vehicle = new VehicleAnalytics(db, {
-      nameMap: (userId, filter, known) =>
-        known
-          ? Promise.resolve(new Map([[known.id, vehicleName(known)]]))
-          : this.queryVehicleNameMap(userId, filter),
+      nameMap: (userId, filter) => this.queryVehicleNameMap(userId, filter),
       coveredVehicleIds: (vehicleIds, userId, timeZone) =>
         this.queryCoveredVehicleIds(vehicleIds, userId, timeZone),
       allExpenses: (userId, range, filter, hideFinancials) =>
@@ -464,10 +461,9 @@ export class AnalyticsRepository {
   async getVehicleHealth(
     userId: string,
     vehicleId: string,
-    timeZone?: string,
-    known?: Vehicle
+    timeZone?: string
   ): Promise<VehicleHealthData> {
-    return this.vehicle.getVehicleHealth(userId, vehicleId, timeZone, known);
+    return this.vehicle.getVehicleHealth(userId, vehicleId, timeZone);
   }
 
   async getVehicleTCO(

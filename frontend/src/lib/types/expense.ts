@@ -110,11 +110,15 @@ export interface ExpenseCostBuckets extends CostBucketTotals {
 	byVehicle: Array<CostBucketTotals & { vehicleId: string; previous: CostBucketTotals | null }>;
 }
 
+export interface ExpenseCountResponse {
+	expenseCount: number;
+}
+
 export interface BackendExpenseResponse {
 	id: string;
 	vehicleId: string;
 	userId: string;
-	tags: string[];
+	tags: string[] | null;
 	canEdit?: boolean;
 	canDelete?: boolean;
 	canEditLocation?: boolean;

@@ -21,6 +21,8 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { shareCar } from '../../../test-helpers/members';
 import { ChargeUnit, DistanceUnit, VolumeUnit } from '../../../types';
+import { answerOf, onDev, pinnedZone } from './analytics-dev-reference';
+import { REFERENCE_COMMIT } from './reference/repos';
 
 const NOW = new Date('2030-06-15T12:00:00Z');
 const DAY = 86_400_000;
@@ -39,6 +41,7 @@ let viewer: Invitee;
 let euro: Invitee;
 let yen: Invitee;
 let owner: RequestFn;
+let ownerCookie: string;
 
 let carsMade = 0;
 
@@ -132,12 +135,12 @@ async function financing(id: string, vehicleId: string) {
 }
 
 beforeAll(async () => {
-  setSystemTime(NOW);
   ctx = await createTestApp();
+  setSystemTime(NOW);
   viewer = await createInvitee(ctx, 'parity-viewer');
   euro = await createInvitee(ctx, 'parity-euro');
   yen = await createInvitee(ctx, 'parity-yen');
-  owner = (await requestAs(ctx, ctx.user.id)).request;
+  ({ request: owner, cookie: ownerCookie } = await requestAs(ctx, ctx.user.id));
   const metric = {
     distanceUnit: DistanceUnit.KILOMETERS,
     volumeUnit: VolumeUnit.LITERS,
@@ -278,8 +281,13 @@ const ROUTES: [string, 'owner' | 'viewer' | 'yen', string][] = [
   ['items yen current', 'yen', `/query/items?${QUERY}`],
 ];
 
-const requester = (who: 'owner' | 'viewer' | 'yen'): RequestFn =>
+type Who = 'owner' | 'viewer' | 'yen';
+
+const requester = (who: Who): RequestFn =>
   who === 'owner' ? owner : who === 'viewer' ? viewer.request : yen.request;
+
+const devRequester = (who: Who): RequestFn =>
+  onDev(who === 'owner' ? ownerCookie : who === 'viewer' ? viewer.cookie : yen.cookie);
 
 function normalized(body: unknown): unknown {
   const text = JSON.stringify(body)
@@ -316,11 +324,59 @@ const comparable = (value: unknown) => (ON_POSTGRES ? withCarListsSorted(value) 
 
 test('analytics reads answer exactly as before the round-trip work', async () => {
   const actual: Record<string, unknown> = {};
-  for (const [label, who, path] of ROUTES) {
+  const captured = ROUTES.filter(([label]) => label in GOLDEN);
+  expect(captured.length).toBe(Object.keys(GOLDEN).length);
+  for (const [label, who, path] of captured) {
     const res = await requester(who)('GET', `/api/v1/analytics${path}`);
     actual[label] = { status: res.status, body: normalized(await res.json()) };
   }
-  for (const [label] of ROUTES) {
+  for (const [label] of captured) {
     expect(comparable(actual[label]), label).toEqual(comparable(GOLDEN[label]));
   }
+});
+
+async function liveAndDev(who: Who, path: string) {
+  const url = `/api/v1/analytics${path}`;
+  const live = await answerOf(requester(who), url);
+  const dev = await answerOf(devRequester(who), url);
+  return { live, dev };
+}
+
+test(`every analytics read answers exactly as dev at ${REFERENCE_COMMIT.slice(0, 7)}`, async () => {
+  await pinnedZone('Pacific/Auckland', async () => {
+    for (const [label, who, path] of ROUTES) {
+      const { live, dev } = await liveAndDev(who, path);
+      expect(dev.status, label).toBe(200);
+      expect({ label, ...live }).toEqual({ label, ...dev });
+    }
+  });
+});
+
+const NAMED: [string, Who, string][] = [
+  ['health', 'owner', '/vehicle-health?vehicleId=par-gas'],
+  ['health shared car', 'viewer', '/vehicle-health?vehicleId=par-co'],
+  ['tco', 'owner', '/vehicle-tco?vehicleId=par-gas'],
+  ['tco year', 'owner', '/vehicle-tco?vehicleId=par-co&year=2030'],
+  ['tco viewer', 'viewer', '/vehicle-tco?vehicleId=par-gas'],
+  ['tco co-owner', 'viewer', '/vehicle-tco?vehicleId=par-co'],
+  ['vehicle expenses', 'owner', `/vehicle-expenses?vehicleId=par-gas&${RANGE}`],
+  ['items by vehicle', 'owner', `/query/items?groupBy=vehicle&include=all&${QUERY}`],
+  ['items viewer', 'viewer', `/query/items?groupBy=vehicle&include=all&${QUERY}`],
+  ['financing', 'owner', '/financing'],
+  ['cross', 'owner', `/cross-vehicle?${RANGE}`],
+];
+
+test('vehicle names match dev after a rename while the name cache is warm', async () => {
+  await pinnedZone('Pacific/Auckland', async () => {
+    for (const [label, who, path] of NAMED) {
+      const { live, dev } = await liveAndDev(who, path);
+      expect({ label, ...live }).toEqual({ label, ...dev });
+    }
+    await ctx.sql.run('UPDATE vehicles SET nickname = ? WHERE id = ?', ['Renamed gas', 'par-gas']);
+    await ctx.sql.run('UPDATE vehicles SET model = ? WHERE id = ?', ['Renamed co', 'par-co']);
+    for (const [label, who, path] of NAMED) {
+      const { live, dev } = await liveAndDev(who, path);
+      expect({ label, renamed: true, ...live }).toEqual({ label, renamed: true, ...dev });
+    }
+  });
 });

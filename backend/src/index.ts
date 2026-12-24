@@ -9,13 +9,13 @@ import {
 import { startSyncWorker, stopSyncWorker } from './api/providers/sync-worker';
 import { startReminderScheduler, stopReminderScheduler } from './api/reminders/scheduler';
 import { appContext } from './app-context';
+import { finishSetup, runMigrations } from './boot';
 import { serverOptions } from './server-options';
 import './api/sync/init';
 import { prepareDemoGarage } from './api/auth/demo';
 import { discoverSignInProviders, requireSignInProvider } from './api/auth/providers/registry';
 import { removeStaleBackupTemp } from './api/sync/temp-folders';
 import { CONFIG } from './config';
-import { runMigrations } from './db/boot';
 import { startWalCheckpoints } from './db/connection';
 import { validateTrustedProxies } from './utils/client-ip';
 import { extractErrorMessage } from './utils/error-handling';
@@ -57,7 +57,7 @@ try {
 
 // A DB made by drizzle-kit push fails here with 'already exists'; see DatabaseMigrations.md.
 try {
-  await runMigrations();
+  await finishSetup(await runMigrations());
 } catch (error) {
   logger.error('Failed to run migrations on startup', {
     error,

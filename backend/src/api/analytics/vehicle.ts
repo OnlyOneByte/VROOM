@@ -132,7 +132,7 @@ export interface VehicleExpensesData {
 }
 
 export interface VehicleLookups {
-  nameMap(userId: string, filter: VehicleFilter, known?: Vehicle): Promise<Map<string, string>>;
+  nameMap(userId: string, filter: VehicleFilter): Promise<Map<string, string>>;
   coveredVehicleIds(
     vehicleIds: string[],
     userId: string,
@@ -152,12 +152,6 @@ export class VehicleAnalytics {
     private readonly db: AppDb,
     private readonly lookups: VehicleLookups
   ) {}
-
-  private async vehicleNameOf(userId: string, vehicleId: string, known?: Vehicle) {
-    const owned = known?.id === vehicleId && known.userId === userId ? known : undefined;
-    const names = await this.lookups.nameMap(userId, [vehicleId], owned);
-    return names.get(vehicleId) ?? 'Unknown';
-  }
 
   private async ownershipOf(
     userId: string,
@@ -226,18 +220,19 @@ export class VehicleAnalytics {
   async getVehicleHealth(
     userId: string,
     vehicleId: string,
-    timeZone?: string,
-    known?: Vehicle
+    timeZone?: string
   ): Promise<VehicleHealthData> {
     try {
-      const [vehicleName, maintenanceRows] = await Promise.all([
-        this.vehicleNameOf(userId, vehicleId, known),
+      const [vehicleNameMap, maintenanceRows] = await Promise.all([
+        this.lookups.nameMap(userId, [vehicleId]),
         this.db
           .select({ date: expenses.date, mileage: expenses.mileage })
           .from(expenses)
           .where(and(eq(expenses.vehicleId, vehicleId), eq(expenses.category, 'maintenance')))
           .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id)),
       ]);
+
+      const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
 
       const coveredVehicleIds = await this.lookups.coveredVehicleIds([vehicleId], userId, timeZone);
       const insuranceCoverage = coveredVehicleIds.has(vehicleId) ? 100 : 0;
@@ -276,10 +271,11 @@ export class VehicleAnalytics {
   ): Promise<VehicleTCOData> {
     const calendar = zonedCalendar(timeZone);
     try {
-      const [vehicleName, ownership] = await Promise.all([
-        this.vehicleNameOf(userId, vehicleId, known),
+      const [vehicleNameMap, ownership] = await Promise.all([
+        this.lookups.nameMap(userId, [vehicleId]),
         this.ownershipOf(userId, vehicleId, known),
       ]);
+      const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
       const { purchasePrice, salePrice, ownershipStart, ownershipEnd } = tcoOwnership(
         ownership,
         hideFinancials

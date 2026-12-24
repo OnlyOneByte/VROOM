@@ -5,4 +5,4 @@ timeout = 30000
 root = "src/"
 preload = ["./src/test-helpers/preload.ts"]
 # Coverage measures the app, not the test harness.
-coveragePathIgnorePatterns = ["src/test-helpers/**"]
+coveragePathIgnorePatterns = ["src/test-helpers/**", "src/**/__tests__/reference/**"]

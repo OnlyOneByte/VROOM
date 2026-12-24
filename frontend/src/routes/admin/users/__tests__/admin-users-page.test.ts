@@ -83,6 +83,8 @@ beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(NOW);
 	vi.clearAllMocks();
+	signup.reject.mockReset();
+	admin.disable.mockReset();
 	nav.url = new URL('http://localhost/admin/users');
 	history.replaceState(null, '', '/admin/users');
 	signup.serverRules.mockResolvedValue(ALL);

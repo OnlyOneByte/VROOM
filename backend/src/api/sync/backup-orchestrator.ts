@@ -6,10 +6,11 @@ import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { type UserPreferences, userProviders } from '../../db/schema';
 import type { BackupConfig, ProviderBackupSettings } from '../../types';
-import { decrypt, secretContextOf } from '../../utils/encryption';
 import { logger } from '../../utils/logger';
 import { OPERATION_TIMEOUTS, withTimeout } from '../../utils/timeout';
+import { decodeStoredCredentials } from '../providers/instantiate';
 import { healthFailure, recordProviderHealth } from '../providers/provider-status';
+import { backupService } from './backup';
 import {
   type BackupOrchestratorResult,
   type BackupOutcome,
@@ -21,6 +22,7 @@ import {
   isSyncEnabled,
 } from './backup-strategy';
 import { backupStrategyRegistry } from './backup-strategy-registry';
+import { hasChangesSinceLastSync } from './pending-changes';
 import { EXPORT_FOLDER_PREFIX } from './temp-folders';
 
 const MUTEX_TTL_MS = 2 * OPERATION_TIMEOUTS.BACKUP;
@@ -200,8 +202,7 @@ export class BackupOrchestrator {
     let exportDir: string | undefined;
     try {
       if (!force) {
-        const { activityTracker } = await import('./activity-tracker');
-        const hasChanges = await activityTracker.hasChangesSinceLastSync(userId);
+        const hasChanges = await hasChangesSinceLastSync(userId);
         if (!hasChanges) {
           return { timestamp, skipped: true, outcome: 'noop', failedProviders: [], results: {} };
         }
@@ -235,7 +236,6 @@ export class BackupOrchestrator {
         try {
           const wanted = zipsWanted(enabledProviders, providerTypes);
           if (wanted.photos) exportDir = await makeExportFolder(userId);
-          const { backupService } = await import('./backup');
           zips = await backupService.exportForProviders(userId, {
             data: wanted.data,
             photosPath: exportDir && join(exportDir, 'backup.zip'),
@@ -263,9 +263,7 @@ export class BackupOrchestrator {
 
         let decryptedCredentials: Record<string, unknown>;
         try {
-          decryptedCredentials = JSON.parse(
-            decrypt(providerRow.credentials, secretContextOf(providerRow))
-          ) as Record<string, unknown>;
+          decryptedCredentials = decodeStoredCredentials(providerRow) as Record<string, unknown>;
         } catch (error) {
           logger.warn('Failed to decrypt provider credentials, marking provider unusable', {
             providerId,

@@ -24,8 +24,7 @@ Coding conventions live in `docs/conventions/*.md`. Read `Overview.md`, `SvelteP
 `validate` runs lint, format check, type-check and tests in both apps; the backend's also
 builds. Run it in every subfolder you modified
 and fix everything it reports, including pre-existing findings. CI runs the same checks as
-separate job steps, skips only the frontend format check, and also builds the frontend and
-runs the Chromium e2e suite.
+separate job steps, and also builds the frontend and runs the Chromium e2e suite.
 
 First-time backend setup: copy `.env.example` to `.env`, then `bun run db:init` (add
 `--seed`, or `bun run db:seed`, for sample data). Sign-in needs a Google, GitHub or OIDC
@@ -63,20 +62,36 @@ See `docs/architecture.md` for the design decisions behind these.
 A green build is the floor, not "done".
 
 1. **Data safety is sacred.** No silent loss. Every schema table is either round-tripped by
-   backup/restore or on the documented exclusion list in the backend's
-   `src/api/sync/__tests__/backup-table-coverage.test.ts` (account identity, sessions,
-   encrypted provider credentials, per-device push subscriptions, and the server-wide
-   community stats aggregate and its refresh time, which are rebuilt daily and would import
-   a foreign population if restored on another server, the community collector key and its
-   cached stats file, which identify this server to the collector and would let a restored copy
-   on another server speak for it, and the roles, role assignments and
-   overrides, since a restore must never grant access: restored shares re-create theirs, the
-   sharing notifications, which describe other people's shares on this server, and
-   the driver fill-in batches, which only serve undo while entries keep their drivers, and the
-   server-wide record that the minor-unit money migration ran),
-   and those guards fail if
-   a new table is silently omitted; destructive actions disclose their full cascade; offline
-   writes never drop.
+   backup/restore or on the documented exclusion list (`EXCLUDED_BY_DESIGN`) in the backend's
+   `src/api/sync/__tests__/backup-table-coverage.test.ts`, and those guards fail if a new table
+   is silently omitted. The list, by reason:
+   - account identity and sign-in history: `users`, `sessions`, `account_events`;
+   - secrets that only work on this server: the encrypted provider credentials
+     (`user_providers`), the hashed calendar feed links (`calendar_feeds`) and the per-device
+     push subscriptions (`push_subscriptions`);
+   - community stats publication state, which belongs to the server rather than to one account
+     and would import a foreign population if restored on another server: the released figures,
+     their release time and the release member tags (`community_stats`, `community_refreshes`,
+     `community_release_members`), which the daily job replaces at each release and withdraws
+     groups from in between, and the server's own noise key (`community_noise_keys`), which it
+     keeps from run to run;
+   - the community collector key and its cached stats file (`community_collector`), which
+     identify this server to the collector and would let a restored copy on another server
+     speak for it;
+   - roles, role assignments and overrides (`roles`, `role_permissions`, `role_assignments`,
+     `permission_overrides`), since a restore must never grant access: restored shares
+     re-create theirs;
+   - records of what passed between accounts on this server: sharing notifications
+     (`share_notifications`), and vehicle transfers and their photo hand-overs
+     (`vehicle_transfers`, `photo_hand_overs`);
+   - state that belongs to the server, not to one account: the audit log (`audit_events`),
+     server settings (`server_settings`), sign-up invites (`server_invites`), the per-account
+     server AI request counts (`server_ai_usage`), and the record that the minor-unit money
+     migration ran (`money_unit_migrations`);
+   - short-lived working state: the driver fill-in batches (`driver_backfills`), which only
+     serve undo while entries keep their drivers, and trips still in progress (`trip_drafts`).
+
+   Destructive actions disclose their full cascade; offline writes never drop.
 2. **Correct for everyone.** Unit- and currency-correct for metric and non-USD users;
    timezone-correct dates; a user can never read or write another user's data.
 3. **Four states + a11y + mobile-first.** Every surface handles loading, empty, error, and
