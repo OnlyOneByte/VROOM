@@ -18,6 +18,7 @@ import { traceRequest } from '../../../test-helpers/query-trace';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
 import { seedVehicle } from '../../../test-helpers/seed';
 import * as tripService from '../../trips/service';
+import { referenceApp } from './reference/app';
 
 let ctx: TestApp;
 let editor: Invitee;
@@ -353,7 +354,7 @@ async function editedState(car: string, ids: Ids) {
 
 async function sharedCars(): Promise<string[]> {
   const fresh: string[] = [];
-  for (const nickname of ['fast', 'eager', 'slow']) {
+  for (const nickname of ['fast', 'eager', 'slow', 'dev']) {
     const car = await seedVehicle(ctx, { nickname, extra: { initialMileage: 1_000 } });
     await editor.acceptShare(car, 'editor');
     await viewer.acceptShare(car, 'viewer');
@@ -362,44 +363,64 @@ async function sharedCars(): Promise<string[]> {
   return fresh;
 }
 
-async function compareEdits(who: string, request: RequestFn): Promise<void> {
+const devApp = referenceApp();
+
+function onDev(cookie: string): RequestFn {
+  return async (method, path, body) =>
+    devApp.request(path, {
+      method,
+      headers: {
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: cookie,
+        ...(body !== undefined && { 'Content-Type': 'application/json' }),
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+}
+
+async function compareEdits(who: string, request: RequestFn, cookie: string): Promise<void> {
   const editCars = await sharedCars();
   const ids: Ids[] = [];
   for (const car of editCars) ids.push(await seedEdits(car));
+  const senders = [...editPaths.map(() => request), onDev(cookie)];
+  const runs = [...editPaths, (run: () => Promise<unknown>) => run()];
   for (const [n, step] of editSteps.entries()) {
     const answers = [];
     for (const [i, car] of editCars.entries()) {
-      const run = editPaths[i] as (go: () => Promise<unknown>) => Promise<unknown>;
+      const run = runs[i] as (go: () => Promise<unknown>) => Promise<unknown>;
+      const send = senders[i] as RequestFn;
       const carIds = ids[i] as Ids;
-      answers.push(labelled(car, carIds, await run(() => sendEdit(request, step, carIds))));
+      answers.push(labelled(car, carIds, await run(() => sendEdit(send, step, carIds))));
     }
     const label = { who, step: n, ...step };
-    expect({ ...label, answer: answers[0] }).toEqual({ ...label, answer: answers[2] });
-    expect({ ...label, answer: answers[1] }).toEqual({ ...label, answer: answers[2] });
+    for (const answer of answers.slice(0, 3)) {
+      expect({ ...label, answer }).toEqual({ ...label, answer: answers[3] });
+    }
   }
   const states = [];
   for (const [i, car] of editCars.entries()) states.push(await editedState(car, ids[i] as Ids));
-  expect({ who, state: states[0] }).toEqual({ who, state: states[2] });
-  expect({ who, state: states[1] }).toEqual({ who, state: states[2] });
+  for (const state of states.slice(0, 3)) {
+    expect({ who, state }).toEqual({ who, state: states[3] });
+  }
 }
 
 describe('odometer and trip edits and deletes', () => {
   test(
-    'answer and store exactly as the old path, for owner, editor, viewer and a stranger',
+    'answer and store exactly as dev and the locked path, for owner, editor, viewer and a stranger',
     async () => {
       const stranger = await createInvitee(ctx, 'writes-stranger');
-      const callers: [string, () => RequestFn][] = [
-        ['owner', () => ctx.authed],
-        ['editor', () => editor.request],
-        ['viewer', () => viewer.request],
-        ['stranger', () => stranger.request],
+      const callers: [string, () => RequestFn, () => string][] = [
+        ['owner', () => ctx.authed, () => ctx.cookie],
+        ['editor', () => editor.request, () => editor.cookie],
+        ['viewer', () => viewer.request, () => viewer.cookie],
+        ['stranger', () => stranger.request, () => stranger.cookie],
       ];
       const limits = CONFIG as { disableRateLimit: boolean };
       const limited = limits.disableRateLimit;
       limits.disableRateLimit = true;
       setSystemTime(new Date('2025-03-01T15:00:00.000Z'));
       try {
-        for (const [who, request] of callers) await compareEdits(who, request());
+        for (const [who, request, cookie] of callers) await compareEdits(who, request(), cookie());
       } finally {
         setSystemTime();
         limits.disableRateLimit = limited;

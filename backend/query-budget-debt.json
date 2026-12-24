@@ -24,6 +24,46 @@
       "issue": "#3318",
       "postgres": 5
     },
+    "POST /api/v1/vehicles/:vehicleId/drivers": {
+      "issue": "#3444",
+      "postgres": 5
+    },
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview": {
+      "issue": "#3444",
+      "postgres": 8
+    },
+    "PUT /api/v1/vehicles/:vehicleId/drivers/rules": {
+      "issue": "#3444",
+      "postgres": 4
+    },
+    "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId": {
+      "issue": "#3444",
+      "postgres": 5
+    },
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill": {
+      "issue": "#3444",
+      "postgres": 12
+    },
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/:batchId/undo": {
+      "issue": "#3444",
+      "postgres": 7
+    },
+    "PUT /api/v1/vehicles/:id": {
+      "issue": "#3444",
+      "postgres": 7
+    },
+    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail": {
+      "issue": "#3444",
+      "postgres": 10
+    },
+    "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover": {
+      "issue": "#3444",
+      "postgres": 9
+    },
+    "DELETE /api/v1/vehicles/:vehicleId/photos/:photoId": {
+      "issue": "#3444",
+      "postgres": 18
+    },
     "POST /api/v1/expenses/import": {
       "issue": "#3345",
       "postgres": 6
@@ -75,38 +115,6 @@
     "DELETE /api/v1/reminders/:id": {
       "issue": "#3318",
       "postgres": 11
-    },
-    "POST /api/v1/vehicles/:vehicleId/drivers": {
-      "issue": "#3444",
-      "postgres": 5
-    },
-    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview": {
-      "issue": "#3444",
-      "postgres": 8
-    },
-    "PUT /api/v1/vehicles/:vehicleId/drivers/rules": {
-      "issue": "#3444",
-      "postgres": 4
-    },
-    "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId": {
-      "issue": "#3444",
-      "postgres": 5
-    },
-    "PUT /api/v1/vehicles/:id": {
-      "issue": "#3444",
-      "postgres": 7
-    },
-    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail": {
-      "issue": "#3444",
-      "postgres": 10
-    },
-    "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover": {
-      "issue": "#3444",
-      "postgres": 9
-    },
-    "DELETE /api/v1/vehicles/:vehicleId/photos/:photoId": {
-      "issue": "#3444",
-      "postgres": 18
     }
   },
   "unbudgeted": [
@@ -154,8 +162,6 @@
     "POST /api/v1/auth/logout",
     "POST /api/v1/auth/refresh",
     "POST /api/v1/vehicles/:vehicleId/photos",
-    "POST /api/v1/vehicles/:vehicleId/drivers/backfill",
-    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/:batchId/undo",
     "POST /api/v1/expenses/import/detect",
     "POST /api/v1/photos/:entityType/:entityId",
     "POST /api/v1/providers",

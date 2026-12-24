@@ -181,6 +181,7 @@ src/api/odometer/__tests__/odometer-authorize.test.ts
 src/api/odometer/__tests__/odometer-history-route.test.ts
 src/api/odometer/__tests__/odometer-history.property.test.ts
 src/api/odometer/__tests__/odometer-trip-writes-parity.test.ts
+src/api/odometer/__tests__/outbox-burst-replay.test.ts
 src/api/odometer/__tests__/recorded-at-today.test.ts
 src/api/odometer/__tests__/repository.property.test.ts
 src/api/odometer/__tests__/shared-odometer.test.ts

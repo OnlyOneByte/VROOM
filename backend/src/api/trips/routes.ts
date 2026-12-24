@@ -265,6 +265,7 @@ routes.put(
     const ownerId = await authorizedOwner(c, existing);
     const updated = await saveEdit(c, existing, ownerId, data, timeZone);
     return c.json({
+      success: true,
       data: (await present(c, [hideDriverFields(c, updated.vehicleId, updated)]))[0],
       message: 'Trip updated',
     });
