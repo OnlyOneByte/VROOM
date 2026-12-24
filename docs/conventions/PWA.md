@@ -127,12 +127,28 @@ form on that entry.
 `saveQueuedExpense()` (`expense-form/requeue-expense.ts`) validates the form and calls
 `replaceParkedExpense()`, which:
 
-- replaces the entry in place, keeping its `id`, `clientId` and `timestamp`, so the server's
-  `clientId` dedupe still applies, and clears the needs-attention mark;
+- replaces the entry in place, keeping its `id` and `timestamp`, and clears the needs-attention
+  mark. It keeps the `clientId` too, so the server's `clientId` dedupe still applies, unless
+  the edit moves the entry to another vehicle or day: then the entry gets a fresh `clientId`;
+- never overwrites the stored photos. An entry's photos live under its `photoKey`, or under
+  its `clientId` when it has none (`queuedPhotoKey()`), and delivery, the form and removal all
+  read that key. An edit that brings photos saves them under a fresh key first and switches
+  `photoKey` in the same queue write as the rest of the entry. An edit saved without its
+  photos (the form couldn't read them) keeps the key, so the photos stay with the entry even
+  when it moves. A refused edit therefore always leaves the entry with its original photos;
 - returns `not-parked` if the entry stopped being parked during the edit (a sync-panel retry
   or a sync started, or it was removed), so the edit never overwrites an entry that may
   already be on its way to the server;
 - returns `failed` if localStorage or the photo store can't save it.
+
+The photos an edit leaves unused, the new copy after a refusal or the old key after a save,
+are deleted straight away. When the photo store refuses that delete, the key goes on a list in
+localStorage (`vroom_orphaned_photos`). Every start for an account (`setOfflineQueueOwner()`,
+once the queue has loaded) deletes each listed key that no queued row of any kind, in
+localStorage or the outbox, still names, and keeps on the list the keys whose delete fails
+again, for the next start. A key is listed only once nothing can use it any more, so the sweep
+never touches another tab's edit in progress. A tab closed in the middle of an edit, between
+saving the new photos and the queue write, can still leave one unlisted copy behind.
 
 After a successful requeue, the form starts a sync when online, or leaves the entry for the
 next auto-sync. An entry the server did create (it has a `serverId`, for example when only

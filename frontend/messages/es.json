@@ -412,7 +412,6 @@
 	"expf_vehicle_gone": "Ese vehículo ya no existe. Elige otro.",
 	"expf_requeue_failed": "No se pudo actualizar este registro en este dispositivo. Comprueba el espacio libre del dispositivo e inténtalo de nuevo.",
 	"expf_requeue_not_parked": "Este registro empezó a sincronizarse o se eliminó mientras lo editabas, así que tus cambios no se guardaron. Revísalo en la lista de gastos.",
-	"expf_requeue_photos_unreadable": "No se pudieron cargar las fotos de este registro, así que aún no puede pasar a otro vehículo ni a otra fecha. Mantén su vehículo y su fecha, o inténtalo más tarde.",
 	"expf_requeue_syncing": "Registro actualizado. Sincronizándolo ahora.",
 	"expf_requeue_offline": "Registro actualizado. Se sincronizará cuando vuelvas a estar en línea.",
 	"expf_saved_for": "{amount} guardado para {vehicle}",

@@ -16,10 +16,13 @@ import {
 import { CHANGE_FIELDS, applyExpenseChanges } from '#lib/utils/expense-changes.ts';
 import {
 	deletePendingPhotos,
+	discardOrphanedPhotos,
+	forgetOrphanedPhotoKeys,
 	hasRoomForQueuedPhotos,
-	loadPendingPhotos,
+	orphanedPhotoKeys,
 	savePendingPhotos
 } from '#lib/utils/sync/outbox-photos.ts';
+import { queuedPhotoKey } from '#lib/utils/sync/queued-photo-key.ts';
 
 export { currentOfflineQueueOwner, setOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 
@@ -28,6 +31,7 @@ const OFFLINE_STORAGE_VERSION = '3.0';
 export interface OfflineExpense {
 	id: string;
 	clientId?: string;
+	photoKey?: string;
 	vehicleId: string;
 	type?: string;
 	tags: string[];
@@ -215,37 +219,48 @@ function followOwner(userId: string | null): void {
 		outboxBroken = false;
 		publishQueue([]);
 		queueReady = loadOutbox(userId);
-		return;
+	} else {
+		queueReady = Promise.resolve();
+		publishQueue(loadEntries());
+		notifyQueueLoaded();
 	}
-	queueReady = Promise.resolve();
-	publishQueue(loadEntries());
-	notifyQueueLoaded();
+	if (userId && browser) void queueReady.then(sweepOrphanedPhotos);
 }
 
 function discardUnscoped(): void {
-	const clientIds = discardUnscopedQueue<OutboxEntry>().flatMap(
-		entry => createClientId(entry) ?? []
-	);
-	if (clientIds.length > 0) void deleteUnqueuedPhotos(clientIds);
+	const photoKeys = discardUnscopedQueue<OutboxEntry>().flatMap(entry => photoKeyOf(entry) ?? []);
+	if (photoKeys.length > 0) void deleteUnqueuedPhotos(photoKeys);
 }
 
-function queuedClientIds(rows: unknown[], into: Set<unknown>): void {
+function queuedPhotoKeys(rows: unknown[], into: Set<unknown>): void {
 	for (const row of rows) {
-		if (row && typeof row === 'object' && 'clientId' in row) into.add(row.clientId);
+		if (!row || typeof row !== 'object') continue;
+		if ('clientId' in row) into.add(row.clientId);
+		if ('photoKey' in row) into.add(row.photoKey);
 	}
 }
 
-async function deleteUnqueuedPhotos(clientIds: string[]): Promise<void> {
+async function deleteUnqueuedPhotos(photoKeys: string[]): Promise<string[]> {
 	const queued = new Set<unknown>();
 	try {
-		queuedClientIds(scopedLocalRows(), queued);
-		if (hasOutboxDb()) queuedClientIds(await allOutboxRows(), queued);
+		queuedPhotoKeys(scopedLocalRows(), queued);
+		if (hasOutboxDb()) queuedPhotoKeys(await allOutboxRows(), queued);
 	} catch {
-		return;
+		return photoKeys;
 	}
-	for (const clientId of clientIds) {
-		if (!queued.has(clientId)) await deletePendingPhotos(clientId).catch(() => undefined);
+	const kept: string[] = [];
+	for (const photoKey of photoKeys) {
+		if (queued.has(photoKey)) continue;
+		await deletePendingPhotos(photoKey).catch(() => kept.push(photoKey));
 	}
+	return kept;
+}
+
+async function sweepOrphanedPhotos(): Promise<void> {
+	const listed = orphanedPhotoKeys();
+	if (listed.length === 0) return;
+	const kept = new Set(await deleteUnqueuedPhotos(listed));
+	forgetOrphanedPhotoKeys(listed.filter(photoKey => !kept.has(photoKey)));
 }
 
 function publishQueue(entries: OutboxEntry[]): void {
@@ -425,7 +440,7 @@ export function findParkedExpense(id: string): OfflineExpense | undefined {
 	return loadOfflineExpenses().find(expense => expense.id === id && isEditableParked(expense));
 }
 
-export type ReplaceParkedResult = 'saved' | 'not-parked' | 'photos-unreadable' | 'failed';
+export type ReplaceParkedResult = 'saved' | 'not-parked' | 'failed';
 
 function sameVehicleAndDay(a: Pick<OfflineExpense, 'vehicleId' | 'date'>, b: typeof a): boolean {
 	return a.vehicleId === b.vehicleId && a.date.slice(0, 10) === b.date.slice(0, 10);
@@ -433,7 +448,10 @@ function sameVehicleAndDay(a: Pick<OfflineExpense, 'vehicleId' | 'date'>, b: typ
 
 export async function replaceParkedExpense(
 	id: string,
-	expense: Omit<OfflineExpense, 'id' | 'clientId' | 'timestamp' | 'synced' | 'version'>,
+	expense: Omit<
+		OfflineExpense,
+		'id' | 'clientId' | 'photoKey' | 'timestamp' | 'synced' | 'version'
+	>,
 	photos: File[] | null
 ): Promise<ReplaceParkedResult> {
 	const parked = findParkedExpense(id);
@@ -441,52 +459,36 @@ export async function replaceParkedExpense(
 	if (!parked.clientId && photos?.length) return 'failed';
 	const clientId =
 		parked.clientId && !sameVehicleAndDay(parked, expense) ? crypto.randomUUID() : parked.clientId;
-	const keepsStoredPhotos = photos === null && clientId === parked.clientId;
-	const photosToSave =
-		photos ??
-		(keepsStoredPhotos ? null : await loadPendingPhotos(parked.clientId!).catch(() => null));
-	if (!keepsStoredPhotos && photosToSave === null) return 'photos-unreadable';
-	const previousPhotos =
-		!keepsStoredPhotos && clientId === parked.clientId && clientId
-			? await loadPendingPhotos(clientId).catch(() => null)
-			: [];
-	if (clientId && photosToSave && !(await savePendingPhotos(clientId, photosToSave))) {
-		return 'failed';
-	}
-	const undoPhotos = async () => {
-		if (clientId && photosToSave && previousPhotos) {
-			await savePendingPhotos(clientId, previousPhotos);
-		}
-	};
+	const newPhotoKey = photos && clientId ? crypto.randomUUID() : undefined;
+	const savesPhotos = !!newPhotoKey && !!photos?.length;
+	if (savesPhotos && !(await savePendingPhotos(newPhotoKey, photos))) return 'failed';
 
 	let stillParked = false;
+	let replacedPhotoKey: string | undefined;
 	const saved = await changeQueue(expenses => {
 		const existing = expenses.find(entry => entry.id === id);
 		stillParked = !!existing && !isQueuedChange(existing) && isEditableParked(existing);
 		if (!existing || !stillParked) return null;
+		replacedPhotoKey = photoKeyOf(existing);
+		const photoKey = newPhotoKey ?? replacedPhotoKey;
 		const replaced: OfflineExpense = {
 			...expense,
 			amount: roundToMinorUnit(expense.amount, expense.currency),
 			id: existing.id,
 			...(clientId !== undefined && { clientId }),
+			...(photoKey !== undefined && photoKey !== clientId && { photoKey }),
 			timestamp: existing.timestamp,
 			synced: false,
 			version: OFFLINE_STORAGE_VERSION
 		};
 		return expenses.map(entry => (entry.id === id ? replaced : entry));
 	});
-	if (saved && !stillParked) {
-		await undoPhotos();
-		return 'not-parked';
+	if (saved && stillParked) {
+		if (newPhotoKey && replacedPhotoKey) await discardOrphanedPhotos(replacedPhotoKey);
+		return 'saved';
 	}
-	if (!saved) {
-		await undoPhotos();
-		return 'failed';
-	}
-	if (parked.clientId && clientId !== parked.clientId) {
-		await deletePendingPhotos(parked.clientId).catch(() => undefined);
-	}
-	return 'saved';
+	if (savesPhotos) await discardOrphanedPhotos(newPhotoKey);
+	return saved ? 'not-parked' : 'failed';
 }
 
 export async function removeOfflineExpense(id: string): Promise<void> {
@@ -495,9 +497,9 @@ export async function removeOfflineExpense(id: string): Promise<void> {
 		removed = expenses.find(expense => expense.id === id);
 		return expenses.filter(expense => expense.id !== id);
 	});
-	const clientId = createClientId(removed);
-	if (saved && clientId) {
-		deletePendingPhotos(clientId).catch(() => undefined);
+	const photoKey = photoKeyOf(removed);
+	if (saved && photoKey) {
+		deletePendingPhotos(photoKey).catch(() => undefined);
 	}
 }
 
@@ -510,11 +512,11 @@ export async function takeOfflineQueue(owner: string): Promise<string[]> {
 	}, owner);
 	if (!saved && removed.length > 0) return [];
 	removeLocalQueue(owner);
-	return removed.flatMap(entry => createClientId(entry) ?? []);
+	return removed.flatMap(entry => photoKeyOf(entry) ?? []);
 }
 
-function createClientId(entry: OutboxEntry | undefined): string | undefined {
-	return entry && !isQueuedChange(entry) ? entry.clientId : undefined;
+function photoKeyOf(entry: OutboxEntry | undefined): string | undefined {
+	return entry && !isQueuedChange(entry) ? queuedPhotoKey(entry) : undefined;
 }
 
 function isUnsentCreate(entry: OutboxEntry): entry is OfflineExpense {
@@ -592,7 +594,7 @@ export async function queueExpenseDelete(
 			const create = entries.find(entry => entry.id === target.entryId);
 			if (!create || !isUnsentCreate(create)) return null;
 			queued = true;
-			photosOf = create.clientId;
+			photosOf = queuedPhotoKey(create);
 			return replaceEntry(entries, create.id, {
 				kind: 'delete',
 				id: create.id,

@@ -1396,7 +1396,7 @@ describe('queue owner scoping', () => {
 		expect(JSON.parse(store.get(scoped('user-11'))!)).toEqual([parked]);
 	});
 
-	it('an edit refused by a retry that unparked the entry puts the previous photos back', async () => {
+	it('an edit refused by a retry that unparked the entry leaves the previous photos in place', async () => {
 		const db = fakePhotoDb();
 		vi.stubGlobal('indexedDB', db);
 		const before = new File(['old'], 'before.jpg', { type: 'image/jpeg' });
@@ -1444,7 +1444,7 @@ describe('queue owner scoping', () => {
 		});
 	}
 
-	it('a queue write that fails puts the previous photos back', async () => {
+	it('a queue write that fails leaves the previous photos in place', async () => {
 		const { db, store, parked, before, edited } = parkedWithPhoto('user-14');
 		failQueueWrites('user-14');
 
@@ -1487,23 +1487,17 @@ describe('queue owner scoping', () => {
 		expect(row?.clientId).not.toBe('c1');
 	});
 
-	it('a photo read that fails still lets the edit through', async () => {
+	it('an edit with new photos keeps its client id, stores them under a fresh key and drops the old ones', async () => {
 		const { db, store, edited } = parkedWithPhoto('user-18');
-		const transaction = db.database.transaction;
-		let first = true;
-		db.database.transaction = (...args: Parameters<typeof transaction>) => {
-			if (first) {
-				first = false;
-				throw new DOMException('broken', 'InvalidStateError');
-			}
-			return transaction(...args);
-		};
 
 		expect(await replaceParkedExpense('parked', requeueInput, [edited])).toBe('saved');
 
-		expect(db.photos.get('c1')).toEqual([edited]);
 		const [row] = JSON.parse(store.get(scoped('user-18'))!) as OfflineExpense[];
 		expect(row?.clientId).toBe('c1');
+		expect(row?.photoKey).toBeDefined();
+		expect(row?.photoKey).not.toBe('c1');
+		expect([...db.photos.keys()]).toEqual([row!.photoKey]);
+		expect(db.photos.get(row!.photoKey!)).toEqual([edited]);
 	});
 
 	it('an edit saved without its photos keeps the stored photos untouched', async () => {
@@ -1516,18 +1510,19 @@ describe('queue owner scoping', () => {
 		expect(row?.clientId).toBe('c1');
 	});
 
-	it('a moved entry saved without its photos carries the stored photos to its new id', async () => {
+	it('a moved entry saved without its photos keeps them where they are', async () => {
 		const { db, store, before } = parkedWithPhoto('user-20', { vehicleId: 'v2' });
 
 		expect(await replaceParkedExpense('parked', requeueInput, null)).toBe('saved');
 
 		const [row] = JSON.parse(store.get(scoped('user-20'))!) as OfflineExpense[];
 		expect(row?.clientId).not.toBe('c1');
-		expect(db.photos.get(row!.clientId!)).toEqual([before]);
-		expect(db.photos.has('c1')).toBe(false);
+		expect(row?.photoKey).toBe('c1');
+		expect([...db.photos.keys()]).toEqual(['c1']);
+		expect(db.photos.get('c1')).toEqual([before]);
 	});
 
-	it('a queue write that fails for a moved entry drops the copied photos and keeps the originals', async () => {
+	it('a queue write that fails for a moved entry saved without its photos copies nothing', async () => {
 		const { db, store, parked, before } = parkedWithPhoto('user-22', { vehicleId: 'v2' });
 		let photosAtQueueWrite = new Map<unknown, unknown>();
 		localStorageMock.setItem.mockImplementation((key: string) => {
@@ -1538,32 +1533,26 @@ describe('queue owner scoping', () => {
 
 		expect(await replaceParkedExpense('parked', requeueInput, null)).toBe('failed');
 
-		const copies = [...photosAtQueueWrite].filter(([key]) => key !== 'c1');
-		expect(copies).toEqual([[expect.any(String), [before]]]);
+		expect([...photosAtQueueWrite.keys()]).toEqual(['c1']);
 		expect([...db.photos.keys()]).toEqual(['c1']);
 		expect(db.photos.get('c1')).toEqual([before]);
 		expect(JSON.parse(store.get(scoped('user-22'))!)).toEqual([parked]);
 	});
 
-	it('a moved entry whose stored photos still cannot be read is refused, keeping them', async () => {
-		const { db, store, parked, before } = parkedWithPhoto('user-21', { vehicleId: 'v2' });
-		const transaction = db.database.transaction;
-		let first = true;
-		db.database.transaction = (...args: Parameters<typeof transaction>) => {
-			if (first) {
-				first = false;
-				throw new DOMException('broken', 'InvalidStateError');
-			}
-			return transaction(...args);
+	it('a moved entry saved without its photos never reads them, so a broken photo store cannot refuse it', async () => {
+		const { db, store, before } = parkedWithPhoto('user-21', { vehicleId: 'v2' });
+		db.database.transaction = () => {
+			throw new DOMException('broken', 'InvalidStateError');
 		};
 
-		expect(await replaceParkedExpense('parked', requeueInput, null)).toBe('photos-unreadable');
+		expect(await replaceParkedExpense('parked', requeueInput, null)).toBe('saved');
 
+		const [row] = JSON.parse(store.get(scoped('user-21'))!) as OfflineExpense[];
+		expect(row?.photoKey).toBe('c1');
 		expect(db.photos.get('c1')).toEqual([before]);
-		expect(JSON.parse(store.get(scoped('user-21'))!)).toEqual([parked]);
 	});
 
-	it('an edit that moves the entry to another vehicle or day gets a fresh client id, and its photos move with it', async () => {
+	it('an edit that moves the entry to another vehicle or day gets a fresh client id, and its photos are stored again under a fresh key', async () => {
 		const db = fakePhotoDb();
 		vi.stubGlobal('indexedDB', db);
 		const receipt = new File(['r'], 'receipt.jpg', { type: 'image/jpeg' });
@@ -1586,7 +1575,7 @@ describe('queue owner scoping', () => {
 		const [row] = JSON.parse(store.get(scoped('user-13'))!) as OfflineExpense[];
 		expect(row?.clientId).toBeDefined();
 		expect(row?.clientId).not.toBe('c1');
-		expect(db.photos.get(row!.clientId!)).toEqual([receipt]);
+		expect(db.photos.get(row!.photoKey!)).toEqual([receipt]);
 		expect(db.photos.has('c1')).toBe(false);
 	});
 });

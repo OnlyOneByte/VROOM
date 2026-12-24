@@ -44,15 +44,10 @@ const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const { markLocationsCleared } = await import('#lib/location/location-cleared.ts');
 const { ExpenseFormState } = await import('../expense-form-state.svelte');
 const { loadQueuedExpense, loadQueuedPhotos } = await import('../expense-form-loaders');
-const {
-	saveQueuedExpense,
-	requeueFailedMessage,
-	requeueNotParkedMessage,
-	requeuePhotosUnreadableMessage
-} = await import('../requeue-expense');
+const { saveQueuedExpense, requeueFailedMessage, requeueNotParkedMessage } =
+	await import('../requeue-expense');
 const REQUEUE_FAILED_MESSAGE = requeueFailedMessage();
 const REQUEUE_NOT_PARKED_MESSAGE = requeueNotParkedMessage();
-const REQUEUE_PHOTOS_UNREADABLE_MESSAGE = requeuePhotosUnreadableMessage();
 
 const parked: OfflineExpense = {
 	id: 'offline_1',
@@ -109,6 +104,15 @@ describe('loadQueuedExpense', () => {
 		});
 		expect(state.pendingFiles).toEqual([photo]);
 		expect(storage.loadPendingPhotos).toHaveBeenCalledWith('client-1');
+	});
+
+	test('an entry whose photos were saved again by an earlier edit loads them from its photo key', async () => {
+		storage.findParkedExpense.mockReturnValue({ ...parked, photoKey: 'photos-2' });
+		const state = newState();
+
+		await loadQueuedExpense(state, 'offline_1');
+
+		expect(storage.loadPendingPhotos).toHaveBeenCalledWith('photos-2');
 	});
 
 	test('an entry that is gone says so and goes back', async () => {
@@ -275,17 +279,6 @@ describe('saveQueuedExpense', () => {
 
 		expect(state.submitError).toBeNull();
 		expect(storage.replaceParkedExpense).toHaveBeenCalledTimes(1);
-	});
-
-	test('a move refused because its photos cannot be read says so, not "check storage"', async () => {
-		storage.replaceParkedExpense.mockResolvedValue('photos-unreadable');
-		const state = await loadedState();
-		state.formData.amount = '45.10';
-
-		await saveQueuedExpense(state);
-
-		expect(state.submitError).toBe(REQUEUE_PHOTOS_UNREADABLE_MESSAGE);
-		expect(gotoDynamic).not.toHaveBeenCalled();
 	});
 
 	test('an entry that started syncing meanwhile keeps the form open and says so', async () => {

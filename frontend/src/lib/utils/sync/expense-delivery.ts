@@ -17,6 +17,7 @@ import {
 } from '#lib/utils/sync/expense-outbox.ts';
 import { currentOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 import { loadPendingPhotos, savePendingPhotos } from '#lib/utils/sync/outbox-photos.ts';
+import { queuedPhotoKey } from '#lib/utils/sync/queued-photo-key.ts';
 import {
 	ApiError,
 	extractErrorMessage,
@@ -110,14 +111,14 @@ function wasEditedOnServer(row: BackendExpenseResponse): boolean {
 }
 
 async function uploadPhotosInOrder(
-	clientId: string,
+	photoKey: string,
 	serverId: string,
 	owner: string | null
 ): Promise<void> {
-	const photos = await loadPendingPhotos(clientId);
+	const photos = await loadPendingPhotos(photoKey);
 	for (const [index, photo] of photos.entries()) {
 		await expenseApi.uploadPhoto('expense', serverId, photo, queuedFor(owner));
-		await savePendingPhotos(clientId, photos.slice(index + 1));
+		await savePendingPhotos(photoKey, photos.slice(index + 1));
 	}
 }
 
@@ -370,14 +371,14 @@ class ExpenseDelivery {
 		serverId: string,
 		owner: string | null
 	): Promise<void> {
-		const clientId = expense.clientId;
-		if (!clientId) return Promise.resolve();
-		const inFlight = this.photoUploads.get(clientId);
+		const photoKey = queuedPhotoKey(expense);
+		if (!photoKey) return Promise.resolve();
+		const inFlight = this.photoUploads.get(photoKey);
 		if (inFlight) return inFlight;
-		const upload = uploadPhotosInOrder(clientId, serverId, owner).finally(() =>
-			this.photoUploads.delete(clientId)
+		const upload = uploadPhotosInOrder(photoKey, serverId, owner).finally(() =>
+			this.photoUploads.delete(photoKey)
 		);
-		this.photoUploads.set(clientId, upload);
+		this.photoUploads.set(photoKey, upload);
 		return upload;
 	}
 

@@ -205,6 +205,24 @@ describe('offline photo delivery', () => {
 		expect(await queuedPhotos.loadPendingPhotos('cid-1')).toEqual([]);
 	});
 
+	it('sends the photos stored under an entry photo key, not under its clientId', async () => {
+		const [stale, receipt] = [photo('stale.jpg'), photo('receipt.jpg')];
+		storage.saveOfflineExpenses([queued({ photoKey: 'photos-2' })]);
+		await queuedPhotos.savePendingPhotos('cid-1', [stale]);
+		await queuedPhotos.savePendingPhotos('photos-2', [receipt]);
+		mockFetch.mockImplementation((_url: string, init?: { method?: string }) =>
+			Promise.resolve(
+				(init?.method ?? 'GET') === 'GET' ? respond(200, []) : respond(201, serverRow())
+			)
+		);
+
+		const run = await syncManager.syncAll();
+
+		expect(run.synced).toBe(1);
+		expect(uploadPhoto.mock.calls.map(call => (call[2] as File).name)).toEqual(['receipt.jpg']);
+		expect(await queuedPhotos.loadPendingPhotos('photos-2')).toEqual([]);
+	});
+
 	it('parks a photo the server rejects without treating the saved expense as unsynced', async () => {
 		storage.saveOfflineExpenses([queued()]);
 		await queuedPhotos.savePendingPhotos('cid-1', [photo('huge.jpg')]);

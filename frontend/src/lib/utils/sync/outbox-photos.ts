@@ -3,6 +3,7 @@ import { openStoreDb } from '#lib/utils/offline-outbox-db.ts';
 
 const PHOTO_DB_NAME = 'vroom_offline_photos';
 const PHOTO_STORE = 'photos';
+const ORPHANED_PHOTOS_KEY = 'vroom_orphaned_photos';
 
 export const MAX_QUEUED_PHOTOS = 30;
 export const MAX_QUEUED_PHOTO_BYTES = 150 * 1024 * 1024;
@@ -75,4 +76,40 @@ export async function loadPendingPhotos(clientId: string): Promise<File[]> {
 export async function deletePendingPhotos(clientId: string): Promise<void> {
 	if (!hasPhotoStore()) return;
 	await runPhotoStore('readwrite', store => store.delete(clientId));
+}
+
+export function orphanedPhotoKeys(): string[] {
+	try {
+		const listed: unknown = JSON.parse(localStorage.getItem(ORPHANED_PHOTOS_KEY) ?? '[]');
+		return Array.isArray(listed)
+			? listed.filter((key): key is string => typeof key === 'string')
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+function listOrphanedPhotoKeys(keys: string[]): void {
+	try {
+		if (keys.length === 0) localStorage.removeItem(ORPHANED_PHOTOS_KEY);
+		else localStorage.setItem(ORPHANED_PHOTOS_KEY, JSON.stringify(keys));
+	} catch (error) {
+		if (import.meta.env.DEV) console.error('Failed to list orphaned offline photos:', error);
+	}
+}
+
+export function forgetOrphanedPhotoKeys(keys: string[]): void {
+	const forgotten = new Set(keys);
+	const listed = orphanedPhotoKeys();
+	if (listed.some(key => forgotten.has(key))) {
+		listOrphanedPhotoKeys(listed.filter(key => !forgotten.has(key)));
+	}
+}
+
+export async function discardOrphanedPhotos(key: string): Promise<void> {
+	try {
+		await deletePendingPhotos(key);
+	} catch {
+		listOrphanedPhotoKeys([...new Set([...orphanedPhotoKeys(), key])]);
+	}
 }

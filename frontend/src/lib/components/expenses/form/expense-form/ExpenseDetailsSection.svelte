@@ -13,6 +13,7 @@
 	import type { LazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import type { EnergyMode } from '../FuelFieldsSection.svelte';
 	import type { ExpenseFormState } from './expense-form-state.svelte';
+	import { queuedPhotoKey } from '#lib/utils/sync/queued-photo-key.ts';
 	import { loadQueuedPhotos } from './expense-form-loaders';
 	import { GROUP_LOCKED } from './quick-classes';
 
@@ -50,6 +51,10 @@
 
 	let photoPicker = $state<HTMLDivElement | null>(null);
 
+	const queuedPhotos = $derived(
+		form.queuedExpense ? queuedPhotoKey(form.queuedExpense) : undefined
+	);
+
 	const detailsSummary = $derived.by(() => {
 		const lead = form.showFuelFields
 			? energyMode === 'charging'
@@ -63,12 +68,12 @@
 		return [lead, ...rest, m.expf_sum_note(), m.expf_sum_tags(), ...photos].join(', ');
 	});
 
-	async function retryQueuedPhotos(clientId: string) {
+	async function retryQueuedPhotos(photoKey: string) {
 		if (isRetrying) return;
 		const origin = document.activeElement;
 		photosRetryFailed = false;
 		await tick();
-		await retry(() => loadQueuedPhotos(form, clientId));
+		await retry(() => loadQueuedPhotos(form, photoKey));
 		photosRetryFailed = form.queuedPhotosUnreadable;
 		if (photosRetryFailed) return;
 		await tick();
@@ -128,8 +133,8 @@
 		{/await}
 	</fieldset>
 
-	{#if !form.isEditMode && form.queuedPhotosUnreadable && form.queuedExpense?.clientId}
-		{@const clientId = form.queuedExpense.clientId}
+	{#if !form.isEditMode && form.queuedPhotosUnreadable && queuedPhotos}
+		{@const photoKey = queuedPhotos}
 		<div class="space-y-2" data-testid="queued-photos-unreadable">
 			<h2 class="text-sm font-medium text-foreground">{m.expf_photos_receipts()}</h2>
 			<p id="queued-photos-message" class="text-sm text-muted-foreground">
@@ -140,7 +145,7 @@
 				size="lg"
 				aria-describedby="queued-photos-message"
 				aria-disabled={isRetrying}
-				onclick={() => retryQueuedPhotos(clientId)}
+				onclick={() => retryQueuedPhotos(photoKey)}
 			>
 				{m.common_retry()}
 			</Button>
