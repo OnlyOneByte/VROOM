@@ -145,7 +145,14 @@
 	);
 
 	let saveEnabled = $derived(
-		canSaveCheck(inputAmount, minimumPayment ?? 0, savedAmount, isSaving, currency)
+		canSaveCheck(
+			inputAmount,
+			minimumPayment ?? 0,
+			savedAmount,
+			isSaving,
+			currency,
+			financing.paymentFrequency
+		)
 	);
 </script>
 
@@ -194,7 +201,7 @@
 				>
 					{plannerState.error}
 				</FormFieldError>
-			{:else if plannerState.state === 'at-minimum'}
+			{:else if plannerState.state === 'at-minimum' || plannerState.state === 'no-projection'}
 				<div class="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
 					{plannerState.message}
 				</div>
@@ -202,13 +209,12 @@
 
 			{#if plannerState.state === 'normal' || plannerState.state === 'with-delta'}
 				{@const impact = plannerState.primaryImpact}
-				{@const payoffDate = plannerState.payoffDate}
 				{@const delta = plannerState.state === 'with-delta' ? plannerState.secondaryDelta : null}
 				<div class="grid grid-cols-3 gap-3">
 					<div class="rounded-lg border bg-card p-3 text-center">
 						<Calendar class="mx-auto mb-1 h-4 w-4 text-chart-1" />
 						<p class="text-sm font-semibold text-foreground">
-							{payoffDate ? formatDate(payoffDate) : 'No projected payoff'}
+							{formatDate(impact.newPayoffDate)}
 						</p>
 						<p class="text-xs text-muted-foreground">Payoff date</p>
 					</div>

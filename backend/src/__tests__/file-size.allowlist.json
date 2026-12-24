@@ -10,7 +10,7 @@
   "backend/src/api/sync/restore.ts": 1430,
   "backend/src/api/vehicles/routes.ts": 853,
   "backend/src/config.ts": 804,
-  "backend/src/db/sqlite/schema.ts": 1346,
+  "backend/src/db/sqlite/schema.ts": 1291,
   "backend/src/permissions/grants.ts": 1123,
   "backend/src/utils/analytics-charts.ts": 887,
   "frontend/src/lib/components/insurance/form/InsurancePolicyForm.svelte": 843,

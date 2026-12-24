@@ -48,8 +48,7 @@ describe('focusTitleIn', () => {
 	test('the watch ends after five seconds, so a much later removal leaves focus alone', async () => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 		try {
-			document.body.innerHTML =
-				'<main><h1>Camry</h1><section><h3>Balances</h3></section></main>';
+			document.body.innerHTML = '<main><h1>Camry</h1><section><h3>Balances</h3></section></main>';
 			focusTitleIn([document.querySelector('section') as Element]);
 			vi.advanceTimersByTime(5000);
 

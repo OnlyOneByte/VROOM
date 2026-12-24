@@ -33,6 +33,8 @@ const CADENCES = [
 ] as const;
 
 const DAY_MS = 86_400_000;
+const NO_PROJECTION =
+	"This payment can't be projected to a payoff, so there's no time or interest saving to show.";
 const OVERDUE_START_DAYS_AGO = 59;
 
 function financedCamry(
@@ -174,7 +176,7 @@ for (const theme of ['light', 'dark'] as const) {
 				await capture(page, testInfo, `weekly-hero-no-projected-payoff-capped-${label}`);
 			});
 
-			test('an overdue weekly loan whose payoff date has passed shows no payoff date', async ({
+			test('an overdue weekly loan keeps its overdue date and projects from its next due date', async ({
 				page
 			}, testInfo) => {
 				const startDate = new Date(Date.now() - OVERDUE_START_DAYS_AGO * DAY_MS);
@@ -187,17 +189,46 @@ for (const theme of ['light', 'dark'] as const) {
 					})
 				);
 				await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
-				const sentence = page.getByTestId('loan-sentence');
-				await expect(sentence).toHaveText(/At \$120\.00 a week there's no projected payoff\.$/);
-				await capture(page, testInfo, `weekly-hero-no-projected-payoff-overdue-${label}`);
-
 				const next = page.getByRole('region', { name: 'Next payment' });
+				await expect(next.getByTestId('payment-countdown')).toHaveText(/^Overdue by \d+ days?$/);
+				const sentence = page.getByTestId('loan-sentence');
+				await expect(sentence).toHaveText(/At \$120\.00 a week it's paid off in \w{3} \d{4}\.$/);
+				await expect(sentence).not.toHaveText(/no projected payoff/);
+				await capture(page, testInfo, `weekly-overdue-projects-from-next-due-date-${label}`);
+
 				await next.getByRole('button', { name: 'Payment planner' }).click();
 				const dialog = page.getByRole('dialog', { name: 'Payment planner' });
 				await dialog.getByLabel(/^Weekly payment/).fill('150');
 				await expect(dialog.getByText('Payoff date')).toBeVisible();
-				await expect(dialog.getByText('No projected payoff')).toBeVisible();
-				await capture(page, testInfo, `weekly-planner-no-projected-payoff-${label}`);
+				await expect(dialog.getByText('Interest saved')).toBeVisible();
+				await expect(dialog.getByText(NO_PROJECTION)).toHaveCount(0);
+				await capture(
+					page,
+					testInfo,
+					`weekly-overdue-planner-projects-from-next-due-date-${label}`
+				);
+			});
+
+			test('a weekly balance the minimum cannot clear shows no projection in the planner', async ({
+				page
+			}, testInfo) => {
+				await seed(page, financedCamry('weekly', 120, undefined, { computedBalance: 60_000 }));
+				await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
+				await expect(page.getByTestId('loan-sentence')).toHaveText(
+					/At \$120\.00 a week there's no projected payoff\.$/
+				);
+				const next = page.getByRole('region', { name: 'Next payment' });
+				await next.getByRole('button', { name: 'Payment planner' }).click();
+				const dialog = page.getByRole('dialog', { name: 'Payment planner' });
+				await expect(dialog.getByText(NO_PROJECTION)).toBeVisible();
+				await dialog.getByLabel(/^Weekly payment/).fill('150');
+				await expect(dialog.getByText(NO_PROJECTION)).toBeVisible();
+				for (const card of ['Payoff date', 'Time saved', 'Interest saved']) {
+					await expect(dialog.getByText(card)).toHaveCount(0);
+				}
+				await expect(dialog.getByText(/ saves /)).toHaveCount(0);
+				await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+				await capture(page, testInfo, `weekly-planner-no-projection-${label}`);
 			});
 
 			test('a daily-interest weekly loan explains why it gets no planner', async ({

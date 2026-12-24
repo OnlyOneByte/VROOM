@@ -5,11 +5,16 @@ import {
 	type NextPaymentBasis,
 	modelledMinimumPayment,
 	planningAvailability,
-	projectedPayoffDate
+	projectedExtraPaymentImpact
 } from '#lib/utils/financing-calculations.ts';
 import { formatCurrency, minorUnitScale, toMinor } from '#lib/utils/formatters.ts';
 
 const TWO_DECIMAL_SCALE = 100;
+
+type PaymentFrequency = VehicleFinancing['paymentFrequency'];
+
+export const NO_PROJECTION_MESSAGE =
+	"This payment can't be projected to a payoff, so there's no time or interest saving to show.";
 
 export const PLANNER_UNAVAILABLE_MESSAGE =
 	'The payment planner works for monthly, bi-weekly and weekly loans.';
@@ -49,12 +54,52 @@ function tolerance(currency: string | undefined): number {
 	return 1 / Math.max(TWO_DECIMAL_SCALE, minorUnitScale(currency));
 }
 
-function belowMinimum(amount: number, minimumPayment: number, currency: string | undefined) {
-	return toMinor(amount, currency) < toMinor(minimumPayment, currency);
+function isWeekCadence(frequency: PaymentFrequency): boolean {
+	return PERIOD_WEEKS[frequency] !== undefined;
 }
 
-function atOrBelowMinimum(amount: number, minimumPayment: number, currency: string | undefined) {
-	return toMinor(amount, currency) <= toMinor(minimumPayment, currency);
+function belowMinimum(
+	amount: number,
+	minimumPayment: number,
+	currency: string | undefined,
+	frequency: PaymentFrequency
+): boolean {
+	return isWeekCadence(frequency)
+		? toMinor(amount, currency) < toMinor(minimumPayment, currency)
+		: amount < minimumPayment - tolerance(currency);
+}
+
+function atMinimum(
+	amount: number,
+	minimumPayment: number,
+	currency: string | undefined,
+	frequency: PaymentFrequency
+): boolean {
+	return isWeekCadence(frequency)
+		? toMinor(amount, currency) <= toMinor(minimumPayment, currency)
+		: Math.abs(amount - minimumPayment) <= tolerance(currency);
+}
+
+function noExtraOverMinimum(
+	amount: number,
+	minimumPayment: number,
+	currency: string | undefined,
+	frequency: PaymentFrequency
+): boolean {
+	return isWeekCadence(frequency)
+		? toMinor(amount, currency) <= toMinor(minimumPayment, currency)
+		: amount <= minimumPayment + tolerance(currency);
+}
+
+function paymentChanged(
+	amount: number,
+	savedAmount: number,
+	currency: string | undefined,
+	frequency: PaymentFrequency
+): boolean {
+	return isWeekCadence(frequency)
+		? toMinor(amount, currency) !== toMinor(savedAmount, currency)
+		: Math.abs(amount - savedAmount) > tolerance(currency);
 }
 
 interface SecondaryDelta {
@@ -68,13 +113,15 @@ export type PlannerState =
 	| { state: 'unavailable'; message: string }
 	| { state: 'below-minimum'; error: string }
 	| { state: 'at-minimum'; message: string }
-	| { state: 'normal'; primaryImpact: ExtraPaymentImpact; payoffDate: Date | null }
+	| { state: 'no-projection'; message: string }
+	| { state: 'normal'; primaryImpact: ExtraPaymentImpact }
 	| {
 			state: 'with-delta';
 			primaryImpact: ExtraPaymentImpact;
-			payoffDate: Date | null;
 			secondaryDelta: SecondaryDelta;
 	  };
+
+const NO_PROJECTION: PlannerState = { state: 'no-projection', message: NO_PROJECTION_MESSAGE };
 
 export function computePlannerState(
 	financing: VehicleFinancing,
@@ -88,14 +135,15 @@ export function computePlannerState(
 		return { state: 'unavailable', message: plannerUnavailableMessage(financing, currency) };
 	}
 
-	if (belowMinimum(inputAmount, minimumPayment, currency)) {
+	const frequency = financing.paymentFrequency;
+	if (belowMinimum(inputAmount, minimumPayment, currency, frequency)) {
 		return {
 			state: 'below-minimum',
 			error: `Minimum payment is ${formatCurrency(minimumPayment, currency)}`
 		};
 	}
 
-	if (atOrBelowMinimum(inputAmount, minimumPayment, currency)) {
+	if (atMinimum(inputAmount, minimumPayment, currency, frequency)) {
 		return {
 			state: 'at-minimum',
 			message: 'This is the minimum payment. No extra savings.'
@@ -103,29 +151,28 @@ export function computePlannerState(
 	}
 
 	const baselinePayment = minimumPayment > 0 ? minimumPayment : financing.paymentAmount;
-
-	const extraVsMinimum = inputAmount - baselinePayment;
 	const financingAtMinimum = { ...financing, paymentAmount: baselinePayment };
-	const primaryImpact = calculateExtraPaymentImpact(
-		financingAtMinimum,
-		extraVsMinimum,
-		nextPayment,
-		currency
-	);
+	const impactOf = (amount: number): ExtraPaymentImpact | null =>
+		isWeekCadence(frequency)
+			? projectedExtraPaymentImpact(
+					financingAtMinimum,
+					amount - baselinePayment,
+					nextPayment,
+					currency
+				)
+			: calculateExtraPaymentImpact(
+					financingAtMinimum,
+					amount - baselinePayment,
+					nextPayment,
+					currency
+				);
 
-	const payoffDate =
-		financing.paymentFrequency === 'monthly'
-			? primaryImpact.newPayoffDate
-			: projectedPayoffDate({ ...financing, paymentAmount: inputAmount }, nextPayment, currency);
+	const primaryImpact = impactOf(inputAmount);
+	if (!primaryImpact) return NO_PROJECTION;
 
-	if (Math.abs(inputAmount - savedAmount) > tolerance(currency)) {
-		const extraSavedVsMinimum = savedAmount - baselinePayment;
-		const savedImpact = calculateExtraPaymentImpact(
-			financingAtMinimum,
-			extraSavedVsMinimum,
-			nextPayment,
-			currency
-		);
+	if (paymentChanged(inputAmount, savedAmount, currency, frequency)) {
+		const savedImpact = impactOf(savedAmount);
+		if (!savedImpact) return NO_PROJECTION;
 
 		const secondaryDelta: SecondaryDelta = {
 			monthsDelta: primaryImpact.monthsSaved - savedImpact.monthsSaved,
@@ -134,10 +181,10 @@ export function computePlannerState(
 			direction: inputAmount > savedAmount ? 'better' : 'worse'
 		};
 
-		return { state: 'with-delta', primaryImpact, payoffDate, secondaryDelta };
+		return { state: 'with-delta', primaryImpact, secondaryDelta };
 	}
 
-	return { state: 'normal', primaryImpact, payoffDate };
+	return { state: 'normal', primaryImpact };
 }
 
 function formatMonths(months: number): string {
@@ -176,7 +223,7 @@ export function buildSummary(
 	const money = (amount: number) => formatCurrency(amount, currency);
 	const perPeriod =
 		frequency === 'monthly' ? MONTHLY_SUMMARY_SUFFIX : paymentPeriodSuffix(frequency);
-	if (atOrBelowMinimum(inputAmount, minimumPayment, currency)) {
+	if (noExtraOverMinimum(inputAmount, minimumPayment, currency, frequency)) {
 		return 'This is the minimum payment. No extra savings.';
 	}
 
@@ -202,13 +249,13 @@ export function canSave(
 	minimumPayment: number,
 	savedAmount: number,
 	isSaving: boolean,
-	currency?: string
+	currency?: string,
+	frequency: PaymentFrequency = 'monthly'
 ): boolean {
-	const tol = tolerance(currency);
 	return (
 		inputAmount > 0 &&
-		!belowMinimum(inputAmount, minimumPayment, currency) &&
-		Math.abs(inputAmount - savedAmount) > tol &&
+		!belowMinimum(inputAmount, minimumPayment, currency, frequency) &&
+		paymentChanged(inputAmount, savedAmount, currency, frequency) &&
 		!isSaving
 	);
 }

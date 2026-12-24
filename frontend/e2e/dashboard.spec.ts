@@ -214,10 +214,14 @@ test.describe('Dashboard', () => {
 			const segments = page.getByTestId('dashboard-split-bar').locator('[data-slot="bar-segment"]');
 			await expect(segments.first()).toBeVisible();
 			const canvasText = await systemColor(page, 'CanvasText');
-			const fills = await segments.evaluateAll(els => els.map(el => getComputedStyle(el).backgroundColor));
+			const fills = await segments.evaluateAll(els =>
+				els.map(el => getComputedStyle(el).backgroundColor)
+			);
 			expect(fills.length).toBeGreaterThan(1);
 			expect(new Set(fills)).toEqual(new Set([canvasText]));
-			const boxes = (await segments.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()))) as DOMRect[];
+			const boxes = (await segments.evaluateAll(els =>
+				els.map(el => el.getBoundingClientRect().toJSON())
+			)) as DOMRect[];
 			for (const [i, box] of boxes.entries()) {
 				expect(box.width).toBeGreaterThan(0);
 				const prev = boxes[i - 1];
@@ -225,7 +229,9 @@ test.describe('Dashboard', () => {
 			}
 		});
 
-		test('a leftover segment is an outline and a progress bar keeps its track and fill', async ({ page }) => {
+		test('a leftover segment is an outline and a progress bar keeps its track and fill', async ({
+			page
+		}) => {
 			await page.evaluate(() => {
 				const host = document.createElement('div');
 				host.innerHTML = `<div style="display:flex;height:8px;width:200px">
@@ -236,11 +242,18 @@ test.describe('Dashboard', () => {
 				host.id = 'hc-probe';
 				document.body.append(host);
 			});
-			const [canvas, canvasText] = [await systemColor(page, 'Canvas'), await systemColor(page, 'CanvasText')];
+			const [canvas, canvasText] = [
+				await systemColor(page, 'Canvas'),
+				await systemColor(page, 'CanvasText')
+			];
 			const css = (selector: string, prop: string) =>
-				page.locator(`#hc-probe ${selector}`).evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
+				page
+					.locator(`#hc-probe ${selector}`)
+					.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
 
-			expect(await css('[data-slot="bar-segment"]:not([data-remainder])', 'background-color')).toBe(canvasText);
+			expect(await css('[data-slot="bar-segment"]:not([data-remainder])', 'background-color')).toBe(
+				canvasText
+			);
 			expect(await css('[data-remainder]', 'background-color')).toBe(canvas);
 			expect(await css('[data-remainder]', 'border-top-width')).toBe('1px');
 			expect(await css('[data-remainder]', 'border-top-color')).toBe(canvasText);

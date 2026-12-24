@@ -5,6 +5,7 @@ import type { AppDb } from '../../db/handle';
 import { expenses, vehicles } from '../../db/schema';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { Period } from './distance';
+import { type SettlementEntry, settledBy } from './ledger';
 import { listDrivers } from './repository';
 import { DRIVER_RUNNING_CATEGORIES, driverStats } from './stats';
 
@@ -160,6 +161,7 @@ export function settle(balances: Map<string, number>): Transfer[] {
 export interface BalanceOptions {
   period: Period;
   hideFinancials: boolean;
+  settlements?: readonly SettlementEntry[];
 }
 
 function spending(db: AppDb, vehicleId: string, options: BalanceOptions) {
@@ -179,6 +181,16 @@ function spending(db: AppDb, vehicleId: string, options: BalanceOptions) {
         options.hideFinancials ? hiddenFinancialsScope() : undefined
       )
     );
+}
+
+export function netBalances(
+  owed: Map<string, number>,
+  paid: Map<string, number>,
+  settled: Map<string, number>
+): Map<string, number> {
+  const ids = new Set([...owed.keys(), ...paid.keys(), ...settled.keys()]);
+  const of = (m: Map<string, number>, id: string) => m.get(id) ?? 0;
+  return new Map([...ids].map((id) => [id, of(owed, id) - of(paid, id) - of(settled, id)]));
 }
 
 export async function computeBalances(db: AppDb, vehicleId: string, options: BalanceOptions) {
@@ -220,13 +232,14 @@ export async function computeBalances(db: AppDb, vehicleId: string, options: Bal
     unassigned += result.unassigned;
     total += groupTotal;
   }
-  const ids = new Set([...owed.keys(), ...paid.keys()]);
-  const balances = new Map([...ids].map((id) => [id, (owed.get(id) ?? 0) - (paid.get(id) ?? 0)]));
+  const settled = settledBy(options.settlements);
+  const balances = netBalances(owed, paid, settled);
   return {
     rules,
     drivers,
     owed,
     paid,
+    settled,
     balances,
     unassigned,
     unpaid,

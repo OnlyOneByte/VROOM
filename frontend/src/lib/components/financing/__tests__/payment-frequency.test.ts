@@ -21,6 +21,8 @@ import PaymentPlannerDialog from '../PaymentPlannerDialog.svelte';
 
 const DAY = 86_400_000;
 const UNAVAILABLE = 'The payment planner works for monthly, bi-weekly and weekly loans.';
+const NO_PROJECTION =
+	"This payment can't be projected to a payoff, so there's no time or interest saving to show.";
 
 const CADENCES = [
 	{
@@ -93,11 +95,13 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 		expect(calculateMinimumPayment(cadenceLoan(cadence.frequency, 300))).toBe(cadence.minimum);
 	});
 
-	test('at its minimum pays off on the due date of its last payment at the period rate', () => {
+	test('at its minimum pays off on the due date of its last payment, counted from its first upcoming due date', () => {
 		const financing = cadenceLoan(cadence.frequency, cadence.minimum);
-		const nextDue = calculateNextPaymentDate(financing);
+		const overdue = calculateNextPaymentDate(financing);
+		expect(overdue.getTime()).toBeLessThan(Date.now());
+		const firstUpcoming = overdue.getTime() + cadence.periodDays * DAY;
 		const payoff = calculatePayoffDate(financing);
-		expect(Math.round((payoff.getTime() - nextDue.getTime()) / DAY)).toBe(
+		expect(Math.round((payoff.getTime() - firstUpcoming) / DAY)).toBe(
 			(cadence.paymentsAtMinimum - 1) * cadence.periodDays
 		);
 	});
@@ -182,6 +186,59 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(input.getAttribute('aria-invalid')).toBeNull();
 		expect(saveButton().disabled).toBe(false);
+	});
+
+	test('the dialog saves exactly the minimum over a saved payment one cent higher', async () => {
+		const minimumCents = Math.round(cadence.minimum * 100);
+		const onSaved = mountDialog(cadenceLoan(cadence.frequency, (minimumCents + 1) / 100));
+		const input = (await screen.findByLabelText(
+			`${cadence.label} payment ($)`
+		)) as HTMLInputElement;
+		expect(input.value).toBe(((minimumCents + 1) / 100).toFixed(2));
+
+		await fireEvent.input(input, { target: { value: ((minimumCents - 1) / 100).toFixed(2) } });
+		await waitFor(() =>
+			expect(screen.getByRole('alert').textContent?.trim()).toBe(
+				`Minimum payment is $${cadence.minimum}`
+			)
+		);
+		expect(input.getAttribute('aria-invalid')).toBe('true');
+		expect(saveButton().disabled).toBe(true);
+
+		await fireEvent.input(input, { target: { value: cadence.minimum.toFixed(2) } });
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+		expect(saveButton().disabled).toBe(false);
+		await fireEvent.click(saveButton());
+		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(cadence.minimum));
+	});
+
+	test.each([
+		['a balance its minimum cannot clear within the projection', { computedBalance: 60_000 }],
+		['an invalid start date', { startDate: 'not a date' }]
+	])('the dialog shows no projection anywhere for %s', async (_case, overrides) => {
+		const saved = Math.round(cadence.minimum * 100 + 1000) / 100;
+		const onSaved = mountDialog({ ...cadenceLoan(cadence.frequency, saved), ...overrides });
+		const input = (await screen.findByLabelText(
+			`${cadence.label} payment ($)`
+		)) as HTMLInputElement;
+		const assertNoProjection = () => {
+			expect(screen.getByText(NO_PROJECTION)).toBeTruthy();
+			for (const text of ['Payoff date', 'Time saved', 'Interest saved', 'No projected payoff']) {
+				expect(screen.queryByText(text)).toBeNull();
+			}
+			expect(screen.queryByText(/vs current/)).toBeNull();
+			expect(screen.queryByText(/ saves /)).toBeNull();
+		};
+		await waitFor(assertNoProjection);
+
+		await fireEvent.input(input, { target: { value: '1' } });
+		await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+		const typed = (saved + 50).toFixed(2);
+		await fireEvent.input(input, { target: { value: typed } });
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+		assertNoProjection();
+		await fireEvent.click(saveButton());
+		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(Number(typed)));
 	});
 
 	test('the next payment card offers the planner and shows the minimum', async () => {

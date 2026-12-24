@@ -100,8 +100,11 @@ function scheduleMinimum(
 	const total = termPaymentCount(financing);
 	const principal = toMinor(financing.originalAmount, currency);
 	const rate = periodRate(financing);
+	const clearsInTerm = (payment: number) =>
+		periodicSchedule(principal, rate, payment, total, total) !== null;
 	let payment = Math.max(1, toMinor(annuity, currency));
-	while (periodicSchedule(principal, rate, payment, total, total) === null) payment++;
+	while (payment > 1 && clearsInTerm(payment - 1)) payment--;
+	while (!clearsInTerm(payment)) payment++;
 	return fromMinor(payment, currency);
 }
 
@@ -122,6 +125,11 @@ export function planningAvailability(
 
 export function paymentPlanningAvailable(financing: VehicleFinancing, currency?: string): boolean {
 	return planningAvailability(financing, currency) === 'available';
+}
+
+interface PeriodicProjection {
+	rows: PeriodicRow[];
+	payoffDate: Date;
 }
 
 interface PeriodicRow {
@@ -146,30 +154,39 @@ function periodicSchedule(
 		if (payment <= interest) return null;
 		const owed = balance + interest;
 		const isLastScheduled = rows.length + 1 === scheduledPeriods;
-		const due = isLastScheduled && owed < 2 * payment ? owed : Math.min(payment, owed);
+		const clearsResidual =
+			isLastScheduled && owed - payment < roundingResidualLimit(payment, scheduledPeriods);
+		const due = clearsResidual ? owed : Math.min(payment, owed);
 		balance -= due - interest;
 		rows.push({ interest, principal: due - interest, payment: due, balance });
 	}
 	return rows;
 }
 
-function periodicRows(
+function roundingResidualLimit(payment: number, scheduledPeriods: number): number {
+	return Math.min(payment, scheduledPeriods);
+}
+
+function periodicProjection(
 	financing: VehicleFinancing,
 	paymentAmount: number,
 	nextPayment: NextPaymentBasis,
 	currency: string | undefined
-): PeriodicRow[] | null {
+): PeriodicProjection | null {
 	const start = new Date(financing.startDate);
 	if (isNaN(start.getTime())) return null;
-	const nextIndex = nextDueIndex(financing, start, nextPayment);
+	const firstIndex = firstUpcomingDueIndex(financing, start, nextPayment);
 	const total = termPaymentCount(financing);
-	return periodicSchedule(
+	const rows = periodicSchedule(
 		toMinor(Math.max(0, remainingBalance(financing)), currency),
 		periodRate(financing),
 		toMinor(paymentAmount, currency),
-		total - nextIndex + 1,
+		total - firstIndex + 1,
 		total * 2
 	);
+	if (!rows) return null;
+	const payoffDate = scheduledDueDate(financing, start, firstIndex + Math.max(1, rows.length) - 1);
+	return calendarDay(payoffDate) >= calendarDay(new Date()) ? { rows, payoffDate } : null;
 }
 
 function sumInterest(rows: readonly PeriodicRow[]): number {
@@ -418,6 +435,17 @@ function nextDueIndex(
 	return lastDueIndex(financing, start, nextDue);
 }
 
+function firstUpcomingDueIndex(
+	financing: VehicleFinancing,
+	start: Date,
+	nextPayment: NextPaymentBasis
+): number {
+	const today = calendarDay(new Date());
+	let index = nextDueIndex(financing, start, nextPayment);
+	while (calendarDay(scheduledDueDate(financing, start, index)) < today) index++;
+	return index;
+}
+
 export function calculateNextPaymentDate(
 	financing: VehicleFinancing,
 	lastPaymentDate?: Date,
@@ -502,12 +530,17 @@ export function calculatePayoffDate(
 		}
 
 		if (isPeriodicPlan(financing)) {
-			const rows = periodicRows(financing, financing.paymentAmount, nextPayment, currency);
-			if (!rows) {
+			const projection = periodicProjection(
+				financing,
+				financing.paymentAmount,
+				nextPayment,
+				currency
+			);
+			if (!projection) {
 				if (DEV) console.warn('calculatePayoffDate: payment does not cover interest');
 				return new Date();
 			}
-			return dueDateOfLastRemainingPayment(financing, Math.max(1, rows.length), nextPayment);
+			return projection.payoffDate;
 		}
 
 		const rate = periodRate(financing);
@@ -548,10 +581,10 @@ export function projectedPayoffDate(
 	) {
 		return calculatePayoffDate(financing, nextPayment, currency);
 	}
-	const rows = periodicRows(financing, financing.paymentAmount, nextPayment, currency);
-	if (!rows) return null;
-	const payoff = dueDateOfLastRemainingPayment(financing, Math.max(1, rows.length), nextPayment);
-	return calendarDay(payoff) < calendarDay(new Date()) ? null : payoff;
+	return (
+		periodicProjection(financing, financing.paymentAmount, nextPayment, currency)?.payoffDate ??
+		null
+	);
 }
 
 export const calculateAmortizationSchedule = memoizeMulti(calculateAmortizationScheduleImpl);
@@ -617,7 +650,7 @@ function calculateExtraPaymentImpactImpl(
 		}
 		if (isPeriodicPlan(financing)) {
 			return (
-				periodicExtraPaymentImpact(financing, extraPaymentAmount, nextPayment, currency) ?? {
+				projectedExtraPaymentImpact(financing, extraPaymentAmount, nextPayment, currency) ?? {
 					...defaultResult,
 					newPayoffDate: calculatePayoffDate(financing, nextPayment, currency)
 				}
@@ -654,32 +687,29 @@ function calculateExtraPaymentImpactImpl(
 	}
 }
 
-function periodicExtraPaymentImpact(
+export function projectedExtraPaymentImpact(
 	financing: VehicleFinancing,
 	extraPaymentAmount: number,
-	nextPayment: NextPaymentBasis,
-	currency: string | undefined
+	nextPayment: NextPaymentBasis = {},
+	currency?: string
 ): ExtraPaymentImpact | null {
-	const original = periodicRows(financing, financing.paymentAmount, nextPayment, currency);
-	const accelerated = periodicRows(
+	if (!isPeriodicPlan(financing)) return null;
+	const original = periodicProjection(financing, financing.paymentAmount, nextPayment, currency);
+	const accelerated = periodicProjection(
 		financing,
 		financing.paymentAmount + extraPaymentAmount,
 		nextPayment,
 		currency
 	);
 	if (!original || !accelerated) return null;
-	const periodsSaved = Math.max(0, original.length - accelerated.length);
+	const periodsSaved = Math.max(0, original.rows.length - accelerated.rows.length);
 	const interestSaved = fromMinor(
-		Math.max(0, sumInterest(original) - sumInterest(accelerated)),
+		Math.max(0, sumInterest(original.rows) - sumInterest(accelerated.rows)),
 		currency
 	);
 	return {
 		extraPaymentAmount,
-		newPayoffDate: dueDateOfLastRemainingPayment(
-			financing,
-			Math.max(1, accelerated.length),
-			nextPayment
-		),
+		newPayoffDate: accelerated.payoffDate,
 		monthsSaved: Math.round(
 			(periodsSaved * MONTHS_PER_YEAR) / periodsPerYear(financing.paymentFrequency)
 		),
