@@ -38,7 +38,7 @@
     },
     "PUT /api/v1/expenses/split/:id": {
       "issue": "#3438",
-      "postgres": 15
+      "postgres": 14
     },
     "DELETE /api/v1/expenses/split/:id": {
       "issue": "#3438",
@@ -83,10 +83,6 @@
     "PUT /api/v1/settings (currency change)": {
       "issue": "#3338",
       "postgres": 16
-    },
-    "PUT /api/v1/settings (currency change with storage settings)": {
-      "issue": "#0",
-      "postgres": 17
     },
     "PUT /api/v1/trips/:id": {
       "issue": "#0",

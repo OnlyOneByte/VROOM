@@ -1,14 +1,17 @@
 import { and, eq, inArray, type SQL, sql, type Table } from 'drizzle-orm';
 import {
-  aliasedColumns,
-  decodeAliased,
   insertSelectFields,
   jsonAddMissingEntries,
   jsonMergePatch,
   rawAll,
 } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { lockAccountMoney, ownerCurrency, rowLock } from '../../db/row-locks';
+import {
+  holdAccountCurrency,
+  lockPreferencesRow,
+  lockRows,
+  ownerCurrency,
+} from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import { syncState, userPreferences, userProviders, users } from '../../db/schema';
 import { ConflictError, DatabaseError } from '../../errors';
@@ -47,23 +50,6 @@ const JSON_FIELD_COLUMNS = {
   backupConfig: 'backup_config',
   providerDefaults: 'provider_defaults',
 } as const;
-
-type MissingEntries = { parent: string; entries: Record<string, Record<string, unknown>> };
-
-export function mergedJsonField(
-  column: keyof typeof JSON_FIELD_COLUMNS,
-  patch: Record<string, unknown>,
-  addMissing?: MissingEntries
-): SQL {
-  // Column names come from a closed map; never interpolate user input into SQL.
-  const sqlColumn = sql.raw(JSON_FIELD_COLUMNS[column]);
-  const base = addMissing
-    ? jsonAddMissingEntries(sqlColumn, addMissing.parent, addMissing.entries)
-    : sqlColumn;
-  return jsonMergePatch(base, patch);
-}
-
-export type PreferencesSet = { [K in keyof NewUserPreferences]?: NewUserPreferences[K] | SQL };
 
 export class PreferencesRepository {
   constructor(private db: AppDb) {}
@@ -192,13 +178,18 @@ export class PreferencesRepository {
     userId: string,
     column: keyof typeof JSON_FIELD_COLUMNS,
     patch: Record<string, unknown>,
-    addMissing?: MissingEntries
+    addMissing?: { parent: string; entries: Record<string, Record<string, unknown>> }
   ): Promise<UserPreferences | null> {
+    // Column names come from a closed map; never interpolate user input into SQL.
+    const sqlColumn = sql.raw(JSON_FIELD_COLUMNS[column]);
+    const base = addMissing
+      ? jsonAddMissingEntries(sqlColumn, addMissing.parent, addMissing.entries)
+      : sqlColumn;
     try {
       const result = await this.db
         .update(userPreferences)
         .set({
-          [column]: mergedJsonField(column, patch, addMissing),
+          [column]: jsonMergePatch(base, patch),
           updatedAt: new Date(),
         })
         .where(eq(userPreferences.userId, userId))
@@ -209,27 +200,20 @@ export class PreferencesRepository {
     }
   }
 
-  async liveBackupProviders(
-    userId: string,
-    providers: Record<string, Record<string, unknown>>
-  ): Promise<Record<string, Record<string, unknown>>> {
-    const ids = Object.keys(providers);
-    if (ids.length === 0) return {};
-    const rows = await this.db
-      .select({ id: userProviders.id })
-      .from(userProviders)
-      .where(and(eq(userProviders.userId, userId), inArray(userProviders.id, ids)));
-    const live = new Set(rows.map((row) => row.id));
-    return Object.fromEntries(Object.entries(providers).filter(([id]) => live.has(id)));
-  }
-
   mergeLiveBackupProviders(
     userId: string,
     providers: Record<string, Record<string, unknown>>,
     defaultsIfMissing?: Record<string, unknown>
   ): Promise<UserPreferences | null> {
     return this.db.transaction(async () => {
-      const kept = await this.liveBackupProviders(userId, providers);
+      const ids = Object.keys(providers);
+      if (ids.length === 0) return null;
+      const named = and(eq(userProviders.userId, userId), inArray(userProviders.id, ids));
+      await lockPreferencesRow(this.db, userId, 'no key update');
+      await lockRows(this.db, 'key share', [sql`select 1 from ${userProviders} where ${named}`]);
+      const rows = await this.db.select({ id: userProviders.id }).from(userProviders).where(named);
+      const live = new Set(rows.map((row) => row.id));
+      const kept = Object.fromEntries(Object.entries(providers).filter(([id]) => live.has(id)));
       if (Object.keys(kept).length === 0) return null;
       const addMissing = defaultsIfMissing && {
         parent: 'providers',
@@ -240,39 +224,22 @@ export class PreferencesRepository {
   }
 }
 
-export type PatchBeforeWrite = () => Promise<PreferencesSet>;
-
-export type LockedPreferencesCheck = (locked: UserPreferences) => Promise<PatchBeforeWrite>;
-
-const NO_LOCKED_PATCH: LockedPreferencesCheck = async () => async () => ({});
-
-const VANISHED_DURING_CURRENCY_CHANGE = 'User preferences row vanished during a currency change';
-
 export function updatePreferencesWithCurrency(
   db: AppDb,
   userId: string,
-  updates: Partial<NewUserPreferences> & { currencyUnit: string },
-  checkLocked: LockedPreferencesCheck = NO_LOCKED_PATCH
+  updates: Partial<NewUserPreferences> & { currencyUnit: string }
 ): Promise<UserPreferences> {
   return db.transaction(async (tx) => {
-    await lockAccountMoney(tx, userId);
-    const [row] = await rawAll<Record<string, unknown>>(
-      tx,
-      sql`select ${aliasedColumns(userPreferences, 'p')} from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`
-    );
-    if (!row) throw new DatabaseError(VANISHED_DURING_CURRENCY_CHANGE);
-    const locked = decodeAliased<UserPreferences>(userPreferences, row, 'p');
-    const from = minorUnitScale(locked.currencyUnit);
+    const current = await holdAccountCurrency(tx, userId);
+    const from = minorUnitScale(current ?? DEFAULT_CURRENCY);
     const to = minorUnitScale(updates.currencyUnit);
-    const patchBeforeWrite = await checkLocked(locked);
     if (from !== to) await rescaleOwnedMoney(tx, userId, from, to);
-    const patch = await patchBeforeWrite();
     const [updated] = await tx
       .update(userPreferences)
-      .set({ ...patch, ...updates, updatedAt: new Date() })
+      .set({ ...updates, updatedAt: new Date() })
       .where(eq(userPreferences.userId, userId))
       .returning();
-    if (!updated) throw new DatabaseError(VANISHED_DURING_CURRENCY_CHANGE);
+    if (!updated) throw new DatabaseError('User preferences row vanished during a currency change');
     return updated;
   });
 }

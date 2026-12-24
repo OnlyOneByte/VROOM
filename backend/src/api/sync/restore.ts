@@ -15,6 +15,7 @@ import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
 import { refreshPlannerStats } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import type { AppColumn, AppHandle, AppTable } from '../../db/handle';
+import { heldAccountCurrency, holdAccountForRestore } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -61,6 +62,7 @@ import {
 } from '../../types';
 import { chunk, rowsPerInsert } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
+import { minorUnitScale } from '../../utils/money';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake } from '../../utils/vehicle-catalog';
 import { isReservedAccount } from '../auth/demo-account';
@@ -70,6 +72,7 @@ import { type HeldHandOvers, holdHandOvers, putBackHandOvers } from '../photos/h
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { createSheetsServiceForProvider } from '../providers/services/google-sheets-service';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import { isKnownRegion } from '../settings/validation';
 import { inviteExpiry, notExpired } from '../shares/repository';
 import { DEFAULT_RETENTION_DAYS } from '../trips/retention';
@@ -80,7 +83,6 @@ import {
   storageProviderIdentity,
   upgradeBackupTables,
 } from './backup';
-import { lockAndCheckCurrency, refuseIfDefaultRowWon } from './restore-currency-guard';
 import { type RegrantReport, reapplyVehicleGrants } from './restore-grants';
 import {
   type HandedOverCar,
@@ -361,13 +363,14 @@ class RestoreService {
     try {
       await this.db.transaction(async (tx) => {
         signal?.throwIfAborted();
-        const readCurrency = () => this.accountCurrency(userId, tx);
-        const noRow = await lockAndCheckCurrency(
-          tx,
-          userId,
-          { mode, parsedWithCurrency, data },
-          readCurrency
-        );
+        if (
+          minorUnitScale((await holdAccountForRestore(tx, userId)) ?? DEFAULT_CURRENCY) !==
+          minorUnitScale(parsedWithCurrency ?? DEFAULT_CURRENCY)
+        ) {
+          throw new ConflictError(
+            'The currency changed while this backup was being read. Reload and try again.'
+          );
+        }
         const restorable = await withoutHandedOverCars(tx, userId, data, handedOver);
         // Read before the wipe: deleteUserData cascades vehicle_shares.
         const consented = await this.consentedShareKeys(tx, userId);
@@ -385,7 +388,6 @@ class RestoreService {
           merge,
           skips
         );
-        await refuseIfDefaultRowWon(noRow, imported.userPreferences, readCurrency);
         if (mode === 'preview') {
           throw new MergePreviewRollback(mergeCounts(summary, imported));
         }
@@ -422,12 +424,7 @@ class RestoreService {
     userId: string,
     db: AppHandle = this.db
   ): Promise<string | undefined> {
-    const row = await db
-      .select({ currency: userPreferences.currencyUnit })
-      .from(userPreferences)
-      .where(eq(userPreferences.userId, userId))
-      .then(firstRow);
-    return row?.currency;
+    return heldAccountCurrency(db, userId);
   }
 
   private async parseOrReject(file: Buffer, accountCurrency?: string): Promise<ParsedBackupData> {

@@ -62,6 +62,7 @@ const routes = [
     table: 'odometer_entries',
     id: READING,
     path: `/api/v1/odometer/${READING}`,
+    refusal: 403,
     loader: () => repos().odometer as Loader,
     fallback: () => spyOn(repos().odometer, 'updateInOneStatement').mockResolvedValue(null),
   },
@@ -70,6 +71,7 @@ const routes = [
     table: 'trips',
     id: TRIP,
     path: `/api/v1/trips/${TRIP}`,
+    refusal: 409,
     loader: () => repos().trips as Loader,
     fallback: () => spyOn(oneStatementTrip, 'update').mockResolvedValue(null),
   },
@@ -99,7 +101,7 @@ describe('an edit racing a driver backfill is checked against the backfilled row
           for (const spy of active) spy.mockRestore();
         }
 
-        expect(status).toBe(403);
+        expect(status).toBe(route.refusal);
         expect(await driverOf(route.table, route.id)).toBe(backfilled);
       });
     }

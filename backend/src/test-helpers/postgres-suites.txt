@@ -324,7 +324,6 @@ src/api/settings/__tests__/currency-write-race.test.ts
 src/api/settings/__tests__/get-or-create-race.test.ts
 src/api/settings/__tests__/language-preference.test.ts
 src/api/settings/__tests__/prefs-atomic-merge.test.ts
-src/api/settings/__tests__/settings-merge-base.test.ts
 src/api/settings/__tests__/settings-repository.property.test.ts
 src/api/settings/__tests__/settings-route-errors.test.ts
 src/api/settings/__tests__/storage-config-validation.test.ts
@@ -388,7 +387,6 @@ src/api/sync/__tests__/reminder-time-zone-roundtrip.test.ts
 src/api/sync/__tests__/restore-atomicity.test.ts
 src/api/sync/__tests__/restore-bind-parameter-cap.test.ts
 src/api/sync/__tests__/restore-conflict-tenant-scope.test.ts
-src/api/sync/__tests__/restore-currency-lock.test.ts
 src/api/sync/__tests__/restore-damaged-archive-fuzz.test.ts
 src/api/sync/__tests__/restore-drivers.test.ts
 src/api/sync/__tests__/restore-empty-replace-guard.test.ts
@@ -401,7 +399,6 @@ src/api/sync/__tests__/restore-merge-prefs-collision.test.ts
 src/api/sync/__tests__/restore-merge-reminder-collision.test.ts
 src/api/sync/__tests__/restore-merge.test.ts
 src/api/sync/__tests__/restore-money-version.test.ts
-src/api/sync/__tests__/restore-no-row-merge.test.ts
 src/api/sync/__tests__/restore-orphan-photos.test.ts
 src/api/sync/__tests__/restore-photo-files.test.ts
 src/api/sync/__tests__/restore-photo-ref-provider-scope.test.ts

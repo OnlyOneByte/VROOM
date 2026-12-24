@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
-import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
 import { appContext } from '../app-context';
 import * as schema from '../db/schema';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
@@ -213,8 +212,6 @@ function importFile(carId: string, rows: number): string {
 
 const MEMBER_SAVE = 'POST /api/v1/expenses (car-share member)';
 const CURRENCY_CHANGE = 'PUT /api/v1/settings (currency change)';
-const CURRENCY_WITH_STORAGE = 'PUT /api/v1/settings (currency change with storage settings)';
-const STORAGE_PATCH = { defaults: { vehicle_photos: null }, providerCategories: {} };
 const LANDING = 'GET /api/v1/analytics/query';
 const LANDING_CHART = `${LANDING} (landing chart)`;
 const LANDING_PARAMS = '&compare=prevPeriod&annotations=services,trips';
@@ -310,15 +307,6 @@ beforeAll(async () => {
   traces[CURRENCY_CHANGE] = await traceRequest(
     () =>
       sendSweepCall(ctx.app, cookie, 'PUT', '/api/v1/settings', { body: { currencyUnit: 'BHD' } }),
-    false
-  );
-  await seedStorageDestinations(ctx.user.id);
-  await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
-  traces[CURRENCY_WITH_STORAGE] = await traceRequest(
-    () =>
-      sendSweepCall(ctx.app, cookie, 'PUT', '/api/v1/settings', {
-        body: { currencyUnit: 'JPY', storageConfig: STORAGE_PATCH },
-      }),
     false
   );
   traces[CALENDAR_FEED] = await traceCalendarFeed(ctx, data.vehicleIds[1] as string);
