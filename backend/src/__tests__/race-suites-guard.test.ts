@@ -4,10 +4,9 @@ import { join, relative } from 'node:path';
 
 const BACKEND = join(import.meta.dir, '../..');
 const SELF = relative(BACKEND, import.meta.path);
-const RACE_SERVER_SUFFIX = 'race-server.test.ts';
-const RACE_HARNESS = /['"][^'"]*\/postgres-server-app(?:\.[cm]?[jt]s)?['"]/;
-const LOCK_SERVER_URL = /\bPOSTGRES_LOCK_TEST_URL\b/;
+const RACE_MARKERS = ['postgres-server-app', 'POSTGRES_LOCK_TEST_URL'];
 const BUN_TEST_FILE = /[._](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/;
+const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const FLAGS_WITH_VALUE = new Set([
   '--timeout',
   '--preload',
@@ -16,11 +15,15 @@ const FLAGS_WITH_VALUE = new Set([
   '--test-name-pattern',
 ]);
 
+function isRaceFile(source: string): boolean {
+  return RACE_MARKERS.some((marker) => source.includes(marker));
+}
+
 function scriptSelectors(script: string): string[] {
-  return script.split('&&').flatMap((command) => {
-    const tokens = command.trim().split(/\s+/);
-    const at = tokens.findIndex((token, i) => token === 'bun' && tokens[i + 1] === 'test');
-    if (at < 0) return [];
+  return script.split(/&&|;/).flatMap((segment) => {
+    const tokens = segment.trim().split(/\s+/);
+    const at = tokens.findIndex((token) => !ENV_ASSIGNMENT.test(token));
+    if (tokens[at] !== 'bun' || tokens[at + 1] !== 'test') return [];
     const selectors: string[] = [];
     for (let i = at + 2; i < tokens.length; i++) {
       const token = tokens[i] ?? '';
@@ -31,33 +34,23 @@ function scriptSelectors(script: string): string[] {
   });
 }
 
+function covers(selector: string, path: string): boolean {
+  return path.includes(selector);
+}
+
 function runsIn(path: string, selectors: readonly string[]): boolean {
-  return selectors.some((selector) =>
-    selector === RACE_SERVER_SUFFIX ? path.endsWith(selector) : path === selector
-  );
+  return selectors.some((selector) => covers(selector, path));
 }
 
 function unresolved(selectors: readonly string[], files: readonly string[]): string[] {
-  return selectors.filter((selector) =>
-    selector === RACE_SERVER_SUFFIX
-      ? !files.some((file) => file.endsWith(selector))
-      : !files.includes(selector)
-  );
-}
-
-function needsLockServer(source: string): boolean {
-  return RACE_HARNESS.test(source) || LOCK_SERVER_URL.test(source);
-}
-
-function isTestFile(name: string): boolean {
-  return BUN_TEST_FILE.test(name);
+  return selectors.filter((selector) => !files.some((file) => covers(selector, file)));
 }
 
 function testFiles(dir: string): string[] {
   return readdirSync(join(BACKEND, dir), { withFileTypes: true }).flatMap((entry) => {
     const path = `${dir}/${entry.name}`;
     if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : testFiles(path);
-    return isTestFile(entry.name) ? [path] : [];
+    return BUN_TEST_FILE.test(entry.name) ? [path] : [];
   });
 }
 
@@ -66,64 +59,57 @@ const { scripts } = JSON.parse(readFileSync(join(BACKEND, 'package.json'), 'utf-
 };
 const selectors = scriptSelectors(scripts['test:postgres-locks'] ?? '');
 const allTests = testFiles('src');
-const lockSuites = allTests.filter(
-  (path) => path !== SELF && needsLockServer(readFileSync(join(BACKEND, path), 'utf-8'))
+const raceFiles = allTests.filter(
+  (path) => path !== SELF && isRaceFile(readFileSync(join(BACKEND, path), 'utf-8'))
 );
 
 describe('test:postgres-locks', () => {
-  test('runs every suite that needs the lock-test Postgres server', () => {
-    expect(lockSuites.length).toBeGreaterThan(20);
+  test('runs every race file', () => {
+    expect(raceFiles.length).toBeGreaterThan(20);
     expect(
-      lockSuites.filter((path) => !runsIn(path, selectors)),
-      `Add these to test:postgres-locks in package.json, or name them *-${RACE_SERVER_SUFFIX}`
+      raceFiles.filter((path) => !runsIn(path, selectors)),
+      'Add these to test:postgres-locks in package.json, or name them *-race-server.test.ts'
     ).toEqual([]);
   });
 
-  test('names only test files that exist, and the race-server suffix', () => {
+  test('names only selectors that match an existing test file', () => {
     expect(selectors.length).toBeGreaterThan(0);
     expect(
       unresolved(selectors, allTests),
-      'test:postgres-locks names a file that is not a test file under src/; use its path from backend/'
+      'test:postgres-locks names a test file that does not exist under src/'
     ).toEqual([]);
   });
 
-  test('reads every selector of every bun test command in the script', () => {
-    expect(
-      scriptSelectors(
-        'A=1 bun test --timeout 30000 src/a/x.test.ts race-server.test.ts && B=1 bun test --bail src/b/y.test.ts'
-      )
-    ).toEqual(['src/a/x.test.ts', 'race-server.test.ts', 'src/b/y.test.ts']);
-  });
-
-  test('matches exact paths and the race-server suffix only', () => {
-    const named = ['src/a/x-two-connections.test.ts', RACE_SERVER_SUFFIX];
-    expect(runsIn('src/a/x-two-connections.test.ts', named)).toBe(true);
-    expect(runsIn('src/b/y-race-server.test.ts', named)).toBe(true);
-    expect(runsIn('src/b/x-two-connections.test.ts', named)).toBe(false);
-    expect(runsIn('src/b/y-race.test.ts', named)).toBe(false);
-    expect(runsIn('src/b/y-race-server.spec.ts', named)).toBe(false);
-    expect(runsIn('src/a/x-two-connections.test.ts', ['x-two-connections.test.ts'])).toBe(false);
-  });
-
-  test('reports a named file that does not exist, by path or by bare name', () => {
-    const files = ['src/a/x.test.ts', 'src/b/y-race-server.test.ts'];
-    expect(unresolved(['src/a/x.test.ts', RACE_SERVER_SUFFIX], files)).toEqual([]);
-    expect(unresolved(['src/a/gone.test.ts'], files)).toEqual(['src/a/gone.test.ts']);
-    expect(unresolved(['missing-lock-case.test.ts'], files)).toEqual(['missing-lock-case.test.ts']);
-    expect(unresolved(['x.test.ts'], files)).toEqual(['x.test.ts']);
-    expect(unresolved([RACE_SERVER_SUFFIX], ['src/a/x.test.ts'])).toEqual([RACE_SERVER_SUFFIX]);
-  });
-
-  test('spots lock-server suites however they import the harness, under any test file name', () => {
-    expect(needsLockServer("from '../../test-helpers/postgres-server-app';")).toBe(true);
-    expect(needsLockServer('from "../postgres-server-app.ts";')).toBe(true);
-    expect(needsLockServer("await import('../test-helpers/postgres-server-app.js')")).toBe(true);
-    expect(needsLockServer('const url = process.env.POSTGRES_LOCK_TEST_URL;')).toBe(true);
-    expect(needsLockServer("from '../../test-helpers/test-db';")).toBe(false);
-    expect(needsLockServer("from '../postgres-server-app-extra';")).toBe(false);
-    expect(isTestFile('pool-cleanup.test.ts')).toBe(true);
-    expect(isTestFile('pool-cleanup.spec.ts')).toBe(true);
-    expect(isTestFile('pool_cleanup_test.tsx')).toBe(true);
-    expect(isTestFile('postgres-server-app.ts')).toBe(false);
+  const files = ['src/db/__tests__/pool-server.test.ts', 'src/a/__tests__/x-race-server.test.ts'];
+  const basename = scriptSelectors('bun test pool-server.test.ts');
+  const cases: { name: string; actual: unknown; expected: unknown }[] = [
+    {
+      name: 'detects a template-literal import of the harness',
+      actual: isRaceFile('const { openServerApp } = await import(`../postgres-server-app`);'),
+      expected: true,
+    },
+    {
+      name: 'accepts a basename selector of an existing file',
+      actual: { runs: runsIn(files[0] ?? '', basename), unresolved: unresolved(basename, files) },
+      expected: { runs: true, unresolved: [] },
+    },
+    {
+      name: 'ignores the arguments of a command that is not bun test',
+      actual: scriptSelectors(
+        'A=1 bun test --timeout 30000 race-server.test.ts && echo bun test pool-server.test.ts'
+      ),
+      expected: ['race-server.test.ts'],
+    },
+    {
+      name: 'rejects a selector that matches no existing file',
+      actual: unresolved(
+        scriptSelectors('A=1 bun test --timeout 30000 gone.test.ts; bun test x-race-server'),
+        files
+      ),
+      expected: ['gone.test.ts'],
+    },
+  ];
+  test.each(cases)('$name', ({ actual, expected }) => {
+    expect(actual).toEqual(expected);
   });
 });
