@@ -29,13 +29,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     afterAll(() => server?.close());
 
-    async function deadlocks(): Promise<number> {
-      const [row] = await server.query<{ n: number }>(
-        'select deadlocks::int as n from pg_stat_database where datname = current_database()'
-      );
-      return row?.n ?? -1;
-    }
-
     async function car(): Promise<string> {
       round++;
       const res = await owner('POST', '/api/v1/vehicles', {
@@ -71,7 +64,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         `a share level change during a ${mode} restore: both finish`,
         async () => {
           const { id, zip } = await acceptedShare();
-          const before = await deadlocks();
+          const before = await server.deadlocks();
           const outcomes = await server.whileHolding(
             'select 1 from users where id = ? for update',
             [MEMBER],
@@ -82,7 +75,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             150
           );
           expect(outcomes).toEqual(['200', 'restored']);
-          expect(await deadlocks()).toBe(before);
+          expect(await server.deadlocks()).toBe(before);
         },
         TIMEOUT_MS
       );
@@ -91,7 +84,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         `a share revoke during a ${mode} restore: both finish`,
         async () => {
           const { id, zip } = await acceptedShare();
-          const before = await deadlocks();
+          const before = await server.deadlocks();
           const outcomes = await server.whileHolding(
             'select 1 from users where id = ? for update',
             [MEMBER],
@@ -99,7 +92,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             150
           );
           expect(outcomes).toEqual(['200', 'restored']);
-          expect(await deadlocks()).toBe(before);
+          expect(await server.deadlocks()).toBe(before);
         },
         TIMEOUT_MS
       );
@@ -153,7 +146,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           ]
         );
         const zip = await backupService.exportAsZip(OWNER);
-        const before = await deadlocks();
+        const before = await server.deadlocks();
         const outcomes = await server.whileHolding(
           'with p as (select 1 from user_providers where id = ? for key share), r as (select 1 from odometer_entries where id = ? for update) select (select count(*) from p), (select count(*) from r)',
           [provider, reading],
@@ -165,7 +158,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           2
         );
         expect(outcomes).toEqual(['204', 'restored']);
-        expect(await deadlocks()).toBe(before);
+        expect(await server.deadlocks()).toBe(before);
         const [prefs] = await server.query<{ storage: string | null; backup: string | null }>(
           'select storage_config::text as storage, backup_config::text as backup from user_preferences where user_id = ?',
           [OWNER]
