@@ -6,7 +6,7 @@ import { NotFoundError, ValidationError } from '../../errors';
 import type { PhotoCategory } from '../../types';
 import { extractErrorMessage } from '../../utils/error-handling';
 import { logger } from '../../utils/logger';
-import { storageProviderRegistry } from '../providers/domains/storage/registry';
+import { getStorageProviderRegistry } from '../providers/domains/storage/registry';
 import type { StorageProvider } from '../providers/domains/storage/storage-provider';
 import {
   capabilitiesOf,
@@ -34,15 +34,15 @@ async function copyTarget(photo: Waiting, category: PhotoCategory): Promise<stri
   const accepts = (provider: StorageProvider) =>
     capabilitiesOf(provider).arbitraryFiles || isImageMimeType(photo.mime_type);
   try {
-    const chosen = await storageProviderRegistry.getDefaultProvider(photo.user_id, category);
+    const chosen = await getStorageProviderRegistry().getDefaultProvider(photo.user_id, category);
     if (accepts(chosen.provider)) return chosen.providerId;
   } catch (error) {
     if (!skippable(error)) throw error;
   }
-  const rows = await storageProviderRegistry.getProvidersByDomain(photo.user_id, 'storage');
+  const rows = await getStorageProviderRegistry().getProvidersByDomain(photo.user_id, 'storage');
   for (const row of rows.filter((r) => r.status !== 'disabled').sort(byAge)) {
     try {
-      if (accepts(await storageProviderRegistry.createProviderInstance(row))) return row.id;
+      if (accepts(await getStorageProviderRegistry().createProviderInstance(row))) return row.id;
     } catch (error) {
       if (!skippable(error)) throw error;
     }
@@ -119,7 +119,10 @@ export async function finishHandOvers(limit: number): Promise<void> {
 
 async function deleteOriginal(ref: Finished): Promise<void> {
   try {
-    const provider = await storageProviderRegistry.getProvider(ref.provider_id, ref.from_user_id);
+    const provider = await getStorageProviderRegistry().getProvider(
+      ref.provider_id,
+      ref.from_user_id
+    );
     await provider.delete({ providerType: provider.type, externalId: ref.storage_ref });
   } catch (error) {
     logger.warn('Photo hand-over: could not remove the original copy', {

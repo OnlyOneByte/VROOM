@@ -110,7 +110,7 @@ if (import.meta.main) {
   const { logger } = await import('../utils/logger');
   try {
     const email = emailArgument(process.argv.slice(2));
-    await (await import('../db/boot')).runMigrations(undefined, { chooseFirstAdmin: false });
+    await (await import('../boot')).bootDatabase(undefined, { chooseFirstAdmin: false });
     const { appContext } = await import('../app-context');
     const report = await recoverAdmin(appContext().asyncDb, email);
     logger.warn('Admin recovery command ran on the host', { userId: report.userId });

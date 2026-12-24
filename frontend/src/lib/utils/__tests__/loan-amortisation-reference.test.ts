@@ -16,6 +16,7 @@ import {
 	buildSummary,
 	canSave,
 	computePlannerState,
+	paymentToSubmit,
 	plannerUnavailableMessage
 } from '#lib/utils/payment-planner.ts';
 
@@ -46,7 +47,14 @@ const REFERENCE = [
 		interestSaved: 658.8,
 		monthsSaved: 10,
 		periodsSaved: 21,
-		scheduled: { count: 130, finalPayment: 223.44, totalInterest: 3965.93 }
+		scheduled: {
+			count: 130,
+			finalPayment: 223.44,
+			totalInterest: 3965.93,
+			resumeAfter: 67,
+			resumeBalance: 13_050.89,
+			penultimateBalance: 222.93
+		}
 	},
 	{
 		frequency: 'weekly',
@@ -60,7 +68,14 @@ const REFERENCE = [
 		interestSaved: 829.88,
 		monthsSaved: 12,
 		periodsSaved: 53,
-		scheduled: { count: 260, finalPayment: 111.86, totalInterest: 3951.51 }
+		scheduled: {
+			count: 260,
+			finalPayment: 111.86,
+			totalInterest: 3951.51,
+			resumeAfter: 210,
+			resumeBalance: 5_407.39,
+			penultimateBalance: 111.73
+		}
 	}
 ] as const;
 
@@ -345,6 +360,63 @@ describe('a weekly or bi-weekly payoff that cannot be projected', () => {
 	);
 
 	test.each(['weekly', 'bi-weekly'] as const)(
+		'the planner has no projection for a %s balance at its exact minimum when the minimum cannot clear it',
+		frequency => {
+			const minimum = REFERENCE.find(row => row.frequency === frequency)?.minimum ?? 0;
+			const financing = { ...loan(frequency, minimum + 10), computedBalance: 60_000 };
+			expect(computePlannerState(financing, minimum, minimum, minimum + 10, {}, 'USD').state).toBe(
+				'no-projection'
+			);
+			expect(canSave(minimum, minimum, minimum + 10, false, 'USD', frequency)).toBe(true);
+		}
+	);
+
+	test.each(['weekly', 'bi-weekly'] as const)(
+		'the planner has no projection for a %s loan whose first due date is before its start',
+		frequency => {
+			vi.setSystemTime(new Date(2026, 5, 2, 12));
+			const financing = {
+				...loan(frequency, 120),
+				originalAmount: 100,
+				computedBalance: 100,
+				termMonths: 12,
+				startDate: new Date(2026, 6, 1, 12).toISOString(),
+				firstPaymentDate: '2026-06-01'
+			};
+			expect(projectedPayoffDate(financing, {}, 'USD')).toBeNull();
+			expect(projectedExtraPaymentImpact(financing, 30, {}, 'USD')).toBeNull();
+			expect(
+				computePlannerState(
+					financing,
+					150,
+					calculateMinimumPayment(financing, 'USD') ?? 0,
+					120,
+					{},
+					'USD'
+				).state
+			).toBe('no-projection');
+		}
+	);
+
+	test.each(['weekly', 'bi-weekly'] as const)(
+		'the planner has no projection for a %s loan with nothing left to pay',
+		frequency => {
+			const financing = { ...loan(frequency, 300), computedBalance: 0 };
+			expect(projectedExtraPaymentImpact(financing, 30, {}, 'USD')).toBeNull();
+			expect(
+				computePlannerState(
+					financing,
+					350,
+					calculateMinimumPayment(financing, 'USD') ?? 0,
+					300,
+					{},
+					'USD'
+				).state
+			).toBe('no-projection');
+		}
+	);
+
+	test.each(['weekly', 'bi-weekly'] as const)(
 		'the planner has no projection for a %s loan with an invalid start date',
 		frequency => {
 			const financing = { ...loan(frequency, 300), startDate: 'not a date' };
@@ -414,6 +486,47 @@ describe.each(REFERENCE.filter(reference => reference.scheduled))(
 			expect(planningAvailability(financing, 'USD')).toBe('available');
 		});
 
+		test.each([
+			['penultimate', () => term() - 1, () => reference.scheduled?.penultimateBalance],
+			[
+				'mid-term',
+				() => reference.scheduled?.resumeAfter ?? 0,
+				() => reference.scheduled?.resumeBalance
+			]
+		])(
+			'resumed on time from the %s reference balance, the minimum still pays off on the last due date of the term',
+			(_label, paidCount, balance) => {
+				const schedule = calculateAmortizationSchedule(
+					loan(reference.frequency, reference.minimum),
+					0,
+					'USD'
+				);
+				const paid = schedule[paidCount() - 1];
+				const lastDue = localDay(schedule.at(-1)?.paymentDate ?? new Date(0));
+				if (!paid) throw new Error('missing reference row');
+				expect(paid.remainingBalance).toBe(balance());
+				expect(lastDue).toEqual([2030, 5, 7]);
+				const lastPaymentDate = paid.paymentDate;
+				vi.setSystemTime(
+					new Date(
+						lastPaymentDate.getFullYear(),
+						lastPaymentDate.getMonth(),
+						lastPaymentDate.getDate() + 1,
+						12
+					)
+				);
+				const financing = {
+					...loan(reference.frequency, reference.minimum),
+					computedBalance: paid.remainingBalance
+				};
+				const projected = projectedPayoffDate(financing, { lastPaymentDate }, 'USD');
+				expect(projected && localDay(projected)).toEqual(lastDue);
+				expect(localDay(calculatePayoffDate(financing, { lastPaymentDate }, 'USD'))).toEqual(
+					lastDue
+				);
+			}
+		);
+
 		test('one cent below the minimum needs one more instalment after the term', () => {
 			const atMinimum = calculateAmortizationSchedule(
 				loan(reference.frequency, reference.minimum),
@@ -464,6 +577,8 @@ describe.each([
 		expect(canSave(300.004, minimum, 300, false, 'USD', frequency)).toBe(false);
 		expect(computePlannerState(financing, 300.004, minimum, 300, {}, 'USD').state).toBe('normal');
 		expect(canSave(300.006, minimum, 300, false, 'USD', frequency)).toBe(true);
+		expect(paymentToSubmit(300.006, 'USD', frequency)).toBe(300.01);
+		expect(paymentToSubmit(oneCent(0) + 0.001, 'USD', frequency)).toBe(minimum);
 	});
 });
 
@@ -473,6 +588,10 @@ describe('a monthly loan keeps its tolerance-based minimum and save checks', () 
 
 	test('has its reference minimum', () => {
 		expect(calculateMinimumPayment(monthly(), 'USD')).toBe(minimum);
+	});
+
+	test('submits the payment as typed', () => {
+		expect(paymentToSubmit(500.006, 'USD', 'monthly')).toBe(500.006);
 	});
 
 	test('one cent below the minimum is still the minimum and can be saved', () => {

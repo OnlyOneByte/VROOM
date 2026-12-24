@@ -6,14 +6,17 @@ import type {
 } from '#lib/types/index.ts';
 import { dateOnlyToISO, fromMinor, toMinor } from './formatters';
 import { memoizeMulti } from './memoize';
+import { addMonthsClamped, civilDay, dayNumber, DAYS_PER_YEAR } from './financing-days';
 import {
-	addMonthsClamped,
-	civilDay,
-	dayNumber,
-	DAYS_PER_YEAR,
-	MS_PER_DAY,
-	type CivilDay
-} from './financing-days';
+	calculateNextPaymentDate,
+	calculatePaymentDate,
+	calendarDay,
+	dueDateOfLastRemainingPayment,
+	firstUpcomingDueIndex,
+	lastDueIndex,
+	type NextPaymentBasis,
+	scheduledDueDate
+} from './loan-due-dates';
 import { loanPayment, periodsPerYear, termPayments } from './loan-payments';
 
 export interface AmortizationEntry {
@@ -30,7 +33,7 @@ export interface ExtraPaymentImpact {
 	extraPaymentAmount: number;
 	newPayoffDate: Date;
 	monthsSaved: number;
-	periodsSaved: number;
+	periodsSaved?: number;
 	interestSaved: number;
 	totalSavings: number;
 }
@@ -101,7 +104,7 @@ function scheduleMinimum(
 	const principal = toMinor(financing.originalAmount, currency);
 	const rate = periodRate(financing);
 	const clearsInTerm = (payment: number) =>
-		periodicSchedule(principal, rate, payment, total, total) !== null;
+		periodicSchedule(principal, rate, payment, { remaining: total, term: total }, total) !== null;
 	let payment = Math.max(1, toMinor(annuity, currency));
 	while (payment > 1 && clearsInTerm(payment - 1)) payment--;
 	while (!clearsInTerm(payment)) payment++;
@@ -139,11 +142,16 @@ interface PeriodicRow {
 	balance: number;
 }
 
+interface ScheduleSlots {
+	remaining: number;
+	term: number;
+}
+
 function periodicSchedule(
 	openingBalance: number,
 	rate: number,
 	payment: number,
-	scheduledPeriods: number,
+	slots: ScheduleSlots,
 	maxPeriods: number
 ): PeriodicRow[] | null {
 	const rows: PeriodicRow[] = [];
@@ -153,9 +161,9 @@ function periodicSchedule(
 		const interest = Math.round(balance * rate);
 		if (payment <= interest) return null;
 		const owed = balance + interest;
-		const isLastScheduled = rows.length + 1 === scheduledPeriods;
+		const isLastScheduled = rows.length + 1 === slots.remaining;
 		const clearsResidual =
-			isLastScheduled && owed - payment < roundingResidualLimit(payment, scheduledPeriods);
+			isLastScheduled && owed - payment < roundingResidualLimit(payment, slots.term);
 		const due = clearsResidual ? owed : Math.min(payment, owed);
 		balance -= due - interest;
 		rows.push({ interest, principal: due - interest, payment: due, balance });
@@ -163,8 +171,8 @@ function periodicSchedule(
 	return rows;
 }
 
-function roundingResidualLimit(payment: number, scheduledPeriods: number): number {
-	return Math.min(payment, scheduledPeriods);
+function roundingResidualLimit(payment: number, termPeriods: number): number {
+	return Math.min(payment, termPeriods);
 }
 
 function periodicProjection(
@@ -175,17 +183,18 @@ function periodicProjection(
 ): PeriodicProjection | null {
 	const start = new Date(financing.startDate);
 	if (isNaN(start.getTime())) return null;
+	if (calendarDay(scheduledDueDate(financing, start, 1)) < calendarDay(start)) return null;
 	const firstIndex = firstUpcomingDueIndex(financing, start, nextPayment);
 	const total = termPaymentCount(financing);
 	const rows = periodicSchedule(
 		toMinor(Math.max(0, remainingBalance(financing)), currency),
 		periodRate(financing),
 		toMinor(paymentAmount, currency),
-		total - firstIndex + 1,
+		{ remaining: total - firstIndex + 1, term: total },
 		total * 2
 	);
-	if (!rows) return null;
-	const payoffDate = scheduledDueDate(financing, start, firstIndex + Math.max(1, rows.length) - 1);
+	if (!rows?.length) return null;
+	const payoffDate = scheduledDueDate(financing, start, firstIndex + rows.length - 1);
 	return calendarDay(payoffDate) >= calendarDay(new Date()) ? { rows, payoffDate } : null;
 }
 
@@ -296,7 +305,7 @@ function periodicAmortization(
 		toMinor(financing.originalAmount, currency),
 		periodRate(financing),
 		toMinor(financing.paymentAmount, currency),
-		total,
+		{ remaining: total, term: total },
 		total * 2
 	);
 	return (rows ?? []).map((row, index) => ({
@@ -310,185 +319,8 @@ function periodicAmortization(
 	}));
 }
 
-function calculatePaymentDate(startDate: Date, paymentNumber: number, frequency: string): Date {
-	try {
-		const date = new Date(startDate);
-
-		if (isNaN(date.getTime())) {
-			if (DEV) console.warn('calculatePaymentDate: invalid startDate, using current date');
-			return new Date();
-		}
-
-		switch (frequency) {
-			case 'monthly':
-				return addMonthsClamped(date, paymentNumber);
-			case 'bi-weekly':
-				date.setDate(date.getDate() + paymentNumber * 14);
-				break;
-			case 'weekly':
-				date.setDate(date.getDate() + paymentNumber * 7);
-				break;
-			default:
-				return addMonthsClamped(date, paymentNumber);
-		}
-
-		return date;
-	} catch (error) {
-		if (DEV) console.error('Error calculating payment date:', error);
-		return new Date();
-	}
-}
-
 export function remainingBalance(financing: VehicleFinancing): number {
 	return financing.computedBalance ?? financing.originalAmount;
-}
-
-function calendarDay(date: Date): number {
-	return Math.round(
-		Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / (1000 * 60 * 60 * 24)
-	);
-}
-
-function firstDueDay(financing: VehicleFinancing): CivilDay | null {
-	if (financing.interestMethod !== 'daily_simple' || !financing.firstPaymentDate) return null;
-	const first = civilDay(financing.firstPaymentDate);
-	return Number.isNaN(first.year) ? null : first;
-}
-
-function firstPeriodicDueDay(financing: VehicleFinancing): CivilDay | null {
-	if (!financing.firstPaymentDate) return null;
-	const first = civilDay(financing.firstPaymentDate);
-	return Number.isNaN(first.year) ? null : first;
-}
-
-function scheduledDueDate(financing: VehicleFinancing, start: Date, index: number): Date {
-	switch (financing.paymentFrequency) {
-		case 'bi-weekly':
-		case 'weekly': {
-			const step = financing.paymentFrequency === 'weekly' ? 7 : 14;
-			const due = new Date(start);
-			const first = firstPeriodicDueDay(financing);
-			if (first) due.setFullYear(first.year, first.month, first.day + (index - 1) * step);
-			else due.setDate(due.getDate() + index * step);
-			return due;
-		}
-		default: {
-			const first = firstDueDay(financing);
-			const anchorDay = first?.day ?? financing.paymentDayOfMonth ?? start.getDate();
-			const due = new Date(start);
-			if (first) due.setFullYear(first.year, first.month + index - 1, 1);
-			else {
-				due.setDate(1);
-				due.setMonth(due.getMonth() + index);
-			}
-			const daysInMonth = new Date(due.getFullYear(), due.getMonth() + 1, 0).getDate();
-			due.setDate(Math.min(anchorDay, daysInMonth));
-			return due;
-		}
-	}
-}
-
-function lastDueIndex(financing: VehicleFinancing, start: Date, now: Date): number {
-	const periodDays =
-		financing.paymentFrequency === 'weekly'
-			? 7
-			: financing.paymentFrequency === 'bi-weekly'
-				? 14
-				: 365.25 / 12;
-	let index = Math.max(
-		1,
-		Math.floor((now.getTime() - start.getTime()) / (periodDays * MS_PER_DAY))
-	);
-	while (index > 1 && scheduledDueDate(financing, start, index) > now) index--;
-	while (scheduledDueDate(financing, start, index + 1) <= now) index++;
-	return index;
-}
-
-export interface NextPaymentBasis {
-	lastPaymentDate?: Date;
-	assumeLastDuePaid?: boolean;
-}
-
-function dueDateOfLastRemainingPayment(
-	financing: VehicleFinancing,
-	paymentsRemaining: number,
-	nextPayment: NextPaymentBasis
-): Date {
-	const start = new Date(financing.startDate);
-	if (isNaN(start.getTime())) {
-		return calculatePaymentDate(new Date(), paymentsRemaining, financing.paymentFrequency);
-	}
-	const nextIndex = nextDueIndex(financing, start, nextPayment);
-	return scheduledDueDate(financing, start, nextIndex + paymentsRemaining - 1);
-}
-
-function nextDueIndex(
-	financing: VehicleFinancing,
-	start: Date,
-	nextPayment: NextPaymentBasis
-): number {
-	const nextDue = calculateNextPaymentDate(
-		financing,
-		nextPayment.lastPaymentDate,
-		nextPayment.assumeLastDuePaid
-	);
-	return lastDueIndex(financing, start, nextDue);
-}
-
-function firstUpcomingDueIndex(
-	financing: VehicleFinancing,
-	start: Date,
-	nextPayment: NextPaymentBasis
-): number {
-	const today = calendarDay(new Date());
-	let index = nextDueIndex(financing, start, nextPayment);
-	while (calendarDay(scheduledDueDate(financing, start, index)) < today) index++;
-	return index;
-}
-
-export function calculateNextPaymentDate(
-	financing: VehicleFinancing,
-	lastPaymentDate?: Date,
-	assumeLastDuePaid = false
-): Date {
-	try {
-		if (!financing || !financing.startDate) {
-			if (DEV) console.warn('calculateNextPaymentDate: invalid financing data');
-			return new Date();
-		}
-
-		const start = new Date(financing.startDate);
-		const now = new Date();
-
-		if (isNaN(start.getTime())) {
-			if (DEV) console.warn('calculateNextPaymentDate: invalid start date');
-			return new Date();
-		}
-
-		const index = lastDueIndex(financing, start, now);
-		const lastDue = scheduledDueDate(financing, start, index);
-		if (lastDue > now) return lastDue;
-
-		if (assumeLastDuePaid) return scheduledDueDate(financing, start, index + 1);
-		if (lastPaymentDate === undefined) return lastDue;
-
-		const paidDay = calendarDay(lastPaymentDate);
-		let paidIndex = 1;
-		let paidDistance = Math.abs(calendarDay(scheduledDueDate(financing, start, 1)) - paidDay);
-		for (let candidate = 2; candidate <= index + 1; candidate++) {
-			const distance = Math.abs(
-				calendarDay(scheduledDueDate(financing, start, candidate)) - paidDay
-			);
-			if (distance < paidDistance) {
-				paidIndex = candidate;
-				paidDistance = distance;
-			}
-		}
-		return scheduledDueDate(financing, start, paidIndex + 1);
-	} catch (error) {
-		if (DEV) console.error('Error calculating next payment date:', error);
-		return new Date();
-	}
 }
 
 export function calculatePayoffDate(
@@ -750,6 +582,7 @@ function dailyExtraPaymentImpact(
 export const calculateExtraPaymentImpact = memoizeMulti(calculateExtraPaymentImpactImpl);
 
 export { resolveCurrentOdometer } from './current-odometer';
+export { calculateNextPaymentDate, type NextPaymentBasis } from './loan-due-dates';
 export {
 	annuityPayment,
 	dailySimplePayment,

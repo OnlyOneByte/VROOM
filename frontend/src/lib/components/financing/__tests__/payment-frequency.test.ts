@@ -212,9 +212,26 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(cadence.minimum));
 	});
 
+	test('the dialog saves a typed fraction of a cent as the whole-cent amount it compared', async () => {
+		const minimumCents = Math.round(cadence.minimum * 100);
+		const onSaved = mountDialog(cadenceLoan(cadence.frequency, (minimumCents + 1) / 100));
+		const input = (await screen.findByLabelText(
+			`${cadence.label} payment ($)`
+		)) as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: `${cadence.minimum.toFixed(2)}1` } });
+		await waitFor(() => expect(saveButton().disabled).toBe(false));
+		await fireEvent.click(saveButton());
+		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(cadence.minimum));
+	});
+
 	test.each([
 		['a balance its minimum cannot clear within the projection', { computedBalance: 60_000 }],
-		['an invalid start date', { startDate: 'not a date' }]
+		['an invalid start date', { startDate: 'not a date' }],
+		[
+			'a first due date before the start date',
+			{ startDate: '2025-07-01T12:00:00', firstPaymentDate: '2025-06-01' }
+		],
+		['nothing left to pay', { computedBalance: 0 }]
 	])('the dialog shows no projection anywhere for %s', async (_case, overrides) => {
 		const saved = Math.round(cadence.minimum * 100 + 1000) / 100;
 		const onSaved = mountDialog({ ...cadenceLoan(cadence.frequency, saved), ...overrides });
@@ -233,6 +250,11 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 
 		await fireEvent.input(input, { target: { value: '1' } });
 		await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+		await fireEvent.input(input, { target: { value: cadence.minimum.toFixed(2) } });
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+		await waitFor(assertNoProjection);
+		expect(screen.queryByText('This is the minimum payment. No extra savings.')).toBeNull();
+		expect(saveButton().disabled).toBe(false);
 		const typed = (saved + 50).toFixed(2);
 		await fireEvent.input(input, { target: { value: typed } });
 		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
@@ -273,7 +295,7 @@ describe('a weekly loan the planner does not model', () => {
 });
 
 describe('a monthly loan keeps its planner', () => {
-	test('with its monthly minimum and extra-payment impact', () => {
+	test('a monthly loan keeps its minimum payment and extra-payment impact', () => {
 		const monthly = makeLoan({ paymentFrequency: 'monthly' });
 		expect(paymentPlanningAvailable(monthly)).toBe(true);
 		expect(calculateMinimumPayment(monthly)).toBe(386.66);

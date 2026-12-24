@@ -89,6 +89,19 @@ async function seed(page: Page, vehicle: ReturnType<typeof financedCamry>) {
 	);
 }
 
+async function failPaymentSavesUntilAllowed(page: Page) {
+	const saves = { failing: true, bodies: [] as unknown[] };
+	await page.route(
+		url => url.pathname === `/api/v1/financing/${FINANCING_ID}/payment-amount`,
+		route => {
+			const body = route.request().postDataJSON() as { paymentAmount: number };
+			saves.bodies.push(body);
+			return saves.failing ? route.abort() : fulfillData(route, body);
+		}
+	);
+	return saves;
+}
+
 async function capture(page: Page, testInfo: TestInfo, name: string) {
 	await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
 }
@@ -162,6 +175,62 @@ for (const theme of ['light', 'dark'] as const) {
 						() => document.documentElement.scrollWidth - document.documentElement.clientWidth
 					);
 					expect(overflow).toBeLessThanOrEqual(0);
+				});
+			}
+
+			for (const cadence of CADENCES) {
+				test(`a ${cadence.frequency} loan saves exactly its minimum over a saved payment one cent higher`, async ({
+					page
+				}, testInfo) => {
+					const minimumCents = Math.round(Number(cadence.minimum.slice(1)) * 100);
+					const atCents = (cents: number) => (cents / 100).toFixed(2);
+					const minimum = atCents(minimumCents);
+					await seed(page, financedCamry(cadence.frequency, (minimumCents + 1) / 100));
+					const saves = await failPaymentSavesUntilAllowed(page);
+					await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
+					const next = page.getByRole('region', { name: 'Next payment' });
+					await expect(next.getByTestId('payment-amount')).toHaveText(
+						new RegExp(`^\\$${atCents(minimumCents + 1)} `)
+					);
+					await next.getByRole('button', { name: 'Payment planner' }).click();
+					const dialog = page.getByRole('dialog', { name: 'Payment planner' });
+					const amount = dialog.getByLabel(new RegExp(`^${cadence.label} payment`));
+					const save = dialog.getByRole('button', { name: 'Save' });
+					await expect(amount).toHaveValue(atCents(minimumCents + 1));
+					await expect(save).toBeDisabled();
+
+					await amount.fill(atCents(minimumCents - 1));
+					await expect(dialog.getByRole('alert')).toHaveText(
+						`Minimum payment is ${cadence.minimum}`
+					);
+					await expect(amount).toHaveAttribute('aria-invalid', 'true');
+					await expect(save).toBeDisabled();
+					await capture(page, testInfo, `${cadence.frequency}-one-cent-below-minimum-${label}`);
+
+					await amount.fill(minimum);
+					await expect(dialog.getByRole('alert')).toHaveCount(0);
+					await expect(
+						dialog.getByText('This is the minimum payment. No extra savings.')
+					).toBeVisible();
+					await expect(save).toBeEnabled();
+					await capture(page, testInfo, `${cadence.frequency}-exact-minimum-save-enabled-${label}`);
+
+					await save.click();
+					await expect(dialog.getByText(/^Couldn't save the payment amount\./)).toBeVisible();
+					await expect(amount).toHaveValue(minimum);
+					await expect(save).toBeEnabled();
+					await capture(page, testInfo, `${cadence.frequency}-exact-minimum-save-failed-${label}`);
+
+					saves.failing = false;
+					await save.click();
+					await expect(dialog).toBeHidden();
+					expect(saves.bodies.at(-1)).toEqual({ paymentAmount: Number(minimum) });
+					await expect(next.getByTestId('payment-amount')).toHaveText(
+						new RegExp(`^\\$${minimum} `)
+					);
+					await expect(next.getByText(`Min: ${cadence.minimum}`)).toBeVisible();
+					await next.scrollIntoViewIfNeeded();
+					await capture(page, testInfo, `${cadence.frequency}-exact-minimum-saved-${label}`);
 				});
 			}
 

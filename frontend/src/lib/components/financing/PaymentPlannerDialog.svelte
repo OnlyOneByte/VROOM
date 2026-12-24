@@ -28,6 +28,7 @@
 		buildSummary,
 		formatTimeSaved,
 		paymentPeriodSuffix,
+		paymentToSubmit,
 		plannerUnavailableMessage,
 		type PlannerState
 	} from '#lib/utils/payment-planner.ts';
@@ -67,8 +68,9 @@
 		isSaving = true;
 		saveError = '';
 		try {
-			await onPaymentAmountSaved(inputAmount);
-			savedAmount = inputAmount;
+			const amount = paymentToSubmit(inputAmount, currency, financing.paymentFrequency);
+			await onPaymentAmountSaved(amount);
+			savedAmount = amount;
 			open = false;
 		} catch (err: unknown) {
 			saveError = `Couldn't save the payment amount. ${userFacingErrorMessage(err)}`;

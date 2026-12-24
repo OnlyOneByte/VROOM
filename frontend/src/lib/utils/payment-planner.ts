@@ -7,7 +7,7 @@ import {
 	planningAvailability,
 	projectedExtraPaymentImpact
 } from '#lib/utils/financing-calculations.ts';
-import { formatCurrency, minorUnitScale, toMinor } from '#lib/utils/formatters.ts';
+import { formatCurrency, fromMinor, minorUnitScale, toMinor } from '#lib/utils/formatters.ts';
 
 const TWO_DECIMAL_SCALE = 100;
 
@@ -91,6 +91,14 @@ function noExtraOverMinimum(
 		: amount <= minimumPayment + tolerance(currency);
 }
 
+export function paymentToSubmit(
+	amount: number,
+	currency: string | undefined,
+	frequency: PaymentFrequency
+): number {
+	return isWeekCadence(frequency) ? fromMinor(toMinor(amount, currency), currency) : amount;
+}
+
 function paymentChanged(
 	amount: number,
 	savedAmount: number,
@@ -143,13 +151,6 @@ export function computePlannerState(
 		};
 	}
 
-	if (atMinimum(inputAmount, minimumPayment, currency, frequency)) {
-		return {
-			state: 'at-minimum',
-			message: 'This is the minimum payment. No extra savings.'
-		};
-	}
-
 	const baselinePayment = minimumPayment > 0 ? minimumPayment : financing.paymentAmount;
 	const financingAtMinimum = { ...financing, paymentAmount: baselinePayment };
 	const impactOf = (amount: number): ExtraPaymentImpact | null =>
@@ -167,6 +168,14 @@ export function computePlannerState(
 					currency
 				);
 
+	if (atMinimum(inputAmount, minimumPayment, currency, frequency)) {
+		if (isWeekCadence(frequency) && !impactOf(inputAmount)) return NO_PROJECTION;
+		return {
+			state: 'at-minimum',
+			message: 'This is the minimum payment. No extra savings.'
+		};
+	}
+
 	const primaryImpact = impactOf(inputAmount);
 	if (!primaryImpact) return NO_PROJECTION;
 
@@ -176,7 +185,7 @@ export function computePlannerState(
 
 		const secondaryDelta: SecondaryDelta = {
 			monthsDelta: primaryImpact.monthsSaved - savedImpact.monthsSaved,
-			periodsDelta: primaryImpact.periodsSaved - savedImpact.periodsSaved,
+			periodsDelta: (primaryImpact.periodsSaved ?? 0) - (savedImpact.periodsSaved ?? 0),
 			interestDelta: primaryImpact.interestSaved - savedImpact.interestSaved,
 			direction: inputAmount > savedAmount ? 'better' : 'worse'
 		};
@@ -198,7 +207,7 @@ function plural(count: number, one: string, many: string): string {
 
 export function formatTimeSaved(
 	months: number,
-	periods: number,
+	periods: number | undefined,
 	frequency: VehicleFinancing['paymentFrequency'],
 	style: 'long' | 'short' | 'delta' = 'long'
 ): string {
@@ -207,7 +216,7 @@ export function formatTimeSaved(
 		if (style === 'delta') return `${months} mo`;
 		return style === 'long' ? formatMonths(months) : plural(months, 'mo', 'mos');
 	}
-	const weeks = periods * weeksPerPeriod;
+	const weeks = (periods ?? 0) * weeksPerPeriod;
 	return style === 'long' ? plural(weeks, 'week', 'weeks') : plural(weeks, 'wk', 'wks');
 }
 
