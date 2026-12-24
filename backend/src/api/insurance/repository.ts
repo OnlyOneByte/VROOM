@@ -3,7 +3,7 @@ import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizz
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { carChangedHands, ownsCar, ownsCars, writeUnderLocks } from '../../db/row-locks';
+import { carChangedHands, lockAll, ownsCar, ownsCars, writeUnderLocks } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -335,6 +335,7 @@ export class InsurancePolicyRepository {
   ): Promise<InsurancePolicyWithVehicles> {
     try {
       const updated = await this.db.transaction(async (tx) => {
+        await lockAll(tx, policyWriteLocks(userId, id));
         const existing = await tx
           .select()
           .from(insurancePolicies)

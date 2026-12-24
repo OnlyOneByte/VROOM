@@ -1,6 +1,9 @@
 import type { Context } from 'hono';
+import { repos } from '../../app-context';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { InsuranceClaim } from '../../db/schema';
 import { NotFoundError } from '../../errors';
+import { preferencesAtCheck } from '../../middleware/auth';
 import { bodyCarIds, deferrable, type ResourceOf } from '../../permissions/authorize';
 import { loadResolver, vehicleResources } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
@@ -84,6 +87,21 @@ export async function policyAtCheck(c: Context, policyId: string): Promise<FullP
 
 export function loadedPolicyAtCheck(c: Context, policyId: string): Promise<LoadedPolicy> {
   return loadPolicy(c, policyId);
+}
+
+async function preferencesRowKnown(c: Context, userId: string, policyId?: string) {
+  const preferences = preferencesAtCheck(c);
+  if (preferences !== undefined) return preferences !== null;
+  if (!policyId) return false;
+  const { items } = await loadPolicy(c, policyId);
+  return items.some((item) => item.kind === 'cur' && item.row.userId === userId);
+}
+
+export async function withOwnPreferencesRow(c: Context, policyId?: string): Promise<void> {
+  if (!dbCapabilities().rowLocks) return;
+  const userId = c.get('user').id;
+  if (await preferencesRowKnown(c, userId, policyId)) return;
+  await repos().preferences.getOrCreate(userId);
 }
 
 const readersOf = async (c: Context, options: PolicyReadOptions): Promise<Resource> => {

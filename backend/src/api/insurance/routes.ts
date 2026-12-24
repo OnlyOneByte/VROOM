@@ -29,6 +29,7 @@ import {
   fromPolicySnapshotOwner,
   loadedPolicyAtCheck,
   policyAtCheck,
+  withOwnPreferencesRow,
 } from './access';
 import { createClaimSchema, updateClaimSchema } from './claims-validation';
 import {
@@ -222,6 +223,7 @@ routes.get(
 );
 
 routes.post('/', zValidator('json', createPolicyRequest), authorize(ownAccount), async (c) => {
+  await withOwnPreferencesRow(c);
   const fast = await createPolicyFast(c, c.req.valid('json'));
   if (fast) return fast;
   const user = c.get('user');
@@ -346,6 +348,7 @@ routes.post(
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
+    await withOwnPreferencesRow(c, id);
     const fast = await addTermFast(c, id, c.req.valid('json'));
     if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
@@ -391,6 +394,7 @@ routes.put(
   async (c) => {
     const user = c.get('user');
     const { id, termId } = c.req.valid('param');
+    await withOwnPreferencesRow(c, id);
     const fast = await updateTermFast(c, { policyId: id, termId }, c.req.valid('json'));
     if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
@@ -483,6 +487,7 @@ routes.post(
     const { id } = c.req.valid('param');
     const policy = await policyAtCheck(c, id);
     if (policy.userId !== user.id) throw new NotFoundError('Insurance policy');
+    await withOwnPreferencesRow(c, id);
     const data = c.req.valid('json');
     await validateClaimRefs(data, policy, user.id, c);
     const currency = currencyAtCheck(c, user.id);
@@ -513,6 +518,7 @@ routes.put(
   async (c) => {
     const user = c.get('user');
     const { id, claimId } = c.req.valid('param');
+    await withOwnPreferencesRow(c, id);
     const fast = await updateClaimFast(c, { policyId: id, claimId }, c.req.valid('json'));
     if (fast) return fast;
     await validateInsuranceOwnership(id, user.id);
@@ -534,9 +540,11 @@ routes.put(
       );
     }
     const scale = await pricingScale(c);
-    const claim = await repos().preferences.writeAtScale(user.id, scale, () =>
-      repos().insuranceClaims.update(id, claimId, insuranceClaimFromApi(updates, scale))
-    );
+    const movedTo = carChanged ? updates.vehicleId : null;
+    const claim = await repos().preferences.writeAtScale(user.id, scale, async () => {
+      await lockPolicyForWrite(user.id, id, movedTo ? [movedTo] : []);
+      return repos().insuranceClaims.update(id, claimId, insuranceClaimFromApi(updates, scale));
+    });
     return c.json({
       success: true,
       data: insuranceClaimToApi(claim, await ownScale(c)),
@@ -558,6 +566,7 @@ routes.delete(
     await deleteWithPhotos(
       user.id,
       async () => {
+        await lockPolicyForWrite(user.id, id);
         await repos().insuranceClaims.findById(id, claimId);
         return [{ entityType: 'insurance_claim', entityIds: [claimId] }];
       },

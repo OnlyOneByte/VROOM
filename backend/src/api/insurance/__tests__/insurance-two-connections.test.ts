@@ -421,8 +421,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return Number(rows[0]?.at);
     }
 
-    async function untilEarlyInSecond(): Promise<void> {
-      while (Date.now() % 1000 > 300) await sleep(10);
+    async function latestSecond(connection: ReservedSQL): Promise<number> {
+      return Math.max(Math.floor(Date.now() / 1000), await serverSecond(connection));
     }
 
     async function untilBothClocksPass(connection: ReservedSQL, second: number): Promise<void> {
@@ -443,8 +443,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const fallbacks = fallsBack ? fallBackFirst(1) : null;
           const holder = await reserve();
           try {
-            await untilEarlyInSecond();
-            const heldFrom = Math.floor(Date.now() / 1000);
             await holder.unsafe('begin');
             await holder.unsafe('select 1 from insurance_policies where id = $1 for update', [
               policyId,
@@ -456,7 +454,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
               settled = true;
             });
             const waited = await untilWaiters(1, () => settled);
-            await untilBothClocksPass(holder, heldFrom);
+            const blockedAt = await latestSecond(holder);
+            await untilBothClocksPass(holder, blockedAt);
             await holder.unsafe('commit');
             const res = await edit;
             expect(waited, 'the edit waited for the held policy lock').toBe(true);
@@ -470,7 +469,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
               ...(await storedStamps(policyId, termId)),
             };
             expect(new Set(Object.values(stamps)).size, JSON.stringify(stamps)).toBe(1);
-            expect(stamps.storedTerm).toBeGreaterThan(heldFrom);
+            expect(stamps.storedTerm).toBeGreaterThan(blockedAt);
           } finally {
             await holder.unsafe('rollback').catch(() => undefined);
             fallbacks?.mockRestore();
@@ -577,6 +576,129 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           expect(await ownerCurrencyNow()).toBe('JPY');
         } finally {
           await setCurrency('USD');
+        }
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    async function policyWithClaimOnFirstTerm() {
+      const { policyId, termId } = await newPolicy();
+      const renewed = await send(
+        'POST',
+        `/api/v1/insurance/${policyId}/terms`,
+        term('2025-01-01', '2026-01-01', 1100)
+      );
+      expect(renewed.status).toBe(201);
+      const renewal = (await renewed.json()) as { data: { terms: { id: string }[] } };
+      const nextTermId = renewal.data.terms.find((t) => t.id !== termId)?.id as string;
+      const filed = await send('POST', `/api/v1/insurance/${policyId}/claims`, {
+        claimDate: '2024-03-01',
+        claimType: 'collision',
+        payoutAmount: 400,
+        termId,
+        vehicleId: CAR,
+      });
+      expect(filed.status).toBe(201);
+      const claimId = ((await filed.json()) as { data: { id: string } }).data.id;
+      return { policyId, nextTermId, claimId };
+    }
+
+    for (const [path, fallsBack] of PATHS) {
+      test(
+        `a claim moved to another term waits for a held policy delete instead of deadlocking (${path})`,
+        async () => {
+          const { policyId, nextTermId, claimId } = await policyWithClaimOnFirstTerm();
+          const fallbacks = fallsBack
+            ? spyOn(fastWrites, 'updateClaimInOneStatement').mockResolvedValueOnce(null)
+            : null;
+          const holder = await reserve();
+          try {
+            await holder.unsafe('begin');
+            await holder.unsafe('select 1 from insurance_policies where id = $1 for update', [
+              policyId,
+            ]);
+            await holder.unsafe('select 1 from insurance_terms where policy_id = $1 for update', [
+              policyId,
+            ]);
+            let settled = false;
+            const moving = send('PUT', `/api/v1/insurance/${policyId}/claims/${claimId}`, {
+              termId: nextTermId,
+            }).finally(() => {
+              settled = true;
+            });
+            const blocked = await waitingStatement(() => settled);
+            await holder.unsafe('delete from insurance_policies where id = $1', [policyId]);
+            await holder.unsafe('commit');
+            const moved = await moving;
+            expectBlockedOnPolicyLock(blocked);
+            expect(moved.status).toBe(404);
+            expect(await termRows(policyId)).toHaveLength(0);
+          } finally {
+            await holder.unsafe('rollback').catch(() => undefined);
+            fallbacks?.mockRestore();
+          }
+        },
+        TEST_TIMEOUT_MS
+      );
+    }
+
+    async function accountWithoutPreferences(): Promise<{ id: string; cookie: string }> {
+      const id = `two-conn-fresh-${++serial}`;
+      const db = appContext().asyncDb;
+      await db.insert(users).values({ id, email: `${id}@vroom.test`, displayName: 'Fresh' });
+      await assignServerRole(db, id, 'member');
+      await db
+        .insert(vehicles)
+        .values({ id: `${id}-car`, userId: id, make: 'F', model: 'C', year: 2021 });
+      const session = await appContext().lucia.createSession(id, {});
+      const sessionCookie = appContext().lucia.createSessionCookie(session.id);
+      return { id, cookie: `${sessionCookie.name}=${sessionCookie.value}` };
+    }
+
+    test(
+      'a first policy on the transaction path that races the first currency change ends in the new currency',
+      async () => {
+        const fresh = await accountWithoutPreferences();
+        const sendAs = (method: string, path: string, body: unknown) =>
+          sendSweepCall(app, fresh.cookie, method, path, { body });
+        const fallbacks = fallBackFirst(1);
+        const priced = pauseFirstCallAfter(repos().preferences, 'lockedMoneyScale');
+        try {
+          const creating = sendAs('POST', '/api/v1/insurance', {
+            company: `Fresh Mutual ${serial}`,
+            terms: [
+              {
+                ...term('2024-01-01', '2025-01-01', 1000),
+                vehicleCoverage: { vehicleIds: [`${fresh.id}-car`] },
+              },
+            ],
+          });
+          await priced.reached;
+          let settled = false;
+          const changing = sendAs('PUT', '/api/v1/settings', { currencyUnit: 'JPY' }).finally(
+            () => {
+              settled = true;
+            }
+          );
+          const blocked = await waitingStatement(() => settled);
+          priced.resume();
+          const [created, changed] = await Promise.all([creating, changing]);
+          expect(blocked).toContain('"user_preferences"');
+          expect(created.status).toBe(201);
+          expect(changed.status).toBe(200);
+          const policyId = ((await created.json()) as { data: { id: string } }).data.id;
+          const [currency] = (await watcher.unsafe(
+            'select currency_unit from user_preferences where user_id = $1',
+            [fresh.id]
+          )) as { currency_unit: string }[];
+          expect(currency?.currency_unit).toBe('JPY');
+          const terms = await termRows(policyId);
+          expect(terms.map((row) => Number(row.total_cost))).toEqual([1000]);
+          const premiums = await premiumRows(policyId);
+          expect(premiums.reduce((sum, row) => sum + Number(row.expense_amount), 0)).toBe(1000);
+        } finally {
+          priced.restore();
+          fallbacks.mockRestore();
         }
       },
       TEST_TIMEOUT_MS

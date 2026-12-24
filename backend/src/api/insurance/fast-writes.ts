@@ -1,7 +1,7 @@
 import { and, type Column, eq, type SQL, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { appContext } from '../../app-context';
-import { aliasedColumns, decodeAliased, rawAll } from '../../db/dialect';
+import { aliasedColumns, decodeAliased } from '../../db/dialect';
 import { ownerCurrency, ownsCar, writeUnderLocks } from '../../db/row-locks';
 import { type InsuranceClaim, insuranceClaims, photos, users, vehicles } from '../../db/schema';
 import { deleteStoredPhotoObjects } from '../photos/photo-service';
@@ -18,7 +18,6 @@ import {
   ownPolicy,
   photosDeleteStatement,
   policyWriteLocks,
-  preferencesLock,
   type WriteGuard,
   writeStatement,
 } from './write-statement';
@@ -90,7 +89,11 @@ export async function deleteClaimInOneStatement(
   const ctes = sql`gone as (delete from ${insuranceClaims} where ${insuranceClaims.id} = ${claimId} and ${insuranceClaims.policyId} in (${ownPolicy(policyId, userId)}) returning ${insuranceClaims.id} as id),
     photo_gone as (delete from ${photos} where ${photos.entityType} = 'insurance_claim' and ${photos.entityId} in (select id from gone) returning ${photos.id} as id)`;
   const rows = await unlessRolledBack('claim delete', () =>
-    rawAll<Record<string, unknown>>(appContext().asyncDb, photosDeleteStatement(ctes, userId))
+    writeUnderLocks<Record<string, unknown>>(
+      appContext().asyncDb,
+      policyWriteLocks(userId, policyId),
+      photosDeleteStatement(ctes, userId)
+    )
   );
   return rows !== null && removeStoredFiles(rows, userId);
 }
@@ -127,7 +130,7 @@ export async function updateClaimInOneStatement(edit: ClaimEdit): Promise<Insura
   const rows = await unlessRolledBack('claim update', () =>
     writeUnderLocks<Record<string, unknown>>(
       appContext().asyncDb,
-      [preferencesLock(userId)],
+      policyWriteLocks(userId, loaded.policy.id, edit.checkCar ? [edit.checkCar] : []),
       sql`update ${insuranceClaims} set ${set} where ${where} returning ${aliasedColumns(insuranceClaims, 'c')}`
     )
   );

@@ -102,6 +102,7 @@ export async function newHarness(mode: Mode = 'fast'): Promise<Harness> {
     Math.floor(NOW.getTime() / 1000) - 86_400,
     ARCHIVED_CAR,
   ]);
+  await ctx.sql.run('INSERT INTO user_preferences (user_id) VALUES (?)', [ctx.user.id]);
   const other = await createTestAppUser(ctx);
   await seedCar(ctx, STRANGER_CAR, other);
   const { cookie } = await requestAs(ctx, ctx.user.id);
