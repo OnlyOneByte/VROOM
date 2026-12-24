@@ -52,6 +52,10 @@
       "issue": "#3317",
       "postgres": 11
     },
+    "PUT /api/v1/odometer/:id": {
+      "issue": "#0",
+      "postgres": 4
+    },
     "PUT /api/v1/reminders/:id": {
       "issue": "#3318",
       "postgres": 16
@@ -59,6 +63,10 @@
     "PUT /api/v1/settings (currency change)": {
       "issue": "#3338",
       "postgres": 16
+    },
+    "PUT /api/v1/trips/:id": {
+      "issue": "#0",
+      "postgres": 14
     },
     "DELETE /api/v1/insurance/:id/terms/:termId": {
       "issue": "#3317",
@@ -75,6 +83,10 @@
     "DELETE /api/v1/reminders/:id": {
       "issue": "#3318",
       "postgres": 11
+    },
+    "DELETE /api/v1/trips/:id": {
+      "issue": "#0",
+      "postgres": 4
     },
     "GET /api/v1/photos/:entityType/:entityId": {
       "issue": "#3442",

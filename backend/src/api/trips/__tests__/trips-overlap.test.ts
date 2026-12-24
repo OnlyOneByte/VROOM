@@ -98,6 +98,20 @@ describe('an edit racing another write to the same trip', () => {
     expect(await span(tripU)).toEqual({ start_odometer: 2000, end_odometer: 3000 });
   });
 
+  test('checks the merged span against the trip as it is when it saves, not as first read', async () => {
+    const tripT = await created(await log(1000, 2000));
+    const spy = commitAfterRead(() =>
+      ctx.authed('PUT', `/api/v1/trips/${tripT}`, { endOdometer: 2500 })
+    );
+    try {
+      const res = await ctx.authed('PUT', `/api/v1/trips/${tripT}`, { startOdometer: 2200 });
+      expect(res.status, await res.clone().text()).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await span(tripT)).toEqual({ start_odometer: 2200, end_odometer: 2500 });
+  });
+
   test('a delete relinks the reading the trip holds when it is deleted', async () => {
     const tripA = await created(await log(1000, 1100));
     const tripB = await created(await log(1100, 1100));

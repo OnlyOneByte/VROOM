@@ -100,6 +100,13 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
       body: { claimDate: DATE, claimType: 'collision', payoutAmount: 100 },
     },
     'POST /api/v1/odometer/:vehicleId': { body: { odometer: 1000, recordedAt: DATE, ...POINT } },
+    'PUT /api/v1/odometer/:id': {
+      body: { odometer: 900_000, recordedAt: '2024-06-02T00:00:00.000Z' },
+    },
+    'DELETE /api/v1/trips/:id': { path: `/api/v1/trips/${vehicleId}?keepOdometer=false` },
+    'PUT /api/v1/trips/:id': {
+      body: { endOdometer: 900_100, tripDate: '2024-06-02T00:00:00.000Z' },
+    },
     'POST /api/v1/photos/:entityType/:entityId': {
       path: `/api/v1/photos/vehicle/${vehicleId}`,
       form: upload('photo', 'car.jpg', 'image/jpeg'),

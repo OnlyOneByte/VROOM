@@ -284,7 +284,6 @@ interface DeletedTrip {
   removedEntryIds: string[];
   photos?: RemovedPhotos;
   handedOver: boolean;
-  recheck?: boolean;
 }
 
 async function deleteTripInOneStatement(
@@ -307,7 +306,7 @@ async function deleteTripInOneStatement(
     handed_entry as (${entry.handOver} returning 1),
     removed_entries as (${entry.remove}),
     ${removedPhotoLegs(sql`select entry_id from removed_entries`, userId)}
-    select (select count(*) from ${gone}) as deleted, exists (select 1 from ${other}) as handed_over, ${hasMileageTracking(userId)} as recheck, removed_entries.entry_id, refs.* from (select 1 as one) as info left join removed_entries on true left join refs on true`
+    select (select count(*) from ${gone}) as deleted, exists (select 1 from ${other}) as handed_over, removed_entries.entry_id, refs.* from (select 1 as one) as info left join removed_entries on true left join refs on true`
   );
   const first = rows[0];
   if (!first || Number(first.deleted) === 0) return null;
@@ -318,7 +317,6 @@ async function deleteTripInOneStatement(
     removedEntryIds: [...removed],
     photos: removedPhotosOf(rows),
     handedOver: Boolean(first.handed_over),
-    recheck: Boolean(first.recheck),
   };
 }
 
@@ -445,21 +443,23 @@ export async function saveTripEdit(
   const { start, end } = mergedSpan(existing, data);
   const resync = resyncs(existing, data);
   const spanChanged = start !== existing.startOdometer || end !== existing.endOdometer;
-  const fast = resync
-    ? null
-    : await oneStatementTrip.update(
-        db,
-        ownerId,
-        existing,
-        data,
-        spanChanged ? { start, end } : null
-      );
+  const fast =
+    resync || end < start
+      ? null
+      : await oneStatementTrip.update(
+          db,
+          ownerId,
+          existing,
+          data,
+          spanChanged ? { start, end } : null
+        );
   if (fast) return fast;
   const { id, vehicleId } = existing;
   const saved = await db.transaction(async (tx) => {
     await lockVehicles(tx, [vehicleId]);
     const fresh = await lockedTrip(tx, id, ownerId);
     if (!sameTrip(fresh.trip, existing)) return STALE_TRIP;
+    assertOrderedSpan(start, end);
     if (spanChanged) {
       await assertNoOverlap(tx, { vehicleId, userId: ownerId, start, end, excludeTripId: id });
     }
@@ -505,13 +505,17 @@ export async function saveTripEdit(
 }
 
 function mergedSpan(existing: Trip, data: UpdateTripInput): { start: number; end: number } {
+  return {
+    start: data.startOdometer ?? existing.startOdometer,
+    end: data.endOdometer ?? existing.endOdometer,
+  };
+}
+
+function assertOrderedSpan(start: number, end: number): void {
   // The schema refine sees both odometers only when the body sends both, so check the merged pair here.
-  const start = data.startOdometer ?? existing.startOdometer;
-  const end = data.endOdometer ?? existing.endOdometer;
   if (end < start) {
     throw new ValidationError('endOdometer must be greater than or equal to startOdometer');
   }
-  return { start, end };
 }
 
 function resyncs(existing: Trip, data: UpdateTripInput): boolean {
@@ -612,7 +616,7 @@ export async function deleteTrip(
   const key = linkedEntryKey(existing, ownerId, options.timeZone);
 
   const fast = await oneStatementTrip.delete(db, existing, key, options.keepOdometer);
-  const { removedEntryIds, photos, handedOver, recheck } =
+  const { removedEntryIds, photos, handedOver } =
     fast ?? (await deleteTripInTransaction(db, existing, ownerId, options));
 
   if (!handedOver && !options.keepOdometer) {
@@ -621,8 +625,7 @@ export async function deleteTrip(
       { tripId: id, vehicleId },
       photos ? { photos } : { entryIds: removedEntryIds },
       'delete',
-      options.timeZone,
-      recheck ?? true
+      options.timeZone
     );
   }
 }

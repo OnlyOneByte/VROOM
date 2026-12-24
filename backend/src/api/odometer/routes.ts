@@ -42,7 +42,6 @@ import {
   storedCoordinates,
 } from '../location/point';
 import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
-import { hasMileageTracking } from '../reminders/repository';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { authorizedOwner } from '../vehicles/authorized-owner';
 import { type EntryEdit, ODOMETER_PHOTO_ENTITY, readingCheck, STALE_ENTRY } from './repository';
@@ -294,19 +293,16 @@ async function saveEdit(
   seen: OdometerEntry,
   ownerId: string,
   data: UpdateBody
-): Promise<{ entry: OdometerEntry; recheck: boolean }> {
+): Promise<OdometerEntry> {
   const expected = data.expectedUpdatedAt;
   let current = seen;
   for (let attempt = 1; ; attempt++) {
     assertUnchanged(current, expected);
     const edit = await entryEdit(c, current, data);
-    const fast = await repos().odometer.updateInOneStatement(current, ownerId, edit, {
-      expected,
-      recheck: hasMileageTracking(ownerId),
-    });
+    const fast = await repos().odometer.updateInOneStatement(current, ownerId, edit, expected);
     if (fast) return fast;
     const saved = await repos().odometer.updateLocked(current, ownerId, edit, expected);
-    if (saved !== STALE_ENTRY) return { entry: saved, recheck: true };
+    if (saved !== STALE_ENTRY) return saved;
     const fresh = await repos().odometer.findById(current.id);
     if (!fresh) throw new NotFoundError('Odometer entry');
     if (fresh.userId !== ownerId) throw carChangedHands();
@@ -324,15 +320,9 @@ routes.put(
     const data = c.req.valid('json');
     const existing = await existingEntry(c);
     const ownerId = await authorizedOwner(c, existing);
-    const { entry: updated, recheck } = await saveEdit(c, existing, ownerId, data);
+    const updated = await saveEdit(c, existing, ownerId, data);
 
-    if (recheck) {
-      await reminderTriggerService.recheckMileageReminders(
-        ownerId,
-        updated.vehicleId,
-        data.timeZone
-      );
-    }
+    await reminderTriggerService.recheckMileageReminders(ownerId, updated.vehicleId, data.timeZone);
 
     return c.json({
       success: true,
@@ -365,7 +355,10 @@ routes.delete(
     } else {
       await deleteWithPhotos(
         ownerId,
-        async () => [{ entityType: ODOMETER_PHOTO_ENTITY, entityIds: [id] }],
+        async () => {
+          await repos().odometer.lockOwnedCar(existing.vehicleId, ownerId);
+          return [{ entityType: ODOMETER_PHOTO_ENTITY, entityIds: [id] }];
+        },
         () => repos().odometer.deleteIfUnchanged(existing, ownerId, expectedUpdatedAt)
       );
     }

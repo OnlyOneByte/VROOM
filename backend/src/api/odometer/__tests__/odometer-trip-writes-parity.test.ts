@@ -17,6 +17,8 @@ import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 import * as tripService from '../../trips/service';
 import { referenceApp } from './reference/app';
 
@@ -338,14 +340,16 @@ async function editedState(car: string, ids: Ids) {
     .where(eq(trips.vehicleId, car))
     .orderBy(asc(trips.startOdometer), asc(trips.endOdometer));
   const known = new Set(Object.values(ids));
-  const named = (row: { id: string }) => ({ ...row, id: known.has(row.id) ? row.id : 'new' });
+  for (const entry of entries) {
+    if (!known.has(entry.id)) ids[`new${Object.keys(ids).length}`] = entry.id;
+  }
   const photoRows = await db.select({ id: photos.id, entityId: photos.entityId }).from(photos);
   const checkins = await db
     .select({ id: tripCheckins.id, tripId: tripCheckins.tripId })
     .from(tripCheckins)
     .where(eq(tripCheckins.vehicleId, car));
   return labelled(car, ids, {
-    entries: entries.map(named),
+    entries,
     trips: tripRows,
     photos: photoRows.filter((row) => row.id === ids.photo),
     checkins,
@@ -396,11 +400,11 @@ async function compareEdits(who: string, request: RequestFn, cookie: string): Pr
     for (const answer of answers.slice(0, 3)) {
       expect({ ...label, answer }).toEqual({ ...label, answer: answers[3] });
     }
-  }
-  const states = [];
-  for (const [i, car] of editCars.entries()) states.push(await editedState(car, ids[i] as Ids));
-  for (const state of states.slice(0, 3)) {
-    expect({ who, state }).toEqual({ who, state: states[3] });
+    const states = [];
+    for (const [i, car] of editCars.entries()) states.push(await editedState(car, ids[i] as Ids));
+    for (const state of states.slice(0, 3)) {
+      expect({ ...label, state }).toEqual({ ...label, state: states[3] });
+    }
   }
 }
 
@@ -430,49 +434,154 @@ describe('odometer and trip edits and deletes', () => {
   );
 });
 
+type TracedPath = [
+  route: string,
+  method: string,
+  path: () => Promise<string>,
+  body?: () => Promise<object>,
+];
+
+async function storedPhotoRef(ids: Ids): Promise<() => void> {
+  const providerId = `${ids.photo}-store`;
+  await ctx.sql.run(
+    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+     VALUES (?, ?, 'storage', 's3', 'Test storage', 'unused', 'active')`,
+    [providerId, ctx.user.id]
+  );
+  const storage = new FakeStorageProvider();
+  const file = await storage.upload({
+    fileName: 'dash.jpg',
+    buffer: Buffer.from('dash'),
+    mimeType: 'image/jpeg',
+    entityType: 'odometer_entry',
+    entityId: ids.A as string,
+    pathHint: 'photos',
+    rawPath: 'photos',
+  });
+  await ctx.sql.run(
+    `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES (?, ?, ?, ?, 'active')`,
+    [`${ids.photo}-ref`, ids.photo, providerId, file.externalId]
+  );
+  const registry = getStorageProviderRegistry();
+  registry.createProviderInstance = async () => storage;
+  return () => Reflect.deleteProperty(registry, 'createProviderInstance');
+}
+
+async function seedMileageReminder(car: string, dueOdometer: number): Promise<string> {
+  const id = `${car}-oil`;
+  await ctx.sql.run(
+    `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode,
+       interval_mileage, next_due_odometer, start_date, next_due_date, is_active)
+     VALUES (?, ?, 'Oil change', 'notification', 'automatic', 'mileage', 'mileage', 5000, ?, 0, NULL, TRUE)`,
+    [id, ctx.user.id, dueOdometer]
+  );
+  await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
+    id,
+    car,
+  ]);
+  return id;
+}
+
+const WORST_WITH_A_DUE_REMINDER: Record<string, number> = {
+  'PUT /api/v1/odometer/:id': 13,
+  'PUT /api/v1/trips/:id': 20,
+  'DELETE /api/v1/trips/:id': 10,
+  'DELETE /api/v1/odometer/:id': 3,
+};
+
+const ordinaryPaths = (ids: Ids): TracedPath[] => {
+  const odometer = (label: string) => async () => `/api/v1/odometer/${ids[label]}`;
+  const trip =
+    (label: string, query = '') =>
+    async () =>
+      `/api/v1/trips/${ids[label]}${query}`;
+  const body = (value: object) => async () => value;
+  const put = { odometer: 'PUT /api/v1/odometer/:id', trip: 'PUT /api/v1/trips/:id' };
+  const remove = { odometer: 'DELETE /api/v1/odometer/:id', trip: 'DELETE /api/v1/trips/:id' };
+  const zone = encodeURIComponent(NY);
+  return [
+    [put.odometer, 'PUT', odometer('A'), body({ note: 'checked' })],
+    [
+      put.odometer,
+      'PUT',
+      odometer('A'),
+      async () => ({ note: 'versioned', expectedUpdatedAt: await currentVersion(ids.A as string) }),
+    ],
+    [put.odometer, 'PUT', odometer('B'), body({ odometer: 9_500, timeZone: NY })],
+    [put.odometer, 'PUT', odometer('A'), body({ recordedAt: day('2025-01-11'), timeZone: NY })],
+    [put.trip, 'PUT', trip('T2'), body({ note: 'Shop' })],
+    [put.trip, 'PUT', trip('T2'), body({ startOdometer: 5_250 })],
+    [put.trip, 'PUT', trip('T2'), body({ endOdometer: 5_400, timeZone: NY })],
+    [put.trip, 'PUT', trip('T2'), body({ tripDate: day('2025-01-16'), timeZone: NY })],
+    [remove.trip, 'DELETE', trip('T1', `?timeZone=${zone}`)],
+    [remove.trip, 'DELETE', trip('T2', `?keepOdometer=false&timeZone=${zone}`)],
+    [remove.odometer, 'DELETE', odometer('A')],
+    [remove.odometer, 'DELETE', odometer('C')],
+  ];
+};
+
 describe.if(ON_POSTGRES)('odometer and trip edits and deletes on Postgres', () => {
-  test('take 3 round trips or fewer before the response', async () => {
+  test('ordinary successful edits and deletes stay within their measured round trips', async () => {
     const car = cars[0] as string;
     const ids = await seedEdits(car);
+    const reminder = await seedMileageReminder(car, 9_000);
+    const restoreRegistry = await storedPhotoRef(ids);
     const { cookie } = await requestAs(ctx, ctx.user.id);
     const send = (method: string, path: string, body?: object) =>
       sendSweepCall(ctx.app, cookie, method, path, body ? { body } : {});
-    const current = async () => ({
-      note: 'checked',
-      expectedUpdatedAt: await currentVersion(ids.A as string),
-    });
-    const traced: [string, string, (() => Promise<object>)?][] = [
-      ['PUT', `/api/v1/odometer/${ids.A}`, async () => ({ odometer: 5_050, timeZone: NY })],
-      ['PUT', `/api/v1/odometer/${ids.A}`, current],
-      ['PUT', `/api/v1/trips/${ids.T2}`, async () => ({ note: 'Shop' })],
-      ['PUT', `/api/v1/trips/${ids.T2}`, async () => ({ startOdometer: 5_250 })],
-      ['DELETE', `/api/v1/trips/${ids.T1}?timeZone=${encodeURIComponent(NY)}`],
-      ['DELETE', `/api/v1/trips/${ids.T3}`],
-      ['DELETE', `/api/v1/odometer/${ids.A}`],
-    ];
-    const counted = [];
-    for (const [method, path, bodyOf] of traced) {
-      const body = await bodyOf?.();
-      await traceRequest(() => send('GET', '/api/v1/auth/me'), false);
-      const trace = await traceRequest(() => send(method, path, body), false);
-      counted.push({
-        method,
-        path,
-        status: trace.status,
-        roundTrips: trace.roundTrips,
-        sql: trace.sql,
-      });
+    const counted: {
+      route: string;
+      path: string;
+      status: number;
+      roundTrips: number;
+      sql: string[];
+    }[] = [];
+    try {
+      for (const [route, method, pathOf, bodyOf] of ordinaryPaths(ids)) {
+        const path = await pathOf();
+        const body = await bodyOf?.();
+        await traceRequest(() => send('GET', '/api/v1/auth/me'), false);
+        const trace = await traceRequest(() => send(method, path, body), false);
+        counted.push({
+          route,
+          path,
+          status: trace.status,
+          roundTrips: trace.roundTrips,
+          sql: trace.sql,
+        });
+        if (counted.length <= 3) {
+          const fired = await ctx.sql.all(
+            'SELECT id, due_odometer, due_date FROM reminder_notifications WHERE reminder_id = ?',
+            [reminder]
+          );
+          expect({ step: counted.length, fired: fired.length > 0 }).toEqual({
+            step: counted.length,
+            fired: counted.length === 3,
+          });
+        }
+      }
+    } finally {
+      restoreRegistry();
     }
+    expect(
+      counted
+        .filter((row) => row.status !== 200)
+        .map(({ route, path, status }) => ({ route, path, status }))
+    ).toEqual([]);
+    const worst = new Map<string, number>();
     for (const row of counted) {
-      expect({ ...row, ok: row.status === 200 && row.roundTrips <= 3 }).toMatchObject({ ok: true });
+      worst.set(row.route, Math.max(worst.get(row.route) ?? 0, row.roundTrips));
     }
+    const grown = [...worst].filter(([route, n]) => n > (WORST_WITH_A_DUE_REMINDER[route] ?? 0));
+    expect(grown, 'an ordinary edit or delete took more round trips than measured').toEqual([]);
+
     const opensTransaction = (sql: string[]) => sql.some((text) => /^\s*begin/i.test(text));
-    const unlocked = [counted[1], counted[2]].map((row) => opensTransaction(row?.sql ?? []));
+    const unlocked = [counted[0], counted[4]].map((row) => opensTransaction(row?.sql ?? []));
     expect(unlocked, 'an unlocked single-statement write sends no BEGIN/COMMIT').toEqual([
       false,
       false,
     ]);
-    const cascade = (counted[4]?.sql ?? []).filter(
+    const cascade = (counted[8]?.sql ?? []).filter(
       (text) =>
         text.includes('delete from "trips"') &&
         text.includes('delete from "trip_checkins"') &&

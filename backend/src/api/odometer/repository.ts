@@ -206,8 +206,8 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     seen: OdometerEntry,
     ownerId: string,
     edit: EntryEdit,
-    version: { expected?: Date | undefined; recheck: SQL }
-  ): Promise<{ entry: OdometerEntry; recheck: boolean } | null> {
+    expected?: Date
+  ): Promise<OdometerEntry | null> {
     const { changes, check } = edit;
     if (!dbCapabilities().oneStatement || (check && belowInitialMileage(check))) return null;
     const update = this.db
@@ -216,7 +216,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
       .where(
         and(
           this.ownedAsSeen(seen, ownerId),
-          this.unchangedSince(version.expected),
+          this.unchangedSince(expected),
           check ? and(clearlyInOrder(check), notBelowInitialMileage(check)) : undefined
         )
       )
@@ -224,13 +224,9 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     const [row] = await writeUnderLocks<Record<string, unknown>>(
       this.db,
       check ? vehicleLocks([check.vehicleId]) : [],
-      sql`${update} returning ${aliasedColumns(odometerEntries, 'o')}, ${version.recheck} as ${sql.identifier('recheck')}`
+      sql`${update} returning ${aliasedColumns(odometerEntries, 'o')}`
     );
-    if (!row) return null;
-    return {
-      entry: decodeAliased<OdometerEntry>(odometerEntries, row, 'o'),
-      recheck: Boolean(row.recheck),
-    };
+    return row ? decodeAliased<OdometerEntry>(odometerEntries, row, 'o') : null;
   }
 
   async updateLocked(
@@ -308,6 +304,14 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     );
     if (Number(rows[0]?.deleted ?? 0) === 0) return null;
     return removedPhotosOf(rows);
+  }
+
+  async lockOwnedCar(vehicleId: string, ownerId: string): Promise<void> {
+    const [row] = await rawAll<{ owned: unknown }>(
+      this.db,
+      sql`select ${ownsCar(vehicleId, ownerId)} as owned`
+    );
+    if (!row?.owned) throw carChangedHands();
   }
 
   async deleteIfUnchanged(seen: OdometerEntry, ownerId: string, expected?: Date): Promise<void> {

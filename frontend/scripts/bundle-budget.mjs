@@ -136,11 +136,16 @@ const changedBudget = row =>
 		? base.shared !== budgets.shared
 		: row.route in budgets.routes && base.routes?.[row.route] !== budgets.routes[row.route];
 const tight = base
-	? rows.filter(row => row.size <= row.budget && changedBudget(row) && row.budget - row.size < HEADROOM_KB)
+	? rows.filter(
+			row => row.size <= row.budget && changedBudget(row) && row.budget - row.size < HEADROOM_KB
+		)
 	: [];
 
 mkdirSync(join(root, 'test-results'), { recursive: true });
-writeFileSync(join(root, 'test-results/bundle-budget.json'), `${JSON.stringify(rows, null, '\t')}\n`);
+writeFileSync(
+	join(root, 'test-results/bundle-budget.json'),
+	`${JSON.stringify(rows, null, '\t')}\n`
+);
 
 const width = Math.max(...rows.map(row => row.route.length));
 console.log(

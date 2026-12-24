@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { sql } from 'drizzle-orm';
 import { repos } from '../../../app-context';
 import type { OdometerEntry } from '../../../db/schema';
 import { failWrites } from '../../../test-helpers/fail-writes';
@@ -10,6 +9,7 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { traceRequest } from '../../../test-helpers/query-trace';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
@@ -176,10 +176,7 @@ describe('the one-statement odometer writes', () => {
     await put(row.id, { note: 'Elsewhere' });
     const seen = new Date(row.updatedAt);
 
-    const edit = repos().odometer.updateInOneStatement(seenRow, ctx.user.id, mine, {
-      expected: seen,
-      recheck: sql`false`,
-    });
+    const edit = repos().odometer.updateInOneStatement(seenRow, ctx.user.id, mine, seen);
     expect(await edit).toBeNull();
     expect(await repos().odometer.deleteInOneStatement(seenRow, ctx.user.id, seen)).toBeNull();
     expect(await stored(row.id)).toMatchObject({ note: 'Elsewhere' });
@@ -190,9 +187,7 @@ describe('the one-statement odometer writes', () => {
     const seenRow = await readBack(row.id);
     await put(row.id, { odometer: 31_000 });
 
-    const edit = repos().odometer.updateInOneStatement(seenRow, ctx.user.id, mine, {
-      recheck: sql`false`,
-    });
+    const edit = repos().odometer.updateInOneStatement(seenRow, ctx.user.id, mine);
     expect(await edit).toBeNull();
     expect(await repos().odometer.updateLocked(seenRow, ctx.user.id, mine)).toBe(STALE_ENTRY);
     expect(await stored(row.id)).toMatchObject({ odometer: 31_000, note: 'First' });
@@ -203,9 +198,7 @@ describe('the one-statement odometer writes', () => {
     const seenRow = await readBack(row.id);
     const formerOwner = 'former-owner';
 
-    const edit = repos().odometer.updateInOneStatement(seenRow, formerOwner, mine, {
-      recheck: sql`false`,
-    });
+    const edit = repos().odometer.updateInOneStatement(seenRow, formerOwner, mine);
     expect(await edit).toBeNull();
     expect(await repos().odometer.deleteInOneStatement(seenRow, formerOwner)).toBeNull();
     await expect(repos().odometer.updateLocked(seenRow, formerOwner, mine)).rejects.toMatchObject({
@@ -279,6 +272,27 @@ describe('DELETE /odometer/:id with stored photos', () => {
     expect(await stored(row.id)).toBeFalsy();
     expect([await count('photos'), await count('photo_refs')]).toEqual([0, 0]);
     expect(await storedFiles()).toEqual([]);
+  });
+
+  test('the locked fallback checks the car owner before it touches the photo rows', async () => {
+    const row = await readingWithPhotos();
+    const spy = spyOn(repos().odometer, 'deleteInOneStatement').mockResolvedValue(null);
+    let trace: Awaited<ReturnType<typeof traceRequest>>;
+    try {
+      trace = await traceRequest(() => remove(row.id, row.updatedAt), false);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(trace.status).toBe(200);
+    const ownerCheck = trace.sql.findIndex((text) =>
+      /^select exists \(select 1 from "vehicles"/i.test(text)
+    );
+    const firstPhotoStatement = trace.sql.findIndex((text) => text.includes('"photos"'));
+    expect(ownerCheck).toBeGreaterThanOrEqual(0);
+    expect(ownerCheck).toBeLessThan(firstPhotoStatement);
+    expect(await stored(row.id)).toBeFalsy();
+    expect([await count('photos'), await count('photo_refs')]).toEqual([0, 0]);
   });
 
   test('a stale version keeps the reading, its photos and their stored files', async () => {

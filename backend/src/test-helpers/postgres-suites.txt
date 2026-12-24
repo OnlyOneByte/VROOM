@@ -178,6 +178,7 @@ src/api/odometer/__tests__/current-odometer-dialect.test.ts
 src/api/odometer/__tests__/find-by-vehicle-paginated.test.ts
 src/api/odometer/__tests__/get-current-odometer.test.ts
 src/api/odometer/__tests__/odometer-authorize.test.ts
+src/api/odometer/__tests__/odometer-edit-reminders.test.ts
 src/api/odometer/__tests__/odometer-history-route.test.ts
 src/api/odometer/__tests__/odometer-history.property.test.ts
 src/api/odometer/__tests__/odometer-trip-writes-parity.test.ts
