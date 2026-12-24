@@ -750,12 +750,14 @@ jobs:
 
   accessibility:
     name: Accessibility (axe)
-    timeout-minutes: 20
+    timeout-minutes: 26
     # The core pages against the real backend's demo garage, at 375 and 1280 in light and
     # dark. It fails on any serious or critical WCAG 2.x A/AA violation; every scan's full
     # violation list is attached to the report. Then the real-backend smoke suite
     # (frontend/e2e-a11y/smoke*.spec.ts) runs against the same servers, non-blocking until it
-    # has been green on dev, and uploads its own report with the backend log. Its write tests
+    # has been green on dev, and uploads its own report with the backend log. The job's 26 minutes
+    # are the axe work's 20 plus the smoke step's 4 and its upload's 2, each a step timeout, so
+    # the optional pair can't use up the axe work's time or push the job past its deadline. Its write tests
     # add accounts straight into the backend's SQLite file, so that file lives in the runner's
     # temp directory, which the job env can't name: the backend step and the smoke step set it.
     runs-on: ubuntu-latest
@@ -823,6 +825,7 @@ jobs:
 
       - name: Run the real-backend smoke suite
         continue-on-error: true
+        timeout-minutes: 4
         working-directory: ./frontend
         env:
           E2E_DISPOSABLE_DB: "1"
@@ -831,6 +834,8 @@ jobs:
 
       - name: Upload smoke suite report
         if: always()
+        continue-on-error: true
+        timeout-minutes: 2
         uses: actions/upload-artifact@v7
         with:
           name: smoke
