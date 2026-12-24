@@ -1,61 +1,57 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import { asc, eq } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { eq } from 'drizzle-orm';
+import type { Lucia } from 'lucia';
 import { appContext } from '../../../app-context';
+import { CONFIG } from '../../../config';
 import type { AsyncPgDatabase } from '../../../db/async-postgres';
 import type { SqliteAppDatabase } from '../../../db/async-sqlite';
-import { sessions, users } from '../../../db/schema';
-import { assignServerRole } from '../../../permissions/grants';
-import { DEMO_ROLE_KEY } from '../../../permissions/roles';
+import { users } from '../../../db/schema';
 import {
   createTestApp,
   ON_POSTGRES,
   SETUP_TIMEOUT_MS,
+  socketFrom,
   type TestApp,
 } from '../../../test-helpers/http-client';
-import { DEMO_USER_ID } from '../demo-account';
+import { DEMO_USER_ID, prepareDemoGarage } from '../demo';
 import { createLucia, sessionWithGrants, withPrefetchedSession } from '../lucia';
 import { storedSessionId } from '../session-id';
-import { DEMO_SESSION_PREFIX, validateAndRefreshSession } from '../utils';
-
-const SECOND = 1000;
-const MINUTE = 60 * SECOND;
-const DAY = 24 * 60 * MINUTE;
-const LIFETIME = 30 * DAY;
-const HALF_LIFE = 15 * DAY;
-const NOW = Date.UTC(2025, 2, 1, 12, 0, 0);
-const EXPIRES = NOW + 20 * DAY;
-const COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
-const DEMO_LIFETIME = 60 * MINUTE;
-
-const seconds = (ms: number) => Math.floor(ms / SECOND);
-const tokenOf = (letter: string) => letter.repeat(40);
-const OWNER_TOKEN = tokenOf('k');
-const OTHER_TOKEN = tokenOf('m');
-const DEMO_TOKEN = `${DEMO_SESSION_PREFIX}${NOW}_${tokenOf('d')}`;
-
-const OWNER = { id: 'parity-owner', email: 'owner@example.com', displayName: 'Owner' };
-const PENDING = { id: 'parity-pending', email: 'pending@example.com', displayName: 'Pending' };
-const DISABLED = { id: 'parity-disabled', email: 'disabled@example.com', displayName: 'Off' };
-const USER_CREATED = new Date(NOW - 10 * DAY);
-const USER_UPDATED = new Date(NOW - 2 * DAY);
-const PENDING_SINCE = new Date(NOW - 3 * DAY);
+import { validateAndRefreshSession } from '../utils';
+import {
+  advancingClockAfterSelect,
+  at,
+  DAY,
+  DEMO_LIFETIME,
+  DEMO_TOKEN,
+  DISABLED,
+  EXPIRES,
+  HALF_LIFE,
+  inRequest,
+  LIFETIME,
+  MINUTE,
+  NOW,
+  NULL_ENVELOPE,
+  OTHER_TOKEN,
+  OWNER,
+  OWNER_TOKEN,
+  PENDING,
+  PENDING_SINCE,
+  reissuedCookie,
+  row,
+  SECOND,
+  seconds,
+  seedSession,
+  seedUsers,
+  sessionRows,
+  tokenOf,
+  userShape,
+} from './session-fixtures';
 
 let ctx: TestApp;
 
 beforeEach(async () => {
   ctx = await createTestApp();
-  const db = appContext().asyncDb;
-  await db.delete(sessions);
-  const dated = { createdAt: USER_CREATED, updatedAt: USER_UPDATED };
-  await db.insert(users).values([
-    { ...OWNER, ...dated },
-    { ...PENDING, ...dated, pendingApprovalAt: PENDING_SINCE },
-    { ...DISABLED, ...dated, disabledAt: new Date(NOW - DAY) },
-    { id: DEMO_USER_ID, email: 'demo@example.com', displayName: 'Demo Garage', ...dated },
-  ]);
-  await assignServerRole(db, OWNER.id, 'member');
-  await assignServerRole(db, DEMO_USER_ID, DEMO_ROLE_KEY);
+  await seedUsers();
   setSystemTime(new Date(NOW));
 }, SETUP_TIMEOUT_MS);
 
@@ -64,78 +60,8 @@ afterEach(() => {
   ctx.close();
 });
 
-interface SeedSession {
-  token: string;
-  userId: string;
-  expiresAt?: number;
-  lastSeenAt?: number | null;
-}
-
-async function seedSession({ token, userId, expiresAt = EXPIRES, lastSeenAt }: SeedSession) {
-  await appContext()
-    .asyncDb.insert(sessions)
-    .values({
-      id: storedSessionId(token),
-      userId,
-      expiresAt: seconds(expiresAt),
-      createdAt: seconds(NOW - DAY),
-      lastSeenAt: lastSeenAt === undefined ? seconds(NOW) : lastSeenAt,
-      device: 'Firefox on Linux',
-      network: '203.0.113.0/24',
-      signInMethod: 'google',
-    });
-}
-
-function row(token: string, userId: string, expiresAtSeconds: number, lastSeenAt: number | null) {
-  return {
-    id: storedSessionId(token),
-    userId,
-    expiresAt: expiresAtSeconds,
-    createdAt: seconds(NOW - DAY),
-    lastSeenAt,
-    device: 'Firefox on Linux',
-    network: '203.0.113.0/24',
-    signInMethod: 'google',
-    installedApp: false,
-  };
-}
-
-async function sessionRows() {
-  return appContext().asyncDb.select().from(sessions).orderBy(asc(sessions.id));
-}
-
-function userShape(user: { id: string; email: string; displayName: string }, extra = {}) {
-  return {
-    ...user,
-    pendingApprovalAt: null,
-    createdAt: USER_CREATED,
-    updatedAt: USER_UPDATED,
-    disabled: false,
-    demo: false,
-    ...extra,
-  };
-}
-
-const NULL_ENVELOPE = { session: null, user: null };
-
-function at(ms: number): number {
-  setSystemTime(new Date(ms));
-  return ms;
-}
-
-async function throughHelper(token: string) {
-  const seen: { result?: Awaited<ReturnType<typeof validateAndRefreshSession>> } = {};
-  const probe = new Hono();
-  probe.get('/', async (c) => {
-    seen.result = await validateAndRefreshSession(token, appContext().lucia, c);
-    return c.body(null, 204);
-  });
-  const res = await probe.request('/');
-  return { result: seen.result, cookies: res.headers.getSetCookie() };
-}
-
-function reissuedCookie(token: string, expiresAt: number): string {
-  return `auth_session=${token}; Max-Age=${COOKIE_MAX_AGE}; Path=/; Expires=${new Date(expiresAt).toUTCString()}; HttpOnly; SameSite=Lax`;
+function throughHelper(token: string, lucia: Lucia = appContext().lucia) {
+  return inRequest((c) => validateAndRefreshSession(token, lucia, c));
 }
 
 describe('raw session validation (lucia.validateSession) on this engine', () => {
@@ -266,37 +192,6 @@ describe('raw session validation (lucia.validateSession) on this engine', () => 
   });
 });
 
-function advancingClockAfterSelect<T extends object>(db: T, resolvedAt: number): T {
-  const chain = (target: object): object =>
-    new Proxy(target, {
-      get(inner, key) {
-        const value = Reflect.get(inner, key);
-        if (typeof value !== 'function') return value;
-        if (key === 'then') {
-          return (ok: (rows: unknown) => unknown, fail: (error: unknown) => unknown) =>
-            value
-              .call(inner, (rows: unknown) => {
-                at(resolvedAt);
-                return rows;
-              })
-              .then(ok, fail);
-        }
-        return (...args: unknown[]) => {
-          const out = value.apply(inner, args);
-          return out && typeof out === 'object' ? chain(out) : out;
-        };
-      },
-    });
-  return new Proxy(db, {
-    get(inner, key) {
-      const value = Reflect.get(inner, key);
-      if (typeof value !== 'function') return value;
-      if (key === 'select') return (...args: unknown[]) => chain(value.apply(inner, args));
-      return value.bind(inner);
-    },
-  });
-}
-
 function luciaResolvingLookupAt(resolvedAt: number) {
   const db = advancingClockAfterSelect(appContext().asyncDb, resolvedAt);
   return ON_POSTGRES
@@ -329,6 +224,50 @@ describe('the expiry clock is read after the lookup resolves, on this engine', (
     at(NOW + DEMO_LIFETIME - 1);
     const lucia = luciaResolvingLookupAt(NOW + DEMO_LIFETIME + 1);
     expect(await lucia.validateSession(DEMO_TOKEN)).toEqual(NULL_ENVELOPE);
+    expect(await sessionRows()).toEqual([]);
+  });
+});
+
+describe('the refresh helper reads the expiry clock after the lookup resolves, on this engine', () => {
+  test('a lookup that starts before expiry and resolves after it gives null and deletes', async () => {
+    await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
+    at(EXPIRES - 1);
+    expect(await throughHelper(OWNER_TOKEN, luciaResolvingLookupAt(EXPIRES + 1))).toEqual({
+      result: null,
+      cookies: [],
+    });
+    expect(await sessionRows()).toEqual([]);
+  });
+
+  test('a lookup that resolves at the refresh window renews and re-issues from that moment', async () => {
+    await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
+    const refreshAt = EXPIRES - HALF_LIFE;
+    at(refreshAt - 1);
+    expect(await throughHelper(OWNER_TOKEN, luciaResolvingLookupAt(refreshAt))).toEqual({
+      result: {
+        session: {
+          id: OWNER_TOKEN,
+          userId: OWNER.id,
+          fresh: true,
+          expiresAt: new Date(refreshAt + LIFETIME),
+          lastSeenAt: seconds(NOW),
+        },
+        user: userShape(OWNER),
+        refreshed: true,
+      },
+      cookies: [reissuedCookie(OWNER_TOKEN, refreshAt + LIFETIME)],
+    });
+    expect(await sessionRows()).toEqual([
+      row(OWNER_TOKEN, OWNER.id, seconds(refreshAt + LIFETIME), seconds(refreshAt)),
+    ]);
+  });
+
+  test('a demo lookup that resolves after the demo expiry gives null and deletes', async () => {
+    await seedSession({ token: DEMO_TOKEN, userId: DEMO_USER_ID, expiresAt: NOW + DEMO_LIFETIME });
+    at(NOW + DEMO_LIFETIME - 1);
+    expect(
+      await throughHelper(DEMO_TOKEN, luciaResolvingLookupAt(NOW + DEMO_LIFETIME + 1))
+    ).toEqual({ result: null, cookies: [] });
     expect(await sessionRows()).toEqual([]);
   });
 });
@@ -392,6 +331,102 @@ describe('the refresh helper (validateAndRefreshSession) on this engine', () => 
     await seedSession({ token: OWNER_TOKEN, userId: DISABLED.id });
     expect(await throughHelper(OWNER_TOKEN)).toEqual({ result: null, cookies: [] });
     expect(await sessionRows()).toEqual([]);
+  });
+
+  test('1 ms before expiry it renews the row and re-issues the cookie', async () => {
+    await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
+    const now = at(EXPIRES - 1);
+    expect(await throughHelper(OWNER_TOKEN)).toEqual({
+      result: {
+        session: {
+          id: OWNER_TOKEN,
+          userId: OWNER.id,
+          fresh: true,
+          expiresAt: new Date(now + LIFETIME),
+          lastSeenAt: seconds(NOW),
+        },
+        user: userShape(OWNER),
+        refreshed: true,
+      },
+      cookies: [reissuedCookie(OWNER_TOKEN, now + LIFETIME)],
+    });
+    expect(await sessionRows()).toEqual([
+      row(OWNER_TOKEN, OWNER.id, seconds(now + LIFETIME), seconds(now)),
+    ]);
+  });
+
+  test('a pending user keeps the pending date, unrefreshed, with no cookie', async () => {
+    await seedSession({ token: OWNER_TOKEN, userId: PENDING.id });
+    expect(await throughHelper(OWNER_TOKEN)).toEqual({
+      result: {
+        session: {
+          id: OWNER_TOKEN,
+          userId: PENDING.id,
+          fresh: false,
+          expiresAt: new Date(EXPIRES),
+          lastSeenAt: seconds(NOW),
+        },
+        user: userShape(PENDING, { pendingApprovalAt: PENDING_SINCE }),
+        refreshed: false,
+      },
+      cookies: [],
+    });
+    expect(await sessionRows()).toEqual([
+      row(OWNER_TOKEN, PENDING.id, seconds(EXPIRES), seconds(NOW)),
+    ]);
+  });
+
+  test('a session whose user is gone returns null and sets no cookie', async () => {
+    await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
+    await appContext().asyncDb.delete(users).where(eq(users.id, OWNER.id));
+    expect(await throughHelper(OWNER_TOKEN)).toEqual({ result: null, cookies: [] });
+    expect(await sessionRows()).toEqual([]);
+  });
+
+  test('an expired demo token returns null, sets no cookie and deletes the row', async () => {
+    await seedSession({ token: DEMO_TOKEN, userId: DEMO_USER_ID, expiresAt: EXPIRES });
+    at(NOW + DEMO_LIFETIME);
+    expect(await throughHelper(DEMO_TOKEN)).toEqual({ result: null, cookies: [] });
+    expect(await sessionRows()).toEqual([]);
+  });
+
+  test('the prefetched lookup gives exactly the direct result, cookie and row', async () => {
+    const refreshAt = EXPIRES - HALF_LIFE;
+    const expected = {
+      result: {
+        session: {
+          id: OWNER_TOKEN,
+          userId: OWNER.id,
+          fresh: true,
+          expiresAt: new Date(refreshAt + LIFETIME),
+          lastSeenAt: seconds(NOW),
+        },
+        user: userShape(OWNER),
+        refreshed: true,
+      },
+      cookies: [reissuedCookie(OWNER_TOKEN, refreshAt + LIFETIME)],
+    };
+    const renewedRow = row(
+      OWNER_TOKEN,
+      OWNER.id,
+      seconds(refreshAt + LIFETIME),
+      seconds(refreshAt)
+    );
+    await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
+    at(refreshAt);
+    expect(await throughHelper(OWNER_TOKEN)).toEqual(expected);
+    expect(await sessionRows()).toEqual([renewedRow]);
+
+    await seedUsers();
+    await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
+    const prefetched = await sessionWithGrants(appContext().asyncDb, OWNER_TOKEN, 'mine');
+    const viaPrefetch = await inRequest((c) =>
+      withPrefetchedSession(prefetched, () =>
+        validateAndRefreshSession(OWNER_TOKEN, appContext().lucia, c)
+      )
+    );
+    expect(viaPrefetch).toEqual(expected);
+    expect(await sessionRows()).toEqual([renewedRow]);
   });
 
   test('a session last seen more than five minutes ago is marked seen now', async () => {
@@ -579,5 +614,65 @@ describe('creating, invalidating and purging sessions on this engine', () => {
     expect(await sessionRows()).toEqual([
       row(tokenOf('c'), OWNER.id, seconds(NOW + SECOND), seconds(NOW)),
     ]);
+  });
+});
+
+describe('the live demo cookie round trip on this engine', () => {
+  const demoConfig = CONFIG.demo as { enabled: boolean };
+
+  beforeEach(async () => {
+    demoConfig.enabled = true;
+    await prepareDemoGarage();
+  });
+
+  afterEach(() => {
+    demoConfig.enabled = false;
+  });
+
+  test('POST /demo issues a demo-format token, stores its hash and signs the next request in', async () => {
+    const started = await ctx.app.request(
+      '/api/v1/auth/demo',
+      { method: 'POST', headers: { 'Sec-Fetch-Site': 'same-origin' } },
+      socketFrom('198.51.100.7')
+    );
+    expect(started.status).toBe(200);
+    expect(await started.json()).toEqual({
+      success: true,
+      data: { session: { expiresAt: new Date(NOW + DEMO_LIFETIME).toISOString() } },
+    });
+    const cookies = started.headers.getSetCookie();
+    expect(cookies).toHaveLength(1);
+    const token = /^auth_session=([^;]+);/.exec(cookies[0])?.[1] ?? '';
+    expect(token).toMatch(/^demo_\d+_[a-z2-7]{40}$/);
+    expect(token.startsWith(`demo_${NOW}_`)).toBe(true);
+    expect(cookies[0]).toBe(
+      `auth_session=${token}; Max-Age=${seconds(DEMO_LIFETIME)}; Path=/; Expires=${new Date(NOW + DEMO_LIFETIME).toUTCString()}; HttpOnly; SameSite=Lax`
+    );
+    expect(await sessionRows()).toEqual([
+      {
+        id: storedSessionId(token),
+        userId: DEMO_USER_ID,
+        expiresAt: seconds(NOW + DEMO_LIFETIME),
+        createdAt: seconds(NOW),
+        lastSeenAt: seconds(NOW),
+        device: null,
+        network: null,
+        signInMethod: 'demo',
+        installedApp: false,
+      },
+    ]);
+
+    at(NOW + MINUTE);
+    const me = await ctx.app.request('/api/v1/auth/me', {
+      headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: `auth_session=${token}` },
+    });
+    expect(me.status).toBe(200);
+    expect(me.headers.getSetCookie()).toEqual([]);
+    const body = (await me.json()) as {
+      data: { user: { id: string }; demo: boolean; session: { expiresAt: string } };
+    };
+    expect(body.data.user.id).toBe(DEMO_USER_ID);
+    expect(body.data.demo).toBe(true);
+    expect(body.data.session.expiresAt).toBe(new Date(NOW + DEMO_LIFETIME).toISOString());
   });
 });

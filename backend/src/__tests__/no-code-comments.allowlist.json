@@ -11,6 +11,7 @@
   "backend/src/api/auth/__tests__/resolve-new-user-collision.test.ts: App modules must be imported after createTestApp, or they bind the wrong database.",
   "backend/src/api/auth/__tests__/session-cookie-reissue.test.ts: Lucia's sqlite adapter stores expiry in seconds.",
   "backend/src/api/auth/__tests__/session-cookie-security-attributes.test.ts: csrf() requires Sec-Fetch-Site on POST, as browsers send.",
+  "backend/src/api/auth/__tests__/reference/session-dev.ts: Dev's session path: lucia.ts and validateAndRefreshSession from git at d8bc05521bf4f07bd47b14659084128a2522de07, with lucia@3.2.2 dist/core.js, date.js, crypto.js and @lucia-auth/adapter-drizzle@1.1.0 dist/drivers/{sqlite,postgresql}.js.",
   "backend/src/api/auth/auth-provider-repository.ts: Read back via config.email / config.avatarUrl, so every write must go through this builder.",
   "backend/src/api/auth/providers/github.ts: /user can return an unverified email, so the verified primary comes from /user/emails.",
   "backend/src/api/auth/providers/google.ts: Google requires the token exchange to repeat the authorize step's redirect URI.",
