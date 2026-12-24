@@ -8,7 +8,9 @@ import type {
 	ApiPageEnvelope,
 	AuthMeResponse,
 	BackendExpenseResponse,
+	ChargeUnit,
 	ChargerType,
+	DistanceUnit,
 	ExpenseCountResponse,
 	ExpenseSummary,
 	GrantedShare,
@@ -26,10 +28,11 @@ import type {
 	TripSummary,
 	UnitPreferences,
 	User,
-	UserSettings,
+	UserSettingsResponse,
 	Vehicle,
 	VehicleKind,
-	VehicleType
+	VehicleType,
+	VolumeUnit
 } from '#lib/types/index.ts';
 import type {
 	AuditEvent,
@@ -234,15 +237,57 @@ const PENDING_ACCOUNTS = [
 	}
 ] satisfies PendingAccount[];
 
+const KEEP_BROWSER_THEME = '';
+
 export const SETTINGS = {
 	userId: E2E_USER.id,
 	unitPreferences: UNITS,
 	currencyUnit: 'USD',
+	themePreference: KEEP_BROWSER_THEME,
+	language: null,
+	businessMileageRate: 0,
 	autoBackupEnabled: false,
 	backupFrequency: 'weekly',
+	syncOnInactivity: true,
+	syncInactivityMinutes: 5,
+	storageConfig: {
+		defaults: {
+			vehicle_photos: null,
+			expense_receipts: null,
+			insurance_docs: null,
+			odometer_readings: null
+		},
+		providerCategories: {}
+	},
+	backupConfig: { providers: {} },
+	providerDefaults: {},
+	communityStatsOptIn: false,
+	communityStatsConsentedAt: null,
+	communityRegion: null,
+	communityStatsMode: 'local',
+	communityStatsMinGroup: 30,
+	backupPhotosAvailable: true,
+	locationEnabled: false,
+	locationConsentedAt: null,
+	locationPrecision: 'exact',
+	locationAutoTag: false,
+	locationRetentionDays: 90,
+	checkinSettings: { intervalMin: 5, distanceM: 1000, wakeLock: false },
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
-} satisfies Omit<UserSettings, 'id'>;
+} satisfies UserSettingsResponse;
+
+export const SYNC_STATUS = {
+	backupEnabled: false,
+	sheetsSyncEnabled: false,
+	providerNeedsAttention: false,
+	syncOnInactivity: SETTINGS.syncOnInactivity,
+	syncInactivityMinutes: SETTINGS.syncInactivityMinutes,
+	lastSyncDate: null,
+	lastBackupDate: null,
+	lastDataChangeDate: null,
+	syncInProgress: false
+} satisfies AccountSyncStatus;
 
 export const ANALYTICS_SUMMARY = {
 	quickStats: {
@@ -405,6 +450,13 @@ const VEHICLE_KINDS = [
 	'rv',
 	'other'
 ] as const satisfies readonly VehicleKind[];
+const DISTANCE_UNITS = ['miles', 'kilometers'] as const satisfies readonly DistanceUnit[];
+const VOLUME_UNITS = [
+	'gallons_us',
+	'gallons_uk',
+	'liters'
+] as const satisfies readonly VolumeUnit[];
+const CHARGE_UNITS = ['kwh'] as const satisfies readonly ChargeUnit[];
 const CHARGER_TYPES = [
 	'home',
 	'workplace',
@@ -638,11 +690,32 @@ const CREATED_VEHICLE = {
 	model: 'Model',
 	year: 2024,
 	vehicleType: 'gas',
+	vehicleKind: 'car',
+	catalogModelId: null,
 	trackFuel: true,
 	trackCharging: false,
+	unitPreferences: SETTINGS.unitPreferences,
+	ownerCurrency: SETTINGS.currencyUnit,
+	carShareEnabled: false,
+	archivedAt: null,
+	soldAt: null,
+	salePrice: null,
+	archiveNote: null,
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
 } satisfies Vehicle;
+
+function unitChoices(body: RequestJson): UnitPreferences | undefined {
+	const value = body['unitPreferences'];
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+	const units = value as RequestJson;
+	const distanceUnit = oneOf(units, 'distanceUnit', DISTANCE_UNITS);
+	const volumeUnit = oneOf(units, 'volumeUnit', VOLUME_UNITS);
+	const chargeUnit = oneOf(units, 'chargeUnit', CHARGE_UNITS);
+	return distanceUnit && volumeUnit && chargeUnit
+		? { distanceUnit, volumeUnit, chargeUnit }
+		: undefined;
+}
 
 const CREATED_EXPENSE = {
 	id: 'expense-created',
@@ -657,23 +730,32 @@ const CREATED_EXPENSE = {
 	updatedAt: '2024-03-20T12:00:00.000Z'
 } satisfies BackendExpenseResponse;
 
-export function createdVehicleReply(body: RequestJson): Vehicle {
+type NullWhenUnset =
+	'licensePlate' | 'nickname' | 'vin' | 'initialMileage' | 'purchasePrice' | 'purchaseDate';
+
+export type CreatedVehicleReply = Omit<Vehicle, NullWhenUnset> & {
+	[K in NullWhenUnset]-?: Exclude<Vehicle[K], undefined> | null;
+};
+
+export function createdVehicleReply(body: RequestJson): CreatedVehicleReply {
 	return {
 		...CREATED_VEHICLE,
 		make: text(body, 'make') ?? CREATED_VEHICLE.make,
 		model: text(body, 'model') ?? CREATED_VEHICLE.model,
 		year: finite(body, 'year') ?? CREATED_VEHICLE.year,
 		vehicleType: oneOf(body, 'vehicleType', VEHICLE_TYPES) ?? CREATED_VEHICLE.vehicleType,
-		vehicleKind: oneOf(body, 'vehicleKind', VEHICLE_KINDS),
+		vehicleKind: oneOf(body, 'vehicleKind', VEHICLE_KINDS) ?? CREATED_VEHICLE.vehicleKind,
+		catalogModelId: nullableText(body, 'catalogModelId') ?? CREATED_VEHICLE.catalogModelId,
 		trackFuel: flag(body, 'trackFuel') ?? CREATED_VEHICLE.trackFuel,
 		trackCharging: flag(body, 'trackCharging') ?? CREATED_VEHICLE.trackCharging,
-		licensePlate: text(body, 'licensePlate'),
-		nickname: text(body, 'nickname'),
-		vin: text(body, 'vin'),
-		initialMileage: finite(body, 'initialMileage'),
-		purchasePrice: finite(body, 'purchasePrice'),
-		purchaseDate: text(body, 'purchaseDate')
-	} satisfies Vehicle;
+		licensePlate: text(body, 'licensePlate') ?? null,
+		nickname: text(body, 'nickname') ?? null,
+		vin: text(body, 'vin') ?? null,
+		initialMileage: finite(body, 'initialMileage') ?? null,
+		purchasePrice: finite(body, 'purchasePrice') ?? null,
+		purchaseDate: text(body, 'purchaseDate') ?? null,
+		unitPreferences: unitChoices(body) ?? CREATED_VEHICLE.unitPreferences
+	};
 }
 
 export function createdExpenseReply(body: RequestJson): BackendExpenseResponse {
@@ -919,13 +1001,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 			return fulfillData(route, [] satisfies GrantedShare[]);
 		}
 
-		if (path === '/sync/status') {
-			return fulfillData(route, {
-				backupEnabled: false,
-				sheetsSyncEnabled: false,
-				providerNeedsAttention: false
-			} satisfies AccountSyncStatus);
-		}
+		if (path === '/sync/status') return fulfillData(route, SYNC_STATUS);
 
 		if (path === '/analytics/summary') return fulfillData(route, ANALYTICS_SUMMARY);
 		if (path === '/analytics/fuel-stats') {
