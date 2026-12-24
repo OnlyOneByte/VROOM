@@ -17,6 +17,9 @@ async function rowCount(table: 'user_preferences' | 'sync_state'): Promise<numbe
   return row.n;
 }
 
+const lastBegin = (sent: string[]) =>
+  sent.reduce((last, text, index) => (/^begin\b/i.test(text) ? index : last), -1);
+
 describe('lazy row creation under concurrency', () => {
   test('three concurrent first-time GET /settings all succeed', async () => {
     expect(await rowCount('user_preferences')).toBe(0);
@@ -45,19 +48,51 @@ describe('lazy row creation under concurrency', () => {
     }
   });
 
-  test('the money scale of an account with no settings row commits a default row, and reads it in one statement once it exists', async () => {
+  test('a money scale read of an account with no settings row writes nothing', async () => {
     expect(await rowCount('user_preferences')).toBe(0);
     expect(await repos().preferences.moneyScale(ctx.user.id)).toBe(100);
+    expect(await rowCount('user_preferences')).toBe(0);
+  });
+
+  test('a money write in an account with no settings row commits the default row before the transaction that holds it', async () => {
+    expect(await rowCount('user_preferences')).toBe(0);
+    let heldRow: string | undefined;
+    const { result, live } = await traceStatements(() =>
+      repos().preferences.writeAtScale(ctx.user.id, 100, async () => {
+        heldRow = (await repos().preferences.getByUserId(ctx.user.id))?.currencyUnit;
+        return 'written';
+      })
+    );
+    expect(result).toBe('written');
+    expect(heldRow).toBe('USD');
+    const created = live.sent.findIndex((text) => /^insert into "user_preferences"/.test(text));
+    expect(created).toBeGreaterThan(-1);
+    expect(lastBegin(live.sent)).toBeGreaterThan(created);
+    expect(live.sent[lastBegin(live.sent) + 1]).toMatch(
+      /^select "user_preferences"\."currency_unit" as currency from "user_preferences"/
+    );
+  });
+
+  test('a money write at another scale in an account with no settings row is refused after the default row exists', async () => {
+    await expect(
+      repos().preferences.writeAtScale(ctx.user.id, 1, async () => 'written')
+    ).rejects.toThrow('The currency changed while this was being saved. Reload and try again');
     expect(await rowCount('user_preferences')).toBe(1);
+  });
+
+  test('a money write in an account with a settings row reads it in one locked statement and creates nothing', async () => {
+    await repos().preferences.getOrCreate(ctx.user.id);
     await ctx.sql.run("UPDATE user_preferences SET currency_unit = 'JPY' WHERE user_id = ?", [
       ctx.user.id,
     ]);
     const { result, live } = await traceStatements(() =>
-      repos().preferences.moneyScale(ctx.user.id)
+      repos().preferences.writeAtScale(ctx.user.id, 1, async () => 'written')
     );
-    expect(result).toBe(1);
-    expect(live.sent).toHaveLength(1);
-    expect(live.sent[0]).toMatch(/^select .* from "user_preferences"/);
+    expect(result).toBe('written');
+    expect(live.sent.filter((text) => text.includes('"user_preferences"'))).toEqual([
+      expect.stringMatching(/^select .* from "user_preferences"/),
+    ]);
+    expect(live.sent.filter((text) => /^begin\b/i.test(text))).toHaveLength(1);
   });
 
   test('concurrent repos().syncState.getOrCreate returns one shared row', async () => {

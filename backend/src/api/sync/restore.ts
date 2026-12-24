@@ -90,6 +90,7 @@ import {
 import { type PhotoRestoreStatus, stagePhotoRestore } from './restore-photos';
 import {
   importPreferences,
+  keepsSettingsRow,
   type ProviderScopedPrefs,
   withCurrentLocationSettings,
   withoutCommunityConsent,
@@ -538,12 +539,10 @@ class RestoreService {
     tx: AppHandle,
     userId: string,
     data: ParsedBackupData,
-    keptPreferences: boolean
+    kept: boolean
   ): Promise<HeldHandOvers> {
     const held = await holdHandOvers(tx, userId);
-    await this.deleteUserData(tx, userId, {
-      keepPreferences: keptPreferences || !data.userPreferences?.length,
-    });
+    await this.deleteUserData(tx, userId, { keepPreferences: keepsSettingsRow(kept, data) });
     return held;
   }
 

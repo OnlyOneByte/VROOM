@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { appContext, repos } from '../../../app-context';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
+import { AppError } from '../../../errors';
+import { activityChecksSettled } from '../../../middleware/activity';
 import {
   openServerApp,
   SERVER_URL,
@@ -8,10 +10,12 @@ import {
 } from '../../../test-helpers/postgres-server-app';
 import { backupService } from '../backup';
 import { restoreService } from '../restore';
-import { pauseFirstCallBefore, reachedWithin } from './money-lock-fixtures';
+import { pauseFirstCallBefore, RECORDS_CONFLICT, reachedWithin } from './money-lock-fixtures';
 
 const TIMEOUT_MS = 30_000;
 const USER = 'restore-split-user';
+const SCALE_CHANGED = 'The currency changed while this was being saved. Reload and try again';
+const OFFER_CHANGED = 'This offer changed in the meantime. Reload and try again.';
 
 type Request = Awaited<ReturnType<ServerApp['signIn']>>;
 
@@ -68,7 +72,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       () =>
         restoreService.restoreFromBackup(userId, zip, 'replace').then(
           () => 'restored',
-          (error: unknown) => String(error)
+          (error: unknown) =>
+            error instanceof AppError ? `${error.statusCode} ${error.message}` : String(error)
         );
 
     test(
@@ -193,13 +198,18 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const dropSettingsRow = (userId: string) =>
       server.query('delete from user_preferences where user_id = ?', [userId]);
 
+    const responseOutcome = async (response: Response) =>
+      response.ok
+        ? String(response.status)
+        : `${response.status} ${((await response.json()) as { error: { message: string } }).error.message}`;
+
     const editTo =
       (request: Request, { cars, groupId }: { cars: string[]; groupId: string }) =>
       () =>
         request('PUT', `/api/v1/expenses/split/${groupId}`, {
           splitConfig: { method: 'even', vehicleIds: cars },
           totalAmount: 12,
-        }).then((r) => String(r.status));
+        }).then(responseOutcome);
 
     const behindWaiters =
       <T>(count: number, run: () => Promise<T>) =>
@@ -208,6 +218,28 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         return run();
       };
 
+    const setLanguage = (userId: string, language: string) =>
+      server.query('update user_preferences set language = ? where user_id = ?', [
+        language,
+        userId,
+      ]);
+
+    async function withoutSettingsRow(userId: string): Promise<void> {
+      await activityChecksSettled();
+      await dropSettingsRow(userId);
+      expect(await currencies(userId), 'the account has no settings row').toEqual([]);
+    }
+
+    async function tupleLocksOn(table: 'vehicles' | 'user_preferences') {
+      const rows = await server.query<{ granted: boolean; n: number }>(
+        `select granted, count(*)::int as n from pg_locks where locktype = 'tuple' and relation = '${table}'::regclass group by granted`
+      );
+      return {
+        queueHeads: rows.find((row) => row.granted)?.n ?? 0,
+        queued: rows.find((row) => !row.granted)?.n ?? 0,
+      };
+    }
+
     test(
       'a split edit that waits on a replace into another currency is refused',
       async () => {
@@ -215,6 +247,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const split = await splitOf(request);
         const zip = await backupIn(id, 'JPY');
         const backupLegs = await legs(split.groupId);
+        expect(await currencies(id)).toEqual(['USD']);
         const outcomes = await server.whileHolding(
           'select 1 from user_preferences where user_id = ? for update',
           [id],
@@ -226,7 +259,11 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           outcomes,
           legs: await legs(split.groupId),
           currency: await currencies(id),
-        }).toEqual({ outcomes: ['restored', '409'], legs: backupLegs, currency: ['JPY'] });
+        }).toEqual({
+          outcomes: ['restored', `409 ${SCALE_CHANGED}`],
+          legs: backupLegs,
+          currency: ['JPY'],
+        });
       },
       TIMEOUT_MS
     );
@@ -238,7 +275,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const split = await splitOf(request);
         const zip = await backupIn(id, 'JPY');
         const backupLegs = await legs(split.groupId);
-        await dropSettingsRow(id);
+        await withoutSettingsRow(id);
         const paused = pauseFirstCallBefore(repos().expenses, 'updateSplitExpense');
         try {
           const edit = editTo(request, split)();
@@ -248,10 +285,17 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             () => true,
             () => false
           );
+          const settingsQueue = await tupleLocksOn('user_preferences');
           paused.resume();
           const outcomes = await Promise.all([restore, edit]);
-          expect({ replaceWaited, outcomes, legs: await legs(split.groupId) }).toEqual({
+          expect({
+            replaceWaited,
+            settingsQueue,
+            outcomes,
+            legs: await legs(split.groupId),
+          }).toEqual({
             replaceWaited: true,
+            settingsQueue: { queueHeads: 1, queued: 0 },
             outcomes: ['restored', '200'],
             legs: backupLegs,
           });
@@ -263,12 +307,51 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
+      'a split edit that creates the settings row after the replace checked for it rolls the replace back',
+      async () => {
+        const { id, request } = await account();
+        const split = await splitOf(request);
+        const zip = await backupIn(id, 'JPY');
+        await withoutSettingsRow(id);
+        let rowsWhenEditStarts: string[] | undefined;
+        const before = await server.deadlocks();
+        const outcomes = await server.whileHolding(
+          'select 1 from vehicles where id = ? for update',
+          [[...split.cars].sort()[0] ?? ''],
+          [
+            restoring(zip, id),
+            behindWaiters(1, async () => {
+              rowsWhenEditStarts = await currencies(id);
+              return editTo(request, split)();
+            }),
+          ],
+          0,
+          2
+        );
+        expect({
+          rowsWhenEditStarts,
+          outcomes,
+          deadlocks: (await server.deadlocks()) - before,
+          legs: await legs(split.groupId),
+          currency: await currencies(id),
+        }).toEqual({
+          rowsWhenEditStarts: [],
+          outcomes: [`409 ${RECORDS_CONFLICT}`, '200'],
+          deadlocks: 0,
+          legs: [600, 600],
+          currency: ['USD'],
+        });
+      },
+      TIMEOUT_MS
+    );
+
+    test(
       'an acceptance and a replace by an owner with no settings row both settle',
       async () => {
         const seller = await account();
         const buyer = await account();
         const vehicleId = await carOf(seller.request);
-        await dropSettingsRow(seller.id);
+        await withoutSettingsRow(seller.id);
         const zip = await backupService.exportAsZip(seller.id);
         const invite = await seller.request('POST', '/api/v1/shares', {
           vehicleId,
@@ -283,24 +366,31 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         });
         expect(offer.status, await offer.clone().text()).toBe(201);
         const transferId = ((await offer.json()) as { data: { id: string } }).data.id;
-        await dropSettingsRow(seller.id);
+        await withoutSettingsRow(seller.id);
+        let carQueue: Awaited<ReturnType<typeof tupleLocksOn>> | undefined;
+        const accept = behindWaiters(1, async () => {
+          const response = buyer
+            .request('POST', `/api/v1/transfers/${transferId}/accept`)
+            .then(responseOutcome);
+          await server.untilBlocked(2);
+          carQueue = await tupleLocksOn('vehicles');
+          return response;
+        });
         const before = await server.deadlocks();
         const outcomes = await server.whileHolding(
           'select 1 from vehicles where id = ? for update',
           [vehicleId],
-          [
-            restoring(zip, seller.id),
-            behindWaiters(1, () =>
-              buyer
-                .request('POST', `/api/v1/transfers/${transferId}/accept`)
-                .then((r) => String(r.status))
-            ),
-          ],
+          [restoring(zip, seller.id), accept],
           0,
           2
         );
-        expect({ outcomes, deadlocks: (await server.deadlocks()) - before }).toEqual({
-          outcomes: ['restored', '409'],
+        expect({
+          carQueue,
+          outcomes,
+          deadlocks: (await server.deadlocks()) - before,
+        }).toEqual({
+          carQueue: { queueHeads: 1, queued: 1 },
+          outcomes: ['restored', `409 ${OFFER_CHANGED}`],
           deadlocks: 0,
         });
       },
@@ -313,9 +403,16 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const { id, request } = await account();
         await carOf(request);
         expect(await currencies(id)).toEqual(['USD']);
+        await setLanguage(id, 'fr');
         const zip = await backupIn(id, 'KWD');
+        await setLanguage(id, 'es');
         expect(await restoring(zip, id)()).toBe('restored');
-        expect(await currencies(id)).toEqual(['KWD']);
+        expect(
+          await server.query(
+            'select currency_unit, language from user_preferences where user_id = ?',
+            [id]
+          )
+        ).toEqual([{ currency_unit: 'KWD', language: 'fr' }]);
       },
       TIMEOUT_MS
     );

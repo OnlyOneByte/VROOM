@@ -9,6 +9,7 @@ import {
 } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
 import {
+  heldAccountCurrency,
   lockAccountMoney,
   lockPreferencesRow,
   lockRows,
@@ -23,6 +24,8 @@ import { minorUnitScale } from '../../utils/money';
 import { rescaleOwnedMoney } from './currency-rescale';
 
 export const DEFAULT_CURRENCY = 'USD';
+
+class MissingSettingsRow extends Error {}
 
 export function ownerCurrencyIs(ownerId: string, currency: string): SQL {
   return sql`${ownerCurrency(ownerId, DEFAULT_CURRENCY)} = ${currency}`;
@@ -97,21 +100,32 @@ export class PreferencesRepository {
   }
 
   async moneyScale(userId: string): Promise<number> {
-    const prefs = await this.getOrCreate(userId);
-    return minorUnitScale(prefs.currencyUnit);
+    const prefs = await this.getByUserId(userId);
+    return minorUnitScale(prefs?.currencyUnit ?? DEFAULT_CURRENCY);
   }
 
-  async lockedMoneyScale(userId: string): Promise<number> {
-    const [row] = await rawAll<{ currency: string }>(
-      this.db,
-      sql`select ${ownerCurrency(userId, DEFAULT_CURRENCY)} as currency`
-    );
-    return minorUnitScale(row?.currency ?? DEFAULT_CURRENCY);
+  async lockedMoneyScale(userId: string, requireRow = false): Promise<number> {
+    const currency = await heldAccountCurrency(this.db, userId);
+    if (currency === undefined && requireRow) throw new MissingSettingsRow();
+    return minorUnitScale(currency ?? DEFAULT_CURRENCY);
   }
 
   writeAtScale<T>(userId: string, scale: number, write: () => Promise<T>): Promise<T> {
+    return this.writeOnHeldRow(userId, scale, write, true).catch(async (error: unknown) => {
+      if (!(error instanceof MissingSettingsRow)) throw error;
+      await this.getOrCreate(userId);
+      return this.writeOnHeldRow(userId, scale, write, false);
+    });
+  }
+
+  private writeOnHeldRow<T>(
+    userId: string,
+    scale: number,
+    write: () => Promise<T>,
+    requireRow: boolean
+  ): Promise<T> {
     return this.db.transaction(async () => {
-      if ((await this.lockedMoneyScale(userId)) !== scale) {
+      if ((await this.lockedMoneyScale(userId, requireRow)) !== scale) {
         throw new ConflictError(
           'The currency changed while this was being saved. Reload and try again'
         );

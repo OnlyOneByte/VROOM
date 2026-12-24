@@ -1,5 +1,6 @@
-import { eq } from 'drizzle-orm';
-import type { AppHandle } from '../../db/handle';
+import { eq, getTableColumns } from 'drizzle-orm';
+import { dbCapabilities } from '../../db/dialect/active';
+import type { AppColumn, AppHandle } from '../../db/handle';
 import { userPreferences } from '../../db/schema';
 import { DEFAULT_CHECKIN_SETTINGS } from '../../db/types';
 import { isKnownRegion } from '../settings/validation';
@@ -45,6 +46,32 @@ export function withoutCommunityConsent<T extends Row>(row: T): T {
   };
 }
 
+export function keepsSettingsRow(
+  lockedRow: boolean,
+  { userPreferences: backupRows }: { userPreferences?: unknown[] }
+): boolean {
+  return lockedRow || dbCapabilities().rowLocks || !backupRows?.length;
+}
+
+function insertDefault(column: AppColumn): unknown {
+  if (column.defaultFn) return column.defaultFn();
+  return column.hasDefault ? column.default : null;
+}
+
+function everyColumnOf(row: Row): Row {
+  const carried = Object.entries(row).filter(([, value]) => value !== undefined);
+  const { userId: _owner, ...columns } = {
+    ...Object.fromEntries(
+      Object.entries(getTableColumns(userPreferences)).map(([key, column]) => [
+        key,
+        insertDefault(column),
+      ])
+    ),
+    ...Object.fromEntries(carried),
+  };
+  return columns;
+}
+
 export async function importPreferences(
   tx: AppHandle,
   userId: string,
@@ -54,10 +81,9 @@ export async function importPreferences(
 ): Promise<number> {
   const [backupRow, ...extraRows] = rows;
   if (!ontoKeptRow || !backupRow) return (await insert(rows)).length;
-  const { userId: _owner, ...columns } = backupRow;
   const updated = await tx
     .update(userPreferences)
-    .set(columns as Partial<typeof userPreferences.$inferInsert>)
+    .set(everyColumnOf(backupRow) as Partial<typeof userPreferences.$inferInsert>)
     .where(eq(userPreferences.userId, userId))
     .returning({ userId: userPreferences.userId });
   return updated.length + (await insert(extraRows)).length;
