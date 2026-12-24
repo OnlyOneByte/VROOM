@@ -40,7 +40,9 @@ import {
 import {
   type CarShareData,
   type CarShareSettings,
+  type DevReadSteps,
   driverStats,
+  loadBalancesInSeparateReads,
   loadCarShareData,
   loadCarShareDataInSeparateReads,
   type SplitScope,
@@ -90,20 +92,37 @@ function snapshotScale(c: Context, ownerId: string, vehicleId: string): number |
   return currency === null ? null : minorUnitScale(currency);
 }
 
-async function carShareData(
-  c: Context,
-  vehicleId: string,
-  period: Period,
-  split: SplitScope | null = null
-): Promise<CarShareData> {
-  const data = await loadCarShareData(appContext().asyncDb, vehicleId, period, split);
+function scaleAgrees(c: Context, vehicleId: string, data: CarShareData): boolean {
   const car = requireEnabled(data.car);
   const known = snapshotScale(c, car.userId, vehicleId);
-  if (known === null || known === data.scale) return data;
-  return loadCarShareDataInSeparateReads(appContext().asyncDb, vehicleId, period, split, {
-    car: () => enabledCar(vehicleId),
-    scale: (ownerId) => repos().preferences.moneyScale(ownerId),
+  return known === null || known === data.scale;
+}
+
+const devReadSteps = (vehicleId: string): DevReadSteps => ({
+  car: () => enabledCar(vehicleId),
+  scale: (ownerId) => repos().preferences.moneyScale(ownerId),
+});
+
+async function statsData(c: Context, vehicleId: string, period: Period): Promise<CarShareData> {
+  const { asyncDb } = appContext();
+  const data = await loadCarShareData(asyncDb, vehicleId, period);
+  if (scaleAgrees(c, vehicleId, data)) return data;
+  return loadCarShareDataInSeparateReads(asyncDb, vehicleId, period, devReadSteps(vehicleId));
+}
+
+async function balancesOf(c: Context, vehicleId: string, period: Period, split: SplitScope) {
+  const { asyncDb } = appContext();
+  const data = await loadCarShareData(asyncDb, vehicleId, period, split);
+  if (scaleAgrees(c, vehicleId, data)) {
+    const result = computeBalances(data, parseRules(data.car?.carShareRules));
+    return { result, ownDriver: ownDriverIn(c, data), scale: data.scale };
+  }
+  const read = { period, split, viewerUserId: c.get('user').id };
+  const dev = await loadBalancesInSeparateReads(asyncDb, vehicleId, read, devReadSteps(vehicleId));
+  const result = computeBalances(dev.data, parseRules(dev.data.car?.carShareRules), {
+    statsDrivers: dev.statsDrivers,
   });
+  return { result, ownDriver: dev.ownDriverId, scale: dev.data.scale };
 }
 
 async function enabledCar(vehicleId: string): Promise<CarShareSettings> {
@@ -164,7 +183,7 @@ driverRoutes.get(
     const query = c.req.valid('query');
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const data = await carShareData(c, vehicleId, periodOf(query));
+    const data = await statsData(c, vehicleId, periodOf(query));
     return c.json({
       success: true,
       data: driverStats(data, {
@@ -232,16 +251,15 @@ driverRoutes.get(
       }
       return vehicleAccess(c, vehicleId);
     });
-    const data = await carShareData(c, vehicleId, periodOf(query), {
+    const { result, ownDriver, scale } = await balancesOf(c, vehicleId, periodOf(query), {
       hideFinancials: !seesFinancials(access),
     });
-    const result = computeBalances(data, parseRules(data.car?.carShareRules));
     return c.json({
       success: true,
       data: balancesView(result, {
         everyone: resolver.can('vehicle.driver_stats.read', vehicle).allow,
-        ownDriver: ownDriverIn(c, data),
-        scale: data.scale,
+        ownDriver,
+        scale,
       }),
     });
   }

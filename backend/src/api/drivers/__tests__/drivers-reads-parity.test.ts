@@ -27,6 +27,7 @@ import { overrideOn, shareCar } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
 import { PreferencesRepository } from '../../settings/repository';
+import { VehicleRepository } from '../../vehicles/repository';
 import * as statsModule from '../stats';
 import { DEV_REFERENCE_SHA, devDriverRoutes } from './reference/dev-routes';
 
@@ -437,6 +438,35 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     expect(await compareAll(balances)).toBeGreaterThan(0);
   });
 
+  const PAYER_ORDER_ACROSS_DATES: [string, Parameters<typeof saveCosts>[0]][] = [
+    [
+      'a cost on another date between two same-date costs keeps both payers in dev order',
+      [
+        ['rp-run-a', 'maintenance', '2024-03-05', D.editor, 400, 5],
+        ['rp-run-b', 'maintenance', '2024-03-06', D.guest, 300, 3],
+        ['rp-run-c', 'maintenance', '2024-03-05', D.coOwner, 200, 1],
+      ],
+    ],
+    [
+      'a repeated payer whose earlier-created cost comes later in dev order leaves the untied guest in place',
+      [
+        ['rp-rep-a', 'maintenance', '2024-03-04', D.owner, 100, 2],
+        ['rp-rep-b', 'maintenance', '2024-03-05', D.editor, 200, 9],
+        ['rp-rep-c', 'maintenance', '2024-03-06', D.guest, 300, 4],
+        ['rp-rep-d', 'maintenance', '2024-03-05', D.owner, 400, 1],
+      ],
+    ],
+  ];
+
+  for (const [name, saved] of PAYER_ORDER_ACROSS_DATES) {
+    test(`under the payer rule, ${name}`, async () => {
+      await saveCosts(saved);
+      await setRules(RULES[3]);
+      const balances = [`${BASE}/balances?${PERIOD}`, `${BASE}/balances?${PERIOD}&estimates=false`];
+      expect(await compareAll(balances)).toBeGreaterThan(0);
+    });
+  }
+
   type BalanceDrivers = DataEnvelope<{ drivers: { driverId: string; paid: number }[] }>;
 
   test('payers whose costs share a date come back in (created_at, id) order, the only change from dev', async () => {
@@ -570,6 +600,7 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
   function atHandler(change: (read: 'aggregate' | 'separate') => Promise<void>) {
     const aggregate = statsModule.loadCarShareData;
     const separate = statsModule.loadCarShareDataInSeparateReads;
+    const separateBalances = statsModule.loadBalancesInSeparateReads;
     const calls = { aggregate: 0, separate: 0 };
     const spies = [
       spyOn(statsModule, 'loadCarShareData').mockImplementation(async (...args) => {
@@ -581,6 +612,11 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
         calls.separate++;
         await change('separate');
         return separate(...args);
+      }),
+      spyOn(statsModule, 'loadBalancesInSeparateReads').mockImplementation(async (...args) => {
+        calls.separate++;
+        await change('separate');
+        return separateBalances(...args);
       }),
     ];
     return {
@@ -769,6 +805,55 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     }
     expect(answers[`${BASE}/stats?${PERIOD}`]).toMatchObject({ data: { runningCosts: 40 } });
     expect(answers[`${BASE}/balances?${PERIOD}`]).toMatchObject({ data: { total: 0.4 } });
+  });
+
+  function afterFirstSharingLookup(change: () => Promise<void>) {
+    const original = VehicleRepository.prototype.findById;
+    let fired = false;
+    return spyOn(VehicleRepository.prototype, 'findById').mockImplementation(async function (
+      this: VehicleRepository,
+      id: string
+    ) {
+      const car = await original.call(this, id);
+      if (!fired) {
+        fired = true;
+        await change();
+      }
+      return car;
+    });
+  }
+
+  async function rulesChangedAfterSharingLookup(app: Hono, path: string) {
+    await setRules(RULES[3]);
+    const hook = afterFirstSharingLookup(() => setRules(RULES[2]));
+    try {
+      return await answer(app, path, ctx.cookie);
+    } finally {
+      hook.mockRestore();
+    }
+  }
+
+  test('a rule change landing right after the sharing lookup is answered as dev, which reads the rules after it', async () => {
+    await saveCosts([['rp-rule-run', 'maintenance', '2024-03-05', D.editor, 900, 0]]);
+    for (const path of [
+      `${BASE}/balances?${PERIOD}`,
+      `${BASE}/balances?${PERIOD}&estimates=false`,
+    ]) {
+      const stale = staleCurrency('JPY');
+      let mine: { status: number; body: string };
+      try {
+        const run = await callsWhile(() => rulesChangedAfterSharingLookup(ctx.app, path));
+        expect({ path, calls: run.calls }).toEqual({ path, calls: ONE_AGGREGATE_THEN_DEV_READS });
+        mine = run.result;
+      } finally {
+        stale.mockRestore();
+      }
+      const dev = await rulesChangedAfterSharingLookup(referenceApp, path);
+      expect({ path, ...mine }).toEqual({ path, ...dev });
+      expect(JSON.parse(mine.body)).toMatchObject({
+        data: { rules: { running: { kind: 'equal' } } },
+      });
+    }
   });
 
   const MISMATCH_CASES = [

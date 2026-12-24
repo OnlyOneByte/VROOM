@@ -118,7 +118,7 @@ export interface BackendExpenseResponse {
 	id: string;
 	vehicleId: string;
 	userId: string;
-	tags: string[];
+	tags: string[] | null;
 	canEdit?: boolean;
 	canDelete?: boolean;
 	canEditLocation?: boolean;

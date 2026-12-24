@@ -1,5 +1,6 @@
 import { and, type Column, eq, gte, inArray, isNotNull, lte, type SQL, sql } from 'drizzle-orm';
 import { jsonAggregate, jsonRecord, jsonTuple, rawAll, rawJsonValue } from '../../db/dialect';
+import { firstRow } from '../../db/first-row';
 import type { AppDb } from '../../db/handle';
 import {
   expenses,
@@ -15,7 +16,7 @@ import { minorUnitScale } from '../../utils/money';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { attributeDistance, type OdometerPoint, type Period, type TripSpan } from './distance';
-import { type DriverView, driverView, listDrivers } from './repository';
+import { type DriverView, driverView, listDrivers, ownDriverId } from './repository';
 
 export const DRIVER_RUNNING_CATEGORIES = ['fuel', 'maintenance', 'misc'] as const;
 export const DRIVER_OWNERSHIP_CATEGORIES = ['financial', 'regulatory'] as const;
@@ -209,20 +210,14 @@ const byCreatedThenId = (a: SplitCost, b: SplitCost) =>
   (a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? -1 : 1) ||
   (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-export function sameDateInCreatedIdOrder(rows: readonly SplitCost[]): SplitCost[] {
-  const sameDate = new Map<number, SplitCost[]>();
+export function sameDateRunsInCreatedIdOrder(rows: readonly SplitCost[]): SplitCost[] {
+  const runs: SplitCost[][] = [];
   for (const row of rows) {
-    const group = sameDate.get(row.date);
-    if (group) group.push(row);
-    else sameDate.set(row.date, [row]);
+    const run = runs.at(-1);
+    if (run?.[0]?.date === row.date) run.push(row);
+    else runs.push([row]);
   }
-  for (const group of sameDate.values()) group.sort(byCreatedThenId);
-  const taken = new Map<number, number>();
-  return rows.map((row) => {
-    const place = taken.get(row.date) ?? 0;
-    taken.set(row.date, place + 1);
-    return sameDate.get(row.date)?.[place] ?? row;
-  });
+  return runs.flatMap((run) => run.sort(byCreatedThenId));
 }
 
 const createdMs = (raw: unknown) =>
@@ -363,7 +358,7 @@ export interface DevReadSteps {
   scale: (ownerId: string) => Promise<number>;
 }
 
-async function statsReadAsDev(
+export async function loadCarShareDataInSeparateReads(
   db: AppDb,
   vehicleId: string,
   period: Period,
@@ -376,42 +371,51 @@ async function statsReadAsDev(
   return { car, period, ...entries, drivers, costs: [], scale };
 }
 
-async function balancesReadAsDev(
-  db: AppDb,
-  vehicleId: string,
-  period: Period,
-  split: SplitScope,
-  steps: DevReadSteps
-): Promise<CarShareData> {
-  const car = await steps.car();
-  const entries = await entriesReadAlone(db, vehicleId, period);
-  const drivers = await listDrivers(db, vehicleId);
-  const costs = await splitCostsReadAlone(db, vehicleId, period, split);
-  const scale = await steps.scale(car.userId);
-  return {
-    car,
-    period,
-    ...entries,
-    drivers,
-    costs: costs.map((cost) => ({
-      ...cost,
-      date: cost.date.getTime(),
-      createdAt: cost.createdAt === null ? Number.NEGATIVE_INFINITY : cost.createdAt.getTime(),
-    })),
-    scale,
-  };
+async function storedRulesReadAlone(db: AppDb, vehicleId: string): Promise<unknown> {
+  const row = await db
+    .select({ rules: vehicles.carShareRules })
+    .from(vehicles)
+    .where(eq(vehicles.id, vehicleId))
+    .then(firstRow);
+  return row?.rules;
 }
 
-export function loadCarShareDataInSeparateReads(
+export interface BalanceReadsAsDev {
+  data: CarShareData;
+  statsDrivers: DriverView[];
+  ownDriverId: string | null;
+}
+
+export async function loadBalancesInSeparateReads(
   db: AppDb,
   vehicleId: string,
-  period: Period,
-  split: SplitScope | null,
+  read: { period: Period; split: SplitScope; viewerUserId: string },
   steps: DevReadSteps
-): Promise<CarShareData> {
-  return split
-    ? balancesReadAsDev(db, vehicleId, period, split, steps)
-    : statsReadAsDev(db, vehicleId, period, steps);
+): Promise<BalanceReadsAsDev> {
+  const car = await steps.car();
+  const carShareRules = await storedRulesReadAlone(db, vehicleId);
+  const drivers = await listDrivers(db, vehicleId);
+  const entries = await entriesReadAlone(db, vehicleId, read.period);
+  const statsDrivers = await listDrivers(db, vehicleId);
+  const costs = await splitCostsReadAlone(db, vehicleId, read.period, read.split);
+  const ownDriver = await ownDriverId(db, vehicleId, read.viewerUserId);
+  const scale = await steps.scale(car.userId);
+  return {
+    data: {
+      car: { ...car, carShareRules },
+      period: read.period,
+      ...entries,
+      drivers,
+      costs: costs.map((cost) => ({
+        ...cost,
+        date: cost.date.getTime(),
+        createdAt: cost.createdAt === null ? Number.NEGATIVE_INFINITY : cost.createdAt.getTime(),
+      })),
+      scale,
+    },
+    statsDrivers,
+    ownDriverId: ownDriver,
+  };
 }
 
 export interface StatsOptions {

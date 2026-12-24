@@ -15,7 +15,7 @@ import {
 } from '../../../test-helpers/members';
 import type { SettlementEntry } from '../ledger';
 import { computeBalances, parseRules } from '../split';
-import { loadCarShareData } from '../stats';
+import { type CarShareData, loadCarShareData } from '../stats';
 import { computeBalances as devComputeBalances } from './reference/dev-split';
 
 let ctx: TestApp;
@@ -325,6 +325,53 @@ describe('split rules and balances', () => {
     const { mine, dev } = await payerOrder(false);
     expect(mine.map(([id]) => id)).toEqual([guest, editor, owner]);
     expect(new Map(mine)).toEqual(new Map(dev));
+  });
+
+  test('under the payer rule, only costs next to each other on one date swap, so no payer moves across another date', () => {
+    const cost = (id: string, day: string, payer: string, createdAt: number) => ({
+      category: 'maintenance',
+      cents: 100,
+      payer,
+      date: Date.parse(day),
+      createdAt,
+      id,
+    });
+    const payersFor = (costs: ReturnType<typeof cost>[]) => {
+      const data: CarShareData = {
+        car: null,
+        period: { from: Date.parse('2024-03-01'), to: Date.parse('2024-03-31') },
+        points: [],
+        spans: [],
+        spending: [],
+        costs,
+        drivers: [],
+        scale: 1,
+      };
+      return [...computeBalances(data, parseRules(PAYER_RULES)).balances.keys()];
+    };
+    expect(
+      payersFor([
+        cost('a', '2024-03-04', 'owner', 2),
+        cost('b', '2024-03-05', 'editor', 9),
+        cost('c', '2024-03-06', 'guest', 4),
+        cost('d', '2024-03-05', 'owner', 1),
+      ])
+    ).toEqual(['owner', 'editor', 'guest']);
+    expect(
+      payersFor([
+        cost('a', '2024-03-05', 'editor', 5),
+        cost('b', '2024-03-06', 'guest', 3),
+        cost('c', '2024-03-05', 'co-owner', 1),
+      ])
+    ).toEqual(['editor', 'guest', 'co-owner']);
+    expect(
+      payersFor([
+        cost('a', '2024-03-04', 'guest', 0),
+        cost('z', '2024-03-05', 'editor', 5),
+        cost('y', '2024-03-05', 'owner', 1),
+        cost('x', '2024-03-05', 'co-owner', 1),
+      ])
+    ).toEqual(['guest', 'co-owner', 'owner', 'editor']);
   });
 
   test('balances need permission to see costs', async () => {

@@ -25,7 +25,7 @@ const { appStore } = await import('#lib/stores/app.svelte.ts');
 const LanguageCard = (await import('../LanguageCard.svelte')).default;
 
 function settingsWith(language: UserSettings['language']): UserSettings {
-	return { id: 's1', userId: 'u1', language } as UserSettings;
+	return { userId: 'u1', language } as UserSettings;
 }
 
 beforeEach(async () => {

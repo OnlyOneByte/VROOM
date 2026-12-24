@@ -3,12 +3,13 @@ import { z } from 'zod';
 import type { AppDb } from '../../db/handle';
 import { vehicles } from '../../db/schema';
 import { type SettlementEntry, settledBy } from './ledger';
+import type { DriverView } from './repository';
 import {
   type CarShareData,
   DRIVER_OWNERSHIP_CATEGORIES,
   DRIVER_RUNNING_CATEGORIES,
   driverStats,
-  sameDateInCreatedIdOrder,
+  sameDateRunsInCreatedIdOrder,
 } from './stats';
 
 export const GROUP_CATEGORIES = {
@@ -157,6 +158,7 @@ export function settle(balances: Map<string, number>): Transfer[] {
 
 export interface BalanceOptions {
   settlements?: readonly SettlementEntry[];
+  statsDrivers?: DriverView[];
 }
 
 export function netBalances(
@@ -169,13 +171,16 @@ export function netBalances(
   return new Map([...ids].map((id) => [id, of(owed, id) - of(paid, id) - of(settled, id)]));
 }
 
+const withStatsDrivers = (data: CarShareData, statsDrivers: DriverView[] | undefined) =>
+  statsDrivers ? { ...data, drivers: statsDrivers } : data;
+
 export function computeBalances(
   data: CarShareData,
   rules: SplitRules,
   options: BalanceOptions = {}
 ) {
   const { drivers } = data;
-  const stats = driverStats(data, {
+  const stats = driverStats(withStatsDrivers(data, options.statsDrivers), {
     withEstimates: true,
     viewerUserId: '',
     everyone: true,
@@ -189,7 +194,7 @@ export function computeBalances(
   let total = 0;
   for (const group of Object.keys(GROUP_CATEGORIES) as Group[]) {
     const categories: readonly string[] = GROUP_CATEGORIES[group];
-    const inGroup = sameDateInCreatedIdOrder(
+    const inGroup = sameDateRunsInCreatedIdOrder(
       data.costs.filter((r) => categories.includes(r.category))
     );
     const paidBy = new Map<string | null, number>();
