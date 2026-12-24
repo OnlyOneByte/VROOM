@@ -41,7 +41,8 @@ function waitForExpensePut(page: Page) {
 		response =>
 			response.request().method() === 'PUT' &&
 			new URL(response.url()).pathname === `/api/v1/expenses/${EXPENSE_ID}` &&
-			response.ok()
+			response.status() >= 200 &&
+			response.status() < 300
 	);
 }
 
