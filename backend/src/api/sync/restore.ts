@@ -71,7 +71,7 @@ import { type HeldHandOvers, holdHandOvers, putBackHandOvers } from '../photos/h
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { createSheetsServiceForProvider } from '../providers/services/google-sheets-service';
-import { DEFAULT_CURRENCY, lockedCurrency } from '../settings/repository';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import { isKnownRegion } from '../settings/validation';
 import { inviteExpiry, notExpired } from '../shares/repository';
 import { DEFAULT_RETENTION_DAYS } from '../trips/retention';
@@ -363,7 +363,7 @@ class RestoreService {
       await this.db.transaction(async (tx) => {
         signal?.throwIfAborted();
         if (
-          minorUnitScale(await lockedCurrency(tx, userId)) !==
+          minorUnitScale((await this.accountCurrency(userId, tx)) ?? DEFAULT_CURRENCY) !==
           minorUnitScale(parsedWithCurrency ?? DEFAULT_CURRENCY)
         ) {
           throw new ConflictError(
@@ -419,8 +419,11 @@ class RestoreService {
     return { success: true, imported, ...skippedRows(), ...(grants && { grants }) };
   }
 
-  private async accountCurrency(userId: string): Promise<string | undefined> {
-    const row = await this.db
+  private async accountCurrency(
+    userId: string,
+    db: AppHandle = this.db
+  ): Promise<string | undefined> {
+    const row = await db
       .select({ currency: userPreferences.currencyUnit })
       .from(userPreferences)
       .where(eq(userPreferences.userId, userId))

@@ -20,12 +20,16 @@ export function ownerCurrencyIs(ownerId: string, currency: string): SQL {
   return sql`${ownerCurrency(ownerId, DEFAULT_CURRENCY)} = ${currency}`;
 }
 
-export async function lockedCurrency(db: AppHandle, ownerId: string): Promise<string> {
-  const [row] = await rawAll<{ currency: string }>(
-    db,
-    sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${ownerId}${rowLock('no key update')}`
-  );
-  return row?.currency ?? DEFAULT_CURRENCY;
+function defaultPreferences(userId: string): NewUserPreferences {
+  return {
+    userId,
+    unitPreferences: DEFAULT_UNIT_PREFERENCES,
+    currencyUnit: DEFAULT_CURRENCY,
+    autoBackupEnabled: false,
+    backupFrequency: 'weekly',
+    syncOnInactivity: true,
+    syncInactivityMinutes: 5,
+  };
 }
 
 export async function insertIfCurrency<R>(
@@ -135,18 +139,9 @@ export class PreferencesRepository {
     if (existing) return existing;
 
     try {
-      const newPrefs: NewUserPreferences = {
-        userId,
-        unitPreferences: DEFAULT_UNIT_PREFERENCES,
-        currencyUnit: DEFAULT_CURRENCY,
-        autoBackupEnabled: false,
-        backupFrequency: 'weekly',
-        syncOnInactivity: true,
-        syncInactivityMinutes: 5,
-      };
       const inserted = await this.db
         .insert(userPreferences)
-        .values(newPrefs)
+        .values(defaultPreferences(userId))
         .onConflictDoNothing()
         .returning();
       if (inserted[0]) return inserted[0];
@@ -233,6 +228,7 @@ export function updatePreferencesWithCurrency(
   updates: Partial<NewUserPreferences> & { currencyUnit: string }
 ): Promise<UserPreferences> {
   return db.transaction(async (tx) => {
+    await tx.insert(userPreferences).values(defaultPreferences(userId)).onConflictDoNothing();
     const [current] = await rawAll<{ currency: string }>(
       tx,
       sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`

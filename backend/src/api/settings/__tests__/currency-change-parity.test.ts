@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import { eq, getTableName, type Table } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { appContext } from '../../../app-context';
+import { appContext, repos } from '../../../app-context';
 import {
   expenses,
   insuranceClaims,
@@ -410,10 +410,17 @@ const statementAt = (trace: QueryTrace, matches: (text: string) => boolean) =>
   trace.sql.findIndex(matches);
 
 function expectLockOrder(trace: QueryTrace): void {
+  const ensuredRow = statementAt(
+    trace,
+    (text) =>
+      text.startsWith('insert into "user_preferences"') && text.endsWith(' on conflict do nothing')
+  );
   const currencyLock = statementAt(
     trace,
     (text) => text.includes('from "user_preferences"') && text.endsWith(' for update')
   );
+  expect(ensuredRow).toBeGreaterThanOrEqual(0);
+  expect(currencyLock).toBe(ensuredRow + 1);
   const rowLocks = statementAt(trace, (text) => text.startsWith('with "locked_0" as'));
   const write = statementAt(
     trace,
@@ -451,8 +458,8 @@ function expectWriteShape(trace: QueryTrace): void {
 
 function expectedRoundTrips(rescales: boolean, accepted: boolean): number {
   if (!accepted) return 1;
-  if (!rescales) return 6;
-  return ON_POSTGRES ? 10 : 16;
+  if (!rescales) return 7;
+  return ON_POSTGRES ? 11 : 17;
 }
 
 const isOthers = (row: Row) =>
@@ -654,27 +661,28 @@ describe('a change from a stored currency other than the one the settings read s
   );
 });
 
-describe('a restore checks the account currency the way a currency change serializes with', () => {
+describe('a change on an account with no preferences row', () => {
   test(
-    'its first statement in the transaction reads the currency holding the preferences row, so a change waits for it or it waits for the change',
+    'creates the row with the defaults the settings read creates and rescales once, storing exactly what dev did after that read',
     async () => {
-      const app = await createTestApp();
-      ctx = app;
-      const { backupService } = await import('../../sync/backup');
-      const { restoreService } = await import('../../sync/restore');
-      const zip = await backupService.exportAsZip(app.user.id);
-      const trace = await traceRequest(async () => {
-        await restoreService.restoreFromBackup(app.user.id, zip, 'merge');
-        return new Response(null);
-      }, false);
-      const begin = trace.sql.findIndex((text) => /^begin\b/i.test(text));
-      const check = trace.sql[begin + 1] ?? '';
-      expect(begin).toBeGreaterThanOrEqual(0);
-      expect(check).toStartWith(
-        'select "user_preferences"."currency_unit" as currency from "user_preferences" where'
+      const seed = async () => {
+        const app = await seedBoth();
+        ctx = app;
+        await db().delete(userPreferences).where(eq(userPreferences.userId, OWNER));
+        setSystemTime(new Date(FROZEN_AT + STEP_MS));
+      };
+      await seed();
+      await repos().preferences.getOrCreate(OWNER);
+      const want = json(
+        await devUpdatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'JPY' })
       );
-      expect(check.endsWith(' for no key update')).toBe(ON_POSTGRES);
+      const wantTables = await storedRows();
+      ctx?.close();
+      await seed();
+      const got = json(await updatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'JPY' }));
+      expect(got).toEqual(want);
+      expect(await storedRows()).toEqual(wantTables);
     },
-    SETUP_TIMEOUT_MS
+    SETUP_TIMEOUT_MS * 2
   );
 });

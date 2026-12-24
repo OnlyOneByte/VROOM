@@ -521,9 +521,19 @@ export async function deleteStoredPhotoObjects(
   userId: string,
   providers?: UserProvider[]
 ): Promise<void> {
+  await tryDeleteStoredPhotoObjects(refs, userId, providers);
+}
+
+export async function tryDeleteStoredPhotoObjects(
+  refs: PhotoRef[],
+  userId: string,
+  providers?: UserProvider[]
+): Promise<PhotoRef[]> {
+  const failed: PhotoRef[] = [];
   for (const [providerId, providerRefs] of groupActiveRefsByProvider(refs)) {
-    await deleteObjectsFromProvider(providerId, providerRefs, userId, providers);
+    failed.push(...(await deleteObjectsFromProvider(providerId, providerRefs, userId, providers)));
   }
+  return failed;
 }
 
 export interface PhotoOwners {

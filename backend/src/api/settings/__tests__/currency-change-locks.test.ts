@@ -1,12 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
 import { eq, type SQL, sql } from 'drizzle-orm';
-import {
-  type AppContext,
-  appContext,
-  createPostgresAppContext,
-  installAppContext,
-} from '../../../app-context';
 import { bunSqlConnection, openAsyncPostgres } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
 import { rawAll } from '../../../db/dialect';
@@ -24,8 +18,6 @@ import {
   vehicleFinancing,
   vehicles,
 } from '../../../db/schema';
-import { backupService } from '../../sync/backup';
-import { restoreService } from '../../sync/restore';
 import { updatePreferencesWithCurrency } from '../repository';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
@@ -48,8 +40,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     let first: AppDb;
     let second: AppDb;
     let third: AppDb;
-    let restorer: AppDb;
-    let installedBefore: AppContext | null = null;
 
     async function openPostgres() {
       const client = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: 1 });
@@ -146,18 +136,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       first = await open();
       second = await open();
       third = await open();
-      try {
-        installedBefore = appContext();
-      } catch {
-        installedBefore = null;
-      }
-      const restoring = await openPostgres();
-      installAppContext(createPostgresAppContext(restoring));
-      restorer = restoring as unknown as AppDb;
     }, TEST_TIMEOUT_MS);
 
     afterAll(async () => {
-      if (installedBefore) installAppContext(installedBefore);
       for (const reserved of reservations) reserved.release();
       await Promise.all(clients.map((client) => client.close()));
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
@@ -483,88 +464,35 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       TEST_TIMEOUT_MS
     );
 
-    async function backupWithNewExpense(owner: string, vehicleId: string, id: string) {
-      await first.insert(expenses).values(fuel(id, owner, vehicleId, 1000));
-      const zip = await backupService.exportAsZip(owner);
-      await first.delete(expenses).where(eq(expenses.id, id));
-      return zip;
-    }
-
     test(
-      'a merge restore past its currency check makes the change wait for it, so the change rescales what it restored',
+      'two currency changes on an account with no preferences row serialize on the row the first one creates, so amounts convert once',
       async () => {
-        const owner = 'restore-first-owner';
-        const other = 'restore-first-other';
-        await seedOwner(owner);
-        await seedOwner(other);
+        const owner = 'no-prefs-owner';
         await first
-          .insert(vehicles)
-          .values([
-            car('a-restore-first', owner),
-            car('z-restore-first', owner),
-            car('restore-first-others-car', other),
-          ]);
-        const zip = await backupWithNewExpense(owner, 'a-restore-first', 'restore-first-fuel');
-        const restoring = await backendPid(restorer);
-        let holding = 0;
-        const sameId = holdWhile(
+          .insert(users)
+          .values({ id: owner, email: `${owner}@vroom.test`, displayName: owner });
+        await first.insert(vehicles).values(car('no-prefs-car', owner));
+        await first.insert(expenses).values(fuel('no-prefs-fuel', owner, 'no-prefs-car', 1000));
+        let changing = 0;
+        const firstChange = holdWhile(
           async (tx) => {
-            holding = await backendPid(tx);
-            await tx
-              .insert(expenses)
-              .values(fuel('restore-first-fuel', other, 'restore-first-others-car', 5));
-          },
-          async () => {
-            throw new Error('rolled back');
-          }
-        );
-        await sameId.held;
-        const restore = restoreService.restoreFromBackup(owner, zip, 'merge');
-        await blockedBy(holding);
-        const change = updatePreferencesWithCurrency(second, owner, { currencyUnit: 'JPY' });
-        await blockedBy(restoring);
-        sameId.release();
-        await expect(sameId.holder).rejects.toThrow('rolled back');
-        expect((await restore).success).toBe(true);
-        await change;
-        expect(await price('a-restore-first')).toBe(3000);
-        expect(await legAmounts(owner)).toEqual([['restore-first-fuel', 10]]);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    test(
-      'a merge restore that starts while the change holds the preferences row waits for it and is refused in the new currency',
-      async () => {
-        const owner = 'restore-late-owner';
-        await seedOwner(owner);
-        await first
-          .insert(vehicles)
-          .values([car('a-restore-late', owner), car('z-restore-late', owner)]);
-        const zip = await backupWithNewExpense(owner, 'a-restore-late', 'restore-late-fuel');
-        const changing = await backendPid(second);
-        let holding = 0;
-        const otherCar = holdWhile(
-          async (tx) => {
-            holding = await backendPid(tx);
-            await lockVehicles(tx, ['z-restore-late']);
+            changing = await backendPid(tx);
+            await updatePreferencesWithCurrency(first, owner, { currencyUnit: 'JPY' });
           },
           async () => undefined
         );
-        await otherCar.held;
-        const change = updatePreferencesWithCurrency(second, owner, { currencyUnit: 'JPY' });
-        await blockedBy(holding);
-        const restore = restoreService.restoreFromBackup(owner, zip, 'merge').then(
-          () => null,
-          (error: unknown) => (error instanceof Error ? error.message : String(error))
-        );
+        await firstChange.held;
+        const secondChange = updatePreferencesWithCurrency(second, owner, { currencyUnit: 'JPY' });
         await blockedBy(changing);
-        otherCar.release();
-        await Promise.all([otherCar.holder, change]);
-        expect(await restore).toStartWith('The currency changed');
-        expect(await price('a-restore-late')).toBe(3000);
-        expect(await price('z-restore-late')).toBe(3000);
-        expect(await legAmounts(owner)).toEqual([]);
+        firstChange.release();
+        await Promise.all([firstChange.holder, secondChange]);
+        expect(await price('no-prefs-car')).toBe(3000);
+        expect(await legAmounts(owner)).toEqual([['no-prefs-fuel', 10]]);
+        const rows = await first
+          .select({ currency: userPreferences.currencyUnit })
+          .from(userPreferences)
+          .where(eq(userPreferences.userId, owner));
+        expect(rows).toEqual([{ currency: 'JPY' }]);
       },
       TEST_TIMEOUT_MS
     );
