@@ -1,4 +1,3 @@
-import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { warmCalendars } from '../../../../../test-utils/date-picker';
@@ -977,11 +976,12 @@ describe('ExpenseForm edit mode', () => {
 		await vi.waitFor(() => expect(field('amount').value).toBe('85.00'));
 	});
 
-	test('a refused update keeps the form open and is reported once with its reason', async () => {
+	test('a refused update keeps the form open with the input, and is reported once with its reason', async () => {
 		updateExpense.mockRejectedValue(
 			new ApiError('Mileage must be less than 30,500 (from later entry)', 400)
 		);
 		await renderEdit();
+		await type('amount', '120.00');
 
 		await save();
 
@@ -991,11 +991,11 @@ describe('ExpenseForm edit mode', () => {
 		expect(refusals.map(n => n.message)).toEqual(["Your changes to the expense weren't saved"]);
 		expect(refusals[0]?.description).toBe('Mileage must be less than 30,500 (from later entry).');
 		expect(notificationMessages()).not.toContainEqual(expect.stringMatching(/^Saved /));
+		expect(field('amount').value).toBe('120.00');
 		expect(goto).not.toHaveBeenCalled();
-		expect(field('amount')).not.toBeDisabled();
 	});
 
-	test('while an edit is saving, its fields are locked so nothing typed meanwhile is dropped', async () => {
+	test('Save shows Saving until the PUT answers, and a PUT that answers after the form closed changes nothing', async () => {
 		let answer: (saved: Expense) => void = () => undefined;
 		updateExpense.mockReturnValue(
 			new Promise<Expense>(resolve => {
@@ -1004,18 +1004,21 @@ describe('ExpenseForm edit mode', () => {
 		);
 		await renderEdit();
 		await type('amount', '120.00');
-		expect(field('amount')).not.toBeDisabled();
 
 		await save();
 
-		await screen.findByRole('button', { name: 'Saving...' });
-		expect(field('amount')).toBeDisabled();
-		expect(field('mileage')).toBeDisabled();
+		expect(await screen.findByRole('button', { name: 'Saving...' })).toBeDisabled();
+		await vi.waitFor(() => expect(updateExpense).toHaveBeenCalledTimes(1));
 		expect(goto).not.toHaveBeenCalled();
 
+		cleanup();
 		answer({ ...EXISTING, amount: 120, updatedAt: '2026-05-11T12:00:00.000Z' });
-		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
-		expect(updateExpense).toHaveBeenCalledTimes(1);
+		await new Promise(resolve => setTimeout(resolve, 0));
+		await tick();
+
+		expect(goto).not.toHaveBeenCalled();
+		expect(notificationMessages()).not.toContainEqual(expect.stringMatching(/^Saved /));
+		expect(appStore.notifications.filter(n => n.type === 'error')).toEqual([]);
 	});
 
 	test('validation guards updates too', async () => {
@@ -1573,45 +1576,5 @@ describe('ExpenseForm financing and insurance links', () => {
 		await screen.findByRole('heading', { name: 'Insurance expense' });
 		expect(screen.getByRole('button', { name: /Back to Expenses/ })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /Force delete/ })).toBeNull();
-	});
-});
-
-describe('ExpenseForm edit whose PUT fails on the network', () => {
-	beforeEach(() => {
-		vi.stubGlobal('indexedDB', new IDBFactory());
-		setOfflineQueueOwner('u1');
-	});
-
-	afterEach(() => {
-		setOfflineQueueOwner(null);
-		vi.unstubAllGlobals();
-	});
-
-	test('is still queued when the outbox is opened again from scratch', async () => {
-		updateExpense.mockRejectedValue(new NetworkError(new TypeError('Failed to fetch')));
-		await renderEdit();
-		await type('amount', '120.00');
-
-		await save();
-
-		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
-		expect(notificationMessages()).toContain(
-			"Changes saved offline. They'll sync when you're back online."
-		);
-		cleanup();
-		vi.resetModules();
-		const reopened = await import('#lib/utils/sync/expense-outbox.ts');
-		reopened.setOfflineQueueOwner('u1');
-		await reopened.offlineQueueReady();
-
-		expect(reopened.loadOfflineChanges()).toEqual([
-			expect.objectContaining({
-				kind: 'update',
-				serverId: 'exp-1',
-				baseUpdatedAt: EXISTING.updatedAt,
-				changes: expect.objectContaining({ amount: 120 })
-			})
-		]);
-		reopened.setOfflineQueueOwner(null);
 	});
 });

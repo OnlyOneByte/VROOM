@@ -5,7 +5,6 @@ const EXPENSE_PATH = '/api/v1/expenses/expense-maint';
 const EDIT_URL = '/expenses/expense-maint/edit?returnTo=/expenses';
 const ON_FORM = /\/expenses\/expense-maint\/edit/;
 const NOT_SAVED = "Your changes to the expense weren't saved";
-const QUEUED = "Changes saved offline. They'll sync when you're back online.";
 
 const WIDTHS = [375, 1280] as const;
 const THEMES = ['light', 'dark'] as const;
@@ -23,6 +22,18 @@ async function answerPut(page: Page, answer: (route: Route) => Promise<void>) {
 		url => url.pathname === EXPENSE_PATH,
 		route => (route.request().method() === 'PUT' ? answer(route) : route.fallback())
 	);
+}
+
+async function holdPut(page: Page) {
+	let release: () => void = () => undefined;
+	const held = new Promise<void>(resolve => {
+		release = resolve;
+	});
+	await answerPut(page, async route => {
+		await held;
+		await route.fallback();
+	});
+	return { release: () => release() };
 }
 
 async function editAmount(page: Page, theme: (typeof THEMES)[number]) {
@@ -54,25 +65,17 @@ test.describe('Saving an expense edit waits for the server', () => {
 					await page.setViewportSize({ width, height: 800 });
 				});
 
-				test('Save shows Saving with the fields locked until the PUT answers, then the list and the saved toast', async ({
+				test('Save shows Saving until the PUT answers, then the list and the saved toast', async ({
 					page
 				}, testInfo) => {
-					let release: () => void = () => undefined;
-					const held = new Promise<void>(resolve => {
-						release = resolve;
-					});
-					await answerPut(page, async route => {
-						await held;
-						await route.fallback();
-					});
+					const put = await holdPut(page);
 
 					await editAmount(page, theme);
 					await expect(page.getByRole('button', { name: 'Saving...' })).toBeDisabled();
-					await expect(page.getByLabel('Amount *')).toBeDisabled();
 					await expect(page).toHaveURL(ON_FORM);
 					await capture(page, testInfo, `saving-${width}-${theme}`);
 
-					release();
+					put.release();
 					await expect(toast(page, /Saved \$120\.00/)).toBeVisible();
 					await expect(page).toHaveURL(/\/expenses$/);
 					await capture(page, testInfo, `saved-${width}-${theme}`);
@@ -95,21 +98,45 @@ test.describe('Saving an expense edit waits for the server', () => {
 					await capture(page, testInfo, `server-error-${width}-${theme}`);
 				});
 
-				test('a network failure keeps the edit on the device through a reload and returns to the list', async ({
+				test('a network failure keeps the form open with the reason', async ({
 					page
 				}, testInfo) => {
 					await answerPut(page, route => route.abort('internetdisconnected'));
 
 					await editAmount(page, theme);
-					await expect(toast(page, QUEUED)).toBeVisible();
-					await expect(page).toHaveURL(/\/expenses$/);
-					await expect(toast(page, NOT_SAVED)).toHaveCount(0);
-					await capture(page, testInfo, `queued-${width}-${theme}`);
+					await expect(toast(page, NOT_SAVED)).toBeVisible();
+					await expect(page.getByTestId('submit-error')).toBeVisible();
+					await expect(page).toHaveURL(ON_FORM);
+					await expect(page.getByLabel('Amount *')).toHaveValue('120.00');
+					await expect(page.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+					await capture(page, testInfo, `network-error-${width}-${theme}`);
+				});
 
-					await page.reload();
-					const row = page.getByTestId('expense-row').filter({ hasText: 'Oil change' });
-					await expect(row.getByText('$120.00')).toBeVisible();
-					await capture(page, testInfo, `queued-after-reload-${width}-${theme}`);
+				test('a save that answers after the user left for a new expense leaves that form alone', async ({
+					page
+				}, testInfo) => {
+					const put = await holdPut(page);
+
+					await editAmount(page, theme);
+					await expect(page.getByRole('button', { name: 'Saving...' })).toBeDisabled();
+					await page.getByRole('link', { name: 'Add expense' }).click();
+					await expect(page).toHaveURL(/\/expenses\/new/);
+					const amount = page.getByLabel('Amount *');
+					await amount.fill('42.00');
+					await expect(amount).toHaveValue('42.00');
+
+					const answered = page.waitForResponse(
+						response =>
+							new URL(response.url()).pathname === EXPENSE_PATH &&
+							response.request().method() === 'PUT'
+					);
+					put.release();
+					await answered;
+
+					await expect(page).toHaveURL(/\/expenses\/new/);
+					await expect(amount).toHaveValue('42.00');
+					await expect(toast(page, /Saved \$/)).toHaveCount(0);
+					await capture(page, testInfo, `left-before-answer-${width}-${theme}`);
 				});
 			});
 		}

@@ -2,7 +2,6 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { addSessionCookie, mockApi } from './support/mock-api';
 
 const NOT_SAVED = "Your changes to the expense weren't saved";
-const QUEUED = "Changes saved offline. They'll sync when you're back online.";
 const EDIT_URL = /\/expenses\/expense-maint\/edit/;
 
 async function holdPut(page: Page, answer: 'ok' | 'fail') {
@@ -80,7 +79,6 @@ test.describe('Editing an expense waits for the server', () => {
 		await editOilChangeAmount(page);
 
 		await expect(page.getByRole('button', { name: 'Saving...' })).toBeDisabled();
-		await expect(page.getByLabel('Amount *')).toBeDisabled();
 		await expect(page).toHaveURL(EDIT_URL);
 		await expect.poll(() => put.sent).toBe(1);
 		expect(put.answered).toBe(false);
@@ -142,10 +140,7 @@ test.describe('Editing an expense waits for the server', () => {
 });
 
 test.describe('A save that never answers', () => {
-	test('times out, keeps the edit on the device, and returns to the list', async ({
-		page,
-		context
-	}) => {
+	test('times out and keeps the form open with the reason', async ({ page, context }) => {
 		await addSessionCookie(context);
 		await mockApi(page);
 		await page.clock.install();
@@ -165,9 +160,10 @@ test.describe('A save that never answers', () => {
 		await expect(page).toHaveURL(EDIT_URL);
 
 		await page.clock.fastForward(15_000);
-		await expect(toast(page, QUEUED)).toBeVisible();
-		await expect(page).toHaveURL(/\/expenses$/);
-		await expect(toast(page, NOT_SAVED)).toHaveCount(0);
+		await expect(toast(page, NOT_SAVED)).toBeVisible();
+		await expect(page.getByTestId('submit-error')).toContainText("didn't answer in time");
+		await expect(page).toHaveURL(EDIT_URL);
+		await expect(page.getByLabel('Amount *')).toHaveValue('120.00');
 	});
 });
 

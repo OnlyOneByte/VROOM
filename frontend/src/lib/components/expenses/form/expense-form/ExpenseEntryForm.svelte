@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { focusFirstProblem, focusInView, focusLeftOn } from '#lib/utils/focus.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { dateOnlyToISO, formatDate, toDateInputValue } from '#lib/utils/formatters.ts';
@@ -21,7 +21,7 @@
 	import { applyReceiptDraft } from './receipt-draft';
 	import type { ExpenseFormState } from './expense-form-state.svelte';
 	import { loadVehicleContext } from './expense-form-loaders';
-	import { submitExpense } from './expense-form-actions';
+	import { openExpenseForm, submitExpense } from './expense-form-actions';
 	import { saveQueuedExpense } from './requeue-expense';
 	import { GROUP_LOCKED } from './quick-classes';
 	import VehicleSelectField from './VehicleSelectField.svelte';
@@ -79,7 +79,8 @@
 		onCancel
 	}: Props = $props();
 
-	const savingEdit = $derived(form.isEditMode && form.isSubmitting);
+	onMount(() => openExpenseForm(form));
+
 	const showsOdometerCheckDeferred = $derived(
 		form.historyCheckDeferred && form.showFuelFields && !form.vehicleError
 	);
@@ -278,7 +279,7 @@
 		</p>
 	{/if}
 	<fieldset
-		disabled={!mayEdit || savingEdit}
+		disabled={!mayEdit}
 		aria-describedby={mayEdit ? undefined : 'read-only-note'}
 		class="min-w-0 {quickAdd ? 'space-y-4 sm:space-y-6' : 'space-y-5'} {mayEdit
 			? ''

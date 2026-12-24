@@ -9,7 +9,6 @@ import { expenseApi } from '#lib/services/expense-api.ts';
 import type { Expense } from '#lib/types/index.ts';
 import {
 	ApiError,
-	NetworkError,
 	RequestTimeoutError,
 	isForbiddenError,
 	userFacingErrorMessage
@@ -306,21 +305,18 @@ export function scheduleEdit(
 	send(before.id);
 }
 
-export function isNetworkFailure(error: unknown): boolean {
-	return error instanceof NetworkError || error instanceof RequestTimeoutError;
-}
-
 export async function saveEdit(
 	before: Expense,
 	after: Expense,
 	payload: EditPayload,
 	toast: { message: string; description?: string | undefined },
-	openedAt = Date.now()
-): Promise<void> {
+	openedAt = Date.now(),
+	stillOpen: () => boolean = () => true
+): Promise<boolean> {
 	const at = account();
 	const { id } = before;
 	await inFlight.get(id);
-	if (account() !== at) return;
+	if (account() !== at) return false;
 	noteVersion(id, before.updatedAt);
 	const clearedFields = clearedMeasurements(before, payload);
 	const { reply, stop } = startRequest(
@@ -332,7 +328,7 @@ export async function saveEdit(
 	try {
 		saved = await reply;
 	} catch (error) {
-		if (account() === at && !isNetworkFailure(error)) {
+		if (account() === at && stillOpen()) {
 			appStore.addNotification({
 				type: 'error',
 				message: "Your changes to the expense weren't saved",
@@ -344,10 +340,11 @@ export async function saveEdit(
 	} finally {
 		stop();
 	}
-	if (account() !== at) return;
+	if (account() !== at) return false;
 	const seq = ++nextSeq;
 	edits.set(id, { before, after, payload, clearedFields, openedAt, status: 'saving', seq });
 	landed(id, seq, saved);
+	if (!stillOpen()) return false;
 	appStore.addNotification({
 		type: 'success',
 		...toast,
@@ -355,6 +352,7 @@ export async function saveEdit(
 		duration: UNDO_WINDOW_MS,
 		action: { label: 'Undo', onClick: () => undoEdit(id) }
 	});
+	return true;
 }
 
 function restorePayload({ before, payload }: PendingEdit): EditPayload {
