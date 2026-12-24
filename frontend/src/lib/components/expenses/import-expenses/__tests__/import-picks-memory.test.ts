@@ -68,6 +68,20 @@ const LABELLED_METRIC_FUELLY: DetectedImportFormat = {
 	}
 };
 
+const UNLABELLED_VOLUME_FUELLY: DetectedImportFormat = {
+	id: 'fuelly',
+	label: 'Fuelly',
+	defaults: {
+		dateFormat: 'mdy',
+		distanceUnit: 'miles',
+		volumeUnit: 'gallons_us',
+		unresolved: ['volumeUnit']
+	}
+};
+
+const UNLABELLED_VOLUME_CSV = 'Date,Odometer (mi),Fill Amount,Price\n03/25/2026,1000,10,40.00';
+const GALLON_LABELLED_CSV = 'Date,Odometer (mi),Fill Amount (gal),Price\n03/26/2026,1100,10,40.00';
+
 const FUEL_CSV = 'Date,Odometer,Fill Amount,Price\n04/03/2026,1000,10,40.00';
 
 function previewResult(overrides: Partial<ExpenseImportResult> = {}): ExpenseImportResult {
@@ -156,6 +170,14 @@ describe('the date order and units remembered per account and source app', () =>
 		expect(next.manualDateFormat).toBe('dmy');
 		expect(next.manualDistanceUnit).toBe('kilometers');
 		expect(next.manualVolumeUnit).toBe('liters');
+		expect(next.pendingChoices).toEqual(['dateFormat', 'distanceUnit', 'volumeUnit']);
+		expect(next.rememberedToConfirm).toEqual(['dateFormat', 'distanceUnit', 'volumeUnit']);
+		expect(next.preview).toBeNull();
+		mocks.importExpensesCsv.mockClear();
+
+		next.confirmRememberedChoices();
+		await flush();
+
 		expect(next.pendingChoices).toEqual([]);
 		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(FUEL_CSV, true, {
 			source: 'fuelly',
@@ -181,7 +203,7 @@ describe('the date order and units remembered per account and source app', () =>
 		expect(otherAccount.pendingChoices).toEqual(['dateFormat', 'distanceUnit', 'volumeUnit']);
 	});
 
-	test('a choice the file settles keeps what the file says over the remembered pick', async () => {
+	test('a choice the file settles keeps what the file says, and the open one is pre-filled but still asked', async () => {
 		await importWithPicks(AMBIGUOUS_FUELLY);
 
 		const labelled = await openFile({
@@ -197,7 +219,8 @@ describe('the date order and units remembered per account and source app', () =>
 		expect(labelled.manualDateFormat).toBe('dmy');
 		expect(labelled.manualDistanceUnit).toBe('miles');
 		expect(labelled.manualVolumeUnit).toBe('gallons_us');
-		expect(labelled.pendingChoices).toEqual([]);
+		expect(labelled.pendingChoices).toEqual(['dateFormat']);
+		expect(labelled.rememberedToConfirm).toEqual(['dateFormat']);
 	});
 
 	test('a preview alone or a failed import remembers nothing', async () => {
@@ -264,6 +287,40 @@ describe('remembered picks never override what the next file says', () => {
 		expect(provedDmy.manualDateFormat).toBe('dmy');
 		expect(provedDmy.pendingChoices).toContain('dateFormat');
 		expect(provedDmy.rememberedChoices).not.toContain('dateFormat');
+	});
+
+	test('a remembered pick on a file with conflicting evidence is pre-selected and still waits for confirmation', async () => {
+		mocks.detectImportSource.mockResolvedValue(UNLABELLED_VOLUME_FUELLY);
+		const first = new ImportExpensesForm(() => [CAMRY]);
+		await first.loadFile(new File([UNLABELLED_VOLUME_CSV], 'fuel.csv'));
+		first.setManualVolumeUnit('liters');
+		await flush();
+		mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 1 }));
+		expect(await first.commit(vi.fn())).toBe(true);
+		mocks.importExpensesCsv.mockClear();
+
+		mocks.detectImportSource.mockResolvedValue(UNLABELLED_VOLUME_FUELLY);
+		const gallons = new ImportExpensesForm(() => [CAMRY]);
+		await gallons.loadFile(new File([GALLON_LABELLED_CSV], 'fuel.csv'));
+		await flush();
+
+		expect(gallons.manualVolumeUnit).toBe('liters');
+		expect(gallons.pendingChoices).toEqual(['volumeUnit']);
+		expect(gallons.rememberedToConfirm).toEqual(['volumeUnit']);
+		expect(gallons.needsChoices).toBe(true);
+		expect(gallons.preview).toBeNull();
+		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+		expect(await gallons.commit(vi.fn())).toBe(false);
+
+		gallons.setManualVolumeUnit('gallons_us');
+		await flush();
+
+		expect(gallons.needsChoices).toBe(false);
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+			GALLON_LABELLED_CSV,
+			true,
+			expect.objectContaining({ volumeUnit: 'gallons_us' })
+		);
 	});
 
 	test('the fields filled from the last import are named until the user changes them', async () => {

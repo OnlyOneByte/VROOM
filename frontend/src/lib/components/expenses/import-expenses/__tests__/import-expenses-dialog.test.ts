@@ -127,6 +127,7 @@ function importButton(): HTMLButtonElement {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.owner = null;
+	localStorage.clear();
 	mocks.detectImportSource.mockResolvedValue(null);
 	mocks.getImportFormats.mockResolvedValue({
 		formats: [
@@ -472,8 +473,22 @@ describe('ImportExpensesDialog', () => {
 		renderDialog();
 		await chooseFile(csv, 'export.csv');
 
+		await waitFor(() =>
+			expect(screen.getByLabelText('Date format')).toHaveTextContent('US (MM/DD/YYYY)')
+		);
+		expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent(
+			'Confirm the date format, odometer unit, and volume unit filled in from your last import, or pick another, to see the preview.'
+		);
+		expect(importButton()).toBeDisabled();
+		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+
+		await fireEvent.click(
+			screen.getByRole('button', {
+				name: 'Confirm the date format, odometer unit, and volume unit'
+			})
+		);
+
 		await waitFor(() => expect(importButton()).toBeEnabled());
-		expect(screen.getByLabelText('Date format')).toHaveTextContent('US (MM/DD/YYYY)');
 		expect(screen.queryByTestId('preset-choices-needed')).toBeNull();
 		expect(mocks.importExpensesCsv).toHaveBeenCalledOnce();
 		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(csv, true, request);
@@ -482,7 +497,7 @@ describe('ImportExpensesDialog', () => {
 		expect(warning).toHaveClass('text-warning');
 		expect(
 			screen.getByText(
-				'Columns are mapped automatically. Units come from the column headers and the date order from the dates. The date order, odometer unit, and volume unit are filled in from your last Drivvo import; change them below if this file differs. This file has no vehicle column, so choose which vehicle these entries belong to.'
+				"Columns are mapped automatically. Units come from the column headers and the date order from the dates. The date order, odometer unit, and volume unit are filled in from your last Drivvo import. This file doesn't settle them on its own, so confirm them below or pick another; the preview waits until you do. This file has no vehicle column, so choose which vehicle these entries belong to."
 			)
 		).toBeInTheDocument();
 		expect(screen.queryByText(/Choose…/)).toBeNull();
@@ -550,10 +565,113 @@ describe('ImportExpensesDialog', () => {
 		expect(screen.getByLabelText('Date format')).toHaveTextContent('US (MM/DD/YYYY)');
 		expect(
 			screen.getByText(
-				'Columns are mapped automatically. Units come from the column headers and the date order from the dates. The date order and volume unit are filled in from your last Drivvo import; change them below if this file differs. Other choices this file leaves open show Choose… below, and the preview waits until you pick them. This file has no vehicle column, so choose which vehicle these entries belong to.'
+				"Columns are mapped automatically. Units come from the column headers and the date order from the dates. The date order and volume unit are filled in from your last Drivvo import. This file doesn't settle them on its own, so confirm them below or pick another; the preview waits until you do. Other choices this file leaves open show Choose… below. This file has no vehicle column, so choose which vehicle these entries belong to."
 			)
 		).toBeInTheDocument();
+		expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent(
+			'Pick the odometer unit your file uses, and confirm the date format and volume unit filled in from your last import, to see the preview.'
+		);
 		expect(importButton()).toBeDisabled();
+
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Confirm the date format and volume unit' })
+		);
+
+		expect(screen.getByLabelText('Odometer unit')).toHaveTextContent('Choose…');
+		expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent(
+			'Pick the odometer unit your file uses to see the preview.'
+		);
+		expect(importButton()).toBeDisabled();
+	});
+
+	test('a remembered unit on a file whose evidence conflicts is pre-selected and the card still asks for it', async () => {
+		const unlabelled = 'Date,Odometer (mi),Fill Amount,Price\n03/25/2026,1000,10,40.00';
+		const gallons = 'Date,Odometer (mi),Fill Amount (gal),Price\n03/26/2026,1100,10,40.00';
+		mocks.owner = 'user-a';
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: {
+				dateFormat: 'mdy',
+				distanceUnit: 'miles',
+				volumeUnit: 'gallons_us',
+				unresolved: ['volumeUnit']
+			}
+		});
+		mocks.importExpensesCsv.mockImplementation(async (_csv: string, dryRun: boolean) =>
+			previewResult({ dryRun, ...(dryRun ? {} : { imported: 2 }) })
+		);
+		const first = renderDialog();
+		await chooseFile(unlabelled, 'export.csv');
+		await waitFor(() => expect(screen.getByLabelText('Volume unit')).toBeInTheDocument());
+		await pick('Volume unit', 'Liters');
+		await waitFor(() => expect(importButton()).toBeEnabled());
+		await fireEvent.click(importButton());
+		await waitFor(() => expect(first.onImported).toHaveBeenCalledOnce());
+		first.unmount();
+		mocks.importExpensesCsv.mockClear();
+
+		renderDialog();
+		await chooseFile(gallons, 'export.csv');
+
+		await waitFor(() => expect(screen.getByLabelText('Volume unit')).toHaveTextContent('Liters'));
+		expect(screen.getByLabelText('Volume unit')).toHaveAttribute('aria-required', 'true');
+		expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent(
+			'Confirm the volume unit filled in from your last import, or pick another, to see the preview.'
+		);
+		expect(screen.getByRole('button', { name: 'Confirm the volume unit' })).toBeInTheDocument();
+		expect(importButton()).toBeDisabled();
+		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+
+		await pick('Volume unit', 'Gallons (US)');
+
+		await waitFor(() => expect(importButton()).toBeEnabled());
+		expect(screen.queryByTestId('preset-choices-needed')).toBeNull();
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+			gallons,
+			true,
+			expect.objectContaining({ volumeUnit: 'gallons_us' })
+		);
+	});
+
+	test('picking the pre-selected remembered unit from its list confirms it', async () => {
+		const csv = 'Date,Odometer (mi),Fill Amount,Price\n03/25/2026,1000,10,40.00';
+		mocks.owner = 'user-a';
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: {
+				dateFormat: 'mdy',
+				distanceUnit: 'miles',
+				volumeUnit: 'gallons_us',
+				unresolved: ['volumeUnit']
+			}
+		});
+		mocks.importExpensesCsv.mockImplementation(async (_csv: string, dryRun: boolean) =>
+			previewResult({ dryRun, ...(dryRun ? {} : { imported: 2 }) })
+		);
+		const first = renderDialog();
+		await chooseFile(csv, 'export.csv');
+		await waitFor(() => expect(screen.getByLabelText('Volume unit')).toBeInTheDocument());
+		await pick('Volume unit', 'Liters');
+		await waitFor(() => expect(importButton()).toBeEnabled());
+		await fireEvent.click(importButton());
+		await waitFor(() => expect(first.onImported).toHaveBeenCalledOnce());
+		first.unmount();
+		mocks.importExpensesCsv.mockClear();
+
+		renderDialog();
+		await chooseFile(csv, 'export.csv');
+		await waitFor(() => expect(screen.getByLabelText('Volume unit')).toHaveTextContent('Liters'));
+		expect(importButton()).toBeDisabled();
+
+		await pick('Volume unit', 'Liters');
+
+		await waitFor(() => expect(importButton()).toBeEnabled());
+		expect(screen.queryByTestId('preset-choices-needed')).toBeNull();
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+			csv,
+			true,
+			expect.objectContaining({ volumeUnit: 'liters' })
+		);
 	});
 
 	test('a detected format accepted unchanged sends the request it always sent', async () => {

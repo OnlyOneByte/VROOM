@@ -34,6 +34,12 @@ const CHOICE_NAMES: Record<ImportChoiceField, string> = {
 	volumeUnit: 'volume unit'
 };
 
+function choiceNames(fields: ImportChoiceField[]): string {
+	return new Intl.ListFormat('en', { type: 'conjunction' }).format(
+		fields.map(field => CHOICE_NAMES[field])
+	);
+}
+
 export const FILE_TOO_LARGE_MESSAGE =
 	'That file is over 5 MB, the most one import can take. Split it into smaller files and import each one.';
 
@@ -102,6 +108,13 @@ export class ImportExpensesForm {
 	);
 	needsTargetVehicle = $derived(!!this.detectedPreset && !this.targetVehicle);
 	needsChoices = $derived(!!this.detectedPreset && this.pendingChoices.length > 0);
+	rememberedToConfirm = $derived(
+		this.pendingChoices.filter(field => this.rememberedChoices.includes(field))
+	);
+	choicesToPick = $derived(
+		this.pendingChoices.filter(field => !this.rememberedChoices.includes(field))
+	);
+	confirmRememberedLabel = $derived(`Confirm the ${choiceNames(this.rememberedToConfirm)}`);
 	pendingChoiceHint = $derived(this.#pendingChoiceHint());
 	needsManualMapping = $derived(this.manualMapping && !this.mapping);
 	errorRows = $derived(
@@ -353,12 +366,21 @@ export class ImportExpensesForm {
 		}
 	}
 
+	confirmRememberedChoices() {
+		const confirmed = this.rememberedToConfirm;
+		if (confirmed.length === 0) return;
+		this.pendingChoices = this.pendingChoices.filter(field => !confirmed.includes(field));
+		this.runPreview();
+	}
+
 	#pendingChoiceHint(): string {
 		if (!this.needsChoices) return '';
-		const names = new Intl.ListFormat('en', { type: 'conjunction' }).format(
-			this.pendingChoices.map(field => CHOICE_NAMES[field])
-		);
-		return `Pick the ${names} your file uses to see the preview.`;
+		const toPick = choiceNames(this.choicesToPick);
+		const toConfirm = choiceNames(this.rememberedToConfirm);
+		if (!toConfirm) return `Pick the ${toPick} your file uses to see the preview.`;
+		const remembered = `the ${toConfirm} filled in from your last import`;
+		if (!toPick) return `Confirm ${remembered}, or pick another, to see the preview.`;
+		return `Pick the ${toPick} your file uses, and confirm ${remembered}, to see the preview.`;
 	}
 
 	#previewStatus(): string {
@@ -392,7 +414,7 @@ export class ImportExpensesForm {
 		if (distanceUnit) this.manualDistanceUnit = distanceUnit;
 		if (volumeUnit) this.manualVolumeUnit = volumeUnit;
 		this.rememberedChoices = open.filter(field => !!remembered[field]);
-		this.pendingChoices = open.filter(field => !remembered[field]);
+		this.pendingChoices = open;
 	}
 
 	#holdPicks(): PendingImportPicks | null {

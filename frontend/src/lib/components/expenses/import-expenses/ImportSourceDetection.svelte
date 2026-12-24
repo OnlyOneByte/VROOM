@@ -42,9 +42,9 @@
 			remembered.map(field => CHOICE_NAMES[field])
 		);
 		const [is, them] = remembered.length === 1 ? ['is', 'it'] : ['are', 'them'];
-		const filled = `The ${names} ${is} filled in from your last ${label} import; change ${them} below if this file differs.`;
+		const filled = `The ${names} ${is} filled in from your last ${label} import. This file doesn't settle ${them} on its own, so confirm ${them} below or pick another; the preview waits until you do.`;
 		return awaitingChoices
-			? `${filled} Other choices this file leaves open show Choose… below, and the preview waits until you pick them.`
+			? `${filled} Other choices this file leaves open show Choose… below.`
 			: filled;
 	}
 
