@@ -1,6 +1,6 @@
 import { and, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { ConflictError } from '../errors';
-import { rawAll } from './dialect';
+import { rawAll, writerLock } from './dialect';
 import { dbCapabilities } from './dialect/active';
 import type { AppHandle } from './handle';
 import { inAsyncTransaction } from './handle';
@@ -37,6 +37,14 @@ export async function lockRows(
   queries: readonly SQL[]
 ): Promise<void> {
   await lockAll(db, lockTargets(strength, queries));
+}
+
+export async function lockAccountMoney(db: AppHandle, userId: string): Promise<void> {
+  const lock = writerLock(`account-money:${userId}`);
+  if (!lock) return;
+  if (!inAsyncTransaction())
+    throw new Error('The account money lock lasts only inside a transaction');
+  await rawAll(db, lock);
 }
 
 export async function lockAll(db: AppHandle, targets: readonly LockTarget[]): Promise<void> {

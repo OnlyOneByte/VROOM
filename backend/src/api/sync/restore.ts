@@ -61,7 +61,6 @@ import {
 } from '../../types';
 import { chunk, rowsPerInsert } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
-import { minorUnitScale } from '../../utils/money';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake } from '../../utils/vehicle-catalog';
 import { isReservedAccount } from '../auth/demo-account';
@@ -71,7 +70,6 @@ import { type HeldHandOvers, holdHandOvers, putBackHandOvers } from '../photos/h
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { createSheetsServiceForProvider } from '../providers/services/google-sheets-service';
-import { DEFAULT_CURRENCY } from '../settings/repository';
 import { isKnownRegion } from '../settings/validation';
 import { inviteExpiry, notExpired } from '../shares/repository';
 import { DEFAULT_RETENTION_DAYS } from '../trips/retention';
@@ -82,6 +80,7 @@ import {
   storageProviderIdentity,
   upgradeBackupTables,
 } from './backup';
+import { lockAndCheckCurrency, refuseIfDefaultRowWon } from './restore-currency-guard';
 import { type RegrantReport, reapplyVehicleGrants } from './restore-grants';
 import {
   type HandedOverCar,
@@ -362,14 +361,13 @@ class RestoreService {
     try {
       await this.db.transaction(async (tx) => {
         signal?.throwIfAborted();
-        if (
-          minorUnitScale((await this.accountCurrency(userId, tx)) ?? DEFAULT_CURRENCY) !==
-          minorUnitScale(parsedWithCurrency ?? DEFAULT_CURRENCY)
-        ) {
-          throw new ConflictError(
-            'The currency changed while this backup was being read. Reload and try again.'
-          );
-        }
+        const readCurrency = () => this.accountCurrency(userId, tx);
+        const noRow = await lockAndCheckCurrency(
+          tx,
+          userId,
+          { mode, parsedWithCurrency, data },
+          readCurrency
+        );
         const restorable = await withoutHandedOverCars(tx, userId, data, handedOver);
         // Read before the wipe: deleteUserData cascades vehicle_shares.
         const consented = await this.consentedShareKeys(tx, userId);
@@ -387,6 +385,7 @@ class RestoreService {
           merge,
           skips
         );
+        await refuseIfDefaultRowWon(noRow, imported.userPreferences, readCurrency);
         if (mode === 'preview') {
           throw new MergePreviewRollback(mergeCounts(summary, imported));
         }

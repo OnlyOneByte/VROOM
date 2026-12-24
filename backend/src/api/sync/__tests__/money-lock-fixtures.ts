@@ -1,0 +1,210 @@
+import { spyOn } from 'bun:test';
+import { eq } from 'drizzle-orm';
+import { appContext, repos } from '../../../app-context';
+import { expenses, userPreferences, vehicleFinancing, vehicles } from '../../../db/schema';
+import { backupService } from '../backup';
+
+export const CURRENCY_CHANGED =
+  'The currency changed while this backup was being read. Reload and try again.';
+export const RECORDS_CONFLICT =
+  'This backup contains records that conflict with existing data, so nothing was restored.';
+const GATE_LIMIT_MS = 5_000;
+
+export const BACKUP_CAR = 'money-lock-backup-car';
+export const BACKUP_EXPENSE = 'money-lock-backup-expense';
+export const SEED_CAR = 'money-lock-seed-car';
+export const SEED_EXPENSE = 'money-lock-seed-expense';
+const SEED_LOAN = 'money-lock-seed-loan';
+
+function gate() {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+}
+
+export async function reachedWithin(
+  reached: Promise<unknown>,
+  ms = GATE_LIMIT_MS
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([reached.then(() => true as const), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type AsyncMethod = (...args: unknown[]) => Promise<unknown>;
+
+function pausing(target: object, method: string, after: boolean, nth = 1) {
+  const reached = gate();
+  const resume = gate();
+  const host = target as Record<string, AsyncMethod>;
+  const original = (host[method] as AsyncMethod).bind(target);
+  let calls = 0;
+  const hold = async () => {
+    calls += 1;
+    if (calls !== nth) return;
+    reached.open();
+    await resume.opened;
+  };
+  const spy = spyOn(host, method).mockImplementation(async (...args: unknown[]) => {
+    if (!after) {
+      await hold();
+      return original(...args);
+    }
+    const result = await original(...args);
+    await hold();
+    return result;
+  });
+  return {
+    reached: reached.opened,
+    resume: resume.open,
+    restore: () => {
+      resume.open();
+      spy.mockRestore();
+    },
+  };
+}
+
+export const pauseFirstCallBefore = (target: object, method: string) =>
+  pausing(target, method, false);
+export const pauseFirstCallAfter = (target: object, method: string) =>
+  pausing(target, method, true);
+export const pauseCallAfter = (target: object, method: string, nth: number) =>
+  pausing(target, method, true, nth);
+
+export function gateNextTransaction() {
+  const db = appContext().asyncDb as unknown as Record<string, AsyncMethod>;
+  const called = gate();
+  const original = (db.transaction as AsyncMethod).bind(db);
+  const spy = spyOn(db, 'transaction').mockImplementation((...args: unknown[]) => {
+    called.open();
+    return original(...args);
+  });
+  return { called: called.opened, restore: () => spy.mockRestore() };
+}
+
+export async function settledTurns(turns = 20): Promise<void> {
+  for (let turn = 0; turn < turns; turn++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+export function tracked<T>(promise: Promise<T>) {
+  const state = { settled: false };
+  const done = promise.finally(() => {
+    state.settled = true;
+  });
+  done.catch(() => undefined);
+  return { done, isSettled: () => state.settled };
+}
+
+export async function setCurrency(userId: string, currencyUnit: string): Promise<void> {
+  await repos().preferences.getOrCreate(userId);
+  await appContext()
+    .asyncDb.update(userPreferences)
+    .set({ currencyUnit })
+    .where(eq(userPreferences.userId, userId));
+}
+
+export async function backupOf(
+  userId: string,
+  currencyUnit: string | null,
+  expenseAmount: number
+): Promise<Buffer> {
+  const db = appContext().asyncDb;
+  const previous = (await repos().preferences.getByUserId(userId))?.currencyUnit;
+  if (currencyUnit) await setCurrency(userId, currencyUnit);
+  else await db.delete(userPreferences).where(eq(userPreferences.userId, userId));
+  await db
+    .insert(vehicles)
+    .values({ id: BACKUP_CAR, userId, make: 'Backup', model: 'Car', year: 2021 });
+  await db.insert(expenses).values({
+    id: BACKUP_EXPENSE,
+    vehicleId: BACKUP_CAR,
+    userId,
+    category: 'fuel',
+    date: new Date(Date.UTC(2024, 0, 15)),
+    expenseAmount,
+  });
+  const zip = await backupService.exportAsZip(userId);
+  await db.delete(expenses).where(eq(expenses.id, BACKUP_EXPENSE));
+  await db.delete(vehicles).where(eq(vehicles.id, BACKUP_CAR));
+  if (previous === undefined) {
+    await db.delete(userPreferences).where(eq(userPreferences.userId, userId));
+  } else {
+    await setCurrency(userId, previous);
+  }
+  return zip;
+}
+
+export async function seedMoney(userId: string): Promise<void> {
+  const db = appContext().asyncDb;
+  await db.insert(vehicles).values({
+    id: SEED_CAR,
+    userId,
+    make: 'Seed',
+    model: 'Car',
+    year: 2020,
+    purchasePrice: 5000,
+  });
+  await db.insert(vehicleFinancing).values({
+    id: SEED_LOAN,
+    vehicleId: SEED_CAR,
+    provider: 'Seed Bank',
+    originalAmount: 400000,
+    termMonths: 12,
+    startDate: new Date(Date.UTC(2024, 0, 1)),
+    paymentAmount: 2000,
+  });
+  await db.insert(expenses).values({
+    id: SEED_EXPENSE,
+    vehicleId: SEED_CAR,
+    userId,
+    category: 'maintenance',
+    date: new Date(Date.UTC(2024, 1, 1)),
+    expenseAmount: 3000,
+  });
+}
+
+export interface MoneyState {
+  currency: string[];
+  carPrice: Record<string, number | null>;
+  expenses: Record<string, number>;
+  loan: { originalAmount: number; paymentAmount: number } | null;
+}
+
+export async function moneyState(userId: string): Promise<MoneyState> {
+  const db = appContext().asyncDb;
+  const prefs = await db
+    .select({ currency: userPreferences.currencyUnit })
+    .from(userPreferences)
+    .where(eq(userPreferences.userId, userId));
+  const cars = await db
+    .select({ id: vehicles.id, price: vehicles.purchasePrice })
+    .from(vehicles)
+    .where(eq(vehicles.userId, userId));
+  const spent = await db
+    .select({ id: expenses.id, amount: expenses.expenseAmount })
+    .from(expenses)
+    .where(eq(expenses.userId, userId));
+  const [loan] = await db
+    .select({
+      originalAmount: vehicleFinancing.originalAmount,
+      paymentAmount: vehicleFinancing.paymentAmount,
+    })
+    .from(vehicleFinancing)
+    .where(eq(vehicleFinancing.id, SEED_LOAN));
+  return {
+    currency: prefs.map((row) => row.currency),
+    carPrice: Object.fromEntries(cars.map((car) => [car.id, car.price])),
+    expenses: Object.fromEntries(spent.map((row) => [row.id, Number(row.amount)])),
+    loan: loan
+      ? { originalAmount: Number(loan.originalAmount), paymentAmount: Number(loan.paymentAmount) }
+      : null,
+  };
+}

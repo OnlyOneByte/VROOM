@@ -6,7 +6,7 @@ import {
   rawAll,
 } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { ownerCurrency, rowLock } from '../../db/row-locks';
+import { lockAccountMoney, ownerCurrency, rowLock } from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import { syncState, userPreferences, userProviders, users } from '../../db/schema';
 import { ConflictError, DatabaseError } from '../../errors';
@@ -225,6 +225,7 @@ export function updatePreferencesWithCurrency(
   updates: Partial<NewUserPreferences> & { currencyUnit: string }
 ): Promise<UserPreferences> {
   return db.transaction(async (tx) => {
+    await lockAccountMoney(tx, userId);
     const [current] = await rawAll<{ currency: string }>(
       tx,
       sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`

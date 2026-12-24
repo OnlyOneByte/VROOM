@@ -1,0 +1,610 @@
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import type { ReservedSQL } from 'bun';
+import { app } from '../../../app';
+import {
+  type AppContext,
+  appContext,
+  createPostgresAppContext,
+  installAppContext,
+} from '../../../app-context';
+import { openAsyncPostgres, type PgConnection } from '../../../db/async-postgres';
+import { bunSqlStart } from '../../../db/connection';
+import { ACTIVE_DIALECT } from '../../../db/dialect/active';
+import * as rowLocks from '../../../db/row-locks';
+import { serverSettings, users, vehicles } from '../../../db/schema';
+import { activityChecksSettled } from '../../../middleware/activity';
+import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
+import { sendSweepCall } from '../../../test-helpers/route-bodies';
+import * as currencyRescale from '../../settings/currency-rescale';
+import { restoreService } from '../restore';
+import {
+  BACKUP_CAR,
+  BACKUP_EXPENSE,
+  backupOf,
+  CURRENCY_CHANGED,
+  moneyState,
+  pauseCallAfter,
+  pauseFirstCallAfter,
+  pauseFirstCallBefore,
+  RECORDS_CONFLICT,
+  reachedWithin,
+  SEED_CAR,
+  SEED_EXPENSE,
+  seedMoney,
+  setCurrency,
+} from './money-lock-fixtures';
+
+const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
+const TEST_TIMEOUT_MS = 30_000;
+const FALLBACK_MS = 5_000;
+const LOCK_SQL = 'select pg_advisory_xact_lock(hashtextextended($1, 0))';
+const PREFERENCES_INSERT = /^insert into "user_preferences"/i;
+const DEADLOCK = '40P01';
+
+interface Entry {
+  connection: number;
+  text: string;
+  params: unknown[];
+  handed: number;
+  settled?: number;
+  rows?: number;
+}
+
+const log: Entry[] = [];
+const serverErrors: string[] = [];
+const listeners = new Set<() => void>();
+let sequence = 0;
+
+const notify = () => {
+  for (const listener of [...listeners]) listener();
+};
+
+function databaseUrl(base: string, name: string): string {
+  const url = new URL(base);
+  url.pathname = `/${name}`;
+  return url.toString();
+}
+
+function sqlState(error: unknown): string {
+  const { errno, code } = error as { errno?: unknown; code?: unknown };
+  if (typeof errno === 'string') return errno;
+  return typeof code === 'string' ? code : String(error);
+}
+
+function loggingStatements(connection: PgConnection, index: number): PgConnection {
+  return {
+    async query(text, params, rowMode) {
+      const entry: Entry = { connection: index, text, params: [...params], handed: ++sequence };
+      log.push(entry);
+      notify();
+      try {
+        const rows = await connection.query(text, params, rowMode);
+        entry.rows = rows.length;
+        return rows;
+      } finally {
+        entry.settled = ++sequence;
+        notify();
+      }
+    },
+  };
+}
+
+function recordingServerErrors(connection: PgConnection): PgConnection {
+  return {
+    async query(text, params, rowMode) {
+      try {
+        return await connection.query(text, params, rowMode);
+      } catch (error) {
+        serverErrors.push(sqlState(error));
+        throw error;
+      }
+    },
+  };
+}
+
+type GateResult = 'gate' | 'settled' | 'timeout';
+
+function until(condition: () => boolean, settled: () => boolean): Promise<GateResult> {
+  return new Promise((resolve) => {
+    const finish = (result: GateResult) => {
+      clearTimeout(timer);
+      listeners.delete(check);
+      resolve(result);
+    };
+    const check = () => {
+      if (condition()) finish('gate');
+      else if (settled()) finish('settled');
+    };
+    const timer = setTimeout(() => finish('timeout'), FALLBACK_MS);
+    listeners.add(check);
+    check();
+  });
+}
+
+function watched<T>(promise: Promise<T>) {
+  const state = { settled: false };
+  const done = promise.finally(() => {
+    state.settled = true;
+    notify();
+  });
+  done.catch(() => undefined);
+  return { done, isSettled: () => state.settled };
+}
+
+const isBegin = (entry: Entry) => /^BEGIN\b/.test(entry.text);
+const isEnd = (entry: Entry) => entry.text === 'COMMIT' || entry.text === 'ROLLBACK';
+const onConnection = (connection: number) => log.filter((e) => e.connection === connection);
+
+function openTransactions(): Entry[] {
+  const open: Entry[] = [];
+  for (const connection of new Set(log.map((entry) => entry.connection))) {
+    const control = onConnection(connection).filter((e) => isBegin(e) || isEnd(e));
+    const last = control.at(-1);
+    if (last && isBegin(last)) open.push(last);
+  }
+  return open;
+}
+
+function transactionOf(entry: Entry): Entry[] {
+  const lane = onConnection(entry.connection);
+  const at = lane.indexOf(entry);
+  let start = at;
+  while (start >= 0 && !isBegin(lane[start] as Entry)) start -= 1;
+  let end = at;
+  while (end < lane.length && !isEnd(lane[end] as Entry)) end += 1;
+  return lane.slice(start, end + 1);
+}
+
+describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
+  'restore and currency change from two backend connections on a real Postgres server',
+  () => {
+    const name = `vroom_restore_currency_${crypto.randomUUID().replaceAll('-', '')}`;
+    const admin = new Bun.SQL(SERVER_URL ?? '', { max: 1 });
+    let observerClient: InstanceType<typeof Bun.SQL> | undefined;
+    let observer: ReservedSQL;
+    let previous: AppContext | undefined;
+    let serial = 0;
+    let userId = '';
+    let cookie = '';
+
+    beforeAll(async () => {
+      try {
+        previous = appContext();
+      } catch {
+        previous = undefined;
+      }
+      await admin.unsafe(`CREATE DATABASE ${name}`);
+      await bunSqlStart(databaseUrl(SERVER_URL ?? '', name), 1).migrate();
+      const connected = await bunSqlStart(databaseUrl(SERVER_URL ?? '', name), 4).connect();
+      const pooled = openAsyncPostgres(
+        (Array.isArray(connected) ? connected : [connected]).map((connection, index) =>
+          recordingServerErrors(loggingStatements(connection, index))
+        )
+      );
+      installAppContext(createPostgresAppContext(pooled.db));
+      const db = appContext().asyncDb;
+      await syncBuiltInRoles(db);
+      await db
+        .insert(serverSettings)
+        .values({ id: 1, signupMode: 'open', setupCompletedAt: new Date() })
+        .onConflictDoNothing();
+      observerClient = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: 1 });
+      observer = await observerClient.reserve();
+    }, TEST_TIMEOUT_MS);
+
+    afterAll(async () => {
+      if (previous) installAppContext(previous);
+      observer?.release();
+      await observerClient?.close();
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      await admin.close();
+    });
+
+    afterEach(async () => {
+      await activityChecksSettled();
+      await observer.unsafe('delete from users where id = $1', [userId]);
+    });
+
+    async function freshUser(): Promise<void> {
+      userId = `restore-currency-user-${++serial}`;
+      const db = appContext().asyncDb;
+      await db
+        .insert(users)
+        .values({ id: userId, email: `${userId}@vroom.test`, displayName: 'R' });
+      await assignServerRole(db, userId, 'member');
+      const session = await appContext().lucia.createSession(userId, {});
+      const sessionCookie = appContext().lucia.createSessionCookie(session.id);
+      cookie = `${sessionCookie.name}=${sessionCookie.value}`;
+    }
+
+    async function seededUsdAccount(backupCurrency: string, backupExpense: number) {
+      await freshUser();
+      await setCurrency(userId, 'USD');
+      const zip = await backupOf(userId, backupCurrency, backupExpense);
+      await seedMoney(userId);
+      return zip;
+    }
+
+    async function noRowAccount(backupExpense: number) {
+      await freshUser();
+      return backupOf(userId, 'KWD', backupExpense);
+    }
+
+    const send = (method: string, path: string, body?: unknown) =>
+      sendSweepCall(app, cookie, method, path, body === undefined ? {} : { body });
+    const changeToYen = () => send('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
+    const key = () => `account-money:${userId}`;
+    const isAccountLock = (entry: Entry) =>
+      entry.text === LOCK_SQL && entry.params.length === 1 && entry.params[0] === key();
+
+    function startWindow(): void {
+      log.length = 0;
+      serverErrors.length = 0;
+    }
+
+    function heldTransaction(): Entry {
+      const open = openTransactions();
+      expect(open, 'exactly one pooled connection holds an open transaction').toHaveLength(1);
+      return open[0] as Entry;
+    }
+
+    async function observerSeesLockHeld(): Promise<void> {
+      const [row] = (await observer.unsafe(
+        'select pg_try_advisory_lock(hashtextextended($1, 0)) as got',
+        [key()]
+      )) as { got: boolean }[];
+      if (row?.got) {
+        await observer.unsafe('select pg_advisory_unlock(hashtextextended($1, 0))', [key()]);
+      }
+      expect(row?.got, 'the holder still holds the account lock').toBe(false);
+    }
+
+    const unsettledOffHolder = (holder: Entry, matches: (entry: Entry) => boolean) => () =>
+      log.find((e) => e.connection !== holder.connection && matches(e) && e.settled === undefined);
+
+    type Hold = { reached: Promise<void>; resume: () => void; restore: () => void };
+
+    interface RaceSpec<A, B> {
+      hold: Hold;
+      first: () => Promise<A>;
+      between?: () => Promise<void>;
+      second: () => Promise<B>;
+      gate: (entry: Entry) => boolean;
+    }
+
+    interface RaceResult<A, B> {
+      first: PromiseSettledResult<A>;
+      second: PromiseSettledResult<B>;
+      gate: GateResult;
+      gateEntry: Entry | undefined;
+      holder: Entry;
+    }
+
+    async function race<A, B>(spec: RaceSpec<A, B>): Promise<RaceResult<A, B>> {
+      startWindow();
+      try {
+        const first = watched(spec.first());
+        expect(await reachedWithin(spec.hold.reached), 'the first transaction paused').toBe(true);
+        const holder = heldTransaction();
+        if (spec.between) {
+          expect(await reachedWithin(spec.between()), 'the write between settled').toBe(true);
+        }
+        const second = watched(spec.second());
+        const waiting = unsettledOffHolder(holder, spec.gate);
+        const gate = await until(() => waiting() !== undefined, second.isSettled);
+        const gateEntry = gate === 'gate' ? waiting() : undefined;
+        try {
+          if (gate === 'gate') await observerSeesLockHeld();
+        } finally {
+          spec.hold.resume();
+        }
+        const [a, b] = await Promise.allSettled([first.done, second.done]);
+        await activityChecksSettled();
+        return { first: a, second: b, gate, gateEntry, holder };
+      } finally {
+        spec.hold.restore();
+      }
+    }
+
+    async function statusOf(outcome: PromiseSettledResult<Response>): Promise<number> {
+      expect(outcome.status).toBe('fulfilled');
+      const res = (outcome as PromiseFulfilledResult<Response>).value;
+      const status = res.status;
+      expect(status, await res.text()).toBeLessThan(300);
+      return status;
+    }
+
+    function restored(outcome: PromiseSettledResult<{ success: boolean }>): boolean {
+      if (outcome.status === 'rejected') throw outcome.reason;
+      return outcome.value.success;
+    }
+
+    function refusal(outcome: PromiseSettledResult<unknown>): string {
+      expect(outcome.status, 'the restore was refused').toBe('rejected');
+      const reason = (outcome as PromiseRejectedResult).reason;
+      return reason instanceof Error ? reason.message : String(reason);
+    }
+
+    function expectLockEntries(result: RaceResult<unknown, unknown>, lockGate: boolean): Entry {
+      expect(result.gate, 'the gate opened on its own condition').toBe('gate');
+      const held = transactionOf(result.holder);
+      const end = held.at(-1) as Entry;
+      expect(isEnd(end), 'the holder ended its transaction').toBe(true);
+      const locks = log.filter((e) => e.text === LOCK_SQL);
+      expect(locks, 'one lock in the holder, one in the waiter').toHaveLength(2);
+      const mine = locks.filter((e) => held.includes(e));
+      const theirs = locks.filter((e) => !held.includes(e));
+      expect([mine.length, theirs.length]).toEqual([1, 1]);
+      const waiter = theirs[0] as Entry;
+      if (lockGate) expect(waiter).toBe(result.gateEntry as Entry);
+      for (const lock of locks) {
+        expect(lock.params).toEqual([key()]);
+        const tx = transactionOf(lock);
+        expect(isBegin(tx[0] as Entry), 'the lock sits in a transaction').toBe(true);
+        expect(tx[1], 'the lock is the first statement after BEGIN').toBe(lock);
+      }
+      expect(waiter.settled ?? 0, 'the waiter got the lock after the holder ended').toBeGreaterThan(
+        end.handed
+      );
+      return end;
+    }
+
+    const lockGate = isAccountLock;
+
+    test(
+      'T1: a currency change during a merge waits for it, then rescales the merged rows too',
+      async () => {
+        const zip = await seededUsdAccount('USD', 1234);
+        const result = await race({
+          hold: pauseFirstCallAfter(restoreService, 'insertBackupData'),
+          first: () => restoreService.restoreFromBackup(userId, zip, 'merge'),
+          second: changeToYen,
+          gate: lockGate,
+        });
+        expect(restored(result.first)).toBe(true);
+        expect(await statusOf(result.second)).toBe(200);
+        expectLockEntries(result, true);
+        expect(await moneyState(userId)).toEqual({
+          currency: ['JPY'],
+          carPrice: { [SEED_CAR]: 50, [BACKUP_CAR]: null },
+          expenses: { [SEED_EXPENSE]: 30, [BACKUP_EXPENSE]: 12 },
+          loan: { originalAmount: 4000, paymentAmount: 20 },
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T2: a merge during a currency change waits for it, then refuses with the existing message',
+      async () => {
+        const zip = await seededUsdAccount('USD', 1234);
+        const result = await race({
+          hold: pauseFirstCallAfter(currencyRescale, 'rescaleOwnedMoney'),
+          first: changeToYen,
+          second: () => restoreService.restoreFromBackup(userId, zip, 'merge'),
+          gate: lockGate,
+        });
+        expect(await statusOf(result.first)).toBe(200);
+        expect(refusal(result.second)).toBe(CURRENCY_CHANGED);
+        expectLockEntries(result, true);
+        expect(await moneyState(userId)).toEqual({
+          currency: ['JPY'],
+          carPrice: { [SEED_CAR]: 50 },
+          expenses: { [SEED_EXPENSE]: 30 },
+          loan: { originalAmount: 4000, paymentAmount: 20 },
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T3: a currency change during a replace rescales from the restored currency',
+      async () => {
+        const zip = await seededUsdAccount('KWD', 12000);
+        const result = await race({
+          hold: pauseFirstCallAfter(restoreService, 'insertBackupData'),
+          first: () => restoreService.restoreFromBackup(userId, zip, 'replace'),
+          second: changeToYen,
+          gate: lockGate,
+        });
+        expect(restored(result.first)).toBe(true);
+        expect(await statusOf(result.second)).toBe(200);
+        expectLockEntries(result, true);
+        expect(await moneyState(userId)).toEqual({
+          currency: ['JPY'],
+          carPrice: { [BACKUP_CAR]: null },
+          expenses: { [BACKUP_EXPENSE]: 12 },
+          loan: null,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T4: a replace during a currency change waits for it without a deadlock and refuses',
+      async () => {
+        const zip = await seededUsdAccount('USD', 1234);
+        const result = await race({
+          hold: pauseFirstCallBefore(currencyRescale, 'rescaleOwnedMoney'),
+          first: changeToYen,
+          second: () => restoreService.restoreFromBackup(userId, zip, 'replace'),
+          gate: lockGate,
+        });
+        expect(await statusOf(result.first)).toBe(200);
+        expect(refusal(result.second)).toBe(CURRENCY_CHANGED);
+        expect(serverErrors).not.toContain(DEADLOCK);
+        expectLockEntries(result, true);
+        expect(await moneyState(userId)).toEqual({
+          currency: ['JPY'],
+          carPrice: { [SEED_CAR]: 50 },
+          expenses: { [SEED_EXPENSE]: 30 },
+          loan: { originalAmount: 4000, paymentAmount: 20 },
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T5: a merge into an account with no settings row refuses when the currency change commits a default row first',
+      async () => {
+        const zip = await noRowAccount(12000);
+        const result = await race({
+          hold: pauseFirstCallBefore(restoreService, 'insertBackupData'),
+          first: () => restoreService.restoreFromBackup(userId, zip, 'merge'),
+          second: changeToYen,
+          gate: lockGate,
+        });
+        expect(refusal(result.first)).toBe(CURRENCY_CHANGED);
+        expect(await statusOf(result.second)).toBe(200);
+        expectLockEntries(result, true);
+        expect(await moneyState(userId)).toEqual({
+          currency: ['JPY'],
+          carPrice: {},
+          expenses: {},
+          loan: null,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T5b: a replace that meets a default row rolls back, and a car written after the wipe keeps its amount',
+      async () => {
+        const zip = await noRowAccount(12000);
+        let lateCar = '';
+        const result = await race({
+          hold: pauseFirstCallAfter(restoreService, 'deleteUserData'),
+          first: () => restoreService.restoreFromBackup(userId, zip, 'replace'),
+          between: async () => {
+            const posted = await send('POST', '/api/v1/vehicles', {
+              make: 'Late',
+              model: 'Car',
+              year: 2022,
+              purchasePrice: 50,
+            });
+            const body = (await posted.json()) as { data: { id: string } };
+            expect(posted.status, JSON.stringify(body)).toBe(201);
+            lateCar = body.data.id;
+            await activityChecksSettled();
+            const [stored] = (await observer.unsafe(
+              'select purchase_price from vehicles where id = $1',
+              [lateCar]
+            )) as { purchase_price: number }[];
+            expect(Number(stored?.purchase_price)).toBe(5000);
+          },
+          second: changeToYen,
+          gate: lockGate,
+        });
+        expect(refusal(result.first)).toBe(RECORDS_CONFLICT);
+        expect(await statusOf(result.second)).toBe(200);
+        expectLockEntries(result, true);
+        expect(await moneyState(userId)).toEqual({
+          currency: ['JPY'],
+          carPrice: { [lateCar]: 50 },
+          expenses: {},
+          loan: null,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T6: a currency change in an account with no settings row waits on the replace and rescales from the restored currency',
+      async () => {
+        const zip = await noRowAccount(12000);
+        const result = await race({
+          hold: pauseFirstCallAfter(restoreService, 'insertBackupData'),
+          first: () => restoreService.restoreFromBackup(userId, zip, 'replace'),
+          second: changeToYen,
+          gate: (entry) => PREFERENCES_INSERT.test(entry.text),
+        });
+        expect(restored(result.first)).toBe(true);
+        expect(await statusOf(result.second)).toBe(200);
+        const end = expectLockEntries(result, false);
+        const insert = result.gateEntry as Entry;
+        expect(insert.rows, 'the default-row insert found the restored row').toBe(0);
+        expect(insert.settled ?? 0, 'the insert waited for the replace').toBeGreaterThan(
+          end.handed
+        );
+        expect(await moneyState(userId)).toEqual({
+          currency: ['JPY'],
+          carPrice: { [BACKUP_CAR]: null },
+          expenses: { [BACKUP_EXPENSE]: 12 },
+          loan: null,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T7: a car write during a merge takes no account lock and answers while the merge is held',
+      async () => {
+        const zip = await seededUsdAccount('USD', 1234);
+        startWindow();
+        const locking = spyOn(rowLocks, 'lockAccountMoney');
+        const held = pauseFirstCallAfter(restoreService, 'insertBackupData');
+        try {
+          const merge = watched(restoreService.restoreFromBackup(userId, zip, 'merge'));
+          expect(await reachedWithin(held.reached), 'the merge paused').toBe(true);
+          const holder = heldTransaction();
+          const expense = watched(
+            send('POST', '/api/v1/expenses', {
+              vehicleId: SEED_CAR,
+              category: 'misc',
+              expenseAmount: 10,
+              date: '2024-03-01',
+            })
+          );
+          expect(await until(expense.isSettled, () => false), 'the response gate').toBe('gate');
+          const answered = await expense.done;
+          expect(answered.status, await answered.text()).toBe(201);
+          expect(merge.isSettled()).toBe(false);
+          expect(locking).toHaveBeenCalledTimes(1);
+          expect(transactionOf(holder).filter(isAccountLock)).toHaveLength(1);
+          expect(log.filter((e) => e.text === LOCK_SQL)).toHaveLength(1);
+          held.resume();
+          expect((await merge.done).success).toBe(true);
+        } finally {
+          held.restore();
+          locking.mockRestore();
+        }
+        await activityChecksSettled();
+        const state = await moneyState(userId);
+        expect(state.expenses[BACKUP_EXPENSE]).toBe(1234);
+        expect(Object.values(state.expenses).sort((a, b) => a - b)).toEqual([1000, 1234, 3000]);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T8: a merge into an account with no settings row that already holds a car refuses, and the car follows the currency change',
+      async () => {
+        const zip = await noRowAccount(12000);
+        await appContext().asyncDb.insert(vehicles).values({
+          id: SEED_CAR,
+          userId,
+          make: 'Own',
+          model: 'Car',
+          year: 2020,
+          purchasePrice: 5000,
+        });
+        const result = await race({
+          hold: pauseCallAfter(restoreService, 'accountCurrency', 2),
+          first: () => restoreService.restoreFromBackup(userId, zip, 'merge'),
+          second: changeToYen,
+          gate: lockGate,
+        });
+        expect(refusal(result.first)).toBe(CURRENCY_CHANGED);
+        expect(await statusOf(result.second)).toBe(200);
+        expectLockEntries(result, true);
+        expect(await moneyState(userId)).toEqual({
+          currency: ['JPY'],
+          carPrice: { [SEED_CAR]: 50 },
+          expenses: {},
+          loan: null,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+  }
+);
