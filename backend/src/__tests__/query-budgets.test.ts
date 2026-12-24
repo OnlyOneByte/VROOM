@@ -74,22 +74,33 @@ async function sharedCarGuest(ctx: TestApp, carId: string): Promise<string> {
   return createdId(ctx, `/api/v1/vehicles/${carId}/drivers`, { name: 'Budget guest' });
 }
 
+async function mileageReminder(
+  ctx: TestApp,
+  carId: string,
+  dueOdometer: number,
+  type: 'notification' | 'expense'
+): Promise<void> {
+  const id = `budget-oil-${carId}`;
+  await ctx.sql.run(
+    `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode,
+       interval_mileage, next_due_odometer, start_date, next_due_date, is_active,
+       expense_amount, expense_category)
+     VALUES (?, ?, 'Oil change', ?, 'automatic', 'mileage', 'mileage', 5000, ?, 0, NULL, TRUE, 8000, 'maintenance')`,
+    [id, ctx.user.id, type, dueOdometer]
+  );
+  await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
+    id,
+    carId,
+  ]);
+}
+
 async function readingPastReminderDue(ctx: TestApp, carId: string): Promise<PreparedCall> {
   const driverId = await sharedCarGuest(ctx, carId);
   const reading = await createdId(ctx, `/api/v1/odometer/${carId}`, {
     odometer: 2_000,
     recordedAt: '2024-06-15T12:00:00.000Z',
   });
-  await ctx.sql.run(
-    `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode,
-       interval_mileage, next_due_odometer, start_date, next_due_date, is_active)
-     VALUES ('budget-oil-by-mileage', ?, 'Oil change', 'notification', 'automatic', 'mileage', 'mileage', 5000, 2500, 0, NULL, TRUE)`,
-    [ctx.user.id]
-  );
-  await ctx.sql.run(
-    "INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES ('budget-oil-by-mileage', ?)",
-    [carId]
-  );
+  await mileageReminder(ctx, carId, 2_500, 'expense');
   return { path: `/api/v1/odometer/${reading}`, call: { body: { odometer: 2_600, driverId } } };
 }
 
@@ -119,23 +130,23 @@ async function tripWithReadingPhoto(ctx: TestApp, carId: string, label: string):
   return trip;
 }
 
-async function tripEndOntoExistingReading(ctx: TestApp, carId: string): Promise<PreparedCall> {
+async function tripEndPastReminderDue(ctx: TestApp, carId: string): Promise<PreparedCall> {
   const driverId = await sharedCarGuest(ctx, carId);
-  const trip = await tripWithReadingPhoto(ctx, carId, 'budget-replaced-dash');
-  await createdId(ctx, `/api/v1/odometer/${carId}`, { odometer: 2_850, recordedAt: TRIP_DAY });
-  return { path: `/api/v1/trips/${trip}`, call: { body: { endOdometer: 2_850, driverId } } };
+  const trip = await tripWithReadingPhoto(ctx, carId, 'budget-kept-dash');
+  await mileageReminder(ctx, carId, 2_850, 'expense');
+  return { path: `/api/v1/trips/${trip}`, call: { body: { endOdometer: 2_900, driverId } } };
 }
 
 async function tripDeleteWithReadingPhoto(ctx: TestApp, carId: string): Promise<PreparedCall> {
   const trip = await tripWithReadingPhoto(ctx, carId, 'budget-deleted-dash');
+  await mileageReminder(ctx, carId, 50_000, 'notification');
   return { path: `/api/v1/trips/${trip}?keepOdometer=false`, call: {} };
 }
 
 const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
   'PUT /api/v1/odometer/:id': (ctx, data) =>
     readingPastReminderDue(ctx, data.vehicleIds[4] as string),
-  'PUT /api/v1/trips/:id': (ctx, data) =>
-    tripEndOntoExistingReading(ctx, data.vehicleIds[2] as string),
+  'PUT /api/v1/trips/:id': (ctx, data) => tripEndPastReminderDue(ctx, data.vehicleIds[2] as string),
   'DELETE /api/v1/trips/:id': (ctx, data) =>
     tripDeleteWithReadingPhoto(ctx, data.vehicleIds[3] as string),
 };
