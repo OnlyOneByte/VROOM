@@ -127,24 +127,37 @@ form on that entry.
 `saveQueuedExpense()` (`expense-form/requeue-expense.ts`) validates the form and calls
 `replaceParkedExpense()`, which:
 
-- replaces the entry in place, keeping its `id` and `timestamp`, and clears the
-  needs-attention mark. It keeps the `clientId` too, so the server's `clientId` dedupe still
-  applies, unless the edit moves the entry to another vehicle or day or changes its photos;
-- returns `not-parked` if the entry stopped being parked during the edit (a sync-panel retry
-  or a sync started, or it was removed), so the edit never overwrites an entry that may
-  already be on its way to the server;
-- returns `photos-unreadable` if a move without new photos can't read the stored ones;
-- returns `failed` if localStorage or the photo store can't save it.
+- replaces the entry in place, keeping its `id` and `timestamp`, clears the needs-attention
+  mark and returns `saved`;
+- keeps its `clientId` when the edit leaves the vehicle and the day (the date's first ten
+  characters) as they were and leaves the photos as they are (`null`, or the same list of
+  files), so the server's `clientId` dedupe still applies: a send of the original that did
+  reach the server gets back the expense it stored, not a second one;
+- replaces its `clientId` with a new one (`crypto.randomUUID()`) when the entry has a
+  `clientId` and the edit moves it to another vehicle or day, or changes its photos, so the
+  server treats it as a new expense and does not dedupe it against an earlier send of the
+  original. An entry without a `clientId` stays without one, whatever the edit changes. The
+  photos are saved under the new `clientId` before the entry is written: the form's list when
+  it passes one, even an empty list, which leaves the entry with no photos; only when a move
+  passes `null` are the stored photos read and copied;
+- returns `photos-unreadable` if a move passes `null` and the stored photos can't be read from
+  the photo store, leaving the entry and its photos as they were;
+- returns `not-parked` if the entry is gone or no longer parked, including when that happens
+  during the edit (a sync-panel retry or a sync started, or it was removed), so the edit never
+  overwrites an entry that may already be on its way to the server;
+- returns `failed` if photos are added to an entry that has no `clientId`, if the photo store
+  can't save them, or if the queue write fails (to the IndexedDB record, or to localStorage
+  when IndexedDB isn't available).
 
 The photo store (`outbox-photos.ts`) keeps a queued entry's photos under its `clientId`, and an
-edit never overwrites them there. An edit that moves the entry or changes its photos (a
-different list of files, by name, size, type and modified time) writes the photos under a
-fresh `clientId` first, then the queue write points the entry at it. When the queue write is
-refused, the entry keeps its `clientId` and its original photos, and the fresh copy is
-deleted. When it is saved, the old photos are deleted once no queued row still names them.
-A same-day edit that keeps the photos, or passes none (`null`), keeps the `clientId` and the
-photos the entry has now. Either delete can fail, for example when the photo store or the outbox can't
-be used, and leave an orphaned copy behind.
+edit never overwrites them there. The photos change when the form's list differs from the
+stored one by count or by a file's name, size, type or modified time, or when the stored ones
+can't be read to compare. Because the new photos go under a fresh `clientId` and only the
+queue write points the entry at it, a refused write (`failed` or a late `not-parked`) leaves
+the entry with its `clientId` and its original photos, and the fresh copy is deleted. After
+`saved`, the old photos are deleted once no queued row still names them. Either delete can
+fail, for example when the photo store or the outbox can't be used, and leave an orphaned copy
+behind.
 
 Orphans are removed by `sweepUnqueuedPhotos()`, which runs each time an account's queue loads
 (`setOfflineQueueOwner()`, after `offlineQueueReady()`) and after each successful sync. In one
@@ -160,8 +173,8 @@ whose row is still on its way. A browser without Web Locks skips the sweep.
 
 So a refused edit always leaves the entry with its original photos, and delivery reads those.
 Its leftover copy, and a saved edit's old photos, are gone after the next start or successful
-sync where the photo store and the outbox both work, in a browser with Web Locks. Until then, they count toward the
-queued-photo limit. Older builds read the same layout (photos under the entry's `clientId`)
+sync where the photo store and the outbox both work, in a browser with Web Locks. Until
+then, they count toward the queued-photo limit. Older builds read the same layout (photos under the entry's `clientId`)
 and ignore leftover copies.
 
 After a successful requeue, the form starts a sync when online, or leaves the entry for the

@@ -64,8 +64,8 @@ attached. Only Chromium runs in CI. The five-project matrix at `workers: 1` cost
 times as much, for regressions that are rarely engine-specific, so the other engines and the
 mobile viewports are a local, pre-release check.
 
-The `Accessibility (axe)` job runs the core-pages axe suite against the real backend, and then
-the real-backend smoke suite in the same job; see
+The `Accessibility (axe)` job runs the core-pages axe suite against the real backend, and the
+real-backend smoke suite is written to run in the same job once its workflow step lands; see
 [The core-pages axe suite](#the-core-pages-axe-suite-e2e-a11y) and
 [The real-backend smoke suite](#the-real-backend-smoke-suite-e2e-a11ysmokespects).
 
@@ -300,27 +300,14 @@ Each write test reads its result back from the server through a separate request
   `POLICY_EXPIRED`, `dataEnvelope`, `pageEnvelope`, `errorEnvelope`) have the real responses'
   shape. Every key the mock sends exists in the backend's response, with the same JSON type
   unless one side is null. And both the mock and the backend carry every key the app's type
-  requires (`AuthMeResponse`, `Vehicle`, `BackendExpenseResponse`, `UserSettingsResponse`,
-  `ApiErrorEnvelope` and so on), listed in `contracts.ts`. `requiredKeys<T>()` fails the
-  type-check when a list leaves out a required key of `T`, so the lists can't fall behind the
-  types, and `contractOf<T>()` also fails it when a required object or list key of `T` has no
-  nested contract, or when that contract's `nullable` doesn't match whether `T` allows null
-  (`contracts.type-guard.ts` holds the cases). A null where a required nested object or list
-  belongs (`/auth/me`'s `user`, a policy's `terms`, the settings' `checkinSettings`, a list's
-  `data`, a page's `pagination`) counts as a break, on either side; the settings'
-  `storageConfig`, `backupConfig` and `providerDefaults` may be null, as the server can send them. A refused demo write must also
+  requires (`AuthMeResponse`, `Vehicle`, `BackendExpenseResponse`, `ApiErrorEnvelope` and so on),
+  listed in `contracts.ts`. `requiredKeys<T>()` fails the type-check when a list leaves out a
+  required key of `T`, so the lists can't fall behind the types. A refused demo write must also
   answer `DEMO_READ_ONLY` and leave the expense unchanged;
 - Leave the demo signs out.
 
-`smoke-writes.spec.ts` also compares, as its throwaway account, the mock's `SYNC_STATUS` with the
-real `GET /sync/status` and `createdVehicleReply` with the real `POST /vehicles` reply for a
-catalogue-backed car (`catalogModelId: 'honda-civic'`): every key
-the mock sends exists with the same JSON type, and every non-null key the backend sends is in the
-mock's answer too.
-
 `smoke-contracts.spec.ts` checks the parity helper itself (an `/auth/me` without its metadata,
-an error without its `code`, null for a required nested object or list) and the mock's write
-replies, and needs neither server.
+an error without its `code`) and the mock's write replies, and needs neither server.
 
 **Runtime target.** The whole smoke suite finishes inside 3 minutes at its 2 workers, and each test
 inside 60 seconds. Both are enforced in `smoke.config.ts`: `globalTimeout` is 180 000 ms, so a run
@@ -329,10 +316,11 @@ that grows past the budget fails instead of slowly eating the job's 20-minute li
 folder the `Accessibility (axe)` job already uploads as `accessibility`, and lists each test's
 duration.
 
-**In CI.** The `Accessibility (axe)` job starts the backend on `DATABASE_URL=$RUNNER_TEMP/a11y.db`,
-and after the axe scans its "Check the E2E mocks against the backend" step runs
-`npx playwright test -c e2e-a11y/smoke.config.ts` with `E2E_DISPOSABLE_DB=1` and the same
-`DATABASE_URL`, reusing the job's boot steps. It runs on every PR, even when the axe scans fail.
+**In CI.** The workflow step that runs it waits for the owner's approval, because CI workflows are
+guarded. It sets `DATABASE_URL=$RUNNER_TEMP/a11y.db` and `E2E_DISPOSABLE_DB=1` before the backend
+starts, and then runs `npx playwright test -c e2e-a11y/smoke.config.ts` after the axe scans in
+the `Accessibility (axe)` job, reusing its boot steps. Until it lands, the suite runs only
+locally.
 
 **Flakes.** The suite runs with `retries: 0`, like the axe scans, and the rules in
 `docs/conventions/Flaky-Tests.md` apply unchanged: fix it the same day or quarantine it. The
@@ -363,19 +351,14 @@ quarantined smoke test runs nowhere until it is fixed, as the table there says f
   comes back. The envelopes satisfy `ApiDataEnvelope`, `ApiPageEnvelope`, `ApiMessageEnvelope`
   and `ApiErrorEnvelope`, and `fulfillError` takes the backend's error `code`
   (`BACKEND_ERROR_CODES`) as well as the message, because `apiClient` classifies failures by it.
-  `/auth/me`, `/expenses/count`, `/settings` and `/sync/status` use the types the app reads them
-  as (`AuthMeResponse`, `ExpenseCountResponse`, `UserSettingsResponse`, `AccountSyncStatus`):
-  `SETTINGS` and `SYNC_STATUS` fill in every field the server always sends, with an unset date as
-  `null`. Where the app
+  `/auth/me`, `/expenses/count` and `/sync/status` use the types the app reads them as
+  (`AuthMeResponse`, `ExpenseCountResponse`, `AccountSyncStatus`). Where the app
   types an answer only on its service method, `Answer<typeof authApi.getProviders>` takes it from
   there. `mockApi`'s `vehicles` and
   `expenses` options take `Vehicle[]` and `BackendExpenseResponse[]`. So a fixture that drifts from
   the app's shape fails `npx tsc -p tsconfig.e2e.json` (the "Type check the E2E harness" step of
   Frontend checks), not a test 90 seconds later. Fill in every field the type requires with what
-  the backend really sends. `createdVehicleReply` also keeps the fields the server adds to its
-  reply (`vehicleKind`, `catalogModelId`, `unitPreferences`, `ownerCurrency`, `carShareEnabled`, and the
-  archive fields as null), defaulting them
-  the way the server does when the request leaves them out.
+  the backend really sends; the one `Omit` left is `SETTINGS`' `id`, which the backend never sends.
   `vehicleType` is the fuel (`gas`, `electric`, `hybrid`); the body style is `vehicleKind`.
   `support/mock-api.type-guard.ts` holds `@ts-expect-error` cases that fail the type-check if the
   options are loosened again. A new route in `mockApi` gets a `satisfies` too.

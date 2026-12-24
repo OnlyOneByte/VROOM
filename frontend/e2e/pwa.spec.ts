@@ -345,7 +345,7 @@ async function mockSetupPending(page: Page) {
 		route =>
 			fulfillData(route, {
 				user: E2E_USER,
-				session: { expiresAt: '2099-01-01T00:00:00.000Z' },
+				session: { id: 'e2e-session', expiresAt: '2099-01-01T00:00:00.000Z' },
 				setupPending: true
 			})
 	);

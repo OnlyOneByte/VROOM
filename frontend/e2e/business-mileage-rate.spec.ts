@@ -1,8 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
-import type { UserSettingsResponse } from '../src/lib/types/index.ts';
 import {
 	E2E_USER,
-	SETTINGS,
 	VEHICLE_CAMRY,
 	addSessionCookie,
 	fulfillData,
@@ -31,7 +29,17 @@ const TRIP = {
 async function mockRateFlow(page: Page, { demo = false } = {}) {
 	await mockApi(page);
 	let rate = 0;
-	const settings = (): UserSettingsResponse => ({ ...SETTINGS, businessMileageRate: rate });
+	const settings = () => ({
+		id: 'settings-1',
+		userId: E2E_USER.id,
+		unitPreferences: { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' },
+		currencyUnit: 'USD',
+		businessMileageRate: rate,
+		autoBackupEnabled: false,
+		backupFrequency: 'weekly',
+		createdAt: '2024-01-01T12:00:00.000Z',
+		updatedAt: '2024-01-01T12:00:00.000Z'
+	});
 	await page.route(
 		url => url.pathname === '/api/v1/settings',
 		async route => {
@@ -73,7 +81,7 @@ async function mockRateFlow(page: Page, { demo = false } = {}) {
 			route =>
 				fulfillData(route, {
 					user: { ...E2E_USER, demo: true },
-					session: { expiresAt: '2099-01-01T00:00:00.000Z' }
+					session: { id: 'e2e-session', expiresAt: '2099-01-01T00:00:00.000Z' }
 				})
 		);
 	}

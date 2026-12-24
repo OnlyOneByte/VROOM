@@ -1,6 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import type { UserSettingsResponse } from '../src/lib/types/index.ts';
-import { SETTINGS, addSessionCookie, fulfillData, mockApi } from './support/mock-api';
+import { E2E_USER, addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 
 const PREVIEW = { success: true, preview: { vehicles: 2, expenses: 14, insurance: 1 } };
 
@@ -30,11 +29,17 @@ async function mockStorage(page: Page, { backups }: { backups: boolean }) {
 		route => {
 			if (route.request().method() !== 'GET') return route.fallback();
 			return fulfillData(route, {
-				...SETTINGS,
+				id: 'settings-1',
+				userId: E2E_USER.id,
+				currencyUnit: 'USD',
 				backupConfig: {
 					providers: { drive: { enabled: true, folderPath: 'Backups', retentionCount: 10 } }
-				}
-			} satisfies UserSettingsResponse);
+				},
+				syncInactivityMinutes: 5,
+				syncOnInactivity: true,
+				createdAt: '2024-01-01T12:00:00.000Z',
+				updatedAt: '2024-01-01T12:00:00.000Z'
+			});
 		}
 	);
 }

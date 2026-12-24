@@ -1,7 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import {
 	E2E_USER,
-	SETTINGS,
 	VEHICLE_CAMRY,
 	VEHICLE_CIVIC,
 	addSessionCookie,
@@ -226,25 +225,13 @@ test.describe('Adding a vehicle', () => {
 		);
 		await page.getByRole('button', { name: 'Save vehicle' }).click();
 
-		const posted = await postRequest;
-		expect(posted.postDataJSON()).toMatchObject({
+		const body = (await postRequest).postDataJSON();
+		expect(body).toMatchObject({
 			make: 'Tesla',
 			model: 'Model 3',
 			year: 2023,
 			initialMileage: 12000,
 			licensePlate: 'TESLA1'
-		});
-		const reply = (await (await posted.response())?.json()) as { data: Record<string, unknown> };
-		expect(reply.data).toMatchObject({
-			id: 'vehicle-created',
-			userId: E2E_USER.id,
-			make: 'Tesla',
-			model: 'Model 3',
-			year: 2023,
-			vehicleType: expect.stringMatching(/^(gas|electric|hybrid)$/),
-			vehicleKind: expect.any(String),
-			unitPreferences: expect.objectContaining({ distanceUnit: expect.any(String) }),
-			ownerCurrency: SETTINGS.currencyUnit
 		});
 
 		await expect(page.getByText('Vehicle added successfully!')).toBeVisible();

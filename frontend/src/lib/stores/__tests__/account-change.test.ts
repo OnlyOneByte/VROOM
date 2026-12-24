@@ -42,6 +42,7 @@ const bob: User = { ...alice, id: 'bob', email: 'bob@example.com', displayName: 
 
 function settingsFor(userId: string, currencyUnit: string): UserSettings {
 	return {
+		id: `s-${userId}`,
 		userId,
 		unitPreferences: { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' },
 		currencyUnit,

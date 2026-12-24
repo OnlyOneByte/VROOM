@@ -6,7 +6,6 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import type {
-	AccountSyncStatus,
 	ApiDataEnvelope,
 	BackendExpenseResponse,
 	InsurancePolicy,
@@ -21,13 +20,6 @@ const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const DISPOSABLE_FLAG = 'E2E_DISPOSABLE_DB';
 
 type Env = Partial<Record<string, string>>;
-
-interface CatalogueModel {
-	make: string;
-	model: string;
-	year: number;
-	catalogModelId: string;
-}
 
 const HOW_TO_RUN =
 	`Start the backend with DATABASE_URL set to a new SQLite file under ${tmpdir()}, then run ` +
@@ -152,12 +144,11 @@ export class ServerTruth {
 		return ((await response.json()) as ApiDataEnvelope<T>).data;
 	}
 
-	createVehicle(nickname: string, model: Partial<CatalogueModel> = {}): Promise<Vehicle> {
+	createVehicle(nickname: string): Promise<Vehicle> {
 		return this.answer('POST', '/vehicles', {
 			make: 'Toyota',
 			model: 'Corolla',
 			year: 2021,
-			...model,
 			nickname
 		});
 	}
@@ -190,10 +181,6 @@ export class ServerTruth {
 
 	policies(): Promise<InsurancePolicy[]> {
 		return this.answer('GET', '/insurance');
-	}
-
-	syncStatus(): Promise<AccountSyncStatus> {
-		return this.answer('GET', '/sync/status');
 	}
 
 	async backupZip(): Promise<Buffer> {

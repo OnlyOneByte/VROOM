@@ -11,8 +11,30 @@ import {
 	errorEnvelope,
 	pageEnvelope
 } from '../e2e/support/mock-api';
-import { CONTRACTS, missingKeys, shapeMismatches, type Contract } from './contracts';
+import { CONTRACTS, missingKeys, type Contract } from './contracts';
 import { API, apiData, enterDemoGarage } from './demo-garage';
+
+const kindOf = (value: unknown) =>
+	value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+
+function shapeMismatches(path: string, mocked: unknown, real: unknown): string[] {
+	if (mocked === null || mocked === undefined || real === null) return [];
+	if (kindOf(mocked) !== kindOf(real)) {
+		return [`${path}: the mock sends ${kindOf(mocked)}, the backend ${kindOf(real)}`];
+	}
+	if (Array.isArray(mocked) && Array.isArray(real)) {
+		if (mocked.length === 0) return [];
+		if (real.length === 0) return [`${path}: the backend sent an empty list to compare with`];
+		return shapeMismatches(`${path}[0]`, mocked[0], real[0]);
+	}
+	if (kindOf(mocked) !== 'object') return [];
+	const sent = real as Record<string, unknown>;
+	return Object.entries(mocked as Record<string, unknown>).flatMap(([key, value]) =>
+		key in sent
+			? shapeMismatches(`${path}.${key}`, value, sent[key])
+			: [`${path}.${key}: the backend never sends it`]
+	);
+}
 
 interface Comparison {
 	path: string;

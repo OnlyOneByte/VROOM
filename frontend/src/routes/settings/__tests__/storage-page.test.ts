@@ -51,6 +51,7 @@ const StoragePage = (await import('../storage/+page.svelte')).default;
 
 function makeSettings(overrides: Partial<UserSettings> = {}): UserSettings {
 	return {
+		id: 's1',
 		userId: 'u1',
 		unitPreferences: { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' },
 		currencyUnit: 'EUR',
