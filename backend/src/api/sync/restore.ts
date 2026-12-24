@@ -15,6 +15,7 @@ import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
 import { refreshPlannerStats } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import type { AppColumn, AppHandle, AppTable } from '../../db/handle';
+import { heldAccountCurrency } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -422,12 +423,7 @@ class RestoreService {
     userId: string,
     db: AppHandle = this.db
   ): Promise<string | undefined> {
-    const row = await db
-      .select({ currency: userPreferences.currencyUnit })
-      .from(userPreferences)
-      .where(eq(userPreferences.userId, userId))
-      .then(firstRow);
-    return row?.currency;
+    return heldAccountCurrency(db, userId);
   }
 
   private async parseOrReject(file: Buffer, accountCurrency?: string): Promise<ParsedBackupData> {

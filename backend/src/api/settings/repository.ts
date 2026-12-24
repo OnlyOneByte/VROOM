@@ -8,7 +8,13 @@ import {
   rawAll,
 } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { lockAccountMoney, ownerCurrency, rowLock } from '../../db/row-locks';
+import {
+  lockAccountMoney,
+  lockPreferencesRow,
+  lockRows,
+  ownerCurrency,
+  rowLock,
+} from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import { syncState, userPreferences, userProviders, users } from '../../db/schema';
 import { ConflictError, DatabaseError } from '../../errors';
@@ -215,10 +221,9 @@ export class PreferencesRepository {
   ): Promise<Record<string, Record<string, unknown>>> {
     const ids = Object.keys(providers);
     if (ids.length === 0) return {};
-    const rows = await this.db
-      .select({ id: userProviders.id })
-      .from(userProviders)
-      .where(and(eq(userProviders.userId, userId), inArray(userProviders.id, ids)));
+    const named = and(eq(userProviders.userId, userId), inArray(userProviders.id, ids));
+    await lockRows(this.db, 'key share', [sql`select 1 from ${userProviders} where ${named}`]);
+    const rows = await this.db.select({ id: userProviders.id }).from(userProviders).where(named);
     const live = new Set(rows.map((row) => row.id));
     return Object.fromEntries(Object.entries(providers).filter(([id]) => live.has(id)));
   }
@@ -229,6 +234,8 @@ export class PreferencesRepository {
     defaultsIfMissing?: Record<string, unknown>
   ): Promise<UserPreferences | null> {
     return this.db.transaction(async () => {
+      if (Object.keys(providers).length === 0) return null;
+      await lockPreferencesRow(this.db, userId, 'no key update');
       const kept = await this.liveBackupProviders(userId, providers);
       if (Object.keys(kept).length === 0) return null;
       const addMissing = defaultsIfMissing && {

@@ -58,6 +58,8 @@ const FALLBACK_MS = 5_000;
 const LOCK_SQL = 'select pg_advisory_xact_lock(hashtextextended($1, 0))';
 const PREFERENCES_INSERT = /^insert into "user_preferences"/i;
 const PREFERENCES_UPDATE = /^update "user_preferences"/i;
+const CAR_WRITE = /^insert into "expenses"| for (key share|share|no key update|update)\b/i;
+const SETTINGS_ROW_LOCK = /^select 1 as found from "user_preferences".* for no key update$/i;
 const DEADLOCK = '40P01';
 
 interface Entry {
@@ -387,6 +389,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     }
 
     const lockGate = isAccountLock;
+    const isCarWrite = (entry: Entry) => CAR_WRITE.test(entry.text);
+    const isSettingsRowLock = (entry: Entry) => SETTINGS_ROW_LOCK.test(entry.text);
 
     test(
       'T1: a currency change during a merge waits for it, then rescales the merged rows too',
@@ -557,7 +561,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'T7: a car write during a merge takes no account lock and answers while the merge is held, and a currency change waits for the merge',
+      'T7: a car write during a merge takes no account lock and waits on the row locks of the merge, and a currency change waits for the merge on the account lock',
       async () => {
         const zip = await seededUsdAccount('USD', 1234);
         startWindow();
@@ -576,11 +580,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
               date: '2024-03-01',
             })
           );
-          expect(await until(expense.isSettled, () => false), 'the response gate').toBe('gate');
-          const answered = await expense.done;
-          const body = (await answered.json()) as { data: { id: string } };
-          expect(answered.status, JSON.stringify(body)).toBe(201);
-          lateExpense = body.data.id;
+          const carWrite = await openGate(holder, isCarWrite, expense.isSettled);
           expect(merge.isSettled()).toBe(false);
           expect(locking).toHaveBeenCalledTimes(1);
           expect(transactionOf(holder).filter(isAccountLock)).toHaveLength(1);
@@ -593,13 +593,25 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           } finally {
             held.resume();
           }
-          const [merged, changed] = await Promise.allSettled([merge.done, change.done]);
+          const [merged, changed, answered] = await Promise.allSettled([
+            merge.done,
+            change.done,
+            expense.done,
+          ]);
           await activityChecksSettled();
           expect(fulfilledValue(merged).success).toBe(true);
           expect(await statusOf(changed)).toBe(200);
+          const posted = fulfilledValue(answered);
+          const body = (await posted.json()) as { data: { id: string } };
+          expect(posted.status, JSON.stringify(body)).toBe(201);
+          lateExpense = body.data.id;
           const { end, theirs } = expectAccountLocks(holder, 2);
           expect(theirs[0]).toBe(waiterLock);
           expectLockStartedWhileHeld(waiterLock, holder, end);
+          expectLockStartedWhileHeld(carWrite, holder, end);
+          expect(carWrite.settled ?? 0, 'the car write waited for the merge').toBeGreaterThan(
+            end.handed
+          );
           expect(locking).toHaveBeenCalledTimes(2);
         } finally {
           held.restore();
@@ -713,7 +725,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     type PutHold = ReturnType<typeof pauseFirstCallBefore>;
 
-    async function providerDeleteCommitsWhilePutHeld(
+    async function providerDeleteWaitsForHeldPut(
       holdPut: () => PutHold,
       heldAt: string
     ): Promise<void> {
@@ -721,29 +733,33 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       await setCurrency(userId, 'USD');
       await seedStorageDestinations(userId);
       await seedMoney(userId);
-      const deleteHeld = pauseFirstCallBefore(repos().photoRefs, 'deleteByProvider');
       const putHeld = holdPut();
       let removal: ReturnType<typeof watched<Response>> | undefined;
       let change: ReturnType<typeof watched<Response>> | undefined;
+      let removalWait: Entry | undefined;
+      let putEnd: Entry | undefined;
       try {
-        removal = watched(send('DELETE', `/api/v1/providers/${PHOTO_PROVIDER}`));
-        expect(await reachedWithin(deleteHeld.reached), 'the delete cleaned storage').toBe(true);
         startWindow();
         change = watched(send('PUT', '/api/v1/settings', CURRENCY_AND_BACKUP_PUT));
         expect(await reachedWithin(putHeld.reached), `the PUT reached ${heldAt}`).toBe(true);
         const putTransaction = heldTransaction();
         expect(transactionOf(putTransaction).some(isAccountLock)).toBe(true);
-        deleteHeld.resume();
-        const removed = await removal.done;
-        expect(removed.status, await removed.clone().text()).toBe(204);
+        removal = watched(send('DELETE', `/api/v1/providers/${PHOTO_PROVIDER}`));
+        removalWait = await openGate(putTransaction, isSettingsRowLock, removal.isSettled);
         expect(change.isSettled(), 'the PUT still holds its transaction').toBe(false);
+        putHeld.resume();
+        const [changed, removed] = await Promise.allSettled([change.done, removal.done]);
+        await activityChecksSettled();
+        expect(await statusOf(changed)).toBe(200);
+        expect(await statusOf(removed)).toBe(204);
+        putEnd = transactionOf(putTransaction).at(-1);
       } finally {
-        deleteHeld.restore();
         putHeld.restore();
       }
-      const [changed] = await Promise.allSettled([change.done]);
-      await activityChecksSettled();
-      expect(await statusOf(changed)).toBe(200);
+      expect(putEnd?.text, 'the PUT committed').toBe('COMMIT');
+      expect((removalWait as Entry).settled ?? 0, 'the delete waited for the PUT').toBeGreaterThan(
+        (putEnd as Entry).handed
+      );
       const left = await appContext()
         .asyncDb.select({ id: userProviders.id })
         .from(userProviders)
@@ -759,9 +775,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     }
 
     test(
-      'T10: a currency PUT enabling backups drops the entry for a storage provider whose delete committed during its transaction',
+      'T10: a storage provider delete that starts while a currency PUT enabling backups is at its live check waits for the PUT, then drops the entry',
       () =>
-        providerDeleteCommitsWhilePutHeld(
+        providerDeleteWaitsForHeldPut(
           () => pauseFirstCallBefore(repos().preferences, 'liveBackupProviders'),
           'its live check'
         ),
@@ -769,9 +785,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'T10b: a storage provider deleted while the currency PUT rescales passed its ownership check, so the PUT commits JPY without its entry',
+      'T10b: a storage provider delete that starts while a currency PUT enabling backups rescales waits for the PUT, then drops the entry',
       () =>
-        providerDeleteCommitsWhilePutHeld(
+        providerDeleteWaitsForHeldPut(
           () => pauseFirstCallBefore(currencyRescale, 'rescaleOwnedMoney'),
           'its rescale'
         ),

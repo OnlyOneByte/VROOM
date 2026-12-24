@@ -1,7 +1,7 @@
 import { type AnyColumn, sql } from 'drizzle-orm';
 import { rawAll } from '../../db/dialect';
 import type { AppHandle, AppTable } from '../../db/handle';
-import { lockAccountMoney } from '../../db/row-locks';
+import { lockAccountMoney, lockAccountRowsForRestore } from '../../db/row-locks';
 import { expenses, insurancePolicies, reminders, vehicles } from '../../db/schema';
 import { ConflictError } from '../../errors';
 import type { ParsedBackupData } from '../../types';
@@ -66,6 +66,7 @@ export async function lockAndCheckCurrency(
   readCurrency: CurrencyReader
 ): Promise<string | undefined> {
   if (mode !== 'preview') await lockAccountMoney(tx, userId);
+  await lockAccountRowsForRestore(tx, userId);
   if (!sameScale(await readCurrency(), parsedWithCurrency)) throw currencyChanged();
   const noRowCurrency = noRowMergeCurrency(mode, parsedWithCurrency, data);
   if (noRowCurrency) await refuseOverHeldMoney(tx, userId);

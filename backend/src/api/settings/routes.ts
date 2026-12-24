@@ -33,6 +33,7 @@ import {
 import { communityStatsMode } from '../admin/server-features';
 import { LOCAL_OCR_PROVIDER_ID, localOcrEnabled } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
+import { saveStorageConfig } from '../providers/storage-config';
 import { RETENTION_CHOICES } from '../trips/retention';
 import {
   mergedJsonField,
@@ -279,12 +280,11 @@ type SettingsUpdate = z.infer<typeof updateSettingsSchema>;
 
 async function preferenceUpdatesFrom(
   existing: UserPreferences,
-  updates: SettingsUpdate,
+  updates: Omit<SettingsUpdate, 'storageConfig'>,
   userId: string
 ): Promise<Partial<NewUserPreferences>> {
   const {
     unitPreferences: partialUnitPrefs,
-    storageConfig,
     backupConfig,
     providerDefaults,
     communityStatsOptIn,
@@ -293,12 +293,6 @@ async function preferenceUpdatesFrom(
     ...restUpdates
   } = updates;
   const mergedUnitPreferences = mergeUnitPreferences(existing.unitPreferences, partialUnitPrefs);
-
-  let mergedStorageConfig: StorageConfig | undefined;
-  if (storageConfig) {
-    mergedStorageConfig = mergeStorageConfig(existing.storageConfig, storageConfig);
-    await validateStorageConfig(mergedStorageConfig, userId);
-  }
 
   if (backupConfig) {
     await assertProvidersOwned(Object.keys(backupConfig.providers), userId);
@@ -311,7 +305,6 @@ async function preferenceUpdatesFrom(
     ...restUpdates,
     ...rateInNewDistanceUnit(existing, mergedUnitPreferences, restUpdates.businessMileageRate),
     ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
-    ...(mergedStorageConfig && { storageConfig: mergedStorageConfig }),
     ...(checkinSettings && {
       checkinSettings: mergeCheckinSettings(existing.checkinSettings, checkinSettings),
     }),
@@ -325,15 +318,28 @@ async function checkedLockedRowUpdate(
   updates: SettingsUpdate,
   userId: string
 ): Promise<PatchBeforeWrite> {
-  const { providerDefaults, backupConfig } = updates;
-  const preferences = await preferenceUpdatesFrom(locked, updates, userId);
+  const { storageConfig, ...settings } = updates;
+  const { providerDefaults, backupConfig } = settings;
+  const preferences = await preferenceUpdatesFrom(locked, settings, userId);
+  const storage = storageConfig && (await lockedStorageMerge(locked, storageConfig, userId));
   return async () => ({
     ...preferences,
+    ...(storage && { storageConfig: storage }),
     ...(providerDefaults && {
       providerDefaults: mergedJsonField('providerDefaults', providerDefaults),
     }),
     ...(backupConfig && (await liveBackupPatch(userId, locked, backupConfig))),
   });
+}
+
+async function lockedStorageMerge(
+  locked: UserPreferences,
+  storageConfig: StorageConfigUpdate,
+  userId: string
+): Promise<StorageConfig> {
+  const merged = mergeStorageConfig(locked.storageConfig, storageConfig);
+  await validateStorageConfig(merged, userId);
+  return merged;
 }
 
 async function liveBackupPatch(
@@ -365,9 +371,17 @@ async function saveMergedFromRowBefore(
   userId: string,
   updates: SettingsUpdate
 ): Promise<UserPreferences> {
-  const { providerDefaults, backupConfig } = updates;
+  const { storageConfig, ...settings } = updates;
+  const { providerDefaults, backupConfig } = settings;
   const existingSettings = await repos().preferences.getOrCreate(userId);
-  const preferenceUpdates = await preferenceUpdatesFrom(existingSettings, updates, userId);
+  const preferenceUpdates = await preferenceUpdatesFrom(existingSettings, settings, userId);
+  if (storageConfig) {
+    await saveStorageConfig(
+      userId,
+      (current) => mergeStorageConfig(current, storageConfig),
+      (merged) => validateStorageConfig(merged, userId)
+    );
+  }
   const { currencyUnit } = preferenceUpdates;
   let updatedSettings = currencyUnit
     ? await updatePreferencesWithCurrency(appContext().asyncDb, userId, {

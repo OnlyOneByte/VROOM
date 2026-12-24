@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { repos } from '../../../app-context';
 import {
   createTestApp,
@@ -8,6 +8,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { PreferencesRepository } from '../../settings/repository';
 
 let ctx: TestApp;
 let vehicleId: string;
@@ -242,6 +243,41 @@ describe('PUT /expenses/split/:id with expectedUpdatedAt', () => {
     expect(stale.status).toBe(409);
     expect(await legAmounts(groupId)).toHaveLength(3);
   });
+
+  test('a split edit rereads the owner currency scale for the write', async () => {
+    expect((await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'BHD' })).status).toBe(200);
+    const { groupId, other } = await createSplit();
+    const reread = spyOn(PreferencesRepository.prototype, 'moneyScale');
+    try {
+      const res = await splitPut(groupId, {
+        splitConfig: { method: 'even', vehicleIds: [vehicleId, other] },
+        totalAmount: 12.345,
+      });
+      expect(res.status).toBe(200);
+      expect((await json<DataEnvelope<{ groupTotal: number }>>(res)).data.groupTotal).toBe(12.345);
+      expect(reread).toHaveBeenCalledWith(ctx.user.id);
+    } finally {
+      reread.mockRestore();
+    }
+    const legs = (await legAmounts(groupId)) as { expense_amount: number }[];
+    expect(legs.reduce((sum, leg) => sum + leg.expense_amount, 0)).toBe(12_345);
+  });
+
+  test('a currency that changed after the permission check is refused with nothing written', async () => {
+    const { groupId, other } = await createSplit();
+    const before = await legAmounts(groupId);
+    const locked = spyOn(PreferencesRepository.prototype, 'lockedMoneyScale').mockResolvedValue(1);
+    try {
+      const res = await splitPut(groupId, {
+        splitConfig: { method: 'even', vehicleIds: [vehicleId, other] },
+        totalAmount: 90,
+      });
+      expect(res.status).toBe(409);
+    } finally {
+      locked.mockRestore();
+    }
+    expect(await legAmounts(groupId)).toEqual(before);
+  });
 });
 
 describe('DELETE /expenses/:id with expectedUpdatedAt', () => {
@@ -333,6 +369,7 @@ describe('DELETE /expenses/:id with expectedUpdatedAt', () => {
 
     const refused = repos().expenses.delete(row.id, {
       ownerId: ctx.user.id,
+      vehicleId,
       expectedUpdatedAt: new Date(row.updatedAt),
     });
 

@@ -50,7 +50,7 @@ import {
   assertOdometerInOrderLocked,
   belowInitialMileage,
   clearlyInOrder,
-} from '../expenses/repository';
+} from '../expenses/odometer-order';
 import { nextUpdatedAt } from '../expenses/updated-at';
 import type { OdometerCheck } from '../expenses/validation';
 import type { WithStoredLocation } from '../location/point';
