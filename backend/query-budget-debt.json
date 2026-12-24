@@ -128,19 +128,7 @@
       "issue": "#3442",
       "postgres": 6
     },
-    "GET /api/v1/analytics/query/items": {
-      "issue": "#0",
-      "postgres": 4
-    },
-    "GET /api/v1/analytics/quick-stats": {
-      "issue": "#0",
-      "postgres": 9
-    },
-    "GET /api/v1/analytics/vehicle-tco": {
-      "issue": "#0",
-      "postgres": 4
-    },
-    "GET /api/v1/analytics/vehicle-expenses": {
+    "GET /api/v1/analytics/vehicle-health": {
       "issue": "#0",
       "postgres": 4
     }

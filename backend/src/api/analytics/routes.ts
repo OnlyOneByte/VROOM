@@ -8,7 +8,6 @@ import { preferencesAtCheck } from '../../middleware/auth';
 import {
   authorize,
   deferrable,
-  ownAccount,
   ownAccountWithCars,
   queryVehicleOrOwnAccount,
   type ResourceOf,
@@ -50,6 +49,7 @@ import {
   QUERY_METRICS,
 } from './query-repository';
 import type { AnalyticsPreload } from './repository';
+import { knownVehicleNames } from './vehicle-scope';
 
 const routes = new Hono();
 
@@ -336,8 +336,13 @@ routes.get(
   async (c) => {
     const user = c.get('user');
     const query = c.req.valid('query');
-    const { scope, coverage } = await queryScope(c, query.vehicleIds, query.includeArchived);
-    const data = await repos().analyticsQuery.items(user.id, query, scope);
+    const { scope, coverage, preload } = await queryScope(
+      c,
+      query.vehicleIds,
+      query.includeArchived
+    );
+    const names = preload.vehicles && knownVehicleNames(scope, preload.vehicles);
+    const data = await repos().analyticsQuery.items(user.id, query, scope, names);
     return c.json({
       success: true,
       data: {
@@ -421,7 +426,7 @@ routes.get(
 routes.get(
   '/quick-stats',
   zValidator('query', yearToDateQuerySchema),
-  authorize(ownAccount),
+  authorize(ownAccountWithCars),
   async (c) => {
     const user = c.get('user');
     const { startDate, endDate, ytdStart, timeZone } = c.req.valid('query');
@@ -429,11 +434,12 @@ routes.get(
       user.id,
       { start: startDate, end: endDate },
       ytdStart,
-      timeZone
+      timeZone,
+      ownerPreload(c, user.id)
     );
     return c.json({
       success: true,
-      data: quickStatsToApi(data, await repos().preferences.moneyScale(user.id)),
+      data: quickStatsToApi(data, await moneyScaleAtCheck(c, user.id)),
     });
   }
 );
@@ -588,11 +594,12 @@ routes.get(
       vehicleId,
       year,
       timeZone,
-      !seesFinancials(access)
+      !seesFinancials(access),
+      carAtCheck(c, vehicleId)?.vehicle
     );
     return c.json({
       success: true,
-      data: vehicleTcoToApi(data, await repos().preferences.moneyScale(access.ownerId)),
+      data: vehicleTcoToApi(data, await moneyScaleAtCheck(c, access.ownerId, vehicleId)),
     });
   }
 );
@@ -613,7 +620,7 @@ routes.get(
     );
     return c.json({
       success: true,
-      data: vehicleExpensesToApi(data, await repos().preferences.moneyScale(access.ownerId)),
+      data: vehicleExpensesToApi(data, await moneyScaleAtCheck(c, access.ownerId, vehicleId)),
     });
   }
 );

@@ -1,6 +1,6 @@
 import { eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { sqlFalse } from '../../db/dialect';
-import { expenses, type vehicles } from '../../db/schema';
+import { expenses, type Vehicle, type vehicles } from '../../db/schema';
 import {
   FINANCIAL_CATEGORIES,
   FINANCIAL_SOURCE_TYPES,
@@ -40,7 +40,19 @@ export function vehicleName(v: {
   return v.nickname || `${v.year} ${v.make} ${v.model}`;
 }
 
-function list(values: readonly string[]): SQL {
+export function knownVehicleNames(
+  scope: readonly ReadableVehicle[],
+  known: ReadonlyMap<string, Vehicle>
+): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const { vehicleId, ownerId } of scope) {
+    const car = known.get(vehicleId);
+    if (car?.userId === ownerId) names.set(vehicleId, vehicleName(car));
+  }
+  return names;
+}
+
+export function inList(values: readonly string[]): SQL {
   return sql.join(
     values.map((v) => sql`${v}`),
     sql`, `
@@ -50,7 +62,7 @@ function list(values: readonly string[]): SQL {
 function hiddenFinancials(alias: Alias): SQL {
   const source = sql.raw(`${alias}.source_type`);
   const category = sql.raw(`${alias}.category`);
-  return sql`(${source} IS NULL OR ${source} NOT IN (${list(FINANCIAL_SOURCE_TYPES)})) AND ${category} NOT IN (${list(FINANCIAL_CATEGORIES)})`;
+  return sql`(${source} IS NULL OR ${source} NOT IN (${inList(FINANCIAL_SOURCE_TYPES)})) AND ${category} NOT IN (${inList(FINANCIAL_CATEGORIES)})`;
 }
 
 export function readableRowsOf(
@@ -72,7 +84,7 @@ export function readableDriver(scope: readonly ReadableVehicle[]): SQL {
   const hidden = scope.filter((v) => !v.seesDrivers).map((v) => v.vehicleId);
   const driver = sql`COALESCE(e.paid_by_driver_id, '')`;
   return hidden.length
-    ? sql`(CASE WHEN e.vehicle_id IN (${list(hidden)}) THEN '' ELSE ${driver} END)`
+    ? sql`(CASE WHEN e.vehicle_id IN (${inList(hidden)}) THEN '' ELSE ${driver} END)`
     : driver;
 }
 
