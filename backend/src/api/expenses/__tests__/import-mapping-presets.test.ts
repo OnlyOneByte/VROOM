@@ -359,28 +359,21 @@ describe('the date order a preset file is read in', () => {
     expect(inferDateOrder(`${FUELLY_HEADER}\n25/01/2026,1,1,1,Gas`, 'When')).toBeNull();
   });
 
-  test("detection offers the file's own date order, or the preset's marked unresolved", () => {
+  test("detection offers the file's own date order, or the preset's when the file can't settle it", () => {
     const fuelly = format('fuelly');
     expect(fuelly.defaults?.(`${FUELLY_HEADER}\n25/03/2026,30000,9,36.00,Gas`)).toEqual({
       dateFormat: 'dmy',
       distanceUnit: DistanceUnit.MILES,
       volumeUnit: VolumeUnit.GALLONS_US,
-      unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit'],
     });
-    expect(fuelly.defaults?.(`${FUELLY_HEADER}\n03/04/2026,30000,9,36.00,Gas`)).toMatchObject({
-      dateFormat: 'mdy',
-      unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit'],
-    });
-    expect(fuelly.defaults?.(`${FUELLY_HEADER}\n03/25/2026,30000,9,36.00,Gas`)).toMatchObject({
-      dateFormat: 'mdy',
-      unresolved: ['distanceUnit', 'volumeUnit'],
-    });
+    expect(fuelly.defaults?.(`${FUELLY_HEADER}\n03/04/2026,30000,9,36.00,Gas`)?.dateFormat).toBe(
+      'mdy'
+    );
     const drivvo = 'Date,Odometer,Volume,Total price,Type of fuel\n03/04/2026,100,10,20,Gas';
     expect(format('drivvo').defaults?.(drivvo)).toEqual({
       dateFormat: 'dmy',
       distanceUnit: DistanceUnit.KILOMETERS,
       volumeUnit: VolumeUnit.LITERS,
-      unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit'],
     });
   });
 

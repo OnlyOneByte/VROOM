@@ -14,14 +14,6 @@ import {
   type NativeField,
   type TargetUnitsResolver,
 } from './import-mapping';
-import {
-  distanceUnitInLabel,
-  readDistanceLabel,
-  readVolumeLabel,
-  type UnitLabel,
-  type VolumeLabel,
-  volumeUnitInLabel,
-} from './import-unit-labels';
 
 export const IMPORT_DETECT_SAMPLE_LENGTH = 8192;
 
@@ -40,13 +32,10 @@ export interface NativeCsvResult {
   notices?: string[];
 }
 
-export type ImportChoiceField = 'dateFormat' | 'distanceUnit' | 'volumeUnit';
-
 export interface ImportChoices {
   dateFormat?: ImportDateFormat;
   distanceUnit?: DistanceUnit;
   volumeUnit?: VolumeUnit;
-  unresolved?: ImportChoiceField[];
 }
 
 export interface ImportFormat {
@@ -229,162 +218,25 @@ export function sampleHeaders(sample: string): string[] {
 
 const DATE_ORDERS: ImportDateFormat[] = ['mdy', 'dmy'];
 
-const BRACKETED_LABEL = /^(.*?)\s*[([]([^()[\]]*)[)\]]\s*$/;
-
-interface UnitColumn {
-  read: (label: string) => UnitLabel<unknown>;
-  other: (label: string) => UnitLabel<unknown>;
-}
-
-const UNIT_COLUMNS: Partial<Record<NativeField, UnitColumn>> = {
-  mileage: { read: readDistanceLabel, other: readVolumeLabel },
-  volume: { read: readVolumeLabel, other: readDistanceLabel },
-};
-
-const LOOSELY_MATCHED_FIELDS: readonly NativeField[] = ['date', 'mileage', 'volume'];
-
-interface HeaderMatch {
-  header: string;
-  rank: number;
-  label?: string;
-}
-
-interface FileColumns {
-  columns: Partial<Record<NativeField, string>>;
-  distance: DistanceUnit | null;
-  volume: VolumeLabel | null;
-}
-
-function unitLabel(unit: UnitColumn, label: string, bracketed: boolean): string | undefined {
-  if (unit.other(label).names) return undefined;
-  return bracketed || unit.read(label).wholeLabel ? label : undefined;
-}
-
-function bracketedLabel(unit: UnitColumn, column: string, header: string): string | undefined {
-  const labelled = BRACKETED_LABEL.exec(header);
-  if (!labelled || normalizeHeader(labelled[1] ?? '') !== normalizeHeader(column)) return undefined;
-  return unitLabel(unit, labelled[2] ?? '', true);
-}
-
-function unbracketedLabel(unit: UnitColumn, column: string, header: string): string | undefined {
-  for (let at = 1; at < header.length; at++) {
-    if (/[a-z0-9]/i.test(header[at] ?? '')) continue;
-    if (normalizeHeader(header.slice(0, at)) !== normalizeHeader(column)) continue;
-    const label = unitLabel(unit, header.slice(at), false);
-    if (label !== undefined) return label;
-  }
-  return undefined;
-}
-
-function headerMatch(field: NativeField, column: string, header: string): HeaderMatch | undefined {
-  if (header === column) return { header, rank: 0 };
-  if (!LOOSELY_MATCHED_FIELDS.includes(field)) return undefined;
-  if (normalizeHeader(header) === normalizeHeader(column)) return { header, rank: 1 };
-  const unit = UNIT_COLUMNS[field];
-  if (!unit) return undefined;
-  const label = bracketedLabel(unit, column, header) ?? unbracketedLabel(unit, column, header);
-  return label === undefined ? undefined : { header, rank: 2, label };
-}
-
-function fileHeaderFor(
-  field: NativeField,
-  column: string,
-  headers: string[]
-): HeaderMatch | undefined {
-  let best: HeaderMatch | undefined;
-  for (const header of headers) {
-    const match = headerMatch(field, column, header);
-    if (match && (!best || match.rank < best.rank)) best = match;
-  }
-  return best;
-}
-
-function readsUnitLabels(preset: MappingPreset): boolean {
-  return Boolean(preset.distanceUnit || preset.volumeUnit);
-}
-
-function resolveFileColumns(preset: MappingPreset, headers: string[]): FileColumns {
-  const file: FileColumns = { columns: { ...preset.columns }, distance: null, volume: null };
-  if (!readsUnitLabels(preset)) return file;
-  for (const [field, column] of Object.entries(preset.columns) as [NativeField, string][]) {
-    const found = fileHeaderFor(field, column, headers);
-    if (!found) continue;
-    file.columns[field] = found.header;
-    if (found.label === undefined) continue;
-    if (field === 'mileage') file.distance = distanceUnitInLabel(found.label);
-    if (field === 'volume') file.volume = volumeUnitInLabel(found.label);
-  }
-  return file;
-}
-
-function fileColumnsOf(preset: MappingPreset, text: string): FileColumns {
-  return resolveFileColumns(preset, sampleHeaders(text.slice(0, IMPORT_DETECT_SAMPLE_LENGTH)));
-}
-
-function unresolvedChoices(
-  preset: MappingPreset,
-  file: FileColumns,
-  dateOrder: ImportDateFormat | null
-): ImportChoiceField[] {
-  const unresolved: ImportChoiceField[] = [];
-  if (dateOrder !== preset.dateFormat) unresolved.push('dateFormat');
-  if (preset.distanceUnit && !file.distance) unresolved.push('distanceUnit');
-  if (preset.volumeUnit && !file.volume?.sure) unresolved.push('volumeUnit');
-  return unresolved;
-}
-
-function fileDateOrder(file: FileColumns, sample: string): ImportDateFormat | null {
-  return inferDateOrder(sample, file.columns.date ?? '');
-}
-
 function presetDefaults(preset: MappingPreset, sample: string): ImportChoices | undefined {
   if (preset.dateParts || !preset.columns.date) return undefined;
-  const file = fileColumnsOf(preset, sample);
-  const dateOrder = fileDateOrder(file, sample);
   return {
-    dateFormat: dateOrder ?? preset.dateFormat,
-    distanceUnit: file.distance ?? preset.distanceUnit,
-    volumeUnit: file.volume?.unit ?? preset.volumeUnit,
-    unresolved: unresolvedChoices(preset, file, dateOrder),
+    dateFormat: inferDateOrder(sample, preset.columns.date) ?? preset.dateFormat,
+    distanceUnit: preset.distanceUnit,
+    volumeUnit: preset.volumeUnit,
   };
 }
 
-export const DATE_ORDER_NOTICE =
-  'Rows imported from this file before may have been read with the other date order, so they may be imported again.';
-
-function leavesDateOrderOpen(preset: MappingPreset, file: FileColumns, text: string): boolean {
-  if (preset.dateParts || !preset.columns.date) return false;
-  const sample = text.slice(0, IMPORT_DETECT_SAMPLE_LENGTH);
-  return fileDateOrder(file, sample) !== preset.dateFormat;
-}
-
-function chosenMapping(
-  preset: MappingPreset,
-  mapping: ColumnMapping,
-  file: FileColumns
-): ColumnMapping {
+function chosenMapping(preset: MappingPreset, mapping: ColumnMapping): ColumnMapping {
   const base = presetToMapping(preset, mapping.targetVehicle);
   const datePicked = !preset.dateParts && DATE_ORDERS.includes(mapping.dateFormat);
   return {
     ...base,
-    columns: file.columns,
     dateFormat: datePicked ? mapping.dateFormat : base.dateFormat,
-    distanceUnit:
-      (preset.distanceUnit && mapping.distanceUnit) || file.distance || base.distanceUnit,
-    volumeUnit: (preset.volumeUnit && mapping.volumeUnit) || file.volume?.unit || base.volumeUnit,
+    distanceUnit: (preset.distanceUnit && mapping.distanceUnit) || base.distanceUnit,
+    volumeUnit: (preset.volumeUnit && mapping.volumeUnit) || base.volumeUnit,
     categoryMap: { ...preset.categoryMap, ...mapping.categoryMap },
   };
-}
-
-function presetNativeCsv(
-  preset: MappingPreset,
-  text: string,
-  { mapping, targetUnitsFor, timeZone }: ImportFormatOptions
-): NativeCsvResult {
-  const file = fileColumnsOf(preset, text);
-  const result = applyMapping(text, chosenMapping(preset, mapping, file), targetUnitsFor, timeZone);
-  if (!leavesDateOrderOpen(preset, file, text)) return result;
-  return { ...result, notices: [DATE_ORDER_NOTICE] };
 }
 
 function presetFormat(preset: MappingPreset): ImportFormat {
@@ -395,7 +247,8 @@ function presetFormat(preset: MappingPreset): ImportFormat {
     ...(preset.sourceVehicleColumn && { vehicleColumn: preset.sourceVehicleColumn }),
     detect: (sample) => detectSource(sampleHeaders(sample))?.id === preset.id,
     defaults: (sample) => presetDefaults(preset, sample),
-    toNativeCsv: (text, opts) => presetNativeCsv(preset, text, opts),
+    toNativeCsv: (text, { mapping, targetUnitsFor, timeZone }) =>
+      applyMapping(text, chosenMapping(preset, mapping), targetUnitsFor, timeZone),
   };
 }
 

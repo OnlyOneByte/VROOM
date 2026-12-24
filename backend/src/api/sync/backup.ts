@@ -65,12 +65,16 @@ import { joinStoragePath, storagePathSchema } from '../../utils/paths';
 import { unitPreferencesSchema } from '../../utils/unit-preferences-schema';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { inspectZip, readZipEntries, writeZip, type ZipInput, zipToBuffer } from '../../utils/zip';
-import { storageProviderDescriptor } from '../providers/domains/storage/registry';
+import {
+  getStorageProviderRegistry,
+  storageProviderDescriptor,
+} from '../providers/domains/storage/registry';
 import {
   credentialCodeOf,
   isMissingBucket,
   isMissingObject,
 } from '../providers/domains/storage/storage-provider';
+import { healthFailure } from '../providers/provider-status';
 import { type PhotoExportReport, photoEntries } from './backup-photos';
 import { hasZipBackup } from './backup-strategy';
 import { structuredInsurance } from './insurance-upgrade';
@@ -342,11 +346,10 @@ export function providerBackupDownloadLimit(): number {
   return CONFIG.backup.maxFileSize + (photos > 0 ? photos + PHOTO_ENTRY_ALLOWANCE : 0);
 }
 
-async function providerReadError(error: unknown, missing: string): Promise<unknown> {
+function providerReadError(error: unknown, missing: string): unknown {
   if (isMissingObject(error)) return new NotFoundError(missing);
   const failure = isMissingBucket(error) ? 'config' : credentialCodeOf(error);
   if (!failure) return error;
-  const { healthFailure } = await import('../providers/provider-status');
   return new AppError(healthFailure(failure).message, 502);
 }
 
@@ -378,11 +381,9 @@ class BackupService {
     const settings = config.providers[providerId];
     if (!settings) return 0;
 
-    const { storageProviderRegistry } = await import('../providers/domains/storage/registry');
-    const provider = await storageProviderRegistry.getProvider(providerId, userId);
+    const provider = await getStorageProviderRegistry().getProvider(providerId, userId);
 
     const db = appContext().asyncDb;
-    const { userProviders } = await import('../../db/schema');
     const providerRow = await db
       .select()
       .from(userProviders)
@@ -420,11 +421,9 @@ class BackupService {
   }
 
   async listBackups(userId: string, providerId: string): Promise<BackupFileInfo[]> {
-    const { storageProviderRegistry } = await import('../providers/domains/storage/registry');
-    const provider = await storageProviderRegistry.getProvider(providerId, userId);
+    const provider = await getStorageProviderRegistry().getProvider(providerId, userId);
 
     const db = appContext().asyncDb;
-    const { userProviders } = await import('../../db/schema');
     const providerRow = await db
       .select()
       .from(userProviders)
@@ -437,8 +436,8 @@ class BackupService {
     if (!settings) return [];
 
     const folderPath = resolveBackupFolderPath(providerRow, settings);
-    const files = await provider.list(folderPath).catch(async (error: unknown) => {
-      throw await providerReadError(error, 'Backup folder');
+    const files = await provider.list(folderPath).catch((error: unknown) => {
+      throw providerReadError(error, 'Backup folder');
     });
 
     const backups = files
@@ -500,15 +499,14 @@ class BackupService {
   }
 
   async downloadBackup(userId: string, providerId: string, fileRef: string): Promise<Buffer> {
-    const { storageProviderRegistry } = await import('../providers/domains/storage/registry');
-    const provider = await storageProviderRegistry.getProvider(providerId, userId);
+    const provider = await getStorageProviderRegistry().getProvider(providerId, userId);
     return provider
       .download(
         { providerType: provider.type, externalId: fileRef },
         { maxBytes: providerBackupDownloadLimit() }
       )
-      .catch(async (error: unknown) => {
-        throw await providerReadError(error, 'Backup file');
+      .catch((error: unknown) => {
+        throw providerReadError(error, 'Backup file');
       });
   }
 
