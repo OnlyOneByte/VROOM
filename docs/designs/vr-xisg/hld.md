@@ -307,8 +307,14 @@ One slice, **S1**, one PR. No migration.
   fixtures.
 - **Statement log.** Each pooled connection is also wrapped in a `loggingStatements` wrapper of the
   same shape as `recordingServerErrors`. It appends one entry per `query()` call: the connection,
-  the SQL text, a sequence number when the statement is handed to the connection, and another, with
-  the row count, when it settles. When the first request reaches its pause, exactly one pooled
+  the SQL text, a copy of the bound `params` array (the wrapper receives it with the text, as
+  `PgConnection.query(text, params, rowMode)`, `async-postgres.ts:22-24`), a sequence number when
+  the statement is handed to the connection, and another, with the row count, when it settles. The
+  params are needed because `writerLock` binds the key (`sql.ts:196`): every key produces the same
+  text, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, and the query trace records the
+  text only (`async-postgres.ts:253-254`, `query-trace.ts:96-113`). A **lock entry for the
+  account** is an entry with that text whose params are exactly `['account-money:<userId>']`, with
+  the test user's id. When the first request reaches its pause, exactly one pooled
   connection has an open `BEGIN` without a `COMMIT` or `ROLLBACK`; that is the **holder's
   connection**. Every statement on another pooled connection is the second request's.
 - **Held, uncommitted first transaction.** The first request is paused inside its open transaction
@@ -322,27 +328,43 @@ One slice, **S1**, one PR. No migration.
   - `currencyRescale.rescaleOwnedMoney` (before or after: lock and preferences `FOR UPDATE` held).
 - **Release gates, no `pg_stat` polling and no sleeps.** Each test names its gate. The holder is
   released only once the gate opens.
-  - **Lock gate** (T1 to T5b, T8): the log shows a `pg_advisory_xact_lock` statement handed to a
+  - **Lock gate** (T1 to T5b, T8): the log shows a lock entry for the account handed to a
     connection other than the holder's and not yet settled. The observer then runs
     `select pg_try_advisory_lock(hashtextextended('account-money:<userId>', 0))` and must get
     `false`, which proves the holder still holds the lock (on `true` it unlocks and the test fails).
-    Then the holder is released. After both requests settle, the test asserts that the lock gate
-    opened and that the waiter's lock statement settled after the holder's `COMMIT` or `ROLLBACK`
-    was handed to the holder's connection. A working lock can't answer earlier. A missing lock never
-    opens the gate. One that doesn't contend (a wrong key) normally answers during the observer's
-    round trip, before the release, and fails that assertion; the trace test pins the key, and the
-    outcome assertions catch the rest.
+    Then the holder is released. After both requests settle, the test asserts, from the log:
+    - the lock gate opened on its own condition, not on the fallback;
+    - the log has exactly two `pg_advisory_xact_lock` entries, with any params: one in the
+      holder's transaction and one in the waiter's (the transaction, on the gate entry's
+      connection, that contains the gate entry);
+    - each of the two is a lock entry for the account (its params are exactly
+      `['account-money:<userId>']`) and is the first statement after its transaction's `BEGIN`;
+    - the waiter's lock entry settled after the holder's `COMMIT` or `ROLLBACK` was handed to the
+      holder's connection. A working lock can't answer earlier.
+
+    So the key is checked on both sides by its bound value, not inferred from contention. A
+    missing lock never opens the gate. A wrong key fails a key assertion on whichever side has it:
+    on the waiter its entry doesn't match the gate's condition, so only the fallback releases the
+    holder and the first assertion fails too; on the holder, the observer's `false` shows only that
+    some session holds the account key, not that it is the holder's transaction, so the holder's
+    key is asserted directly. The outcome
+    assertions are a further check, not the one that pins the key.
   - **Insert gate** (T6): the log shows the PUT's `insert into "user_preferences"` (the no-row
     branch of `getOrCreate`) handed to a connection other than the holder's and not yet settled,
     while the holder is open. Then the observer check, then the release. The test asserts that the
     insert settled after the holder's `COMMIT` was handed over, with no row, so `getOrCreate` took
-    its re-read branch and returned the restored row. A gate on entering `getOrCreate` would be too
+    its re-read branch and returned the restored row, and the lock-entry assertions of the lock
+    gate hold for the replace's transaction and the PUT's (whose lock comes after that insert, in
+    its own transaction). A gate on entering `getOrCreate` would be too
     early: the holder could commit before its `SELECT`, which would then just read the restored row.
   - **Response gate** (T7): the `POST /expenses` response, 201, while the merge is still paused.
-    The test then asserts that `rowLocks.lockAccountMoney` was called once (the holder) and that the
-    log has no `pg_advisory_xact_lock` on any other connection, and only then releases the merge.
-  - **Fallback:** on dev the lock gate never opens. The gate also opens when the second request
-    settles, or after 5 s, so dev's runs fail on their assertions instead of hanging (dev's row-lock
+    The test then asserts that `rowLocks.lockAccountMoney` was called once (the holder), that the
+    holder's connection has one lock entry for the account, and that the log has no
+    `pg_advisory_xact_lock` entry, with any params, on any other connection, and only then releases
+    the merge.
+  - **Fallback:** on dev the lock gate never opens. The holder is also released when the second
+    request settles, or after 5 s, recorded as a fallback release, so dev's runs fail on their
+    assertions instead of hanging (dev's row-lock
     waits in T3 and T4 never settle by themselves). S1 writes the tests first and runs them with the
     helper defined but not called, to watch them fail as the last column says.
 - **Asserts every amount at the final scale.** Every fixture has fixed ids, and a merged backup
@@ -403,9 +425,11 @@ holder, then lets the waiter try to enter:
   account with a row, a replace, a backup without preferences, a backup at the default scale);
   part A refuses for each of the four roots; a no-row merge into an empty account commits the
   backup's own row.
-- **Trace test** (SQL text from `traceRequest`): on Postgres the lock, with the key
-  `account-money:<userId>`, is the first statement after `BEGIN` in merge, replace and the currency
-  change, and absent in preview. On SQLite it never appears.
+- **Trace test** (SQL text from `traceRequest`, statement order only): on Postgres the
+  `pg_advisory_xact_lock` statement is the first statement after `BEGIN` in merge, replace and the
+  currency change, and absent in preview. On SQLite it never appears. The trace has no params, so
+  it doesn't check the key; the key is asserted from the statement log's params in the
+  held-transaction tests, on both the holder and the waiter (lock gate and response gate above).
 - The existing currency, settings, restore, `currency-rescale-parity` and `currency-write-race`
   suites pass unchanged.
 
