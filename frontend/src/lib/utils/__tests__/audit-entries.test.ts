@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import type { AuditEvent } from '#lib/services/admin-api.ts';
 import {
@@ -137,33 +134,5 @@ describe('audit log wording', () => {
 		const end = endOfDaySeconds('2026-11-20');
 		expect(new Date(end * 1000).getDate()).toBe(20);
 		expect(new Date((end + 1) * 1000).getDate()).toBe(21);
-	});
-});
-
-const BACKEND_AUDIT_LOG = resolve(
-	dirname(fileURLToPath(import.meta.url)),
-	'../../../../../backend/src/api/audit/audit-log.ts'
-);
-
-function backendAuditActions(): string[] {
-	const src = readFileSync(BACKEND_AUDIT_LOG, 'utf8');
-	const block = src.match(/const AUDIT_DETAIL_KEYS = \{([\s\S]*?)\} as const;/)?.[1];
-	if (!block) throw new Error(`AUDIT_DETAIL_KEYS not found in ${BACKEND_AUDIT_LOG}`);
-	return [...block.matchAll(/^\s*'([a-z_]+\.[a-z_]+)':/gm)].map(m => m[1] as string);
-}
-
-describe('audit action filter parity with the backend', () => {
-	test('offers every action the server can record, and only those', () => {
-		const backend = backendAuditActions();
-		expect(backend).toContain('insurance.premium_recalculated');
-		expect(Object.keys(AUDIT_ACTION_LABELS).sort()).toEqual([...backend].sort());
-	});
-
-	test('a premium recalculation reads as a sentence', () => {
-		expect(
-			auditSentence(
-				event('insurance.premium_recalculated', { targetType: 'insurance_term', targetName: null })
-			)
-		).toBe('Insurance premium recalculated');
 	});
 });

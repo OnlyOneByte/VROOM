@@ -1021,3 +1021,52 @@ async function splitFieldLoaded() {
 	await settle();
 	await screen.findByRole('heading', { name: 'Premium per vehicle' });
 }
+
+describe('InsuranceTermForm edit with a calculated premium', () => {
+	const SHARES = [
+		{ vehicleId: 'v1', amount: 350 },
+		{ vehicleId: 'v2', amount: 350 }
+	];
+
+	beforeEach(() => {
+		getPolicy.mockResolvedValue(
+			makePolicy({
+				terms: [
+					makeTerm({
+						id: 't1',
+						startDate: dateOnlyToISO('2025-10-01'),
+						endDate: dateOnlyToISO('2026-04-01'),
+						totalCost: null,
+						monthlyCost: 100,
+						premiumSplit: { method: 'even', vehicleIds: ['v1', 'v2'] },
+						premiumShares: SHARES
+					})
+				],
+				termVehicleCoverage: [
+					{ termId: 't1', vehicleId: 'v1' },
+					{ termId: 't1', vehicleId: 'v2' }
+				]
+			})
+		);
+	});
+
+	test('pre-fills the total cost and saves it through the term edit', async () => {
+		await mount({ termId: 't1', prefillPremium: '600' });
+		expect(field('total-cost')).toHaveValue(600);
+		expect(field('monthly-cost')).toHaveValue(100);
+		expect(updateTerm).not.toHaveBeenCalled();
+		await clickSave(/Update term/);
+		expect(updateTerm).toHaveBeenCalledWith('p1', 't1', {
+			totalCost: 600,
+			splitConfig: { method: 'even', vehicleIds: ['v1', 'v2'] }
+		});
+	});
+
+	test('without one, or with one that is not a positive amount, the total cost stays as saved', async () => {
+		for (const prefillPremium of [undefined, '', 'abc', '0', '-5']) {
+			await mount({ termId: 't1', prefillPremium });
+			expect(field('total-cost')).toHaveValue(null);
+			cleanup();
+		}
+	});
+});

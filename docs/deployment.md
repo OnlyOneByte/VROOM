@@ -817,6 +817,11 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   showed healthy and `depends_on: condition: service_healthy` never waited for it. It now runs
   `bun -e`, so `depends_on: service_healthy` waits for real. If you copied the `healthcheck:`
   block into your own compose file, change `"run", "-e"` to `"-e"` there too.
+- **Insurance terms can show a premium check.** Premiums for terms priced by the month and
+  saved from UTC+13 or UTC+14 before this release could be one month too high. When the
+  owner opens such a term in one of those zones and the premium is higher than VROOM now
+  calculates, the term card shows both amounts and a button that opens the term's edit form
+  with the calculated premium filled in. Nothing changes until the owner saves the term.
 
 ### Rotating the encryption key
 
@@ -913,8 +918,7 @@ Admin actions are recorded in an audit log. Anyone whose role holds `server.audi
 - server roles created, deleted or given different permissions;
 - server roles and server permission overrides assigned, set and removed;
 - the first admin being chosen;
-- an admin recovered from the host (shown as "recovery");
-- an insurance premium recalculated by its owner after a time zone fix (which term and policy, not the amounts).
+- an admin recovered from the host (shown as "recovery").
 
 Each row has the time, who acted (or "system"), what they did and to whom. It never holds email addresses, network addresses or tokens.
 

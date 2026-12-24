@@ -19,7 +19,6 @@ import {
   requireVehicleOwner,
   vehicleAccess,
 } from '../../utils/vehicle-access';
-import { recordAudit } from '../audit/audit-log';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import {
@@ -48,7 +47,6 @@ import {
   deleteTermFast,
   heldRefsProblem,
   mergedRefs,
-  recalculatePremiumFast,
   updateClaimFast,
   updatePolicyFast,
   updateTermFast,
@@ -64,15 +62,7 @@ import {
 } from './hooks';
 import { ownerPolicyToApi, sharedPolicyToApi } from './payload';
 import { readPolicies } from './policy-reads';
-import {
-  type ConfirmedRecalculation,
-  confirmedRepair,
-  confirmRecalculationRequest,
-  policyRecalculations,
-  recalculationAudit,
-  recalculationQuery,
-  staleRecalculation,
-} from './premium-recalculation';
+import { premiumCheck, premiumCheckQuery, premiumCheckToApi } from './premium-recalculation';
 import { confirmFromBefore, syncStructuredInsurance } from './structured-sync';
 import { newTermSplit, type TermEditUpdates, termEditPricing } from './term-pricing';
 import type { TermSplit } from './term-split';
@@ -464,70 +454,23 @@ routes.put(
   }
 );
 
-async function recalculatePremium(
-  c: Context,
-  target: { policyId: string; termId: string },
-  confirmed: ConfirmedRecalculation
-) {
-  const user = c.get('user');
-  const { policyId, termId } = target;
-  await validateInsuranceOwnership(policyId, user.id);
-  const scale = await pricingScale(c);
-  const lockedCars = await carsOnTerm(c, policyId, termId);
-  return insuranceWrite(user.id, scale, async () => {
-    await lockPolicyForWrite(user.id, policyId, lockedCars, [termId]);
-    const policy = (await readPolicies({ policyId })).policies[0];
-    if (!policy || policy.userId !== user.id) throw new NotFoundError('Insurance policy');
-    const repair = confirmedRepair(policy, termId, confirmed, scale);
-    if (repair.shares.some((share) => !lockedCars.includes(share.vehicleId))) {
-      throw staleRecalculation();
-    }
-    const term = policy.terms.find((t) => t.id === termId);
-    await repos().insurancePolicies.repriceTermPremium(
-      { policy: policy.updatedAt, term: term?.updatedAt ?? null },
-      { policyId, ownerId: user.id },
-      repair,
-      staleRecalculation
-    );
-    await recordAudit(appContext().asyncDb, recalculationAudit(user.id, policyId, termId));
-    return ownPolicyResponse(policyId, scale);
-  });
-}
-
 routes.get(
-  '/:id/premium-recalculations',
-  zValidator('param', idParamSchema),
-  zValidator('query', recalculationQuery),
+  '/:id/terms/:termId/premium-check',
+  zValidator('param', termParamsSchema),
+  zValidator('query', premiumCheckQuery),
   authorize(fromPolicyOwnerReading),
   async (c) => {
-    const { id } = c.req.valid('param');
+    const { id, termId } = c.req.valid('param');
     const { timeZone } = c.req.valid('query');
+    const ownerId = c.get('user').id;
     const { policy, scale } = await loadedPolicyAtCheck(c, id);
-    if (policy.userId !== c.get('user').id) throw new NotFoundError('Insurance policy');
-    return c.json({ success: true, data: policyRecalculations(policy, scale, timeZone) });
-  }
-);
-
-routes.post(
-  '/:id/terms/:termId/premium-recalculation',
-  zValidator('param', termParamsSchema),
-  zValidator('json', confirmRecalculationRequest),
-  authorize(fromPolicySnapshotOwner),
-  async (c) => {
-    const target = c.req.valid('param');
-    const confirmed = c.req.valid('json');
-    const fast = await recalculatePremiumFast(
-      c,
-      { policyId: target.id, termId: target.termId },
-      confirmed
-    );
-    if (fast) return fast;
-    const policy = await recalculatePremium(
-      c,
-      { policyId: target.id, termId: target.termId },
-      confirmed
-    );
-    return c.json({ success: true, data: policy, message: 'Premium recalculated' });
+    if (policy.userId !== ownerId) throw new NotFoundError('Insurance policy');
+    const term = policy.terms.find((t) => t.id === termId);
+    if (!term) throw new NotFoundError('Term');
+    const check = premiumCheck(term, timeZone);
+    const offer =
+      check.offer && (await repos().insurancePolicies.coversOnlyActiveCarsOf(termId, ownerId));
+    return c.json({ success: true, data: premiumCheckToApi({ ...check, offer }, scale) });
   }
 );
 

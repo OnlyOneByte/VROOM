@@ -1,12 +1,21 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { InsuranceTerm } from '#lib/types/index.ts';
+import type { InsuranceTerm, TermPremiumCheck } from '#lib/types/index.ts';
 import { chooseTermAction, makeTerm as term, settle } from './insurance-fixtures.ts';
+
+const checkTermPremium =
+	vi.fn<(policyId: string, term: InsuranceTerm) => Promise<TermPremiumCheck | null>>();
+vi.mock('#lib/services/insurance-api.ts', () => ({
+	insuranceApi: {
+		checkTermPremium: (policyId: string, t: InsuranceTerm) => checkTermPremium(policyId, t)
+	}
+}));
 
 const PolicyTermCard = (await import('../PolicyTermCard.svelte')).default;
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	checkTermPremium.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -153,86 +162,51 @@ describe('PolicyTermCard actions', () => {
 	});
 });
 
-const RECALCULATION = {
-	storedPremium: 700,
-	recalculatedPremium: 600,
-	shares: [
-		{ name: 'Daily', storedPremium: 350, recalculatedPremium: 300 },
-		{ name: '2019 Honda Civic', storedPremium: 350, recalculatedPremium: 300 }
-	]
-};
+const MONTHLY = term({ id: 't-monthly', monthlyCost: 100, totalCost: null });
+const NOTICE =
+	"This premium is higher than VROOM calculates from the term's dates and rate (stored $700.00, calculated $600.00). Premiums saved from UTC+13 or UTC+14 before the first VROOM release after 0.2.0 could be one month too high. Review and save the term to correct it.";
 
-describe('PolicyTermCard premium recalculation', () => {
-	test('a term without a recalculation offers no Recalculate premium action', () => {
-		const onRecalculate = vi.fn<() => Promise<void>>(() => Promise.resolve());
+describe('PolicyTermCard premium check', () => {
+	test('an offered term shows the stored and calculated premium and reviews with the calculated one', async () => {
+		checkTermPremium.mockResolvedValue({ stored: 700, recalculated: 600, offer: true });
+		const onReviewPremium = vi.fn<(t: InsuranceTerm, recalculated: number) => void>();
 		render(PolicyTermCard, {
-			props: { term: term({ monthlyCost: 100 }), isCurrent: true, onRecalculate }
+			props: { term: MONTHLY, isCurrent: true, policyId: 'p1', onReviewPremium }
 		});
-		expect(screen.queryByRole('button', { name: 'Recalculate premium' })).toBeNull();
-		expect(screen.queryByTestId('premium-recalculation')).toBeNull();
+		await settle();
+		expect(checkTermPremium).toHaveBeenCalledWith('p1', MONTHLY);
+		const notice = screen.getByTestId('premium-check');
+		expect(notice.textContent?.replace(/\s+/g, ' ')).toContain(NOTICE);
+		expect(within(notice).queryByText(/saved before|was wrong|is wrong/i)).toBeNull();
+		await fireEvent.click(within(notice).getByRole('button', { name: 'Review term' }));
+		expect(onReviewPremium).toHaveBeenCalledWith(MONTHLY, 600);
 	});
 
-	test('shows the stored next to the recalculated premium and saves only after confirming', async () => {
-		const onRecalculate = vi.fn<() => Promise<void>>(() => Promise.resolve());
+	test('a term the check does not offer shows no notice', async () => {
+		checkTermPremium.mockResolvedValue({ stored: 600, recalculated: 600, offer: false });
 		render(PolicyTermCard, {
-			props: {
-				term: term({ monthlyCost: 100 }),
-				isCurrent: true,
-				recalculation: RECALCULATION,
-				onRecalculate
-			}
+			props: { term: MONTHLY, isCurrent: true, policyId: 'p1', onReviewPremium: vi.fn() }
 		});
-		const notice = screen.getByTestId('premium-recalculation');
-		expect(within(notice).getByText(/\$700\.00/)).toBeInTheDocument();
-		expect(within(notice).getByText(/\$600\.00/)).toBeInTheDocument();
-		await fireEvent.click(within(notice).getByRole('button', { name: 'Recalculate premium' }));
 		await settle();
-		expect(onRecalculate).not.toHaveBeenCalled();
-		const dialog = screen.getByRole('alertdialog');
-		expect(within(dialog).getByText('Recalculate premium?')).toBeInTheDocument();
-		const premium = within(dialog).getByRole('row', { name: /^Premium/ });
-		expect(within(premium).getByText('$700.00')).toBeInTheDocument();
-		expect(within(premium).getByText('$600.00')).toBeInTheDocument();
-		const civic = within(dialog).getByRole('row', { name: /2019 Honda Civic/ });
-		expect(within(civic).getByText('$350.00')).toBeInTheDocument();
-		expect(within(civic).getByText('$300.00')).toBeInTheDocument();
-		await fireEvent.click(
-			within(dialog).getByRole('button', { name: 'Save recalculated premium' })
-		);
-		await settle();
-		expect(onRecalculate).toHaveBeenCalledTimes(1);
-		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(checkTermPremium).toHaveBeenCalledTimes(1);
+		expect(screen.queryByTestId('premium-check')).toBeNull();
 	});
 
-	test('cancelling the recalculation saves nothing', async () => {
-		const onRecalculate = vi.fn<() => Promise<void>>(() => Promise.resolve());
+	test('a failed check shows no notice and keeps the card', async () => {
+		checkTermPremium.mockRejectedValue(new Error('offline'));
 		render(PolicyTermCard, {
-			props: { term: term(), recalculation: RECALCULATION, onRecalculate }
+			props: { term: MONTHLY, isCurrent: true, policyId: 'p1', onReviewPremium: vi.fn() }
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Recalculate premium' }));
 		await settle();
-		await fireEvent.click(
-			within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' })
-		);
-		await settle();
-		expect(onRecalculate).not.toHaveBeenCalled();
-		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(screen.queryByTestId('premium-check')).toBeNull();
+		expect(screen.getByText('$100.00')).toBeInTheDocument();
 	});
 
-	test('a failed save keeps the dialog open to retry', async () => {
-		const onRecalculate = vi.fn<() => Promise<void>>(() => Promise.reject(new Error('409')));
-		render(PolicyTermCard, {
-			props: { term: term(), recalculation: RECALCULATION, onRecalculate }
-		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Recalculate premium' }));
+	test('a card without a review action does not check', async () => {
+		checkTermPremium.mockResolvedValue({ stored: 700, recalculated: 600, offer: true });
+		render(PolicyTermCard, { props: { term: MONTHLY, isCurrent: true, policyId: 'p1' } });
 		await settle();
-		await fireEvent.click(
-			within(screen.getByRole('alertdialog')).getByRole('button', {
-				name: 'Save recalculated premium'
-			})
-		);
-		await settle();
-		expect(onRecalculate).toHaveBeenCalledTimes(1);
-		expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+		expect(checkTermPremium).not.toHaveBeenCalled();
+		expect(screen.queryByTestId('premium-check')).toBeNull();
 	});
 });

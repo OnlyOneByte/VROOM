@@ -4,9 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type {
 	InsuranceClaim,
 	InsurancePolicy,
+	InsuranceTerm,
 	PaginatedResponse,
 	Photo,
-	PremiumRecalculation,
+	TermPremiumCheck,
 	Vehicle
 } from '#lib/types/index.ts';
 import {
@@ -33,9 +34,8 @@ const getClaims = vi.fn<(policyId: string) => Promise<InsuranceClaim[]>>();
 const getEntityDocuments =
 	vi.fn<(entityType: string, entityId: string) => Promise<PaginatedResponse<Photo>>>();
 const deleteTerm = vi.fn<(policyId: string, termId: string) => Promise<InsurancePolicy>>();
-const getPremiumRecalculations = vi.fn<(policyId: string) => Promise<PremiumRecalculation[]>>();
-const confirmPremiumRecalculation =
-	vi.fn<(policyId: string, recalculation: PremiumRecalculation) => Promise<InsurancePolicy>>();
+const checkTermPremium =
+	vi.fn<(policyId: string, term: InsuranceTerm) => Promise<TermPremiumCheck | null>>();
 
 vi.mock('#lib/services/insurance-api.ts', () => ({
 	insuranceApi: {
@@ -43,9 +43,7 @@ vi.mock('#lib/services/insurance-api.ts', () => ({
 		getEntityDocuments: (entityType: string, entityId: string) =>
 			getEntityDocuments(entityType, entityId),
 		deleteTerm: (policyId: string, termId: string) => deleteTerm(policyId, termId),
-		getPremiumRecalculations: (policyId: string) => getPremiumRecalculations(policyId),
-		confirmPremiumRecalculation: (policyId: string, recalculation: PremiumRecalculation) =>
-			confirmPremiumRecalculation(policyId, recalculation),
+		checkTermPremium: (policyId: string, term: InsuranceTerm) => checkTermPremium(policyId, term),
 		updateClaim: vi.fn(() => Promise.resolve({})),
 		getEntityDocumentThumbnailUrl: () => '/thumb',
 		uploadEntityDocument: vi.fn(),
@@ -118,7 +116,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	getClaims.mockResolvedValue([]);
 	getEntityDocuments.mockResolvedValue(photoPage([]));
-	getPremiumRecalculations.mockResolvedValue([]);
+	checkTermPremium.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -528,148 +526,56 @@ describe('PolicyCard details', () => {
 	});
 });
 
-describe('PolicyCard premium recalculation', () => {
-	const AFFECTED = makeTerm({
-		id: 't-affected',
-		startDate: '2025-10-01',
-		endDate: new Date(NOW.getTime() + 10 * DAY_MS).toISOString(),
-		monthlyCost: 100
-	});
-	const CORRECT = makeTerm({
-		id: 't-correct',
-		startDate: '2024-10-01',
-		endDate: '2025-04-01',
-		monthlyCost: 100
-	});
-	const OFFER: PremiumRecalculation = {
-		termId: AFFECTED.id,
-		revision: 'rev-1',
-		storedPremium: 700,
-		recalculatedPremium: 600,
-		shares: [
-			{ vehicleId: 'v1', storedPremium: 350, recalculatedPremium: 300 },
-			{ vehicleId: 'v2', storedPremium: 350, recalculatedPremium: 300 }
-		]
-	};
-	const twoTermPolicy = () =>
-		makePolicy({
-			terms: [CORRECT, AFFECTED],
-			vehicleIds: ['v1', 'v2'],
-			termVehicleCoverage: [
-				{ termId: AFFECTED.id, vehicleId: 'v1' },
-				{ termId: AFFECTED.id, vehicleId: 'v2' },
-				{ termId: CORRECT.id, vehicleId: 'v1' },
-				{ termId: CORRECT.id, vehicleId: 'v2' }
-			]
-		});
+describe('PolicyCard premium check', () => {
+	const OFFER: TermPremiumCheck = { stored: 700, recalculated: 600, offer: true };
+	const offeredFor = (termId: string) => (_policyId: string, term: InsuranceTerm) =>
+		Promise.resolve(term.id === termId ? OFFER : { ...OFFER, offer: false });
 
-	test('only the term the server lists offers the action, past terms included', async () => {
-		getPremiumRecalculations.mockResolvedValue([OFFER]);
-		mount({ policy: twoTermPolicy(), vehicles: VEHICLES });
-		await settle();
-		expect(getPremiumRecalculations).toHaveBeenCalledWith('p1');
-		expect(screen.getAllByRole('button', { name: 'Recalculate premium' })).toHaveLength(1);
-		await fireEvent.click(screen.getByRole('button', { name: '1 past term' }));
-		await settle();
-		expect(screen.getAllByText('Past term')).toHaveLength(1);
-		expect(screen.getAllByRole('button', { name: 'Recalculate premium' })).toHaveLength(1);
-		expect(screen.getAllByTestId('premium-recalculation')).toHaveLength(1);
-	});
-
-	test('an affected past term offers the action in the history', async () => {
-		getPremiumRecalculations.mockResolvedValue([{ ...OFFER, termId: CORRECT.id }]);
-		mount({ policy: twoTermPolicy(), vehicles: VEHICLES });
-		await settle();
-		expect(screen.queryByRole('button', { name: 'Recalculate premium' })).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: '1 past term' }));
-		await settle();
-		expect(screen.getAllByRole('button', { name: 'Recalculate premium' })).toHaveLength(1);
-	});
-
-	test('confirming saves the values shown, then refreshes the policy', async () => {
-		getPremiumRecalculations.mockResolvedValue([OFFER]);
-		confirmPremiumRecalculation.mockResolvedValue(twoTermPolicy());
-		const { onRefresh } = mount({ policy: twoTermPolicy(), vehicles: VEHICLES });
-		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Recalculate premium' }));
-		await settle();
-		const dialog = screen.getByRole('alertdialog');
-		expect(within(dialog).getByRole('row', { name: /^Premium/ })).toHaveTextContent(
-			/\$700\.00.*\$600\.00/
-		);
-		expect(within(dialog).getByRole('row', { name: /Daily/ })).toBeInTheDocument();
-		expect(confirmPremiumRecalculation).not.toHaveBeenCalled();
-		await fireEvent.click(
-			within(dialog).getByRole('button', { name: 'Save recalculated premium' })
-		);
-		await settle();
-		expect(confirmPremiumRecalculation).toHaveBeenCalledWith('p1', OFFER);
-		expect(onRefresh).toHaveBeenCalledTimes(1);
-		expect(screen.queryByRole('button', { name: 'Recalculate premium' })).toBeNull();
-	});
-
-	test('a refused save notifies, checks again and does not refresh', async () => {
-		getPremiumRecalculations.mockResolvedValue([OFFER]);
-		const refused = new Error('changed since you checked');
-		confirmPremiumRecalculation.mockRejectedValue(refused);
-		const { onRefresh } = mount({ policy: twoTermPolicy(), vehicles: VEHICLES });
-		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Recalculate premium' }));
-		await settle();
-		await fireEvent.click(
-			within(screen.getByRole('alertdialog')).getByRole('button', {
-				name: 'Save recalculated premium'
-			})
-		);
-		await settle();
-		expect(handleErrorWithNotification).toHaveBeenCalledWith(
-			refused,
-			"Couldn't recalculate the premium"
-		);
-		expect(getPremiumRecalculations).toHaveBeenCalledTimes(2);
-		expect(onRefresh).not.toHaveBeenCalled();
-	});
-
-	test('a policy priced by totals does not check', async () => {
+	test('reviewing an offered current term opens its edit form with the calculated premium', async () => {
+		checkTermPremium.mockImplementation(offeredFor('t-current'));
 		mount();
 		await settle();
-		expect(getPremiumRecalculations).not.toHaveBeenCalled();
-		expect(screen.queryByRole('button', { name: 'Recalculate premium' })).toBeNull();
+		expect(checkTermPremium).toHaveBeenCalledWith('p1', CURRENT);
+		await fireEvent.click(screen.getByRole('button', { name: 'Review term' }));
+		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t-current/edit?premium=600');
 	});
 
-	test('a read-only policy and the demo garage do not check or offer it', async () => {
-		getPremiumRecalculations.mockResolvedValue([OFFER]);
-		mount({ policy: twoTermPolicy(), vehicles: VEHICLES, readOnly: true });
+	test('an offered past term is reviewed from the history, keeping the return address', async () => {
+		checkTermPremium.mockImplementation(offeredFor('t-past'));
+		render(PolicyCard, {
+			props: {
+				policy: makePolicy({ terms: [PAST, CURRENT] }),
+				returnTo: '/insurance/p1',
+				onEdit: vi.fn(),
+				onRefresh: () => Promise.resolve()
+			}
+		});
+		await settle();
+		expect(screen.queryByRole('button', { name: 'Review term' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: '1 past term' }));
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: 'Review term' }));
+		expect(goto).toHaveBeenCalledWith(
+			'/insurance/p1/terms/t-past/edit?premium=600&returnTo=%2Finsurance%2Fp1'
+		);
+	});
+
+	test('a read-only policy and the demo garage do not check', async () => {
+		checkTermPremium.mockResolvedValue(OFFER);
+		mount({ readOnly: true });
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: '1 past term' }));
 		await settle();
 		cleanup();
 		const signOut = signInAsDemo();
 		try {
-			mount({ policy: twoTermPolicy(), vehicles: VEHICLES });
+			mount();
 			await settle();
-			expect(getPremiumRecalculations).not.toHaveBeenCalled();
-			expect(screen.queryByRole('button', { name: 'Recalculate premium' })).toBeNull();
+			expect(checkTermPremium).not.toHaveBeenCalled();
+			expect(screen.queryByRole('button', { name: 'Review term' })).toBeNull();
 		} finally {
 			cleanup();
 			signOut();
 		}
-	});
-
-	test('a term covering an archived car does not offer it', async () => {
-		getPremiumRecalculations.mockResolvedValue([OFFER]);
-		const archived = VEHICLES.map(v =>
-			v.id === 'v2' ? { ...v, archivedAt: '2026-01-02T00:00:00.000Z' } : v
-		);
-		mount({ policy: twoTermPolicy(), vehicles: archived });
-		await settle();
-		expect(screen.queryByRole('button', { name: 'Recalculate premium' })).toBeNull();
-	});
-
-	test('a failed check offers nothing and keeps the card usable', async () => {
-		getPremiumRecalculations.mockRejectedValue(new Error('offline'));
-		mount({ policy: twoTermPolicy(), vehicles: VEHICLES });
-		await settle();
-		expect(screen.queryByRole('button', { name: 'Recalculate premium' })).toBeNull();
-		expect(screen.getByText('Acme Mutual')).toBeInTheDocument();
-		expect(handleErrorWithNotification).not.toHaveBeenCalled();
 	});
 });

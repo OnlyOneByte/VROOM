@@ -1,5 +1,5 @@
 import { type Column, getTableColumns, inArray, is, SQL, sql, type Table } from 'drizzle-orm';
-import { insertSelect, insertSelectFields, typed } from '../../db/dialect';
+import { insertSelectFields, typed } from '../../db/dialect';
 import {
   type LockTarget,
   lockTargets,
@@ -9,7 +9,6 @@ import {
   vehicleRow,
 } from '../../db/row-locks';
 import {
-  auditEvents,
   expenses,
   insuranceClaims,
   insuranceCoverages,
@@ -88,9 +87,7 @@ export interface PolicyChanges {
   covDeletes: string[];
   expenseTerms: string[];
   expenseInserts: NewExpense[];
-  expenseUpdates: KeyedSet[];
   stampAfter?: StampAfter;
-  audit?: Values;
 }
 
 export function noChanges(): PolicyChanges {
@@ -108,7 +105,6 @@ export function noChanges(): PolicyChanges {
     covDeletes: [],
     expenseTerms: [],
     expenseInserts: [],
-    expenseUpdates: [],
   };
 }
 
@@ -381,16 +377,11 @@ function expenseCtes(changes: PolicyChanges, userId: string): Cte[] {
       changes.expenseInserts.length,
     ]);
   }
-  ctes.push(...updateCtes('exp', expenses, 'prem', changes.expenseUpdates));
   return ctes;
 }
 
-function auditCte(row: Values): Cte {
-  return ['audit', insertSelect(auditEvents, row, sql`from guard`)];
-}
-
 const RETURNING_PREFIXES = ['pol_', 'term_ins', 'term_upd', 'tv_ins', 'tv_reset', 'tv_upd'];
-const RETURNING_MORE = ['cov_ins', 'cov_upd', 'exp_ins', 'exp_upd'];
+const RETURNING_MORE = ['cov_ins', 'cov_upd', 'exp_ins'];
 
 function returnsRows(name: string): boolean {
   return [...RETURNING_PREFIXES, ...RETURNING_MORE].some((prefix) => name.startsWith(prefix));
@@ -426,7 +417,6 @@ export function writeStatement(changes: PolicyChanges, guard: WriteGuard): SQL {
     ...termVehicleCtes(changes),
     ...coverageCtes(changes),
     ...expenseCtes(changes, guard.userId),
-    ...(changes.audit ? [auditCte(changes.audit)] : []),
   ];
   const checks = ctes.flatMap(([name, , rows]): [string, number][] =>
     rows === undefined ? [] : [[name, rows]]
