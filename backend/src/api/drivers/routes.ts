@@ -4,9 +4,11 @@ import { appContext, repos } from '../../app-context';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, vehicleParam } from '../../permissions/authorize';
-import { carAtCheck, requestResolver } from '../../permissions/grants';
+import { requestResolver } from '../../permissions/grants';
+import { minorUnitScale } from '../../utils/money';
 import { zValidator } from '../../utils/validation';
 import { seesFinancials, type VehicleAccess, vehicleAccess } from '../../utils/vehicle-access';
+import { currencyAtCheck } from '../settings/money-scale';
 import {
   applyBackfill,
   type BackfillRequest,
@@ -67,14 +69,7 @@ async function requireCarShare(vehicleId: string): Promise<void> {
   requireEnabled(await repos().vehicles.findById(vehicleId));
 }
 
-function requireSharedAtCheck(c: Context, vehicleId: string): boolean {
-  const known = carAtCheck(c, vehicleId)?.vehicle;
-  if (known) requireEnabled(known);
-  return known !== undefined;
-}
-
-async function carShareGate<T>(c: Context, vehicleId: string, refusals: () => Promise<T>) {
-  if (requireSharedAtCheck(c, vehicleId)) return refusals();
+async function carShareGate<T>(vehicleId: string, refusals: () => Promise<T>) {
   try {
     return await refusals();
   } catch (refusal) {
@@ -83,14 +78,25 @@ async function carShareGate<T>(c: Context, vehicleId: string, refusals: () => Pr
   }
 }
 
+function snapshotScale(c: Context, ownerId: string, vehicleId: string): number | null {
+  const currency = currencyAtCheck(c, ownerId, vehicleId);
+  return currency === null ? null : minorUnitScale(currency);
+}
+
 async function carShareData(
+  c: Context,
   vehicleId: string,
   period: Period,
   split: SplitScope | null = null
 ): Promise<CarShareData> {
-  const data = await loadCarShareData(appContext().asyncDb, vehicleId, period, split);
-  requireEnabled(data.car);
-  return data;
+  const read = async () => {
+    const data = await loadCarShareData(appContext().asyncDb, vehicleId, period, split);
+    return { data, car: requireEnabled(data.car) };
+  };
+  const first = await read();
+  const known = snapshotScale(c, first.car.userId, vehicleId);
+  if (known === null || known === first.data.scale) return first.data;
+  return (await read()).data;
 }
 
 function ownDriverIn(c: Context, data: CarShareData): string | null {
@@ -145,8 +151,7 @@ driverRoutes.get(
     const query = c.req.valid('query');
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    requireSharedAtCheck(c, vehicleId);
-    const data = await carShareData(vehicleId, periodOf(query));
+    const data = await carShareData(c, vehicleId, periodOf(query));
     return c.json({
       success: true,
       data: driverStats(data, {
@@ -208,13 +213,13 @@ driverRoutes.get(
     const query = c.req.valid('query');
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const access = await carShareGate(c, vehicleId, async (): Promise<VehicleAccess> => {
+    const access = await carShareGate(vehicleId, async (): Promise<VehicleAccess> => {
       if (!resolver.can('vehicle.expense.read', vehicle).allow) {
         throw new ForbiddenError("You don't have permission to see this vehicle's costs");
       }
       return vehicleAccess(c, vehicleId);
     });
-    const data = await carShareData(vehicleId, periodOf(query), {
+    const data = await carShareData(c, vehicleId, periodOf(query), {
       hideFinancials: !seesFinancials(access),
     });
     const result = computeBalances(data, parseRules(data.car?.carShareRules));

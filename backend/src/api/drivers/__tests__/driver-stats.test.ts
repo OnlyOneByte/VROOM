@@ -18,6 +18,7 @@ import {
   seedMembers,
 } from '../../../test-helpers/members';
 import { driverStats, loadCarShareData } from '../stats';
+import { driverStats as devDriverStats } from './reference/dev-stats';
 
 let ctx: TestApp;
 let m: Members;
@@ -252,7 +253,7 @@ describe('per-driver figures', () => {
     expect(await (await ctx.authed('GET', stats)).text()).toBe(JSON.stringify(expected));
   });
 
-  test('fractional fill-ups are added up smallest first, so the order they are read in cannot change the figure', async () => {
+  test("fractional fill-ups add up in the order dev read them, to dev's figure", async () => {
     await ctx.sql.run(
       "UPDATE expenses SET volume = 10.001 WHERE vehicle_id = ? AND category = 'fuel'",
       [CAR]
@@ -271,43 +272,22 @@ describe('per-driver figures', () => {
       });
       expect(res.status).toBe(201);
     }
-    const editor = await driverOf(m.editor.id);
-    const figures = (await read(ctx.authed)).drivers.find((d) => d.driverId === editor);
-    expect(figures?.fuelBought).toBe(37.04);
+    const options = { withEstimates: true, viewerUserId: ctx.user.id, everyone: true };
     const data = await loadCarShareData(appContext().asyncDb, CAR, PERIOD_MS);
-    const options = {
-      withEstimates: true,
-      viewerUserId: '',
-      everyone: true,
+    const mine = driverStats(data, { ...options, includeCarCosts: true });
+    const dev = await devDriverStats(appContext().asyncDb, CAR, {
+      ...options,
+      period: PERIOD_MS,
       includeCarCosts: true,
-    };
-    const volumes = data.spending.find((s) => s.payer === editor)?.fuel ?? [];
-    expect([...volumes].sort()).toEqual([10.001, 12.029, 15.005]);
-    const orders = [
-      [0, 1, 2],
-      [0, 2, 1],
-      [1, 0, 2],
-      [1, 2, 0],
-      [2, 0, 1],
-      [2, 1, 0],
-    ].map((order) => order.map((i) => volumes[i] ?? 0));
-    const answers = orders.map((fuel) =>
-      JSON.stringify(
-        driverStats(
-          {
-            ...data,
-            spending: data.spending.map((s) => (s.payer === editor ? { ...s, fuel } : s)),
-          },
-          options
-        )
-      )
-    );
-    expect(new Set(answers).size).toBe(1);
-    const inReadOrder = orders.map(([a = 0, b = 0, c = 0]) => Math.round((a + b + c) * 100) / 100);
-    expect(new Set(inReadOrder)).toEqual(new Set([37.03, 37.04]));
+      scale: data.scale,
+    });
+    expect(JSON.stringify(mine)).toBe(JSON.stringify(dev));
+    const editor = await driverOf(m.editor.id);
+    const bought = mine.drivers.find((d) => d.driverId === editor)?.fuelBought;
+    expect(bought).toBe(Math.round((10.001 + 12.029 + 15.005) * 100) / 100);
   });
 
-  test('same-day fill-ups add up to one figure, whatever order they were saved or created in', async () => {
+  test('same-day fill-ups add up in the order they were saved, as dev added them', async () => {
     const mine = await driverOf(ctx.user.id);
     const editor = await driverOf(m.editor.id);
     await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
@@ -343,7 +323,7 @@ describe('per-driver figures', () => {
       [editor]: {
         distance: { trips: 100, estimated: 0, total: 100 },
         share: 0.3333,
-        fuelBought: 37.04,
+        fuelBought: 37.03,
         fuelUsed: 13.68,
         runningCostsPaid: 15,
       },
@@ -442,7 +422,7 @@ describe('per-driver figures', () => {
     expect(data.drivers.map((d) => d.driverId)).toEqual(listed.data.map((d) => d.id));
   });
 
-  test("costs are summed per payer in one statement, with the owner's currency read alongside", async () => {
+  test("the period's costs are read in one statement, with the owner's currency read alongside", async () => {
     for (const [i, day] of ['05', '06', '07'].entries()) {
       const res = await m.editor.request('POST', '/api/v1/expenses', {
         vehicleId: CAR,
@@ -462,12 +442,23 @@ describe('per-driver figures', () => {
     expect(result.car).toMatchObject({ userId: ctx.user.id, carShareEnabled: true });
     const mine = await driverOf(ctx.user.id);
     const editor = await driverOf(m.editor.id);
-    const byPayer = new Map(result.spending.map((s) => [s.payer, s]));
-    expect([...byPayer.keys()].sort()).toEqual([editor, mine].sort());
-    const edited = byPayer.get(editor);
-    expect([...(edited?.fuel ?? [])].sort((a, b) => b - a)).toEqual([10, 2, 2, 2]);
-    expect(edited).toMatchObject({ payer: editor, cents: 5500, charge: [] });
-    expect(byPayer.get(mine)).toEqual({ payer: mine, cents: 6000, fuel: [], charge: [] });
+    const fuel = (volume: number, cents: number) => ({
+      category: 'fuel',
+      cents,
+      volume,
+      fuelType: null,
+      payer: editor,
+    });
+    const rows = (list: object[]) => list.map((row) => JSON.stringify(row)).sort();
+    expect(rows(result.spending)).toEqual(
+      rows([
+        fuel(10, 4000),
+        { category: 'maintenance', cents: 6000, volume: null, fuelType: null, payer: mine },
+        fuel(2, 500),
+        fuel(2, 500),
+        fuel(2, 500),
+      ])
+    );
     expect(result.costs).toEqual([]);
     const split = await countStatements(() =>
       loadCarShareData(appContext().asyncDb, CAR, PERIOD_MS, { hideFinancials: false })

@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lte } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { firstRow } from '../../../../db/first-row';
 import type { AppDb } from '../../../../db/handle';
@@ -164,6 +164,15 @@ export interface BalanceOptions {
   settlements?: readonly SettlementEntry[];
 }
 
+export const RULED_TIE_ORDER = { applied: true };
+
+const tieOrder = () => [
+  asc(expenses.date),
+  sql`${expenses.createdAt} is not null`,
+  asc(expenses.createdAt),
+  asc(expenses.id),
+];
+
 function spending(db: AppDb, vehicleId: string, options: BalanceOptions) {
   return db
     .select({
@@ -180,7 +189,8 @@ function spending(db: AppDb, vehicleId: string, options: BalanceOptions) {
         inArray(expenses.category, [...GROUP_CATEGORIES.running, ...GROUP_CATEGORIES.ownership]),
         options.hideFinancials ? hiddenFinancialsScope() : undefined
       )
-    );
+    )
+    .orderBy(...(RULED_TIE_ORDER.applied ? tieOrder() : []));
 }
 
 export function netBalances(
