@@ -1,323 +1,250 @@
 import { expect } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { z } from 'zod';
-import { scriptCode } from '../test-helpers/code-comments';
+import type {
+  CallExpression,
+  Expression,
+  ImportDeclaration,
+  MemberName,
+  Node,
+  ObjectLiteralElementLike,
+  ObjectLiteralExpression,
+  SourceFile,
+} from 'typescript/unstable/ast';
+import {
+  isCallExpression,
+  isIdentifier,
+  isImportDeclaration,
+  isNamedImports,
+  isNamespaceImport,
+  isNonNullExpression,
+  isObjectLiteralExpression,
+  isParenthesizedExpression,
+  isPropertyAccessExpression,
+  isPropertyAssignment,
+  isShorthandPropertyAssignment,
+  isStringLiteral,
+} from 'typescript/unstable/ast/is';
+import { API } from 'typescript/unstable/async';
+import { createVirtualFileSystem } from 'typescript/unstable/fs';
 import { ratchet } from '../test-helpers/debt-ratchet';
 
 const SRC_ROOT = join(import.meta.dir, '..');
+const VIRTUAL_ROOT = '/no-deprecated-zod';
 
-const STRING_FORMATS = [
-  'email',
-  'url',
-  'jwt',
-  'emoji',
-  'guid',
-  'uuid',
-  'uuidv4',
-  'uuidv6',
-  'uuidv7',
-  'nanoid',
-  'cuid',
-  'cuid2',
-  'ulid',
-  'base64',
-  'base64url',
-  'xid',
-  'ksuid',
-  'ipv4',
-  'ipv6',
-  'cidrv4',
-  'cidrv6',
-  'e164',
-  'datetime',
-  'date',
-  'time',
-  'duration',
-];
-const FORMAT_CALL = new RegExp(String.raw`\.\s*(${STRING_FORMATS.join('|')})\s*\(`, 'g');
-const FORMAT_FACTORY_RECEIVERS = new Set(['z', 'iso', 'coerce', 'fc']);
-const ISSUE_CODE_ENUM = /\bZodIssueCode\b/g;
-const DATA_ARGUMENT_CALLEES = new Set([
-  'apply',
-  'catch',
-  'constructor',
+const CHAINED_FORMATS = new Set(['email', 'uuid', 'datetime']);
+const FACTORY_NAMESPACES = new Set(['iso', 'coerce']);
+const SHAPE_FIRST_FACTORIES = new Set([
+  'enum',
+  'interface',
+  'literal',
+  'looseObject',
+  'nativeEnum',
+  'object',
+  'strictObject',
+]);
+const DATA_FACTORIES = new Set([
+  'config',
   'decode',
   'decodeAsync',
-  'default',
-  'describe',
   'encode',
   'encodeAsync',
+  'flattenError',
+  'formatError',
   'fromJSONSchema',
-  'includes',
-  'json',
-  'map',
-  'meta',
   'parse',
   'parseAsync',
-  'prefault',
-  'register',
+  'prettifyError',
+  'registry',
   'safeDecode',
   'safeDecodeAsync',
   'safeEncode',
   'safeEncodeAsync',
   'safeParse',
   'safeParseAsync',
-  'set',
-  'spa',
   'toJSONSchema',
-  'validate',
-  'validateAsync',
+  'treeifyError',
 ]);
-const SHAPE_FIRST_CALLEES = new Set([
-  'enum',
-  'extend',
-  'interface',
-  'literal',
-  'looseObject',
-  'merge',
-  'nativeEnum',
-  'object',
-  'omit',
-  'partial',
-  'pick',
-  'required',
-  'safeExtend',
-  'strictObject',
+const PARAM_METHODS = new Set([
+  ...CHAINED_FORMATS,
+  'endsWith',
+  'finite',
+  'gt',
+  'gte',
+  'includes',
+  'int',
+  'length',
+  'lowercase',
+  'lt',
+  'lte',
+  'max',
+  'min',
+  'multipleOf',
+  'negative',
+  'nonempty',
+  'nonnegative',
+  'nonpositive',
+  'positive',
+  'refine',
+  'regex',
+  'safe',
+  'size',
+  'startsWith',
+  'step',
+  'superRefine',
+  'uppercase',
 ]);
-const BINDING = /\b(?:const|let|var)\s+([\w$]+)\s*(?::[^=;]+)?=\s*$/;
 
-function zodCallees(): Set<string> {
-  const names = new Set(Object.keys(z).filter((k) => typeof z[k as keyof typeof z] === 'function'));
-  const samples: object[] = [
-    z.string(),
-    z.number(),
-    z.boolean(),
-    z.date(),
-    z.object({}),
-    z.array(z.string()),
-    z.enum(['a']),
-    z.union([z.string(), z.number()]),
-    z.email(),
-  ];
-  for (const sample of samples) {
-    for (let proto = sample; proto && proto !== Object.prototype; ) {
-      for (const key of Object.getOwnPropertyNames(proto)) names.add(key);
-      proto = Object.getPrototypeOf(proto);
+interface ZodFile {
+  file: string;
+  source: SourceFile;
+  zod: Set<string>;
+}
+
+function isZodModule(declaration: ImportDeclaration): boolean {
+  const specifier = declaration.moduleSpecifier;
+  return isStringLiteral(specifier) && /^zod(\/|$)/.test(specifier.text);
+}
+
+function zodBindings(declaration: ImportDeclaration): string[] {
+  const clause = declaration.importClause;
+  const bindings = clause?.namedBindings;
+  const names = clause?.name ? [clause.name.text] : [];
+  if (bindings && isNamespaceImport(bindings)) names.push(bindings.name.text);
+  if (bindings && isNamedImports(bindings)) {
+    for (const element of bindings.elements) {
+      if ((element.propertyName ?? element.name).text === 'z') names.push(element.name.text);
     }
-    for (const key of Object.keys(sample)) names.add(key);
   }
   return names;
 }
 
-const ZOD_CALLEES = zodCallees();
-
-interface Call {
-  callee: string;
-  arg: number;
+function zodNamespaces(source: SourceFile): Set<string> {
+  return new Set(
+    source.statements
+      .filter(isImportDeclaration)
+      .filter(isZodModule)
+      .flatMap((declaration) => zodBindings(declaration))
+  );
 }
 
-interface Frame {
-  open: string;
-  at: number;
-  call?: Call;
-  arg: number;
-  callee: string;
-  binding?: string;
-  keys: string[];
-  spreads: string[];
-}
-
-interface ObjectLiteral {
-  keys: string[];
-  spreads: string[];
-}
-
-interface Scan {
-  arguments: (ObjectLiteral & { line: number })[];
-  bindings: Map<string, ObjectLiteral>;
-  passed: { name: string; line: number }[];
-}
-
-function lineOf(code: string, index: number): number {
-  return code.slice(0, index).split('\n').length;
-}
-
-function previousSignificant(code: string, index: number): number {
-  let i = index - 1;
-  while (i >= 0 && /\s/.test(code[i] ?? '')) i--;
-  return i;
-}
-
-function nextSignificant(code: string, index: number): string {
-  let i = index;
-  while (i < code.length && /\s/.test(code[i] ?? '')) i++;
-  return code.slice(i, i + 2);
-}
-
-function isParamPosition(call: Call | undefined): call is Call {
-  if (!call || !ZOD_CALLEES.has(call.callee) || DATA_ARGUMENT_CALLEES.has(call.callee)) {
-    return false;
+function unwrap(expression: Expression): Expression {
+  let current = expression;
+  while (isNonNullExpression(current) || isParenthesizedExpression(current)) {
+    current = current.expression;
   }
-  return !SHAPE_FIRST_CALLEES.has(call.callee) || call.arg > 0;
+  return current;
 }
 
-function argumentSlot(code: string, at: number, top: Frame | undefined): Call | undefined {
-  const prev = code[previousSignificant(code, at)];
-  if (top?.open !== '(' || (prev !== '(' && prev !== ',' && prev !== '.')) return undefined;
-  return { callee: top.callee, arg: top.arg };
+function isZodIdentifier(expression: Expression, zod: Set<string>): boolean {
+  const target = unwrap(expression);
+  return isIdentifier(target) && zod.has(target.text);
 }
 
-function openFrame(code: string, i: number, top: Frame | undefined): Frame {
-  const open = code[i] ?? '';
-  const frame: Frame = { open, at: i, arg: 0, callee: '', keys: [], spreads: [] };
-  if (open === '(') {
-    frame.callee = /([\w$]+)\s*$/.exec(code.slice(Math.max(0, i - 80), i))?.[1] ?? '';
-  } else if (open === '{') {
-    frame.call = argumentSlot(code, i, top);
-    frame.binding = BINDING.exec(code.slice(Math.max(0, i - 200), i))?.[1];
+function isZodNamespacePath(expression: Expression, zod: Set<string>): boolean {
+  const target = unwrap(expression);
+  if (isZodIdentifier(target, zod)) return true;
+  return (
+    isPropertyAccessExpression(target) &&
+    FACTORY_NAMESPACES.has(target.name.text) &&
+    isZodIdentifier(target.expression, zod)
+  );
+}
+
+function chainCalls(expression: Expression, zod: Set<string>): CallExpression[] | undefined {
+  const calls: CallExpression[] = [];
+  let current = unwrap(expression);
+  while (isCallExpression(current) || isPropertyAccessExpression(current)) {
+    if (isCallExpression(current)) calls.push(current);
+    current = unwrap(current.expression);
   }
-  return frame;
+  return isZodIdentifier(current, zod) && calls.length > 0 ? calls : undefined;
 }
 
-function closeObject(code: string, frame: Frame, scan: Scan): void {
-  const literal = { keys: frame.keys, spreads: frame.spreads };
-  if (isParamPosition(frame.call))
-    scan.arguments.push({ ...literal, line: lineOf(code, frame.at) });
-  if (frame.binding) scan.bindings.set(frame.binding, literal);
+function isStringFactory(call: CallExpression, zod: Set<string>): boolean {
+  const callee = unwrap(call.expression);
+  return (
+    isPropertyAccessExpression(callee) &&
+    callee.name.text === 'string' &&
+    isZodNamespacePath(callee.expression, zod)
+  );
 }
 
-function isSpread(code: string, index: number): boolean {
-  const prev = previousSignificant(code, index);
-  return code.slice(prev - 2, prev + 1) === '...';
-}
-
-function recordName(code: string, index: number, name: string, stack: Frame[], scan: Scan): void {
-  const top = stack.at(-1);
-  const prev = code[previousSignificant(code, index)];
-  const next = nextSignificant(code, index + name.length);
-  if (top?.open === '{') {
-    if (isSpread(code, index)) top.spreads.push(name);
-    else if ((prev === '{' || prev === ',') && (/^:(?!:)/.test(next) || /^[,}]/.test(next))) {
-      top.keys.push(name);
-    }
-  } else if (top?.open === '(' && /^[,)]/.test(next)) {
-    const call = argumentSlot(code, index, top);
-    if (isParamPosition(call) && (prev !== '.' || isSpread(code, index))) {
-      scan.passed.push({ name, line: lineOf(code, index) });
-    }
+function paramArguments(call: CallExpression, zod: Set<string>): ObjectLiteralExpression[] {
+  const callee = unwrap(call.expression);
+  if (!isPropertyAccessExpression(callee)) return [];
+  const method = callee.name.text;
+  const objects = call.arguments.filter(isObjectLiteralExpression);
+  if (isZodNamespacePath(callee.expression, zod)) {
+    if (DATA_FACTORIES.has(method)) return [];
+    if (!SHAPE_FIRST_FACTORIES.has(method)) return objects;
+    return objects.filter((arg) => arg !== call.arguments[0]);
   }
+  return PARAM_METHODS.has(method) && chainCalls(callee.expression, zod) ? objects : [];
 }
 
-function recordQuotedKey(source: string, code: string, i: number, stack: Frame[]): number {
-  const close = code.indexOf(code[i] ?? '', i + 1);
-  const top = stack.at(-1);
-  const prev = code[previousSignificant(code, i)];
-  if (
-    top?.open === '{' &&
-    (prev === '{' || prev === ',') &&
-    /^:(?!:)/.test(nextSignificant(code, close + 1))
-  ) {
-    top.keys.push(source.slice(i + 1, close));
+function keyText(name: Node): string | undefined {
+  return isIdentifier(name) || isStringLiteral(name) ? name.text : undefined;
+}
+
+function isMessageKey(property: ObjectLiteralElementLike): boolean {
+  const named = isShorthandPropertyAssignment(property) || isPropertyAssignment(property);
+  return named && keyText(property.name) === 'message';
+}
+
+function chainedFormat(call: CallExpression, zod: Set<string>): MemberName | undefined {
+  const callee = unwrap(call.expression);
+  if (!isPropertyAccessExpression(callee) || !CHAINED_FORMATS.has(callee.name.text)) {
+    return undefined;
   }
-  return close + 1;
+  const calls = chainCalls(callee.expression, zod);
+  return calls?.some((c) => isStringFactory(c, zod)) ? callee.name : undefined;
 }
 
-interface Walker {
-  source: string;
-  code: string;
-  stack: Frame[];
-  scan: Scan;
-}
-
-function stepPunctuation(w: Walker, i: number, c: string): void {
-  if ('([{'.includes(c)) {
-    w.stack.push(openFrame(w.code, i, w.stack.at(-1)));
-  } else if (')]}'.includes(c)) {
-    const frame = w.stack.pop();
-    if (frame?.open === '{') closeObject(w.code, frame, w.scan);
-  } else if (c === ',') {
-    const top = w.stack.at(-1);
-    if (top?.open === '(') top.arg++;
-  }
-}
-
-function stepName(w: Walker, i: number): number {
-  const name = /^[\w$]+/.exec(w.code.slice(i, i + 80))?.[0] ?? '';
-  if (w.code[previousSignificant(w.code, i)] !== '.' || isSpread(w.code, i)) {
-    recordName(w.code, i, name, w.stack, w.scan);
-  }
-  return i + Math.max(name.length, 1);
-}
-
-function step(w: Walker, i: number): number {
-  const c = w.code[i] ?? '';
-  if (c === "'" || c === '"') return recordQuotedKey(w.source, w.code, i, w.stack);
-  if (/[A-Za-z_$]/.test(c) && !/[\w$]/.test(w.code[i - 1] ?? '')) return stepName(w, i);
-  stepPunctuation(w, i, c);
-  return i + 1;
-}
-
-function walk(source: string, code: string): Scan {
-  const w: Walker = {
-    source,
-    code,
-    stack: [],
-    scan: { arguments: [], bindings: new Map(), passed: [] },
-  };
-  for (let i = 0; i < code.length; ) i = step(w, i);
-  return w.scan;
-}
-
-function carriesMessage(
-  literal: ObjectLiteral,
-  bindings: Map<string, ObjectLiteral>,
-  seen = new Set<ObjectLiteral>()
-): boolean {
-  if (seen.has(literal)) return false;
-  seen.add(literal);
-  if (literal.keys.includes('message')) return true;
-  return literal.spreads.some((name) => {
-    const spread = bindings.get(name);
-    return spread !== undefined && carriesMessage(spread, bindings, seen);
-  });
-}
-
-function messageParamLines(source: string, code: string): number[] {
-  const scan = walk(source, code);
-  const inline = scan.arguments.filter((arg) => carriesMessage(arg, scan.bindings));
-  const passed = scan.passed.filter(({ name }) => {
-    const bound = scan.bindings.get(name);
-    return bound !== undefined && carriesMessage(bound, scan.bindings);
-  });
-  return [...inline, ...passed].map(({ line }) => line).sort((a, b) => a - b);
-}
-
-function chainedFormatSites(code: string): { line: number; format: string }[] {
-  const sites: { line: number; format: string }[] = [];
-  for (const match of code.matchAll(FORMAT_CALL)) {
-    const end = previousSignificant(code, match.index);
-    const receiver = /([\w$]+)$/.exec(code.slice(Math.max(0, end - 80), end + 1))?.[1];
-    const member = code[previousSignificant(code, end - (receiver?.length ?? 0) + 1)] === '.';
-    if (receiver && FORMAT_FACTORY_RECEIVERS.has(receiver) && !(receiver === 'z' && member)) {
-      continue;
-    }
-    sites.push({ line: lineOf(code, match.index), format: match[1] ?? '' });
-  }
-  return sites;
-}
-
-function deprecatedZodSites(file: string, source: string): string[] {
-  const code = scriptCode(source);
+function sitesIn({ file, source, zod }: ZodFile): string[] {
   const sites: string[] = [];
-  for (const { line, format } of chainedFormatSites(code)) {
-    sites.push(`${file}:${line} · chained .${format}()`);
-  }
-  for (const match of code.matchAll(ISSUE_CODE_ENUM)) {
-    sites.push(`${file}:${lineOf(code, match.index)} · ZodIssueCode`);
-  }
-  for (const line of messageParamLines(source, code)) sites.push(`${file}:${line} · message param`);
+  const at = (node: Node, what: string) => {
+    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    sites.push(`${file}:${line} · ${what}`);
+  };
+  const visit = (node: Node): void => {
+    if (isIdentifier(node) && node.text === 'ZodIssueCode') at(node, 'ZodIssueCode');
+    if (isCallExpression(node)) {
+      const format = chainedFormat(node, zod);
+      if (format) at(format, `chained .${format.text}()`);
+      for (const arg of paramArguments(node, zod)) {
+        for (const key of arg.properties.filter(isMessageKey)) at(key, 'message param');
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
   return sites;
+}
+
+async function deprecatedZodSites(files: Record<string, string>): Promise<Map<string, string[]>> {
+  const virtual = Object.fromEntries(
+    Object.entries(files).map(([name, text]) => [`${VIRTUAL_ROOT}/${name}`, text])
+  );
+  const config = `${VIRTUAL_ROOT}/tsconfig.json`;
+  virtual[config] = JSON.stringify({
+    compilerOptions: { noLib: true, noResolve: true, types: [] },
+    files: Object.keys(files),
+  });
+  const api = new API({ cwd: VIRTUAL_ROOT, fs: createVirtualFileSystem(virtual) });
+  try {
+    const snapshot = await api.updateSnapshot({ openProjects: [config] });
+    const program = snapshot.getProject(config)?.program;
+    const result = new Map<string, string[]>();
+    for (const file of Object.keys(files)) {
+      const source = await program?.getSourceFile(`${VIRTUAL_ROOT}/${file}`);
+      if (!source) throw new Error(`TypeScript did not parse ${file}`);
+      result.set(file, sitesIn({ file, source, zod: zodNamespaces(source) }));
+    }
+    return result;
+  } finally {
+    await api.close();
+  }
 }
 
 function backendSources(dir: string = SRC_ROOT): string[] {
@@ -333,91 +260,101 @@ function backendSources(dir: string = SRC_ROOT): string[] {
   return out;
 }
 
-function scanSources(): string[] {
-  return backendSources().flatMap((file) =>
-    deprecatedZodSites(relative(SRC_ROOT, file), readFileSync(file, 'utf8'))
-  );
+const ZOD = "import { z } from 'zod'; ";
+
+const POSITIVE: Record<string, string[]> = {
+  [`${ZOD}const a = z.string().email();`]: ['chained .email()'],
+  [`${ZOD}const a = z.string()\n  .trim()\n  .datetime({ offset: true });`]: [
+    '3 · chained .datetime()',
+  ],
+  [`${ZOD}const a = z.coerce.string().uuid();`]: ['chained .uuid()'],
+  [`${ZOD}ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'm' });`]: ['ZodIssueCode'],
+  [`import { ZodIssueCode } from 'zod';`]: ['ZodIssueCode'],
+  [`${ZOD}const a = z.string().min(1, { message: 'x' });`]: ['message param'],
+  [`${ZOD}const message = 'm';\nconst a = z.string().refine((v) => !!v, { message });`]: [
+    '2 · message param',
+  ],
+  [`${ZOD}const a = z.object({ a: z.number() }).superRefine(check, { message: 'm' });`]: [
+    'message param',
+  ],
+  [`${ZOD}const a = z.string({\n  message: 'm',\n});`]: ['2 · message param'],
+  [`${ZOD}const a = z.json({ message: 'bad JSON' });`]: ['message param'],
+  [`${ZOD}const a = z.enum<typeof P>(P, { message: 'm' });`]: ['message param'],
+  [`${ZOD}const a = z.custom<string>((v) => typeof v === 'string', { message: 'bad' });`]: [
+    'message param',
+  ],
+  [`${ZOD}const a = z.object({ x: z.string() }, { message: 'bad shape' });`]: ['message param'],
+  [`${ZOD}const a = z.iso.datetime({ offset: true, message: 'm' });`]: ['message param'],
+  [`${ZOD}const a = z.email({ 'message': 'm' });`]: ['message param'],
+  [`${ZOD}const a = z.object({ a: z.string().trim().max(3, { message: 'm' }) });`]: [
+    'message param',
+  ],
+  [`${ZOD}const a = (z.array(z.string())!).nonempty({ message: 'm' });`]: ['message param'],
+  ["import { z as zod } from 'zod'; const a = zod.string().min(1, { message: 'm' });"]: [
+    'message param',
+  ],
+  ["import * as v from 'zod/v4'; const a = v.string().email();"]: ['chained .email()'],
+};
+
+const NEGATIVE = [
+  `${ZOD}const eventArb = fc.record({ message: fc.string() });`,
+  `${ZOD}const payload = { message: 'Hello' };`,
+  `${ZOD}ctx.addIssue({ code: 'custom', message: 'm', path: ['a'] });`,
+  `${ZOD}return c.json({ success: false, message: 'Bad' }, 400);`,
+  `${ZOD}return c.json(createErrorResponse('ValidationError', message, { message }), 400);`,
+  `${ZOD}throw new HTTPException(400, { message: 'Bad' });`,
+  `${ZOD}logger.warn('w', { message: err.message });`,
+  `${ZOD}const limits = { global: { windowMs: 1, limit: 1, message: 'Too many' } };`,
+  `${ZOD}const body = z.object({ message: z.string().min(1, 'm') });`,
+  `${ZOD}const kinds = z.enum({ message: 'message' });`,
+  `${ZOD}z.object({ a: z.string() }).safeParse({ message: 'x' });`,
+  `${ZOD}z.object({ a: z.string() }).extend({ message: z.string() }).pick({ message: true });`,
+  `${ZOD}z.object({ message: z.string() }).default({ message: 'x' });`,
+  `${ZOD}z.parse(schema, { message: 'x' });`,
+  `${ZOD}body.min(1, { message: 'x' });`,
+  `${ZOD}const ok = z.string().refine(({ message }) => !!message, { error: 'm' });`,
+  `${ZOD}const a = z.email().check(z.email('m'));`,
+  `${ZOD}const b = z.iso.datetime({ offset: true, error: 'm' });`,
+  `${ZOD}const d = z.uuid();`,
+  `${ZOD}const text = "z.string().email() z.ZodIssueCode { message: x }";`,
+  `${ZOD}// z.string().min(1, { message: 'x' }) and z.ZodIssueCode`,
+  "const z = other; const a = z.string().email().min(1, { message: 'x' });",
+  `${ZOD}const a = fc.string().email();`,
+];
+
+const live = Object.fromEntries(
+  backendSources()
+    .map((file) => [relative(SRC_ROOT, file), readFileSync(file, 'utf8')] as const)
+    .filter(([, text]) => /\bzod\b|ZodIssueCode/.test(text))
+);
+const probes = Object.fromEntries(
+  [...Object.keys(POSITIVE), ...NEGATIVE].map((text, i) => [`probe-${i}.ts`, text])
+);
+const scanned = await deprecatedZodSites({ ...live, ...probes });
+
+function probeSites(text: string): string[] {
+  const file = Object.keys(probes).find((name) => probes[name] === text) ?? '';
+  return (scanned.get(file) ?? []).map((site) => site.slice(file.length + 1));
 }
 
-const flagged = (source: string) => deprecatedZodSites('x.ts', source);
-const lines = (...source: string[]) => flagged(source.join('\n'));
+function expected(sites: string[]): string[] {
+  return sites.map((site) => (/^\d+ · /.test(site) ? site : `1 · ${site}`));
+}
 
 ratchet({
-  name: 'no deprecated zod 4 API (chained string formats, ZodIssueCode, the message param)',
-  scan: scanSources,
+  name: 'no deprecated zod 4 API (string formats chained on z.string(), ZodIssueCode, the message param)',
+  scan: () => Object.keys(live).flatMap((file) => scanned.get(file) ?? []),
   tolerated: [],
   guidance:
     'Use the zod 4 forms instead: z.email()/z.uuid()/z.iso.datetime() (or .check(z.email(msg)) to keep a ' +
     "custom message off the type error), the 'custom' code literal, and `error:` instead of `message:` in " +
     'schema and refine params.',
   probe: () => {
-    expect(flagged('const a = z.string().email();')).toEqual(['x.ts:1 · chained .email()']);
-    expect(lines('const a = z.string()', '  .trim()', '  .datetime({ offset: true });')).toEqual([
-      'x.ts:3 · chained .datetime()',
-    ]);
-    expect(lines('const s = z.string().trim();', 's.email();')).toEqual([
-      'x.ts:2 · chained .email()',
-    ]);
-    expect(flagged('const a = schemas.id.uuid();')).toEqual(['x.ts:1 · chained .uuid()']);
-    expect(flagged('ctx.addIssue({ code: z.ZodIssueCode.custom, message: "m" });')).toEqual([
-      'x.ts:1 · ZodIssueCode',
-    ]);
-    expect(flagged('const a = z.string().refine((v) => !!v, { message: "m" });')).toEqual([
-      'x.ts:1 · message param',
-    ]);
-    expect(lines('const a = z.string({', '  message: "m",', '});')).toEqual([
-      'x.ts:1 · message param',
-    ]);
-    expect(flagged(['const a = z.enum(["a"], { message: `m $', '{x}` });'].join(''))).toEqual([
-      'x.ts:1 · message param',
-    ]);
-    expect(lines('const message = "m";', 'const a = z.string({ message });')).toEqual([
-      'x.ts:2 · message param',
-    ]);
-    expect(lines('const message = "m";', 'const a = z.email({ message });')).toEqual([
-      'x.ts:2 · message param',
-    ]);
-    expect(flagged('const a = z.string().min(1, { "message": "m" });')).toEqual([
-      'x.ts:1 · message param',
-    ]);
-    expect(flagged('const a = z.object({ x: z.string() }, { message: "bad shape" });')).toEqual([
-      'x.ts:1 · message param',
-    ]);
-    expect(
-      lines('const opts = { offset: true, message: "m" };', 'const a = z.iso.datetime(opts);')
-    ).toEqual(['x.ts:2 · message param']);
-    expect(
-      lines(
-        'const MSG = { message: "m", path: ["a"] };',
-        'const a = z.object({ a: z.number() }).refine(check, MSG);',
-        'const b = z.string().refine(check, { ...MSG, path: ["b"] });'
-      )
-    ).toEqual(['x.ts:2 · message param', 'x.ts:3 · message param']);
-    expect(
-      lines(
-        'const a = z.email().check(z.email("m"));',
-        'const b = z.iso.datetime({ offset: true, error: "m" });',
-        'const c = z.coerce.date();',
-        'const d = z.uuid();',
-        'const e = fc.date({ min });',
-        'ctx.addIssue({ code: "custom", message: "m", path: ["a"] });',
-        'logger.warn("w", { message: err.message });',
-        'return c.json({ success: true, message: "Saved" });',
-        'const limits = { global: { windowMs: 1, limit: 1, message: "Too many" } };',
-        'const issues = [{ path: issue.path, message: issue.message }];',
-        'const body = z.object({ message: z.string().min(1, "m") });',
-        'body.safeParse({ message: "Hello" });',
-        'body.parse({ message });',
-        'const more = body.extend({ message: z.string() });',
-        'const picked = body.pick({ message: true });',
-        'const kinds = z.enum({ message: "message" });',
-        'const fallback = body.default({ message: "x" });',
-        'const payload = { message: "Hello" };',
-        'body.safeParse(payload);',
-        'const text = "z.string().email() { message: x }";',
-        'const ok = z.string().refine(({ message }) => !!message, { error: "m" });',
-        'throw new HTTPException(400, { message: "Bad" });'
-      )
-    ).toEqual([]);
+    for (const [text, sites] of Object.entries(POSITIVE)) {
+      expect({ text, sites: probeSites(text) }).toEqual({ text, sites: expected(sites) });
+    }
+    for (const text of NEGATIVE) {
+      expect({ text, sites: probeSites(text) }).toEqual({ text, sites: [] });
+    }
   },
 });

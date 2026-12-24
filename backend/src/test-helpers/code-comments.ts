@@ -92,7 +92,6 @@ interface LexState {
   depth: number;
   templateDepths: number[];
   out: string[];
-  blanks: [number, number][];
 }
 
 function resumeTemplate(s: LexState, from: number): number {
@@ -102,10 +101,8 @@ function resumeTemplate(s: LexState, from: number): number {
     if (c === '\\') {
       j += 2;
     } else if (c === '`') {
-      s.blanks.push([from, j]);
       return j + 1;
     } else if (c === '$' && s.src[j + 1] === '{') {
-      s.blanks.push([from, j]);
       s.templateDepths.push(s.depth);
       s.depth++;
       return j + 2;
@@ -123,25 +120,16 @@ function takeComment(s: LexState): boolean {
   const end = next === '/' ? s.src.indexOf('\n', s.i) : s.src.indexOf('*/', s.i + 2);
   const stop = end === -1 ? s.src.length : next === '/' ? end : end + 2;
   s.out.push(s.src.slice(s.i, stop));
-  s.blanks.push([s.i, stop]);
   s.i = stop;
   return true;
 }
 
 function skipLiteral(s: LexState): boolean {
-  const start = s.i;
-  const c = s.src[start] ?? '';
-  if (c === '"' || c === "'") {
-    s.i = skipString(s.src, start, c);
-    s.blanks.push([start + 1, s.i - 1]);
-  } else if (c === '`') {
-    s.i = resumeTemplate(s, start + 1);
-  } else if (c === '/' && regexAllowed(s.src, start)) {
-    s.i = skipRegex(s.src, start);
-    s.blanks.push([start, s.i]);
-  } else {
-    return false;
-  }
+  const c = s.src[s.i] ?? '';
+  if (c === '"' || c === "'") s.i = skipString(s.src, s.i, c);
+  else if (c === '`') s.i = resumeTemplate(s, s.i + 1);
+  else if (c === '/' && regexAllowed(s.src, s.i)) s.i = skipRegex(s.src, s.i);
+  else return false;
   return true;
 }
 
@@ -163,26 +151,12 @@ function trackBrace(s: LexState): boolean {
   return true;
 }
 
-function lex(src: string): LexState {
-  const s: LexState = { src, i: 0, depth: 0, templateDepths: [], out: [], blanks: [] };
+export function scriptComments(src: string): string[] {
+  const s: LexState = { src, i: 0, depth: 0, templateDepths: [], out: [] };
   while (s.i < src.length) {
     if (!takeComment(s) && !skipLiteral(s) && !trackBrace(s)) s.i++;
   }
-  return s;
-}
-
-export function scriptComments(src: string): string[] {
-  return lex(src).out;
-}
-
-export function scriptCode(src: string): string {
-  const chars = src.split('');
-  for (const [from, to] of lex(src).blanks) {
-    for (let i = from; i < Math.min(to, chars.length); i++) {
-      if (chars[i] !== '\n') chars[i] = ' ';
-    }
-  }
-  return chars.join('');
+  return s.out;
 }
 
 function cssComments(source: string): string[] {
