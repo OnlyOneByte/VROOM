@@ -37,8 +37,11 @@ export function termCarsWithin(termId: string, cars: string[]): SQL {
   return sql`not exists (${termCarRows(others)})`;
 }
 
-export function refuseCarsOutside(covered: readonly string[], held: readonly string[]): void {
-  if (covered.some((car) => !held.includes(car))) throw new ConflictError(CARS_CHANGED);
+export function refuseChangedCars(covered: readonly string[], held: readonly string[]): void {
+  const locked = new Set(held);
+  const read = new Set(covered);
+  const same = read.size === locked.size && [...read].every((car) => locked.has(car));
+  if (!same) throw new ConflictError(CARS_CHANGED);
 }
 
 export async function lockOwnedPolicy(

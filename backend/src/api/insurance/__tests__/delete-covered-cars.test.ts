@@ -2,12 +2,22 @@ import { afterEach, describe, expect, type Mock, setSystemTime, spyOn, test } fr
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { repos } from '../../../app-context';
 import * as rowLocks from '../../../db/row-locks';
+import { ConflictError } from '../../../errors';
 import { ON_POSTGRES, SETUP_TIMEOUT_MS } from '../../../test-helpers/http-client';
 import { applyPlan } from '../fast-writes';
 import { insuranceOneStatement } from '../one-statement';
+import { refuseChangedCars } from '../policy-locks';
 import { readPolicies } from '../policy-reads';
 import { planDeleteTerm } from '../write-plan';
-import { CARS, createPolicy, type Harness, NOW, newHarness, OWNER } from './parity-harness';
+import {
+  attachPhoto,
+  CARS,
+  createPolicy,
+  type Harness,
+  NOW,
+  newHarness,
+  OWNER,
+} from './parity-harness';
 
 const [A, B, C] = CARS as [string, string, string];
 const CARS_CHANGED =
@@ -159,11 +169,51 @@ describe('the fast insurance deletes', () => {
   );
 });
 
+describe('the locked-cars check of the transaction path', () => {
+  test('passes when the cars read while locked are the locked cars, in any order', () => {
+    expect(() => refuseChangedCars([B, A], [A, B])).not.toThrow();
+  });
+
+  test('refuses with the existing conflict when a car joined', () => {
+    expect(() => refuseChangedCars([A, B], [A])).toThrow(new ConflictError(CARS_CHANGED));
+  });
+
+  test('refuses with the existing conflict when a car left', () => {
+    expect(() => refuseChangedCars([A], [A, B])).toThrow(new ConflictError(CARS_CHANGED));
+  });
+});
+
+async function withReceipt(harness: Harness, termId: string): Promise<void> {
+  const [premium] = await harness.premiumIds(termId);
+  if (!premium) throw new Error('the seeded term has no premium');
+  await attachPhoto(harness, 'expense', premium);
+}
+
+async function deleteTargets(harness: Harness) {
+  const rows = (query: string) => harness.ctx.sql.all(query, [harness.policyId]);
+  return {
+    terms: await rows('SELECT id FROM insurance_terms WHERE policy_id = ? ORDER BY id'),
+    cars: await rows(
+      'SELECT term_id, vehicle_id FROM insurance_term_vehicles WHERE term_id IN (SELECT id FROM insurance_terms WHERE policy_id = ?) ORDER BY term_id, vehicle_id'
+    ),
+    premiums: await rows(
+      "SELECT id FROM expenses WHERE source_type = 'insurance_term' AND source_id IN (SELECT id FROM insurance_terms WHERE policy_id = ?) ORDER BY id"
+    ),
+    receipts: await rows(
+      "SELECT id FROM photos WHERE entity_type = 'expense' AND entity_id IN (SELECT id FROM expenses WHERE source_type = 'insurance_term' AND source_id IN (SELECT id FROM insurance_terms WHERE policy_id = ?)) ORDER BY id"
+    ),
+  };
+}
+
 describe.skipIf(!ON_POSTGRES)('a fast insurance delete whose cars grew after the check', () => {
   test(
-    'a policy delete deletes nothing and returns null',
+    'a policy delete deletes nothing, not even a premium or its receipt, and returns null',
     async () => {
       const harness = await seeded([A], [A, B]);
+      for (const termId of harness.termIds) await withReceipt(harness, termId);
+      const before = await deleteTargets(harness);
+      expect(before.premiums).toHaveLength(3);
+      expect(before.receipts).toHaveLength(2);
       const removed = await repos().insurancePolicies.deleteWithChildren(harness.policyId, OWNER, [
         A,
       ]);
@@ -172,25 +222,28 @@ describe.skipIf(!ON_POSTGRES)('a fast insurance delete whose cars grew after the
         harness.policyId,
       ]);
       expect(kept).toHaveLength(1);
+      expect(await deleteTargets(harness)).toEqual(before);
     },
     SETUP_TIMEOUT_MS
   );
 
   test(
-    'a term delete deletes nothing and returns null',
+    'a term delete deletes nothing, not even a premium or its receipt, and returns null',
     async () => {
       const harness = await seeded([A], [A]);
       const deleted = harness.termIds[0] ?? '';
+      await withReceipt(harness, deleted);
       const { policy, items } = await snapshotOf(harness);
       const plan = planDeleteTerm(policy, deleted, NOW);
       if (!plan) throw new Error('the term delete did not plan');
       await coverCar(harness, deleted, C);
+      const before = await deleteTargets(harness);
+      expect(before.premiums).toHaveLength(2);
+      expect(before.receipts).toHaveLength(1);
       expect(await applyPlan(plan, { userId: OWNER, policyId: policy.id }, items)).toBeNull();
-      const kept = await harness.ctx.sql.all(
-        'SELECT vehicle_id FROM insurance_term_vehicles WHERE term_id = ? ORDER BY vehicle_id',
-        [deleted]
-      );
-      expect(kept).toEqual([{ vehicle_id: A }, { vehicle_id: C }]);
+      const after = await deleteTargets(harness);
+      expect(after).toEqual(before);
+      expect(after.cars).toContainEqual({ term_id: deleted, vehicle_id: C });
     },
     SETUP_TIMEOUT_MS
   );
@@ -205,40 +258,53 @@ describe.skipIf(!ON_POSTGRES)('the transaction path of an insurance delete', () 
     ],
   ] as const;
 
+  function readBeforeTheLockSees(cars: string[]): void {
+    const policies = repos().insurancePolicies;
+    const findById = policies.findById.bind(policies);
+    spies.push(spyOn(insuranceOneStatement, 'applies').mockReturnValue(false) as never);
+    spies.push(
+      spyOn(policies, 'findById').mockImplementationOnce(async (id) => {
+        const policy = await findById(id);
+        return policy && { ...policy, vehicleIds: cars };
+      }) as never
+    );
+  }
+
+  async function expectRefused(harness: Harness, path: string): Promise<void> {
+    const before = await deleteTargets(harness);
+    const res = await harness.request('DELETE', path);
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: { message: string } };
+    expect(body.error.message).toBe(CARS_CHANGED);
+    expect(await deleteTargets(harness)).toEqual(before);
+  }
+
   for (const [name, path] of paths) {
     test(
-      `${name} refuses when the cars read while locked are not the cars it locked`,
+      `${name} refuses when a car joined between the read and the lock`,
       async () => {
         const harness = await seeded([A], [A, B]);
-        spies.push(spyOn(insuranceOneStatement, 'applies').mockReturnValue(false) as never);
-        spies.push(
-          spyOn(repos().insurancePolicies, 'coveredCarIds').mockResolvedValueOnce([A]) as never
-        );
-        const res = await harness.request('DELETE', path(harness));
-        expect(res.status).toBe(409);
-        const body = (await res.json()) as { error: { message: string } };
-        expect(body.error.message).toBe(CARS_CHANGED);
-        const terms = await harness.ctx.sql.all(
-          'SELECT id FROM insurance_terms WHERE policy_id = ?',
-          [harness.policyId]
-        );
-        expect(terms).toHaveLength(2);
+        readBeforeTheLockSees([A]);
+        await expectRefused(harness, path(harness));
       },
       SETUP_TIMEOUT_MS
     );
 
     test(
-      `${name} still deletes when a car left between the read and the lock`,
+      `${name} refuses when a car left between the read and the lock`,
+      async () => {
+        const harness = await seeded([A], [A, B]);
+        readBeforeTheLockSees([A, B, C]);
+        await expectRefused(harness, path(harness));
+      },
+      SETUP_TIMEOUT_MS
+    );
+
+    test(
+      `${name} still deletes when the cars read while locked are the cars it locked`,
       async () => {
         const harness = await seeded([A], [A, B]);
         spies.push(spyOn(insuranceOneStatement, 'applies').mockReturnValue(false) as never);
-        spies.push(
-          spyOn(repos().insurancePolicies, 'coveredCarIds').mockResolvedValueOnce([
-            A,
-            B,
-            C,
-          ]) as never
-        );
         const res = await harness.request('DELETE', path(harness));
         expect(res.status).toBe(200);
       },

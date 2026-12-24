@@ -7,6 +7,7 @@ import {
   SERVER_URL,
   type ServerApp,
 } from '../../../test-helpers/postgres-server-app';
+import { insuranceOneStatement } from '../one-statement';
 
 const TIMEOUT_MS = 30_000;
 
@@ -34,13 +35,14 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return ((await res.json()) as { data: { id: string } }).data.id;
     }
 
-    async function policy(vehicleId: string): Promise<string> {
+    async function policy(vehicleId: string, totalCost?: number): Promise<string> {
       const res = await owner('POST', '/api/v1/insurance', {
         company: 'Race Mutual',
         terms: [
           {
             startDate: '2024-01-01',
             endDate: '2025-01-01',
+            totalCost,
             vehicleCoverage: { vehicleIds: [vehicleId] },
           },
         ],
@@ -511,5 +513,83 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    const deleteTargets = async (policyId: string) => ({
+      terms: await server.query('select id from insurance_terms where policy_id = ? order by id', [
+        policyId,
+      ]),
+      cars: await server.query(
+        'select term_id, vehicle_id from insurance_term_vehicles where term_id in (select id from insurance_terms where policy_id = ?) order by term_id, vehicle_id',
+        [policyId]
+      ),
+      premiums: await server.query(
+        "select id from expenses where source_type = 'insurance_term' and source_id in (select id from insurance_terms where policy_id = ?) order by id",
+        [policyId]
+      ),
+    });
+
+    const fallbacks = [
+      ['a policy delete', (policyId: string) => `/api/v1/insurance/${policyId}`],
+      [
+        'a term delete',
+        (policyId: string, termId: string) => `/api/v1/insurance/${policyId}/terms/${termId}`,
+      ],
+    ] as const;
+
+    for (const [name, path] of fallbacks) {
+      test(
+        `${name} on the transaction path refuses a car covered while it waited for the car lock`,
+        async () => {
+          const vehicleId = await car();
+          const joined = await car();
+          const policyId = await policy(vehicleId, 600);
+          const [term] = await server.query<{ id: string }>(
+            'select id from insurance_terms where policy_id = ?',
+            [policyId]
+          );
+          const termId = term?.id ?? '';
+          const before = await deleteTargets(policyId);
+          expect(before.premiums).not.toEqual([]);
+          const fallback = spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
+          try {
+            let message = '';
+            const [status] = await server.whileHolding(
+              handOverLock,
+              [vehicleId],
+              [
+                async () => {
+                  const res = await owner('DELETE', path(policyId, termId));
+                  message =
+                    ((await res.json()) as { error?: { message: string } }).error?.message ?? '';
+                  return res.status;
+                },
+                async () => {
+                  await server.untilBlocked(1);
+                  await server.query(
+                    'insert into insurance_term_vehicles (term_id, vehicle_id) values (?, ?)',
+                    [termId, joined]
+                  );
+                  return 0;
+                },
+              ]
+            );
+            expect(status).toBe(409);
+            expect(message).toBe(
+              'The cars on this policy changed while this was being saved. Reload and try again'
+            );
+            const after = await deleteTargets(policyId);
+            expect(after.terms).toEqual(before.terms);
+            expect(after.premiums).toEqual(before.premiums);
+            expect(after.cars).toHaveLength(before.cars.length + 1);
+            expect(after.cars).toEqual(
+              expect.arrayContaining([...before.cars, { term_id: termId, vehicle_id: joined }])
+            );
+          } finally {
+            fallback.mockRestore();
+          }
+        },
+        TIMEOUT_MS
+      );
+    }
   }
 );

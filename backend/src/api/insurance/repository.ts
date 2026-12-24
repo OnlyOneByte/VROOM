@@ -37,7 +37,7 @@ import {
   coversOnlyHeldCars,
   lockCoveredCars,
   lockOwnedPolicy,
-  refuseCarsOutside,
+  refuseChangedCars,
 } from './policy-locks';
 import type {
   CreatePolicyData,
@@ -720,7 +720,7 @@ export class InsurancePolicyRepository {
         if (termRows.length === 0) {
           throw new NotFoundError('Term');
         }
-        if (heldCars) refuseCarsOutside(await this.coveredCarIds(policyId), heldCars);
+        if (heldCars) refuseChangedCars(await this.coveredCarIds(policyId), heldCars);
 
         await tx.delete(insuranceTerms).where(eq(insuranceTerms.id, termId));
 
