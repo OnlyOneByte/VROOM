@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import type { Vehicle } from '#lib/types/index.ts';
 import {
 	VEHICLE_CAMRY,
 	addSessionCookie,
@@ -7,7 +8,7 @@ import {
 	vehicleRules
 } from './support/mock-api';
 
-const OWN_CAMRY = { ...VEHICLE_CAMRY, ownerCurrency: 'USD' };
+const OWN_CAMRY = { ...VEHICLE_CAMRY, ownerCurrency: 'USD' } satisfies Vehicle;
 
 const SHARED_ROADSTER = {
 	id: 'vehicle-roadster',
@@ -15,7 +16,7 @@ const SHARED_ROADSTER = {
 	make: 'Mazda',
 	model: 'Roadster',
 	year: 2021,
-	vehicleType: 'car',
+	vehicleType: 'gas',
 	trackFuel: true,
 	trackCharging: false,
 	initialMileage: 12000,
@@ -24,7 +25,7 @@ const SHARED_ROADSTER = {
 	rules: vehicleRules('vehicle.read', 'expense.read'),
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
-};
+} satisfies Vehicle;
 
 const LAST_COVERED_DAY = new Date('2026-06-01T03:00:00.000Z');
 const END_DATE_AT_LOCAL_NOON = '2026-06-01T00:00:00.000Z';

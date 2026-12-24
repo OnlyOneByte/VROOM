@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 
@@ -65,15 +65,9 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 import Page from '../+page.svelte';
 
 let releaseVehicles: () => void = () => {};
-let vehiclesResponse: Promise<Vehicle[]>;
-
-beforeEach(() => {
-	barRendered = false;
-	barProps = {};
-	vehiclesResponse = new Promise<Vehicle[]>(resolve => {
-		releaseVehicles = () =>
-			resolve([{ id: 'v1', make: 'Toyota', model: 'Camry', year: 2020 } as Vehicle]);
-	});
+const vehiclesResponse = new Promise<Vehicle[]>(resolve => {
+	releaseVehicles = () =>
+		resolve([{ id: 'v1', make: 'Toyota', model: 'Camry', year: 2020 } as Vehicle]);
 });
 
 describe('dashboard chart row', () => {

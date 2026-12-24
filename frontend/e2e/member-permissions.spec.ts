@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Vehicle } from '#lib/types/index.ts';
 import {
 	addSessionCookie,
 	E2E_USER,
@@ -245,7 +246,7 @@ test.describe("a car owner's per-person settings", () => {
 
 	test('the sharee no longer sees trip logging once it is denied', async ({ page, context }) => {
 		await addSessionCookie(context);
-		const shared = (writesTrips: boolean) => ({
+		const shared = (writesTrips: boolean): Vehicle => ({
 			...VEHICLE_CAMRY,
 			userId: 'someone-else',
 			sharedAccess: { level: 'editor', sharedBy: 'Alex' },

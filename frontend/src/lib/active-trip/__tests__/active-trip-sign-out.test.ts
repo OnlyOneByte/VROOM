@@ -61,7 +61,6 @@ function savedTrip(): LocalTrip {
 
 describe('activeTrip and the signed-in account', () => {
 	test('keeps the trip while signed in, and forgets it and stops listening on sign-out', async () => {
-		auth.user = { id: 'u1' };
 		stored.current = savedTrip();
 		await activeTrip.init('u1');
 		flushSync();

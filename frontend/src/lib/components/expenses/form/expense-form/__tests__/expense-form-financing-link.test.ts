@@ -20,16 +20,12 @@ vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: vi.fn(() => Promise.re
 const { ExpenseFormState } = await import('../expense-form-state.svelte');
 const { loadExpense } = await import('../expense-form-loaders');
 const { submitExpense } = await import('../expense-form-actions');
-const { resetPendingEdits } = await import('#lib/utils/pending-edits.svelte.ts');
 
 function editState() {
 	return new ExpenseFormState({ expenseId: 'e1', returnTo: '/expenses' }, true);
 }
 
-beforeEach(() => {
-	vi.clearAllMocks();
-	resetPendingEdits();
-});
+beforeEach(() => vi.clearAllMocks());
 
 describe('editing a financing payment', () => {
 	test('loads the link, and keeps it unless the user moves the expense off it', async () => {

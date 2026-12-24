@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import type { BackendExpenseResponse } from '#lib/types/index.ts';
 import {
 	E2E_USER,
 	VEHICLE_CAMRY,
@@ -15,7 +16,7 @@ const EDIT_URL = `/expenses/${EXPENSE_ID}/edit?returnTo=/expenses`;
 const WIDTHS = [375, 1280] as const;
 const THEMES = ['light', 'dark'] as const;
 
-function storedExpense(): Record<string, unknown> {
+function storedExpense(): BackendExpenseResponse {
 	return {
 		id: EXPENSE_ID,
 		vehicleId: VEHICLE_CAMRY.id,

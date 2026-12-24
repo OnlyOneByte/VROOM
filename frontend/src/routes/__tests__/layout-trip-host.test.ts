@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/svelte';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import type { LocalTrip } from '#lib/active-trip/trip-queue.ts';
 import type { User } from '#lib/types/index.ts';
@@ -11,11 +11,7 @@ vi.mock('$app/state', () => ({
 	},
 	updated: { current: false, check: vi.fn() }
 }));
-vi.mock('$app/navigation', () => ({
-	goto: vi.fn(),
-	afterNavigate: vi.fn(),
-	beforeNavigate: vi.fn()
-}));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('virtual:pwa-info', () => ({ pwaInfo: undefined }));
 vi.mock('#lib/utils/reminder-helpers.ts', () => ({ maybeTriggerRecurringExpenses: vi.fn() }));
 
@@ -81,8 +77,6 @@ window.dispatchEvent = windowEvents.dispatchEvent.bind(windowEvents);
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const { tripQueueStore } = await import('#lib/active-trip/trip-queue-db.ts');
 const Layout = (await import('../+layout.svelte')).default;
-const { activeTrip } = await import('#lib/active-trip/active-trip.svelte.ts');
-const tripInit = vi.spyOn(activeTrip, 'init');
 
 const pageContent = createRawSnippet(() => ({ render: () => '<p>Page content</p>' }));
 const askedForTrips = () =>
@@ -96,18 +90,7 @@ beforeEach(async () => {
 	mockFetch.mockClear();
 	authStore.clearUser();
 	localStorage.clear();
-	activeTrip.reset();
-});
-
-afterEach(async () => {
-	try {
-		await Promise.all(loadHost.mock.results.map(({ value }) => value));
-		await act();
-		await Promise.all(tripInit.mock.results.map(({ value }) => value));
-	} finally {
-		tripInit.mockClear();
-		activeTrip.reset();
-	}
+	(await import('#lib/active-trip/active-trip.svelte.ts')).activeTrip.reset();
 });
 
 function signIn() {
@@ -155,6 +138,7 @@ describe('the trip-in-progress host loads only when there is a trip', () => {
 		await waitFor(() => expect(askedForTrips()).toBe(1));
 		expect(loadHost).not.toHaveBeenCalled();
 
+		const { activeTrip } = await import('#lib/active-trip/active-trip.svelte.ts');
 		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
 
 		await waitFor(() => expect(loadHost).toHaveBeenCalledTimes(1));
