@@ -198,6 +198,10 @@ describe('PolicyTermCard premium check', () => {
 				offer: false
 			}
 		],
+		[
+			'the recalculated premium is lower but a covered car is archived',
+			{ stored: 700, recalculated: 600, offer: false }
+		],
 		['the viewer does not own it', null]
 	])('no notice when %s', async (_case, result) => {
 		checkTermPremium.mockResolvedValue(result);
