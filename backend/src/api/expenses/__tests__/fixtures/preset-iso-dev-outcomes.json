@@ -1,0 +1,2125 @@
+{
+  "devCommit": "4cdae2b4689a",
+  "cases": [
+    {
+      "name": "fuelly, Date header, requested iso",
+      "source": "fuelly",
+      "dateFormat": "iso",
+      "csv": "Date,Odometer,Fill Amount,Price,Fuel Type\n2024-03-15,1000,10,40.00,Gas\n2024-03-15 08:30,1100,10,40.00,Gas\n2024-03-15T08:30:00Z,1200,10,40.00,Gas\n2024-03-15T08:30:00.000Z,1300,10,40.00,Gas\n2024-03-15T00:00:00+02:00,1400,10,40.00,Gas\n2024-06-01T00:00:00.000Z,1500,10,40.00,Gas\n2024-03-16 08:30:00+02:00,1600,10,40.00,Gas\n2024-03-16 8:30:00+02:00,1700,10,40.00,Gas\n2024-03-16 00:30:00+02:99,1800,10,40.00,Gas\n2024/03/17,1900,10,40.00,Gas\n2024-02-30T08:00:00Z,2000,10,40.00,Gas\n2024-03-18T24:00:00Z,2100,10,40.00,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n2024-03-15,Daily Driver,fuel,40.00,1000,10,Gas,,,\n2024-03-15 08:30,Daily Driver,fuel,40.00,1100,10,Gas,,,\n2024-03-15T08:30:00Z,Daily Driver,fuel,40.00,1200,10,Gas,,,\n2024-03-15T08:30:00.000Z,Daily Driver,fuel,40.00,1300,10,Gas,,,\n2024-03-15T00:00:00+02:00,Daily Driver,fuel,40.00,1400,10,Gas,,,\n2024-06-01T00:00:00.000Z,Daily Driver,fuel,40.00,1500,10,Gas,,,\n2024-03-16 08:30:00+02:00,Daily Driver,fuel,40.00,1600,10,Gas,,,\n2024-03-16 8:30:00+02:00,Daily Driver,fuel,40.00,1700,10,Gas,,,\n2024-03-16 00:30:00+02:99,Daily Driver,fuel,40.00,1800,10,Gas,,,\n2024/03/17,Daily Driver,fuel,40.00,1900,10,Gas,,,\n2024-02-30T08:00:00Z,Daily Driver,fuel,40.00,2000,10,Gas,,,\n2024-03-18T24:00:00Z,Daily Driver,fuel,40.00,2100,10,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [
+          [
+            0,
+            6740193600000
+          ],
+          [
+            1,
+            6740181000000
+          ],
+          [
+            2,
+            6740181000000
+          ],
+          [
+            3,
+            6740181000000
+          ],
+          [
+            4,
+            6740150400000
+          ],
+          [
+            5,
+            6298646400000
+          ],
+          [
+            6,
+            6771803400000
+          ],
+          [
+            7,
+            6771803400000
+          ],
+          [
+            8,
+            6771774600000
+          ],
+          [
+            9,
+            6803352000000
+          ],
+          [
+            10,
+            7213478400000
+          ]
+        ],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T12:00:00.000Z",
+          "clientId": "csv:c434d1732b36ee8a5d550704b831f539",
+          "legacyClientId": "csv:1325c1cbe395cb8bfb0e34896db84f97",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:8dd8a4a9f617c951bb5d285e0f6e30fa",
+          "legacyClientId": "csv:cc87aaa66b4d0d81b61a9a9efd2afd14",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:a32008a21e5d9d326fe9e47e2d28da39",
+          "legacyClientId": "csv:968bb63b4e4ad1107ca9f7d63bb42f17",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:088e47b4e2f7186c5c53891c9d68d9e2",
+          "legacyClientId": "csv:d68953ff7ece5c6d859fb164d297159c",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-14T22:00:00.000Z",
+          "clientId": "csv:d196a1fdeefd911da586ceba49dab86d",
+          "legacyClientId": "csv:86c1d0caadbc78b68231144dff64025c",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-06-01T00:00:00.000Z",
+          "clientId": "csv:74c94a71ad03ebd77865f759083b9f40",
+          "legacyClientId": "csv:1bbe4974a4f1f1c7a28b9d7b695644c3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-16T06:30:00.000Z",
+          "clientId": "csv:f31c59ad313ca90f0e739e240f53a20d",
+          "legacyClientId": "csv:9e6c9d9aaf6dc3b51ebd900db4f5c088",
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 8:30:00+02:00\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 00:30:00+02:99\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024/03/17\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-02-30T08:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-18T24:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "fuelly, Date header, requested mdy",
+      "source": "fuelly",
+      "dateFormat": "mdy",
+      "csv": "Date,Odometer,Fill Amount,Price,Fuel Type\n2024-03-15,1000,10,40.00,Gas\n2024-03-15 08:30,1100,10,40.00,Gas\n2024-03-15T08:30:00Z,1200,10,40.00,Gas\n2024-03-15T08:30:00.000Z,1300,10,40.00,Gas\n2024-03-15T00:00:00+02:00,1400,10,40.00,Gas\n2024-06-01T00:00:00.000Z,1500,10,40.00,Gas\n2024-03-16 08:30:00+02:00,1600,10,40.00,Gas\n2024-03-16 8:30:00+02:00,1700,10,40.00,Gas\n2024-03-16 00:30:00+02:99,1800,10,40.00,Gas\n2024/03/17,1900,10,40.00,Gas\n2024-02-30T08:00:00Z,2000,10,40.00,Gas\n2024-03-18T24:00:00Z,2100,10,40.00,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n2024-03-15,Daily Driver,fuel,40.00,1000,10,Gas,,,\n2024-03-15 08:30,Daily Driver,fuel,40.00,1100,10,Gas,,,\n2024-03-15T08:30:00Z,Daily Driver,fuel,40.00,1200,10,Gas,,,\n2024-03-15T08:30:00.000Z,Daily Driver,fuel,40.00,1300,10,Gas,,,\n2024-03-15T00:00:00+02:00,Daily Driver,fuel,40.00,1400,10,Gas,,,\n2024-06-01T00:00:00.000Z,Daily Driver,fuel,40.00,1500,10,Gas,,,\n2024-03-16 08:30:00+02:00,Daily Driver,fuel,40.00,1600,10,Gas,,,\n2024-03-16 8:30:00+02:00,Daily Driver,fuel,40.00,1700,10,Gas,,,\n2024-03-16 00:30:00+02:99,Daily Driver,fuel,40.00,1800,10,Gas,,,\n2024/03/17,Daily Driver,fuel,40.00,1900,10,Gas,,,\n2024-02-30T08:00:00Z,Daily Driver,fuel,40.00,2000,10,Gas,,,\n2024-03-18T24:00:00Z,Daily Driver,fuel,40.00,2100,10,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [
+          [
+            0,
+            6740193600000
+          ],
+          [
+            1,
+            6740181000000
+          ],
+          [
+            2,
+            6740181000000
+          ],
+          [
+            3,
+            6740181000000
+          ],
+          [
+            4,
+            6740150400000
+          ],
+          [
+            5,
+            6298646400000
+          ],
+          [
+            6,
+            6771803400000
+          ],
+          [
+            7,
+            6771803400000
+          ],
+          [
+            8,
+            6771774600000
+          ],
+          [
+            9,
+            6803352000000
+          ],
+          [
+            10,
+            7213478400000
+          ]
+        ],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T12:00:00.000Z",
+          "clientId": "csv:c434d1732b36ee8a5d550704b831f539",
+          "legacyClientId": "csv:1325c1cbe395cb8bfb0e34896db84f97",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:8dd8a4a9f617c951bb5d285e0f6e30fa",
+          "legacyClientId": "csv:cc87aaa66b4d0d81b61a9a9efd2afd14",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:a32008a21e5d9d326fe9e47e2d28da39",
+          "legacyClientId": "csv:968bb63b4e4ad1107ca9f7d63bb42f17",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:088e47b4e2f7186c5c53891c9d68d9e2",
+          "legacyClientId": "csv:d68953ff7ece5c6d859fb164d297159c",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-14T22:00:00.000Z",
+          "clientId": "csv:d196a1fdeefd911da586ceba49dab86d",
+          "legacyClientId": "csv:86c1d0caadbc78b68231144dff64025c",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-06-01T00:00:00.000Z",
+          "clientId": "csv:74c94a71ad03ebd77865f759083b9f40",
+          "legacyClientId": "csv:1bbe4974a4f1f1c7a28b9d7b695644c3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-16T06:30:00.000Z",
+          "clientId": "csv:f31c59ad313ca90f0e739e240f53a20d",
+          "legacyClientId": "csv:9e6c9d9aaf6dc3b51ebd900db4f5c088",
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 8:30:00+02:00\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 00:30:00+02:99\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024/03/17\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-02-30T08:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-18T24:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "fuelly, Date header, requested dmy",
+      "source": "fuelly",
+      "dateFormat": "dmy",
+      "csv": "Date,Odometer,Fill Amount,Price,Fuel Type\n2024-03-15,1000,10,40.00,Gas\n2024-03-15 08:30,1100,10,40.00,Gas\n2024-03-15T08:30:00Z,1200,10,40.00,Gas\n2024-03-15T08:30:00.000Z,1300,10,40.00,Gas\n2024-03-15T00:00:00+02:00,1400,10,40.00,Gas\n2024-06-01T00:00:00.000Z,1500,10,40.00,Gas\n2024-03-16 08:30:00+02:00,1600,10,40.00,Gas\n2024-03-16 8:30:00+02:00,1700,10,40.00,Gas\n2024-03-16 00:30:00+02:99,1800,10,40.00,Gas\n2024/03/17,1900,10,40.00,Gas\n2024-02-30T08:00:00Z,2000,10,40.00,Gas\n2024-03-18T24:00:00Z,2100,10,40.00,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n2024-03-15,Daily Driver,fuel,40.00,1000,10,Gas,,,\n2024-03-15 08:30,Daily Driver,fuel,40.00,1100,10,Gas,,,\n2024-03-15T08:30:00Z,Daily Driver,fuel,40.00,1200,10,Gas,,,\n2024-03-15T08:30:00.000Z,Daily Driver,fuel,40.00,1300,10,Gas,,,\n2024-03-15T00:00:00+02:00,Daily Driver,fuel,40.00,1400,10,Gas,,,\n2024-06-01T00:00:00.000Z,Daily Driver,fuel,40.00,1500,10,Gas,,,\n2024-03-16 08:30:00+02:00,Daily Driver,fuel,40.00,1600,10,Gas,,,\n2024-03-16 8:30:00+02:00,Daily Driver,fuel,40.00,1700,10,Gas,,,\n2024-03-16 00:30:00+02:99,Daily Driver,fuel,40.00,1800,10,Gas,,,\n2024/03/17,Daily Driver,fuel,40.00,1900,10,Gas,,,\n2024-02-30T08:00:00Z,Daily Driver,fuel,40.00,2000,10,Gas,,,\n2024-03-18T24:00:00Z,Daily Driver,fuel,40.00,2100,10,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [
+          [
+            0,
+            1599998400000
+          ],
+          [
+            1,
+            1599985800000
+          ],
+          [
+            2,
+            1599985800000
+          ],
+          [
+            3,
+            1599985800000
+          ],
+          [
+            4,
+            1599955200000
+          ],
+          [
+            5,
+            1166140800000
+          ],
+          [
+            6,
+            1631608200000
+          ],
+          [
+            7,
+            1631608200000
+          ],
+          [
+            8,
+            1631579400000
+          ],
+          [
+            9,
+            1663156800000
+          ],
+          [
+            10,
+            2070950400000
+          ]
+        ],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T12:00:00.000Z",
+          "clientId": "csv:544a0dac8eb4fc19c6265b5e18ff4f79",
+          "legacyClientId": "csv:1325c1cbe395cb8bfb0e34896db84f97",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:37b2ce6edf2ad7bac7514c06799f9ed9",
+          "legacyClientId": "csv:cc87aaa66b4d0d81b61a9a9efd2afd14",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:5f97b96e239ac1661f879b38792ea7b2",
+          "legacyClientId": "csv:968bb63b4e4ad1107ca9f7d63bb42f17",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:43ab1d95d96b94680802e0569c293e40",
+          "legacyClientId": "csv:d68953ff7ece5c6d859fb164d297159c",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-14T22:00:00.000Z",
+          "clientId": "csv:010adc70bb15e8aa335dc2aedac6dbf1",
+          "legacyClientId": "csv:86c1d0caadbc78b68231144dff64025c",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-06-01T00:00:00.000Z",
+          "clientId": "csv:22c91c80ced5e93cca5926c4a371b1bd",
+          "legacyClientId": "csv:1bbe4974a4f1f1c7a28b9d7b695644c3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-16T06:30:00.000Z",
+          "clientId": "csv:77eb822a5c9e589bf9d2a947317f38ff",
+          "legacyClientId": "csv:9e6c9d9aaf6dc3b51ebd900db4f5c088",
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 8:30:00+02:00\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 00:30:00+02:99\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024/03/17\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-02-30T08:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-18T24:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "fuelly, Date header, requested epoch",
+      "source": "fuelly",
+      "dateFormat": "epoch",
+      "csv": "Date,Odometer,Fill Amount,Price,Fuel Type\n2024-03-15,1000,10,40.00,Gas\n2024-03-15 08:30,1100,10,40.00,Gas\n2024-03-15T08:30:00Z,1200,10,40.00,Gas\n2024-03-15T08:30:00.000Z,1300,10,40.00,Gas\n2024-03-15T00:00:00+02:00,1400,10,40.00,Gas\n2024-06-01T00:00:00.000Z,1500,10,40.00,Gas\n2024-03-16 08:30:00+02:00,1600,10,40.00,Gas\n2024-03-16 8:30:00+02:00,1700,10,40.00,Gas\n2024-03-16 00:30:00+02:99,1800,10,40.00,Gas\n2024/03/17,1900,10,40.00,Gas\n2024-02-30T08:00:00Z,2000,10,40.00,Gas\n2024-03-18T24:00:00Z,2100,10,40.00,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n2024-03-15,Daily Driver,fuel,40.00,1000,10,Gas,,,\n2024-03-15 08:30,Daily Driver,fuel,40.00,1100,10,Gas,,,\n2024-03-15T08:30:00Z,Daily Driver,fuel,40.00,1200,10,Gas,,,\n2024-03-15T08:30:00.000Z,Daily Driver,fuel,40.00,1300,10,Gas,,,\n2024-03-15T00:00:00+02:00,Daily Driver,fuel,40.00,1400,10,Gas,,,\n2024-06-01T00:00:00.000Z,Daily Driver,fuel,40.00,1500,10,Gas,,,\n2024-03-16 08:30:00+02:00,Daily Driver,fuel,40.00,1600,10,Gas,,,\n2024-03-16 8:30:00+02:00,Daily Driver,fuel,40.00,1700,10,Gas,,,\n2024-03-16 00:30:00+02:99,Daily Driver,fuel,40.00,1800,10,Gas,,,\n2024/03/17,Daily Driver,fuel,40.00,1900,10,Gas,,,\n2024-02-30T08:00:00Z,Daily Driver,fuel,40.00,2000,10,Gas,,,\n2024-03-18T24:00:00Z,Daily Driver,fuel,40.00,2100,10,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [
+          [
+            0,
+            6740193600000
+          ],
+          [
+            1,
+            6740181000000
+          ],
+          [
+            2,
+            6740181000000
+          ],
+          [
+            3,
+            6740181000000
+          ],
+          [
+            4,
+            6740150400000
+          ],
+          [
+            5,
+            6298646400000
+          ],
+          [
+            6,
+            6771803400000
+          ],
+          [
+            7,
+            6771803400000
+          ],
+          [
+            8,
+            6771774600000
+          ],
+          [
+            9,
+            6803352000000
+          ],
+          [
+            10,
+            7213478400000
+          ]
+        ],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T12:00:00.000Z",
+          "clientId": "csv:c434d1732b36ee8a5d550704b831f539",
+          "legacyClientId": "csv:1325c1cbe395cb8bfb0e34896db84f97",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:8dd8a4a9f617c951bb5d285e0f6e30fa",
+          "legacyClientId": "csv:cc87aaa66b4d0d81b61a9a9efd2afd14",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:a32008a21e5d9d326fe9e47e2d28da39",
+          "legacyClientId": "csv:968bb63b4e4ad1107ca9f7d63bb42f17",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:088e47b4e2f7186c5c53891c9d68d9e2",
+          "legacyClientId": "csv:d68953ff7ece5c6d859fb164d297159c",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-14T22:00:00.000Z",
+          "clientId": "csv:d196a1fdeefd911da586ceba49dab86d",
+          "legacyClientId": "csv:86c1d0caadbc78b68231144dff64025c",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-06-01T00:00:00.000Z",
+          "clientId": "csv:74c94a71ad03ebd77865f759083b9f40",
+          "legacyClientId": "csv:1bbe4974a4f1f1c7a28b9d7b695644c3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-16T06:30:00.000Z",
+          "clientId": "csv:f31c59ad313ca90f0e739e240f53a20d",
+          "legacyClientId": "csv:9e6c9d9aaf6dc3b51ebd900db4f5c088",
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 8:30:00+02:00\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 00:30:00+02:99\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024/03/17\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-02-30T08:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-18T24:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "drivvo, Date header, requested iso",
+      "source": "drivvo",
+      "dateFormat": "iso",
+      "csv": "Date,Odometer,Total price,Volume,Type of fuel\n2024-03-15,1000,40.00,10,Gas\n2024-03-15 08:30,1100,40.00,10,Gas\n2024-03-15T08:30:00Z,1200,40.00,10,Gas\n2024-03-15T08:30:00.000Z,1300,40.00,10,Gas\n2024-03-15T00:00:00+02:00,1400,40.00,10,Gas\n2024-06-01T00:00:00.000Z,1500,40.00,10,Gas\n2024-03-16 08:30:00+02:00,1600,40.00,10,Gas\n2024-03-16 8:30:00+02:00,1700,40.00,10,Gas\n2024-03-16 00:30:00+02:99,1800,40.00,10,Gas\n2024/03/17,1900,40.00,10,Gas\n2024-02-30T08:00:00Z,2000,40.00,10,Gas\n2024-03-18T24:00:00Z,2100,40.00,10,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n2024-03-15,Daily Driver,fuel,40.00,621,2.642,Gas,,,\n2024-03-15 08:30,Daily Driver,fuel,40.00,684,2.642,Gas,,,\n2024-03-15T08:30:00Z,Daily Driver,fuel,40.00,746,2.642,Gas,,,\n2024-03-15T08:30:00.000Z,Daily Driver,fuel,40.00,808,2.642,Gas,,,\n2024-03-15T00:00:00+02:00,Daily Driver,fuel,40.00,870,2.642,Gas,,,\n2024-06-01T00:00:00.000Z,Daily Driver,fuel,40.00,932,2.642,Gas,,,\n2024-03-16 08:30:00+02:00,Daily Driver,fuel,40.00,994,2.642,Gas,,,\n2024-03-16 8:30:00+02:00,Daily Driver,fuel,40.00,1056,2.642,Gas,,,\n2024-03-16 00:30:00+02:99,Daily Driver,fuel,40.00,1118,2.642,Gas,,,\n2024/03/17,Daily Driver,fuel,40.00,1181,2.642,Gas,,,\n2024-02-30T08:00:00Z,Daily Driver,fuel,40.00,1243,2.642,Gas,,,\n2024-03-18T24:00:00Z,Daily Driver,fuel,40.00,1305,2.642,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [
+          [
+            0,
+            1599998400000
+          ],
+          [
+            1,
+            1599985800000
+          ],
+          [
+            2,
+            1599985800000
+          ],
+          [
+            3,
+            1599985800000
+          ],
+          [
+            4,
+            1599955200000
+          ],
+          [
+            5,
+            1166140800000
+          ],
+          [
+            6,
+            1631608200000
+          ],
+          [
+            7,
+            1631608200000
+          ],
+          [
+            8,
+            1631579400000
+          ],
+          [
+            9,
+            1663156800000
+          ],
+          [
+            10,
+            2070950400000
+          ]
+        ],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T12:00:00.000Z",
+          "clientId": "csv:de7026a04d847c3f08bb18738c1bea4e",
+          "legacyClientId": "csv:181eaa9e9cf3044fe1a44944fbeb9ac2",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:3c12b95072b5dada9656c3bb606685fc",
+          "legacyClientId": "csv:e5bf599639e1d4b5c742ce937d8cd3ba",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:e7261d0fb5d5d756008504ccdeff0aeb",
+          "legacyClientId": "csv:49845d713e94c37ca7156eab41271001",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:c87443d32f2e09684425a7570467b4a0",
+          "legacyClientId": "csv:3bbddd7886e2c3efd560fdb171b2f0a1",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-14T22:00:00.000Z",
+          "clientId": "csv:639b3b1c2e8f47f8356868fdc953bf63",
+          "legacyClientId": "csv:068725fdf6ee4059d8a764c37be85ce3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-06-01T00:00:00.000Z",
+          "clientId": "csv:0ea98ba82ba5d9f80afb636cf25dc4b6",
+          "legacyClientId": "csv:5488d4a1c72778847e4ad53b8d6123a3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-16T06:30:00.000Z",
+          "clientId": "csv:6682413e8ab521cd3af54a714b25aee4",
+          "legacyClientId": "csv:7426cf46967800947be90fed2e35b03d",
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 8:30:00+02:00\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 00:30:00+02:99\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024/03/17\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-02-30T08:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-18T24:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "drivvo, Date header, requested mdy",
+      "source": "drivvo",
+      "dateFormat": "mdy",
+      "csv": "Date,Odometer,Total price,Volume,Type of fuel\n2024-03-15,1000,40.00,10,Gas\n2024-03-15 08:30,1100,40.00,10,Gas\n2024-03-15T08:30:00Z,1200,40.00,10,Gas\n2024-03-15T08:30:00.000Z,1300,40.00,10,Gas\n2024-03-15T00:00:00+02:00,1400,40.00,10,Gas\n2024-06-01T00:00:00.000Z,1500,40.00,10,Gas\n2024-03-16 08:30:00+02:00,1600,40.00,10,Gas\n2024-03-16 8:30:00+02:00,1700,40.00,10,Gas\n2024-03-16 00:30:00+02:99,1800,40.00,10,Gas\n2024/03/17,1900,40.00,10,Gas\n2024-02-30T08:00:00Z,2000,40.00,10,Gas\n2024-03-18T24:00:00Z,2100,40.00,10,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n2024-03-15,Daily Driver,fuel,40.00,621,2.642,Gas,,,\n2024-03-15 08:30,Daily Driver,fuel,40.00,684,2.642,Gas,,,\n2024-03-15T08:30:00Z,Daily Driver,fuel,40.00,746,2.642,Gas,,,\n2024-03-15T08:30:00.000Z,Daily Driver,fuel,40.00,808,2.642,Gas,,,\n2024-03-15T00:00:00+02:00,Daily Driver,fuel,40.00,870,2.642,Gas,,,\n2024-06-01T00:00:00.000Z,Daily Driver,fuel,40.00,932,2.642,Gas,,,\n2024-03-16 08:30:00+02:00,Daily Driver,fuel,40.00,994,2.642,Gas,,,\n2024-03-16 8:30:00+02:00,Daily Driver,fuel,40.00,1056,2.642,Gas,,,\n2024-03-16 00:30:00+02:99,Daily Driver,fuel,40.00,1118,2.642,Gas,,,\n2024/03/17,Daily Driver,fuel,40.00,1181,2.642,Gas,,,\n2024-02-30T08:00:00Z,Daily Driver,fuel,40.00,1243,2.642,Gas,,,\n2024-03-18T24:00:00Z,Daily Driver,fuel,40.00,1305,2.642,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [
+          [
+            0,
+            6740193600000
+          ],
+          [
+            1,
+            6740181000000
+          ],
+          [
+            2,
+            6740181000000
+          ],
+          [
+            3,
+            6740181000000
+          ],
+          [
+            4,
+            6740150400000
+          ],
+          [
+            5,
+            6298646400000
+          ],
+          [
+            6,
+            6771803400000
+          ],
+          [
+            7,
+            6771803400000
+          ],
+          [
+            8,
+            6771774600000
+          ],
+          [
+            9,
+            6803352000000
+          ],
+          [
+            10,
+            7213478400000
+          ]
+        ],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T12:00:00.000Z",
+          "clientId": "csv:9d1b70cd39d0d353dcc817753b4e6744",
+          "legacyClientId": "csv:181eaa9e9cf3044fe1a44944fbeb9ac2",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:84273e0ce32a438c96fa1966f0f88b55",
+          "legacyClientId": "csv:e5bf599639e1d4b5c742ce937d8cd3ba",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:45ba2acd4a7af28bb2deda728fe53316",
+          "legacyClientId": "csv:49845d713e94c37ca7156eab41271001",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:27817eb4e8a369acf7662317c52b6df7",
+          "legacyClientId": "csv:3bbddd7886e2c3efd560fdb171b2f0a1",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-14T22:00:00.000Z",
+          "clientId": "csv:1330d95fb87cd691edfac50cd2792491",
+          "legacyClientId": "csv:068725fdf6ee4059d8a764c37be85ce3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-06-01T00:00:00.000Z",
+          "clientId": "csv:4181c18213979206600f8ec52aa3a52c",
+          "legacyClientId": "csv:5488d4a1c72778847e4ad53b8d6123a3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-16T06:30:00.000Z",
+          "clientId": "csv:aad98bd20f44b7412729dca378640321",
+          "legacyClientId": "csv:7426cf46967800947be90fed2e35b03d",
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 8:30:00+02:00\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 00:30:00+02:99\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024/03/17\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-02-30T08:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-18T24:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "drivvo, Date header, requested dmy",
+      "source": "drivvo",
+      "dateFormat": "dmy",
+      "csv": "Date,Odometer,Total price,Volume,Type of fuel\n2024-03-15,1000,40.00,10,Gas\n2024-03-15 08:30,1100,40.00,10,Gas\n2024-03-15T08:30:00Z,1200,40.00,10,Gas\n2024-03-15T08:30:00.000Z,1300,40.00,10,Gas\n2024-03-15T00:00:00+02:00,1400,40.00,10,Gas\n2024-06-01T00:00:00.000Z,1500,40.00,10,Gas\n2024-03-16 08:30:00+02:00,1600,40.00,10,Gas\n2024-03-16 8:30:00+02:00,1700,40.00,10,Gas\n2024-03-16 00:30:00+02:99,1800,40.00,10,Gas\n2024/03/17,1900,40.00,10,Gas\n2024-02-30T08:00:00Z,2000,40.00,10,Gas\n2024-03-18T24:00:00Z,2100,40.00,10,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n2024-03-15,Daily Driver,fuel,40.00,621,2.642,Gas,,,\n2024-03-15 08:30,Daily Driver,fuel,40.00,684,2.642,Gas,,,\n2024-03-15T08:30:00Z,Daily Driver,fuel,40.00,746,2.642,Gas,,,\n2024-03-15T08:30:00.000Z,Daily Driver,fuel,40.00,808,2.642,Gas,,,\n2024-03-15T00:00:00+02:00,Daily Driver,fuel,40.00,870,2.642,Gas,,,\n2024-06-01T00:00:00.000Z,Daily Driver,fuel,40.00,932,2.642,Gas,,,\n2024-03-16 08:30:00+02:00,Daily Driver,fuel,40.00,994,2.642,Gas,,,\n2024-03-16 8:30:00+02:00,Daily Driver,fuel,40.00,1056,2.642,Gas,,,\n2024-03-16 00:30:00+02:99,Daily Driver,fuel,40.00,1118,2.642,Gas,,,\n2024/03/17,Daily Driver,fuel,40.00,1181,2.642,Gas,,,\n2024-02-30T08:00:00Z,Daily Driver,fuel,40.00,1243,2.642,Gas,,,\n2024-03-18T24:00:00Z,Daily Driver,fuel,40.00,1305,2.642,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [
+          [
+            0,
+            1599998400000
+          ],
+          [
+            1,
+            1599985800000
+          ],
+          [
+            2,
+            1599985800000
+          ],
+          [
+            3,
+            1599985800000
+          ],
+          [
+            4,
+            1599955200000
+          ],
+          [
+            5,
+            1166140800000
+          ],
+          [
+            6,
+            1631608200000
+          ],
+          [
+            7,
+            1631608200000
+          ],
+          [
+            8,
+            1631579400000
+          ],
+          [
+            9,
+            1663156800000
+          ],
+          [
+            10,
+            2070950400000
+          ]
+        ],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T12:00:00.000Z",
+          "clientId": "csv:de7026a04d847c3f08bb18738c1bea4e",
+          "legacyClientId": "csv:181eaa9e9cf3044fe1a44944fbeb9ac2",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:3c12b95072b5dada9656c3bb606685fc",
+          "legacyClientId": "csv:e5bf599639e1d4b5c742ce937d8cd3ba",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:e7261d0fb5d5d756008504ccdeff0aeb",
+          "legacyClientId": "csv:49845d713e94c37ca7156eab41271001",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:c87443d32f2e09684425a7570467b4a0",
+          "legacyClientId": "csv:3bbddd7886e2c3efd560fdb171b2f0a1",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-14T22:00:00.000Z",
+          "clientId": "csv:639b3b1c2e8f47f8356868fdc953bf63",
+          "legacyClientId": "csv:068725fdf6ee4059d8a764c37be85ce3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-06-01T00:00:00.000Z",
+          "clientId": "csv:0ea98ba82ba5d9f80afb636cf25dc4b6",
+          "legacyClientId": "csv:5488d4a1c72778847e4ad53b8d6123a3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-16T06:30:00.000Z",
+          "clientId": "csv:6682413e8ab521cd3af54a714b25aee4",
+          "legacyClientId": "csv:7426cf46967800947be90fed2e35b03d",
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 8:30:00+02:00\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 00:30:00+02:99\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024/03/17\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-02-30T08:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-18T24:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "drivvo, Date header, requested epoch",
+      "source": "drivvo",
+      "dateFormat": "epoch",
+      "csv": "Date,Odometer,Total price,Volume,Type of fuel\n2024-03-15,1000,40.00,10,Gas\n2024-03-15 08:30,1100,40.00,10,Gas\n2024-03-15T08:30:00Z,1200,40.00,10,Gas\n2024-03-15T08:30:00.000Z,1300,40.00,10,Gas\n2024-03-15T00:00:00+02:00,1400,40.00,10,Gas\n2024-06-01T00:00:00.000Z,1500,40.00,10,Gas\n2024-03-16 08:30:00+02:00,1600,40.00,10,Gas\n2024-03-16 8:30:00+02:00,1700,40.00,10,Gas\n2024-03-16 00:30:00+02:99,1800,40.00,10,Gas\n2024/03/17,1900,40.00,10,Gas\n2024-02-30T08:00:00Z,2000,40.00,10,Gas\n2024-03-18T24:00:00Z,2100,40.00,10,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n2024-03-15,Daily Driver,fuel,40.00,621,2.642,Gas,,,\n2024-03-15 08:30,Daily Driver,fuel,40.00,684,2.642,Gas,,,\n2024-03-15T08:30:00Z,Daily Driver,fuel,40.00,746,2.642,Gas,,,\n2024-03-15T08:30:00.000Z,Daily Driver,fuel,40.00,808,2.642,Gas,,,\n2024-03-15T00:00:00+02:00,Daily Driver,fuel,40.00,870,2.642,Gas,,,\n2024-06-01T00:00:00.000Z,Daily Driver,fuel,40.00,932,2.642,Gas,,,\n2024-03-16 08:30:00+02:00,Daily Driver,fuel,40.00,994,2.642,Gas,,,\n2024-03-16 8:30:00+02:00,Daily Driver,fuel,40.00,1056,2.642,Gas,,,\n2024-03-16 00:30:00+02:99,Daily Driver,fuel,40.00,1118,2.642,Gas,,,\n2024/03/17,Daily Driver,fuel,40.00,1181,2.642,Gas,,,\n2024-02-30T08:00:00Z,Daily Driver,fuel,40.00,1243,2.642,Gas,,,\n2024-03-18T24:00:00Z,Daily Driver,fuel,40.00,1305,2.642,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [
+          [
+            0,
+            1599998400000
+          ],
+          [
+            1,
+            1599985800000
+          ],
+          [
+            2,
+            1599985800000
+          ],
+          [
+            3,
+            1599985800000
+          ],
+          [
+            4,
+            1599955200000
+          ],
+          [
+            5,
+            1166140800000
+          ],
+          [
+            6,
+            1631608200000
+          ],
+          [
+            7,
+            1631608200000
+          ],
+          [
+            8,
+            1631579400000
+          ],
+          [
+            9,
+            1663156800000
+          ],
+          [
+            10,
+            2070950400000
+          ]
+        ],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T12:00:00.000Z",
+          "clientId": "csv:de7026a04d847c3f08bb18738c1bea4e",
+          "legacyClientId": "csv:181eaa9e9cf3044fe1a44944fbeb9ac2",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:3c12b95072b5dada9656c3bb606685fc",
+          "legacyClientId": "csv:e5bf599639e1d4b5c742ce937d8cd3ba",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:e7261d0fb5d5d756008504ccdeff0aeb",
+          "legacyClientId": "csv:49845d713e94c37ca7156eab41271001",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-15T08:30:00.000Z",
+          "clientId": "csv:c87443d32f2e09684425a7570467b4a0",
+          "legacyClientId": "csv:3bbddd7886e2c3efd560fdb171b2f0a1",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-14T22:00:00.000Z",
+          "clientId": "csv:639b3b1c2e8f47f8356868fdc953bf63",
+          "legacyClientId": "csv:068725fdf6ee4059d8a764c37be85ce3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-06-01T00:00:00.000Z",
+          "clientId": "csv:0ea98ba82ba5d9f80afb636cf25dc4b6",
+          "legacyClientId": "csv:5488d4a1c72778847e4ad53b8d6123a3",
+          "aliasClientId": null
+        },
+        {
+          "status": "ready",
+          "message": null,
+          "date": "2024-03-16T06:30:00.000Z",
+          "clientId": "csv:6682413e8ab521cd3af54a714b25aee4",
+          "legacyClientId": "csv:7426cf46967800947be90fed2e35b03d",
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 8:30:00+02:00\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-16 00:30:00+02:99\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024/03/17\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-02-30T08:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"2024-03-18T24:00:00Z\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "fuelly, DATE header, requested iso",
+      "source": "fuelly",
+      "dateFormat": "iso",
+      "csv": "DATE,Odometer,Fill Amount,Price,Fuel Type\n2024-03-15,1000,10,40.00,Gas\n2024-03-15 08:30,1100,10,40.00,Gas\n2024-03-15T08:30:00Z,1200,10,40.00,Gas\n2024-03-15T08:30:00.000Z,1300,10,40.00,Gas\n2024-03-15T00:00:00+02:00,1400,10,40.00,Gas\n2024-06-01T00:00:00.000Z,1500,10,40.00,Gas\n2024-03-16 08:30:00+02:00,1600,10,40.00,Gas\n2024-03-16 8:30:00+02:00,1700,10,40.00,Gas\n2024-03-16 00:30:00+02:99,1800,10,40.00,Gas\n2024/03/17,1900,10,40.00,Gas\n2024-02-30T08:00:00Z,2000,10,40.00,Gas\n2024-03-18T24:00:00Z,2100,10,40.00,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n,Daily Driver,fuel,40.00,1000,10,Gas,,,\n,Daily Driver,fuel,40.00,1100,10,Gas,,,\n,Daily Driver,fuel,40.00,1200,10,Gas,,,\n,Daily Driver,fuel,40.00,1300,10,Gas,,,\n,Daily Driver,fuel,40.00,1400,10,Gas,,,\n,Daily Driver,fuel,40.00,1500,10,Gas,,,\n,Daily Driver,fuel,40.00,1600,10,Gas,,,\n,Daily Driver,fuel,40.00,1700,10,Gas,,,\n,Daily Driver,fuel,40.00,1800,10,Gas,,,\n,Daily Driver,fuel,40.00,1900,10,Gas,,,\n,Daily Driver,fuel,40.00,2000,10,Gas,,,\n,Daily Driver,fuel,40.00,2100,10,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "fuelly, DATE header, requested mdy",
+      "source": "fuelly",
+      "dateFormat": "mdy",
+      "csv": "DATE,Odometer,Fill Amount,Price,Fuel Type\n2024-03-15,1000,10,40.00,Gas\n2024-03-15 08:30,1100,10,40.00,Gas\n2024-03-15T08:30:00Z,1200,10,40.00,Gas\n2024-03-15T08:30:00.000Z,1300,10,40.00,Gas\n2024-03-15T00:00:00+02:00,1400,10,40.00,Gas\n2024-06-01T00:00:00.000Z,1500,10,40.00,Gas\n2024-03-16 08:30:00+02:00,1600,10,40.00,Gas\n2024-03-16 8:30:00+02:00,1700,10,40.00,Gas\n2024-03-16 00:30:00+02:99,1800,10,40.00,Gas\n2024/03/17,1900,10,40.00,Gas\n2024-02-30T08:00:00Z,2000,10,40.00,Gas\n2024-03-18T24:00:00Z,2100,10,40.00,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n,Daily Driver,fuel,40.00,1000,10,Gas,,,\n,Daily Driver,fuel,40.00,1100,10,Gas,,,\n,Daily Driver,fuel,40.00,1200,10,Gas,,,\n,Daily Driver,fuel,40.00,1300,10,Gas,,,\n,Daily Driver,fuel,40.00,1400,10,Gas,,,\n,Daily Driver,fuel,40.00,1500,10,Gas,,,\n,Daily Driver,fuel,40.00,1600,10,Gas,,,\n,Daily Driver,fuel,40.00,1700,10,Gas,,,\n,Daily Driver,fuel,40.00,1800,10,Gas,,,\n,Daily Driver,fuel,40.00,1900,10,Gas,,,\n,Daily Driver,fuel,40.00,2000,10,Gas,,,\n,Daily Driver,fuel,40.00,2100,10,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "fuelly, DATE header, requested dmy",
+      "source": "fuelly",
+      "dateFormat": "dmy",
+      "csv": "DATE,Odometer,Fill Amount,Price,Fuel Type\n2024-03-15,1000,10,40.00,Gas\n2024-03-15 08:30,1100,10,40.00,Gas\n2024-03-15T08:30:00Z,1200,10,40.00,Gas\n2024-03-15T08:30:00.000Z,1300,10,40.00,Gas\n2024-03-15T00:00:00+02:00,1400,10,40.00,Gas\n2024-06-01T00:00:00.000Z,1500,10,40.00,Gas\n2024-03-16 08:30:00+02:00,1600,10,40.00,Gas\n2024-03-16 8:30:00+02:00,1700,10,40.00,Gas\n2024-03-16 00:30:00+02:99,1800,10,40.00,Gas\n2024/03/17,1900,10,40.00,Gas\n2024-02-30T08:00:00Z,2000,10,40.00,Gas\n2024-03-18T24:00:00Z,2100,10,40.00,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n,Daily Driver,fuel,40.00,1000,10,Gas,,,\n,Daily Driver,fuel,40.00,1100,10,Gas,,,\n,Daily Driver,fuel,40.00,1200,10,Gas,,,\n,Daily Driver,fuel,40.00,1300,10,Gas,,,\n,Daily Driver,fuel,40.00,1400,10,Gas,,,\n,Daily Driver,fuel,40.00,1500,10,Gas,,,\n,Daily Driver,fuel,40.00,1600,10,Gas,,,\n,Daily Driver,fuel,40.00,1700,10,Gas,,,\n,Daily Driver,fuel,40.00,1800,10,Gas,,,\n,Daily Driver,fuel,40.00,1900,10,Gas,,,\n,Daily Driver,fuel,40.00,2000,10,Gas,,,\n,Daily Driver,fuel,40.00,2100,10,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "fuelly, DATE header, requested epoch",
+      "source": "fuelly",
+      "dateFormat": "epoch",
+      "csv": "DATE,Odometer,Fill Amount,Price,Fuel Type\n2024-03-15,1000,10,40.00,Gas\n2024-03-15 08:30,1100,10,40.00,Gas\n2024-03-15T08:30:00Z,1200,10,40.00,Gas\n2024-03-15T08:30:00.000Z,1300,10,40.00,Gas\n2024-03-15T00:00:00+02:00,1400,10,40.00,Gas\n2024-06-01T00:00:00.000Z,1500,10,40.00,Gas\n2024-03-16 08:30:00+02:00,1600,10,40.00,Gas\n2024-03-16 8:30:00+02:00,1700,10,40.00,Gas\n2024-03-16 00:30:00+02:99,1800,10,40.00,Gas\n2024/03/17,1900,10,40.00,Gas\n2024-02-30T08:00:00Z,2000,10,40.00,Gas\n2024-03-18T24:00:00Z,2100,10,40.00,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n,Daily Driver,fuel,40.00,1000,10,Gas,,,\n,Daily Driver,fuel,40.00,1100,10,Gas,,,\n,Daily Driver,fuel,40.00,1200,10,Gas,,,\n,Daily Driver,fuel,40.00,1300,10,Gas,,,\n,Daily Driver,fuel,40.00,1400,10,Gas,,,\n,Daily Driver,fuel,40.00,1500,10,Gas,,,\n,Daily Driver,fuel,40.00,1600,10,Gas,,,\n,Daily Driver,fuel,40.00,1700,10,Gas,,,\n,Daily Driver,fuel,40.00,1800,10,Gas,,,\n,Daily Driver,fuel,40.00,1900,10,Gas,,,\n,Daily Driver,fuel,40.00,2000,10,Gas,,,\n,Daily Driver,fuel,40.00,2100,10,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "drivvo, DATE header, requested iso",
+      "source": "drivvo",
+      "dateFormat": "iso",
+      "csv": "DATE,Odometer,Total price,Volume,Type of fuel\n2024-03-15,1000,40.00,10,Gas\n2024-03-15 08:30,1100,40.00,10,Gas\n2024-03-15T08:30:00Z,1200,40.00,10,Gas\n2024-03-15T08:30:00.000Z,1300,40.00,10,Gas\n2024-03-15T00:00:00+02:00,1400,40.00,10,Gas\n2024-06-01T00:00:00.000Z,1500,40.00,10,Gas\n2024-03-16 08:30:00+02:00,1600,40.00,10,Gas\n2024-03-16 8:30:00+02:00,1700,40.00,10,Gas\n2024-03-16 00:30:00+02:99,1800,40.00,10,Gas\n2024/03/17,1900,40.00,10,Gas\n2024-02-30T08:00:00Z,2000,40.00,10,Gas\n2024-03-18T24:00:00Z,2100,40.00,10,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n,Daily Driver,fuel,40.00,621,2.642,Gas,,,\n,Daily Driver,fuel,40.00,684,2.642,Gas,,,\n,Daily Driver,fuel,40.00,746,2.642,Gas,,,\n,Daily Driver,fuel,40.00,808,2.642,Gas,,,\n,Daily Driver,fuel,40.00,870,2.642,Gas,,,\n,Daily Driver,fuel,40.00,932,2.642,Gas,,,\n,Daily Driver,fuel,40.00,994,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1056,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1118,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1181,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1243,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1305,2.642,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "drivvo, DATE header, requested mdy",
+      "source": "drivvo",
+      "dateFormat": "mdy",
+      "csv": "DATE,Odometer,Total price,Volume,Type of fuel\n2024-03-15,1000,40.00,10,Gas\n2024-03-15 08:30,1100,40.00,10,Gas\n2024-03-15T08:30:00Z,1200,40.00,10,Gas\n2024-03-15T08:30:00.000Z,1300,40.00,10,Gas\n2024-03-15T00:00:00+02:00,1400,40.00,10,Gas\n2024-06-01T00:00:00.000Z,1500,40.00,10,Gas\n2024-03-16 08:30:00+02:00,1600,40.00,10,Gas\n2024-03-16 8:30:00+02:00,1700,40.00,10,Gas\n2024-03-16 00:30:00+02:99,1800,40.00,10,Gas\n2024/03/17,1900,40.00,10,Gas\n2024-02-30T08:00:00Z,2000,40.00,10,Gas\n2024-03-18T24:00:00Z,2100,40.00,10,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n,Daily Driver,fuel,40.00,621,2.642,Gas,,,\n,Daily Driver,fuel,40.00,684,2.642,Gas,,,\n,Daily Driver,fuel,40.00,746,2.642,Gas,,,\n,Daily Driver,fuel,40.00,808,2.642,Gas,,,\n,Daily Driver,fuel,40.00,870,2.642,Gas,,,\n,Daily Driver,fuel,40.00,932,2.642,Gas,,,\n,Daily Driver,fuel,40.00,994,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1056,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1118,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1181,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1243,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1305,2.642,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "drivvo, DATE header, requested dmy",
+      "source": "drivvo",
+      "dateFormat": "dmy",
+      "csv": "DATE,Odometer,Total price,Volume,Type of fuel\n2024-03-15,1000,40.00,10,Gas\n2024-03-15 08:30,1100,40.00,10,Gas\n2024-03-15T08:30:00Z,1200,40.00,10,Gas\n2024-03-15T08:30:00.000Z,1300,40.00,10,Gas\n2024-03-15T00:00:00+02:00,1400,40.00,10,Gas\n2024-06-01T00:00:00.000Z,1500,40.00,10,Gas\n2024-03-16 08:30:00+02:00,1600,40.00,10,Gas\n2024-03-16 8:30:00+02:00,1700,40.00,10,Gas\n2024-03-16 00:30:00+02:99,1800,40.00,10,Gas\n2024/03/17,1900,40.00,10,Gas\n2024-02-30T08:00:00Z,2000,40.00,10,Gas\n2024-03-18T24:00:00Z,2100,40.00,10,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n,Daily Driver,fuel,40.00,621,2.642,Gas,,,\n,Daily Driver,fuel,40.00,684,2.642,Gas,,,\n,Daily Driver,fuel,40.00,746,2.642,Gas,,,\n,Daily Driver,fuel,40.00,808,2.642,Gas,,,\n,Daily Driver,fuel,40.00,870,2.642,Gas,,,\n,Daily Driver,fuel,40.00,932,2.642,Gas,,,\n,Daily Driver,fuel,40.00,994,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1056,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1118,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1181,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1243,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1305,2.642,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    },
+    {
+      "name": "drivvo, DATE header, requested epoch",
+      "source": "drivvo",
+      "dateFormat": "epoch",
+      "csv": "DATE,Odometer,Total price,Volume,Type of fuel\n2024-03-15,1000,40.00,10,Gas\n2024-03-15 08:30,1100,40.00,10,Gas\n2024-03-15T08:30:00Z,1200,40.00,10,Gas\n2024-03-15T08:30:00.000Z,1300,40.00,10,Gas\n2024-03-15T00:00:00+02:00,1400,40.00,10,Gas\n2024-06-01T00:00:00.000Z,1500,40.00,10,Gas\n2024-03-16 08:30:00+02:00,1600,40.00,10,Gas\n2024-03-16 8:30:00+02:00,1700,40.00,10,Gas\n2024-03-16 00:30:00+02:99,1800,40.00,10,Gas\n2024/03/17,1900,40.00,10,Gas\n2024-02-30T08:00:00Z,2000,40.00,10,Gas\n2024-03-18T24:00:00Z,2100,40.00,10,Gas",
+      "native": {
+        "csv": "date,vehicle,category,amount,mileage,volume,fuelType,description,tags,missedFillup\n,Daily Driver,fuel,40.00,621,2.642,Gas,,,\n,Daily Driver,fuel,40.00,684,2.642,Gas,,,\n,Daily Driver,fuel,40.00,746,2.642,Gas,,,\n,Daily Driver,fuel,40.00,808,2.642,Gas,,,\n,Daily Driver,fuel,40.00,870,2.642,Gas,,,\n,Daily Driver,fuel,40.00,932,2.642,Gas,,,\n,Daily Driver,fuel,40.00,994,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1056,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1118,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1181,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1243,2.642,Gas,,,\n,Daily Driver,fuel,40.00,1305,2.642,Gas,,,",
+        "rowErrors": [],
+        "wallClockRows": [],
+        "unmappedCategories": []
+      },
+      "rows": [
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        },
+        {
+          "status": "error",
+          "message": "Invalid date \"\". Use YYYY-MM-DD",
+          "date": null,
+          "clientId": null,
+          "legacyClientId": null,
+          "aliasClientId": null
+        }
+      ]
+    }
+  ]
+}

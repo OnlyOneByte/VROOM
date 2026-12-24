@@ -151,23 +151,32 @@ async function tripWithReadingPhoto(ctx: TestApp, carId: string, label: string):
   return trip;
 }
 
-async function tripEndPastReminderDue(ctx: TestApp, carId: string): Promise<PreparedCall> {
+async function tripEndOntoReadingPastReminderDue(
+  ctx: TestApp,
+  carId: string
+): Promise<PreparedCall> {
   const driverId = await sharedCarGuest(ctx, carId);
   const trip = await tripWithReadingPhoto(ctx, carId, 'budget-kept-dash');
-  await mileageReminder(ctx, carId, 2_850, 'expense');
+  await createdId(ctx, `/api/v1/odometer/${carId}`, { odometer: 2_900, recordedAt: TRIP_DAY });
+  await mileageReminder(ctx, carId, 2_850, 'expense', 'both');
   return { path: `/api/v1/trips/${trip}`, call: { body: { endOdometer: 2_900, driverId } } };
 }
 
 async function tripDeleteWithReadingPhoto(ctx: TestApp, carId: string): Promise<PreparedCall> {
+  await createdId(ctx, `/api/v1/odometer/${carId}`, {
+    odometer: 2_650,
+    recordedAt: '2024-06-18T12:00:00.000Z',
+  });
   const trip = await tripWithReadingPhoto(ctx, carId, 'budget-deleted-dash');
-  await mileageReminder(ctx, carId, 50_000, 'notification');
+  await mileageReminder(ctx, carId, 2_650, 'expense', 'both');
   return { path: `/api/v1/trips/${trip}?keepOdometer=false`, call: {} };
 }
 
 const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
   'PUT /api/v1/odometer/:id': (ctx, data) =>
     readingPastReminderDue(ctx, data.vehicleIds[4] as string),
-  'PUT /api/v1/trips/:id': (ctx, data) => tripEndPastReminderDue(ctx, data.vehicleIds[2] as string),
+  'PUT /api/v1/trips/:id': (ctx, data) =>
+    tripEndOntoReadingPastReminderDue(ctx, data.vehicleIds[2] as string),
   'DELETE /api/v1/trips/:id': (ctx, data) =>
     tripDeleteWithReadingPhoto(ctx, data.vehicleIds[3] as string),
 };
