@@ -73,6 +73,34 @@ const timedOut = new SvelteMap<string, SentEdit>();
 let nextSeq = 0;
 let owner: string | undefined;
 let epoch = 0;
+let guardingLeave = false;
+let putsOnTheWire = 0;
+
+function confirmLeave(event: BeforeUnloadEvent): void {
+	event.preventDefault();
+	event.returnValue = '';
+}
+
+function guardLeaveWhileSaving(): void {
+	if (typeof window === 'undefined') return;
+	const saving = inFlight.size > 0 || putsOnTheWire > 0;
+	if (saving === guardingLeave) return;
+	guardingLeave = saving;
+	if (saving) window.addEventListener('beforeunload', confirmLeave);
+	else window.removeEventListener('beforeunload', confirmLeave);
+}
+
+function settledPut(): void {
+	putsOnTheWire--;
+	guardLeaveWhileSaving();
+}
+
+function guardedUntilSettled<T>(request: Promise<T>): Promise<T> {
+	putsOnTheWire++;
+	guardLeaveWhileSaving();
+	void Promise.resolve(request).then(settledPut, settledPut);
+	return request;
+}
 
 function account(): number {
 	const id = authStore.user?.id;
@@ -206,11 +234,13 @@ async function put(id: string, seq: number, sent: SentEdit): Promise<void> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(new RequestTimeoutError()), EDIT_TIMEOUT_MS);
 	try {
-		const saved: Expense | undefined = await expenseApi.updateExpense(id, payload, {
-			expectedUpdatedAt,
-			signal: controller.signal,
-			...(clearedFields?.size && { clearedFields })
-		});
+		const saved: Expense | undefined = await guardedUntilSettled(
+			expenseApi.updateExpense(id, payload, {
+				expectedUpdatedAt,
+				signal: controller.signal,
+				...(clearedFields?.size && { clearedFields })
+			})
+		);
 		if (account() !== at) return;
 		landed(id, seq, saved);
 	} catch (error) {
@@ -261,8 +291,10 @@ function send(id: string): void {
 			: undefined
 	);
 	inFlight.set(id, next);
+	guardLeaveWhileSaving();
 	void next.finally(() => {
 		if (inFlight.get(id) === next) inFlight.delete(id);
+		guardLeaveWhileSaving();
 	});
 }
 
@@ -511,4 +543,5 @@ export function resetPendingEdits(): void {
 	latest.clear();
 	ownStamps.clear();
 	timedOut.clear();
+	guardLeaveWhileSaving();
 }
