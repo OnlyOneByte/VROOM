@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import { users } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
@@ -10,7 +10,8 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { IMPORT_FORMATS } from '../import-mapping-presets';
+import type { ColumnMapping } from '../import-mapping';
+import { findImportFormat, IMPORT_FORMATS } from '../import-mapping-presets';
 
 let ctx: TestApp;
 
@@ -303,6 +304,32 @@ describe('POST /import — the date order and units picked for a preset file', (
         ...choices,
       },
     });
+
+  test('the picked-order flag passes request validation and reaches the format unchanged', async () => {
+    await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
+    const fuelly = findImportFormat('fuelly');
+    if (!fuelly) throw new Error('the Fuelly format is missing');
+    const toNativeCsv = spyOn(fuelly, 'toNativeCsv');
+    const mapping: ColumnMapping = {
+      source: 'fuelly',
+      columns: {},
+      targetVehicle: 'Daily Driver',
+      dateFormat: 'dmy',
+      dateFormatPicked: true,
+    };
+    try {
+      const res = await ctx.authed('POST', '/api/v1/expenses/import', {
+        csv: AMBIGUOUS_FUELLY_CSV,
+        dryRun: true,
+        mapping,
+      });
+      expect(res.status).toBe(200);
+      expect(toNativeCsv).toHaveBeenCalledTimes(1);
+      expect(toNativeCsv.mock.calls[0]?.[1].mapping).toEqual(mapping);
+    } finally {
+      toNativeCsv.mockRestore();
+    }
+  });
 
   test('a picked day-first order and metric units win over the Fuelly defaults', async () => {
     await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });

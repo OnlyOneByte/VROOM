@@ -1,26 +1,49 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from 'bun:test';
 import type { ReservedSQL } from 'bun';
-import { eq } from 'drizzle-orm';
-import { appContext, repos } from '../../../app-context';
+import { eq, sql } from 'drizzle-orm';
+import { app } from '../../../app';
+import {
+  type AppContext,
+  appContext,
+  createPostgresAppContext,
+  installAppContext,
+  repos,
+} from '../../../app-context';
 import { bunSqlConnection, openAsyncPostgres, portableDatabase } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
 import { rawAll, writerLock } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import type { AppDb } from '../../../db/handle';
-import { expenses, users, vehicles } from '../../../db/schema';
+import { expenses, serverSettings, userPreferences, users, vehicles } from '../../../db/schema';
 import { traceStatements } from '../../../db/statement-count';
+import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { sendSweepCall } from '../../../test-helpers/route-bodies';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { buildImportPlan } from '../import-csv';
 import type { ImportRow } from '../import-write';
 import { ExpenseRepository } from '../repository';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const TEST_TIMEOUT_MS = 30_000;
+const WAIT_LIMIT_MS = 10_000;
 const CLOCK_ADVANCE_MS = 2100;
 const USD = { seen: 'USD', fallback: 'USD' };
 const STORED_LONG_AGO = new Date('2020-01-01T00:00:00Z');
+const STORED_ID = 'stored-legacy';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const seconds = (at: Date | null | undefined) => Math.floor((at?.getTime() ?? 0) / 1000);
+const wallSecond = () => Math.floor(Date.now() / 1000);
 
 function databaseUrl(base: string, name: string): string {
   const url = new URL(base);
@@ -28,84 +51,139 @@ function databaseUrl(base: string, name: string): string {
   return url.toString();
 }
 
-function row(vehicleId: string, i: number, clientId: string, legacyClientId?: string): ImportRow {
-  return {
-    vehicleId,
-    category: 'misc',
-    date: new Date(Date.UTC(2024, 0, 1, 12) + i * 60_000),
-    expenseAmount: 1000 + i,
-    description: `row ${i}`,
-    clientId,
-    ...(legacyClientId && { legacyClientId }),
-  } as ImportRow;
+function importCsv(carId: string): string {
+  return [
+    'date,vehicle,category,amount',
+    `2024-03-15,${carId},misc,12.50`,
+    `2024-03-16,${carId},misc,13.50`,
+    `2024-03-17,${carId},misc,14.50`,
+  ].join('\n');
 }
 
 interface Account {
   db: AppDb;
-  repo: ExpenseRepository;
   userId: string;
-  vehicleId: string;
+  carId: string;
+  send: (csv: string) => Promise<Response>;
 }
 
-async function storeLegacyRow(account: Account): Promise<void> {
-  await account.db.insert(expenses).values({
-    ...row(account.vehicleId, 0, 'legacy-0'),
+interface FileKeys {
+  legacy: string;
+  upgradedTo: string;
+}
+
+function keysOfFirstRow(account: Account): FileKeys {
+  const car = { id: account.carId, make: 'Race', model: 'Car', year: 2020 };
+  const [first] = buildImportPlan(importCsv(account.carId), [car]).rows;
+  if (!first?.legacyClientId || !first.expense?.clientId) {
+    throw new Error('the first row should carry a legacy key');
+  }
+  return { legacy: first.legacyClientId, upgradedTo: first.expense.clientId };
+}
+
+function legacyRow(account: Account, clientId: string, updatedAt = STORED_LONG_AGO) {
+  return {
+    id: STORED_ID,
+    vehicleId: account.carId,
     userId: account.userId,
+    category: 'misc' as const,
+    date: new Date('2024-03-15T12:00:00Z'),
+    expenseAmount: 1250,
+    clientId,
     createdAt: STORED_LONG_AGO,
-    updatedAt: STORED_LONG_AGO,
-  });
+    updatedAt,
+  };
 }
 
-const fileOf = (vehicleId: string) => [
-  row(vehicleId, 0, 'current-0', 'legacy-0'),
-  row(vehicleId, 1, 'new-1'),
-  row(vehicleId, 2, 'new-2'),
-];
+function legacyUpgradeRow(account: Account, keys: FileKeys): ImportRow {
+  return {
+    vehicleId: account.carId,
+    category: 'misc',
+    date: new Date('2024-03-15T12:00:00Z'),
+    expenseAmount: 1250,
+    clientId: keys.upgradedTo,
+    legacyClientId: keys.legacy,
+  } as ImportRow;
+}
 
 async function storedRows(account: Account) {
   const rows = await account.db
     .select({
+      id: expenses.id,
       clientId: expenses.clientId,
       createdAt: expenses.createdAt,
       updatedAt: expenses.updatedAt,
     })
     .from(expenses)
     .where(eq(expenses.userId, account.userId));
-  return new Map(rows.map((stored) => [stored.clientId, stored]));
+  return new Map(rows.map((stored) => [stored.id, stored]));
 }
 
-const seconds = (at: Date | null | undefined) => Math.floor((at?.getTime() ?? 0) / 1000);
-
-async function importQueuedBehindTheOnlyConnection(account: Account) {
-  await storeLegacyRow(account);
-  const gate = Promise.withResolvers<void>();
-  const held = account.db.transaction(() => gate.promise);
-  await sleep(20);
-  const traced = traceStatements(() =>
-    account.repo.importExpenses(fileOf(account.vehicleId), account.userId, USD)
+function holdBeforeTheWrite() {
+  const reached = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const original = ExpenseRepository.prototype.importExpenses;
+  const spy = spyOn(ExpenseRepository.prototype, 'importExpenses').mockImplementation(
+    async function (this: ExpenseRepository, ...args: Parameters<typeof original>) {
+      reached.resolve();
+      await resume.promise;
+      return original.apply(this, args);
+    }
   );
-  await sleep(CLOCK_ADVANCE_MS);
-  const releasedAt = Date.now();
-  gate.resolve();
-  await held;
-  const { result, live } = await traced;
-  return { result, live, releaseSecond: Math.floor(releasedAt / 1000) };
+  return {
+    reached: reached.promise,
+    resume: () => resume.resolve(),
+    restore: () => {
+      resume.resolve();
+      spy.mockRestore();
+    },
+  };
 }
 
-async function expectStampedAfterRelease(account: Account): Promise<void> {
-  const { result, live, releaseSecond } = await importQueuedBehindTheOnlyConnection(account);
+async function expectStampedAtOrAfter(
+  account: Account,
+  response: Promise<{ result: Response; live: { sent: string[] } }>,
+  releaseSecond: number,
+  keys: FileKeys
+): Promise<void> {
+  const { result: res, live } = await response;
+  const body = (await res.json()) as { data: { imported: number; duplicates: number } };
 
-  expect(result).toEqual({ imported: 2, duplicates: 1 });
-  expect(live.sent.some((text) => /^with import_now/.test(text))).toBe(true);
+  expect(res.status, JSON.stringify(body)).toBe(200);
+  expect(body.data).toMatchObject({ imported: 2, duplicates: 1 });
+  expect(live.sent.some((text) => /import_now/.test(text))).toBe(true);
   const stored = await storedRows(account);
-  expect([...stored.keys()].sort()).toEqual(['current-0', 'new-1', 'new-2']);
-  for (const key of ['new-1', 'new-2']) {
-    expect(seconds(stored.get(key)?.createdAt)).toBeGreaterThanOrEqual(releaseSecond);
-    expect(seconds(stored.get(key)?.updatedAt)).toBeGreaterThanOrEqual(releaseSecond);
-  }
-  const upgraded = stored.get('current-0');
+  expect(stored.size).toBe(3);
+  const upgraded = stored.get(STORED_ID);
+  expect(upgraded?.clientId).toBe(keys.upgradedTo);
   expect(seconds(upgraded?.createdAt)).toBe(seconds(STORED_LONG_AGO));
   expect(seconds(upgraded?.updatedAt)).toBeGreaterThanOrEqual(releaseSecond);
+  const added = [...stored.values()].filter((row) => row.id !== STORED_ID);
+  for (const row of added) {
+    expect(seconds(row.createdAt)).toBeGreaterThanOrEqual(releaseSecond);
+    expect(seconds(row.updatedAt)).toBeGreaterThanOrEqual(releaseSecond);
+  }
+}
+
+async function importQueuedBehindTheOnlyConnection(account: Account): Promise<void> {
+  const keys = keysOfFirstRow(account);
+  await account.db.insert(expenses).values(legacyRow(account, keys.legacy));
+  const write = holdBeforeTheWrite();
+  try {
+    const response = traceStatements(() => account.send(importCsv(account.carId)));
+    await write.reached;
+    const gate = Promise.withResolvers<void>();
+    const held = account.db.transaction(() => gate.promise);
+    await sleep(20);
+    write.resume();
+    await sleep(CLOCK_ADVANCE_MS);
+    const releaseSecond = wallSecond();
+    gate.resolve();
+    await held;
+    await expectStampedAtOrAfter(account, response, releaseSecond, keys);
+  } finally {
+    write.restore();
+  }
 }
 
 describe.skipIf(ACTIVE_DIALECT !== 'pg')('an import queued behind a pool of one connection', () => {
@@ -119,12 +197,12 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('an import queued behind a pool of one 
   test(
     'stamps new rows and upgraded keys with a time after the connection frees up',
     async () => {
-      const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
-      await expectStampedAfterRelease({
+      const carId = await seedVehicle(ctx, { make: 'Race', model: 'Car', year: 2020 });
+      await importQueuedBehindTheOnlyConnection({
         db: appContext().asyncDb,
-        repo: repos().expenses,
         userId: ctx.user.id,
-        vehicleId,
+        carId,
+        send: (csv) => ctx.authed('POST', '/api/v1/expenses/import', { csv }),
       });
     },
     TEST_TIMEOUT_MS
@@ -138,40 +216,85 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const admin = new Bun.SQL(SERVER_URL ?? '', { max: 1 });
     const clients: InstanceType<typeof Bun.SQL>[] = [];
     const reservations: ReservedSQL[] = [];
-    let single: AppDb;
-    let pooled: AppDb;
+    let previous: AppContext | undefined;
+    let watcher: ReservedSQL;
+    let other: AppDb;
 
-    async function openPool(size: number): Promise<AppDb> {
-      const client = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: size });
+    async function reserve(): Promise<ReservedSQL> {
+      const client = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: 1 });
       clients.push(client);
-      const connections = [];
-      for (let i = 0; i < size; i++) {
-        const reserved = await client.reserve();
-        reservations.push(reserved);
-        connections.push(bunSqlConnection(reserved));
-      }
-      return portableDatabase(openAsyncPostgres(connections).db);
+      const reserved = await client.reserve();
+      reservations.push(reserved);
+      return reserved;
     }
 
-    async function seedAccount(db: AppDb, userId: string): Promise<Account> {
-      const vehicleId = `${userId}-car`;
+    async function signUp(userId: string): Promise<Account> {
+      const db = appContext().asyncDb;
+      const carId = `${userId}-car`;
       await db
         .insert(users)
         .values({ id: userId, email: `${userId}@vroom.test`, displayName: userId });
+      await assignServerRole(db, userId, 'member');
       await db
         .insert(vehicles)
-        .values({ id: vehicleId, userId, make: 'Race', model: 'Car', year: 2020 });
-      return { db, repo: new ExpenseRepository(db), userId, vehicleId };
+        .values({ id: carId, userId, make: 'Race', model: 'Car', year: 2020 });
+      await repos().preferences.getOrCreate(userId);
+      const session = await appContext().lucia.createSession(userId, {});
+      const sessionCookie = appContext().lucia.createSessionCookie(session.id);
+      const cookie = `${sessionCookie.name}=${sessionCookie.value}`;
+      return {
+        db,
+        userId,
+        carId,
+        send: (csv) =>
+          sendSweepCall(app, cookie, 'POST', '/api/v1/expenses/import', { body: { csv } }),
+      };
+    }
+
+    async function waitingOn(event: string, settled: () => boolean): Promise<boolean> {
+      const deadline = performance.now() + WAIT_LIMIT_MS;
+      while (performance.now() < deadline) {
+        const rows = (await watcher.unsafe(
+          "select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and wait_event = $1",
+          [event]
+        )) as { n: number }[];
+        if ((rows[0]?.n ?? 0) > 0) return true;
+        if (settled()) return false;
+        await sleep(20);
+      }
+      return false;
+    }
+
+    function tracked<T>(promise: Promise<T>) {
+      let done = false;
+      const settledPromise = promise.finally(() => {
+        done = true;
+      });
+      return { promise: settledPromise, settled: () => done };
     }
 
     beforeAll(async () => {
+      try {
+        previous = appContext();
+      } catch {
+        previous = undefined;
+      }
       await admin.unsafe(`CREATE DATABASE ${name}`);
       await bunSqlStart(databaseUrl(SERVER_URL ?? '', name), 1).migrate();
-      single = await openPool(1);
-      pooled = await openPool(2);
+      const connected = await bunSqlStart(databaseUrl(SERVER_URL ?? '', name), 1).connect();
+      installAppContext(createPostgresAppContext(openAsyncPostgres(connected).db));
+      const db = appContext().asyncDb;
+      await syncBuiltInRoles(db);
+      await db
+        .insert(serverSettings)
+        .values({ id: 1, signupMode: 'open', setupCompletedAt: new Date() })
+        .onConflictDoNothing();
+      other = portableDatabase(openAsyncPostgres([bunSqlConnection(await reserve())]).db);
+      watcher = await reserve();
     }, TEST_TIMEOUT_MS);
 
     afterAll(async () => {
+      if (previous) installAppContext(previous);
       for (const reserved of reservations) reserved.release();
       await Promise.all(clients.map((client) => client.close()));
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
@@ -179,42 +302,103 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     });
 
     test(
-      'on a pool of max 1, an import stamps its rows after the held connection is released',
+      'on a pool of max 1, an import over HTTP stamps its rows after the held connection is released',
       async () => {
-        await expectStampedAfterRelease(await seedAccount(single, 'race-stamps'));
+        await importQueuedBehindTheOnlyConnection(await signUp('race-pool'));
       },
       TEST_TIMEOUT_MS
     );
 
     test(
-      'the import reads the stored keys only once it holds the import lock',
+      'an import waiting on the import lock reads the keys and stamps its rows only once it holds it',
       async () => {
-        const account = await seedAccount(pooled, 'race-read');
+        const account = await signUp('race-lock');
+        const keys = keysOfFirstRow(account);
         const locked = Promise.withResolvers<void>();
         const gate = Promise.withResolvers<void>();
         const lock = writerLock(`expense-import:${account.userId}`);
-        const writer = pooled.transaction(async (tx) => {
+        const holder = other.transaction(async (tx) => {
           if (lock) await rawAll(tx, lock);
-          await tx.insert(expenses).values({
-            ...row(account.vehicleId, 0, 'legacy-0'),
-            userId: account.userId,
-          });
+          await tx.insert(expenses).values(legacyRow(account, keys.legacy));
           locked.resolve();
           await gate.promise;
         });
         await locked.promise;
-        const importing = account.repo.importExpenses(
-          fileOf(account.vehicleId),
-          account.userId,
-          USD
-        );
-        await sleep(300);
-        gate.resolve();
-        await writer;
+        const response = tracked(traceStatements(() => account.send(importCsv(account.carId))));
 
-        expect(await importing).toEqual({ imported: 2, duplicates: 1 });
-        const stored = await storedRows(account);
-        expect([...stored.keys()].sort()).toEqual(['current-0', 'new-1', 'new-2']);
+        expect(await waitingOn('advisory', response.settled)).toBe(true);
+        await sleep(CLOCK_ADVANCE_MS);
+        const releaseSecond = wallSecond();
+        gate.resolve();
+        await holder;
+
+        await expectStampedAtOrAfter(account, response.promise, releaseSecond, keys);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a file with only a legacy key to upgrade does not wait for a currency change',
+      async () => {
+        const account = await signUp('race-currency');
+        const keys = keysOfFirstRow(account);
+        await account.db.insert(expenses).values(legacyRow(account, keys.legacy));
+        const locked = Promise.withResolvers<void>();
+        const gate = Promise.withResolvers<void>();
+        const holder = other.transaction(async (tx) => {
+          await rawAll(
+            tx,
+            sql`select 1 from ${userPreferences} where ${userPreferences.userId} = ${account.userId} for update`
+          );
+          locked.resolve();
+          await gate.promise;
+        });
+        await locked.promise;
+        const upgradeOnly = [legacyUpgradeRow(account, keys)];
+
+        const outcome = await Promise.race([
+          repos().expenses.importExpenses(upgradeOnly, account.userId, USD),
+          sleep(WAIT_LIMIT_MS).then(() => 'still waiting'),
+        ]);
+        gate.resolve();
+        await holder;
+
+        expect(outcome).toEqual({ imported: 0, duplicates: 1 });
+        expect((await storedRows(account)).get(STORED_ID)?.clientId).toBe(keys.upgradedTo);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'an upgrade that waits out another edit of the row steps past that edit',
+      async () => {
+        const account = await signUp('race-revision');
+        const keys = keysOfFirstRow(account);
+        const ahead = (wallSecond() + 60) * 1000;
+        await account.db.insert(expenses).values(legacyRow(account, keys.legacy, new Date(ahead)));
+        const edited = Promise.withResolvers<void>();
+        const gate = Promise.withResolvers<void>();
+        const holder = other.transaction(async (tx) => {
+          await tx
+            .update(expenses)
+            .set({ updatedAt: new Date(ahead + 1000) })
+            .where(eq(expenses.id, STORED_ID));
+          edited.resolve();
+          await gate.promise;
+        });
+        await edited.promise;
+        const importing = tracked(
+          repos().expenses.importExpenses([legacyUpgradeRow(account, keys)], account.userId, USD)
+        );
+
+        expect(await waitingOn('transactionid', importing.settled)).toBe(true);
+        gate.resolve();
+        await holder;
+
+        expect(await importing.promise).toEqual({ imported: 0, duplicates: 1 });
+        const upgraded = (await storedRows(account)).get(STORED_ID);
+        expect(upgraded?.clientId).toBe(keys.upgradedTo);
+        expect(seconds(upgraded?.updatedAt)).toBe(ahead / 1000 + 2);
       },
       TEST_TIMEOUT_MS
     );

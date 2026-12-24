@@ -28,6 +28,7 @@ export interface ColumnMapping {
   columns: Partial<Record<NativeField, string>>;
   targetVehicle?: string;
   dateFormat: ImportDateFormat;
+  dateFormatPicked?: boolean;
   dateParts?: DateParts;
   joinTrailingCells?: boolean;
   nonFuelDescription?: string;
@@ -62,6 +63,7 @@ export const columnMappingSchema = z.object({
   }),
   targetVehicle: z.string().max(200).optional(),
   dateFormat: z.enum(['iso', 'mdy', 'dmy', 'epoch']),
+  dateFormatPicked: z.boolean().optional(),
   distanceUnit: z.enum(DistanceUnit).optional(),
   volumeUnit: z.enum(VolumeUnit).optional(),
   categoryMap: z.record(z.string().max(200), z.enum(EXPENSE_CATEGORIES)).optional(),

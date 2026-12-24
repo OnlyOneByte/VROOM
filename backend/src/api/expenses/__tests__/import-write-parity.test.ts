@@ -18,7 +18,8 @@ type Importer = (
 
 const USD = { seen: 'USD', fallback: 'USD' };
 const LONG_AGO = new Date('2020-01-01T00:00:00Z');
-const AHEAD_MS = 3_600_000;
+const AHEAD_SECONDS = Math.floor(Date.now() / 1000) + 3600;
+const AHEAD = new Date(AHEAD_SECONDS * 1000);
 
 interface StoredSeed {
   id: string;
@@ -127,12 +128,13 @@ function expenseRow(vehicleId: string, i: number, fields: Partial<ImportRow>): I
   } as ImportRow;
 }
 
-function storedTime(seed: StoredSeed, now: number): Date {
-  if (seed.updatedAt === 'ahead') return new Date(now + AHEAD_MS);
-  return LONG_AGO;
+function storedTime(seed: StoredSeed): Date {
+  return seed.updatedAt === 'ahead' ? AHEAD : LONG_AGO;
 }
 
-async function seedScenario(ctx: TestApp, scenario: Scenario, now: number): Promise<string> {
+const wallSecond = () => Math.floor(Date.now() / 1000);
+
+async function seedScenario(ctx: TestApp, scenario: Scenario): Promise<string> {
   const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
   for (const [i, seed] of scenario.stored.entries()) {
     await appContext()
@@ -141,7 +143,7 @@ async function seedScenario(ctx: TestApp, scenario: Scenario, now: number): Prom
         ...expenseRow(vehicleId, i, { id: seed.id, clientId: seed.clientId }),
         userId: ctx.user.id,
         createdAt: LONG_AGO,
-        updatedAt: storedTime(seed, now),
+        updatedAt: storedTime(seed),
       });
   }
   if (scenario.currency) {
@@ -177,23 +179,21 @@ async function outcomeOf(scenario: Scenario, importer: Importer) {
   const ctx = await createTestApp();
   try {
     await repos().preferences.getOrCreate(ctx.user.id);
-    const now = Date.now();
-    const vehicleId = await seedScenario(ctx, scenario, now);
+    const vehicleId = await seedScenario(ctx, scenario);
     const rows = scenario.file.map((fields, i) => expenseRow(vehicleId, i + 10, fields));
-    const from = Math.floor(Date.now() / 1000);
+    const from = wallSecond();
     const { result, live } = await traceStatements(() =>
       importer(appContext().asyncDb, rows, ctx.user.id, USD).then(
         (value) => ({ value }),
         (error: Error) => ({ error: `${error.constructor.name}: ${error.message}` })
       )
     );
-    const to = Math.ceil(Date.now() / 1000);
+    const to = wallSecond();
     const stored = await ctx.sql.all('SELECT * FROM expenses ORDER BY id');
     return {
       result,
       rows: normalized(stored, { userId: ctx.user.id, vehicleId }, { from, to }),
       roundTrips: live.sent.length - live.riders.length,
-      ahead: Math.floor((now + AHEAD_MS) / 1000),
     };
   } finally {
     ctx.close();
@@ -210,6 +210,12 @@ describe(`the import write matches dev's on ${ACTIVE_DIALECT}`, () => {
 
         expect(now.result).toEqual(dev.result);
         expect(now.rows).toEqual(dev.rows);
+        for (const row of now.rows.filter((stored) => String(stored.id).startsWith('f'))) {
+          expect([row.created_at, row.updated_at]).toEqual([
+            'during the import',
+            'during the import',
+          ]);
+        }
         const pipelined = ACTIVE_DIALECT === 'pg' && scenario.onePipeline;
         if (pipelined) expect(now.roundTrips).toBe(1);
         else expect(now.roundTrips).toBe(dev.roundTrips);
@@ -224,6 +230,6 @@ describe(`the import write matches dev's on ${ACTIVE_DIALECT}`, () => {
     const upgraded = now.rows.filter((row) => ['s0', 's1'].includes(String(row.id)));
 
     expect(upgraded.map((row) => row.client_id)).toEqual(['current-0', 'current-1']);
-    for (const row of upgraded) expect(row.updated_at).toBe(now.ahead + 1);
+    for (const row of upgraded) expect(row.updated_at).toBe(AHEAD_SECONDS + 1);
   });
 });

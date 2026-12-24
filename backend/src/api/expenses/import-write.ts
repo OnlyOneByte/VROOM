@@ -1,7 +1,13 @@
 import { and, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm';
 import { classifyDbError, insertSelectFields, rawAll, writerLock } from '../../db/dialect';
 import { type AppDb, type AppHandle, inAsyncTransaction } from '../../db/handle';
-import { ownerCurrency as currencyOfOwner } from '../../db/row-locks';
+import {
+  carChangedHands,
+  ownerCurrency as currencyOfOwner,
+  lockTargets,
+  ownsCars,
+  writeUnderLocks,
+} from '../../db/row-locks';
 import type { NewExpense } from '../../db/schema';
 import { expenses } from '../../db/schema';
 import { ConflictError, DatabaseError } from '../../errors';
@@ -125,10 +131,31 @@ function upgradeBatchesWithoutKeyChains(
   return batches;
 }
 
+function fileCars(rows: readonly { vehicleId: string }[]): string[] {
+  return [...new Set(rows.map((row) => row.vehicleId))];
+}
+
+function carsOwned(rows: readonly { vehicleId: string }[], userId: string): SQL {
+  return ownsCars(fileCars(rows), userId) ?? sql`1 = 1`;
+}
+
+function currencyHolds(currency: ImportCurrency, userId: string): SQL {
+  return sql`${currencyOfOwner(userId, currency.fallback)} = ${currency.seen}`;
+}
+
+async function refuseUnlessOwned(tx: AppHandle, owned: SQL): Promise<void> {
+  const [now] = await rawAll<{ owned: unknown }>(
+    tx,
+    sql`select case when ${owned} then 1 else 0 end as owned`
+  );
+  if (Number(now?.owned) !== 1) throw carChangedHands();
+}
+
 async function upgradeLegacyKeys(
   tx: AppHandle,
   userId: string,
-  batch: readonly LegacyKeyUpgrade[]
+  batch: readonly LegacyKeyUpgrade[],
+  owned: SQL
 ): Promise<void> {
   const froms = batch.map((upgrade) => upgrade.from);
   const scope = and(eq(expenses.userId, userId), inArray(expenses.clientId, froms));
@@ -136,13 +163,15 @@ async function upgradeLegacyKeys(
     batch.map((upgrade) => sql`when ${upgrade.from} then ${upgrade.to}`),
     sql` `
   );
-  await tx
+  const upgraded = await tx
     .update(expenses)
     .set({
       clientId: sql`case ${expenses.clientId} ${renamed} end`,
       updatedAt: await nextUpdatedAtFor(tx, scope),
     })
-    .where(scope);
+    .where(and(owned, scope))
+    .returning({ id: expenses.id });
+  if (upgraded.length === 0) await refuseUnlessOwned(tx, owned);
 }
 
 const EXPENSE_COLUMNS = Object.values(getTableColumns(expenses));
@@ -165,15 +194,20 @@ async function insertImportBatch(
     sql`, `
   );
   const ownerCurrency = currencyOfOwner(userId, currency.fallback);
+  const owned = carsOwned(batch, userId);
   const inserted = await rawAll<{ id: string }>(
     db,
-    sql`insert into ${expenses} (${columns}) select * from (values ${values}) as v where ${ownerCurrency} = ${currency.seen} on conflict (${sql.identifier('user_id')}, ${sql.identifier('client_id')}) where ${sql.identifier('client_id')} is not null do nothing returning ${sql.identifier('id')}`
+    sql`insert into ${expenses} (${columns}) select * from (values ${values}) as v where ${ownerCurrency} = ${currency.seen} and ${owned} on conflict (${sql.identifier('user_id')}, ${sql.identifier('client_id')}) where ${sql.identifier('client_id')} is not null do nothing returning ${sql.identifier('id')}`
   );
   if (inserted.length === 0) {
-    const [now] = await rawAll<{ currency: string }>(db, sql`select ${ownerCurrency} as currency`);
+    const [now] = await rawAll<{ currency: string; owned: unknown }>(
+      db,
+      sql`select ${ownerCurrency} as currency, case when ${owned} then 1 else 0 end as owned`
+    );
     if (now?.currency !== currency.seen) {
       throw new ConflictError(CURRENCY_CHANGED);
     }
+    if (Number(now?.owned) !== 1) throw carChangedHands();
   }
   return inserted.length;
 }
@@ -185,11 +219,12 @@ function importInTransaction(
   currency: ImportCurrency
 ): Promise<ImportResult> {
   return db.transaction(async (tx) => {
-    const lock = writerLock(`expense-import:${userId}`);
+    const lock = writerLock(importLockKey(userId));
     if (lock) await rawAll(tx, lock);
     const plan = planImport(rows, userId, await storedImportKeys(tx, userId, rows));
+    const owned = carsOwned(rows, userId);
     for (const batch of upgradeBatchesWithoutKeyChains(plan.upgrades))
-      await upgradeLegacyKeys(tx, userId, batch);
+      await upgradeLegacyKeys(tx, userId, batch, owned);
     let imported = 0;
     for (const batch of chunk(plan.inserts, IMPORT_ROWS_PER_INSERT))
       imported += await insertImportBatch(tx, batch, userId, currency);
@@ -197,13 +232,14 @@ function importInTransaction(
   });
 }
 
-interface Pipelining {
-  pipeline(lock: SQL, write: SQL): Promise<Record<string, unknown>[]>;
-}
-
 const ROW_KEY_COLUMNS = ['legacy_client_id', 'alias_client_id', 'ord'];
 const IMPORT_ROWS_PER_STATEMENT = rowsPerInsert(EXPENSE_COLUMNS.length + ROW_KEY_COLUMNS.length);
 const IMPORT_NOW = sql.raw('(select at from import_now)');
+const IMPORT_MAY_WRITE = sql.raw('(select currency_ok and cars_ok from import_guard)');
+
+function importLockKey(userId: string): string {
+  return `expense-import:${userId}`;
+}
 
 function keysStayInTheirRow(rows: readonly ImportRow[]): boolean {
   const rowOfKey = new Map<string, number>();
@@ -253,7 +289,12 @@ function storedUnder(userId: string, key: string): SQL {
   return sql`exists (select 1 from ${expenses} as stored where stored.user_id = ${userId} and stored.client_id = import_rows.${sql.raw(key)})`;
 }
 
-function oneStatementImport(
+function upgradeRevision(userId: string): SQL {
+  const latestStored = sql`(select max(stored.updated_at) from ${expenses} as stored where stored.user_id = ${userId} and stored.client_id in (select legacy_client_id from import_upgrades))`;
+  return sql`greatest(${IMPORT_NOW}, coalesce(${latestStored}, 0) + 1, ${expenses.updatedAt} + 1)`;
+}
+
+export function oneStatementImport(
   rows: readonly ImportRow[],
   userId: string,
   currency: ImportCurrency
@@ -262,16 +303,24 @@ function oneStatementImport(
     rows.map((row, ord) => importRowValues(row, userId, ord)),
     sql`, `
   );
-  const ownerCurrency = currencyOfOwner(userId, currency.fallback);
   return sql`with import_now as materialized (select cast(floor(extract(epoch from clock_timestamp())) as bigint) as at),
 import_rows (${columnList()}, ${sql.raw(ROW_KEY_COLUMNS.join(', '))}) as (values ${values}),
 import_plan as (select import_rows.*, ${storedUnder(userId, 'client_id')} as id_stored, ${storedUnder(userId, 'legacy_client_id')} as legacy_stored, ${storedUnder(userId, 'alias_client_id')} as alias_stored from import_rows),
 import_inserts as (select * from import_plan where not (id_stored or legacy_stored or alias_stored)),
 import_upgrades as (select legacy_client_id, client_id from import_plan where legacy_stored and not id_stored),
-import_currency as (select ${ownerCurrency} = ${currency.seen} as ok),
-upgraded as (update ${expenses} set client_id = import_upgrades.client_id, updated_at = greatest(${IMPORT_NOW}, coalesce((select max(stored.updated_at) from ${expenses} as stored where stored.user_id = ${userId} and stored.client_id in (select legacy_client_id from import_upgrades)), 0) + 1) from import_upgrades where ${expenses}.user_id = ${userId} and ${expenses}.client_id = import_upgrades.legacy_client_id and ((select ok from import_currency) or not exists (select 1 from import_inserts)) returning ${expenses}.id),
-inserted as (insert into ${expenses} (${columnList()}) select ${columnList('import_inserts')} from import_inserts where (select ok from import_currency) order by ord on conflict (user_id, client_id) where client_id is not null do nothing returning id)
-select (select count(*) from inserted) as imported, (select count(*) from import_inserts) as planned, (select ok from import_currency) as currency_ok`;
+import_currency as materialized (select case when exists (select 1 from import_inserts) then ${currencyHolds(currency, userId)} else true end as currency_ok),
+import_guard as materialized (select currency_ok, case when exists (select 1 from import_inserts) or exists (select 1 from import_upgrades) then ${carsOwned(rows, userId)} else true end as cars_ok from import_currency),
+upgraded as (update ${expenses} set client_id = import_upgrades.client_id, updated_at = ${upgradeRevision(userId)} from import_upgrades where ${IMPORT_MAY_WRITE} and ${expenses}.user_id = ${userId} and ${expenses}.client_id = import_upgrades.legacy_client_id returning ${expenses}.id),
+inserted as (insert into ${expenses} (${columnList()}) select ${columnList('import_inserts')} from import_inserts where ${IMPORT_MAY_WRITE} order by ord on conflict (user_id, client_id) where client_id is not null do nothing returning id)
+select (select count(*) from inserted) as imported, (select count(*) from import_inserts) as planned, (select count(*) from import_upgrades) as upgrades, (select currency_ok from import_guard) as currency_ok, (select cars_ok from import_guard) as cars_ok`;
+}
+
+interface OneStatementOutcome {
+  imported: unknown;
+  planned: unknown;
+  upgrades: unknown;
+  currency_ok: unknown;
+  cars_ok: unknown;
 }
 
 async function importInOneStatement(
@@ -281,12 +330,15 @@ async function importInOneStatement(
   userId: string,
   currency: ImportCurrency
 ): Promise<ImportResult> {
-  const write = oneStatementImport(rows, userId, currency);
-  const [outcome] = await (db as unknown as Pipelining).pipeline(lock, write);
+  const [outcome] = await writeUnderLocks<OneStatementOutcome>(
+    db,
+    lockTargets('key share', [lock]),
+    oneStatementImport(rows, userId, currency)
+  );
+  const writes = Number(outcome?.planned ?? 0) + Number(outcome?.upgrades ?? 0);
+  if (writes > 0 && outcome?.currency_ok !== true) throw new ConflictError(CURRENCY_CHANGED);
+  if (writes > 0 && outcome?.cars_ok !== true) throw carChangedHands();
   const imported = Number(outcome?.imported ?? 0);
-  if (Number(outcome?.planned ?? 0) > 0 && outcome?.currency_ok !== true) {
-    throw new ConflictError(CURRENCY_CHANGED);
-  }
   return { imported, duplicates: rows.length - imported };
 }
 
@@ -296,7 +348,7 @@ function writeImport(
   userId: string,
   currency: ImportCurrency
 ): Promise<ImportResult> {
-  const lock = writerLock(`expense-import:${userId}`);
+  const lock = writerLock(importLockKey(userId));
   if (lock && fitsOneStatement(rows)) return importInOneStatement(db, lock, rows, userId, currency);
   return importInTransaction(db, rows, userId, currency);
 }
