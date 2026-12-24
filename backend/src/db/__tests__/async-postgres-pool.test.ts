@@ -5,13 +5,11 @@ import { logger } from '../../utils/logger';
 import { DEFAULT_DATABASE_POOL_SIZE, parseDatabasePoolSize } from '../../whole-number-setting';
 import {
   type AsyncPgDatabase,
-  CONNECTION_WAIT_LIMIT_MS,
   openAsyncPostgres,
   type PgConnection,
   pgliteConnection,
   SLOW_CONNECTION_WAIT_MS,
 } from '../async-postgres';
-import { causedByBusyPool, PoolBusyError } from '../handle';
 
 interface Sent {
   lane: number;
@@ -27,7 +25,7 @@ afterEach(async () => {
   sent = [];
 });
 
-async function openPool(size: number, wait: { slowMs?: number; limitMs?: number } = {}) {
+async function openPool(size: number) {
   const connections: PgConnection[] = [];
   for (let lane = 0; lane < size; lane++) {
     const client = new PGlite();
@@ -41,7 +39,7 @@ async function openPool(size: number, wait: { slowMs?: number; limitMs?: number 
       },
     });
   }
-  return openAsyncPostgres(connections, wait);
+  return openAsyncPostgres(connections);
 }
 
 type Handle = Pick<AsyncPgDatabase, 'execute'>;
@@ -177,100 +175,33 @@ describe('the Postgres connection pool', () => {
     await open.done;
   });
 
-  test('warns once while a call is still waiting for a free connection', async () => {
+  test('logs a transaction that waited long for a free connection', async () => {
     const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
     try {
-      const { db } = await openPool(1, { slowMs: 40, limitMs: 5000 });
+      const { db } = await openPool(1);
+      await db.transaction(async (tx) => {
+        await insert(tx, 'quick');
+      });
+      expect(warn).not.toHaveBeenCalled();
       const open = holdOpen(db, 'slow');
       await settled();
       const waiting = db.transaction(async (tx) => {
         await insert(tx, 'next');
       });
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await new Promise((resolve) => setTimeout(resolve, SLOW_CONNECTION_WAIT_MS + 50));
+      open.release();
+      await open.done;
+      await waiting;
       expect(warn).toHaveBeenCalledTimes(1);
       const [message, context] = warn.mock.calls[0] ?? [];
-      expect(message).toContain('still waiting for a free Postgres connection');
+      expect(message).toContain('waited for a free Postgres connection');
       expect(context).toMatchObject({ poolSize: 1 });
-      expect((context as { waitMs: number }).waitMs).toBeGreaterThanOrEqual(40);
-      open.release();
-      await open.done;
-      await waiting;
-      expect(warn).toHaveBeenCalledTimes(1);
+      expect((context as { waitMs: number }).waitMs).toBeGreaterThanOrEqual(
+        SLOW_CONNECTION_WAIT_MS
+      );
     } finally {
       warn.mockRestore();
     }
-  });
-
-  test('does not warn about a short wait', async () => {
-    const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
-    try {
-      const { db } = await openPool(1, { slowMs: 200, limitMs: 5000 });
-      const open = holdOpen(db, 'quick');
-      await settled();
-      const waiting = db.transaction(async (tx) => {
-        await insert(tx, 'next');
-      });
-      await settled();
-      open.release();
-      await open.done;
-      await waiting;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      expect(warn).not.toHaveBeenCalled();
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  test('a transaction gives up with PoolBusyError past the wait limit, and the pool still works', async () => {
-    const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
-    try {
-      const { db } = await openPool(1, { slowMs: 20, limitMs: 60 });
-      const open = holdOpen(db, 'held');
-      await settled();
-      let ran = false;
-      const error = await db
-        .transaction(async () => {
-          ran = true;
-        })
-        .catch((caught: unknown) => caught);
-      expect(error).toBeInstanceOf(PoolBusyError);
-      expect((error as PoolBusyError).poolSize).toBe(1);
-      expect(ran).toBe(false);
-      open.release();
-      await open.done;
-      await db.transaction(async (tx) => {
-        await insert(tx, 'after');
-      });
-      expect(await itemCount(db)).toBe(2);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  test('a statement outside a transaction and a pipeline also give up past the wait limit', async () => {
-    const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
-    try {
-      const { db } = await openPool(1, { slowMs: 20, limitMs: 60 });
-      const open = holdOpen(db, 'held');
-      await settled();
-      const counted = await itemCount(db).catch((caught: unknown) => caught);
-      expect((counted as Error).cause).toBeInstanceOf(PoolBusyError);
-      expect(causedByBusyPool(counted)).toBe(true);
-      const piped = await db
-        .pipeline(sql`select 1`, sql`insert into items (id) values ('p') returning id`)
-        .catch((caught: unknown) => caught);
-      expect(piped).toBeInstanceOf(PoolBusyError);
-      open.release();
-      await open.done;
-      expect(await itemCount(db)).toBe(1);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  test('waits up to 15 s by default and warns after 1 s', () => {
-    expect(CONNECTION_WAIT_LIMIT_MS).toBe(15_000);
-    expect(SLOW_CONNECTION_WAIT_MS).toBe(1000);
   });
 });
 

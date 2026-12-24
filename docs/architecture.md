@@ -182,12 +182,8 @@ With more than one connection:
 
 - A transaction or a `pipeline` claims a free connection for its whole life. Its statements,
   savepoints and any query on the plain handle from inside its callback run there, so they see its
-  uncommitted rows. When every connection is claimed, the next transaction waits for one to end.
-- Any database call that is still waiting for a free connection after 1 s logs one warning with
-  the wait and the pool size. One still waiting after 15 s gives up with `PoolBusyError`, and the
-  error handler answers it with a 503, also when a query error or a repository's `DatabaseError`
-  wraps it. `openAsyncPostgres(connections, { slowMs, limitMs })` lets tests shorten both limits.
-  Waiting is not first come, first served: a freed connection goes to whichever waiter runs next.
+  uncommitted rows. When every connection is claimed, the next transaction waits for one to end,
+  and one that waited a second or more logs a warning with the wait and the pool size.
 - A query outside any transaction, including one run through `outsideTransaction(fn)`, runs on a
   connection no transaction holds. It doesn't wait for open transactions and never sees their
   uncommitted rows. With `DATABASE_POOL_SIZE=1` it waits for the open transaction, as on SQLite.
@@ -202,8 +198,7 @@ server's `max_connections`. With a pool above 1, a long transaction (an import, 
 change, a restore) holds one connection, not the whole process. To serve more at once, run more
 instances (or, once #3354 lands, raise the pool size), and keep transactions short. `src/db/__tests__/async-postgres-pool.test.ts` covers the
 routing, and `src/db/__tests__/postgres-pool-server.test.ts` proves it against a real server
-(`bun run test:postgres-locks` with `POSTGRES_LOCK_TEST_URL` set, which also runs every
-`*race-server.test.ts`).
+(`bun run test:postgres-locks` with `POSTGRES_LOCK_TEST_URL` set).
 
 **One database handle.** All app code queries through the async session,
 `appContext().asyncDb`, directly or through a repository, and every transaction runs on it.

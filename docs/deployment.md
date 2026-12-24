@@ -635,9 +635,8 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
 
 - **Connections.** Each backend process opens `DATABASE_POOL_SIZE` connections (default 1) and
   keeps them. A long transaction, such as an import or a currency change, holds one of them; when
-  all are busy, the next database call waits. A call still waiting after a second is logged as a
-  warning with the pool size, and one still waiting after 15 seconds is refused with a `503`, so
-  the app can retry instead of hanging. If those warnings or 503s recur, run more instances, within the server's `max_connections`. A pool
+  all are busy, the next transaction waits, and a wait of a second or more is logged as a warning.
+  If those warnings recur, run more instances, within the server's `max_connections`. A pool
   above 1 is experimental until #3354 lands.
 - **Keep Postgres private.** The example publishes no Postgres port: only containers on the
   stack's network can reach it. If you need to reach it from the host (for `psql` or a backup

@@ -13,7 +13,7 @@ import {
   TRANSACTION_CONTROL,
   TransactionRolledBackError,
 } from './async-sqlite';
-import { checkTransactionOptions, insideAny, PoolBusyError, type TxMode } from './handle';
+import { checkTransactionOptions, insideAny, type TxMode } from './handle';
 import * as schema from './pg/schema';
 import { noteSent, noteSentTogether, noteStatement, tracedStatement } from './statement-count';
 
@@ -86,14 +86,6 @@ interface Scope {
 const RETRY = Symbol('retry');
 
 export const SLOW_CONNECTION_WAIT_MS = 1000;
-export const CONNECTION_WAIT_LIMIT_MS = 15_000;
-
-const WAIT_EXPIRED = Symbol('wait expired');
-
-export interface ConnectionWait {
-  slowMs?: number;
-  limitMs?: number;
-}
 
 type Client = (
   text: string,
@@ -103,10 +95,7 @@ type Client = (
   rows: unknown[];
 }>;
 
-export function openAsyncPostgres(
-  connections: PgConnection | readonly PgConnection[],
-  { slowMs = SLOW_CONNECTION_WAIT_MS, limitMs = CONNECTION_WAIT_LIMIT_MS }: ConnectionWait = {}
-) {
+export function openAsyncPostgres(connections: PgConnection | readonly PgConnection[]) {
   const scopes = new AsyncLocalStorage<Scope>();
   const outside = new AsyncLocalStorage<true>();
   const lanes: Lane[] = [connections].flat().map((connection) => ({
@@ -138,49 +127,38 @@ export function openAsyncPostgres(
 
   const anyClosed = () => Promise.race(lanes.map((lane) => lane.closed));
 
-  async function waitFor<T>(take: () => T | undefined): Promise<T> {
-    const ready = take();
-    if (ready) return ready;
-    const started = performance.now();
-    const slow = setTimeout(() => warnStillWaiting(started), slowMs);
-    let limit: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<typeof WAIT_EXPIRED>((resolve) => {
-      limit = setTimeout(() => resolve(WAIT_EXPIRED), limitMs);
-    });
-    try {
-      for (;;) {
-        const woke = await Promise.race([anyClosed(), expired]);
-        const taken = take();
-        if (taken) return taken;
-        if (woke === WAIT_EXPIRED) throw new PoolBusyError(lanes.length, limitMs);
-      }
-    } finally {
-      clearTimeout(slow);
-      clearTimeout(limit);
+  async function anyIdleLane(): Promise<Lane> {
+    for (;;) {
+      const lane = idleLane();
+      if (lane) return lane;
+      await anyClosed();
     }
   }
 
-  function warnStillWaiting(started: number): void {
-    logger.warn('A database call is still waiting for a free Postgres connection', {
-      waitMs: Math.round(performance.now() - started),
+  async function claimLane(): Promise<Scope> {
+    const started = performance.now();
+    for (;;) {
+      const lane = idleLane();
+      if (lane) {
+        const scope = rootScope(lane);
+        lane.open = scope;
+        lane.closed = new Promise((resolve) => {
+          lane.close = resolve;
+        });
+        noteWait(performance.now() - started);
+        return scope;
+      }
+      await anyClosed();
+    }
+  }
+
+  function noteWait(waitMs: number): void {
+    if (waitMs < SLOW_CONNECTION_WAIT_MS) return;
+    logger.warn('A transaction waited for a free Postgres connection', {
+      waitMs: Math.round(waitMs),
       poolSize: lanes.length,
     });
   }
-
-  const anyIdleLane = () => waitFor(idleLane);
-
-  function claimIdleLane(): Scope | undefined {
-    const lane = idleLane();
-    if (!lane) return undefined;
-    const scope = rootScope(lane);
-    lane.open = scope;
-    lane.closed = new Promise((resolve) => {
-      lane.close = resolve;
-    });
-    return scope;
-  }
-
-  const claimLane = () => waitFor(claimIdleLane);
 
   function releaseLane(scope: Scope): void {
     scope.ended = true;

@@ -1,9 +1,10 @@
+import { instantiateProvider, type ProviderRow } from '../../instantiate';
 import {
-  createModelProviderResolver,
   type ModelAdapters,
   type ModelProviderDescriptor,
   modelDescriptor,
-} from '../model/model-registry';
+  modelInstantiation,
+} from '../model/model-descriptor';
 import { AnthropicLlmProvider } from './anthropic';
 import { GeminiLlmProvider } from './gemini';
 import type { LlmProvider } from './llm-provider';
@@ -79,7 +80,8 @@ export const LLM_PROVIDERS = {
   }),
 } satisfies Record<string, ModelProviderDescriptor<'ai.llm', LlmProvider>>;
 
-export const getLlmProvider = createModelProviderResolver<'ai.llm', LlmProvider>(
-  'ai.llm',
-  LLM_PROVIDERS
-);
+export const LLM_INSTANTIATION = modelInstantiation<'ai.llm', LlmProvider>('ai.llm', LLM_PROVIDERS);
+
+export async function getLlmProvider(row: ProviderRow): Promise<LlmProvider> {
+  return (await instantiateProvider(LLM_INSTANTIATION, row)).instance;
+}

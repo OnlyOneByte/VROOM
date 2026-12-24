@@ -371,7 +371,7 @@ describe('StorageProviderRegistry', () => {
         config: { bucket: 'b' },
       };
       await expect(registry.createProviderInstance(row)).rejects.toThrow(
-        'Invalid S3 config: missing endpoint, bucket, or region'
+        'S3 config must include endpoint, bucket, and region'
       );
     });
 
