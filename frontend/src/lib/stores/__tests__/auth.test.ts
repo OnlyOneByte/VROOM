@@ -467,6 +467,20 @@ describe('Auth Store', () => {
 			expect(localStorage.getItem('vroom_offline_expenses:2')).not.toBeNull();
 		});
 
+		it("forgets the account's remembered import picks whether unsynced items are discarded or kept", async () => {
+			for (const keepUnsynced of [false, true]) {
+				localStorage.setItem('vroom.import.picks:1', '{"fuelly":{"dateFormat":"dmy"}}');
+				localStorage.setItem('vroom.import.picks:2', '{}');
+				authStore.setUser(mockUser, 'test-token');
+				mockFetch.mockResolvedValueOnce(mockApiResponse(null));
+
+				await authStore.logout({ keepUnsynced });
+
+				expect(localStorage.getItem('vroom.import.picks:1')).toBeNull();
+				expect(localStorage.getItem('vroom.import.picks:2')).toBe('{}');
+			}
+		});
+
 		it('keeps only the unsynced queue when asked to', async () => {
 			localStorage.setItem('vroom_offline_vehicles:1', '[]');
 			localStorage.setItem('vroom_offline_expenses:1', JSON.stringify([queuedRow]));

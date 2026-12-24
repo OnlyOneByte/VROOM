@@ -104,6 +104,29 @@ function unitPriceRank(header: string): number {
 	return UNIT_PRICE.test(headerWords(header)) ? 1 : 0;
 }
 
+const DAY_MONTH_YEAR = /^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}\b/;
+
+export function inferDateOrder(csvText: string): 'mdy' | 'dmy' | null {
+	const sample = csvText.slice(0, DETECT_SAMPLE_LENGTH);
+	const [headerLine = '', ...lines] = sample.split(/\r?\n/);
+	const delimiter = csvDelimiter(headerLine);
+	const headers = splitCsvLine(headerLine, delimiter);
+	const dateColumn = guessManualColumns(headers).date;
+	if (!dateColumn) return null;
+	const index = headers.indexOf(dateColumn);
+	const seen = new Set<'mdy' | 'dmy'>();
+	for (const line of lines) {
+		const match = DAY_MONTH_YEAR.exec(splitCsvLine(line, delimiter)[index] ?? '');
+		if (!match) continue;
+		const first = Number(match[1]);
+		const second = Number(match[2]);
+		if (first > 12 && second <= 12) seen.add('dmy');
+		if (second > 12 && first <= 12) seen.add('mdy');
+	}
+	const [only] = seen;
+	return seen.size === 1 && only ? only : null;
+}
+
 export function presetImportMapping(
 	format: DetectedImportFormat,
 	targetVehicle: string,

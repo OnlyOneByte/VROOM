@@ -144,6 +144,23 @@ describe('the small things kept for this account', () => {
 		expect(sessionStorage.getItem('provider-form-state')).toBeNull();
 	});
 
+	it("forgets this account's remembered import picks on sign-out and device-data removal, and keeps another account's", async () => {
+		const { removeDeviceData } = await signIn('user-a');
+		const { importPicksKey } =
+			await import('#lib/components/expenses/import-expenses/import-picks-memory.ts');
+		const picks = JSON.stringify({ fuelly: { dateFormat: 'dmy' } });
+
+		for (const keepUnsynced of [true, false]) {
+			localStorage.setItem(importPicksKey('user-a'), picks);
+			localStorage.setItem(importPicksKey('user-b'), picks);
+
+			await removeDeviceData('user-a', { keepUnsynced });
+
+			expect(localStorage.getItem(importPicksKey('user-a'))).toBeNull();
+			expect(localStorage.getItem(importPicksKey('user-b'))).toBe(picks);
+		}
+	});
+
 	it('forgets which cars had the community comparison dismissed, and keeps other settings', async () => {
 		const { removeDeviceData } = await signIn('user-a');
 		const { COMMUNITY_DISMISS_PREFIX } =

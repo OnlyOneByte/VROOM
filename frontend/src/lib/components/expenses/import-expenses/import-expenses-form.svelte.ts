@@ -14,10 +14,15 @@ import type {
 import { expenseApi, type ExpenseImportResult } from '#lib/services/expense-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
-import { DETECT_SAMPLE_LENGTH, parseCsvHeaders } from '#lib/utils/import-mapping-helpers.ts';
+import {
+	DETECT_SAMPLE_LENGTH,
+	inferDateOrder,
+	parseCsvHeaders
+} from '#lib/utils/import-mapping-helpers.ts';
 import { serverMessage } from '#lib/utils/server-messages.ts';
 import { detectionOutcome } from './import-detection';
 import { buildImportMapping, type ManualColumns } from './import-mapping';
+import { rememberImportPicks, rememberedImportPicks } from './import-picks-memory';
 
 const IMPORT_MAX_BYTES = 5_000_000;
 
@@ -206,7 +211,7 @@ export class ImportExpensesForm {
 			if (flow !== this.#detectFlow) return;
 			this.detectedPreset = preset;
 			this.unrecognized = !preset;
-			if (preset?.defaults) this.#seedChoicesFromPreset(preset.defaults);
+			if (preset?.defaults) this.#seedChoicesFromPreset(preset.id, preset.defaults);
 			if (!preset && headers.length === 0) return;
 			const outcome = detectionOutcome(
 				headers,
@@ -313,6 +318,7 @@ export class ImportExpensesForm {
 				this.mapping ?? undefined
 			);
 			announceImport(result.imported, result.duplicates ?? 0);
+			this.#rememberPicks();
 			onImported();
 			return true;
 		} catch (err) {
@@ -344,9 +350,27 @@ export class ImportExpensesForm {
 		if (prefs?.volumeUnit) this.manualVolumeUnit = prefs.volumeUnit;
 	}
 
-	#seedChoicesFromPreset(defaults: ImportFormatChoices) {
-		if (defaults.dateFormat) this.manualDateFormat = defaults.dateFormat;
-		if (defaults.distanceUnit) this.manualDistanceUnit = defaults.distanceUnit;
-		if (defaults.volumeUnit) this.manualVolumeUnit = defaults.volumeUnit;
+	#seedChoicesFromPreset(presetId: string, defaults: ImportFormatChoices) {
+		const remembered = rememberedImportPicks(presetId);
+		const fileSaysDateOrder = inferDateOrder(this.csvText) !== null;
+		if (defaults.dateFormat) {
+			this.manualDateFormat = fileSaysDateOrder
+				? defaults.dateFormat
+				: (remembered.dateFormat ?? defaults.dateFormat);
+		}
+		if (defaults.distanceUnit) {
+			this.manualDistanceUnit = remembered.distanceUnit ?? defaults.distanceUnit;
+		}
+		if (defaults.volumeUnit) this.manualVolumeUnit = remembered.volumeUnit ?? defaults.volumeUnit;
+	}
+
+	#rememberPicks() {
+		const defaults = this.detectedPreset?.defaults;
+		if (!this.detectedPreset || !defaults) return;
+		rememberImportPicks(this.detectedPreset.id, {
+			...(defaults.dateFormat && { dateFormat: this.manualDateFormat }),
+			...(defaults.distanceUnit && { distanceUnit: this.manualDistanceUnit }),
+			...(defaults.volumeUnit && { volumeUnit: this.manualVolumeUnit })
+		});
 	}
 }
