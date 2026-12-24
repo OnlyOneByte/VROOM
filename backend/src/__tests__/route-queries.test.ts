@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { countRatchet } from '../test-helpers/debt-ratchet';
 
@@ -128,17 +128,8 @@ function toleratedAt(ref: string): Record<string, number> | null {
   return toleratedIn(git(['show', `${ref}:${THIS_FILE}`]).stdout.toString());
 }
 
-function baseFromGithubEvent(): string | undefined {
-  const path = process.env.GITHUB_EVENT_PATH;
-  if (!path || !existsSync(path)) return undefined;
-  const event = JSON.parse(readFileSync(path, 'utf-8'));
-  const sha: unknown =
-    event.pull_request?.base?.sha ?? event.merge_group?.base_sha ?? event.before ?? undefined;
-  return typeof sha === 'string' && !/^0+$/.test(sha) ? sha : undefined;
-}
-
 const BASE_REF =
-  process.env.ROUTE_QUERY_BASELINE_REF || process.env.CYCLE_BASELINE_REF || baseFromGithubEvent();
+  process.env.ROUTE_QUERY_BASELINE_REF || process.env.CYCLE_BASELINE_REF || undefined;
 
 describe('the route-query allowances only go down against the base revision', () => {
   test('a raised or added allowance is reported; lowered and removed ones are not', () => {

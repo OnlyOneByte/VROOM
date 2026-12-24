@@ -367,17 +367,17 @@ describe('POST /api/v1/providers/:id/backfill — queues the photos the provider
     expect(await refsOf(target.id)).toHaveLength(4);
   });
 
-  async function rejectingRefInsertsFor(photoId: string, send: () => Promise<Response>) {
+  async function rejectingRefInsertsWhen(condition: string, send: () => Promise<Response>) {
     if (ON_POSTGRES) {
       await ctx.sql.run(
-        `CREATE FUNCTION reject_ref() RETURNS trigger AS $$ BEGIN IF NEW.photo_id = '${photoId}' THEN RAISE EXCEPTION 'rejected'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`
+        `CREATE FUNCTION reject_ref() RETURNS trigger AS $$ BEGIN IF ${condition} THEN RAISE EXCEPTION 'rejected'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`
       );
       await ctx.sql.run(
         'CREATE TRIGGER reject_ref BEFORE INSERT ON photo_refs FOR EACH ROW EXECUTE FUNCTION reject_ref()'
       );
     } else {
       await ctx.sql.run(
-        `CREATE TRIGGER reject_ref BEFORE INSERT ON photo_refs WHEN NEW.photo_id = '${photoId}' BEGIN SELECT RAISE(ABORT, 'rejected'); END`
+        `CREATE TRIGGER reject_ref BEFORE INSERT ON photo_refs WHEN ${condition} BEGIN SELECT RAISE(ABORT, 'rejected'); END`
       );
     }
     return send().finally(async () => {
@@ -398,7 +398,7 @@ describe('POST /api/v1/providers/:id/backfill — queues the photos the provider
     ]);
     await setCategories(target.id, { insurance_docs: true });
 
-    const res = await rejectingRefInsertsFor('bf-claim', () =>
+    const res = await rejectingRefInsertsWhen("NEW.photo_id = 'bf-claim'", () =>
       ctx.authed('POST', `/api/v1/providers/${target.id}/backfill`)
     );
     expect(res.status).toBeGreaterThanOrEqual(500);
@@ -406,6 +406,25 @@ describe('POST /api/v1/providers/:id/backfill — queues the photos the provider
 
     expect(await backfill(target.id)).toEqual({ created: 2 });
     expect((await refsOf(target.id)).map((ref) => ref.photo_id)).toEqual(['bf-claim', 'bf-policy']);
+  });
+
+  test('a failing insert in a later category rolls back the refs an earlier category queued', async () => {
+    const target = await createProvider();
+    await seedPhotos([
+      ['bf-car', ctx.user.id, 'vehicle'],
+      ['bf-policy', ctx.user.id, 'insurance_policy'],
+    ]);
+    await setCategories(target.id, { vehicle_photos: true, insurance_docs: true });
+
+    const res = await rejectingRefInsertsWhen(
+      `NEW.provider_id = '${target.id}' AND EXISTS (SELECT 1 FROM photo_refs WHERE provider_id = NEW.provider_id)`,
+      () => ctx.authed('POST', `/api/v1/providers/${target.id}/backfill`)
+    );
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(await refsOf(target.id)).toEqual([]);
+
+    expect(await backfill(target.id)).toEqual({ created: 2 });
+    expect((await refsOf(target.id)).map((ref) => ref.photo_id)).toEqual(['bf-car', 'bf-policy']);
   });
 });
 
