@@ -40,6 +40,11 @@ function rename(displayName: string, queuedFor?: string) {
   return send('/api/v1/auth/me', { displayName }, queuedFor, ctx.cookie, 'PATCH');
 }
 
+async function expectStatus(res: Response, status: number) {
+  const body = await res.text();
+  expect(res.status, body).toBe(status);
+}
+
 async function displayName(): Promise<string> {
   const row = (await ctx.sql.get(
     `SELECT display_name AS name FROM users WHERE id = '${ctx.user.id}'`
@@ -66,27 +71,25 @@ describe('queued changes are only sent for the account that made them', () => {
     const edit = await rename('Renamed User', 'someone-else');
 
     for (const res of [car, edit]) {
-      expect(res.status).toBe(412);
-      expect(await json<{ error?: { code?: string } }>(res)).toMatchObject({
-        error: { code: 'QUEUED_FOR_OTHER_ACCOUNT' },
-      });
+      const body = await json<{ error?: { code?: string } }>(res);
+      expect(res.status, JSON.stringify(body)).toBe(412);
+      expect(body).toMatchObject({ error: { code: 'QUEUED_FOR_OTHER_ACCOUNT' } });
     }
     expect(await count('vehicles')).toBe(before);
     expect(await displayName()).toBe(name);
   });
 
   test('a change saved for this account, or not marked at all, goes through', async () => {
-    expect((await send('/api/v1/vehicles', vehicle, ctx.user.id)).status).toBe(201);
-    expect((await rename('Renamed User', ctx.user.id)).status).toBe(200);
+    await expectStatus(await send('/api/v1/vehicles', vehicle, ctx.user.id), 201);
+    await expectStatus(await rename('Renamed User', ctx.user.id), 200);
     expect(await displayName()).toBe('Renamed User');
 
-    expect((await send('/api/v1/vehicles', vehicle)).status).toBe(201);
-    expect((await rename('Unmarked User')).status).toBe(200);
+    await expectStatus(await send('/api/v1/vehicles', vehicle), 201);
+    await expectStatus(await rename('Unmarked User'), 200);
     expect(await displayName()).toBe('Unmarked User');
   });
 
   test('without a session the request is still refused as signed out', async () => {
-    const res = await send('/api/v1/vehicles', vehicle, ctx.user.id, null);
-    expect(res.status).toBe(401);
+    await expectStatus(await send('/api/v1/vehicles', vehicle, ctx.user.id, null), 401);
   });
 });
