@@ -69,6 +69,7 @@ interface Entry {
   handed: number;
   settled?: number;
   rows?: number;
+  failed?: boolean;
 }
 
 const log: Entry[] = [];
@@ -102,6 +103,9 @@ function loggingStatements(connection: PgConnection, index: number): PgConnectio
         const rows = await connection.query(text, params, rowMode);
         entry.rows = rows.length;
         return rows;
+      } catch (error) {
+        entry.failed = true;
+        throw error;
       } finally {
         entry.settled = ++sequence;
         notify();
@@ -335,10 +339,20 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return status;
     }
 
-    function expectAccountLocks(holder: Entry, count: number): { end: Entry; theirs: Entry[] } {
+    function postgresReleasesLocksAt(transaction: Entry[]): Entry {
+      const end = transaction.at(-1) as Entry;
+      const abortedBy = transaction.find((e) => e.failed);
+      return end.text === 'ROLLBACK' && abortedBy ? abortedBy : end;
+    }
+
+    function expectAccountLocks(
+      holder: Entry,
+      count: number
+    ): { released: Entry; theirs: Entry[] } {
       const held = transactionOf(holder);
       const end = held.at(-1) as Entry;
       expect(isEnd(end), 'the holder ended its transaction').toBe(true);
+      const released = postgresReleasesLocksAt(held);
       const locks = log.filter((e) => e.text === LOCK_SQL);
       expect(locks, 'one lock in the holder, one in each waiter').toHaveLength(count);
       const mine = locks.filter((e) => held.includes(e));
@@ -353,29 +367,29 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       for (const waiter of theirs) {
         expect(
           waiter.settled ?? 0,
-          'each waiter got the lock after the holder ended'
-        ).toBeGreaterThan(end.handed);
+          'each waiter got the lock after the holder released it'
+        ).toBeGreaterThan(released.handed);
       }
-      return { end, theirs };
+      return { released, theirs };
     }
 
-    function expectLockStartedWhileHeld(waiter: Entry, holder: Entry, end: Entry): void {
+    function expectLockStartedWhileHeld(waiter: Entry, holder: Entry, released: Entry): void {
       expect(waiter.connection, 'the waiter runs on another connection').not.toBe(
         holder.connection
       );
       expect(waiter.handed, 'the waiter asked for the lock before the release').toBeLessThan(
-        end.handed
+        released.handed
       );
     }
 
     function expectLockEntries(result: RaceResult<unknown, unknown>, lockGate: boolean): Entry {
       expect(result.gate, 'the gate opened on its own condition').toBe('gate');
-      const { end, theirs } = expectAccountLocks(result.holder, 2);
+      const { released, theirs } = expectAccountLocks(result.holder, 2);
       if (lockGate) {
         expect(theirs[0]).toBe(result.gateEntry as Entry);
-        expectLockStartedWhileHeld(theirs[0] as Entry, result.holder, end);
+        expectLockStartedWhileHeld(theirs[0] as Entry, result.holder, released);
       }
-      return end;
+      return released;
     }
 
     async function openGate(
@@ -540,12 +554,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           expect(fulfilledValue(replaced).success).toBe(true);
           expect(await statusOf(changed)).toBe(200);
           expectConflict(rejectionOf(merged), CURRENCY_CHANGED);
-          const { end, theirs } = expectAccountLocks(holder, 3);
+          const { released, theirs } = expectAccountLocks(holder, 3);
           expect(theirs[0]).toBe(waiterLock);
-          expectLockStartedWhileHeld(waiterLock, holder, end);
+          expectLockStartedWhileHeld(waiterLock, holder, released);
           expect(insert.rows, 'the default-row insert found the restored row').toBe(0);
           expect(insert.settled ?? 0, 'the insert waited for the replace').toBeGreaterThan(
-            end.handed
+            released.handed
           );
         } finally {
           held.restore();
@@ -605,12 +619,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const body = (await posted.json()) as { data: { id: string } };
           expect(posted.status, JSON.stringify(body)).toBe(201);
           lateExpense = body.data.id;
-          const { end, theirs } = expectAccountLocks(holder, 2);
+          const { released, theirs } = expectAccountLocks(holder, 2);
           expect(theirs[0]).toBe(waiterLock);
-          expectLockStartedWhileHeld(waiterLock, holder, end);
-          expectLockStartedWhileHeld(carWrite, holder, end);
+          expectLockStartedWhileHeld(waiterLock, holder, released);
+          expectLockStartedWhileHeld(carWrite, holder, released);
           expect(carWrite.settled ?? 0, 'the car write waited for the merge').toBeGreaterThan(
-            end.handed
+            released.handed
           );
           expect(locking).toHaveBeenCalledTimes(2);
         } finally {
@@ -700,12 +714,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         await activityChecksSettled();
         expect(held.status).toBe('fulfilled');
         expect(await statusOf(changed)).toBe(200);
-        const { end, theirs } = expectAccountLocks(holder, 2);
+        const { released: lockReleased, theirs } = expectAccountLocks(holder, 2);
         expect(theirs[0]).toBe(waiterLock as Entry);
-        expectLockStartedWhileHeld(waiterLock, holder, end);
+        expectLockStartedWhileHeld(waiterLock, holder, lockReleased);
         const putTransaction = transactionOf(waiterLock);
         const writesAfterRelease = log.filter(
-          (e) => PREFERENCES_UPDATE.test(e.text) && e.handed > end.handed
+          (e) => PREFERENCES_UPDATE.test(e.text) && e.handed > lockReleased.handed
         );
         expect(writesAfterRelease, 'the PUT writes its settings once').toHaveLength(1);
         expect(
@@ -860,6 +874,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           change: await responseOutcome(result.second),
           gate: result.gate,
           holderEnd: transactionOf(result.holder).at(-1)?.text,
+          holderFailed: transactionOf(result.holder).some((e) => e.failed),
           locks: locks.length,
           money: await moneyState(userId),
         }).toEqual({
@@ -868,6 +883,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           change: { status: 200 },
           gate: 'gate',
           holderEnd: 'ROLLBACK',
+          holderFailed: true,
           locks: 2,
           money: {
             currency: ['JPY'],
