@@ -70,10 +70,12 @@ A green build is the floor, not "done".
    - secrets that only work on this server: the encrypted provider credentials
      (`user_providers`), the hashed calendar feed links (`calendar_feeds`) and the per-device
      push subscriptions (`push_subscriptions`);
-   - the server-wide community stats aggregate, its refresh time, noise keys and release member
-     tags (`community_stats`, `community_refreshes`, `community_noise_keys`,
-     `community_release_members`), which are rebuilt daily and would import a foreign population
-     if restored on another server;
+   - community stats publication state, which belongs to the server rather than to one account
+     and would import a foreign population if restored on another server: the released figures,
+     their release time and the release member tags (`community_stats`, `community_refreshes`,
+     `community_release_members`), which the daily job replaces at each release and withdraws
+     groups from in between, and the server's own noise key (`community_noise_keys`), which it
+     keeps from run to run;
    - the community collector key and its cached stats file (`community_collector`), which
      identify this server to the collector and would let a restored copy on another server
      speak for it;

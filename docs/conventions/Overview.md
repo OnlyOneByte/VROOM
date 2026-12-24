@@ -80,15 +80,12 @@ Route strings live in `#lib/routes.ts` (`routes` for static, `paramRoutes` for p
 |---|---|
 | `components/` | Svelte components by domain (vehicles, expenses, analytics, …), `ui/` for shadcn primitives, `common/` for app-level patterns |
 | `services/` | API layer: `api-client.ts` (base) plus one `<domain>-api.ts` per domain, and `api-transformer.ts` for backend↔frontend shapes |
-| `stores/` | Rune-based state modules (`app.svelte.ts`, `auth.svelte.ts`, `offline.svelte.ts`, `provider-catalog.svelte.ts`, `settings.svelte.ts`, `theme.svelte.ts`) — not `svelte/store` writables — plus the plain sign-out modules `session-end.ts` and `sign-out-hooks.ts` |
+| `stores/` | Rune-based state modules (`app.svelte.ts`, `auth.svelte.ts`, `offline.svelte.ts`, `provider-catalog.svelte.ts`, `settings.svelte.ts`, `theme.svelte.ts`) — not `svelte/store` writables |
 | `types/` | TypeScript type definitions (main barrel: `types/index.ts`) |
 | `utils/` | Shared utility functions (formatters, validation, filters, calculations) |
-| `constants/` | App constants: `auth-providers.ts`, `currencies.ts`, `expense-categories.ts`, `expense-category-descriptions.ts`, `limits.ts`, `messages.ts`, `providers.ts`, `regions.ts`, `time-periods.ts`, `ui.ts`, `vehicle-catalog.json` |
+| `constants/` | App constants: `auth-providers.ts`, `currencies.ts`, `expense-categories.ts`, `limits.ts`, `messages.ts`, `providers.ts`, `regions.ts`, `time-periods.ts`, `ui.ts`, `vehicle-catalog.json` |
 | `hooks/` | Svelte 5 reactive hooks (e.g., `is-mobile.svelte.ts`) |
 | `theme/` | Theme registry and color-space helpers |
-| `active-trip/` | The trip in progress: its banner and start/end sheets, auto check-ins and the offline trip queue |
-| `location/` | Device location fixes, the location chip, and the cross-tab notice that saved locations were cleared |
-| `vendor/` | Stand-ins for chart dependencies, swapped in by aliases in `vite.config.ts` |
 
 ### Rules
 
@@ -104,13 +101,10 @@ Routes live in `frontend/src/routes/` under SvelteKit file-based routing; `#lib/
 
 | Directory | Purpose |
 |---|---|
-| `api/` | Route handlers by domain: admin, audit, auth, signup, vehicles, drivers, expenses, financing, insurance, odometer, photos, providers, reminders, calendar, settings, shares, transfers, roles, sync, trips, location, analytics, assistant, community, push |
+| `api/` | Route handlers by domain: admin, audit, auth, signup, vehicles, drivers, expenses, financing, insurance, odometer, photos, providers, reminders, calendar, settings, shares, roles, sync, trips, analytics, assistant, community, push |
 | `db/` | Database connection, schema, migrations, seeding |
 | `middleware/` | Hono middleware: auth, rate-limit, error-handler, idempotency, body-limit, activity tracking |
 | `utils/` | Shared utilities: calculations, money, logger, validation, unit-conversions, vehicle-stats |
-| `permissions/` | Permission registry, role templates, the route map and route guard, `authorize()` and the resolver (see `Permissions.md`) |
-| `scripts/` | Operator scripts: `recover-admin.ts`, `rotate-provider-keys.ts`, `gen-vapid-keys.ts` |
-| `test-helpers/` | Shared test setup, fakes, provider contracts and the source-scan ratchets |
 
 ### Rules
 
@@ -121,13 +115,13 @@ Routes live in `frontend/src/routes/` under SvelteKit file-based routing; `#lib/
 
 ## Money (integer minor units)
 
-All monetary values are stored AND computed as **integer minor units of the owner's currency** (`minorUnitScale`: 1 for the `noDecimals` currencies in `backend/src/shared-currencies.json`, such as JPY and HUF, 1000 for the `threeDecimals` currencies, such as KWD and BHD, and 100 for the rest; "cents" below means this unit). The pinned list, not `Intl`, decides the digits, because Bun and the browsers disagree for some currencies. The 25 money columns (expenses.{expenseAmount,groupTotal}, vehicles.{purchasePrice,salePrice}, vehicleFinancing.{originalAmount,paymentAmount,residualValue,excessMileageFee}, insuranceTerms.{deductibleAmount,coverageLimit,totalCost,monthlyCost,paymentAmount,premiumTotal,feesTotal,refundTotal}, insuranceTermVehicles.premiumAmount, insuranceCoverages.{limitPerPerson,limitPerAccident,limitAmount,limitPerDay,deductible}, insuranceTermDiscounts.amount, insuranceClaims.payoutAmount, reminders.expenseAmount) are `integer`, NOT `real`. Their 23 field names are listed in `MONEY_CENTS_FIELDS` (`api/sync/money-rescale.ts`); `paymentAmount` and `expenseAmount` each name a column on two tables. Dollars exist ONLY at two edges; everything in between (sums, splits, balances, analytics) is integer cents.
+All monetary values are stored AND computed as **integer minor units of the owner's currency** (`minorUnitScale`: 1 for the `noDecimals` currencies in `backend/src/shared-currencies.json`, such as JPY and HUF, 1000 for the `threeDecimals` currencies, such as KWD and BHD, and 100 for the rest; "cents" below means this unit). The pinned list, not `Intl`, decides the digits, because Bun and the browsers disagree for some currencies. The 14 money columns (expenses.expenseAmount/groupTotal, vehicleFinancing.{originalAmount,paymentAmount,residualValue,excessMileageFee}, insuranceTerms.{deductibleAmount,coverageLimit,totalCost,monthlyCost,paymentAmount}, insuranceClaims.payoutAmount, vehicles.purchasePrice, reminders.expenseAmount) are `integer`, NOT `real`. Dollars exist ONLY at two edges; everything in between (sums, splits, balances, analytics) is integer cents.
 
 - **Input edge (major units → minor units):** every money Zod validator wraps the amount in `moneyDollarsToCents` (`backend/src/utils/money.ts`), which parses to thousandths (`PARSED_SCALE`); the route's `*FromApi` helper or `parsedToMinor` then converts that to the owner's scale and refuses digits the currency doesn't have. The non-Zod CSV import produces stored minor units directly. Never store a client amount without converting.
 - **Display edge (cents → dollars):** convert at the API RESPONSE boundary — per-entity `*ToApi` helpers (`utils/money.ts`) + `api/analytics/api-transform.ts` for analytics. The frontend dollar contract is unchanged; do NOT convert inside repositories or analytics (they read/compute cents).
 - **NOT money** (stay `real`/number): `apr` (%), `volume` (gal/kWh), `businessMileageRate` ($/mile rate), mileage, percentages, normalized scores (e.g. analytics `fleetHealthScore`). Whether an analytics field is money depends on its builder, not its name.
-- **Backup/restore:** backup `currentVersion` is `'4.0.0'` (`3.1.0` stored minor units of the backup's own `currencyUnit`; `3.2.0` adds optional photo files; `3.3.0` adds trip check-ins; `4.0.0` adds structured insurance). Restore accepts older backups and same-major ones up to the current minor, and refuses newer ones (`backupVersionError`). Older backups go through the ordered `BACKUP_UPGRADE_STEPS` before coercion: the `2.0.0` step ×100s pre-cents dollar amounts, the `3.1.0` step rescales cents (2.0.0 and 3.0.0 backups) to the currency's minor unit, and the `4.0.0` step (`structuredInsurance`) fills the structured insurance fields from 3.x terms. The ZIP path and the Google **Sheets** mirror (which records its version in a `Metadata` tab) run the same steps; see `BackupRestore.md` for mirrors that predate the tab and for changing the format. `MONEY_CENTS_FIELDS` (the columns the `2.0.0` and `3.1.0` steps convert) is drift-guarded by `money-cents-fields-guard.test.ts`.
-- **Changing currency:** when `PUT /settings` changes `currencyUnit` to one with a different scale, `updatePreferencesWithCurrency` rescales every money column the user owns, plus absolute reminder splits, in the same transaction, with the backup step's `rescaleMoneyTables` (halves away from zero, split parts by largest remainder). Migration `0028_money_minor_units` did the same once for existing data, but only for the zero-decimal currencies it lists: it did not rescale three-decimal accounts, which the backup `3.1.0` step does.
+- **Backup/restore:** backup `currentVersion` is `'3.3.0'` (`3.1.0` stored minor units of the backup's own `currencyUnit`; `3.2.0` adds optional photo files; `3.3.0` adds trip check-ins). Restore accepts older backups and same-major ones up to the current minor, and refuses newer ones (`backupVersionError`). Older backups go through the ordered `BACKUP_UPGRADE_STEPS` before coercion: the `2.0.0` step ×100s pre-cents dollar amounts, and the `3.1.0` step rescales cents (2.0.0 and 3.0.0 backups) to the currency's minor unit. The ZIP path and the Google **Sheets** mirror (which records its version in a `Metadata` tab) run the same steps; see `BackupRestore.md` for mirrors that predate the tab and for changing the format. `MONEY_CENTS_FIELDS` (the columns that step converts) is drift-guarded by `money-cents-fields-guard.test.ts`.
+- **Changing currency:** when `PUT /settings` changes `currencyUnit` to one with a different scale, `updatePreferencesWithCurrency` rescales every money column the user owns, plus absolute reminder splits, in the same transaction, with the backup step's `rescaleMoneyTables` (halves away from zero, split parts by largest remainder). Migration `0028_money_minor_units` did the same once for existing data.
 - Adding a new money column? Make it `integer`, add it to `MONEY_CENTS_FIELDS`, add its input transform + display conversion, and update the guard.
 - **Displayed amounts are pinned:** `backend/src/utils/__tests__/money-capture.test.ts` seeds the sample garage (once in USD, once in whole yen), reads every money-bearing GET route and compares it with `__fixtures__/money-capture.jsonl`. A change to how money is stored or converted must leave it passing. Only when a displayed amount is meant to change, rewrite the capture with `UPDATE_MONEY_CAPTURE=1 bun test src/utils/__tests__/money-capture.test.ts` and explain the diff in the PR.
 

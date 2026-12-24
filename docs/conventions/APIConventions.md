@@ -5,7 +5,6 @@
 ```
 api/<domain>/
 ├── routes.ts        # Hono routes, Zod schemas, request handling
-├── capabilities.ts  # the domain's permissions (Permissions.md)
 ├── repository.ts    # Drizzle queries, extends BaseRepository
 ├── validation.ts    # (optional) schemas too complex for routes.ts
 ├── hooks.ts         # (optional) cross-domain side effects
@@ -15,18 +14,17 @@ api/<domain>/
 Domains with real logic add named services (`split-service.ts`, `trigger-service.ts`,
 `photo-service.ts`); `providers/` additionally nests `domains/<kind>/` registries. Most
 domains export `routes` from `routes.ts` and are mounted in `app.ts` at `/api/v1/<domain>`.
-The exceptions: `admin/` has no `routes.ts` (one file per area: `users.ts`, `health.ts` and
-`server-settings.ts`), `audit/` uses `audit-routes.ts`, and both, with `signup/`, mount under
+The exceptions: `admin/` has no `routes.ts` (one file per area, such as `users.ts` and
+`health.ts`), `audit/` uses `audit-routes.ts`, and both, with `signup/`, mount under
 `/api/v1/admin`; `drivers/routes.ts` is nested under `/api/v1/vehicles/:vehicleId/drivers` and
-`.../car-share`, and `vehicles/photo-routes.ts` under `/api/v1/vehicles/:vehicleId/photos`, both
-by `vehicles/routes.ts`; `/api/v1/receipts` comes from `providers/vlm-routes.ts`;
-`trips/draft-routes.ts` mounts at `/api/v1/trips/active`, before `trips/routes.ts`;
-`photos/receipt-drafts-route.ts` mounts at `/api/v1/photos`, before `photos/routes.ts`; and
-`roles/routes.ts` also mounts `/api/v1/role-assignments` and `/api/v1/overrides`.
+`.../car-share`;
+`/api/v1/receipts` comes from `providers/vlm-routes.ts`; and `roles/routes.ts` also mounts
+`/api/v1/role-assignments` and `/api/v1/overrides`.
 
 ## Route File Pattern (`routes.ts`)
 
 ```typescript
+import { zValidator } from '@hono/zod-validator';
 import { createInsertSchema } from 'drizzle-zod';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -34,8 +32,7 @@ import { CONFIG } from '../../config';
 import { tableName } from '../../db/schema';
 import { type ApiResponse, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
-import { authorize, ownAccount, type ResourceOf, vehicleEntry } from '../../permissions/authorize';
-import { commonSchemas, zValidator } from '../../utils/validation';
+import { commonSchemas } from '../../utils/validation';
 import { repos } from '../../app-context';
 
 const routes = new Hono();
@@ -43,52 +40,29 @@ const routes = new Hono();
 const baseSchema = createInsertSchema(tableName, {
   fieldName: z.string().min(1).max(CONFIG.validation.domain.fieldMaxLength),
 });
-const createSchema = baseSchema.omit({
-  id: true,
-  userId: true,
-  createdBy: true,
-  createdAt: true,
-  updatedAt: true,
-});
-const updateSchema = createSchema.omit({ vehicleId: true }).partial();
+const createSchema = baseSchema.omit({ id: true, userId: true, createdAt: true, updatedAt: true });
+const updateSchema = createSchema.partial();
 
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
 
-const fromEntity: ResourceOf = async (c) => {
-  const row = await repos().entity.findById(c.req.param('id') ?? '');
-  if (!row) throw new NotFoundError('Entity');
-  return vehicleEntry(row.vehicleId, row.userId, row.createdBy);
-};
-
 // GET list, POST create, GET :id, PUT :id, DELETE :id
-routes.get('/', authorize(ownAccount), async (c) => { /* ... */ });
-routes.get('/:id', zValidator('param', commonSchemas.idParam), authorize(fromEntity), async (c) => { /* ... */ });
-routes.put(
-  '/:id',
-  zValidator('param', commonSchemas.idParam),
-  zValidator('json', updateSchema),
-  authorize(fromEntity),
-  async (c) => { /* ... */ }
-);
+routes.post('/', zValidator('json', createSchema), async (c) => { /* ... */ });
+routes.get('/:id', zValidator('param', commonSchemas.idParam), async (c) => { /* ... */ });
 
 export { routes };
 ```
-
-The server sets `userId` and `createdBy`, so neither schema accepts them, and the update schema
-leaves out `vehicleId` too, since `authorize()` checked the stored row's car. Each route also
-needs its entry in `ROUTE_PERMISSIONS`, and `authorize()` goes after the validators; see [Permissions.md](Permissions.md#mapping-the-routes).
 
 ## Repository File Pattern (`repository.ts`)
 
 ```typescript
 import { and, desc, eq } from 'drizzle-orm';
-import type { AppDb } from '../../db/handle';
+import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { type Entity, entityTable, type NewEntity } from '../../db/schema';
 import { BaseRepository } from '../../utils/repository';
 
 export class EntityRepository extends BaseRepository<Entity, NewEntity> {
-  constructor(db: AppDb) {
+  constructor(db: AsyncAppDatabase) {
     super(db, entityTable);
   }
 
@@ -109,11 +83,9 @@ holding one, `export default new …Repository(...)`, or one inside a top-level 
 `this.db.transaction(async (tx) => …)` so it runs on the injected session.
 
 `BaseRepository` supplies `findById`/`create`/`update`/`delete` (the last two throw
-`NotFoundError` on a missing row). Take `AppDb` (or `AppTx` / `AppHandle` for code that runs
-inside a transaction) from `db/handle.ts`, never a driver type — the alias is the seam that lets
-the same repository run on SQLite and on Postgres (`createPostgresAppContext` hands it the
-Postgres session). `db-handle-imports.test.ts` fails on code outside the database adapters that
-names a SQLite handle type such as `AsyncAppDatabase` or imports `db/async-sqlite`.
+`NotFoundError` on a missing row). Take `AsyncAppDatabase`, never a driver type — the alias
+is the seam that lets the same repository run on SQLite and on Postgres
+(`createPostgresAppContext` hands it the Postgres session).
 
 Extending it is the default, not a requirement: 8 repositories do. Its signature is
 `table: Table & { id: Column }`, so a table without a single `id` column cannot extend it.
@@ -139,14 +111,12 @@ need; don't reshape a repository to qualify.
 - Throw typed errors from `errors.ts`: `ValidationError` (400), `NoProviderError` (400),
   `AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
   `AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
-  `ExpenseChangedError`, `OdometerChangedError`, `ReminderChangedError` and
-  `VehicleChangedError` (409), `QueuedForOtherAccountError` (412), `PayloadTooLargeError` (413),
-  `UnprocessableEntityError` (422), `OpenInvitesFullError` (429), `ServerAiLimitError` (429),
+  `ExpenseChangedError` (409), `PayloadTooLargeError` (413), `OpenInvitesFullError` (429),
+  `UnprocessableEntityError` (422),
   `DatabaseError` (500) and `ScopeNotLoadedError` (500). `app.onError(errorHandler)`
   formats them all — don't try/catch in a route just to reshape an error.
 - Provider/sync failures throw `SyncError` with a `SyncErrorCode`; the global handler maps the
-  code to its status (401/403/409/429/503, and 500 for a code it doesn't map). No local catch
-  needed.
+  code to its status (400/401/403/409/429/503). No local catch needed.
 - Repositories throw `DatabaseError` with the original error as `details`.
 
 ### Response Format
@@ -166,7 +136,7 @@ need; don't reshape a repository to qualify.
   secure-headers are applied once in `app.ts` — don't re-apply per domain.
 - Scoped limiters come from `CONFIG.rateLimit` (`auth`, `calendar`, `sync`, `backup`, `restore`,
   `trigger`, `receiptScan`, `receiptDrafts`, `assistant`, `expenseImport`, `importPreview`,
-  `photoUpload`, `providerTest`, `placeLookup`) and are applied by the domain that owns the route, usually in
+  `photoUpload`, `providerTest`) and are applied by the domain that owns the route, usually in
   its `routes.ts` (the photo and receipt ones live in `photos/helpers.ts`,
   `photos/receipt-drafts-route.ts` and `providers/vlm-routes.ts`). A config entry nothing applies
   is a bug.
@@ -178,7 +148,7 @@ need; don't reshape a repository to qualify.
   passes `describeLimitStoreContract` (`test-helpers/provider-contracts/limit-store.ts`), run
   from `middleware/__tests__/limit-store-contracts.test.ts`.
 
-### Stale-write check
+### Stale-write check (expenses)
 - `PUT /api/v1/expenses/:id` and `PUT /api/v1/expenses/split/:id` take an optional
   `expectedUpdatedAt`: the ISO `updatedAt` the client last saw (for a split, the latest
   `updatedAt` among its legs).
@@ -201,53 +171,22 @@ need; don't reshape a repository to qualify.
   `expense-writes-stamp.test.ts` fails on a production `.update(expenses).set({ … })` that does
   not set `updatedAt`. It reads that literal form only; a write through a table variable, such as
   the currency rescale, has its own test in `stale-write.test.ts`.
-- Odometer entries and reminders take the same `expectedUpdatedAt` on `PUT /:id` (in the body)
-  and `DELETE /:id` (as a query parameter), and vehicles on `PUT /api/v1/vehicles/:id`. A
-  mismatch answers **409** with `ODOMETER_CHANGED`, `REMINDER_CHANGED` or `VEHICLE_CHANGED` and
-  the current `details.updatedAt`.
 
 ### Ownership & Authorization
-- Every route checks access *before* the handler's repository calls. Don't delegate it
-  downstream. The route's permission resolver (`ResourceOf`) may load the record by id before
-  the permission decision, as `fromExpense` does with `repos().expenses.findById`
-  (`api/expenses/routes.ts:348-356`), because it needs the record's vehicle to decide.
-  `authorize()` awaits the resolver, then checks the permission, and calls the handler only
-  after it passes (`permissions/authorize.ts:89-100`). Authorization must complete before the
-  handler's protected reads or writes.
-  - **Permission checks** decide what a route may do. `authorize(resourceOf)`
-    (`permissions/authorize.ts`) runs the route's `ResourceOf`, which loads the record and returns
-    its vehicle, entry or account, and checks the permission `ROUTE_PERMISSIONS` gives the route
-    ([Permissions.md](Permissions.md#mapping-the-routes)). In a handler,
-    `requireCan(c, permission, resource)` checks one more permission the same way. Read, write and owner-only are
-    permissions, not an argument to an access helper.
-  - **Read-access and scoping helpers** in `utils/vehicle-access.ts` don't check the route's
-    permission. They need `vehicle.read` on the car, throw a 404 without it, and tell the handler
-    whose rows to scope to. `vehicleAccess(c, vehicleId)` loads the request's resolver
-    (`loadResolver`) and returns a `VehicleAccess` (`{ role, ownerId, financials }`);
-    `vehiclesAccess(c, vehicleIds)` returns the set of their owner ids. Code without the request
-    context, such as the assistant tools and the photo entity check, uses
-    `requireVehicleAccess(vehicleId, userId, db?)`, whose optional `AppHandle` defaults to
-    `appContext().asyncDb`.
-  - **Owner-only helpers:** `requireVehicleOwner(vehicleId, userId, db?)` and
-    `requireVehiclesOwner(vehicleIds, userId, db?)` pass only when the caller owns every car and
-    isn't disabled. Otherwise they throw a 404, and an archived car is a 400
-    (`ARCHIVED_CAR_MESSAGE`). Inside a transaction, pass it as `db`, as `insurance/repository.ts`
-    does.
-  - `validateInsuranceOwnership(policyId, userId)` (`utils/validation.ts`) loads a policy and
-    throws a 404 unless the caller owns it. Only owner-only insurance handlers, the ones on
-    `fromPolicyOwner` such as `PUT /:id`, call it. It isn't how policies are shared: routes on
-    `fromPolicyReaders` let members read, and scope what they return by permission (the claims
-    list keeps a member's claims only on cars where they hold `vehicle.insurance.read`).
-  - List queries over the cars a person can read use `readableVehiclesFor(c)` or
-    `readableVehiclesAtCheck(c)` with `readableVehiclesScope` / `readableExpensesScope`. Queries
-    over the user's own vehicles only use `ownedVehiclesScope(userId)`.
+- Every route checks access *before* the repository call. Don't delegate it downstream.
+  - A vehicle id goes through `requireVehicleAccess(vehicleId, userId, 'read' | 'write' | 'owner')`
+    in `utils/vehicle-access.ts`: read allows the owner and accepted viewers and editors, write the
+    owner and editors, owner only the owner. It returns the vehicle's owner id, so shared reads and
+    writes scope to the owner's rows. A list of vehicles goes through `requireVehiclesAccess`, which
+    returns the set of their owner ids.
+  - A record id goes through its `validate*Ownership` helper in `utils/validation.ts`, which loads
+    the record and then checks it: financing through its vehicle, insurance, reminders and trips by
+    the record's own `userId`.
+  - List queries over the user's own vehicles use `ownedVehiclesScope(userId)`.
 - A repository method taking `userId` must scope its query by it. Never `_`-prefix the param to
   silence `noUnusedVariables` after dropping a check.
-- Don't compare a vehicle's `userId` by hand: use the helpers above. `enforce` in
-  `permissions/authorize.ts` maps a denied decision: `not_found` (the caller has no access to the
-  car at all, or the resource is another account) is a 404, so a non-member can't learn it
-  exists, and any other denial on a resolved resource is a 403. So a Viewer denied `vehicle.read`
-  no longer sees the car in the shared list, but `GET` on it answers 403.
+- Don't compare a vehicle's `userId` by hand: use the helpers above. A denied check is a 404, never
+  a 403.
 
 ### Batching & Migrations
 - Build any `inArray`/`IN (...)` clause over an unbounded id list with `chunk()`

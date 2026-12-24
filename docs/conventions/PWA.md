@@ -14,10 +14,7 @@
 | `frontend/src/lib/utils/sync/outboxes.ts` | The registry of offline outboxes (expenses, odometer readings, reminders, vehicles) that `syncAll`, the pending counts and device-data clearing walk |
 | `frontend/src/lib/utils/sync/expense-outbox.ts` | The offline expense outbox: one IndexedDB record per account (`offline-outbox-db.ts`), with localStorage (`offline-storage.ts`) as the fallback |
 | `frontend/src/lib/utils/sync/expense-delivery.ts` | Sends queued expenses, their edits and deletes, and their photos (`outbox-photos.ts`) to the server |
-| `frontend/src/lib/utils/warm-vehicle-pages.ts` | `warmVehiclePages()`, which asks the worker to cache the owned, unarchived vehicle pages |
-| `frontend/src/lib/utils/pwa-invite.ts` | When the install invite is due, and which kind it shows |
-| `frontend/src/lib/components/layout/PWAInstallPrompt.svelte` | The install invite card |
-| `frontend/src/lib/components/layout/InstallAppButton.svelte` | **Install app** in the More menu and sheet |
+| `frontend/src/lib/components/layout/PWAInstallPrompt.svelte` | Install banner |
 | `frontend/src/lib/components/settings/cards/PwaInstallCard.svelte` | Settings install card, including the iOS Share → Add to Home Screen branch |
 | `frontend/src/app.html` | Theme color, apple-mobile-web-app meta tags, favicon and apple-touch-icon links |
 
@@ -52,24 +49,19 @@ against `src/service-worker/tsconfig.json`, which the root tsconfig excludes. Th
    cache keeps the newest 50 pages (`MAX_CACHED_PAGES`). When the network request fails, the
    worker serves the cached copy, or, for a page with none, a built-in "You're offline" page
    (HTTP 503) with Try Again and Go to Dashboard. On `activate`, a new worker clears
-   `vroom-pages` and warms it with `WARM_PAGES` (`/dashboard`, `/expenses`, `/expenses/new`,
-   `/trips`, `/reminders`), so the main pages open offline even if this worker version never
-   served them. A warm-up response that redirects (for example to sign-in) is not cached. The
-   dashboard and vehicles pages call `warmVehiclePages()`, which posts a `warm-vehicles` message
-   with the ids of the account's own unarchived vehicles. The worker accepts it only from its
-   own origin, and caches up to 10 (`MAX_WARM_VEHICLES`) `/vehicles/<id>` pages it doesn't
-   have yet.
+   `vroom-pages` and warms it with `WARM_PAGES` (`/dashboard`, `/expenses`, `/expenses/new`),
+   so the main pages open offline even if this worker version never served them. A warm-up
+   response that redirects (for example to sign-in) is not cached.
 3. **Web Push** — a `push` listener renders the backend's `{ title, body, tag, url }`
    payload (a bodyless or non-JSON push still surfaces a generic notification rather than
-   being dropped). A payload that also carries `dueOdometer` and `distanceLabel` gets the body
-   "Due at <reading> <label>", with the reading formatted in the device's locale; `notificationclick` focuses an existing tab and navigates it, else opens
+   being dropped); `notificationclick` focuses an existing tab and navigates it, else opens
    a window. Default URL `/reminders`.
 
 When editing it:
 
 - `self.__WB_MANIFEST` must appear **verbatim**. Workbox string-matches the built output,
   so routing it through an alias breaks the precache silently.
-- There is **no `sync` listener**, and nothing registers Background Sync. Offline writes
+- There is **no `sync` listener**, and nothing registers Background Sync. Offline expenses
   sync from the page via `sync/sync-manager.ts`, which sends each outbox in `sync/outboxes.ts`.
 - The page cache holds rendered page shells only. Pages fetch their data through
   `api-client.ts` after load, so `vroom-pages` stores no user data.
@@ -79,8 +71,7 @@ When editing it:
   `src/service-worker/__tests__/index.test.ts` runs the worker's listeners: the page cache,
   the warm-up, push and notification clicks, and that no `sync` listener exists. Both
   run in the unit suite. The real worker is exercised by the preview-target E2E tests
-  (`pwa.spec.ts`, `offline.spec.ts`), which CI's Frontend checks job runs in its preview-only
-  E2E step.
+  (`pwa.spec.ts`, `offline.spec.ts`), which CI's Frontend Tests job runs.
 
 ## Offline writes
 
@@ -136,12 +127,25 @@ form on that entry.
 `saveQueuedExpense()` (`expense-form/requeue-expense.ts`) validates the form and calls
 `replaceParkedExpense()`, which:
 
-- replaces the entry in place, keeping its `id`, `clientId` and `timestamp`, so the server's
-  `clientId` dedupe still applies, and clears the needs-attention mark;
-- returns `not-parked` if the entry stopped being parked during the edit (a sync-panel retry
-  or a sync started, or it was removed), so the edit never overwrites an entry that may
-  already be on its way to the server;
-- returns `failed` if localStorage or the photo store can't save it.
+- replaces the entry in place, keeping its `id` and `timestamp`, clears the needs-attention
+  mark and returns `saved`;
+- keeps its `clientId` when the edit leaves the vehicle and the day (the date's first ten
+  characters) as they were, so the server's `clientId` dedupe still applies: a send of the
+  original that did reach the server gets back the expense it stored, not a second one;
+- gives it a new `clientId` (`crypto.randomUUID()`) when the edit moves it to another vehicle
+  or day, so the server treats it as a new expense and does not dedupe it against an earlier
+  send of the original. Its photos move to the new id: the form's photos, or, when the form
+  passes none, the stored ones, and the photos under the old id are deleted once the entry is
+  saved;
+- returns `photos-unreadable` if photos that have to move to the new id can't be read from
+  the photo store, leaving the entry and its photos as they were;
+- returns `not-parked` if the entry is gone or no longer parked, including when that happens
+  during the edit (a sync-panel retry or a sync started, or it was removed), so the edit never
+  overwrites an entry that may already be on its way to the server;
+- returns `failed` if photos are added to an entry that has no `clientId`, if the photo store
+  can't save them, or if the queue write fails (to the IndexedDB record, or to localStorage
+  when IndexedDB isn't available). After a failed queue write or a late `not-parked`, it puts
+  back the photos it replaced under the same id, or drops the copies it saved under a new one.
 
 After a successful requeue, the form starts a sync when online, or leaves the entry for the
 next auto-sync. An entry the server did create (it has a `serverId`, for example when only
@@ -182,23 +186,9 @@ the entry; network and server errors retry like creates.
 
 `initializePWA()` attaches the `beforeinstallprompt` and `appinstalled` listeners and
 populates `pwaInstallState` — a plain object, NOT a rune store, with `canInstall`,
-`isInstalled`, `isStandalone`. `promptInstall()` replays the deferred event.
-`+layout.svelte` calls `initializePWA()` on mount, and calling it again only re-attaches the
-same listeners.
-
-The install invite (`PWAInstallPrompt.svelte`) is loaded by `+layout.svelte` only when
-`dueInvite()` in `pwa-invite.ts` says so, and never on form routes or for the demo account. It
-has three kinds: `prompt` when the browser offers `beforeinstallprompt`, `ios-safari` with the
-Share → Add to Home Screen steps, and `ios-other` asking to open the page in Safari. The record
-in localStorage (`vroom-pwa-invite`) makes it due after 3 visits (one per tab session) once the
-account is ready, or once 2 expenses are saved, 10 seconds after the latest save. **Not now**
-snoozes it for 30 days and closing it snoozes it for 7. It stops after 3 closes, after an
-accepted install, or once the app is installed.
-
-**Install app** in the More menu (`InstallAppButton.svelte`) shows the browser's prompt when
-there is one, and otherwise opens the install card in Settings → Connections. Because
-`pwaInstallState` is not reactive, `PwaInstallCard.svelte` **polls** it every 500 ms for up to
-5 seconds.
+`isInstalled`, `isStandalone`. `promptInstall()` replays the deferred event. Because the
+object is not reactive, each component calls `initializePWA()` itself and then **polls**
+`pwaInstallState` on an interval.
 
 Chrome fires `beforeinstallprompt` only over HTTPS (or localhost), after a user
 interaction, with a valid manifest and a registered worker that has a `fetch` handler
