@@ -9,7 +9,6 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { oneStatementReminderWrites } from '../one-statement-writes';
 
 let ctx: TestApp;
 
@@ -128,10 +127,9 @@ describe('reminder delete cascade', () => {
     expect(await materializedExpenseIds(reminderId)).toEqual(ids);
   });
 
-  test('a failure clearing the source link in the transaction path fails the delete and keeps the reminder', async () => {
+  test('a failure clearing the source link fails the delete and keeps the reminder', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     const reminderId = await createOverdueExpenseReminder(vehicleId);
-    const transactionPath = spyOn(oneStatementReminderWrites, 'applies').mockReturnValue(false);
     const spy = spyOn(repos().expenses, 'clearSource').mockRejectedValue(
       new Error('connection lost')
     );
@@ -141,7 +139,6 @@ describe('reminder delete cascade', () => {
       expect(delRes.status).toBeGreaterThanOrEqual(500);
     } finally {
       spy.mockRestore();
-      transactionPath.mockRestore();
     }
 
     const remRow = await ctx.sql.get('SELECT id FROM reminders WHERE id = ?', [reminderId]);
@@ -155,13 +152,10 @@ describe('reminder delete cascade', () => {
     const ids = await materializedExpenseIds(reminderId);
     expect(ids.length).toBeGreaterThanOrEqual(1);
     await refuseUnlinking();
-    const transactionPath = spyOn(repos().reminders, 'deleteOwned');
     try {
       const delRes = await ctx.authed('DELETE', `/api/v1/reminders/${reminderId}`);
       expect(delRes.status).toBeGreaterThanOrEqual(500);
-      expect(transactionPath).toHaveBeenCalledTimes(ON_POSTGRES ? 0 : 1);
     } finally {
-      transactionPath.mockRestore();
       await allowUnlinking();
     }
     expect(await ctx.sql.get('SELECT id FROM reminders WHERE id = ?', [reminderId])).not.toBeNull();

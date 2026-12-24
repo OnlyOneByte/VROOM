@@ -3,7 +3,6 @@ import { and, desc, eq, inArray, isNotNull, isNull, lte, ne, or, type SQL, sql }
 import { CONFIG } from '../../config';
 import {
   aliasedColumns,
-  countNum,
   decodeAliased,
   insertSelect,
   jsonAggregate,
@@ -42,34 +41,21 @@ import { nextUpdatedAt } from '../expenses/updated-at';
 import { ownerCurrencyIs } from '../settings/repository';
 import { claimAndNotify, type PeriodClaim } from './claim-and-notify';
 import { type ClaimExpectation, claimUnchanged } from './claim-expectation';
+import { recipientRowsQuery } from './recipients';
 import {
-  type CheckedRow,
-  type CheckedVersion,
-  deleteReminderUnlinkingExpenses,
+  inChunks,
+  type LockedReminder,
+  lockReminder,
   type ReminderEdit,
   type ReminderVersion,
-  reminderRowVersion,
   type ServiceOdometer,
   serviceOdometerFields,
-  stillAsChecked,
-  updateReminderIfCurrency,
-} from './one-statement-writes';
-import { recipientRowsQuery } from './recipients';
+} from './reminder-locks';
 import { absoluteTotalAfterPrune, pruneVehicleFromSplitConfig } from './split-config-helpers';
 
 export interface ReminderWithVehicles {
   reminder: Reminder;
   vehicleIds: string[];
-}
-
-export interface CheckedReminder {
-  existing: ReminderWithVehicles;
-  rowVersion: string | null;
-}
-
-export interface NotificationFeed {
-  feed: FeedNotification[];
-  unreadCount: number;
 }
 
 export interface FeedNotification {
@@ -139,19 +125,20 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     link: { reminderId: string; ownerId: string },
     vehicleIds: string[]
   ): Promise<void> {
-    if (vehicleIds.length === 0) return;
-    const cars = sql.join(
-      vehicleIds.map(
-        (vehicleId) =>
-          sql`select ${typedParam(link.reminderId, 'text')} as reminder_id, ${typedParam(vehicleId, 'text')} as vehicle_id`
-      ),
-      sql` union all `
-    );
-    const linked = await rawAll(
-      tx,
-      sql`insert into ${reminderVehicles} (reminder_id, vehicle_id) select cars.reminder_id, cars.vehicle_id from (${cars}) as cars where ${ownsCar(sql`cars.vehicle_id`, link.ownerId)} returning 1`
-    );
-    if (linked.length < vehicleIds.length) throw carChangedHands();
+    for (const chunk of inChunks(vehicleIds)) {
+      const cars = sql.join(
+        chunk.map(
+          (vehicleId) =>
+            sql`select ${typedParam(link.reminderId, 'text')} as reminder_id, ${typedParam(vehicleId, 'text')} as vehicle_id`
+        ),
+        sql` union all `
+      );
+      const linked = await rawAll(
+        tx,
+        sql`insert into ${reminderVehicles} (reminder_id, vehicle_id) select cars.reminder_id, cars.vehicle_id from (${cars}) as cars where ${ownsCar(sql`cars.vehicle_id`, link.ownerId)} returning 1`
+      );
+      if (linked.length < chunk.length) throw carChangedHands();
+    }
   }
 
   private async getVehicleIdsForReminders(reminderIds: string[]): Promise<Map<string, string[]>> {
@@ -245,15 +232,12 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return linked(rows)[0] ?? null;
   }
 
-  async findByIdWithVehiclesAtCheck(id: string): Promise<CheckedReminder | null> {
-    const [row] = await this.db
-      .select({ ...withVehicles, rowVersion: reminderRowVersion() })
-      .from(reminders)
-      .where(eq(reminders.id, id))
-      .limit(1);
-    if (!row) return null;
-    const [existing] = linked([row]);
-    return existing ? { existing, rowVersion: row.rowVersion } : null;
+  lockForWrite(
+    id: string,
+    cars: readonly string[],
+    withCurrency: boolean
+  ): Promise<LockedReminder | null> {
+    return lockReminder(this.db, id, cars, withCurrency);
   }
 
   async findReplay(clientId: string, userId: string): Promise<ReminderWithVehicles | null> {
@@ -434,10 +418,6 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     }
   }
 
-  updateWithVehiclesIfCurrency(edit: ReminderEdit, version: CheckedVersion, currency: string) {
-    return updateReminderIfCurrency(this.db, edit, version, currency);
-  }
-
   updateWithVehicles(
     id: string,
     userId: string,
@@ -459,13 +439,18 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
 
   private async applyEdit(
     handle: AppHandle,
-    { id, ownerId: userId, fields: data, vehicleIds }: ReminderEdit,
+    edit: ReminderEdit,
     version: ReminderVersion
   ): Promise<ReminderWithVehicles> {
+    const { id, ownerId: userId, fields: data, vehicleIds, odometerAtSave } = edit;
     try {
       const [reminder] = await handle
         .update(reminders)
-        .set({ ...data, updatedAt: nextUpdatedAt([version.seen]) })
+        .set({
+          ...data,
+          ...(odometerAtSave && serviceOdometerFields(odometerAtSave, userId)),
+          updatedAt: nextUpdatedAt([version.seen]),
+        })
         .where(
           and(
             eq(reminders.id, id),
@@ -482,7 +467,8 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         await this.insertVehicleJunctions(handle, { reminderId: id, ownerId: userId }, vehicleIds);
       }
 
-      return { reminder, vehicleIds: vehicleIds ?? (await this.getVehicleIds(handle, id)) };
+      const stored = vehicleIds ?? edit.storedVehicleIds;
+      return { reminder, vehicleIds: stored ?? (await this.getVehicleIds(handle, id)) };
     } catch (error) {
       if (
         error instanceof NotFoundError ||
@@ -541,19 +527,11 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return claimAndNotify(this.db, claim, owner, members);
   }
 
-  async deactivate(id: string, userId: string, checked?: CheckedRow): Promise<boolean> {
-    const rows = await this.db
+  async deactivate(id: string, userId: string): Promise<void> {
+    await this.db
       .update(reminders)
       .set({ isActive: false, updatedAt: new Date() })
-      .where(
-        and(
-          eq(reminders.id, id),
-          eq(reminders.userId, userId),
-          checked && stillAsChecked(userId, checked)
-        )
-      )
-      .returning({ id: reminders.id });
-    return rows.length > 0;
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId)));
   }
 
   async deleteOwned(
@@ -564,24 +542,27 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   ): Promise<void> {
     await this.db.transaction(async (tx) => {
       await beforeDelete?.(tx);
-      const result = await tx
-        .delete(reminders)
-        .where(
-          and(eq(reminders.id, id), eq(reminders.userId, userId), this.unchangedSince(expected))
-        )
-        .returning({ id: reminders.id });
-      if (result.length > 0) return;
-      if (!expected) throw new NotFoundError('Reminder');
-      await this.throwChangedOrGone(id, userId, tx);
+      await this.deleteIn(tx, id, userId, expected);
     });
   }
 
-  deleteOwnedInOneStatement(
+  deleteOwnedInOpenTransaction(id: string, userId: string, expected?: Date): Promise<void> {
+    return this.deleteIn(this.db, id, userId, expected);
+  }
+
+  private async deleteIn(
+    handle: AppHandle,
     id: string,
     userId: string,
-    version: { row: string; expected?: Date | undefined }
-  ): Promise<boolean> {
-    return deleteReminderUnlinkingExpenses(this.db, id, userId, version);
+    expected: Date | undefined
+  ): Promise<void> {
+    const result = await handle
+      .delete(reminders)
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId), this.unchangedSince(expected)))
+      .returning({ id: reminders.id });
+    if (result.length > 0) return;
+    if (!expected) throw new NotFoundError('Reminder');
+    await this.throwChangedOrGone(id, userId, handle);
   }
 
   private unchangedSince(expected: Date | undefined): SQL | undefined {
@@ -709,18 +690,6 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     },
     serviceOdometer?: ServiceOdometer
   ): Promise<Reminder> {
-    const reminder = await this.markServicedIf(id, userId, fields, serviceOdometer);
-    if (!reminder) throw new NotFoundError('Reminder');
-    return reminder;
-  }
-
-  async markServicedIf(
-    id: string,
-    userId: string,
-    fields: { lastServiceOdometer?: number; nextDueOdometer?: number; nextDueDate?: Date | null },
-    serviceOdometer?: ServiceOdometer,
-    checked?: CheckedRow
-  ): Promise<Reminder | null> {
     const result = await this.db
       .update(reminders)
       .set({
@@ -729,18 +698,14 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         lastTriggeredAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(
-        and(
-          eq(reminders.id, id),
-          eq(reminders.userId, userId),
-          checked && stillAsChecked(userId, checked)
-        )
-      )
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
       .returning();
-    return result[0] ?? null;
+    const reminder = result[0];
+    if (!reminder) throw new NotFoundError('Reminder');
+    return reminder;
   }
 
-  async findNotifications(userId: string, unreadOnly?: boolean): Promise<NotificationFeed> {
+  async findNotifications(userId: string, unreadOnly?: boolean): Promise<FeedNotification[]> {
     try {
       const conditions: SQL[] = [eq(reminderNotifications.userId, userId)];
 
@@ -757,7 +722,6 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
             expenseCategory: reminders.expenseCategory,
           },
           vehicleIds: linkedVehicleIds,
-          unreadCount: sql<number>`(select ${countNum()} from ${reminderNotifications} as unread where unread.user_id = ${userId} and not unread.is_read)`,
         })
         .from(reminderNotifications)
         .leftJoin(reminders, eq(reminders.id, reminderNotifications.reminderId))
@@ -765,14 +729,11 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         // Order by createdAt: a null dueDate (mileage notifications) sorts last under DESC.
         .orderBy(desc(reminderNotifications.createdAt), desc(reminderNotifications.id))
         .limit(CONFIG.validation.reminder.notificationsHistoryLimit);
-      return {
-        feed: rows.map(({ notification, reminder, vehicleIds }) => ({
-          notification,
-          reminder,
-          vehicleIds: rawJsonValue<string[]>(vehicleIds) ?? [],
-        })),
-        unreadCount: Number(rows[0]?.unreadCount ?? 0),
-      };
+      return rows.map(({ notification, reminder, vehicleIds }) => ({
+        notification,
+        reminder,
+        vehicleIds: rawJsonValue<string[]>(vehicleIds) ?? [],
+      }));
     } catch (error) {
       logger.error('Failed to find notifications', {
         userId,

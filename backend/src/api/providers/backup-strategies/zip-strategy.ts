@@ -12,7 +12,7 @@ import type {
   BackupStrategyContext,
   BackupStrategyResult,
 } from '../../sync/backup-strategy';
-import { storageProviderRegistry } from '../domains/storage/registry';
+import { getStorageProviderRegistry } from '../domains/storage/registry';
 import {
   credentialCodeOf,
   type StorageProvider,
@@ -114,7 +114,7 @@ export class ZipBackupStrategy implements BackupStrategy {
       };
     }
     const zip = await uploadZipBackup(context, () =>
-      storageProviderRegistry.createProviderInstance(context.providerRow)
+      getStorageProviderRegistry().createProviderInstance(context.providerRow)
     );
     return { success: zip.success, message: zip.message, capabilities: { zip } };
   }

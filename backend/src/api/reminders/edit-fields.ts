@@ -2,7 +2,7 @@ import { repos } from '../../app-context';
 import type { NewReminder, Reminder } from '../../db/schema';
 import { ValidationError } from '../../errors';
 import { calendarDayIn } from '../../utils/time-zone';
-import type { ServiceOdometer } from './one-statement-writes';
+import type { ServiceOdometer } from './reminder-locks';
 import {
   endOfDayIn,
   firstDueOnOrAfter,
@@ -151,11 +151,10 @@ async function mileageFieldsAtSave(
     lastServiceOdometer?: number | null;
   },
   vehicleIds: string[],
-  ownerId: string,
-  inStatement: boolean
+  ownerId: string
 ): Promise<{ fields: Partial<NewReminder>; odometerAtSave?: ServiceOdometer }> {
   const tracksMileage = merged.triggerMode === 'mileage' || merged.triggerMode === 'both';
-  if (inStatement && tracksMileage && merged.lastServiceOdometer == null) {
+  if (tracksMileage && merged.lastServiceOdometer == null) {
     const interval = merged.intervalMileage ?? 0;
     return {
       fields: { intervalMileage: interval },
@@ -174,10 +173,9 @@ export async function mileageUpdate(
     startDate: Date;
     vehicleIds: string[];
   },
-  ownerId: string,
-  inStatement: boolean
+  ownerId: string
 ): Promise<{ fields: Partial<NewReminder>; odometerAtSave?: ServiceOdometer }> {
-  const mileage = await mileageFieldsAtSave(merged, merged.vehicleIds, ownerId, inStatement);
+  const mileage = await mileageFieldsAtSave(merged, merged.vehicleIds, ownerId);
   if (merged.triggerMode === 'mileage') {
     return { ...mileage, fields: { ...mileage.fields, nextDueDate: null } };
   }

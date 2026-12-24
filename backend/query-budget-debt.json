@@ -64,6 +64,10 @@
       "issue": "#0",
       "postgres": 5
     },
+    "POST /api/v1/reminders/:id/mark-serviced": {
+      "issue": "#0",
+      "postgres": 8
+    },
     "PUT /api/v1/insurance/:id": {
       "issue": "#3317",
       "postgres": 12
@@ -83,6 +87,10 @@
     "PUT /api/v1/calendar/feed": {
       "issue": "#0",
       "postgres": 5
+    },
+    "PUT /api/v1/reminders/:id": {
+      "issue": "#0",
+      "postgres": 8
     },
     "PUT /api/v1/settings (currency change)": {
       "issue": "#3338",
@@ -106,6 +114,10 @@
     },
     "DELETE /api/v1/odometer/:id": {
       "issue": "#3319",
+      "postgres": 10
+    },
+    "DELETE /api/v1/reminders/:id": {
+      "issue": "#0",
       "postgres": 10
     },
     "DELETE /api/v1/trips/:id": {

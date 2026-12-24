@@ -191,7 +191,7 @@ export const archiveVehicleSchema = z
       .nullish(),
   })
   .refine((sale) => sale.salePrice == null || sale.soldAt != null, {
-    message: 'Add the sale date to record a sale price',
+    error: 'Add the sale date to record a sale price',
     path: ['soldAt'],
   });
 

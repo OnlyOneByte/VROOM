@@ -249,7 +249,6 @@ src/api/reminders/__tests__/create-replay.test.ts
 src/api/reminders/__tests__/delete-reminder-cascade.test.ts
 src/api/reminders/__tests__/delete-vehicle-absolute-split.test.ts
 src/api/reminders/__tests__/edit-delete-dev-parity.test.ts
-src/api/reminders/__tests__/edit-delete-one-statement-parity.test.ts
 src/api/reminders/__tests__/edit-delete-round-trips.test.ts
 src/api/reminders/__tests__/mark-serviced-parity.test.ts
 src/api/reminders/__tests__/mark-serviced.test.ts
@@ -260,6 +259,7 @@ src/api/reminders/__tests__/notifications-feed.test.ts
 src/api/reminders/__tests__/recheck-on-write.test.ts
 src/api/reminders/__tests__/recheck-time-zone.test.ts
 src/api/reminders/__tests__/recurring-cost-route.test.ts
+src/api/reminders/__tests__/relink-many-cars.test.ts
 src/api/reminders/__tests__/reminder-authorize.test.ts
 src/api/reminders/__tests__/reminder-due-drift.test.ts
 src/api/reminders/__tests__/reminder-fuel-split.test.ts

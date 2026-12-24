@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
+import { repos } from '../../../app-context';
 import { CONFIG } from '../../../config';
 import { errorHandler, optionalAuth } from '../../../middleware';
 import { QUEUED_FOR_HEADER } from '../../../middleware/auth';
@@ -26,6 +27,7 @@ interface Step {
   body?: object;
   as?: Who;
   queuedFor?: Who | 'stranger';
+  editLandsAfterRead?: true;
 }
 
 interface Scenario {
@@ -141,6 +143,29 @@ const SCENARIOS: Scenario[] = [
     name: 'a queued delete replayed for another account',
     steps: [{ method: 'DELETE', path: reminderPath(), queuedFor: 'stranger' }],
   },
+  {
+    name: 'a queued edit whose version goes stale after the reminder was read',
+    steps: [
+      {
+        method: 'PUT',
+        path: reminderPath(),
+        body: { name: 'Queued', expectedUpdatedAt: STORED_VERSION },
+        queuedFor: 'owner',
+        editLandsAfterRead: true,
+      },
+    ],
+  },
+  {
+    name: 'a queued delete whose version goes stale after the reminder was read',
+    steps: [
+      {
+        method: 'DELETE',
+        path: reminderPath(REMINDER, `?expectedUpdatedAt=${STORED_VERSION}`),
+        queuedFor: 'owner',
+        editLandsAfterRead: true,
+      },
+    ],
+  },
 ];
 
 const STATUSES: Record<string, number[]> = {
@@ -163,7 +188,47 @@ const STATUSES: Record<string, number[]> = {
   'a delete by a co-owner': [200],
   'a queued delete replayed after the delete went through': [200, 404],
   'a queued delete replayed for another account': [412],
+  'a queued edit whose version goes stale after the reminder was read': [409],
+  'a queued delete whose version goes stale after the reminder was read': [409],
 };
+
+const WINNING_VERSION = '2025-06-10T12:00:00.000Z';
+
+async function landWinningEdit(app: TestApp): Promise<void> {
+  await app.sql.run("UPDATE reminders SET name = 'Winner', updated_at = ? WHERE id = ?", [
+    at(WINNING_VERSION),
+    REMINDER,
+  ]);
+}
+
+function editAfterTheRead(
+  app: TestApp,
+  target: 'dev' | 'pr',
+  method: Step['method']
+): { mockRestore(): void } {
+  const reminders = repos().reminders;
+  if (target === 'pr') {
+    const read = reminders.findByIdWithVehicles.bind(reminders);
+    return spyOn(reminders, 'findByIdWithVehicles').mockImplementationOnce(async (id) => {
+      const found = await read(id);
+      await landWinningEdit(app);
+      return found;
+    });
+  }
+  if (method === 'PUT') {
+    const preferences = repos().preferences;
+    const write = preferences.writeAtScale.bind(preferences);
+    return spyOn(preferences, 'writeAtScale').mockImplementationOnce(async (...args) => {
+      await landWinningEdit(app);
+      return write(...args);
+    });
+  }
+  const remove = reminders.deleteOwned.bind(reminders);
+  return spyOn(reminders, 'deleteOwned').mockImplementationOnce(async (...args) => {
+    await landWinningEdit(app);
+    return remove(...args);
+  });
+}
 
 let ctx: TestApp | undefined;
 
@@ -264,6 +329,7 @@ async function outcome(scenario: Scenario, target: 'dev' | 'pr') {
   for (const step of scenario.steps) {
     const queuedFor =
       step.queuedFor === 'stranger' ? 'someone-else' : step.queuedFor && people[step.queuedFor].id;
+    const racing = step.editLandsAfterRead && editAfterTheRead(app, target, step.method);
     const res = await server.request(step.path, {
       method: step.method,
       headers: {
@@ -274,6 +340,7 @@ async function outcome(scenario: Scenario, target: 'dev' | 'pr') {
       },
       ...(step.body && { body: JSON.stringify(step.body) }),
     });
+    if (racing) racing.mockRestore();
     const text = Object.entries(people).reduce(
       (shown, [who, person]) => shown.replaceAll(person.id, who),
       await res.text()
@@ -304,7 +371,7 @@ describe('reminder edits and deletes answer and store exactly what dev does', ()
     });
   }
 
-  test('the notification feed carries the unread count beside the same rows as dev', async () => {
+  test('the notification feed answers exactly the envelope dev does, with no extra fields', async () => {
     const feedOf = async (target: 'dev' | 'pr') => {
       setSystemTime(NOW);
       ctx = await createTestApp({ id: 'dev-parity-owner' });
@@ -342,12 +409,39 @@ describe('reminder edits and deletes answer and store exactly what dev does', ()
     };
     const dev = await feedOf('dev');
     const pr = await feedOf('pr');
-    expect(
-      pr.map(({ status, body }) => ({ status, body: { ...body, unreadCount: undefined } }))
-    ).toEqual(
-      dev.map(({ status, body }) => ({ status, body: { ...body, unreadCount: undefined } }))
-    );
-    expect(pr.map(({ body }) => (body as { unreadCount: number }).unreadCount)).toEqual([2, 2]);
+    expect(pr).toEqual(dev);
+    for (const { status, body } of pr) {
+      expect(status).toBe(200);
+      expect(Object.keys(body as object).sort()).toEqual(['data', 'success']);
+    }
+  });
+
+  test('mark-serviced with a repeated timeZone answers the validation error before the lookup, as on dev', async () => {
+    const answersOf = async (target: 'dev' | 'pr') => {
+      setSystemTime(NOW);
+      ctx = await createTestApp({ id: 'dev-parity-owner' });
+      const people = await seed(ctx);
+      const server: Server = target === 'dev' ? devApp() : ctx.app;
+      const seen = [];
+      for (const id of ['missing', REMINDER]) {
+        const res = await server.request(
+          `/api/v1/reminders/${id}/mark-serviced?timeZone=UTC&timeZone=UTC`,
+          {
+            method: 'POST',
+            headers: { Cookie: people.owner.cookie, 'Sec-Fetch-Site': 'same-origin' },
+          }
+        );
+        seen.push({ status: res.status, body: await res.json() });
+      }
+      const stored = await ctx.sql.all('SELECT * FROM reminders ORDER BY id');
+      ctx.close();
+      ctx = undefined;
+      return { seen, stored };
+    };
+    const dev = await answersOf('dev');
+    const pr = await answersOf('pr');
+    expect(pr).toEqual(dev);
+    expect(pr.seen.map((step) => step.status)).toEqual([400, 400]);
   });
 
   test('mark-serviced spends and checks the trigger quota before the lookup, as on dev', async () => {
