@@ -229,6 +229,14 @@ instances or raise the pool size, and keep transactions short. `src/db/__tests__
 routing, and `src/db/__tests__/postgres-pool-server.test.ts` proves it against a real server
 (`bun run test:postgres-locks` with `POSTGRES_LOCK_TEST_URL` set).
 
+**Known limits with a pool above 1.** These overlaps are left open because their outcome is harmless:
+
+- A `providerDefaults` save that overlaps a provider delete can keep the deleted id as a default; it is inert, since provider lookup falls back to the first usable provider.
+- A vehicle-scope role given to a member while their share is revoked can stay assigned; it is inert, since vehicle grants apply only to current members.
+- Invites sent at once can put the open-invite cap over by one pending invite; the per-user rate limit applies first.
+- The fast insurance claim delete takes no car lock. A car hand-over that clears the same claim's car can wait on the claim row until the delete commits, but neither holds a lock the other needs first, so they form no lock cycle and either order ends correctly.
+- `loc_precision` is one column shared by both points of a trip, so a trip can't hold its two ends at different precisions. Only the trip's author can set coordinates, a coordinate edit must send the start and end points together, and the author's precision rounds all four values and is recorded once for both.
+
 **One database handle.** All app code queries through the async session,
 `appContext().asyncDb`, directly or through a repository, and every transaction runs on it.
 Only `src/db/` holds the synchronous `bun:sqlite` handle: `getDb()` opens the connection,
