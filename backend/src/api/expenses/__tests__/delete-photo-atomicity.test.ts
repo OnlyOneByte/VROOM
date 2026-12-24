@@ -13,6 +13,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
+import { shareCar } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
 import { seedVehicle } from '../../../test-helpers/seed';
@@ -274,12 +275,22 @@ describe('DELETE /expenses/:id with stored photos', () => {
       return deleteExpense(...args);
     });
 
-    const res = await ctx.authed('DELETE', `/api/v1/expenses/${id}`);
+    let body = '';
+    const trace = await traceRequest(async () => {
+      const res = await ctx.authed('DELETE', `/api/v1/expenses/${id}`);
+      body = await res.clone().text();
+      return res;
+    }, false);
     moveFirst.mockRestore();
     await photoCleanupsSettled();
 
-    expect(res.status).toBe(409);
-    expect(await res.text()).toContain('moved to another car');
+    expect(trace.status).toBe(409);
+    expect(body).toContain('moved to another car');
+    if (ON_POSTGRES) {
+      const write = trace.sql.findIndex((q) => q.startsWith('with observed as (select'));
+      expect(write, 'the delete reports what it saw under the locks').toBeGreaterThan(0);
+      expect(trace.sql.slice(write + 1)).toEqual(['COMMIT']);
+    }
     const row = (await ctx.sql.get('SELECT vehicle_id FROM expenses WHERE id = ?', [id])) as {
       vehicle_id: string;
     };
@@ -289,10 +300,7 @@ describe('DELETE /expenses/:id with stored photos', () => {
     expect(await storedFiles()).toHaveLength(2);
   });
 
-  test('a split whose cars changed after the access check refuses the delete with 409', async () => {
-    const carA = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
-    const carB = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
-    const carC = await seedVehicle(ctx, { make: 'Mazda', model: 'MX-5', year: 2020 });
+  async function splitWithReceipt(carA: string, carB: string) {
     const created = await ctx.authed('POST', '/api/v1/expenses/split', {
       splitConfig: { method: 'even', vehicleIds: [carA, carB] },
       category: 'maintenance',
@@ -322,35 +330,73 @@ describe('DELETE /expenses/:id with stored photos', () => {
        VALUES ('split-receipt-ref', 'split-receipt', ?, ?, 'active')`,
       [providerId, stored.externalId]
     );
+    return { groupId, legOnB };
+  }
+
+  function moveLegAfterLookup(legId: string, toCar: string, afterLookup: number) {
     const expenseRepo = repos().expenses;
     const lookup = expenseRepo.getSplitGroupAccessInfo.bind(expenseRepo);
-    let lookups = 0;
-    const movedAfterLookup = spyOn(expenseRepo, 'getSplitGroupAccessInfo').mockImplementation(
+    const seen = { lookups: 0 };
+    const spy = spyOn(expenseRepo, 'getSplitGroupAccessInfo').mockImplementation(
       async (...args) => {
-        const seen = await lookup(...args);
-        lookups++;
-        if (lookups === 2) {
-          await ctx.sql.run('UPDATE expenses SET vehicle_id = ? WHERE id = ?', [carC, legOnB.id]);
+        const group = await lookup(...args);
+        seen.lookups++;
+        if (seen.lookups === afterLookup) {
+          await ctx.sql.run('UPDATE expenses SET vehicle_id = ? WHERE id = ?', [toCar, legId]);
         }
-        return seen;
+        return group;
       }
     );
+    return { seen, restore: () => spy.mockRestore() };
+  }
 
-    const res = await ctx.authed('DELETE', `/api/v1/expenses/split/${groupId}`);
-    movedAfterLookup.mockRestore();
-    await photoCleanupsSettled();
-
-    expect(lookups, 'the handler looks the split up again after the permission check').toBe(2);
-    expect(res.status, await res.clone().text()).toBe(409);
-    expect(await res.text()).toContain('split changed while deleting');
+  async function expectSplitKept(groupId: string, cars: string[]) {
     const legs = (await ctx.sql.all(
       'SELECT vehicle_id FROM expenses WHERE group_id = ? ORDER BY vehicle_id',
       [groupId]
     )) as { vehicle_id: string }[];
-    expect(legs.map((leg) => leg.vehicle_id)).toEqual([carA, carC].sort());
+    expect(legs.map((leg) => leg.vehicle_id)).toEqual([...cars].sort());
     expect(await photoCount()).toBe(1);
     expect(await refCount()).toBe(1);
     expect(await storedFiles()).toEqual(['photos/split-receipt.jpg']);
+  }
+
+  test('a split whose cars changed after the access check refuses the delete with 409', async () => {
+    const carA = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const carB = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
+    const carC = await seedVehicle(ctx, { make: 'Mazda', model: 'MX-5', year: 2020 });
+    const { groupId, legOnB } = await splitWithReceipt(carA, carB);
+    const moved = moveLegAfterLookup(legOnB.id, carC, 2);
+
+    const res = await ctx.authed('DELETE', `/api/v1/expenses/split/${groupId}`);
+    moved.restore();
+    await photoCleanupsSettled();
+
+    expect(moved.seen.lookups, 'the handler looks the split up again').toBe(2);
+    expect(res.status, await res.clone().text()).toBe(409);
+    expect(await res.text()).toContain('split changed while deleting');
+    await expectSplitKept(groupId, [carA, carC]);
+  });
+
+  test('a split whose cars changed between the permission check and the handler refuses the delete with 409', async () => {
+    const carA = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const carB = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
+    const carC = await seedVehicle(ctx, { make: 'Mazda', model: 'MX-5', year: 2020 });
+    const member = await createInvitee(ctx, 'split-co-owner');
+    await shareCar(ctx, carA, member, 'co_owner');
+    await shareCar(ctx, carB, member, 'co_owner');
+    await shareCar(ctx, carC, member, 'viewer');
+    const { groupId, legOnB } = await splitWithReceipt(carA, carB);
+    const moved = moveLegAfterLookup(legOnB.id, carC, 1);
+
+    const res = await member.request('DELETE', `/api/v1/expenses/split/${groupId}`);
+    moved.restore();
+    await photoCleanupsSettled();
+
+    expect(moved.seen.lookups, 'the handler looks the split up again').toBe(2);
+    expect(res.status, await res.clone().text()).toBe(409);
+    expect(await res.text()).toContain('split changed while deleting');
+    await expectSplitKept(groupId, [carA, carC]);
   });
 
   test('the response waits for two round trips and the file cleanup runs after it', async () => {
@@ -383,6 +429,7 @@ describe('DELETE /expenses/:id with stored photos', () => {
     expect(lock).toContain(
       'from "expenses" where "expenses"."id" = $2 and (select count(*) from "locked_0") >= 0 for update'
     );
-    expect(pipelined[2]).toStartWith('with gone as (delete from "expenses"');
+    expect(pipelined[2]).toStartWith('with observed as (select');
+    expect(pipelined[2]).toContain('gone as (delete from "expenses"');
   });
 });
