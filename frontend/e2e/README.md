@@ -64,8 +64,8 @@ attached. Only Chromium runs in CI. The five-project matrix at `workers: 1` cost
 times as much, for regressions that are rarely engine-specific, so the other engines and the
 mobile viewports are a local, pre-release check.
 
-The `Accessibility (axe)` job runs the core-pages axe suite against the real backend, and then
-the real-backend smoke suite in the same job; see
+The `Accessibility (axe)` job runs the core-pages axe suite against the real backend, and the
+real-backend smoke suite is written to run in the same job once its workflow step lands; see
 [The core-pages axe suite](#the-core-pages-axe-suite-e2e-a11y) and
 [The real-backend smoke suite](#the-real-backend-smoke-suite-e2e-a11ysmokespects).
 
@@ -329,10 +329,11 @@ that grows past the budget fails instead of slowly eating the job's 20-minute li
 folder the `Accessibility (axe)` job already uploads as `accessibility`, and lists each test's
 duration.
 
-**In CI.** The `Accessibility (axe)` job starts the backend on `DATABASE_URL=$RUNNER_TEMP/a11y.db`,
-and after the axe scans its "Check the E2E mocks against the backend" step runs
-`npx playwright test -c e2e-a11y/smoke.config.ts` with `E2E_DISPOSABLE_DB=1` and the same
-`DATABASE_URL`, reusing the job's boot steps. It runs on every PR, even when the axe scans fail.
+**In CI.** The workflow step that runs it waits for the owner's approval, because CI workflows are
+guarded. It sets `DATABASE_URL=$RUNNER_TEMP/a11y.db` and `E2E_DISPOSABLE_DB=1` before the backend
+starts, and then runs `npx playwright test -c e2e-a11y/smoke.config.ts` after the axe scans in
+the `Accessibility (axe)` job, reusing its boot steps. Until it lands, the suite runs only
+locally.
 
 **Flakes.** The suite runs with `retries: 0`, like the axe scans, and the rules in
 `docs/conventions/Flaky-Tests.md` apply unchanged: fix it the same day or quarantine it. The
