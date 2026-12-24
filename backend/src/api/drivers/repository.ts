@@ -104,6 +104,39 @@ export async function ownDriverId(
   return row?.id ?? null;
 }
 
+export interface CarShareRules {
+  carShareEnabled: boolean;
+  carShareRules: unknown;
+  ownDriverId: string | null;
+}
+
+export async function carShareRulesFor(
+  db: AppDb,
+  vehicleId: string,
+  userId: string
+): Promise<CarShareRules | undefined> {
+  const own = db
+    .select({ id: vehicleDrivers.id })
+    .from(vehicleDrivers)
+    .where(
+      and(
+        eq(vehicleDrivers.vehicleId, vehicleId),
+        eq(vehicleDrivers.userId, userId),
+        isNull(vehicleDrivers.archivedAt)
+      )
+    )
+    .limit(1);
+  return db
+    .select({
+      carShareEnabled: vehicles.carShareEnabled,
+      carShareRules: vehicles.carShareRules,
+      ownDriverId: sql<string | null>`(${own})`,
+    })
+    .from(vehicles)
+    .where(eq(vehicles.id, vehicleId))
+    .then(firstRow);
+}
+
 export async function ensureMemberDriver(
   tx: AppHandle,
   vehicleId: string,

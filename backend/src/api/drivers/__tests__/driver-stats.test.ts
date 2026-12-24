@@ -17,8 +17,6 @@ import {
   seedCar,
   seedMembers,
 } from '../../../test-helpers/members';
-import * as moneyScale from '../../settings/money-scale';
-import * as statsModule from '../stats';
 import { driverStats, loadCarShareData } from '../stats';
 
 let ctx: TestApp;
@@ -254,7 +252,7 @@ describe('per-driver figures', () => {
     expect(await (await ctx.authed('GET', stats)).text()).toBe(JSON.stringify(expected));
   });
 
-  test('fractional fill-ups are added up exactly, so the order they are read in cannot change the figure', async () => {
+  test('fractional fill-ups are added up smallest first, so the order they are read in cannot change the figure', async () => {
     await ctx.sql.run(
       "UPDATE expenses SET volume = 10.001 WHERE vehicle_id = ? AND category = 'fuel'",
       [CAR]
@@ -275,7 +273,7 @@ describe('per-driver figures', () => {
     }
     const editor = await driverOf(m.editor.id);
     const figures = (await read(ctx.authed)).drivers.find((d) => d.driverId === editor);
-    expect(figures?.fuelBought).toBe(37.03);
+    expect(figures?.fuelBought).toBe(37.04);
     const data = await loadCarShareData(appContext().asyncDb, CAR, PERIOD_MS);
     const options = {
       withEstimates: true,
@@ -305,12 +303,11 @@ describe('per-driver figures', () => {
       )
     );
     expect(new Set(answers).size).toBe(1);
-    expect(orders.map(([a = 0, b = 0, c = 0]) => Math.round((a + b + c) * 100) / 100)).toContain(
-      37.04
-    );
+    const inReadOrder = orders.map(([a = 0, b = 0, c = 0]) => Math.round((a + b + c) * 100) / 100);
+    expect(new Set(inReadOrder)).toEqual(new Set([37.03, 37.04]));
   });
 
-  test('same-day fill-ups are added up exactly, whatever order they were saved or created in', async () => {
+  test('same-day fill-ups add up to one figure, whatever order they were saved or created in', async () => {
     const mine = await driverOf(ctx.user.id);
     const editor = await driverOf(m.editor.id);
     await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
@@ -346,7 +343,7 @@ describe('per-driver figures', () => {
       [editor]: {
         distance: { trips: 100, estimated: 0, total: 100 },
         share: 0.3333,
-        fuelBought: 37.03,
+        fuelBought: 37.04,
         fuelUsed: 13.68,
         runningCostsPaid: 15,
       },
@@ -465,17 +462,20 @@ describe('per-driver figures', () => {
     expect(result.car).toMatchObject({ userId: ctx.user.id, carShareEnabled: true });
     const mine = await driverOf(ctx.user.id);
     const editor = await driverOf(m.editor.id);
-    expect(result.spending.map((s) => s.payer)).toEqual([editor, mine]);
-    expect([...(result.spending[0]?.fuel ?? [])].sort((a, b) => b - a)).toEqual([10, 2, 2, 2]);
-    expect(result.spending[0]).toMatchObject({
-      payer: editor,
-      charge: [],
-      groups: {
-        running: { all: { cents: 5500, first: 1 }, visible: { cents: 5500, first: 1 } },
-        ownership: { all: { cents: 0, first: null }, visible: { cents: 0, first: null } },
-      },
-    });
-    expect(result.spending[1]?.groups.running.all).toEqual({ cents: 6000, first: 5 });
+    const byPayer = new Map(result.spending.map((s) => [s.payer, s]));
+    expect([...byPayer.keys()].sort()).toEqual([editor, mine].sort());
+    const edited = byPayer.get(editor);
+    expect([...(edited?.fuel ?? [])].sort((a, b) => b - a)).toEqual([10, 2, 2, 2]);
+    expect(edited).toMatchObject({ payer: editor, cents: 5500, charge: [] });
+    expect(byPayer.get(mine)).toEqual({ payer: mine, cents: 6000, fuel: [], charge: [] });
+    expect(result.costs).toEqual([]);
+    const split = await countStatements(() =>
+      loadCarShareData(appContext().asyncDb, CAR, PERIOD_MS, { hideFinancials: false })
+    );
+    expect(split.statements).toBe(1);
+    expect(split.result.costs.map((cost) => cost.cents).sort((a, b) => a - b)).toEqual([
+      500, 500, 500, 4000, 6000,
+    ]);
     await ctx.sql.run("UPDATE user_preferences SET currency_unit = 'JPY' WHERE user_id = ?", [
       ctx.user.id,
     ]);
@@ -483,7 +483,7 @@ describe('per-driver figures', () => {
     expect(yen.scale).toBe(1);
   });
 
-  test("money is scaled by the owner's currency from the permission check, for owner and member alike", async () => {
+  test("money is scaled by the owner's currency, read with the costs, for owner and member alike", async () => {
     await ctx.sql.run(
       'INSERT INTO user_preferences (user_id, currency_unit) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET currency_unit = excluded.currency_unit',
       [ctx.user.id, 'JPY']
@@ -562,84 +562,6 @@ describe('reads under the permission snapshot', () => {
       }
     } finally {
       restore();
-    }
-  });
-
-  async function switchCurrency(currency: string, from: number, to: number) {
-    await ctx.sql.run('UPDATE user_preferences SET currency_unit = ? WHERE user_id = ?', [
-      currency,
-      ctx.user.id,
-    ]);
-    await ctx.sql.run(
-      'UPDATE expenses SET expense_amount = expense_amount * ? / ? WHERE vehicle_id = ?',
-      [to, from, CAR]
-    );
-  }
-
-  const moneyOf = (body: string) => {
-    const { data } = JSON.parse(body) as DataEnvelope<{
-      runningCosts?: number | null;
-      total?: number | null;
-      drivers: { runningCostsPaid?: number; paid?: number }[];
-    }>;
-    return [
-      data.runningCosts ?? data.total,
-      data.drivers.map((d) => d.runningCostsPaid ?? d.paid ?? 0).reduce((a, b) => a + b, 0),
-    ];
-  };
-
-  test('a currency change after the permission check is re-read once, never answered in a mixed scale', async () => {
-    const before = await Promise.all([stats, balances].map((path) => counted(ctx.authed, path)));
-    await switchCurrency('BHD', 100, 1000);
-    const stale = spyOn(moneyScale, 'currencyAtCheck').mockReturnValue('USD');
-    const reads = spyOn(statsModule, 'loadCarShareData');
-    try {
-      for (const [i, path] of [stats, balances].entries()) {
-        reads.mockClear();
-        const after = await counted(ctx.authed, path);
-        expect(after.status).toBe(200);
-        expect(reads).toHaveBeenCalledTimes(2);
-        expect(after.statements).toBe((before[i]?.statements ?? 0) + 1);
-        expect(after.statements).toBeLessThanOrEqual(3);
-        expect(moneyOf(after.body)).toEqual(moneyOf(before[i]?.body ?? ''));
-      }
-    } finally {
-      reads.mockRestore();
-      stale.mockRestore();
-    }
-  });
-
-  test('when the currency changes between the two reads, the answer is wholly the second read', async () => {
-    const before = await Promise.all([stats, balances].map((path) => counted(ctx.authed, path)));
-    const stale = spyOn(moneyScale, 'currencyAtCheck').mockReturnValue('BHD');
-    const original = statsModule.loadCarShareData;
-    let calls = 0;
-    const toYenWithAnotherCost = async () => {
-      await switchCurrency('JPY', 100, 1);
-      await ctx.sql.run(
-        "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES (?, ?, ?, 'maintenance', ?, 10)",
-        [`ds-between-${calls}`, CAR, ctx.user.id, at('2024-03-05')]
-      );
-    };
-    const reads = spyOn(statsModule, 'loadCarShareData').mockImplementation(async (...args) => {
-      const data = await original(...args);
-      calls += 1;
-      if (calls % 2 === 1) await toYenWithAnotherCost();
-      else await switchCurrency('USD', 1, 100);
-      return data;
-    });
-    try {
-      for (const [i, path] of [stats, balances].entries()) {
-        reads.mockClear();
-        const after = await counted(ctx.authed, path);
-        expect(after.status).toBe(200);
-        expect(reads).toHaveBeenCalledTimes(2);
-        const [total, paid] = moneyOf(before[i]?.body ?? '');
-        expect(moneyOf(after.body)).toEqual([(total ?? 0) + 10 * (i + 1), paid]);
-      }
-    } finally {
-      reads.mockRestore();
-      stale.mockRestore();
     }
   });
 });

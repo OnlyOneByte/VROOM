@@ -1,15 +1,12 @@
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
-import type { Vehicle } from '../../db/schema';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, vehicleParam } from '../../permissions/authorize';
 import { carAtCheck, requestResolver } from '../../permissions/grants';
-import { minorUnitScale } from '../../utils/money';
 import { zValidator } from '../../utils/validation';
-import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
-import { currencyAtCheck } from '../settings/money-scale';
+import { seesFinancials, type VehicleAccess, vehicleAccess } from '../../utils/vehicle-access';
 import {
   applyBackfill,
   type BackfillRequest,
@@ -21,12 +18,12 @@ import {
 import type { Period } from './distance';
 import {
   addGuestDriver,
+  carShareRulesFor,
   DRIVER_COLORS,
   type DriverView,
   enableCarShareInTwoStatements,
   findDriver,
   listDrivers,
-  ownDriverId,
   setCarShare,
   updateDriver,
 } from './repository';
@@ -38,7 +35,7 @@ import {
   rulesSchema,
   writeRules,
 } from './split';
-import { type CarShareData, driverStats, loadCarShareData } from './stats';
+import { type CarShareData, driverStats, loadCarShareData, type SplitScope } from './stats';
 
 const vehicleIdParam = z.object({ vehicleId: z.string().min(1).max(64) });
 const driverParam = vehicleIdParam.extend({ driverId: z.string().min(1).max(64) });
@@ -66,34 +63,34 @@ function requireEnabled<T extends { carShareEnabled: boolean }>(car: T | null | 
   return car;
 }
 
-async function requireCarShare(c: Context, vehicleId: string): Promise<Vehicle> {
-  return requireEnabled(
-    carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId))
-  );
+async function requireCarShare(vehicleId: string): Promise<void> {
+  requireEnabled(await repos().vehicles.findById(vehicleId));
 }
 
-const allowed = () => {};
+function requireSharedAtCheck(c: Context, vehicleId: string): boolean {
+  const known = carAtCheck(c, vehicleId)?.vehicle;
+  if (known) requireEnabled(known);
+  return known !== undefined;
+}
+
+async function carShareGate<T>(c: Context, vehicleId: string, refusals: () => Promise<T>) {
+  if (requireSharedAtCheck(c, vehicleId)) return refusals();
+  try {
+    return await refusals();
+  } catch (refusal) {
+    await requireCarShare(vehicleId);
+    throw refusal;
+  }
+}
 
 async function carShareData(
-  c: Context,
   vehicleId: string,
   period: Period,
-  permitted: () => void = allowed
+  split: SplitScope | null = null
 ): Promise<CarShareData> {
-  const known = carAtCheck(c, vehicleId)?.vehicle;
-  if (known) {
-    requireEnabled(known);
-    permitted();
-  }
-  const { asyncDb } = appContext();
-  const data = await loadCarShareData(asyncDb, vehicleId, period);
-  if (!known) {
-    requireEnabled(data.car);
-    permitted();
-  }
-  const seen = data.car ? currencyAtCheck(c, data.car.userId, vehicleId) : null;
-  if (seen === null || minorUnitScale(seen) === data.scale) return data;
-  return loadCarShareData(asyncDb, vehicleId, period);
+  const data = await loadCarShareData(appContext().asyncDb, vehicleId, period, split);
+  requireEnabled(data.car);
+  return data;
 }
 
 function ownDriverIn(c: Context, data: CarShareData): string | null {
@@ -101,10 +98,8 @@ function ownDriverIn(c: Context, data: CarShareData): string | null {
   return data.drivers.find((d) => d.userId === userId && !d.archived)?.id ?? null;
 }
 
-async function callerDriverId(c: Context, vehicleId: string): Promise<string | null> {
-  const car = carAtCheck(c, vehicleId);
-  if (car) return car.ownDriverId;
-  return ownDriverId(appContext().asyncDb, vehicleId, c.get('user').id);
+async function carShareRules(c: Context, vehicleId: string) {
+  return requireEnabled(await carShareRulesFor(appContext().asyncDb, vehicleId, c.get('user').id));
 }
 
 export const driverRoutes = new Hono();
@@ -117,7 +112,7 @@ driverRoutes.get(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     return c.json({ success: true, data: await callerDrivers(c, vehicleId) });
   }
 );
@@ -130,7 +125,7 @@ const statsQuery = z
     estimates: z.enum(['true', 'false']).default('true'),
   })
   .refine((q) => !q.from || !q.to || Date.parse(q.from) <= Date.parse(q.to), {
-    message: 'The period must start before it ends',
+    error: 'The period must start before it ends',
     path: ['from'],
   });
 
@@ -150,7 +145,8 @@ driverRoutes.get(
     const query = c.req.valid('query');
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const data = await carShareData(c, vehicleId, periodOf(query));
+    requireSharedAtCheck(c, vehicleId);
+    const data = await carShareData(vehicleId, periodOf(query));
     return c.json({
       success: true,
       data: driverStats(data, {
@@ -169,14 +165,13 @@ driverRoutes.get(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    const car = await requireCarShare(c, vehicleId);
+    const car = await carShareRules(c, vehicleId);
     const everyone = requestResolver(c).can('vehicle.driver_stats.read', {
       kind: 'vehicle',
       vehicleId,
     }).allow;
-    const own = await callerDriverId(c, vehicleId);
     const rules = parseRules(car.carShareRules);
-    return c.json({ success: true, data: rulesFor(rules, everyone, own) });
+    return c.json({ success: true, data: rulesFor(rules, everyone, car.ownDriverId) });
   }
 );
 
@@ -187,7 +182,7 @@ driverRoutes.put(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const rules = c.req.valid('json');
     const active = new Set(
@@ -213,15 +208,16 @@ driverRoutes.get(
     const query = c.req.valid('query');
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const data = await carShareData(c, vehicleId, periodOf(query), () => {
+    const access = await carShareGate(c, vehicleId, async (): Promise<VehicleAccess> => {
       if (!resolver.can('vehicle.expense.read', vehicle).allow) {
         throw new ForbiddenError("You don't have permission to see this vehicle's costs");
       }
+      return vehicleAccess(c, vehicleId);
     });
-    const access = await vehicleAccess(c, vehicleId);
-    const result = computeBalances(data, parseRules(data.car?.carShareRules), {
+    const data = await carShareData(vehicleId, periodOf(query), {
       hideFinancials: !seesFinancials(access),
     });
+    const result = computeBalances(data, parseRules(data.car?.carShareRules));
     return c.json({
       success: true,
       data: balancesView(result, {
@@ -240,7 +236,7 @@ driverRoutes.post(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const id = await addGuestDriver(asyncDb, vehicleId, c.req.valid('json'), c.get('user').id);
     const created = (await callerDrivers(c, vehicleId)).find((d) => d.id === id);
@@ -258,7 +254,7 @@ const backfillSchema = z.discriminatedUnion('mode', [
       to: z.iso.datetime({ offset: true }),
     })
     .refine((q) => Date.parse(q.from) <= Date.parse(q.to), {
-      message: 'The range must start before it ends',
+      error: 'The range must start before it ends',
       path: ['from'],
     }),
 ]);
@@ -285,7 +281,7 @@ driverRoutes.get(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     return c.json({ success: true, data: await recentBackfills(appContext().asyncDb, vehicleId) });
   }
 );
@@ -297,7 +293,7 @@ driverRoutes.post(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const hide = await hidesFinancials(c, vehicleId);
     const request = await backfillRequest(vehicleId, c.req.valid('json'));
@@ -313,7 +309,7 @@ driverRoutes.post(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const body = c.req.valid('json');
     const userId = c.get('user').id;
@@ -339,7 +335,7 @@ driverRoutes.post(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId, batchId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const hide = await hidesFinancials(c, vehicleId);
     const reverted = await undoBackfill(appContext().asyncDb, vehicleId, batchId, hide);
     return c.json({ success: true, data: { reverted } });
@@ -353,7 +349,7 @@ driverRoutes.patch(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId, driverId } = c.req.valid('param');
-    await requireCarShare(c, vehicleId);
+    await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
     const driver = await findDriver(asyncDb, vehicleId, driverId);
     if (!driver) throw new NotFoundError('Driver');

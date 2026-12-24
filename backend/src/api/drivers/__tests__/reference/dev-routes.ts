@@ -11,7 +11,7 @@ import { ownDriverId } from './dev-drivers-repository';
 import { balancesView, computeBalances, readRules, rulesFor } from './dev-split';
 import { driverStats } from './dev-stats';
 
-export const DEV_REFERENCE_SHA = '06bf0234a58105cdb7afa10ad1433b0e5da01008';
+export const DEV_REFERENCE_SHA = '761c2700562e553529c3f7b12cddef368e584c21';
 
 const vehicleIdParam = z.object({ vehicleId: z.string().min(1).max(64) });
 
@@ -32,7 +32,7 @@ const statsQuery = z
     estimates: z.enum(['true', 'false']).default('true'),
   })
   .refine((q) => !q.from || !q.to || Date.parse(q.from) <= Date.parse(q.to), {
-    message: 'The period must start before it ends',
+    error: 'The period must start before it ends',
     path: ['from'],
   });
 

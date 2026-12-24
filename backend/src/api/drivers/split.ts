@@ -5,19 +5,17 @@ import { vehicles } from '../../db/schema';
 import { type SettlementEntry, settledBy } from './ledger';
 import {
   type CarShareData,
-  type CostGroup,
   DRIVER_OWNERSHIP_CATEGORIES,
   DRIVER_RUNNING_CATEGORIES,
   driverStats,
-  type PayerSpending,
 } from './stats';
 
 export const GROUP_CATEGORIES = {
   running: DRIVER_RUNNING_CATEGORIES,
   ownership: DRIVER_OWNERSHIP_CATEGORIES,
-} as const satisfies Record<CostGroup, readonly string[]>;
+} as const;
 
-type Group = CostGroup;
+type Group = keyof typeof GROUP_CATEGORIES;
 
 const payer = z.strictObject({ kind: z.literal('payer') });
 const fixed = z
@@ -26,7 +24,7 @@ const fixed = z
     shares: z.record(z.string().min(1).max(64), z.number().min(0).max(100)),
   })
   .refine((r) => Math.abs(Object.values(r.shares).reduce((a, b) => a + b, 0) - 100) < 0.01, {
-    message: 'Fixed shares must add up to 100%',
+    error: 'Fixed shares must add up to 100%',
     path: ['shares'],
   });
 
@@ -157,7 +155,6 @@ export function settle(balances: Map<string, number>): Transfer[] {
 }
 
 export interface BalanceOptions {
-  hideFinancials: boolean;
   settlements?: readonly SettlementEntry[];
 }
 
@@ -171,7 +168,11 @@ export function netBalances(
   return new Map([...ids].map((id) => [id, of(owed, id) - of(paid, id) - of(settled, id)]));
 }
 
-export function computeBalances(data: CarShareData, rules: SplitRules, options: BalanceOptions) {
+export function computeBalances(
+  data: CarShareData,
+  rules: SplitRules,
+  options: BalanceOptions = {}
+) {
   const { drivers } = data;
   const stats = driverStats(data, {
     withEstimates: true,
@@ -180,19 +181,17 @@ export function computeBalances(data: CarShareData, rules: SplitRules, options: 
     includeCarCosts: false,
   });
   const distance = new Map(stats.drivers.map((d) => [d.driverId, d.distance.total]));
-  const view = options.hideFinancials ? 'visible' : 'all';
   const owed = new Map<string, number>();
   const paid = new Map<string, number>();
   let unassigned = 0;
   let unpaid = 0;
   let total = 0;
   for (const group of Object.keys(GROUP_CATEGORIES) as Group[]) {
-    const firstOf = (s: PayerSpending) => s.groups[group][view].first ?? Number.POSITIVE_INFINITY;
-    const paying = data.spending
-      .filter((s) => s.groups[group][view].first !== null)
-      .sort((a, b) => firstOf(a) - firstOf(b));
-    const paidBy = new Map(paying.map((s) => [s.payer, s.groups[group][view].cents]));
-    const groupTotal = [...paidBy.values()].reduce((sum, cents) => sum + cents, 0);
+    const categories: readonly string[] = GROUP_CATEGORIES[group];
+    const inGroup = data.costs.filter((r) => categories.includes(r.category));
+    const paidBy = new Map<string | null, number>();
+    for (const r of inGroup) paidBy.set(r.payer, (paidBy.get(r.payer) ?? 0) + r.cents);
+    const groupTotal = inGroup.reduce((sum, r) => sum + r.cents, 0);
     const result = splitGroup(rules[group], {
       total: groupTotal,
       paidBy,

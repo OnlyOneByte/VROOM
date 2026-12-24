@@ -16,6 +16,7 @@ import {
 import type { SettlementEntry } from '../ledger';
 import { computeBalances, parseRules } from '../split';
 import { loadCarShareData } from '../stats';
+import { computeBalances as devComputeBalances } from './reference/dev-split';
 
 let ctx: TestApp;
 let m: Members;
@@ -35,11 +36,8 @@ interface Balances {
 }
 
 async function balancesWith(period: { from: number; to: number }, settlements: SettlementEntry[]) {
-  const data = await loadCarShareData(appContext().asyncDb, CAR, period);
-  return computeBalances(data, parseRules(data.car?.carShareRules), {
-    hideFinancials: false,
-    settlements,
-  });
+  const data = await loadCarShareData(appContext().asyncDb, CAR, period, { hideFinancials: false });
+  return computeBalances(data, parseRules(data.car?.carShareRules), { settlements });
 }
 
 let owner = '';
@@ -70,11 +68,6 @@ const paidOn = (day: string, id: string, category: string, cents: number, payer:
   expense(id, category, cents, payer, undefined, day);
 
 const PAYER_RULES = { running: { kind: 'payer' }, ownership: { kind: 'payer' } };
-
-async function driverList() {
-  const res = await ctx.authed('GET', base);
-  return (await json<DataEnvelope<{ id: string; name: string; color: string }[]>>(res)).data;
-}
 
 async function balances(as: { request: TestApp['authed'] } | null = null): Promise<Balances> {
   const res = as
@@ -284,54 +277,37 @@ describe('split rules and balances', () => {
     );
   });
 
-  test('under the payer rule, drivers come in the order their costs were first read, not the order they joined', async () => {
+  async function payerOrder(hideFinancials: boolean) {
+    const period = {
+      from: Date.parse('2024-03-01T00:00:00.000Z'),
+      to: Date.parse('2024-03-31T23:59:59.000Z'),
+    };
+    await ctx.sql.run('ANALYZE');
+    const data = await loadCarShareData(appContext().asyncDb, CAR, period, { hideFinancials });
+    const mine = computeBalances(data, parseRules(data.car?.carShareRules));
+    const dev = await devComputeBalances(appContext().asyncDb, CAR, { period, hideFinancials });
+    return { mine: [...mine.balances], dev: [...dev.balances] };
+  }
+
+  test('under the payer rule, drivers come in the order dev read their costs, whatever the dates', async () => {
     const added = await ctx.authed('POST', base, { name: 'Guest' });
     const guest = (await json<DataEnvelope<{ id: string }>>(added)).data.id;
     expect((await ctx.authed('PUT', `${base}/rules`, PAYER_RULES)).status).toBe(200);
     await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
-    await paidOn('2024-03-30', 'sp-a', 'fuel', 500, owner);
-    await paidOn('2024-03-20', 'sp-b', 'fuel', 500, editor);
-    await paidOn('2024-03-10', 'sp-c', 'fuel', 500, guest);
-    const listed = await driverList();
-    const row = (id: string) => {
-      const d = listed.find((x) => x.id === id);
-      return {
-        driverId: id,
-        name: d?.name,
-        color: d?.color,
-        guest: id === guest,
-        you: id === owner,
-        owed: 5,
-        paid: 5,
-        balance: 0,
-      };
-    };
-    const expected = {
-      success: true,
-      data: {
-        scope: 'everyone',
-        rules: PAYER_RULES,
-        drivers: [row(guest), row(editor), row(owner)],
-        transfers: [],
-        total: 15,
-        unassigned: 0,
-        unpaid: 0,
-      },
-    };
-    expect(await (await ctx.authed('GET', `${base}/balances${PERIOD}`)).text()).toBe(
-      JSON.stringify(expected)
-    );
+    await paidOn('2024-03-25', 'sp-a', 'fuel', 500, owner);
+    await paidOn('2024-03-11', 'sp-b', 'fuel', 500, guest);
+    await paidOn('2024-03-15', 'sp-c', 'misc', 400, editor);
+    await paidOn('2024-03-01', 'sp-d', 'fuel', 300, editor);
+    await expense('sp-e', 'financial', 900, guest, 'insurance_term', '2024-03-20');
+    await expense('sp-f', 'regulatory', 200, owner, undefined, '2024-03-02');
+    for (const hideFinancials of [false, true]) {
+      const { mine, dev } = await payerOrder(hideFinancials);
+      expect(mine.length).toBeGreaterThan(2);
+      expect(mine).toEqual(dev);
+    }
   });
 
-  test('under the payer rule, costs are read category by category, then by date', async () => {
-    expect((await ctx.authed('PUT', `${base}/rules`, PAYER_RULES)).status).toBe(200);
-    await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
-    await paidOn('2024-03-01', 'sp-wash', 'misc', 4000, owner);
-    await paidOn('2024-03-15', 'sp-fill', 'fuel', 6000, editor);
-    expect((await balances()).drivers.map((d) => d.driverId)).toEqual([editor, owner]);
-  });
-
-  test('under the payer rule, same-day costs in one category are read by created time, then by id', async () => {
+  test('under the payer rule, same-day costs keep the order dev read them in', async () => {
     const added = await ctx.authed('POST', base, { name: 'Guest' });
     const guest = (await json<DataEnvelope<{ id: string }>>(added)).data.id;
     expect((await ctx.authed('PUT', `${base}/rules`, PAYER_RULES)).status).toBe(200);
@@ -346,35 +322,9 @@ describe('split rules and balances', () => {
         [id, CAR, ctx.user.id, at('2024-03-10'), cents, payer, createdAt]
       );
     }
-    const listed = await driverList();
-    const row = (id: string, amount: number) => {
-      const d = listed.find((x) => x.id === id);
-      return {
-        driverId: id,
-        name: d?.name,
-        color: d?.color,
-        guest: id === guest,
-        you: id === owner,
-        owed: amount,
-        paid: amount,
-        balance: 0,
-      };
-    };
-    const expected = {
-      success: true,
-      data: {
-        scope: 'everyone',
-        rules: PAYER_RULES,
-        drivers: [row(guest, 3), row(editor, 5), row(owner, 7)],
-        transfers: [],
-        total: 15,
-        unassigned: 0,
-        unpaid: 0,
-      },
-    };
-    expect(await (await ctx.authed('GET', `${base}/balances${PERIOD}`)).text()).toBe(
-      JSON.stringify(expected)
-    );
+    const { mine, dev } = await payerOrder(false);
+    expect(mine).toEqual(dev);
+    expect(mine.map(([id]) => id)).toEqual(expect.arrayContaining([owner, editor, guest]));
   });
 
   test('balances need permission to see costs', async () => {

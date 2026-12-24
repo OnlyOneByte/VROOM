@@ -3,7 +3,7 @@ import { appContext } from '../../app-context';
 import { rawAll } from '../../db/dialect';
 import type { PhotoRef } from '../../db/schema';
 import { NotFoundError } from '../../errors';
-import { storageProviderRegistry } from '../providers/domains/storage/registry';
+import { getStorageProviderRegistry } from '../providers/domains/storage/registry';
 import type { StorageProvider } from '../providers/domains/storage/storage-provider';
 import { canStillFinish, handedOver, stillValid } from '../transfers/hand-over-sql';
 
@@ -46,11 +46,11 @@ export async function providerForRef(
   photoUserId: string
 ): Promise<StorageProvider> {
   try {
-    return await storageProviderRegistry.getProvider(ref.providerId, photoUserId);
+    return await getStorageProviderRegistry().getProvider(ref.providerId, photoUserId);
   } catch (error) {
     if (!(error instanceof NotFoundError)) throw error;
     const owner = await handOverSourceOwner(ref.id, photoUserId);
     if (!owner) throw error;
-    return storageProviderRegistry.getProvider(ref.providerId, owner);
+    return getStorageProviderRegistry().getProvider(ref.providerId, owner);
   }
 }

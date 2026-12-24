@@ -26,7 +26,7 @@ import {
 import { overrideOn, shareCar } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
-import * as moneyScale from '../../settings/money-scale';
+import * as statsModule from '../stats';
 import { DEV_REFERENCE_SHA, devDriverRoutes } from './reference/dev-routes';
 
 pinProcessTimeZone('America/New_York');
@@ -315,130 +315,184 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
     }
   });
 
-  test('same-day fill-ups add up to the same fuel figures as dev', async () => {
-    const db = appContext().asyncDb;
-    for (const [i, volume] of [12.5, 7.25, 30.1, 0.4, 19.75].entries()) {
-      await db.insert(expenses).values({
-        id: `rp-same-${i}`,
+  async function compareAll(paths: readonly string[]) {
+    let compared = 0;
+    for (const caller of callers) {
+      for (const path of paths) {
+        const expected = await answer(referenceApp, path, caller.cookie);
+        const actual = await answer(ctx.app, path, caller.cookie);
+        expect({ caller: caller.name, path, ...actual }).toEqual({
+          caller: caller.name,
+          path,
+          ...expected,
+        });
+        if (actual.status === 200) compared++;
+      }
+    }
+    return compared;
+  }
+
+  async function fillUp(id: string, payer: string, volume: number, minute: number) {
+    await appContext()
+      .asyncDb.insert(expenses)
+      .values({
+        id,
         vehicleId: CAR,
         userId: ctx.user.id,
         category: 'fuel',
         date: day('2024-03-09'),
-        expenseAmount: 1000 + i,
+        expenseAmount: 1500,
         volume,
-        paidByDriverId: i % 2 ? D.editor : D.guest,
-        createdAt: new Date(Date.UTC(2024, 3, 2, 0, 5 - i)),
+        paidByDriverId: payer,
+        createdAt: new Date(Date.UTC(2024, 3, 2, 0, minute)),
       });
-    }
-    for (const caller of callers) {
-      const path = `${BASE}/stats?${PERIOD}`;
-      const actual = await answer(ctx.app, path, caller.cookie);
-      expect(actual).toEqual(await answer(referenceApp, path, caller.cookie));
-    }
-    const { body } = await answer(ctx.app, `${BASE}/stats?${PERIOD}`, ctx.cookie);
-    const { data } = JSON.parse(body) as DataEnvelope<{
-      drivers: { driverId: string; fuelBought: number }[];
-    }>;
-    expect(data.drivers.find((d) => d.driverId === D.editor)?.fuelBought).toBe(45.9);
-  });
+  }
 
-  test('same-date costs in one category are read by created time, then id: the only order that may differ from dev', async () => {
+  const SAME_DAY: [string, number[]][] = [
+    [D.editor, [10, 11.245]],
+    [D.guest, [10, 10.065]],
+    [D.coOwner, [1.2349999]],
+  ];
+
+  async function saveSameDay(reversed: boolean) {
+    await appContext().asyncDb.delete(expenses).where(eq(expenses.category, 'fuel'));
+    const saved = SAME_DAY.flatMap(([payer, volumes]) =>
+      (reversed ? [...volumes].reverse() : volumes).map((volume) => ({ payer, volume }))
+    );
+    for (const [i, { payer, volume }] of saved.entries()) {
+      await fillUp(`rp-day-${i}`, payer, volume, reversed ? 60 - i : i);
+    }
+  }
+
+  for (const [reversed, order] of [
+    [false, 'saved smallest first'],
+    [true, 'saved largest first'],
+  ] as const) {
+    test(`same-day fill-ups on a rounding boundary add up to dev's figures (${order})`, async () => {
+      await saveSameDay(reversed);
+      const path = `${BASE}/stats?${PERIOD}`;
+      expect(await compareAll([path, `${BASE}/balances?${PERIOD}`])).toBeGreaterThan(0);
+      const { body } = await answer(ctx.app, path, ctx.cookie);
+      const { data } = JSON.parse(body) as DataEnvelope<{
+        drivers: { driverId: string; fuelBought: number }[];
+      }>;
+      const bought = Object.fromEntries(data.drivers.map((d) => [d.driverId, d.fuelBought]));
+      expect([bought[D.editor], bought[D.guest], bought[D.coOwner]]).toEqual([21.24, 20.06, 1.23]);
+    });
+  }
+
+  test('costs saved out of date order, and same-date costs, come back in the order dev read them', async () => {
     const db = appContext().asyncDb;
     await db.delete(expenses).where(eq(expenses.vehicleId, CAR));
-    for (const [id, payer, minute] of [
-      ['rp-tie-z', D.guest, 1],
-      ['rp-tie-b', D.editor, 3],
-      ['rp-tie-a', D.coOwner, 3],
-      ['rp-tie-y', D.owner, 2],
-    ] as const) {
+    const saved: [string, string, string, string | null, number][] = [
+      ['rp-late', 'fuel', '2024-03-14', D.owner, 500],
+      ['rp-early', 'fuel', '2024-02-27', D.guest, 500],
+      ['rp-mid', 'maintenance', '2024-03-05', D.editor, 800],
+      ['rp-tie-z', 'misc', '2024-03-05', D.coOwner, 250],
+      ['rp-tie-a', 'misc', '2024-03-05', D.viewer, 250],
+      ['rp-own-b', 'regulatory', '2024-03-12', D.noFinancials, 700],
+      ['rp-own-a', 'financial', '2024-03-01', D.coOwner, 900],
+    ];
+    for (const [i, [id, category, at, payer, cents]] of saved.entries()) {
       await db.insert(expenses).values({
         id,
         vehicleId: CAR,
         userId: ctx.user.id,
-        category: 'maintenance',
-        date: day('2024-03-05'),
-        expenseAmount: 2500,
+        category,
+        date: day(at),
+        expenseAmount: cents,
         paidByDriverId: payer,
-        createdAt: new Date(Date.UTC(2024, 3, 1, 0, minute)),
+        createdAt: new Date(Date.UTC(2024, 3, 1, 0, i % 2)),
+        ...(category === 'financial' && { sourceType: 'insurance_term' }),
       });
     }
-    await setRules(RULES[3]);
-    const path = `${BASE}/balances?${PERIOD}`;
-    const actual = await answer(ctx.app, path, ctx.cookie);
-    const expected = await answer(referenceApp, path, ctx.cookie);
-    type Body = DataEnvelope<{ drivers: { driverId: string }[] }>;
-    const mine = JSON.parse(actual.body) as Body;
-    const dev = JSON.parse(expected.body) as Body;
-    expect(mine.data.drivers.map((d) => d.driverId)).toEqual([
-      D.guest,
-      D.owner,
-      D.coOwner,
-      D.editor,
-    ]);
-    const byId = (body: Body) => ({
-      ...body,
-      data: {
-        ...body.data,
-        drivers: [...body.data.drivers].sort((a, b) => a.driverId.localeCompare(b.driverId)),
-      },
-    });
-    expect(actual.status).toBe(expected.status);
-    expect(byId(mine)).toEqual(byId(dev));
-  });
-
-  test('each read takes three round trips or fewer, and fewer than dev', async () => {
-    await setRules(RULES[4]);
-    for (const caller of callers) {
-      for (const path of PATHS) {
-        const send = (app: Hono) => async () =>
-          app.request(path, { headers: headers(caller.cookie) });
-        const mine = await traceRequest(send(ctx.app));
-        const dev = await traceRequest(send(referenceApp));
-        expect({ path, status: mine.status }).toEqual({ path, status: dev.status });
-        expect(mine.roundTrips).toBeLessThanOrEqual(3);
-        if (!path.includes('/rules')) expect(mine.roundTrips).toBeLessThan(dev.roundTrips);
-      }
+    await ctx.sql.run('ANALYZE');
+    const balances = [`${BASE}/balances?${PERIOD}`, `${BASE}/balances?${PERIOD}&estimates=false`];
+    for (const rules of RULES) {
+      await setRules(rules);
+      expect(await compareAll(balances)).toBeGreaterThan(0);
     }
   });
 
-  const FALLBACKS: [string, () => (() => void)[]][] = [
+  const MINUTE = 60;
+  const DAY_SECONDS = 24 * 60 * MINUTE;
+  const nowSeconds = () => Math.floor(Date.now() / 1000);
+  const SESSIONS: [string, () => [lastSeen: number, expires: number]][] = [
     [
-      'without the car or preferences in the permission snapshot',
-      () =>
-        [
-          spyOn(auth, 'preferencesAtCheck').mockReturnValue(undefined),
-          spyOn(grants, 'carAtCheck').mockReturnValue(undefined),
-        ].map((spy) => () => spy.mockRestore()),
+      'last seen six minutes ago',
+      () => [nowSeconds() - 6 * MINUTE, nowSeconds() + 29 * DAY_SECONDS],
     ],
     [
-      'with a stale currency in the permission snapshot',
-      () =>
-        [spyOn(moneyScale, 'currencyAtCheck').mockReturnValue('JPY')].map(
-          (spy) => () => spy.mockRestore()
-        ),
-    ],
-    [
-      'without the car in the snapshot and a stale currency',
-      () =>
-        [
-          spyOn(grants, 'carAtCheck').mockReturnValue(undefined),
-          spyOn(moneyScale, 'currencyAtCheck').mockReturnValue('JPY'),
-        ].map((spy) => () => spy.mockRestore()),
+      'last seen sixteen days ago, with fourteen days left',
+      () => [nowSeconds() - 16 * DAY_SECONDS, nowSeconds() + 14 * DAY_SECONDS],
     ],
   ];
 
-  for (const [name, install] of FALLBACKS) {
-    test(`${name}, each read still takes three round trips or fewer and answers as dev`, async () => {
+  async function ageSessions(state: () => [number, number]) {
+    const [lastSeen, expires] = state();
+    await ctx.sql.run('UPDATE sessions SET last_seen_at = ?, expires_at = ?', [lastSeen, expires]);
+  }
+
+  const sessionWrites = (sql: readonly string[]) =>
+    sql.filter((text) => /^update "sessions"/i.test(text)).length;
+
+  async function coldTrace(app: Hono, path: string, cookie: string, state: () => [number, number]) {
+    await ageSessions(state);
+    return traceRequest(async () => app.request(path, { headers: headers(cookie) }), false);
+  }
+
+  for (const [name, state] of SESSIONS) {
+    test(`a first request from a session ${name} takes three round trips or fewer, and fewer than dev`, async () => {
+      await setRules(RULES[4]);
+      for (const caller of callers) {
+        for (const path of PATHS) {
+          const mine = await coldTrace(ctx.app, path, caller.cookie, state);
+          const dev = await coldTrace(referenceApp, path, caller.cookie, state);
+          expect({ path, status: mine.status }).toEqual({ path, status: dev.status });
+          expect(sessionWrites(mine.sql)).toBe(1);
+          expect({ path, trips: mine.roundTrips }).toEqual({
+            path,
+            trips: Math.min(mine.roundTrips, 3),
+          });
+          if (!path.includes('/rules')) expect(mine.roundTrips).toBeLessThan(dev.roundTrips);
+        }
+      }
+    });
+  }
+
+  test('a renewed session keeps its new expiry and is marked seen in the same write', async () => {
+    const [, state] = SESSIONS[1] ?? ['', () => [0, 0] as [number, number]];
+    const trace = await coldTrace(ctx.app, `${BASE}/stats?${PERIOD}`, ctx.cookie, state);
+    expect(trace.status).toBe(200);
+    expect(sessionWrites(trace.sql)).toBe(1);
+    const rows = await ctx.sql.all<{ last_seen_at: number; expires_at: number }>(
+      'SELECT last_seen_at, expires_at FROM sessions'
+    );
+    const renewed = rows.filter((row) => Number(row.last_seen_at) === nowSeconds());
+    expect(renewed).toHaveLength(1);
+    expect(Number(renewed[0]?.expires_at)).toBe(nowSeconds() + 30 * DAY_SECONDS);
+  });
+
+  const withoutSnapshot = () =>
+    [
+      spyOn(auth, 'preferencesAtCheck').mockReturnValue(undefined),
+      spyOn(grants, 'carAtCheck').mockReturnValue(undefined),
+    ].map((spy) => () => spy.mockRestore());
+
+  for (const [name, state] of SESSIONS) {
+    test(`without the car or preferences in the permission snapshot, a first request from a session ${name} still takes three round trips or fewer and answers as dev`, async () => {
       await setRules(RULES[4]);
       for (const caller of callers) {
         for (const path of PATHS) {
           const expected = await answer(referenceApp, path, caller.cookie);
-          const restore = install();
+          const restore = withoutSnapshot();
           try {
-            const send = async () => ctx.app.request(path, { headers: headers(caller.cookie) });
-            const trace = await traceRequest(send);
+            const trace = await coldTrace(ctx.app, path, caller.cookie, state);
             expect({ path, status: trace.status }).toEqual({ path, status: expected.status });
-            expect(trace.roundTrips).toBeLessThanOrEqual(3);
+            expect({ path, trips: trace.roundTrips }).toEqual({
+              path,
+              trips: Math.min(trace.roundTrips, 3),
+            });
             expect(await answer(ctx.app, path, caller.cookie)).toEqual(expected);
           } finally {
             for (const undo of restore) undo();
@@ -447,4 +501,171 @@ describe(`drivers reads answer exactly as dev ${DEV_REFERENCE_SHA.slice(0, 7)} d
       }
     });
   }
+
+  async function answerWithoutSnapshot(path: string, cookie: string) {
+    const restore = withoutSnapshot();
+    try {
+      return await answer(ctx.app, path, cookie);
+    } finally {
+      for (const undo of restore) undo();
+    }
+  }
+
+  function atHandler(change: () => Promise<void>) {
+    const original = statsModule.loadCarShareData;
+    let changes = 0;
+    const spy = spyOn(statsModule, 'loadCarShareData').mockImplementation(async (...args) => {
+      changes++;
+      await change();
+      return original(...args);
+    });
+    return {
+      changes: () => changes,
+      restore: () => spy.mockRestore(),
+    };
+  }
+
+  test('a currency change committed after the permission check is answered wholly in the new currency', async () => {
+    await setRules(RULES[1]);
+    const currencies = ['BHD', 'JPY', 'USD', 'BHD', 'USD', 'JPY'];
+    let changed = 0;
+    for (const caller of callers.slice(0, 3)) {
+      for (const path of [`${BASE}/stats?${PERIOD}`, `${BASE}/balances?${PERIOD}`]) {
+        const currency = currencies[changed % currencies.length] ?? 'USD';
+        changed++;
+        const before = await answer(ctx.app, path, caller.cookie);
+        const hook = atHandler(async () => {
+          const res = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: currency });
+          expect(res.status).toBe(200);
+          await appContext()
+            .asyncDb.insert(expenses)
+            .values({
+              id: `rp-raced-${changed}`,
+              vehicleId: CAR,
+              userId: ctx.user.id,
+              category: 'maintenance',
+              date: day('2024-03-08'),
+              expenseAmount: 7_000,
+              paidByDriverId: D.editor,
+            });
+        });
+        let raced: { status: number; body: string };
+        try {
+          raced = await answer(ctx.app, path, caller.cookie);
+        } finally {
+          hook.restore();
+        }
+        expect(hook.changes()).toBe(1);
+        expect({ currency, caller: caller.name, path, ...raced }).toEqual({
+          currency,
+          caller: caller.name,
+          path,
+          ...(await answer(referenceApp, path, caller.cookie)),
+        });
+        expect(raced.status).toBe(200);
+        expect(raced.body).not.toBe(before.body);
+      }
+    }
+  });
+
+  test('sharing turned off after the permission check is a 404 on stats and balances, as on dev', async () => {
+    for (const caller of callers) {
+      for (const path of PATHS.filter((p) => !p.includes('/rules'))) {
+        const hook = atHandler(async () => {
+          await ctx.authed('PUT', `/api/v1/vehicles/${CAR}/car-share`, { enabled: false });
+        });
+        let raced: { status: number; body: string };
+        try {
+          raced = await answer(ctx.app, path, caller.cookie);
+        } finally {
+          hook.restore();
+        }
+        expect({ path, status: raced.status }).toEqual({ path, status: 404 });
+        expect(raced).toEqual(await answer(referenceApp, path, caller.cookie));
+        await ctx.authed('PUT', `/api/v1/vehicles/${CAR}/car-share`, { enabled: true });
+      }
+    }
+  });
+
+  test('with sharing off but on in a stale permission snapshot, reading rules is a 404 as on dev, and adding a driver or rules writes nothing', async () => {
+    const original = grants.carAtCheck;
+    const stale = spyOn(grants, 'carAtCheck').mockImplementation((c, vehicleId) => {
+      const car = original(c, vehicleId);
+      return car && { ...car, vehicle: { ...car.vehicle, carShareEnabled: true } };
+    });
+    try {
+      await appContext()
+        .asyncDb.update(vehicles)
+        .set({ carShareEnabled: false })
+        .where(eq(vehicles.id, CAR));
+      const send = (method: string, path: string, body: unknown) =>
+        ctx.app.request(path, {
+          method,
+          headers: { ...headers(ctx.cookie), 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      for (const caller of callers) {
+        const rules = await answer(ctx.app, `${BASE}/rules`, caller.cookie);
+        expect({ caller: caller.name, ...rules }).toEqual({
+          caller: caller.name,
+          ...(await answer(referenceApp, `${BASE}/rules`, caller.cookie)),
+        });
+        expect(rules.status).toBe(404);
+      }
+      const added = await send('POST', BASE, { name: 'Late guest' });
+      const ruled = await send('PUT', `${BASE}/rules`, RULES[2]);
+      expect([added.status, ruled.status]).toEqual([404, 404]);
+      const drivers = await appContext()
+        .asyncDb.select({ id: vehicleDrivers.id })
+        .from(vehicleDrivers)
+        .where(eq(vehicleDrivers.vehicleId, CAR));
+      expect(drivers).toHaveLength(7);
+      const [car] = await appContext()
+        .asyncDb.select({ rules: vehicles.carShareRules })
+        .from(vehicles)
+        .where(eq(vehicles.id, CAR));
+      expect(car?.rules ?? null).toBeNull();
+    } finally {
+      stale.mockRestore();
+    }
+  });
+
+  test('a refused balances read loads no costs, and refuses as dev does', async () => {
+    const editor = { id: 'rp-editor' } as Parameters<typeof overrideOn>[2];
+    const cookie = callers[2]?.cookie ?? '';
+    const path = `${BASE}/balances?${PERIOD}`;
+    const reads = spyOn(statsModule, 'loadCarShareData');
+    try {
+      for (const permission of ['vehicle.read', 'vehicle.expense.read']) {
+        await ctx.sql.run('DELETE FROM permission_overrides WHERE user_id = ?', ['rp-editor']);
+        await overrideOn(ctx, CAR, editor, permission, 'deny');
+        for (const [enabled, snapshot] of [
+          [true, true],
+          [false, true],
+          [true, false],
+          [false, false],
+        ]) {
+          await appContext()
+            .asyncDb.update(vehicles)
+            .set({ carShareEnabled: enabled })
+            .where(eq(vehicles.id, CAR));
+          const expected = await answer(referenceApp, path, cookie);
+          reads.mockClear();
+          const actual = snapshot
+            ? await answer(ctx.app, path, cookie)
+            : await answerWithoutSnapshot(path, cookie);
+          expect(reads).not.toHaveBeenCalled();
+          expect({ permission, enabled, snapshot, ...actual }).toEqual({
+            permission,
+            enabled,
+            snapshot,
+            ...expected,
+          });
+          expect(actual.status).toBeGreaterThanOrEqual(403);
+        }
+      }
+    } finally {
+      reads.mockRestore();
+    }
+  });
 });

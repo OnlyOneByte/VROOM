@@ -39,7 +39,7 @@ function run(args: string[]) {
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'vroom-seed-'));
-  run(['src/db/init.ts', '--seed']);
+  run(['src/scripts/seed.ts', '--seed']);
   run([VITALS_SEED]);
   db = new Database(join(dir, 'seed.db'), { readonly: true });
 }, 120_000);

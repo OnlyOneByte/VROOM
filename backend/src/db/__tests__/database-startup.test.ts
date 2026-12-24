@@ -1,11 +1,22 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
+import * as sessionIds from '../../api/auth/session-id';
 import { storedSessionId } from '../../api/auth/session-id';
+import * as signupStore from '../../api/signup/store';
 import { type AppContext, appContext, installAppContext } from '../../app-context';
+import {
+  bootDatabase,
+  checkDatabaseHealth,
+  openPostgresAppContext,
+  runMigrations,
+} from '../../boot';
+import * as grants from '../../permissions/grants';
+import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
 import { pgliteConnection } from '../async-postgres';
-import { checkDatabaseHealth, runMigrations, startPostgres } from '../boot';
+import * as dbBoot from '../boot';
+import { startPostgres } from '../boot';
 import { bunSqlStart, databaseTarget, describeDatabase, driverReason } from '../connection';
 import { ACTIVE_DIALECT, dialectFromUrl } from '../dialect/active';
 import { pgliteScope } from './start-pglite';
@@ -109,7 +120,11 @@ describe('a Postgres server that cannot be reached', () => {
   test('stops startup quickly, saying where, without the password', async () => {
     const url = `postgres://vroom:${PASSWORD}@127.0.0.1:1/cars`;
     const started = Date.now();
-    const failure = await startPostgres(bunSqlStart(url), describeDatabase(databaseTarget(url)))
+    const failure = await startPostgres(
+      bunSqlStart(url),
+      describeDatabase(databaseTarget(url)),
+      openPostgresAppContext
+    )
       .then(() => null)
       .catch((error: unknown) => error as Error);
     expect(Date.now() - started).toBeLessThan(15_000);
@@ -137,7 +152,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
     }
     const pglite = await pglites.fresh();
     const opened: string[] = [];
-    await runMigrations((url) => {
+    await bootDatabase((url) => {
       opened.push(url);
       return {
         migrate: () =>
@@ -162,7 +177,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
     }
     const pglite = await pglites.fresh();
     const old = 'pre-upgrade-boot-session-00000000000002';
-    await runMigrations(() => ({
+    await bootDatabase(() => ({
       migrate: async () => {
         await migrate(drizzle(pglite), {
           migrationsFolder: join(import.meta.dir, '../../../drizzle-pg'),
@@ -212,5 +227,105 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
       "SELECT reltuples AS estimate FROM pg_class WHERE relkind = 'r' AND relname = 'expenses'"
     );
     expect(Number(rows[0]?.estimate)).toBe(1);
+  });
+});
+
+describe('app setup runs after the migrations', () => {
+  let ctx: TestApp;
+
+  beforeEach(async () => {
+    ctx = await createTestApp();
+  }, SETUP_TIMEOUT_MS);
+  afterEach(() => ctx.close());
+
+  function recordSteps(steps: string[]) {
+    const hash = sessionIds.hashStoredSessionIds;
+    const sync = grants.syncBuiltInRoles;
+    const choose = signupStore.ensureServerAdmin;
+    return [
+      spyOn(sessionIds, 'hashStoredSessionIds').mockImplementation(async (db) => {
+        steps.push('hash sessions');
+        return hash(db);
+      }),
+      spyOn(grants, 'syncBuiltInRoles').mockImplementation(async (db) => {
+        steps.push('sync roles');
+        return sync(db);
+      }),
+      spyOn(signupStore, 'ensureServerAdmin').mockImplementation(async (tx) => {
+        steps.push('choose admin');
+        return choose(tx);
+      }),
+    ];
+  }
+
+  test('bootDatabase migrates first, then hashes sessions, syncs the roles and picks the admin', async () => {
+    const steps: string[] = [];
+    const spies = [
+      spyOn(dbBoot, 'migrateDatabase').mockImplementation(async () => {
+        steps.push('migrate');
+        return appContext().asyncDb;
+      }),
+      ...recordSteps(steps),
+    ];
+    try {
+      await bootDatabase();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(steps).toEqual(['migrate', 'hash sessions', 'sync roles', 'choose admin']);
+  });
+
+  test('a failed migration runs none of the app setup', async () => {
+    const steps: string[] = [];
+    const spies = [
+      spyOn(dbBoot, 'migrateDatabase').mockRejectedValue(new Error('migration exploded')),
+      ...recordSteps(steps),
+    ];
+    try {
+      await expect(bootDatabase()).rejects.toThrow('migration exploded');
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(steps).toEqual([]);
+  });
+
+  test('on a migrated database it upgrades old sessions and makes the oldest account admin', async () => {
+    const old = 'pre-upgrade-boot-session-00000000000003';
+    await ctx.sql.run('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)', [
+      old,
+      ctx.user.id,
+      Math.floor(Date.now() / 1000) + 86_400,
+    ]);
+    const migrated = spyOn(dbBoot, 'migrateDatabase').mockResolvedValue(appContext().asyncDb);
+    try {
+      await bootDatabase();
+    } finally {
+      migrated.mockRestore();
+    }
+    const sessions = await ctx.sql.all<{ id: string }>(
+      'SELECT id FROM sessions WHERE user_id = ?',
+      [ctx.user.id]
+    );
+    expect(sessions.map((row) => row.id)).toContain(storedSessionId(old));
+    expect(sessions.map((row) => row.id)).not.toContain(old);
+    const admins = await ctx.sql.all<{ user_id: string }>(
+      'SELECT user_id FROM role_assignments WHERE role_id = ? AND scope_id IS NULL',
+      [grants.builtInRoleId('admin')]
+    );
+    expect(admins.map((row) => row.user_id)).toEqual([ctx.user.id]);
+  });
+
+  test('bootDatabase with chooseFirstAdmin off leaves the server without an admin', async () => {
+    const migrated = spyOn(dbBoot, 'migrateDatabase').mockResolvedValue(appContext().asyncDb);
+    try {
+      await bootDatabase(undefined, { chooseFirstAdmin: false });
+    } finally {
+      migrated.mockRestore();
+    }
+    const admins = await ctx.sql.all(
+      'SELECT user_id FROM role_assignments WHERE role_id = ? AND scope_id IS NULL',
+      [grants.builtInRoleId('admin')]
+    );
+    expect(admins).toEqual([]);
   });
 });

@@ -9,7 +9,10 @@ import { OPERATION_TIMEOUTS, withTimeout } from '../../utils/timeout';
 import { handOverSourceOwner } from '../photos/hand-over-source';
 import { finishHandOvers, queueHandOverCopies } from '../photos/hand-overs';
 import { MAX_FILE_SIZE } from '../photos/photo-service';
-import { storageProviderRegistry } from './domains/storage/registry';
+import {
+  getStorageProviderRegistry,
+  type StorageProviderRegistry,
+} from './domains/storage/registry';
 import type { PhotoCategory, StorageProvider } from './domains/storage/storage-provider';
 import { ENTITY_TO_CATEGORY } from './domains/storage/storage-provider';
 import {
@@ -26,7 +29,7 @@ export interface SyncWorkerDeps {
     'findPendingOrFailed' | 'findActiveByPhoto' | 'updateStatus'
   >;
   photoRepository: Pick<AppContext['repos']['photos'], 'findById'>;
-  registry: Pick<typeof storageProviderRegistry, 'getProvider' | 'resolveProviderFolderPath'>;
+  registry: Pick<StorageProviderRegistry, 'getProvider' | 'resolveProviderFolderPath'>;
   handOvers?: {
     queue: (limit: number) => Promise<void>;
     finish: (limit: number) => Promise<void>;
@@ -38,7 +41,7 @@ function defaultDeps(): SyncWorkerDeps {
   return {
     photoRefRepository: repos().photoRefs,
     photoRepository: repos().photos,
-    registry: storageProviderRegistry,
+    registry: getStorageProviderRegistry(),
     handOvers: {
       queue: queueHandOverCopies,
       finish: finishHandOvers,
