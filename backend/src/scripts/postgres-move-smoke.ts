@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parse } from 'csv-parse/sync';
-import { resolveNewUser } from '../api/auth/routes';
+import { resolveNewUser } from '../api/auth/new-user';
 import { storedSessionId } from '../api/auth/session-id';
 import { appContext } from '../app-context';
 import { bootDatabase } from '../boot';

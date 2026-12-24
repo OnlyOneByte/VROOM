@@ -19,11 +19,6 @@ import { toIcs } from './ics';
 const routes = new Hono();
 
 const FEED_PATH = '/calendar/feed/';
-const TOKEN_LIKE = /[A-Za-z0-9_%-]{40,}/g;
-
-export function redactFeedTokens(text: string): string {
-  return text.replace(TOKEN_LIKE, '[redacted]');
-}
 const TOKEN_FILE = /^([A-Za-z0-9_-]{43})\.ics$/;
 
 const DEFAULT_OPTIONS: CalendarFeedOptions = {
