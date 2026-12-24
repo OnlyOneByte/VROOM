@@ -12,8 +12,8 @@ const FUELLY_CSV = [
 	'02/04/2026,1300,11,44.00,Gas'
 ].join('\n');
 
-const DATE_ORDER_NOTICE =
-	'Rows imported from this file before may have been read with the other date order, so they may be imported again.';
+const DATE_ORDER_WARNING =
+	'Rows imported from this file before may have been read with another date order, so they may be imported again.';
 
 const CARD_COPY =
 	"Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what Fuelly uses, can't be told apart, or may have been read another way by an earlier import, they show Choose… below, and the preview waits until you pick them. This file has no vehicle column, so choose which vehicle these entries belong to.";
@@ -48,7 +48,7 @@ const PREVIEW: ExpenseImportResult = {
 	errorCount: 0,
 	totalRows: 2,
 	rows: [],
-	notices: [DATE_ORDER_NOTICE]
+	reimportWarning: DATE_ORDER_WARNING
 };
 
 async function capture(page: Page, testInfo: TestInfo, name: string) {
@@ -92,7 +92,7 @@ test.describe('Choices a Fuelly or Drivvo file leaves open', () => {
 
 	for (const width of WIDTHS) {
 		for (const theme of THEMES) {
-			test(`the dialog waits for each pick, then previews with the date order notice at ${width}px in ${theme}`, async ({
+			test(`the dialog waits for each pick, then previews with the date order warning at ${width}px in ${theme}`, async ({
 				page,
 				context
 			}, testInfo) => {
@@ -129,9 +129,10 @@ test.describe('Choices a Fuelly or Drivvo file leaves open', () => {
 				await pick(page, 'Odometer unit', 'Miles');
 				await pick(page, 'Volume unit', 'Gallons (US)');
 
-				await expect(dialog.getByTestId('import-notices')).toContainText(DATE_ORDER_NOTICE);
+				await expect(dialog.getByTestId('import-reimport-warning')).toHaveText(DATE_ORDER_WARNING);
+				await expect(dialog.getByTestId('import-notices')).toHaveCount(0);
 				await expect(dialog.getByRole('button', { name: 'Import 2 expenses' })).toBeEnabled();
-				await capture(page, testInfo, `notice-${width}-${theme}`);
+				await capture(page, testInfo, `warning-${width}-${theme}`);
 				expect(server.previews.at(-1)).toMatchObject({
 					dryRun: true,
 					mapping: {

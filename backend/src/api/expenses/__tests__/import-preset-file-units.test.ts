@@ -3,11 +3,11 @@ import { DistanceUnit, VolumeUnit } from '../../../types';
 import { buildImportPlan } from '../import-csv';
 import type { ColumnMapping, ImportDateFormat, TargetUnits } from '../import-mapping';
 import {
-  DATE_ORDER_NOTICE,
   findImportFormat,
   type ImportChoiceField,
   type ImportChoices,
   type ImportFormat,
+  reimportWarningFor,
 } from '../import-mapping-presets';
 import { distanceUnitInLabel, volumeUnitInLabel } from '../import-unit-labels';
 
@@ -117,6 +117,15 @@ function leftOpen(
   return [...dateOpen, ...unitsOpen];
 }
 
+const FUEL_NEEDS_VOLUME_AND_MILEAGE = 'Fuel rows require fuel amount and mileage';
+
+function expectReadAsDev(rows: ReturnType<typeof importRows>) {
+  expect(rows.map((r) => [r.status, r.message])).toEqual([
+    ['error', FUEL_NEEDS_VOLUME_AND_MILEAGE],
+    ['error', FUEL_NEEDS_VOLUME_AND_MILEAGE],
+  ]);
+}
+
 describe('a Fuelly or Drivvo file is detected in its own units and date order', () => {
   for (const preset of PRESETS) {
     for (const { order, dates } of DATE_ORDERS) {
@@ -134,6 +143,10 @@ describe('a Fuelly or Drivvo file is detected in its own units and date order', 
           unresolved: leftOpen(preset, order, 'us'),
         });
         const rows = importRows(preset.id, csv, picks(choices), METRIC_CAR);
+        if (choices?.unresolved?.length === 0) {
+          expectReadAsDev(rows);
+          return;
+        }
         expect(rows.map((r) => r.status)).toEqual(['ready', 'ready']);
         expect(rows.map(day)).toEqual(['2026-04-25', '2026-05-03']);
         expect(rows[0]?.expense?.mileage).toBe(161);
@@ -154,6 +167,10 @@ describe('a Fuelly or Drivvo file is detected in its own units and date order', 
           unresolved: leftOpen(preset, order, 'metric'),
         });
         const rows = importRows(preset.id, csv, picks(choices), US_CAR);
+        if (choices?.unresolved?.length === 0) {
+          expectReadAsDev(rows);
+          return;
+        }
         expect(rows.map((r) => r.status)).toEqual(['ready', 'ready']);
         expect(rows.map(day)).toEqual(['2026-04-25', '2026-05-03']);
         expect(rows[0]?.expense?.mileage).toBe(100);
@@ -359,10 +376,12 @@ describe('unit labels', () => {
     const choices = detected('fuelly', csv);
     if (unit) expect(choices?.volumeUnit, volume).toBe(unit);
     const open = choices?.unresolved?.includes('volumeUnit') ?? false;
-    expect(open, volume).toBe(unit !== VolumeUnit.GALLONS_US);
-    expect(nativeCells('fuelly', csv)[0], volume).toMatchObject({ volume: '10' });
+    const agreesWithFuelly = unit === VolumeUnit.GALLONS_US;
+    expect(open, volume).toBe(!agreesWithFuelly);
+    expect(nativeCells('fuelly', csv)[0]?.volume, volume).toBe(agreesWithFuelly ? '' : '10');
     const picked = unit ?? VolumeUnit.GALLONS_UK;
-    const [row] = importRows('fuelly', csv, { volumeUnit: picked });
+    const otherPick = agreesWithFuelly ? { distanceUnit: DistanceUnit.KILOMETERS } : {};
+    const [row] = importRows('fuelly', csv, { volumeUnit: picked, ...otherPick });
     expect(row?.status, `${volume}: ${row?.message}`).toBe('ready');
     const usGallons = picked === VolumeUnit.GALLONS_UK ? 12.009 : 10;
     expect(row?.expense?.volume, volume).toBeCloseTo(usGallons, 3);
@@ -497,17 +516,21 @@ describe('which header a preset column reads', () => {
     expect(detected('fuelly', csv)?.unresolved).toEqual(['distanceUnit']);
     expect(nativeCells('fuelly', csv, { dateFormat: 'mdy' })[0]).toMatchObject({
       mileage: '',
-      volume: '10',
+      volume: '',
     });
+    const picked = { dateFormat: 'mdy', distanceUnit: DistanceUnit.KILOMETERS } as const;
+    expect(nativeCells('fuelly', csv, picked)[0]).toMatchObject({ mileage: '', volume: '10' });
   });
 
   test('a volume labelled with a distance unit is not read as the volume', () => {
     const csv = 'Date,Odometer (mi),Fill Amount (km),Price\n03/25/2026,1000,10,40.00';
     expect(detected('fuelly', csv)?.unresolved).toEqual(['volumeUnit']);
     expect(nativeCells('fuelly', csv, { dateFormat: 'mdy' })[0]).toMatchObject({
-      mileage: '1000',
+      mileage: '',
       volume: '',
     });
+    const picked = { dateFormat: 'mdy', volumeUnit: VolumeUnit.LITERS } as const;
+    expect(nativeCells('fuelly', csv, picked)[0]).toMatchObject({ mileage: '1000', volume: '' });
   });
 
   test('Simply Auto reads only its exact headers, so a labelled odometer is not misread', () => {
@@ -581,13 +604,15 @@ describe('the date order a Fuelly or Drivvo file settles', () => {
         preset.row(dates[1], '200', '10'),
       ].join('\n');
 
-      test(`${preset.id}, ${dates.join(' and ')}: ${agrees ? 'agrees with' : 'leaves open'} the default order`, () => {
+      test(`${preset.id}, ${dates.join(' and ')}: ${agrees ? 'agrees with' : 'leaves open'} the default order, and warns when it is left open or picked away from it`, () => {
         const choices = detected(preset.id, csv);
         expect(choices?.dateFormat).toBe(settles ?? preset.devOrder);
         expect(choices?.unresolved).toEqual(agrees ? [] : ['dateFormat']);
         for (const order of ['mdy', 'dmy'] as const) {
           const result = nativeResult(preset.id, csv, order);
-          expect(result.notices?.includes(DATE_ORDER_NOTICE) ?? false).toBe(!agrees);
+          const warns = !agrees || order !== preset.devOrder;
+          const warning = reimportWarningFor(['dateFormat'], ['mileage', 'volume']);
+          expect(result.reimportWarning, order).toBe(warns ? warning : undefined);
         }
       });
     }
@@ -598,7 +623,9 @@ describe('the date order a Fuelly or Drivvo file settles', () => {
       'Row ID,Vehicle ID,Odometer,Qty,Total Cost,Missed Fill Up,Day,Month,Year,Record Type,Record Desc',
       '1,Civic,1000,40,60,0,25,4,2026,0,Fuel Record',
     ].join('\n');
-    expect(nativeResult('simply-auto', csv, 'iso').notices).toBeUndefined();
+    const result = nativeResult('simply-auto', csv, 'iso');
+    expect(result.notices).toBeUndefined();
+    expect(result.reimportWarning).toBeUndefined();
   });
 });
 

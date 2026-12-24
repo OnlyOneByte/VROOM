@@ -11,14 +11,11 @@ import { DistanceUnit, VolumeUnit } from '../../../types';
 import { buildImportPlan } from '../import-csv';
 import type { ColumnMapping, TargetUnits } from '../import-mapping';
 import {
-  DATE_ORDER_AND_UNITS_NOTICE,
-  DATE_ORDER_NOTICE,
   earlierDialogDateOrder,
   findImportFormat,
+  type ImportChoiceField,
   type ImportChoices,
   MAPPING_PRESETS,
-  NEWLY_READ_COLUMN_NOTICE,
-  UNITS_NOTICE,
 } from '../import-mapping-presets';
 import DIALOG_REQUESTS from './fixtures/preset-dialog-requests.json';
 import ISO_DEV_OUTCOMES from './fixtures/preset-iso-dev-outcomes.json';
@@ -145,7 +142,7 @@ interface DialogCase {
   devDefaults: ImportChoices;
   devRequest: ColumnMapping;
   defaults: ImportChoices;
-  notices: string[];
+  reimportWarning: string | null;
   request: ColumnMapping;
 }
 
@@ -161,20 +158,34 @@ const DEV_DIALOG_KEYS = [
 
 const DIALOG_CASES = DIALOG_REQUESTS as DialogCase[];
 
-const leavesDateOpen = (c: DialogCase) => c.defaults.unresolved?.includes('dateFormat') ?? false;
-const changesUnits = (c: DialogCase) =>
-  c.request.distanceUnit !== c.devRequest.distanceUnit ||
-  c.request.volumeUnit !== c.devRequest.volumeUnit;
-const readsColumnsDevSkipped = (c: DialogCase) => c.notices.includes(NEWLY_READ_COLUMN_NOTICE);
-const matchesPresetDefaults = (c: DialogCase) => !leavesDateOpen(c) && !changesUnits(c);
+const CHOICE_WORDS: Record<ImportChoiceField, string> = {
+  dateFormat: 'date order',
+  distanceUnit: 'odometer unit',
+  volumeUnit: 'volume unit',
+};
 
-function expectedReimportNotice(c: DialogCase): string | undefined {
-  if (leavesDateOpen(c) && changesUnits(c)) return DATE_ORDER_AND_UNITS_NOTICE;
-  if (leavesDateOpen(c)) return DATE_ORDER_NOTICE;
-  return changesUnits(c) ? UNITS_NOTICE : undefined;
+function presetOf(c: DialogCase) {
+  const preset = MAPPING_PRESETS.find((p) => p.id === c.request.source);
+  if (!preset) throw new Error(`expected the ${c.request.source} preset`);
+  return preset;
 }
 
-const REIMPORT_NOTICES = [DATE_ORDER_NOTICE, UNITS_NOTICE, DATE_ORDER_AND_UNITS_NOTICE];
+const leavesDateOpen = (c: DialogCase) => c.defaults.unresolved?.includes('dateFormat') ?? false;
+
+function differsFromPreset(c: DialogCase): ImportChoiceField[] {
+  const preset = presetOf(c);
+  const away = (field: ImportChoiceField) =>
+    c.request[field] !== preset[field] || c.defaults[field] !== preset[field];
+  const differs: ImportChoiceField[] = [];
+  if (leavesDateOpen(c) || away('dateFormat')) differs.push('dateFormat');
+  if (away('distanceUnit')) differs.push('distanceUnit');
+  if (away('volumeUnit')) differs.push('volumeUnit');
+  return differs;
+}
+
+const matchesPresetDefaults = (c: DialogCase) => differsFromPreset(c).length === 0;
+const readsColumnsDevSkipped = (c: DialogCase) =>
+  c.reimportWarning?.includes('without its') ?? false;
 
 async function seedUsCar(): Promise<string> {
   return seedVehicle(ctx, {
@@ -209,7 +220,9 @@ async function importThrough(csv: string, mapping: ColumnMapping) {
     mapping,
     timeZone: TIME_ZONE,
   });
-  const body = await json<{ data: { imported: number; duplicates: number } }>(res);
+  const body = await json<{
+    data: { imported: number; duplicates: number; notices: string[]; reimportWarning?: string };
+  }>(res);
   expect(res.status, JSON.stringify(body)).toBe(200);
   return body.data;
 }
@@ -252,7 +265,7 @@ async function replayAfterDev(dialog: DialogCase) {
 
 describe('every request in the dialog fixture', () => {
   for (const dialog of DIALOG_CASES) {
-    const { name, csv, devDefaults, devRequest, defaults, notices, request } = dialog;
+    const { name, csv, devDefaults, devRequest, defaults, reimportWarning, request } = dialog;
     test(`${name}: devDefaults are what dev ${DEV_REFERENCE_COMMIT} detected`, () => {
       expect(devPresetDefaults(request.source ?? '', csv)).toEqual(devDefaults);
       expect(Object.keys(devRequest).sort()).toEqual(DEV_DIALOG_KEYS);
@@ -260,27 +273,35 @@ describe('every request in the dialog fixture', () => {
     });
 
     test(`${name}: the date order the earlier dialog read is the one dev ${DEV_REFERENCE_COMMIT} sent`, () => {
-      const presetOrder = MAPPING_PRESETS.find((p) => p.id === request.source)?.dateFormat;
-      expect(earlierDialogDateOrder(csv, 'Date') ?? presetOrder).toBe(devRequest.dateFormat);
-    });
-
-    test(`${name}: the detected choices and notices are what the import returns`, () => {
-      expect(findImportFormat(request.source)?.defaults?.(csv)).toEqual(defaults);
-      const native = presetNative(csv, request, () => CAR_UNITS, TIME_ZONE);
-      expect(native.notices ?? []).toEqual(notices);
-      expect(Object.keys(request).sort()).toEqual(DEV_DIALOG_KEYS);
-    });
-
-    test(`${name}: the re-import notice shows exactly when the date order is left open or the units differ from the preset's`, () => {
-      const expected = expectedReimportNotice(dialog);
-      expect(notices.filter((notice) => REIMPORT_NOTICES.includes(notice))).toEqual(
-        expected ? [expected] : []
+      expect(earlierDialogDateOrder(csv, 'Date') ?? presetOf(dialog).dateFormat).toBe(
+        devRequest.dateFormat
       );
     });
 
+    test(`${name}: the detected choices and re-import warning are what the import returns`, () => {
+      expect(findImportFormat(request.source)?.defaults?.(csv)).toEqual(defaults);
+      const native = presetNative(csv, request, () => CAR_UNITS, TIME_ZONE);
+      expect(native.reimportWarning ?? null).toBe(reimportWarning);
+      expect(native.notices).toBeUndefined();
+      expect(Object.keys(request).sort()).toEqual(DEV_DIALOG_KEYS);
+    });
+
+    test(`${name}: one re-import warning names exactly the choices that differ from the preset's`, () => {
+      const differs = differsFromPreset(dialog);
+      expect(reimportWarning === null).toBe(differs.length === 0);
+      for (const field of Object.keys(CHOICE_WORDS) as ImportChoiceField[]) {
+        expect(reimportWarning?.includes(CHOICE_WORDS[field]) ?? false, field).toBe(
+          differs.includes(field)
+        );
+      }
+    });
+
     if (matchesPresetDefaults(dialog)) {
-      test(`${name}: a date order and units that match the preset's send dev's request unchanged`, () => {
+      test(`${name}: a date order and units that match the preset's send dev's request and read the file as dev did`, () => {
         expect(request).toEqual(devRequest);
+        const next = presetNative(csv, request, () => CAR_UNITS, TIME_ZONE);
+        const dev = devPresetNativeCsv(csv, devRequest, () => CAR_UNITS, TIME_ZONE);
+        expect(next).toEqual(dev);
       });
     }
 
@@ -288,47 +309,48 @@ describe('every request in the dialog fixture', () => {
       const { dev, saved, replay } = await replayAfterDev(dialog);
       expect(dev.rows.length).toBeGreaterThan(0);
       expect(saved).toBe(dev.rows.filter((row) => row.expense).length);
-      const warned = notices.some(
-        (notice) => REIMPORT_NOTICES.includes(notice) || notice === NEWLY_READ_COLUMN_NOTICE
-      );
-      if (!warned) {
-        expect(request).toEqual(devRequest);
+      expect(replay.notices).toEqual([]);
+      expect(replay.reimportWarning ?? null).toBe(reimportWarning);
+      if (matchesPresetDefaults(dialog)) {
         expect(replay).toMatchObject({ imported: 0, duplicates: saved });
         expect(await countExpenses()).toBe(saved);
-      }
-      if (matchesPresetDefaults(dialog) && !readsColumnsDevSkipped(dialog)) {
-        expect(warned).toBe(false);
       }
     });
   }
 
-  test('the fixture covers agreeing, disagreeing, ambiguous, unit-changing and newly read files', () => {
-    const agreeing = DIALOG_CASES.filter(
-      (c) => matchesPresetDefaults(c) && !readsColumnsDevSkipped(c)
-    );
-    expect(agreeing.map((c) => c.request.source).sort()).toEqual(['drivvo', 'fuelly']);
+  test('the fixture covers agreeing, disagreeing, ambiguous, picked-away, unit-changing and newly read files', () => {
+    const agreeing = DIALOG_CASES.filter(matchesPresetDefaults);
+    expect(agreeing.map((c) => c.request.source).sort()).toEqual(['drivvo', 'fuelly', 'fuelly']);
+    expect(agreeing.some((c) => c.csv.includes('(US gal)'))).toBe(true);
     expect(DIALOG_CASES.filter(leavesDateOpen).length).toBeGreaterThanOrEqual(3);
     const devReadOtherOrder = DIALOG_CASES.filter(
-      (c) =>
-        c.devRequest.dateFormat !==
-        MAPPING_PRESETS.find((p) => p.id === c.request.source)?.dateFormat
+      (c) => c.devRequest.dateFormat !== presetOf(c).dateFormat
     );
     expect([...new Set(devReadOtherOrder.map((c) => c.request.source))].sort()).toEqual([
       'drivvo',
       'fuelly',
     ]);
     expect(devReadOtherOrder.every(leavesDateOpen)).toBe(true);
-    expect(DIALOG_CASES.some((c) => changesUnits(c) && !leavesDateOpen(c))).toBe(true);
+    const pickedAwayFromDetected = DIALOG_CASES.filter(
+      (c) => !leavesDateOpen(c) && c.request.dateFormat !== c.defaults.dateFormat
+    );
+    expect(pickedAwayFromDetected.length).toBeGreaterThanOrEqual(1);
+    const onlyVolumeDiffers = DIALOG_CASES.filter(
+      (c) => differsFromPreset(c).join() === 'volumeUnit'
+    );
+    expect(onlyVolumeDiffers.map((c) => c.request.volumeUnit).sort()).toEqual([
+      VolumeUnit.GALLONS_UK,
+      VolumeUnit.GALLONS_US,
+    ]);
     expect(DIALOG_CASES.some((c) => readsColumnsDevSkipped(c) && !leavesDateOpen(c))).toBe(true);
   });
 });
 
-describe('agreeing dates with units picked away from the preset defaults', () => {
-  const unitChanging = DIALOG_CASES.filter((c) => changesUnits(c) && !leavesDateOpen(c));
-  for (const dialog of unitChanging) {
-    test(`${dialog.name}: the preview names units in its re-import notice, since replaying dev's import adds rows`, async () => {
-      expect(dialog.notices).toContain(UNITS_NOTICE);
-      expect(dialog.request).not.toEqual(dialog.devRequest);
+describe('a request whose picks differ from what dev sent', () => {
+  const pickedAway = DIALOG_CASES.filter((c) => !Bun.deepEquals(c.request, c.devRequest));
+  for (const dialog of pickedAway) {
+    test(`${dialog.name}: the preview warns, since replaying dev's import adds rows`, async () => {
+      expect(dialog.reimportWarning).not.toBeNull();
       const { saved, replay } = await replayAfterDev(dialog);
       expect(replay.imported).toBeGreaterThan(0);
       expect(await countExpenses()).toBe(saved + replay.imported);
