@@ -1,8 +1,14 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
+import { asc, eq } from 'drizzle-orm';
+import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
+import { sessions, users } from '../../../db/schema';
+import { activityChecksSettled } from '../../../middleware/activity';
+import { assignServerRole } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { spyOnGuarded } from '../../../test-helpers/transaction-guard';
 import { consumePending, getPendingEmail } from '../../../utils/pending-credentials';
+import { storedSessionId } from '../session-id';
 
 let ctx: TestApp;
 let googleStorageClient: typeof import('../providers/google').googleStorageClient;
@@ -144,6 +150,146 @@ describe('an OAuth return re-checks the permission that started it', () => {
     );
     expect(new URL(res.headers.get('location') ?? '').searchParams.get('link_error')).toBe(
       'forbidden'
+    );
+  });
+});
+
+describe('the Google provider callback never creates or rewrites a sign-in session', () => {
+  const NOW = Date.UTC(2025, 2, 1, 12, 0, 0);
+  const DAY = 24 * 60 * 60 * 1000;
+  const LIFETIME = 30 * DAY;
+  const OWNER_TOKEN = 'k'.repeat(40);
+  const OTHER_TOKEN = 'm'.repeat(40);
+  const OTHER_USER = 'callback-other-user';
+  const PROVIDERS_PAGE = `${CONFIG.frontend.url}/settings/providers/new`;
+  const seconds = (ms: number) => Math.floor(ms / 1000);
+
+  async function seedSession(token: string, userId: string): Promise<void> {
+    await appContext()
+      .asyncDb.insert(sessions)
+      .values({
+        id: storedSessionId(token),
+        userId,
+        expiresAt: seconds(NOW + 20 * DAY),
+        createdAt: seconds(NOW - DAY),
+        lastSeenAt: seconds(NOW),
+        signInMethod: 'google',
+      });
+  }
+
+  async function setExpiry(token: string, expiresAt: number): Promise<void> {
+    await appContext()
+      .asyncDb.update(sessions)
+      .set({ expiresAt: seconds(expiresAt) })
+      .where(eq(sessions.id, storedSessionId(token)));
+  }
+
+  const sessionRows = () => appContext().asyncDb.select().from(sessions).orderBy(asc(sessions.id));
+
+  async function send(path: string, token: string): Promise<Response> {
+    const res = await ctx.app.request(path, {
+      headers: { Cookie: `auth_session=${token}`, 'Sec-Fetch-Site': 'same-origin' },
+    });
+    await activityChecksSettled();
+    return res;
+  }
+
+  async function connectAsOwner(): Promise<string> {
+    const res = await send(
+      '/api/v1/auth/providers/connect/google?returnTo=%2Fsettings%2Fproviders%2Fnew&nonce=n-1&providerType=google-photos',
+      OWNER_TOKEN
+    );
+    expect(res.status).toBe(302);
+    return new URL(res.headers.get('location') ?? '').searchParams.get('state') ?? '';
+  }
+
+  async function callbackWith(state: string, token: string) {
+    const res = await send(
+      `/api/v1/auth/callback/provider/google?code=c&state=${encodeURIComponent(state)}`,
+      token
+    );
+    return {
+      status: res.status,
+      location: res.headers.get('location'),
+      body: await res.text(),
+      sessionCookies: res.headers
+        .getSetCookie()
+        .filter((cookie) => cookie.startsWith('auth_session=')),
+    };
+  }
+
+  beforeEach(async () => {
+    setSystemTime(new Date(NOW));
+    const db = appContext().asyncDb;
+    await db.delete(sessions);
+    await db
+      .insert(users)
+      .values({ id: OTHER_USER, email: 'other@example.com', displayName: 'Other' });
+    await assignServerRole(db, OTHER_USER, 'member');
+    await seedSession(OWNER_TOKEN, ctx.user.id);
+    await seedSession(OTHER_TOKEN, OTHER_USER);
+    googleGrants(['openid', 'email', APPEND_ONLY]);
+  });
+
+  afterEach(() => setSystemTime());
+
+  test("the caller's own session outside the refresh window connects and changes no session", async () => {
+    const state = await connectAsOwner();
+    const before = await sessionRows();
+    expect(await callbackWith(state, OWNER_TOKEN)).toEqual({
+      status: 302,
+      location: `${PROVIDERS_PAGE}?provider_connected=true&nonce=n-1`,
+      body: '',
+      sessionCookies: [],
+    });
+    expect(await sessionRows()).toEqual(before);
+  });
+
+  test("another user's session is refused as a mismatch and changes no session", async () => {
+    const state = await connectAsOwner();
+    const before = await sessionRows();
+    expect(await callbackWith(state, OTHER_TOKEN)).toEqual({
+      status: 302,
+      location: `${PROVIDERS_PAGE}?provider_error=session_mismatch`,
+      body: '',
+      sessionCookies: [],
+    });
+    expect(await sessionRows()).toEqual(before);
+  });
+
+  test("an expired session is refused and only the caller's expired row is deleted", async () => {
+    const state = await connectAsOwner();
+    await setExpiry(OWNER_TOKEN, NOW);
+    const before = await sessionRows();
+    expect(await callbackWith(state, OWNER_TOKEN)).toEqual({
+      status: 302,
+      location: `${CONFIG.frontend.url}/auth?auth_error=invalid_state`,
+      body: '',
+      sessionCookies: [],
+    });
+    expect(await sessionRows()).toEqual(
+      before.filter((row) => row.id !== storedSessionId(OWNER_TOKEN))
+    );
+  });
+
+  test('a session in the refresh window is renewed once by the auth middleware, never by the callback', async () => {
+    const state = await connectAsOwner();
+    await setExpiry(OWNER_TOKEN, NOW + 10 * DAY);
+    const before = await sessionRows();
+    expect(await callbackWith(state, OWNER_TOKEN)).toEqual({
+      status: 302,
+      location: `${PROVIDERS_PAGE}?provider_connected=true&nonce=n-1`,
+      body: '',
+      sessionCookies: [
+        `auth_session=${OWNER_TOKEN}; Max-Age=${CONFIG.auth.cookieMaxAge}; Path=/; Expires=${new Date(NOW + LIFETIME).toUTCString()}; HttpOnly; SameSite=Lax`,
+      ],
+    });
+    expect(await sessionRows()).toEqual(
+      before.map((row) =>
+        row.id === storedSessionId(OWNER_TOKEN)
+          ? { ...row, expiresAt: seconds(NOW + LIFETIME), lastSeenAt: seconds(NOW) }
+          : row
+      )
     );
   });
 });
