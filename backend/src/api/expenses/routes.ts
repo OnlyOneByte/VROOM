@@ -571,7 +571,7 @@ routes.put(
       data.splitConfig
     );
 
-    const scale = await moneyScaleAtCheck(c, groupInfo.ownerId, existing[0]?.vehicleId);
+    const scale = await repos().preferences.moneyScale(groupInfo.ownerId);
     const siblings = await repos().preferences.writeAtScale(groupInfo.ownerId, scale, () =>
       repos().expenses.updateSplitExpense(
         id,

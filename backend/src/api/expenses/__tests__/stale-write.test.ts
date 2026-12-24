@@ -8,6 +8,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { PreferencesRepository } from '../../settings/repository';
 
 let ctx: TestApp;
 let vehicleId: string;
@@ -243,10 +244,10 @@ describe('PUT /expenses/split/:id with expectedUpdatedAt', () => {
     expect(await legAmounts(groupId)).toHaveLength(3);
   });
 
-  test('a split edit saves at the owner currency scale the permission check loaded', async () => {
+  test('a split edit rereads the owner currency scale for the write', async () => {
     expect((await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'BHD' })).status).toBe(200);
     const { groupId, other } = await createSplit();
-    const reread = spyOn(repos().preferences, 'moneyScale');
+    const reread = spyOn(PreferencesRepository.prototype, 'moneyScale');
     try {
       const res = await splitPut(groupId, {
         splitConfig: { method: 'even', vehicleIds: [vehicleId, other] },
@@ -254,7 +255,7 @@ describe('PUT /expenses/split/:id with expectedUpdatedAt', () => {
       });
       expect(res.status).toBe(200);
       expect((await json<DataEnvelope<{ groupTotal: number }>>(res)).data.groupTotal).toBe(12.345);
-      expect(reread).not.toHaveBeenCalled();
+      expect(reread).toHaveBeenCalledWith(ctx.user.id);
     } finally {
       reread.mockRestore();
     }
@@ -265,7 +266,7 @@ describe('PUT /expenses/split/:id with expectedUpdatedAt', () => {
   test('a currency that changed after the permission check is refused with nothing written', async () => {
     const { groupId, other } = await createSplit();
     const before = await legAmounts(groupId);
-    const locked = spyOn(repos().preferences, 'lockedMoneyScale').mockResolvedValue(1);
+    const locked = spyOn(PreferencesRepository.prototype, 'lockedMoneyScale').mockResolvedValue(1);
     try {
       const res = await splitPut(groupId, {
         splitConfig: { method: 'even', vehicleIds: [vehicleId, other] },
