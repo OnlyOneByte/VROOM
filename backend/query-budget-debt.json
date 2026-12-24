@@ -16,24 +16,16 @@
       "issue": "#3317",
       "postgres": 8
     },
+    "GET /api/v1/reminders/:id/expenses": {
+      "issue": "#3443",
+      "postgres": 8
+    },
     "GET /api/v1/calendar/feed/:file": {
       "issue": "#3389",
       "postgres": 11
     },
     "GET /api/v1/reminders/notifications": {
       "issue": "#3318",
-      "postgres": 5
-    },
-    "GET /api/v1/reminders/:id/expenses": {
-      "issue": "#3443",
-      "postgres": 8
-    },
-    "POST /api/v1/calendar/feed": {
-      "issue": "#0",
-      "postgres": 5
-    },
-    "PUT /api/v1/calendar/feed": {
-      "issue": "#0",
       "postgres": 5
     },
     "POST /api/v1/expenses/import": {
@@ -47,6 +39,10 @@
     "POST /api/v1/insurance/:id/terms": {
       "issue": "#3317",
       "postgres": 28
+    },
+    "POST /api/v1/calendar/feed": {
+      "issue": "#0",
+      "postgres": 5
     },
     "POST /api/v1/reminders/:id/mark-serviced": {
       "issue": "#3318",
@@ -67,6 +63,10 @@
     "PUT /api/v1/odometer/:id": {
       "issue": "#3319",
       "postgres": 9
+    },
+    "PUT /api/v1/calendar/feed": {
+      "issue": "#0",
+      "postgres": 5
     },
     "PUT /api/v1/reminders/:id": {
       "issue": "#3318",
