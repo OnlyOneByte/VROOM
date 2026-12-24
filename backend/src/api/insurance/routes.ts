@@ -66,8 +66,12 @@ const routes = new Hono();
 const ownScale = (c: Context) => repos().preferences.moneyScale(c.get('user').id);
 const pricingScale = (c: Context) => moneyScaleAtCheck(c, c.get('user').id);
 
-function lockPolicyForWrite(policyId: string, cars: readonly string[] = []): Promise<void> {
-  return lockAll(appContext().asyncDb, policyWriteLocks(policyId, cars));
+function lockPolicyForWrite(
+  ownerId: string,
+  policyId: string,
+  cars: readonly string[] = []
+): Promise<void> {
+  return lockAll(appContext().asyncDb, policyWriteLocks(ownerId, policyId, cars));
 }
 
 async function carsOnTerm(c: Context, policyId: string, termId: string): Promise<string[]> {
@@ -235,13 +239,13 @@ routes.post('/', zValidator('json', createPolicyRequest), authorize(ownAccount),
       });
     }
     await syncStructuredInsurance(created);
-    return created;
+    return ownPolicyResponse(created.id, scale);
   });
 
   return c.json(
     {
       success: true,
-      data: await ownPolicyResponse(policy.id, scale),
+      data: policy,
       message: 'Insurance policy created successfully',
     },
     201
@@ -302,7 +306,7 @@ routes.delete('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOw
   await deleteWithPhotos(
     user.id,
     async () => {
-      await lockPolicyForWrite(id);
+      await lockPolicyForWrite(user.id, id);
       termIds = ((await repos().insurancePolicies.findById(id))?.terms ?? []).map((t) => t.id);
       return [
         { entityType: 'insurance_policy', entityIds: [id] },
@@ -350,7 +354,7 @@ routes.post(
     const { term: termData, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
     const splitConfig = newTermSplit(termData, split, scale, timeZone);
     const policy = await insuranceWrite(user.id, scale, async () => {
-      await lockPolicyForWrite(id, termData.vehicleCoverage.vehicleIds);
+      await lockPolicyForWrite(user.id, id, termData.vehicleCoverage.vehicleIds);
       const added = await repos().insurancePolicies.addTerm(id, termData, user.id, timeZone);
       await createTermExpenses({
         termId: added.newTermId,
@@ -365,13 +369,13 @@ routes.post(
         timeZone,
       });
       await syncStructuredInsurance(added);
-      return added;
+      return ownPolicyResponse(added.id, scale);
     });
 
     return c.json(
       {
         success: true,
-        data: await ownPolicyResponse(policy.id, scale),
+        data: policy,
         message: 'Term added successfully',
       },
       201
@@ -395,7 +399,7 @@ routes.put(
     const { term: updates, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
     const coveredCars = await carsOnTerm(c, id, termId);
     const policy = await insuranceWrite(user.id, scale, async (removedPhotos) => {
-      await lockPolicyForWrite(id, [
+      await lockPolicyForWrite(user.id, id, [
         ...coveredCars,
         ...(updates.vehicleCoverage?.vehicleIds ?? []),
       ]);
@@ -420,12 +424,12 @@ routes.put(
         );
       }
       await syncStructuredInsurance(updated);
-      return updated;
+      return ownPolicyResponse(updated.id, scale);
     });
 
     return c.json({
       success: true,
-      data: await ownPolicyResponse(policy.id, scale),
+      data: policy,
       message: 'Term updated successfully',
     });
   }
@@ -444,16 +448,16 @@ routes.delete(
 
     // Premium expenses link to terms by text, not FK, so they must be deleted explicitly.
     const policy = await insuranceWrite(user.id, undefined, async (removedPhotos) => {
-      await lockPolicyForWrite(id);
+      await lockPolicyForWrite(user.id, id);
       const remaining = await repos().insurancePolicies.deleteTerm(id, termId, user.id);
       if (!remaining) throw new NotFoundError('Term');
       await removeTermExpenses(termId, user.id, removedPhotos);
       await syncStructuredInsurance(remaining);
-      return remaining;
+      return ownPolicyResponse(remaining.id, await ownScale(c));
     });
     return c.json({
       success: true,
-      data: await ownPolicyResponse(policy.id, await ownScale(c)),
+      data: policy,
       message: 'Term deleted successfully',
     });
   }

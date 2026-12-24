@@ -399,7 +399,7 @@ export class InsurancePolicyRepository {
     const rows = await unlessRolledBack('policy delete', () =>
       writeUnderLocks<Record<string, unknown>>(
         this.db,
-        policyWriteLocks(id),
+        policyWriteLocks(userId, id),
         policyDeleteStatement(id, userId)
       )
     );

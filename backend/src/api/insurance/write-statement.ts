@@ -19,6 +19,7 @@ import {
   photoRefs,
   photos,
   type UserProvider,
+  userPreferences,
   userProviders,
   users,
   vehicles,
@@ -472,9 +473,21 @@ export function policyTermsLock(policyId: string): LockTarget {
   };
 }
 
-export function policyWriteLocks(policyId: string | undefined, cars: readonly string[] = []) {
+export function preferencesLock(ownerId: string): LockTarget {
+  return {
+    strength: 'key share',
+    rows: sql`select 1 from ${userPreferences} where ${userPreferences.userId} = ${ownerId}`,
+  };
+}
+
+export function policyWriteLocks(
+  ownerId: string,
+  policyId: string | undefined,
+  cars: readonly string[] = []
+): LockTarget[] {
   const carLocks = lockTargets('share', [...new Set(cars)].sort().map(vehicleRow));
-  return policyId ? [...carLocks, policyLock(policyId), policyTermsLock(policyId)] : carLocks;
+  const policyLocks = policyId ? [policyLock(policyId), policyTermsLock(policyId)] : [];
+  return [preferencesLock(ownerId), ...carLocks, ...policyLocks];
 }
 
 export function policyDeleteStatement(policyId: string, userId: string): SQL {

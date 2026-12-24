@@ -14,6 +14,7 @@ import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { serverSettings, users, vehicles } from '../../../db/schema';
 import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
+import * as currencyRescale from '../../settings/currency-rescale';
 import * as fastWrites from '../fast-writes';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
@@ -74,6 +75,36 @@ function pauseFirstCallAfter<T extends object, K extends keyof T & string>(targe
     },
   };
 }
+
+function pauseFirstCallBefore<T extends object, K extends keyof T & string>(target: T, method: K) {
+  const reached = gate();
+  const resume = gate();
+  const original = (target[method] as (...args: unknown[]) => Promise<unknown>).bind(target);
+  let paused = false;
+  const spy = spyOn(target, method as never).mockImplementation((async (...args: unknown[]) => {
+    if (!paused) {
+      paused = true;
+      reached.open();
+      await resume.opened;
+    }
+    return original(...args);
+  }) as never);
+  return {
+    reached: reached.opened,
+    resume: resume.open,
+    restore: () => {
+      resume.open();
+      spy.mockRestore();
+    },
+  };
+}
+
+const PATHS: [string, boolean][] = [
+  ['one statement', false],
+  ['transaction path', true],
+];
+
+const isoSeconds = (at: string | undefined) => Math.floor(Date.parse(at ?? '') / 1000);
 
 describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
   'insurance writes from two backend connections on a real Postgres server',
@@ -367,6 +398,185 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           resume.open();
           paused.mockRestore();
           fallback.mockRestore();
+        }
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    async function storedStamps(policyId: string, termId: string) {
+      const [policy] = (await watcher.unsafe(
+        'select updated_at from insurance_policies where id = $1',
+        [policyId]
+      )) as { updated_at: number | string }[];
+      const [term] = (await watcher.unsafe('select updated_at from insurance_terms where id = $1', [
+        termId,
+      ])) as { updated_at: number | string }[];
+      return { storedPolicy: Number(policy?.updated_at), storedTerm: Number(term?.updated_at) };
+    }
+
+    async function serverSecond(connection: ReservedSQL): Promise<number> {
+      const rows = (await connection.unsafe(
+        'select cast(floor(extract(epoch from clock_timestamp())) as bigint) as at'
+      )) as { at: number | string }[];
+      return Number(rows[0]?.at);
+    }
+
+    async function untilEarlyInSecond(): Promise<void> {
+      while (Date.now() % 1000 > 300) await sleep(10);
+    }
+
+    async function untilBothClocksPass(connection: ReservedSQL, second: number): Promise<void> {
+      const deadline = performance.now() + WAIT_LIMIT_MS;
+      while (performance.now() < deadline) {
+        const local = Math.floor(Date.now() / 1000);
+        if (local > second && (await serverSecond(connection)) > second) return;
+        await sleep(20);
+      }
+      throw new Error('the clocks did not move past the held second');
+    }
+
+    for (const [path, fallsBack] of PATHS) {
+      test(
+        `a term edit held behind an uncommitted policy lock stamps both rows after that commit (${path})`,
+        async () => {
+          const { policyId, termId } = await newPolicy();
+          const fallbacks = fallsBack ? fallBackFirst(1) : null;
+          const holder = await reserve();
+          try {
+            await untilEarlyInSecond();
+            const heldFrom = Math.floor(Date.now() / 1000);
+            await holder.unsafe('begin');
+            await holder.unsafe('select 1 from insurance_policies where id = $1 for update', [
+              policyId,
+            ]);
+            let settled = false;
+            const edit = send('PUT', `/api/v1/insurance/${policyId}/terms/${termId}`, {
+              totalCost: 1500,
+            }).finally(() => {
+              settled = true;
+            });
+            const waited = await untilWaiters(1, () => settled);
+            await untilBothClocksPass(holder, heldFrom);
+            await holder.unsafe('commit');
+            const res = await edit;
+            expect(waited, 'the edit waited for the held policy lock').toBe(true);
+            const body = (await res.json()) as {
+              data: { updatedAt: string; terms: { id: string; updatedAt: string }[] };
+            };
+            expect(res.status, JSON.stringify(body)).toBe(200);
+            const stamps = {
+              returnedPolicy: isoSeconds(body.data.updatedAt),
+              returnedTerm: isoSeconds(body.data.terms.find((t) => t.id === termId)?.updatedAt),
+              ...(await storedStamps(policyId, termId)),
+            };
+            expect(new Set(Object.values(stamps)).size, JSON.stringify(stamps)).toBe(1);
+            expect(stamps.storedTerm).toBeGreaterThan(heldFrom);
+          } finally {
+            await holder.unsafe('rollback').catch(() => undefined);
+            fallbacks?.mockRestore();
+          }
+        },
+        TEST_TIMEOUT_MS
+      );
+    }
+
+    async function setCurrency(code: string): Promise<void> {
+      const res = await send('PUT', '/api/v1/settings', { currencyUnit: code });
+      expect(res.status).toBe(200);
+    }
+
+    async function ownerCurrencyNow(): Promise<string | undefined> {
+      const rows = (await watcher.unsafe(
+        'select currency_unit from user_preferences where user_id = $1',
+        [userId]
+      )) as { currency_unit: string }[];
+      return rows[0]?.currency_unit;
+    }
+
+    async function expectPremiumsInOneCurrency(policyId: string, termId: string, total: number) {
+      expect(await ownerCurrencyNow()).toBe('JPY');
+      const terms = await termRows(policyId);
+      const edited = terms.find((row) => row.id === termId);
+      expect(Number(edited?.total_cost)).toBe(total);
+      const premiums = (await premiumRows(policyId)).filter((row) => row.source_id === termId);
+      expect(premiums.length).toBeGreaterThan(0);
+      expect(premiums.reduce((sum, row) => sum + Number(row.expense_amount), 0)).toBe(total);
+    }
+
+    async function raceCurrencyChange(edit: () => Promise<Response>) {
+      const rescaling = pauseFirstCallBefore(currencyRescale, 'rescaleOwnedMoney');
+      try {
+        const changing = send('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
+        await rescaling.reached;
+        let settled = false;
+        const editing = edit().finally(() => {
+          settled = true;
+        });
+        const blocked = await waitingStatement(() => settled);
+        rescaling.resume();
+        const [changed, edited] = await Promise.all([changing, editing]);
+        return { blocked, changed, edited };
+      } finally {
+        rescaling.restore();
+      }
+    }
+
+    for (const [path, fallsBack] of PATHS) {
+      test(
+        `a priced term edit that races a currency change waits for it and leaves the premiums in one currency (${path})`,
+        async () => {
+          await setCurrency('USD');
+          const { policyId, termId } = await newPolicy();
+          const fallbacks = fallsBack ? fallBackFirst(1) : null;
+          try {
+            const { blocked, changed, edited } = await raceCurrencyChange(() =>
+              send('PUT', `/api/v1/insurance/${policyId}/terms/${termId}`, { totalCost: 1500 })
+            );
+            expect(blocked).toContain('"user_preferences"');
+            expect(changed.status).toBe(200);
+            expect(edited.status).toBe(409);
+            await expectPremiumsInOneCurrency(policyId, termId, 1000);
+          } finally {
+            fallbacks?.mockRestore();
+            await setCurrency('USD');
+          }
+        },
+        TEST_TIMEOUT_MS
+      );
+    }
+
+    test(
+      'a contact edit of a term whose only car was deleted waits for a currency change instead of deadlocking',
+      async () => {
+        await setCurrency('USD');
+        const car = `two-conn-gone-${++serial}`;
+        await appContext()
+          .asyncDb.insert(vehicles)
+          .values({ id: car, userId, make: 'Gone', model: 'Car', year: 2019 });
+        const created = await send('POST', '/api/v1/insurance', {
+          company: `Gone Mutual ${serial}`,
+          terms: [
+            { ...term('2024-01-01', '2025-01-01', 1000), vehicleCoverage: { vehicleIds: [car] } },
+          ],
+        });
+        expect(created.status).toBe(201);
+        const body = (await created.json()) as { data: { id: string; terms: { id: string }[] } };
+        const policyId = body.data.id;
+        const termId = body.data.terms[0]?.id as string;
+        expect((await send('DELETE', `/api/v1/vehicles/${car}`)).status).toBe(200);
+        expect(await termRows(policyId)).toHaveLength(1);
+        try {
+          const { blocked, changed, edited } = await raceCurrencyChange(() =>
+            send('PUT', `/api/v1/insurance/${policyId}/terms/${termId}`, {
+              agentPhone: '555-0101',
+            })
+          );
+          expect(blocked).toContain('"user_preferences"');
+          expect(changed.status).toBe(200);
+          expect([200, 409]).toContain(edited.status);
+          expect(await ownerCurrencyNow()).toBe('JPY');
+        } finally {
+          await setCurrency('USD');
         }
       },
       TEST_TIMEOUT_MS

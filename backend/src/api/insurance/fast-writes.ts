@@ -18,6 +18,7 @@ import {
   ownPolicy,
   photosDeleteStatement,
   policyWriteLocks,
+  preferencesLock,
   type WriteGuard,
   writeStatement,
 } from './write-statement';
@@ -55,7 +56,7 @@ export async function applyPlan(
   const rows = await unlessRolledBack('policy write', () =>
     writeUnderLocks<Record<string, unknown>>(
       appContext().asyncDb,
-      policyWriteLocks(guard.policyId, plan.activeCars),
+      policyWriteLocks(guard.userId, guard.policyId, plan.activeCars),
       statement
     )
   );
@@ -124,8 +125,9 @@ export async function updateClaimInOneStatement(edit: ClaimEdit): Promise<Insura
     edit.checkCar ? usableCar(edit.checkCar, userId) : undefined
   );
   const rows = await unlessRolledBack('claim update', () =>
-    rawAll<Record<string, unknown>>(
+    writeUnderLocks<Record<string, unknown>>(
       appContext().asyncDb,
+      [preferencesLock(userId)],
       sql`update ${insuranceClaims} set ${set} where ${where} returning ${aliasedColumns(insuranceClaims, 'c')}`
     )
   );
