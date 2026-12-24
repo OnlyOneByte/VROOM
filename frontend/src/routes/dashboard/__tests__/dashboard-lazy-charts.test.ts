@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 
@@ -13,16 +13,15 @@ vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
 let barRendered = false;
 let barProps: Record<string, unknown> = {};
-let chartModuleRequested = false;
-vi.mock('#lib/components/charts/index.ts', () => {
-	chartModuleRequested = true;
+function chartsModule() {
 	return {
 		AppBarChart: (_anchor: unknown, props: Record<string, unknown>) => {
 			barRendered = true;
 			barProps = props;
 		}
 	};
-});
+}
+vi.mock('#lib/components/charts/index.ts', () => chartsModule());
 vi.mock('#lib/components/dashboard/SharedWithMeCard.svelte', () => ({ default: () => {} }));
 
 vi.mock('#lib/services/vehicle-api.ts', () => ({
@@ -83,9 +82,22 @@ describe('dashboard chart row', () => {
 	});
 
 	test('the chart chunk is requested on mount, before the dashboard data arrives', async () => {
-		render(Page);
+		vi.resetModules();
+		let chartModuleRequests = 0;
+		vi.doMock('#lib/components/charts/index.ts', () => {
+			chartModuleRequests += 1;
+			return chartsModule();
+		});
+		onTestFinished(() => {
+			vi.doMock('#lib/components/charts/index.ts', chartsModule);
+		});
+		const testingLibrary = await import('@testing-library/svelte');
+		const { default: FreshPage } = await import('../+page.svelte');
+		onTestFinished(() => testingLibrary.cleanup());
 
-		await waitFor(() => expect(chartModuleRequested).toBe(true));
+		testingLibrary.render(FreshPage);
+
+		await testingLibrary.waitFor(() => expect(chartModuleRequests).toBe(1));
 		expect(barRendered).toBe(false);
 	});
 
