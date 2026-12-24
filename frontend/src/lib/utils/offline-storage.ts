@@ -104,12 +104,3 @@ export function scopedLocalRows(): unknown[] {
 	}
 	return rows;
 }
-
-export function localQueueBlobs(): string[] {
-	const blobs: string[] = [];
-	for (let index = 0; index < localStorage.length; index++) {
-		const key = localStorage.key(index);
-		if (key?.startsWith(LOCAL_QUEUE_KEY)) blobs.push(localStorage.getItem(key) ?? '');
-	}
-	return blobs;
-}

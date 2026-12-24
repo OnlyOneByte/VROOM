@@ -1487,8 +1487,8 @@ describe('queue owner scoping', () => {
 		expect(row?.clientId).not.toBe('c1');
 	});
 
-	it('a photo read that fails still lets the edit through, writing its photos under a fresh id', async () => {
-		const { db, store, before, edited } = parkedWithPhoto('user-18');
+	it('a photo read that fails still lets the edit through', async () => {
+		const { db, store, edited } = parkedWithPhoto('user-18');
 		const transaction = db.database.transaction;
 		let first = true;
 		db.database.transaction = (...args: Parameters<typeof transaction>) => {
@@ -1501,10 +1501,9 @@ describe('queue owner scoping', () => {
 
 		expect(await replaceParkedExpense('parked', requeueInput, [edited])).toBe('saved');
 
+		expect(db.photos.get('c1')).toEqual([edited]);
 		const [row] = JSON.parse(store.get(scoped('user-18'))!) as OfflineExpense[];
-		expect(row?.clientId).not.toBe('c1');
-		expect(db.photos.get(row!.clientId!)).toEqual([edited]);
-		expect(db.photos.get('c1')).toEqual([before]);
+		expect(row?.clientId).toBe('c1');
 	});
 
 	it('an edit saved without its photos keeps the stored photos untouched', async () => {
@@ -1517,7 +1516,7 @@ describe('queue owner scoping', () => {
 		expect(row?.clientId).toBe('c1');
 	});
 
-	it('a moved entry saved without its photos carries the stored photos to its new id, keeping the old ones while the outbox cannot be read', async () => {
+	it('a moved entry saved without its photos carries the stored photos to its new id', async () => {
 		const { db, store, before } = parkedWithPhoto('user-20', { vehicleId: 'v2' });
 
 		expect(await replaceParkedExpense('parked', requeueInput, null)).toBe('saved');
@@ -1525,7 +1524,7 @@ describe('queue owner scoping', () => {
 		const [row] = JSON.parse(store.get(scoped('user-20'))!) as OfflineExpense[];
 		expect(row?.clientId).not.toBe('c1');
 		expect(db.photos.get(row!.clientId!)).toEqual([before]);
-		expect(db.photos.has('c1')).toBe(true);
+		expect(db.photos.has('c1')).toBe(false);
 	});
 
 	it('a queue write that fails for a moved entry drops the copied photos and keeps the originals', async () => {
@@ -1564,7 +1563,7 @@ describe('queue owner scoping', () => {
 		expect(JSON.parse(store.get(scoped('user-21'))!)).toEqual([parked]);
 	});
 
-	it('an edit that moves the entry to another vehicle or day gets a fresh client id, its photos copied to it, keeping the old ones while the outbox cannot be read', async () => {
+	it('an edit that moves the entry to another vehicle or day gets a fresh client id, and its photos move with it', async () => {
 		const db = fakePhotoDb();
 		vi.stubGlobal('indexedDB', db);
 		const receipt = new File(['r'], 'receipt.jpg', { type: 'image/jpeg' });
@@ -1588,6 +1587,6 @@ describe('queue owner scoping', () => {
 		expect(row?.clientId).toBeDefined();
 		expect(row?.clientId).not.toBe('c1');
 		expect(db.photos.get(row!.clientId!)).toEqual([receipt]);
-		expect(db.photos.has('c1')).toBe(true);
+		expect(db.photos.has('c1')).toBe(false);
 	});
 });

@@ -24,6 +24,30 @@
       "issue": "#3318",
       "postgres": 5
     },
+    "GET /api/v1/expenses/split/:id": {
+      "issue": "#3438",
+      "postgres": 6
+    },
+    "PUT /api/v1/expenses/split/:id": {
+      "issue": "#3438",
+      "postgres": 15
+    },
+    "DELETE /api/v1/expenses/split/:id": {
+      "issue": "#3438",
+      "postgres": 14
+    },
+    "PUT /api/v1/financing/:financingId/payoff": {
+      "issue": "#3439",
+      "postgres": 12
+    },
+    "PATCH /api/v1/financing/:financingId/payment-amount": {
+      "issue": "#3439",
+      "postgres": 12
+    },
+    "DELETE /api/v1/financing/:financingId": {
+      "issue": "#3439",
+      "postgres": 10
+    },
     "POST /api/v1/expenses/import": {
       "issue": "#3345",
       "postgres": 6
@@ -130,10 +154,6 @@
     "GET /api/v1/auth/accounts",
     "GET /api/v1/auth/providers/connect/google",
     "GET /api/v1/auth/callback/provider/google",
-    "GET /api/v1/expenses/count",
-    "GET /api/v1/expenses/monthly-totals",
-    "GET /api/v1/expenses/import/formats",
-    "GET /api/v1/expenses/split/:id",
     "GET /api/v1/odometer/entry/:id",
     "GET /api/v1/photos/receipt-drafts",
     "GET /api/v1/providers",
@@ -165,7 +185,6 @@
     "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview",
     "POST /api/v1/vehicles/:vehicleId/drivers/backfill",
     "POST /api/v1/vehicles/:vehicleId/drivers/backfill/:batchId/undo",
-    "POST /api/v1/expenses/import/detect",
     "POST /api/v1/photos/:entityType/:entityId",
     "POST /api/v1/providers",
     "POST /api/v1/providers/:id/test",
@@ -192,8 +211,6 @@
     "POST /api/v1/calendar/feed",
     "PUT /api/v1/vehicles/:id",
     "PUT /api/v1/vehicles/:vehicleId/drivers/rules",
-    "PUT /api/v1/financing/:financingId/payoff",
-    "PUT /api/v1/expenses/split/:id",
     "PUT /api/v1/providers/:id",
     "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
     "PUT /api/v1/reminders/notifications/:id/read",
@@ -205,16 +222,13 @@
     "PUT /api/v1/calendar/feed",
     "PATCH /api/v1/auth/me",
     "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId",
-    "PATCH /api/v1/financing/:financingId/payment-amount",
     "PATCH /api/v1/roles/:id",
     "DELETE /api/v1/sync/restore/uploads/:uploadId",
     "DELETE /api/v1/auth/sessions/:id",
     "DELETE /api/v1/auth/accounts/:id",
-    "DELETE /api/v1/expenses/split/:id",
     "DELETE /api/v1/admin/invites/:id",
     "DELETE /api/v1/admin/pending-accounts/:id",
     "DELETE /api/v1/auth/sessions",
-    "DELETE /api/v1/financing/:financingId",
     "DELETE /api/v1/providers/:id",
     "DELETE /api/v1/shares/:id",
     "DELETE /api/v1/roles/:id",
