@@ -123,6 +123,32 @@ describe('accepting an ownership offer', () => {
     ).toEqual([{ kind: 'transfer_accepted', person_id: member.id }]);
   });
 
+  test("credits unattributed expenses to the previous owner, but keeps a former member's without an author", async () => {
+    const mine = await addExpense(ctx.authed);
+    const legacy = await addExpense(ctx.authed);
+    const former = await addExpense(member.request);
+    await ctx.sql.run('UPDATE expenses SET created_by = NULL WHERE id = ?', [legacy]);
+    await ctx.sql.run(
+      'UPDATE expenses SET created_by = NULL, created_by_deleted_at = 1700000500 WHERE id = ?',
+      [former]
+    );
+
+    await accepted();
+
+    expect(
+      await rows(
+        'SELECT id, user_id, created_by, created_by_deleted_at FROM expenses WHERE vehicle_id = ? ORDER BY id',
+        [car]
+      )
+    ).toEqual(
+      [
+        { id: mine, user_id: member.id, created_by: ctx.user.id, created_by_deleted_at: null },
+        { id: legacy, user_id: member.id, created_by: ctx.user.id, created_by_deleted_at: null },
+        { id: former, user_id: member.id, created_by: null, created_by_deleted_at: 1700000500 },
+      ].sort((a, b) => a.id.localeCompare(b.id))
+    );
+  });
+
   test('makes the recipient the owner and ends their membership', async () => {
     const res = await accept(await offer());
     const body = await json<DataEnvelope<{ personName: string | null }>>(res);

@@ -159,6 +159,7 @@ function gatedWrites(m: Move, gate: SQL): SQL[] {
   const split = sql`"expenses"."group_id" is not null and exists (select 1 from expenses o where o.group_id = "expenses"."group_id" and o.vehicle_id <> ${car})`;
   const legsAt = timestamp(m.legsAt);
   const attributed = sql`created_by = coalesce(created_by, ${from})`;
+  const expenseAttributed = sql`created_by = case when created_by_deleted_at is null then coalesce(created_by, ${from}) else created_by end`;
   const sources = expenseSources(m.reminders, t.copyInsuranceCosts);
   const detach = sql`((${split}) or ${sources.premium})`;
   const sharedLeg = sql`group_id in (select g.group_id from expenses g where g.vehicle_id = ${car} and g.group_id is not null)`;
@@ -253,7 +254,7 @@ function gatedWrites(m: Move, gate: SQL): SQL[] {
       source_id = case when ${sources.strayed} then null else source_id end,
       source_type = case when ${sources.strayed} then null else source_type end
       where vehicle_id <> ${car} and (${sharedLeg} or (user_id = ${from} and ${sources.strayed})) and ${gate}`,
-    sql`update expenses set user_id = ${to}, ${attributed}, client_id = null,
+    sql`update expenses set user_id = ${to}, ${expenseAttributed}, client_id = null,
       source_id = ${sources.sourceId}, source_type = ${sources.sourceType},
       group_id = case when ${detach} then null else group_id end,
       group_total = case when ${detach} then null else group_total end,

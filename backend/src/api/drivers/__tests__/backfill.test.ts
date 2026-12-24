@@ -170,6 +170,34 @@ describe('backfilling past entries', () => {
     expect((await ctx.authed('POST', `${base}/backfill/preview`, range)).status).toBe(400);
   });
 
+  test('"who logged it" leaves a former member\'s expense unknown, but a date range still fills it', async () => {
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, created_by_deleted_at) VALUES ('bf-former', ?, ?, 'maintenance', ?, 3800, 1700000500)",
+      [CAR, ctx.user.id, Math.floor(Date.parse('2024-05-10') / 1000)]
+    );
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES ('bf-legacy', ?, ?, 'maintenance', ?, 1200)",
+      [CAR, ctx.user.id, Math.floor(Date.parse('2024-05-11') / 1000)]
+    );
+    const owner = await driverOf(ctx.user.id);
+
+    const preview = await post<Summary>(`${base}/backfill/preview`, { mode: 'logged' });
+    expect(preview.expenses).toBe(2);
+    await post(`${base}/backfill`, { mode: 'logged' }, 201);
+    expect(await payerOf('bf-former')).toBeNull();
+    expect(await payerOf('bf-legacy')).toBe(owner);
+
+    const guest = await post<{ id: string }>(base, { name: 'Riley' }, 201);
+    const range = {
+      mode: 'range',
+      driverId: guest.id,
+      from: '2024-05-01T00:00:00.000Z',
+      to: '2024-05-31T23:59:59.000Z',
+    };
+    await post(`${base}/backfill`, range, 201);
+    expect(await payerOf('bf-former')).toBe(guest.id);
+  });
+
   test('a split leg it fills in moves past the version of its other legs', async () => {
     await seedCar(ctx, 'bf-car-2');
     const later = 4102444800;

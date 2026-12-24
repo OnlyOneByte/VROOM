@@ -26,6 +26,7 @@ interface Candidate {
   id: string;
   createdBy: string | null;
   at: Date;
+  createdByDeletedAt?: Date | null;
 }
 
 const RECENT_BATCHES = 5;
@@ -52,7 +53,12 @@ async function unattributed(
     .from(odometerEntries)
     .where(and(eq(odometerEntries.vehicleId, vehicleId), isNull(odometerEntries.driverId)));
   const expenseRows = await db
-    .select({ id: expenses.id, createdBy: expenses.createdBy, at: expenses.date })
+    .select({
+      id: expenses.id,
+      createdBy: expenses.createdBy,
+      at: expenses.date,
+      createdByDeletedAt: expenses.createdByDeletedAt,
+    })
     .from(expenses)
     .where(
       and(
@@ -96,6 +102,7 @@ export async function planBackfill(
   const owner = ownerRow?.userId;
   const byUser = await memberDrivers(db, vehicleId);
   return candidates.flatMap((c) => {
+    if (c.createdByDeletedAt) return [];
     const driverId = byUser.get(c.createdBy ?? owner ?? '');
     return driverId ? [{ kind: c.kind, id: c.id, driverId }] : [];
   });
