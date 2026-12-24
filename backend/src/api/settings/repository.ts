@@ -1,18 +1,28 @@
-import { and, eq, inArray, type SQL, sql, type Table } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, type SQL, sql, type Table } from 'drizzle-orm';
 import {
+  decodeAliased,
   insertSelectFields,
   jsonAddMissingEntries,
   jsonMergePatch,
   rawAll,
 } from '../../db/dialect';
-import type { AppDb, AppHandle } from '../../db/handle';
-import { ownerCurrency, rowLock } from '../../db/row-locks';
+import { dbCapabilities } from '../../db/dialect/active';
+import { type AppDb, type AppHandle, inAsyncTransaction } from '../../db/handle';
+import { type LockTarget, ownerCurrency, rowLock, writeUnderLocks } from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import { syncState, userPreferences, userProviders, users } from '../../db/schema';
 import { ConflictError, DatabaseError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES } from '../../types';
 import { minorUnitScale } from '../../utils/money';
-import { rescaleOwnedMoney } from './currency-rescale';
+import {
+  MAX_GUARDED_SPLITS,
+  readSeenMoney,
+  rescaleLocks,
+  rescaleOwnedMoney,
+  rescaleStatements,
+  type SeenMoney,
+  splitsUnchanged,
+} from './currency-rescale';
 
 export const DEFAULT_CURRENCY = 'USD';
 
@@ -219,10 +229,81 @@ export class PreferencesRepository {
   }
 }
 
-export function updatePreferencesWithCurrency(
+type CurrencyUpdates = Partial<NewUserPreferences> & { currencyUnit: string };
+
+const CURRENCY_GUARD = sql.identifier('currency_guard');
+const CHANGED_PREFERENCES = sql.identifier('changed_preferences');
+
+export async function changeCurrencyInOnePipeline(
   db: AppDb,
   userId: string,
-  updates: Partial<NewUserPreferences> & { currencyUnit: string }
+  seen: SeenMoney,
+  updates: CurrencyUpdates
+): Promise<UserPreferences | null> {
+  const from = minorUnitScale(seen.currency);
+  const to = minorUnitScale(updates.currencyUnit);
+  const rescales = from !== to;
+  const unchanged = and(
+    sql`exists (select 1 from ${userPreferences} where ${userPreferences.userId} = ${userId} and ${userPreferences.currencyUnit} = ${seen.currency})`,
+    rescales ? splitsUnchanged(userId, seen.splits) : undefined
+  );
+  const guard = sql`exists (select 1 from ${CURRENCY_GUARD})`;
+  const rescale = rescales ? rescaleStatements(db, userId, seen.splits, from, to, guard) : [];
+  const update = db
+    .update(userPreferences)
+    .set({ ...updates, updatedAt: new Date() })
+    .where(and(eq(userPreferences.userId, userId), guard))
+    .returning()
+    .getSQL();
+  const steps = [
+    sql`${CURRENCY_GUARD} as (select 1 where ${unchanged})`,
+    ...rescale.map((statement, i) => sql`${sql.identifier(`rescale_${i}`)} as (${statement})`),
+    sql`${CHANGED_PREFERENCES} as (${update})`,
+  ];
+  const columns = Object.values(getTableColumns(userPreferences)).map(
+    (column, i) => sql`${CHANGED_PREFERENCES}.${sql.identifier(column.name)} as ${sql.raw(`p${i}`)}`
+  );
+  const locks: LockTarget[] = [
+    {
+      strength: 'update',
+      rows: sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`,
+    },
+    ...(rescales ? rescaleLocks(db, userId) : []),
+  ];
+  const [row] = await writeUnderLocks<Record<string, unknown>>(
+    db,
+    locks,
+    sql`with ${sql.join(steps, sql`, `)} select ${sql.join(columns, sql`, `)} from ${CHANGED_PREFERENCES}`
+  );
+  return row ? decodeAliased<UserPreferences>(userPreferences, row, 'p') : null;
+}
+
+async function changeCurrencyFast(
+  db: AppDb,
+  userId: string,
+  updates: CurrencyUpdates
+): Promise<UserPreferences | null> {
+  if (!dbCapabilities().oneStatement || inAsyncTransaction()) return null;
+  const seen = await readSeenMoney(db, userId);
+  if (!seen || seen.splits.length > MAX_GUARDED_SPLITS) return null;
+  return changeCurrencyInOnePipeline(db, userId, seen, updates);
+}
+
+export async function updatePreferencesWithCurrency(
+  db: AppDb,
+  userId: string,
+  updates: CurrencyUpdates
+): Promise<UserPreferences> {
+  return (
+    (await changeCurrencyFast(db, userId, updates)) ??
+    (await changeCurrencyUnderLock(db, userId, updates))
+  );
+}
+
+function changeCurrencyUnderLock(
+  db: AppDb,
+  userId: string,
+  updates: CurrencyUpdates
 ): Promise<UserPreferences> {
   return db.transaction(async (tx) => {
     const [current] = await rawAll<{ currency: string }>(

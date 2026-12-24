@@ -274,7 +274,8 @@ routes.put('/', authorize(ownAccount), async (c) => {
   const body = await readJsonBody(c);
   const updates = updateSettingsSchema.parse(body);
 
-  const existingSettings = await repos().preferences.getOrCreate(user.id);
+  const existingSettings =
+    preferencesAtCheck(c) ?? (await repos().preferences.getOrCreate(user.id));
 
   const {
     unitPreferences: partialUnitPrefs,
