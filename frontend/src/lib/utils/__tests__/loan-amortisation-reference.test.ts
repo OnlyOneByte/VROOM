@@ -16,7 +16,7 @@ import {
 	buildSummary,
 	canSave,
 	computePlannerState,
-	paymentToSubmit,
+	plannedPayment,
 	plannerUnavailableMessage
 } from '#lib/utils/payment-planner.ts';
 
@@ -577,8 +577,8 @@ describe.each([
 		expect(canSave(300.004, minimum, 300, false, 'USD', frequency)).toBe(false);
 		expect(computePlannerState(financing, 300.004, minimum, 300, {}, 'USD').state).toBe('normal');
 		expect(canSave(300.006, minimum, 300, false, 'USD', frequency)).toBe(true);
-		expect(paymentToSubmit(300.006, 'USD', frequency)).toBe(300.01);
-		expect(paymentToSubmit(oneCent(0) + 0.001, 'USD', frequency)).toBe(minimum);
+		expect(plannedPayment(300.006, 'USD', frequency)).toBe(300.01);
+		expect(plannedPayment(oneCent(0) + 0.001, 'USD', frequency)).toBe(minimum);
 	});
 });
 
@@ -591,7 +591,7 @@ describe('a monthly loan keeps its tolerance-based minimum and save checks', () 
 	});
 
 	test('submits the payment as typed', () => {
-		expect(paymentToSubmit(500.006, 'USD', 'monthly')).toBe(500.006);
+		expect(plannedPayment(500.006, 'USD', 'monthly')).toBe(500.006);
 	});
 
 	test('one cent below the minimum is still the minimum and can be saved', () => {

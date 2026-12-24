@@ -9,6 +9,7 @@ import {
 	calculatePayoffDate,
 	paymentPlanningAvailable
 } from '#lib/utils/financing-calculations.ts';
+import { formatCurrency, toMinor } from '#lib/utils/formatters.ts';
 import { canSave, computePlannerState } from '#lib/utils/payment-planner.ts';
 import { makeLoan } from './financing-fixtures';
 
@@ -33,7 +34,9 @@ const CADENCES = [
 		minimum: 222.81,
 		paymentsAtMinimum: 131,
 		monthsSavedBy50: 12,
-		suffix: ' / 2 weeks'
+		suffix: ' / 2 weeks',
+		halfCentTyped: '256.025',
+		halfCentSaved: 256.02
 	},
 	{
 		frequency: 'weekly',
@@ -43,7 +46,9 @@ const CADENCES = [
 		minimum: 111.35,
 		paymentsAtMinimum: 261,
 		monthsSavedBy50: 21,
-		suffix: ' / week'
+		suffix: ' / week',
+		halfCentTyped: '150.045',
+		halfCentSaved: 150.04
 	}
 ] as const;
 
@@ -61,9 +66,23 @@ function cadenceLoan(
 	});
 }
 
-function mountDialog(financing: VehicleFinancing) {
+function ownerCurrencyLoan(
+	frequency: VehicleFinancing['paymentFrequency'],
+	scale: number,
+	paymentAmount: number
+): VehicleFinancing {
+	return {
+		...cadenceLoan(frequency, paymentAmount),
+		originalAmount: 25_000 * scale,
+		computedBalance: 25_000 * scale
+	};
+}
+
+function mountDialog(financing: VehicleFinancing, currency?: string) {
 	const onPaymentAmountSaved = vi.fn((_amount: number) => Promise.resolve());
-	render(PaymentPlannerDialog, { props: { financing, open: true, onPaymentAmountSaved } });
+	render(PaymentPlannerDialog, {
+		props: { financing, open: true, onPaymentAmountSaved, currency }
+	});
 	return onPaymentAmountSaved;
 }
 
@@ -231,7 +250,8 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 			'a first due date before the start date',
 			{ startDate: '2025-07-01T12:00:00', firstPaymentDate: '2025-06-01' }
 		],
-		['nothing left to pay', { computedBalance: 0 }]
+		['nothing left to pay', { computedBalance: 0 }],
+		['an invalid first due date', { firstPaymentDate: 'not a date' }]
 	])('the dialog shows no projection anywhere for %s', async (_case, overrides) => {
 		const saved = Math.round(cadence.minimum * 100 + 1000) / 100;
 		const onSaved = mountDialog({ ...cadenceLoan(cadence.frequency, saved), ...overrides });
@@ -255,9 +275,12 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 		await waitFor(assertNoProjection);
 		expect(screen.queryByText('This is the minimum payment. No extra savings.')).toBeNull();
 		expect(saveButton().disabled).toBe(false);
+		await fireEvent.input(input, { target: { value: '1' } });
+		await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
 		const typed = (saved + 50).toFixed(2);
 		await fireEvent.input(input, { target: { value: typed } });
 		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+		expect(input.getAttribute('aria-invalid')).toBeNull();
 		assertNoProjection();
 		await fireEvent.click(saveButton());
 		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(Number(typed)));
@@ -276,6 +299,64 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 		expect(screen.queryByText(UNAVAILABLE)).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Payment planner' }));
 		expect(onChangePayment).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe.each(CADENCES)('a $frequency loan saves the payment its planner shows', cadence => {
+	test.each([
+		{
+			currency: 'USD',
+			scale: 1,
+			saved: 300,
+			typed: cadence.halfCentTyped,
+			amount: cadence.halfCentSaved
+		},
+		{ currency: 'JPY', scale: 100, saved: 30_000, typed: '35000.5', amount: 35_001 }
+	])('in $currency', async ({ currency, scale, saved, typed, amount }) => {
+		const onSaved = mountDialog(ownerCurrencyLoan(cadence.frequency, scale, saved), currency);
+		const input = (await screen.findByLabelText(
+			new RegExp(`^${cadence.label} payment`)
+		)) as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: typed } });
+		const shown = (await screen.findByText(/^Paying /)).textContent ?? '';
+		expect(shown).toContain(`Paying ${formatCurrency(amount, currency)}${cadence.suffix} saves `);
+		await fireEvent.click(saveButton());
+		await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+		const [sent] = onSaved.mock.calls[0] ?? [];
+		expect(sent).toBe(amount);
+		expect(shown).toContain(
+			`Paying ${formatCurrency(sent ?? 0, currency)}${cadence.suffix} saves `
+		);
+	});
+
+	test('in a three-decimal owner currency it compares and saves whole fils', async () => {
+		const currency = 'KWD';
+		const minimum = calculateMinimumPayment(ownerCurrencyLoan(cadence.frequency, 1, 300), currency);
+		expect(minimum).not.toBeNull();
+		const fils = toMinor(minimum ?? 0, currency);
+		expect(fils % 10).not.toBe(0);
+		const onSaved = mountDialog(
+			ownerCurrencyLoan(cadence.frequency, 1, (fils + 1) / 1000),
+			currency
+		);
+		const input = (await screen.findByLabelText(
+			new RegExp(`^${cadence.label} payment`)
+		)) as HTMLInputElement;
+		expect(saveButton().disabled).toBe(true);
+
+		await fireEvent.input(input, { target: { value: ((fils - 1) / 1000).toFixed(3) } });
+		await waitFor(() =>
+			expect(screen.getByRole('alert').textContent?.trim()).toBe(
+				`Minimum payment is ${formatCurrency(minimum ?? 0, currency)}`
+			)
+		);
+		expect(saveButton().disabled).toBe(true);
+
+		await fireEvent.input(input, { target: { value: (fils / 1000).toFixed(3) } });
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+		expect(saveButton().disabled).toBe(false);
+		await fireEvent.click(saveButton());
+		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(minimum));
 	});
 });
 

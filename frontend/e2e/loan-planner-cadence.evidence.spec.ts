@@ -19,6 +19,7 @@ const CADENCES = [
 		minimum: '$222.81',
 		typed: '300',
 		perPeriod: '$240.00 / 2 weeks',
+		suffix: ' / 2 weeks',
 		summary: /^Paying \$300\.00 \/ 2 weeks saves .* than your current \$240\.00 \/ 2 weeks\.$/
 	},
 	{
@@ -28,6 +29,7 @@ const CADENCES = [
 		minimum: '$111.35',
 		typed: '150',
 		perPeriod: '$120.00 / week',
+		suffix: ' / week',
 		summary: /^Paying \$150\.00 \/ week saves .* than your current \$120\.00 \/ week\.$/
 	}
 ] as const;
@@ -226,9 +228,9 @@ for (const theme of ['light', 'dark'] as const) {
 					await expect(dialog).toBeHidden();
 					expect(saves.bodies.at(-1)).toEqual({ paymentAmount: Number(minimum) });
 					await expect(next.getByTestId('payment-amount')).toHaveText(
-						new RegExp(`^\\$${minimum} `)
+						`$${minimum}${cadence.suffix}`
 					);
-					await expect(next.getByText(`Min: ${cadence.minimum}`)).toBeVisible();
+					await expect(next.getByText(/^Min:/)).toHaveCount(0);
 					await next.scrollIntoViewIfNeeded();
 					await capture(page, testInfo, `${cadence.frequency}-exact-minimum-saved-${label}`);
 				});
@@ -290,7 +292,20 @@ for (const theme of ['light', 'dark'] as const) {
 				await next.getByRole('button', { name: 'Payment planner' }).click();
 				const dialog = page.getByRole('dialog', { name: 'Payment planner' });
 				await expect(dialog.getByText(NO_PROJECTION)).toBeVisible();
-				await dialog.getByLabel(/^Weekly payment/).fill('150');
+				const amount = dialog.getByLabel(/^Weekly payment/);
+				await amount.fill('50');
+				await expect(dialog.getByRole('alert')).toBeVisible();
+				await amount.fill('111.35');
+				await expect(dialog.getByRole('alert')).toHaveCount(0);
+				await expect(dialog.getByText(NO_PROJECTION)).toBeVisible();
+				await expect(
+					dialog.getByText('This is the minimum payment. No extra savings.')
+				).toHaveCount(0);
+				await capture(page, testInfo, `weekly-planner-exact-minimum-no-projection-${label}`);
+				await amount.fill('50');
+				await expect(dialog.getByRole('alert')).toBeVisible();
+				await amount.fill('150');
+				await expect(dialog.getByRole('alert')).toHaveCount(0);
 				await expect(dialog.getByText(NO_PROJECTION)).toBeVisible();
 				for (const card of ['Payoff date', 'Time saved', 'Interest saved']) {
 					await expect(dialog.getByText(card)).toHaveCount(0);

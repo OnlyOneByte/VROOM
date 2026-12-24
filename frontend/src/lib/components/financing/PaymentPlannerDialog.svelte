@@ -28,7 +28,7 @@
 		buildSummary,
 		formatTimeSaved,
 		paymentPeriodSuffix,
-		paymentToSubmit,
+		plannedPayment,
 		plannerUnavailableMessage,
 		type PlannerState
 	} from '#lib/utils/payment-planner.ts';
@@ -68,7 +68,7 @@
 		isSaving = true;
 		saveError = '';
 		try {
-			const amount = paymentToSubmit(inputAmount, currency, financing.paymentFrequency);
+			const amount = inputAmount;
 			await onPaymentAmountSaved(amount);
 			savedAmount = amount;
 			open = false;
@@ -89,7 +89,9 @@
 
 	onMount(() => trackPendingSave(() => isSaving));
 
-	let inputAmount = $derived(parseFloat(inputValue) || 0);
+	let inputAmount = $derived(
+		plannedPayment(parseFloat(inputValue) || 0, currency, financing.paymentFrequency)
+	);
 	let minimumPayment = $derived(calculateMinimumPayment(financing, currency));
 
 	let debouncedInput = $state(0);

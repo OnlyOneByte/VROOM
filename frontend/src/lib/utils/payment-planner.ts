@@ -91,7 +91,7 @@ function noExtraOverMinimum(
 		: amount <= minimumPayment + tolerance(currency);
 }
 
-export function paymentToSubmit(
+export function plannedPayment(
 	amount: number,
 	currency: string | undefined,
 	frequency: PaymentFrequency

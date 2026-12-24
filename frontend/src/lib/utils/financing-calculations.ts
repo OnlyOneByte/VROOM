@@ -13,6 +13,7 @@ import {
 	calendarDay,
 	dueDateOfLastRemainingPayment,
 	firstUpcomingDueIndex,
+	hasInvalidFirstDueDate,
 	lastDueIndex,
 	type NextPaymentBasis,
 	scheduledDueDate
@@ -182,7 +183,7 @@ function periodicProjection(
 	currency: string | undefined
 ): PeriodicProjection | null {
 	const start = new Date(financing.startDate);
-	if (isNaN(start.getTime())) return null;
+	if (isNaN(start.getTime()) || hasInvalidFirstDueDate(financing)) return null;
 	if (calendarDay(scheduledDueDate(financing, start, 1)) < calendarDay(start)) return null;
 	const firstIndex = firstUpcomingDueIndex(financing, start, nextPayment);
 	const total = termPaymentCount(financing);

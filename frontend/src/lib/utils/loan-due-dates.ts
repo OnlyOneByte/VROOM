@@ -54,6 +54,10 @@ function firstPeriodicDueDay(financing: VehicleFinancing): CivilDay | null {
 	return Number.isNaN(first.year) ? null : first;
 }
 
+export function hasInvalidFirstDueDate(financing: VehicleFinancing): boolean {
+	return Boolean(financing.firstPaymentDate) && firstPeriodicDueDay(financing) === null;
+}
+
 export function scheduledDueDate(financing: VehicleFinancing, start: Date, index: number): Date {
 	switch (financing.paymentFrequency) {
 		case 'bi-weekly':
