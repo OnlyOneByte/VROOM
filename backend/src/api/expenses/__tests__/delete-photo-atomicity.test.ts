@@ -1,15 +1,24 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { AppContext } from '../../../app-context';
 import { repos } from '../../../app-context';
+import { CONFIG } from '../../../config';
 import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
+  requestAs,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { createInvitee } from '../../../test-helpers/invitee';
+import { traceRequest } from '../../../test-helpers/query-trace';
+import { sendSweepCall } from '../../../test-helpers/route-bodies';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import type { StorageProvider } from '../../providers/domains/storage/storage-provider';
+import { photoCleanupsSettled } from '../delete-expense';
 
 let ctx: TestApp;
 
@@ -114,5 +123,168 @@ describe('expense deletes that also drop photos are atomic', () => {
     expect(threw, 'the blocked sibling delete should surface as a throw').toBe(true);
     expect(await expenseCount(), 'both siblings survived the failed delete').toBe(2);
     expect(await photoCount(), 'the attached photo row rolled back with them').toBe(1);
+  });
+});
+
+describe('DELETE /expenses/:id with stored photos', () => {
+  const config = CONFIG as {
+    allowFakeStorageProvider: boolean;
+    privateProviderEndpoints: { block: boolean; allow: string };
+    adminEmails: string[];
+  };
+  let saved: { fake: boolean; block: boolean; allow: string; adminEmails: string[] };
+  let providerId: string;
+  let storage: StorageProvider;
+
+  beforeEach(async () => {
+    const endpoints = config.privateProviderEndpoints;
+    saved = {
+      fake: config.allowFakeStorageProvider,
+      block: endpoints.block,
+      allow: endpoints.allow,
+      adminEmails: config.adminEmails,
+    };
+    config.allowFakeStorageProvider = true;
+    Object.assign(endpoints, { block: false, allow: '' });
+    config.adminEmails = [];
+    providerId = `prov-${crypto.randomUUID()}`;
+    await ctx.sql.run(
+      `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+       VALUES (?, ?, 'storage', 'fake', 'Fake storage', 'unused', 'active')`,
+      [providerId, ctx.user.id]
+    );
+    storage = await getStorageProviderRegistry().getProvider(providerId, ctx.user.id);
+  });
+  afterEach(() => {
+    config.allowFakeStorageProvider = saved.fake;
+    Object.assign(config.privateProviderEndpoints, { block: saved.block, allow: saved.allow });
+    config.adminEmails = saved.adminEmails;
+  });
+
+  const storedFiles = async () => (await storage.list('')).map((file) => file.key).sort();
+
+  async function expenseWithStoredPhotos(prefix = ''): Promise<{
+    id: string;
+    vehicleId: string;
+    updatedAt: string;
+  }> {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const res = await ctx.authed('POST', '/api/v1/expenses', {
+      vehicleId,
+      category: 'maintenance',
+      expenseAmount: 50,
+      date: '2024-06-01T00:00:00.000Z',
+    });
+    const body = await json<DataEnvelope<{ id: string; updatedAt: string }>>(res);
+    expect(res.status).toBe(201);
+    for (const photoId of [`${prefix}receipt-a`, `${prefix}receipt-b`]) {
+      await attachPhoto(body.data.id, photoId);
+      const stored = await storage.upload({
+        fileName: `${photoId}.jpg`,
+        buffer: Buffer.from(photoId),
+        mimeType: 'image/jpeg',
+        entityType: 'expense',
+        entityId: body.data.id,
+        pathHint: 'photos',
+        rawPath: 'photos',
+      });
+      await ctx.sql.run(
+        `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+         VALUES (?, ?, ?, ?, 'active')`,
+        [`${photoId}-ref`, photoId, providerId, stored.externalId]
+      );
+    }
+    expect(await storedFiles()).toEqual([
+      `photos/${prefix}receipt-a.jpg`,
+      `photos/${prefix}receipt-b.jpg`,
+    ]);
+    return { ...body.data, vehicleId };
+  }
+
+  const refCount = async () =>
+    Number(
+      ((await ctx.sql.get('SELECT COUNT(*) AS n FROM photo_refs')) as { n: number | string }).n
+    );
+
+  test('removes the photo rows, then the stored files through the owner’s provider', async () => {
+    const { id } = await expenseWithStoredPhotos();
+
+    const res = await ctx.authed('DELETE', `/api/v1/expenses/${id}`);
+    expect(res.status, await res.text()).toBe(200);
+    await photoCleanupsSettled();
+
+    expect(await expenseCount()).toBe(0);
+    expect(await photoCount()).toBe(0);
+    expect(await refCount()).toBe(0);
+    expect(await storedFiles()).toEqual([]);
+  });
+
+  test('a stale expectedUpdatedAt keeps the expense, its photos and their stored files', async () => {
+    const { id, updatedAt } = await expenseWithStoredPhotos();
+    const edit = await ctx.authed('PUT', `/api/v1/expenses/${id}`, { description: 'Edited' });
+    expect(edit.status).toBe(200);
+
+    const res = await ctx.authed(
+      'DELETE',
+      `/api/v1/expenses/${id}?expectedUpdatedAt=${encodeURIComponent(updatedAt)}`
+    );
+    await photoCleanupsSettled();
+
+    expect(res.status).toBe(409);
+    expect(await expenseCount()).toBe(1);
+    expect(await photoCount()).toBe(2);
+    expect(await refCount()).toBe(2);
+    expect(await storedFiles()).toHaveLength(2);
+  });
+
+  test('a hand-over committed after the permission check refuses the delete with 409', async () => {
+    const { id, vehicleId } = await expenseWithStoredPhotos();
+    const newOwner = await createInvitee(ctx, 'new-owner');
+    const expenseRepo = repos().expenses;
+    const handOverFirst = spyOn(expenseRepo, 'delete');
+    const deleteExpense = expenseRepo.delete.bind(expenseRepo);
+    handOverFirst.mockImplementationOnce(async (...args) => {
+      await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [newOwner.id, vehicleId]);
+      await ctx.sql.run('UPDATE expenses SET user_id = ? WHERE vehicle_id = ?', [
+        newOwner.id,
+        vehicleId,
+      ]);
+      return deleteExpense(...args);
+    });
+
+    const res = await ctx.authed('DELETE', `/api/v1/expenses/${id}`);
+    handOverFirst.mockRestore();
+    await photoCleanupsSettled();
+
+    expect(res.status).toBe(409);
+    expect(await expenseCount()).toBe(1);
+    expect(await photoCount()).toBe(2);
+    expect(await refCount()).toBe(2);
+    expect(await storedFiles()).toHaveLength(2);
+  });
+
+  test('the response waits for two round trips and the file cleanup runs after it', async () => {
+    const { cookie } = await requestAs(ctx, ctx.user.id);
+    const remove = (id: string) =>
+      sendSweepCall(ctx.app, cookie, 'DELETE', `/api/v1/expenses/${id}`, {});
+    const warmUp = await expenseWithStoredPhotos('warm-');
+    expect((await remove(warmUp.id)).status).toBe(200);
+    await photoCleanupsSettled();
+    const { id } = await expenseWithStoredPhotos();
+
+    const trace = await traceRequest(() => remove(id), false);
+    await photoCleanupsSettled();
+
+    expect(trace.status).toBe(200);
+    expect(await photoCount()).toBe(0);
+    expect(await storedFiles()).toEqual([]);
+    if (!ON_POSTGRES) return;
+    const accountCount = (q: string) => q.startsWith('select count(*) from "users"');
+    expect(trace.sql.filter(accountCount)).toEqual([]);
+    expect(trace.detachedSql.filter(accountCount)).toHaveLength(1);
+    expect(trace.roundTrips).toBeLessThanOrEqual(2);
+    const [session, write] = trace.sql;
+    expect(session).toContain('as s0');
+    expect(write).toStartWith('with gone as (delete from "expenses"');
   });
 });

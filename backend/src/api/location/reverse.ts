@@ -1,5 +1,5 @@
 import { and, asc, eq, ne } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
+import type { AppHandle } from '../../db/handle';
 import { userPreferences, userProviders } from '../../db/schema';
 import type { LocationPrecision } from '../../db/types';
 import { AppError } from '../../errors';
@@ -36,7 +36,7 @@ function ranked(candidates: GeoCandidate[], prefer: 'fuel' | undefined): GeoCand
     .slice(0, CANDIDATE_LIMIT);
 }
 
-async function loadGeocoder(db: AsyncHandle, userId: string) {
+async function loadGeocoder(db: AppHandle, userId: string) {
   const rows = await db
     .select({
       enabled: userPreferences.locationEnabled,
@@ -66,7 +66,7 @@ async function loadGeocoder(db: AsyncHandle, userId: string) {
 }
 
 export async function reverseGeocode(
-  db: AsyncHandle,
+  db: AppHandle,
   userId: string,
   request: ReverseRequest
 ): Promise<ReverseResult> {

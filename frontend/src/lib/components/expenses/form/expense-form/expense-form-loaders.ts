@@ -20,6 +20,7 @@ import {
 	userFacingErrorMessage
 } from '#lib/utils/error-handling.ts';
 import { padAmountInput, toDateInputValue } from '#lib/utils/formatters.ts';
+import { m } from '#lib/paraglide/messages.js';
 import { HISTORY_LIMIT } from '../expense-form-validation';
 import { parsePreselectedTags } from './expense-navigation';
 import { pointFrom } from './expense-form-data';
@@ -89,7 +90,7 @@ export async function loadQueuedExpense(state: ExpenseFormState, id: string): Pr
 	if (!queued) {
 		appStore.addNotification({
 			type: 'error',
-			message: 'That entry is no longer waiting to sync.'
+			message: m.expf_entry_not_waiting()
 		});
 		gotoDynamic(state.ctx.returnTo);
 		return;
@@ -134,22 +135,28 @@ export function applyPreselections(state: ExpenseFormState, values: PreselectedV
 	if (!values.category) state.applyRememberedCategory();
 }
 
-function leaveGoneRecord(state: ExpenseFormState, label: string): void {
-	appStore.addNotification({ type: 'error', message: `That ${label} no longer exists.` });
+type RecordLabel = 'expense' | 'split expense';
+
+function leaveGoneRecord(state: ExpenseFormState, label: RecordLabel): void {
+	const message = label === 'expense' ? m.expf_gone_expense() : m.expf_gone_split();
+	appStore.addNotification({ type: 'error', message });
 	gotoDynamic(state.ctx.returnTo);
 }
 
-export const OFFLINE_EXPENSE_MESSAGE =
-	"This expense isn't saved on this device. Connect to the internet, then try again.";
+export const offlineExpenseMessage = (): string => m.expf_offline_expense();
 
-function reportExpenseLoadFailure(state: ExpenseFormState, error: unknown, label: string): void {
+function reportExpenseLoadFailure(
+	state: ExpenseFormState,
+	error: unknown,
+	label: RecordLabel
+): void {
 	if (error instanceof ApiError && error.statusCode === 404) {
 		leaveGoneRecord(state, label);
 		return;
 	}
 	state.expenseNeedsConnection = !onlineStatus.current;
 	state.expenseError = state.expenseNeedsConnection
-		? OFFLINE_EXPENSE_MESSAGE
+		? offlineExpenseMessage()
 		: userFacingErrorMessage(error);
 	logLoadFailure(error, `Couldn't load this ${label}`);
 }
@@ -392,7 +399,7 @@ export async function loadVehicleContext(state: ExpenseFormState): Promise<void>
 		state.vehicleError = null;
 		appStore.addNotification({
 			type: 'error',
-			message: 'That vehicle no longer exists. Pick another one.'
+			message: m.expf_vehicle_gone()
 		});
 		return;
 	}

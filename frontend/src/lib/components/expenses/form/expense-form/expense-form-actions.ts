@@ -16,6 +16,7 @@ import { scheduleDelete } from '#lib/utils/pending-deletes.svelte.ts';
 import { scheduleEdit } from '#lib/utils/pending-edits.svelte.ts';
 import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import type { ExpenseCategory } from '#lib/types/index.ts';
+import { m } from '#lib/paraglide/messages.js';
 import { offlineEditChanges, toOfflineExpense } from '../offline-expense';
 import { buildExpenseData } from './expense-payload';
 import { rememberQuickAdd } from './quick-add-memory';
@@ -23,10 +24,10 @@ import { announceAdded, savedToast, withoutDuplicateOffer } from './saved-toast'
 import {
 	canQueueFailedSave,
 	offlineQueuedMessage,
-	QUEUED_PHOTOS_FULL_MESSAGE,
+	queuedPhotosFullMessage,
 	submitFailureMessage,
-	UNQUEUED_AFTER_SESSION_END_MESSAGE,
-	UNQUEUED_SAVE_MESSAGE
+	unqueuedAfterSessionEndMessage,
+	unqueuedSaveMessage
 } from './expense-submit-outcome';
 import type { ExpenseFormState } from './expense-form-state.svelte';
 
@@ -36,11 +37,9 @@ const recordSavedExpense = () =>
 		() => undefined
 	);
 
-export const OFFLINE_EDIT_QUEUED = "Changes saved offline. They'll sync when you're back online.";
-export const OFFLINE_EDIT_NOT_SAVED =
-	"Your changes couldn't be saved on this device. Try again, or wait until you're online.";
-export const OFFLINE_EDIT_NEEDS_CONNECTION =
-	'Changing who paid or removing a financing link needs a connection. Try again when you’re online.';
+export const offlineEditQueued = (): string => m.expf_offline_edit_queued();
+export const offlineEditNotSaved = (): string => m.expf_offline_edit_not_saved();
+export const offlineEditNeedsConnection = (): string => m.expf_offline_edit_needs_connection();
 
 const saveClientIds = new WeakMap<ExpenseFormState, string>();
 
@@ -54,7 +53,7 @@ function saveClientId(state: ExpenseFormState): string {
 }
 
 function reportUnqueuedSave(state: ExpenseFormState, sessionEnded = false): void {
-	state.submitError = sessionEnded ? UNQUEUED_AFTER_SESSION_END_MESSAGE : UNQUEUED_SAVE_MESSAGE;
+	state.submitError = sessionEnded ? unqueuedAfterSessionEndMessage() : unqueuedSaveMessage();
 	appStore.addNotification({
 		type: 'error',
 		message: state.submitError,
@@ -72,8 +71,8 @@ async function photosToQueue(state: ExpenseFormState, shrink: boolean): Promise<
 					.catch(() => files)
 			: files;
 	if (await hasRoomForQueuedPhotos(queued)) return queued;
-	state.submitError = QUEUED_PHOTOS_FULL_MESSAGE;
-	appStore.addNotification({ type: 'error', message: QUEUED_PHOTOS_FULL_MESSAGE, duration: 15000 });
+	state.submitError = queuedPhotosFullMessage();
+	appStore.addNotification({ type: 'error', message: state.submitError, duration: 15000 });
 	return null;
 }
 
@@ -96,7 +95,10 @@ async function uploadPendingPhotos(state: ExpenseFormState, entityId: string): P
 	if (failCount > 0) {
 		appStore.addNotification({
 			type: 'warning',
-			message: `${failCount} photo${failCount > 1 ? 's' : ''} failed to upload. You can re-upload in edit mode.`
+			message:
+				failCount === 1
+					? m.expf_photos_upload_failed_one({ count: failCount })
+					: m.expf_photos_upload_failed({ count: failCount })
 		});
 	}
 	state.pendingFiles = [];
@@ -143,7 +145,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 
 			appStore.addNotification({
 				type: 'success',
-				message: 'Split expense updated successfully'
+				message: m.expf_split_updated()
 			});
 			gotoDynamic(returnTo);
 		} else if (state.isEditMode) {
@@ -157,15 +159,15 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 			const before = state.originalExpense;
 			if (before && !onlineStatus.current) {
 				if (payerChanged || state.clearsFinancingLink) {
-					state.submitError = OFFLINE_EDIT_NEEDS_CONNECTION;
+					state.submitError = offlineEditNeedsConnection();
 					return;
 				}
 				const changes = offlineEditChanges(before, expenseData);
 				if (!(await queueExpenseEdit(syncedExpenseRef(before), changes))) {
-					state.submitError = OFFLINE_EDIT_NOT_SAVED;
+					state.submitError = offlineEditNotSaved();
 					return;
 				}
-				appStore.addNotification({ type: 'info', message: OFFLINE_EDIT_QUEUED });
+				appStore.addNotification({ type: 'info', message: offlineEditQueued() });
 			} else if (before) {
 				const paidBy = payerChanged ? { paidByDriverId: state.paidByDriverId } : {};
 				scheduleEdit(
@@ -177,7 +179,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				);
 			} else {
 				await expenseApi.updateExpense(expenseId!, payload);
-				appStore.addNotification({ type: 'success', message: 'Expense updated successfully' });
+				appStore.addNotification({ type: 'success', message: m.expf_expense_updated() });
 			}
 			gotoDynamic(returnTo);
 		} else if (isSplitCreate) {
@@ -203,7 +205,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 			void recordSavedExpense();
 			appStore.addNotification({
 				type: 'success',
-				message: 'Split expense created successfully'
+				message: m.expf_split_created()
 			});
 			gotoDynamic(returnTo);
 		} else if (
@@ -257,7 +259,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 			rememberEntry();
 			appStore.addNotification({
 				type: 'info',
-				message: 'Expense saved offline. Will sync when online.'
+				message: m.expf_saved_offline()
 			});
 
 			gotoDynamic(returnTo);

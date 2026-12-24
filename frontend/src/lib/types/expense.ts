@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 import type { ExpenseCategory } from '#lib/constants/expense-categories.ts';
 import type { LocationPrecision } from './settings.js';
 
@@ -6,10 +7,18 @@ export type { ExpenseCategory };
 export const CHARGER_TYPES = ['home', 'workplace', 'public_l2', 'dc_fast'] as const;
 export type ChargerType = (typeof CHARGER_TYPES)[number];
 export const CHARGER_TYPE_LABELS: Record<ChargerType, string> = {
-	home: 'Home',
-	workplace: 'Workplace',
-	public_l2: 'Public Level 2',
-	dc_fast: 'DC fast'
+	get home() {
+		return m.expf_charger_home();
+	},
+	get workplace() {
+		return m.expf_charger_workplace();
+	},
+	get public_l2() {
+		return m.expf_charger_public_l2();
+	},
+	get dc_fast() {
+		return m.expf_charger_dc_fast();
+	}
 };
 
 export const COMMON_EXPENSE_TAGS = [
@@ -99,6 +108,10 @@ export interface CostBucketTotals {
 export interface ExpenseCostBuckets extends CostBucketTotals {
 	previous: CostBucketTotals | null;
 	byVehicle: Array<CostBucketTotals & { vehicleId: string; previous: CostBucketTotals | null }>;
+}
+
+export interface ExpenseCountResponse {
+	expenseCount: number;
 }
 
 export interface BackendExpenseResponse {

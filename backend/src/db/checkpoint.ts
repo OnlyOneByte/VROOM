@@ -1,15 +1,16 @@
 #!/usr/bin/env bun
 
 import { logger } from '../utils/logger';
-import { checkpointWAL, forceCheckpointWAL } from './connection.js';
-import { ACTIVE_DIALECT } from './dialect/active.js';
+import { checkpointWAL, forceCheckpointWAL, walCheckpoints } from './connection.js';
+import { ACTIVE_DATABASE } from './dialect/active';
 
-export const NOT_ON_POSTGRES =
-  'WAL checkpoints apply to SQLite only; this server uses Postgres, so there is nothing to do.';
+export function noWalCheckpoints(label: string): string {
+  return `${label} has no WAL checkpoints, so there is nothing to do.`;
+}
 
 async function manualCheckpoint() {
-  if (ACTIVE_DIALECT !== 'sqlite') {
-    logger.checkpoint(NOT_ON_POSTGRES);
+  if (!walCheckpoints()) {
+    logger.checkpoint(noWalCheckpoints(ACTIVE_DATABASE.label));
     return;
   }
   try {

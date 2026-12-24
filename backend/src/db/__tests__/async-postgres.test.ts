@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { count, eq, sql } from 'drizzle-orm';
-import { drizzle as pgliteDrizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
 import { DEMO_USER_ID } from '../../api/auth/demo-account';
 import { createLucia } from '../../api/auth/lucia';
 import { storedSessionId } from '../../api/auth/session-id';
@@ -18,31 +15,27 @@ import {
   pgliteConnection,
 } from '../async-postgres';
 import {
-  inAsyncTransaction,
   RawTransactionControlError,
   TransactionEndedError,
   TransactionRolledBackError,
 } from '../async-sqlite';
-import { UnsupportedTransactionOptionError } from '../handle';
+import { inAsyncTransaction, UnsupportedTransactionOptionError } from '../handle';
 import { roles, sessions, users } from '../pg/schema';
 import { traceStatements } from '../statement-count';
+import { pgliteScope } from './start-pglite';
 
-const MIGRATIONS = join(import.meta.dir, '../../../drizzle-pg');
-
+const pglites = pgliteScope();
 let client: PGlite;
 let session: ReturnType<typeof openAsyncPostgres>;
 let db: AsyncPgDatabase;
 
 beforeEach(async () => {
-  client = new PGlite();
-  await migrate(pgliteDrizzle(client), { migrationsFolder: MIGRATIONS });
+  client = await pglites.migrated();
   session = openAsyncPostgres(pgliteConnection(client));
   db = session.db;
 });
 
-afterEach(async () => {
-  await client.close();
-});
+afterEach(() => pglites.closeAll());
 
 const user = (id: string) => ({ id, email: `${id}@x.test`, displayName: id });
 const ids = async () =>
@@ -229,6 +222,16 @@ describe('the async Postgres session', () => {
     const { result, live } = await traceStatements(() =>
       session
         .transaction(async () => 'ran', { isolationLevel: 'serializable' } as never)
+        .catch((e: unknown) => e)
+    );
+    expect(result).toBeInstanceOf(UnsupportedTransactionOptionError);
+    expect(live.sent).toEqual([]);
+  });
+
+  test('a transaction mode other than read or write is refused before anything is sent', async () => {
+    const { result, live } = await traceStatements(() =>
+      session
+        .transaction(async () => 'ran', { mode: 'serializable' } as never)
         .catch((e: unknown) => e)
     );
     expect(result).toBeInstanceOf(UnsupportedTransactionOptionError);

@@ -1,5 +1,5 @@
 import { and, desc, eq } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import type { InsuranceClaim } from '../../db/schema';
 import { insuranceClaims, insurancePolicies } from '../../db/schema';
 import { DatabaseError, NotFoundError } from '../../errors';
@@ -43,7 +43,7 @@ function claimValues(policyId: string, data: CreateClaimInput) {
 }
 
 export class InsuranceClaimRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async findByPolicyId(policyId: string): Promise<InsuranceClaim[]> {
     try {

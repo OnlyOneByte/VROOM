@@ -95,7 +95,8 @@ const { isDeleteHidden, resetPendingDeletes } =
 	await import('#lib/utils/pending-deletes.svelte.ts');
 const { resetPendingEdits, scheduleEdit } = await import('#lib/utils/pending-edits.svelte.ts');
 const queued = () => loadOfflineExpenses();
-const { FUEL_NEEDS_VEHICLE_MESSAGE } = await import('../expense-form/expense-form-state.svelte.ts');
+const { fuelNeedsVehicleMessage } = await import('../expense-form/expense-form-state.svelte.ts');
+const FUEL_NEEDS_VEHICLE_MESSAGE = fuelNeedsVehicleMessage();
 
 const EXISTING: Expense = {
 	id: 'exp-1',

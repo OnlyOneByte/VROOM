@@ -1,10 +1,11 @@
 import { and, eq, gte, inArray, lte } from 'drizzle-orm';
 import { z } from 'zod';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
+import type { AppDb } from '../../db/handle';
 import { expenses, vehicles } from '../../db/schema';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { Period } from './distance';
+import { type SettlementEntry, settledBy } from './ledger';
 import { listDrivers } from './repository';
 import { DRIVER_RUNNING_CATEGORIES, driverStats } from './stats';
 
@@ -44,7 +45,7 @@ export const DEFAULT_RULES: SplitRules = {
   ownership: { kind: 'payer' },
 };
 
-export async function readRules(db: AsyncAppDatabase, vehicleId: string): Promise<SplitRules> {
+export async function readRules(db: AppDb, vehicleId: string): Promise<SplitRules> {
   const row = await db
     .select({ rules: vehicles.carShareRules })
     .from(vehicles)
@@ -68,11 +69,7 @@ export function rulesFor(rules: SplitRules, everyone: boolean, ownDriver: string
   return { running: own(rules.running), ownership: own(rules.ownership) };
 }
 
-export async function writeRules(
-  db: AsyncAppDatabase,
-  vehicleId: string,
-  rules: SplitRules
-): Promise<void> {
+export async function writeRules(db: AppDb, vehicleId: string, rules: SplitRules): Promise<void> {
   await db
     .update(vehicles)
     .set({ carShareRules: rules, updatedAt: new Date() })
@@ -164,9 +161,10 @@ export function settle(balances: Map<string, number>): Transfer[] {
 export interface BalanceOptions {
   period: Period;
   hideFinancials: boolean;
+  settlements?: readonly SettlementEntry[];
 }
 
-function spending(db: AsyncAppDatabase, vehicleId: string, options: BalanceOptions) {
+function spending(db: AppDb, vehicleId: string, options: BalanceOptions) {
   return db
     .select({
       category: expenses.category,
@@ -185,11 +183,17 @@ function spending(db: AsyncAppDatabase, vehicleId: string, options: BalanceOptio
     );
 }
 
-export async function computeBalances(
-  db: AsyncAppDatabase,
-  vehicleId: string,
-  options: BalanceOptions
-) {
+export function netBalances(
+  owed: Map<string, number>,
+  paid: Map<string, number>,
+  settled: Map<string, number>
+): Map<string, number> {
+  const ids = new Set([...owed.keys(), ...paid.keys(), ...settled.keys()]);
+  const of = (m: Map<string, number>, id: string) => m.get(id) ?? 0;
+  return new Map([...ids].map((id) => [id, of(owed, id) - of(paid, id) - of(settled, id)]));
+}
+
+export async function computeBalances(db: AppDb, vehicleId: string, options: BalanceOptions) {
   const rules = await readRules(db, vehicleId);
   const drivers = await listDrivers(db, vehicleId);
   const stats = await driverStats(db, vehicleId, {
@@ -228,13 +232,14 @@ export async function computeBalances(
     unassigned += result.unassigned;
     total += groupTotal;
   }
-  const ids = new Set([...owed.keys(), ...paid.keys()]);
-  const balances = new Map([...ids].map((id) => [id, (owed.get(id) ?? 0) - (paid.get(id) ?? 0)]));
+  const settled = settledBy(options.settlements);
+  const balances = netBalances(owed, paid, settled);
   return {
     rules,
     drivers,
     owed,
     paid,
+    settled,
     balances,
     unassigned,
     unpaid,

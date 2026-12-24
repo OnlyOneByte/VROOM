@@ -1,3 +1,4 @@
+import { zonedParts } from './time-zone';
 import { NATIVE_SCALE, type UnitScale } from './unit-conversions';
 
 interface EfficiencyExpense {
@@ -140,17 +141,46 @@ function utcDayClampedToMonth(year: number, month: number, day: number): number 
   return Date.UTC(year, month, Math.min(day, daysInMonth));
 }
 
-export function termBillingMonths(startDate: Date, endDate: Date): number {
-  const startYear = startDate.getUTCFullYear();
-  const startMonth = startDate.getUTCMonth();
-  const endDay = Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate());
-  const wholeCalendarMonths =
-    (endDate.getUTCFullYear() - startYear) * 12 + (endDate.getUTCMonth() - startMonth);
+interface CalendarDay {
+  year: number;
+  month: number;
+  day: number;
+}
+
+function calendarDayOf(date: Date, timeZone: string | undefined): CalendarDay {
+  if (!timeZone || Number.isNaN(date.getTime())) {
+    return { year: date.getUTCFullYear(), month: date.getUTCMonth(), day: date.getUTCDate() };
+  }
+  const parts = zonedParts(date, timeZone);
+  return { year: parts.year, month: parts.month - 1, day: parts.day };
+}
+
+export function termBillingMonths(startDate: Date, endDate: Date, timeZone?: string): number {
+  const start = calendarDayOf(startDate, timeZone);
+  const end = calendarDayOf(endDate, timeZone);
+  const endDay = Date.UTC(end.year, end.month, end.day);
+  const wholeCalendarMonths = (end.year - start.year) * 12 + (end.month - start.month);
   const lastBillingDay = utcDayClampedToMonth(
-    startYear,
-    startMonth + wholeCalendarMonths,
-    startDate.getUTCDate()
+    start.year,
+    start.month + wholeCalendarMonths,
+    start.day
   );
   const months = wholeCalendarMonths + (lastBillingDay < endDay ? 1 : 0);
   return Math.max(1, months);
+}
+
+export function effectiveMonthlyPremium(
+  term: {
+    startDate: Date | null;
+    endDate: Date | null;
+    monthlyCost: number | null;
+    totalCost: number | null;
+  },
+  timeZone?: string
+): number {
+  if (term.totalCost != null && term.totalCost > 0 && term.startDate && term.endDate) {
+    return term.totalCost / termBillingMonths(term.startDate, term.endDate, timeZone);
+  }
+  if (term.monthlyCost != null && term.monthlyCost > 0) return term.monthlyCost;
+  return 0;
 }

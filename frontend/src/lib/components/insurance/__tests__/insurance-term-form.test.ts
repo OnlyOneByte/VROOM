@@ -1,19 +1,24 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import type {
 	CreateTermRequest,
 	InsurancePolicy,
+	InsuranceTerm,
 	UpdateTermRequest,
 	Vehicle
 } from '#lib/types/index.ts';
-import { dateOnlyToISO } from '#lib/utils/formatters.ts';
+import { useSettingsCurrency, dateOnlyToISO, formatCurrency } from '#lib/utils/formatters.ts';
 import { VEHICLES, makePolicy, makeTerm, settle } from './insurance-fixtures.ts';
 import {
 	ApiError,
 	SERVER_FAILURE_MESSAGE,
 	UNEXPECTED_FAILURE_MESSAGE
 } from '#lib/utils/error-handling.ts';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
 
 const currency = vi.hoisted(() => ({ unit: 'USD' }));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
@@ -23,6 +28,8 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 		}
 	}
 }));
+
+useSettingsCurrency(() => settingsStore.settings?.currencyUnit);
 
 const gotoDynamic = vi.fn<(url: string) => void>();
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: (url: string) => gotoDynamic(url) }));
@@ -59,6 +66,34 @@ vi.mock('#lib/components/common/date-picker.svelte', async () => ({
 }));
 
 const InsuranceTermForm = (await import('../form/InsuranceTermForm.svelte')).default;
+
+const MONTHLY_PREMIUM_COPY =
+	"The premium is the monthly cost for each billed month of the term. Choose Fixed $ or % to set each vehicle's share.";
+
+type StoredShares = NonNullable<InsuranceTerm['premiumShares']>;
+
+const keptPremiumNote = () => screen.queryByTestId('kept-premium-note');
+
+const TERM_BILLING_CASES = JSON.parse(
+	readFileSync(
+		resolve(
+			dirname(fileURLToPath(import.meta.url)),
+			'../../../utils/__tests__/fixtures/term-billing-cases.json'
+		),
+		'utf8'
+	)
+) as {
+	zone: string;
+	start: string;
+	end: string;
+	monthlyCost: number;
+	months: number;
+	total: number;
+	allocations: number[];
+}[];
+
+const splitRowText = (name: string) =>
+	screen.getAllByText(name).at(-1)?.parentElement?.textContent?.replace(/\s+/g, ' ').trim();
 
 const FULL_TERM = makeTerm({
 	id: 't1',
@@ -290,6 +325,57 @@ describe('InsuranceTermForm add mode', () => {
 		});
 	});
 
+	describe.each(TERM_BILLING_CASES)(
+		'typed in $zone, $monthlyCost a month from $start to $end',
+		({ zone, start, end, monthlyCost, months, total, allocations }) => {
+			const originalZone = process.env['TZ'];
+			beforeAll(() => {
+				process.env['TZ'] = zone;
+			});
+			afterAll(() => {
+				if (originalZone === undefined) delete process.env['TZ'];
+				else process.env['TZ'] = originalZone;
+			});
+
+			test(`bills ${months} months and accepts the fixture's split of the ${total} premium`, async () => {
+				await mount();
+				await type('start-date', start);
+				await type('end-date', end);
+				await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));
+				await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
+				await type('monthly-cost', String(monthlyCost));
+				await splitFieldLoaded();
+				await fireEvent.click(screen.getByRole('button', { name: 'Fixed $' }));
+				await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for Daily' }), {
+					target: { value: String(allocations[0]) }
+				});
+				await fireEvent.input(
+					screen.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' }),
+					{ target: { value: String(allocations[1]) } }
+				);
+				expect(
+					screen.getByText(`${formatCurrency(total)} / ${formatCurrency(total)}`)
+				).toBeInTheDocument();
+				expect(total).toBe(monthlyCost * months);
+
+				await clickSave();
+				expect(screen.queryByText('Split amounts must total the premium')).toBeNull();
+				expect(addTerm.mock.calls[0]?.[1]).toMatchObject({
+					startDate: dateOnlyToISO(start),
+					endDate: dateOnlyToISO(end),
+					monthlyCost,
+					splitConfig: {
+						method: 'absolute',
+						allocations: [
+							{ vehicleId: 'v1', amount: allocations[0] },
+							{ vehicleId: 'v2', amount: allocations[1] }
+						]
+					}
+				});
+			});
+		}
+	);
+
 	test('a monthly-only term previews the monthly cost times its billed months, as the API charges', async () => {
 		await mount();
 		await type('start-date', '2026-07-01');
@@ -499,7 +585,7 @@ describe('InsuranceTermForm edit mode', () => {
 		expect(screen.getByRole('button', { name: /Update term/ })).toBeInTheDocument();
 	});
 
-	test('loads the saved Fixed $ split and saves it back', async () => {
+	test('loads the saved Fixed $ split, leaves it out of an untouched save and sends it once changed', async () => {
 		getPolicy.mockResolvedValue(
 			makePolicy({
 				terms: [
@@ -527,12 +613,221 @@ describe('InsuranceTermForm edit mode', () => {
 			300
 		);
 		await clickSave(/Update term/);
-		expect(updateTerm.mock.calls[0]?.[2].splitConfig).toStrictEqual({
-			method: 'absolute',
-			allocations: [
-				{ vehicleId: 'v1', amount: 900 },
-				{ vehicleId: 'v2', amount: 300 }
-			]
+		expect(updateTerm.mock.calls[0]?.[2]).toStrictEqual({});
+
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for Daily' }), {
+			target: { value: '800' }
+		});
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' }), {
+			target: { value: '400' }
+		});
+		await clickSave(/Update term/);
+		expect(updateTerm.mock.calls[1]?.[2]).toStrictEqual({
+			splitConfig: {
+				method: 'absolute',
+				allocations: [
+					{ vehicleId: 'v1', amount: 800 },
+					{ vehicleId: 'v2', amount: 400 }
+				]
+			}
+		});
+	});
+
+	describe('a legacy monthly-only term with a Fixed $ split', () => {
+		const LEGACY_START = new Date(2026, 2, 15, 9, 0).toISOString();
+		const LEGACY_END = new Date(2026, 3, 15, 9, 0).toISOString();
+		const ALLOCATIONS = [
+			{ vehicleId: 'v1', amount: 120 },
+			{ vehicleId: 'v2', amount: 80 }
+		];
+
+		beforeEach(() => {
+			getPolicy.mockResolvedValue(
+				makePolicy({
+					terms: [
+						makeTerm({
+							id: 't1',
+							startDate: LEGACY_START,
+							endDate: LEGACY_END,
+							policyNumber: 'OLD-1',
+							totalCost: null,
+							monthlyCost: 100,
+							premiumSplit: { method: 'absolute', allocations: ALLOCATIONS },
+							premiumShares: ALLOCATIONS
+						})
+					],
+					termVehicleCoverage: [
+						{ termId: 't1', vehicleId: 'v1' },
+						{ termId: 't1', vehicleId: 'v2' }
+					]
+				})
+			);
+		});
+
+		test('editing only the policy number keeps the stored premium and saves', async () => {
+			await mount({ termId: 't1' });
+			await splitFieldLoaded();
+			expect(screen.getByText('$200.00 / $200.00')).toBeInTheDocument();
+			expect(screen.getByText('Premium (saved)')).toBeInTheDocument();
+			expect(screen.queryByText('Total')).toBeNull();
+			expect(
+				screen.queryByText("Saving replaces this term's premium expenses with the new split.", {
+					exact: false
+				})
+			).toBeNull();
+			expect(keptPremiumNote()).toHaveTextContent(
+				'This term keeps its saved premium of $200.00. Change the dates or costs to recalculate it.'
+			);
+			expect(screen.queryByText(MONTHLY_PREMIUM_COPY)).toBeNull();
+
+			await type('policy-number', 'NEW-2');
+			await clickSave(/Update term/);
+
+			expect(screen.queryByText('Split amounts must total the premium')).toBeNull();
+			expect(updateTerm).toHaveBeenCalledTimes(1);
+			expect(updateTerm).toHaveBeenCalledWith('p1', 't1', { policyNumber: 'NEW-2' });
+			expect(showSuccess).toHaveBeenCalledWith('Term updated successfully');
+		});
+
+		test('changing the monthly cost prices the premium again and asks for a matching split', async () => {
+			await mount({ termId: 't1' });
+			await type('monthly-cost', '150');
+			await splitFieldLoaded();
+			expect(screen.getByText('$200.00 / $150.00')).toBeInTheDocument();
+			expect(keptPremiumNote()).toBeNull();
+			expect(screen.queryByText('Premium (saved)')).toBeNull();
+			expect(screen.getByText('Total')).toBeInTheDocument();
+			expect(screen.getByText(MONTHLY_PREMIUM_COPY)).toBeInTheDocument();
+
+			await clickSave(/Update term/);
+			expect(screen.getByText('Split amounts must total the premium')).toBeInTheDocument();
+			expect(updateTerm).not.toHaveBeenCalled();
+		});
+
+		test('moving the end date sends the typed day and prices the new months', async () => {
+			await mount({ termId: 't1' });
+			await type('end-date', '2026-05-15');
+			await splitFieldLoaded();
+			expect(screen.getByText('$200.00 / $200.00')).toBeInTheDocument();
+
+			await clickSave(/Update term/);
+			expect(updateTerm.mock.calls[0]?.[2]).toStrictEqual({
+				endDate: dateOnlyToISO('2026-05-15'),
+				splitConfig: { method: 'absolute', allocations: ALLOCATIONS }
+			});
+		});
+
+		test('dropping a covered car sends the new coverage', async () => {
+			await mount({ termId: 't1' });
+			await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
+			await clickSave(/Update term/);
+			expect(updateTerm.mock.calls[0]?.[2].vehicleCoverage).toStrictEqual({ vehicleIds: ['v1'] });
+		});
+	});
+
+	test('a 24-month monthly-only Kiritimati term with a fixed split sends only the policy number', async () => {
+		const savedShares = [
+			{ vehicleId: 'v1', amount: 1200 },
+			{ vehicleId: 'v2', amount: 1200 }
+		];
+		getPolicy.mockResolvedValue(
+			makePolicy({
+				terms: [
+					makeTerm({
+						id: 't1',
+						startDate: '2026-02-28T22:00:00.000Z',
+						endDate: '2028-02-29T22:00:00.000Z',
+						policyNumber: 'KIR-1',
+						totalCost: null,
+						monthlyCost: 100,
+						premiumSplit: { method: 'absolute', allocations: savedShares },
+						premiumShares: savedShares
+					})
+				],
+				termVehicleCoverage: [
+					{ termId: 't1', vehicleId: 'v1' },
+					{ termId: 't1', vehicleId: 'v2' }
+				]
+			})
+		);
+		await mount({ termId: 't1' });
+		await splitFieldLoaded();
+		expect(screen.getByText('$2,400.00 / $2,400.00')).toBeInTheDocument();
+		expect(screen.getByText('Premium (saved)')).toBeInTheDocument();
+
+		await type('policy-number', 'KIR-2');
+		await clickSave(/Update term/);
+
+		expect(screen.queryByText('Split amounts must total the premium')).toBeNull();
+		expect(updateTerm).toHaveBeenCalledWith('p1', 't1', { policyNumber: 'KIR-2' });
+	});
+
+	describe('an unchanged edit shows each car the share its term stores', () => {
+		const storedTerm = (premiumSplit: InsuranceTerm['premiumSplit'], shares: StoredShares) =>
+			makePolicy({
+				terms: [
+					makeTerm({
+						id: 't1',
+						startDate: dateOnlyToISO('2026-03-15'),
+						endDate: dateOnlyToISO('2026-05-15'),
+						totalCost: null,
+						monthlyCost: 100,
+						premiumSplit,
+						premiumShares: shares
+					})
+				],
+				termVehicleCoverage: [
+					{ termId: 't1', vehicleId: 'v1' },
+					{ termId: 't1', vehicleId: 'v2' }
+				]
+			});
+
+		test('Even shows the stored shares until the split changes', async () => {
+			getPolicy.mockResolvedValue(
+				storedTerm({ method: 'even', vehicleIds: ['v1', 'v2'] }, [
+					{ vehicleId: 'v1', amount: 99.99 },
+					{ vehicleId: 'v2', amount: 100.01 }
+				])
+			);
+			await mount({ termId: 't1' });
+			await splitFieldLoaded();
+			expect(splitRowText('Daily')).toBe('Daily $99.99');
+			expect(splitRowText('2019 Honda Civic')).toBe('2019 Honda Civic $100.01');
+			expect(screen.getByText('Premium (saved)')).toBeInTheDocument();
+
+			await fireEvent.click(screen.getByRole('button', { name: 'Fixed $' }));
+			await fireEvent.click(screen.getByRole('button', { name: 'Even' }));
+			expect(splitRowText('Daily')).toBe('Daily $100.00');
+			expect(splitRowText('2019 Honda Civic')).toBe('2019 Honda Civic $100.00');
+		});
+
+		test('Fixed $ fills each amount with the stored share', async () => {
+			getPolicy.mockResolvedValue(
+				storedTerm(
+					{
+						method: 'absolute',
+						allocations: [
+							{ vehicleId: 'v1', amount: 120 },
+							{ vehicleId: 'v2', amount: 80 }
+						]
+					},
+					[
+						{ vehicleId: 'v1', amount: 130 },
+						{ vehicleId: 'v2', amount: 70 }
+					]
+				)
+			);
+			await mount({ termId: 't1' });
+			await splitFieldLoaded();
+			expect(screen.getByRole('spinbutton', { name: 'Amount for Daily' })).toHaveValue(130);
+			expect(screen.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' })).toHaveValue(
+				70
+			);
+			expect(screen.getByText('$200.00 / $200.00')).toBeInTheDocument();
+
+			await type('agent-name', 'Kim');
+			await clickSave(/Update term/);
+			expect(updateTerm).toHaveBeenCalledWith('p1', 't1', { agentName: 'Kim' });
 		});
 	});
 
@@ -559,37 +854,35 @@ describe('InsuranceTermForm edit mode', () => {
 		await mount({ termId: 't1' });
 		await type('policy-number', '');
 		await clickSave(/Update term/);
-		expect(updateTerm).toHaveBeenCalledWith('p1', 't1', {
-			startDate: dateOnlyToISO('2025-06-01'),
-			endDate: dateOnlyToISO('2026-06-01'),
-			policyNumber: null,
-			coverageDescription: null,
-			deductibleAmount: null,
-			coverageLimit: null,
-			agentName: null,
-			agentPhone: null,
-			agentEmail: null,
-			totalCost: null,
-			monthlyCost: null,
-			premiumFrequency: null,
-			paymentAmount: null,
-			vehicleCoverage: { vehicleIds: ['v1'] },
-			splitConfig: { method: 'even', vehicleIds: ['v1'] }
-		});
+		expect(updateTerm).toHaveBeenCalledWith('p1', 't1', { policyNumber: null });
 		expect(showSuccess).toHaveBeenCalledWith('Term updated successfully');
 		expect(gotoDynamic).toHaveBeenCalledWith('/insurance');
 	});
 
-	test('sends the edited values with the prefilled ones on update', async () => {
+	test('sends only the edited value, not the prefilled ones, on update', async () => {
 		await mount({ termId: 't1' });
 		await type('agent-name', 'Alex');
 		await clickSave(/Update term/);
-		const body = updateTerm.mock.calls[0]?.[2];
-		expect(body?.agentName).toBe('Alex');
-		expect(body?.policyNumber).toBe('POL-1');
-		expect(body?.premiumFrequency).toBe('Annual');
-		expect(body?.totalCost).toBe(1200);
-		expect(body?.vehicleCoverage?.vehicleIds).toEqual(['v2']);
+		expect(updateTerm).toHaveBeenCalledWith('p1', 't1', { agentName: 'Alex' });
+	});
+
+	test('a changed cost is sent with the split it prices', async () => {
+		await mount({ termId: 't1' });
+		await type('total-cost', '1300');
+		await clickSave(/Update term/);
+		expect(updateTerm).toHaveBeenCalledWith('p1', 't1', {
+			totalCost: 1300,
+			splitConfig: { method: 'even', vehicleIds: ['v2'] }
+		});
+	});
+
+	test('adding a car on update sends the new coverage', async () => {
+		await mount({ termId: 't1' });
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));
+		await clickSave(/Update term/);
+		expect(updateTerm.mock.calls[0]?.[2].vehicleCoverage).toStrictEqual({
+			vehicleIds: ['v2', 'v1']
+		});
 	});
 
 	test('a set premium frequency can be cleared back to Not specified', async () => {

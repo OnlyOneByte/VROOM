@@ -1,5 +1,5 @@
 import { anthropicMaxTokens, assertAnthropicImageSize } from '../model/anthropic-limits';
-import type { ModelProviderSettings } from '../model/model-registry';
+import type { ModelProviderSettings } from '../model/model-descriptor';
 import { postModelJson, trimBaseUrl } from '../model/model-transport';
 import { RECEIPT_EXTRACTION_PROMPT } from './prompt';
 import type { RawExtraction, ReceiptImage, VlmProvider } from './vlm-provider';

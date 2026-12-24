@@ -6,17 +6,15 @@ import {
   inArray,
   isNotNull,
   max,
-  ne,
   type SQL,
   type Table,
 } from 'drizzle-orm';
-import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { refreshPlannerStats } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
+import type { AppColumn, AppHandle, AppTable } from '../../db/handle';
 import {
   expenses,
   insuranceClaims,
@@ -84,6 +82,12 @@ import {
   upgradeBackupTables,
 } from './backup';
 import { type RegrantReport, reapplyVehicleGrants } from './restore-grants';
+import {
+  type HandedOverCar,
+  photosOnOtherOwnersVehicles,
+  splitWithinLinks,
+  withoutHandedOverCars,
+} from './restore-handed-over';
 import { type PhotoRestoreStatus, stagePhotoRestore } from './restore-photos';
 
 export interface ImportSummary {
@@ -122,7 +126,7 @@ export interface RestoreResponse {
   merge?: MergeCounts;
   imported?: ImportSummary;
   kept?: ImportSummary;
-  skipped?: { photos?: number; trips?: number };
+  skipped?: { photos?: number; trips?: number; handedOverCars?: HandedOverCar[] };
   grants?: RegrantReport;
   photos?: PhotoRestoreStatus;
 }
@@ -340,8 +344,12 @@ class RestoreService {
   ): Promise<RestoreResponse> {
     const summary = summarizeBackup(data);
     const skips = { photos: skippedPhotos, trips: 0 };
+    const handedOver: HandedOverCar[] = [];
     const skippedRows = () => {
-      const counts = Object.fromEntries(Object.entries(skips).filter(([, count]) => count > 0));
+      const counts: NonNullable<RestoreResponse['skipped']> = Object.fromEntries(
+        Object.entries(skips).filter(([, count]) => count > 0)
+      );
+      if (handedOver.length > 0) counts.handedOverCars = handedOver;
       return Object.keys(counts).length > 0 ? { skipped: counts } : {};
     };
 
@@ -361,16 +369,17 @@ class RestoreService {
             'The currency changed while this backup was being read. Reload and try again.'
           );
         }
+        const restorable = await withoutHandedOverCars(tx, userId, data, handedOver);
         // Read before the wipe: deleteUserData cascades vehicle_shares.
         const consented = await this.consentedShareKeys(tx, userId);
         const currentPrefs = await this.currentProviderPrefs(tx, userId);
         const live = mode === 'replace' ? await perPersonVehicleGrants(tx, userId) : undefined;
         const handOvers =
-          mode === 'replace' ? await this.wipeForReplace(tx, userId, data) : undefined;
+          mode === 'replace' ? await this.wipeForReplace(tx, userId, restorable) : undefined;
         const merge = mode !== 'replace';
         imported = await this.insertBackupData(
           tx,
-          data,
+          restorable,
           userId,
           consented,
           currentPrefs,
@@ -411,7 +420,7 @@ class RestoreService {
 
   private async accountCurrency(
     userId: string,
-    db: AsyncHandle = this.db
+    db: AppHandle = this.db
   ): Promise<string | undefined> {
     const row = await db
       .select({ currency: userPreferences.currencyUnit })
@@ -538,7 +547,7 @@ class RestoreService {
   }
 
   private async wipeForReplace(
-    tx: AsyncHandle,
+    tx: AppHandle,
     userId: string,
     data: ParsedBackupData
   ): Promise<HeldHandOvers> {
@@ -548,7 +557,7 @@ class RestoreService {
   }
 
   private async deleteUserData(
-    tx: AsyncHandle,
+    tx: AppHandle,
     userId: string,
     { keepPreferences }: { keepPreferences: boolean }
   ): Promise<void> {
@@ -558,7 +567,7 @@ class RestoreService {
       .where(ownedVehiclesScope(userId));
     const vehicleIds = userVehicles.map((v) => v.id);
 
-    const keptPhotoIds = new Set(await this.photosOnOtherOwnersVehicles(tx, userId));
+    const keptPhotoIds = new Set(await photosOnOtherOwnersVehicles(tx, userId));
     const wipedPhotoIds = (
       await tx.select({ id: photos.id }).from(photos).where(eq(photos.userId, userId))
     )
@@ -585,34 +594,6 @@ class RestoreService {
     await tx.delete(syncState).where(eq(syncState.userId, userId));
 
     await tx.delete(vehicles).where(ownedVehiclesScope(userId));
-  }
-
-  private async photosOnOtherOwnersVehicles(tx: AsyncHandle, userId: string): Promise<string[]> {
-    const onExpenses = await tx
-      .select({ id: photos.id })
-      .from(photos)
-      .innerJoin(expenses, eq(expenses.id, photos.entityId))
-      .innerJoin(vehicles, eq(vehicles.id, expenses.vehicleId))
-      .where(
-        and(
-          eq(photos.userId, userId),
-          eq(photos.entityType, 'expense'),
-          ne(vehicles.userId, userId)
-        )
-      );
-    const onOdometer = await tx
-      .select({ id: photos.id })
-      .from(photos)
-      .innerJoin(odometerEntries, eq(odometerEntries.id, photos.entityId))
-      .innerJoin(vehicles, eq(vehicles.id, odometerEntries.vehicleId))
-      .where(
-        and(
-          eq(photos.userId, userId),
-          eq(photos.entityType, 'odometer_entry'),
-          ne(vehicles.userId, userId)
-        )
-      );
-    return [...onExpenses, ...onOdometer].map((p) => p.id);
   }
 
   // Backup files are untrusted; this is the chokepoint against cross-tenant writes.
@@ -654,8 +635,8 @@ class RestoreService {
     return consentedShares.has(shareConsentKey(String(vehicleId), userId)) ? userId : null;
   }
 
-  private async insertRows<TTable extends SQLiteTable>(
-    tx: AsyncHandle,
+  private async insertRows<TTable extends AppTable>(
+    tx: AppHandle,
     table: TTable,
     rows: Record<string, unknown>[],
     merge: boolean
@@ -676,15 +657,12 @@ class RestoreService {
     return added;
   }
 
-  private expenseGroupsTaken(
-    tx: AsyncHandle,
-    rows: Record<string, unknown>[]
-  ): Promise<Set<string>> {
+  private expenseGroupsTaken(tx: AppHandle, rows: Record<string, unknown>[]): Promise<Set<string>> {
     const groupIds = rows.flatMap((row) => (row.groupId ? [String(row.groupId)] : []));
     return this.mineAmong(tx, expenses, expenses.groupId, expenses.userId, groupIds, () => true);
   }
 
-  private async lastTermVehiclePosition(tx: AsyncHandle, merge: boolean): Promise<number> {
+  private async lastTermVehiclePosition(tx: AppHandle, merge: boolean): Promise<number> {
     if (!merge) return 0;
     const row = await tx
       .select({ last: max(insuranceTermVehicles.position) })
@@ -693,7 +671,7 @@ class RestoreService {
     return Number(row?.last ?? 0);
   }
 
-  private async termCarPairs(tx: AsyncHandle, termIds: Set<string>): Promise<Set<string>> {
+  private async termCarPairs(tx: AppHandle, termIds: Set<string>): Promise<Set<string>> {
     const pairs = new Set<string>();
     for (const batch of chunk([...termIds])) {
       const rows = await tx
@@ -709,10 +687,10 @@ class RestoreService {
   }
 
   private async ownersAmong(
-    tx: AsyncHandle,
-    table: SQLiteTable,
-    idColumn: SQLiteColumn,
-    ownerColumn: SQLiteColumn,
+    tx: AppHandle,
+    table: AppTable,
+    idColumn: AppColumn,
+    ownerColumn: AppColumn,
     ids: string[],
     isMine: (owner: string) => boolean
   ): Promise<Map<string, string>> {
@@ -730,7 +708,7 @@ class RestoreService {
   }
 
   private async withoutArchived(
-    tx: AsyncHandle,
+    tx: AppHandle,
     cars: Set<string>,
     newCars: Set<string>,
     merge: boolean
@@ -754,7 +732,7 @@ class RestoreService {
   }
 
   private async tripsInProgressAmong(
-    tx: AsyncHandle,
+    tx: AppHandle,
     rows: Record<string, unknown>[] = [],
     skips: { trips: number }
   ): Promise<Set<string>> {
@@ -783,7 +761,7 @@ class RestoreService {
       cars: Set<string>;
       termCars: Set<string>;
     } | null,
-    insert: (table: SQLiteTable, rows: Record<string, unknown>[]) => Promise<unknown[]>
+    insert: (table: AppTable, rows: Record<string, unknown>[]) => Promise<unknown[]>
   ): Promise<Record<(typeof INSURANCE_DETAIL_KEYS)[number], number>> {
     const within = (ids: Set<string> | undefined, value: unknown) => !ids || ids.has(String(value));
     const coverages = (data.insuranceCoverages ?? []).filter(
@@ -807,7 +785,7 @@ class RestoreService {
   }
 
   private async insertBackupData(
-    tx: AsyncHandle,
+    tx: AppHandle,
     data: ParsedBackupData,
     userId: string,
     consentedShares: Set<string>,
@@ -821,9 +799,9 @@ class RestoreService {
     const optional = (ids: Set<string>, value: unknown): boolean =>
       value == null || value === '' || ids.has(String(value));
     const mine = (
-      table: SQLiteTable,
-      idColumn: SQLiteColumn,
-      ownerColumn: SQLiteColumn,
+      table: AppTable,
+      idColumn: AppColumn,
+      ownerColumn: AppColumn,
       rows: Row[],
       isMine: (owner: string) => boolean
     ): Promise<Set<string>> =>
@@ -838,7 +816,7 @@ class RestoreService {
           )
         : Promise.resolve(new Set(rows.map((row) => String(row.id))));
     const isOwner = (owner: string): boolean => owner === userId;
-    const insert = (table: SQLiteTable, rows: Row[]): Promise<Row[]> =>
+    const insert = (table: AppTable, rows: Row[]): Promise<Row[]> =>
       this.insertRows(tx, table, rows, merge);
     const idsOf = (rows: Row[]): Set<string> => new Set(rows.map((row) => String(row.id)));
 
@@ -949,10 +927,15 @@ class RestoreService {
       reminderVehicleIds.set(id, [...(reminderVehicleIds.get(id) ?? []), String(link.vehicleId)]);
     }
     const reminderRows = this.keepMemberAuthors(
-      gate(this.stampUserId(data.reminders, userId), (row) => {
-        const ids = reminderVehicleIds.get(String(row.id)) ?? [];
-        return ids.every((id) => carOwned.has(id)) && (ids.length === 0 || ids.some(ownCar));
-      }),
+      gate(
+        this.stampUserId(data.reminders, userId).map((row) =>
+          splitWithinLinks(row, reminderVehicleIds.get(String(row.id)) ?? [])
+        ),
+        (row) => {
+          const ids = reminderVehicleIds.get(String(row.id)) ?? [];
+          return ids.every((id) => carOwned.has(id)) && (ids.length === 0 || ids.some(ownCar));
+        }
+      ),
       consentedShares,
       (row) => reminderVehicleIds.get(String(row.id)) ?? ['']
     );
@@ -1116,7 +1099,7 @@ class RestoreService {
   }
 
   private async insertPhotos(
-    tx: AsyncHandle,
+    tx: AppHandle,
     data: ParsedBackupData,
     userId: string,
     consentedShares: Set<string>,
@@ -1202,7 +1185,7 @@ class RestoreService {
   }
 
   private currentProviderPrefs(
-    tx: AsyncHandle,
+    tx: AppHandle,
     userId: string
   ): Promise<ProviderScopedPrefs | undefined> {
     return tx
@@ -1222,7 +1205,7 @@ class RestoreService {
       .then(firstRow);
   }
 
-  private async ownedProviderIds(tx: AsyncHandle, userId: string): Promise<Map<string, string>> {
+  private async ownedProviderIds(tx: AppHandle, userId: string): Promise<Map<string, string>> {
     const rows = await tx
       .select({ id: userProviders.id, domain: userProviders.domain })
       .from(userProviders)
@@ -1282,12 +1265,12 @@ class RestoreService {
     };
   }
 
-  private ownedAcceptedShares(tx: AsyncHandle, userId: string): SQL | undefined {
+  private ownedAcceptedShares(tx: AppHandle, userId: string): SQL | undefined {
     const owned = tx.select({ id: vehicles.id }).from(vehicles).where(ownedVehiclesScope(userId));
     return and(inArray(vehicleShares.vehicleId, owned), eq(vehicleShares.status, 'accepted'));
   }
 
-  private async grantAcceptedShareRoles(tx: AsyncHandle, userId: string): Promise<void> {
+  private async grantAcceptedShareRoles(tx: AppHandle, userId: string): Promise<void> {
     const accepted = await tx
       .select()
       .from(vehicleShares)
@@ -1303,7 +1286,7 @@ class RestoreService {
     }
   }
 
-  private async consentedShareKeys(tx: AsyncHandle, userId: string): Promise<Set<string>> {
+  private async consentedShareKeys(tx: AppHandle, userId: string): Promise<Set<string>> {
     const rows = await tx
       .select({ vehicleId: vehicleShares.vehicleId, sharedWithId: vehicleShares.sharedWithId })
       .from(vehicleShares)
@@ -1349,7 +1332,7 @@ class RestoreService {
   }
 
   private async openInvitesByVehicle(
-    tx: AsyncHandle,
+    tx: AppHandle,
     vehicleIds: string[]
   ): Promise<Map<string, number>> {
     const open = new Map<string, number>();
@@ -1370,7 +1353,7 @@ class RestoreService {
     return open;
   }
 
-  private async accountsByEmail(tx: AsyncHandle, emails: string[]): Promise<Map<string, string>> {
+  private async accountsByEmail(tx: AppHandle, emails: string[]): Promise<Map<string, string>> {
     const wanted = [...new Set(emails.filter(Boolean))];
     const found = new Map<string, string>();
     for (const batch of chunk(wanted)) {
@@ -1384,7 +1367,7 @@ class RestoreService {
   }
 
   private async relinkPhotoRefs(
-    tx: AsyncHandle,
+    tx: AppHandle,
     refRows: Record<string, unknown>[],
     backupProviders: Record<string, string>,
     userId: string
@@ -1425,7 +1408,7 @@ class RestoreService {
   }
 
   private async knownProviderIds(
-    tx: AsyncHandle,
+    tx: AppHandle,
     refRows: Record<string, unknown>[],
     userId: string
   ): Promise<Set<string>> {

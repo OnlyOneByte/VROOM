@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { RadioGroup as RadioGroupPrimitive } from 'bits-ui';
 	import {
 		EXPENSE_CATEGORIES,
 		EXPENSE_CATEGORY_INFO,
 		categoryShortLabel
 	} from '#lib/constants/expense-categories.ts';
+	import { categoryDescription } from '#lib/constants/expense-category-descriptions.ts';
 	import type { VehicleType } from '#lib/types/vehicle.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { RadioGroup } from '#lib/components/ui/radio-group/index.ts';
@@ -40,6 +42,7 @@
 		EXPENSE_CATEGORIES.map(value => ({
 			value,
 			...EXPENSE_CATEGORY_INFO[value],
+			description: categoryDescription(value),
 			shortLabel: categoryShortLabel(value, vehicleType)
 		}))
 	);
@@ -48,7 +51,7 @@
 {#if select}
 	{@const selected = categories.find(c => c.value === value)}
 	<div class="min-w-0 space-y-2">
-		<Label id="category-label" for="category">Category *</Label>
+		<Label id="category-label" for="category">{m.expf_category_required()}</Label>
 		<Select.Root
 			type="single"
 			{value}
@@ -63,7 +66,7 @@
 				aria-invalid={showError ? 'true' : undefined}
 				aria-describedby={showError ? 'category-error' : undefined}
 			>
-				<span class="truncate">{selected?.shortLabel ?? 'Select a category'}</span>
+				<span class="truncate">{selected?.shortLabel ?? m.expf_select_category()}</span>
 			</Select.Trigger>
 			<Select.Content>
 				{#each categories as category (category.value)}
@@ -84,7 +87,7 @@
 	</div>
 {:else}
 	<div class="space-y-2">
-		<Label id="category-label">Category *</Label>
+		<Label id="category-label">{m.expf_category_required()}</Label>
 		<RadioGroup
 			{value}
 			onValueChange={next => {

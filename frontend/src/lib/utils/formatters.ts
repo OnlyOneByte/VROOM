@@ -1,12 +1,17 @@
 import { NO_DECIMAL_CURRENCIES, THREE_DECIMAL_CURRENCIES } from '#lib/constants/currencies';
-import { settingsStore } from '#lib/stores/settings.svelte.ts';
+
+let settingsCurrency: () => string | undefined = () => undefined;
+
+export function useSettingsCurrency(read: () => string | undefined): void {
+	settingsCurrency = read;
+}
 
 export function currentLocale(): string {
 	return (typeof navigator !== 'undefined' && navigator.language) || 'en-US';
 }
 
 function userCurrency(currency?: string): string {
-	return currency || settingsStore.settings?.currencyUnit || 'USD';
+	return currency || settingsCurrency() || 'USD';
 }
 
 const numberFormats = new Map<string, Intl.NumberFormat>();
@@ -202,11 +207,15 @@ export function toDateInputValue(date: Date | string): string {
 	return `${year}-${month}-${day}`;
 }
 
+function localDayNumber(date: Date): number {
+	return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+}
+
 export function formatRelativeTime(date: Date | string | null): string {
 	if (!date) return 'Never';
 
-	const dateObj = typeof date === 'string' ? new Date(date) : date;
-	const days = Math.max(0, Math.floor((Date.now() - dateObj.getTime()) / (1000 * 60 * 60 * 24)));
+	const then = typeof date === 'string' ? parseDateString(date) : date;
+	const days = Math.max(0, localDayNumber(new Date()) - localDayNumber(then));
 
 	if (days === 0) return 'Today';
 	if (days === 1) return 'Yesterday';

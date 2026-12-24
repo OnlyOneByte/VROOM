@@ -2,7 +2,7 @@ import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { recordAudit } from '../api/audit/audit-log';
 import { DEMO_USER_ID } from '../api/auth/demo-account';
 import { markAdminAssigned } from '../api/signup/store';
-import type { AsyncAppDatabase } from '../db/async-sqlite';
+import type { AppDb } from '../db/handle';
 import { permissionOverrides, roleAssignments, users } from '../db/schema';
 import { assignServerRole, builtInRoleId } from '../permissions/grants';
 
@@ -17,10 +17,7 @@ export interface RecoveryReport {
 
 export class RecoveryError extends Error {}
 
-export async function recoverAdmin(
-  asyncDb: AsyncAppDatabase,
-  email: string
-): Promise<RecoveryReport> {
+export async function recoverAdmin(asyncDb: AppDb, email: string): Promise<RecoveryReport> {
   const wanted = email.trim().toLowerCase();
   if (!wanted) throw new RecoveryError('Give the email of the account to recover: --email <email>');
   return asyncDb.transaction(async (tx) => {
@@ -113,7 +110,7 @@ if (import.meta.main) {
   const { logger } = await import('../utils/logger');
   try {
     const email = emailArgument(process.argv.slice(2));
-    await (await import('../db/connection')).runMigrations(undefined, { chooseFirstAdmin: false });
+    await (await import('../db/boot')).runMigrations(undefined, { chooseFirstAdmin: false });
     const { appContext } = await import('../app-context');
     const report = await recoverAdmin(appContext().asyncDb, email);
     logger.warn('Admin recovery command ran on the host', { userId: report.userId });

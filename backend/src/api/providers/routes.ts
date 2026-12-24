@@ -4,21 +4,17 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { countNum } from '../../db/dialect';
+import type { AppDb } from '../../db/handle';
 import { photoRefs, photos, type UserProvider, userProviders } from '../../db/schema';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import type { CategorySetting, PhotoCategory, StorageConfig } from '../../types';
 import { DEFAULT_STORAGE_CONFIG, PHOTO_CATEGORIES } from '../../types';
-import { decrypt, encrypt, secretContextOf } from '../../utils/encryption';
+import { encrypt } from '../../utils/encryption';
 import { logger } from '../../utils/logger';
-import {
-  assertSafeOutboundUrl,
-  explainRefusal,
-  privateEndpointPolicyFor,
-} from '../../utils/outbound-url';
+import { privateEndpointPolicyFor } from '../../utils/outbound-url';
 import { consumePending, getPendingEmail } from '../../utils/pending-credentials';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { copyingFromProvider } from '../photos/hand-over-source';
@@ -34,6 +30,7 @@ import {
   storageProviderDescriptor,
 } from './domains/storage/registry';
 import { CATEGORY_TO_ENTITY_TYPES, ENTITY_TO_CATEGORY } from './domains/storage/storage-provider';
+import { enforceOutboundPolicy, readStoredCredentials } from './instantiate';
 import { kindOfDomain, PROVIDER_DOMAINS } from './kinds';
 import {
   checkProviderHealth,
@@ -53,7 +50,7 @@ const routes = new Hono();
 
 // Another user's provider must look missing, so ids cannot be probed.
 async function findOwnedProviderOrThrow(
-  db: AsyncAppDatabase,
+  db: AppDb,
   id: string,
   userId: string
 ): Promise<UserProvider> {
@@ -72,10 +69,7 @@ function readableSecrets(row: UserProvider): string[] | null {
   const descriptor = providerDescriptor(row.domain, row.providerType);
   if (!descriptor || descriptor.secrets.length === 0) return [];
   try {
-    const stored = JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<
-      string,
-      unknown
-    >;
+    const stored = readStoredCredentials(row);
     return descriptor.secrets.map((secret) => secret.key).filter((key) => Boolean(stored[key]));
   } catch {
     return null;
@@ -235,12 +229,10 @@ async function assertOwnerMayReach(
   const entry = kind && 'target' in kind ? kind.target : undefined;
   const target = entry ? config?.[entry[0]] : undefined;
   if (entry && typeof target === 'string') {
-    const policy = await privateEndpointPolicyFor(ownerId);
-    try {
-      assertSafeOutboundUrl(target, entry[1], policy);
-    } catch (error) {
-      throw await explainRefusal(error);
-    }
+    await enforceOutboundPolicy(
+      [{ url: target, label: entry[1] }],
+      await privateEndpointPolicyFor(ownerId)
+    );
   }
 }
 

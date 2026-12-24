@@ -187,6 +187,7 @@ describe('batched saves', () => {
 
 	afterEach(() => {
 		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
 	});
 
 	const runIdle = () => {

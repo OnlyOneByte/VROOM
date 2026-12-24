@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
@@ -21,7 +22,9 @@
 	);
 </script>
 
-<Label id="vehicle-label" for="vehicle" class={field ? '' : 'sr-only'}>Vehicle *</Label>
+<Label id="vehicle-label" for="vehicle" class={field ? '' : 'sr-only'}>
+	{m.expf_vehicle_required()}
+</Label>
 <Select.Root
 	type="single"
 	{value}
@@ -39,7 +42,7 @@
 		aria-describedby={ariaDescribedBy}
 	>
 		<span class="truncate">
-			{selectedVehicle ? getVehicleDisplayName(selectedVehicle) : 'Select a vehicle'}
+			{selectedVehicle ? getVehicleDisplayName(selectedVehicle) : m.expf_select_vehicle()}
 		</span>
 	</Select.Trigger>
 	<Select.Content>

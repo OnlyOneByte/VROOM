@@ -1,8 +1,10 @@
 import { createId } from '@paralleldrive/cuid2';
-import { eq, type SQL, sql } from 'drizzle-orm';
+import { eq, getTableColumns, type SQL, sql, type Table } from 'drizzle-orm';
 import { appContext } from '../../app-context';
-import { rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { insertSelectFields, rawAll } from '../../db/dialect';
+import { dbCapabilities } from '../../db/dialect/active';
+import type { AppHandle } from '../../db/handle';
+import { writeUnderLocks } from '../../db/row-locks';
 import {
   insuranceCoverages,
   insurancePolicies,
@@ -10,7 +12,16 @@ import {
   insuranceTermDiscounts,
   insuranceTerms,
 } from '../../db/schema';
+import { NotFoundError } from '../../errors';
 import { parsedToMinor } from '../../utils/money';
+import {
+  policyDetailLocks,
+  policyStillOwned,
+  refuseTermSave,
+  type TermTarget,
+  termDetailLocks,
+  termStillWritable,
+} from './details-guard';
 import type { PolicyDetailsInput, TermDetailsInput } from './details-validation';
 import type {
   FullPolicy,
@@ -66,65 +77,98 @@ function discountRows(term: FullTerm, input: TermDetailsInput, scale: number, no
 }
 
 const seconds = (d: Date | null) => (d ? Math.floor(d.getTime() / 1000) : null);
-const json = (rows: object[]) => JSON.stringify(rows);
 const ordered = (name: string) => sql`(select count(*) from ${sql.identifier(name)}) >= 0`;
 
+const passed = sql`exists (select 1 from guard)`;
+const guarded = (check: SQL) => sql`guard as (select 1 as ok where ${check})`;
+
 function replaceStatement(table: SQL, owner: SQL, gone: string): SQL {
-  return sql`${sql.identifier(gone)} as (delete from ${table} where ${owner} returning 1)`;
+  return sql`${sql.identifier(gone)} as (delete from ${table} where ${owner} and ${passed} returning 1)`;
+}
+
+function insertAfter(gone: string, table: Table, rows: Record<string, unknown>[]): SQL[] {
+  if (rows.length === 0) return [];
+  const columns = Object.values(getTableColumns(table)).map((c) => sql.identifier(c.name));
+  const when = sql`where ${ordered(gone)} and ${passed}`;
+  const selects = rows.map(
+    (row) => sql`select ${sql.join(Object.values(insertSelectFields(table, row)), sql`, `)} ${when}`
+  );
+  const insert = sql`insert into ${table} (${sql.join(columns, sql`, `)}) ${sql.join(selects, sql` union all `)}`;
+  return [sql`${sql.identifier(`new_${gone}`)} as (${insert} returning 1)`];
 }
 
 function pgTermStatement(
+  check: SQL,
   termId: string,
   cov?: InsuranceCoverage[],
   disc?: InsuranceTermDiscount[]
 ) {
-  const parts: SQL[] = [];
+  const parts: SQL[] = [guarded(check)];
   if (cov) {
-    const rows = cov.map((c) => ({ ...c, createdAt: seconds(c.createdAt) }));
     parts.push(
       replaceStatement(sql`insurance_coverages`, sql`term_id = ${termId}`, 'gone_cov'),
-      sql`new_cov as (insert into insurance_coverages (id, term_id, vehicle_id, code, label, limit_per_person, limit_per_accident, limit_amount, limit_per_day, deductible, from_before, created_at, updated_at) select x."id", ${termId}, x."vehicleId", x."code", x."label", x."limitPerPerson", x."limitPerAccident", x."limitAmount", x."limitPerDay", x."deductible", false, x."createdAt", x."createdAt" from jsonb_to_recordset(${json(rows)}::jsonb) as x("id" text, "vehicleId" text, "code" text, "label" text, "limitPerPerson" bigint, "limitPerAccident" bigint, "limitAmount" bigint, "limitPerDay" bigint, "deductible" bigint, "createdAt" bigint) where ${ordered('gone_cov')} returning 1)`,
-      sql`legacy as (update insurance_terms set deductible_amount = null, coverage_limit = null where id = ${termId} returning 1)`
+      ...insertAfter('gone_cov', insuranceCoverages, cov),
+      sql`legacy as (update insurance_terms set deductible_amount = null, coverage_limit = null where id = ${termId} and ${passed} returning 1)`
     );
   }
   if (disc) {
-    const rows = disc.map((d) => ({ ...d, createdAt: seconds(d.createdAt) }));
     parts.push(
       replaceStatement(sql`insurance_term_discounts`, sql`term_id = ${termId}`, 'gone_disc'),
-      sql`new_disc as (insert into insurance_term_discounts (id, term_id, label, amount, created_at, updated_at) select x."id", ${termId}, x."label", x."amount", x."createdAt", x."createdAt" from jsonb_to_recordset(${json(rows)}::jsonb) as x("id" text, "label" text, "amount" bigint, "createdAt" bigint) where ${ordered('gone_disc')} returning 1)`
+      ...insertAfter('gone_disc', insuranceTermDiscounts, disc)
     );
   }
-  return sql`with ${sql.join(parts, sql`, `)} select 1 as done`;
+  return sql`with ${sql.join(parts, sql`, `)} select 1 as done from guard`;
+}
+
+async function passesInTransaction(db: AppHandle, check: SQL): Promise<boolean> {
+  return (await rawAll(db, sql`select 1 as ok where ${check}`)).length > 0;
+}
+
+function writeTermRows(
+  db: AppHandle,
+  target: TermTarget,
+  check: SQL,
+  cov?: InsuranceCoverage[],
+  disc?: InsuranceTermDiscount[]
+) {
+  const termId = target.term.id;
+  return db.transaction(async (tx) => {
+    if (!(await passesInTransaction(tx, check))) await refuseTermSave(tx, target);
+    if (cov) {
+      await tx.delete(insuranceCoverages).where(eq(insuranceCoverages.termId, termId));
+      if (cov.length > 0) await tx.insert(insuranceCoverages).values(cov);
+      await tx
+        .update(insuranceTerms)
+        .set({ deductibleAmount: null, coverageLimit: null })
+        .where(eq(insuranceTerms.id, termId));
+    }
+    if (disc) {
+      await tx.delete(insuranceTermDiscounts).where(eq(insuranceTermDiscounts.termId, termId));
+      if (disc.length > 0) await tx.insert(insuranceTermDiscounts).values(disc);
+    }
+  });
 }
 
 export async function replaceTermDetails(
-  policy: FullPolicy,
-  term: FullTerm,
+  target: TermTarget,
   input: TermDetailsInput,
-  scale: number
+  db: AppHandle = appContext().asyncDb
 ): Promise<FullPolicy> {
+  const { policy, term, scale } = target;
   const now = wholeSeconds();
   const cov = coverageRows(term, input, scale, now);
   const disc = discountRows(term, input, scale, now);
   if (!cov && !disc) return policy;
-  const db = appContext().asyncDb;
-  if (ACTIVE_DIALECT === 'pg') {
-    await rawAll(db, pgTermStatement(term.id, cov, disc));
+  const check = termStillWritable(target, input);
+  if (dbCapabilities().oneStatement) {
+    const saved = await writeUnderLocks(
+      db,
+      termDetailLocks(target, input),
+      pgTermStatement(check, term.id, cov, disc)
+    );
+    if (saved.length === 0) await refuseTermSave(db, target);
   } else {
-    await db.transaction(async (tx) => {
-      if (cov) {
-        await tx.delete(insuranceCoverages).where(eq(insuranceCoverages.termId, term.id));
-        if (cov.length > 0) await tx.insert(insuranceCoverages).values(cov);
-        await tx
-          .update(insuranceTerms)
-          .set({ deductibleAmount: null, coverageLimit: null })
-          .where(eq(insuranceTerms.id, term.id));
-      }
-      if (disc) {
-        await tx.delete(insuranceTermDiscounts).where(eq(insuranceTermDiscounts.termId, term.id));
-        if (disc.length > 0) await tx.insert(insuranceTermDiscounts).values(disc);
-      }
-    });
+    await writeTermRows(db, target, check, cov, disc);
   }
   const next: FullTerm = {
     ...term,
@@ -164,43 +208,50 @@ const CONTACT_COLUMNS = {
 };
 
 function pgPolicyStatement(
-  policyId: string,
+  policy: FullPolicy,
   contacts: ReturnType<typeof contactChanges>,
   drivers: InsurancePolicyDriver[] | undefined,
   now: Date
 ) {
-  const parts: SQL[] = [];
+  const policyId = policy.id;
+  const parts: SQL[] = [guarded(policyStillOwned(policy))];
   const sets = Object.entries(contacts).map(
     ([f, v]) => sql`${sql.identifier(CONTACT_COLUMNS[f as keyof typeof CONTACT_COLUMNS])} = ${v}`
   );
   if (sets.length > 0) {
     parts.push(
-      sql`pol as (update insurance_policies set ${sql.join(sets, sql`, `)}, updated_at = ${seconds(now)} where id = ${policyId} returning 1)`
+      sql`pol as (update insurance_policies set ${sql.join(sets, sql`, `)}, updated_at = ${seconds(now)} where id = ${policyId} and ${passed} returning 1)`
     );
   }
   if (drivers) {
-    const rows = drivers.map((d) => ({ ...d, createdAt: seconds(d.createdAt) }));
     parts.push(
       replaceStatement(sql`insurance_policy_drivers`, sql`policy_id = ${policyId}`, 'gone_drv'),
-      sql`new_drv as (insert into insurance_policy_drivers (id, policy_id, name, relationship, excluded, position, created_at, updated_at) select x."id", ${policyId}, x."name", x."relationship", x."excluded", x."position", x."createdAt", x."createdAt" from jsonb_to_recordset(${json(rows)}::jsonb) as x("id" text, "name" text, "relationship" text, "excluded" boolean, "position" integer, "createdAt" bigint) where ${ordered('gone_drv')} returning 1)`
+      ...insertAfter('gone_drv', insurancePolicyDrivers, drivers)
     );
   }
-  return sql`with ${sql.join(parts, sql`, `)} select 1 as done`;
+  return sql`with ${sql.join(parts, sql`, `)} select 1 as done from guard`;
 }
 
 export async function replacePolicyDetails(
   policy: FullPolicy,
-  input: PolicyDetailsInput
+  input: PolicyDetailsInput,
+  db: AppHandle = appContext().asyncDb
 ): Promise<FullPolicy> {
   const now = wholeSeconds();
   const contacts = contactChanges(input);
   const drivers = driverRows(policy, input, now);
   if (Object.keys(contacts).length === 0 && !drivers) return policy;
-  const db = appContext().asyncDb;
-  if (ACTIVE_DIALECT === 'pg') {
-    await rawAll(db, pgPolicyStatement(policy.id, contacts, drivers, now));
+  const missing = () => new NotFoundError('Insurance policy');
+  if (dbCapabilities().oneStatement) {
+    const saved = await writeUnderLocks(
+      db,
+      policyDetailLocks(policy),
+      pgPolicyStatement(policy, contacts, drivers, now)
+    );
+    if (saved.length === 0) throw missing();
   } else {
     await db.transaction(async (tx) => {
+      if (!(await passesInTransaction(tx, policyStillOwned(policy)))) throw missing();
       if (Object.keys(contacts).length > 0) {
         await tx
           .update(insurancePolicies)

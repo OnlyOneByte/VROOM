@@ -1,5 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
+import { insertSelectFields } from '../../db/dialect';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   expenses,
@@ -157,19 +158,27 @@ async function syncLegacyCoverage(
     return;
   }
   const amount = kind === 'ded' ? { deductible: value } : { limitAmount: value };
+  const row = {
+    id,
+    termId: term.id,
+    vehicleId: null,
+    code: 'other',
+    label: kind === 'ded' ? 'Deductible (from before)' : 'Coverage limit (from before)',
+    fromBefore: true,
+    createdAt: term.createdAt,
+    updatedAt: term.updatedAt,
+    ...amount,
+  };
+  const stored = kind === 'ded' ? insuranceTerms.deductibleAmount : insuranceTerms.coverageLimit;
   await db
     .insert(insuranceCoverages)
-    .values({
-      id,
-      termId: term.id,
-      vehicleId: null,
-      code: 'other',
-      label: kind === 'ded' ? 'Deductible (from before)' : 'Coverage limit (from before)',
-      fromBefore: true,
-      createdAt: term.createdAt,
-      updatedAt: term.updatedAt,
-      ...amount,
-    })
+    .select(
+      (qb) =>
+        qb
+          .select(insertSelectFields(insuranceCoverages, row))
+          .from(insuranceTerms)
+          .where(and(eq(insuranceTerms.id, term.id), eq(stored, value))) as never
+    )
     .onConflictDoUpdate({
       target: insuranceCoverages.id,
       set: amount,

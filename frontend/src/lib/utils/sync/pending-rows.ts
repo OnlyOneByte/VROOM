@@ -1,6 +1,8 @@
 import type { Expense, ExpenseCategory, ExpenseSummary } from '#lib/types/index.ts';
 import type { OfflineExpense } from '#lib/utils/sync/expense-outbox.ts';
+import { INCOMPLETE_FUEL_REASON } from '#lib/utils/sync/incomplete-fuel.ts';
 import { toDateInputValue } from '#lib/utils/formatters.ts';
+import { m } from '#lib/paraglide/messages.js';
 
 export interface PendingRowState {
 	status: 'saving' | 'failed';
@@ -38,9 +40,11 @@ export function pendingExpenseRow(entry: OfflineExpense): Expense {
 }
 
 export function pendingRowState(entry: OfflineExpense): PendingRowState {
-	const error = entry.needsAttention
-		? (entry.attentionReason ?? 'Needs attention')
-		: entry.lastError;
+	const reason =
+		entry.attentionReason === INCOMPLETE_FUEL_REASON
+			? m.exp_incomplete_fuel()
+			: entry.attentionReason;
+	const error = entry.needsAttention ? (reason ?? m.exp_needs_attention()) : entry.lastError;
 	return error
 		? {
 				status: 'failed',
@@ -52,8 +56,8 @@ export function pendingRowState(entry: OfflineExpense): PendingRowState {
 }
 
 export function pendingSyncNote(state: PendingRowState): string {
-	if (state.status !== 'failed') return 'Unsynced';
-	return state.reachedServer ? "Receipt didn't upload" : 'Not saved';
+	if (state.status !== 'failed') return m.exp_sync_unsynced();
+	return state.reachedServer ? m.exp_sync_receipt_failed() : m.exp_sync_not_saved();
 }
 
 export interface PendingRowFilters {

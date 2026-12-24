@@ -32,14 +32,14 @@ routes.put(
   async (c) => {
     const { id, termId } = c.req.valid('param');
     const input = c.req.valid('json');
-    const { policy, scale } = await ownedPolicy(c, id);
+    const { policy, scale, currency } = await ownedPolicy(c, id);
     const term = policy.terms.find((t) => t.id === termId);
     if (!term) throw new NotFoundError('Insurance term');
     const cars = new Set(term.vehicles.map((v) => v.vehicleId));
     if (input.coverages?.some((cov) => cov.vehicleId !== null && !cars.has(cov.vehicleId))) {
       throw new ValidationError('That car is not on this term');
     }
-    const saved = await replaceTermDetails(policy, term, input, scale);
+    const saved = await replaceTermDetails({ policy, term, scale, currency }, input);
     return c.json({ success: true, data: ownerPolicyToApi(saved, scale) });
   }
 );

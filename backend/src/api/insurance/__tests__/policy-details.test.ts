@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { ConflictError, NotFoundError } from '../../../errors';
+import { ROUTE_PERMISSIONS } from '../../../permissions/route-map';
 import {
   createTestApp,
   type DataEnvelope,
@@ -8,6 +11,10 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { termDetailLocks } from '../details-guard';
+import { replacePolicyDetails, replaceTermDetails } from '../details-write';
+import { type FullPolicy, type FullTerm, readPolicies } from '../read';
+import { syncStructuredInsurance } from '../structured-sync';
 
 let ctx: TestApp;
 
@@ -308,5 +315,216 @@ describe('saving a policy’s phone numbers and drivers', () => {
     });
     expect(res.status).toBe(404);
     expect((await readPolicy(policy.id)).drivers).toEqual([]);
+  });
+});
+
+const ownerLoad = async (policyId: string, termId?: string) => {
+  const { policies, scaleOf, currencyOf } = await readPolicies({ policyId });
+  const policy = policies[0] as FullPolicy;
+  const term = policy.terms.find((t) => t.id === (termId ?? policy.terms[0]?.id)) as FullTerm;
+  return {
+    policy,
+    term,
+    scale: scaleOf(policy.userId),
+    currency: currencyOf(policy.userId),
+  };
+};
+
+describe('both saves are owner-only insurance writes', () => {
+  test('the route map lists both saves as insurance writes', () => {
+    expect(ROUTE_PERMISSIONS['PUT /api/v1/insurance/:id/terms/:termId/details']).toBe(
+      'vehicle.insurance.write'
+    );
+    expect(ROUTE_PERMISSIONS['PUT /api/v1/insurance/:id/details']).toBe('vehicle.insurance.write');
+  });
+
+  test('the owner gets 200 from both saves', async () => {
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    const term = await ctx.authed('PUT', termPath(policy), { discounts: [] });
+    expect(term.status).toBe(200);
+    const details = await ctx.authed('PUT', `/api/v1/insurance/${policy.id}/details`, {
+      drivers: [],
+    });
+    expect(details.status).toBe(200);
+  });
+});
+
+describe('a term covering an archived car', () => {
+  test('refuses a coverage save and leaves the term as it was', async () => {
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    const before = await readPolicy(policy.id);
+    const archived = await ctx.authed('PUT', `/api/v1/vehicles/${camry}/archive`, {});
+    expect(archived.status).toBe(200);
+
+    const res = await ctx.authed('PUT', termPath(policy), {
+      coverages: [{ vehicleId: camry, code: 'collision', deductible: 500 }],
+      discounts: [{ label: 'Paperless' }],
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('archived');
+    expect((await readPolicy(policy.id)).terms).toEqual(before.terms);
+  });
+});
+
+describe('the save rechecks what it was loaded with', () => {
+  const collision = (vehicleId: string) => ({
+    coverages: [{ vehicleId, code: 'collision' as const, deductible: 50000 }],
+  });
+
+  test('a currency change after the load saves nothing', async () => {
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    const loaded = await ownerLoad(policy.id);
+    const before = await readPolicy(policy.id);
+    expect((await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'EUR' })).status).toBe(200);
+
+    const save = replaceTermDetails(loaded, collision(camry));
+    await expect(save).rejects.toBeInstanceOf(ConflictError);
+    await expect(save).rejects.toThrow('currency changed');
+    expect((await readPolicy(policy.id)).terms).toEqual(before.terms);
+  });
+
+  test('a car taken off the term after the load gets no coverage', async () => {
+    const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
+    const policy = await seedPolicy([camry, civic]);
+    const loaded = await ownerLoad(policy.id);
+    const removed = await ctx.authed(
+      'PUT',
+      `/api/v1/insurance/${policy.id}/terms/${policy.terms[0]?.id}`,
+      { vehicleCoverage: { vehicleIds: [camry] } }
+    );
+    expect(removed.status).toBe(200);
+    const before = await readPolicy(policy.id);
+
+    await expect(replaceTermDetails(loaded, collision(civic))).rejects.toBeInstanceOf(
+      ConflictError
+    );
+    expect((await readPolicy(policy.id)).terms).toEqual(before.terms);
+  });
+
+  test('a car that changed owners after the load is not written', async () => {
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    const loaded = await ownerLoad(policy.id);
+    const before = await readPolicy(policy.id);
+    const buyer = await createInvitee(ctx, 'details-buyer');
+    await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [buyer.id, camry]);
+
+    await expect(replaceTermDetails(loaded, collision(camry))).rejects.toBeInstanceOf(
+      ConflictError
+    );
+    expect((await readPolicy(policy.id)).terms).toEqual(before.terms);
+  });
+
+  test('a policy deleted after the load is a 404 for both saves', async () => {
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    const loaded = await ownerLoad(policy.id);
+    expect((await ctx.authed('DELETE', `/api/v1/insurance/${policy.id}`)).status).toBe(200);
+
+    await expect(replaceTermDetails(loaded, collision(camry))).rejects.toBeInstanceOf(
+      NotFoundError
+    );
+    await expect(
+      replacePolicyDetails(loaded.policy, { drivers: [{ name: 'Sam' }] })
+    ).rejects.toBeInstanceOf(NotFoundError);
+    const drivers = await ctx.sql.all(
+      'SELECT id FROM insurance_policy_drivers WHERE policy_id = ?',
+      [policy.id]
+    );
+    expect(drivers).toEqual([]);
+  });
+
+  test('locks the preferences, then the cars in id order, then the policy, then the term', () => {
+    const pg = new PgDialect();
+    const target = {
+      policy: { id: 'pol-1', userId: 'owner-1' },
+      term: { id: 'term-1', vehicles: [{ vehicleId: 'car-b' }, { vehicleId: 'car-a' }] },
+    } as unknown as Parameters<typeof termDetailLocks>[0];
+    const order = termDetailLocks(target, { coverages: [] }).map(({ strength, rows }) => {
+      const query = pg.sqlToQuery(rows);
+      return [strength, query.sql.match(/from "(\w+)"/)?.[1], query.params[0]];
+    });
+    expect(order).toEqual([
+      ['key share', 'user_preferences', 'owner-1'],
+      ['share', 'vehicles', 'car-a'],
+      ['share', 'vehicles', 'car-b'],
+      ['key share', 'insurance_policies', 'pol-1'],
+      ['no key update', 'insurance_terms', 'term-1'],
+    ]);
+  });
+});
+
+describe('the carried-over rows stay gone after a save to another term', () => {
+  const secondTerm = {
+    startDate: '2025-01-01T00:00:00.000Z',
+    endDate: '2026-01-01T00:00:00.000Z',
+    deductibleAmount: 750,
+  };
+
+  const firstTermRows = async (policyId: string, termId: string) => {
+    const term = (await readPolicy(policyId)).terms.find((t) => t.id === termId);
+    return {
+      legacy: [term?.deductibleAmount, term?.coverageLimit],
+      fromBefore: term?.coverages.filter((c) => c.fromBefore) ?? [],
+      codes: term?.coverages.map((c) => c.code),
+    };
+  };
+
+  test('editing or adding another term keeps the saved term as it was saved', async () => {
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    const first = policy.terms[0]?.id as string;
+    const added = await ctx.authed('POST', `/api/v1/insurance/${policy.id}/terms`, {
+      ...secondTerm,
+      vehicleCoverage: { vehicleIds: [camry] },
+    });
+    expect(added.status).toBe(201);
+    const second = (await json<DataEnvelope<Policy>>(added)).data.terms.find(
+      (t) => t.id !== first
+    )?.id;
+    const saved = await ctx.authed('PUT', termPath(policy), {
+      coverages: [{ vehicleId: camry, code: 'collision', deductible: 250 }],
+    });
+    expect(saved.status).toBe(200);
+
+    const edit = await ctx.authed('PUT', `/api/v1/insurance/${policy.id}/terms/${second}`, {
+      policyNumber: 'HM-2',
+    });
+    expect(edit.status).toBe(200);
+    const third = await ctx.authed('POST', `/api/v1/insurance/${policy.id}/terms`, {
+      startDate: '2026-01-01T00:00:00.000Z',
+      endDate: '2027-01-01T00:00:00.000Z',
+      coverageLimit: 50000,
+      vehicleCoverage: { vehicleIds: [camry] },
+    });
+    expect(third.status).toBe(201);
+
+    expect(await firstTermRows(policy.id, first)).toEqual({
+      legacy: [null, null],
+      fromBefore: [],
+      codes: ['collision'],
+    });
+  });
+
+  test('a resync from a snapshot taken before the save does not bring them back', async () => {
+    const camry = await seedVehicle(ctx);
+    const policy = await seedPolicy([camry]);
+    const first = policy.terms[0]?.id as string;
+    const stale = (await ownerLoad(policy.id)).policy;
+    const saved = await ctx.authed('PUT', termPath(policy), {
+      coverages: [{ vehicleId: camry, code: 'collision', deductible: 250 }],
+    });
+    expect(saved.status).toBe(200);
+
+    await syncStructuredInsurance(stale);
+
+    expect(await firstTermRows(policy.id, first)).toEqual({
+      legacy: [null, null],
+      fromBefore: [],
+      codes: ['collision'],
+    });
   });
 });

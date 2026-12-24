@@ -1,8 +1,12 @@
 import { and, asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
-import { countNum } from '../../db/dialect';
+import { countNum, insertSelect } from '../../db/dialect';
+import type { AppDb } from '../../db/handle';
+import { carChangedHands, writeUnderLocks } from '../../db/row-locks';
 import { type NewPhotoRef, type PhotoRef, photoRefs, userProviders } from '../../db/schema';
 import { chunk } from '../../utils/chunk';
+import { photoCarGuard } from './photo-repository';
+
+type PhotoOnCar = { entityType: string; entityId: string; userId: string };
 
 export interface UpdateStatusOptions {
   status: 'pending' | 'active' | 'failed';
@@ -14,7 +18,7 @@ export interface UpdateStatusOptions {
 }
 
 export class PhotoRefRepository {
-  constructor(private db: AsyncAppDatabase) {}
+  constructor(private db: AppDb) {}
 
   async findActiveByPhotoAndProvider(
     photoId: string,
@@ -47,6 +51,24 @@ export class PhotoRefRepository {
   async create(data: NewPhotoRef): Promise<PhotoRef> {
     const result = await this.db.insert(photoRefs).values(data).returning();
     return result[0];
+  }
+
+  async createOnOwnedCar(photo: PhotoOnCar, data: NewPhotoRef): Promise<void> {
+    if (!(await this.createIfCarOwned(photo, data))) throw carChangedHands();
+  }
+
+  async createIfCarOwned(photo: PhotoOnCar, data: NewPhotoRef): Promise<boolean> {
+    const guard = photoCarGuard(photo.entityType, photo.entityId, photo.userId);
+    if (!guard) {
+      await this.create(data);
+      return true;
+    }
+    const rows = await writeUnderLocks(
+      this.db,
+      guard.locks,
+      sql`${insertSelect(photoRefs, data, sql`where ${guard.owned}`)} returning ${sql.identifier('id')}`
+    );
+    return rows.length > 0;
   }
 
   async updateStatus(id: string, options: UpdateStatusOptions): Promise<void> {

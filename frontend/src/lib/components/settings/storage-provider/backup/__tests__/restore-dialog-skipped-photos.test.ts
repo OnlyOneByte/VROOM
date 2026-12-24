@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { RestoreProviderInfo, RestoreResult } from '#lib/types/index.ts';
 
@@ -62,5 +62,47 @@ describe('RestoreDialog skipped photos', () => {
 		await previewFromSheets({ success: true, preview: { vehicles: 1 } });
 
 		expect(screen.queryByTestId('restore-skipped-photos')).toBeNull();
+		expect(screen.queryByTestId('restore-skipped-cars')).toBeNull();
+	});
+
+	test('the preview names the cars that now belong to someone else', async () => {
+		await previewFromSheets({
+			success: true,
+			preview: { vehicles: 2 },
+			skipped: { handedOverCars: [{ id: 'v1', name: 'Daily Driver' }] }
+		});
+
+		const note = screen.getByTestId('restore-skipped-cars');
+		expect(note).toHaveAttribute('role', 'status');
+		expect(note).toHaveTextContent(
+			"This car has a new owner since the backup was made, so it and its records won't be restored:"
+		);
+		expect(within(note).getByRole('listitem')).toHaveTextContent('Daily Driver');
+		expect(screen.queryByTestId('restore-skipped-photos')).toBeNull();
+	});
+
+	test('several handed-over cars are listed together', async () => {
+		await previewFromSheets({
+			success: true,
+			preview: { vehicles: 3 },
+			skipped: {
+				photos: 1,
+				handedOverCars: [
+					{ id: 'v1', name: 'Daily Driver' },
+					{ id: 'v2', name: 'Camper' }
+				]
+			}
+		});
+
+		const note = screen.getByTestId('restore-skipped-cars');
+		expect(note).toHaveTextContent('These cars have a new owner since the backup was made');
+		expect(
+			within(note)
+				.getAllByRole('listitem')
+				.map(li => li.textContent?.trim())
+		).toEqual(['Daily Driver', 'Camper']);
+		expect(screen.getByTestId('restore-skipped-photos')).toHaveTextContent(
+			"1 photo won't be restored"
+		);
 	});
 });

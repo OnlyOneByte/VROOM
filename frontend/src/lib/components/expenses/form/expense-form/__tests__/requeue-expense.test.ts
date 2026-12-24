@@ -46,10 +46,13 @@ const { ExpenseFormState } = await import('../expense-form-state.svelte');
 const { loadQueuedExpense, loadQueuedPhotos } = await import('../expense-form-loaders');
 const {
 	saveQueuedExpense,
-	REQUEUE_FAILED_MESSAGE,
-	REQUEUE_NOT_PARKED_MESSAGE,
-	REQUEUE_PHOTOS_UNREADABLE_MESSAGE
+	requeueFailedMessage,
+	requeueNotParkedMessage,
+	requeuePhotosUnreadableMessage
 } = await import('../requeue-expense');
+const REQUEUE_FAILED_MESSAGE = requeueFailedMessage();
+const REQUEUE_NOT_PARKED_MESSAGE = requeueNotParkedMessage();
+const REQUEUE_PHOTOS_UNREADABLE_MESSAGE = requeuePhotosUnreadableMessage();
 
 const parked: OfflineExpense = {
 	id: 'offline_1',

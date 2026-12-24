@@ -14,10 +14,10 @@ import {
   TABLE_FILENAME_MAP,
   TABLE_SCHEMA_MAP,
 } from '../../config';
-import type { AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
+import type { AppHandle } from '../../db/handle';
 import type { UserProvider } from '../../db/schema';
 import {
   expenses,
@@ -46,7 +46,7 @@ import {
   vehicleShares,
   vehicles,
 } from '../../db/schema';
-import { CHARGER_TYPES, type SplitConfig } from '../../db/types';
+import { CHARGER_TYPES } from '../../db/types';
 import { AppError, NotFoundError, ValidationError } from '../../errors';
 import type {
   BackupConfig,
@@ -74,37 +74,12 @@ import {
 import { type PhotoExportReport, photoEntries } from './backup-photos';
 import { hasZipBackup } from './backup-strategy';
 import { structuredInsurance } from './insurance-upgrade';
+import { MONEY_CENTS_FIELDS, rescaleMoneyTables, toNumberOrNull } from './money-rescale';
 
 interface ValidationResult {
   valid: boolean;
   errors: string[];
 }
-
-export const MONEY_CENTS_FIELDS = new Set<string>([
-  'purchasePrice',
-  'salePrice',
-  'originalAmount',
-  'paymentAmount',
-  'residualValue',
-  'excessMileageFee',
-  'deductibleAmount',
-  'coverageLimit',
-  'totalCost',
-  'monthlyCost',
-  'premiumTotal',
-  'feesTotal',
-  'refundTotal',
-  'premiumAmount',
-  'limitPerPerson',
-  'limitPerAccident',
-  'limitAmount',
-  'limitPerDay',
-  'deductible',
-  'amount',
-  'payoutAmount',
-  'expenseAmount',
-  'groupTotal',
-]);
 
 function normalizeEndpoint(endpoint: string): string {
   const trimmed = endpoint.trim();
@@ -159,14 +134,6 @@ function isOlderThan(version: Version, than: Version): boolean {
   return false;
 }
 
-function toNumberOrNull(value: unknown): number | null {
-  if (value === undefined || value === null) return null;
-  const text = String(value).replace(/,/g, '').trim();
-  if (text === '' || text === 'null' || text === 'NULL' || text === 'undefined') return null;
-  const num = Number(text);
-  return Number.isNaN(num) ? null : num;
-}
-
 function dollarsToCents(tables: BackupTables): BackupTables {
   const upgraded: BackupTables = { ...tables };
   for (const [key, rows] of Object.entries(tables)) {
@@ -187,156 +154,10 @@ function dollarsToCents(tables: BackupTables): BackupTables {
   return upgraded;
 }
 
-function roundHalfAway(value: number): number {
-  return Math.sign(value) * Math.round(Math.abs(value)) || 0;
-}
-
-export function rescaleParts(total: number, parts: number[], from: number, to: number) {
-  const rescaledTotal = roundHalfAway((total * to) / from);
-  const scaled = parts.map((part) => Math.round(part) * to);
-  const floored = scaled.map((value) => Math.floor(value / from));
-  const byRemainder = scaled
-    .map((value, index) => ({ index, remainder: value - (floored[index] ?? 0) * from }))
-    .sort((a, b) => b.remainder - a.remainder || a.index - b.index);
-  let left = rescaledTotal - floored.reduce((sum, part) => sum + part, 0);
-  for (const { index } of byRemainder) {
-    if (left <= 0) break;
-    floored[index] = (floored[index] ?? 0) + 1;
-    left--;
-  }
-  return { total: rescaledTotal, parts: floored };
-}
-
-function parseSplitConfig(value: unknown): unknown {
-  if (typeof value !== 'string' || value === '') return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return value;
-  }
-}
-
-function rescaleReminder(
-  row: Record<string, unknown>,
-  total: number | null,
-  from: number,
-  to: number
-): Record<string, unknown> {
-  const parsed = parseSplitConfig(row.expenseSplitConfig);
-  if (!parsed || typeof parsed !== 'object' || (parsed as SplitConfig).method !== 'absolute') {
-    return row;
-  }
-  const split = parsed as Extract<SplitConfig, { method: 'absolute' }>;
-  if (!Array.isArray(split.allocations)) return row;
-  const amounts = split.allocations.map((a) => Number(a.amount));
-  const rescaled = rescaleParts(total ?? amounts.reduce((a, b) => a + b, 0), amounts, from, to);
-  const out = {
-    ...split,
-    allocations: split.allocations.map((a, i) => ({ ...a, amount: rescaled.parts[i] })),
-  };
-  return {
-    ...row,
-    expenseSplitConfig: typeof row.expenseSplitConfig === 'string' ? JSON.stringify(out) : out,
-  };
-}
-
-function rescaleSplitGroups(
-  rows: Record<string, unknown>[],
-  sourceRows: Record<string, unknown>[],
-  from: number,
-  to: number
-) {
-  const legsByGroup = new Map<string, number[]>();
-  sourceRows.forEach((row, index) => {
-    if (row.groupId) {
-      const group = String(row.groupId);
-      legsByGroup.set(group, [...(legsByGroup.get(group) ?? []), index]);
-    }
-  });
-  for (const indexes of legsByGroup.values()) {
-    const total = toNumberOrNull(sourceRows[indexes[0] ?? -1]?.groupTotal);
-    if (total === null) continue;
-    const ordered = [...indexes].sort((a, b) =>
-      String(sourceRows[a]?.id).localeCompare(String(sourceRows[b]?.id))
-    );
-    const { parts } = rescaleParts(
-      total,
-      ordered.map((i) => toNumberOrNull(sourceRows[i]?.expenseAmount) ?? 0),
-      from,
-      to
-    );
-    ordered.forEach((rowIndex, i) => {
-      const row = rows[rowIndex];
-      if (row) row.expenseAmount = parts[i];
-    });
-  }
-  return rows;
-}
-
 export function centsToMinorUnits(tables: BackupTables, accountCurrency = 'USD'): BackupTables {
   const currency = tables.userPreferences?.[0]?.currencyUnit ?? accountCurrency;
   const scale = minorUnitScale(String(currency));
   return scale === 100 ? tables : rescaleMoneyTables(tables, 100, scale);
-}
-
-export function rescaleMoneyTables(
-  tables: BackupTables,
-  from: number,
-  to: number,
-  schemas: Record<string, Table> = TABLE_SCHEMA_MAP
-): BackupTables {
-  const rescale = (amount: number) => roundHalfAway((amount * to) / from);
-  const upgraded: BackupTables = { ...tables };
-  for (const [key, rows] of Object.entries(tables)) {
-    const table = schemas[key];
-    if (!table) continue;
-    const columns = Object.keys(getTableColumns(table));
-    const moneyColumns = columns.filter((name) => MONEY_CENTS_FIELDS.has(name));
-    const rescaled = rows.map((row) => {
-      const out = { ...row };
-      for (const column of moneyColumns) {
-        const amount = toNumberOrNull(row[column]);
-        if (amount !== null) out[column] = rescale(amount);
-      }
-      return columns.includes('expenseSplitConfig')
-        ? rescaleReminder(out, toNumberOrNull(row.expenseAmount), from, to)
-        : out;
-    });
-    upgraded[key] =
-      key === 'expenses'
-        ? rescaleSplitGroups(rescaled, rows, from, to)
-        : key === 'insuranceTermVehicles'
-          ? rescalePremiumShares(rescaled, rows, from, to)
-          : rescaled;
-  }
-  return upgraded;
-}
-
-function rescalePremiumShares(
-  rows: Record<string, unknown>[],
-  sourceRows: Record<string, unknown>[],
-  from: number,
-  to: number
-) {
-  const byTerm = new Map<string, number[]>();
-  sourceRows.forEach((row, index) => {
-    if (toNumberOrNull(row.premiumAmount) === null) return;
-    const term = String(row.termId);
-    byTerm.set(term, [...(byTerm.get(term) ?? []), index]);
-  });
-  for (const unsorted of byTerm.values()) {
-    const indexes = [...unsorted].sort((a, b) =>
-      String(sourceRows[a]?.vehicleId).localeCompare(String(sourceRows[b]?.vehicleId))
-    );
-    const amounts = indexes.map((i) => toNumberOrNull(sourceRows[i]?.premiumAmount) ?? 0);
-    const total = amounts.reduce((sum, amount) => sum + amount, 0);
-    const { parts } = rescaleParts(total, amounts, from, to);
-    indexes.forEach((rowIndex, i) => {
-      const row = rows[rowIndex];
-      if (row) row.premiumAmount = parts[i];
-    });
-  }
-  return rows;
 }
 
 const BACKUP_UPGRADE_STEPS: BackupUpgradeStep[] = [
@@ -692,13 +513,12 @@ class BackupService {
   }
 
   createBackup(userId: string): Promise<BackupData> {
-    if (ACTIVE_DIALECT === 'pg') return this.readBackupInOneStatement(appContext().asyncDb, userId);
-    return appContext().asyncDb.transaction((tx) => this.readBackup(tx, userId), {
-      mode: 'read',
-    });
+    const db = appContext().asyncDb;
+    if (dbCapabilities().oneStatement) return this.readBackupInOneStatement(db, userId);
+    return db.transaction((tx) => this.readBackup(tx, userId), { mode: 'read' });
   }
 
-  private async readBackupInOneStatement(db: AsyncHandle, userId: string): Promise<BackupData> {
+  private async readBackupInOneStatement(db: AppHandle, userId: string): Promise<BackupData> {
     const owned = (_table: Table, query: SQLWrapper, order?: SQL) =>
       sql`(select coalesce(json_agg(t${order ? sql` order by ${order}` : sql``}), '[]') from (${query}) t)`;
     const ownedCar = (column: Column) =>
@@ -876,7 +696,7 @@ class BackupService {
     } as BackupData;
   }
 
-  private async readBackup(db: AsyncHandle, userId: string): Promise<BackupData> {
+  private async readBackup(db: AppHandle, userId: string): Promise<BackupData> {
     const [
       userVehicles,
       userExpenses,
@@ -1044,7 +864,7 @@ class BackupService {
   }
 
   private async storageProviderIdentities(
-    db: AsyncHandle,
+    db: AppHandle,
     userId: string,
     providerIds: string[]
   ): Promise<Record<string, string>> {

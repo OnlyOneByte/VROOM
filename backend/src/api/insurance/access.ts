@@ -8,6 +8,7 @@ import { type FullPolicy, readPolicies } from './read';
 interface LoadedPolicy {
   policy: FullPolicy;
   scale: number;
+  currency: string;
 }
 
 const loadedAtCheck = new WeakMap<Context, LoadedPolicy>();
@@ -15,10 +16,10 @@ const loadedAtCheck = new WeakMap<Context, LoadedPolicy>();
 async function loadPolicy(c: Context | undefined, policyId: string): Promise<LoadedPolicy> {
   const cached = c ? loadedAtCheck.get(c) : undefined;
   if (cached?.policy.id === policyId) return cached;
-  const { policies, scaleOf } = await readPolicies({ policyId });
+  const { policies, scaleOf, currencyOf } = await readPolicies({ policyId });
   const policy = policies[0];
   if (!policy) throw new NotFoundError('Insurance policy');
-  const loaded = { policy, scale: scaleOf(policy.userId) };
+  const loaded = { policy, scale: scaleOf(policy.userId), currency: currencyOf(policy.userId) };
   if (c) loadedAtCheck.set(c, loaded);
   return loaded;
 }

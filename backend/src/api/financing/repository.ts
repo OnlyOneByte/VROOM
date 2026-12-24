@@ -1,12 +1,12 @@
 import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import type { AppDb } from '../../db/handle';
 import type { NewVehicleFinancing, VehicleFinancing } from '../../db/schema';
-import { expenses, vehicleFinancing } from '../../db/schema';
+import { expenses, userPreferences, vehicleFinancing, vehicles } from '../../db/schema';
 import { DatabaseError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { calendarDayIn } from '../../utils/time-zone';
-import { insertIfCurrency, ownerCurrencyIs } from '../settings/repository';
+import { DEFAULT_CURRENCY, insertIfCurrency, ownerCurrencyIs } from '../settings/repository';
 
 export const PAYOFF_BALANCE_THRESHOLD = 100;
 
@@ -75,6 +75,18 @@ export interface ScheduledPayment<P extends DatedPayment = DatedPayment> {
   principalAmount: number;
   interestAmount: number;
   remainingBalance: number;
+}
+
+export interface FinancingWithPayments {
+  financing: VehicleFinancing;
+  payments: (DatedPayment & { id: string })[];
+  ownerCurrency: string;
+}
+
+export interface FinancingWithBalance {
+  financing: VehicleFinancing;
+  balance: number;
+  ownerCurrency: string;
 }
 
 export function amortizedSchedule<P extends DatedPayment>(
@@ -152,7 +164,7 @@ export function amortizedBalance(
 }
 
 export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVehicleFinancing> {
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     super(db, vehicleFinancing);
   }
 
@@ -187,21 +199,43 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
     return result[0] || null;
   }
 
+  async findByVehicleIdWithBalance(
+    vehicleId: string,
+    timeZone?: string
+  ): Promise<FinancingWithBalance | null> {
+    const sameRowAsFindByVehicleId = this.db
+      .select({ id: vehicleFinancing.id })
+      .from(vehicleFinancing)
+      .where(eq(vehicleFinancing.vehicleId, vehicleId))
+      .limit(1);
+    const { records, paymentsByFinancing, currencyOf } = await this.loadAmortization(
+      eq(vehicleFinancing.id, sameRowAsFindByVehicleId)
+    );
+    const financing = records[0];
+    if (!financing) return null;
+    return {
+      financing,
+      balance: amortizedBalance(financing, paymentsByFinancing.get(financing.id) ?? [], timeZone),
+      ownerCurrency: currencyOf(financing.id),
+    };
+  }
+
   async computeBalance(financingId: string, timeZone?: string): Promise<number> {
     const balances = await this.computeBalances([financingId], timeZone);
     return balances.get(financingId) ?? 0;
   }
 
-  async computeSchedule(
-    financingId: string,
-    timeZone?: string
-  ): Promise<ScheduledPayment<DatedPayment & { id: string }>[]> {
-    const { records, paymentsByFinancing } = await this.loadAmortization(
+  async findWithPayments(financingId: string): Promise<FinancingWithPayments | null> {
+    const { records, paymentsByFinancing, currencyOf } = await this.loadAmortization(
       eq(vehicleFinancing.id, financingId)
     );
-    const record = records[0];
-    if (!record) return [];
-    return amortizedSchedule(record, paymentsByFinancing.get(record.id) ?? [], timeZone);
+    const financing = records[0];
+    if (!financing) return null;
+    return {
+      financing,
+      payments: paymentsByFinancing.get(financing.id) ?? [],
+      ownerCurrency: currencyOf(financing.id),
+    };
   }
 
   async computeBalances(financingIds: string[], timeZone?: string): Promise<Map<string, number>> {
@@ -232,23 +266,18 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
   async findForVehicleWithBalance(
     vehicleId: string,
     timeZone?: string
-  ): Promise<{ financing: VehicleFinancing; balance: number } | null> {
-    const { records, paymentsByFinancing } = await this.loadAmortization(
-      eq(vehicleFinancing.vehicleId, vehicleId)
-    );
-    const financing = records[0];
-    if (!financing) return null;
-    const payments = paymentsByFinancing.get(financing.id) ?? [];
-    return { financing, balance: amortizedBalance(financing, payments, timeZone) };
+  ): Promise<FinancingWithBalance | null> {
+    const found = await this.findForVehiclesWithBalance([vehicleId], timeZone);
+    return found.get(vehicleId) ?? null;
   }
 
   async findForVehiclesWithBalance(
     vehicleIds: string[],
     timeZone?: string
-  ): Promise<Map<string, { financing: VehicleFinancing; balance: number }>> {
-    const found = new Map<string, { financing: VehicleFinancing; balance: number }>();
+  ): Promise<Map<string, FinancingWithBalance>> {
+    const found = new Map<string, FinancingWithBalance>();
     if (vehicleIds.length === 0) return found;
-    const { records, paymentsByFinancing } = await this.loadAmortization(
+    const { records, paymentsByFinancing, currencyOf } = await this.loadAmortization(
       inArray(vehicleFinancing.vehicleId, vehicleIds)
     );
     for (const financing of records) {
@@ -257,6 +286,7 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
       found.set(financing.vehicleId, {
         financing,
         balance: amortizedBalance(financing, payments, timeZone),
+        ownerCurrency: currencyOf(financing.id),
       });
     }
     return found;
@@ -266,9 +296,12 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
     const rows = await this.db
       .select({
         financing: vehicleFinancing,
+        currency: userPreferences.currencyUnit,
         payment: { id: expenses.id, date: expenses.date, amount: expenses.expenseAmount },
       })
       .from(vehicleFinancing)
+      .innerJoin(vehicles, eq(vehicles.id, vehicleFinancing.vehicleId))
+      .leftJoin(userPreferences, eq(userPreferences.userId, vehicles.userId))
       .leftJoin(
         expenses,
         and(eq(expenses.sourceType, 'financing'), eq(expenses.sourceId, vehicleFinancing.id))
@@ -278,13 +311,16 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
 
     const records: VehicleFinancing[] = [];
     const paymentsByFinancing = new Map<string, (DatedPayment & { id: string })[]>();
-    for (const { financing, payment } of rows) {
+    const currencies = new Map<string, string>();
+    for (const { financing, currency, payment } of rows) {
       if (!paymentsByFinancing.has(financing.id)) {
         records.push(financing);
         paymentsByFinancing.set(financing.id, []);
+        currencies.set(financing.id, currency ?? DEFAULT_CURRENCY);
       }
       if (payment) paymentsByFinancing.get(financing.id)?.push(payment);
     }
-    return { records, paymentsByFinancing };
+    const currencyOf = (financingId: string) => currencies.get(financingId) ?? DEFAULT_CURRENCY;
+    return { records, paymentsByFinancing, currencyOf };
   }
 }

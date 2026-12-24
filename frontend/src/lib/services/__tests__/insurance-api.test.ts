@@ -19,6 +19,8 @@ vi.mock('../api-client', async importOriginal => ({
 
 const { insuranceApi } = await import('../insurance-api');
 
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 const term: CreateTermRequest = {
 	startDate: '2025-01-01',
 	endDate: '2025-12-31',
@@ -43,11 +45,11 @@ describe('insuranceApi policies', () => {
 		]);
 	});
 
-	test('createPolicy POSTs the policy with its terms', async () => {
+	test('createPolicy POSTs the policy with its terms and the saving zone', async () => {
 		const request: CreatePolicyRequest = { company: 'Acme', terms: [term] };
 		post.mockResolvedValueOnce({ id: 'p1' });
 		await expect(insuranceApi.createPolicy(request)).resolves.toEqual({ id: 'p1' });
-		expect(post).toHaveBeenCalledWith('/insurance', request);
+		expect(post).toHaveBeenCalledWith('/insurance', { ...request, timeZone: ZONE });
 	});
 
 	test('updatePolicy PUTs and deletePolicy DELETEs the policy path', async () => {
@@ -67,15 +69,18 @@ describe('insuranceApi policies', () => {
 });
 
 describe('insuranceApi terms', () => {
-	test('term mutations target the nested term paths', async () => {
+	test('term mutations target the nested term paths and send the saving zone', async () => {
 		post.mockResolvedValueOnce({ id: 'p1' });
 		put.mockResolvedValueOnce({ id: 'p1' });
 		del.mockResolvedValueOnce({ id: 'p1' });
 		await insuranceApi.addTerm('p1', term);
 		await insuranceApi.updateTerm('p1', 't1', { policyNumber: null });
 		await expect(insuranceApi.deleteTerm('p1', 't1')).resolves.toEqual({ id: 'p1' });
-		expect(post).toHaveBeenCalledWith('/insurance/p1/terms', term);
-		expect(put).toHaveBeenCalledWith('/insurance/p1/terms/t1', { policyNumber: null });
+		expect(post).toHaveBeenCalledWith('/insurance/p1/terms', { ...term, timeZone: ZONE });
+		expect(put).toHaveBeenCalledWith('/insurance/p1/terms/t1', {
+			policyNumber: null,
+			timeZone: ZONE
+		});
 		expect(del).toHaveBeenCalledWith('/insurance/p1/terms/t1');
 	});
 });

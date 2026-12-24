@@ -69,8 +69,13 @@ takes settings only, and an OAuth provider takes two production files;
 `AppError` is the base (500) with `ValidationError` (400), `NoProviderError` (400),
 `AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
 `AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
-`ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
+`ExpenseChangedError`, `OdometerChangedError`, `ReminderChangedError` and `VehicleChangedError`
+(409, the record changed elsewhere since the client read it),
+`QueuedForOtherAccountError` (412, `QUEUED_FOR_OTHER_ACCOUNT`, offline changes queued for
+another account), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
 `OpenInvitesFullError` (429, too many open share invites for one vehicle),
+`ServerAiLimitError` (429, `SERVER_AI_LIMIT`, the account has used this month's requests on the
+server's AI provider and nothing else can serve the request),
 `DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
@@ -85,6 +90,15 @@ SQLite via `bun:sqlite` + Drizzle by default. When `DATABASE_URL` is a `postgres
 `drizzle-orm/bun-sqlite/migrator` or `drizzle-orm/bun-sql/migrator`; `bun run db:init`
 applies them locally. Do not use `drizzle-kit push` against a real database — it diffs the
 schema directly and will offer to drop columns.
+
+Each database is a descriptor in `DATABASES` (`src/db/dialect/registry.ts`): how its URL is
+read, its SQL helpers, its upkeep queries, its error codes and its capability flags. Startup,
+the health check and WAL checkpoints go through it. Code outside `src/db/` branches on
+`dbCapabilities()` rather than the dialect name. A ratchet in `db-handle-imports.test.ts`
+tolerates the one file that still names it (`api/auth/lucia.ts`, the Lucia adapter choice),
+and it allows no new ones. The registry also backs the hidden `database` provider kind, and the
+database contract kit runs on SQLite and Postgres alike. [Adding a database](conventions/AddingADatabase.md)
+lists what a third one needs.
 
 Every statement is a round trip, and on a networked Postgres that means a network RTT. Before you add or change a query, read the [query performance checklist](conventions/QueryPerformance.md). `backend/query-budgets.json` caps the round trips of key routes on both databases, and `backend/src/__tests__/query-budgets.test.ts` enforces those caps in CI.
 
@@ -165,8 +179,31 @@ Two alternatives were rejected:
   bottleneck.
 
 On Postgres the same `transaction(async (tx) => …)` signature runs through
-`src/db/async-postgres.ts` on one reserved Bun.sql connection, so call sites are the same on
-both databases.
+`src/db/async-postgres.ts`, so call sites are the same on both databases. Each backend process
+reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 1, from 1 to 64) at startup.
+The default keeps one transaction at a time per process. Values above 1 are experimental until
+the transactions that read a row and then write it by id are guarded against overlap (#3354).
+With more than one connection:
+
+- A transaction or a `pipeline` claims a free connection for its whole life. Its statements,
+  savepoints and any query on the plain handle from inside its callback run there, so they see its
+  uncommitted rows. When every connection is claimed, the next transaction waits for one to end,
+  and one that waited a second or more logs a warning with the wait and the pool size.
+- A query outside any transaction, including one run through `outsideTransaction(fn)`, runs on a
+  connection no transaction holds. It doesn't wait for open transactions and never sees their
+  uncommitted rows. With `DATABASE_POOL_SIZE=1` it waits for the open transaction, as on SQLite.
+- Transactions that must not overlap take a lock on the server: the row locks in
+  `src/db/row-locks.ts`, or `writerLock` for an advisory lock. Those work across connections and
+  across backend processes alike.
+- The pool changes which connection a statement uses, not how many statements a request sends,
+  so the query budgets hold for any pool size.
+
+Each connection is a Postgres backend, so the instances times the pool size must stay under the
+server's `max_connections`. With a pool above 1, a long transaction (an import, a currency
+change, a restore) holds one connection, not the whole process. To serve more at once, run more
+instances (or, once #3354 lands, raise the pool size), and keep transactions short. `src/db/__tests__/async-postgres-pool.test.ts` covers the
+routing, and `src/db/__tests__/postgres-pool-server.test.ts` proves it against a real server
+(`bun run test:postgres-locks` with `POSTGRES_LOCK_TEST_URL` set).
 
 **One database handle.** All app code queries through the async session,
 `appContext().asyncDb`, directly or through a repository, and every transaction runs on it.
@@ -342,10 +379,13 @@ Everything the user brings their own account for sits under `src/api/providers/d
 one registry per capability:
 
 - **storage** — Google Drive, Google Photos, S3-compatible, WebDAV (Nextcloud, ownCloud, NAS), plus an in-memory fake for tests and local development
-- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
+- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when it is picked as the default, or when the account has no vision provider of its own and the server's AI provider can't take the scan
 - **llm** — the assistant (the same providers, plus tool-calling)
 
-The assistant always answers with the asker's own AI provider. A tool that reads one car
+`resolveProvider` (`src/api/providers/resolve.ts`) picks the provider for each capability on its
+own: the account's own, or, when it has none for that capability, the provider an admin offers
+with `SERVER_AI` (a soft monthly quota per account); the deployment guide's
+[Server AI provider](deployment.md#server-ai-provider-on-the-page) has the full order. A tool that reads one car
 (`src/api/providers/domains/llm/tools.ts`) needs `vehicle.expense.read` and
 `vehicle.assistant.use` on it. Co-owners hold that permission; Editor, Viewer and custom vehicle
 roles don't, so a car owner turns questions on for one person with an allow override (Share →
@@ -388,9 +428,11 @@ Those counts are for the usual case of each kind. Three cases take more by desig
 - a CSV preset that needs a new mapping option also changes `import-mapping.ts`.
 
 Every provider also passes the contract kit for its capability
-(`backend/src/test-helpers/provider-contracts/`: storage, model, auth, import and descriptor), run by
+(`backend/src/test-helpers/provider-contracts/`: storage, model, auth, import, database and descriptor), run by
 `provider-contracts.test.ts` and `auth-provider-contracts.test.ts`; both fail when a registry
-entry has no contract subject.
+entry has no contract subject. The `database` kind is server-only and hidden from the catalog:
+`DATABASE_URL` picks the database, and its kit is described in
+[Adding a database](conventions/AddingADatabase.md).
 
 Auto-sync is inactivity-driven: a per-domain `changeTracker` middleware marks data changed on
 each successful write, the global activity middleware arms the inactivity timer, and when it

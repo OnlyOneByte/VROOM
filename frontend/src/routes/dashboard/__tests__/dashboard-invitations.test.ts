@@ -278,6 +278,28 @@ describe('dashboard sharing updates', () => {
 		expect(card).not.toHaveTextContent('Already seen');
 	});
 
+	test('an ownership offer links to the car, where it can be answered', async () => {
+		listReceived.mockResolvedValue([]);
+		listNotifications.mockResolvedValue([
+			UPDATE('n1', {
+				kind: 'transfer_offered',
+				title: 'Ownership offer',
+				body: 'Ana wants to make you the owner of Camp Wagon'
+			}),
+			UPDATE('n2', {
+				kind: 'transfer_declined',
+				title: 'Offer declined',
+				body: 'Ana declined to take over Van'
+			})
+		]);
+		render(Page);
+
+		expect(
+			await screen.findByRole('link', { name: 'Ana wants to make you the owner of Camp Wagon' })
+		).toHaveAttribute('href', '/vehicles/[id]?tab=people');
+		expect(screen.queryByRole('link', { name: 'Ana declined to take over Van' })).toBeNull();
+	});
+
 	test('marking one read removes it, and a failed request brings it back', async () => {
 		listReceived.mockResolvedValue([]);
 		listNotifications.mockResolvedValue([UPDATE('n1'), UPDATE('n2')]);

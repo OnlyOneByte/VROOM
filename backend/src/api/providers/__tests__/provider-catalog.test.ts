@@ -83,6 +83,10 @@ describe('GET /api/v1/providers/catalog', () => {
     }
   });
 
+  test('never lists the server database as a provider users can pick', async () => {
+    expect(await catalog('database')).toEqual([]);
+  });
+
   test('lists the built-in text reader as a receipt-scanning provider with nothing to set up', async () => {
     const ocr = (await catalog('ai.vision')).find((e) => e.id === 'local-ocr');
     expect(ocr).toMatchObject({ scope: 'builtin', connect: 'none', fields: [], secrets: [] });

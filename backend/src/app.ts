@@ -44,7 +44,7 @@ import { tripDraftRoutes } from './api/trips/draft-routes';
 import { routes as tripRoutes } from './api/trips/routes';
 import { routes as vehicleRoutes } from './api/vehicles/routes';
 import { CONFIG } from './config';
-import { checkDatabaseHealth } from './db/connection';
+import { checkDatabaseHealth } from './db/boot';
 import { createErrorResponse, NotFoundError } from './errors';
 import { activityTracker, bodyLimit, errorHandler, optionalAuth } from './middleware';
 import { QUEUED_FOR_HEADER } from './middleware/auth';

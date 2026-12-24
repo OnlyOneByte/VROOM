@@ -4,7 +4,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTestApp } from '../../../test-helpers/http-client';
 import { ZipArchive } from '../../../test-helpers/zip-archive';
-import { backupService, centsToMinorUnits, rescaleParts } from '../backup';
+import { backupService, centsToMinorUnits } from '../backup';
+import { rescaleParts } from '../money-rescale';
 import { restoreService } from '../restore';
 
 const FIXTURE_DIR = join(import.meta.dir, 'fixtures', 'backup-2.0.0');

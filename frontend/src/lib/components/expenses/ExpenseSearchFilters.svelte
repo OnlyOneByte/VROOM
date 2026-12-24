@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { MediaQuery } from 'svelte/reactivity';
+	import { m } from '#lib/paraglide/messages.js';
 	import { Search, SlidersHorizontal, X } from '@lucide/svelte';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -10,7 +11,6 @@
 	import { extractUniqueTags } from '#lib/utils/expense-filters.ts';
 	import { formatNumber } from '#lib/utils/formatters.ts';
 	import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_INFO } from '#lib/constants/expense-categories.ts';
-	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
 	import type { Expense, ExpenseFilters } from '#lib/types/index.ts';
 
 	type Sort = `${'date' | 'amount'}-${'asc' | 'desc'}`;
@@ -42,14 +42,14 @@
 	}: Props = $props();
 
 	const SORTS: Record<Sort, string> = {
-		'date-desc': 'Newest first',
-		'date-asc': 'Oldest first',
-		'amount-desc': 'Largest first',
-		'amount-asc': 'Smallest first'
+		'date-desc': m.exp_sort_newest_first(),
+		'date-asc': m.exp_sort_oldest_first(),
+		'amount-desc': m.exp_sort_largest_first(),
+		'amount-asc': m.exp_sort_smallest_first()
 	};
 	const sortOptions = Object.entries(SORTS).map(([value, label]) => ({ value, label }));
 	const categoryOptions = [
-		{ value: '', label: 'All' },
+		{ value: '', label: m.exp_all_categories() },
 		...EXPENSE_CATEGORIES.map(value => ({ value, label: EXPENSE_CATEGORY_INFO[value].shortLabel }))
 	];
 
@@ -72,7 +72,7 @@
 	}
 </script>
 
-<div class="space-y-3" role="search" aria-label="Find expenses">
+<div class="space-y-3" role="search" aria-label={m.exp_find()}>
 	<div class="flex gap-3">
 		<div class="relative min-w-0 flex-1">
 			<div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
@@ -82,9 +82,9 @@
 				type="text"
 				value={searchTerm}
 				oninput={e => onSearchChange(e.currentTarget.value)}
-				placeholder="Costco, tires or 42.50"
+				placeholder={m.exp_search_placeholder()}
 				class="h-12 w-full pl-10 sm:h-11"
-				aria-label="Search expenses"
+				aria-label={m.exp_search()}
 			/>
 		</div>
 		<Button
@@ -95,7 +95,7 @@
 			onclick={() => (sheetOpen = true)}
 		>
 			<SlidersHorizontal class="h-4 w-4" />
-			{sheetFilterCount > 0 ? `Filters · ${sheetFilterCount}` : 'Filters'}
+			{sheetFilterCount > 0 ? m.exp_filters_count({ count: sheetFilterCount }) : m.exp_filters()}
 		</Button>
 	</div>
 
@@ -103,7 +103,7 @@
 		<div class="flex justify-end">
 			<Button variant="outline" size="sm" class="h-10" onclick={onClearFilters}>
 				<X class="mr-2 h-4 w-4" />
-				{COMMON_MESSAGES.CLEAR_FILTERS}
+				{m.exp_clear_filters()}
 			</Button>
 		</div>
 	{/if}
@@ -115,30 +115,32 @@
 		class="max-h-[85vh] overflow-y-auto sm:max-h-none sm:w-[26rem] sm:max-w-full"
 	>
 		<Sheet.Header>
-			<Sheet.Title class="font-(family-name:--font-fig) text-3xl uppercase">Filters</Sheet.Title>
+			<Sheet.Title class="font-(family-name:--font-fig) text-3xl uppercase">
+				{m.exp_filters()}
+			</Sheet.Title>
 			<Sheet.Description>
-				Narrow this car's expenses by category, date and tags, and pick the order.
+				{m.exp_vehicle_filters_body()}
 			</Sheet.Description>
 		</Sheet.Header>
 		<div class="space-y-5 px-4">
 			<FilterPills
-				label="Category"
+				label={m.exp_category()}
 				options={categoryOptions}
 				selected={[category]}
 				onToggle={value => onCategoryChange(value === category ? '' : value)}
 			/>
 			<FilterPills
-				label="Sort"
+				label={m.exp_sort()}
 				options={sortOptions}
 				selected={[sort]}
 				onToggle={value => onSortChange(value as Sort)}
 			/>
 			<div class="space-y-2" role="group" aria-labelledby="vehicle-expense-dates-label">
-				<p id="vehicle-expense-dates-label" class="text-sm font-medium">Dates</p>
+				<p id="vehicle-expense-dates-label" class="text-sm font-medium">{m.exp_dates()}</p>
 				<DateRangePicker
 					bind:startValue={filters.startDate}
 					bind:endValue={filters.endDate}
-					placeholder="Any date"
+					placeholder={m.exp_any_date()}
 					class="w-full"
 				/>
 			</div>
@@ -151,10 +153,12 @@
 				onclick={clearSheetFilters}
 				disabled={sheetFilterCount === 0}
 			>
-				Clear
+				{m.exp_clear()}
 			</Button>
 			<Button size="lg" onclick={() => (sheetOpen = false)}>
-				{`Show ${formatNumber(resultCount, 0)} ${resultCount === 1 ? 'result' : 'results'}`}
+				{resultCount === 1
+					? m.exp_show_results_one()
+					: m.exp_show_results({ count: formatNumber(resultCount, 0) })}
 			</Button>
 		</Sheet.Footer>
 	</Sheet.Content>

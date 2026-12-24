@@ -1,7 +1,7 @@
 import { handleErrorWithNotification, logLoadFailure } from '#lib/utils/error-handling.ts';
 
 const TRY_AGAIN = 'Check your connection and try again.';
-const RELOAD = 'Still not loading. Reload the page to get the latest version.';
+export const CHUNK_RELOAD_HINT = 'Still not loading. Reload the page to get the latest version.';
 
 export interface LazyChunk<T> {
 	readonly promise: Promise<T>;
@@ -34,7 +34,7 @@ export function lazyChunk<T>(load: () => Promise<T>, context: string): LazyChunk
 			return current();
 		},
 		get message() {
-			return failedRetries >= 2 ? RELOAD : TRY_AGAIN;
+			return failedRetries >= 2 ? CHUNK_RELOAD_HINT : TRY_AGAIN;
 		},
 		retry() {
 			attempt += 1;

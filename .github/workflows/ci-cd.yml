@@ -24,6 +24,9 @@ env:
   REGISTRY: ghcr.io
   BACKEND_IMAGE_NAME: ${{ github.repository }}/backend
   FRONTEND_IMAGE_NAME: ${{ github.repository }}/frontend
+  # The describe blocks that only run on the preview target (frontend/e2e/README.md). A new
+  # preview-only describe goes here, or CI never runs it.
+  PREVIEW_ONLY_E2E: "PWA surface|Opening the app offline|With the service worker and no network at all|Security headers"
 
 jobs:
   backend-test:
@@ -137,7 +140,7 @@ jobs:
         run: bun run test:postgres
       - name: Run the backend suites that already pass on Postgres
         run: bun run test:postgres-suites
-      - name: Run the two-connection row-lock test on a Postgres server
+      - name: Run the row-lock and connection-pool tests on a Postgres server
         env:
           POSTGRES_LOCK_TEST_URL: postgres://vroom:ci-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/vroom
         run: bun run test:postgres-locks
@@ -288,14 +291,16 @@ jobs:
           fi
 
       - name: Any quarantined tests?
-        # Quarantined E2E only starts when a test carries the tag, so it costs no runner otherwise.
+        # Quarantined E2E only starts when a test file carries the @quarantine tag, so it costs no
+        # runner otherwise. Only the .ts sources count, since e2e/README.md quotes the tag. Plain
+        # shell with no install: a failing step here would skip the required jobs.
         id: tagged
         run: |
-          if grep -rqs '@quarantine' frontend/e2e; then
+          if grep -rqsl --include='*.ts' '@quarantine' frontend/e2e; then
             echo "found=true" >> "$GITHUB_OUTPUT"
           else
             echo "found=false" >> "$GITHUB_OUTPUT"
-            echo "No test is tagged @quarantine."
+            echo "No E2E test file carries @quarantine."
           fi
 
   frontend-checks:
@@ -343,6 +348,9 @@ jobs:
       - name: Run linting
         run: npm run lint
 
+      - name: Check formatting
+        run: npm run format:check
+
       - name: Run the time-zone tests
         run: npm run test:tz
 
@@ -383,7 +391,7 @@ jobs:
       - name: Run preview-only E2E tests (service worker, manifest, offline reload)
         env:
           E2E_TARGET: preview
-        run: npx playwright test --project=chromium --grep "PWA surface|Opening the app offline|With the service worker and no network at all|Security headers" --grep-invert @quarantine
+        run: npx playwright test --project=chromium --grep "$PREVIEW_ONLY_E2E" --grep-invert @quarantine
 
       - name: List tests that passed only on retry
         if: ${{ !cancelled() }}
@@ -519,12 +527,17 @@ jobs:
 
   frontend-e2e-quarantine:
     # Not a required check: it runs the tests tagged @quarantine so a fix can be seen working
-    # before the tag comes off (docs/conventions/Flaky-Tests.md).
-    name: Quarantined E2E
+    # before the tag comes off (docs/conventions/Flaky-Tests.md). Each target runs the tests the
+    # required jobs run there: preview-only tests on the preview target, the rest on dev.
+    name: Quarantined E2E (${{ matrix.target }})
     needs: changes
     if: needs.changes.outputs.quarantined == 'true'
     runs-on: ubuntu-latest
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [dev, preview]
     defaults:
       run:
         working-directory: ./frontend
@@ -563,8 +576,15 @@ jobs:
             npx playwright install --with-deps chromium
           fi
 
-      - name: Run the quarantined tests
-        run: npm run test:e2e:chromium -- --grep @quarantine --pass-with-no-tests
+      - name: Run the quarantined tests on the dev target
+        if: matrix.target == 'dev'
+        run: npm run test:e2e:chromium -- --grep @quarantine --grep-invert "$PREVIEW_ONLY_E2E" --pass-with-no-tests
+
+      - name: Run the quarantined preview-only tests on the preview target
+        if: matrix.target == 'preview'
+        env:
+          E2E_TARGET: preview
+        run: npx playwright test --project=chromium --grep "^(?=[\s\S]*@quarantine)(?=[\s\S]*(?:$PREVIEW_ONLY_E2E))" --pass-with-no-tests
 
       - name: List tests that passed only on retry
         if: ${{ !cancelled() }}
@@ -574,7 +594,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report-quarantine
+          name: playwright-report-quarantine-${{ matrix.target }}
           path: frontend/playwright-report/
           retention-days: 7
 
@@ -824,9 +844,64 @@ jobs:
           echo "frontend container status: $status"
           exit 1
 
-      - name: Check the backend image starts its runtime
+      - name: Check the backend image boots until healthy
         if: matrix.image == 'backend'
-        run: docker run --rm vroom-backend:check bun -e "process.exit(0)"
+        env:
+          REF: vroom-backend:check
+        run: |
+          wait_for_health() {
+            for _ in $(seq 1 60); do
+              state=$(docker inspect -f '{{.State.Status}}/{{.State.Health.Status}}' "$1")
+              [ "$state" = running/starting ] || break
+              sleep 2
+            done
+            echo "$state"
+          }
+          docker run -d --name backend-check --health-interval 2s -v /app/data \
+            -e NODE_ENV=production -e PROVIDER_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            -e GOOGLE_CLIENT_ID=ci-image-check -e GOOGLE_CLIENT_SECRET=ci-image-check \
+            -p 127.0.0.1:3001:3001 "$REF"
+          state=$(wait_for_health backend-check)
+          if [ "$state" != running/healthy ]; then
+            docker logs backend-check
+            echo "::error::The backend container never passed its healthcheck: $state"
+            exit 1
+          fi
+          health=$(mktemp)
+          code=$(curl -sS -o "$health" -w '%{http_code}' http://127.0.0.1:3001/health || true)
+          if [ "$code" != 200 ] || ! jq -e '.status == "ok"' "$health" > /dev/null; then
+            docker logs backend-check
+            echo "::error::/health must answer 200 with status ok, got $code: $(cat "$health")"
+            exit 1
+          fi
+          docker rm -fv backend-check
+          docker run -d --name backend-down --entrypoint sleep \
+            --health-interval 2s --health-start-period 1s --health-retries 1 "$REF" 300
+          state=$(wait_for_health backend-down)
+          docker rm -f backend-down
+          if [ "$state" != running/unhealthy ]; then
+            echo "::error::The healthcheck reports $state with no backend running, so it cannot catch a dead one"
+            exit 1
+          fi
+
+      - name: Check the boot check catches the old bun run -e healthcheck
+        if: matrix.image == 'backend'
+        run: |
+          probe=$(docker inspect -f '{{index .Config.Healthcheck.Test 3}}' vroom-backend:check)
+          docker run -d --name backend-old-probe --entrypoint sleep \
+            --health-cmd "bun run -e \"$probe\"" \
+            --health-interval 2s --health-start-period 1s --health-retries 1 vroom-backend:check 300
+          for _ in $(seq 1 60); do
+            state=$(docker inspect -f '{{.State.Status}}/{{.State.Health.Status}}' backend-old-probe)
+            [ "$state" = running/starting ] || break
+            sleep 2
+          done
+          docker rm -f backend-old-probe
+          if [ "$state" != running/healthy ]; then
+            echo "::error::The old bun run -e probe reported $state with no backend, so this no longer proves the boot check's no-backend leg catches it"
+            exit 1
+          fi
+          echo "The old bun run -e probe reports running/healthy with no backend running; the boot check's no-backend leg rejects that"
 
       - name: List fixable high and critical findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -838,7 +913,8 @@ jobs:
   build-images:
     name: Build ${{ matrix.image }} image (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
-    needs: [backend-test, frontend-test]
+    # The four required checks (CONTRIBUTING.md): an image never ships from a commit one failed on.
+    needs: [backend-test, backend-postgres, frontend-test, web-vitals]
     if: |
       (github.event_name == 'push' && github.ref == 'refs/heads/main')
       || github.event_name == 'release'
@@ -862,6 +938,21 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Check the release tag matches package.json
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mismatch=0
+          for app in backend frontend; do
+            version=$(jq -r .version "$app/package.json")
+            if [ "$TAG" != "v$version" ]; then
+              echo "::error file=$app/package.json::Release tag $TAG does not match v$version in $app/package.json; bump the version in both package.json files before releasing."
+              mismatch=1
+            fi
+          done
+          exit "$mismatch"
 
       - name: Publish and deploy only a release cut from main
         if: github.event_name == 'release'
@@ -912,6 +1003,46 @@ jobs:
           ARCH: ${{ matrix.arch == 'amd64' && 'x64' || 'arm64' }}
         run: docker run --rm "$REF" "$RUNTIME" -e "if (process.arch !== '$ARCH') process.exit(1)"
 
+      - name: Check the backend image boots until healthy
+        if: matrix.image == 'backend'
+        env:
+          REF: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+        run: |
+          wait_for_health() {
+            for _ in $(seq 1 60); do
+              state=$(docker inspect -f '{{.State.Status}}/{{.State.Health.Status}}' "$1")
+              [ "$state" = running/starting ] || break
+              sleep 2
+            done
+            echo "$state"
+          }
+          docker run -d --name backend-check --health-interval 2s -v /app/data \
+            -e NODE_ENV=production -e PROVIDER_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            -e GOOGLE_CLIENT_ID=ci-image-check -e GOOGLE_CLIENT_SECRET=ci-image-check \
+            -p 127.0.0.1:3001:3001 "$REF"
+          state=$(wait_for_health backend-check)
+          if [ "$state" != running/healthy ]; then
+            docker logs backend-check
+            echo "::error::The backend container never passed its healthcheck: $state"
+            exit 1
+          fi
+          health=$(mktemp)
+          code=$(curl -sS -o "$health" -w '%{http_code}' http://127.0.0.1:3001/health || true)
+          if [ "$code" != 200 ] || ! jq -e '.status == "ok"' "$health" > /dev/null; then
+            docker logs backend-check
+            echo "::error::/health must answer 200 with status ok, got $code: $(cat "$health")"
+            exit 1
+          fi
+          docker rm -fv backend-check
+          docker run -d --name backend-down --entrypoint sleep \
+            --health-interval 2s --health-start-period 1s --health-retries 1 "$REF" 300
+          state=$(wait_for_health backend-down)
+          docker rm -f backend-down
+          if [ "$state" != running/unhealthy ]; then
+            echo "::error::The healthcheck reports $state with no backend running, so it cannot catch a dead one"
+            exit 1
+          fi
+
       # Pinned by commit, not tag: this action's tags were once rewritten in a supply-chain attack.
       - name: Scan the image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -961,6 +1092,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     strategy:
       matrix:
         image: [backend, frontend]
@@ -1024,9 +1157,19 @@ jobs:
     name: Trigger Deployment
     runs-on: ubuntu-latest
     needs: publish-images
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    permissions:
+      contents: read
+      packages: read
 
     steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Trigger deployment webhook
         env:
           DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
@@ -1034,23 +1177,58 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
+          TAG: ${{ github.event.release.tag_name }}
+          IMAGE_TAG: ${{ needs.publish-images.outputs.version }}
         run: |
-          if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
-            jq -n --arg repository "$REPOSITORY" --arg branch "$REF_NAME" \
-              --arg commit "$COMMIT" --arg actor "$ACTOR" \
-              '{event: "deployment", repository: $repository, branch: $branch, commit: $commit, actor: $actor}' |
-              curl -X POST "$DEPLOY_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
-          else
+          if [ -z "$DEPLOY_WEBHOOK_URL" ]; then
             echo "ℹ️  DEPLOY_WEBHOOK_URL not configured, skipping webhook"
+            exit 0
           fi
+          if [ -z "$IMAGE_TAG" ]; then
+            echo "::error::Publish images reported no version tag for $TAG; the webhook was not called."
+            exit 1
+          fi
+          tag="$TAG"
+          image_tag="$IMAGE_TAG"
+          describe_image() {
+            local name="$REGISTRY/${1,,}"
+            local digest
+            if ! digest=$(docker buildx imagetools inspect "$name:$image_tag" --format '{{json .Manifest}}' | jq -er .digest); then
+              echo "::error::Could not read the digest of $name:$image_tag; the webhook was not called." >&2
+              return 1
+            fi
+            jq -nc --arg name "$name" --arg tag "$image_tag" --arg digest "$digest" \
+              '{name: $name, tag: $tag, digest: $digest}'
+          }
+          backend=$(describe_image "$BACKEND_IMAGE_NAME")
+          frontend=$(describe_image "$FRONTEND_IMAGE_NAME")
+          payload=$(jq -n --arg repository "$REPOSITORY" --arg branch "$REF_NAME" \
+            --arg commit "$COMMIT" --arg actor "$ACTOR" --arg tag "$tag" \
+            --argjson backend "$backend" --argjson frontend "$frontend" \
+            '{event: "deployment", repository: $repository, branch: $branch, commit: $commit, actor: $actor, tag: $tag, images: {backend: $backend, frontend: $frontend}}')
+          response=$(mktemp)
+          if ! status=$(curl --fail-with-body -sS --connect-timeout 10 --max-time 60 --retry 2 --retry-connrefused \
+            -o "$response" -w '%{http_code}' -X POST "$DEPLOY_WEBHOOK_URL" \
+            -H "Content-Type: application/json" --data-binary "$payload"); then
+            cat "$response"; echo
+            echo "::error::The deployment webhook failed (HTTP $status); nothing was confirmed as deployed."
+            exit 1
+          fi
+          if [[ "$status" != 2?? ]]; then
+            cat "$response"; echo
+            echo "::error::The deployment webhook answered HTTP $status, not 2xx; the deployment is not confirmed."
+            exit 1
+          fi
+          echo "🚀 Deployment webhook accepted (HTTP $status) for $tag."
 
       - name: Deployment notification
         env:
           DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          IMAGE_TAG: ${{ needs.publish-images.outputs.version }}
         run: |
           echo "✅ Docker images built and pushed successfully"
-          echo "Backend: $REGISTRY/$BACKEND_IMAGE_NAME:latest"
-          echo "Frontend: $REGISTRY/$FRONTEND_IMAGE_NAME:latest"
+          echo "Backend: $REGISTRY/${BACKEND_IMAGE_NAME,,}:$IMAGE_TAG"
+          echo "Frontend: $REGISTRY/${FRONTEND_IMAGE_NAME,,}:$IMAGE_TAG"
           echo ""
           if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
             echo "🚀 Deployment webhook triggered"

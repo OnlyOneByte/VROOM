@@ -1,8 +1,11 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
+import type { AppHandle } from '../../db/handle';
+import { carChangedHands, ownsCar } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos } from '../../db/schema';
+import { ValidationError } from '../../errors';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
 
 interface SiblingParams {
@@ -38,6 +41,18 @@ export class ExpenseSplitService {
       case 'percentage':
         return this.computePercentageSplit(config.allocations, totalAmount);
     }
+  }
+
+  computeAllocationsWithin(
+    config: SplitConfig,
+    totalAmount: number,
+    vehicleIds: string[]
+  ): Array<{ vehicleId: string; amount: number }> {
+    const allocations = this.computeAllocations(config, totalAmount);
+    if (allocations.some((allocation) => !vehicleIds.includes(allocation.vehicleId))) {
+      throw new ValidationError('Reminder split names a vehicle the reminder does not cover');
+    }
+    return allocations;
   }
 
   private computeEvenSplit(
@@ -101,20 +116,23 @@ export class ExpenseSplitService {
     }));
   }
 
-  async createSiblings(tx: AsyncHandle, params: SiblingParams): Promise<Expense[]> {
+  async createSiblings(tx: AppHandle, params: SiblingParams): Promise<Expense[]> {
     const siblings: Expense[] = [];
 
     for (const newExpense of this.siblingRows(params)) {
-      const [inserted] = await tx.insert(expenses).values(newExpense).returning();
-      if (!inserted) throw new Error('Expense insert returned no row');
-      siblings.push(inserted);
+      const [inserted] = await rawAll<Record<string, unknown>>(
+        tx,
+        sql`${insertSelect(expenses, newExpense, sql`where ${ownsCar(newExpense.vehicleId, params.userId)}`)} returning ${aliasedColumns(expenses, 'e')}`
+      );
+      if (!inserted) throw carChangedHands();
+      siblings.push(decodeAliased<Expense>(expenses, inserted, 'e'));
     }
 
     return siblings;
   }
 
   async updateSiblings(
-    tx: AsyncHandle,
+    tx: AppHandle,
     params: {
       groupId: string;
       existing: [Expense, ...Expense[]];

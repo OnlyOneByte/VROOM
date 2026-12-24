@@ -1,7 +1,14 @@
 import { and, eq, inArray, isNotNull, ne, type SQL, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase } from '../../db/async-sqlite';
-import { aliasedColumns, decodeAliased, insertionOrder, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import {
+  aliasedColumns,
+  decodeAliased,
+  insertionOrder,
+  jsonAggregate,
+  jsonRecord,
+  rawAll,
+} from '../../db/dialect';
+import { dbCapabilities } from '../../db/dialect/active';
+import type { AppDb } from '../../db/handle';
 import type {
   NewVehicle,
   PhotoRef,
@@ -47,12 +54,12 @@ function jsonList<T>(value: unknown): T[] {
 }
 
 export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
-  constructor(db: AsyncAppDatabase) {
+  constructor(db: AppDb) {
     super(db, vehicles);
   }
 
   async deleteInOneStatement(vehicleId: string, userId: string): Promise<DeletedVehicle | null> {
-    if (ACTIVE_DIALECT !== 'pg') return null;
+    if (!dbCapabilities().oneStatement) return null;
     const doomed = sql`select ${photos.id} from ${photos} where ${and(eq(photos.entityType, 'vehicle'), eq(photos.entityId, vehicleId))}
       union all select ${photos.id} from ${photos} where ${and(eq(photos.entityType, 'expense'), sql`${photos.entityId} in (select ${expenses.id} from ${expenses} where ${eq(expenses.vehicleId, vehicleId)})`)}
       union all select ${photos.id} from ${photos} where ${and(eq(photos.entityType, 'odometer_entry'), sql`${photos.entityId} in (select ${odometerEntries.id} from ${odometerEntries} where ${eq(odometerEntries.vehicleId, vehicleId)})`)}`;
@@ -63,10 +70,10 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
       sql`with doomed as (${doomed}), gone_vehicle as (delete from ${vehicles} where ${eq(vehicles.id, vehicleId)} returning 1),
       gone_photos as (delete from ${photos} where ${photos.id} in (select id from doomed) and exists (select 1 from ${vehicles} where ${eq(vehicles.id, vehicleId)}) returning 1),
       info as (select (select count(*) from gone_vehicle) as deleted,
-        (select coalesce(json_agg(g.group_id), '[]') from (${groups}) g) as group_ids,
+        (select ${jsonAggregate(sql`g.group_id`)} from (${groups}) g) as group_ids,
         (select max(${expenses.updatedAt}) from ${expenses} where ${and(eq(expenses.userId, userId), ne(expenses.vehicleId, vehicleId))} and ${expenses.groupId} in (${groups})) as latest_leg,
-        (select coalesce(json_agg(json_build_object('id', ${reminders.id}, 'config', ${reminders.expenseSplitConfig})), '[]') from ${reminders} where ${and(eq(reminders.userId, userId), isNotNull(reminders.expenseSplitConfig))}) as splits,
-        (select coalesce(json_agg(${reminders.id}), '[]') from ${reminders} where ${and(eq(reminders.userId, userId), eq(reminders.isActive, true))} and not exists (${otherCars})) as orphans),
+        (select ${jsonAggregate(jsonRecord({ id: reminders.id, config: reminders.expenseSplitConfig }))} from ${reminders} where ${and(eq(reminders.userId, userId), isNotNull(reminders.expenseSplitConfig))}) as splits,
+        (select ${jsonAggregate(reminders.id)} from ${reminders} where ${and(eq(reminders.userId, userId), eq(reminders.isActive, true))} and not exists (${otherCars})) as orphans),
       refs as (select ${aliasedColumns(photoRefs, 'r')}, ${aliasedColumns(userProviders, 'p')} from doomed join ${photoRefs} on ${photoRefs.photoId} = doomed.id
         left join ${userProviders} on ${and(eq(userProviders.id, photoRefs.providerId), eq(userProviders.userId, userId))})
       select info.*, refs.* from info left join refs on true`

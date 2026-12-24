@@ -1,8 +1,8 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { dbCapabilities } from '../../db/dialect/active';
+import type { AppDb, AppHandle } from '../../db/handle';
 import { type TripDraft, tripCheckins, tripDrafts, trips } from '../../db/schema';
 import { ConflictError } from '../../errors';
 import { authoredBy } from '../../permissions/authorize';
@@ -30,7 +30,7 @@ type NewDraft = WithStoredLocation<typeof tripDrafts.$inferInsert>;
 export const TRIP_RUNNING_MESSAGE = 'A trip is already in progress on this vehicle';
 export const TRIP_ENDED_MESSAGE = 'This trip has already ended';
 
-export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<TripDraft> {
+export async function startDraft(db: AppHandle, start: DraftStart): Promise<TripDraft> {
   const values: NewDraft = {
     vehicleId: start.vehicleId,
     userId: start.ownerId,
@@ -80,13 +80,13 @@ function endedWithClientId(draft: NewDraft, clientId: string) {
   );
 }
 
-async function draftOnVehicle(db: AsyncHandle, vehicleId: string): Promise<TripDraft | null> {
+async function draftOnVehicle(db: AppHandle, vehicleId: string): Promise<TripDraft | null> {
   const [row] = await db.select().from(tripDrafts).where(eq(tripDrafts.vehicleId, vehicleId));
   return row ?? null;
 }
 
 export async function findDraft(
-  db: AsyncHandle,
+  db: AppHandle,
   id: string,
   vehicleId: string
 ): Promise<TripDraft | null> {
@@ -98,7 +98,7 @@ export async function findDraft(
 }
 
 export async function readableDrafts(
-  db: AsyncHandle,
+  db: AppHandle,
   readable: readonly Pick<ReadableVehicle, 'vehicleId' | 'ownerId'>[]
 ): Promise<TripDraft[]> {
   if (readable.length === 0) return [];
@@ -116,7 +116,7 @@ export async function readableDrafts(
 }
 
 export async function discardDraft(
-  db: AsyncAppDatabase,
+  db: AppDb,
   id: string,
   vehicleId: string,
   actorId: string
@@ -126,7 +126,7 @@ export async function discardDraft(
     eq(tripDrafts.vehicleId, vehicleId),
     or(eq(tripDrafts.userId, actorId), eq(tripDrafts.createdBy, actorId))
   );
-  if (ACTIVE_DIALECT === 'pg') {
+  if (dbCapabilities().oneStatement) {
     const gone = sql.identifier('gone');
     const rows = await rawAll<{ id: string }>(
       db,

@@ -479,9 +479,11 @@ describe('Offline Storage', () => {
 				`${process.cwd()}/src/lib/components/expenses/OfflineExpenseCards.svelte`,
 				'utf8'
 			);
-			const start = src.indexOf('Needs attention ({needsAttentionExpenses.length})');
-			expect(start, 'the Needs-attention section exists').toBeGreaterThan(-1);
-			const descSlice = src.slice(start, start + 400);
+			expect(src, 'the Needs-attention card shows the description').toContain(
+				'{m.exp_needs_attention_body()}'
+			);
+			const messages = JSON.parse(readFileSync(`${process.cwd()}/messages/en.json`, 'utf8'));
+			const descSlice: string = messages.exp_needs_attention_body;
 			expect(descSlice).toMatch(/volume/i);
 			expect(descSlice).toMatch(/charge/i);
 			expect(descSlice).toMatch(/mileage/i);
@@ -1056,6 +1058,22 @@ describe('offlineExpenseToBackend for an edit replay', () => {
 		expect(out.missedFillup).toBe(false);
 	});
 
+	it('never sends a null for mileage, volume or charge the copy does not carry', () => {
+		const out = offlineExpenseToBackend(sparse, { clearEmptyFields: true });
+		expect(out).not.toHaveProperty('mileage');
+		expect(out).not.toHaveProperty('volume');
+	});
+
+	it('sends the stored mileage and volume of a whole-record overwrite as they are', () => {
+		const out = offlineExpenseToBackend(
+			{ ...sparse, category: 'fuel', fuelType: 'Regular', mileage: 12000, volume: 40 },
+			{ clearEmptyFields: true }
+		);
+		expect(out).toMatchObject({ mileage: 12000, volume: 40 });
+		expect(Object.values(out).filter(value => value === null)).toHaveLength(3);
+		expect(out).toMatchObject({ description: null, location: null, chargerType: null });
+	});
+
 	it('never clears a map point it was not given, so turning location off keeps old points', () => {
 		const out = offlineExpenseToBackend(sparse, { clearEmptyFields: true });
 		expect(out).not.toHaveProperty('latE6');
@@ -1073,6 +1091,8 @@ describe('offlineExpenseToBackend for an edit replay', () => {
 	it('a create replay omits emptied optional fields instead of clearing them', () => {
 		const out = offlineExpenseToBackend(sparse);
 		expect(out).not.toHaveProperty('description');
+		expect(out).not.toHaveProperty('mileage');
+		expect(out).not.toHaveProperty('volume');
 		expect(out).not.toHaveProperty('missedFillup');
 	});
 });

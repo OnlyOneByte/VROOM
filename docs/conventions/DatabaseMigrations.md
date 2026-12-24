@@ -24,7 +24,7 @@ Review the generated SQL before committing:
   the chain intact, `db:generate` on an unchanged schema writes nothing and prints "No schema
   changes, nothing to migrate".
 
-`runMigrations()` in `backend/src/db/connection.ts` applies pending migrations at every startup —
+`runMigrations()` in `backend/src/db/boot.ts` applies pending migrations at every startup —
 local `bun run dev`, prod, and `createTestApp()`. There is no manual apply step; `bun run db:init`
 just invokes it standalone (plus `--seed` via `bun run db:seed`).
 
@@ -157,18 +157,33 @@ so most new columns need no mapping. Two cases to confirm with a round-trip test
 Round-trip tests live in `backend/src/api/sync/__tests__/`. See `BackupRestore.md`
 for the coercion and validation pipeline in detail.
 
-## SQLite-only SQL
+## SQLite-only and Postgres-only SQL
 
 SQLite is the default database, and the server also runs on Postgres when `DATABASE_URL`
-is a `postgres://` or `postgresql://` URL. Every SQLite-only construct belongs in one place, `backend/src/db/dialect/`,
-so the Postgres dialect can replace it there. Write these there, as a helper, never inline in a
-repository or route:
+is a `postgres://` or `postgresql://` URL. Every construct only one of them understands belongs in
+one place, `backend/src/db/dialect/`, where each database has its own version. Write these there,
+as a helper, never inline in a repository or route.
 
-- functions: `json_each`, `json_patch`, `strftime`, `unixepoch`, `julianday`, `randomblob`;
+SQLite-only:
+
+- functions: `json_each`, `json_patch`, `json_group_array`, `strftime`, `unixepoch`,
+  `julianday`, `randomblob`;
+- `json_array(…)` and `json_object(…)`: Postgres has functions with these names, but they take
+  different arguments, so the ratchet counts them too;
 - `rowid`, `INSERT OR …`, `PRAGMA`, `sqlite_master`, and `SQLITE_*` error codes;
 - `CROSS JOIN … ON` (Postgres rejects it; write `JOIN … ON`);
 - `` sql`0` `` / `` sql`1` `` as a boolean;
 - raw driver calls such as `db.all(sql…)`.
+
+Postgres-only:
+
+- functions: `json_agg`, `json_build_*`, `jsonb_*`, `json_object_agg`, `to_json`, `row_to_json`,
+  and the `json_*` readers such as `json_array_elements`, `json_typeof` and `json_object_keys`
+  (`json_array_length` exists on both, so it is not counted);
+- `::jsonb` casts and `LATERAL` joins.
+
+For JSON results use the dialect helpers: `jsonAggregate`, `jsonTuple`, `jsonRecord` and
+`jsonEquals` (see `backend/src/db/dialect/sql.ts`).
 
 `backend/src/__tests__/sqlite-only-sql.test.ts` enforces this. Its `BASELINE` holds today's count
 per file and construct. A new site, or a higher count, fails with the file named. When you move a

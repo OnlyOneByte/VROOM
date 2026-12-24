@@ -18,6 +18,7 @@
 		location?: string | null;
 		vehicleName?: string;
 		syncNote?: string;
+		syncFailed?: boolean;
 		currency?: string | undefined;
 	}
 
@@ -80,7 +81,7 @@
 							</p>
 							{#if expense.syncNote}
 								<p
-									class="text-xs font-medium {expense.syncNote !== 'Unsynced'
+									class="text-xs font-medium {expense.syncFailed
 										? 'text-destructive'
 										: 'text-muted-foreground'}"
 								>

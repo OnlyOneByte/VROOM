@@ -42,7 +42,7 @@ afterEach(() => {
 	URL.revokeObjectURL = realRevokeObjectURL;
 });
 
-function mount(files: File[], entityNoun?: string) {
+function mount(files: File[], entityNoun?: 'expense' | 'reading') {
 	const onAdd = vi.fn<(file: File) => void>();
 	const onRemove = vi.fn<(index: number) => void>();
 	const view = render(PendingPhotoPreview, { files, onAdd, onRemove, entityNoun });

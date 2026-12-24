@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { centsToMinorUnits, rescaleParts } from '../../api/sync/backup';
+import { centsToMinorUnits } from '../../api/sync/backup';
+import { rescaleParts } from '../../api/sync/money-rescale';
 import SHARED_CURRENCIES from '../../shared-currencies.json';
 import { applyMigration, applyMigrationsUpTo, loadMigrations } from './migration-helpers';
 

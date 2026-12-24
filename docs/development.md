@@ -178,8 +178,9 @@ external APIs, and [what to do about a flaky test](conventions/Flaky-Tests.md)),
 [adding a storage provider](conventions/AddingAStorageProvider.md),
 [adding an AI provider](conventions/AddingAnAIProvider.md),
 [adding a geocoding provider](conventions/AddingAGeocodingProvider.md),
-[adding a sign-in provider](conventions/AddingASignInProvider.md), and
-[adding an import format](conventions/AddingAnImportFormat.md). Read the ones
+[adding a sign-in provider](conventions/AddingASignInProvider.md),
+[adding an import format](conventions/AddingAnImportFormat.md), and
+[adding a database](conventions/AddingADatabase.md). Read the ones
 relevant to what you're touching before writing code; they are the authority on style, and they
 are more specific than this guide.
 

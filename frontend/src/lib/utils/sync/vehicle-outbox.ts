@@ -5,7 +5,7 @@ import type { UpdateVehicleRequest, Vehicle } from '#lib/types/index.ts';
 import { queuedFor } from './queued-for';
 import { defineOutbox, type Settled } from './outbox';
 
-import { syncManager } from './sync-manager';
+import { requestAutoSync } from './auto-sync-request';
 
 export type VehicleChanges = Omit<
 	UpdateVehicleRequest,
@@ -92,7 +92,7 @@ export async function queueVehicleEdit(
 		type: 'info',
 		message: "Vehicle changes saved on this device. They sync when you're back online."
 	});
-	syncManager.requestAutoSync();
+	requestAutoSync();
 	return true;
 }
 

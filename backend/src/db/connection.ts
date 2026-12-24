@@ -1,55 +1,25 @@
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { drizzle as bunSqlDrizzle } from 'drizzle-orm/bun-sql';
 import { migrate as migratePostgres } from 'drizzle-orm/bun-sql/migrator';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
-import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
-import { hashStoredSessionIds } from '../api/auth/session-id';
-import { awaitsListedAdmin, ensureServerAdmin } from '../api/signup/store';
 import { CONFIG } from '../config';
-import { syncBuiltInRoles } from '../permissions/grants';
 import { extractErrorMessage } from '../utils/error-handling';
 import { logger } from '../utils/logger';
-import { bunSqlConnection, openAsyncPostgres, type PgConnection } from './async-postgres';
+import { bunSqlConnection, type PgConnection } from './async-postgres';
 import { openAsyncDatabase } from './async-sqlite';
-import { rawAll, refreshPlannerStats, UPKEEP_QUERIES } from './dialect';
-import { ACTIVE_DIALECT, POSTGRES_URL } from './dialect/active';
-import type { AppDb } from './handle';
+import type { UPKEEP_QUERIES } from './dialect';
+import { ACTIVE_DIALECT } from './dialect/active';
+import { DATABASES, databaseTarget } from './dialect/registry';
 import * as schema from './sqlite/schema';
+
+export { type DatabaseTarget, databaseTarget, describeDatabase } from './dialect/registry';
 
 const POSTGRES_CONNECT_TIMEOUT_SECONDS = 10;
 
-export type DatabaseTarget = { kind: 'sqlite'; path: string } | { kind: 'pg'; url: string };
-
-const SCHEME = /^([a-z][a-z0-9+.-]+):/i;
 const MAX_CAUSE_DEPTH = 10;
-
-export function databaseTarget(raw: string): DatabaseTarget {
-  const url = raw.trim();
-  const scheme = SCHEME.exec(url)?.[1]?.toLowerCase();
-  if (scheme === undefined) return { kind: 'sqlite', path: url };
-  if (POSTGRES_URL.test(url)) return { kind: 'pg', url };
-  if (scheme === 'sqlite') return { kind: 'sqlite', path: url.replace(/^sqlite:(\/\/)?/i, '') };
-  const unsupported =
-    scheme === 'postgres' || scheme === 'postgresql'
-      ? `DATABASE_URL starts with "${scheme}:" but not "${scheme}://".`
-      : `DATABASE_URL uses the unsupported scheme "${scheme}:".`;
-  throw new Error(
-    `${unsupported} Use a SQLite file path (or sqlite:<path>), or postgres://user:password@host:5432/database.`
-  );
-}
-
-export function describeDatabase(target: DatabaseTarget): string {
-  if (target.kind === 'sqlite') return `SQLite at ${target.path}`;
-  try {
-    const { hostname, port, pathname } = new URL(target.url);
-    return `Postgres at ${hostname}:${port || '5432'}${pathname}`;
-  } catch {
-    return 'Postgres';
-  }
-}
 
 function openDatabase(url: string) {
   if (ACTIVE_DIALECT !== 'sqlite') {
@@ -120,40 +90,23 @@ export function foldUserEmailCase(database: AppDatabase): void {
 
 export interface PostgresStart {
   migrate(): Promise<void>;
-  connect(): Promise<PgConnection>;
+  connect(): Promise<PgConnection | PgConnection[]>;
 }
 
-export function bunSqlStart(url: string): PostgresStart {
+export function bunSqlStart(url: string, poolSize = CONFIG.database.poolSize): PostgresStart {
   const client = new Bun.SQL(url, {
-    max: 1,
+    max: poolSize,
     connectionTimeout: POSTGRES_CONNECT_TIMEOUT_SECONDS,
   });
+  const reserveOne = async () => {
+    const reserved = await client.reserve();
+    await reserved.unsafe(`SET statement_timeout = ${CONFIG.database.queryTimeout}`);
+    return bunSqlConnection(reserved);
+  };
   return {
     migrate: () => migratePostgres(bunSqlDrizzle({ client }), { migrationsFolder: './drizzle-pg' }),
-    async connect() {
-      const reserved = await client.reserve();
-      await reserved.unsafe(`SET statement_timeout = ${CONFIG.database.queryTimeout}`);
-      return bunSqlConnection(reserved);
-    },
+    connect: () => Promise.all(Array.from({ length: poolSize }, reserveOne)),
   };
-}
-
-export interface SetupOptions {
-  chooseFirstAdmin?: boolean;
-}
-
-async function finishSetup(asyncDb: AppDb, setup: SetupOptions): Promise<void> {
-  const rehashed = await hashStoredSessionIds(asyncDb);
-  if (rehashed > 0) logger.info(`Secured ${rehashed} stored sign-in session(s)`);
-  await syncBuiltInRoles(asyncDb);
-  if (setup.chooseFirstAdmin === false) return;
-  const admin = await asyncDb.transaction((tx) => ensureServerAdmin(tx));
-  if (admin) logger.info('Made the oldest eligible account the server admin', { userId: admin });
-  else if (await asyncDb.transaction((tx) => awaitsListedAdmin(tx))) {
-    logger.warn(
-      'This server has no admin yet: a listed ADMIN_EMAILS account becomes admin when it signs in, and private network targets stay off until then'
-    );
-  }
 }
 
 export function driverReason(error: unknown): string {
@@ -167,77 +120,16 @@ export function driverReason(error: unknown): string {
   return typeof code === 'string' && !message.includes(code) ? `${message} (${code})` : message;
 }
 
-export async function startPostgres(
-  start: PostgresStart,
-  where: string,
-  setup: SetupOptions = {}
-): Promise<void> {
-  let connection: PgConnection;
-  try {
-    await start.migrate();
-    connection = await start.connect();
-  } catch (error) {
-    throw new Error(
-      `Could not connect to ${where}: ${driverReason(error)}. Check DATABASE_URL and that the database server is running and reachable.`
-    );
-  }
-  const { createPostgresAppContext, useAppContext } = await import('../app-context');
-  const context = createPostgresAppContext(openAsyncPostgres(connection).db);
-  useAppContext(context);
-  await refreshPlannerStats(context.asyncDb).catch((error: unknown) => {
-    logger.warn('Could not refresh database statistics after the migrations', { error });
-  });
-  await finishSetup(context.asyncDb, setup);
-}
-
-export async function runMigrations(
-  postgres: (url: string) => PostgresStart = bunSqlStart,
-  setup: SetupOptions = {}
-): Promise<void> {
-  try {
-    logger.info('Running database migrations...');
-    const target = databaseTarget(CONFIG.database.url);
-    if (target.kind === 'pg') {
-      await startPostgres(postgres(target.url), describeDatabase(target), setup);
-    } else {
-      const db = getDb();
-      migrate(db, { migrationsFolder: './drizzle' });
-      foldUserEmailCase(db);
-      await finishSetup(openAsyncDatabase(db.$client).db, setup);
-    }
-    logger.info('Database migrations completed successfully');
-  } catch (error) {
-    const message = extractErrorMessage(error);
-    const cause = error instanceof Error && 'cause' in error ? error.cause : undefined;
-    logger.error('Migration failed', { error: message, cause });
-    throw error;
-  }
-}
-
-function upkeep(kind: keyof typeof UPKEEP_QUERIES): unknown {
+export function upkeep(kind: keyof typeof UPKEEP_QUERIES): unknown {
   return openAsyncDatabase(getDb().$client).upkeep(kind);
 }
 
-function checkpointPossible(): boolean {
-  return ACTIVE_DIALECT === 'sqlite' && !getDb().$client.inTransaction;
+export function walCheckpoints(): boolean {
+  return DATABASES[ACTIVE_DIALECT].capabilities.walCheckpoint;
 }
 
-export async function checkDatabaseHealth(): Promise<boolean> {
-  try {
-    if (ACTIVE_DIALECT === 'pg') {
-      const { appContext } = await import('../app-context');
-      const rows = await rawAll<{ health: number }>(
-        appContext().asyncDb,
-        sql.raw(UPKEEP_QUERIES.health)
-      );
-      return Number(rows[0]?.health) === 1;
-    }
-    const result = upkeep('health') as { health: number } | null;
-    return result?.health === 1;
-  } catch (error) {
-    logger.error('Database health check failed', { error });
-    return false;
-  }
+function checkpointPossible(): boolean {
+  return walCheckpoints() && !getDb().$client.inTransaction;
 }
 
 export function checkpointWAL(): void {
@@ -277,7 +169,7 @@ export function forceCheckpointWAL(): void {
 }
 
 export function startWalCheckpoints(intervalMs: number): (() => void) | null {
-  if (!CONFIG.database.appCheckpoints || ACTIVE_DIALECT !== 'sqlite') return null;
+  if (!CONFIG.database.appCheckpoints || !walCheckpoints()) return null;
   forceCheckpointWAL();
   const timer = setInterval(checkpointWAL, intervalMs);
   return () => {

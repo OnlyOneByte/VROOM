@@ -2,10 +2,16 @@ import { createId } from '@paralleldrive/cuid2';
 import { and, eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { aliasedColumns, decodeAliased, insertSelect } from '../../db/dialect';
-import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { lockVehicles, vehicleLocks, writeUnderLocks } from '../../db/row-locks';
+import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
+import { dbCapabilities } from '../../db/dialect/active';
+import type { AppDb, AppHandle } from '../../db/handle';
+import {
+  carChangedHands,
+  lockVehicles,
+  ownsCar,
+  vehicleLocks,
+  writeUnderLocks,
+} from '../../db/row-locks';
 import {
   type Trip,
   tripCheckins,
@@ -69,7 +75,7 @@ async function deleteEntryPhotosWithRetry(
 }
 
 async function assertNoOverlap(
-  tx: AsyncHandle,
+  tx: AppHandle,
   span: { vehicleId: string; userId: string; start: number; end: number; excludeTripId?: string }
 ): Promise<void> {
   if (span.start === span.end) return;
@@ -118,7 +124,7 @@ export async function createTrip(
   userId: string,
   data: CreateTripInput,
   createdBy: string | null = null,
-  db: AsyncAppDatabase = appContext().asyncDb,
+  db: AppDb = appContext().asyncDb,
   ownCar?: Vehicle,
   draft?: EndedDraft
 ): Promise<Trip> {
@@ -147,14 +153,14 @@ export async function createTrip(
 }
 
 async function createTripInOneStatement(
-  db: AsyncAppDatabase,
+  db: AppDb,
   userId: string,
   data: CreateTripInput,
   createdBy: string | null,
   check: OdometerCheck,
   draft?: EndedDraft
 ): Promise<{ trip: Trip; recheck: boolean } | null> {
-  if (ACTIVE_DIALECT !== 'pg' || belowInitialMileage(check)) return null;
+  if (!dbCapabilities().oneStatement || belowInitialMileage(check)) return null;
   const tripId = draft?.id ?? createId();
   const span = {
     vehicleId: data.vehicleId,
@@ -172,7 +178,7 @@ async function createTripInOneStatement(
   const insertTrip = insertSelect(
     trips,
     { ...tripValues(userId, data, createdBy, draft), id: tripId },
-    sql`from ${vehicles} where ${and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check), noOverlap, draftOpen)}`
+    sql`from ${vehicles} where ${and(eq(vehicles.id, data.vehicleId), eq(vehicles.userId, userId), clearlyInOrder(check), noOverlap, draftOpen)}`
   );
   const created = sql`${sql.identifier('created_trip')}`;
   const entry = repos().odometer.tripEntryStatements(
@@ -234,7 +240,7 @@ function tripValues(
 }
 
 async function createTripInTransaction(
-  db: AsyncAppDatabase,
+  db: AppDb,
   userId: string,
   data: CreateTripInput,
   createdBy: string | null,
@@ -257,11 +263,16 @@ async function createTripInTransaction(
         .returning({ id: tripDrafts.id });
       if (ended.length === 0) throw new NotFoundError('Trip in progress');
     }
-    const [created] = await tx
-      .insert(trips)
-      .values({ ...tripValues(userId, data, createdBy, draft), ...(draft && { id: draft.id }) })
-      .returning();
-    if (!created) throw new Error('Trip insert returned no row');
+    const values = {
+      ...tripValues(userId, data, createdBy, draft),
+      ...(draft && { id: draft.id }),
+    };
+    const [row] = await rawAll<Record<string, unknown>>(
+      tx,
+      sql`${insertSelect(trips, values, sql`where ${ownsCar(data.vehicleId, userId)}`)} returning ${aliasedColumns(trips, 't')}`
+    );
+    if (!row) throw carChangedHands();
+    const created = decodeAliased<Trip>(trips, row, 't');
     await repos().odometer.createFromTrip(
       {
         tripId: created.id,
@@ -284,7 +295,7 @@ export async function updateTrip(
   existing: Trip,
   data: UpdateTripInput,
   timeZone: string | undefined,
-  db: AsyncAppDatabase = appContext().asyncDb
+  db: AppDb = appContext().asyncDb
 ): Promise<Trip> {
   // The schema refine sees both odometers only when the body sends both, so check the merged pair here.
   const start = data.startOdometer ?? existing.startOdometer;
@@ -337,7 +348,7 @@ interface ResyncArgs {
 }
 
 async function resyncLinkedEntry(
-  tx: AsyncHandle,
+  tx: AppHandle,
   row: Trip,
   { userId, existing, end, tripDate, timeZone, check }: ResyncArgs
 ): Promise<string[]> {
@@ -396,7 +407,7 @@ export async function deleteTrip(
   userId: string,
   existing: Trip,
   options: { keepOdometer: boolean; timeZone: string | undefined },
-  db: AsyncAppDatabase = appContext().asyncDb
+  db: AppDb = appContext().asyncDb
 ): Promise<void> {
   const { id, vehicleId } = existing;
   const key = {

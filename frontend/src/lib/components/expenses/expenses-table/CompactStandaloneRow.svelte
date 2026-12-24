@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
 	import { Pencil, Trash2 } from '@lucide/svelte';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -141,7 +142,7 @@
 				href={expenseEditHref(expense.id, returnTo)}
 			>
 				<Pencil class="h-3.5 w-3.5 mr-1" />
-				Edit
+				{m.exp_edit()}
 			</Button>
 			{#if canDelete}
 				<Button
@@ -151,7 +152,7 @@
 					onclick={() => onDelete(expense)}
 				>
 					<Trash2 class="h-3.5 w-3.5 mr-1" />
-					Delete
+					{m.common_delete()}
 				</Button>
 			{/if}
 		</div>

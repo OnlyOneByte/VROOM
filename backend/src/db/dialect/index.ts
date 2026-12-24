@@ -3,188 +3,24 @@ import {
   getTableColumns,
   getTableName,
   is,
-  Name,
   SQL,
   type SQLWrapper,
   sql,
   type Table,
 } from 'drizzle-orm';
 import type { AppHandle } from '../handle';
-import { ACTIVE_DIALECT, type DialectName } from './active';
+import { ACTIVE_DIALECT } from './active';
+import { DATABASES, type DbErrorKind, type DialectName } from './registry';
+import type { DialectSql } from './sql';
 
-const SQL_TYPES = {
-  sqlite: { bigint: 'INTEGER', real: 'REAL', text: 'TEXT' },
-  pg: { bigint: 'BIGINT', real: 'DOUBLE PRECISION', text: 'TEXT' },
-} as const;
+export type { DbErrorKind } from './registry';
+export { type DialectSql, sqlTrue } from './sql';
 
-type SqlType = keyof (typeof SQL_TYPES)['sqlite'];
+const DIALECT_NAMES = Object.keys(DATABASES) as DialectName[];
 
-export interface DialectSql {
-  extractMonth(column: Column): SQL<number>;
-  formatYearMonth(column: Column): SQL<string>;
-  toDateTimeString(column: Column): SQL<string>;
-  jsonArraySome(array: SQLWrapper, test: (element: SQL) => SQL): SQL;
-  jsonArrayIsEmpty(array: SQLWrapper): SQL;
-  leftJoinJsonArrayElements(array: SQLWrapper, alias: string): { join: SQL; element: SQL };
-  typedParam(value: string | number, type: SqlType): SQL;
-  jsonMergePatch(object: SQLWrapper, patch: Record<string, unknown>): SQL;
-  jsonAddMissingEntries(
-    object: SQLWrapper,
-    parent: string,
-    entries: Record<string, Record<string, unknown>>
-  ): SQL;
-  writerLock(key: string): SQL | null;
-}
-
-function checkedParam(value: string | number, type: SqlType): string | number {
-  if (type === 'bigint' && !Number.isSafeInteger(value)) {
-    throw new TypeError(`typedParam: ${String(value)} is not a whole number`);
-  }
-  return value;
-}
-
-function checkedParent(parent: string): string {
-  if (!/^[A-Za-z]\w*$/.test(parent)) {
-    throw new TypeError(`jsonAddMissingEntries: bad key ${parent}`);
-  }
-  return parent;
-}
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const sqliteSql: DialectSql = {
-  // Timestamp columns store Unix seconds. 'unixepoch' is required, or SQLite reads the value as a Julian day.
-  extractMonth: (column) => sql<number>`cast(strftime('%m', ${column}, 'unixepoch') as integer)`,
-  formatYearMonth: (column) => sql<string>`strftime('%Y-%m', ${column}, 'unixepoch')`,
-  toDateTimeString: (column) => sql<string>`datetime(${column}, 'unixepoch')`,
-  jsonArraySome: (array, test) =>
-    sql`EXISTS (SELECT 1 FROM json_each(${array}) AS je WHERE ${test(sql`je.value`)})`,
-  jsonArrayIsEmpty: (array) => sql`NOT EXISTS (SELECT 1 FROM json_each(${array}))`,
-  leftJoinJsonArrayElements: (array, alias) => {
-    const name = sql.identifier(alias);
-    return {
-      join: sql`LEFT JOIN json_each(${array}) AS ${name} ON ${sqlTrue()}`,
-      element: sql`${name}.value`,
-    };
-  },
-  typedParam: (value, type) =>
-    sql`CAST(${checkedParam(value, type)} AS ${sql.raw(SQL_TYPES.sqlite[type])})`,
-  jsonMergePatch: (object, patch) =>
-    sql`json_patch(coalesce(${object}, '{}'), ${JSON.stringify(patch)})`,
-  jsonAddMissingEntries: (object, parent, entries) => {
-    const key = checkedParent(parent);
-    return Object.entries(entries).reduce(
-      (merged, [entry, value]) =>
-        sql`json_patch(${merged}, json_object(${key}, json_object(${entry}, json(CASE WHEN EXISTS (SELECT 1 FROM json_each(${object}, ${`$.${key}`}) WHERE key = ${entry}) THEN '{}' ELSE ${JSON.stringify(value)} END))))`,
-      sql`coalesce(${object}, '{}')`
-    );
-  },
-  writerLock: () => null,
-};
-
-const utc = (column: Column) => sql`(to_timestamp(${column}) AT TIME ZONE 'UTC')`;
-const jsonb = (value: SQLWrapper) => sql`(${value})::jsonb`;
-
-type NextAlias = () => Name;
-
-const ALIAS = /^jv(\d+)$/;
-
-function highestAlias(chunk: unknown): number {
-  if (is(chunk, SQL)) return Math.max(-1, ...chunk.queryChunks.map(highestAlias));
-  if (is(chunk, Name)) return Number(ALIAS.exec(chunk.value)?.[1] ?? -1);
-  return -1;
-}
-
-function aliasesAfter(...inputs: unknown[]): NextAlias {
-  let next = Math.max(-1, ...inputs.map(highestAlias)) + 1;
-  return () => sql.identifier(`jv${next++}`);
-}
-
-function bindOnce(value: SQL, use: (bound: SQL) => SQL, alias: NextAlias): SQL {
-  const name = alias();
-  return sql`(SELECT ${use(sql`${name}.m`)} FROM (SELECT ${value} AS m OFFSET 0) AS ${name})`;
-}
-
-const objectOr = (m: SQL) =>
-  sql`(CASE WHEN jsonb_typeof(${m}) = 'object' THEN ${m} ELSE '{}'::jsonb END)`;
-
-const asObject = (value: SQL, alias: NextAlias) => bindOnce(value, objectOr, alias);
-
-function pgMergePatch(target: SQL, patch: Record<string, unknown>, alias: NextAlias): SQL {
-  return Object.entries(patch).reduce(
-    (merged, [key, value]) =>
-      bindOnce(
-        merged,
-        (m) => {
-          const name = sql`${key}::text`;
-          if (value === null) return sql`(${m} - ${name})`;
-          if (isPlainObject(value)) {
-            const child = pgMergePatch(sql`(${m} -> ${name})`, value, alias);
-            return sql`(${m} || jsonb_build_object(${name}, ${child}))`;
-          }
-          return sql`(${m} || jsonb_build_object(${name}, ${JSON.stringify(value)}::jsonb))`;
-        },
-        alias
-      ),
-    asObject(target, alias)
-  );
-}
-
-function pgAddMissing(
-  object: SQLWrapper,
-  parent: string,
-  entries: Record<string, Record<string, unknown>>
-): SQL {
-  const key = sql`${checkedParent(parent)}::text`;
-  const alias = aliasesAfter(object);
-  const original = (entry: string) =>
-    sql`(jsonb_typeof(${jsonb(object)} -> ${key}) = 'object' AND (${jsonb(object)} -> ${key}) ? ${entry}::text)`;
-  return Object.entries(entries).reduce(
-    (merged, [entry, value]) =>
-      bindOnce(
-        merged,
-        (m) =>
-          bindOnce(
-            objectOr(sql`(${m} -> ${key})`),
-            (p) => {
-              const kept = objectOr(sql`(${p} -> ${entry}::text)`);
-              const added = sql`${JSON.stringify(value)}::jsonb`;
-              const next = sql`(CASE WHEN ${original(entry)} THEN ${kept} ELSE ${added} END)`;
-              return sql`(${m} || jsonb_build_object(${key}, ${p} || jsonb_build_object(${entry}::text, ${next})))`;
-            },
-            alias
-          ),
-        alias
-      ),
-    asObject(sql`coalesce(${jsonb(object)}, '{}'::jsonb)`, alias)
-  );
-}
-
-const pgSql: DialectSql = {
-  extractMonth: (column) => sql<number>`cast(extract(month from ${utc(column)}) as integer)`,
-  formatYearMonth: (column) => sql<string>`to_char(${utc(column)}, 'YYYY-MM')`,
-  toDateTimeString: (column) => sql<string>`to_char(${utc(column)}, 'YYYY-MM-DD HH24:MI:SS')`,
-  jsonArraySome: (array, test) =>
-    sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${jsonb(array)}) AS je(value) WHERE ${test(sql`je.value`)})`,
-  jsonArrayIsEmpty: (array) =>
-    sql`NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${jsonb(array)}))`,
-  leftJoinJsonArrayElements: (array, alias) => {
-    const name = sql.identifier(alias);
-    return {
-      join: sql`LEFT JOIN LATERAL jsonb_array_elements_text(${jsonb(array)}) AS ${name}(value) ON ${sqlTrue()}`,
-      element: sql`${name}.value`,
-    };
-  },
-  typedParam: (value, type) =>
-    sql`CAST(${checkedParam(value, type)} AS ${sql.raw(SQL_TYPES.pg[type])})`,
-  jsonMergePatch: (object, patch) =>
-    pgMergePatch(sql`${jsonb(object)}`, patch, aliasesAfter(object)),
-  jsonAddMissingEntries: pgAddMissing,
-  writerLock: (key) => sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
-};
-
-export const DIALECT_SQL: Record<DialectName, DialectSql> = { sqlite: sqliteSql, pg: pgSql };
+export const DIALECT_SQL = Object.fromEntries(
+  DIALECT_NAMES.map((name) => [name, DATABASES[name].sql])
+) as Record<DialectName, DialectSql>;
 
 const active = DIALECT_SQL[ACTIVE_DIALECT];
 
@@ -199,16 +35,16 @@ export const {
   jsonMergePatch,
   jsonAddMissingEntries,
   writerLock,
+  jsonAggregate,
+  jsonTuple,
+  jsonRecord,
+  jsonEquals,
 } = active;
 
 export function insertionOrder(table: Table, id: Column): SQL {
-  return ACTIVE_DIALECT === 'sqlite'
+  return DATABASES[ACTIVE_DIALECT].capabilities.insertionOrder === 'rowid'
     ? sql`${sql.identifier(getTableName(table))}.rowid`
     : sql`${id}`;
-}
-
-export function sqlTrue(): SQL {
-  return sql`TRUE`;
 }
 
 export function sqlFalse(): SQL {
@@ -251,7 +87,7 @@ function columnDefault(column: Column): unknown {
   return NO_DEFAULT;
 }
 
-function typed(value: SQL, column: Column): SQL {
+export function typed(value: SQL, column: Column): SQL {
   return ACTIVE_DIALECT === 'pg' ? sql`cast(${value} as ${sql.raw(column.getSQLType())})` : value;
 }
 
@@ -313,23 +149,12 @@ export function sumNum(expression: SQLWrapper): SQL<number> {
   return sql<number>`COALESCE(SUM(${expression}), 0)`.mapWith(Number);
 }
 
-export const UPKEEP_QUERIES = {
-  health: 'SELECT 1 as health',
-  checkpoint: 'PRAGMA wal_checkpoint(TRUNCATE)',
-  forceCheckpoint: 'PRAGMA wal_checkpoint(RESTART)',
-} as const;
+export const UPKEEP_QUERIES = DATABASES.sqlite.upkeep;
 
-export type DbErrorKind = 'unique' | 'foreign_key' | 'not_null';
-
-const DRIVER_CODE_KINDS: Record<string, DbErrorKind> = {
-  SQLITE_CONSTRAINT_UNIQUE: 'unique',
-  SQLITE_CONSTRAINT_PRIMARYKEY: 'unique',
-  SQLITE_CONSTRAINT_FOREIGNKEY: 'foreign_key',
-  SQLITE_CONSTRAINT_NOTNULL: 'not_null',
-  '23505': 'unique',
-  '23503': 'foreign_key',
-  '23502': 'not_null',
-};
+const DRIVER_CODE_KINDS: Record<string, DbErrorKind> = Object.assign(
+  {},
+  ...DIALECT_NAMES.map((name) => DATABASES[name].errorCodes)
+);
 
 const SQLSTATE = /^\d{2}[0-9A-Z]{3}$/;
 

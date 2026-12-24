@@ -1,10 +1,10 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import { PGlite } from '@electric-sql/pglite';
 import { sql } from 'drizzle-orm';
 import { openAsyncPostgres, pgliteConnection } from '../async-postgres';
 import { openAsyncDatabase } from '../async-sqlite';
 import { countStatements } from '../statement-count';
+import { freshPglite } from './start-pglite';
 
 describe('countStatements', () => {
   test('counts each SQLite statement once, cached or not, and skips transaction control', async () => {
@@ -20,7 +20,7 @@ describe('countStatements', () => {
   });
 
   test('counts each Postgres statement once and skips transaction control and savepoints', async () => {
-    const client = new PGlite();
+    const client = await freshPglite();
     try {
       const { db } = openAsyncPostgres(pgliteConnection(client));
       const { statements } = await countStatements(async () => {

@@ -9,15 +9,16 @@
 	import type { Photo, PhotoCategory } from '#lib/types/index.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import { m } from '#lib/paraglide/messages.js';
 
 	interface Props {
 		entityType: PhotoSectionEntityType;
 		entityId: string;
 	}
 
-	const ENTITY_NOUN: Record<PhotoSectionEntityType, string> = {
-		expense: 'expense',
-		odometer_entry: 'reading'
+	const ENTITY_DESCRIPTION: Record<PhotoSectionEntityType, () => string> = {
+		expense: m.expf_upload_photos_expense,
+		odometer_entry: m.expf_upload_photos_reading
 	};
 
 	const ENTITY_CATEGORY: Record<PhotoSectionEntityType, PhotoCategory> = {
@@ -41,7 +42,7 @@
 			() => (showUploadDialog = true),
 			error => {
 				mediaDialog = null;
-				handleErrorWithNotification(error, "Couldn't open the upload dialog");
+				handleErrorWithNotification(error, m.expf_upload_dialog_failed());
 			}
 		);
 	}
@@ -56,7 +57,7 @@
 			const photosResult = await expenseApi.getPhotos(entityType, entityId);
 			photos = photosResult.data;
 		} catch (err) {
-			if (onlineStatus.current) handleErrorWithNotification(err, "Couldn't load the photos");
+			if (onlineStatus.current) handleErrorWithNotification(err, m.expf_photos_load_failed());
 		} finally {
 			isLoading = false;
 		}
@@ -86,7 +87,7 @@
 			photos = photos.filter(p => p.id !== photoId);
 			focusAfterDelete = Math.min(index, photos.length - 1);
 		} catch (err) {
-			handleErrorWithNotification(err, "Couldn't delete the photo");
+			handleErrorWithNotification(err, m.expf_photo_delete_failed());
 			throw err;
 		}
 	}
@@ -103,7 +104,7 @@
 
 <div class="space-y-3">
 	<div class="flex items-center justify-between">
-		<h2 class="text-sm font-medium text-foreground">Photos & receipts</h2>
+		<h2 class="text-sm font-medium text-foreground">{m.expf_photos_receipts()}</h2>
 		<Button
 			bind:ref={uploadButton}
 			variant="outline"
@@ -113,7 +114,7 @@
 			disabled={demo}
 		>
 			<Upload class="mr-1 h-3 w-3" />
-			Upload
+			{m.expf_upload()}
 		</Button>
 	</div>
 
@@ -124,7 +125,7 @@
 	{:else if photos.length === 0}
 		<div class="flex flex-col items-center py-4 text-center">
 			<ImagePlus class="mb-2 h-6 w-6 text-muted-foreground" />
-			<p class="text-xs text-muted-foreground">No photos or receipts yet.</p>
+			<p class="text-xs text-muted-foreground">{m.expf_no_photos()}</p>
 		</div>
 	{:else}
 		<div bind:this={grid} class="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -155,7 +156,7 @@
 							variant="outline"
 							size="sm"
 							class="size-10 bg-background text-xs hover:bg-sunk dark:bg-background dark:hover:bg-accent"
-							aria-label="Delete {photo.fileName}"
+							aria-label={m.expf_delete_file({ name: photo.fileName })}
 							onclick={() => requestDelete(photo.id)}
 							disabled={demo}
 						>
@@ -172,8 +173,8 @@
 	{#await mediaDialog then { default: MediaCaptureDialog }}
 		<MediaCaptureDialog
 			bind:open={showUploadDialog}
-			title="Upload photos & receipts"
-			description="Add photos or receipt images for this {ENTITY_NOUN[entityType]}"
+			title={m.expf_upload_photos_title()}
+			description={ENTITY_DESCRIPTION[entityType]()}
 			acceptedTypes={['image/jpeg', 'image/png', 'image/webp', 'application/pdf']}
 			category={ENTITY_CATEGORY[entityType]}
 			onUpload={file => expenseApi.uploadPhoto(entityType, entityId, file)}
@@ -187,8 +188,8 @@
 
 <ConfirmDialog
 	bind:open={confirmOpen}
-	title="Delete photo?"
-	description="This permanently removes the photo from storage and cannot be undone."
+	title={m.expf_delete_photo_title()}
+	description={m.expf_delete_photo_body()}
 	onConfirm={performDelete}
 	onCloseAutoFocus={handleCloseAutoFocus}
 />
