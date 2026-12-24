@@ -1,3 +1,4 @@
+import type { ReservedSQL } from 'bun';
 import type { Hono } from 'hono';
 import { positionalPlaceholders, type SqlParam } from './test-sql';
 
@@ -28,6 +29,7 @@ export interface ServerApp {
     blocked?: number
   ): Promise<T[]>;
   lockWaiters(): Promise<number>;
+  deadlocks(): Promise<number>;
   untilBlocked(count: number, met?: () => boolean): Promise<void>;
   meetingPoint(parties: number): () => Promise<void>;
   close(): Promise<void>;
@@ -40,6 +42,14 @@ function databaseUrl(base: string, name: string): string {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function endHold(holder: ReservedSQL): Promise<void> {
+  try {
+    await holder.unsafe('COMMIT');
+  } finally {
+    holder.release();
+  }
+}
 
 export async function openServerApp(): Promise<ServerApp> {
   const base = SERVER_URL ?? '';
@@ -94,6 +104,13 @@ export async function openServerApp(): Promise<ServerApp> {
     return row?.n ?? 0;
   }
 
+  async function deadlocks(): Promise<number> {
+    const [row] = await query<{ n: number }>(
+      'select deadlocks::int as n from pg_stat_database where datname = current_database()'
+    );
+    return row?.n ?? -1;
+  }
+
   async function untilBlocked(count: number, met = () => false): Promise<void> {
     const deadline = performance.now() + BLOCKED_WITHIN_MS;
     while (!met() && (await lockWaiters()) < count) {
@@ -136,26 +153,23 @@ export async function openServerApp(): Promise<ServerApp> {
     blocked = 1
   ) {
     const holder = await side.reserve();
-    await holder.unsafe('BEGIN');
-    await holder.unsafe(positionalPlaceholders(statement), [...params]);
     const results: Promise<T>[] = [];
-    const commit = async () => {
-      await holder.unsafe('COMMIT');
-      holder.release();
-    };
-    try {
+    const lineUp = async () => {
+      await holder.unsafe('BEGIN');
+      await holder.unsafe(positionalPlaceholders(statement), [...params]);
       for (const run of runs) {
         results.push(run());
         if (staggerMs > 0) await sleep(staggerMs);
       }
       await untilBlocked(blocked);
       await sleep(LINE_UP_MS);
+    };
+    try {
+      await lineUp().finally(() => endHold(holder));
     } catch (error) {
-      await commit();
       await Promise.allSettled(results);
       throw error;
     }
-    await commit();
     return Promise.all(results);
   }
 
@@ -166,6 +180,7 @@ export async function openServerApp(): Promise<ServerApp> {
     raceOn,
     whileHolding,
     lockWaiters,
+    deadlocks,
     untilBlocked,
     meetingPoint,
     async close() {
