@@ -21,7 +21,7 @@ const THIS_FILE = 'backend/src/__tests__/route-queries.test.ts';
 
 const TOLERATED: Record<string, number> = {
   'api/audit/audit-routes.ts': 1,
-  'api/auth/routes.ts': 18,
+  'api/auth/routes.ts': 14,
   'api/auth/session-routes.ts': 5,
   'api/calendar/routes.ts': 6,
   'api/providers/routes.ts': 7,
