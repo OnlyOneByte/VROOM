@@ -71,7 +71,7 @@
     "PUT /api/v1/expenses/split/:id": { "sqlite": 15, "postgres": 15, "detached": 3 },
     "DELETE /api/v1/expenses/split/:id": { "sqlite": 14, "postgres": 14, "detached": 3 },
     "PUT /api/v1/expenses/:id": { "sqlite": 3, "postgres": 3, "detached": 4 },
-    "POST /api/v1/expenses/import": { "sqlite": 5, "postgres": 6, "detached": 3 },
+    "POST /api/v1/expenses/import": { "sqlite": 5, "postgres": 3, "detached": 3 },
     "PUT /api/v1/settings (currency change)": { "sqlite": 16, "postgres": 16, "detached": 3 },
     "POST /api/v1/vehicles": { "sqlite": 3, "postgres": 3, "detached": 4 },
     "PUT /api/v1/vehicles/:vehicleId/car-share": { "sqlite": 10, "postgres": 3, "detached": 5 },

@@ -7,7 +7,7 @@ import { ConflictError } from '../../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { buildImportPlan } from '../import-csv';
-import { IMPORT_ROWS_PER_INSERT, IMPORT_UPGRADES_PER_UPDATE } from '../repository';
+import { IMPORT_ROWS_PER_INSERT, IMPORT_UPGRADES_PER_UPDATE } from '../import-write';
 
 type ImportRows = Parameters<AppContext['repos']['expenses']['importExpenses']>[0];
 
@@ -261,9 +261,14 @@ describe('importExpenses batching', () => {
     const steps = live.sent.map((text) =>
       /pg_advisory_xact_lock/.test(text) ? 'lock' : text.trim().split(/\s/)[0]?.toLowerCase()
     );
-    const lock = ACTIVE_DIALECT === 'pg' ? ['lock'] : [];
 
-    expect(steps).toEqual(['begin', ...lock, 'select', 'insert', 'commit']);
+    if (ACTIVE_DIALECT === 'pg') {
+      expect(steps).toEqual(['begin', 'lock', 'with', 'commit']);
+      expect(live.sent.length - live.riders.length, 'one round trip').toBe(1);
+      expect(live.sent[2]).toMatch(/select 1 from "expenses" as stored/);
+    } else {
+      expect(steps).toEqual(['begin', 'select', 'insert', 'commit']);
+    }
     expect(await expenseCount()).toBe(20);
   });
 });

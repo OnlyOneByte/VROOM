@@ -56,10 +56,6 @@
       "issue": "#3439",
       "postgres": 10
     },
-    "POST /api/v1/expenses/import": {
-      "issue": "#3345",
-      "postgres": 6
-    },
     "POST /api/v1/calendar/feed": {
       "issue": "#0",
       "postgres": 5
