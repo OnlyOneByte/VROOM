@@ -1,13 +1,23 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
-import { eq, sql } from 'drizzle-orm';
+import { eq, type SQL, sql } from 'drizzle-orm';
 import { bunSqlConnection, openAsyncPostgres } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
 import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../../db/handle';
 import { lockVehicles } from '../../../db/row-locks';
-import { expenses, userPreferences, users, vehicleFinancing, vehicles } from '../../../db/schema';
+import {
+  expenses,
+  insurancePolicies,
+  insuranceTerms,
+  insuranceTermVehicles,
+  reminders,
+  userPreferences,
+  users,
+  vehicleFinancing,
+  vehicles,
+} from '../../../db/schema';
 import { updatePreferencesWithCurrency } from '../repository';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
@@ -110,48 +120,147 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       await admin.close();
     });
 
+    const DAY = new Date(Date.UTC(2024, 5, 1));
+
+    const fuel = (
+      id: string,
+      userId: string,
+      vehicleId: string,
+      amount: number,
+      group?: string
+    ) => ({
+      id,
+      vehicleId,
+      userId,
+      category: 'fuel',
+      date: DAY,
+      expenseAmount: amount,
+      groupId: group ?? null,
+      groupTotal: group ? 100 : null,
+    });
+
+    async function amounts(rows: SQL): Promise<[string, number][]> {
+      const found = await rawAll<{ id: string; amount: number }>(first, rows);
+      return found.map((row) => [row.id, Number(row.amount)]);
+    }
+
+    const legAmounts = (userId: string) =>
+      amounts(
+        sql`select ${expenses.id} as id, ${expenses.expenseAmount} as amount from ${expenses} where ${expenses.userId} = ${userId} order by ${expenses.id}`
+      );
+
+    const shareAmounts = (termId: string) =>
+      amounts(
+        sql`select ${insuranceTermVehicles.vehicleId} as id, ${insuranceTermVehicles.premiumAmount} as amount from ${insuranceTermVehicles} where ${insuranceTermVehicles.termId} = ${termId} order by ${insuranceTermVehicles.vehicleId}`
+      );
+
     test(
-      'a car held and then deleted, cascading to its expense, while the change waits on it',
+      'a car held and then deleted while the change waits on it leaves its surviving split leg and premium share rescaled as dev did',
       async () => {
-        await seedOwner('held-owner');
+        const owner = 'held-owner';
+        await seedOwner(owner);
+        await first.insert(vehicles).values([car('a-kept-car', owner), car('z-held-car', owner)]);
         await first
-          .insert(vehicles)
-          .values([car('held-car', 'held-owner'), car('kept-car', 'held-owner')]);
-        await first.insert(expenses).values(
-          ['held-car', 'kept-car'].map((vehicleId) => ({
-            id: `${vehicleId}-fuel`,
-            vehicleId,
-            userId: 'held-owner',
-            category: 'fuel',
-            date: new Date(Date.UTC(2024, 5, 1)),
-            expenseAmount: 1000,
-          }))
-        );
+          .insert(expenses)
+          .values([
+            fuel('a-held-leg', owner, 'z-held-car', 50, 'held-group'),
+            fuel('b-kept-leg', owner, 'a-kept-car', 50, 'held-group'),
+            fuel('held-car-fuel', owner, 'z-held-car', 1000),
+            fuel('kept-car-fuel', owner, 'a-kept-car', 1000),
+          ]);
+        await first
+          .insert(insurancePolicies)
+          .values({ id: `${owner}-policy`, userId: owner, company: 'Co' });
+        await first.insert(insuranceTerms).values({
+          id: `${owner}-term`,
+          policyId: `${owner}-policy`,
+          startDate: DAY,
+          endDate: new Date(Date.UTC(2025, 5, 1)),
+        });
+        await first.insert(insuranceTermVehicles).values([
+          { termId: `${owner}-term`, vehicleId: 'a-kept-car', position: 0, premiumAmount: 149 },
+          { termId: `${owner}-term`, vehicleId: 'z-held-car', position: 1, premiumAmount: 149 },
+        ]);
         const { held, release, holder } = holdWhile(
           async (tx) => {
-            await lockVehicles(tx, ['held-car']);
+            await lockVehicles(tx, ['z-held-car']);
           },
           async (tx) => {
-            await tx.delete(vehicles).where(eq(vehicles.id, 'held-car'));
+            await tx.delete(vehicles).where(eq(vehicles.id, 'z-held-car'));
           }
         );
         await held;
-        const change = updatePreferencesWithCurrency(
-          second,
-          'held-owner',
-          { currencyUnit: 'JPY' },
-          'USD'
-        );
+        const change = updatePreferencesWithCurrency(second, owner, { currencyUnit: 'JPY' }, 'USD');
         await blockedOnALock();
         release();
         await Promise.all([holder, change]);
-        expect(await price('kept-car')).toBe(3000);
-        expect(await price('held-car')).toBeUndefined();
-        const left = await rawAll<{ id: string; amount: number }>(
-          first,
-          sql`select ${expenses.id} as id, ${expenses.expenseAmount} as amount from ${expenses} where ${expenses.userId} = 'held-owner'`
+        expect(await price('a-kept-car')).toBe(3000);
+        expect(await price('z-held-car')).toBeUndefined();
+        expect(await legAmounts(owner)).toEqual([
+          ['b-kept-leg', 1],
+          ['kept-car-fuel', 10],
+        ]);
+        expect(await shareAmounts(`${owner}-term`)).toEqual([['a-kept-car', 1]]);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'the locked fallback, waiting on a car whose delete prunes an absolute split, rescales the surviving allocation and leaves the car deleted',
+      async () => {
+        const owner = 'fallback-owner';
+        await seedOwner(owner);
+        await first.insert(vehicles).values([car('fb-held', owner), car('fb-kept', owner)]);
+        const split = (allocations: { vehicleId: string; amount: number }[]) => ({
+          method: 'absolute' as const,
+          allocations,
+        });
+        await first.insert(reminders).values({
+          id: 'fb-reminder',
+          userId: owner,
+          name: 'R',
+          type: 'expense',
+          frequency: 'monthly',
+          startDate: DAY,
+          expenseAmount: 1500,
+          expenseSplitConfig: split([
+            { vehicleId: 'fb-held', amount: 800 },
+            { vehicleId: 'fb-kept', amount: 700 },
+          ]),
+        });
+        const { held, release, holder } = holdWhile(
+          async (tx) => {
+            await lockVehicles(tx, ['fb-held']);
+          },
+          async (tx) => {
+            await tx.delete(vehicles).where(eq(vehicles.id, 'fb-held'));
+            await tx
+              .update(reminders)
+              .set({
+                expenseAmount: 700,
+                expenseSplitConfig: split([{ vehicleId: 'fb-kept', amount: 700 }]),
+              })
+              .where(eq(reminders.id, 'fb-reminder'));
+          }
         );
-        expect(left.map((row) => [row.id, Number(row.amount)])).toEqual([['kept-car-fuel', 10]]);
+        await held;
+        const change = updatePreferencesWithCurrency(second, owner, { currencyUnit: 'JPY' });
+        await blockedOnALock();
+        release();
+        await Promise.all([holder, change]);
+        expect(await price('fb-held')).toBeUndefined();
+        expect(await price('fb-kept')).toBe(3000);
+        const [reminder] = await first
+          .select({
+            amount: reminders.expenseAmount,
+            split: reminders.expenseSplitConfig,
+          })
+          .from(reminders)
+          .where(eq(reminders.id, 'fb-reminder'));
+        expect(reminder).toEqual({
+          amount: 7,
+          split: split([{ vehicleId: 'fb-kept', amount: 7 }]),
+        });
       },
       TEST_TIMEOUT_MS
     );

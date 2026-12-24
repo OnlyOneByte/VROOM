@@ -108,7 +108,7 @@ const MALFORMED_SPLITS: Record<string, unknown> = {
     allocations: [{ vehicleId: 'x' }, { vehicleId: 'y', amount: 900 }],
   },
   'r-not-an-object': { method: 'absolute', allocations: [5, { vehicleId: 'y', amount: 3 }] },
-  'r-json-string': JSON.stringify(absolute([1001, 2])),
+  'r-json-string-amount': JSON.stringify(absolute(['500', 501])),
 };
 
 const WELL_FORMED_SPLITS: [string, number | null, unknown][] = [
@@ -140,6 +140,23 @@ const WELL_FORMED_SPLITS: [string, number | null, unknown][] = [
   ['r-array', 700, ['oops']],
   ['r-empty', 0, { method: 'absolute', allocations: [] }],
   ['r-plain', 4004, null],
+  ['r-json-string', 1003, JSON.stringify(absolute([1001, 2]))],
+  ['r-json-string-no-total', null, JSON.stringify(absolute([501, 499]))],
+  [
+    'r-json-string-extra-keys',
+    250,
+    JSON.stringify({
+      note: 'kept',
+      method: 'absolute',
+      allocations: [
+        { share: 'a', amount: 250, vehicleId: 'car-a' },
+        { vehicleId: 'car-b', amount: 0 },
+      ],
+      tail: [1, { deep: [2, 3] }],
+    }),
+  ],
+  ['r-json-string-even', 5005, JSON.stringify({ method: 'even', vehicleIds: ['car-a'] })],
+  ['r-json-text', 900, 'plain words'],
 ];
 
 async function seedOwner(owner: string, prefix: string): Promise<void> {
@@ -474,7 +491,72 @@ describe('a JPY to USD and back round trip', () => {
   );
 });
 
+const BULK_ROWS = 400;
+const PIPELINE_BINDS = 16;
+const LOCK_BINDS = 9;
+
+async function addBulkRows(): Promise<void> {
+  await db()
+    .insert(expenses)
+    .values(
+      Array.from({ length: BULK_ROWS }, (_, i) => ({
+        id: `bulk-e-${i}`,
+        vehicleId: 'car-a',
+        userId: OWNER,
+        category: 'fuel',
+        date: DAY,
+        expenseAmount: 1000 + i,
+        groupId: `bulk-g-${i % 50}`,
+        groupTotal: 9999,
+      }))
+    );
+  await db()
+    .insert(reminders)
+    .values(
+      Array.from({ length: BULK_ROWS / 4 }, (_, i) => ({
+        id: `bulk-r-${i}`,
+        userId: OWNER,
+        name: 'R',
+        type: 'expense',
+        frequency: 'monthly',
+        startDate: DAY,
+        expenseAmount: 1001,
+        expenseSplitConfig: absolute([500, 501]) as never,
+      }))
+    );
+}
+
+const highestBind = (text: string) =>
+  Math.max(0, ...[...text.matchAll(/\$(\d+)/g)].map((match) => Number(match[1])));
+
 describe.if(ON_POSTGRES)('the one-pipeline change on Postgres', () => {
+  test(
+    'sends the same statements with the same fixed number of binds whatever the account holds',
+    async () => {
+      const traced = async (bulk: boolean) => {
+        const app = await seedBoth();
+        ctx = app;
+        if (bulk) await addBulkRows();
+        const trace = await traceRequest(
+          () => putSettings(app.app, app.cookie, { currencyUnit: 'JPY' }),
+          false
+        );
+        expect(trace.status).toBe(200);
+        app.close();
+        ctx = undefined;
+        return trace.sql;
+      };
+      const small = await traced(false);
+      const large = await traced(true);
+      expect(large).toEqual(small);
+      const write = small.find((text) => text.includes('update "expenses"')) ?? '';
+      expect(highestBind(write)).toBe(PIPELINE_BINDS);
+      const lock = small.find((text) => text.includes('for no key update')) ?? '';
+      expect(highestBind(lock)).toBe(LOCK_BINDS);
+    },
+    SETUP_TIMEOUT_MS * 2
+  );
+
   test(
     'writes nothing when the currency it was given is no longer the stored one',
     async () => {

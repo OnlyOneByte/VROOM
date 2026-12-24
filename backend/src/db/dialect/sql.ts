@@ -11,7 +11,20 @@ const SQL_TYPES = {
 
 export type SqlType = keyof (typeof SQL_TYPES)['sqlite'];
 
-export interface DialectSql {
+export interface JsonEdits {
+  jsonTypeAt(json: SQLWrapper, key?: string): SQL<JsonType | null>;
+  jsonStringAt(json: SQLWrapper, key: string): SQL<string | null>;
+  jsonNumberAt(json: SQLWrapper, key: string): SQL<number | null>;
+  jsonArrayEntries(json: SQLWrapper, key: string, alias: string): JsonArrayEntries;
+  jsonWithNumberAt(json: SQLWrapper, key: string, value: SQLWrapper): SQL;
+  jsonWithJsonAt(json: SQLWrapper, key: string, value: SQLWrapper): SQL;
+  jsonAggregateInOrder(value: SQLWrapper, order: SQLWrapper): SQL;
+}
+
+export interface DialectSql extends JsonEdits {
+  orderedJson: JsonEdits;
+  jsonObjectInString(json: SQLWrapper): SQL;
+  jsonStringOf(text: SQLWrapper): SQL;
   extractMonth(column: Column): SQL<number>;
   formatYearMonth(column: Column): SQL<string>;
   toDateTimeString(column: Column): SQL<string>;
@@ -30,13 +43,6 @@ export interface DialectSql {
   jsonTuple(values: SQLWrapper[]): SQL;
   jsonRecord(fields: Record<string, SQLWrapper>): SQL;
   jsonEquals(column: SQLWrapper, json: string | null): SQL;
-  jsonTypeAt(json: SQLWrapper, key?: string): SQL<JsonType | null>;
-  jsonStringAt(json: SQLWrapper, key: string): SQL<string | null>;
-  jsonNumberAt(json: SQLWrapper, key: string): SQL<number | null>;
-  jsonArrayEntries(json: SQLWrapper, key: string, alias: string): JsonArrayEntries;
-  jsonWithNumberAt(json: SQLWrapper, key: string, value: SQLWrapper): SQL;
-  jsonWithJsonAt(json: SQLWrapper, key: string, value: SQLWrapper): SQL;
-  jsonAggregateInOrder(value: SQLWrapper, order: SQLWrapper): SQL;
 }
 
 export type JsonType = 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null';
@@ -63,16 +69,7 @@ const sqliteTypeAt = (json: SQLWrapper, key?: string) =>
     sql`(CASE WHEN json_valid(${json}) THEN json_type(${json}, ${sqlitePath(key)}) END)`
   );
 
-const sqliteJson: Pick<
-  DialectSql,
-  | 'jsonTypeAt'
-  | 'jsonStringAt'
-  | 'jsonNumberAt'
-  | 'jsonArrayEntries'
-  | 'jsonWithNumberAt'
-  | 'jsonWithJsonAt'
-  | 'jsonAggregateInOrder'
-> = {
+const sqliteJson: JsonEdits = {
   jsonTypeAt: (json, key) => sqliteTypeAt(json, key) as SQL<JsonType | null>,
   jsonStringAt: (json, key) =>
     sql<
@@ -95,6 +92,15 @@ const sqliteJson: Pick<
   jsonWithNumberAt: (json, key, value) => sql`json_set(${json}, ${sqlitePath(key)}, ${value})`,
   jsonWithJsonAt: (json, key, value) => sql`json_set(${json}, ${sqlitePath(key)}, json(${value}))`,
   jsonAggregateInOrder: (value, order) => sql`json_group_array(json(${value}) ORDER BY ${order})`,
+};
+
+const sqliteStringText = (json: SQLWrapper) => sql`json_extract(${json}, '$')`;
+
+const sqliteStrings: Pick<DialectSql, 'orderedJson' | 'jsonObjectInString' | 'jsonStringOf'> = {
+  orderedJson: sqliteJson,
+  jsonObjectInString: (json) =>
+    sql`(CASE WHEN ${sqliteTypeAt(json)} = 'string' AND ${sqliteTypeAt(sqliteStringText(json))} = 'object' THEN ${sqliteStringText(json)} END)`,
+  jsonStringOf: (text) => sql`json_quote(${text} || '')`,
 };
 
 function jsonPairs(fields: Record<string, SQLWrapper>): SQL {
@@ -159,6 +165,7 @@ export const sqliteSql: DialectSql = {
   jsonRecord: (fields) => sql`json_object(${jsonPairs(fields)})`,
   jsonEquals: (column, json) => sql`json(${column}) is json(${json})`,
   ...sqliteJson,
+  ...sqliteStrings,
 };
 
 const utc = (column: Column) => sql`(to_timestamp(${column}) AT TIME ZONE 'UTC')`;
@@ -167,7 +174,7 @@ const pgKey = (key: string) => sql.raw(`'${checkedKey(key)}'`);
 const pgPath = (key: string) => sql.raw(`'{${checkedKey(key)}}'`);
 const pgAt = (json: SQLWrapper, key: string) => sql`(${jsonb(json)} -> ${pgKey(key)})`;
 
-const pgJson: typeof sqliteJson = {
+const pgJson: JsonEdits = {
   jsonTypeAt: (json, key) =>
     sql<JsonType | null>`jsonb_typeof(${key === undefined ? jsonb(json) : pgAt(json, key)})`,
   jsonStringAt: (json, key) =>
@@ -193,6 +200,55 @@ const pgJson: typeof sqliteJson = {
   jsonWithJsonAt: (json, key, value) =>
     sql`jsonb_set(${jsonb(json)}, ${pgPath(key)}, ${jsonb(value)})`,
   jsonAggregateInOrder: (value, order) => sql`jsonb_agg(${jsonb(value)} ORDER BY ${order})`,
+};
+
+const asJson = (value: SQLWrapper) => sql`(${value})::json`;
+const orderedAt = (json: SQLWrapper, key: string) => sql`(${asJson(json)} -> ${pgKey(key)})`;
+const JSON_ENTRY = sql.identifier('json_entry');
+
+function pgObjectWith(json: SQLWrapper, key: string, valueText: SQL): SQL {
+  const kept = sql`CASE WHEN ${JSON_ENTRY}.key = ${pgKey(key)} THEN ${valueText} ELSE ${JSON_ENTRY}.value::text END`;
+  const entries = sql`string_agg(to_json(${JSON_ENTRY}.key)::text || ':' || ${kept}, ',' ORDER BY ${JSON_ENTRY}.ord)`;
+  const added = sql`CASE WHEN ${orderedAt(json, key)} IS NULL THEN ${sql.raw(`'"${checkedKey(key)}":'`)} || ${valueText} END`;
+  return sql`(SELECT ('{' || concat_ws(',', ${entries}, ${added}) || '}')::json
+    FROM json_each(${asJson(json)}) WITH ORDINALITY AS ${JSON_ENTRY}(key, value, ord))`;
+}
+
+const pgOrderedJson: JsonEdits = {
+  jsonTypeAt: (json, key) =>
+    sql<JsonType | null>`json_typeof(${key === undefined ? asJson(json) : orderedAt(json, key)})`,
+  jsonStringAt: (json, key) =>
+    sql<
+      string | null
+    >`(CASE WHEN json_typeof(${orderedAt(json, key)}) = 'string' THEN ${asJson(json)} ->> ${pgKey(key)} END)`,
+  jsonNumberAt: (json, key) =>
+    sql<
+      number | null
+    >`(CASE WHEN json_typeof(${orderedAt(json, key)}) = 'number' THEN CAST(${asJson(json)} ->> ${pgKey(key)} AS NUMERIC) END)`,
+  jsonArrayEntries: (json, key, alias) => {
+    const name = sql.identifier(alias);
+    const array = sql`(CASE WHEN json_typeof(${orderedAt(json, key)}) = 'array' THEN ${orderedAt(json, key)} ELSE '[]'::json END)`;
+    return {
+      source: sql`json_array_elements(${array}) WITH ORDINALITY AS ${name}(value, ord)`,
+      index: sql<number>`CAST(${name}.ord - 1 AS INTEGER)`,
+      element: sql`${name}.value`,
+      type: sql<JsonType>`json_typeof(${name}.value)`,
+    };
+  },
+  jsonWithNumberAt: (json, key, value) => pgObjectWith(json, key, sql`to_json(${value})::text`),
+  jsonWithJsonAt: (json, key, value) => pgObjectWith(json, key, sql`(${value})::text`),
+  jsonAggregateInOrder: (value, order) =>
+    sql`('[' || coalesce(string_agg((${value})::text, ',' ORDER BY ${order}), '') || ']')::json`,
+};
+
+const OBJECT_SHAPED_TEXT = sql.raw(String.raw`'^\s*\{.*\}\s*$'`);
+const stringText = (json: SQLWrapper) => sql`(${jsonb(json)} #>> '{}')`;
+
+const pgStrings: typeof sqliteStrings = {
+  orderedJson: pgOrderedJson,
+  jsonObjectInString: (json) =>
+    sql`(CASE WHEN jsonb_typeof(${jsonb(json)}) = 'string' AND ${stringText(json)} ~ ${OBJECT_SHAPED_TEXT} THEN ${stringText(json)} END)`,
+  jsonStringOf: (text) => sql`to_jsonb((${text})::text)`,
 };
 
 type NextAlias = () => Name;
@@ -296,4 +352,5 @@ export const pgSql: DialectSql = {
   jsonRecord: (fields) => sql`json_build_object(${jsonPairs(fields)})`,
   jsonEquals: (column, json) => sql`${column} is not distinct from cast(${json} as jsonb)`,
   ...pgJson,
+  ...pgStrings,
 };

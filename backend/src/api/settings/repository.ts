@@ -8,13 +8,13 @@ import {
 } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import { type AppDb, type AppHandle, inAsyncTransaction } from '../../db/handle';
-import { ownerCurrency, rowLock, writeUnderLocks } from '../../db/row-locks';
+import { type LockTarget, ownerCurrency, rowLock, writeUnderLocks } from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import { syncState, userPreferences, userProviders, users } from '../../db/schema';
 import { ConflictError, DatabaseError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES } from '../../types';
 import { minorUnitScale } from '../../utils/money';
-import { rescaleOwnedMoney, rescaleStatements } from './currency-rescale';
+import { rescaleLockTargets, rescaleOwnedMoney, rescaleStatements } from './currency-rescale';
 
 export const DEFAULT_CURRENCY = 'USD';
 
@@ -257,14 +257,16 @@ export async function changeCurrencyInOnePipeline(
   const columns = Object.values(getTableColumns(userPreferences)).map(
     (column, i) => sql`${CHANGED_PREFERENCES}.${sql.identifier(column.name)} as ${sql.raw(`p${i}`)}`
   );
+  const locks: LockTarget[] = [
+    {
+      strength: 'update',
+      rows: sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`,
+    },
+    ...(rescale.length === 0 ? [] : rescaleLockTargets(db, userId)),
+  ];
   const [row] = await writeUnderLocks<Record<string, unknown>>(
     db,
-    [
-      {
-        strength: 'update',
-        rows: sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`,
-      },
-    ],
+    locks,
     sql`with ${sql.join(steps, sql`, `)} select ${sql.join(columns, sql`, `)} from ${CHANGED_PREFERENCES}`
   );
   return row ? decodeAliased<UserPreferences>(userPreferences, row, 'p') : null;

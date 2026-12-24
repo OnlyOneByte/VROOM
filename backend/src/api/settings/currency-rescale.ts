@@ -4,23 +4,23 @@ import {
   eq,
   getTableColumns,
   inArray,
+  isNotNull,
   type SQL,
   type SQLWrapper,
   sql,
   type Table,
 } from 'drizzle-orm';
 import {
-  jsonAggregateInOrder,
-  jsonArrayEntries,
-  jsonNumberAt,
-  jsonStringAt,
-  jsonTypeAt,
-  jsonWithJsonAt,
-  jsonWithNumberAt,
+  type JsonEdits,
+  jsonEdits,
+  jsonObjectInString,
+  jsonStringOf,
+  orderedJson,
   rawAll,
   typedParam,
 } from '../../db/dialect';
 import type { AppHandle } from '../../db/handle';
+import { type LockTarget, lockTargets } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -116,17 +116,23 @@ function roundedHalfAway(value: SQL, from: number, to: number): SQL {
 const ALLOCATIONS = 'allocations';
 const AMOUNT = 'amount';
 
-function isRescalableSplit(config: SQLWrapper): SQL {
-  const allocation = jsonArrayEntries(config, ALLOCATIONS, 'allocation');
-  const amountType = jsonTypeAt(allocation.element, AMOUNT);
-  return sql`${jsonTypeAt(config)} = 'object' and ${jsonStringAt(config, 'method')} = 'absolute'
+function isRescalableSplit(json: JsonEdits, config: SQLWrapper): SQL {
+  const allocation = json.jsonArrayEntries(config, ALLOCATIONS, 'allocation');
+  const amountType = json.jsonTypeAt(allocation.element, AMOUNT);
+  return sql`${json.jsonTypeAt(config)} = 'object' and ${json.jsonStringAt(config, 'method')} = 'absolute'
     and exists (select 1 from ${allocation.source})
     and not exists (select 1 from ${allocation.source} where ${allocation.type} <> 'object' or coalesce(${amountType}, 'missing') <> 'number')`;
 }
 
-function rescaledSplit(config: SQLWrapper, total: Column, from: number, to: number): SQL {
-  const allocation = jsonArrayEntries(config, ALLOCATIONS, 'allocation');
-  const amount = jsonNumberAt(allocation.element, AMOUNT);
+function rescaledSplit(
+  json: JsonEdits,
+  config: SQLWrapper,
+  total: Column,
+  from: number,
+  to: number
+): SQL {
+  const allocation = json.jsonArrayEntries(config, ALLOCATIONS, 'allocation');
+  const amount = json.jsonNumberAt(allocation.element, AMOUNT);
   const [scaleTo, scaleFrom] = [sqlInt(to), sqlInt(from)];
   const parts = sql`select ${allocation.index} as idx, ${allocation.element} as element,
     ${floorOf(sql`${amount} + 0.5`)} as part, sum(${amount}) over () as raw_total from ${allocation.source}`;
@@ -137,17 +143,28 @@ function rescaledSplit(config: SQLWrapper, total: Column, from: number, to: numb
     from (${remainders}) as remainders`;
   const shares = sql`select idx, element, floored + case when row_number() over (order by remainder desc, idx)
     <= total - cast(sum(floored) over () as bigint) then 1 else 0 end as share from (${floored}) as floored`;
-  const allocations = sql`(select ${jsonAggregateInOrder(jsonWithNumberAt(sql`element`, AMOUNT, sql`share`), sql`idx`)} from (${shares}) as shares)`;
-  return jsonWithJsonAt(config, ALLOCATIONS, allocations);
+  const allocations = sql`(select ${json.jsonAggregateInOrder(json.jsonWithNumberAt(sql`element`, AMOUNT, sql`share`), sql`idx`)} from (${shares}) as shares)`;
+  return json.jsonWithJsonAt(config, ALLOCATIONS, allocations);
+}
+
+function rescaledSplitConfig(config: Column, total: Column, from: number, to: number): SQL {
+  const wrapped = jsonObjectInString(config);
+  const rescaledWrapped = jsonStringOf(rescaledSplit(orderedJson, wrapped, total, from, to));
+  return sql`case when ${isRescalableSplit(jsonEdits, config)} then ${rescaledSplit(jsonEdits, config, total, from, to)}
+    when ${isRescalableSplit(orderedJson, wrapped)} then ${rescaledWrapped} else ${config} end`;
 }
 
 function rescaleReminders(db: AppHandle, owned: SQL, from: number, to: number, guard?: SQL): SQL {
-  const config = reminders.expenseSplitConfig;
   return db
     .update(reminders)
     .set({
       ...rescaledSet(reminders, from, to),
-      expenseSplitConfig: sql`case when ${isRescalableSplit(config)} then ${rescaledSplit(config, reminders.expenseAmount, from, to)} else ${config} end`,
+      expenseSplitConfig: rescaledSplitConfig(
+        reminders.expenseSplitConfig,
+        reminders.expenseAmount,
+        from,
+        to
+      ),
     })
     .where(and(owned, guard))
     .getSQL();
@@ -179,6 +196,19 @@ function ownedMoneyRows(db: AppHandle, userId: string) {
     termVehicles: inArray(insuranceTermVehicles.termId, ownedTerms) as SQL,
     reminders: eq(reminders.userId, userId),
   };
+}
+
+export function rescaleLockTargets(db: AppHandle, userId: string): LockTarget[] {
+  const owned = ownedMoneyRows(db, userId);
+  const rows = (table: Table, where: SQL | undefined) => sql`select 1 from ${table} where ${where}`;
+  return lockTargets('no key update', [
+    ...owned.plain.map(([table, where]) => rows(table, where)),
+    rows(expenses, eq(expenses.userId, userId)),
+    rows(
+      insuranceTermVehicles,
+      and(isNotNull(insuranceTermVehicles.premiumAmount), owned.termVehicles)
+    ),
+  ]);
 }
 
 export type StepGuard = (step: number) => SQL | undefined;
