@@ -63,6 +63,7 @@ There are three steps:
 - **Rescaling can't run twice:** a 3.1.0 or later backup is never rescaled again, and an export
   after a restore is written in the current format (`4.0.0` today). For a Sheets mirror this relies on its `Metadata` tab: a mirror whose tab was deleted is read as 2.0.0 and rescaled again.
 - **Merging into another currency:** a merge restore into an account whose currency differs in decimals from the backup's mixes two scales, as it already mixed two currencies before 3.1.0.
+  - An account with no settings row holds its money at the default (USD) scale only because no row says otherwise. So a merge into such an account, of a backup whose settings are in a currency with other decimals, refuses with the existing "The currency changed while this backup was being read. Reload and try again." 409 and writes nothing when the account already owns a car, insurance policy, expense or reminder, or when a default settings row was committed after the backup was read and kept the backup's settings out (`restore-currency-guard.ts`). A retry finds the row the first request created and merges as above. Replace, a backup without settings, and a backup in a two-decimal currency skip this check (`restore-no-row-merge.test.ts`).
 - **Rolling back the build:** a build older than 3.1.0 refuses 3.1.0 backups with its "newer
   version" message. To roll back, reinstall that build and restore a backup it made. Once the minor-unit database migration has run, rolling back the build also needs the database from before it (that backup, or a copy of the database file), because the older build reads stored amounts as cents.
 - **Tests:** `backup-minor-units.test.ts` covers each case, including a cents-holding 3.0.0 yen
@@ -176,6 +177,19 @@ car out in both full and merge mode. It finds those cars by looking for an accep
 3. `restoreFromBackup` — wipe (replace mode only) and insert in ONE transaction on the async
    session (`appContext().asyncDb`). Inside it, the restore re-checks the guard that must hold at
    write time: the account currency is still the one the backup was parsed with.
+   On Postgres the transaction's first statement takes the account money lock (`lockAccountMoney()`,
+   `pg_advisory_xact_lock` on `account-currency:<userId>`), which a currency change takes too. A
+   restore and a currency change in one account therefore run one after the other, and the
+   currency check after the lock reads what the other one committed. Preview doesn't take it. Every
+   mode then locks the settings row, then the account's cars in a fresh statement
+   (`lockAccountRowsForRestore()`), so a car write waits for the restore. On SQLite the single
+   writer already serializes them. On Postgres a settings PUT that changes the
+   currency reads the settings row after the lock and applies every field it carries (units,
+   storage, backup settings, provider defaults) to that row in the same transaction. A currency
+   change can wait for a restore; past the statement timeout it fails like any timed-out
+   statement and changes no currency and no amount, though in an account that had no settings
+   row, the default row its request created before the transaction stays. A replace keeps its plain settings insert, so a default row
+   committed after its wipe makes it roll back with the "records that conflict" 409.
 4. Per-person grants (overrides and non-share role assignments on the account's cars) are never
    read from or written to a backup. In replace mode the restore reads them from the database
    before the wipe and re-applies them after the insert (`restore-grants.ts`). A role or an allow

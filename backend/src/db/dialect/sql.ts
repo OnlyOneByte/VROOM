@@ -97,6 +97,7 @@ export const sqliteSql: DialectSql = {
 
 const utc = (column: Column) => sql`(to_timestamp(${column}) AT TIME ZONE 'UTC')`;
 const jsonb = (value: SQLWrapper) => sql`(${value})::jsonb`;
+const jsonbFromTextParam = (value: unknown) => sql`(${JSON.stringify(value)}::text)::jsonb`;
 
 type NextAlias = () => Name;
 
@@ -135,7 +136,7 @@ function pgMergePatch(target: SQL, patch: Record<string, unknown>, alias: NextAl
             const child = pgMergePatch(sql`(${m} -> ${name})`, value, alias);
             return sql`(${m} || jsonb_build_object(${name}, ${child}))`;
           }
-          return sql`(${m} || jsonb_build_object(${name}, ${JSON.stringify(value)}::jsonb))`;
+          return sql`(${m} || jsonb_build_object(${name}, ${jsonbFromTextParam(value)}))`;
         },
         alias
       ),
@@ -161,7 +162,7 @@ function pgAddMissing(
             objectOr(sql`(${m} -> ${key})`),
             (p) => {
               const kept = objectOr(sql`(${p} -> ${entry}::text)`);
-              const added = sql`${JSON.stringify(value)}::jsonb`;
+              const added = jsonbFromTextParam(value);
               const next = sql`(CASE WHEN ${original(entry)} THEN ${kept} ELSE ${added} END)`;
               return sql`(${m} || jsonb_build_object(${key}, ${p} || jsonb_build_object(${entry}::text, ${next})))`;
             },
