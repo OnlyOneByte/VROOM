@@ -755,9 +755,12 @@ jobs:
     # dark. It fails on any serious or critical WCAG 2.x A/AA violation; every scan's full
     # violation list is attached to the report. Then the real-backend smoke suite
     # (frontend/e2e-a11y/smoke*.spec.ts) runs against the same servers, non-blocking until it
-    # has been green on dev, and uploads its own report with the backend log. The job's 26 minutes
-    # are the axe work's 20 plus the smoke step's 4 and its upload's 2, each a step timeout, so
-    # the optional pair can't use up the axe work's time or push the job past its deadline. Its write tests
+    # has been green on dev, and uploads its own report with the backend log. A job timeout
+    # cancels the job, which no step's continue-on-error can turn into success, so the smoke step
+    # reads the job's elapsed time from its Runner.Worker process and starts Playwright only when
+    # its run, the upload's 2 minutes and 2 more for clock skew and runner cleanup all fit before
+    # the 26-minute deadline (JOB_TIMEOUT_MINUTES, kept equal to timeout-minutes). Otherwise it
+    # warns and fails, non-blocking, and the upload is skipped. Its write tests
     # add accounts straight into the backend's SQLite file, so that file lives in the runner's
     # temp directory, which the job env can't name: the backend step and the smoke step set it.
     runs-on: ubuntu-latest
@@ -824,16 +827,33 @@ jobs:
           retention-days: 14
 
       - name: Run the real-backend smoke suite
+        id: smoke
         continue-on-error: true
         timeout-minutes: 4
         working-directory: ./frontend
         env:
           E2E_DISPOSABLE_DB: "1"
           DATABASE_URL: ${{ runner.temp }}/a11y.db
-        run: npx playwright test -c e2e-a11y/smoke.config.ts
+          JOB_TIMEOUT_MINUTES: 26
+          SMOKE_RUN_SECONDS: 220
+          RESERVED_SECONDS: 240
+        run: |
+          worker="$(pgrep -o -f 'Runner\.Worker' || true)"
+          elapsed="$(ps -o etimes= -p "${worker:-0}" 2>/dev/null | tr -d ' ' || true)"
+          if [ -z "$elapsed" ]; then
+            echo "::warning title=Smoke suite skipped::No Runner.Worker process, so the job's elapsed time is unknown and the smoke run can't be fitted before the job deadline."
+            exit 1
+          fi
+          left=$(( JOB_TIMEOUT_MINUTES * 60 - RESERVED_SECONDS - elapsed ))
+          if [ "$left" -lt "$SMOKE_RUN_SECONDS" ]; then
+            echo "::warning title=Smoke suite skipped::${elapsed}s into the job leaves ${left}s before the upload and cleanup reserve; the smoke run needs ${SMOKE_RUN_SECONDS}s."
+            exit 1
+          fi
+          echo "upload=true" >> "$GITHUB_OUTPUT"
+          timeout --kill-after=10 "$SMOKE_RUN_SECONDS" npx playwright test -c e2e-a11y/smoke.config.ts
 
       - name: Upload smoke suite report
-        if: always()
+        if: ${{ always() && steps.smoke.outputs.upload == 'true' }}
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/upload-artifact@v7
