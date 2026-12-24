@@ -15,14 +15,14 @@ api/<domain>/
 Domains with real logic add named services (`split-service.ts`, `trigger-service.ts`,
 `photo-service.ts`); `providers/` additionally nests `domains/<kind>/` registries. Most
 domains export `routes` from `routes.ts` and are mounted in `app.ts` at `/api/v1/<domain>`.
-The exceptions: `admin/` has no `routes.ts` (one file per area, such as `users.ts` and
-`health.ts`), `audit/` uses `audit-routes.ts`, and both, with `signup/`, mount under
+The exceptions: `admin/` has no `routes.ts` (one file per area: `users.ts`, `health.ts` and
+`server-settings.ts`), `audit/` uses `audit-routes.ts`, and both, with `signup/`, mount under
 `/api/v1/admin`; `drivers/routes.ts` is nested under `/api/v1/vehicles/:vehicleId/drivers` and
-`.../car-share`;
-`/api/v1/receipts` comes from `providers/vlm-routes.ts`; `trips/draft-routes.ts` mounts at
-`/api/v1/trips/active`; `photos/receipt-drafts-route.ts` shares `/api/v1/photos` with
-`photos/routes.ts`; and `roles/routes.ts` also mounts
-`/api/v1/role-assignments` and `/api/v1/overrides`.
+`.../car-share`, and `vehicles/photo-routes.ts` under `/api/v1/vehicles/:vehicleId/photos`, both
+by `vehicles/routes.ts`; `/api/v1/receipts` comes from `providers/vlm-routes.ts`;
+`trips/draft-routes.ts` mounts at `/api/v1/trips/active`, before `trips/routes.ts`;
+`photos/receipt-drafts-route.ts` mounts at `/api/v1/photos`, before `photos/routes.ts`; and
+`roles/routes.ts` also mounts `/api/v1/role-assignments` and `/api/v1/overrides`.
 
 ## Route File Pattern (`routes.ts`)
 
@@ -43,8 +43,14 @@ const routes = new Hono();
 const baseSchema = createInsertSchema(tableName, {
   fieldName: z.string().min(1).max(CONFIG.validation.domain.fieldMaxLength),
 });
-const createSchema = baseSchema.omit({ id: true, userId: true, createdAt: true, updatedAt: true });
-const updateSchema = createSchema.partial();
+const createSchema = baseSchema.omit({
+  id: true,
+  userId: true,
+  createdBy: true,
+  createdAt: true,
+  updatedAt: true,
+});
+const updateSchema = createSchema.omit({ vehicleId: true }).partial();
 
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
@@ -69,8 +75,9 @@ routes.put(
 export { routes };
 ```
 
-Each route also needs its entry in `ROUTE_PERMISSIONS`, and `authorize()` goes after the
-validators; see [Permissions.md](Permissions.md#mapping-the-routes).
+The server sets `userId` and `createdBy`, so neither schema accepts them, and the update schema
+leaves out `vehicleId` too, since `authorize()` checked the stored row's car. Each route also
+needs its entry in `ROUTE_PERMISSIONS`, and `authorize()` goes after the validators; see [Permissions.md](Permissions.md#mapping-the-routes).
 
 ## Repository File Pattern (`repository.ts`)
 
@@ -200,24 +207,47 @@ need; don't reshape a repository to qualify.
   the current `details.updatedAt`.
 
 ### Ownership & Authorization
-- Every route checks access *before* the repository call. Don't delegate it downstream.
-  - `authorize(resourceOf)` on the route loads the record from the database, finds its vehicle
-    (or the account), and checks the permission the route map gives the route
-    ([Permissions.md](Permissions.md#mapping-the-routes)).
-  - In the handler, `vehicleAccess(c, vehicleId)` in `utils/vehicle-access.ts` reads the
-    resolver `authorize()` loaded and returns `{ role, ownerId, financials }`, so shared reads
-    and writes scope to the owner's rows. `vehiclesAccess(c, vehicleIds)` returns the set of
-    their owner ids. Code without the request context, such as the assistant tools and the photo
-    entity check, uses `requireVehicleAccess(vehicleId, userId)`.
-  - Insurance policies, which aren't on one vehicle, are also checked by the policy's own
-    `userId` with `validateInsuranceOwnership` (`utils/validation.ts`).
+- Every route checks access *before* the handler's repository calls. Don't delegate it
+  downstream. The route's permission resolver (`ResourceOf`) may load the record by id before
+  the permission decision, as `fromExpense` does with `repos().expenses.findById`
+  (`api/expenses/routes.ts:348-356`), because it needs the record's vehicle to decide.
+  `authorize()` awaits the resolver, then checks the permission, and calls the handler only
+  after it passes (`permissions/authorize.ts:89-100`). Authorization must complete before the
+  handler's protected reads or writes.
+  - **Permission checks** decide what a route may do. `authorize(resourceOf)`
+    (`permissions/authorize.ts`) runs the route's `ResourceOf`, which loads the record and returns
+    its vehicle, entry or account, and checks the permission `ROUTE_PERMISSIONS` gives the route
+    ([Permissions.md](Permissions.md#mapping-the-routes)). In a handler,
+    `requireCan(c, permission, resource)` checks one more permission the same way. Read, write and owner-only are
+    permissions, not an argument to an access helper.
+  - **Read-access and scoping helpers** in `utils/vehicle-access.ts` don't check the route's
+    permission. They need `vehicle.read` on the car, throw a 404 without it, and tell the handler
+    whose rows to scope to. `vehicleAccess(c, vehicleId)` loads the request's resolver
+    (`loadResolver`) and returns a `VehicleAccess` (`{ role, ownerId, financials }`);
+    `vehiclesAccess(c, vehicleIds)` returns the set of their owner ids. Code without the request
+    context, such as the assistant tools and the photo entity check, uses
+    `requireVehicleAccess(vehicleId, userId, db?)`, whose optional `AppHandle` defaults to
+    `appContext().asyncDb`.
+  - **Owner-only helpers:** `requireVehicleOwner(vehicleId, userId, db?)` and
+    `requireVehiclesOwner(vehicleIds, userId, db?)` pass only when the caller owns every car and
+    isn't disabled. Otherwise they throw a 404, and an archived car is a 400
+    (`ARCHIVED_CAR_MESSAGE`). Inside a transaction, pass it as `db`, as `insurance/repository.ts`
+    does.
+  - `validateInsuranceOwnership(policyId, userId)` (`utils/validation.ts`) loads a policy and
+    throws a 404 unless the caller owns it. Only owner-only insurance handlers, the ones on
+    `fromPolicyOwner` such as `PUT /:id`, call it. It isn't how policies are shared: routes on
+    `fromPolicyReaders` let members read, and scope what they return by permission (the claims
+    list keeps a member's claims only on cars where they hold `vehicle.insurance.read`).
   - List queries over the cars a person can read use `readableVehiclesFor(c)` or
     `readableVehiclesAtCheck(c)` with `readableVehiclesScope` / `readableExpensesScope`. Queries
     over the user's own vehicles only use `ownedVehiclesScope(userId)`.
 - A repository method taking `userId` must scope its query by it. Never `_`-prefix the param to
   silence `noUnusedVariables` after dropping a check.
-- Don't compare a vehicle's `userId` by hand: use the helpers above. A vehicle the caller can't
-  see is a 404, so a non-member can't learn it exists; one they can see but not change is a 403.
+- Don't compare a vehicle's `userId` by hand: use the helpers above. `enforce` in
+  `permissions/authorize.ts` maps a denied decision: `not_found` (the caller has no access to the
+  car at all, or the resource is another account) is a 404, so a non-member can't learn it
+  exists, and any other denial on a resolved resource is a 403. So a Viewer denied `vehicle.read`
+  no longer sees the car in the shared list, but `GET` on it answers 403.
 
 ### Batching & Migrations
 - Build any `inArray`/`IN (...)` clause over an unbounded id list with `chunk()`
