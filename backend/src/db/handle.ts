@@ -24,6 +24,28 @@ export class UnsupportedTransactionOptionError extends Error {
   }
 }
 
+export class PoolBusyError extends Error {
+  override readonly name = 'PoolBusyError';
+
+  constructor(
+    readonly poolSize: number,
+    readonly waitedMs: number
+  ) {
+    super(`Every database connection stayed busy for ${waitedMs} ms (pool size ${poolSize})`);
+  }
+}
+
+const MAX_WRAPPED_DEPTH = 8;
+
+export function causedByBusyPool(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < MAX_WRAPPED_DEPTH && current instanceof Error; depth++) {
+    if (current instanceof PoolBusyError) return true;
+    current = current.cause ?? (current as { details?: unknown }).details;
+  }
+  return false;
+}
+
 export function checkTransactionOptions(config: { mode?: unknown }): void {
   const unsupported = Object.keys(config).find((key) => key !== 'mode');
   if (unsupported !== undefined) throw new UnsupportedTransactionOptionError(unsupported);
