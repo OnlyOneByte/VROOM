@@ -61,6 +61,9 @@ const PREFERENCES_UPDATE = /^update "user_preferences"/i;
 const CAR_WRITE = /^insert into "expenses"| for (key share|share|no key update|update)\b/i;
 const SETTINGS_ROW_LOCK = /^select 1 as found from "user_preferences".* for no key update$/i;
 const DEADLOCK = '40P01';
+const RESTORE_SETTINGS_LOCK = /^select 1 as found from "user_preferences" where .* for update$/i;
+const RESTORE_CARS_LOCK =
+  /^with "locked_0" as \(select 1 from "vehicles" where .* for update\) select/i;
 
 interface Entry {
   connection: number;
@@ -258,7 +261,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const send = (method: string, path: string, body?: unknown) =>
       sendSweepCall(app, cookie, method, path, body === undefined ? {} : { body });
     const changeToYen = () => send('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
-    const key = () => `account-money:${userId}`;
+    const key = () => `account-currency:${userId}`;
     const isAccountLock = (entry: Entry) =>
       entry.text === LOCK_SQL && entry.params.length === 1 && entry.params[0] === key();
 
@@ -405,6 +408,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const lockGate = isAccountLock;
     const isCarWrite = (entry: Entry) => CAR_WRITE.test(entry.text);
     const isSettingsRowLock = (entry: Entry) => SETTINGS_ROW_LOCK.test(entry.text);
+    const isRestoreSettingsLock = (entry: Entry) => RESTORE_SETTINGS_LOCK.test(entry.text);
 
     test(
       'T1: a currency change during a merge waits for it, then rescales the merged rows too',
@@ -575,7 +579,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'T7: a car write during a merge takes no account lock and waits on the row locks of the merge, and a currency change waits for the merge on the account lock',
+      'T7: a car write during a merge takes no account lock and waits on the row locks of the merge',
       async () => {
         const zip = await seededUsdAccount('USD', 1234);
         startWindow();
@@ -596,46 +600,33 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           );
           const carWrite = await openGate(holder, isCarWrite, expense.isSettled);
           expect(merge.isSettled()).toBe(false);
-          expect(locking).toHaveBeenCalledTimes(1);
-          expect(transactionOf(holder).filter(isAccountLock)).toHaveLength(1);
-          expect(log.filter((e) => e.text === LOCK_SQL)).toHaveLength(1);
-
-          const change = watched(changeToYen());
-          const waiterLock = await openGate(holder, isAccountLock, change.isSettled);
           try {
             await observerSeesLockHeld();
           } finally {
             held.resume();
           }
-          const [merged, changed, answered] = await Promise.allSettled([
-            merge.done,
-            change.done,
-            expense.done,
-          ]);
+          const [merged, answered] = await Promise.allSettled([merge.done, expense.done]);
           await activityChecksSettled();
           expect(fulfilledValue(merged).success).toBe(true);
-          expect(await statusOf(changed)).toBe(200);
           const posted = fulfilledValue(answered);
           const body = (await posted.json()) as { data: { id: string } };
           expect(posted.status, JSON.stringify(body)).toBe(201);
           lateExpense = body.data.id;
-          const { released, theirs } = expectAccountLocks(holder, 2);
-          expect(theirs[0]).toBe(waiterLock);
-          expectLockStartedWhileHeld(waiterLock, holder, released);
+          const { released } = expectAccountLocks(holder, 1);
           expectLockStartedWhileHeld(carWrite, holder, released);
           expect(carWrite.settled ?? 0, 'the car write waited for the merge').toBeGreaterThan(
             released.handed
           );
-          expect(locking).toHaveBeenCalledTimes(2);
+          expect(locking).toHaveBeenCalledTimes(1);
         } finally {
           held.restore();
           locking.mockRestore();
         }
         expect(await moneyState(userId)).toEqual({
-          currency: ['JPY'],
-          carPrice: { [SEED_CAR]: 50, [BACKUP_CAR]: null },
-          expenses: { [SEED_EXPENSE]: 30, [BACKUP_EXPENSE]: 12, [lateExpense]: 10 },
-          loan: { originalAmount: 4000, paymentAmount: 20 },
+          currency: ['USD'],
+          carPrice: { [SEED_CAR]: 5000, [BACKUP_CAR]: null },
+          expenses: { [SEED_EXPENSE]: 3000, [BACKUP_EXPENSE]: 1234, [lateExpense]: 1000 },
+          loan: { originalAmount: 400000, paymentAmount: 2000 },
         });
       },
       TEST_TIMEOUT_MS
@@ -805,6 +796,46 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           () => pauseFirstCallBefore(currencyRescale, 'rescaleOwnedMoney'),
           'its rescale'
         ),
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T11: a preview that waits on a replace takes no account lock, then locks the restored settings row and the restored cars in fresh statements',
+      async () => {
+        const zip = await seededUsdAccount('USD', 1234);
+        startWindow();
+        const held = pauseFirstCallAfter(restoreService, 'insertBackupData');
+        try {
+          const replace = watched(restoreService.restoreFromBackup(userId, zip, 'replace'));
+          expect(await reachedWithin(held.reached), 'the replace paused').toBe(true);
+          const holder = heldTransaction();
+          const preview = watched(restoreService.restoreFromBackup(userId, zip, 'preview'));
+          const waiting = await openGate(holder, isRestoreSettingsLock, preview.isSettled);
+          held.resume();
+          const [replaced, previewed] = await Promise.allSettled([replace.done, preview.done]);
+          await activityChecksSettled();
+          expect(fulfilledValue(replaced).success).toBe(true);
+          expect(previewed.status, JSON.stringify(restoreOutcome(previewed))).toBe('fulfilled');
+          const released = postgresReleasesLocksAt(transactionOf(holder));
+          const previewTx = transactionOf(waiting);
+          const settingsLocks = previewTx.filter(isRestoreSettingsLock);
+          const carLock = previewTx.find((e) => RESTORE_CARS_LOCK.test(e.text));
+          expect(previewTx.filter((e) => e.text === LOCK_SQL)).toHaveLength(0);
+          expect(settingsLocks[0]).toBe(waiting);
+          expect(waiting.settled ?? 0, 'the preview waited for the replace').toBeGreaterThan(
+            released.handed
+          );
+          expect(
+            settingsLocks.map((e) => e.rows),
+            'the replaced row was skipped, and a fresh statement locked the restored one'
+          ).toEqual([0, 1]);
+          expect(carLock?.handed ?? 0, 'the cars are locked in a later statement').toBeGreaterThan(
+            settingsLocks[1]?.settled ?? Number.POSITIVE_INFINITY
+          );
+        } finally {
+          held.restore();
+        }
+      },
       TEST_TIMEOUT_MS
     );
 

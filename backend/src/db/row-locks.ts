@@ -39,8 +39,10 @@ export async function lockRows(
   await lockAll(db, lockTargets(strength, queries));
 }
 
+const accountCurrencyKey = (userId: string) => `account-currency:${userId}`;
+
 export async function lockAccountMoney(db: AppHandle, userId: string): Promise<void> {
-  const lock = writerLock(`account-money:${userId}`);
+  const lock = writerLock(accountCurrencyKey(userId));
   if (!lock) return;
   if (!inAsyncTransaction())
     throw new Error('The account money lock lasts only inside a transaction');
@@ -146,11 +148,10 @@ export async function lockPreferencesRow(
 export async function lockAccountRowsForRestore(db: AppHandle, userId: string): Promise<void> {
   if (!dbCapabilities().rowLocks) return;
   if (!inAsyncTransaction()) throw new Error('Row locks last only inside a transaction');
-  const held = sql.identifier('preferences_held');
-  await rawAll(
-    db,
-    sql`with ${held} as (select 1 from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}) select 1 from ${vehicles} where ${vehicles.userId} = ${userId} and (select count(*) from ${held}) >= 0 order by ${vehicles.id}${rowLock('update')}`
-  );
+  await lockPreferencesRow(db, userId, 'update');
+  await lockRows(db, 'update', [
+    sql`select 1 from ${vehicles} where ${vehicles.userId} = ${userId} order by ${vehicles.id}`,
+  ]);
 }
 
 export function lockOverridesOf(

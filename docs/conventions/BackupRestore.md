@@ -178,11 +178,12 @@ car out in both full and merge mode. It finds those cars by looking for an accep
    session (`appContext().asyncDb`). Inside it, the restore re-checks the guard that must hold at
    write time: the account currency is still the one the backup was parsed with.
    On Postgres the transaction's first statement takes the account money lock (`lockAccountMoney()`,
-   `pg_advisory_xact_lock` on `account-money:<userId>`), which a currency change takes too. A
+   `pg_advisory_xact_lock` on `account-currency:<userId>`), which a currency change takes too. A
    restore and a currency change in one account therefore run one after the other, and the
    currency check after the lock reads what the other one committed. Preview doesn't take it. Every
-   mode then locks the settings row and the account's cars (`lockAccountRowsForRestore()`), so a car
-   write waits for the restore. On SQLite the single writer already serializes them. On Postgres a settings PUT that changes the
+   mode then locks the settings row, then the account's cars in a fresh statement
+   (`lockAccountRowsForRestore()`), so a car write waits for the restore. On SQLite the single
+   writer already serializes them. On Postgres a settings PUT that changes the
    currency reads the settings row after the lock and applies every field it carries (units,
    storage, backup settings, provider defaults) to that row in the same transaction. A currency
    change can wait for a restore; past the statement timeout it fails like any timed-out

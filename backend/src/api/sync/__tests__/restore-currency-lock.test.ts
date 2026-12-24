@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
+import * as dialect from '../../../db/dialect';
 import { lockAccountMoney } from '../../../db/row-locks';
 import { traceStatements } from '../../../db/statement-count';
 import {
@@ -87,6 +88,67 @@ describe('the account money lock', () => {
       bareReplace: once,
       change: once,
     });
+  });
+
+  test('restore and the currency change share one account-currency key', async () => {
+    const zip = await usdAccountWithBackup();
+    const keys = spyOn(dialect, 'writerLock');
+    try {
+      await restoreService.restoreFromBackup(ctx.user.id, zip, 'merge');
+      await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
+      const res = await changeToYen();
+      expect(res.status, await res.text()).toBe(200);
+      expect(keys.mock.calls).toEqual([
+        [`account-currency:${ctx.user.id}`],
+        [`account-currency:${ctx.user.id}`],
+        [`account-currency:${ctx.user.id}`],
+      ]);
+    } finally {
+      keys.mockRestore();
+    }
+  });
+
+  test('after the lock, a restore locks the settings row and then the cars in statements of their own', async () => {
+    const zip = await usdAccountWithBackup();
+    const rowLocksOf = async (mode: 'preview' | 'merge' | 'replace') => {
+      const { sent } = (
+        await traceStatements(() => restoreService.restoreFromBackup(ctx.user.id, zip, mode))
+      ).live;
+      const begin = sent.indexOf('BEGIN');
+      return sent.slice(begin + 1, begin + (mode === 'preview' ? 3 : 4));
+    };
+    const settingsRow = /^select 1 as found from "user_preferences" where .* for update$/;
+    const cars =
+      /^with "locked_0" as \(select 1 from "vehicles" where .* order by "vehicles"."id" for update\) select/;
+    const expected = ON_POSTGRES
+      ? {
+          preview: [settingsRow, cars],
+          merge: [LOCK_SQL, settingsRow, cars],
+          replace: [LOCK_SQL, settingsRow, cars],
+        }
+      : null;
+    const sent = {
+      preview: await rowLocksOf('preview'),
+      merge: await rowLocksOf('merge'),
+      replace: await rowLocksOf('replace'),
+    };
+    if (!expected) {
+      expect(Object.values(sent).flat()).not.toContain(LOCK_SQL);
+      expect(
+        Object.values(sent)
+          .flat()
+          .some((text) => / for update/.test(text))
+      ).toBe(false);
+      return;
+    }
+    for (const [mode, statements] of Object.entries(expected)) {
+      const texts = sent[mode as keyof typeof sent];
+      expect(texts, mode).toHaveLength(statements.length);
+      statements.forEach((statement, i) => {
+        if (typeof statement === 'string') expect(texts[i], mode).toBe(statement);
+        else expect(texts[i], mode).toMatch(statement);
+      });
+    }
   });
 
   test('sends its key only inside a transaction on Postgres and nothing on SQLite', async () => {

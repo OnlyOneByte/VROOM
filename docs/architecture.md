@@ -205,7 +205,7 @@ connection:
 **Lock order.** Every guarded path takes its locks in one order, so overlapping requests wait for
 each other instead of deadlocking:
 
-1. At most one entity key first, before any row lock: `account-money:<user>` (restore and
+1. At most one entity key first, before any row lock: `account-currency:<user>` (restore and
    currency change), `split-group:<owner>:<group>`, `role-permissions:<role>`,
    `role-names:<scope>:<owner>`, `overrides:<person>:<scope>:<id>` (the override routes),
    `provider:…`, `server-invite:<email>` or `first-admin`.
