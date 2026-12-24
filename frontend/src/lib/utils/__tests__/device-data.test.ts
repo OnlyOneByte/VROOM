@@ -126,21 +126,30 @@ async function saveTrip(owner: string, saved: Record<string, unknown>) {
 }
 
 describe('the small things kept for this account', () => {
-	it("forgets quick-add memory, location cleared marks, the recurring check and a provider form's state", async () => {
+	it("forgets quick-add memory, import picks, location cleared marks, the recurring check and a provider form's state", async () => {
 		const { removeDeviceData } = await signIn('user-a');
 		const { quickAddMemoryKey } =
 			await import('#lib/components/expenses/form/expense-form/quick-add-memory.ts');
+		const { importPicksKey } =
+			await import('#lib/components/expenses/import-expenses/import-picks-memory.ts');
 		const { clearedKey } = await import('#lib/location/location-cleared.ts');
 		const { recurringTriggerKey } = await import('#lib/utils/reminder-helpers.ts');
-		const kept = [quickAddMemoryKey('user-a'), clearedKey('user-a'), recurringTriggerKey('user-a')];
+		const kept = [
+			quickAddMemoryKey('user-a'),
+			importPicksKey('user-a'),
+			clearedKey('user-a'),
+			recurringTriggerKey('user-a')
+		];
 		for (const key of kept) localStorage.setItem(key, '1');
 		localStorage.setItem(quickAddMemoryKey('user-b'), '1');
+		localStorage.setItem(importPicksKey('user-b'), '1');
 		sessionStorage.setItem('provider-form-state', '{}');
 
 		await removeDeviceData('user-a', { keepUnsynced: true });
 
 		for (const key of kept) expect(localStorage.getItem(key)).toBeNull();
 		expect(localStorage.getItem(quickAddMemoryKey('user-b'))).toBe('1');
+		expect(localStorage.getItem(importPicksKey('user-b'))).toBe('1');
 		expect(sessionStorage.getItem('provider-form-state')).toBeNull();
 	});
 

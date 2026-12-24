@@ -38,7 +38,13 @@ const mocks = vi.hoisted(() => ({
 	detectImportSource: vi.fn(),
 	getImportFormats: vi.fn(),
 	importExpensesCsv: vi.fn(),
-	addNotification: vi.fn()
+	addNotification: vi.fn(),
+	owner: null as string | null
+}));
+
+vi.mock('#lib/utils/offline-owner.ts', async importOriginal => ({
+	...(await importOriginal<typeof import('#lib/utils/offline-owner.ts')>()),
+	currentOfflineQueueOwner: () => mocks.owner
 }));
 
 vi.mock('#lib/services/expense-api.ts', () => ({
@@ -120,6 +126,7 @@ function importButton(): HTMLButtonElement {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.owner = null;
 	mocks.detectImportSource.mockResolvedValue(null);
 	mocks.getImportFormats.mockResolvedValue({
 		formats: [
@@ -434,6 +441,44 @@ describe('ImportExpensesDialog', () => {
 			);
 		});
 	}
+
+	test('a remembered date order that differs from the preset default still shows the re-import notice', async () => {
+		const dialogCase = DIALOG_CASES.find(c => c.name === 'drivvo-ambiguous');
+		if (!dialogCase?.reimportWarning) throw new Error('expected the drivvo-ambiguous dialog case');
+		const { csv, defaults, label, request, reimportWarning } = dialogCase;
+		expect(request.dateFormat).not.toBe(defaults.dateFormat);
+		mocks.owner = 'user-a';
+		mocks.detectImportSource.mockResolvedValue({ id: request.source, label, defaults });
+		mocks.importExpensesCsv.mockImplementation(
+			async (_csv: string, dryRun: boolean, mapping: ImportColumnMapping) =>
+				previewResult({
+					dryRun,
+					...(dryRun ? {} : { imported: 2 }),
+					...(mapping.dateFormat !== defaults.dateFormat && { reimportWarning })
+				})
+		);
+		const first = renderDialog();
+		await chooseFile(csv, 'export.csv');
+		await waitFor(() => expect(screen.getByLabelText('Date format')).toBeInTheDocument());
+		for (const [choice, option] of dialogCase.picks) await pick(choice, option);
+		await waitFor(() => expect(importButton()).toBeEnabled());
+		await fireEvent.click(importButton());
+		await waitFor(() => expect(first.onImported).toHaveBeenCalledOnce());
+		first.unmount();
+		mocks.importExpensesCsv.mockClear();
+
+		renderDialog();
+		await chooseFile(csv, 'export.csv');
+
+		await waitFor(() => expect(importButton()).toBeEnabled());
+		expect(screen.getByLabelText('Date format')).toHaveTextContent('US (MM/DD/YYYY)');
+		expect(screen.queryByTestId('preset-choices-needed')).toBeNull();
+		expect(mocks.importExpensesCsv).toHaveBeenCalledOnce();
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(csv, true, request);
+		const warning = screen.getByTestId('import-reimport-warning');
+		expect(warning).toHaveTextContent(reimportWarning);
+		expect(warning).toHaveClass('text-warning');
+	});
 
 	test('a detected format accepted unchanged sends the request it always sent', async () => {
 		mocks.detectImportSource.mockResolvedValue({

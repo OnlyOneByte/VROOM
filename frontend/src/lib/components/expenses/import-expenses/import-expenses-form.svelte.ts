@@ -19,6 +19,7 @@ import { DETECT_SAMPLE_LENGTH, parseCsvHeaders } from '#lib/utils/import-mapping
 import { serverMessage } from '#lib/utils/server-messages.ts';
 import { detectionOutcome } from './import-detection';
 import { buildImportMapping, type ManualColumns } from './import-mapping';
+import { readImportPicks, rememberImportPicks, type ImportPicks } from './import-picks-memory';
 
 const IMPORT_MAX_BYTES = 5_000_000;
 
@@ -218,7 +219,7 @@ export class ImportExpensesForm {
 			if (flow !== this.#detectFlow) return;
 			this.detectedPreset = preset;
 			this.unrecognized = !preset;
-			if (preset?.defaults) this.#seedChoicesFromPreset(preset.defaults);
+			if (preset?.defaults) this.#seedChoicesFromPreset(preset.id, preset.defaults);
 			if (!preset && headers.length === 0) return;
 			const outcome = detectionOutcome(
 				headers,
@@ -331,6 +332,7 @@ export class ImportExpensesForm {
 				false,
 				this.mapping ?? undefined
 			);
+			this.#rememberPicks();
 			announceImport(result.imported, result.duplicates ?? 0);
 			onImported();
 			return true;
@@ -371,11 +373,29 @@ export class ImportExpensesForm {
 		if (prefs?.volumeUnit) this.manualVolumeUnit = prefs.volumeUnit;
 	}
 
-	#seedChoicesFromPreset(defaults: ImportFormatChoices) {
-		if (defaults.dateFormat) this.manualDateFormat = defaults.dateFormat;
-		if (defaults.distanceUnit) this.manualDistanceUnit = defaults.distanceUnit;
-		if (defaults.volumeUnit) this.manualVolumeUnit = defaults.volumeUnit;
-		this.pendingChoices = (defaults.unresolved ?? []).filter(field => !!defaults[field]);
+	#seedChoicesFromPreset(presetId: string, defaults: ImportFormatChoices) {
+		const open = (defaults.unresolved ?? []).filter(field => !!defaults[field]);
+		const remembered = readImportPicks(presetId);
+		const seed = <F extends ImportChoiceField>(field: F) =>
+			(open.includes(field) && remembered[field]) || defaults[field];
+		const dateFormat = seed('dateFormat');
+		const distanceUnit = seed('distanceUnit');
+		const volumeUnit = seed('volumeUnit');
+		if (dateFormat) this.manualDateFormat = dateFormat;
+		if (distanceUnit) this.manualDistanceUnit = distanceUnit;
+		if (volumeUnit) this.manualVolumeUnit = volumeUnit;
+		this.pendingChoices = open.filter(field => !remembered[field]);
+	}
+
+	#rememberPicks() {
+		const defaults = this.detectedPreset?.defaults;
+		if (!this.detectedPreset || !defaults) return;
+		const picks: ImportPicks = {
+			...(defaults.dateFormat && { dateFormat: this.manualDateFormat }),
+			...(defaults.distanceUnit && { distanceUnit: this.manualDistanceUnit }),
+			...(defaults.volumeUnit && { volumeUnit: this.manualVolumeUnit })
+		};
+		rememberImportPicks(this.detectedPreset.id, picks);
 	}
 
 	#settle(field: ImportChoiceField) {
