@@ -21,8 +21,9 @@ export function addedSince(base: Iterable<string>, head: Iterable<string>): stri
   return [...new Set(head)].filter((entry) => !before.has(entry)).sort();
 }
 
-export function jsonListAt(ref: string, repoPath: string): string[] {
-  const shown = Bun.spawnSync(['git', 'show', `${ref}:${repoPath}`]);
+export function jsonListAt(ref: string, repoPath: string, gitDir?: string): string[] {
+  const repo = gitDir ? ['--git-dir', gitDir] : [];
+  const shown = Bun.spawnSync(['git', ...repo, 'show', `${ref}:${repoPath}`]);
   if (shown.exitCode !== 0) {
     throw new Error(`git show ${ref}:${repoPath} failed: ${shown.stderr.toString().trim()}`);
   }
@@ -33,18 +34,25 @@ export function jsonListAt(ref: string, repoPath: string): string[] {
   return list;
 }
 
+export type BaseComparison = { skipped: string } | { added: string[] };
+
+export function compareWithBase(spec: ShrinkOnlySpec, tolerated: Iterable<string>): BaseComparison {
+  if (!spec.baseRef) return { skipped: spec.withoutBase };
+  return { added: addedSince(spec.readBase(spec.baseRef), tolerated) };
+}
+
 function shrinkOnlyTest(spec: ShrinkOnlySpec, tolerated: string[], kind: string): void {
   const name = `no entry added to the tolerated ${kind} list since the base revision`;
-  const { baseRef } = spec;
-  if (!baseRef) {
+  if (!spec.baseRef) {
     test.skip(`${name} (${spec.withoutBase})`, () => {});
     return;
   }
   test(name, () => {
-    const added = addedSince(spec.readBase(baseRef), tolerated);
+    const comparison = compareWithBase(spec, tolerated);
+    const added = 'added' in comparison ? comparison.added : [];
     expect(
       added,
-      `The tolerated list only shrinks. These entries are not in ${baseRef}; fix the code instead:\n${added.join('\n')}`
+      `The tolerated list only shrinks. These entries are not in ${spec.baseRef}; fix the code instead:\n${added.join('\n')}`
     ).toEqual([]);
   });
 }

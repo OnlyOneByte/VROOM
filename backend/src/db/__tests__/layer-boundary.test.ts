@@ -23,6 +23,8 @@ const LAZY_IMPORT_FREE = [
 const PRODUCTION_ROOT = 'src';
 const SKIPPED_DIRS = ['__tests__', 'test-helpers'];
 const NEW_PROXY = /\bnew\s+Proxy\b/;
+const TYPE_ONLY_SPECIFIER =
+  /\b(?:import|export)\s+type\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\{[^}]*\btype\s[^}]*\}\s*from\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
 
 const transpiler = new Bun.Transpiler({ loader: 'ts', trimUnusedImports: true });
 
@@ -42,16 +44,30 @@ function sourcesUnder(dir: string): string[] {
 function importsOf(path: string, code: string) {
   return transpiler.scanImports(code.replace(/^#![^\n]*/, '')).map(({ path: spec, kind }) => ({
     kind,
-    target: spec.startsWith('.') ? posix.join(posix.dirname(path), spec) : spec,
+    target: resolved(path, spec),
   }));
 }
 
-function layerCrossings(files: Map<string, string>): string[] {
-  return [...files].flatMap(([path, code]) =>
-    importsOf(path, code)
-      .filter(({ target }) => HIGHER_LAYERS.some((layer) => target.startsWith(layer)))
-      .map(({ target }) => `${path} -> ${target}`)
+function resolved(path: string, spec: string): string {
+  return spec.startsWith('.') ? posix.join(posix.dirname(path), spec) : spec;
+}
+
+function typeOnlyTargets(path: string, code: string): string[] {
+  return [...code.matchAll(TYPE_ONLY_SPECIFIER)].map((match) =>
+    resolved(path, match[1] ?? match[2] ?? match[3] ?? '')
   );
+}
+
+function layerCrossings(files: Map<string, string>): string[] {
+  return [...files].flatMap(([path, code]) => {
+    const targets = new Set([
+      ...importsOf(path, code).map(({ target }) => target),
+      ...typeOnlyTargets(path, code),
+    ]);
+    return [...targets]
+      .filter((target) => HIGHER_LAYERS.some((layer) => target.startsWith(layer)))
+      .map((target) => `${path} -> ${target}`);
+  });
 }
 
 function lazyImports(files: Map<string, string>): string[] {
@@ -86,6 +102,10 @@ ratchet({
             'src/db/x.ts',
             "import { a } from '../api/a/b';\nimport { g } from '../permissions/grants';\nimport { c } from '../app-context';\nimport { b } from '../boot';\nimport { s } from './schema';\nimport { m } from './boot';\nimport type { T } from '../api/t';\nexport const x = [a, g, c, b, s, m] as T;",
           ],
+          [
+            'src/db/types.ts',
+            "import type { R } from '../permissions/roles';\nimport { type U, v } from '../api/u';\nimport {\n  type W,\n} from '../api/w';\nexport type { P } from '../api/p';\nexport type * from '../permissions/all';\nimport type { S } from './schema';\nexport type Q = import('../app-context').Q;\nexport const y = (r: R, u: U, w: W, s: S) => [r, u, w, s, v];",
+          ],
         ])
       )
     ).toEqual([
@@ -93,6 +113,13 @@ ratchet({
       'src/db/x.ts -> src/permissions/grants',
       'src/db/x.ts -> src/app-context',
       'src/db/x.ts -> src/boot',
+      'src/db/x.ts -> src/api/t',
+      'src/db/types.ts -> src/api/u',
+      'src/db/types.ts -> src/permissions/roles',
+      'src/db/types.ts -> src/api/w',
+      'src/db/types.ts -> src/api/p',
+      'src/db/types.ts -> src/permissions/all',
+      'src/db/types.ts -> src/app-context',
     ]);
     expect(sourcesUnder(DB_DIR)).toContain('src/db/connection.ts');
     expect(sourcesUnder(DB_DIR).some((path) => path.includes('__tests__'))).toBe(false);
