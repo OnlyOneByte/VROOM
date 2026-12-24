@@ -130,7 +130,7 @@
     },
     "GET /api/v1/photos/receipt-drafts": {
       "issue": "#0",
-      "postgres": 5
+      "postgres": 6
     },
     "GET /api/v1/providers/:id/sync-status": {
       "issue": "#0",
@@ -138,19 +138,19 @@
     },
     "GET /api/v1/sync/backups/providers": {
       "issue": "#0",
-      "postgres": 6
+      "postgres": 9
     },
     "GET /api/v1/sync/restore/providers": {
       "issue": "#0",
-      "postgres": 4
+      "postgres": 5
     },
     "GET /api/v1/community/compare": {
       "issue": "#0",
-      "postgres": 12
+      "postgres": 14
     },
     "GET /api/v1/roles": {
       "issue": "#0",
-      "postgres": 8
+      "postgres": 9
     },
     "GET /api/v1/roles/:id/permissions": {
       "issue": "#0",

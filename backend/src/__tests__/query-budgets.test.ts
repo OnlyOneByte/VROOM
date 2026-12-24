@@ -1,5 +1,12 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { eq, inArray } from 'drizzle-orm';
+import { FakeCollector } from '../api/community/__tests__/fake-collector';
+import { COMMUNITY_SCHEMA_VERSION } from '../api/community/aggregator';
+import {
+  reconcileCollector,
+  syncWithCollector,
+  useCollectorTransportForTests,
+} from '../api/community/collector';
 import { clearReceiptDraftCache } from '../api/photos/receipt-draft-cache';
 import { setPhotosServiceBuilderForTest } from '../api/photos/receipt-drafts-route';
 import { GooglePhotosService } from '../api/providers/services/google-photos-service';
@@ -16,6 +23,7 @@ import {
   requestAs,
   type TestApp,
 } from '../test-helpers/http-client';
+import { createInvitee } from '../test-helpers/invitee';
 import {
   AUDIT_CARS,
   type AuditData,
@@ -65,7 +73,8 @@ const IMPORT_ROWS = 20;
 interface PreparedCall {
   path: string;
   call: SweepCall;
-  undo?: () => Promise<void>;
+  userId?: string;
+  cold?: boolean;
 }
 
 async function createdId(ctx: TestApp, path: string, body: object): Promise<string> {
@@ -198,28 +207,64 @@ async function inflatedPremiumTerm(ctx: TestApp, carIds: string[]): Promise<Prep
   return { path, call: {} };
 }
 
+type Undo = () => unknown;
+type OnUndo = (step: Undo) => void;
+type Fixture = (ctx: TestApp, data: AuditData, onUndo: OnUndo) => Promise<PreparedCall>;
+
 const realFetch = globalThis.fetch;
 const generatedCredential = (): string => crypto.randomUUID();
 const RECEIPT_PHOTOS_PROVIDER = 'budget-receipt-photos';
+const ALBUM_PAGE = 100;
+const receiptAlbum = new FakePhotosStore();
+const receiptIds = receiptAlbum.seedSearchablePhotos(
+  Array.from({ length: ALBUM_PAGE + 1 }, (_, i) => ({ filename: `receipt-${i}.jpg` })),
+  ALBUM_PAGE
+);
+const NEW_RECEIPT_ID = receiptIds[ALBUM_PAGE] as string;
 
-async function receiptAlbumWithVisionModel(ctx: TestApp): Promise<PreparedCall> {
-  const store = new FakePhotosStore();
-  store.seedSearchablePhotos([{ filename: 'r1.jpg' }, { filename: 'r2.jpg' }]);
-  setPhotosServiceBuilderForTest(
-    () => new GooglePhotosService(generatedCredential(), makeFakePhotosClient(store), 'album-vroom')
+async function importedReceipts(ctx: TestApp, carId: string, onUndo: OnUndo): Promise<void> {
+  const db = appContext().asyncDb;
+  const rows = receiptIds.slice(0, ALBUM_PAGE).map((photoId, i) => ({
+    id: `budget-imported-receipt-${i}`,
+    vehicleId: carId,
+    userId: ctx.user.id,
+    createdBy: ctx.user.id,
+    category: 'misc',
+    date: new Date(Date.UTC(2024, 5, 1)),
+    expenseAmount: 900,
+    clientId: `photos:${photoId}`,
+  }));
+  onUndo(() =>
+    db.delete(schema.expenses).where(
+      inArray(
+        schema.expenses.id,
+        rows.map((row) => row.id)
+      )
+    )
   );
-  await appContext()
-    .asyncDb.insert(schema.userProviders)
-    .values({
-      id: RECEIPT_PHOTOS_PROVIDER,
-      userId: ctx.user.id,
-      domain: 'storage',
-      providerType: 'google-photos',
-      displayName: 'Budget photos',
-      credentials: '',
-      config: { albumId: 'album-vroom' },
-      status: 'active',
-    });
+  await db.insert(schema.expenses).values(rows);
+}
+
+async function receiptOnSecondAlbumPage(
+  ctx: TestApp,
+  carId: string,
+  onUndo: OnUndo
+): Promise<PreparedCall> {
+  const db = appContext().asyncDb;
+  await importedReceipts(ctx, carId, onUndo);
+  onUndo(() =>
+    db.delete(schema.userProviders).where(eq(schema.userProviders.id, RECEIPT_PHOTOS_PROVIDER))
+  );
+  await db.insert(schema.userProviders).values({
+    id: RECEIPT_PHOTOS_PROVIDER,
+    userId: ctx.user.id,
+    domain: 'storage',
+    providerType: 'google-photos',
+    displayName: 'Budget photos',
+    credentials: '',
+    config: { albumId: 'album-vroom' },
+    status: 'active',
+  });
   const vlmId = await createdId(ctx, '/api/v1/providers', {
     domain: 'vlm',
     providerType: 'openai-compatible',
@@ -227,34 +272,58 @@ async function receiptAlbumWithVisionModel(ctx: TestApp): Promise<PreparedCall> 
     credentials: { apiKey: generatedCredential() },
     config: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
   });
+  onUndo(() => db.delete(schema.userProviders).where(eq(schema.userProviders.id, vlmId)));
+  onUndo(() => setPhotosServiceBuilderForTest(null));
+  setPhotosServiceBuilderForTest(
+    () =>
+      new GooglePhotosService(
+        generatedCredential(),
+        makeFakePhotosClient(receiptAlbum),
+        'album-vroom'
+      )
+  );
+  onUndo(clearReceiptDraftCache);
   clearReceiptDraftCache();
+  onUndo(() => {
+    globalThis.fetch = realFetch;
+  });
   globalThis.fetch = (async () =>
     new Response(JSON.stringify({ choices: [{ message: { content: '{"amount": 9}' } }] }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })) as unknown as typeof fetch;
-  const undo = async () => {
-    globalThis.fetch = realFetch;
-    setPhotosServiceBuilderForTest(null);
-    clearReceiptDraftCache();
-    await appContext()
-      .asyncDb.delete(schema.userProviders)
-      .where(inArray(schema.userProviders.id, [RECEIPT_PHOTOS_PROVIDER, vlmId]));
-  };
-  return { path: '/api/v1/photos/receipt-drafts', call: {}, undo };
+  return { path: '/api/v1/photos/receipt-drafts', call: {} };
 }
 
 const COMMUNITY_FILLS = 6;
+const CIVIC_BUCKET = 'efficiency|honda-civic|2019|gas';
+const GLOBAL_OWNERS = 340;
+const COLLECTOR_URL = 'https://stats.example.org';
 
-async function includedCommunityMember(ctx: TestApp, carId: string): Promise<PreparedCall> {
+async function localCommunityMember(ctx: TestApp, carId: string, onUndo: OnUndo): Promise<void> {
   const db = appContext().asyncDb;
   const now = Date.now();
   const before = await repos().preferences.getOrCreate(ctx.user.id);
+  onUndo(() =>
+    db
+      .update(schema.userPreferences)
+      .set({
+        communityStatsOptIn: before.communityStatsOptIn,
+        communityStatsConsentedAt: before.communityStatsConsentedAt,
+      })
+      .where(eq(schema.userPreferences.userId, ctx.user.id))
+  );
   await db
     .update(schema.userPreferences)
     .set({ communityStatsOptIn: true, communityStatsConsentedAt: new Date(now - DAY_MS) })
     .where(eq(schema.userPreferences.userId, ctx.user.id));
+  onUndo(() =>
+    db.delete(schema.communityRefreshes).where(eq(schema.communityRefreshes.scope, 'local'))
+  );
   await db.insert(schema.communityRefreshes).values({ scope: 'local', refreshedAt: new Date(now) });
+  onUndo(() =>
+    db.update(schema.vehicles).set({ catalogModelId: null }).where(eq(schema.vehicles.id, carId))
+  );
   await db
     .update(schema.vehicles)
     .set({ catalogModelId: 'honda-civic' })
@@ -271,72 +340,131 @@ async function includedCommunityMember(ctx: TestApp, carId: string): Promise<Pre
     volume: 10,
     fuelType: '87 (Regular)',
   }));
-  await db.insert(schema.expenses).values(fills);
-  const undo = async () => {
-    await db.delete(schema.expenses).where(
+  onUndo(() =>
+    db.delete(schema.expenses).where(
       inArray(
         schema.expenses.id,
         fills.map((fill) => fill.id)
       )
-    );
-    await db
-      .update(schema.vehicles)
-      .set({ catalogModelId: null })
-      .where(eq(schema.vehicles.id, carId));
-    await db.delete(schema.communityRefreshes).where(eq(schema.communityRefreshes.scope, 'local'));
-    await db
-      .update(schema.userPreferences)
-      .set({
-        communityStatsOptIn: before.communityStatsOptIn,
-        communityStatsConsentedAt: before.communityStatsConsentedAt,
-      })
-      .where(eq(schema.userPreferences.userId, ctx.user.id));
-  };
-  return { path: `/api/v1/community/compare?vehicleId=${carId}`, call: {}, undo };
+    )
+  );
+  await db.insert(schema.expenses).values(fills);
 }
 
-async function zipBackupsOnPhotoStore(ctx: TestApp, path: string): Promise<PreparedCall> {
+async function sharingWithCollector(ctx: TestApp, onUndo: OnUndo): Promise<void> {
+  const collector = new FakeCollector(COLLECTOR_URL);
+  collector.statsEtag = `"budget-${crypto.randomUUID()}"`;
+  collector.statsBody = JSON.stringify({
+    v: 1,
+    schemaVersion: COMMUNITY_SCHEMA_VERSION,
+    generatedAt: new Date(Date.now() - 3_600_000).toISOString(),
+    instances: 6,
+    buckets: [{ k: CIVIC_BUCKET, u: 'km_per_l', m: 14, n: GLOBAL_OWNERS, i: 6 }],
+  });
+  onUndo(() => useCollectorTransportForTests(null));
+  useCollectorTransportForTests(collector.transport);
+  onUndo(async () => {
+    await ctx.authed('PUT', '/api/v1/admin/server-settings', {
+      communityCollector: false,
+      communityCollectorUrl: null,
+    });
+    await reconcileCollector();
+  });
+  const res = await ctx.authed('PUT', '/api/v1/admin/server-settings', {
+    communityCollectorUrl: COLLECTOR_URL,
+    communityCollector: true,
+  });
+  expect(res.status, await res.clone().text()).toBe(200);
+  await syncWithCollector();
+}
+
+async function memberSeeingCollectorStats(
+  ctx: TestApp,
+  carId: string,
+  onUndo: OnUndo
+): Promise<PreparedCall> {
+  await localCommunityMember(ctx, carId, onUndo);
+  await sharingWithCollector(ctx, onUndo);
+  return { path: `/api/v1/community/compare?vehicleId=${carId}`, call: {}, cold: true };
+}
+
+const SECOND_BACKUP_STORE = 'budget-second-backup-store';
+
+async function zipBackupsOnTwoStores(ctx: TestApp, onUndo: OnUndo): Promise<PreparedCall> {
   const db = appContext().asyncDb;
   const before = await repos().preferences.getOrCreate(ctx.user.id);
-  const backupConfig: BackupConfig = {
-    providers: {
-      [`${VEHICLE_ID}-photos`]: {
-        enabled: true,
-        folderPath: '/VROOM',
-        retentionCount: 5,
-        lastBackupAt: '2024-06-01T00:00:00.000Z',
-      },
-    },
+  onUndo(() =>
+    db.delete(schema.userProviders).where(eq(schema.userProviders.id, SECOND_BACKUP_STORE))
+  );
+  await db.insert(schema.userProviders).values({
+    id: SECOND_BACKUP_STORE,
+    userId: ctx.user.id,
+    domain: 'storage',
+    providerType: 'fake',
+    displayName: 'Budget second store',
+    credentials: '',
+    status: 'active',
+  });
+  const zipBackup = {
+    enabled: true,
+    folderPath: '/VROOM',
+    retentionCount: 5,
+    lastBackupAt: '2024-06-01T00:00:00.000Z',
   };
+  const backupConfig: BackupConfig = {
+    providers: { [`${VEHICLE_ID}-photos`]: zipBackup, [SECOND_BACKUP_STORE]: zipBackup },
+  };
+  onUndo(() =>
+    db
+      .update(schema.userPreferences)
+      .set({ backupConfig: before.backupConfig })
+      .where(eq(schema.userPreferences.userId, ctx.user.id))
+  );
   await db
     .update(schema.userPreferences)
     .set({ backupConfig })
     .where(eq(schema.userPreferences.userId, ctx.user.id));
-  const undo = async () => {
-    await db
-      .update(schema.userPreferences)
-      .set({ backupConfig: before.backupConfig })
-      .where(eq(schema.userPreferences.userId, ctx.user.id));
-  };
-  return { path, call: {}, undo };
+  return { path: '/api/v1/sync/backups/providers', call: {} };
 }
 
-const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
+async function firstRestoreLookup(ctx: TestApp, onUndo: OnUndo): Promise<PreparedCall> {
+  const fresh = await createInvitee(ctx, 'budget-first-restore');
+  onUndo(() => appContext().asyncDb.delete(schema.users).where(eq(schema.users.id, fresh.id)));
+  return { path: '/api/v1/sync/restore/providers', call: {}, userId: fresh.id, cold: true };
+}
+
+async function secondCustomRole(ctx: TestApp, onUndo: OnUndo): Promise<PreparedCall> {
+  const roleId = await createdId(ctx, '/api/v1/roles', {
+    scope: 'vehicle',
+    name: 'Budget detailer',
+    permissions: [],
+  });
+  onUndo(() => appContext().asyncDb.delete(schema.roles).where(eq(schema.roles.id, roleId)));
+  return { path: '/api/v1/roles?scope=vehicle', call: {} };
+}
+
+const RECEIPT_DRAFTS = 'GET /api/v1/photos/receipt-drafts';
+const COMMUNITY_COMPARE = 'GET /api/v1/community/compare';
+const ALL_BACKUPS = 'GET /api/v1/sync/backups/providers';
+const RESTORE_PROVIDERS = 'GET /api/v1/sync/restore/providers';
+const ROLE_LIBRARY = 'GET /api/v1/roles';
+
+const WORST_PATH: Record<string, Fixture> = {
   'GET /api/v1/insurance/:id/terms/:termId/premium-check': (ctx, data) =>
     inflatedPremiumTerm(ctx, data.vehicleIds.slice(0, 2)),
   'PUT /api/v1/odometer/:id': (ctx, data) =>
-    readingPastReminderDue(ctx, data.vehicleIds[4] as string),
+    readingPastReminderDue(ctx, data.vehicleIds[1] as string),
   'PUT /api/v1/trips/:id': (ctx, data) =>
     tripEndOntoReadingPastReminderDue(ctx, data.vehicleIds[2] as string),
   'DELETE /api/v1/trips/:id': (ctx, data) =>
     tripDeleteWithReadingPhoto(ctx, data.vehicleIds[3] as string),
-  'GET /api/v1/photos/receipt-drafts': (ctx) => receiptAlbumWithVisionModel(ctx),
-  'GET /api/v1/community/compare': (ctx, data) =>
-    includedCommunityMember(ctx, data.vehicleIds[1] as string),
-  'GET /api/v1/sync/backups/providers': (ctx) =>
-    zipBackupsOnPhotoStore(ctx, '/api/v1/sync/backups/providers'),
-  'GET /api/v1/sync/restore/providers': (ctx) =>
-    zipBackupsOnPhotoStore(ctx, '/api/v1/sync/restore/providers'),
+  [RECEIPT_DRAFTS]: (ctx, data, onUndo) =>
+    receiptOnSecondAlbumPage(ctx, data.vehicleIds[4] as string, onUndo),
+  [COMMUNITY_COMPARE]: (ctx, data, onUndo) =>
+    memberSeeingCollectorStats(ctx, data.vehicleIds[1] as string, onUndo),
+  [ALL_BACKUPS]: (ctx, _data, onUndo) => zipBackupsOnTwoStores(ctx, onUndo),
+  [RESTORE_PROVIDERS]: (ctx, _data, onUndo) => firstRestoreLookup(ctx, onUndo),
+  [ROLE_LIBRARY]: (ctx, _data, onUndo) => secondCustomRole(ctx, onUndo),
 };
 
 function importFile(carId: string, rows: number): string {
@@ -399,6 +527,37 @@ async function traceCalendarFeed(ctx: TestApp, vehicleId: string): Promise<Query
 }
 
 const traces: Record<string, QueryTrace> = {};
+const tracedBodies: Record<string, Promise<string>> = {};
+
+async function traceSweptRoute(
+  ctx: TestApp,
+  data: AuditData,
+  [key, method, path]: [string, string, string],
+  swapped: SweepCall
+): Promise<void> {
+  const undo: Undo[] = [];
+  try {
+    const worst = await WORST_PATH[key]?.(ctx, data, (step) => undo.unshift(step));
+    const { cookie } = await requestAs(ctx, worst?.userId ?? ctx.user.id);
+    await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
+    traces[key] = await traceRequest(
+      async () => {
+        const res = await sendSweepCall(
+          ctx.app,
+          cookie,
+          method,
+          worst?.path ?? path,
+          worst?.call ?? swapped
+        );
+        if (worst) tracedBodies[key] = res.clone().text();
+        return res;
+      },
+      method === 'GET' && !worst?.cold
+    );
+  } finally {
+    for (const step of undo) await step();
+  }
+}
 
 beforeAll(async () => {
   sweepConfig(true);
@@ -424,19 +583,12 @@ beforeAll(async () => {
   for (const [key, method, path, swept] of sweep) {
     if (!budgets.routes[key]) continue;
     const swapped = FORM_SAVE[key]?.(swept ?? {}, data.vehicleIds[1] as string) ?? swept ?? {};
-    const worst = await WORST_PATH[key]?.(ctx, data);
-    const call = worst?.call ?? swapped;
+    await traceSweptRoute(ctx, data, [key, method, path], swapped);
+    if (key !== LANDING) continue;
     const { cookie } = await requestAs(ctx, ctx.user.id);
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
-    traces[key] = await traceRequest(
-      () => sendSweepCall(ctx.app, cookie, method, worst?.path ?? path, call),
-      method === 'GET'
-    );
-    await worst?.undo?.();
-    if (key !== LANDING) continue;
-    await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
     traces[LANDING_CHART] = await traceRequest(
-      () => sendSweepCall(ctx.app, cookie, method, `${path}${LANDING_PARAMS}`, call),
+      () => sendSweepCall(ctx.app, cookie, method, `${path}${LANDING_PARAMS}`, swapped),
       true
     );
   }
@@ -452,6 +604,9 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
+  globalThis.fetch = realFetch;
+  setPhotosServiceBuilderForTest(null);
+  useCollectorTransportForTests(null);
   setPushSenderForTest(null);
   sweepConfig(false);
 });
@@ -483,6 +638,47 @@ test('every traced public route is listed in TRACED_PUBLIC_KEYS', () => {
 test('the public calendar feed is traced with every event kind in it', () => {
   expect(traces[CALENDAR_FEED]?.status).toBe(200);
   for (const title of FEED_EVENT_TITLES) expect(feedBody).toContain(title);
+});
+
+async function tracedData<T>(key: string): Promise<T> {
+  expect(traces[key]?.status).toBe(200);
+  const body = (await tracedBodies[key]) ?? '{}';
+  return (JSON.parse(body) as DataEnvelope<T>).data;
+}
+
+const tracedStatements = (key: string, pattern: RegExp) =>
+  (traces[key]?.sql ?? []).filter((text) => pattern.test(text));
+
+test('receipt drafts are traced past a full album page of imported receipts', async () => {
+  const { drafts } = await tracedData<{ drafts: { photoId: string }[] }>(RECEIPT_DRAFTS);
+  expect(drafts.map((draft) => draft.photoId)).toEqual([NEW_RECEIPT_ID]);
+});
+
+test('community compare is traced reading the stored collector stats on a cold cache', async () => {
+  const { metrics } = await tracedData<{ metrics: { metric: string; global?: { n: number } }[] }>(
+    COMMUNITY_COMPARE
+  );
+  expect(metrics.find((m) => m.metric === 'efficiency')?.global?.n).toBe(GLOBAL_OWNERS);
+  expect(tracedStatements(COMMUNITY_COMPARE, /"stats_body"/)).toHaveLength(1);
+});
+
+test('all backups are traced listing two backup destinations', async () => {
+  const lists = await tracedData<{ providerId: string; error?: string }[]>(ALL_BACKUPS);
+  expect(lists.map((list) => list.providerId).sort()).toEqual(
+    [`${VEHICLE_ID}-photos`, SECOND_BACKUP_STORE].sort()
+  );
+  expect(lists.map((list) => list.error)).toEqual([undefined, undefined]);
+});
+
+test('restore providers are traced on the first lookup by an account without preferences', async () => {
+  expect(await tracedData<unknown[]>(RESTORE_PROVIDERS)).toEqual([]);
+  expect(tracedStatements(RESTORE_PROVIDERS, /^insert into "user_preferences"/i)).toHaveLength(1);
+});
+
+test('the role library is traced with two custom roles', async () => {
+  const roles = await tracedData<{ name: string; builtIn: boolean }[]>(ROLE_LIBRARY);
+  const custom = roles.filter((role) => !role.builtIn).map((role) => role.name);
+  expect(custom.sort()).toEqual(['Budget detailer', 'Sweep']);
 });
 
 function mostRepeated(sql: string[]): string {

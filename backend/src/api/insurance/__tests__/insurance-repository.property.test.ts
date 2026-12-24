@@ -66,7 +66,7 @@ const userVehicleIdsArb = fc
   .filter((arr) => arr.length > 0);
 
 describe('insurance write failures', () => {
-  test('a failed create raises a DatabaseError that carries the driver error', async () => {
+  test('a failed create raises a DatabaseError without the driver error attached', async () => {
     const attempt = repo.create(
       {
         company: 'Dup Coverage',
@@ -84,7 +84,7 @@ describe('insurance write failures', () => {
     const error = await attempt.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(DatabaseError);
     expect((error as DatabaseError).message).toBe('Failed to create insurance policy');
-    expect((error as DatabaseError).details).toBeInstanceOf(Error);
+    expect((error as DatabaseError).details).toBeUndefined();
     expect(await counts()).toEqual({ policies: 0, terms: 0, coverage: 0 });
   });
 

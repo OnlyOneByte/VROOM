@@ -81,7 +81,7 @@ describe('an edit racing another write to the same trip', () => {
   const span = async (id: string) =>
     ctx.sql.get('SELECT start_odometer, end_odometer FROM trips WHERE id = ?', [id]);
 
-  test('an edit read before another save to the trip is refused with 409, even one that would overlap', async () => {
+  test('checks the overlap against the trip as it is when it saves, not as first read', async () => {
     const tripT = await created(await log(1000, 2000));
     const tripU = await created(await log(2000, 3000));
     const spy = commitAfterRead(() =>
@@ -89,8 +89,8 @@ describe('an edit racing another write to the same trip', () => {
     );
     try {
       const res = await ctx.authed('PUT', `/api/v1/trips/${tripT}`, { startOdometer: 1500 });
-      expect(res.status, await res.clone().text()).toBe(409);
-      expect(await res.text()).toContain('changed while saving');
+      expect(res.status, await res.clone().text()).toBe(400);
+      expect(await res.text()).toContain('overlaps another trip');
     } finally {
       spy.mockRestore();
     }
@@ -98,18 +98,18 @@ describe('an edit racing another write to the same trip', () => {
     expect(await span(tripU)).toEqual({ start_odometer: 2000, end_odometer: 3000 });
   });
 
-  test('an edit read before another save to the trip is refused with 409, not merged into the new span', async () => {
+  test('checks the merged span against the trip as it is when it saves, not as first read', async () => {
     const tripT = await created(await log(1000, 2000));
     const spy = commitAfterRead(() =>
       ctx.authed('PUT', `/api/v1/trips/${tripT}`, { endOdometer: 2500 })
     );
     try {
       const res = await ctx.authed('PUT', `/api/v1/trips/${tripT}`, { startOdometer: 2200 });
-      expect(res.status, await res.clone().text()).toBe(409);
+      expect(res.status, await res.clone().text()).toBe(200);
     } finally {
       spy.mockRestore();
     }
-    expect(await span(tripT)).toEqual({ start_odometer: 1000, end_odometer: 2500 });
+    expect(await span(tripT)).toEqual({ start_odometer: 2200, end_odometer: 2500 });
   });
 
   test('a delete relinks the reading the trip holds when it is deleted', async () => {

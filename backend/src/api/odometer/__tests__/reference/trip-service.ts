@@ -28,7 +28,7 @@ import {
   assertOdometerInOrderLocked,
   belowInitialMileage,
   clearlyInOrder,
-} from '../../../expenses/odometer-order';
+} from '../../../expenses/repository';
 import type { OdometerCheck } from '../../../expenses/validation';
 import {
   type StoredCoordinates,

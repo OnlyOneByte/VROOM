@@ -26,7 +26,7 @@ import {
 } from '../../../../utils/validation';
 import { seesFinancials, vehicleAccess } from '../../../../utils/vehicle-access';
 import { memberView } from '../../../drivers/attribution';
-import { assertOdometerInOrder } from '../../../expenses/odometer-order';
+import { assertOdometerInOrder } from '../../../expenses/repository';
 import { expectedUpdatedAtSchema, type OdometerCheck } from '../../../expenses/validation';
 import {
   authoredCoordinates,

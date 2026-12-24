@@ -15,7 +15,6 @@ import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
 import { refreshPlannerStats } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import type { AppColumn, AppHandle, AppTable } from '../../db/handle';
-import { heldAccountCurrency, holdAccountForRestore } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -364,7 +363,7 @@ class RestoreService {
       await this.db.transaction(async (tx) => {
         signal?.throwIfAborted();
         if (
-          minorUnitScale((await holdAccountForRestore(tx, userId)) ?? DEFAULT_CURRENCY) !==
+          minorUnitScale((await this.accountCurrency(userId, tx)) ?? DEFAULT_CURRENCY) !==
           minorUnitScale(parsedWithCurrency ?? DEFAULT_CURRENCY)
         ) {
           throw new ConflictError(
@@ -424,7 +423,12 @@ class RestoreService {
     userId: string,
     db: AppHandle = this.db
   ): Promise<string | undefined> {
-    return heldAccountCurrency(db, userId);
+    const row = await db
+      .select({ currency: userPreferences.currencyUnit })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId))
+      .then(firstRow);
+    return row?.currency;
   }
 
   private async parseOrReject(file: Buffer, accountCurrency?: string): Promise<ParsedBackupData> {

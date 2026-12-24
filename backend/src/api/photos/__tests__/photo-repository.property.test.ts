@@ -16,16 +16,6 @@ beforeEach(async () => {
     'prop@test.invalid',
     'Prop',
   ]);
-  for (const id of ['e1', 'e2']) {
-    await testDb.sql.run(
-      "INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, 'Prop', 'Car', 2022)",
-      [id, USER]
-    );
-    await testDb.sql.run(
-      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES (?, ?, ?, 'maintenance', 1717200000, 900)",
-      [id, id, USER]
-    );
-  }
 });
 
 afterEach(() => testDb.close());
