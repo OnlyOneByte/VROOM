@@ -121,14 +121,14 @@ function refineCustomFrequency(data: ReminderRefineInput, ctx: z.RefinementCtx) 
   if (data.frequency !== 'custom' || data.triggerMode === 'mileage') return;
   if (!data.intervalValue) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: 'intervalValue required for custom frequency',
       path: ['intervalValue'],
     });
   }
   if (!data.intervalUnit) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: 'intervalUnit required for custom frequency',
       path: ['intervalUnit'],
     });
@@ -142,7 +142,7 @@ function refineIntervalBound(data: ReminderRefineInput, ctx: z.RefinementCtx) {
     data.intervalValue > MAX_INTERVAL_BY_UNIT[data.intervalUnit]
   ) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: MAX_INTERVAL_MESSAGE,
       path: ['intervalValue'],
     });
@@ -153,14 +153,14 @@ function refineExpenseType(data: ReminderRefineInput, ctx: z.RefinementCtx) {
   if (data.type !== 'expense') return;
   if (!data.expenseCategory) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: 'expenseCategory required for expense reminders',
       path: ['expenseCategory'],
     });
   }
   if (!data.expenseAmount) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: 'Enter an amount greater than 0',
       path: ['expenseAmount'],
     });
@@ -172,14 +172,14 @@ function refineMileageTrigger(data: ReminderRefineInput, ctx: z.RefinementCtx) {
 
   if (!data.intervalMileage) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: 'intervalMileage is required (positive) for a mileage reminder',
       path: ['intervalMileage'],
     });
   }
   if (data.vehicleIds && data.vehicleIds.length !== 1) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: 'A mileage reminder must be linked to exactly one vehicle',
       path: ['vehicleIds'],
     });
@@ -189,7 +189,7 @@ function refineMileageTrigger(data: ReminderRefineInput, ctx: z.RefinementCtx) {
 function refineDateRange(data: ReminderRefineInput, ctx: z.RefinementCtx) {
   if (data.endDate && data.startDate && data.endDate <= data.startDate) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: 'endDate must be after startDate',
       path: ['endDate'],
     });
@@ -199,7 +199,7 @@ function refineDateRange(data: ReminderRefineInput, ctx: z.RefinementCtx) {
 function refineFuelSplit(data: ReminderRefineInput, ctx: z.RefinementCtx) {
   if (data.expenseCategory === 'fuel' && data.expenseSplitConfig) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: FUEL_SPLIT_MESSAGE,
       path: ['expenseCategory'],
     });
@@ -215,7 +215,7 @@ function refineSplitConfig(data: ReminderRefineInput, ctx: z.RefinementCtx) {
 
     if (provided.size !== split.size || ![...provided].every((id) => split.has(id))) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Split config vehicle IDs must match vehicleIds',
         path: ['expenseSplitConfig'],
       });
@@ -225,7 +225,7 @@ function refineSplitConfig(data: ReminderRefineInput, ctx: z.RefinementCtx) {
   if (data.expenseSplitConfig.method === 'percentage') {
     if (!percentagesSumTo100(data.expenseSplitConfig.allocations)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Percentage allocations must sum to 100',
         path: ['expenseSplitConfig', 'allocations'],
       });
@@ -236,7 +236,7 @@ function refineSplitConfig(data: ReminderRefineInput, ctx: z.RefinementCtx) {
     const sum = data.expenseSplitConfig.allocations.reduce((acc, a) => acc + a.amount, 0);
     if (Math.abs(sum - data.expenseAmount) >= 0.001) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Split amounts must total the expense amount',
         path: ['expenseSplitConfig', 'allocations'],
       });

@@ -142,7 +142,7 @@ class MergePreviewRollback extends Error {
 
 const EXPENSE_SOURCES = new Set(['reminder', 'financing', 'insurance_term']);
 
-const inviteEmail = z.string().email();
+const inviteEmail = z.email();
 
 const inviteEmailOf = (share: Record<string, unknown>): string => {
   const email =
