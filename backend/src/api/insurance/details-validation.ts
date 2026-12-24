@@ -12,11 +12,24 @@ const ins = CONFIG.validation.insurance;
 
 const READ_BACK_AS_EMPTY = new Set(['null', 'NULL', 'undefined']);
 
-const storable = (text: z.ZodString) =>
-  text.refine(
-    (v) => !READ_BACK_AS_EMPTY.has(v),
-    "Use other words: null and undefined can't be saved as text"
-  );
+const NUL = String.fromCharCode(0);
+const UNPAIRED_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+function unstorableText(v: string): string | null {
+  if (READ_BACK_AS_EMPTY.has(v))
+    return "Use other words: null and undefined can't be saved as text";
+  if (v.includes(NUL) || UNPAIRED_SURROGATE.test(v)) {
+    return 'Remove the hidden or broken characters from this text';
+  }
+  return null;
+}
+
+const refuseUnstorable = (v: string, ctx: z.RefinementCtx) => {
+  const message = unstorableText(v);
+  if (message) ctx.addIssue({ code: 'custom', message });
+};
+
+const storable = (text: z.ZodString) => text.superRefine(refuseUnstorable);
 
 const exactInParsedUnits = (major: number) => toParsedUnits(major) / PARSED_SCALE === major;
 
@@ -46,6 +59,7 @@ export type CoverageInput = z.infer<typeof coverageSchema>;
 const coverageKey = (c: CoverageInput) => `${c.vehicleId ?? ''}:${c.code}`;
 
 const discountSchema = z.object({
+  id: z.string().min(1).max(64).optional(),
   label: storable(z.string().trim().min(1, 'Name the discount').max(ins.coverageLabelMaxLength)),
   amount: expenseDollarsToCents(exact('Discount')).nullable().optional(),
 });
@@ -81,6 +95,7 @@ export const policyDetailsSchema = z.object({
       z.url({ protocol: /^https?$/, error: 'Use a web address that starts with https://' }),
     ])
     .refine((u) => u.length <= ins.portalUrlMaxLength, 'That web address is too long')
+    .superRefine(refuseUnstorable)
     .nullable()
     .optional(),
   drivers: z.array(driverSchema).max(ins.maxDrivers).optional(),

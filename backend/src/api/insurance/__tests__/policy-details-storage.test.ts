@@ -116,6 +116,108 @@ describe('text a backup would read back as empty', () => {
   });
 });
 
+const NUL = String.fromCharCode(0);
+const LONE_HIGH = String.fromCharCode(0xd83d);
+const LONE_LOW = String.fromCharCode(0xde00);
+
+describe('text Postgres cannot store', () => {
+  test.each([
+    ['a NUL byte', `Sam${NUL}Jones`],
+    ['an unpaired high surrogate', `Sam${LONE_HIGH}Jones`],
+    ['an unpaired low surrogate', `${LONE_LOW}Sam`],
+  ])('both saves refuse %s and store nothing', async (_kind, text) => {
+    const policy = await seedPolicy([await seedVehicle(ctx)]);
+    for (const body of termBodies(text)) {
+      const res = await ctx.authed('PUT', termPath(policy), body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    for (const body of [...policyBodies(text), { portalUrl: `https://example.com/${text}` }]) {
+      const res = await ctx.authed('PUT', detailsPath(policy), body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    const stored = await readPolicy(policy.id);
+    expect(stored).toMatchObject({ claimsPhone: null, roadsidePhone: null, drivers: [] });
+    expect(stored.terms[0]).toMatchObject({ coverages: [], discounts: [] });
+  });
+
+  test('a paired surrogate is saved and survives a backup restored into a clean account', async () => {
+    const policy = await seedPolicy([await seedVehicle(ctx)]);
+    const label = `Safe driver ${LONE_HIGH}${LONE_LOW}`;
+    const res = await ctx.authed('PUT', termPath(policy), { discounts: [{ label }] });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const zip = await backupService.exportAsZip(ctx.user.id);
+    ctx.close();
+    ctx = await createTestApp();
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    const restored = await readPolicy(policy.id);
+    expect(restored.terms[0]?.discounts.map((d) => d.label)).toEqual([label]);
+  });
+});
+
+describe('discounts a save keeps unchanged', () => {
+  const discountsOf = async (policy: Policy) =>
+    (await readPolicy(policy.id)).terms[0]?.discounts ?? [];
+
+  test('keep their ids, and Merge-restoring an earlier backup does not duplicate them', async () => {
+    const policy = await seedPolicy([await seedVehicle(ctx)]);
+    const body = { discounts: [{ label: 'Paperless', amount: 10 }, { label: 'Autopay' }] };
+    expect((await ctx.authed('PUT', termPath(policy), body)).status).toBe(200);
+    const first = await discountsOf(policy);
+    const zip = await backupService.exportAsZip(ctx.user.id);
+
+    expect((await ctx.authed('PUT', termPath(policy), body)).status).toBe(200);
+    const second = await discountsOf(policy);
+    expect(second.map((d) => d.id).sort()).toEqual(first.map((d) => d.id).sort());
+
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'merge');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    const merged = await discountsOf(policy);
+    expect(merged.map((d) => d.label).sort()).toEqual(['Autopay', 'Paperless']);
+    expect(merged.map((d) => d.id).sort()).toEqual(first.map((d) => d.id).sort());
+  });
+
+  test('a discount sent with its id keeps it when edited, and a new one gets a fresh id', async () => {
+    const policy = await seedPolicy([await seedVehicle(ctx)]);
+    const saved = await ctx.authed('PUT', termPath(policy), {
+      discounts: [{ label: 'Paperless' }, { label: 'Autopay' }],
+    });
+    expect(saved.status).toBe(200);
+    const [paperless, autopay] = await discountsOf(policy);
+    const res = await ctx.authed('PUT', termPath(policy), {
+      discounts: [
+        { id: paperless?.id, label: 'Paperless billing', amount: 5 },
+        { label: 'Autopay' },
+        { label: 'Multi-car' },
+      ],
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const after = await discountsOf(policy);
+    const byLabel = Object.fromEntries(after.map((d) => [d.label, d.id]));
+    expect(byLabel['Paperless billing']).toBe(String(paperless?.id));
+    expect(byLabel.Autopay).toBe(String(autopay?.id));
+    expect([paperless?.id, autopay?.id]).not.toContain(byLabel['Multi-car']);
+    expect(after).toHaveLength(3);
+  });
+
+  test('an id from another term is not taken over', async () => {
+    const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];
+    const policy = await seedPolicy([camry]);
+    const other = await seedPolicy([civic]);
+    expect(
+      (await ctx.authed('PUT', termPath(other), { discounts: [{ label: 'Elsewhere' }] })).status
+    ).toBe(200);
+    const [foreign] = await discountsOf(other);
+    const res = await ctx.authed('PUT', termPath(policy), {
+      discounts: [{ id: foreign?.id, label: 'Paperless' }],
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const [own] = await discountsOf(policy);
+    expect(own?.id).not.toBe(String(foreign?.id));
+    expect(await discountsOf(other)).toMatchObject([{ id: foreign?.id, label: 'Elsewhere' }]);
+  });
+});
+
 describe('saved coverage and discount rows get their own ids', () => {
   test('a row on another term holding an id the save could pick does not block it', async () => {
     const [camry, civic] = [await seedVehicle(ctx), await seedVehicle(ctx, { model: 'Civic' })];

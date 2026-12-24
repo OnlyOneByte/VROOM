@@ -72,18 +72,34 @@ function coverageRows(term: FullTerm, input: TermDetailsInput, scale: number, no
   );
 }
 
+type DiscountFields = Pick<InsuranceTermDiscount, 'label' | 'amount'>;
+
+const sameDiscount = (a: DiscountFields, b: DiscountFields) =>
+  a.label === b.label && a.amount === b.amount;
+
 function discountRows(term: FullTerm, input: TermDetailsInput, scale: number, now: Date) {
+  if (!input.discounts) return undefined;
   const save = createId();
-  return input.discounts?.map(
-    (d, i): InsuranceTermDiscount => ({
-      id: `disc-${save}-${seq(i)}`,
-      termId: term.id,
-      label: d.label,
-      amount: minor(d.amount, scale),
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
+  const unclaimed = new Map(term.discounts.map((d) => [d.id, d]));
+  const claim = (d: InsuranceTermDiscount | undefined) => {
+    if (d) unclaimed.delete(d.id);
+    return d;
+  };
+  const namedById = input.discounts.map((d) => claim(d.id ? unclaimed.get(d.id) : undefined));
+  return input.discounts.map((d, i): InsuranceTermDiscount => {
+    const fields = { label: d.label, amount: minor(d.amount, scale) };
+    const old = namedById[i] ?? claim([...unclaimed.values()].find((e) => sameDiscount(e, fields)));
+    if (!old) {
+      return {
+        id: `disc-${save}-${seq(i)}`,
+        termId: term.id,
+        ...fields,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+    return sameDiscount(old, fields) ? old : { ...old, ...fields, updatedAt: now };
+  });
 }
 
 const seconds = (d: Date | null) => (d ? Math.floor(d.getTime() / 1000) : null);
