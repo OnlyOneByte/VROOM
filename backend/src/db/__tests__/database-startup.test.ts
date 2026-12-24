@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import * as sessionIds from '../../api/auth/session-id';
@@ -20,6 +19,7 @@ import * as dbBoot from '../boot';
 import { startPostgres } from '../boot';
 import { bunSqlStart, databaseTarget, describeDatabase, driverReason } from '../connection';
 import { ACTIVE_DIALECT, dialectFromUrl } from '../dialect/active';
+import { pgliteScope } from './start-pglite';
 
 const PASSWORD = 's3cretPW';
 
@@ -136,12 +136,12 @@ describe('a Postgres server that cannot be reached', () => {
 });
 
 describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
-  let client: PGlite | null = null;
+  const pglites = pgliteScope();
   let before: AppContext | null = null;
 
   afterEach(async () => {
     if (before) installAppContext(before);
-    await client?.close();
+    await pglites.closeAll();
   });
 
   test('migrates, opens the app database, seeds the built-in roles and reports healthy', async () => {
@@ -150,8 +150,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
     } catch {
       before = null;
     }
-    const pglite = new PGlite();
-    client = pglite;
+    const pglite = await pglites.fresh();
     const opened: string[] = [];
     await bootDatabase((url) => {
       opened.push(url);
@@ -176,8 +175,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
     } catch {
       before = null;
     }
-    const pglite = new PGlite();
-    client = pglite;
+    const pglite = await pglites.fresh();
     const old = 'pre-upgrade-boot-session-00000000000002';
     await bootDatabase(() => ({
       migrate: async () => {
@@ -207,8 +205,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
     } catch {
       before = null;
     }
-    const pglite = new PGlite();
-    client = pglite;
+    const pglite = await pglites.fresh();
     await runMigrations(() => ({
       migrate: async () => {
         await migrate(drizzle(pglite), {

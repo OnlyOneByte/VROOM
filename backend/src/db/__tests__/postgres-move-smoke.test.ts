@@ -146,4 +146,30 @@ describe('the private directory each test writes into', () => {
     expect(seen.startsWith(join(tmpdir(), 'move-smoke-'))).toBe(true);
     expect(existsSync(seen)).toBe(false);
   });
+
+  test('is never shared by two callers that overlap', async () => {
+    const seen: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = withPrivateDir(async (dir) => {
+      seen.push(dir);
+      writeFileSync(join(dir, 'move-session.db'), '');
+      await held;
+    });
+    try {
+      await withPrivateDir((dir) => {
+        seen.push(dir);
+        expect(readdirSync(dir)).toEqual([]);
+      });
+      expect(existsSync(seen[0] ?? '')).toBe(true);
+    } finally {
+      release();
+      await first;
+    }
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).not.toBe(seen[1]);
+    expect(seen.filter((dir) => existsSync(dir))).toEqual([]);
+  });
 });

@@ -24,6 +24,8 @@ const BASELINE_PATH = 'backend/src/__tests__/import-cycles.allowlist.json';
 const BASELINE_BASE_REF = process.env.CYCLE_BASELINE_REF || undefined;
 const BASELINE_SKIPPED =
   'skipped: set CYCLE_BASELINE_REF to the base revision to compare the baseline';
+const NO_GIT_TO_BUILD_FIXTURES = !BASELINE_BASE_REF && Bun.which('git') === null;
+const MISSING_GIT = '/nonexistent/vr-git';
 
 interface TreeSpec {
   root: string;
@@ -320,7 +322,7 @@ function withBaselineRepo(
 function baselineIn(repo: string, baseRef: string | undefined): ShrinkOnlySpec {
   return {
     baseRef,
-    readBase: (ref) => jsonListAt(ref, BASELINE_PATH, gitDirOf(repo)),
+    readBase: (ref) => jsonListAt(ref, BASELINE_PATH, { gitDir: gitDirOf(repo) }),
     withoutBase: BASELINE_SKIPPED,
   };
 }
@@ -333,40 +335,58 @@ describe('the cycle baseline only shrinks against the base revision', () => {
     expect(addedSince(base, ['a -> b', 'b -> a', 'c -> x'])).toEqual(['c -> x']);
   });
 
-  test('it reads the baseline as committed at a revision, and an empty baseline is valid', () => {
-    withBaselineRepo((repo, commit) => {
-      const tracked = commit({ [BASELINE_PATH]: '["a -> b", "b -> a"]\n' });
-      const retired = commit({ [BASELINE_PATH]: '[]\n' });
-      expect(jsonListAt(tracked, BASELINE_PATH, gitDirOf(repo))).toEqual(['a -> b', 'b -> a']);
-      expect(jsonListAt(retired, BASELINE_PATH, gitDirOf(repo))).toEqual([]);
-      expect(compareWithBase(baselineIn(repo, retired), [])).toEqual({ added: [] });
-      expect(compareWithBase(baselineIn(repo, retired), ['a -> b'])).toEqual({ added: ['a -> b'] });
-      expect(compareWithBase(baselineIn(repo, tracked), ['a -> b'])).toEqual({ added: [] });
-    });
-  });
+  test.skipIf(NO_GIT_TO_BUILD_FIXTURES)(
+    'it reads the baseline as committed at a revision, and an empty baseline is valid',
+    () => {
+      withBaselineRepo((repo, commit) => {
+        const tracked = commit({ [BASELINE_PATH]: '["a -> b", "b -> a"]\n' });
+        const retired = commit({ [BASELINE_PATH]: '[]\n' });
+        expect(jsonListAt(tracked, BASELINE_PATH, { gitDir: gitDirOf(repo) })).toEqual([
+          'a -> b',
+          'b -> a',
+        ]);
+        expect(jsonListAt(retired, BASELINE_PATH, { gitDir: gitDirOf(repo) })).toEqual([]);
+        expect(compareWithBase(baselineIn(repo, retired), [])).toEqual({ added: [] });
+        expect(compareWithBase(baselineIn(repo, retired), ['a -> b'])).toEqual({
+          added: ['a -> b'],
+        });
+        expect(compareWithBase(baselineIn(repo, tracked), ['a -> b'])).toEqual({ added: [] });
+      });
+    }
+  );
 
-  test('with a base ref, a revision it cannot see or a missing or unreadable baseline fails', () => {
-    withBaselineRepo((repo, commit) => {
-      const withoutBaseline = commit({ 'README.md': 'fixture\n' });
-      const notAList = commit({ [BASELINE_PATH]: '{"a -> b": true}\n' });
-      const notJson = commit({ [BASELINE_PATH]: 'a -> b\n' });
-      expect(() => compareWithBase(baselineIn(repo, 'no-such-revision-vr'), [])).toThrow(
-        `git show no-such-revision-vr:${BASELINE_PATH} failed`
-      );
-      expect(() => compareWithBase(baselineIn(repo, withoutBaseline), [])).toThrow(
-        `git show ${withoutBaseline}:${BASELINE_PATH} failed`
-      );
-      expect(() => compareWithBase(baselineIn(repo, notAList), [])).toThrow(
-        'is not a JSON list of strings'
-      );
-      expect(() => compareWithBase(baselineIn(repo, notJson), [])).toThrow();
-    });
+  test.skipIf(NO_GIT_TO_BUILD_FIXTURES)(
+    'with a base ref, a revision it cannot see or a missing or unreadable baseline fails',
+    () => {
+      withBaselineRepo((repo, commit) => {
+        const withoutBaseline = commit({ 'README.md': 'fixture\n' });
+        const notAList = commit({ [BASELINE_PATH]: '{"a -> b": true}\n' });
+        const notJson = commit({ [BASELINE_PATH]: 'a -> b\n' });
+        expect(() => compareWithBase(baselineIn(repo, 'no-such-revision-vr'), [])).toThrow(
+          `git show no-such-revision-vr:${BASELINE_PATH} failed`
+        );
+        expect(() => compareWithBase(baselineIn(repo, withoutBaseline), [])).toThrow(
+          `git show ${withoutBaseline}:${BASELINE_PATH} failed`
+        );
+        expect(() => compareWithBase(baselineIn(repo, notAList), [])).toThrow(
+          'is not a JSON list of strings'
+        );
+        expect(() => compareWithBase(baselineIn(repo, notJson), [])).toThrow();
+      });
+    }
+  );
+
+  test('with a base ref but no Git to read it, the comparison fails instead of passing', () => {
+    const spec: ShrinkOnlySpec = {
+      baseRef: 'origin/dev',
+      readBase: (ref) => jsonListAt(ref, BASELINE_PATH, { git: MISSING_GIT }),
+      withoutBase: BASELINE_SKIPPED,
+    };
+    expect(() => compareWithBase(spec, [])).toThrow(`git show origin/dev:${BASELINE_PATH} failed`);
   });
 
   test('with no base ref, the comparison is skipped and says so without running Git', () => {
-    const readBase = mock((_ref: string): string[] => {
-      throw new Error('read the base without a base ref');
-    });
+    const readBase = mock((ref: string) => jsonListAt(ref, BASELINE_PATH, { git: MISSING_GIT }));
     const comparison = compareWithBase(
       { baseRef: undefined, readBase, withoutBase: BASELINE_SKIPPED },
       ['a -> b']

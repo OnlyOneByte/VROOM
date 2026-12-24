@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { scriptComments } from '../../test-helpers/code-comments';
 import { ratchet } from '../../test-helpers/debt-ratchet';
 
 const BACKEND_ROOT = join(import.meta.dir, '../../..');
@@ -23,8 +24,8 @@ const LAZY_IMPORT_FREE = [
 const PRODUCTION_ROOT = 'src';
 const SKIPPED_DIRS = ['__tests__', 'test-helpers'];
 const NEW_PROXY = /\bnew\s+Proxy\b/;
-const TYPE_ONLY_SPECIFIER =
-  /\b(?:import|export)\s+type\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\{[^}]*\btype\s[^}]*\}\s*from\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+const MODULE_SPECIFIER =
+  /\bfrom\s*(['"])([^'"\n]+)\1|\b(?:import|require)\s*(?:\(\s*)?(['"])([^'"\n]+)\3/g;
 
 const transpiler = new Bun.Transpiler({ loader: 'ts', trimUnusedImports: true });
 
@@ -52,9 +53,22 @@ function resolved(path: string, spec: string): string {
   return spec.startsWith('.') ? posix.join(posix.dirname(path), spec) : spec;
 }
 
-function typeOnlyTargets(path: string, code: string): string[] {
-  return [...code.matchAll(TYPE_ONLY_SPECIFIER)].map((match) =>
-    resolved(path, match[1] ?? match[2] ?? match[3] ?? '')
+function withoutComments(code: string): string {
+  let cursor = 0;
+  let kept = '';
+  for (const comment of scriptComments(code)) {
+    const at = code.indexOf(comment, cursor);
+    kept += `${code.slice(cursor, at)} `;
+    cursor = at + comment.length;
+  }
+  return kept + code.slice(cursor);
+}
+
+function specifierTargets(path: string, code: string): string[] {
+  return [code, withoutComments(code)].flatMap((source) =>
+    [...source.matchAll(MODULE_SPECIFIER)].map((match) =>
+      resolved(path, match[2] ?? match[4] ?? '')
+    )
   );
 }
 
@@ -62,7 +76,7 @@ function layerCrossings(files: Map<string, string>): string[] {
   return [...files].flatMap(([path, code]) => {
     const targets = new Set([
       ...importsOf(path, code).map(({ target }) => target),
-      ...typeOnlyTargets(path, code),
+      ...specifierTargets(path, code),
     ]);
     return [...targets]
       .filter((target) => HIGHER_LAYERS.some((layer) => target.startsWith(layer)))
@@ -106,6 +120,10 @@ ratchet({
             'src/db/types.ts',
             "import type { R } from '../permissions/roles';\nimport { type U, v } from '../api/u';\nimport {\n  type W,\n} from '../api/w';\nexport type { P } from '../api/p';\nexport type * from '../permissions/all';\nimport type { S } from './schema';\nexport type Q = import('../app-context').Q;\nexport const y = (r: R, u: U, w: W, s: S) => [r, u, w, s, v];",
           ],
+          [
+            'src/db/inline.ts',
+            "export { type Resource } from '../permissions/resolve';\nimport /* refers to a permission */ type { Grant } from '../permissions/grants';\nimport { Role } from '../api/roles/types';\nimport { Owner } from\n  // the account that owns it\n  '../api/owner';\nimport { S } from /* local */ './schema';\nexport type LocalResource = [Grant, Role, Owner, S];",
+          ],
         ])
       )
     ).toEqual([
@@ -120,6 +138,10 @@ ratchet({
       'src/db/types.ts -> src/api/p',
       'src/db/types.ts -> src/permissions/all',
       'src/db/types.ts -> src/app-context',
+      'src/db/inline.ts -> src/permissions/resolve',
+      'src/db/inline.ts -> src/permissions/grants',
+      'src/db/inline.ts -> src/api/roles/types',
+      'src/db/inline.ts -> src/api/owner',
     ]);
     expect(sourcesUnder(DB_DIR)).toContain('src/db/connection.ts');
     expect(sourcesUnder(DB_DIR).some((path) => path.includes('__tests__'))).toBe(false);

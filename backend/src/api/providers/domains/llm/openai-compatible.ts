@@ -1,4 +1,4 @@
-import type { ModelProviderSettings } from '../model/model-registry';
+import type { ModelProviderSettings } from '../model/model-descriptor';
 import { postModelJson, trimBaseUrl } from '../model/model-transport';
 import type {
   ChatMessage,

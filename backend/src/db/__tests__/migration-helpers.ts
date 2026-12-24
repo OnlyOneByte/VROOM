@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite';
+import { Database } from 'bun:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -78,16 +78,16 @@ export function loadHeadSnapshot(): SnapshotContent {
   return { idx: snapshotIdx(file), file, id: raw.id, prevId: raw.prevId, tables: raw.tables };
 }
 
-export function loadMigrations(): MigrationFile[] {
-  const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'));
+export function loadMigrations(dir = MIGRATIONS_DIR): MigrationFile[] {
+  const files = readdirSync(dir).filter((f) => f.endsWith('.sql'));
   return files
     .map((f) => {
       const match = f.match(/^(\d+)_/);
       return {
         idx: match ? Number.parseInt(match[1], 10) : 0,
         tag: f.replace('.sql', ''),
-        path: join(MIGRATIONS_DIR, f),
-        sql: readFileSync(join(MIGRATIONS_DIR, f), 'utf-8'),
+        path: join(dir, f),
+        sql: readFileSync(join(dir, f), 'utf-8'),
       };
     })
     .sort((a, b) => a.idx - b.idx);
@@ -134,6 +134,51 @@ export function applyMigrationsUpTo(
   for (let i = 0; i <= upToIndex; i++) {
     applyMigration(db, migrations[i]);
   }
+}
+
+const MAX_MIGRATED_IMAGES = 4;
+const migratedImages = new Map<string, Uint8Array>();
+
+interface JournaledMigrations {
+  journal: string;
+  migrations: MigrationFile[];
+}
+
+function readJournaledMigrations(dir: string): JournaledMigrations {
+  const journal = readFileSync(join(dir, 'meta', '_journal.json'), 'utf-8');
+  const { entries } = JSON.parse(journal) as { entries: JournalEntry[] };
+  const migrations = entries.map(({ idx, tag }) => {
+    const path = join(dir, `${tag}.sql`);
+    return { idx, tag, path, sql: readFileSync(path, 'utf-8') };
+  });
+  return { journal, migrations };
+}
+
+function migratedImage(dir: string): Uint8Array {
+  const { journal, migrations } = readJournaledMigrations(dir);
+  const key = `${dir}\0${Bun.hash([journal, ...migrations.map((m) => `${m.tag}\0${m.sql}`)].join('\0'))}`;
+  const remembered = migratedImages.get(key);
+  if (remembered) return remembered;
+  const source = new Database(':memory:');
+  try {
+    source.run('PRAGMA foreign_keys = ON');
+    applyMigrationsUpTo(source, migrations, migrations.length - 1);
+    const image = source.serialize();
+    migratedImages.set(key, image);
+    for (const oldest of migratedImages.keys()) {
+      if (migratedImages.size <= MAX_MIGRATED_IMAGES) break;
+      migratedImages.delete(oldest);
+    }
+    return image;
+  } finally {
+    source.close();
+  }
+}
+
+export function openMigratedDatabase(dir = MIGRATIONS_DIR): Database {
+  const db = Database.deserialize(migratedImage(dir));
+  db.run('PRAGMA foreign_keys = ON');
+  return db;
 }
 
 export function getTables(db: Database): string[] {

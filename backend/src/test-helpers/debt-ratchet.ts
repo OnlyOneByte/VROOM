@@ -21,13 +21,31 @@ export function addedSince(base: Iterable<string>, head: Iterable<string>): stri
   return [...new Set(head)].filter((entry) => !before.has(entry)).sort();
 }
 
-export function jsonListAt(ref: string, repoPath: string, gitDir?: string): string[] {
+export interface GitReader {
+  gitDir?: string;
+  git?: string;
+}
+
+function spawnGit(git: string, args: string[]) {
+  try {
+    return Bun.spawnSync([git, ...args]);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : `${error}`;
+    return { exitCode: null, stdout: '', stderr: why };
+  }
+}
+
+function gitShow(ref: string, repoPath: string, { gitDir, git = 'git' }: GitReader): string {
   const repo = gitDir ? ['--git-dir', gitDir] : [];
-  const shown = Bun.spawnSync(['git', ...repo, 'show', `${ref}:${repoPath}`]);
+  const shown = spawnGit(git, [...repo, 'show', `${ref}:${repoPath}`]);
   if (shown.exitCode !== 0) {
     throw new Error(`git show ${ref}:${repoPath} failed: ${shown.stderr.toString().trim()}`);
   }
-  const list: unknown = JSON.parse(shown.stdout.toString());
+  return shown.stdout.toString();
+}
+
+export function jsonListAt(ref: string, repoPath: string, reader: GitReader = {}): string[] {
+  const list: unknown = JSON.parse(gitShow(ref, repoPath, reader));
   if (!Array.isArray(list) || !list.every((entry) => typeof entry === 'string')) {
     throw new Error(`${ref}:${repoPath} is not a JSON list of strings`);
   }
