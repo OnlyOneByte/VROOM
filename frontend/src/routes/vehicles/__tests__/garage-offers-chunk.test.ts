@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { tick } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { TransferOffer, TransferOverview, Vehicle } from '#lib/types/index.ts';
-import { chunkLoadOrder } from '../../../test-utils/chunk-load-order.ts';
 
 const mocks = vi.hoisted(() => ({
 	chunkRequested: vi.fn(),
@@ -95,7 +94,7 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-describe('the Garage offers panel when its code fails to load', chunkLoadOrder, () => {
+describe('the Garage offers panel when its code fails to load', () => {
 	test('a Retry that fails again keeps the same card and focus, then suggests a reload', async () => {
 		mocks.failures.left = 3;
 		mocks.getVehicles.mockResolvedValue([CAMRY]);

@@ -85,7 +85,6 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 }));
 
 import Page from '../+page.svelte';
-import { chunkLoadOrder } from '../../../../test-utils/chunk-load-order.ts';
 await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
 await import('#lib/components/ui/popover/index.ts');
 
@@ -123,7 +122,7 @@ afterEach(() => {
 	if (narrowDefault) vi.mocked(window.matchMedia).mockImplementation(narrowDefault);
 });
 
-describe('the More actions menu chunk', chunkLoadOrder, () => {
+describe('the More actions menu chunk', () => {
 	describe('the More actions menu is prefetched only where it can show', () => {
 		test('on a wide screen, where the menu is hidden, the idle prefetch skips it', async () => {
 			screenWidth(true);

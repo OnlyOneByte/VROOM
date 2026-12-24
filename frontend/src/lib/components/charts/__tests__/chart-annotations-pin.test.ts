@@ -44,7 +44,7 @@ async function settle() {
 }
 
 function markup(container: HTMLElement): string {
-	return container.innerHTML.replace(/<!--[^]*?-->/g, '').replace(/\bchart-c\d+\b/g, 'chart-uid');
+	return container.innerHTML.replace(/<!--[^]*?-->/g, '');
 }
 
 afterEach(() => {

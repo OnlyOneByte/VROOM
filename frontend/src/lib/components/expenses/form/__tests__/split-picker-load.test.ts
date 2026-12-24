@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 import type { Expense, SplitExpenseGroup, Vehicle } from '#lib/types/index.ts';
-import { chunkLoadOrder } from '../../../../../test-utils/chunk-load-order.ts';
 
 const { pickerChunk } = vi.hoisted(() => ({ pickerChunk: { fails: false, loads: 0 } }));
 
@@ -89,7 +88,7 @@ beforeEach(() => {
 	cleanup();
 });
 
-describe('the split vehicle picker chunk', chunkLoadOrder, () => {
+describe('the split vehicle picker chunk', () => {
 	test('a split picker that fails to load shows a retry card, and Retry brings the picker back', async () => {
 		pickerChunk.fails = true;
 		pickerChunk.loads = 0;
