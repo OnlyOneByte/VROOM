@@ -250,6 +250,7 @@ function importFile(carId: string, rows: number): string {
 }
 
 const MEMBER_SAVE = 'POST /api/v1/expenses (car-share member)';
+const CANCEL_NOTHING_SCHEDULED = 'POST /api/v1/auth/deletion/cancel (nothing scheduled)';
 const CURRENCY_CHANGE = 'PUT /api/v1/settings (currency change)';
 const CURRENCY_WITH_STORAGE = 'PUT /api/v1/settings (currency change with storage settings)';
 const STORAGE_PATCH = { defaults: { vehicle_photos: null }, providerCategories: {} };
@@ -344,6 +345,12 @@ beforeAll(async () => {
     );
   }
   const { cookie } = await requestAs(ctx, ctx.user.id);
+  await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
+  traces[CANCEL_NOTHING_SCHEDULED] = await traceRequest(
+    () => sendSweepCall(ctx.app, cookie, 'POST', '/api/v1/auth/deletion/cancel', {}),
+    false
+  );
+  expect(traces[CANCEL_NOTHING_SCHEDULED]?.status).toBe(200);
   await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
   traces[CURRENCY_CHANGE] = await traceRequest(
     () =>

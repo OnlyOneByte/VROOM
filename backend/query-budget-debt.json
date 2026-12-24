@@ -4,6 +4,10 @@
       "issue": "#0",
       "postgres": 8
     },
+    "POST /api/v1/auth/deletion/cancel (nothing scheduled)": {
+      "issue": "#0",
+      "postgres": 4
+    },
     "GET /api/v1/reminders/:id/expenses": {
       "issue": "#3443",
       "postgres": 8
