@@ -1,0 +1,483 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { appContext } from '../../../app-context';
+import { CONFIG } from '../../../config';
+import { users, vehicleShares, vehicles } from '../../../db/schema';
+import { assignServerRole } from '../../../permissions/grants';
+import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
+import { failWrites } from '../../../test-helpers/fail-writes';
+import {
+  createTestApp,
+  type DataEnvelope,
+  json,
+  SETUP_TIMEOUT_MS,
+  type TestApp,
+} from '../../../test-helpers/http-client';
+import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
+import { seedCar, shareCar } from '../../../test-helpers/members';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import { processBatch } from '../../providers/sync-worker';
+import { cancelDeletion } from '../deletion';
+import { PURGE_BATCH_SIZE, purgeAccount, purgeDueDeletions } from '../deletion-purge';
+import { DEMO_USER_ID } from '../demo-account';
+import { storedSessionId } from '../session-id';
+import { purgeExpiredSessions } from '../session-purge';
+import { confirmSignIn } from '../sign-in-confirm';
+
+const WEEK_SECONDS = 7 * 24 * 60 * 60;
+const OWN_CAR = 'purge-own-car';
+const BYTES = 'handed-over-photo-bytes';
+
+let ctx: TestApp;
+let requestedSecond: number;
+
+const dueSecond = () => requestedSecond + WEEK_SECONDS;
+const atSecond = (second: number) => new Date(second * 1000);
+
+beforeEach(async () => {
+  ctx = await createTestApp();
+  requestedSecond = Math.floor(Date.now() / 1000);
+}, SETUP_TIMEOUT_MS);
+
+afterEach(() => {
+  ctx.close();
+});
+
+async function markDue(id: string, due = dueSecond()): Promise<void> {
+  await ctx.sql.run(
+    'UPDATE users SET deletion_requested_at = ?, deletion_due_at = ? WHERE id = ?',
+    [due - WEEK_SECONDS, due, id]
+  );
+}
+
+async function stillThere(id: string): Promise<boolean> {
+  return (await ctx.sql.get('SELECT id FROM users WHERE id = ?', [id])) !== null;
+}
+
+async function ownedCounts(id: string): Promise<Record<string, number>> {
+  const row = await ctx.sql.get<Record<string, number | string>>(
+    `SELECT
+      (SELECT COUNT(*) FROM vehicles WHERE user_id = ?) AS vehicles,
+      (SELECT COUNT(*) FROM expenses WHERE user_id = ?) AS expenses,
+      (SELECT COUNT(*) FROM vehicle_shares WHERE owner_id = ?) AS shares,
+      (SELECT COUNT(*) FROM sessions WHERE user_id = ?) AS sessions,
+      (SELECT COUNT(*) FROM role_assignments WHERE user_id = ?) AS grants`,
+    [id, id, id, id, id]
+  );
+  return Object.fromEntries(Object.entries(row ?? {}).map(([k, v]) => [k, Number(v)]));
+}
+
+interface DeletedAudit {
+  action: string;
+  actor: string | null;
+  kind: string;
+}
+
+async function deletedAudits(id: string): Promise<DeletedAudit[]> {
+  return ctx.sql.all<DeletedAudit>(
+    "SELECT action, actor_user_id AS actor, actor_kind AS kind FROM audit_events WHERE target_type = 'user' AND target_id = ? AND action = 'account.deleted'",
+    [id]
+  );
+}
+
+async function seedOwnExpense(vehicleId: string): Promise<void> {
+  await ctx.sql.run(
+    "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES (?, ?, ?, 'fuel', 1767225600, 4200)",
+    [`purge-expense-${vehicleId}`, vehicleId, ctx.user.id]
+  );
+}
+
+describe('the deadline', () => {
+  test('an account is not purged a second before its deadline and is purged at it', async () => {
+    await seedCar(ctx, OWN_CAR);
+    await markDue(ctx.user.id);
+
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond() - 1))).toBe('not_due');
+    expect((await purgeDueDeletions(atSecond(dueSecond() - 1))).purged).toBe(0);
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect((await ownedCounts(ctx.user.id)).vehicles).toBe(1);
+
+    expect((await purgeDueDeletions(atSecond(dueSecond()))).purged).toBe(1);
+    expect(await stillThere(ctx.user.id)).toBe(false);
+    expect(await ctx.sql.all('SELECT id FROM vehicles WHERE id = ?', [OWN_CAR])).toEqual([]);
+  });
+
+  test('an account with nothing scheduled is never purged', async () => {
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond() + WEEK_SECONDS))).toBe('not_due');
+    expect(await stillThere(ctx.user.id)).toBe(true);
+  });
+});
+
+describe('a request cancelled before the purge', () => {
+  async function linkedSignIn(): Promise<string> {
+    await ctx.sql.run(
+      "INSERT INTO user_providers (id, user_id, domain, provider_type, provider_account_id, display_name, credentials) VALUES ('purge-link', ?, 'auth', 'github', 'purge-gh', 'github', '')",
+      [ctx.user.id]
+    );
+    const session = await appContext().lucia.createSession(ctx.user.id, {});
+    return storedSessionId(session.id);
+  }
+
+  test('a cancel keeps the account and writes no deletion audit', async () => {
+    await markDue(ctx.user.id);
+    const session = await appContext().lucia.createSession(ctx.user.id, {});
+    expect(await cancelDeletion({ id: ctx.user.id, sessionId: storedSessionId(session.id) })).toBe(
+      true
+    );
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond() + 60))).toBe('not_due');
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect(await deletedAudits(ctx.user.id)).toEqual([]);
+  });
+
+  test('a sign-in before the deadline keeps the account and its session', async () => {
+    const stored = await linkedSignIn();
+    await markDue(ctx.user.id);
+    expect(await confirmSignIn(ctx.user.id, 'github', 'purge-gh', stored)).toBe(true);
+    expect((await purgeDueDeletions(atSecond(dueSecond() + 60))).purged).toBe(0);
+    expect(await ctx.sql.all('SELECT id FROM sessions WHERE id = ?', [stored])).toEqual([
+      { id: stored },
+    ]);
+    expect(await deletedAudits(ctx.user.id)).toEqual([]);
+  });
+
+  test('a sign-in after the purge confirms no session', async () => {
+    const stored = await linkedSignIn();
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+    expect(await confirmSignIn(ctx.user.id, 'github', 'purge-gh', stored)).toBe(false);
+    expect(await ctx.sql.all('SELECT id FROM sessions WHERE user_id = ?', [ctx.user.id])).toEqual(
+      []
+    );
+  });
+});
+
+describe('shared cars at the deadline', () => {
+  test('a car still shared keeps the request blocked and deletes nothing', async () => {
+    const member = await createInvitee(ctx, 'purge-member');
+    await seedCar(ctx, OWN_CAR);
+    await seedOwnExpense(OWN_CAR);
+    await shareCar(ctx, OWN_CAR, member, 'viewer');
+    await markDue(ctx.user.id);
+    const before = await ownedCounts(ctx.user.id);
+
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('shared');
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect(await ownedCounts(ctx.user.id)).toEqual(before);
+    expect(await deletedAudits(ctx.user.id)).toEqual([]);
+  });
+
+  test('an open invite blocks it too', async () => {
+    await seedCar(ctx, OWN_CAR);
+    await ctx.sql.run(
+      "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, level, status, invited_email, expires_at) VALUES ('purge-invite', ?, ?, 'viewer', 'pending', 'friend@example.com', ?)",
+      [OWN_CAR, ctx.user.id, dueSecond() + 60]
+    );
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('shared');
+    expect(await stillThere(ctx.user.id)).toBe(true);
+  });
+
+  test('a car handed over through an accepted transfer lets the purge go ahead', async () => {
+    const member = await createInvitee(ctx, 'purge-member');
+    await seedCar(ctx, OWN_CAR);
+    await shareCar(ctx, OWN_CAR, member, 'viewer');
+    const offer = await ctx.authed('POST', '/api/v1/transfers', {
+      vehicleId: OWN_CAR,
+      toUserId: member.id,
+    });
+    expect(offer.status, await offer.clone().text()).toBe(201);
+    const offerId = (await json<DataEnvelope<{ id: string }>>(offer)).data.id;
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('shared');
+
+    const accepted = await member.request('POST', `/api/v1/transfers/${offerId}/accept`);
+    expect(accepted.status, await accepted.clone().text()).toBe(200);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+    expect(await ctx.sql.get('SELECT user_id FROM vehicles WHERE id = ?', [OWN_CAR])).toEqual({
+      user_id: member.id,
+    });
+  });
+
+  test('a shared car deleted instead lets the purge go ahead', async () => {
+    const member = await createInvitee(ctx, 'purge-member');
+    await seedCar(ctx, OWN_CAR);
+    await shareCar(ctx, OWN_CAR, member, 'viewer');
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('shared');
+    const removed = await ctx.authed('DELETE', `/api/v1/vehicles/${OWN_CAR}`);
+    expect(removed.status, await removed.clone().text()).toBe(200);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+  });
+});
+
+describe('the last full admin at the deadline', () => {
+  const AUTHORED = 'purge-authored-admin-role';
+
+  async function adminRoleAuthoredByLeaver(holder: string): Promise<void> {
+    await ctx.sql.run(
+      "INSERT INTO roles (id, scope, name, built_in, owner_user_id) VALUES (?, 'server', 'Deputy', FALSE, ?)",
+      [AUTHORED, ctx.user.id]
+    );
+    for (const permission of FULL_ADMIN_PERMISSIONS) {
+      await ctx.sql.run('INSERT INTO role_permissions (role_id, permission) VALUES (?, ?)', [
+        AUTHORED,
+        permission,
+      ]);
+    }
+    await ctx.sql.run(
+      "INSERT INTO role_assignments (id, user_id, role_id, scope_id) VALUES ('purge-deputy', ?, ?, NULL)",
+      [holder, AUTHORED]
+    );
+  }
+
+  beforeEach(async () => {
+    await ctx.sql.run(
+      "DELETE FROM role_assignments WHERE scope_id IS NULL AND role_id = 'builtin_admin'"
+    );
+    await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
+  });
+
+  test('stays blocked while no other full admin would remain', async () => {
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('last_admin');
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect((await ownedCounts(ctx.user.id)).grants).toBeGreaterThan(0);
+  });
+
+  test('another admin who is also leaving does not count', async () => {
+    const other = await createInvitee(ctx, 'purge-other-admin');
+    await assignServerRole(appContext().asyncDb, other.id, 'admin');
+    await markDue(other.id);
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('last_admin');
+    expect(await stillThere(ctx.user.id)).toBe(true);
+  });
+
+  test('an admin through a role the leaver authored counts, and keeps that role', async () => {
+    const deputy = await createInvitee(ctx, 'purge-deputy');
+    await adminRoleAuthoredByLeaver(deputy.id);
+    await markDue(ctx.user.id);
+
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+    expect(
+      await ctx.sql.all('SELECT id, owner_user_id AS owner FROM roles WHERE id = ?', [AUTHORED])
+    ).toEqual([{ id: AUTHORED, owner: null }]);
+    const kept = await ctx.sql.get<{ n: number | string }>(
+      'SELECT COUNT(*) AS n FROM role_permissions WHERE role_id = ?',
+      [AUTHORED]
+    );
+    expect(Number(kept?.n)).toBe(FULL_ADMIN_PERMISSIONS.length);
+    expect(
+      await ctx.sql.all('SELECT user_id FROM role_assignments WHERE id = ?', ['purge-deputy'])
+    ).toEqual([{ user_id: deputy.id }]);
+    const res = await deputy.request('GET', '/api/v1/admin/users');
+    expect(res.status).toBe(200);
+  });
+
+  test('a role the leaver authored that nobody else holds goes with the account', async () => {
+    const other = await createInvitee(ctx, 'purge-other-admin');
+    await assignServerRole(appContext().asyncDb, other.id, 'admin');
+    await ctx.sql.run(
+      "INSERT INTO roles (id, scope, name, built_in, owner_user_id) VALUES ('purge-own-role', 'vehicle', 'Helper', FALSE, ?)",
+      [ctx.user.id]
+    );
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+    expect(await ctx.sql.all("SELECT id FROM roles WHERE id = 'purge-own-role'")).toEqual([]);
+  });
+});
+
+describe('photos a hand-over recipient still reads', () => {
+  const config = CONFIG as { allowFakeStorageProvider: boolean };
+  let previousFake: boolean;
+  let member: Invitee;
+  let mine: string;
+  let theirs: string;
+
+  async function connectStorage(userId: string, providerId: string): Promise<void> {
+    await ctx.sql.run(
+      "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status) VALUES (?, ?, 'storage', 'fake', 'Fake', '', ?, 'active')",
+      [providerId, userId, JSON.stringify({ providerRootPath: 'VROOM' })]
+    );
+    const storage = JSON.stringify({
+      defaults: { vehicle_photos: providerId },
+      providerCategories: {
+        [providerId]: { vehicle_photos: { enabled: true, folderPath: 'Cars' } },
+      },
+    });
+    await ctx.sql.run(
+      'INSERT INTO user_preferences (user_id, storage_config) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET storage_config = excluded.storage_config',
+      [userId, storage]
+    );
+  }
+
+  async function storedPhoto(): Promise<void> {
+    const provider = await getStorageProviderRegistry().getProvider(mine, ctx.user.id);
+    const stored = await provider.upload({
+      buffer: Buffer.from(BYTES),
+      fileName: 'ph-purge.jpg',
+      mimeType: 'image/jpeg',
+      entityType: 'vehicle',
+      entityId: OWN_CAR,
+      pathHint: 'VROOM/Cars',
+    });
+    await ctx.sql.run(
+      "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES ('ph-purge', ?, 'vehicle', ?, 'a.jpg', 'image/jpeg', 23)",
+      [ctx.user.id, OWN_CAR]
+    );
+    await ctx.sql.run(
+      "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES ('ref-ph-purge', 'ph-purge', ?, ?, 'active')",
+      [mine, stored.externalId]
+    );
+  }
+
+  const thumbnail = () =>
+    member.request('GET', `/api/v1/photos/vehicle/${OWN_CAR}/ph-purge/thumbnail`);
+
+  beforeEach(async () => {
+    previousFake = config.allowFakeStorageProvider;
+    config.allowFakeStorageProvider = true;
+    await seedCar(ctx, OWN_CAR);
+    member = await createInvitee(ctx, 'purge-photo-member');
+    await shareCar(ctx, OWN_CAR, member, 'editor');
+    const run = crypto.randomUUID();
+    mine = `pv-leaver-${run}`;
+    theirs = `pv-recipient-${run}`;
+    await connectStorage(ctx.user.id, mine);
+    await connectStorage(member.id, theirs);
+    await storedPhoto();
+    const offer = await ctx.authed('POST', '/api/v1/transfers', {
+      vehicleId: OWN_CAR,
+      toUserId: member.id,
+      copyPhotos: true,
+    });
+    expect(offer.status, await offer.clone().text()).toBe(201);
+    const offerId = (await json<DataEnvelope<{ id: string }>>(offer)).data.id;
+    const accepted = await member.request('POST', `/api/v1/transfers/${offerId}/accept`);
+    expect(accepted.status, await accepted.clone().text()).toBe(200);
+  });
+
+  afterEach(() => {
+    config.allowFakeStorageProvider = previousFake;
+  });
+
+  test('wait until the copy finishes, then the recipient still reads them after the purge', async () => {
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('handing_over');
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect(await ctx.sql.all('SELECT id FROM user_providers WHERE id = ?', [mine])).toEqual([
+      { id: mine },
+    ]);
+    expect(await ctx.sql.all('SELECT ref_id FROM photo_hand_overs')).toEqual([
+      { ref_id: 'ref-ph-purge' },
+    ]);
+    expect(await (await thumbnail()).text()).toBe(BYTES);
+
+    await processBatch();
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+
+    expect(await stillThere(ctx.user.id)).toBe(false);
+    const res = await thumbnail();
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(BYTES);
+    expect(
+      await ctx.sql.all("SELECT provider_id, status FROM photo_refs WHERE photo_id = 'ph-purge'")
+    ).toEqual([{ provider_id: theirs, status: 'active' }]);
+  });
+});
+
+describe('blocked requests ahead in the queue', () => {
+  test('a full batch of blocked requests does not hold back an eligible one behind it', async () => {
+    const db = appContext().asyncDb;
+    const sharee = await createInvitee(ctx, 'purge-sharee');
+    for (let i = 0; i < PURGE_BATCH_SIZE; i++) {
+      const id = `purge-blocked-${String(i).padStart(3, '0')}`;
+      await db.insert(users).values({
+        id,
+        email: `${id}@test.invalid`,
+        displayName: id,
+        deletionRequestedAt: atSecond(requestedSecond - WEEK_SECONDS),
+        deletionDueAt: atSecond(requestedSecond),
+      });
+      await db
+        .insert(vehicles)
+        .values({ id: `${id}-car`, userId: id, make: 'VW', model: 'Up', year: 2020 });
+      await db.insert(vehicleShares).values({
+        id: `${id}-share`,
+        vehicleId: `${id}-car`,
+        ownerId: id,
+        sharedWithId: sharee.id,
+        level: 'viewer',
+        status: 'accepted',
+      });
+    }
+    await markDue(ctx.user.id, requestedSecond + 30);
+
+    const tally = await purgeDueDeletions(atSecond(requestedSecond + 60));
+
+    expect(tally).toEqual({
+      purged: 1,
+      not_due: 0,
+      shared: PURGE_BATCH_SIZE,
+      handing_over: 0,
+      last_admin: 0,
+      failed: 0,
+    });
+    expect(await stillThere(ctx.user.id)).toBe(false);
+    const blocked = await ctx.sql.get<{ n: number | string }>(
+      "SELECT COUNT(*) AS n FROM users WHERE id LIKE 'purge-blocked-%'"
+    );
+    expect(Number(blocked?.n)).toBe(PURGE_BATCH_SIZE);
+  });
+});
+
+describe('the deletion audit', () => {
+  test('one system audit row records the purge', async () => {
+    await markDue(ctx.user.id);
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+    expect(await deletedAudits(ctx.user.id)).toEqual([
+      { action: 'account.deleted', actor: null, kind: 'system' },
+    ]);
+  });
+
+  test('a refused audit row rolls the purge back', async () => {
+    await seedCar(ctx, OWN_CAR);
+    await seedOwnExpense(OWN_CAR);
+    await markDue(ctx.user.id);
+    const before = await ownedCounts(ctx.user.id);
+    const restore = await failWrites(ctx.sql, {
+      name: 'purge_refuse_audit',
+      table: 'audit_events',
+      event: 'INSERT',
+      message: 'audit refused',
+      when: "NEW.action = 'account.deleted'",
+    });
+    try {
+      expect((await purgeDueDeletions(atSecond(dueSecond()))).failed).toBe(1);
+    } finally {
+      await restore();
+    }
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect(await ownedCounts(ctx.user.id)).toEqual(before);
+    expect(await deletedAudits(ctx.user.id)).toEqual([]);
+  });
+});
+
+describe('the daily cleanup job', () => {
+  test('purges an account whose deadline has passed', async () => {
+    await markDue(ctx.user.id, requestedSecond - 60);
+    await purgeExpiredSessions();
+    expect(await stillThere(ctx.user.id)).toBe(false);
+  });
+});
+
+describe('the demo garage', () => {
+  test('is never purged, even with a deadline set', async () => {
+    await appContext()
+      .asyncDb.insert(users)
+      .values({ id: DEMO_USER_ID, email: 'demo-purge@test.invalid', displayName: 'Demo' });
+    await markDue(DEMO_USER_ID);
+    expect(await purgeAccount(DEMO_USER_ID, atSecond(dueSecond()))).toBe('not_due');
+    expect((await purgeDueDeletions(atSecond(dueSecond()))).purged).toBe(0);
+    expect(await stillThere(DEMO_USER_ID)).toBe(true);
+  });
+});

@@ -17,6 +17,9 @@ import {
 } from '../../../permissions/grants';
 import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
 import { scheduleDeletion } from '../deletion';
+import { purgeAccount } from '../deletion-purge';
+import { storedSessionId } from '../session-id';
+import { confirmSignIn } from '../sign-in-confirm';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const TEST_TIMEOUT_MS = 30_000;
@@ -297,6 +300,94 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         await holder.unsafe('commit');
         expect(await leave).toBe(LAST_ADMIN);
         expect(await dueAt(leaving)).toBeNull();
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    async function waitingOnLocks(count: number): Promise<boolean> {
+      const deadline = performance.now() + WAIT_LIMIT_MS;
+      while (performance.now() < deadline) {
+        const rows = (await watcher.unsafe(
+          "select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'"
+        )) as { n: number }[];
+        if ((rows[0]?.n ?? 0) >= count) return true;
+        await sleep(20);
+      }
+      return false;
+    }
+
+    async function dueNow(userId: string): Promise<void> {
+      const now = Math.floor(Date.now() / 1000);
+      await watcher.unsafe(
+        'update users set deletion_requested_at = $1, deletion_due_at = $2 where id = $3',
+        [now - 604_860, now - 60, userId]
+      );
+    }
+
+    async function deletedAudits(userId: string): Promise<unknown[]> {
+      return (await watcher.unsafe(
+        "select id from audit_events where action = 'account.deleted' and target_id = $1",
+        [userId]
+      )) as unknown[];
+    }
+
+    test(
+      'a sign-in that cancels before the purge keeps a usable session and no deletion audit',
+      async () => {
+        const userId = await account('member');
+        await dueNow(userId);
+        const token = `${userId}-signed-in-again`;
+        await holder.unsafe('begin');
+        await holder.unsafe('select id from users where id = $1 for no key update', [userId]);
+        await holder.unsafe(
+          'update users set deletion_requested_at = null, deletion_due_at = null where id = $1',
+          [userId]
+        );
+        await holder.unsafe('insert into sessions (id, user_id, expires_at) values ($1, $2, $3)', [
+          storedSessionId(token),
+          userId,
+          Math.floor(Date.now() / 1000) + 3600,
+        ]);
+        const purge = purgeAccount(userId);
+        expect(await waitingOnLocks(1)).toBe(true);
+        await holder.unsafe('commit');
+        expect(await purge).toBe('not_due');
+        const { user } = await appContext().lucia.validateSession(token);
+        expect(user?.id).toBe(userId);
+        expect(await deletedAudits(userId)).toEqual([]);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a sign-in behind a purge that waits on a storage disconnect confirms no session',
+      async () => {
+        const userId = await account('member');
+        const storage = `${userId}-storage`;
+        await watcher.unsafe(
+          "insert into user_providers (id, user_id, domain, provider_type, provider_account_id, display_name, credentials) values ($1, $2, 'auth', 'github', $3, 'github', '')",
+          [`${userId}-link`, userId, `${userId}-gh`]
+        );
+        await watcher.unsafe(
+          "insert into user_providers (id, user_id, domain, provider_type, display_name, credentials) values ($1, $2, 'storage', 'fake', 'Fake', '')",
+          [storage, userId]
+        );
+        const sessionId = await signedIn(userId);
+        await dueNow(userId);
+        await holder.unsafe('begin');
+        await holder.unsafe('select id from user_providers where id = $1 for update', [storage]);
+        const purge = purgeAccount(userId);
+        expect(await waitingOnLocks(1)).toBe(true);
+        const signIn = confirmSignIn(userId, 'github', `${userId}-gh`, sessionId);
+        expect(await waitingOnLocks(2)).toBe(true);
+        await holder.unsafe('commit');
+        expect(await purge).toBe('purged');
+        expect(await signIn).toBe(false);
+        const left = (await watcher.unsafe('select id from sessions where user_id = $1', [
+          userId,
+        ])) as unknown[];
+        expect(left).toEqual([]);
+        expect((await deletedAudits(userId)).length).toBe(1);
       },
       TEST_TIMEOUT_MS
     );
