@@ -231,6 +231,7 @@ const createExpenseSchemaBase = baseExpenseSchema.omit({
   userId: true,
   // createdBy is server-set; accepting it from the client would allow forged authorship.
   createdBy: true,
+  createdByDeletedAt: true,
   groupId: true,
   groupTotal: true,
   splitMethod: true,

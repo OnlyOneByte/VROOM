@@ -235,6 +235,11 @@ deliberately bare `createInsertSchema(table)`, so both restore paths share one c
    checks in `insertBackupData`. If the table hangs off a car, also drop its rows in `withoutCars`
    (`restore-handed-over.ts`).
 
+A column the format does not carry yet is listed in `COLUMNS_OUTSIDE_THE_FORMAT` in
+`backup-format.ts`: `backupColumns` leaves it out of the CSV header and the Sheets header guard,
+and `coerceRow` drops it from restored rows, so a backup neither writes nor restores it. Taking it
+off that list is a format change (see Changing the format).
+
 New *columns* need no manual mapping — CSV headers, coercion, and Zod validation all derive from
 Drizzle metadata. New *tables* do. The invariant is that every table round-trips, and committed guards
 enforce it: `backup-table-coverage`, `restore-table-coverage`, `backup-ref-validation-coverage`, and

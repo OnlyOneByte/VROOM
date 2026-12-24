@@ -41,6 +41,8 @@ export const users = sqliteTable(
     disabledAt: integer('disabled_at', { mode: 'timestamp' }),
     pendingApprovalAt: integer('pending_approval_at', { mode: 'timestamp' }),
     timeZone: text('time_zone'),
+    deletionRequestedAt: integer('deletion_requested_at', { mode: 'timestamp' }),
+    deletionDueAt: integer('deletion_due_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -387,6 +389,7 @@ export const expenses = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdByDeletedAt: integer('created_by_deleted_at', { mode: 'timestamp' }),
     paidByDriverId: text('paid_by_driver_id').references(() => vehicleDrivers.id, {
       onDelete: 'set null',
     }),

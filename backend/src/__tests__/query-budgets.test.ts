@@ -3,6 +3,7 @@ import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-ser
 import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
 import { appContext } from '../app-context';
 import * as schema from '../db/schema';
+import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import {
   createTestApp,
@@ -12,6 +13,7 @@ import {
   requestAs,
   type TestApp,
 } from '../test-helpers/http-client';
+import { createInvitee, type Invitee } from '../test-helpers/invitee';
 import {
   AUDIT_CARS,
   type AuditData,
@@ -58,8 +60,9 @@ const FORM_SAVE: Record<string, (call: SweepCall, plainCarId: string) => SweepCa
 const IMPORT_ROWS = 20;
 
 interface PreparedCall {
-  path: string;
+  path?: string;
   call: SweepCall;
+  cookie?: string;
 }
 
 async function createdId(ctx: TestApp, path: string, body: object): Promise<string> {
@@ -192,7 +195,42 @@ async function inflatedPremiumTerm(ctx: TestApp, carIds: string[]): Promise<Prep
   return { path, call: {} };
 }
 
+const DELETION_CONFIRM: SweepCall = { body: { confirm: 'DELETE' } };
+
+async function budgetAdmins(ctx: TestApp): Promise<[Invitee, Invitee]> {
+  const delegate = await createInvitee(ctx, 'budget-a-delegate');
+  await ctx.sql.run(
+    "INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES ('budget-delegate', ?, 'server', NULL, ?, 'allow')",
+    [delegate.id, ROLE_MANAGE_PERMISSION]
+  );
+  const pair: Invitee[] = [];
+  for (const role of ['first', 'second']) {
+    const admin = await createInvitee(ctx, `budget-leaver-${role}`);
+    await assignServerRole(appContext().asyncDb, admin.id, 'admin');
+    expect((await admin.request('GET', '/api/v1/settings')).status).toBe(200);
+    pair.push(admin);
+  }
+  return pair as [Invitee, Invitee];
+}
+
+async function adminLeaving(ctx: TestApp): Promise<PreparedCall> {
+  const [leaver] = await budgetAdmins(ctx);
+  return { call: DELETION_CONFIRM, cookie: leaver.cookie };
+}
+
+async function pendingDeletion(ctx: TestApp): Promise<PreparedCall> {
+  const leaver = await createInvitee(ctx, 'budget-pending-deletion');
+  expect((await leaver.request('GET', '/api/v1/settings')).status).toBe(200);
+  await ctx.sql.run(
+    'UPDATE users SET deletion_requested_at = 1767225600, deletion_due_at = 1767830400 WHERE id = ?',
+    [leaver.id]
+  );
+  return { call: {}, cookie: leaver.cookie };
+}
+
 const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
+  'POST /api/v1/auth/deletion': (ctx) => adminLeaving(ctx),
+  'POST /api/v1/auth/deletion/cancel': (ctx) => pendingDeletion(ctx),
   'GET /api/v1/insurance/:id/terms/:termId/premium-check': (ctx, data) =>
     inflatedPremiumTerm(ctx, data.vehicleIds.slice(0, 2)),
   'PUT /api/v1/odometer/:id': (ctx, data) =>
@@ -212,6 +250,7 @@ function importFile(carId: string, rows: number): string {
 }
 
 const MEMBER_SAVE = 'POST /api/v1/expenses (car-share member)';
+const CANCEL_NOTHING_SCHEDULED = 'POST /api/v1/auth/deletion/cancel (nothing scheduled)';
 const CURRENCY_CHANGE = 'PUT /api/v1/settings (currency change)';
 const CURRENCY_WITH_STORAGE = 'PUT /api/v1/settings (currency change with storage settings)';
 const STORAGE_PATCH = { defaults: { vehicle_photos: null }, providerCategories: {} };
@@ -292,7 +331,7 @@ beforeAll(async () => {
     const swapped = FORM_SAVE[key]?.(swept ?? {}, data.vehicleIds[1] as string) ?? swept ?? {};
     const worst = await WORST_PATH[key]?.(ctx, data);
     const call = worst?.call ?? swapped;
-    const { cookie } = await requestAs(ctx, ctx.user.id);
+    const cookie = worst?.cookie ?? (await requestAs(ctx, ctx.user.id)).cookie;
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
     traces[key] = await traceRequest(
       () => sendSweepCall(ctx.app, cookie, method, worst?.path ?? path, call),
@@ -306,6 +345,12 @@ beforeAll(async () => {
     );
   }
   const { cookie } = await requestAs(ctx, ctx.user.id);
+  await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
+  traces[CANCEL_NOTHING_SCHEDULED] = await traceRequest(
+    () => sendSweepCall(ctx.app, cookie, 'POST', '/api/v1/auth/deletion/cancel', {}),
+    false
+  );
+  expect(traces[CANCEL_NOTHING_SCHEDULED]?.status).toBe(200);
   await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
   traces[CURRENCY_CHANGE] = await traceRequest(
     () =>

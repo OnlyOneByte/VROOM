@@ -136,3 +136,19 @@ export async function validateAndRefreshSession(
     refreshed: true,
   };
 }
+
+export function serializeSessionUser(u: {
+  id: string;
+  email: string;
+  displayName: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}) {
+  return {
+    id: u.id,
+    email: u.email,
+    displayName: u.displayName,
+    createdAt: u.createdAt?.toISOString() ?? null,
+    updatedAt: u.updatedAt?.toISOString() ?? null,
+  };
+}

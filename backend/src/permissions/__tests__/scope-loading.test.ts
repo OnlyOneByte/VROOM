@@ -88,6 +88,7 @@ describe('a resolver that loads before it checks', () => {
 type Preconditions = Record<string, string>;
 
 const WRITE_PRECONDITIONS: Preconditions = {
+  'POST /api/v1/auth/deletion': 'Type DELETE to confirm',
   'POST /api/v1/vehicles/:vehicleId/photos': 'No storage provider configured',
   'POST /api/v1/photos/:entityType/:entityId': 'No storage provider configured',
   'POST /api/v1/providers': 'Missing nonce',

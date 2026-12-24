@@ -52,6 +52,7 @@ src/api/analytics/__tests__/vehicle-tco-zero-state.test.ts
 src/api/assistant/__tests__/assistant-chat-route.test.ts
 src/api/assistant/__tests__/assistant-tool-roundtrip.test.ts
 src/api/audit/__tests__/audit-log.test.ts
+src/api/auth/__tests__/account-deletion-http.test.ts
 src/api/auth/__tests__/account-events.test.ts
 src/api/auth/__tests__/auth-provider-repository.property.test.ts
 src/api/auth/__tests__/capabilities-http.test.ts
@@ -421,6 +422,7 @@ src/api/sync/__tests__/restore-vehicle-grants.test.ts
 src/api/sync/__tests__/restore-zip-bomb.test.ts
 src/api/sync/__tests__/s3-zip-backup.test.ts
 src/api/sync/__tests__/sheets-auto-pause.test.ts
+src/api/sync/__tests__/storage-only-columns.test.ts
 src/api/sync/__tests__/sync-route-errors.test.ts
 src/api/sync/__tests__/sync-route-success.test.ts
 src/api/sync/__tests__/sync-status-one-read.test.ts

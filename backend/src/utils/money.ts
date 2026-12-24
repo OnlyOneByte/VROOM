@@ -151,8 +151,17 @@ function mapMoney<T extends Record<string, unknown>>(
   return row == null ? row : minorFieldsToMajor(row, fields, scale);
 }
 
-export const expenseToApi = <T extends Record<string, unknown>>(row: T, scale: number) =>
-  mapMoney(row, EXPENSE_MONEY_FIELDS as readonly (keyof T)[], scale);
+export function expenseToApi<T extends Record<string, unknown>>(
+  row: T,
+  scale: number
+): Omit<T, 'createdByDeletedAt'> {
+  const { createdByDeletedAt: _createdByDeletedAt, ...shown } = mapMoney(
+    row,
+    EXPENSE_MONEY_FIELDS as readonly (keyof T)[],
+    scale
+  );
+  return shown;
+}
 export const financingToApi = <T extends Record<string, unknown>>(row: T, scale: number) =>
   mapMoney(row, FINANCING_MONEY_FIELDS as readonly (keyof T)[], scale);
 export const insuranceTermToApi = <T extends Record<string, unknown>>(row: T, scale: number) =>
