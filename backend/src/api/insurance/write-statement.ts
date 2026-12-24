@@ -1,4 +1,4 @@
-import { type Column, getTableColumns, type SQL, sql, type Table } from 'drizzle-orm';
+import { type Column, getTableColumns, is, SQL, sql, type Table } from 'drizzle-orm';
 import { insertSelectFields, typed } from '../../db/dialect';
 import { type LockTarget, ownerCurrency, ownsCars } from '../../db/row-locks';
 import {
@@ -31,6 +31,11 @@ import {
 } from './read';
 
 export type Values = Record<string, unknown>;
+
+export function secondsAfterLockWait(sampled: Date): SQL {
+  const waited = sql`extract(epoch from (clock_timestamp() - transaction_timestamp())) * 1000`;
+  return sql`cast(floor((cast(${sampled.getTime()} as numeric) + ${waited}) / 1000) as bigint)`;
+}
 
 export interface KeyedSet {
   key: Values;
@@ -109,6 +114,7 @@ function columnOf(table: Table, key: string): Column {
 
 function paramOf(table: Table, key: string, value: unknown): SQL {
   const column = columnOf(table, key);
+  if (is(value, SQL)) return value;
   return typed(sql`${sql.param(value, column)}`, column);
 }
 
@@ -434,6 +440,13 @@ export function policyLock(policyId: string): LockTarget {
   return {
     strength: 'update',
     rows: sql`select 1 from ${insurancePolicies} where ${insurancePolicies.id} = ${policyId}`,
+  };
+}
+
+export function policyTermsLock(policyId: string): LockTarget {
+  return {
+    strength: 'update',
+    rows: sql`select 1 from ${insuranceTerms} where ${insuranceTerms.policyId} = ${policyId}`,
   };
 }
 

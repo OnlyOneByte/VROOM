@@ -388,6 +388,12 @@ const CLAIMS: Scenario[] = [
     status: 404,
   },
   {
+    name: 'a claim type change from collision to theft',
+    setup: withClaims,
+    send: (h) => h.request('PUT', claimPath(h, 0), { claimType: 'theft', description: 'Stolen' }),
+    status: 200,
+  },
+  {
     name: 'a claim delete with its photo',
     setup: withClaims,
     send: (h) => h.request('DELETE', claimPath(h, 0)),
@@ -421,12 +427,16 @@ for (const [group, scenarios] of GROUPS) {
           const setup = scenario.setup ?? none;
           const fast = await outcomeOf(setup, scenario.send, true);
           const slow = await outcomeOf(setup, scenario.send, false);
+          const dev = await outcomeOf(setup, scenario.send, 'dev');
           expect(fast.status, JSON.stringify(fast.body)).toBe(scenario.status);
           if (fast.devPolicy !== undefined) {
             expect((fast.body as { data: unknown }).data).toEqual(fast.devPolicy);
           }
           expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
             normalized({ ...slow, roundTrips: 0 }, slow.userId)
+          );
+          expect(normalized({ ...fast, roundTrips: 0 }, fast.userId)).toBe(
+            normalized({ ...dev, roundTrips: 0 }, dev.userId)
           );
           if (ON_POSTGRES && scenario.status < 400) {
             expect(fast.roundTrips).toBeLessThanOrEqual(3);

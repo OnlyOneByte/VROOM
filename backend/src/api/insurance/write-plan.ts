@@ -1,18 +1,15 @@
 import { createId } from '@paralleldrive/cuid2';
+import type { SQL } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { InsurancePolicy, InsuranceTerm, NewExpense } from '../../db/schema';
 import { insurancePolicies, insuranceTerms } from '../../db/schema';
+import type { SplitConfig } from '../../db/types';
 import { termBillingMonths } from '../../utils/calculations';
-import {
-  assertTermPremiumWithinCap,
-  effectiveTermCost,
-  type TermExpenseParams,
-  termExpenseInputsChanged,
-  termPremium,
-} from './hooks';
+import { type TermExpenseParams, termExpenseInputsChanged, termPremium } from './hooks';
 import type { CreatePolicyData, CreateTermInput, UpdateTermInput } from './policy-types';
 import type { FullPolicy } from './read';
-import { keptTermSplit, requestedTermSplit, splitFromRows, type TermSplit } from './term-split';
+import { type TermEditPricing, termEditPricing } from './term-pricing';
+import type { TermSplit } from './term-split';
 import {
   applySync,
   type Draft,
@@ -26,7 +23,12 @@ import {
   stored,
   type TermState,
 } from './write-model';
-import { noChanges, type PolicyChanges, type Values } from './write-statement';
+import {
+  noChanges,
+  type PolicyChanges,
+  secondsAfterLockWait,
+  type Values,
+} from './write-statement';
 
 export interface Plan {
   changes: PolicyChanges;
@@ -185,7 +187,7 @@ export function planCreate(input: CreateInput): Plan | null {
   };
 }
 
-function bumpedPolicy(draft: Draft, snapshot: FullPolicy, now: Date): Values {
+function bumpedPolicy(draft: Draft, snapshot: FullPolicy, now: Date | SQL): Values {
   const set: Values = { updatedAt: now };
   draft.changes.policyUpdate = { key: { id: snapshot.id }, set };
   return set;
@@ -236,7 +238,7 @@ export function planAddTerm(snapshot: FullPolicy, input: AddTermInput): Plan | n
 export interface TermEditInput {
   termId: string;
   updates: UpdateTermInput;
-  split?: Parameters<typeof requestedTermSplit>[0];
+  split?: SplitConfig;
   userId: string;
   scale: number;
   timeZone?: string;
@@ -267,55 +269,21 @@ function termSetFields(updates: UpdateTermInput, now: Date): Values {
   return set;
 }
 
-interface Before {
+interface Before extends TermEditPricing {
   previous: TermExpenseParams;
-  splitConfig?: TermSplit;
-  premium?: number;
-  storedCount: number;
-}
-
-interface Pricing {
-  totalCost: number;
-  monthlyCost?: number | null;
-  startDate: Date;
-  endDate: Date;
-  timeZone?: string;
-}
-
-function samePricing(previous: TermExpenseParams, next: Pricing): boolean {
-  return (
-    previous.totalCost === next.totalCost &&
-    (previous.monthlyCost ?? null) === (next.monthlyCost ?? null) &&
-    previous.startDate.getTime() === next.startDate.getTime() &&
-    (previous.endDate as Date).getTime() === next.endDate.getTime()
-  );
 }
 
 function termBefore(snapshot: FullPolicy, current: TermState, input: TermEditInput): Before {
-  const { updates, userId, timeZone, scale } = input;
+  const { updates, userId, timeZone, scale, split } = input;
   const rows = snapshot.terms.find((t) => t.id === current.term.id)?.premiumRows ?? [];
-  const previous = {
-    ...expenseParams(snapshot, current.term, current.cars, userId, timeZone),
-    splitConfig: splitFromRows(rows),
-  };
-  const next: Pricing = {
-    totalCost: (updates.totalCost === undefined ? previous.totalCost : updates.totalCost) ?? 0,
-    monthlyCost: updates.monthlyCost === undefined ? previous.monthlyCost : updates.monthlyCost,
-    startDate: updates.startDate ?? previous.startDate,
-    endDate: updates.endDate ?? (previous.endDate as Date),
+  const params = expenseParams(snapshot, current.term, current.cars, userId, timeZone);
+  const pricing = termEditPricing({ ...params, endDate: current.term.endDate }, rows, {
+    updates,
+    split,
+    scale,
     timeZone,
-  };
-  const premium =
-    samePricing(previous, next) && rows.length > 0
-      ? rows.reduce((sum, row) => sum + row.expenseAmount, 0)
-      : undefined;
-  if (premium === undefined) assertTermPremiumWithinCap(next, scale);
-  const vehicleIds = updates.vehicleCoverage?.vehicleIds ?? previous.vehicleIds;
-  const total = premium ?? effectiveTermCost(next);
-  const splitConfig = input.split
-    ? requestedTermSplit(input.split, vehicleIds, total)
-    : keptTermSplit(previous.splitConfig, vehicleIds, total);
-  return { previous, splitConfig, premium, storedCount: rows.length };
+  });
+  return { ...pricing, previous: { ...params, splitConfig: pricing.storedSplit } };
 }
 
 function updatedTermFits(
@@ -382,7 +350,7 @@ export function planUpdateTerm(snapshot: FullPolicy, input: TermEditInput): Plan
     ...placed,
     term: stored(insuranceTerms, { ...current.term, ...set }) as InsuranceTerm,
   };
-  const policySet = bumpedPolicy(draft, snapshot, input.now);
+  const policySet = bumpedPolicy(draft, snapshot, secondsAfterLockWait(input.now));
   const params = {
     ...expenseParams(snapshot, updated.term, updated.cars, input.userId, input.timeZone),
     splitConfig: before.splitConfig,
@@ -414,7 +382,7 @@ export function planDeleteTerm(snapshot: FullPolicy, termId: string, now: Date):
   const draft = emptyDraft(noChanges());
   draft.changes.termDeletes.push(termId);
   draft.changes.expenseTerms.push(termId);
-  const policySet = bumpedPolicy(draft, snapshot, now);
+  const policySet = bumpedPolicy(draft, snapshot, secondsAfterLockWait(now));
   applySync(
     draft,
     {

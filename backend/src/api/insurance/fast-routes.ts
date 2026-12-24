@@ -23,11 +23,10 @@ import {
   snapshotGuard,
   updateClaimInOneStatement,
 } from './fast-writes';
-import { assertTermPremiumWithinCap, effectiveTermCost } from './hooks';
 import { insuranceOneStatement } from './one-statement';
 import { ownerPolicyToApi } from './payload';
 import type { FullPolicy } from './read';
-import { requestedTermSplit } from './term-split';
+import { newTermSplit } from './term-pricing';
 import {
   addTermSchema,
   createPolicySchema,
@@ -80,11 +79,7 @@ export async function createPolicyFast(
   const { timeZone, ...body } = request;
   const parts = body.terms.map((t) => withoutSplit(insuranceTermFromApi(t, scale), scale));
   const data = { ...body, terms: parts.map((part) => part.term) };
-  const splits = parts.map(({ term, split }) => {
-    const priced = { ...term, totalCost: term.totalCost ?? 0, timeZone };
-    assertTermPremiumWithinCap(priced, scale);
-    return requestedTermSplit(split, term.vehicleCoverage.vehicleIds, effectiveTermCost(priced));
-  });
+  const splits = parts.map(({ term, split }) => newTermSplit(term, split, scale, timeZone));
   const plan = planned(() =>
     planCreate({ data, userId: user.id, timeZone, splits, now: new Date() })
   );
@@ -103,13 +98,7 @@ export async function addTermFast(
   const userId = c.get('user').id;
   const { timeZone, ...body } = request;
   const { term, split } = withoutSplit(insuranceTermFromApi(body, scale), scale);
-  const priced = { ...term, totalCost: term.totalCost ?? 0, timeZone };
-  assertTermPremiumWithinCap(priced, scale);
-  const splitConfig = requestedTermSplit(
-    split,
-    term.vehicleCoverage.vehicleIds,
-    effectiveTermCost(priced)
-  );
+  const splitConfig = newTermSplit(term, split, scale, timeZone);
   const plan = planned(() =>
     planAddTerm(loaded.policy, { term, userId, timeZone, splitConfig, now: new Date() })
   );

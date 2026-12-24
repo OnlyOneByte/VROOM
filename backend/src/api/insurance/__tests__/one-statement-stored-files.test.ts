@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { SETUP_TIMEOUT_MS } from '../../../test-helpers/http-client';
+import { ON_POSTGRES, SETUP_TIMEOUT_MS } from '../../../test-helpers/http-client';
+import { traceRequest } from '../../../test-helpers/query-trace';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 import { attachPhoto, CARS, createPolicy, type Harness, newHarness } from './parity-harness';
 
@@ -39,6 +40,16 @@ function recordStorageDeletes(): string[] {
   return deleted;
 }
 
+async function traced(send: () => Promise<Response>): Promise<Response> {
+  let response: Response | undefined;
+  const trace = await traceRequest(async () => {
+    response = await send();
+    return response.clone() as Response;
+  }, false);
+  if (ON_POSTGRES) expect(trace.roundTrips).toBeLessThanOrEqual(3);
+  return response as Response;
+}
+
 async function withReceipts(): Promise<Harness> {
   const harness = await newHarness();
   await createPolicy(harness, {
@@ -66,7 +77,10 @@ describe('stored files removed by an insurance write, through the real provider 
       const files = await storedFiles(h);
       expect(files).toHaveLength(2);
       const deleted = recordStorageDeletes();
-      const res = await h.request('DELETE', `/api/v1/insurance/${h.policyId}`);
+      const harness = h;
+      const res = await traced(() =>
+        harness.request('DELETE', `/api/v1/insurance/${harness.policyId}`)
+      );
       expect(res.status).toBe(200);
       expect(deleted.sort()).toEqual(files);
       expect(await h.ctx.sql.all('SELECT id FROM photos')).toEqual([]);
@@ -81,9 +95,14 @@ describe('stored files removed by an insurance write, through the real provider 
       const receipts = await storedFiles(h, 'expense');
       expect(receipts).toHaveLength(1);
       const deleted = recordStorageDeletes();
-      const res = await h.request('PUT', `/api/v1/insurance/${h.policyId}/terms/${h.termIds[0]}`, {
-        totalCost: 1500,
-      });
+      const harness = h;
+      const res = await traced(() =>
+        harness.request(
+          'PUT',
+          `/api/v1/insurance/${harness.policyId}/terms/${harness.termIds[0]}`,
+          { totalCost: 1500 }
+        )
+      );
       expect(res.status).toBe(200);
       expect(deleted).toEqual(receipts);
     },

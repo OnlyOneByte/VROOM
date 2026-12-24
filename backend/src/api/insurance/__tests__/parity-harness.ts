@@ -14,6 +14,7 @@ import * as photoService from '../../photos/photo-service';
 import * as fastWrites from '../fast-writes';
 import { insuranceOneStatement } from '../one-statement';
 import { ownerPolicyToApi } from '../payload';
+import { devApp } from './reference/dev-app';
 import { readPolicies as devReadPolicies } from './reference/dev-read';
 
 export const NOW = new Date('2025-06-15T12:00:00.000Z');
@@ -22,9 +23,12 @@ export const ARCHIVED_CAR = 'car-archived';
 export const STRANGER_CAR = 'car-stranger';
 export const ZONE = 'America/New_York';
 
+export type Mode = 'fast' | 'transaction' | 'dev';
+
 export interface Harness {
   ctx: TestApp;
   request: (method: string, path: string, body?: unknown) => Promise<Response>;
+  setupRequest: (method: string, path: string, body: unknown) => Promise<Response>;
   policyId: string;
   termIds: string[];
   claimIds: string[];
@@ -62,7 +66,7 @@ async function tables(ctx: TestApp): Promise<Record<string, unknown[]>> {
   return out;
 }
 
-export async function newHarness(): Promise<Harness> {
+export async function newHarness(mode: Mode = 'fast'): Promise<Harness> {
   setSystemTime(NOW);
   const ctx = await createTestApp();
   for (const car of CARS) await seedCar(ctx, car);
@@ -74,10 +78,12 @@ export async function newHarness(): Promise<Harness> {
   const other = await createTestAppUser(ctx);
   await seedCar(ctx, STRANGER_CAR, other);
   const { cookie } = await requestAs(ctx, ctx.user.id);
+  const app = mode === 'dev' ? devApp : ctx.app;
   return {
     ctx,
     request: (method, path, body) =>
-      sendSweepCall(ctx.app, cookie, method, path, body === undefined ? {} : { body }),
+      sendSweepCall(app, cookie, method, path, body === undefined ? {} : { body }),
+    setupRequest: (method, path, body) => sendSweepCall(app, cookie, method, path, { body }),
     policyId: '',
     termIds: [],
     claimIds: [],
@@ -106,7 +112,7 @@ interface PolicyBody {
 }
 
 export async function createPolicy(h: Harness, body: unknown): Promise<void> {
-  const res = await h.ctx.authed('POST', '/api/v1/insurance', body);
+  const res = await h.setupRequest('POST', '/api/v1/insurance', body);
   const parsed = await json<DataEnvelope<PolicyBody>>(res);
   expect(res.status, JSON.stringify(parsed)).toBe(201);
   h.policyId = parsed.data.id;
@@ -116,7 +122,7 @@ export async function createPolicy(h: Harness, body: unknown): Promise<void> {
 }
 
 export async function fileClaim(h: Harness, body: Record<string, unknown>): Promise<void> {
-  const res = await h.ctx.authed('POST', `/api/v1/insurance/${h.policyId}/claims`, body);
+  const res = await h.setupRequest('POST', `/api/v1/insurance/${h.policyId}/claims`, body);
   const parsed = await json<DataEnvelope<{ id: string }>>(res);
   expect(res.status, JSON.stringify(parsed)).toBe(201);
   h.claimIds.push(parsed.data.id);
@@ -157,13 +163,16 @@ export function normalized(outcome: Outcome, userId: string): string {
 export async function outcomeOf(
   setup: Step,
   send: Send,
-  fast: boolean,
+  modeOrFast: boolean | Mode,
   race?: Step,
   cleanup?: Step,
   raceAtScale = false
 ): Promise<Outcome & { userId: string }> {
   photoSerial = 0;
-  const h = await newHarness();
+  const mode: Mode =
+    typeof modeOrFast === 'string' ? modeOrFast : modeOrFast ? 'fast' : 'transaction';
+  const fast = mode === 'fast';
+  const h = await newHarness(mode);
   try {
     const slowSetup = spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
     try {
