@@ -1,9 +1,38 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 import type { ExpenseImportResult } from '#lib/services/expense-api.ts';
-import type { DetectedImportFormat } from '#lib/types/import-mapping.ts';
+import type {
+	DetectedImportFormat,
+	ImportColumnMapping,
+	ImportFormatChoices
+} from '#lib/types/import-mapping.ts';
 import ImportExpensesDialog from '../../ImportExpensesDialog.svelte';
+
+interface DialogCase {
+	name: string;
+	label: string;
+	csv: string;
+	devDefaults: ImportFormatChoices;
+	devRequest: ImportColumnMapping & { source: string };
+	defaults: ImportFormatChoices;
+	picks: [string, string][];
+	notices: string[];
+	request: ImportColumnMapping & { source: string };
+}
+
+const DIALOG_CASES = JSON.parse(
+	readFileSync(
+		resolve(
+			dirname(fileURLToPath(import.meta.url)),
+			'../../../../../../../backend/src/api/expenses/__tests__/fixtures/preset-dialog-requests.json'
+		),
+		'utf8'
+	)
+) as DialogCase[];
 
 const mocks = vi.hoisted(() => ({
 	detectImportSource: vi.fn(),
@@ -72,6 +101,15 @@ async function chooseFile(content: string, name: string): Promise<void> {
 		configurable: true
 	});
 	await fireEvent.change(input);
+}
+
+async function pick(label: string, option: string): Promise<void> {
+	const trigger = screen.getByLabelText(label);
+	await fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+	await fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' });
+	const item = await screen.findByRole('option', { name: option });
+	await fireEvent.pointerUp(item, { button: 0, pointerType: 'mouse' });
+	await fireEvent.click(item);
 }
 
 function importButton(): HTMLButtonElement {
@@ -302,6 +340,236 @@ describe('ImportExpensesDialog', () => {
 			)
 		);
 	});
+
+	for (const dialogCase of DIALOG_CASES) {
+		test(`${dialogCase.name}: dev's detected choices, accepted, send dev's request`, async () => {
+			mocks.detectImportSource.mockResolvedValue({
+				id: dialogCase.devRequest.source,
+				label: dialogCase.label,
+				defaults: dialogCase.devDefaults
+			});
+			renderDialog();
+
+			await chooseFile(dialogCase.csv, 'export.csv');
+			await waitFor(() => expect(importButton()).toBeEnabled());
+			expect(screen.queryByTestId('preset-choices-needed')).toBeNull();
+			expect(mocks.importExpensesCsv).toHaveBeenCalledTimes(1);
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+				dialogCase.csv,
+				true,
+				dialogCase.devRequest
+			);
+		});
+	}
+
+	for (const dialogCase of DIALOG_CASES) {
+		const dateOpen = dialogCase.defaults.unresolved?.includes('dateFormat') ?? false;
+		test(`${dialogCase.name}: the dialog sends the request the backend replay test imports`, async () => {
+			mocks.detectImportSource.mockResolvedValue({
+				id: dialogCase.request.source,
+				label: dialogCase.label,
+				defaults: dialogCase.defaults
+			});
+			mocks.importExpensesCsv.mockResolvedValue(previewResult({ notices: dialogCase.notices }));
+			const { onImported } = renderDialog();
+
+			await chooseFile(dialogCase.csv, 'export.csv');
+			await waitFor(() => expect(screen.getByLabelText('Date format')).toBeInTheDocument());
+			if (dateOpen) {
+				expect(screen.getByLabelText('Date format')).toHaveTextContent('Choose…');
+				expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent('date format');
+			} else {
+				expect(screen.getByLabelText('Date format')).not.toHaveTextContent('Choose…');
+			}
+			for (const [label, option] of dialogCase.picks) {
+				expect(importButton()).toBeDisabled();
+				expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+				await pick(label, option);
+			}
+			await waitFor(() => expect(importButton()).toBeEnabled());
+			if (dialogCase.notices.length > 0) {
+				for (const notice of dialogCase.notices) {
+					expect(screen.getByTestId('import-notices')).toHaveTextContent(notice);
+				}
+			} else {
+				expect(screen.queryByTestId('import-notices')).toBeNull();
+			}
+
+			mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 2 }));
+			await fireEvent.click(importButton());
+			await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+
+			for (const [, dryRun, request] of mocks.importExpensesCsv.mock.calls) {
+				expect(request, `dry run ${dryRun}`).toEqual(dialogCase.request);
+			}
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+				dialogCase.csv,
+				false,
+				dialogCase.request
+			);
+		});
+	}
+
+	test('a detected format accepted unchanged sends the request it always sent', async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: { dateFormat: 'dmy', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+		});
+		renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+
+		await waitFor(() =>
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(FUEL_CSV, true, {
+				source: 'fuelly',
+				columns: {},
+				targetVehicle: 'v1',
+				dateFormat: 'dmy',
+				distanceUnit: 'miles',
+				volumeUnit: 'gallons_us',
+				categoryMap: {}
+			})
+		);
+	});
+
+	test('a new file forgets the date format picked for the last one', async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: {
+				dateFormat: 'dmy',
+				distanceUnit: 'miles',
+				volumeUnit: 'gallons_us',
+				unresolved: ['dateFormat']
+			}
+		});
+		renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+		await waitFor(() => expect(screen.getByLabelText('Date format')).toHaveTextContent('Choose…'));
+		await pick('Date format', 'US (MM/DD/YYYY)');
+		await waitFor(() =>
+			expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(
+				FUEL_CSV,
+				true,
+				expect.objectContaining({ dateFormat: 'mdy' })
+			)
+		);
+		const calls = mocks.importExpensesCsv.mock.calls.length;
+
+		const next = `${FUEL_CSV}\n01/10/2026,41.00`;
+		await chooseFile(next, 'next.csv');
+		await waitFor(() => expect(screen.getByLabelText('Date format')).toHaveTextContent('Choose…'));
+		expect(mocks.importExpensesCsv).toHaveBeenCalledTimes(calls);
+		expect(importButton()).toBeDisabled();
+	});
+
+	test('choices the file leaves open block the preview and Import until each one is picked', async () => {
+		mocks.detectImportSource.mockResolvedValue({
+			...FUELLY,
+			defaults: {
+				dateFormat: 'mdy',
+				distanceUnit: 'miles',
+				volumeUnit: 'gallons_us',
+				unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit']
+			}
+		});
+		const { onImported } = renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+
+		const hint =
+			'Pick the date format, odometer unit, and volume unit your file uses to see the preview.';
+		await waitFor(() =>
+			expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent(hint)
+		);
+		expect(screen.getByRole('status')).toHaveTextContent(hint);
+		expect(screen.queryByText('Click outside the box to preview.')).toBeNull();
+		for (const label of ['Date format', 'Odometer unit', 'Volume unit']) {
+			const trigger = screen.getByLabelText(label);
+			expect(trigger).toHaveTextContent('Choose…');
+			expect(trigger).toHaveAttribute('aria-required', 'true');
+			expect(trigger).toHaveAccessibleDescription(hint);
+		}
+		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+		expect(importButton()).toBeDisabled();
+
+		await pick('Date format', 'EU (DD/MM/YYYY)');
+		await pick('Volume unit', 'Liters');
+		const lastHint = 'Pick the odometer unit your file uses to see the preview.';
+		expect(screen.getByTestId('preset-choices-needed')).toHaveTextContent(lastHint);
+		expect(screen.getByRole('status')).toHaveTextContent(lastHint);
+		expect(screen.getByLabelText('Volume unit')).not.toHaveAttribute('aria-required');
+		expect(screen.getByLabelText('Odometer unit')).toHaveTextContent('Choose…');
+		expect(screen.queryByText('Click outside the box to preview.')).toBeNull();
+		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+		expect(importButton()).toBeDisabled();
+		await fireEvent.click(importButton());
+		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+		expect(onImported).not.toHaveBeenCalled();
+
+		await pick('Odometer unit', 'Kilometers');
+
+		await waitFor(() => expect(importButton()).toBeEnabled());
+		expect(screen.queryByTestId('preset-choices-needed')).toBeNull();
+		const picked = {
+			source: 'fuelly',
+			columns: {},
+			targetVehicle: 'v1',
+			dateFormat: 'dmy',
+			distanceUnit: 'kilometers',
+			volumeUnit: 'liters',
+			categoryMap: {}
+		};
+		expect(mocks.importExpensesCsv).toHaveBeenCalledTimes(1);
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(FUEL_CSV, true, picked);
+
+		mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 2 }));
+		await fireEvent.click(importButton());
+
+		await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(FUEL_CSV, false, picked);
+	});
+
+	const CARD_COPY =
+		"Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what Fuelly uses, can't be told apart, or may have been read another way by an earlier import, they show Choose… below, and the preview waits until you pick them.";
+
+	for (const [reason, name] of [
+		['the dates settle on the other order', 'fuelly-day-first-disagrees'],
+		["the dates can't be told apart", 'fuelly-impossible-date-ambiguous'],
+		['the headers name units Fuelly does not use', 'fuelly-labelled-metric-agrees'],
+		[
+			'an earlier import read the dates the other way',
+			'fuelly-dev-read-day-first-from-an-invalid-clock'
+		]
+	] as const) {
+		test(`the detected-import card explains the Choose… pickers when ${reason}`, async () => {
+			const dialogCase = DIALOG_CASES.find(c => c.name === name);
+			if (!dialogCase) throw new Error(`expected the ${name} fixture`);
+			mocks.detectImportSource.mockResolvedValue({
+				...FUELLY,
+				defaults: dialogCase.defaults
+			});
+			renderDialog();
+
+			await chooseFile(dialogCase.csv, 'export.csv');
+
+			await waitFor(() =>
+				expect(screen.getByText(/they show Choose… below/)).toHaveTextContent(CARD_COPY)
+			);
+			const open = dialogCase.defaults.unresolved ?? [];
+			expect(open.length).toBeGreaterThan(0);
+			const labels = {
+				dateFormat: 'Date format',
+				distanceUnit: 'Odometer unit',
+				volumeUnit: 'Volume unit'
+			} as const;
+			for (const field of open) {
+				expect(screen.getByLabelText(labels[field])).toHaveTextContent('Choose…');
+			}
+			expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+			expect(importButton()).toBeDisabled();
+		});
+	}
 
 	test('a preset with no defaults shows no format pickers', async () => {
 		mocks.detectImportSource.mockResolvedValue(FUELLY);

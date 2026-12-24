@@ -21,6 +21,11 @@ const FUELIO: DetectedImportFormat = {
 	id: 'fuelio',
 	label: 'Fuelio'
 };
+const FUELLY: DetectedImportFormat = {
+	id: 'fuelly',
+	label: 'Fuelly',
+	defaults: { dateFormat: 'mdy', distanceUnit: 'miles', volumeUnit: 'gallons_us' }
+};
 
 function renderDetection(
 	overrides: Partial<{
@@ -28,6 +33,7 @@ function renderDetection(
 		preset: DetectedImportFormat | null;
 		vehicles: Vehicle[];
 		targetVehicleId: string;
+		rememberedNote: string;
 	}> = {}
 ) {
 	const onVehicleChange = vi.fn();
@@ -103,5 +109,19 @@ describe('ImportSourceDetection', () => {
 		renderDetection({ preset: FUELIO, vehicles: [] });
 
 		expect(screen.getByText('Add a vehicle first to import a fuel log.')).toBeInTheDocument();
+	});
+
+	test('says which choices start from the last import of the preset', () => {
+		const note =
+			'The date format and odometer unit start from your last Fuelly import, so change them below if this file differs.';
+		renderDetection({ preset: FUELLY, rememberedNote: note });
+
+		expect(screen.getByTestId('preset-remembered-choices')).toHaveTextContent(note);
+	});
+
+	test('says nothing about a last import when no choice was remembered', () => {
+		renderDetection({ preset: FUELLY });
+
+		expect(screen.queryByTestId('preset-remembered-choices')).toBeNull();
 	});
 });

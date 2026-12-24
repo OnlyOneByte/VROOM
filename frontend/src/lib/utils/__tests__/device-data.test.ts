@@ -161,6 +161,23 @@ describe('the small things kept for this account', () => {
 		}
 	});
 
+	it('an import that finishes after device-data removal does not bring its picks back', async () => {
+		const { removeDeviceData } = await signIn('user-a');
+		const { holdImportPicks, importPicksKey } =
+			await import('#lib/components/expenses/import-expenses/import-picks-memory.ts');
+		localStorage.setItem(
+			importPicksKey('user-a'),
+			JSON.stringify({ fuelly: { dateFormat: 'dmy' } })
+		);
+		const pending = holdImportPicks('fuelly', { distanceUnit: 'kilometers' });
+
+		await removeDeviceData('user-a', { keepUnsynced: true });
+		pending?.save();
+
+		expect(pending).not.toBeNull();
+		expect(localStorage.getItem(importPicksKey('user-a'))).toBeNull();
+	});
+
 	it('forgets which cars had the community comparison dismissed, and keeps other settings', async () => {
 		const { removeDeviceData } = await signIn('user-a');
 		const { COMMUNITY_DISMISS_PREFIX } =

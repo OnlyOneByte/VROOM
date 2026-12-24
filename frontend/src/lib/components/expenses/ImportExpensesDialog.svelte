@@ -40,6 +40,8 @@
 			.filter(line => line.trim()).length
 	);
 
+	const PENDING_HINT_ID = 'preset-choices-needed';
+
 	async function handleCommit() {
 		if (await form.commit(onImported)) open = false;
 	}
@@ -74,6 +76,7 @@
 				preset={form.detectedPreset}
 				{vehicles}
 				targetVehicleId={form.targetVehicleId}
+				rememberedNote={form.rememberedChoiceNote}
 				onVehicleChange={id => form.changeTargetVehicle(id)}
 			>
 				{#snippet choices()}
@@ -81,11 +84,21 @@
 					<ImportFormatChoices
 						{form}
 						idPrefix="preset"
+						pendingHintId={form.needsChoices ? PENDING_HINT_ID : undefined}
 						dateFormats={['mdy', 'dmy']}
 						showDate={!!defaults?.dateFormat}
 						showDistance={!!defaults?.distanceUnit}
 						showVolume={!!defaults?.volumeUnit}
 					/>
+					{#if form.needsChoices}
+						<p
+							id={PENDING_HINT_ID}
+							class="text-sm font-medium text-foreground"
+							data-testid="preset-choices-needed"
+						>
+							{form.pendingChoiceHint}
+						</p>
+					{/if}
 				{/snippet}
 			</ImportSourceDetection>
 
@@ -101,6 +114,7 @@
 				status={form.previewStatus}
 				needsTargetVehicle={form.needsTargetVehicle}
 				needsManualMapping={form.needsManualMapping}
+				needsChoices={form.needsChoices}
 				hasCsv={!!form.csvText.trim()}
 				vehicleColumn={form.detectedPreset?.vehicleColumn}
 			/>
@@ -120,6 +134,7 @@
 				onclick={handleCommit}
 				disabled={form.isImporting ||
 					form.isPreviewing ||
+					form.needsChoices ||
 					!form.preview ||
 					form.preview.readyCount === 0}
 			>

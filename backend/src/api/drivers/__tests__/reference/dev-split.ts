@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lte } from 'drizzle-orm';
+import { and, eq, gte, inArray, lte, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { firstRow } from '../../../../db/first-row';
 import type { AppDb } from '../../../../db/handle';
@@ -8,6 +8,8 @@ import type { Period } from '../../distance';
 import { type SettlementEntry, settledBy } from '../../ledger';
 import { listDrivers } from './dev-drivers-repository';
 import { DRIVER_RUNNING_CATEGORIES, driverStats } from './dev-stats';
+
+export const appliedTieOrder: SQL[] = [];
 
 export const GROUP_CATEGORIES = {
   running: DRIVER_RUNNING_CATEGORIES,
@@ -180,7 +182,8 @@ function spending(db: AppDb, vehicleId: string, options: BalanceOptions) {
         inArray(expenses.category, [...GROUP_CATEGORIES.running, ...GROUP_CATEGORIES.ownership]),
         options.hideFinancials ? hiddenFinancialsScope() : undefined
       )
-    );
+    )
+    .orderBy(...appliedTieOrder);
 }
 
 export function netBalances(

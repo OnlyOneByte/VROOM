@@ -13,14 +13,22 @@
 		targetVehicleId: string;
 		onVehicleChange: (_id: string) => void;
 		choices?: Snippet;
+		rememberedNote?: string;
 	}
 
-	let { isDetecting, preset, vehicles, targetVehicleId, onVehicleChange, choices }: Props =
-		$props();
+	let {
+		isDetecting,
+		preset,
+		vehicles,
+		targetVehicleId,
+		onVehicleChange,
+		choices,
+		rememberedNote = ''
+	}: Props = $props();
 
 	const mappedLead = $derived(
 		preset?.defaults
-			? `Columns are mapped automatically. The date format and units start from what ${preset.label} uses, so change them below if your file differs.`
+			? `Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what ${preset.label} uses, can't be told apart, or may have been read another way by an earlier import, they show Choose… below, and the preview waits until you pick them.`
 			: 'Columns, units, and date format are mapped automatically.'
 	);
 </script>
@@ -46,6 +54,11 @@
 		{:else}
 			<p class="text-xs text-muted-foreground">
 				{mappedLead} This file has no vehicle column, so choose which vehicle these entries belong to.
+			</p>
+		{/if}
+		{#if rememberedNote}
+			<p class="text-xs text-muted-foreground" data-testid="preset-remembered-choices">
+				{rememberedNote}
 			</p>
 		{/if}
 		{#if preset.defaults && choices}

@@ -127,7 +127,8 @@
 			<p class="min-w-0 text-sm text-muted-foreground" role="status">Removed this device's data.</p>
 		{:else}
 			<p class="min-w-0 text-sm text-muted-foreground">
-				Removes the pages and data saved here for offline use, and unsaved drafts.
+				Removes the pages and data saved here for offline use, unsaved drafts, and the choices this
+				device remembers for you, like your last import's units and date order.
 			</p>
 		{/if}
 		<Button
@@ -145,7 +146,7 @@
 <ConfirmDialog
 	bind:open={confirmOpen}
 	title="Remove this device's data?"
-	description="This removes the pages and data VROOM saved on this device for offline use, and any unsaved drafts. Your account and everything in it stay as they are."
+	description="This removes the pages and data VROOM saved on this device for offline use, any unsaved drafts, and the choices it remembers for you here, like your last import's units and date order. Your account and everything in it stay as they are."
 	confirmLabel="Remove"
 	onConfirm={() => removeNow(false)}
 />

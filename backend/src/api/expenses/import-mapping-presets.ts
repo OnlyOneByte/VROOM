@@ -6,6 +6,7 @@ import { csvDelimiter } from '../../utils/csv-delimiter';
 import { alwaysAvailable, type ProviderDescriptor } from '../providers/descriptor';
 import { fuelioFormat } from './fuelio-import';
 import {
+  acceptsForeignDate,
   applyMapping,
   type ColumnMapping,
   CSV_ACCEPT,
@@ -14,6 +15,14 @@ import {
   type NativeField,
   type TargetUnitsResolver,
 } from './import-mapping';
+import {
+  distanceUnitInLabel,
+  readDistanceLabel,
+  readVolumeLabel,
+  type UnitLabel,
+  type VolumeLabel,
+  volumeUnitInLabel,
+} from './import-unit-labels';
 
 export const IMPORT_DETECT_SAMPLE_LENGTH = 8192;
 
@@ -32,10 +41,13 @@ export interface NativeCsvResult {
   notices?: string[];
 }
 
+export type ImportChoiceField = 'dateFormat' | 'distanceUnit' | 'volumeUnit';
+
 export interface ImportChoices {
   dateFormat?: ImportDateFormat;
   distanceUnit?: DistanceUnit;
   volumeUnit?: VolumeUnit;
+  unresolved?: ImportChoiceField[];
 }
 
 export interface ImportFormat {
@@ -47,8 +59,6 @@ export interface ImportFormat {
   defaults?(sample: string): ImportChoices | undefined;
   toNativeCsv(text: string, opts: ImportFormatOptions): NativeCsvResult;
 }
-
-const DAY_MONTH_YEAR = /^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}\b/;
 
 const SAMPLE_PARSE_ATTEMPTS = 20;
 
@@ -75,18 +85,40 @@ function parseSampleRows(sample: string): Record<string, string>[] {
   return [];
 }
 
-export function inferDateOrder(sample: string, column: string): 'mdy' | 'dmy' | null {
-  const rows = parseSampleRows(sample);
-  const seen = new Set<'mdy' | 'dmy'>();
-  for (const row of rows) {
-    const match = DAY_MONTH_YEAR.exec(row[column] ?? '');
-    if (!match) continue;
-    const first = Number(match[1]);
-    const second = Number(match[2]);
-    if (first > 12 && second <= 12) seen.add('dmy');
-    if (second > 12 && first <= 12) seen.add('mdy');
+type DateOrder = 'mdy' | 'dmy';
+
+type DateOrderReader = (value: string) => { monthFirst: boolean; dayFirst: boolean };
+
+function dateOrderIn(sample: string, column: string, read: DateOrderReader): DateOrder | null {
+  const seen = new Set<DateOrder>();
+  for (const row of parseSampleRows(sample)) {
+    const { monthFirst, dayFirst } = read(row[column] ?? '');
+    if (dayFirst && !monthFirst) seen.add('dmy');
+    if (monthFirst && !dayFirst) seen.add('mdy');
   }
   return seen.size === 1 ? [...seen][0] : null;
+}
+
+const readsAsImported: DateOrderReader = (value) => ({
+  monthFirst: acceptsForeignDate(value, 'mdy'),
+  dayFirst: acceptsForeignDate(value, 'dmy'),
+});
+
+const EARLIER_DIALOG_DAY_MONTH_YEAR = /^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}\b/;
+
+const readsAsEarlierDialog: DateOrderReader = (value) => {
+  const match = EARLIER_DIALOG_DAY_MONTH_YEAR.exec(value);
+  const first = Number(match?.[1]);
+  const second = Number(match?.[2]);
+  return { monthFirst: second > 12 && first <= 12, dayFirst: first > 12 && second <= 12 };
+};
+
+export function inferDateOrder(sample: string, column: string): DateOrder | null {
+  return dateOrderIn(sample, column, readsAsImported);
+}
+
+export function earlierDialogDateOrder(sample: string, column: string): DateOrder | null {
+  return dateOrderIn(sample, column, readsAsEarlierDialog);
 }
 
 interface MappingPreset {
@@ -218,25 +250,213 @@ export function sampleHeaders(sample: string): string[] {
 
 const DATE_ORDERS: ImportDateFormat[] = ['mdy', 'dmy'];
 
+const BRACKETED_LABEL = /^(.*?)\s*[([]([^()[\]]*)[)\]]\s*$/;
+
+interface UnitColumn {
+  read: (label: string) => UnitLabel<unknown>;
+  other: (label: string) => UnitLabel<unknown>;
+}
+
+const UNIT_COLUMNS: Partial<Record<NativeField, UnitColumn>> = {
+  mileage: { read: readDistanceLabel, other: readVolumeLabel },
+  volume: { read: readVolumeLabel, other: readDistanceLabel },
+};
+
+const LOOSELY_MATCHED_FIELDS: readonly NativeField[] = ['mileage', 'volume'];
+
+interface HeaderMatch {
+  header: string;
+  rank: number;
+  label?: string;
+}
+
+interface FileColumns {
+  columns: Partial<Record<NativeField, string>>;
+  distance: DistanceUnit | null;
+  volume: VolumeLabel | null;
+}
+
+function unitLabel(unit: UnitColumn, label: string, bracketed: boolean): string | undefined {
+  if (unit.other(label).names) return undefined;
+  return bracketed || unit.read(label).wholeLabel ? label : undefined;
+}
+
+function bracketedLabel(unit: UnitColumn, column: string, header: string): string | undefined {
+  const labelled = BRACKETED_LABEL.exec(header);
+  if (!labelled || normalizeHeader(labelled[1] ?? '') !== normalizeHeader(column)) return undefined;
+  return unitLabel(unit, labelled[2] ?? '', true);
+}
+
+function unbracketedLabel(unit: UnitColumn, column: string, header: string): string | undefined {
+  for (let at = 1; at < header.length; at++) {
+    if (/[a-z0-9]/i.test(header[at] ?? '')) continue;
+    if (normalizeHeader(header.slice(0, at)) !== normalizeHeader(column)) continue;
+    const label = unitLabel(unit, header.slice(at), false);
+    if (label !== undefined) return label;
+  }
+  return undefined;
+}
+
+function headerMatch(field: NativeField, column: string, header: string): HeaderMatch | undefined {
+  if (header === column) return { header, rank: 0 };
+  if (!LOOSELY_MATCHED_FIELDS.includes(field)) return undefined;
+  if (normalizeHeader(header) === normalizeHeader(column)) return { header, rank: 1 };
+  const unit = UNIT_COLUMNS[field];
+  if (!unit) return undefined;
+  const label = bracketedLabel(unit, column, header) ?? unbracketedLabel(unit, column, header);
+  return label === undefined ? undefined : { header, rank: 2, label };
+}
+
+function fileHeaderFor(
+  field: NativeField,
+  column: string,
+  headers: string[]
+): HeaderMatch | undefined {
+  let best: HeaderMatch | undefined;
+  for (const header of headers) {
+    const match = headerMatch(field, column, header);
+    if (match && (!best || match.rank < best.rank)) best = match;
+  }
+  return best;
+}
+
+function readsUnitLabels(preset: MappingPreset): boolean {
+  return Boolean(preset.distanceUnit || preset.volumeUnit);
+}
+
+function resolveFileColumns(preset: MappingPreset, headers: string[]): FileColumns {
+  const file: FileColumns = { columns: { ...preset.columns }, distance: null, volume: null };
+  if (!readsUnitLabels(preset)) return file;
+  for (const [field, column] of Object.entries(preset.columns) as [NativeField, string][]) {
+    const found = fileHeaderFor(field, column, headers);
+    if (!found) continue;
+    file.columns[field] = found.header;
+    if (found.label === undefined) continue;
+    if (field === 'mileage') file.distance = distanceUnitInLabel(found.label);
+    if (field === 'volume') file.volume = volumeUnitInLabel(found.label);
+  }
+  return file;
+}
+
+function fileColumnsOf(preset: MappingPreset, text: string): FileColumns {
+  return resolveFileColumns(preset, sampleHeaders(text.slice(0, IMPORT_DETECT_SAMPLE_LENGTH)));
+}
+
+function unresolvedChoices(
+  preset: MappingPreset,
+  file: FileColumns,
+  dateOrder: ImportDateFormat | null,
+  sample: string
+): ImportChoiceField[] {
+  const unresolved: ImportChoiceField[] = [];
+  if (!settlesOnPresetOrder(preset, dateOrder, sample)) unresolved.push('dateFormat');
+  if (preset.distanceUnit && file.distance !== preset.distanceUnit) unresolved.push('distanceUnit');
+  const volumeSettled = file.volume?.sure && file.volume.unit === preset.volumeUnit;
+  if (preset.volumeUnit && !volumeSettled) unresolved.push('volumeUnit');
+  return unresolved;
+}
+
+function fileDateOrder(file: FileColumns, sample: string): ImportDateFormat | null {
+  return inferDateOrder(sample, file.columns.date ?? '');
+}
+
+function settlesOnPresetOrder(
+  preset: MappingPreset,
+  dateOrder: ImportDateFormat | null,
+  sample: string
+): boolean {
+  const earlier = earlierDialogDateOrder(sample, preset.columns.date ?? '') ?? preset.dateFormat;
+  return dateOrder === preset.dateFormat && earlier === preset.dateFormat;
+}
+
 function presetDefaults(preset: MappingPreset, sample: string): ImportChoices | undefined {
   if (preset.dateParts || !preset.columns.date) return undefined;
+  const file = fileColumnsOf(preset, sample);
+  const dateOrder = fileDateOrder(file, sample);
   return {
-    dateFormat: inferDateOrder(sample, preset.columns.date) ?? preset.dateFormat,
-    distanceUnit: preset.distanceUnit,
-    volumeUnit: preset.volumeUnit,
+    dateFormat: dateOrder ?? preset.dateFormat,
+    distanceUnit: file.distance ?? preset.distanceUnit,
+    volumeUnit: file.volume?.unit ?? preset.volumeUnit,
+    unresolved: unresolvedChoices(preset, file, dateOrder, sample),
   };
 }
 
-function chosenMapping(preset: MappingPreset, mapping: ColumnMapping): ColumnMapping {
+export const DATE_ORDER_NOTICE =
+  'Rows imported from this file before may have been read with the other date order, so they may be imported again.';
+
+export const UNITS_NOTICE =
+  'Rows imported from this file before may have been read in other units, so they may be imported again.';
+
+export const DATE_ORDER_AND_UNITS_NOTICE =
+  'Rows imported from this file before may have been read with the other date order and in other units, so they may be imported again.';
+
+export const NEWLY_READ_COLUMN_NOTICE =
+  'Rows imported from this file before were read without its odometer or volume column, so they may be imported again.';
+
+function readsColumnsDevSkipped(preset: MappingPreset, file: FileColumns): boolean {
+  return LOOSELY_MATCHED_FIELDS.some((field) => file.columns[field] !== preset.columns[field]);
+}
+
+function changesUnits(preset: MappingPreset, chosen: ColumnMapping): boolean {
+  return chosen.distanceUnit !== preset.distanceUnit || chosen.volumeUnit !== preset.volumeUnit;
+}
+
+function reimportNotice(dateOrderOpen: boolean, unitsChanged: boolean): string | undefined {
+  if (dateOrderOpen && unitsChanged) return DATE_ORDER_AND_UNITS_NOTICE;
+  if (dateOrderOpen) return DATE_ORDER_NOTICE;
+  return unitsChanged ? UNITS_NOTICE : undefined;
+}
+
+function fileNotices(
+  preset: MappingPreset,
+  file: FileColumns,
+  text: string,
+  chosen: ColumnMapping
+): string[] {
+  const notices: string[] = [];
+  const reimport = reimportNotice(
+    leavesDateOrderOpen(preset, file, text),
+    changesUnits(preset, chosen)
+  );
+  if (reimport) notices.push(reimport);
+  if (readsColumnsDevSkipped(preset, file)) notices.push(NEWLY_READ_COLUMN_NOTICE);
+  return notices;
+}
+
+function leavesDateOrderOpen(preset: MappingPreset, file: FileColumns, text: string): boolean {
+  if (preset.dateParts || !preset.columns.date) return false;
+  const sample = text.slice(0, IMPORT_DETECT_SAMPLE_LENGTH);
+  return !settlesOnPresetOrder(preset, fileDateOrder(file, sample), sample);
+}
+
+function chosenMapping(
+  preset: MappingPreset,
+  mapping: ColumnMapping,
+  file: FileColumns
+): ColumnMapping {
   const base = presetToMapping(preset, mapping.targetVehicle);
   const datePicked = !preset.dateParts && DATE_ORDERS.includes(mapping.dateFormat);
   return {
     ...base,
+    columns: file.columns,
     dateFormat: datePicked ? mapping.dateFormat : base.dateFormat,
-    distanceUnit: (preset.distanceUnit && mapping.distanceUnit) || base.distanceUnit,
-    volumeUnit: (preset.volumeUnit && mapping.volumeUnit) || base.volumeUnit,
+    distanceUnit:
+      (preset.distanceUnit && mapping.distanceUnit) || file.distance || base.distanceUnit,
+    volumeUnit: (preset.volumeUnit && mapping.volumeUnit) || file.volume?.unit || base.volumeUnit,
     categoryMap: { ...preset.categoryMap, ...mapping.categoryMap },
   };
+}
+
+function presetNativeCsv(
+  preset: MappingPreset,
+  text: string,
+  { mapping, targetUnitsFor, timeZone }: ImportFormatOptions
+): NativeCsvResult {
+  const file = fileColumnsOf(preset, text);
+  const chosen = chosenMapping(preset, mapping, file);
+  const result = applyMapping(text, chosen, targetUnitsFor, timeZone);
+  const notices = fileNotices(preset, file, text, chosen);
+  return notices.length > 0 ? { ...result, notices } : result;
 }
 
 function presetFormat(preset: MappingPreset): ImportFormat {
@@ -247,8 +467,7 @@ function presetFormat(preset: MappingPreset): ImportFormat {
     ...(preset.sourceVehicleColumn && { vehicleColumn: preset.sourceVehicleColumn }),
     detect: (sample) => detectSource(sampleHeaders(sample))?.id === preset.id,
     defaults: (sample) => presetDefaults(preset, sample),
-    toNativeCsv: (text, { mapping, targetUnitsFor, timeZone }) =>
-      applyMapping(text, chosenMapping(preset, mapping), targetUnitsFor, timeZone),
+    toNativeCsv: (text, opts) => presetNativeCsv(preset, text, opts),
   };
 }
 

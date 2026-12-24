@@ -117,6 +117,9 @@ describe("Remove this device's data", () => {
 		await fireEvent.click(await screen.findByRole('button', REMOVE));
 		const confirm = await screen.findByRole('alertdialog');
 		expect(confirm).toHaveTextContent('Your account and everything in it stay as they are.');
+		expect(confirm).toHaveTextContent(
+			"the choices it remembers for you here, like your last import's units and date order"
+		);
 		expect(device.remove).not.toHaveBeenCalled();
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
 

@@ -1,7 +1,7 @@
 import { parse } from 'csv-parse/sync';
 import { CONFIG } from '../../config';
 import type { ExpenseCategory } from '../../db/types';
-import { DistanceUnit, VolumeUnit } from '../../types';
+import { DistanceUnit, type VolumeUnit } from '../../types';
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import {
   CSV_ACCEPT,
@@ -17,6 +17,7 @@ import {
   type TargetUnits,
 } from './import-mapping';
 import type { ImportFormat } from './import-mapping-presets';
+import { distanceUnitInLabel, volumeUnitInLabel } from './import-unit-labels';
 
 export class FuelioParseError extends CsvMappingError {}
 
@@ -115,19 +116,11 @@ function cell(rec: Record<string, string>, key: string | undefined): string {
 }
 
 function detectDistanceUnit(odoKey: string | undefined): DistanceUnit | null {
-  if (!odoKey) return null;
-  if (/\bmi\b|mile/i.test(odoKey)) return DistanceUnit.MILES;
-  if (/\bkm\b|kilomet/i.test(odoKey)) return DistanceUnit.KILOMETERS;
-  return null;
+  return odoKey ? distanceUnitInLabel(odoKey, 'fuelio') : null;
 }
 
 function detectVolumeUnit(fuelKey: string | undefined): VolumeUnit | null {
-  if (!fuelKey) return null;
-  if (/us\s*gallon/i.test(fuelKey)) return VolumeUnit.GALLONS_US;
-  if (/uk\s*gallon|imp/i.test(fuelKey)) return VolumeUnit.GALLONS_UK;
-  if (/gallon/i.test(fuelKey)) return VolumeUnit.GALLONS_US;
-  if (/litre|liter/i.test(fuelKey)) return VolumeUnit.LITERS;
-  return null;
+  return fuelKey ? (volumeUnitInLabel(fuelKey, 'fuelio')?.unit ?? null) : null;
 }
 
 function resolveDateFormat(fmt: string | undefined): ImportDateFormat {

@@ -118,6 +118,7 @@ src/api/expenses/__tests__/import-atomicity.test.ts
 src/api/expenses/__tests__/import-concurrency.test.ts
 src/api/expenses/__tests__/import-csv.test.ts
 src/api/expenses/__tests__/import-mapping-route.test.ts
+src/api/expenses/__tests__/import-preset-replay.test.ts
 src/api/expenses/__tests__/import-time-zone.test.ts
 src/api/expenses/__tests__/missing-row-status.test.ts
 src/api/expenses/__tests__/monthly-totals.test.ts

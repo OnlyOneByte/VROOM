@@ -4,8 +4,9 @@ import type { ImportFormatChoices } from '#lib/types/import-mapping.ts';
 import { currentOfflineQueueOwner } from '#lib/utils/offline-owner.ts';
 
 const STORAGE_KEY = 'vroom.import.picks';
+const EMPTY = '{}';
 
-const DATE_FORMATS: readonly ImportDateFormat[] = ['iso', 'mdy', 'dmy', 'epoch'];
+const DATE_FORMATS: readonly ImportDateFormat[] = ['mdy', 'dmy'];
 const DISTANCE_UNITS: readonly DistanceUnit[] = ['miles', 'kilometers'];
 const VOLUME_UNITS: readonly VolumeUnit[] = ['gallons_us', 'gallons_uk', 'liters'];
 
@@ -32,10 +33,12 @@ function validPicks(value: unknown): ImportFormatChoices {
 	};
 }
 
-function readAll(owner: string): PicksByPreset {
+function readAll(stored: string | null): PicksByPreset {
 	try {
-		const stored = JSON.parse(localStorage.getItem(importPicksKey(owner)) ?? 'null');
-		return stored && typeof stored === 'object' ? (stored as PicksByPreset) : {};
+		const parsed: unknown = JSON.parse(stored ?? 'null');
+		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+			? (parsed as PicksByPreset)
+			: {};
 	} catch {
 		return {};
 	}
@@ -44,21 +47,56 @@ function readAll(owner: string): PicksByPreset {
 export function rememberedImportPicks(presetId: string): ImportFormatChoices {
 	const owner = currentOfflineQueueOwner();
 	if (!browser || !owner) return {};
-	const all = readAll(owner);
+	return picksFor(readAll(localStorage.getItem(importPicksKey(owner))), presetId);
+}
+
+function picksFor(all: PicksByPreset, presetId: string): ImportFormatChoices {
 	return Object.hasOwn(all, presetId) ? validPicks(all[presetId]) : {};
 }
 
-export function rememberImportPicks(presetId: string, picks: ImportFormatChoices): void {
+export interface PendingImportPicks {
+	save(): void;
+	release(): void;
+}
+
+export function holdImportPicks(
+	presetId: string,
+	picks: ImportFormatChoices
+): PendingImportPicks | null {
 	const owner = currentOfflineQueueOwner();
-	if (!browser || !owner) return;
 	const valid = validPicks(picks);
-	if (Object.keys(valid).length === 0) return;
+	if (!browser || !owner || Object.keys(valid).length === 0) return null;
+	const key = importPicksKey(owner);
+	let created = false;
 	try {
-		localStorage.setItem(
-			importPicksKey(owner),
-			JSON.stringify({ ...readAll(owner), [presetId]: valid })
-		);
+		if (localStorage.getItem(key) === null) {
+			localStorage.setItem(key, EMPTY);
+			created = true;
+		}
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to remember the import choices:', error);
+		return null;
 	}
+	return {
+		save() {
+			try {
+				const stored = localStorage.getItem(key);
+				if (stored === null) return;
+				const all = readAll(stored);
+				localStorage.setItem(
+					key,
+					JSON.stringify({ ...all, [presetId]: { ...picksFor(all, presetId), ...valid } })
+				);
+			} catch (error) {
+				if (import.meta.env.DEV) console.error('Failed to remember the import choices:', error);
+			}
+		},
+		release() {
+			try {
+				if (created && localStorage.getItem(key) === EMPTY) localStorage.removeItem(key);
+			} catch {
+				return;
+			}
+		}
+	};
 }
