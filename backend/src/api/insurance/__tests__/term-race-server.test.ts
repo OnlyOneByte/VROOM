@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { repos } from '../../../app-context';
+import { sql } from 'drizzle-orm';
+import { appContext, repos } from '../../../app-context';
+import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { ConflictError, ValidationError } from '../../../errors';
 import {
@@ -536,11 +538,39 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       ],
     ] as const;
 
+    const queueBehind = (vehicleId: string) =>
+      rawAll(
+        appContext().asyncDb,
+        sql`select 1 from vehicles where id = ${vehicleId} for no key update`
+      ).then(() => 0);
+
+    function pauseAfterTheCarRead() {
+      const policies = repos().insurancePolicies;
+      const findById = policies.findById.bind(policies);
+      const reached = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const spy = spyOn(policies, 'findById').mockImplementationOnce(async (...args) => {
+        const read = await findById(...args);
+        reached.resolve();
+        await resume.promise;
+        return read;
+      });
+      return {
+        reached: reached.promise,
+        resume: () => resume.resolve(),
+        restore: () => {
+          resume.resolve();
+          spy.mockRestore();
+        },
+      };
+    }
+
     for (const [name, path] of fallbacks) {
       test(
         `${name} on the transaction path refuses a car covered while it waited for the car lock`,
         async () => {
           const vehicleId = await car();
+          const waitedOn = await car();
           const joined = await car();
           const policyId = await policy(vehicleId, 600);
           const [term] = await server.query<{ id: string }>(
@@ -548,20 +578,24 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             [policyId]
           );
           const termId = term?.id ?? '';
+          expect(await addTerm(policyId, waitedOn)).toBe(201);
           const before = await deleteTargets(policyId);
           expect(before.premiums).not.toEqual([]);
           const fallback = spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
+          const pause = pauseAfterTheCarRead();
           try {
-            let message = '';
-            const [status] = await server.whileHolding(
+            const deleting = owner('DELETE', path(policyId, termId)).then(async (res) => ({
+              status: res.status,
+              message: ((await res.json()) as { error?: { message: string } }).error?.message ?? '',
+            }));
+            await pause.reached;
+            const [refused] = await server.whileHolding(
               handOverLock,
-              [vehicleId],
+              [waitedOn],
               [
-                async () => {
-                  const res = await owner('DELETE', path(policyId, termId));
-                  message =
-                    ((await res.json()) as { error?: { message: string } }).error?.message ?? '';
-                  return res.status;
+                () => {
+                  pause.resume();
+                  return deleting;
                 },
                 async () => {
                   await server.untilBlocked(1);
@@ -569,14 +603,20 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
                     'insert into insurance_term_vehicles (term_id, vehicle_id) values (?, ?)',
                     [termId, joined]
                   );
-                  return 0;
+                  return { status: await queueBehind(waitedOn), message: '' };
                 },
-              ]
+              ],
+              0,
+              2
             );
-            expect(status).toBe(409);
-            expect(message).toBe(
-              'The cars on this policy changed while this was being saved. Reload and try again'
-            );
+            expect(refused).toEqual({
+              status: 409,
+              message:
+                'The cars on this policy changed while this was being saved. Reload and try again',
+            });
+            expect(
+              await server.query('select 1 from insurance_policies where id = ?', [policyId])
+            ).toHaveLength(1);
             const after = await deleteTargets(policyId);
             expect(after.terms).toEqual(before.terms);
             expect(after.premiums).toEqual(before.premiums);
@@ -585,6 +625,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
               expect.arrayContaining([...before.cars, { term_id: termId, vehicle_id: joined }])
             );
           } finally {
+            pause.restore();
             fallback.mockRestore();
           }
         },

@@ -25,7 +25,7 @@ Branches key on Drizzle's runtime `columnType`, each set listing both SQLite and
 ## Backup Versions
 
 `metadata.version` records the format a backup was written in (`CONFIG.backup.currentVersion`,
-`4.0.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
+`4.1.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
 older version, and the current major with a minor at or below the current one. It refuses a newer
 major or minor with a message telling the user to update VROOM, and a version that isn't a number.
 
@@ -61,7 +61,7 @@ There are three steps:
   zero- or two-decimal currency that gives the same amounts the migration would have stored; for
   a three-decimal currency the step multiplies by 10 and the migration doesn't.
 - **Rescaling can't run twice:** a 3.1.0 or later backup is never rescaled again, and an export
-  after a restore is written in the current format (`4.0.0` today). For a Sheets mirror this relies on its `Metadata` tab: a mirror whose tab was deleted is read as 2.0.0 and rescaled again.
+  after a restore is written in the current format (`4.1.0` today). For a Sheets mirror this relies on its `Metadata` tab: a mirror whose tab was deleted is read as 2.0.0 and rescaled again.
 - **Merging into another currency:** a merge restore into an account whose currency differs in decimals from the backup's mixes two scales, as it already mixed two currencies before 3.1.0.
   - An account with no settings row holds its money at the default (USD) scale only because no row says otherwise. So a merge into such an account, of a backup whose settings are in a currency with other decimals, refuses with the existing "The currency changed while this backup was being read. Reload and try again." 409 and writes nothing when the account already owns a car, insurance policy, expense or reminder, or when a default settings row was committed after the backup was read and kept the backup's settings out (`restore-currency-guard.ts`). A retry finds the row the first request created and merges as above. Replace, a backup without settings, and a backup in a two-decimal currency skip this check (`restore-no-row-merge.test.ts`).
 - **Rolling back the build:** a build older than 3.1.0 refuses 3.1.0 backups with its "newer
@@ -138,6 +138,17 @@ still in progress are left out, as the trip in progress is. Older backups lack t
 - A currency change rescales coverage limits and deductibles, discount amounts and each car's premium share. The shares of one term are rescaled together with `rescaleParts`, so they still add up.
 - The frozen `fixtures/backup-4.0.0-insurance/` fixture pins this format
   (`backup-insurance-fixture.test.ts`).
+
+## Former-Member Attribution in a Backup
+
+`4.1.0` adds the expenses column `createdByDeletedAt`, the time the person who wrote the entry
+deleted their account. It is in `expenses.csv` and the Sheets `Expenses` tab, right after
+`createdBy`. It is nullable, so an older backup or Sheets mirror needs no upgrade step and
+restores with no attribution. Restore keeps the value as written.
+
+- The frozen `fixtures/backup-4.0.0-expenses/` fixture is the expense layout from before the
+  column, and `fixtures/backup-4.1.0-former-member/` pins this format
+  (`backup-former-member-fixtures.test.ts`).
 
 ## Cars Handed Over Since the Backup
 
@@ -235,7 +246,7 @@ deliberately bare `createInsertSchema(table)`, so both restore paths share one c
    checks in `insertBackupData`. If the table hangs off a car, also drop its rows in `withoutCars`
    (`restore-handed-over.ts`).
 
-A column the format does not carry yet is listed in `COLUMNS_OUTSIDE_THE_FORMAT` in
+A column the format does not carry yet is listed in `COLUMNS_OUTSIDE_THE_FORMAT` (empty today) in
 `backup-format.ts`: `backupColumns` leaves it out of the CSV header and the Sheets header guard,
 and `coerceRow` drops it from restored rows, so a backup neither writes nor restores it. Taking it
 off that list is a format change (see Changing the format).

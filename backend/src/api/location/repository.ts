@@ -46,9 +46,16 @@ function ownOrAuthored(table: Located, userId: string): SQL | undefined {
   return and(or(eq(table.userId, userId), eq(table.createdBy, userId)), reachable(table, userId));
 }
 
+function notByFormerMember(table: Located): SQL | undefined {
+  return table === expenses ? isNull(expenses.createdByDeletedAt) : undefined;
+}
+
 function addedBy(table: Located, userId: string): SQL | undefined {
   return and(
-    or(eq(table.createdBy, userId), and(eq(table.userId, userId), isNull(table.createdBy))),
+    or(
+      eq(table.createdBy, userId),
+      and(eq(table.userId, userId), isNull(table.createdBy), notByFormerMember(table))
+    ),
     reachable(table, userId)
   );
 }

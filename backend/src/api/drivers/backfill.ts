@@ -26,6 +26,7 @@ interface Candidate {
   id: string;
   createdBy: string | null;
   at: Date;
+  createdByDeletedAt?: Date | null;
 }
 
 const RECENT_BATCHES = 5;
@@ -52,7 +53,12 @@ async function unattributed(
     .from(odometerEntries)
     .where(and(eq(odometerEntries.vehicleId, vehicleId), isNull(odometerEntries.driverId)));
   const expenseRows = await db
-    .select({ id: expenses.id, createdBy: expenses.createdBy, at: expenses.date })
+    .select({
+      id: expenses.id,
+      createdBy: expenses.createdBy,
+      at: expenses.date,
+      createdByDeletedAt: expenses.createdByDeletedAt,
+    })
     .from(expenses)
     .where(
       and(
@@ -96,6 +102,7 @@ export async function planBackfill(
   const owner = ownerRow?.userId;
   const byUser = await memberDrivers(db, vehicleId);
   return candidates.flatMap((c) => {
+    if (c.createdByDeletedAt) return [];
     const driverId = byUser.get(c.createdBy ?? owner ?? '');
     return driverId ? [{ kind: c.kind, id: c.id, driverId }] : [];
   });
@@ -126,7 +133,8 @@ async function setDriver(
   entry: BackfilledEntry,
   from: string | null,
   to: string | null,
-  hideFinancials: boolean
+  hideFinancials: boolean,
+  skipFormerMembers = false
 ): Promise<boolean> {
   const match = (column: Column) => (from === null ? isNull(column) : eq(column, from));
   if (entry.kind === 'trip') {
@@ -155,7 +163,8 @@ async function setDriver(
     eq(expenses.id, entry.id),
     eq(expenses.vehicleId, vehicleId),
     match(expenses.paidByDriverId),
-    visibleExpenses(hideFinancials)
+    visibleExpenses(hideFinancials),
+    skipFormerMembers ? isNull(expenses.createdByDeletedAt) : undefined
   );
   const current = await tx
     .select({ groupId: expenses.groupId, userId: expenses.userId })
@@ -199,7 +208,17 @@ export function applyBackfill(
     const drivers = await driverIds(tx, vehicleId);
     const applied: BackfilledEntry[] = [];
     for (const entry of planned.filter((e) => drivers.has(e.driverId))) {
-      if (await setDriver(tx, vehicleId, entry, null, entry.driverId, hideFinancials))
+      if (
+        await setDriver(
+          tx,
+          vehicleId,
+          entry,
+          null,
+          entry.driverId,
+          hideFinancials,
+          mode === 'logged'
+        )
+      )
         applied.push(entry);
     }
     if (applied.length === 0) return { batchId: null, entries: applied };
