@@ -1,18 +1,15 @@
-import { and, eq, gte, inArray, lte } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { firstRow } from '../../db/first-row';
 import type { AppDb } from '../../db/handle';
-import { expenses, vehicles } from '../../db/schema';
-import { hiddenFinancialsScope } from '../../utils/vehicle-access';
+import { vehicles } from '../../db/schema';
+import { isFinancialExpense } from '../../utils/vehicle-access';
 import type { Period } from './distance';
 import { type SettlementEntry, settledBy } from './ledger';
-import { listDrivers } from './repository';
-import { DRIVER_RUNNING_CATEGORIES, driverStats } from './stats';
+import { type DriverData, GROUP_CATEGORIES, readDriverData, type SpendRow } from './read';
+import { driverStats } from './stats';
 
-export const GROUP_CATEGORIES = {
-  running: DRIVER_RUNNING_CATEGORIES,
-  ownership: ['financial', 'regulatory'],
-} as const;
+export { GROUP_CATEGORIES } from './read';
 
 type Group = keyof typeof GROUP_CATEGORIES;
 
@@ -45,14 +42,18 @@ export const DEFAULT_RULES: SplitRules = {
   ownership: { kind: 'payer' },
 };
 
+export function parseRules(raw: unknown): SplitRules {
+  const parsed = rulesSchema.safeParse(raw);
+  return parsed.success ? parsed.data : DEFAULT_RULES;
+}
+
 export async function readRules(db: AppDb, vehicleId: string): Promise<SplitRules> {
   const row = await db
     .select({ rules: vehicles.carShareRules })
     .from(vehicles)
     .where(eq(vehicles.id, vehicleId))
     .then(firstRow);
-  const parsed = rulesSchema.safeParse(row?.rules);
-  return parsed.success ? parsed.data : DEFAULT_RULES;
+  return parseRules(row?.rules);
 }
 
 export function rulesFor(rules: SplitRules, everyone: boolean, ownDriver: string | null) {
@@ -162,25 +163,7 @@ export interface BalanceOptions {
   period: Period;
   hideFinancials: boolean;
   settlements?: readonly SettlementEntry[];
-}
-
-function spending(db: AppDb, vehicleId: string, options: BalanceOptions) {
-  return db
-    .select({
-      category: expenses.category,
-      cents: expenses.expenseAmount,
-      payer: expenses.paidByDriverId,
-    })
-    .from(expenses)
-    .where(
-      and(
-        eq(expenses.vehicleId, vehicleId),
-        gte(expenses.date, new Date(options.period.from)),
-        lte(expenses.date, new Date(options.period.to)),
-        inArray(expenses.category, [...GROUP_CATEGORIES.running, ...GROUP_CATEGORIES.ownership]),
-        options.hideFinancials ? hiddenFinancialsScope() : undefined
-      )
-    );
+  rules?: SplitRules;
 }
 
 export function netBalances(
@@ -193,10 +176,16 @@ export function netBalances(
   return new Map([...ids].map((id) => [id, of(owed, id) - of(paid, id) - of(settled, id)]));
 }
 
-export async function computeBalances(db: AppDb, vehicleId: string, options: BalanceOptions) {
-  const rules = await readRules(db, vehicleId);
-  const drivers = await listDrivers(db, vehicleId);
-  const stats = await driverStats(db, vehicleId, {
+function shownSpending(
+  spending: readonly SpendRow[],
+  hideFinancials: boolean
+): readonly SpendRow[] {
+  return hideFinancials ? spending.filter((row) => !isFinancialExpense(row)) : spending;
+}
+
+export function balancesFrom(data: DriverData, rules: SplitRules, options: BalanceOptions) {
+  const { drivers } = data;
+  const stats = driverStats(data, {
     period: options.period,
     withEstimates: true,
     viewerUserId: '',
@@ -205,7 +194,7 @@ export async function computeBalances(db: AppDb, vehicleId: string, options: Bal
     scale: 1,
   });
   const distance = new Map(stats.drivers.map((d) => [d.driverId, d.distance.total]));
-  const rows = await spending(db, vehicleId, options);
+  const rows = shownSpending(data.spending, options.hideFinancials);
   const owed = new Map<string, number>();
   const paid = new Map<string, number>();
   let unassigned = 0;
@@ -248,7 +237,12 @@ export async function computeBalances(db: AppDb, vehicleId: string, options: Bal
   };
 }
 
-type Balances = Awaited<ReturnType<typeof computeBalances>>;
+export async function computeBalances(db: AppDb, vehicleId: string, options: BalanceOptions) {
+  const data = await readDriverData(db, vehicleId, options.period);
+  return balancesFrom(data, options.rules ?? (await readRules(db, vehicleId)), options);
+}
+
+type Balances = ReturnType<typeof balancesFrom>;
 
 export function balancesView(
   result: Balances,

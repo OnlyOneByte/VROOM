@@ -1,11 +1,6 @@
-import { and, eq, gte, isNotNull, lte } from 'drizzle-orm';
-import type { AppDb } from '../../db/handle';
-import { expenses, odometerEntries, trips } from '../../db/schema';
 import { isElectricFuelType } from '../../db/types';
 import { attributeDistance, type Period } from './distance';
-import { listDrivers } from './repository';
-
-export const DRIVER_RUNNING_CATEGORIES = ['fuel', 'maintenance', 'misc'] as const;
+import { DRIVER_RUNNING_CATEGORIES, type DriverData } from './read';
 
 const RUNNING_CATEGORIES = new Set<string>(DRIVER_RUNNING_CATEGORIES);
 
@@ -35,69 +30,21 @@ export interface DriverFigures {
 
 const round = (n: number, places = 2) => Math.round(n * 10 ** places) / 10 ** places;
 
-async function loadEntries(db: AppDb, vehicleId: string, period: Period) {
-  const to = new Date(period.to);
-  const readings = await db
-    .select({
-      odometer: odometerEntries.odometer,
-      at: odometerEntries.recordedAt,
-      driverId: odometerEntries.driverId,
-    })
-    .from(odometerEntries)
-    .where(and(eq(odometerEntries.vehicleId, vehicleId), lte(odometerEntries.recordedAt, to)));
-  const fillUps = await db
-    .select({ odometer: expenses.mileage, at: expenses.date, driverId: expenses.paidByDriverId })
-    .from(expenses)
-    .where(
-      and(eq(expenses.vehicleId, vehicleId), isNotNull(expenses.mileage), lte(expenses.date, to))
-    );
-  const points = [...readings, ...fillUps].map((p) => ({
-    odometer: p.odometer ?? 0,
-    at: p.at.getTime(),
-    driverId: p.driverId,
-  }));
+const VOLUME_UNITS_PER_HUNDREDTH = 10_000;
+const VOLUME_UNITS = 100 * VOLUME_UNITS_PER_HUNDREDTH;
 
-  const tripRows = await db
-    .select({
-      start: trips.startOdometer,
-      end: trips.endOdometer,
-      at: trips.tripDate,
-      driverId: trips.driverId,
-    })
-    .from(trips)
-    .where(eq(trips.vehicleId, vehicleId));
-  const spans = tripRows.map((t) => ({ ...t, at: t.at.getTime() }));
+const volumeUnits = (volume: number | null) => Math.round((volume ?? 0) * VOLUME_UNITS);
+const hundredthsOf = (units: number) => Math.round(units / VOLUME_UNITS_PER_HUNDREDTH) / 100;
 
-  const expenseRows = await db
-    .select({
-      category: expenses.category,
-      cents: expenses.expenseAmount,
-      volume: expenses.volume,
-      fuelType: expenses.fuelType,
-      payer: expenses.paidByDriverId,
-    })
-    .from(expenses)
-    .where(
-      and(
-        eq(expenses.vehicleId, vehicleId),
-        gte(expenses.date, new Date(period.from)),
-        lte(expenses.date, to)
-      )
-    );
-  const spending = expenseRows.filter((e) => RUNNING_CATEGORIES.has(e.category));
-
-  return { points, spans, spending };
-}
-
-export async function driverStats(db: AppDb, vehicleId: string, options: StatsOptions) {
-  const { points, spans, spending } = await loadEntries(db, vehicleId, options.period);
+export function driverStats(data: DriverData, options: StatsOptions) {
+  const { points, spans, drivers } = data;
+  const spending = data.spending.filter((e) => RUNNING_CATEGORIES.has(e.category));
   const distances = attributeDistance(points, spans, options.period, options.withEstimates);
   const totalOf = (key: string | null) => {
     const row = distances.get(key);
     return row ? row.trips + row.estimated : 0;
   };
 
-  const drivers = await listDrivers(db, vehicleId);
   const attributed = drivers.reduce((sum, d) => sum + totalOf(d.id), 0);
   const unattributed = [...distances.keys()]
     .filter((key) => !drivers.some((d) => d.id === key))
@@ -109,14 +56,14 @@ export async function driverStats(db: AppDb, vehicleId: string, options: StatsOp
         e.category === 'fuel' &&
         isElectricFuelType(e.fuelType) === electric &&
         (!payer || e.payer === payer);
-      return sum + (counts ? (e.volume ?? 0) : 0);
+      return sum + (counts ? volumeUnits(e.volume) : 0);
     }, 0);
   const centsPaidBy = (payer: string) =>
     spending.reduce((sum, e) => sum + (e.payer === payer ? e.cents : 0), 0);
   const runningCents = spending.reduce((sum, e) => sum + e.cents, 0);
   const perDistance = (amount: number) => (totalDistance > 0 ? amount / totalDistance : null);
-  const fuelRate = perDistance(boughtOf(false));
-  const chargeRate = perDistance(boughtOf(true));
+  const fuelRate = perDistance(boughtOf(false) / VOLUME_UNITS);
+  const chargeRate = perDistance(boughtOf(true) / VOLUME_UNITS);
   const used = (rate: number | null, distance: number) =>
     rate === null ? null : round(rate * distance);
 
@@ -134,9 +81,9 @@ export async function driverStats(db: AppDb, vehicleId: string, options: StatsOp
         you: d.userId === options.viewerUserId,
         distance: { trips: row.trips, estimated: row.estimated, total },
         share: options.everyone && attributed > 0 ? round(total / attributed, 4) : null,
-        fuelBought: round(boughtOf(false, d.id)),
+        fuelBought: hundredthsOf(boughtOf(false, d.id)),
         fuelUsed: options.includeCarCosts ? used(fuelRate, total) : null,
-        chargeBought: round(boughtOf(true, d.id)),
+        chargeBought: hundredthsOf(boughtOf(true, d.id)),
         chargeUsed: options.includeCarCosts ? used(chargeRate, total) : null,
         runningCostsPaid: centsPaidBy(d.id) / options.scale,
       };
