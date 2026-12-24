@@ -11,7 +11,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import {
-  DATE_ORDER_NOTICE,
+  DATE_ORDER_AND_UNITS_NOTICE,
   IMPORT_FORMATS,
   NEWLY_READ_COLUMN_NOTICE,
 } from '../import-mapping-presets';
@@ -331,12 +331,12 @@ describe('POST /import — the date order and units picked for a preset file', (
       dateFormat: 'dmy',
       distanceUnit: 'kilometers',
       volumeUnit: 'liters',
-      unresolved: ['dateFormat'],
+      unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit'],
     });
     const res = await importPreset('fuelly', csv, picked(defaults));
     const body = await json<ImportResponse>(res);
     expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
-    expect(body.data.notices).toEqual([DATE_ORDER_NOTICE, NEWLY_READ_COLUMN_NOTICE]);
+    expect(body.data.notices).toEqual([DATE_ORDER_AND_UNITS_NOTICE, NEWLY_READ_COLUMN_NOTICE]);
     const [row] = await listExpenses();
     expect(row.date.slice(0, 10)).toBe('2026-03-25');
     expect(row.mileage).toBe(1000);
@@ -371,11 +371,11 @@ describe('POST /import — the date order and units picked for a preset file', (
       dateFormat: 'mdy',
       distanceUnit: 'miles',
       volumeUnit: 'gallons_us',
-      unresolved: ['dateFormat'],
+      unresolved: ['dateFormat', 'distanceUnit', 'volumeUnit'],
     });
     const body = await json<ImportResponse>(await importPreset('drivvo', csv, picked(defaults)));
     expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
-    expect(body.data.notices).toEqual([DATE_ORDER_NOTICE, NEWLY_READ_COLUMN_NOTICE]);
+    expect(body.data.notices).toEqual([DATE_ORDER_AND_UNITS_NOTICE, NEWLY_READ_COLUMN_NOTICE]);
     const [row] = await listExpenses();
     expect(row.date.slice(0, 10)).toBe('2026-04-25');
     expect(row.mileage).toBe(161);

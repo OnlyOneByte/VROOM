@@ -41,6 +41,7 @@ const VOLUME_TERMS: VolumeTerm[] = [
   { ...US, word: 'gallon us' },
   { ...US, word: 'gallons us' },
   { ...US, word: 'gal us' },
+  { ...US, word: 'gals us' },
   { ...UK, word: 'uk gallon', endings: ['', 's'], fuelio: 'part' },
   { ...UK, word: 'imperial gallon', endings: ['', 's'] },
   { ...UK, word: 'imperial gal', endings: ['', 's'] },
@@ -49,15 +50,18 @@ const VOLUME_TERMS: VolumeTerm[] = [
   { ...UK, word: 'gallon imperial' },
   { ...UK, word: 'gallons imperial' },
   { ...UK, word: 'gal imperial' },
+  { ...UK, word: 'gals imperial' },
   { ...UK, word: 'gallon imp' },
   { ...UK, word: 'gallons imp' },
   { ...UK, word: 'gal imp' },
+  { ...UK, word: 'gals imp' },
   { ...UK, word: 'imp', fuelio: 'part' },
   { ...UK, word: 'imperial' },
   { ...UK, word: 'uk gal', endings: ['', 's'] },
   { ...UK, word: 'gallon uk' },
   { ...UK, word: 'gallons uk' },
   { ...UK, word: 'gal uk' },
+  { ...UK, word: 'gals uk' },
   { ...US, word: 'us', qualifier: true },
   { ...UK, word: 'uk', qualifier: true },
   { ...ANY_GALLON, word: 'gallon', endings: ['', 's'], fuelio: 'part' },
@@ -75,9 +79,11 @@ function fuelioPattern(term: UnitTerm<unknown>): RegExp | null {
   return new RegExp(term.fuelio === 'word' ? `\\b${text}\\b` : text, 'i');
 }
 
+const WORD_GAP = '[^a-z/|\\\\,;&+]*';
+
 function spelling(term: UnitTerm<unknown>): string {
   const endings = (term.endings ?? ['']).join('|');
-  return `${term.word.replace(/ /g, '[^a-z]*')}(?:${endings})`;
+  return `${term.word.replace(/ /g, WORD_GAP)}(?:${endings})`;
 }
 
 function everyTokenPattern(term: UnitTerm<unknown>): RegExp {
@@ -103,9 +109,9 @@ function termsNamedIn<T extends UnitTerm<unknown>>(terms: T[], label: string) {
   let rest = label.replace(DOTTED_ABBREVIATION, '$1$2');
   const named: T[] = [];
   for (const term of terms) {
-    const left = rest.replace(everyTokenPattern(term), ' ');
-    if (left !== rest) named.push(term);
-    rest = left;
+    const found = rest.match(everyTokenPattern(term)) ?? [];
+    named.push(...found.map(() => term));
+    rest = rest.replace(everyTokenPattern(term), ' ');
   }
   const leftover = named.length > 1 ? rest.replace(UNIT_CONNECTOR, ' ') : rest;
   return {
@@ -124,12 +130,13 @@ export function readDistanceLabel(label: string): UnitLabel<DistanceUnit> {
 
 function soleVolume(named: VolumeTerm[], joined: boolean): VolumeLabel | null {
   const sure = [...new Set(named.filter((term) => term.sure).map((term) => term.unit))];
-  const anyGallon = named.some((term) => !term.sure);
+  const bareGallons = named.filter((term) => !term.sure).length;
   const [unit, other] = sure;
   if (other !== undefined) return null;
-  if (unit === undefined) return anyGallon ? { unit: ANY_GALLON.unit, sure: false } : null;
-  const namedApart = joined || named.some((term) => term.sure && !term.qualifier);
-  return anyGallon && namedApart ? null : { unit, sure: true };
+  if (unit === undefined) return bareGallons > 0 ? { unit: ANY_GALLON.unit, sure: false } : null;
+  const namedApart =
+    joined || bareGallons > 1 || named.some((term) => term.sure && !term.qualifier);
+  return bareGallons > 0 && namedApart ? null : { unit, sure: true };
 }
 
 export function readVolumeLabel(label: string): UnitLabel<VolumeUnit> {

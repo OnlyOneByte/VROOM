@@ -11,10 +11,12 @@ import { DistanceUnit, VolumeUnit } from '../../../types';
 import { buildImportPlan } from '../import-csv';
 import type { ColumnMapping, TargetUnits } from '../import-mapping';
 import {
+  DATE_ORDER_AND_UNITS_NOTICE,
   DATE_ORDER_NOTICE,
   findImportFormat,
   type ImportChoices,
   NEWLY_READ_COLUMN_NOTICE,
+  UNITS_NOTICE,
 } from '../import-mapping-presets';
 import DIALOG_REQUESTS from './fixtures/preset-dialog-requests.json';
 import ISO_DEV_OUTCOMES from './fixtures/preset-iso-dev-outcomes.json';
@@ -158,7 +160,19 @@ const DEV_DIALOG_KEYS = [
 const DIALOG_CASES = DIALOG_REQUESTS as DialogCase[];
 
 const leavesDateOpen = (c: DialogCase) => c.defaults.unresolved?.includes('dateFormat') ?? false;
+const changesUnits = (c: DialogCase) =>
+  c.request.distanceUnit !== c.devRequest.distanceUnit ||
+  c.request.volumeUnit !== c.devRequest.volumeUnit;
 const readsColumnsDevSkipped = (c: DialogCase) => c.notices.includes(NEWLY_READ_COLUMN_NOTICE);
+const matchesPresetDefaults = (c: DialogCase) => !leavesDateOpen(c) && !changesUnits(c);
+
+function expectedReimportNotice(c: DialogCase): string | undefined {
+  if (leavesDateOpen(c) && changesUnits(c)) return DATE_ORDER_AND_UNITS_NOTICE;
+  if (leavesDateOpen(c)) return DATE_ORDER_NOTICE;
+  return changesUnits(c) ? UNITS_NOTICE : undefined;
+}
+
+const REIMPORT_NOTICES = [DATE_ORDER_NOTICE, UNITS_NOTICE, DATE_ORDER_AND_UNITS_NOTICE];
 
 async function seedUsCar(): Promise<string> {
   return seedVehicle(ctx, {
@@ -221,6 +235,19 @@ function presetNative(
   return format.toNativeCsv(csv, { mapping, targetUnitsFor, timeZone });
 }
 
+async function replayAfterDev(dialog: DialogCase) {
+  const targetVehicle = await seedUsCar();
+  const dev = await planFor(
+    dialog.csv,
+    { ...dialog.devRequest, targetVehicle },
+    devPresetNativeCsv
+  );
+  await saveDevRows(dev);
+  const saved = await countExpenses();
+  const replay = await importThrough(dialog.csv, { ...dialog.request, targetVehicle });
+  return { dev, saved, replay };
+}
+
 describe('every request in the dialog fixture', () => {
   for (const dialog of DIALOG_CASES) {
     const { name, csv, devDefaults, devRequest, defaults, notices, request } = dialog;
@@ -237,42 +264,56 @@ describe('every request in the dialog fixture', () => {
       expect(Object.keys(request).sort()).toEqual(DEV_DIALOG_KEYS);
     });
 
-    test(`${name}: the date order notice shows exactly when the date format is left open`, () => {
-      expect(notices.includes(DATE_ORDER_NOTICE)).toBe(leavesDateOpen(dialog));
+    test(`${name}: the re-import notice shows exactly when the date order is left open or the units differ from the preset's`, () => {
+      const expected = expectedReimportNotice(dialog);
+      expect(notices.filter((notice) => REIMPORT_NOTICES.includes(notice))).toEqual(
+        expected ? [expected] : []
+      );
     });
 
-    if (!leavesDateOpen(dialog) && !readsColumnsDevSkipped(dialog)) {
-      test(`${name}: dates that agree with the dev default send dev's request unchanged`, () => {
+    if (matchesPresetDefaults(dialog)) {
+      test(`${name}: a date order and units that match the preset's send dev's request unchanged`, () => {
         expect(request).toEqual(devRequest);
       });
     }
+
+    test(`${name}: replaying dev's import adds no rows unless the preview warns that it may`, async () => {
+      const { dev, saved, replay } = await replayAfterDev(dialog);
+      expect(dev.rows.length).toBeGreaterThan(0);
+      expect(saved).toBe(dev.rows.filter((row) => row.expense).length);
+      const warned = notices.some(
+        (notice) => REIMPORT_NOTICES.includes(notice) || notice === NEWLY_READ_COLUMN_NOTICE
+      );
+      if (!warned) {
+        expect(replay).toMatchObject({ imported: 0, duplicates: saved });
+        expect(await countExpenses()).toBe(saved);
+      }
+      if (matchesPresetDefaults(dialog) && !readsColumnsDevSkipped(dialog)) {
+        expect(warned).toBe(false);
+      }
+    });
   }
 
-  test('the fixture covers agreeing, disagreeing, ambiguous and newly read files', () => {
-    const agreeing = DIALOG_CASES.filter((c) => !leavesDateOpen(c) && !readsColumnsDevSkipped(c));
+  test('the fixture covers agreeing, disagreeing, ambiguous, unit-changing and newly read files', () => {
+    const agreeing = DIALOG_CASES.filter(
+      (c) => matchesPresetDefaults(c) && !readsColumnsDevSkipped(c)
+    );
     expect(agreeing.map((c) => c.request.source).sort()).toEqual(['drivvo', 'fuelly']);
     expect(DIALOG_CASES.filter(leavesDateOpen).length).toBeGreaterThanOrEqual(3);
+    expect(DIALOG_CASES.some((c) => changesUnits(c) && !leavesDateOpen(c))).toBe(true);
     expect(DIALOG_CASES.some((c) => readsColumnsDevSkipped(c) && !leavesDateOpen(c))).toBe(true);
   });
 });
 
-describe("dev's dialog request on a file, replayed with this dialog's request", () => {
-  const replayable = DIALOG_CASES.filter(
-    (c) => !readsColumnsDevSkipped(c) && JSON.stringify(c.request) === JSON.stringify(c.devRequest)
-  );
-  for (const { name, csv, devRequest, request } of replayable) {
-    test(`${name}: imports no new rows`, async () => {
-      const targetVehicle = await seedUsCar();
-      const dev = await planFor(csv, { ...devRequest, targetVehicle }, devPresetNativeCsv);
-      expect(dev.rows.every((row) => row.status === 'ready')).toBe(true);
-      await saveDevRows(dev);
-      const saved = await countExpenses();
-      expect(saved).toBe(dev.rows.length);
-      expect(await importThrough(csv, { ...request, targetVehicle })).toMatchObject({
-        imported: 0,
-        duplicates: saved,
-      });
-      expect(await countExpenses()).toBe(saved);
+describe('agreeing dates with units picked away from the preset defaults', () => {
+  const unitChanging = DIALOG_CASES.filter((c) => changesUnits(c) && !leavesDateOpen(c));
+  for (const dialog of unitChanging) {
+    test(`${dialog.name}: the preview names units in its re-import notice, since replaying dev's import adds rows`, async () => {
+      expect(dialog.notices).toContain(UNITS_NOTICE);
+      expect(dialog.request).not.toEqual(dialog.devRequest);
+      const { saved, replay } = await replayAfterDev(dialog);
+      expect(replay.imported).toBeGreaterThan(0);
+      expect(await countExpenses()).toBe(saved + replay.imported);
     });
   }
 });

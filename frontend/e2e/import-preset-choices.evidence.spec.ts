@@ -15,6 +15,9 @@ const FUELLY_CSV = [
 const DATE_ORDER_NOTICE =
 	'Rows imported from this file before may have been read with the other date order, so they may be imported again.';
 
+const CARD_COPY =
+	"Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what Fuelly uses, or can't be told apart, they show Choose… below, and the preview waits until you pick them. This file has no vehicle column, so choose which vehicle these entries belong to.";
+
 const PENDING_HINT =
 	'Pick the date format, odometer unit, and volume unit your file uses to see the preview.';
 
@@ -116,6 +119,7 @@ test.describe('Choices a Fuelly or Drivvo file leaves open', () => {
 
 				await expect(dialog.getByTestId('preset-choices-needed')).toHaveText(PENDING_HINT);
 				await expect(dialog.getByLabel('Date format')).toHaveText(/Choose…/);
+				await expect(dialog.getByText(CARD_COPY)).toBeVisible();
 				await expect(dialog.getByRole('button', { name: /^Import \d+ expenses?$/ })).toBeDisabled();
 				await expect(dialog.getByText('Click outside the box to preview.')).toHaveCount(0);
 				await capture(page, testInfo, `waiting-${width}-${theme}`);

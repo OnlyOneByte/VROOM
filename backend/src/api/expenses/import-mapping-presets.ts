@@ -6,6 +6,7 @@ import { csvDelimiter } from '../../utils/csv-delimiter';
 import { alwaysAvailable, type ProviderDescriptor } from '../providers/descriptor';
 import { fuelioFormat } from './fuelio-import';
 import {
+  acceptsForeignDate,
   applyMapping,
   type ColumnMapping,
   CSV_ACCEPT,
@@ -59,8 +60,6 @@ export interface ImportFormat {
   toNativeCsv(text: string, opts: ImportFormatOptions): NativeCsvResult;
 }
 
-const DAY_MONTH_YEAR = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\b/;
-
 const SAMPLE_PARSE_ATTEMPTS = 20;
 
 function parseSampleRows(sample: string): Record<string, string>[] {
@@ -86,23 +85,13 @@ function parseSampleRows(sample: string): Record<string, string>[] {
   return [];
 }
 
-function isCalendarDate(year: number, month: number, day: number): boolean {
-  const fullYear = year < 100 ? year + 2000 : year;
-  if (month < 1 || month > 12 || day < 1) return false;
-  return day <= new Date(Date.UTC(fullYear, month, 0)).getUTCDate();
-}
-
 export function inferDateOrder(sample: string, column: string): 'mdy' | 'dmy' | null {
   const rows = parseSampleRows(sample);
   const seen = new Set<'mdy' | 'dmy'>();
   for (const row of rows) {
-    const match = DAY_MONTH_YEAR.exec(row[column] ?? '');
-    if (!match) continue;
-    const first = Number(match[1]);
-    const second = Number(match[2]);
-    const year = Number(match[3]);
-    const monthFirst = isCalendarDate(year, first, second);
-    const dayFirst = isCalendarDate(year, second, first);
+    const value = row[column] ?? '';
+    const monthFirst = acceptsForeignDate(value, 'mdy');
+    const dayFirst = acceptsForeignDate(value, 'dmy');
     if (dayFirst && !monthFirst) seen.add('dmy');
     if (monthFirst && !dayFirst) seen.add('mdy');
   }
@@ -337,8 +326,9 @@ function unresolvedChoices(
 ): ImportChoiceField[] {
   const unresolved: ImportChoiceField[] = [];
   if (dateOrder !== preset.dateFormat) unresolved.push('dateFormat');
-  if (preset.distanceUnit && !file.distance) unresolved.push('distanceUnit');
-  if (preset.volumeUnit && !file.volume?.sure) unresolved.push('volumeUnit');
+  if (preset.distanceUnit && file.distance !== preset.distanceUnit) unresolved.push('distanceUnit');
+  const volumeSettled = file.volume?.sure && file.volume.unit === preset.volumeUnit;
+  if (preset.volumeUnit && !volumeSettled) unresolved.push('volumeUnit');
   return unresolved;
 }
 
@@ -361,6 +351,12 @@ function presetDefaults(preset: MappingPreset, sample: string): ImportChoices | 
 export const DATE_ORDER_NOTICE =
   'Rows imported from this file before may have been read with the other date order, so they may be imported again.';
 
+export const UNITS_NOTICE =
+  'Rows imported from this file before may have been read in other units, so they may be imported again.';
+
+export const DATE_ORDER_AND_UNITS_NOTICE =
+  'Rows imported from this file before may have been read with the other date order and in other units, so they may be imported again.';
+
 export const NEWLY_READ_COLUMN_NOTICE =
   'Rows imported from this file before were read without its odometer or volume column, so they may be imported again.';
 
@@ -368,9 +364,28 @@ function readsColumnsDevSkipped(preset: MappingPreset, file: FileColumns): boole
   return LOOSELY_MATCHED_FIELDS.some((field) => file.columns[field] !== preset.columns[field]);
 }
 
-function fileNotices(preset: MappingPreset, file: FileColumns, text: string): string[] {
+function changesUnits(preset: MappingPreset, chosen: ColumnMapping): boolean {
+  return chosen.distanceUnit !== preset.distanceUnit || chosen.volumeUnit !== preset.volumeUnit;
+}
+
+function reimportNotice(dateOrderOpen: boolean, unitsChanged: boolean): string | undefined {
+  if (dateOrderOpen && unitsChanged) return DATE_ORDER_AND_UNITS_NOTICE;
+  if (dateOrderOpen) return DATE_ORDER_NOTICE;
+  return unitsChanged ? UNITS_NOTICE : undefined;
+}
+
+function fileNotices(
+  preset: MappingPreset,
+  file: FileColumns,
+  text: string,
+  chosen: ColumnMapping
+): string[] {
   const notices: string[] = [];
-  if (leavesDateOrderOpen(preset, file, text)) notices.push(DATE_ORDER_NOTICE);
+  const reimport = reimportNotice(
+    leavesDateOrderOpen(preset, file, text),
+    changesUnits(preset, chosen)
+  );
+  if (reimport) notices.push(reimport);
   if (readsColumnsDevSkipped(preset, file)) notices.push(NEWLY_READ_COLUMN_NOTICE);
   return notices;
 }
@@ -405,8 +420,9 @@ function presetNativeCsv(
   { mapping, targetUnitsFor, timeZone }: ImportFormatOptions
 ): NativeCsvResult {
   const file = fileColumnsOf(preset, text);
-  const result = applyMapping(text, chosenMapping(preset, mapping, file), targetUnitsFor, timeZone);
-  const notices = fileNotices(preset, file, text);
+  const chosen = chosenMapping(preset, mapping, file);
+  const result = applyMapping(text, chosen, targetUnitsFor, timeZone);
+  const notices = fileNotices(preset, file, text, chosen);
   return notices.length > 0 ? { ...result, notices } : result;
 }
 

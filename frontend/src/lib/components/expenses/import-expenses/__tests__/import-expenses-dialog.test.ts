@@ -530,29 +530,42 @@ describe('ImportExpensesDialog', () => {
 		expect(mocks.importExpensesCsv).toHaveBeenLastCalledWith(FUEL_CSV, false, picked);
 	});
 
-	test('the detected-import card says units and dates come from the file and open choices wait for a pick', async () => {
-		mocks.detectImportSource.mockResolvedValue({
-			...FUELLY,
-			defaults: {
-				dateFormat: 'mdy',
-				distanceUnit: 'miles',
-				volumeUnit: 'gallons_us',
-				unresolved: ['volumeUnit']
+	const CARD_COPY =
+		"Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what Fuelly uses, or can't be told apart, they show Choose… below, and the preview waits until you pick them.";
+
+	for (const [reason, name] of [
+		['the dates settle on the other order', 'fuelly-day-first-disagrees'],
+		["the dates can't be told apart", 'fuelly-impossible-date-ambiguous'],
+		['the headers name units Fuelly does not use', 'fuelly-labelled-metric-agrees']
+	] as const) {
+		test(`the detected-import card explains the Choose… pickers when ${reason}`, async () => {
+			const dialogCase = DIALOG_CASES.find(c => c.name === name);
+			if (!dialogCase) throw new Error(`expected the ${name} fixture`);
+			mocks.detectImportSource.mockResolvedValue({
+				...FUELLY,
+				defaults: dialogCase.defaults
+			});
+			renderDialog();
+
+			await chooseFile(dialogCase.csv, 'export.csv');
+
+			await waitFor(() =>
+				expect(screen.getByText(/they show Choose… below/)).toHaveTextContent(CARD_COPY)
+			);
+			const open = dialogCase.defaults.unresolved ?? [];
+			expect(open.length).toBeGreaterThan(0);
+			const labels = {
+				dateFormat: 'Date format',
+				distanceUnit: 'Odometer unit',
+				volumeUnit: 'Volume unit'
+			} as const;
+			for (const field of open) {
+				expect(screen.getByLabelText(labels[field])).toHaveTextContent('Choose…');
 			}
+			expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+			expect(importButton()).toBeDisabled();
 		});
-		renderDialog();
-
-		await chooseFile(FUEL_CSV, 'fuel.csv');
-
-		await waitFor(() =>
-			expect(
-				screen.getByText(/Units come from the column headers and the date order from the dates\./)
-			).toHaveTextContent(
-				"Columns are mapped automatically. Units come from the column headers and the date order from the dates. Anything your file doesn't settle shows Choose… below, and the preview waits until you pick it."
-			)
-		);
-		expect(screen.queryByText(/start from what Fuelly uses/)).toBeNull();
-	});
+	}
 
 	test('a preset with no defaults shows no format pickers', async () => {
 		mocks.detectImportSource.mockResolvedValue(FUELLY);

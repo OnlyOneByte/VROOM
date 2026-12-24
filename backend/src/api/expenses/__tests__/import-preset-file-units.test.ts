@@ -5,6 +5,7 @@ import type { ColumnMapping, ImportDateFormat, TargetUnits } from '../import-map
 import {
   DATE_ORDER_NOTICE,
   findImportFormat,
+  type ImportChoiceField,
   type ImportChoices,
   type ImportFormat,
 } from '../import-mapping-presets';
@@ -76,6 +77,7 @@ interface PresetFiles {
   row: (date: string, odometer: string, volume: string) => string;
   usLabels: [string, string];
   metricLabels: [string, string];
+  devUnits: 'us' | 'metric';
 }
 
 const PRESETS: PresetFiles[] = [
@@ -86,6 +88,7 @@ const PRESETS: PresetFiles[] = [
     row: (date, odometer, volume) => `${date},${odometer},${volume},40.00,Gas`,
     usLabels: ['Odometer (mi)', 'Fill Amount (US gal)'],
     metricLabels: ['Odometer (km)', 'Fill Amount (L)'],
+    devUnits: 'us',
   },
   {
     id: 'drivvo',
@@ -94,6 +97,7 @@ const PRESETS: PresetFiles[] = [
     row: (date, odometer, volume) => `${date},${odometer},40.00,${volume},Gas`,
     usLabels: ['Odometer (mi)', 'Volume (US gallon)'],
     metricLabels: ['Odometer (km)', 'Volume (liters)'],
+    devUnits: 'metric',
   },
 ];
 
@@ -101,6 +105,17 @@ const DATE_ORDERS = [
   { order: 'mdy', dates: ['04/25/2026', '05/03/2026'] },
   { order: 'dmy', dates: ['25/04/2026', '03/05/2026'] },
 ] as const;
+
+function leftOpen(
+  preset: PresetFiles,
+  order: ImportDateFormat,
+  units: 'us' | 'metric'
+): ImportChoiceField[] {
+  const dateOpen: ImportChoiceField[] = order === preset.devOrder ? [] : ['dateFormat'];
+  const unitsOpen: ImportChoiceField[] =
+    units === preset.devUnits ? [] : ['distanceUnit', 'volumeUnit'];
+  return [...dateOpen, ...unitsOpen];
+}
 
 describe('a Fuelly or Drivvo file is detected in its own units and date order', () => {
   for (const preset of PRESETS) {
@@ -116,7 +131,7 @@ describe('a Fuelly or Drivvo file is detected in its own units and date order', 
           dateFormat: order,
           distanceUnit: DistanceUnit.MILES,
           volumeUnit: VolumeUnit.GALLONS_US,
-          unresolved: order === preset.devOrder ? [] : ['dateFormat'],
+          unresolved: leftOpen(preset, order, 'us'),
         });
         const rows = importRows(preset.id, csv, picks(choices), METRIC_CAR);
         expect(rows.map((r) => r.status)).toEqual(['ready', 'ready']);
@@ -136,7 +151,7 @@ describe('a Fuelly or Drivvo file is detected in its own units and date order', 
           dateFormat: order,
           distanceUnit: DistanceUnit.KILOMETERS,
           volumeUnit: VolumeUnit.LITERS,
-          unresolved: order === preset.devOrder ? [] : ['dateFormat'],
+          unresolved: leftOpen(preset, order, 'metric'),
         });
         const rows = importRows(preset.id, csv, picks(choices), US_CAR);
         expect(rows.map((r) => r.status)).toEqual(['ready', 'ready']);
@@ -181,12 +196,16 @@ describe('what detection leaves for the person to pick', () => {
   });
 
   test('a bare gallon label suggests US gallons but leaves the choice to the person', () => {
-    for (const label of ['gal', 'gallons', 'Gallon']) {
-      const csv = `Date,Odometer (mi),Total price,Volume (${label}),Type of fuel\n25/03/2026,100,40,10,Gas`;
-      expect(detected('drivvo', csv)).toMatchObject({
+    for (const label of ['gal', 'gals', 'gallons', 'Gallon']) {
+      expect(volumeUnitInLabel(label), label).toEqual({ unit: VolumeUnit.GALLONS_US, sure: false });
+      const csv = `Date,Odometer (mi),Fill Amount (${label}),Price\n03/25/2026,100,10,40`;
+      expect(detected('fuelly', csv), label).toMatchObject({
         distanceUnit: DistanceUnit.MILES,
         volumeUnit: VolumeUnit.GALLONS_US,
         unresolved: ['volumeUnit'],
+      });
+      expect(nativeCells('fuelly', csv, { dateFormat: 'mdy' })[0], label).toMatchObject({
+        volume: '10',
       });
     }
     const csv =
@@ -293,8 +312,9 @@ describe('unit labels', () => {
       ['ltr', VolumeUnit.LITERS],
     ];
     for (const [label, unit] of cases) {
+      expect(volumeUnitInLabel(label), label).toEqual({ unit, sure: true });
       const csv = `Date,Odometer (mi),Total price,Volume (${label}),Type of fuel\n25/03/2026,100,40,10,Gas`;
-      expect(detected('drivvo', csv), label).toMatchObject({ volumeUnit: unit, unresolved: [] });
+      expect(detected('drivvo', csv), label).toMatchObject({ volumeUnit: unit });
       const [row] = importRows('drivvo', csv, {}, METRIC_CAR);
       expect(row?.status, `${label}: ${row?.message}`).toBe('ready');
       expect(row?.expense?.mileage).toBe(161);
@@ -374,7 +394,7 @@ describe('which header a preset column reads', () => {
       dateFormat: 'dmy',
       distanceUnit: DistanceUnit.KILOMETERS,
       volumeUnit: VolumeUnit.GALLONS_US,
-      unresolved: [],
+      unresolved: ['volumeUnit'],
     });
     const [row] = importRows('drivvo', csv, picks(detected('drivvo', csv)), METRIC_CAR);
     expect(row?.status, row?.message).toBe('ready');
@@ -474,6 +494,13 @@ const DATE_ORDER_FILES = [
   { settles: 'mdy', dates: ['02/29/2024', '02/30/2024'] },
   { settles: 'dmy', dates: ['29/02/24', '30/02/24'] },
   { settles: null, dates: ['02/29/2026', '04/03/2026'] },
+  { settles: 'mdy', dates: ['03/25/2026T08:30:00', '04/03/2026'] },
+  { settles: 'dmy', dates: ['25/03/2026T08:30:00', '04/03/2026'] },
+  { settles: 'mdy', dates: ['03/25/2026 8:30 PM', '04/03/2026'] },
+  { settles: null, dates: ['02/25/2026 25:00', '04/03/2026'] },
+  { settles: null, dates: ['25/02/2026 25:00', '04/03/2026'] },
+  { settles: null, dates: ['02/25/2026 9:61', '04/03/2026'] },
+  { settles: null, dates: ['03/25/1800', '04/03/2026'] },
 ] as const;
 
 function nativeResult(id: string, csv: string, dateFormat: ImportDateFormat) {
@@ -489,7 +516,7 @@ describe('the date order a Fuelly or Drivvo file settles', () => {
     for (const { settles, dates } of DATE_ORDER_FILES) {
       const agrees = settles === preset.devOrder;
       const csv = [
-        preset.header(...preset.usLabels),
+        preset.header(...(preset.devUnits === 'us' ? preset.usLabels : preset.metricLabels)),
         preset.row(dates[0], '100', '10'),
         preset.row(dates[1], '200', '10'),
       ].join('\n');
@@ -530,13 +557,14 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
       'U.K. gal',
       'U.K. gallons',
     ]) {
+      expect(volumeUnitInLabel(label), label).toEqual({ unit: VolumeUnit.GALLONS_UK, sure: true });
       for (const volume of [`Volume (${label})`, `Volume ${label}`]) {
         const csv = drivvo('Odometer km', volume);
         expect(detected('drivvo', csv), volume).toEqual({
           dateFormat: 'dmy',
           distanceUnit: DistanceUnit.KILOMETERS,
           volumeUnit: VolumeUnit.GALLONS_UK,
-          unresolved: [],
+          unresolved: ['volumeUnit'],
         });
         const [row] = importRows('drivvo', csv, picks(detected('drivvo', csv)), METRIC_CAR);
         expect(row?.status, `${volume}: ${row?.message}`).toBe('ready');
@@ -630,6 +658,50 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
     }
   });
 
+  test('two gallon abbreviations beside one qualifier are left to the person, and the column still reads', () => {
+    for (const label of ['gal / gals UK', 'gal / gals US', 'gals / gal imp', 'gal, gals, UK']) {
+      expect(volumeUnitInLabel(label), label).toBeNull();
+    }
+    for (const label of ['gal / gals UK', 'gals/gal US', 'gals / gal imp']) {
+      for (const volume of [`Fill Amount (${label})`, `Fill Amount ${label}`]) {
+        const csv = `Date,Odometer (mi),${volume},Price\n03/25/2026,1000,10,40.00`;
+        expect(detected('fuelly', csv)?.unresolved, volume).toEqual(['volumeUnit']);
+        expect(nativeCells('fuelly', csv)[0], volume).toMatchObject({ volume: '10' });
+        const [row] = importRows('fuelly', csv, { volumeUnit: VolumeUnit.GALLONS_US });
+        expect(row?.expense?.volume, volume).toBe(10);
+      }
+    }
+  });
+
+  test('a qualified plural gallon abbreviation on its own names that gallon', () => {
+    expect(volumeUnitInLabel('gals UK')).toEqual({ unit: VolumeUnit.GALLONS_UK, sure: true });
+    expect(volumeUnitInLabel('gals US')).toEqual({ unit: VolumeUnit.GALLONS_US, sure: true });
+    expect(volumeUnitInLabel('gals imp')).toEqual({ unit: VolumeUnit.GALLONS_UK, sure: true });
+  });
+
+  test('a slash between gallon spellings offers a choice rather than naming one gallon', () => {
+    for (const label of ['gal / Imp.', 'gal imp/US', 'gal/imp', 'US/gal imp', 'gal imp | US gal']) {
+      expect(volumeUnitInLabel(label), label).toBeNull();
+      for (const volume of [`Volume (${label})`, `Volume ${label}`]) {
+        const csv = drivvo('Odometer (km)', volume);
+        expect(detected('drivvo', csv)?.unresolved, volume).toEqual(['volumeUnit']);
+        expect(nativeCells('drivvo', csv, { dateFormat: 'dmy' })[0], volume).toMatchObject({
+          volume: '10',
+        });
+        const [row] = importRows(
+          'drivvo',
+          csv,
+          { dateFormat: 'dmy', volumeUnit: VolumeUnit.GALLONS_US },
+          METRIC_CAR
+        );
+        expect(row?.expense?.volume, volume).toBeCloseTo(37.854, 3);
+      }
+    }
+    for (const label of ['gal Imp.', 'gal imp', 'gal. imp', 'gal-imp']) {
+      expect(volumeUnitInLabel(label), label).toEqual({ unit: VolumeUnit.GALLONS_UK, sure: true });
+    }
+  });
+
   test('vs or versus between two units joins them like or, so the column still reads', () => {
     for (const [odometer, volume] of [
       ['Odometer (km)', 'Volume L vs. UK gal'],
@@ -668,7 +740,7 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
       const csv = drivvo('Odometer km', volume);
       expect(detected('drivvo', csv), volume).toMatchObject({
         volumeUnit: VolumeUnit.GALLONS_US,
-        unresolved: [],
+        unresolved: ['volumeUnit'],
       });
       const [row] = importRows('drivvo', csv, picks(detected('drivvo', csv)), METRIC_CAR);
       expect(row?.expense?.volume, volume).toBeCloseTo(37.854, 3);
