@@ -753,12 +753,15 @@ jobs:
     timeout-minutes: 20
     # The core pages against the real backend's demo garage, at 375 and 1280 in light and
     # dark. It fails on any serious or critical WCAG 2.x A/AA violation; every scan's full
-    # violation list is attached to the report.
+    # violation list is attached to the report. Then the real-backend smoke suite
+    # (frontend/e2e-a11y/smoke*.spec.ts) runs against the same servers, non-blocking until it
+    # has been green on dev, and uploads its own report with the backend log. Its write tests
+    # add accounts straight into the backend's SQLite file, so that file lives in the runner's
+    # temp directory, which the job env can't name: the backend step and the smoke step set it.
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
-      DATABASE_URL: ./data/a11y.db
       PORT: 3001
       HOST: 127.0.0.1
       FRONTEND_URL: http://127.0.0.1:4173
@@ -791,6 +794,8 @@ jobs:
         run: npm run build
 
       - name: Start the backend and the built frontend
+        env:
+          DATABASE_URL: ${{ runner.temp }}/a11y.db
         run: |
           (cd backend && nohup bun src/index.ts > "$RUNNER_TEMP/backend.log" 2>&1 &)
           (cd frontend && PORT=4173 PUBLIC_API_URL=http://127.0.0.1:3001 nohup node build > "$RUNNER_TEMP/frontend.log" 2>&1 &)
@@ -814,6 +819,25 @@ jobs:
             frontend/playwright-report/
             ${{ runner.temp }}/backend.log
             ${{ runner.temp }}/frontend.log
+          retention-days: 14
+
+      - name: Run the real-backend smoke suite
+        continue-on-error: true
+        working-directory: ./frontend
+        env:
+          E2E_DISPOSABLE_DB: "1"
+          DATABASE_URL: ${{ runner.temp }}/a11y.db
+        run: npx playwright test -c e2e-a11y/smoke.config.ts
+
+      - name: Upload smoke suite report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke
+          path: |
+            frontend/playwright-report/smoke/
+            frontend/test-results/smoke/
+            ${{ runner.temp }}/backend.log
           retention-days: 14
 
   check-images:
