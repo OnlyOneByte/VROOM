@@ -43,6 +43,8 @@ const DAY_MS = 86_400_000;
 const NO_PROJECTION =
 	"This payment can't be projected to a payoff, so there's no time or interest saving to show.";
 const OVERDUE_START_DAYS_AGO = 59;
+const FIXED_NOW = Date.parse('2026-06-15T00:00:00.000Z');
+const PREVIEW_PAUSE_AT = FIXED_NOW + 10 * 60_000;
 
 function financedCamry(
 	frequency: string,
@@ -134,7 +136,7 @@ for (const theme of ['light', 'dark'] as const) {
 					page
 				}, testInfo) => {
 					await seed(page, financedCamry(cadence.frequency, cadence.saved));
-					await page.clock.install();
+					await page.clock.install({ time: FIXED_NOW });
 					await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
 					const html = page.locator('html');
 					if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
@@ -172,8 +174,7 @@ for (const theme of ['light', 'dark'] as const) {
 					await capture(page, testInfo, `${cadence.frequency}-planner-impact-${label}`);
 
 					const save = dialog.getByRole('button', { name: 'Save' });
-					const pageNow = await page.evaluate(() => Date.now());
-					await page.clock.pauseAt(pageNow + 1000);
+					await page.clock.pauseAt(PREVIEW_PAUSE_AT);
 					await amount.fill(cadence.retyped);
 					await expect(amount).toHaveValue(cadence.retyped);
 					await expect(dialog.getByText(cadence.summary)).toBeVisible();
@@ -271,7 +272,9 @@ for (const theme of ['light', 'dark'] as const) {
 				await seed(page, financedCamry('weekly', 50));
 				await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
 				const sentence = page.getByTestId('loan-sentence');
-				await expect(sentence).toHaveText(/At \$50\.00 a week there's no projected payoff\.$/);
+				await expect(sentence).toHaveText(
+					/At\s+\$50\.00\s+a week\s+there's no projected payoff\.$/
+				);
 				await expect(sentence).not.toHaveText(/paid off/);
 				await capture(page, testInfo, `weekly-hero-no-projected-payoff-capped-${label}`);
 			});
@@ -292,7 +295,9 @@ for (const theme of ['light', 'dark'] as const) {
 				const next = page.getByRole('region', { name: 'Next payment' });
 				await expect(next.getByTestId('payment-countdown')).toHaveText(/^Overdue by \d+ days?$/);
 				const sentence = page.getByTestId('loan-sentence');
-				await expect(sentence).toHaveText(/At \$120\.00 a week it's paid off in \w{3} \d{4}\.$/);
+				await expect(sentence).toHaveText(
+					/At\s+\$120\.00\s+a week\s+it's paid off in\s+\w{3} \d{4}\.$/
+				);
 				await expect(sentence).not.toHaveText(/no projected payoff/);
 				await capture(page, testInfo, `weekly-overdue-projects-from-next-due-date-${label}`);
 
@@ -315,7 +320,7 @@ for (const theme of ['light', 'dark'] as const) {
 				await seed(page, financedCamry('weekly', 120, undefined, { computedBalance: 60_000 }));
 				await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
 				await expect(page.getByTestId('loan-sentence')).toHaveText(
-					/At \$120\.00 a week there's no projected payoff\.$/
+					/At\s+\$120\.00\s+a week\s+there's no projected payoff\.$/
 				);
 				const next = page.getByRole('region', { name: 'Next payment' });
 				await next.getByRole('button', { name: 'Payment planner' }).click();

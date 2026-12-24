@@ -20,17 +20,9 @@
       "issue": "#3443",
       "postgres": 8
     },
-    "GET /api/v1/calendar/feed/:file": {
-      "issue": "#3389",
-      "postgres": 11
-    },
     "GET /api/v1/reminders/notifications": {
       "issue": "#3318",
       "postgres": 5
-    },
-    "GET /api/v1/odometer/entry/:id": {
-      "issue": "#3444",
-      "postgres": 4
     },
     "POST /api/v1/vehicles/:vehicleId/drivers": {
       "issue": "#3444",
@@ -117,8 +109,8 @@
       "postgres": 11
     },
     "PUT /api/v1/odometer/:id": {
-      "issue": "#3319",
-      "postgres": 9
+      "issue": "#0",
+      "postgres": 15
     },
     "PUT /api/v1/calendar/feed": {
       "issue": "#0",
@@ -133,8 +125,8 @@
       "postgres": 16
     },
     "PUT /api/v1/trips/:id": {
-      "issue": "#3319",
-      "postgres": 8
+      "issue": "#0",
+      "postgres": 25
     },
     "DELETE /api/v1/insurance/:id/terms/:termId": {
       "issue": "#3317",
@@ -148,17 +140,13 @@
       "issue": "#3317",
       "postgres": 20
     },
-    "DELETE /api/v1/odometer/:id": {
-      "issue": "#3319",
-      "postgres": 10
-    },
     "DELETE /api/v1/reminders/:id": {
       "issue": "#3318",
       "postgres": 11
     },
     "DELETE /api/v1/trips/:id": {
-      "issue": "#3319",
-      "postgres": 11
+      "issue": "#0",
+      "postgres": 6
     },
     "GET /api/v1/photos/:entityType/:entityId": {
       "issue": "#3442",
@@ -187,6 +175,22 @@
     "DELETE /api/v1/photos/orphans": {
       "issue": "#3442",
       "postgres": 6
+    },
+    "GET /api/v1/analytics/query/items": {
+      "issue": "#0",
+      "postgres": 4
+    },
+    "GET /api/v1/analytics/quick-stats": {
+      "issue": "#0",
+      "postgres": 9
+    },
+    "GET /api/v1/analytics/vehicle-tco": {
+      "issue": "#0",
+      "postgres": 4
+    },
+    "GET /api/v1/analytics/vehicle-expenses": {
+      "issue": "#0",
+      "postgres": 4
     }
   },
   "unbudgeted": [
@@ -207,11 +211,6 @@
     "GET /api/v1/sync/restore/providers",
     "GET /api/v1/sync/restore/photos",
     "GET /api/v1/sync/restore/jobs/:jobId",
-    "GET /api/v1/analytics/query/items",
-    "GET /api/v1/analytics/quick-stats",
-    "GET /api/v1/analytics/vehicle-health",
-    "GET /api/v1/analytics/vehicle-tco",
-    "GET /api/v1/analytics/vehicle-expenses",
     "GET /api/v1/community/compare",
     "GET /api/v1/roles",
     "GET /api/v1/roles/:id/permissions",
