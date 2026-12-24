@@ -760,7 +760,9 @@ jobs:
     # reads the job's elapsed time from its Runner.Worker process and starts Playwright only when
     # its run, the upload's 2 minutes and 2 more for clock skew and runner cleanup all fit before
     # the 26-minute deadline (JOB_TIMEOUT_MINUTES, kept equal to timeout-minutes). Otherwise it
-    # warns and fails, non-blocking, and the upload is skipped. Its write tests
+    # warns and fails, non-blocking. The upload makes the same check of its own, so the backend
+    # log is still uploaded when the smoke run was skipped or failed and its 2 minutes and the
+    # cleanup reserve fit, and is skipped with a warning when they don't. Its write tests
     # add accounts straight into the backend's SQLite file, so that file lives in the runner's
     # temp directory, which the job env can't name: the backend step and the smoke step set it.
     runs-on: ubuntu-latest
@@ -836,6 +838,7 @@ jobs:
           DATABASE_URL: ${{ runner.temp }}/a11y.db
           JOB_TIMEOUT_MINUTES: 26
           SMOKE_RUN_SECONDS: 220
+          SMOKE_STEP_SECONDS: 250
           RESERVED_SECONDS: 240
         run: |
           worker="$(pgrep -o -f 'Runner\.Worker' || true)"
@@ -845,15 +848,36 @@ jobs:
             exit 1
           fi
           left=$(( JOB_TIMEOUT_MINUTES * 60 - RESERVED_SECONDS - elapsed ))
-          if [ "$left" -lt "$SMOKE_RUN_SECONDS" ]; then
-            echo "::warning title=Smoke suite skipped::${elapsed}s into the job leaves ${left}s before the upload and cleanup reserve; the smoke run needs ${SMOKE_RUN_SECONDS}s."
+          if [ "$left" -lt "$SMOKE_STEP_SECONDS" ]; then
+            echo "::warning title=Smoke suite skipped::${elapsed}s into the job leaves ${left}s before the upload and cleanup reserve; the smoke step needs ${SMOKE_STEP_SECONDS}s."
             exit 1
           fi
-          echo "upload=true" >> "$GITHUB_OUTPUT"
           timeout --kill-after=10 "$SMOKE_RUN_SECONDS" npx playwright test -c e2e-a11y/smoke.config.ts
 
+      - name: Check time for the smoke suite upload
+        id: smoke-upload-budget
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          JOB_TIMEOUT_MINUTES: 26
+          RESERVED_SECONDS: 240
+        run: |
+          worker="$(pgrep -o -f 'Runner\.Worker' || true)"
+          elapsed="$(ps -o etimes= -p "${worker:-0}" 2>/dev/null | tr -d ' ' || true)"
+          if [ -z "$elapsed" ]; then
+            echo "::warning title=Smoke upload skipped::No Runner.Worker process, so the job's elapsed time is unknown and the upload can't be fitted before the job deadline."
+            exit 0
+          fi
+          left=$(( JOB_TIMEOUT_MINUTES * 60 - RESERVED_SECONDS - elapsed ))
+          if [ "$left" -lt 0 ]; then
+            echo "::warning title=Smoke upload skipped::${elapsed}s into the job leaves no time for the upload's 2 minutes and the cleanup reserve before the job deadline."
+            exit 0
+          fi
+          echo "fits=true" >> "$GITHUB_OUTPUT"
+
       - name: Upload smoke suite report
-        if: ${{ always() && steps.smoke.outputs.upload == 'true' }}
+        if: ${{ always() && steps.smoke-upload-budget.outputs.fits == 'true' }}
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/upload-artifact@v7
