@@ -163,7 +163,7 @@ describe('getVlmProvider / resolveModelSettings dispatch by provider type', () =
   test('resolveModelSettings throws when the model is missing (defense-in-depth vs a restored bad row)', async () => {
     await expect(
       resolveModelSettings(vlmRow({ config: { baseUrl: 'https://x' } }), 'VLM')
-    ).rejects.toThrow(/VLM provider config is missing a model name/);
+    ).rejects.toThrow(/VLM config must include a model name/);
   });
 
   test('getVlmProvider throws on an unknown/non-VLM provider type', async () => {
