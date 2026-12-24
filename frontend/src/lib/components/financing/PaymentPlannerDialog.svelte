@@ -157,7 +157,9 @@
 			isSaving,
 			currency,
 			financing.paymentFrequency
-		) && previewShowsPayment(inputAmount, debouncedInput, currency, financing.paymentFrequency)
+		) &&
+			(!planning ||
+				previewShowsPayment(inputAmount, debouncedInput, currency, financing.paymentFrequency))
 	);
 </script>
 

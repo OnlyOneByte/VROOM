@@ -253,7 +253,15 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 		['nothing left to pay', { computedBalance: 0 }],
 		['an invalid first due date', { firstPaymentDate: 'not a date' }],
 		['an impossible first due month', { firstPaymentDate: '2025-13-01' }],
-		['an impossible first due day', { firstPaymentDate: '2025-06-31' }]
+		['an impossible first due day', { firstPaymentDate: '2025-06-31' }],
+		[
+			'an impossible first due day given as a timestamp',
+			{ firstPaymentDate: '2025-06-31T12:00:00.000Z', computedBalance: 100 }
+		],
+		[
+			'an impossible first due February day given as a timestamp',
+			{ firstPaymentDate: '2027-02-30T00:00Z', computedBalance: 100 }
+		]
 	])('the dialog shows no projection anywhere for %s', async (_case, overrides) => {
 		const saved = Math.round(cadence.minimum * 100 + 1000) / 100;
 		const onSaved = mountDialog({ ...cadenceLoan(cadence.frequency, saved), ...overrides });
@@ -403,6 +411,28 @@ describe('a weekly loan the planner does not model', () => {
 			)
 		).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Change payment' })).toBeTruthy();
+	});
+
+	test('Enter on Save saves a typed payment straight away, with no preview to wait for', async () => {
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+		vi.setSystemTime(new Date(2025, 5, 15, 12, 0, 0));
+		const onSaved = mountDialog(
+			{ ...cadenceLoan('weekly', 150), interestMethod: 'daily_simple' as const },
+			'USD'
+		);
+		await vi.advanceTimersByTimeAsync(0);
+		const input = screen.getByLabelText('Weekly payment ($)') as HTMLInputElement;
+
+		await fireEvent.input(input, { target: { value: '151' } });
+		const save = saveButton();
+		expect(save.disabled).toBe(false);
+		save.focus();
+		expect(document.activeElement).toBe(save);
+		await fireEvent.keyDown(save, { key: 'Enter' });
+		await fireEvent.click(save);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(onSaved).toHaveBeenCalledTimes(1);
+		expect(onSaved).toHaveBeenCalledWith(151);
 	});
 });
 

@@ -432,6 +432,38 @@ describe('a weekly or bi-weekly payoff that cannot be projected', () => {
 		}
 	);
 
+	test.each([
+		['weekly', '2025-06-31T12:00:00.000Z'],
+		['bi-weekly', '2025-06-31T12:00:00.000Z'],
+		['weekly', '2027-02-30T00:00Z'],
+		['bi-weekly', '2027-02-30T00:00Z']
+	] as const)(
+		'the planner has no projection for a %s loan whose first due timestamp %s is not a calendar day',
+		(frequency, firstPaymentDate) => {
+			const financing = { ...loan(frequency, 300), computedBalance: 100, firstPaymentDate };
+			expect(projectedPayoffDate(financing, {}, 'USD')).toBeNull();
+			expect(projectedExtraPaymentImpact(financing, 50, {}, 'USD')).toBeNull();
+			expect(computePlannerState(financing, 350, 111.35, 300, {}, 'USD').state).toBe(
+				'no-projection'
+			);
+		}
+	);
+
+	test.each(['weekly', 'bi-weekly'] as const)(
+		'a %s loan whose first due timestamp is a calendar day still projects from it',
+		frequency => {
+			const financing = {
+				...loan(frequency, 300),
+				computedBalance: 100,
+				firstPaymentDate: '2025-06-30T12:00:00.000Z'
+			};
+			expect(projectedPayoffDate(financing, {}, 'USD')).not.toBeNull();
+			expect(computePlannerState(financing, 350, 111.35, 300, {}, 'USD').state).not.toBe(
+				'no-projection'
+			);
+		}
+	);
+
 	test.each(['weekly', 'bi-weekly'] as const)(
 		'the planner has no projection for a %s loan with an invalid start date',
 		frequency => {

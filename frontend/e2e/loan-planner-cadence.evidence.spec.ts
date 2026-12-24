@@ -20,7 +20,10 @@ const CADENCES = [
 		typed: '300',
 		perPeriod: '$240.00 / 2 weeks',
 		suffix: ' / 2 weeks',
-		summary: /^Paying \$300\.00 \/ 2 weeks saves .* than your current \$240\.00 \/ 2 weeks\.$/
+		summary: /^Paying \$300\.00 \/ 2 weeks saves .* than your current \$240\.00 \/ 2 weeks\.$/,
+		retyped: '320',
+		retypedSummary:
+			/^Paying \$320\.00 \/ 2 weeks saves .* than your current \$240\.00 \/ 2 weeks\.$/
 	},
 	{
 		frequency: 'weekly',
@@ -30,7 +33,9 @@ const CADENCES = [
 		typed: '150',
 		perPeriod: '$120.00 / week',
 		suffix: ' / week',
-		summary: /^Paying \$150\.00 \/ week saves .* than your current \$120\.00 \/ week\.$/
+		summary: /^Paying \$150\.00 \/ week saves .* than your current \$120\.00 \/ week\.$/,
+		retyped: '160',
+		retypedSummary: /^Paying \$160\.00 \/ week saves .* than your current \$120\.00 \/ week\.$/
 	}
 ] as const;
 
@@ -129,6 +134,7 @@ for (const theme of ['light', 'dark'] as const) {
 					page
 				}, testInfo) => {
 					await seed(page, financedCamry(cadence.frequency, cadence.saved));
+					await page.clock.install();
 					await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
 					const html = page.locator('html');
 					if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
@@ -164,6 +170,29 @@ for (const theme of ['light', 'dark'] as const) {
 					await expect(dialog.getByText(cadence.summary)).toBeVisible();
 					await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
 					await capture(page, testInfo, `${cadence.frequency}-planner-impact-${label}`);
+
+					const save = dialog.getByRole('button', { name: 'Save' });
+					const pageNow = await page.evaluate(() => Date.now());
+					await page.clock.pauseAt(pageNow + 1000);
+					await amount.fill(cadence.retyped);
+					await expect(amount).toHaveValue(cadence.retyped);
+					await expect(dialog.getByText(cadence.summary)).toBeVisible();
+					await expect(save).toBeDisabled();
+					await capture(
+						page,
+						testInfo,
+						`${cadence.frequency}-planner-save-disabled-while-summary-updates-${label}`
+					);
+					await page.clock.runFor(300);
+					await expect(dialog.getByText(cadence.retypedSummary)).toBeVisible();
+					await expect(dialog.getByText(cadence.summary)).toHaveCount(0);
+					await expect(save).toBeEnabled();
+					await capture(
+						page,
+						testInfo,
+						`${cadence.frequency}-planner-summary-updated-save-enabled-${label}`
+					);
+					await page.clock.resume();
 
 					await amount.fill('50');
 					await expect(dialog.getByRole('alert')).toHaveText(

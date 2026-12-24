@@ -55,8 +55,22 @@ function isCalendarDay({ year, month, day }: CivilDay): boolean {
 	);
 }
 
+const CALENDAR_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})/;
+
+function suppliesCalendarDate(value: string): boolean {
+	const prefix = CALENDAR_DATE_PREFIX.exec(value);
+	return (
+		prefix !== null &&
+		isCalendarDay({
+			year: Number(prefix[1]),
+			month: Number(prefix[2]) - 1,
+			day: Number(prefix[3])
+		})
+	);
+}
+
 function firstPeriodicDueDay(financing: VehicleFinancing): CivilDay | null {
-	if (!financing.firstPaymentDate) return null;
+	if (!financing.firstPaymentDate || !suppliesCalendarDate(financing.firstPaymentDate)) return null;
 	const first = civilDay(financing.firstPaymentDate);
 	return isCalendarDay(first) ? first : null;
 }
