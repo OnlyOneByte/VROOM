@@ -101,7 +101,7 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     },
     'POST /api/v1/odometer/:vehicleId': { body: { odometer: 1000, recordedAt: DATE, ...POINT } },
     'PUT /api/v1/odometer/:id': {
-      body: { odometer: 900_000, recordedAt: '2024-06-02T00:00:00.000Z' },
+      body: { odometer: 900_000, recordedAt: '2024-06-02T00:00:00.000Z', driverId: vehicleId },
     },
     'DELETE /api/v1/trips/:id': { path: `/api/v1/trips/${vehicleId}?keepOdometer=false` },
     'PUT /api/v1/trips/:id': {

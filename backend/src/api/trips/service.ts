@@ -38,15 +38,16 @@ import {
   TRIP_POINT_KEYS,
 } from '../location/point';
 import {
+  keptPhotoLegs,
   type LinkedTripEntryKey,
   type RemovedPhotos,
   readingCheck,
-  removedPhotoLegs,
   removedPhotosOf,
 } from '../odometer/repository';
-import { deletePhotosForEntities, deleteStoredPhotoObjects } from '../photos/photo-service';
+import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { hasMileageTracking } from '../reminders/repository';
 import { reminderTriggerService } from '../reminders/trigger-service';
+import { lockOwnedCar } from '../vehicles/owned-car-lock';
 import { type OdometerKeyArgs, otherAtOdometerKeyQuery, overlapping } from './repository';
 import type { createTripSchema, updateTripSchema } from './validation';
 
@@ -57,20 +58,28 @@ export type UpdateTripInput = Omit<z.infer<typeof updateTripSchema>, 'timeZone' 
 
 const PHOTO_CLEANUP_ATTEMPTS = 3;
 
+async function removeEntryPhotos(removed: EntryRemoval, ownerId: string): Promise<void> {
+  const found =
+    removed.photos ?? (await repos().odometer.findEntryPhotos(removed.entryIds, ownerId));
+  if (found.photoIds.length === 0) return;
+  await deleteStoredPhotoObjects(found.refs, ownerId, found.providers);
+  await repos().odometer.deleteEntryPhotos(found.photoIds, ownerId);
+}
+
 async function deleteEntryPhotosWithRetry(
-  entryIds: string[],
+  removed: EntryRemoval,
   userId: string,
   context: { tripId: string; vehicleId: string }
 ): Promise<void> {
   for (let attempt = 1; attempt <= PHOTO_CLEANUP_ATTEMPTS; attempt++) {
     try {
-      await deletePhotosForEntities('odometer_entry', entryIds, userId);
+      await removeEntryPhotos(removed, userId);
       return;
     } catch (error) {
       if (attempt === PHOTO_CLEANUP_ATTEMPTS) {
         logger.warn('Photos left on a deleted odometer entry: trip photo cleanup gave up', {
           ...context,
-          odometerEntryIds: entryIds,
+          odometerEntryIds: removed.entryIds,
           attempts: attempt,
           error: error instanceof Error ? error.message : String(error),
         });
@@ -94,7 +103,7 @@ async function assertNoOverlap(
   }
 }
 
-type EntryRemoval = { entryIds: string[] } | { photos: RemovedPhotos };
+type EntryRemoval = { entryIds: string[]; photos?: RemovedPhotos };
 
 // Logged, not thrown: a 500 after the write would invite a duplicate retry.
 async function afterOdometerChange(
@@ -106,11 +115,7 @@ async function afterOdometerChange(
   recheck = true
 ): Promise<void> {
   try {
-    if ('photos' in removed) {
-      await deleteStoredPhotoObjects(removed.photos.refs, userId, removed.photos.providers);
-    } else if (removed.entryIds.length > 0) {
-      await deleteEntryPhotosWithRetry(removed.entryIds, userId, trip);
-    }
+    if (removed.entryIds.length > 0) await deleteEntryPhotosWithRetry(removed, userId, trip);
     if (recheck) {
       await reminderTriggerService.recheckMileageReminders(userId, trip.vehicleId, timeZone);
     }
@@ -305,7 +310,7 @@ async function deleteTripInOneStatement(
     ${other} as (${otherAtOdometerKeyQuery(otherAtKeyOf(key))}),
     handed_entry as (${entry.handOver} returning 1),
     removed_entries as (${entry.remove}),
-    ${removedPhotoLegs(sql`select entry_id from removed_entries`, userId)}
+    ${keptPhotoLegs(sql`select entry_id from removed_entries`, userId)}
     select (select count(*) from ${gone}) as deleted, exists (select 1 from ${other}) as handed_over, removed_entries.entry_id, refs.* from (select 1 as one) as info left join removed_entries on true left join refs on true`
   );
   const first = rows[0];
@@ -456,18 +461,16 @@ export async function saveTripEdit(
   if (fast) return fast;
   const { id, vehicleId } = existing;
   const saved = await db.transaction(async (tx) => {
-    await lockVehicles(tx, [vehicleId]);
+    const car = await lockOwnedCar(tx, vehicleId, ownerId);
     const fresh = await lockedTrip(tx, id, ownerId);
-    if (!sameTrip(fresh.trip, existing)) return STALE_TRIP;
+    if (!sameTrip(fresh, existing)) return STALE_TRIP;
     assertOrderedSpan(start, end);
     if (spanChanged) {
       await assertNoOverlap(tx, { vehicleId, userId: ownerId, start, end, excludeTripId: id });
     }
     const tripDate = data.tripDate ?? existing.tripDate;
     const check = resync
-      ? await readingCheck(vehicleId, end, tripDate, timeZone, undefined, {
-          initialMileage: fresh.initialMileage,
-        })
+      ? await readingCheck(vehicleId, end, tripDate, timeZone, undefined, car)
       : null;
     const [row] = await tx
       .update(trips)
@@ -525,20 +528,14 @@ function resyncs(existing: Trip, data: UpdateTripInput): boolean {
   return endChanged || dateChanged;
 }
 
-async function lockedTrip(
-  tx: AppHandle,
-  id: string,
-  ownerId: string
-): Promise<{ trip: Trip; initialMileage: number | null }> {
+async function lockedTrip(tx: AppHandle, id: string, ownerId: string): Promise<Trip> {
   const [row] = await rawAll<Record<string, unknown>>(
     tx,
-    sql`select ${aliasedColumns(trips, 't')}, (select ${vehicles.userId} from ${vehicles} where ${eq(vehicles.id, trips.vehicleId)}) as car_owner, (select ${vehicles.initialMileage} from ${vehicles} where ${eq(vehicles.id, trips.vehicleId)}) as initial_mileage from ${trips} where ${eq(trips.id, id)}${rowLock('update')}`
+    sql`select ${aliasedColumns(trips, 't')} from ${trips} where ${eq(trips.id, id)}${rowLock('update')}`
   );
   const trip = row && decodeAliased<Trip>(trips, row, 't');
   if (!trip || trip.userId !== ownerId) throw new NotFoundError('Trip');
-  if (row.car_owner !== ownerId) throw carChangedHands();
-  const initial = row.initial_mileage;
-  return { trip, initialMileage: initial == null ? null : Number(initial) };
+  return trip;
 }
 
 interface ResyncArgs {
@@ -623,7 +620,7 @@ export async function deleteTrip(
     await afterOdometerChange(
       ownerId,
       { tripId: id, vehicleId },
-      photos ? { photos } : { entryIds: removedEntryIds },
+      { entryIds: removedEntryIds, photos },
       'delete',
       options.timeZone
     );
@@ -653,7 +650,7 @@ function deleteTripInTransaction(
 ): Promise<DeletedTrip> {
   const { id, vehicleId } = existing;
   return db.transaction(async (tx) => {
-    await lockVehicles(tx, [vehicleId]);
+    await lockOwnedCar(tx, vehicleId, ownerId);
     const [row] = await tx
       .delete(trips)
       .where(and(eq(trips.id, id), eq(trips.userId, ownerId), ownsCar(vehicleId, ownerId)))

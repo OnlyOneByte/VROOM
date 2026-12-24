@@ -54,7 +54,7 @@
     },
     "PUT /api/v1/odometer/:id": {
       "issue": "#0",
-      "postgres": 4
+      "postgres": 5
     },
     "PUT /api/v1/reminders/:id": {
       "issue": "#3318",
@@ -86,7 +86,7 @@
     },
     "DELETE /api/v1/trips/:id": {
       "issue": "#0",
-      "postgres": 4
+      "postgres": 5
     },
     "GET /api/v1/photos/:entityType/:entityId": {
       "issue": "#3442",

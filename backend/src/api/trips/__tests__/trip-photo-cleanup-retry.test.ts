@@ -3,12 +3,14 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
-  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { logger } from '../../../utils/logger';
+import { referenceApp } from '../../odometer/__tests__/reference/app';
 import * as photoService from '../../photos/photo-service';
+import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 
 let ctx: TestApp;
 
@@ -59,8 +61,8 @@ async function photoCount(): Promise<number> {
 }
 
 function failTwiceThenRun() {
-  const real = photoService.deletePhotosForEntities;
-  return spyOn(photoService, 'deletePhotosForEntities')
+  const real = photoService.deleteStoredPhotoObjects;
+  return spyOn(photoService, 'deleteStoredPhotoObjects')
     .mockImplementationOnce(() => Promise.reject(new Error('database is locked')))
     .mockImplementationOnce(() => Promise.reject(new Error('database is locked')))
     .mockImplementation(real);
@@ -87,10 +89,7 @@ describe('a trip photo cleanup that fails briefly is retried', () => {
     try {
       const res = await ctx.authed('DELETE', `/api/v1/trips/${tripId}?keepOdometer=false`);
       expect(res.status).toBeLessThan(300);
-      expect(
-        spy,
-        'Postgres drops the photo rows in the delete statement itself'
-      ).toHaveBeenCalledTimes(ON_POSTGRES ? 0 : 3);
+      expect(spy).toHaveBeenCalledTimes(3);
     } finally {
       spy.mockRestore();
     }
@@ -101,7 +100,7 @@ describe('a trip photo cleanup that fails briefly is retried', () => {
     const tripId = await tripWithOdometerPhoto();
     const entryId = ((await ctx.sql.get('SELECT id FROM odometer_entries')) as { id: string }).id;
     await addManualReading(tripId, 700);
-    const spy = spyOn(photoService, 'deletePhotosForEntities').mockRejectedValue(
+    const spy = spyOn(photoService, 'deleteStoredPhotoObjects').mockRejectedValue(
       new Error('storage down')
     );
     const warn = spyOn(logger, 'warn');
@@ -119,4 +118,81 @@ describe('a trip photo cleanup that fails briefly is retried', () => {
     }
     expect(await photoCount()).toBe(1);
   });
+});
+
+async function storeDashPhoto(): Promise<{ files: () => Promise<string[]>; restore: () => void }> {
+  const providerId = 'dash-store';
+  await ctx.sql.run(
+    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+     VALUES (?, ?, 'storage', 's3', 'Test storage', 'unused', 'active')`,
+    [providerId, ctx.user.id]
+  );
+  const storage = new FakeStorageProvider();
+  const file = await storage.upload({
+    fileName: 'dash.jpg',
+    buffer: Buffer.from('dash'),
+    mimeType: 'image/jpeg',
+    entityType: 'odometer_entry',
+    entityId: 'photo-dash',
+    pathHint: 'photos',
+    rawPath: 'photos',
+  });
+  await ctx.sql.run(
+    `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+     VALUES ('photo-dash-ref', 'photo-dash', ?, ?, 'active')`,
+    [providerId, file.externalId]
+  );
+  const registry = getStorageProviderRegistry();
+  registry.createProviderInstance = async () => storage;
+  return {
+    files: async () => (await storage.list('')).map((stored) => stored.key),
+    restore: () => Reflect.deleteProperty(registry, 'createProviderInstance'),
+  };
+}
+
+const devApp = referenceApp();
+
+const deleteOn = {
+  current: (path: string) => ctx.authed('DELETE', path),
+  dev: (path: string) =>
+    devApp.request(path, {
+      method: 'DELETE',
+      headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: ctx.cookie },
+    }),
+};
+
+const cleanupStep = {
+  current: () => spyOn(photoService, 'deleteStoredPhotoObjects'),
+  dev: () => spyOn(photoService, 'deletePhotosForEntities'),
+};
+
+describe('a trip delete whose stored-photo cleanup never runs leaves the photo recoverable', () => {
+  for (const app of ['current', 'dev'] as const) {
+    test(`the photo row, its ref and the stored file stay for orphan cleanup (${app})`, async () => {
+      const tripId = await tripWithOdometerPhoto();
+      const stored = await storeDashPhoto();
+      const failing = cleanupStep[app]().mockRejectedValue(new Error('backend stopped'));
+      try {
+        const res = await deleteOn[app](`/api/v1/trips/${tripId}?keepOdometer=false`);
+        expect(res.status, await res.text()).toBe(200);
+        expect(failing).toHaveBeenCalledTimes(3);
+      } finally {
+        failing.mockRestore();
+      }
+      try {
+        expect(await ctx.sql.get('SELECT COUNT(*) AS n FROM odometer_entries')).toEqual({ n: 0 });
+        expect(await ctx.sql.all('SELECT id FROM photo_refs')).toEqual([{ id: 'photo-dash-ref' }]);
+        expect(await stored.files()).toHaveLength(1);
+        expect(await photoService.countOrphanedPhotos(ctx.user.id)).toBe(1);
+
+        expect(await photoService.removeOrphanedPhotos(ctx.user.id)).toEqual({
+          removed: 1,
+          failed: 0,
+        });
+        expect([await photoCount(), await stored.files()]).toEqual([0, []]);
+      } finally {
+        stored.restore();
+      }
+    });
+  }
 });

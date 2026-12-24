@@ -9,7 +9,6 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
-import { traceRequest } from '../../../test-helpers/query-trace';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
@@ -272,27 +271,6 @@ describe('DELETE /odometer/:id with stored photos', () => {
     expect(await stored(row.id)).toBeFalsy();
     expect([await count('photos'), await count('photo_refs')]).toEqual([0, 0]);
     expect(await storedFiles()).toEqual([]);
-  });
-
-  test('the locked fallback checks the car owner before it touches the photo rows', async () => {
-    const row = await readingWithPhotos();
-    const spy = spyOn(repos().odometer, 'deleteInOneStatement').mockResolvedValue(null);
-    let trace: Awaited<ReturnType<typeof traceRequest>>;
-    try {
-      trace = await traceRequest(() => remove(row.id, row.updatedAt), false);
-    } finally {
-      spy.mockRestore();
-    }
-
-    expect(trace.status).toBe(200);
-    const ownerCheck = trace.sql.findIndex((text) =>
-      /^select exists \(select 1 from "vehicles"/i.test(text)
-    );
-    const firstPhotoStatement = trace.sql.findIndex((text) => text.includes('"photos"'));
-    expect(ownerCheck).toBeGreaterThanOrEqual(0);
-    expect(ownerCheck).toBeLessThan(firstPhotoStatement);
-    expect(await stored(row.id)).toBeFalsy();
-    expect([await count('photos'), await count('photo_refs')]).toEqual([0, 0]);
   });
 
   test('a stale version keeps the reading, its photos and their stored files', async () => {

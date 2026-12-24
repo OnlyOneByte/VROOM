@@ -1,0 +1,393 @@
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import type { Hono } from 'hono';
+import { CONFIG } from '../../../config';
+import {
+  createTestApp,
+  type DataEnvelope,
+  json,
+  ON_POSTGRES,
+  SETUP_TIMEOUT_MS,
+  type TestApp,
+} from '../../../test-helpers/http-client';
+import { traceRequest } from '../../../test-helpers/query-trace';
+import { sendSweepCall } from '../../../test-helpers/route-bodies';
+import { seedVehicle } from '../../../test-helpers/seed';
+import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import { referenceApp } from './reference/app';
+
+type Budget = { sqlite: number; postgres: number; detached: number };
+const ROOT = `${import.meta.dir}/../../../..`;
+const budgets: { routes: Record<string, Budget> } = await Bun.file(
+  `${ROOT}/query-budgets.json`
+).json();
+const debt: { overBudget: Record<string, { issue: string; postgres: number }> } = await Bun.file(
+  `${ROOT}/query-budget-debt.json`
+).json();
+const DB = ON_POSTGRES ? 'postgres' : 'sqlite';
+const POSTGRES_LIMIT = 3;
+
+const NY = 'America/New_York';
+const day = (date: string) => `${date}T12:00:00.000Z`;
+const zone = `timeZone=${encodeURIComponent(NY)}`;
+
+const ROUTE = {
+  editReading: 'PUT /api/v1/odometer/:id',
+  editTrip: 'PUT /api/v1/trips/:id',
+  deleteTrip: 'DELETE /api/v1/trips/:id',
+  deleteReading: 'DELETE /api/v1/odometer/:id',
+} as const;
+
+type Ids = Record<string, string>;
+
+interface Step {
+  name: string;
+  route: string;
+  method: 'PUT' | 'DELETE';
+  path: (ids: Ids) => string;
+  body?: (ids: Ids) => object;
+  before?: (car: string, ids: Ids) => Promise<void>;
+  after?: (car: string, ids: Ids) => Promise<void>;
+}
+
+const reading = (label: string) => (ids: Ids) => `/api/v1/odometer/${ids[label]}`;
+const trip =
+  (label: string, query = '') =>
+  (ids: Ids) =>
+    `/api/v1/trips/${ids[label]}${query}`;
+
+let ctx: TestApp;
+let storage: FakeStorageProvider;
+const devApp = referenceApp();
+
+async function created(path: string, body: object): Promise<string> {
+  const res = await ctx.authed('POST', path, body);
+  const parsed = await json<DataEnvelope<{ id: string }>>(res);
+  expect(res.status, JSON.stringify(parsed)).toBe(201);
+  return parsed.data.id;
+}
+
+async function storedPhoto(label: string, entryId: string): Promise<void> {
+  await ctx.sql.run(
+    `INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size)
+     VALUES (?, ?, 'odometer_entry', ?, 'dash.jpg', 'image/jpeg', 4)`,
+    [label, ctx.user.id, entryId]
+  );
+  const file = await storage.upload({
+    fileName: `${label}.jpg`,
+    buffer: Buffer.from(label),
+    mimeType: 'image/jpeg',
+    entityType: 'odometer_entry',
+    entityId: entryId,
+    pathHint: 'photos',
+    rawPath: 'photos',
+  });
+  await ctx.sql.run(
+    `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+     VALUES (?, ?, 'round-trip-store', ?, 'active')`,
+    [`${label}-ref`, label, file.externalId]
+  );
+}
+
+async function linkedReading(tripId: string): Promise<string> {
+  const row = (await ctx.sql.get('SELECT id FROM odometer_entries WHERE source_trip_id = ?', [
+    tripId,
+  ])) as { id: string };
+  return row.id;
+}
+
+async function seedCar(nickname: string): Promise<{ car: string; ids: Ids }> {
+  const car = await seedVehicle(ctx, { nickname, extra: { initialMileage: 1_000 } });
+  const sharing = await ctx.authed('PUT', `/api/v1/vehicles/${car}/car-share`, { enabled: true });
+  expect(sharing.status).toBe(200);
+  const odometer = `/api/v1/odometer/${car}`;
+  const at = (odometer: number, date: string) => ({
+    odometer,
+    recordedAt: day(date),
+    timeZone: NY,
+  });
+  const span = (startOdometer: number, endOdometer: number, date: string) => ({
+    vehicleId: car,
+    startOdometer,
+    endOdometer,
+    purpose: 'business',
+    tripDate: day(date),
+    timeZone: NY,
+  });
+  const ids: Ids = {
+    driver: await created(`/api/v1/vehicles/${car}/drivers`, { name: `${nickname} guest` }),
+    A: await created(odometer, at(5_000, '2025-01-10')),
+    B: await created(odometer, at(6_000, '2025-02-01')),
+    C: await created(odometer, at(4_000, '2025-01-05')),
+    T1: await created('/api/v1/trips', span(5_000, 5_200, '2025-01-12')),
+    T2: await created('/api/v1/trips', span(5_200, 5_300, '2025-01-14')),
+    T3: await created('/api/v1/trips', span(5_300, 5_400, '2025-01-16')),
+  };
+  ids.T2reading = await linkedReading(ids.T2 as string);
+  await storedPhoto(`${nickname}-a-photo`, ids.A as string);
+  await storedPhoto(`${nickname}-t2-photo`, ids.T2reading);
+  return { car, ids };
+}
+
+async function activeMileageReminder(car: string): Promise<void> {
+  await ctx.sql.run(
+    `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode,
+       interval_mileage, next_due_odometer, start_date, next_due_date, is_active)
+     VALUES (?, ?, 'Oil change', 'notification', 'automatic', 'mileage', 'mileage', 5000, 50000, 0, NULL, TRUE)`,
+    [`${car}-oil`, ctx.user.id]
+  );
+  await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
+    `${car}-oil`,
+    car,
+  ]);
+}
+
+async function noMileageReminder(car: string): Promise<void> {
+  await ctx.sql.run('DELETE FROM reminders WHERE id = ?', [`${car}-oil`]);
+}
+
+const steps: Step[] = [
+  {
+    name: 'note edit',
+    route: ROUTE.editReading,
+    method: 'PUT',
+    path: reading('A'),
+    body: () => ({ note: 'checked' }),
+  },
+  {
+    name: 'odometer move',
+    route: ROUTE.editReading,
+    method: 'PUT',
+    path: reading('A'),
+    body: () => ({ odometer: 5_050, timeZone: NY }),
+  },
+  {
+    name: 'date move',
+    route: ROUTE.editReading,
+    method: 'PUT',
+    path: reading('A'),
+    body: () => ({ recordedAt: day('2025-01-11'), timeZone: NY }),
+  },
+  {
+    name: 'explicit driver change, car sharing on',
+    route: ROUTE.editReading,
+    method: 'PUT',
+    path: reading('A'),
+    body: (ids) => ({ driverId: ids.driver }),
+  },
+  {
+    name: 'odometer move with an active mileage reminder',
+    route: ROUTE.editReading,
+    method: 'PUT',
+    path: reading('B'),
+    body: () => ({ odometer: 6_100, timeZone: NY }),
+    before: activeMileageReminder,
+    after: noMileageReminder,
+  },
+  {
+    name: 'note edit',
+    route: ROUTE.editTrip,
+    method: 'PUT',
+    path: trip('T2'),
+    body: () => ({ note: 'Shop' }),
+  },
+  {
+    name: 'start move',
+    route: ROUTE.editTrip,
+    method: 'PUT',
+    path: trip('T2'),
+    body: () => ({ startOdometer: 5_250 }),
+  },
+  {
+    name: 'end move',
+    route: ROUTE.editTrip,
+    method: 'PUT',
+    path: trip('T2'),
+    body: () => ({ endOdometer: 5_290, timeZone: NY }),
+  },
+  {
+    name: 'date move',
+    route: ROUTE.editTrip,
+    method: 'PUT',
+    path: trip('T2'),
+    body: () => ({ tripDate: day('2025-01-15'), timeZone: NY }),
+  },
+  {
+    name: 'date and end edit',
+    route: ROUTE.editTrip,
+    method: 'PUT',
+    path: trip('T2'),
+    body: () => ({ endOdometer: 5_280, tripDate: day('2025-01-14'), timeZone: NY }),
+  },
+  {
+    name: 'explicit driver change, car sharing on',
+    route: ROUTE.editTrip,
+    method: 'PUT',
+    path: trip('T2'),
+    body: (ids) => ({ driverId: ids.driver }),
+  },
+  {
+    name: 'keeping its reading',
+    route: ROUTE.deleteTrip,
+    method: 'DELETE',
+    path: trip('T1', `?${zone}`),
+  },
+  {
+    name: 'removing its reading',
+    route: ROUTE.deleteTrip,
+    method: 'DELETE',
+    path: trip('T3', `?keepOdometer=false&${zone}`),
+  },
+  {
+    name: 'removing its reading with photo refs',
+    route: ROUTE.deleteTrip,
+    method: 'DELETE',
+    path: trip('T2', `?keepOdometer=false&${zone}`),
+  },
+  {
+    name: 'without photos',
+    route: ROUTE.deleteReading,
+    method: 'DELETE',
+    path: reading('C'),
+  },
+  {
+    name: 'with photo refs',
+    route: ROUTE.deleteReading,
+    method: 'DELETE',
+    path: reading('A'),
+  },
+];
+
+interface Counted {
+  route: string;
+  name: string;
+  status: number;
+  roundTrips: number;
+  sql: string[];
+}
+
+async function traceSteps(app: Hono, nickname: string): Promise<Counted[]> {
+  const { car, ids } = await seedCar(nickname);
+  const counted: Counted[] = [];
+  for (const step of steps) {
+    await step.before?.(car, ids);
+    const call = step.body ? { body: step.body(ids) } : {};
+    await traceRequest(() => sendSweepCall(app, ctx.cookie, 'GET', '/api/v1/auth/me', {}), false);
+    const trace = await traceRequest(
+      () => sendSweepCall(app, ctx.cookie, step.method, step.path(ids), call),
+      false
+    );
+    await step.after?.(car, ids);
+    counted.push({
+      route: step.route,
+      name: step.name,
+      status: trace.status,
+      roundTrips: trace.roundTrips,
+      sql: trace.sql,
+    });
+  }
+  return counted;
+}
+
+function worstPerRoute(counted: Counted[]): Record<string, number> {
+  const worst: Record<string, number> = {};
+  for (const { route, roundTrips } of counted) {
+    worst[route] = Math.max(worst[route] ?? 0, roundTrips);
+  }
+  return worst;
+}
+
+let current: Counted[] = [];
+let dev: Counted[] = [];
+let restoreRegistry: () => void = () => undefined;
+const limits = CONFIG as { disableRateLimit: boolean };
+const limited = limits.disableRateLimit;
+
+beforeAll(async () => {
+  limits.disableRateLimit = true;
+  setSystemTime(new Date('2025-03-01T15:00:00.000Z'));
+  ctx = await createTestApp();
+  storage = new FakeStorageProvider();
+  const registry = getStorageProviderRegistry();
+  registry.createProviderInstance = async () => storage;
+  restoreRegistry = () => Reflect.deleteProperty(registry, 'createProviderInstance');
+  await ctx.sql.run(
+    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+     VALUES ('round-trip-store', ?, 'storage', 's3', 'Test storage', 'unused', 'active')`,
+    [ctx.user.id]
+  );
+  current = await traceSteps(ctx.app, 'current');
+  dev = await traceSteps(devApp, 'dev');
+}, SETUP_TIMEOUT_MS * 4);
+
+afterAll(() => {
+  restoreRegistry();
+  setSystemTime();
+  limits.disableRateLimit = limited;
+  ctx.close();
+});
+
+describe(`odometer and trip edit and delete round trips on ${DB}`, () => {
+  test('every traced path succeeds on both implementations', () => {
+    const failed = [...current, ...dev].filter((row) => row.status !== 200);
+    expect(failed).toEqual([]);
+  });
+
+  test('each route budget equals the worst ordinary successful path', () => {
+    const worst = worstPerRoute(current);
+    const budgeted = Object.fromEntries(
+      Object.keys(worst).map((route) => [route, budgets.routes[route]?.[DB]])
+    );
+    console.info(
+      `round trips on ${DB}, dev vs now:\n${steps
+        .map(
+          (step, i) =>
+            `  ${step.route} (${step.name}): ${dev[i]?.roundTrips} -> ${current[i]?.roundTrips}`
+        )
+        .join('\n')}\n  worst: ${JSON.stringify(worstPerRoute(dev))} -> ${JSON.stringify(worst)}`
+    );
+    expect(budgeted).toEqual(worst);
+  });
+
+  test.if(ON_POSTGRES)(
+    'a trip delete changes the trip, its check-ins and its reading in one statement',
+    () => {
+      const CASCADE_WRITE =
+        /(delete from|update|insert into) "(trips|trip_checkins|odometer_entries)"/;
+      const deletes = current.filter((row) => row.route === ROUTE.deleteTrip);
+      const shapes = deletes.map((row) => {
+        const writes = row.sql.filter((text) => CASCADE_WRITE.test(text));
+        const [only] = writes;
+        return {
+          name: row.name,
+          writes: writes.length,
+          trip: only?.includes('delete from "trips"'),
+          checkins: only?.includes('delete from "trip_checkins"'),
+          relink: only?.includes('update "odometer_entries"'),
+          reading: only?.includes('delete from "odometer_entries"'),
+        };
+      });
+      expect(shapes).toEqual(
+        deletes.map((row) => ({
+          name: row.name,
+          writes: 1,
+          trip: true,
+          checkins: true,
+          relink: true,
+          reading: row.name !== 'keeping its reading',
+        }))
+      );
+    }
+  );
+
+  test.if(ON_POSTGRES)('a route over the limit carries its worst count in the debt file', () => {
+    const worst = worstPerRoute(current);
+    const owed: Record<string, number | null> = Object.fromEntries(
+      Object.keys(worst).map((route) => [route, debt.overBudget[route]?.postgres ?? null])
+    );
+    const expected = Object.fromEntries(
+      Object.entries(worst).map(([route, n]) => [route, n > POSTGRES_LIMIT ? n : null])
+    );
+    expect(owed).toEqual(expected);
+  });
+});

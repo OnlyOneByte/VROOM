@@ -4,12 +4,14 @@ import {
   desc,
   eq,
   gte,
+  inArray,
   isNotNull,
   isNull,
   lt,
   ne,
   or,
   type SQL,
+  type SQLWrapper,
   sql,
 } from 'drizzle-orm';
 import { repos } from '../../app-context';
@@ -26,7 +28,6 @@ import { firstRow } from '../../db/first-row';
 import type { AppDb, AppHandle } from '../../db/handle';
 import {
   carChangedHands,
-  lockVehicles,
   ownsCar,
   rowLock,
   vehicleLocks,
@@ -52,6 +53,7 @@ import {
 import { nextUpdatedAt } from '../expenses/updated-at';
 import type { OdometerCheck } from '../expenses/validation';
 import type { WithStoredLocation } from '../location/point';
+import { lockOwnedCar } from '../vehicles/owned-car-lock';
 import { localDayWindow } from './day-window';
 
 export const ODOMETER_PHOTO_ENTITY = 'odometer_entry';
@@ -64,15 +66,19 @@ export interface EntryEdit {
 }
 
 export interface RemovedPhotos {
+  photoIds: string[];
   refs: PhotoRef[];
   providers: UserProvider[];
 }
+
+const NO_PHOTOS: RemovedPhotos = { photoIds: [], refs: [], providers: [] };
 
 function sameVersion(fresh: OdometerEntry, seen: OdometerEntry): boolean {
   return (
     fresh.odometer === seen.odometer &&
     fresh.recordedAt.getTime() === seen.recordedAt.getTime() &&
-    fresh.updatedAt?.getTime() === seen.updatedAt?.getTime()
+    fresh.updatedAt?.getTime() === seen.updatedAt?.getTime() &&
+    fresh.driverId === seen.driverId
   );
 }
 
@@ -80,21 +86,42 @@ function notBelowInitialMileage(check: OdometerCheck): SQL {
   return sql`not exists (select 1 from ${vehicles} where ${eq(vehicles.id, check.vehicleId)} and ${vehicles.initialMileage} > ${check.mileage})`;
 }
 
-export function removedPhotoLegs(entryIds: SQL, ownerId: string): SQL {
-  return sql`gone_photos as (delete from ${photos} where ${eq(photos.entityType, ODOMETER_PHOTO_ENTITY)} and ${photos.entityId} in (${entryIds}) returning ${photos.id} as photo_id),
-      refs as (select ${aliasedColumns(photoRefs, 'r')}, ${aliasedColumns(userProviders, 'p')} from ${photoRefs} left join ${userProviders} on ${and(eq(userProviders.id, photoRefs.providerId), eq(userProviders.userId, ownerId))} where ${photoRefs.photoId} in (select photo_id from gone_photos))`;
+function ownedEntryPhotos(entryIds: SQL, ownerId: string): SQL | undefined {
+  return and(
+    eq(photos.entityType, ODOMETER_PHOTO_ENTITY),
+    sql`${photos.entityId} in (${entryIds})`,
+    eq(photos.userId, ownerId)
+  );
+}
+
+function photoRefsLeg(photoIds: SQLWrapper, ownerId: string): SQL {
+  return sql`refs as (select ${photoIds}.photo_id, ${aliasedColumns(photoRefs, 'r')}, ${aliasedColumns(userProviders, 'p')} from ${photoIds} left join ${photoRefs} on ${photoRefs.photoId} = ${photoIds}.photo_id left join ${userProviders} on ${and(eq(userProviders.id, photoRefs.providerId), eq(userProviders.userId, ownerId))})`;
+}
+
+function removedPhotoLegs(entryIds: SQL, ownerId: string): SQL {
+  const gone = sql.identifier('gone_photos');
+  return sql`${gone} as (delete from ${photos} where ${ownedEntryPhotos(entryIds, ownerId)} returning ${photos.id} as photo_id),
+      ${photoRefsLeg(gone, ownerId)}`;
+}
+
+export function keptPhotoLegs(entryIds: SQL, ownerId: string): SQL {
+  const kept = sql.identifier('entry_photos');
+  return sql`${kept} as (select ${photos.id} as photo_id from ${photos} where ${ownedEntryPhotos(entryIds, ownerId)}),
+      ${photoRefsLeg(kept, ownerId)}`;
 }
 
 export function removedPhotosOf(rows: Record<string, unknown>[]): RemovedPhotos {
+  const photoIds = new Set<string>();
   const refs = new Map<string, PhotoRef>();
   const providers = new Map<string, UserProvider>();
   for (const row of rows) {
+    if (row.photo_id != null) photoIds.add(String(row.photo_id));
     if (row.r0 != null) refs.set(String(row.r0), decodeAliased<PhotoRef>(photoRefs, row, 'r'));
     if (row.p0 != null) {
       providers.set(String(row.p0), decodeAliased<UserProvider>(userProviders, row, 'p'));
     }
   }
-  return { refs: [...refs.values()], providers: [...providers.values()] };
+  return { photoIds: [...photoIds], refs: [...refs.values()], providers: [...providers.values()] };
 }
 
 interface OdometerHistoryEntry {
@@ -259,16 +286,15 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     seen: OdometerEntry,
     ownerId: string
   ): Promise<{ entry: OdometerEntry; initialMileage: number | null }> {
-    await lockVehicles(tx, [seen.vehicleId]);
+    const { initialMileage } = await lockOwnedCar(tx, seen.vehicleId, ownerId);
     const [row] = await rawAll<Record<string, unknown>>(
       tx,
-      sql`select ${aliasedColumns(odometerEntries, 'o')}, (select ${vehicles.userId} from ${vehicles} where ${eq(vehicles.id, odometerEntries.vehicleId)}) as car_owner, (select ${vehicles.initialMileage} from ${vehicles} where ${eq(vehicles.id, odometerEntries.vehicleId)}) as initial_mileage from ${odometerEntries} where ${eq(odometerEntries.id, seen.id)}${rowLock('update')}`
+      sql`select ${aliasedColumns(odometerEntries, 'o')} from ${odometerEntries} where ${eq(odometerEntries.id, seen.id)}${rowLock('update')}`
     );
     if (!row) throw new NotFoundError('Odometer entry');
     const entry = decodeAliased<OdometerEntry>(odometerEntries, row, 'o');
-    if (entry.userId !== ownerId || row.car_owner !== ownerId) throw carChangedHands();
-    const initial = row.initial_mileage;
-    return { entry, initialMileage: initial == null ? null : Number(initial) };
+    if (entry.userId !== ownerId) throw carChangedHands();
+    return { entry, initialMileage };
   }
 
   private ownedAsSeen(seen: OdometerEntry, ownerId: string): SQL | undefined {
@@ -280,7 +306,10 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
       eq(odometerEntries.recordedAt, seen.recordedAt),
       seen.updatedAt
         ? eq(odometerEntries.updatedAt, seen.updatedAt)
-        : isNull(odometerEntries.updatedAt)
+        : isNull(odometerEntries.updatedAt),
+      seen.driverId === null
+        ? isNull(odometerEntries.driverId)
+        : eq(odometerEntries.driverId, seen.driverId)
     );
   }
 
@@ -306,12 +335,45 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     return removedPhotosOf(rows);
   }
 
-  async lockOwnedCar(vehicleId: string, ownerId: string): Promise<void> {
-    const [row] = await rawAll<{ owned: unknown }>(
-      this.db,
-      sql`select ${ownsCar(vehicleId, ownerId)} as owned`
+  async deleteLocked(
+    seen: OdometerEntry,
+    ownerId: string,
+    expected?: Date
+  ): Promise<RemovedPhotos> {
+    return this.db.transaction(async (tx) => {
+      await lockOwnedCar(tx, seen.vehicleId, ownerId);
+      const removed = await this.findEntryPhotos([seen.id], ownerId);
+      await this.deleteEntryPhotos(removed.photoIds, ownerId);
+      await this.deleteIfUnchanged(seen, ownerId, expected);
+      return removed;
+    });
+  }
+
+  async findEntryPhotos(entryIds: string[], ownerId: string): Promise<RemovedPhotos> {
+    if (entryIds.length === 0) return NO_PHOTOS;
+    const ids = sql.join(
+      entryIds.map((id) => sql`${id}`),
+      sql`, `
     );
-    if (!row?.owned) throw carChangedHands();
+    return removedPhotosOf(
+      await rawAll<Record<string, unknown>>(
+        this.db,
+        sql`with ${keptPhotoLegs(ids, ownerId)} select * from refs`
+      )
+    );
+  }
+
+  async deleteEntryPhotos(photoIds: string[], ownerId: string): Promise<void> {
+    if (photoIds.length === 0) return;
+    await this.db
+      .delete(photos)
+      .where(
+        and(
+          inArray(photos.id, photoIds),
+          eq(photos.entityType, ODOMETER_PHOTO_ENTITY),
+          eq(photos.userId, ownerId)
+        )
+      );
   }
 
   async deleteIfUnchanged(seen: OdometerEntry, ownerId: string, expected?: Date): Promise<void> {

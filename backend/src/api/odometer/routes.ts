@@ -41,10 +41,10 @@ import {
   splitCoordinates,
   storedCoordinates,
 } from '../location/point';
-import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
+import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { authorizedOwner } from '../vehicles/authorized-owner';
-import { type EntryEdit, ODOMETER_PHOTO_ENTITY, readingCheck, STALE_ENTRY } from './repository';
+import { type EntryEdit, readingCheck, STALE_ENTRY } from './repository';
 
 const routes = new Hono();
 
@@ -338,30 +338,16 @@ routes.delete(
   zValidator('query', z.object({ expectedUpdatedAt: expectedUpdatedAtSchema })),
   authorize(fromEntry),
   async (c) => {
-    const { id } = c.req.valid('param');
     const { expectedUpdatedAt } = c.req.valid('query');
 
     const existing = await existingEntry(c);
     const ownerId = await authorizedOwner(c, existing);
     assertUnchanged(existing, expectedUpdatedAt);
 
-    const removed = await repos().odometer.deleteInOneStatement(
-      existing,
-      ownerId,
-      expectedUpdatedAt
-    );
-    if (removed) {
-      await deleteStoredPhotoObjects(removed.refs, ownerId, removed.providers);
-    } else {
-      await deleteWithPhotos(
-        ownerId,
-        async () => {
-          await repos().odometer.lockOwnedCar(existing.vehicleId, ownerId);
-          return [{ entityType: ODOMETER_PHOTO_ENTITY, entityIds: [id] }];
-        },
-        () => repos().odometer.deleteIfUnchanged(existing, ownerId, expectedUpdatedAt)
-      );
-    }
+    const removed =
+      (await repos().odometer.deleteInOneStatement(existing, ownerId, expectedUpdatedAt)) ??
+      (await repos().odometer.deleteLocked(existing, ownerId, expectedUpdatedAt));
+    await deleteStoredPhotoObjects(removed.refs, ownerId, removed.providers);
 
     return c.json({ success: true, message: 'Odometer reading deleted' });
   }

@@ -130,7 +130,7 @@ describe('a failed photo cleanup does not block the trip edit', () => {
     const { tripId, entryId } = await tripWithOdometerPhoto();
     await addManualReading(tripId, 700);
     const photoService = await import('../../photos/photo-service');
-    const spy = spyOn(photoService, 'deletePhotosForEntities').mockRejectedValue(
+    const spy = spyOn(photoService, 'deleteStoredPhotoObjects').mockRejectedValue(
       new Error('storage down')
     );
     try {

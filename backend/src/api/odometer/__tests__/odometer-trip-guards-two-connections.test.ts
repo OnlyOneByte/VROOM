@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { createPostgresAppContext, installAppContext } from '../../../app-context';
 import {
   type AsyncPgDatabase,
@@ -8,6 +8,7 @@ import {
   openAsyncPostgres,
 } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
+import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import type { AppDb } from '../../../db/handle';
 import { lockVehicles } from '../../../db/row-locks';
@@ -17,14 +18,15 @@ import {
   type Trip,
   trips,
   users,
+  vehicleDrivers,
   vehicles,
 } from '../../../db/schema';
 import { ValidationError } from '../../../errors';
 import { saveTripEdit } from '../../trips/service';
-import { OdometerRepository, readingCheck } from '../repository';
+import { OdometerRepository, readingCheck, STALE_ENTRY } from '../repository';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
-const HOLD_MS = 300;
+const BLOCKED_WITHIN_MS = 10_000;
 const TEST_TIMEOUT_MS = 30_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -45,6 +47,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const userId = 'guard-user';
     let first: AppDb;
     let second: AppDb;
+    let firstPid: number;
+    let secondPid: number;
 
     async function open(): Promise<AsyncPgDatabase> {
       const client = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: 1 });
@@ -60,6 +64,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       const opened = await open();
       first = opened as unknown as AppDb;
       second = (await open()) as unknown as AppDb;
+      firstPid = await backendPid(first);
+      secondPid = await backendPid(second);
       installAppContext(createPostgresAppContext(opened));
       await first
         .insert(users)
@@ -78,18 +84,58 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return id;
     }
 
-    function holdCarWhile(vehicleId: string, change: (tx: AppDb) => Promise<unknown>) {
+    async function backendPid(db: AppDb): Promise<number> {
+      const [row] = await rawAll<{ pid: unknown }>(db, sql`select pg_backend_pid() as pid`);
+      return Number(row?.pid);
+    }
+
+    async function waitUntilFirstIsBlockedBySecond(): Promise<void> {
+      const deadline = Date.now() + BLOCKED_WITHIN_MS;
+      while (Date.now() < deadline) {
+        const [row] = (await admin.unsafe(
+          'select $2::int = any(pg_blocking_pids($1::int)) as blocked',
+          [firstPid, secondPid]
+        )) as { blocked: boolean }[];
+        if (row?.blocked) return;
+        await sleep(10);
+      }
+      throw new Error('the second write never waited on the held lock');
+    }
+
+    function holdWhile(change: (tx: AppDb) => Promise<unknown>, lockCar?: string) {
       let held: () => void = () => undefined;
+      let release: () => void = () => undefined;
       const locked = new Promise<void>((resolve) => {
         held = resolve;
       });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       const holder = second.transaction(async (tx) => {
-        await lockVehicles(tx, [vehicleId]);
+        if (lockCar) await lockVehicles(tx, [lockCar]);
         await change(tx as unknown as AppDb);
         held();
-        await sleep(HOLD_MS);
+        await released;
       });
-      return { locked, holder };
+      return { locked, holder, release };
+    }
+
+    async function raceHeldWrite<T>(
+      held: ReturnType<typeof holdWhile>,
+      write: () => Promise<T>
+    ): Promise<T | unknown> {
+      await held.locked;
+      const outcome = write().then(
+        (value) => value,
+        (error: unknown) => error
+      );
+      try {
+        await waitUntilFirstIsBlockedBySecond();
+      } finally {
+        held.release();
+        await held.holder;
+      }
+      return outcome;
     }
 
     test(
@@ -110,17 +156,15 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           .values([tripOn('trip-u', 1000, 2000), tripOn('trip-t', 3000, 4000)]);
         const [seen] = (await first.select().from(trips).where(eq(trips.id, 'trip-t'))) as Trip[];
 
-        const { locked, holder } = holdCarWhile(vehicleId, (tx) =>
-          tx.update(trips).set({ endOdometer: 2700 }).where(eq(trips.id, 'trip-u'))
+        const held = holdWhile(
+          (tx) => tx.update(trips).set({ endOdometer: 2700 }).where(eq(trips.id, 'trip-u')),
+          vehicleId
         );
-        await locked;
-        const started = performance.now();
-        const edit = saveTripEdit(userId, seen as Trip, { startOdometer: 2500 }, 'UTC');
-        await expect(edit).rejects.toBeInstanceOf(ValidationError);
-        const waited = performance.now() - started;
-        await holder;
+        const outcome = await raceHeldWrite(held, () =>
+          saveTripEdit(userId, seen as Trip, { startOdometer: 2500 }, 'UTC')
+        );
 
-        expect(waited, 'the edit waited for the other edit to commit').toBeGreaterThan(HOLD_MS / 2);
+        expect(outcome).toBeInstanceOf(ValidationError);
         const spans = await first
           .select({ id: trips.id, start: trips.startOdometer, end: trips.endOdometer })
           .from(trips)
@@ -164,22 +208,22 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         };
         const readings = new OdometerRepository(first);
 
-        const { locked, holder } = holdCarWhile(vehicleId, (tx) =>
-          tx
-            .update(odometerEntries)
-            .set({ odometer: 5200 })
-            .where(eq(odometerEntries.id, 'reading-b'))
+        const held = holdWhile(
+          (tx) =>
+            tx
+              .update(odometerEntries)
+              .set({ odometer: 5200 })
+              .where(eq(odometerEntries.id, 'reading-b')),
+          vehicleId
         );
-        await locked;
-        const started = performance.now();
-        const save = (async () =>
-          (await readings.updateInOneStatement(entry, userId, edit)) ??
-          (await readings.updateLocked(entry, userId, edit)))();
-        await expect(save).rejects.toBeInstanceOf(ValidationError);
-        const waited = performance.now() - started;
-        await holder;
+        const outcome = await raceHeldWrite(
+          held,
+          async () =>
+            (await readings.updateInOneStatement(entry, userId, edit)) ??
+            (await readings.updateLocked(entry, userId, edit))
+        );
 
-        expect(waited, 'the edit waited for the other edit to commit').toBeGreaterThan(HOLD_MS / 2);
+        expect(outcome).toBeInstanceOf(ValidationError);
         const stored = await first
           .select({ id: odometerEntries.id, odometer: odometerEntries.odometer })
           .from(odometerEntries)
@@ -189,6 +233,53 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           { id: 'reading-a', odometer: 5000 },
           { id: 'reading-b', odometer: 5200 },
         ]);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'an odometer edit that waits on a driver backfill of the same reading saves nothing and retries',
+      async () => {
+        const vehicleId = await car('backfill-car');
+        await first
+          .insert(vehicleDrivers)
+          .values({ id: 'backfilled-driver', vehicleId, name: 'Sam' });
+        await first.insert(odometerEntries).values({
+          id: 'reading-d',
+          vehicleId,
+          userId,
+          odometer: 7000,
+          recordedAt: new Date('2025-03-01T12:00:00.000Z'),
+        });
+        const [seen] = (await first
+          .select()
+          .from(odometerEntries)
+          .where(eq(odometerEntries.id, 'reading-d'))) as OdometerEntry[];
+        const entry = seen as OdometerEntry;
+        expect(entry.driverId).toBeNull();
+        const clear = { changes: { driverId: null, note: 'cleared' }, check: null };
+        const readings = new OdometerRepository(first);
+
+        const held = holdWhile((tx) =>
+          tx
+            .update(odometerEntries)
+            .set({ driverId: 'backfilled-driver' })
+            .where(and(eq(odometerEntries.id, 'reading-d'), isNull(odometerEntries.driverId)))
+        );
+        const fast = await raceHeldWrite(held, () =>
+          readings.updateInOneStatement(entry, userId, clear)
+        );
+
+        expect(
+          fast,
+          'the one-statement edit matched no row once the backfill committed'
+        ).toBeNull();
+        expect(await readings.updateLocked(entry, userId, clear)).toBe(STALE_ENTRY);
+        const [stored] = await first
+          .select({ driverId: odometerEntries.driverId, note: odometerEntries.note })
+          .from(odometerEntries)
+          .where(eq(odometerEntries.id, 'reading-d'));
+        expect(stored).toEqual({ driverId: 'backfilled-driver', note: null });
       },
       TEST_TIMEOUT_MS
     );
