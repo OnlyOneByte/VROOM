@@ -222,7 +222,7 @@ routes.get(
       kind: 'vehicle',
       vehicleId,
     }).allow;
-    const { policies, scaleOf } = await readPolicies({ vehicleId });
+    const { policies, scaleOf } = await readPolicies({ vehicleId, userId: access.ownerId });
     const scale = scaleOf(access.ownerId);
     const data = policies.map((p) =>
       access.role === 'owner'

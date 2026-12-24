@@ -46,11 +46,13 @@ export async function readPolicies(scope: PolicyScope, options: PolicyReadOption
   );
   const items = decodeItems(rows, options.claims ? CLAIMS_LAYOUT : POLICY_LAYOUT);
   const { policies, currencies } = assembleItems(items);
+  const currencyOf = (userId: string) => currencies.get(userId) ?? DEFAULT_CURRENCY;
   return {
     policies,
     items,
     claims: options.claims ? claimsOf(items) : undefined,
     fingerprint: rows[0]?.fp == null ? undefined : String(rows[0].fp),
-    scaleOf: (userId: string) => minorUnitScale(currencies.get(userId) ?? DEFAULT_CURRENCY),
+    currencyOf,
+    scaleOf: (userId: string) => minorUnitScale(currencyOf(userId)),
   };
 }

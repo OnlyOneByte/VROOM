@@ -484,11 +484,7 @@ export const CONFIG = {
     startHour: env.REMINDER_SCHEDULER_START_HOUR,
     firstRunDelayMs: 60_000,
   },
-  syncWorker: {
-    enabled: env.NODE_ENV !== 'test',
-    pollIntervalMs: 30_000,
-    batchSize: 10,
-  },
+  syncWorker: { enabled: env.NODE_ENV !== 'test', pollIntervalMs: 30_000, batchSize: 10 },
   rateLimit: {
     cleanupInterval: 60_000,
     storeUrl: env.RATE_LIMIT_STORE_URL,
@@ -571,6 +567,10 @@ export const CONFIG = {
       maxDeductible: 1_000_000,
       maxCoverageLimit: 100_000_000,
       maxClaimPayout: 10_000_000,
+      coverageLabelMaxLength: 100,
+      maxCoverageRows: 60,
+      maxDrivers: 20,
+      portalUrlMaxLength: 500,
     },
     financing: {
       providerMaxLength: 100,

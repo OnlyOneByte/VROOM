@@ -1,11 +1,12 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, notInArray, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { carChangedHands, lockAll, ownsCar, ownsCars, writeUnderLocks } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
+  insuranceCoverages,
   insurancePolicies,
   insuranceTerms,
   insuranceTermVehicleSelectionOrder,
@@ -45,6 +46,34 @@ function notBefore(...previous: (Date | null | undefined)[]): Date {
 // Owner-scoped lookups keep writes safe even if a caller skips the route ownership check.
 function ownedPolicy(policyId: string, userId: string) {
   return and(eq(insurancePolicies.id, policyId), eq(insurancePolicies.userId, userId));
+}
+
+const COVERED_CAR_REMOVED =
+  "This car has coverages saved on this term. Remove this car's coverages first";
+
+function coverageOfDroppedCars(termId: string, keptVehicleIds: string[]) {
+  return and(
+    eq(insuranceCoverages.termId, termId),
+    isNotNull(insuranceCoverages.vehicleId),
+    notInArray(insuranceCoverages.vehicleId, keptVehicleIds)
+  );
+}
+
+async function unlinkTermCars(tx: AppHandle, termId: string, keptVehicleIds: string[]) {
+  const dropped = coverageOfDroppedCars(termId, keptVehicleIds);
+  const termLinks = eq(insuranceTermVehicles.termId, termId);
+  const unlinked = await tx
+    .delete(insuranceTermVehicles)
+    .where(and(termLinks, sql`not exists (select 1 from ${insuranceCoverages} where ${dropped})`))
+    .returning({ vehicleId: insuranceTermVehicles.vehicleId });
+  if (unlinked.length > 0) return;
+  const covered = await tx
+    .select({ id: insuranceCoverages.id })
+    .from(insuranceCoverages)
+    .where(dropped)
+    .limit(1);
+  if (covered.length > 0) throw new ConflictError(COVERED_CAR_REMOVED);
+  await tx.delete(insuranceTermVehicles).where(termLinks);
 }
 
 export class InsurancePolicyRepository {
@@ -599,7 +628,7 @@ export class InsurancePolicyRepository {
         }
 
         if (vehicleCoverage) {
-          await tx.delete(insuranceTermVehicles).where(eq(insuranceTermVehicles.termId, termId));
+          await unlinkTermCars(tx, termId, vehicleCoverage.vehicleIds);
           await this.insertJunctionRows(
             tx,
             { termId, ownerId: userId },

@@ -167,6 +167,8 @@ src/api/insurance/__tests__/one-statement-write-conflict.test.ts
 src/api/insurance/__tests__/one-statement-writes-guards.test.ts
 src/api/insurance/__tests__/one-statement-writes-parity.test.ts
 src/api/insurance/__tests__/policy-delete-cascade.test.ts
+src/api/insurance/__tests__/policy-details-storage.test.ts
+src/api/insurance/__tests__/policy-details.test.ts
 src/api/insurance/__tests__/policy-visibility.test.ts
 src/api/insurance/__tests__/shared-insurance-read.test.ts
 src/api/insurance/__tests__/structured-sync.test.ts

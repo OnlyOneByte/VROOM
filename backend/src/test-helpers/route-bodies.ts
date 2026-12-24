@@ -96,6 +96,18 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
         vehicleCoverage: coverage,
       },
     },
+    'PUT /api/v1/insurance/:id/terms/:termId/details': {
+      body: {
+        coverages: [
+          { vehicleId: null, code: 'bi', limitPerPerson: 100000, limitPerAccident: 300000 },
+          { vehicleId, code: 'collision', deductible: 500 },
+        ],
+        discounts: [{ label: 'Multi-car', amount: 40 }],
+      },
+    },
+    'PUT /api/v1/insurance/:id/details': {
+      body: { roadsidePhone: '1-800-555-0100', drivers: [{ name: 'Sweep' }] },
+    },
     'POST /api/v1/insurance/:id/claims': {
       body: { claimDate: DATE, claimType: 'collision', payoutAmount: 100 },
     },

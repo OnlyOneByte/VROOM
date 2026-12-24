@@ -307,6 +307,11 @@ function updatedTermFits(
   );
 }
 
+function dropsCoveredCar(snapshot: FullPolicy, termId: string, cars: string[] | undefined) {
+  const coverages = snapshot.terms.find((t) => t.id === termId)?.coverages ?? [];
+  return cars !== undefined && coverages.some((c) => c.vehicleId && !cars.includes(c.vehicleId));
+}
+
 function recoverCars(draft: Draft, current: TermState, cars: string[]): TermState {
   const termId = current.term.id;
   draft.changes.replacedTermRows.push(termId);
@@ -334,6 +339,9 @@ export function planUpdateTerm(snapshot: FullPolicy, input: TermEditInput): Plan
   const state = stateOf(snapshot);
   const current = state.terms.find((t) => t.term.id === input.termId);
   if (!current) return null;
+  if (dropsCoveredCar(snapshot, input.termId, input.updates.vehicleCoverage?.vehicleIds)) {
+    return null;
+  }
   const before = termBefore(snapshot, current, input);
   if (!updatedTermFits(state, current, input, before)) return null;
   const draft = emptyDraft(noChanges());

@@ -14,6 +14,7 @@ import type { FullPolicy, Item } from './read';
 export interface LoadedPolicy {
   policy: FullPolicy;
   scale: number;
+  currency: string;
   items: Item[];
   claims?: InsuranceClaim[];
   fingerprint?: string;
@@ -24,17 +25,27 @@ const loadedAtCheck = new WeakMap<Context, LoadedPolicy>();
 async function loadPolicy(
   c: Context | undefined,
   policyId: string,
-  options: PolicyReadOptions = {}
+  options: PolicyReadOptions = {},
+  ownerId?: string
 ): Promise<LoadedPolicy> {
   const cached = c ? loadedAtCheck.get(c) : undefined;
-  if (cached?.policy.id === policyId) return cached;
-  const { policies, scaleOf, items, claims, fingerprint } = await readPolicies(
-    { policyId },
+  const ownedOrAny = (userId: string) => ownerId === undefined || userId === ownerId;
+  if (cached?.policy.id === policyId && ownedOrAny(cached.policy.userId)) return cached;
+  const scope = ownerId === undefined ? { policyId } : { policyId, userId: ownerId };
+  const { policies, scaleOf, currencyOf, items, claims, fingerprint } = await readPolicies(
+    scope,
     options
   );
   const policy = policies[0];
   if (!policy) throw new NotFoundError('Insurance policy');
-  const loaded = { policy, scale: scaleOf(policy.userId), items, claims, fingerprint };
+  const loaded = {
+    policy,
+    scale: scaleOf(policy.userId),
+    currency: currencyOf(policy.userId),
+    items,
+    claims,
+    fingerprint,
+  };
   if (c) loadedAtCheck.set(c, loaded);
   return loaded;
 }
@@ -115,3 +126,16 @@ const readersOf = async (c: Context, options: PolicyReadOptions): Promise<Resour
 };
 
 export const fromPolicyReadersWithClaims: ResourceOf = (c) => readersOf(c, { claims: {} });
+
+export const fromOwnPolicy: ResourceOf = deferrable(
+  async (c) => {
+    const { policy } = await loadPolicy(
+      c,
+      c.req.param('id') ?? '',
+      writerPreferences(c),
+      c.get('user').id
+    );
+    return { kind: 'account', userId: policy.userId };
+  },
+  () => []
+);
