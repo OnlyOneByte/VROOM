@@ -44,7 +44,7 @@ import { getPeriodStartDate } from '../../utils/calculations';
 import { chunk, MAX_BIND_PARAMS, rowsPerInsert } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { clampPagination, type PaginatedResult } from '../../utils/pagination';
-import { BaseRepository } from '../../utils/repository';
+import { RowRepository } from '../../utils/repository';
 import { zonedMidnight } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { WithStoredLocation } from '../location/point';
@@ -525,7 +525,7 @@ function refusedEdit(now: { updatedAt: Date | null } | undefined, expected?: Dat
   return carChangedHands();
 }
 
-export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
+export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
   constructor(db: AppDb) {
     super(db, expenses);
   }
@@ -748,7 +748,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     });
   }
 
-  delete(id: string, guard?: DeleteGuard, cleanUpFiles?: FilesCleanup): Promise<void> {
+  delete(id: string, guard: DeleteGuard, cleanUpFiles?: FilesCleanup): Promise<void> {
     return deleteExpenseWithPhotos(this.db, id, guard, cleanUpFiles);
   }
 

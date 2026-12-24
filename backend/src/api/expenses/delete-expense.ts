@@ -32,31 +32,25 @@ export interface DeleteGuard {
   expectedUpdatedAt?: Date;
 }
 
-interface ExpenseDelete extends Partial<DeleteGuard> {
+interface ExpenseDelete extends DeleteGuard {
   id: string;
 }
 
 function expenseRow({ id, ownerId, vehicleId, expectedUpdatedAt }: ExpenseDelete): SQL | undefined {
   return and(
     eq(expenses.id, id),
-    vehicleId ? eq(expenses.vehicleId, vehicleId) : undefined,
+    eq(expenses.vehicleId, vehicleId),
     expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined,
-    ownerId ? eq(expenses.userId, ownerId) : undefined,
-    ownerId ? ownsCar(expenses.vehicleId, ownerId) : undefined
+    eq(expenses.userId, ownerId),
+    ownsCar(expenses.vehicleId, ownerId)
   );
-}
-
-function ownerOf({ id, ownerId }: ExpenseDelete): SQL {
-  return ownerId
-    ? sql`${ownerId}`
-    : sql`(select ${expenses.userId} from ${expenses} where ${eq(expenses.id, id)})`;
 }
 
 function photosOf(expenseId: string): SQL | undefined {
   return and(eq(photos.entityType, 'expense'), eq(photos.entityId, expenseId));
 }
 
-function refsWithProviders(photoIds: SQL, ownerId: SQL): SQL {
+function refsWithProviders(photoIds: SQL, ownerId: string): SQL {
   return sql`select ${aliasedColumns(photoRefs, 'r')}, ${aliasedColumns(userProviders, 'p')} from ${photoRefs}
     left join ${userProviders} on ${and(eq(userProviders.id, photoRefs.providerId), sql`${userProviders.userId} = ${ownerId}`)}
     where ${photoRefs.photoId} in (${photoIds})`;
@@ -94,7 +88,7 @@ function refusal(target: ExpenseDelete, now: ObservedExpense | undefined): Error
   if (expected && now.updatedAt?.getTime() !== expected.getTime()) {
     return new ExpenseChangedError(now.updatedAt);
   }
-  if (target.vehicleId && now.vehicleId !== target.vehicleId) return expenseMovedCars();
+  if (now.vehicleId !== target.vehicleId) return expenseMovedCars();
   return carChangedHands();
 }
 
@@ -105,7 +99,6 @@ function expenseMovedCars(): ConflictError {
 }
 
 function carThenExpense({ id, vehicleId }: ExpenseDelete): LockTarget[] {
-  if (!vehicleId) return [];
   return [
     ...lockTargets('share', [sql`select 1 from ${vehicles} where ${eq(vehicles.id, vehicleId)}`]),
     ...lockTargets('update', [sql`select 1 from ${expenses} where ${eq(expenses.id, id)}`]),
@@ -131,7 +124,7 @@ async function deleteInOneStatement(db: AppDb, target: ExpenseDelete): Promise<R
     sql`with observed as (select ${expenses.vehicleId} as vehicle_id, ${expenses.updatedAt} as updated_at from ${expenses} where ${eq(expenses.id, target.id)}),
     gone as (delete from ${expenses} where ${expenseRow(target)} returning ${expenses.id} as expense_id),
     gone_photos as (delete from ${photos} where ${eq(photos.entityType, 'expense')} and ${photos.entityId} in (select expense_id from gone) returning ${photos.id} as photo_id),
-    refs as (${refsWithProviders(sql`select photo_id from gone_photos`, ownerOf(target))})
+    refs as (${refsWithProviders(sql`select photo_id from gone_photos`, target.ownerId)})
     select (select count(*) from gone) as deleted, (select vehicle_id from observed) as now_vehicle, (select updated_at from observed) as now_updated_at, refs.* from (select 1 as one) as info left join refs on true`
   );
   if (Number(rows[0]?.deleted ?? 0) === 0) throw refusal(target, observedUnderLocks(rows[0]));
@@ -144,7 +137,7 @@ function deleteInTransaction(db: AppDb, target: ExpenseDelete): Promise<RemovedP
       tx,
       refsWithProviders(
         sql`select ${photos.id} from ${photos} where ${photosOf(target.id)}`,
-        ownerOf(target)
+        target.ownerId
       )
     );
     await tx.delete(photos).where(photosOf(target.id));
@@ -178,7 +171,7 @@ export async function photoCleanupsSettled(): Promise<void> {
 export async function deleteExpenseWithPhotos(
   db: AppDb,
   id: string,
-  guard?: DeleteGuard,
+  guard: DeleteGuard,
   cleanUpFiles?: FilesCleanup
 ): Promise<void> {
   const target = { id, ...guard };
