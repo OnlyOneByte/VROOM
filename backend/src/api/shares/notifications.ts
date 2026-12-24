@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
 import { type ShareNotification, shareNotifications, users, vehicles } from '../../db/schema';
@@ -18,7 +18,11 @@ interface ShareEvent {
   level?: string;
 }
 
-export interface ShareNotificationView extends Omit<ShareNotification, 'personId'> {
+type CarNotification = ShareNotification & { vehicleId: string };
+
+const onACar = (n: ShareNotification): n is CarNotification => n.vehicleId !== null;
+
+export interface ShareNotificationView extends Omit<CarNotification, 'personId'> {
   title: string;
   body: string;
   url: string | null;
@@ -27,9 +31,6 @@ export interface ShareNotificationView extends Omit<ShareNotification, 'personId
 function levelName(level: string | null): string {
   return ROLE_TEMPLATES.find((template) => template.key === level)?.name ?? 'a member';
 }
-
-const carPage = (vehicleId: string | null, tab = '') =>
-  vehicleId === null ? null : `/vehicles/${vehicleId}${tab}`;
 
 function describe(
   n: Pick<ShareNotification, 'kind' | 'vehicleId' | 'vehicleName' | 'level'>,
@@ -47,13 +48,13 @@ function describe(
       return {
         title: 'Invitation accepted',
         body: `${person} now has access to ${n.vehicleName}`,
-        url: carPage(n.vehicleId, '?tab=people'),
+        url: `/vehicles/${n.vehicleId}?tab=people`,
       };
     case 'role_changed':
       return {
         title: 'Your access changed',
         body: `You are now ${levelName(n.level)} on ${n.vehicleName}`,
-        url: carPage(n.vehicleId),
+        url: `/vehicles/${n.vehicleId}`,
       };
     case 'removed':
       return {
@@ -71,7 +72,7 @@ function describe(
       return {
         title: 'Ownership declined',
         body: `${person} won't take over ${n.vehicleName}`,
-        url: carPage(n.vehicleId, '?tab=people'),
+        url: `/vehicles/${n.vehicleId}?tab=people`,
       };
     case 'transfer_cancelled':
       return {
@@ -100,7 +101,7 @@ export function sharePush(
 }
 
 function toNotificationView(
-  { personId: _personId, ...n }: ShareNotification,
+  { personId: _personId, ...n }: CarNotification,
   personName: string | null
 ): ShareNotificationView {
   return { ...n, ...describe(n, personName) };
@@ -149,10 +150,12 @@ export async function listShareNotifications(
     .select({ notification: shareNotifications, personName: users.displayName })
     .from(shareNotifications)
     .leftJoin(users, eq(users.id, shareNotifications.personId))
-    .where(eq(shareNotifications.userId, userId))
+    .where(and(eq(shareNotifications.userId, userId), isNotNull(shareNotifications.vehicleId)))
     .orderBy(desc(shareNotifications.createdAt), desc(shareNotifications.id))
     .limit(SHARE_NOTIFICATIONS_LIMIT);
-  return rows.map((row) => toNotificationView(row.notification, row.personName));
+  return rows.flatMap(({ notification, personName }) =>
+    onACar(notification) ? [toNotificationView(notification, personName)] : []
+  );
 }
 
 export async function markShareNotificationsRead(

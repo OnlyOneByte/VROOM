@@ -644,7 +644,10 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
 
   async findNotificationFeed(userId: string, unreadOnly?: boolean): Promise<NotificationFeedRow[]> {
     try {
-      const conditions: SQL[] = [eq(reminderNotifications.userId, userId)];
+      const conditions: SQL[] = [
+        eq(reminderNotifications.userId, userId),
+        isNotNull(reminderNotifications.reminderId),
+      ];
 
       if (unreadOnly) {
         conditions.push(eq(reminderNotifications.isRead, false));

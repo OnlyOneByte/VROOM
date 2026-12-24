@@ -439,6 +439,22 @@ describe('photos a hand-over recipient still reads', () => {
     ).toEqual([{ provider_id: theirs, status: 'active' }]);
   });
 
+  test("a ref another account's photo keeps at the leaver's storage blocks the purge after its hand-over record is gone", async () => {
+    await ctx.sql.run('DELETE FROM photo_hand_overs');
+    await markDue(ctx.user.id);
+
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('handing_over');
+
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect(await ctx.sql.all('SELECT id FROM user_providers WHERE id = ?', [mine])).toEqual([
+      { id: mine },
+    ]);
+    expect(
+      await ctx.sql.all("SELECT provider_id FROM photo_refs WHERE photo_id = 'ph-purge'")
+    ).toEqual([{ provider_id: mine }]);
+    expect(await deletedAudits(ctx.user.id)).toEqual([]);
+  });
+
   const stalls: Record<string, () => Promise<void>> = {
     'is past the copy patience': async () => {
       await appContext()

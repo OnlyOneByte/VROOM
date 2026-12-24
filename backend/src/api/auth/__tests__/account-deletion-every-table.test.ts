@@ -23,7 +23,6 @@ const KEPT = 'kept-user';
 const T = new Date(1_767_225_600_000);
 const DUE_SECOND = 1_767_830_400;
 const PURGE_AT = new Date(DUE_SECOND * 1000);
-const BACKUP = Buffer.from('vroom-backup-bytes-that-must-not-change');
 const ZIP_ON = { enabled: true, folderPath: 'Backups', retentionCount: 5 };
 
 const KEPT_ONLY = new Set([
@@ -54,6 +53,7 @@ const DETACHED: Record<string, Record<string, Record<string, null>>> = {
     'kept-sn-removed-from-gone-car': { vehicle_id: null, person_id: null },
     'kept-sn-role-on-gone-car': { vehicle_id: null },
   },
+  reminder_notifications: { 'kept-rn-on-gone-rem': { reminder_id: null } },
   vehicle_drivers: { 'kept-driver-gone': { user_id: null, created_by: null } },
   vehicle_shares: { 'kept-share': { financials_shown_by: null } },
   vehicle_transfers: {
@@ -64,7 +64,7 @@ const DETACHED: Record<string, Record<string, Record<string, null>>> = {
 
 interface NotificationView {
   id: string;
-  vehicleId: string | null;
+  vehicleId: string;
   title: string;
   url: string | null;
 }
@@ -247,6 +247,12 @@ async function seedLogs(): Promise<void> {
       dueDate: T,
     });
   }
+  await db.insert(schema.reminderNotifications).values({
+    id: 'kept-rn-on-gone-rem',
+    reminderId: 'gone-rem',
+    userId: KEPT,
+    dueDate: T,
+  });
 }
 
 async function seedStorage(): Promise<void> {
@@ -573,29 +579,49 @@ describe('purging an account touches every table it has rows in', () => {
     expect(Number(attributed?.created_by_deleted_at)).toBe(DUE_SECOND);
     const expected = expectedAfter(before);
     const keptExpense = expected.expenses?.['kept-exp-by-gone'];
-    if (keptExpense) keptExpense.created_by_deleted_at = attributed?.created_by_deleted_at;
+    expect(Number(attributed?.updated_at)).toBeGreaterThan(Number(keptExpense?.updated_at));
+    if (keptExpense) {
+      keptExpense.created_by_deleted_at = attributed?.created_by_deleted_at;
+      keptExpense.updated_at = attributed?.updated_at;
+    }
 
     expect(after).toEqual(expected);
   });
 
-  test("a bystander keeps their notifications about the leaving account's cars", async () => {
+  test("a bystander keeps notifications about the leaving account's cars and reminders, out of the feeds", async () => {
+    const storedIds = async () =>
+      (
+        await ctx.sql.all<{ id: string }>(
+          'SELECT id FROM share_notifications WHERE user_id = ? UNION ALL SELECT id FROM reminder_notifications WHERE user_id = ? ORDER BY id',
+          [KEPT, KEPT]
+        )
+      ).map((row) => row.id);
+    const storedBefore = await storedIds();
+    expect(storedBefore).toEqual(
+      expect.arrayContaining([
+        'kept-rn-on-gone-rem',
+        'kept-sn-removed-from-gone-car',
+        'kept-sn-role-on-gone-car',
+      ])
+    );
+
     expect(await purgeAccount(GONE, PURGE_AT)).toBe('purged');
-    const res = await ctx.authed('GET', '/api/v1/shares/notifications');
-    expect(res.status).toBe(200);
-    const listed = (await json<DataEnvelope<NotificationView[]>>(res)).data;
-    const aboutGoneCar = listed
-      .filter((n) => n.id.endsWith('-gone-car'))
-      .map(({ id, vehicleId, title, url }) => ({ id, vehicleId, title, url }))
-      .sort((a, b) => a.id.localeCompare(b.id));
-    expect(aboutGoneCar).toEqual([
-      {
-        id: 'kept-sn-removed-from-gone-car',
-        vehicleId: null,
-        title: 'Access removed',
-        url: null,
-      },
-      { id: 'kept-sn-role-on-gone-car', vehicleId: null, title: 'Your access changed', url: null },
-    ]);
+
+    expect(await storedIds()).toEqual(storedBefore);
+    const shares = await ctx.authed('GET', '/api/v1/shares/notifications');
+    expect(shares.status).toBe(200);
+    const listed = (await json<DataEnvelope<NotificationView[]>>(shares)).data;
+    expect(listed.map(({ id }) => id)).toEqual(['kept-sn']);
+    for (const n of listed) {
+      expect(typeof n.vehicleId).toBe('string');
+      expect(n.url).toBe(`/vehicles/${n.vehicleId}?tab=people`);
+    }
+    const feed = await ctx.authed('GET', '/api/v1/reminders/notifications');
+    expect(feed.status).toBe(200);
+    const reminderFeed = (await json<DataEnvelope<{ id: string; reminderId: string }[]>>(feed))
+      .data;
+    expect(reminderFeed.map(({ id }) => id)).toEqual(['kept-rn']);
+    for (const n of reminderFeed) expect(typeof n.reminderId).toBe('string');
   });
 
   test("backups in the leaving account's own storage stay byte for byte", async () => {
@@ -604,6 +630,8 @@ describe('purging an account touches every table it has rows in', () => {
       .from(schema.userProviders)
       .where(eq(schema.userProviders.id, 'gone-storage'));
     if (!providerRow) throw new Error('missing storage row');
+    const backup = await backupService.exportAsZip(GONE);
+    expect((await backupService.parseZipBackup(backup)).metadata.userId).toBe(GONE);
     const written = await uploadZipBackup(
       {
         userId: GONE,
@@ -612,7 +640,7 @@ describe('purging an account touches every table it has rows in', () => {
         providerRow,
         decryptedCredentials: {},
         providerConfig: ZIP_ON,
-        zipBuffer: BACKUP,
+        zipBuffer: backup,
       },
       () => getStorageProviderRegistry().getProvider('gone-storage', GONE)
     );
@@ -636,6 +664,6 @@ describe('purging an account touches every table it has rows in', () => {
     }
     expect(await bucket.list('VROOM/Backups')).toEqual(listed);
     const bytes = await bucket.download({ providerType: 's3', externalId: seen[0]?.fileRef ?? '' });
-    expect(Buffer.compare(bytes, BACKUP)).toBe(0);
+    expect(Buffer.compare(bytes, backup)).toBe(0);
   });
 });

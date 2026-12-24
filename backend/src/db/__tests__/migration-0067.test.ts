@@ -17,11 +17,19 @@ const NOTICE_COLUMNS =
 const NOTICE =
   "INSERT INTO share_notifications (id, user_id, vehicle_id, kind, vehicle_name, person_id, level, is_read, created_at) VALUES ('n1', 'u1', 'v1', 'removed', 'Camry', NULL, NULL, FALSE, 1700000000000)";
 
+const REMINDER =
+  "INSERT INTO reminders (id, user_id, name, type, frequency, start_date) VALUES ('r1', 'u1', 'Oil', 'maintenance', 'monthly', 1700000000)";
+const REMINDER_NOTICE =
+  "INSERT INTO reminder_notifications (id, reminder_id, user_id, due_date, is_read, created_at) VALUES ('rn1', 'r1', 'u1', 1700000000, FALSE, 1700000000)";
+const REMINDER_NOTICE_COLUMNS =
+  'id, reminder_id, user_id, due_date, due_odometer, is_read, created_at';
+
 type Row = Record<string, unknown>;
 
 describe('Migration 0067: account deletion purge', () => {
   let db: Database;
   let noticesBefore: Row[];
+  let reminderNoticesBefore: Row[];
   const migrations = loadMigrations();
   const position = migrations.findIndex((migration) => migration.idx === 67);
 
@@ -33,6 +41,11 @@ describe('Migration 0067: account deletion purge', () => {
     seedCoreData(db);
     db.run(NOTICE);
     noticesBefore = db.query(`SELECT ${NOTICE_COLUMNS} FROM share_notifications`).all() as Row[];
+    db.run(REMINDER);
+    db.run(REMINDER_NOTICE);
+    reminderNoticesBefore = db
+      .query(`SELECT ${REMINDER_NOTICE_COLUMNS} FROM reminder_notifications`)
+      .all() as Row[];
     applyMigration(db, migrations[position]);
   });
 
@@ -51,6 +64,22 @@ describe('Migration 0067: account deletion purge', () => {
     ]);
   });
 
+  test('keeps existing reminder notifications and lets one outlive its reminder link', () => {
+    expect(db.query(`SELECT ${REMINDER_NOTICE_COLUMNS} FROM reminder_notifications`).all()).toEqual(
+      reminderNoticesBefore
+    );
+    db.run("UPDATE reminder_notifications SET reminder_id = NULL WHERE id = 'rn1'");
+    db.run("DELETE FROM reminders WHERE id = 'r1'");
+    expect(db.query('SELECT id, reminder_id FROM reminder_notifications').all()).toEqual([
+      { id: 'rn1', reminder_id: null },
+    ]);
+  });
+
+  test('a reminder notification still linked to its reminder goes with it', () => {
+    db.run("DELETE FROM reminders WHERE id = 'r1'");
+    expect(db.query('SELECT id FROM reminder_notifications').all()).toEqual([]);
+  });
+
   test('a notification still linked to a car goes with it', () => {
     db.run("DELETE FROM vehicles WHERE id = 'v1'");
     expect(db.query('SELECT id FROM share_notifications').all()).toEqual([]);
@@ -58,6 +87,13 @@ describe('Migration 0067: account deletion purge', () => {
 
   test('indexes the deletion queue and keeps the notification indexes', () => {
     expect(getIndexNames(db, 'users')).toContain('users_deletion_due_idx');
+    expect(getIndexNames(db, 'reminder_notifications')).toEqual(
+      expect.arrayContaining([
+        'rn_user_unread_idx',
+        'rn_reminder_user_due_idx',
+        'rn_reminder_user_odo_idx',
+      ])
+    );
     expect(getIndexNames(db, 'share_notifications')).toEqual(
       expect.arrayContaining([
         'share_notifications_user_unread_idx',
@@ -98,6 +134,8 @@ describe('Postgres migration 0039: account deletion purge', () => {
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022)"
     );
     await db.exec(NOTICE);
+    await db.exec(REMINDER);
+    await db.exec(REMINDER_NOTICE);
     for (const statement of pgStatements('0039_account_deletion_purge')) await db.exec(statement);
   });
 
@@ -109,6 +147,14 @@ describe('Postgres migration 0039: account deletion purge', () => {
     expect((await db.query<Row>('SELECT id, vehicle_id FROM share_notifications')).rows).toEqual([
       { id: 'n1', vehicle_id: null },
     ]);
+  });
+
+  test('lets a reminder notification outlive its reminder link', async () => {
+    await db.exec("UPDATE reminder_notifications SET reminder_id = NULL WHERE id = 'rn1'");
+    await db.exec("DELETE FROM reminders WHERE id = 'r1'");
+    expect(
+      (await db.query<Row>('SELECT id, reminder_id FROM reminder_notifications')).rows
+    ).toEqual([{ id: 'rn1', reminder_id: null }]);
   });
 
   test('indexes the deletion queue', async () => {

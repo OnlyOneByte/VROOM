@@ -824,9 +824,7 @@ export const reminderNotifications = sqliteTable(
     id: text('id')
       .primaryKey()
       .$defaultFn(() => createId()),
-    reminderId: text('reminder_id')
-      .notNull()
-      .references(() => reminders.id, { onDelete: 'cascade' }),
+    reminderId: text('reminder_id').references(() => reminders.id, { onDelete: 'cascade' }),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -1218,7 +1216,9 @@ export type User = typeof users.$inferSelect;
 export type Vehicle = typeof vehicles.$inferSelect;
 export type NewVehicle = typeof vehicles.$inferInsert;
 
-export type VehicleWithFinancing = Vehicle & { financing?: VehicleFinancing };
+export type VehicleWithFinancing = Vehicle & {
+  financing?: VehicleFinancing;
+};
 
 export type VehicleFinancing = typeof vehicleFinancing.$inferSelect;
 export type NewVehicleFinancing = typeof vehicleFinancing.$inferInsert;
