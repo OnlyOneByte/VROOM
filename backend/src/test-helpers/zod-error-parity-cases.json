@@ -186,6 +186,422 @@
     "success": true,
     "data": "2024-01-01T08:00:00.000Z"
   },
+  "format: admin invite email": {
+    " Guest@Other.invalid ": {
+      "status": 201,
+      "email": "guest@other.invalid",
+      "code": null
+    },
+    "plain@example.com": {
+      "status": 201,
+      "email": "plain@example.com",
+      "code": null
+    },
+    "first.last+tag@sub.example.co": {
+      "status": 201,
+      "email": "first.last+tag@sub.example.co",
+      "code": null
+    },
+    "o'brien@example.io": {
+      "status": 201,
+      "email": "o'brien@example.io",
+      "code": null
+    },
+    "user_name-1@example-host.io": {
+      "status": 201,
+      "email": "user_name-1@example-host.io",
+      "code": null
+    },
+    "josé@example.com": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "user@localhost": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "a..b@example.com": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    ".lead@example.com": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "trail.@example.com": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "user@-host.com": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "user@host.c": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "user@[127.0.0.1]": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "user@123.45.67.89": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "\"quoted\"@example.com": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "user@example.com.": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "no-at-sign": {
+      "status": 400,
+      "email": null,
+      "code": "ValidationError"
+    },
+    "UPPER@EXAMPLE.COM": {
+      "status": 201,
+      "email": "upper@example.com",
+      "code": null
+    }
+  },
+  "format: backup lastBackupAt": {
+    "2024-01-01T00:00:00Z": {
+      "accepted": "2024-01-01T00:00:00Z"
+    },
+    "2024-01-01T00:00:00.123456Z": {
+      "accepted": "2024-01-01T00:00:00.123456Z"
+    },
+    "2024-01-01T00:00Z": "rejected",
+    "2024-01-01T00:00:00+02:00": "rejected",
+    "2024-01-01T00:00:00+0200": "rejected",
+    "2024-01-01T00:00:00": "rejected",
+    "2024-01-01": "rejected",
+    "2024-01-01 00:00:00Z": "rejected",
+    "2024-13-01T00:00:00Z": "rejected",
+    "2024-02-30T00:00:00Z": "rejected",
+    "2024-01-01T24:00:00Z": "rejected",
+    "2024-01-01t00:00:00z": "rejected"
+  },
+  "format: expectedUpdatedAt": {
+    "2024-01-01T00:00:00Z": {
+      "accepted": "2024-01-01T00:00:00.000Z"
+    },
+    "2024-01-01T00:00:00.123456Z": {
+      "accepted": "2024-01-01T00:00:00.123Z"
+    },
+    "2024-01-01T00:00Z": "rejected",
+    "2024-01-01T00:00:00+02:00": {
+      "accepted": "2023-12-31T22:00:00.000Z"
+    },
+    "2024-01-01T00:00:00+0200": "rejected",
+    "2024-01-01T00:00:00": "rejected",
+    "2024-01-01": "rejected",
+    "2024-01-01 00:00:00Z": "rejected",
+    "2024-13-01T00:00:00Z": "rejected",
+    "2024-02-30T00:00:00Z": "rejected",
+    "2024-01-01T24:00:00Z": "rejected",
+    "2024-01-01t00:00:00z": "rejected"
+  },
+  "format: provider nonce": {
+    "123e4567-e89b-12d3-a456-426614174000": {
+      "status": 400,
+      "paths": [
+        "domain"
+      ]
+    },
+    "123E4567-E89B-12D3-A456-426614174001": {
+      "status": 400,
+      "paths": [
+        "domain"
+      ]
+    },
+    "00000000-0000-0000-0000-000000000000": {
+      "status": 400,
+      "paths": [
+        "domain"
+      ]
+    },
+    "ffffffff-ffff-ffff-ffff-ffffffffffff": {
+      "status": 400,
+      "paths": [
+        "domain"
+      ]
+    },
+    "123e4567-e89b-02d3-a456-426614174000": {
+      "status": 400,
+      "paths": [
+        "domain",
+        "nonce"
+      ]
+    },
+    "123e4567-e89b-92d3-a456-426614174000": {
+      "status": 400,
+      "paths": [
+        "domain",
+        "nonce"
+      ]
+    },
+    "123e4567-e89b-12d3-c456-426614174000": {
+      "status": 400,
+      "paths": [
+        "domain",
+        "nonce"
+      ]
+    },
+    "123e4567e89b12d3a456426614174000": {
+      "status": 400,
+      "paths": [
+        "domain",
+        "nonce"
+      ]
+    },
+    "123e4567-e89b-12d3-a456-42661417400": {
+      "status": 400,
+      "paths": [
+        "domain",
+        "nonce"
+      ]
+    },
+    "not-a-uuid": {
+      "status": 400,
+      "paths": [
+        "domain",
+        "nonce"
+      ]
+    }
+  },
+  "format: restore job id": {
+    "123e4567-e89b-12d3-a456-426614174000": {
+      "status": 404,
+      "code": "NotFoundError"
+    },
+    "123E4567-E89B-12D3-A456-426614174001": {
+      "status": 404,
+      "code": "NotFoundError"
+    },
+    "00000000-0000-0000-0000-000000000000": {
+      "status": 404,
+      "code": "NotFoundError"
+    },
+    "ffffffff-ffff-ffff-ffff-ffffffffffff": {
+      "status": 404,
+      "code": "NotFoundError"
+    },
+    "123e4567-e89b-02d3-a456-426614174000": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "123e4567-e89b-92d3-a456-426614174000": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "123e4567-e89b-12d3-c456-426614174000": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "123e4567e89b12d3a456426614174000": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "123e4567-e89b-12d3-a456-42661417400": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "not-a-uuid": {
+      "status": 400,
+      "code": "ValidationError"
+    }
+  },
+  "format: restore upload id": {
+    "123e4567-e89b-12d3-a456-426614174000": {
+      "status": 404,
+      "code": "NotFoundError"
+    },
+    "123E4567-E89B-12D3-A456-426614174001": {
+      "status": 404,
+      "code": "NotFoundError"
+    },
+    "00000000-0000-0000-0000-000000000000": {
+      "status": 404,
+      "code": "NotFoundError"
+    },
+    "ffffffff-ffff-ffff-ffff-ffffffffffff": {
+      "status": 404,
+      "code": "NotFoundError"
+    },
+    "123e4567-e89b-02d3-a456-426614174000": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "123e4567-e89b-92d3-a456-426614174000": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "123e4567-e89b-12d3-c456-426614174000": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "123e4567e89b12d3a456426614174000": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "123e4567-e89b-12d3-a456-42661417400": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "not-a-uuid": {
+      "status": 400,
+      "code": "ValidationError"
+    }
+  },
+  "format: share invite email": {
+    " Guest@Other.invalid ": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "plain@example.com": {
+      "status": 201,
+      "code": null
+    },
+    "first.last+tag@sub.example.co": {
+      "status": 201,
+      "code": null
+    },
+    "o'brien@example.io": {
+      "status": 201,
+      "code": null
+    },
+    "user_name-1@example-host.io": {
+      "status": 201,
+      "code": null
+    },
+    "josé@example.com": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "user@localhost": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "a..b@example.com": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    ".lead@example.com": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "trail.@example.com": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "user@-host.com": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "user@host.c": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "user@[127.0.0.1]": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "user@123.45.67.89": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "\"quoted\"@example.com": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "user@example.com.": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "no-at-sign": {
+      "status": 400,
+      "code": "ValidationError"
+    },
+    "UPPER@EXAMPLE.COM": {
+      "status": 201,
+      "code": null
+    }
+  },
+  "format: term create agentEmail": {
+    " Guest@Other.invalid ": "rejected",
+    "plain@example.com": {
+      "accepted": "plain@example.com"
+    },
+    "first.last+tag@sub.example.co": {
+      "accepted": "first.last+tag@sub.example.co"
+    },
+    "o'brien@example.io": {
+      "accepted": "o'brien@example.io"
+    },
+    "user_name-1@example-host.io": {
+      "accepted": "user_name-1@example-host.io"
+    },
+    "josé@example.com": "rejected",
+    "user@localhost": "rejected",
+    "a..b@example.com": "rejected",
+    ".lead@example.com": "rejected",
+    "trail.@example.com": "rejected",
+    "user@-host.com": "rejected",
+    "user@host.c": "rejected",
+    "user@[127.0.0.1]": "rejected",
+    "user@123.45.67.89": "rejected",
+    "\"quoted\"@example.com": "rejected",
+    "user@example.com.": "rejected",
+    "no-at-sign": "rejected",
+    "UPPER@EXAMPLE.COM": {
+      "accepted": "UPPER@EXAMPLE.COM"
+    }
+  },
+  "format: term update agentEmail": {
+    " Guest@Other.invalid ": "rejected",
+    "plain@example.com": {
+      "accepted": "plain@example.com"
+    },
+    "first.last+tag@sub.example.co": {
+      "accepted": "first.last+tag@sub.example.co"
+    },
+    "o'brien@example.io": {
+      "accepted": "o'brien@example.io"
+    },
+    "user_name-1@example-host.io": {
+      "accepted": "user_name-1@example-host.io"
+    },
+    "josé@example.com": "rejected",
+    "user@localhost": "rejected",
+    "a..b@example.com": "rejected",
+    ".lead@example.com": "rejected",
+    "trail.@example.com": "rejected",
+    "user@-host.com": "rejected",
+    "user@host.c": "rejected",
+    "user@[127.0.0.1]": "rejected",
+    "user@123.45.67.89": "rejected",
+    "\"quoted\"@example.com": "rejected",
+    "user@example.com.": "rejected",
+    "no-at-sign": "rejected",
+    "UPPER@EXAMPLE.COM": {
+      "accepted": "UPPER@EXAMPLE.COM"
+    }
+  },
   "geocoder config: empty": {
     "success": false,
     "issues": [
@@ -313,6 +729,67 @@
       }
     }
   },
+  "http: expense update with half point, half source, bad expectedUpdatedAt": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: expectedUpdatedAt: expectedUpdatedAt must be an ISO date-time; latE6: Send both coordinates of a location, or neither; sourceType: sourceType and sourceId must both be provided or both omitted",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "origin": "string",
+              "code": "invalid_format",
+              "format": "datetime",
+              "pattern": "/^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$/",
+              "path": [
+                "expectedUpdatedAt"
+              ],
+              "message": "expectedUpdatedAt must be an ISO date-time"
+            },
+            {
+              "code": "custom",
+              "path": [
+                "latE6"
+              ],
+              "message": "Send both coordinates of a location, or neither"
+            },
+            {
+              "code": "custom",
+              "path": [
+                "sourceType"
+              ],
+              "message": "sourceType and sourceId must both be provided or both omitted"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: expense update with unpaired source": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: sourceType: sourceType and sourceId must both be provided or both omitted",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "sourceType"
+              ],
+              "message": "sourceType and sourceId must both be provided or both omitted"
+            }
+          ]
+        }
+      }
+    }
+  },
   "http: expense with half point and half source": {
     "status": 400,
     "body": {
@@ -358,6 +835,45 @@
                 "end"
               ],
               "message": "start must be before end"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "http: odometer update with half point, future date, bad expectedUpdatedAt": {
+    "status": 400,
+    "body": {
+      "success": false,
+      "error": {
+        "code": "ValidationError",
+        "message": "Invalid json: recordedAt: Date cannot be in the future; expectedUpdatedAt: expectedUpdatedAt must be an ISO date-time; latE6: Send both coordinates of a location, or neither",
+        "details": {
+          "target": "json",
+          "issues": [
+            {
+              "code": "custom",
+              "path": [
+                "recordedAt"
+              ],
+              "message": "Date cannot be in the future"
+            },
+            {
+              "origin": "string",
+              "code": "invalid_format",
+              "format": "datetime",
+              "pattern": "/^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$/",
+              "path": [
+                "expectedUpdatedAt"
+              ],
+              "message": "expectedUpdatedAt must be an ISO date-time"
+            },
+            {
+              "code": "custom",
+              "path": [
+                "latE6"
+              ],
+              "message": "Send both coordinates of a location, or neither"
             }
           ]
         }

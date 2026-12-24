@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ZodType } from 'zod';
 import { settlementSchema } from '../api/drivers/ledger';
@@ -43,7 +43,8 @@ import { dateInput } from '../utils/validation';
 
 const EXPECTED: Record<string, unknown> = CASES;
 const BACKEND_ROOT = join(import.meta.dir, '../..');
-const FUTURE_DAY = '2099-06-01';
+const FROZEN_NOW = new Date('2025-03-15T12:00:00.000Z');
+const FUTURE_DAY = '2025-06-01';
 const term = {
   startDate: '2024-01-01',
   endDate: '2024-12-31',
@@ -352,6 +353,20 @@ const HTTP_CASES: Record<string, Http> = {
       latE6: 1,
       sourceType: 'financing',
     }),
+  'http: expense update with unpaired source': (ctx) =>
+    ctx.authed('PUT', '/api/v1/expenses/missing-expense', { sourceType: null }),
+  'http: expense update with half point, half source, bad expectedUpdatedAt': (ctx) =>
+    ctx.authed('PUT', '/api/v1/expenses/missing-expense', {
+      latE6: 1,
+      sourceId: 'f1',
+      expectedUpdatedAt: 'yesterday',
+    }),
+  'http: odometer update with half point, future date, bad expectedUpdatedAt': (ctx) =>
+    ctx.authed('PUT', '/api/v1/odometer/missing-reading', {
+      recordedAt: FUTURE_DAY,
+      lngE6: 1,
+      expectedUpdatedAt: 'yesterday',
+    }),
   'http: odometer with half point and future date': (ctx, vehicleId) =>
     ctx.authed('POST', `/api/v1/odometer/${vehicleId}`, {
       odometer: 10,
@@ -382,8 +397,162 @@ const HTTP_CASES: Record<string, Http> = {
     ),
 };
 
+const EMAIL_BOUNDARIES = [
+  ' Guest@Other.invalid ',
+  'plain@example.com',
+  'first.last+tag@sub.example.co',
+  "o'brien@example.io",
+  'user_name-1@example-host.io',
+  'josé@example.com',
+  'user@localhost',
+  'a..b@example.com',
+  '.lead@example.com',
+  'trail.@example.com',
+  'user@-host.com',
+  'user@host.c',
+  'user@[127.0.0.1]',
+  'user@123.45.67.89',
+  '"quoted"@example.com',
+  'user@example.com.',
+  'no-at-sign',
+  'UPPER@EXAMPLE.COM',
+];
+const UUID_BOUNDARIES = [
+  '123e4567-e89b-12d3-a456-426614174000',
+  '123E4567-E89B-12D3-A456-426614174001',
+  '00000000-0000-0000-0000-000000000000',
+  'ffffffff-ffff-ffff-ffff-ffffffffffff',
+  '123e4567-e89b-02d3-a456-426614174000',
+  '123e4567-e89b-92d3-a456-426614174000',
+  '123e4567-e89b-12d3-c456-426614174000',
+  '123e4567e89b12d3a456426614174000',
+  '123e4567-e89b-12d3-a456-42661417400',
+  'not-a-uuid',
+];
+const DATETIME_BOUNDARIES = [
+  '2024-01-01T00:00:00Z',
+  '2024-01-01T00:00:00.123456Z',
+  '2024-01-01T00:00Z',
+  '2024-01-01T00:00:00+02:00',
+  '2024-01-01T00:00:00+0200',
+  '2024-01-01T00:00:00',
+  '2024-01-01',
+  '2024-01-01 00:00:00Z',
+  '2024-13-01T00:00:00Z',
+  '2024-02-30T00:00:00Z',
+  '2024-01-01T24:00:00Z',
+  '2024-01-01t00:00:00z',
+];
+
+type Boundary = (value: string) => unknown;
+
+function boundaryOutcomes(values: string[], outcome: Boundary): unknown {
+  return Object.fromEntries(values.map((value) => [value, outcome(value)]));
+}
+
+function accepted(schema: ZodType, input: unknown, pick: (data: never) => unknown): unknown {
+  const result = schema.safeParse(input);
+  return result.success
+    ? { accepted: JSON.parse(JSON.stringify(pick(result.data as never))) }
+    : 'rejected';
+}
+
+const backupWith = (lastBackupAt: string) => ({
+  providers: { p: { enabled: true, folderPath: 'a', retentionCount: 1, lastBackupAt } },
+});
+
+const FORMAT_SCHEMA_CASES: Record<string, [string[], Boundary]> = {
+  'format: term create agentEmail': [
+    EMAIL_BOUNDARIES,
+    (agentEmail) =>
+      accepted(
+        createTermSchema,
+        { ...term, agentEmail },
+        (d: { agentEmail: string }) => d.agentEmail
+      ),
+  ],
+  'format: term update agentEmail': [
+    EMAIL_BOUNDARIES,
+    (agentEmail) =>
+      accepted(updateTermSchema, { agentEmail }, (d: { agentEmail: string }) => d.agentEmail),
+  ],
+  'format: backup lastBackupAt': [
+    DATETIME_BOUNDARIES,
+    (value) =>
+      accepted(
+        backupConfigSchema,
+        backupWith(value),
+        (d: { providers: { p: { lastBackupAt: string } } }) => d.providers.p.lastBackupAt
+      ),
+  ],
+  'format: expectedUpdatedAt': [
+    DATETIME_BOUNDARIES,
+    (value) => accepted(expectedUpdatedAtSchema, value, (d: Date) => d),
+  ],
+};
+
+type HttpBoundary = (ctx: TestApp, vehicleId: string, value: string) => Promise<unknown>;
+
+async function statusAndCode(res: Response): Promise<unknown> {
+  const body = (await res.json()) as { error?: { code?: string } };
+  return { status: res.status, code: body.error?.code ?? null };
+}
+
+const FORMAT_HTTP_CASES: Record<string, [string[], HttpBoundary]> = {
+  'format: admin invite email': [
+    EMAIL_BOUNDARIES,
+    async (ctx, _vehicleId, email) => {
+      const res = await ctx.authed('POST', '/api/v1/admin/invites', { email });
+      const body = (await res.json()) as { data?: { email?: string }; error?: { code?: string } };
+      return {
+        status: res.status,
+        email: body.data?.email ?? null,
+        code: body.error?.code ?? null,
+      };
+    },
+  ],
+  'format: share invite email': [
+    EMAIL_BOUNDARIES,
+    async (ctx, vehicleId, email) =>
+      statusAndCode(
+        await ctx.authed('POST', '/api/v1/shares', { vehicleId, email, level: 'viewer' })
+      ),
+  ],
+  'format: provider nonce': [
+    UUID_BOUNDARIES,
+    async (ctx, _vehicleId, nonce) => {
+      const res = await ctx.authed('POST', '/api/v1/providers', {
+        domain: 'nope',
+        providerType: 'x',
+        displayName: 'd',
+        credentials: {},
+        nonce,
+      });
+      const body = (await res.json()) as {
+        error?: { details?: { issues?: { path: (string | number)[] }[] } };
+      };
+      const paths = body.error?.details?.issues?.map((issue) => issue.path.join('.')) ?? [];
+      return { status: res.status, paths };
+    },
+  ],
+  'format: restore job id': [
+    UUID_BOUNDARIES,
+    async (ctx, _vehicleId, jobId) =>
+      statusAndCode(await ctx.authed('GET', `/api/v1/sync/restore/jobs/${jobId}`)),
+  ],
+  'format: restore upload id': [
+    UUID_BOUNDARIES,
+    async (ctx, _vehicleId, uploadId) =>
+      statusAndCode(
+        await ctx.authed('PUT', `/api/v1/sync/restore/uploads/${uploadId}/parts/0`, {})
+      ),
+  ],
+};
+
 const ALL_CASE_NAMES = [
   ...Object.keys(SCHEMA_CASES),
+  ...Object.keys(FORMAT_SCHEMA_CASES),
+  ...Object.keys(FORMAT_HTTP_CASES),
   'reminder merge: dates reversed',
   ...Object.keys(startupCases),
   ...Object.keys(HTTP_CASES),
@@ -393,6 +562,14 @@ function expectParity(name: string, actual: unknown): void {
   expect(actual).toEqual(EXPECTED[name]);
 }
 
+beforeAll(() => {
+  setSystemTime(FROZEN_NOW);
+});
+
+afterAll(() => {
+  setSystemTime();
+});
+
 describe('zod error output matches the captured baseline', () => {
   test('every captured case still runs and every case has a capture', () => {
     expect(Object.keys(EXPECTED).sort()).toEqual(ALL_CASE_NAMES);
@@ -400,6 +577,10 @@ describe('zod error output matches the captured baseline', () => {
 
   test.each(Object.entries(SCHEMA_CASES))('%s', (name, [schema, input]) => {
     expectParity(name, parseOutcome(schema, input));
+  });
+
+  test.each(Object.entries(FORMAT_SCHEMA_CASES))('%s', (name, [values, outcome]) => {
+    expectParity(name, boundaryOutcomes(values, outcome));
   });
 
   test('reminder merge: dates reversed', () => {
@@ -428,5 +609,11 @@ describe('zod validation error responses match the captured baseline', () => {
   test.each(Object.entries(HTTP_CASES))('%s', async (name, send) => {
     const res = await send(ctx, vehicleId);
     expectParity(name, { status: res.status, body: await res.json() });
+  });
+
+  test.each(Object.entries(FORMAT_HTTP_CASES))('%s', async (name, [values, outcome]) => {
+    const outcomes: Record<string, unknown> = {};
+    for (const value of values) outcomes[value] = await outcome(ctx, vehicleId, value);
+    expectParity(name, outcomes);
   });
 });
