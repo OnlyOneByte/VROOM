@@ -21,7 +21,7 @@ import { buildTripSummary } from '../../../../utils/trip-summary';
 import { convertDistance } from '../../../../utils/unit-conversions';
 import { commonSchemas, zValidator } from '../../../../utils/validation';
 import { readableVehiclesAtCheck, vehicleAccess } from '../../../../utils/vehicle-access';
-import { attributedDriver, hideDriverFields } from '../../../drivers/attribution';
+import { hideDriverFields } from '../../../drivers/attribution';
 import {
   authoredCoordinates,
   splitCoordinates,
@@ -37,6 +37,7 @@ import {
   tripTimeZoneSchema,
   updateTripSchema,
 } from '../../../trips/validation';
+import { attributedDriver } from './attribution';
 import { referenceRepos } from './repos';
 import { createTrip, deleteTrip, updateTrip } from './trip-service';
 

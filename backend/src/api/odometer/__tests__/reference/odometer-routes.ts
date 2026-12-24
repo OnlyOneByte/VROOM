@@ -25,7 +25,7 @@ import {
   zValidator,
 } from '../../../../utils/validation';
 import { seesFinancials, vehicleAccess } from '../../../../utils/vehicle-access';
-import { attributedDriver, memberView } from '../../../drivers/attribution';
+import { memberView } from '../../../drivers/attribution';
 import { assertOdometerInOrder } from '../../../expenses/repository';
 import { expectedUpdatedAtSchema, type OdometerCheck } from '../../../expenses/validation';
 import {
@@ -40,6 +40,7 @@ import {
 } from '../../../location/point';
 import { deleteWithPhotos } from '../../../photos/photo-service';
 import { reminderTriggerService } from '../../../reminders/trigger-service';
+import { attributedDriver } from './attribution';
 import { readingCheck } from './odometer-repository';
 import { referenceRepos } from './repos';
 

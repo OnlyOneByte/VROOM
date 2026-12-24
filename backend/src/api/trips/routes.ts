@@ -1,6 +1,7 @@
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
+import { carChangedHands } from '../../db/row-locks';
 import type { Trip } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
@@ -249,6 +250,7 @@ async function saveEdit(
     if (attempt === MAX_EDIT_ATTEMPTS) throw tripChangedWhileSaving();
     const fresh = await repos().trips.findById(current.id);
     if (!fresh || fresh.userId !== ownerId) throw new NotFoundError('Trip');
+    if (fresh.vehicleId !== seen.vehicleId) throw carChangedHands();
     current = fresh;
   }
 }

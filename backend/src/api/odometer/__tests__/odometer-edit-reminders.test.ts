@@ -40,7 +40,9 @@ const apps = {
 
 type AppName = keyof typeof apps;
 
-function holdRecheck() {
+type Event = { event: 'reminder written'; notified: unknown[] } | { event: 'answered' };
+
+function holdRecheck(events: Event[]) {
   const real = reminderTriggerService.recheckMileageReminders.bind(reminderTriggerService);
   let reached: () => void = () => undefined;
   let release: () => void = () => undefined;
@@ -54,7 +56,9 @@ function holdRecheck() {
     async (...args) => {
       reached();
       await gate;
-      return real(...args);
+      const result = await real(...args);
+      events.push({ event: 'reminder written', notified: await notified() });
+      return result;
     }
   );
   return { entered, release, restore: () => spy.mockRestore() };
@@ -94,25 +98,40 @@ function activateAfterDevWrite(activate: Activate) {
 
 const TURNS_FOR_A_DETACHED_ANSWER = 50;
 
-async function raiseReadingThroughHeldRecheck(app: AppName): Promise<Response> {
-  const held = holdRecheck();
+async function answeredOrTurnsPassed(response: Promise<Response>): Promise<void> {
+  let settled = false;
+  void response.finally(() => {
+    settled = true;
+  });
+  for (let turn = 0; turn < TURNS_FOR_A_DETACHED_ANSWER && !settled; turn++) await Bun.sleep(1);
+}
+
+async function raiseReadingThroughHeldRecheck(app: AppName): Promise<Event[]> {
+  const events: Event[] = [];
+  const held = holdRecheck(events);
   try {
-    let answered = false;
     const response = sendSweepCall(apps[app](), ctx.cookie, 'PUT', `/api/v1/odometer/${reading}`, {
       body: { odometer: 9_600, timeZone: 'UTC' },
     }).then((res) => {
-      answered = true;
+      events.push({ event: 'answered' });
       return res;
     });
     await held.entered;
-    for (let turn = 0; turn < TURNS_FOR_A_DETACHED_ANSWER; turn++) await Bun.sleep(1);
-    expect({ answered, notified: await notified() }).toEqual({ answered: false, notified: [] });
+    await answeredOrTurnsPassed(response);
     held.release();
-    return await response;
+    const res = await response;
+    expect(res.status, await res.text()).toBe(200);
+    return events;
   } finally {
+    held.release();
     held.restore();
   }
 }
+
+const ANSWERED_AFTER_THE_REMINDER: Event[] = [
+  { event: 'reminder written', notified: [{ due_odometer: 9_500 }] },
+  { event: 'answered' },
+];
 
 beforeEach(async () => {
   ctx = await createTestApp();
@@ -136,10 +155,7 @@ describe('an odometer edit past a mileage reminder answers only once the reminde
     test(`an already active reminder (${app})`, async () => {
       await seedReminder(true);
 
-      const res = await raiseReadingThroughHeldRecheck(app);
-
-      expect(await notified()).toEqual([{ due_odometer: 9_500 }]);
-      expect(res.status, await res.text()).toBe(200);
+      expect(await raiseReadingThroughHeldRecheck(app)).toEqual(ANSWERED_AFTER_THE_REMINDER);
     });
 
     test(`a reminder another request activates while the edit saves (${app})`, async () => {
@@ -149,15 +165,11 @@ describe('an odometer edit past a mileage reminder answers only once the reminde
       };
       const writes =
         app === 'current' ? activateAfterCurrentWrites(activate) : activateAfterDevWrite(activate);
-      let res: Response;
       try {
-        res = await raiseReadingThroughHeldRecheck(app);
+        expect(await raiseReadingThroughHeldRecheck(app)).toEqual(ANSWERED_AFTER_THE_REMINDER);
       } finally {
         for (const spy of writes) spy.mockRestore();
       }
-
-      expect(await notified()).toEqual([{ due_odometer: 9_500 }]);
-      expect(res.status, await res.text()).toBe(200);
     });
   }
 });

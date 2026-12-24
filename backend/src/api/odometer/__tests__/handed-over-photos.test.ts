@@ -14,6 +14,7 @@ import * as photoService from '../../photos/photo-service';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 import { oneStatementTrip } from '../../trips/service';
+import { referenceApp } from './reference/app';
 
 let ctx: TestApp;
 let car: string;
@@ -105,7 +106,6 @@ beforeEach(async () => {
   )) as { id: string };
   await oldOwnerPhoto('reading-photo', readingId);
   await oldOwnerPhoto('trip-photo', tripReading.id);
-  await handOverWithoutPhotos();
 }, SETUP_TIMEOUT_MS);
 
 afterEach(() => {
@@ -148,6 +148,8 @@ const paths = [
 ];
 
 describe("deleting a handed-over car's readings leaves the former owner's photos alone", () => {
+  beforeEach(handOverWithoutPhotos);
+
   for (const { name, spies } of paths) {
     test(`a reading and a trip with its reading are deleted on the ${name}`, async () => {
       const before = await oldOwnerPhotos();
@@ -168,6 +170,76 @@ describe("deleting a handed-over car's readings leaves the former owner's photos
       expect(await ctx.sql.all('SELECT id FROM odometer_entries')).toEqual([]);
       expect(cleanup.forwarded).toEqual([]);
       expect(await oldOwnerPhotos()).toEqual(before);
+    });
+  }
+});
+
+const NEW_STORE = 'new-owner-store';
+
+async function handOverWithPhotos(): Promise<void> {
+  await ctx.sql.run(
+    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+     VALUES (?, ?, 'storage', 's3', 'New owner storage', 'unused', 'active')`,
+    [NEW_STORE, member.id]
+  );
+  const offered = await ctx.authed('POST', '/api/v1/transfers', {
+    vehicleId: car,
+    toUserId: member.id,
+    copyPhotos: true,
+  });
+  const offer = await json<DataEnvelope<{ id: string }>>(offered);
+  expect(offered.status, JSON.stringify(offer)).toBe(201);
+  const accepted = await member.request('POST', `/api/v1/transfers/${offer.data.id}/accept`);
+  expect(accepted.status, await accepted.clone().text()).toBe(200);
+}
+
+const devApp = referenceApp();
+
+const deleteTripAs = {
+  current: (path: string) => member.request('DELETE', path),
+  dev: (path: string) =>
+    devApp.request(path, {
+      method: 'DELETE',
+      headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: member.cookie },
+    }),
+};
+
+describe('deleting a trip on a car handed over with photos not yet copied', () => {
+  beforeEach(handOverWithPhotos);
+
+  const variants = [
+    { app: 'current' as const, name: 'one-statement path', spies: paths[0]?.spies },
+    { app: 'current' as const, name: 'locked fallback', spies: paths[1]?.spies },
+    { app: 'dev' as const, name: 'dev', spies: () => [] },
+  ];
+  for (const { app, name, spies = () => [] } of variants) {
+    test(`drops the photo and its borrowed ref and leaves the former owner's file (${name})`, async () => {
+      const before = await oldOwnerPhotos();
+      expect(before).toEqual({
+        photos: [
+          { id: 'reading-photo', user_id: member.id },
+          { id: 'trip-photo', user_id: member.id },
+        ],
+        refs: [{ id: 'reading-photo-ref' }, { id: 'trip-photo-ref' }],
+        files: expect.any(Array),
+      });
+      const providerDeletes = spyOn(storage, 'delete');
+      const active = [...spies(), providerDeletes];
+      try {
+        const res = await deleteTripAs[app](`/api/v1/trips/${tripId}?keepOdometer=false`);
+        expect(res.status, await res.clone().text()).toBe(200);
+        expect(providerDeletes).not.toHaveBeenCalled();
+      } finally {
+        for (const spy of active) spy.mockRestore();
+      }
+
+      expect(await ctx.sql.all('SELECT id FROM odometer_entries')).toEqual([{ id: readingId }]);
+      expect(await oldOwnerPhotos()).toEqual({
+        photos: [{ id: 'reading-photo', user_id: member.id }],
+        refs: [{ id: 'reading-photo-ref' }],
+        files: (before as { files: string[] }).files,
+      });
+      expect(await photoService.countOrphanedPhotos(member.id)).toBe(0);
     });
   }
 });

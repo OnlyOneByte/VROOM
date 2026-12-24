@@ -341,3 +341,54 @@ describe('a backup that finishes uploading while the trip is deleted is not lost
     });
   }
 });
+
+async function addActiveBackup(primary: FakeStorageProvider): Promise<FakeStorageProvider> {
+  const backup = await addPendingBackup(primary);
+  await finishBackupUpload(backup);
+  return backup;
+}
+
+function failsOnAMissingFile(storage: FakeStorageProvider) {
+  const realDelete = storage.delete.bind(storage);
+  return spyOn(storage, 'delete').mockImplementation(async (ref) => {
+    if ((await storage.getExternalUrl(ref)) === null) throw new Error('404: file not found');
+    return realDelete(ref);
+  });
+}
+
+describe('a trip delete where one provider removes the file and another keeps refusing', () => {
+  test('orphan cleanup later removes the photo once the refusing provider recovers', async () => {
+    const tripId = await tripWithOdometerPhoto();
+    const stored = await storeDashPhoto();
+    const backup = await addActiveBackup(stored.storage);
+    const drive = failsOnAMissingFile(stored.storage);
+    const refusing = spyOn(backup, 'delete').mockRejectedValue(new Error('backup unavailable'));
+    try {
+      const res = await ctx.authed('DELETE', `/api/v1/trips/${tripId}?keepOdometer=false`);
+      expect(res.status, await res.text()).toBe(200);
+      expect(refusing).toHaveBeenCalledTimes(3);
+    } finally {
+      refusing.mockRestore();
+    }
+    try {
+      expect(await ctx.sql.get('SELECT COUNT(*) AS n FROM odometer_entries')).toEqual({ n: 0 });
+      expect(await ctx.sql.all('SELECT id FROM photo_refs')).toEqual([{ id: 'photo-dash-backup' }]);
+      expect(await stored.files()).toEqual([]);
+      expect(await backup.list('')).toHaveLength(1);
+      expect(await photoService.countOrphanedPhotos(ctx.user.id)).toBe(1);
+
+      expect(await photoService.removeOrphanedPhotos(ctx.user.id)).toEqual({
+        removed: 1,
+        failed: 0,
+      });
+      expect([
+        await photoCount(),
+        await backup.list(''),
+        await ctx.sql.all('SELECT id FROM photo_refs'),
+      ]).toEqual([0, [], []]);
+    } finally {
+      drive.mockRestore();
+      stored.restore();
+    }
+  });
+});

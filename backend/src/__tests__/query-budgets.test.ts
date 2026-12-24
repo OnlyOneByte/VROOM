@@ -74,19 +74,40 @@ async function sharedCarGuest(ctx: TestApp, carId: string): Promise<string> {
   return createdId(ctx, `/api/v1/vehicles/${carId}/drivers`, { name: 'Budget guest' });
 }
 
+const MONTH_SECONDS = 30 * 86_400;
+
 async function mileageReminder(
   ctx: TestApp,
   carId: string,
   dueOdometer: number,
-  type: 'notification' | 'expense'
+  type: 'notification' | 'expense',
+  trigger: 'mileage' | 'both' = 'mileage'
 ): Promise<void> {
   const id = `budget-oil-${carId}`;
+  const schedule =
+    trigger === 'both'
+      ? {
+          frequency: 'monthly',
+          unit: 'month',
+          nextDueDate: Math.floor(Date.now() / 1_000) + MONTH_SECONDS,
+        }
+      : { frequency: 'mileage', unit: null, nextDueDate: null };
   await ctx.sql.run(
-    `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode,
-       interval_mileage, next_due_odometer, start_date, next_due_date, is_active,
+    `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, interval_value, interval_unit,
+       trigger_mode, interval_mileage, next_due_odometer, start_date, next_due_date, is_active,
        expense_amount, expense_category)
-     VALUES (?, ?, 'Oil change', ?, 'automatic', 'mileage', 'mileage', 5000, ?, 0, NULL, TRUE, 8000, 'maintenance')`,
-    [id, ctx.user.id, type, dueOdometer]
+     VALUES (?, ?, 'Oil change', ?, 'automatic', ?, ?, ?, ?, 5000, ?, 0, ?, TRUE, 8000, 'maintenance')`,
+    [
+      id,
+      ctx.user.id,
+      type,
+      schedule.frequency,
+      schedule.unit && 1,
+      schedule.unit,
+      trigger,
+      dueOdometer,
+      schedule.nextDueDate,
+    ]
   );
   await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
     id,
@@ -100,7 +121,7 @@ async function readingPastReminderDue(ctx: TestApp, carId: string): Promise<Prep
     odometer: 2_000,
     recordedAt: '2024-06-15T12:00:00.000Z',
   });
-  await mileageReminder(ctx, carId, 2_500, 'expense');
+  await mileageReminder(ctx, carId, 2_500, 'expense', 'both');
   return { path: `/api/v1/odometer/${reading}`, call: { body: { odometer: 2_600, driverId } } };
 }
 

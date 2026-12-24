@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import type { Hono } from 'hono';
 import { CONFIG } from '../../../config';
+import * as routeGuard from '../../../permissions/route-guard';
 import {
   createTestApp,
   type DataEnvelope,
@@ -9,6 +10,8 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { createInvitee } from '../../../test-helpers/invitee';
+import { memberDriverId, overrideOn } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
 import { seedVehicle } from '../../../test-helpers/seed';
@@ -46,6 +49,7 @@ interface Step {
   method: 'PUT' | 'DELETE';
   path: (ids: Ids) => string;
   body?: (ids: Ids) => object;
+  actor?: 'editor';
   before?: (car: string, ids: Ids) => Promise<void>;
   after?: (car: string, ids: Ids) => Promise<void>;
 }
@@ -96,10 +100,21 @@ async function linkedReading(tripId: string): Promise<string> {
   return row.id;
 }
 
-async function seedCar(nickname: string): Promise<{ car: string; ids: Ids }> {
+interface SeededCar {
+  car: string;
+  ids: Ids;
+  editorCookie: string;
+}
+
+async function seedCar(nickname: string): Promise<SeededCar> {
   const car = await seedVehicle(ctx, { nickname, extra: { initialMileage: 1_000 } });
+  const editor = await createInvitee(ctx, `${nickname}-editor`);
+  await editor.acceptShare(car, 'editor');
+  await overrideOn(ctx, car, editor, 'vehicle.driver.record', 'deny');
   const sharing = await ctx.authed('PUT', `/api/v1/vehicles/${car}/car-share`, { enabled: true });
   expect(sharing.status).toBe(200);
+  const editorDriver = await memberDriverId(ctx, car, editor.id);
+  if (!editorDriver) throw new Error('the editor has no driver on the car');
   const odometer = `/api/v1/odometer/${car}`;
   const at = (odometer: number, date: string) => ({
     odometer,
@@ -126,11 +141,12 @@ async function seedCar(nickname: string): Promise<{ car: string; ids: Ids }> {
     T4: await created('/api/v1/trips', span(5_400, 5_500, '2025-01-18')),
     D: await created(odometer, at(5_550, '2025-01-18')),
   };
+  ids.editorDriver = editorDriver;
   ids.T2reading = await linkedReading(ids.T2 as string);
   await storedPhoto(`${nickname}-t4-photo`, await linkedReading(ids.T4 as string));
   await storedPhoto(`${nickname}-a-photo`, ids.A as string);
   await storedPhoto(`${nickname}-t2-photo`, ids.T2reading);
-  return { car, ids };
+  return { car, ids, editorCookie: editor.cookie };
 }
 
 const MAINTENANCE_EXPENSE =
@@ -152,10 +168,55 @@ const mileageReminderDueAt =
     if (books === 'expense') await ctx.sql.run(MAINTENANCE_EXPENSE, [`${car}-oil`]);
   };
 
-async function remindersDueAt(car: string): Promise<unknown[]> {
-  return ctx.sql.all('SELECT due_odometer FROM reminder_notifications WHERE reminder_id = ?', [
+const APRIL_FIRST_NOON = Date.UTC(2025, 3, 1, 12) / 1_000;
+
+const timeOrMileageExpenseDueAt = (dueOdometer: number) => async (car: string) => {
+  await ctx.sql.run(
+    `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, interval_value, interval_unit,
+       trigger_mode, interval_mileage, next_due_odometer, start_date, next_due_date, is_active)
+     VALUES (?, ?, 'Oil change', 'notification', 'automatic', 'monthly', 1, 'month', 'both', 5000, ?, 0, ?, TRUE)`,
+    [`${car}-oil`, ctx.user.id, dueOdometer, APRIL_FIRST_NOON]
+  );
+  await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
     `${car}-oil`,
+    car,
   ]);
+  await ctx.sql.run(MAINTENANCE_EXPENSE, [`${car}-oil`]);
+};
+
+async function unassigned(table: 'odometer_entries' | 'trips', id: string): Promise<void> {
+  await ctx.sql.run(`UPDATE ${table} SET driver_id = NULL WHERE id = ?`, [id]);
+}
+
+async function unassignedReadingWithTimeOrMileageExpense(car: string, ids: Ids): Promise<void> {
+  ids.E = await created(`/api/v1/odometer/${car}`, {
+    odometer: 6_600,
+    recordedAt: day('2025-02-25'),
+    timeZone: NY,
+  });
+  await unassigned('odometer_entries', ids.E);
+  await timeOrMileageExpenseDueAt(6_650)(car);
+}
+
+async function unassignedLatestTripWithActiveExpenseReminder(car: string, ids: Ids): Promise<void> {
+  ids.T6 = await created('/api/v1/trips', {
+    vehicleId: car,
+    startOdometer: 6_600,
+    endOdometer: 6_700,
+    purpose: 'business',
+    tripDate: day('2025-02-12'),
+    timeZone: NY,
+  });
+  await unassigned('trips', ids.T6);
+  await unassigned('odometer_entries', await linkedReading(ids.T6));
+  await mileageReminderDueAt(6_750, 'expense')(car);
+}
+
+async function remindersDueAt(car: string): Promise<unknown[]> {
+  return ctx.sql.all(
+    'SELECT due_odometer FROM reminder_notifications WHERE reminder_id = ? AND user_id = ?',
+    [`${car}-oil`, ctx.user.id]
+  );
 }
 
 const bookedThenNoReminder = (dueOdometer: number) => async (car: string) => {
@@ -245,13 +306,26 @@ const steps: Step[] = [
     after: noMileageReminder,
   },
   {
-    name: "odometer move past an active expense reminder's due mileage with a driver change",
+    name: "odometer move past an active time-or-mileage expense reminder's due mileage with a driver change",
     route: ROUTE.editReading,
     method: 'PUT',
     path: reading('B'),
     body: (ids) => ({ odometer: 6_200, driverId: ids.driver, timeZone: NY }),
-    before: mileageReminderDueAt(6_150, 'expense'),
+    before: timeOrMileageExpenseDueAt(6_150),
     after: bookedThenNoReminder(6_150),
+  },
+  {
+    name: "an editor who can't record others assigns themselves while moving past an active time-or-mileage expense reminder's due mileage",
+    route: ROUTE.editReading,
+    method: 'PUT',
+    path: reading('E'),
+    body: (ids) => ({ odometer: 6_700, driverId: ids.editorDriver, timeZone: NY }),
+    actor: 'editor',
+    before: unassignedReadingWithTimeOrMileageExpense,
+    after: async (car, ids) => {
+      await bookedThenNoReminder(6_650)(car);
+      await ctx.sql.run('DELETE FROM odometer_entries WHERE id = ?', [ids.E]);
+    },
   },
   {
     name: 'note edit',
@@ -312,6 +386,16 @@ const steps: Step[] = [
     after: bookedThenNoReminder(6_450),
   },
   {
+    name: "an editor who can't record others assigns themselves while moving the latest trip's end past an active expense reminder's due mileage",
+    route: ROUTE.editTrip,
+    method: 'PUT',
+    path: trip('T6'),
+    body: (ids) => ({ endOdometer: 6_800, driverId: ids.editorDriver, timeZone: NY }),
+    actor: 'editor',
+    before: unassignedLatestTripWithActiveExpenseReminder,
+    after: bookedThenNoReminder(6_750),
+  },
+  {
     name: 'explicit driver change, car sharing on',
     route: ROUTE.editTrip,
     method: 'PUT',
@@ -361,14 +445,15 @@ interface Counted {
 }
 
 async function traceSteps(app: Hono, nickname: string): Promise<Counted[]> {
-  const { car, ids } = await seedCar(nickname);
+  const { car, ids, editorCookie } = await seedCar(nickname);
   const counted: Counted[] = [];
   for (const step of steps) {
     await step.before?.(car, ids);
     const call = step.body ? { body: step.body(ids) } : {};
-    await traceRequest(() => sendSweepCall(app, ctx.cookie, 'GET', '/api/v1/auth/me', {}), false);
+    const cookie = step.actor === 'editor' ? editorCookie : ctx.cookie;
+    await traceRequest(() => sendSweepCall(app, cookie, 'GET', '/api/v1/auth/me', {}), false);
     const trace = await traceRequest(
-      () => sendSweepCall(app, ctx.cookie, step.method, step.path(ids), call),
+      () => sendSweepCall(app, cookie, step.method, step.path(ids), call),
       false
     );
     await step.after?.(car, ids);
@@ -411,7 +496,12 @@ beforeAll(async () => {
     [ctx.user.id]
   );
   current = await traceSteps(ctx.app, 'current');
-  dev = await traceSteps(devApp, 'dev');
+  const eagerSession = spyOn(routeGuard, 'defersSession').mockReturnValue(false);
+  try {
+    dev = await traceSteps(devApp, 'dev');
+  } finally {
+    eagerSession.mockRestore();
+  }
 }, SETUP_TIMEOUT_MS * 4);
 
 afterAll(() => {

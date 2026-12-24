@@ -305,7 +305,7 @@ async function saveEdit(
     if (saved !== STALE_ENTRY) return saved;
     const fresh = await repos().odometer.findById(current.id);
     if (!fresh) throw new NotFoundError('Odometer entry');
-    if (fresh.userId !== ownerId) throw carChangedHands();
+    if (fresh.userId !== ownerId || fresh.vehicleId !== seen.vehicleId) throw carChangedHands();
     if (attempt === MAX_EDIT_ATTEMPTS) throw new OdometerChangedError(fresh.updatedAt);
     current = fresh;
   }
