@@ -21,19 +21,24 @@ import {
   BACKUP_CAR,
   BACKUP_EXPENSE,
   backupOf,
+  CURRENCY_AND_PHOTOS_OFF,
   CURRENCY_CHANGED,
+  disableReceiptDestination,
   expectConflict,
   fulfilledValue,
   moneyState,
   pauseCallAfter,
   pauseFirstCallAfter,
   pauseFirstCallBefore,
+  photosOffReceiptsOff,
   RECORDS_CONFLICT,
   reachedWithin,
   rejectionOf,
   SEED_CAR,
   SEED_EXPENSE,
+  savedSettings,
   seedMoney,
+  seedStorageDestinations,
   setCurrency,
 } from './money-lock-fixtures';
 
@@ -666,6 +671,57 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           carPrice: { [SEED_CAR]: 50 },
           expenses: {},
           loan: null,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'T9: a currency change with a storage patch waits for the account lock, then keeps a destination disabled while it waited',
+      async () => {
+        await freshUser();
+        await setCurrency(userId, 'USD');
+        await seedStorageDestinations(userId);
+        startWindow();
+        let locked: () => void = () => undefined;
+        const lockHeld = new Promise<void>((resolve) => {
+          locked = resolve;
+        });
+        let release: () => void = () => undefined;
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const holding = watched(
+          appContext().asyncDb.transaction(async (tx) => {
+            await rowLocks.lockAccountMoney(tx, userId);
+            locked();
+            await released;
+          })
+        );
+        let change: ReturnType<typeof watched<Response>> | undefined;
+        let waiterLock: Entry | undefined;
+        let holder: Entry | undefined;
+        try {
+          expect(await reachedWithin(lockHeld), 'the holder took the account lock').toBe(true);
+          holder = heldTransaction();
+          change = watched(send('PUT', '/api/v1/settings', CURRENCY_AND_PHOTOS_OFF));
+          waiterLock = await openGate(holder, isAccountLock, change.isSettled);
+          await observerSeesLockHeld();
+          await disableReceiptDestination(userId);
+          expect(change.isSettled(), 'the PUT still waits for the lock').toBe(false);
+        } finally {
+          release();
+        }
+        const [held, changed] = await Promise.allSettled([holding.done, change.done]);
+        await activityChecksSettled();
+        expect(held.status).toBe('fulfilled');
+        expect(await statusOf(changed)).toBe(200);
+        const { end, theirs } = expectAccountLocks(holder, 2);
+        expect(theirs[0]).toBe(waiterLock as Entry);
+        expectLockStartedWhileHeld(waiterLock, holder, end);
+        expect(await savedSettings(userId)).toEqual({
+          currencyUnit: 'JPY',
+          storageConfig: photosOffReceiptsOff(),
         });
       },
       TEST_TIMEOUT_MS

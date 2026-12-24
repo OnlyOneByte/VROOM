@@ -282,22 +282,18 @@ function mergesExisting(updates: z.infer<typeof updateSettingsSchema>): boolean 
   return MERGED_FROM_EXISTING.some((field) => updates[field] !== undefined);
 }
 
-async function settingsToUpdate(
-  c: Context,
-  userId: string,
-  updates: z.infer<typeof updateSettingsSchema>
-): Promise<UserPreferences> {
-  const rowSeenAtCheck = mergesExisting(updates) ? undefined : preferencesAtCheck(c);
-  return rowSeenAtCheck ?? (await repos().preferences.getOrCreate(userId));
+type SettingsUpdate = z.infer<typeof updateSettingsSchema>;
+
+interface PreparedUpdate {
+  preferences: Partial<NewUserPreferences>;
+  backupProviders?: Record<string, Record<string, unknown>>;
 }
 
-routes.put('/', authorize(ownAccount), async (c) => {
-  const user = c.get('user');
-  const body = await readJsonBody(c);
-  const updates = updateSettingsSchema.parse(body);
-
-  const existingSettings = await settingsToUpdate(c, user.id, updates);
-
+async function prepareUpdate(
+  existing: UserPreferences,
+  updates: SettingsUpdate,
+  userId: string
+): Promise<PreparedUpdate> {
   const {
     unitPreferences: partialUnitPrefs,
     storageConfig,
@@ -308,57 +304,95 @@ routes.put('/', authorize(ownAccount), async (c) => {
     checkinSettings,
     ...restUpdates
   } = updates;
-  const mergedUnitPreferences = mergeUnitPreferences(
-    existingSettings.unitPreferences,
-    partialUnitPrefs
-  );
+  const mergedUnitPreferences = mergeUnitPreferences(existing.unitPreferences, partialUnitPrefs);
 
   let mergedStorageConfig: StorageConfig | undefined;
   if (storageConfig) {
-    mergedStorageConfig = mergeStorageConfig(existingSettings.storageConfig, storageConfig);
-    await validateStorageConfig(mergedStorageConfig, user.id);
+    mergedStorageConfig = mergeStorageConfig(existing.storageConfig, storageConfig);
+    await validateStorageConfig(mergedStorageConfig, userId);
   }
 
   if (backupConfig) {
-    await assertProvidersOwned(Object.keys(backupConfig.providers), user.id);
+    await assertProvidersOwned(Object.keys(backupConfig.providers), userId);
   }
   if (providerDefaults) {
-    await assertDefaultsOwned(providerDefaults, user.id);
+    await assertDefaultsOwned(providerDefaults, userId);
   }
 
-  const preferenceUpdates = {
-    ...restUpdates,
-    ...rateInNewDistanceUnit(
-      existingSettings,
-      mergedUnitPreferences,
-      restUpdates.businessMileageRate
-    ),
-    ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
-    ...(mergedStorageConfig && { storageConfig: mergedStorageConfig }),
-    ...(checkinSettings && {
-      checkinSettings: mergeCheckinSettings(existingSettings.checkinSettings, checkinSettings),
-    }),
-    ...consentUpdate(existingSettings, communityStatsOptIn),
-    ...locationConsentUpdate(existingSettings, locationEnabled),
+  return {
+    preferences: {
+      ...restUpdates,
+      ...rateInNewDistanceUnit(existing, mergedUnitPreferences, restUpdates.businessMileageRate),
+      ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
+      ...(mergedStorageConfig && { storageConfig: mergedStorageConfig }),
+      ...(checkinSettings && {
+        checkinSettings: mergeCheckinSettings(existing.checkinSettings, checkinSettings),
+      }),
+      ...consentUpdate(existing, communityStatsOptIn),
+      ...locationConsentUpdate(existing, locationEnabled),
+    },
+    backupProviders: backupConfig && clientBackupConfigPatch(existing.backupConfig, backupConfig),
   };
-  const { currencyUnit } = preferenceUpdates;
-  let updatedSettings = currencyUnit
-    ? await updatePreferencesWithCurrency(appContext().asyncDb, user.id, {
-        ...preferenceUpdates,
-        currencyUnit,
-      })
-    : await repos().preferences.update(user.id, preferenceUpdates);
-  if (providerDefaults) {
+}
+
+interface SavedUpdate {
+  settings: UserPreferences;
+  backupProviders?: Record<string, Record<string, unknown>>;
+}
+
+async function saveWithoutCurrency(
+  c: Context,
+  userId: string,
+  updates: SettingsUpdate
+): Promise<SavedUpdate> {
+  const rowSeenAtCheck = mergesExisting(updates) ? undefined : preferencesAtCheck(c);
+  const existing = rowSeenAtCheck ?? (await repos().preferences.getOrCreate(userId));
+  const { preferences, backupProviders } = await prepareUpdate(existing, updates, userId);
+  return { settings: await repos().preferences.update(userId, preferences), backupProviders };
+}
+
+async function saveWithCurrency(
+  c: Context,
+  userId: string,
+  updates: SettingsUpdate,
+  currencyUnit: string
+): Promise<SavedUpdate> {
+  if (!preferencesAtCheck(c)) await repos().preferences.getOrCreate(userId);
+  let backupProviders: PreparedUpdate['backupProviders'];
+  const settings = await updatePreferencesWithCurrency(
+    appContext().asyncDb,
+    userId,
+    { currencyUnit },
+    async (locked) => {
+      const prepared = await prepareUpdate(locked, updates, userId);
+      backupProviders = prepared.backupProviders;
+      return prepared.preferences;
+    }
+  );
+  return { settings, backupProviders };
+}
+
+routes.put('/', authorize(ownAccount), async (c) => {
+  const user = c.get('user');
+  const body = await readJsonBody(c);
+  const updates = updateSettingsSchema.parse(body);
+
+  const saved = updates.currencyUnit
+    ? await saveWithCurrency(c, user.id, updates, updates.currencyUnit)
+    : await saveWithoutCurrency(c, user.id, updates);
+  let updatedSettings = saved.settings;
+  if (updates.providerDefaults) {
     updatedSettings =
-      (await repos().preferences.mergeJsonField(user.id, 'providerDefaults', providerDefaults)) ??
-      updatedSettings;
-  }
-  if (backupConfig) {
-    updatedSettings =
-      (await repos().preferences.mergeLiveBackupProviders(
+      (await repos().preferences.mergeJsonField(
         user.id,
-        clientBackupConfigPatch(existingSettings.backupConfig, backupConfig)
-      )) ?? (await repos().preferences.getOrCreate(user.id));
+        'providerDefaults',
+        updates.providerDefaults
+      )) ?? updatedSettings;
+  }
+  if (saved.backupProviders) {
+    updatedSettings =
+      (await repos().preferences.mergeLiveBackupProviders(user.id, saved.backupProviders)) ??
+      (await repos().preferences.getOrCreate(user.id));
   }
 
   return c.json({

@@ -11,6 +11,15 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { ChargeUnit, DistanceUnit, type UserPreferences, VolumeUnit } from '../../../types';
+import {
+  CURRENCY_AND_PHOTOS_OFF,
+  disableReceiptDestination,
+  pauseFirstCallBefore,
+  photosOffReceiptsOff,
+  reachedWithin,
+  savedSettings,
+  seedStorageDestinations,
+} from '../../sync/__tests__/money-lock-fixtures';
 import * as settingsRepository from '../repository';
 
 let ctx: TestApp;
@@ -100,5 +109,55 @@ describe('a settings PUT merges into the live row, not the permission snapshot',
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
+  });
+});
+
+describe('a settings PUT with a currency change merges into the row it locks', () => {
+  async function changeWaitingFor(
+    body: Record<string, unknown>,
+    commitWhileWaiting: () => Promise<unknown>
+  ): Promise<void> {
+    await activityChecksSettled();
+    const waiting = pauseFirstCallBefore(settingsRepository, 'updatePreferencesWithCurrency');
+    try {
+      const put = ctx.authed('PUT', '/api/v1/settings', body);
+      expect(await reachedWithin(waiting.reached), 'the PUT reached its currency change').toBe(
+        true
+      );
+      await commitWhileWaiting();
+      waiting.resume();
+      const res = await put;
+      expect(res.status, await res.clone().text()).toBe(200);
+      await activityChecksSettled();
+    } finally {
+      waiting.restore();
+    }
+  }
+
+  test('a storage patch keeps a destination another request disabled while it waited', async () => {
+    await seedStorageDestinations(ctx.user.id);
+    await changeWaitingFor(CURRENCY_AND_PHOTOS_OFF, () => disableReceiptDestination(ctx.user.id));
+    expect(await savedSettings(ctx.user.id)).toEqual({
+      currencyUnit: 'JPY',
+      storageConfig: photosOffReceiptsOff(),
+    });
+  });
+
+  test('a unit patch keeps a unit another request committed while it waited', async () => {
+    await repos().preferences.getOrCreate(ctx.user.id);
+    await repos().preferences.update(ctx.user.id, {
+      unitPreferences: units(VolumeUnit.GALLONS_US),
+    });
+    await changeWaitingFor(
+      { currencyUnit: 'JPY', unitPreferences: { distanceUnit: 'kilometers' } },
+      () => repos().preferences.update(ctx.user.id, { unitPreferences: units(VolumeUnit.LITERS) })
+    );
+    const read = await ctx.authed('GET', '/api/v1/settings');
+    const settings = (await json<{ data: Settings & { currencyUnit: string } }>(read)).data;
+    expect(settings.currencyUnit).toBe('JPY');
+    expect(settings.unitPreferences).toMatchObject({
+      distanceUnit: 'kilometers',
+      volumeUnit: 'liters',
+    });
   });
 });

@@ -1,8 +1,15 @@
 import { expect, spyOn } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext, repos } from '../../../app-context';
-import { expenses, userPreferences, vehicleFinancing, vehicles } from '../../../db/schema';
+import {
+  expenses,
+  userPreferences,
+  userProviders,
+  vehicleFinancing,
+  vehicles,
+} from '../../../db/schema';
 import { ConflictError } from '../../../errors';
+import { PHOTO_CATEGORIES, type PhotoCategory, type StorageConfig } from '../../../types';
 import { backupService } from '../backup';
 
 export const CURRENCY_CHANGED =
@@ -228,4 +235,80 @@ export function rejectionOf(outcome: PromiseSettledResult<unknown>): unknown {
 export function fulfilledValue<T>(outcome: PromiseSettledResult<T>): T {
   if (outcome.status === 'rejected') throw outcome.reason;
   return outcome.value;
+}
+
+const PHOTO_PROVIDER = 'money-lock-photo-provider';
+const RECEIPT_PROVIDER = 'money-lock-receipt-provider';
+
+function categoriesEnabled(enabled: readonly PhotoCategory[]) {
+  return Object.fromEntries(
+    PHOTO_CATEGORIES.map((category) => [
+      category,
+      { enabled: enabled.includes(category), folderPath: '/vroom' },
+    ])
+  ) as StorageConfig['providerCategories'][string];
+}
+
+export function storageWithReceipts(receipts: boolean): StorageConfig {
+  return {
+    defaults: {
+      vehicle_photos: PHOTO_PROVIDER,
+      expense_receipts: receipts ? RECEIPT_PROVIDER : null,
+      insurance_docs: null,
+      odometer_readings: null,
+    },
+    providerCategories: {
+      [PHOTO_PROVIDER]: categoriesEnabled(['vehicle_photos']),
+      [RECEIPT_PROVIDER]: categoriesEnabled(receipts ? ['expense_receipts'] : []),
+    },
+  };
+}
+
+export const CURRENCY_AND_PHOTOS_OFF = {
+  currencyUnit: 'JPY',
+  storageConfig: { defaults: { vehicle_photos: null }, providerCategories: {} },
+};
+
+export function photosOffReceiptsOff(): StorageConfig {
+  const receiptsOff = storageWithReceipts(false);
+  return { ...receiptsOff, defaults: { ...receiptsOff.defaults, vehicle_photos: null } };
+}
+
+const setStorage = (userId: string, storageConfig: StorageConfig) =>
+  appContext()
+    .asyncDb.update(userPreferences)
+    .set({ storageConfig })
+    .where(eq(userPreferences.userId, userId));
+
+export async function seedStorageDestinations(userId: string): Promise<void> {
+  await repos().preferences.getOrCreate(userId);
+  await appContext()
+    .asyncDb.insert(userProviders)
+    .values(
+      [PHOTO_PROVIDER, RECEIPT_PROVIDER].map((id) => ({
+        id,
+        userId,
+        domain: 'storage',
+        providerType: 'google-drive',
+        displayName: id,
+        credentials: 'not-a-credential',
+      }))
+    );
+  await setStorage(userId, storageWithReceipts(true));
+}
+
+export const disableReceiptDestination = (userId: string) =>
+  setStorage(userId, storageWithReceipts(false));
+
+export async function savedSettings(
+  userId: string
+): Promise<{ currencyUnit: string; storageConfig: unknown }> {
+  const [row] = await appContext()
+    .asyncDb.select({
+      currencyUnit: userPreferences.currencyUnit,
+      storageConfig: userPreferences.storageConfig,
+    })
+    .from(userPreferences)
+    .where(eq(userPreferences.userId, userId));
+  return row ?? { currencyUnit: '', storageConfig: null };
 }

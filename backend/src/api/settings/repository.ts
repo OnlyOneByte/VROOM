@@ -1,5 +1,7 @@
 import { and, eq, inArray, type SQL, sql, type Table } from 'drizzle-orm';
 import {
+  aliasedColumns,
+  decodeAliased,
   insertSelectFields,
   jsonAddMissingEntries,
   jsonMergePatch,
@@ -219,26 +221,36 @@ export class PreferencesRepository {
   }
 }
 
+export type LockedPreferencesPatch = (
+  locked: UserPreferences
+) => Promise<Partial<NewUserPreferences>> | Partial<NewUserPreferences>;
+
+const VANISHED_DURING_CURRENCY_CHANGE = 'User preferences row vanished during a currency change';
+
 export function updatePreferencesWithCurrency(
   db: AppDb,
   userId: string,
-  updates: Partial<NewUserPreferences> & { currencyUnit: string }
+  updates: Partial<NewUserPreferences> & { currencyUnit: string },
+  patchLocked: LockedPreferencesPatch = () => ({})
 ): Promise<UserPreferences> {
   return db.transaction(async (tx) => {
     await lockAccountMoney(tx, userId);
-    const [current] = await rawAll<{ currency: string }>(
+    const [row] = await rawAll<Record<string, unknown>>(
       tx,
-      sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`
+      sql`select ${aliasedColumns(userPreferences, 'p')} from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`
     );
-    const from = minorUnitScale(current?.currency ?? DEFAULT_CURRENCY);
+    if (!row) throw new DatabaseError(VANISHED_DURING_CURRENCY_CHANGE);
+    const locked = decodeAliased<UserPreferences>(userPreferences, row, 'p');
+    const patch = await patchLocked(locked);
+    const from = minorUnitScale(locked.currencyUnit);
     const to = minorUnitScale(updates.currencyUnit);
     if (from !== to) await rescaleOwnedMoney(tx, userId, from, to);
     const [updated] = await tx
       .update(userPreferences)
-      .set({ ...updates, updatedAt: new Date() })
+      .set({ ...patch, ...updates, updatedAt: new Date() })
       .where(eq(userPreferences.userId, userId))
       .returning();
-    if (!updated) throw new DatabaseError('User preferences row vanished during a currency change');
+    if (!updated) throw new DatabaseError(VANISHED_DURING_CURRENCY_CHANGE);
     return updated;
   });
 }

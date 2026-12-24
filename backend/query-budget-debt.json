@@ -84,6 +84,10 @@
       "issue": "#3338",
       "postgres": 16
     },
+    "PUT /api/v1/settings (currency change with storage settings)": {
+      "issue": "#0",
+      "postgres": 16
+    },
     "PUT /api/v1/trips/:id": {
       "issue": "#0",
       "postgres": 30
@@ -123,10 +127,6 @@
     "DELETE /api/v1/photos/orphans": {
       "issue": "#3442",
       "postgres": 6
-    },
-    "GET /api/v1/analytics/vehicle-health": {
-      "issue": "#0",
-      "postgres": 4
     }
   },
   "unbudgeted": [
