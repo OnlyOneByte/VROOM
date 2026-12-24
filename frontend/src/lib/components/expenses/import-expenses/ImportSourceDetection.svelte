@@ -20,7 +20,7 @@
 
 	const mappedLead = $derived(
 		preset?.defaults
-			? `Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what ${preset.label} uses, or can't be told apart, they show Choose… below, and the preview waits until you pick them.`
+			? `Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what ${preset.label} uses, can't be told apart, or may have been read another way by an earlier import, they show Choose… below, and the preview waits until you pick them.`
 			: 'Columns, units, and date format are mapped automatically.'
 	);
 </script>

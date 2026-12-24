@@ -531,12 +531,16 @@ describe('ImportExpensesDialog', () => {
 	});
 
 	const CARD_COPY =
-		"Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what Fuelly uses, or can't be told apart, they show Choose… below, and the preview waits until you pick them.";
+		"Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what Fuelly uses, can't be told apart, or may have been read another way by an earlier import, they show Choose… below, and the preview waits until you pick them.";
 
 	for (const [reason, name] of [
 		['the dates settle on the other order', 'fuelly-day-first-disagrees'],
 		["the dates can't be told apart", 'fuelly-impossible-date-ambiguous'],
-		['the headers name units Fuelly does not use', 'fuelly-labelled-metric-agrees']
+		['the headers name units Fuelly does not use', 'fuelly-labelled-metric-agrees'],
+		[
+			'an earlier import read the dates the other way',
+			'fuelly-dev-read-day-first-from-an-invalid-clock'
+		]
 	] as const) {
 		test(`the detected-import card explains the Choose… pickers when ${reason}`, async () => {
 			const dialogCase = DIALOG_CASES.find(c => c.name === name);

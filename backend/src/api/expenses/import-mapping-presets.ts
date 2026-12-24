@@ -85,17 +85,40 @@ function parseSampleRows(sample: string): Record<string, string>[] {
   return [];
 }
 
-export function inferDateOrder(sample: string, column: string): 'mdy' | 'dmy' | null {
-  const rows = parseSampleRows(sample);
-  const seen = new Set<'mdy' | 'dmy'>();
-  for (const row of rows) {
-    const value = row[column] ?? '';
-    const monthFirst = acceptsForeignDate(value, 'mdy');
-    const dayFirst = acceptsForeignDate(value, 'dmy');
+type DateOrder = 'mdy' | 'dmy';
+
+type DateOrderReader = (value: string) => { monthFirst: boolean; dayFirst: boolean };
+
+function dateOrderIn(sample: string, column: string, read: DateOrderReader): DateOrder | null {
+  const seen = new Set<DateOrder>();
+  for (const row of parseSampleRows(sample)) {
+    const { monthFirst, dayFirst } = read(row[column] ?? '');
     if (dayFirst && !monthFirst) seen.add('dmy');
     if (monthFirst && !dayFirst) seen.add('mdy');
   }
   return seen.size === 1 ? [...seen][0] : null;
+}
+
+const readsAsImported: DateOrderReader = (value) => ({
+  monthFirst: acceptsForeignDate(value, 'mdy'),
+  dayFirst: acceptsForeignDate(value, 'dmy'),
+});
+
+const EARLIER_DIALOG_DAY_MONTH_YEAR = /^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}\b/;
+
+const readsAsEarlierDialog: DateOrderReader = (value) => {
+  const match = EARLIER_DIALOG_DAY_MONTH_YEAR.exec(value);
+  const first = Number(match?.[1]);
+  const second = Number(match?.[2]);
+  return { monthFirst: second > 12 && first <= 12, dayFirst: first > 12 && second <= 12 };
+};
+
+export function inferDateOrder(sample: string, column: string): DateOrder | null {
+  return dateOrderIn(sample, column, readsAsImported);
+}
+
+export function earlierDialogDateOrder(sample: string, column: string): DateOrder | null {
+  return dateOrderIn(sample, column, readsAsEarlierDialog);
 }
 
 interface MappingPreset {
@@ -322,10 +345,11 @@ function fileColumnsOf(preset: MappingPreset, text: string): FileColumns {
 function unresolvedChoices(
   preset: MappingPreset,
   file: FileColumns,
-  dateOrder: ImportDateFormat | null
+  dateOrder: ImportDateFormat | null,
+  sample: string
 ): ImportChoiceField[] {
   const unresolved: ImportChoiceField[] = [];
-  if (dateOrder !== preset.dateFormat) unresolved.push('dateFormat');
+  if (!settlesOnPresetOrder(preset, dateOrder, sample)) unresolved.push('dateFormat');
   if (preset.distanceUnit && file.distance !== preset.distanceUnit) unresolved.push('distanceUnit');
   const volumeSettled = file.volume?.sure && file.volume.unit === preset.volumeUnit;
   if (preset.volumeUnit && !volumeSettled) unresolved.push('volumeUnit');
@@ -336,6 +360,15 @@ function fileDateOrder(file: FileColumns, sample: string): ImportDateFormat | nu
   return inferDateOrder(sample, file.columns.date ?? '');
 }
 
+function settlesOnPresetOrder(
+  preset: MappingPreset,
+  dateOrder: ImportDateFormat | null,
+  sample: string
+): boolean {
+  const earlier = earlierDialogDateOrder(sample, preset.columns.date ?? '') ?? preset.dateFormat;
+  return dateOrder === preset.dateFormat && earlier === preset.dateFormat;
+}
+
 function presetDefaults(preset: MappingPreset, sample: string): ImportChoices | undefined {
   if (preset.dateParts || !preset.columns.date) return undefined;
   const file = fileColumnsOf(preset, sample);
@@ -344,7 +377,7 @@ function presetDefaults(preset: MappingPreset, sample: string): ImportChoices | 
     dateFormat: dateOrder ?? preset.dateFormat,
     distanceUnit: file.distance ?? preset.distanceUnit,
     volumeUnit: file.volume?.unit ?? preset.volumeUnit,
-    unresolved: unresolvedChoices(preset, file, dateOrder),
+    unresolved: unresolvedChoices(preset, file, dateOrder, sample),
   };
 }
 
@@ -393,7 +426,7 @@ function fileNotices(
 function leavesDateOrderOpen(preset: MappingPreset, file: FileColumns, text: string): boolean {
   if (preset.dateParts || !preset.columns.date) return false;
   const sample = text.slice(0, IMPORT_DETECT_SAMPLE_LENGTH);
-  return fileDateOrder(file, sample) !== preset.dateFormat;
+  return !settlesOnPresetOrder(preset, fileDateOrder(file, sample), sample);
 }
 
 function chosenMapping(

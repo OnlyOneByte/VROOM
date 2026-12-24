@@ -79,7 +79,11 @@ function fuelioPattern(term: UnitTerm<unknown>): RegExp | null {
   return new RegExp(term.fuelio === 'word' ? `\\b${text}\\b` : text, 'i');
 }
 
-const WORD_GAP = '[^a-z/|\\\\,;&+]*';
+const CHOICE_SEPARATORS = '/|\\\\,;&+';
+
+const WORD_GAP = `[^a-z${CHOICE_SEPARATORS}]*`;
+
+const CHOICE_SEPARATOR = new RegExp(`[${CHOICE_SEPARATORS}]`);
 
 function spelling(term: UnitTerm<unknown>): string {
   const endings = (term.endings ?? ['']).join('|');
@@ -116,7 +120,7 @@ function termsNamedIn<T extends UnitTerm<unknown>>(terms: T[], label: string) {
   const leftover = named.length > 1 ? rest.replace(UNIT_CONNECTOR, ' ') : rest;
   return {
     named,
-    joined: leftover !== rest,
+    joined: named.length > 1 && (leftover !== rest || CHOICE_SEPARATOR.test(rest)),
     wholeLabel: named.length > 0 && !/[a-z]/i.test(leftover),
   };
 }

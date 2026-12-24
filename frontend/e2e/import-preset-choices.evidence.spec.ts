@@ -16,7 +16,7 @@ const DATE_ORDER_NOTICE =
 	'Rows imported from this file before may have been read with the other date order, so they may be imported again.';
 
 const CARD_COPY =
-	"Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what Fuelly uses, or can't be told apart, they show Choose… below, and the preview waits until you pick them. This file has no vehicle column, so choose which vehicle these entries belong to.";
+	"Columns are mapped automatically. Units come from the column headers and the date order from the dates. When your file's date order or units differ from what Fuelly uses, can't be told apart, or may have been read another way by an earlier import, they show Choose… below, and the preview waits until you pick them. This file has no vehicle column, so choose which vehicle these entries belong to.";
 
 const PENDING_HINT =
 	'Pick the date format, odometer unit, and volume unit your file uses to see the preview.';

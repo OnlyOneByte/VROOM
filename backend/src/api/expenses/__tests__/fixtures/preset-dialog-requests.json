@@ -389,5 +389,115 @@
       "volumeUnit": "gallons_us",
       "categoryMap": {}
     }
+  },
+  {
+    "name": "fuelly-dev-read-day-first-from-an-invalid-clock",
+    "label": "Fuelly",
+    "csv": "Date,Odometer,Fill Amount,Price,Fuel Type\n03/25/2026T08:30:00,1000,10,40.00,Gas\n25/03/2026 25:00,1300,11,44.00,Gas\n03/04/2026,1600,12,48.00,Gas",
+    "devDefaults": {
+      "dateFormat": "dmy",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us"
+    },
+    "devRequest": {
+      "source": "fuelly",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "dmy",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "categoryMap": {}
+    },
+    "defaults": {
+      "dateFormat": "mdy",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "unresolved": [
+        "dateFormat",
+        "distanceUnit",
+        "volumeUnit"
+      ]
+    },
+    "picks": [
+      [
+        "Date format",
+        "US (MM/DD/YYYY)"
+      ],
+      [
+        "Odometer unit",
+        "Miles"
+      ],
+      [
+        "Volume unit",
+        "Gallons (US)"
+      ]
+    ],
+    "notices": [
+      "Rows imported from this file before may have been read with the other date order, so they may be imported again."
+    ],
+    "request": {
+      "source": "fuelly",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "mdy",
+      "distanceUnit": "miles",
+      "volumeUnit": "gallons_us",
+      "categoryMap": {}
+    }
+  },
+  {
+    "name": "drivvo-dev-read-month-first-from-an-invalid-clock",
+    "label": "Drivvo",
+    "csv": "Date,Odometer,Total price,Volume,Type of fuel\n25/03/2026T08:30:00,100,40.00,10,Gas\n03/25/2026 25:00,130,44.00,11,Gas\n03/04/2026,160,48.00,12,Gas",
+    "devDefaults": {
+      "dateFormat": "mdy",
+      "distanceUnit": "kilometers",
+      "volumeUnit": "liters"
+    },
+    "devRequest": {
+      "source": "drivvo",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "mdy",
+      "distanceUnit": "kilometers",
+      "volumeUnit": "liters",
+      "categoryMap": {}
+    },
+    "defaults": {
+      "dateFormat": "dmy",
+      "distanceUnit": "kilometers",
+      "volumeUnit": "liters",
+      "unresolved": [
+        "dateFormat",
+        "distanceUnit",
+        "volumeUnit"
+      ]
+    },
+    "picks": [
+      [
+        "Date format",
+        "EU (DD/MM/YYYY)"
+      ],
+      [
+        "Odometer unit",
+        "Kilometers"
+      ],
+      [
+        "Volume unit",
+        "Liters"
+      ]
+    ],
+    "notices": [
+      "Rows imported from this file before may have been read with the other date order, so they may be imported again."
+    ],
+    "request": {
+      "source": "drivvo",
+      "columns": {},
+      "targetVehicle": "v1",
+      "dateFormat": "dmy",
+      "distanceUnit": "kilometers",
+      "volumeUnit": "liters",
+      "categoryMap": {}
+    }
   }
 ]

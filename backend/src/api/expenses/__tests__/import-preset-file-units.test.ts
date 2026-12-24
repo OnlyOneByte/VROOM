@@ -702,6 +702,22 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
     }
   });
 
+  test('a slash between a bare gallon and a standalone US or UK asks which gallon, and the column still reads', () => {
+    const labels = ['gals / US', 'gal / UK', 'gal/US', 'gals | UK', 'US / gals', 'UK + gal'];
+    for (const label of labels) {
+      expect(volumeUnitInLabel(label), label).toBeNull();
+      for (const volume of [`Fill Amount (${label})`, `Fill Amount ${label}`]) {
+        const csv = `Date,Odometer (mi),${volume},Price\n03/25/2026,1000,10,40.00`;
+        expect(detected('fuelly', csv)?.unresolved, volume).toEqual(['volumeUnit']);
+        expect(nativeCells('fuelly', csv)[0], volume).toMatchObject({ volume: '10' });
+        const [row] = importRows('fuelly', csv, { volumeUnit: VolumeUnit.GALLONS_UK });
+        expect(row?.expense?.volume, volume).toBeCloseTo(12.009, 3);
+      }
+    }
+    expect(volumeUnitInLabel('gals US')).toEqual({ unit: VolumeUnit.GALLONS_US, sure: true });
+    expect(volumeUnitInLabel('gal UK')).toEqual({ unit: VolumeUnit.GALLONS_UK, sure: true });
+  });
+
   test('vs or versus between two units joins them like or, so the column still reads', () => {
     for (const [odometer, volume] of [
       ['Odometer (km)', 'Volume L vs. UK gal'],

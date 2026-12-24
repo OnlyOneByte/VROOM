@@ -13,8 +13,10 @@ import type { ColumnMapping, TargetUnits } from '../import-mapping';
 import {
   DATE_ORDER_AND_UNITS_NOTICE,
   DATE_ORDER_NOTICE,
+  earlierDialogDateOrder,
   findImportFormat,
   type ImportChoices,
+  MAPPING_PRESETS,
   NEWLY_READ_COLUMN_NOTICE,
   UNITS_NOTICE,
 } from '../import-mapping-presets';
@@ -257,6 +259,11 @@ describe('every request in the dialog fixture', () => {
       expect(devRequest).toMatchObject({ ...devDefaults, source: request.source });
     });
 
+    test(`${name}: the date order the earlier dialog read is the one dev ${DEV_REFERENCE_COMMIT} sent`, () => {
+      const presetOrder = MAPPING_PRESETS.find((p) => p.id === request.source)?.dateFormat;
+      expect(earlierDialogDateOrder(csv, 'Date') ?? presetOrder).toBe(devRequest.dateFormat);
+    });
+
     test(`${name}: the detected choices and notices are what the import returns`, () => {
       expect(findImportFormat(request.source)?.defaults?.(csv)).toEqual(defaults);
       const native = presetNative(csv, request, () => CAR_UNITS, TIME_ZONE);
@@ -285,6 +292,7 @@ describe('every request in the dialog fixture', () => {
         (notice) => REIMPORT_NOTICES.includes(notice) || notice === NEWLY_READ_COLUMN_NOTICE
       );
       if (!warned) {
+        expect(request).toEqual(devRequest);
         expect(replay).toMatchObject({ imported: 0, duplicates: saved });
         expect(await countExpenses()).toBe(saved);
       }
@@ -300,6 +308,16 @@ describe('every request in the dialog fixture', () => {
     );
     expect(agreeing.map((c) => c.request.source).sort()).toEqual(['drivvo', 'fuelly']);
     expect(DIALOG_CASES.filter(leavesDateOpen).length).toBeGreaterThanOrEqual(3);
+    const devReadOtherOrder = DIALOG_CASES.filter(
+      (c) =>
+        c.devRequest.dateFormat !==
+        MAPPING_PRESETS.find((p) => p.id === c.request.source)?.dateFormat
+    );
+    expect([...new Set(devReadOtherOrder.map((c) => c.request.source))].sort()).toEqual([
+      'drivvo',
+      'fuelly',
+    ]);
+    expect(devReadOtherOrder.every(leavesDateOpen)).toBe(true);
     expect(DIALOG_CASES.some((c) => changesUnits(c) && !leavesDateOpen(c))).toBe(true);
     expect(DIALOG_CASES.some((c) => readsColumnsDevSkipped(c) && !leavesDateOpen(c))).toBe(true);
   });
