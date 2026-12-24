@@ -48,6 +48,23 @@ const JSON_FIELD_COLUMNS = {
   providerDefaults: 'provider_defaults',
 } as const;
 
+type MissingEntries = { parent: string; entries: Record<string, Record<string, unknown>> };
+
+export function mergedJsonField(
+  column: keyof typeof JSON_FIELD_COLUMNS,
+  patch: Record<string, unknown>,
+  addMissing?: MissingEntries
+): SQL {
+  // Column names come from a closed map; never interpolate user input into SQL.
+  const sqlColumn = sql.raw(JSON_FIELD_COLUMNS[column]);
+  const base = addMissing
+    ? jsonAddMissingEntries(sqlColumn, addMissing.parent, addMissing.entries)
+    : sqlColumn;
+  return jsonMergePatch(base, patch);
+}
+
+export type PreferencesSet = { [K in keyof NewUserPreferences]?: NewUserPreferences[K] | SQL };
+
 export class PreferencesRepository {
   constructor(private db: AppDb) {}
 
@@ -175,18 +192,13 @@ export class PreferencesRepository {
     userId: string,
     column: keyof typeof JSON_FIELD_COLUMNS,
     patch: Record<string, unknown>,
-    addMissing?: { parent: string; entries: Record<string, Record<string, unknown>> }
+    addMissing?: MissingEntries
   ): Promise<UserPreferences | null> {
-    // Column names come from a closed map; never interpolate user input into SQL.
-    const sqlColumn = sql.raw(JSON_FIELD_COLUMNS[column]);
-    const base = addMissing
-      ? jsonAddMissingEntries(sqlColumn, addMissing.parent, addMissing.entries)
-      : sqlColumn;
     try {
       const result = await this.db
         .update(userPreferences)
         .set({
-          [column]: jsonMergePatch(base, patch),
+          [column]: mergedJsonField(column, patch, addMissing),
           updatedAt: new Date(),
         })
         .where(eq(userPreferences.userId, userId))
@@ -223,7 +235,7 @@ export class PreferencesRepository {
 
 export type LockedPreferencesPatch = (
   locked: UserPreferences
-) => Promise<Partial<NewUserPreferences>> | Partial<NewUserPreferences>;
+) => Promise<PreferencesSet> | PreferencesSet;
 
 const VANISHED_DURING_CURRENCY_CHANGE = 'User preferences row vanished during a currency change';
 

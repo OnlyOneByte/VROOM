@@ -264,7 +264,7 @@ export function storageWithReceipts(receipts: boolean): StorageConfig {
   };
 }
 
-export const CURRENCY_AND_PHOTOS_OFF = {
+const CURRENCY_AND_PHOTOS_OFF = {
   currencyUnit: 'JPY',
   storageConfig: { defaults: { vehicle_photos: null }, providerCategories: {} },
 };
@@ -311,4 +311,54 @@ export async function savedSettings(
     .from(userPreferences)
     .where(eq(userPreferences.userId, userId));
   return row ?? { currencyUnit: '', storageConfig: null };
+}
+
+const GEO_PROVIDER = 'money-lock-geo-provider';
+const LLM_PROVIDER = 'money-lock-llm-provider';
+
+export const PHOTO_BACKUP = {
+  providers: {
+    [PHOTO_PROVIDER]: { enabled: true, folderPath: '/vroom-backups', retentionCount: 3 },
+  },
+};
+export const GEO_AND_LLM_DEFAULTS = { geo: GEO_PROVIDER, 'ai.llm': LLM_PROVIDER };
+
+export const MIXED_CURRENCY_PUT = {
+  ...CURRENCY_AND_PHOTOS_OFF,
+  providerDefaults: { geo: GEO_PROVIDER },
+  backupConfig: PHOTO_BACKUP,
+};
+
+export async function seedDefaultProviders(userId: string): Promise<void> {
+  await appContext()
+    .asyncDb.insert(userProviders)
+    .values(
+      [
+        { id: GEO_PROVIDER, domain: 'geo' },
+        { id: LLM_PROVIDER, domain: 'llm' },
+      ].map(({ id, domain }) => ({
+        id,
+        userId,
+        domain,
+        providerType: 'custom',
+        displayName: id,
+        credentials: 'not-a-credential',
+      }))
+    );
+}
+
+export const changeLlmDefault = (userId: string) =>
+  repos().preferences.mergeJsonField(userId, 'providerDefaults', { 'ai.llm': LLM_PROVIDER });
+
+export async function savedProviderSettings(
+  userId: string
+): Promise<{ providerDefaults: unknown; backupConfig: unknown }> {
+  const [row] = await appContext()
+    .asyncDb.select({
+      providerDefaults: userPreferences.providerDefaults,
+      backupConfig: userPreferences.backupConfig,
+    })
+    .from(userPreferences)
+    .where(eq(userPreferences.userId, userId));
+  return row ?? { providerDefaults: null, backupConfig: null };
 }

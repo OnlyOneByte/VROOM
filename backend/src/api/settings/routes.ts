@@ -4,6 +4,7 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
+import { dbCapabilities } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import {
   type NewUserPreferences,
@@ -33,7 +34,7 @@ import { communityStatsMode } from '../admin/server-features';
 import { LOCAL_OCR_PROVIDER_ID, localOcrEnabled } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { RETENTION_CHOICES } from '../trips/retention';
-import { updatePreferencesWithCurrency } from './repository';
+import { mergedJsonField, type PreferencesSet, updatePreferencesWithCurrency } from './repository';
 import {
   type BackupConfigUpdate,
   backupConfigSchema,
@@ -269,31 +270,13 @@ function rateInNewDistanceUnit(
   return { businessMileageRate: Math.min(rounded, MAX_BUSINESS_MILEAGE_RATE) };
 }
 
-const MERGED_FROM_EXISTING = [
-  'unitPreferences',
-  'storageConfig',
-  'backupConfig',
-  'checkinSettings',
-  'communityStatsOptIn',
-  'locationEnabled',
-] as const;
-
-function mergesExisting(updates: z.infer<typeof updateSettingsSchema>): boolean {
-  return MERGED_FROM_EXISTING.some((field) => updates[field] !== undefined);
-}
-
 type SettingsUpdate = z.infer<typeof updateSettingsSchema>;
 
-interface PreparedUpdate {
-  preferences: Partial<NewUserPreferences>;
-  backupProviders?: Record<string, Record<string, unknown>>;
-}
-
-async function prepareUpdate(
+async function preferenceUpdatesFrom(
   existing: UserPreferences,
   updates: SettingsUpdate,
   userId: string
-): Promise<PreparedUpdate> {
+): Promise<Partial<NewUserPreferences>> {
   const {
     unitPreferences: partialUnitPrefs,
     storageConfig,
@@ -320,56 +303,78 @@ async function prepareUpdate(
   }
 
   return {
-    preferences: {
-      ...restUpdates,
-      ...rateInNewDistanceUnit(existing, mergedUnitPreferences, restUpdates.businessMileageRate),
-      ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
-      ...(mergedStorageConfig && { storageConfig: mergedStorageConfig }),
-      ...(checkinSettings && {
-        checkinSettings: mergeCheckinSettings(existing.checkinSettings, checkinSettings),
-      }),
-      ...consentUpdate(existing, communityStatsOptIn),
-      ...locationConsentUpdate(existing, locationEnabled),
-    },
-    backupProviders: backupConfig && clientBackupConfigPatch(existing.backupConfig, backupConfig),
+    ...restUpdates,
+    ...rateInNewDistanceUnit(existing, mergedUnitPreferences, restUpdates.businessMileageRate),
+    ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
+    ...(mergedStorageConfig && { storageConfig: mergedStorageConfig }),
+    ...(checkinSettings && {
+      checkinSettings: mergeCheckinSettings(existing.checkinSettings, checkinSettings),
+    }),
+    ...consentUpdate(existing, communityStatsOptIn),
+    ...locationConsentUpdate(existing, locationEnabled),
   };
 }
 
-interface SavedUpdate {
-  settings: UserPreferences;
-  backupProviders?: Record<string, Record<string, unknown>>;
+async function lockedRowUpdate(
+  locked: UserPreferences,
+  updates: SettingsUpdate,
+  userId: string
+): Promise<PreferencesSet> {
+  const { providerDefaults, backupConfig } = updates;
+  const preferences = await preferenceUpdatesFrom(locked, updates, userId);
+  const backupProviders = backupConfig
+    ? clientBackupConfigPatch(locked.backupConfig, backupConfig)
+    : {};
+  return {
+    ...preferences,
+    ...(providerDefaults && {
+      providerDefaults: mergedJsonField('providerDefaults', providerDefaults),
+    }),
+    ...(Object.keys(backupProviders).length > 0 && {
+      backupConfig: mergedJsonField('backupConfig', { providers: backupProviders }),
+    }),
+  };
 }
 
-async function saveWithoutCurrency(
-  c: Context,
-  userId: string,
-  updates: SettingsUpdate
-): Promise<SavedUpdate> {
-  const rowSeenAtCheck = mergesExisting(updates) ? undefined : preferencesAtCheck(c);
-  const existing = rowSeenAtCheck ?? (await repos().preferences.getOrCreate(userId));
-  const { preferences, backupProviders } = await prepareUpdate(existing, updates, userId);
-  return { settings: await repos().preferences.update(userId, preferences), backupProviders };
-}
-
-async function saveWithCurrency(
+async function saveCurrencyUnderAccountLock(
   c: Context,
   userId: string,
   updates: SettingsUpdate,
   currencyUnit: string
-): Promise<SavedUpdate> {
+): Promise<UserPreferences> {
   if (!preferencesAtCheck(c)) await repos().preferences.getOrCreate(userId);
-  let backupProviders: PreparedUpdate['backupProviders'];
-  const settings = await updatePreferencesWithCurrency(
-    appContext().asyncDb,
-    userId,
-    { currencyUnit },
-    async (locked) => {
-      const prepared = await prepareUpdate(locked, updates, userId);
-      backupProviders = prepared.backupProviders;
-      return prepared.preferences;
-    }
+  return updatePreferencesWithCurrency(appContext().asyncDb, userId, { currencyUnit }, (locked) =>
+    lockedRowUpdate(locked, updates, userId)
   );
-  return { settings, backupProviders };
+}
+
+async function saveMergedFromRowBefore(
+  userId: string,
+  updates: SettingsUpdate
+): Promise<UserPreferences> {
+  const { providerDefaults, backupConfig } = updates;
+  const existingSettings = await repos().preferences.getOrCreate(userId);
+  const preferenceUpdates = await preferenceUpdatesFrom(existingSettings, updates, userId);
+  const { currencyUnit } = preferenceUpdates;
+  let updatedSettings = currencyUnit
+    ? await updatePreferencesWithCurrency(appContext().asyncDb, userId, {
+        ...preferenceUpdates,
+        currencyUnit,
+      })
+    : await repos().preferences.update(userId, preferenceUpdates);
+  if (providerDefaults) {
+    updatedSettings =
+      (await repos().preferences.mergeJsonField(userId, 'providerDefaults', providerDefaults)) ??
+      updatedSettings;
+  }
+  if (backupConfig) {
+    updatedSettings =
+      (await repos().preferences.mergeLiveBackupProviders(
+        userId,
+        clientBackupConfigPatch(existingSettings.backupConfig, backupConfig)
+      )) ?? (await repos().preferences.getOrCreate(userId));
+  }
+  return updatedSettings;
 }
 
 routes.put('/', authorize(ownAccount), async (c) => {
@@ -377,23 +382,10 @@ routes.put('/', authorize(ownAccount), async (c) => {
   const body = await readJsonBody(c);
   const updates = updateSettingsSchema.parse(body);
 
-  const saved = updates.currencyUnit
-    ? await saveWithCurrency(c, user.id, updates, updates.currencyUnit)
-    : await saveWithoutCurrency(c, user.id, updates);
-  let updatedSettings = saved.settings;
-  if (updates.providerDefaults) {
-    updatedSettings =
-      (await repos().preferences.mergeJsonField(
-        user.id,
-        'providerDefaults',
-        updates.providerDefaults
-      )) ?? updatedSettings;
-  }
-  if (saved.backupProviders) {
-    updatedSettings =
-      (await repos().preferences.mergeLiveBackupProviders(user.id, saved.backupProviders)) ??
-      (await repos().preferences.getOrCreate(user.id));
-  }
+  const updatedSettings =
+    updates.currencyUnit && dbCapabilities().rowLocks
+      ? await saveCurrencyUnderAccountLock(c, user.id, updates, updates.currencyUnit)
+      : await saveMergedFromRowBefore(user.id, updates);
 
   return c.json({
     success: true,

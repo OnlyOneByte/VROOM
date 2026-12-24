@@ -21,12 +21,15 @@ import {
   BACKUP_CAR,
   BACKUP_EXPENSE,
   backupOf,
-  CURRENCY_AND_PHOTOS_OFF,
   CURRENCY_CHANGED,
+  changeLlmDefault,
   disableReceiptDestination,
   expectConflict,
   fulfilledValue,
+  GEO_AND_LLM_DEFAULTS,
+  MIXED_CURRENCY_PUT,
   moneyState,
+  PHOTO_BACKUP,
   pauseCallAfter,
   pauseFirstCallAfter,
   pauseFirstCallBefore,
@@ -36,7 +39,9 @@ import {
   rejectionOf,
   SEED_CAR,
   SEED_EXPENSE,
+  savedProviderSettings,
   savedSettings,
+  seedDefaultProviders,
   seedMoney,
   seedStorageDestinations,
   setCurrency,
@@ -47,6 +52,7 @@ const TEST_TIMEOUT_MS = 30_000;
 const FALLBACK_MS = 5_000;
 const LOCK_SQL = 'select pg_advisory_xact_lock(hashtextextended($1, 0))';
 const PREFERENCES_INSERT = /^insert into "user_preferences"/i;
+const PREFERENCES_UPDATE = /^update "user_preferences"/i;
 const DEADLOCK = '40P01';
 
 interface Entry {
@@ -677,11 +683,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'T9: a currency change with a storage patch waits for the account lock, then keeps a destination disabled while it waited',
+      'T9: a mixed currency PUT waits for the account lock, then keeps a destination and a provider default changed while it waited and writes all its fields in its transaction',
       async () => {
         await freshUser();
         await setCurrency(userId, 'USD');
         await seedStorageDestinations(userId);
+        await seedDefaultProviders(userId);
         startWindow();
         let locked: () => void = () => undefined;
         const lockHeld = new Promise<void>((resolve) => {
@@ -704,10 +711,11 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         try {
           expect(await reachedWithin(lockHeld), 'the holder took the account lock').toBe(true);
           holder = heldTransaction();
-          change = watched(send('PUT', '/api/v1/settings', CURRENCY_AND_PHOTOS_OFF));
+          change = watched(send('PUT', '/api/v1/settings', MIXED_CURRENCY_PUT));
           waiterLock = await openGate(holder, isAccountLock, change.isSettled);
           await observerSeesLockHeld();
           await disableReceiptDestination(userId);
+          await changeLlmDefault(userId);
           expect(change.isSettled(), 'the PUT still waits for the lock').toBe(false);
         } finally {
           release();
@@ -719,10 +727,22 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const { end, theirs } = expectAccountLocks(holder, 2);
         expect(theirs[0]).toBe(waiterLock as Entry);
         expectLockStartedWhileHeld(waiterLock, holder, end);
+        const putTransaction = transactionOf(waiterLock);
+        const writesAfterRelease = log.filter(
+          (e) => PREFERENCES_UPDATE.test(e.text) && e.handed > end.handed
+        );
+        expect(writesAfterRelease, 'the PUT writes its settings once').toHaveLength(1);
+        expect(
+          putTransaction.includes(writesAfterRelease[0] as Entry),
+          'the write sits in the locked transaction'
+        ).toBe(true);
         expect(await savedSettings(userId)).toEqual({
           currencyUnit: 'JPY',
           storageConfig: photosOffReceiptsOff(),
         });
+        const saved = await savedProviderSettings(userId);
+        expect(saved.providerDefaults).toEqual(GEO_AND_LLM_DEFAULTS);
+        expect(saved.backupConfig).toMatchObject(PHOTO_BACKUP);
       },
       TEST_TIMEOUT_MS
     );

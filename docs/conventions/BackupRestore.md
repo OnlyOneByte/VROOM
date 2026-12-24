@@ -181,10 +181,12 @@ car out in both full and merge mode. It finds those cars by looking for an accep
    `pg_advisory_xact_lock` on `account-money:<userId>`), which a currency change takes too. A
    restore and a currency change in one account therefore run one after the other, and the
    currency check after the lock reads what the other one committed. Preview doesn't take it. On
-   SQLite the single writer already serializes them. A currency change can wait for a restore;
-   past the statement timeout it fails like any timed-out statement and changes no currency and
-   no amount, though in an account that had no settings row, the default row its request created
-   before the transaction stays. A replace keeps its plain settings insert, so a default row
+   SQLite the single writer already serializes them. On Postgres a settings PUT that changes the
+   currency reads the settings row after the lock and applies every field it carries (units,
+   storage, backup settings, provider defaults) to that row in the same transaction. A currency
+   change can wait for a restore; past the statement timeout it fails like any timed-out
+   statement and changes no currency and no amount, though in an account that had no settings
+   row, the default row its request created before the transaction stays. A replace keeps its plain settings insert, so a default row
    committed after its wipe makes it roll back with the "records that conflict" 409.
 4. Per-person grants (overrides and non-share role assignments on the account's cars) are never
    read from or written to a backup. In replace mode the restore reads them from the database

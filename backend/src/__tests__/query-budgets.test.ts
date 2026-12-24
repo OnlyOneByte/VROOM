@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
+import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
 import { appContext } from '../app-context';
 import * as schema from '../db/schema';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
@@ -311,6 +312,7 @@ beforeAll(async () => {
       sendSweepCall(ctx.app, cookie, 'PUT', '/api/v1/settings', { body: { currencyUnit: 'BHD' } }),
     false
   );
+  await seedStorageDestinations(ctx.user.id);
   await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
   traces[CURRENCY_WITH_STORAGE] = await traceRequest(
     () =>
