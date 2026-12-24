@@ -175,6 +175,25 @@
     "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover": { "sqlite": 9, "postgres": 9, "detached": 3 },
     "DELETE /api/v1/vehicles/:vehicleId/photos/:photoId": { "sqlite": 17, "postgres": 18, "detached": 3 },
     "DELETE /api/v1/photos/:entityType/:entityId/:photoId": { "sqlite": 12, "postgres": 13, "detached": 3 },
-    "DELETE /api/v1/photos/orphans": { "sqlite": 6, "postgres": 6, "detached": 3 }
+    "DELETE /api/v1/photos/orphans": { "sqlite": 6, "postgres": 6, "detached": 3 },
+    "GET /api/v1/auth/capabilities": { "sqlite": 2, "postgres": 2, "detached": 0 },
+    "GET /api/v1/auth/sessions": { "sqlite": 3, "postgres": 3, "detached": 0 },
+    "GET /api/v1/auth/events": { "sqlite": 3, "postgres": 3, "detached": 0 },
+    "GET /api/v1/auth/accounts": { "sqlite": 3, "postgres": 3, "detached": 0 },
+    "GET /api/v1/photos/receipt-drafts": { "sqlite": 5, "postgres": 5, "detached": 0 },
+    "GET /api/v1/providers": { "sqlite": 2, "postgres": 2, "detached": 0 },
+    "GET /api/v1/providers/catalog": { "sqlite": 1, "postgres": 1, "detached": 0 },
+    "GET /api/v1/providers/pending/:nonce": { "sqlite": 1, "postgres": 1, "detached": 0 },
+    "GET /api/v1/providers/:id/sync-status": { "sqlite": 4, "postgres": 4, "detached": 0 },
+    "GET /api/v1/sync/backups/providers": { "sqlite": 6, "postgres": 6, "detached": 0 },
+    "GET /api/v1/sync/restore/providers": { "sqlite": 4, "postgres": 4, "detached": 0 },
+    "GET /api/v1/sync/restore/photos": { "sqlite": 2, "postgres": 2, "detached": 0 },
+    "GET /api/v1/sync/restore/jobs/:jobId": { "sqlite": 1, "postgres": 1, "detached": 0 },
+    "GET /api/v1/community/compare": { "sqlite": 12, "postgres": 12, "detached": 0 },
+    "GET /api/v1/roles": { "sqlite": 8, "postgres": 8, "detached": 0 },
+    "GET /api/v1/roles/:id/permissions": { "sqlite": 4, "postgres": 4, "detached": 0 },
+    "GET /api/v1/overrides": { "sqlite": 5, "postgres": 5, "detached": 0 },
+    "GET /api/v1/admin/invites": { "sqlite": 2, "postgres": 2, "detached": 0 },
+    "GET /api/v1/admin/pending-accounts": { "sqlite": 2, "postgres": 2, "detached": 0 }
   }
 }

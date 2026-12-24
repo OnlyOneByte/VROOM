@@ -1,8 +1,13 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { eq, inArray } from 'drizzle-orm';
+import { clearReceiptDraftCache } from '../api/photos/receipt-draft-cache';
+import { setPhotosServiceBuilderForTest } from '../api/photos/receipt-drafts-route';
+import { GooglePhotosService } from '../api/providers/services/google-photos-service';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
-import { appContext } from '../app-context';
+import { appContext, repos } from '../app-context';
 import * as schema from '../db/schema';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
+import { FakePhotosStore, makeFakePhotosClient } from '../test-helpers/fake-google-photos-client';
 import {
   createTestApp,
   type DataEnvelope,
@@ -26,6 +31,7 @@ import {
   TRACED_PUBLIC_KEYS,
   VEHICLE_ID,
 } from '../test-helpers/route-sweep';
+import type { BackupConfig } from '../types';
 
 type Budget = { sqlite: number; postgres: number; detached: number };
 
@@ -59,6 +65,7 @@ const IMPORT_ROWS = 20;
 interface PreparedCall {
   path: string;
   call: SweepCall;
+  undo?: () => Promise<void>;
 }
 
 async function createdId(ctx: TestApp, path: string, body: object): Promise<string> {
@@ -191,6 +198,129 @@ async function inflatedPremiumTerm(ctx: TestApp, carIds: string[]): Promise<Prep
   return { path, call: {} };
 }
 
+const realFetch = globalThis.fetch;
+const generatedCredential = (): string => crypto.randomUUID();
+const RECEIPT_PHOTOS_PROVIDER = 'budget-receipt-photos';
+
+async function receiptAlbumWithVisionModel(ctx: TestApp): Promise<PreparedCall> {
+  const store = new FakePhotosStore();
+  store.seedSearchablePhotos([{ filename: 'r1.jpg' }, { filename: 'r2.jpg' }]);
+  setPhotosServiceBuilderForTest(
+    () => new GooglePhotosService(generatedCredential(), makeFakePhotosClient(store), 'album-vroom')
+  );
+  await appContext()
+    .asyncDb.insert(schema.userProviders)
+    .values({
+      id: RECEIPT_PHOTOS_PROVIDER,
+      userId: ctx.user.id,
+      domain: 'storage',
+      providerType: 'google-photos',
+      displayName: 'Budget photos',
+      credentials: '',
+      config: { albumId: 'album-vroom' },
+      status: 'active',
+    });
+  const vlmId = await createdId(ctx, '/api/v1/providers', {
+    domain: 'vlm',
+    providerType: 'openai-compatible',
+    displayName: 'Budget VLM',
+    credentials: { apiKey: generatedCredential() },
+    config: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
+  });
+  clearReceiptDraftCache();
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ choices: [{ message: { content: '{"amount": 9}' } }] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as unknown as typeof fetch;
+  const undo = async () => {
+    globalThis.fetch = realFetch;
+    setPhotosServiceBuilderForTest(null);
+    clearReceiptDraftCache();
+    await appContext()
+      .asyncDb.delete(schema.userProviders)
+      .where(inArray(schema.userProviders.id, [RECEIPT_PHOTOS_PROVIDER, vlmId]));
+  };
+  return { path: '/api/v1/photos/receipt-drafts', call: {}, undo };
+}
+
+const COMMUNITY_FILLS = 6;
+
+async function includedCommunityMember(ctx: TestApp, carId: string): Promise<PreparedCall> {
+  const db = appContext().asyncDb;
+  const now = Date.now();
+  const before = await repos().preferences.getOrCreate(ctx.user.id);
+  await db
+    .update(schema.userPreferences)
+    .set({ communityStatsOptIn: true, communityStatsConsentedAt: new Date(now - DAY_MS) })
+    .where(eq(schema.userPreferences.userId, ctx.user.id));
+  await db.insert(schema.communityRefreshes).values({ scope: 'local', refreshedAt: new Date(now) });
+  await db
+    .update(schema.vehicles)
+    .set({ catalogModelId: 'honda-civic' })
+    .where(eq(schema.vehicles.id, carId));
+  const fills = Array.from({ length: COMMUNITY_FILLS }, (_, i) => ({
+    id: `budget-community-${i}`,
+    vehicleId: carId,
+    userId: ctx.user.id,
+    createdBy: ctx.user.id,
+    category: 'fuel',
+    date: new Date(now - (COMMUNITY_FILLS - i) * 20 * DAY_MS),
+    mileage: 10_000 + i * 300,
+    expenseAmount: 4000,
+    volume: 10,
+    fuelType: '87 (Regular)',
+  }));
+  await db.insert(schema.expenses).values(fills);
+  const undo = async () => {
+    await db.delete(schema.expenses).where(
+      inArray(
+        schema.expenses.id,
+        fills.map((fill) => fill.id)
+      )
+    );
+    await db
+      .update(schema.vehicles)
+      .set({ catalogModelId: null })
+      .where(eq(schema.vehicles.id, carId));
+    await db.delete(schema.communityRefreshes).where(eq(schema.communityRefreshes.scope, 'local'));
+    await db
+      .update(schema.userPreferences)
+      .set({
+        communityStatsOptIn: before.communityStatsOptIn,
+        communityStatsConsentedAt: before.communityStatsConsentedAt,
+      })
+      .where(eq(schema.userPreferences.userId, ctx.user.id));
+  };
+  return { path: `/api/v1/community/compare?vehicleId=${carId}`, call: {}, undo };
+}
+
+async function zipBackupsOnPhotoStore(ctx: TestApp, path: string): Promise<PreparedCall> {
+  const db = appContext().asyncDb;
+  const before = await repos().preferences.getOrCreate(ctx.user.id);
+  const backupConfig: BackupConfig = {
+    providers: {
+      [`${VEHICLE_ID}-photos`]: {
+        enabled: true,
+        folderPath: '/VROOM',
+        retentionCount: 5,
+        lastBackupAt: '2024-06-01T00:00:00.000Z',
+      },
+    },
+  };
+  await db
+    .update(schema.userPreferences)
+    .set({ backupConfig })
+    .where(eq(schema.userPreferences.userId, ctx.user.id));
+  const undo = async () => {
+    await db
+      .update(schema.userPreferences)
+      .set({ backupConfig: before.backupConfig })
+      .where(eq(schema.userPreferences.userId, ctx.user.id));
+  };
+  return { path, call: {}, undo };
+}
+
 const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
   'GET /api/v1/insurance/:id/terms/:termId/premium-check': (ctx, data) =>
     inflatedPremiumTerm(ctx, data.vehicleIds.slice(0, 2)),
@@ -200,6 +330,13 @@ const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<Prep
     tripEndOntoReadingPastReminderDue(ctx, data.vehicleIds[2] as string),
   'DELETE /api/v1/trips/:id': (ctx, data) =>
     tripDeleteWithReadingPhoto(ctx, data.vehicleIds[3] as string),
+  'GET /api/v1/photos/receipt-drafts': (ctx) => receiptAlbumWithVisionModel(ctx),
+  'GET /api/v1/community/compare': (ctx, data) =>
+    includedCommunityMember(ctx, data.vehicleIds[1] as string),
+  'GET /api/v1/sync/backups/providers': (ctx) =>
+    zipBackupsOnPhotoStore(ctx, '/api/v1/sync/backups/providers'),
+  'GET /api/v1/sync/restore/providers': (ctx) =>
+    zipBackupsOnPhotoStore(ctx, '/api/v1/sync/restore/providers'),
 };
 
 function importFile(carId: string, rows: number): string {
@@ -295,6 +432,7 @@ beforeAll(async () => {
       () => sendSweepCall(ctx.app, cookie, method, worst?.path ?? path, call),
       method === 'GET'
     );
+    await worst?.undo?.();
     if (key !== LANDING) continue;
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
     traces[LANDING_CHART] = await traceRequest(
