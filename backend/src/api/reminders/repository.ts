@@ -49,6 +49,12 @@ export interface ReminderWithVehicles {
   vehicleIds: string[];
 }
 
+export interface NotificationFeedRow {
+  notification: ReminderNotification;
+  reminder: { userId: string; name: string; expenseCategory: string | null } | null;
+  vehicleIds: string[];
+}
+
 interface ReminderFilters {
   vehicleId?: string;
   type?: string;
@@ -636,7 +642,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return reminder;
   }
 
-  async findNotifications(userId: string, unreadOnly?: boolean): Promise<ReminderNotification[]> {
+  async findNotificationFeed(userId: string, unreadOnly?: boolean): Promise<NotificationFeedRow[]> {
     try {
       const conditions: SQL[] = [eq(reminderNotifications.userId, userId)];
 
@@ -644,13 +650,26 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         conditions.push(eq(reminderNotifications.isRead, false));
       }
 
-      return await this.db
-        .select()
+      const rows = await this.db
+        .select({
+          notification: reminderNotifications,
+          reminder: {
+            userId: reminders.userId,
+            name: reminders.name,
+            expenseCategory: reminders.expenseCategory,
+          },
+          vehicleIds: linkedVehicleIds,
+        })
         .from(reminderNotifications)
+        .leftJoin(reminders, eq(reminders.id, reminderNotifications.reminderId))
         .where(and(...conditions))
         // Order by createdAt: a null dueDate (mileage notifications) sorts last under DESC.
-        .orderBy(desc(reminderNotifications.createdAt))
+        .orderBy(desc(reminderNotifications.createdAt), desc(reminderNotifications.id))
         .limit(CONFIG.validation.reminder.notificationsHistoryLimit);
+      return rows.map((row) => ({
+        ...row,
+        vehicleIds: rawJsonValue<string[]>(row.vehicleIds) ?? [],
+      }));
     } catch (error) {
       logger.error('Failed to find notifications', {
         userId,

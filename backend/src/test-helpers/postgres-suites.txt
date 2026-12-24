@@ -260,6 +260,7 @@ src/api/reminders/__tests__/mark-serviced.test.ts
 src/api/reminders/__tests__/member-delivery.test.ts
 src/api/reminders/__tests__/mileage-due-in-list.test.ts
 src/api/reminders/__tests__/mileage-expense-and-resume.test.ts
+src/api/reminders/__tests__/notifications-feed-parity.test.ts
 src/api/reminders/__tests__/notifications-feed.test.ts
 src/api/reminders/__tests__/recheck-on-write.test.ts
 src/api/reminders/__tests__/recheck-time-zone.test.ts
