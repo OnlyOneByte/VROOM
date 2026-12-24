@@ -388,12 +388,41 @@ async function runSteps(send: (body: Record<string, unknown>) => Promise<unknown
   return results;
 }
 
+interface MeasuredStep {
+  trace: QueryTrace;
+  rescales: boolean;
+  accepted: boolean;
+}
+
+function tracedSteps(app: Hono, check: (step: MeasuredStep) => void) {
+  let current = 'USD';
+  return runSteps(async (body) => {
+    let response: unknown;
+    const trace = await traceRequest(async () => {
+      const res = await putSettings(app, warmCookie(), body);
+      response = await answer(res.clone() as Response);
+      return res;
+    }, false);
+    const code = String(body.currencyUnit);
+    const accepted = trace.status === 200;
+    const rescales = accepted && minorUnitScale(current) !== minorUnitScale(code);
+    if (accepted) current = code;
+    check({ trace, rescales, accepted });
+    return response;
+  });
+}
+
+function expectedDevRoundTrips({ rescales, accepted }: MeasuredStep): number {
+  if (!accepted) return 1;
+  return rescales ? 16 : 6;
+}
+
 async function devRun() {
   const app = await seedBoth();
   ctx = app;
-  const results = await runSteps(async (body) =>
-    answer(await putSettings(devApp, app.cookie, body))
-  );
+  const results = await tracedSteps(devApp, (step) => {
+    expect(step.trace.roundTrips).toBe(expectedDevRoundTrips(step));
+  });
   app.close();
   ctx = undefined;
   return results;
@@ -433,8 +462,8 @@ function expectLockOrder(trace: QueryTrace): void {
     LOCKED_SPLIT_LEG_READS
   );
   const lockText = trace.sql[rowLocks] ?? '';
-  expect(lockText.split(' for update)').length - 1).toBe(MONEY_TABLES.length);
-  expect(lockText).not.toContain(' for no key update');
+  expect(lockText.split(' for no key update)').length - 1).toBe(MONEY_TABLES.length);
+  expect(lockText).not.toContain(' for update');
   const lockedTables = MONEY_TABLES.map((name, i) =>
     lockText.indexOf(`"locked_${i}" as (select 1 from "${name}"`)
   );
@@ -456,7 +485,7 @@ function expectWriteShape(trace: QueryTrace): void {
   if (ON_POSTGRES) expectLockOrder(trace);
 }
 
-function expectedRoundTrips(rescales: boolean, accepted: boolean): number {
+function expectedRoundTrips({ rescales, accepted }: MeasuredStep): number {
   if (!accepted) return 1;
   if (!rescales) return 7;
   return ON_POSTGRES ? 11 : 17;
@@ -479,21 +508,9 @@ async function routeRun() {
   ctx = app;
   const othersBefore = await othersRows();
   expect(Object.values(othersBefore).every((rows) => rows.length > 0)).toBe(true);
-  let current = 'USD';
-  const results = await runSteps(async (body) => {
-    let response: unknown;
-    const trace = await traceRequest(async () => {
-      const res = await putSettings(app.app, app.cookie, body);
-      response = await answer(res.clone() as Response);
-      return res;
-    }, false);
-    const code = String(body.currencyUnit);
-    const accepted = trace.status === 200;
-    const rescales = accepted && minorUnitScale(current) !== minorUnitScale(code);
-    if (accepted) current = code;
-    expect(trace.roundTrips).toBe(expectedRoundTrips(rescales, accepted));
-    if (rescales) expectWriteShape(trace);
-    return response;
+  const results = await tracedSteps(app.app, (step) => {
+    expect(step.trace.roundTrips).toBe(expectedRoundTrips(step));
+    if (step.rescales) expectWriteShape(step.trace);
   });
   expect(await othersRows()).toEqual(othersBefore);
   return results;

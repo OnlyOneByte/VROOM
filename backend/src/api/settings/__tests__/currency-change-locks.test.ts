@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
 import { eq, type SQL, sql } from 'drizzle-orm';
 import { bunSqlConnection, openAsyncPostgres } from '../../../db/async-postgres';
@@ -19,10 +19,17 @@ import {
   vehicles,
 } from '../../../db/schema';
 import { updatePreferencesWithCurrency } from '../repository';
+import { DEV_SHA, devUpdatePreferencesWithCurrency } from './reference/currency-change-dev';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const TEST_TIMEOUT_MS = 30_000;
 const WAIT_POLL_MS = 10;
+const SAVE_WAIT_MS = 2_000;
+const STORED_AT_S = 1_743_342_200;
+const HELD_FROM_S = 1_743_342_307;
+const RELEASED_AT_S = 1_743_342_310;
+
+type CurrencyChange = typeof updatePreferencesWithCurrency;
 
 function databaseUrl(base: string, name: string): string {
   const url = new URL(base);
@@ -460,6 +467,101 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         expect(await price('z-restored-new')).toBeUndefined();
         expect(await shareAmounts(term)).toEqual([['a-restored-kept', 1]]);
         expect(await legAmounts(owner)).toEqual([['z-restored-held-leg', 1]]);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    const CHANGES = [
+      ['this change', updatePreferencesWithCurrency],
+      [`dev ${DEV_SHA.slice(0, 7)}`, devUpdatePreferencesWithCurrency],
+    ] as const;
+
+    async function ownerWithCarAndFuel(owner: string): Promise<void> {
+      await seedOwner(owner);
+      await first.insert(vehicles).values(car(`${owner}-car`, owner));
+      await first.insert(expenses).values({
+        ...fuel(`${owner}-fuel`, owner, `${owner}-car`, 1000),
+        updatedAt: new Date(STORED_AT_S * 1000),
+      });
+    }
+
+    async function storedFuel(owner: string) {
+      const [row] = await first
+        .select({ amount: expenses.expenseAmount, updatedAt: expenses.updatedAt })
+        .from(expenses)
+        .where(eq(expenses.id, `${owner}-fuel`));
+      return { amount: row?.amount, updatedAt: (row?.updatedAt?.getTime() ?? 0) / 1000 };
+    }
+
+    async function stampAfterHeldCar(owner: string, change: CurrencyChange) {
+      await ownerWithCarAndFuel(owner);
+      const { held, release, holder } = holdWhile(
+        async (tx) => {
+          await lockVehicles(tx, [`${owner}-car`]);
+        },
+        async () => undefined
+      );
+      await held;
+      try {
+        setSystemTime(new Date(HELD_FROM_S * 1000));
+        const changed = change(second, owner, { currencyUnit: 'JPY' });
+        await blockedOnALock();
+        setSystemTime(new Date(RELEASED_AT_S * 1000));
+        release();
+        await Promise.all([holder, changed]);
+      } finally {
+        setSystemTime();
+      }
+      return storedFuel(owner);
+    }
+
+    test(
+      'a rescaled expense is stamped with the time the change got past a held car lock, as dev stamped it',
+      async () => {
+        const stamped = [];
+        for (const [label, change] of CHANGES) {
+          stamped.push(await stampAfterHeldCar(`stamp-${label.split(' ')[0]}`, change));
+        }
+        expect(stamped).toEqual([
+          { amount: 10, updatedAt: RELEASED_AT_S },
+          { amount: 10, updatedAt: RELEASED_AT_S },
+        ]);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    async function saveWhileCarLocked(owner: string, change: CurrencyChange) {
+      await ownerWithCarAndFuel(owner);
+      const { held, release, holder } = holdWhile(
+        async (tx) => {
+          await rawAll(
+            tx,
+            sql`select 1 from ${expenses} where ${expenses.id} = ${`${owner}-fuel`} for no key update`
+          );
+        },
+        async () => undefined
+      );
+      await held;
+      const changed = change(second, owner, { currencyUnit: 'JPY' });
+      await blockedOnALock();
+      const saved = third
+        .insert(expenses)
+        .values(fuel(`${owner}-saved`, owner, `${owner}-car`, 1000))
+        .then(() => 'saved');
+      const outcome = await Promise.race([saved, Bun.sleep(SAVE_WAIT_MS).then(() => 'waiting')]);
+      release();
+      await Promise.all([holder, changed, saved]);
+      return outcome;
+    }
+
+    test(
+      'an expense saved for a car the change has locked is not held up by the change, as on dev',
+      async () => {
+        const outcomes = [];
+        for (const [label, change] of CHANGES) {
+          outcomes.push(await saveWhileCarLocked(`saved-${label.split(' ')[0]}`, change));
+        }
+        expect(outcomes).toEqual(['saved', 'saved']);
       },
       TEST_TIMEOUT_MS
     );

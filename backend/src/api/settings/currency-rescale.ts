@@ -159,7 +159,7 @@ function ownedMoneyRows(tx: AppHandle, userId: string) {
 function moneyRowLocks(tx: AppHandle, userId: string): LockTarget[] {
   const owned = ownedMoneyRows(tx, userId);
   const rows = (table: Table, where: SQL | undefined) => sql`select 1 from ${table} where ${where}`;
-  return lockTargets('update', [
+  return lockTargets('no key update', [
     ...owned.plain.map(([table, where]) => rows(table, where)),
     rows(expenses, owned.expenses),
     rows(
@@ -169,18 +169,28 @@ function moneyRowLocks(tx: AppHandle, userId: string): LockTarget[] {
   ]);
 }
 
-function moneyStatements(tx: AppHandle, userId: string, from: number, to: number): SQL[] {
+type StatementBuilder = () => SQL;
+
+function moneyStatements(
+  tx: AppHandle,
+  userId: string,
+  from: number,
+  to: number
+): StatementBuilder[] {
   const owned = ownedMoneyRows(tx, userId);
+  const plain = owned.plain.map(
+    ([table, where]): StatementBuilder =>
+      () =>
+        tx
+          .update(table)
+          .set(rescaledSet(table, from, to))
+          .where(where)
+          .getSQL()
+  );
   return [
-    ...owned.plain.map(([table, where]) =>
-      tx
-        .update(table)
-        .set(rescaledSet(table, from, to))
-        .where(where)
-        .getSQL()
-    ),
-    rescaleExpenses(userId, from, to),
-    rescalePremiumShares(owned.premiumShares, from, to),
+    ...plain,
+    () => rescaleExpenses(userId, from, to),
+    () => rescalePremiumShares(owned.premiumShares, from, to),
   ];
 }
 
@@ -194,11 +204,11 @@ function moneyStatement(statements: readonly SQL[]): SQL {
 async function rescaleMoneyColumns(tx: AppHandle, userId: string, from: number, to: number) {
   const statements = moneyStatements(tx, userId, from, to);
   if (!dbCapabilities().oneStatement) {
-    for (const statement of statements) await rawAll(tx, statement);
+    for (const build of statements) await rawAll(tx, build());
     return;
   }
   await lockAll(tx, moneyRowLocks(tx, userId));
-  await rawAll(tx, moneyStatement(statements));
+  await rawAll(tx, moneyStatement(statements.map((build) => build())));
 }
 
 export async function rescaleOwnedMoney(
