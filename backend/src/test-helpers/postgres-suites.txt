@@ -88,6 +88,7 @@ src/api/drivers/__tests__/delete-user-drivers.test.ts
 src/api/drivers/__tests__/driver-stats.test.ts
 src/api/drivers/__tests__/drivers-authorize.test.ts
 src/api/drivers/__tests__/drivers-edits.test.ts
+src/api/drivers/__tests__/drivers-reads-parity.test.ts
 src/api/drivers/__tests__/explore-driver.test.ts
 src/api/drivers/__tests__/member-own-entries.test.ts
 src/api/drivers/__tests__/member-row-view-reminders.test.ts

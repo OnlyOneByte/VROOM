@@ -44,6 +44,50 @@ describe('loanPayment', () => {
 		).toBe(1353.55);
 	});
 
+	test.each([
+		['bi-weekly', 14, 130],
+		['weekly', 7, 260]
+	] as const)(
+		'a %s daily-interest loan clears its balance on its own due days and no sooner',
+		(paymentFrequency, stepDays, payments) => {
+			const startDay = Date.UTC(2026, 0, 3) / 86_400_000;
+			const firstDueDay = Date.UTC(2026, 0, 17) / 86_400_000;
+			const dailyRate = 0.06 / 365;
+			const owedAfterTerm = (payment: number) => {
+				let owed = TERMS.principal;
+				let unpaid = 0;
+				let previous = startDay;
+				for (let k = 0; k < payments; k++) {
+					const due = firstDueDay + k * stepDays;
+					const interest = unpaid + owed * dailyRate * (due - previous);
+					unpaid = Math.max(0, interest - payment);
+					owed -= Math.max(0, payment - interest);
+					previous = due;
+				}
+				return owed + unpaid;
+			};
+			const payment = loanPayment({
+				...TERMS,
+				interestMethod: 'daily_simple',
+				paymentFrequency,
+				startDate: '2026-01-03',
+				firstPaymentDate: '2026-01-17'
+			});
+			expect(owedAfterTerm(payment)).toBeLessThanOrEqual(0);
+			expect(owedAfterTerm(payment - 0.01)).toBeGreaterThan(0);
+		}
+	);
+
+	test.each([
+		['bi-weekly', 267.38],
+		['weekly', 133.62]
+	] as const)(
+		'a %s monthly-interest loan pays the annuity at its period rate',
+		(paymentFrequency, payment) => {
+			expect(loanPayment({ ...TERMS, paymentFrequency })).toBe(payment);
+		}
+	);
+
 	test('daily interest without a first due date falls back to the annuity payment', () => {
 		expect(loanPayment({ ...TERMS, interestMethod: 'daily_simple', startDate: '2026-01-03' })).toBe(
 			579.98
