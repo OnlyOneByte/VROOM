@@ -28,6 +28,25 @@ interface UpdateClaimInput {
   vehicleId?: string | null;
 }
 
+const PATCH_FIELDS = [
+  'claimDate',
+  'claimType',
+  'description',
+  'status',
+  'payoutAmount',
+  'faultDesignation',
+  'termId',
+  'vehicleId',
+] as const;
+
+export function claimPatch(updates: UpdateClaimInput): Record<string, unknown> {
+  const patch: Record<string, unknown> = { updatedAt: new Date() };
+  for (const field of PATCH_FIELDS) {
+    if (updates[field] !== undefined) patch[field] = updates[field];
+  }
+  return patch;
+}
+
 function claimValues(policyId: string, data: CreateClaimInput) {
   return {
     policyId,
@@ -133,15 +152,7 @@ export class InsuranceClaimRepository {
     claimId: string,
     updates: UpdateClaimInput
   ): Promise<InsuranceClaim> {
-    const patch: Record<string, unknown> = { updatedAt: new Date() };
-    if (updates.claimDate !== undefined) patch.claimDate = updates.claimDate;
-    if (updates.claimType !== undefined) patch.claimType = updates.claimType;
-    if (updates.description !== undefined) patch.description = updates.description;
-    if (updates.status !== undefined) patch.status = updates.status;
-    if (updates.payoutAmount !== undefined) patch.payoutAmount = updates.payoutAmount;
-    if (updates.faultDesignation !== undefined) patch.faultDesignation = updates.faultDesignation;
-    if (updates.termId !== undefined) patch.termId = updates.termId;
-    if (updates.vehicleId !== undefined) patch.vehicleId = updates.vehicleId;
+    const patch = claimPatch(updates);
 
     try {
       const [claim] = await this.db

@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, type SQL, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
@@ -359,8 +359,13 @@ export class InsurancePolicyRepository {
     }
   }
 
-  async delete(id: string, userId: string): Promise<void> {
+  async delete(
+    id: string,
+    userId: string,
+    withRelatedRows?: SQL
+  ): Promise<Record<string, unknown>[]> {
     try {
+      if (withRelatedRows) return await rawAll<Record<string, unknown>>(this.db, withRelatedRows);
       await this.db.transaction(async (tx) => {
         const existing = await tx
           .select()
@@ -374,6 +379,7 @@ export class InsurancePolicyRepository {
 
         await tx.delete(insurancePolicies).where(ownedPolicy(id, userId));
       });
+      return [];
     } catch (error) {
       if (error instanceof NotFoundError) throw error;
       logger.error('Failed to delete insurance policy', {

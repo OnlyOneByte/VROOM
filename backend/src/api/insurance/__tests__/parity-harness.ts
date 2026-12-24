@@ -1,0 +1,221 @@
+import { expect, type Mock, setSystemTime, spyOn } from 'bun:test';
+import {
+  createTestApp,
+  type DataEnvelope,
+  json,
+  requestAs,
+  type TestApp,
+} from '../../../test-helpers/http-client';
+import { seedCar } from '../../../test-helpers/members';
+import { traceRequest } from '../../../test-helpers/query-trace';
+import { sendSweepCall } from '../../../test-helpers/route-bodies';
+import * as photoService from '../../photos/photo-service';
+import * as fastWrites from '../fast-writes';
+import { insuranceOneStatement } from '../one-statement';
+
+export const NOW = new Date('2025-06-15T12:00:00.000Z');
+export const CARS = ['car-a', 'car-b', 'car-c'];
+export const ARCHIVED_CAR = 'car-archived';
+export const STRANGER_CAR = 'car-stranger';
+export const ZONE = 'America/New_York';
+
+export interface Harness {
+  ctx: TestApp;
+  request: (method: string, path: string, body?: unknown) => Promise<Response>;
+  policyId: string;
+  termIds: string[];
+  claimIds: string[];
+  premiumIds: (termId: string) => Promise<string[]>;
+}
+
+export interface Outcome {
+  status: number;
+  body: unknown;
+  tables: Record<string, unknown[]>;
+  deletedFiles: string[];
+  roundTrips: number;
+}
+
+export type Step = (h: Harness) => Promise<void>;
+export type Send = (h: Harness) => Promise<Response>;
+
+const TABLES: Record<string, string> = {
+  policies: 'SELECT * FROM insurance_policies ORDER BY company',
+  terms: 'SELECT * FROM insurance_terms ORDER BY start_date, end_date, total_cost, policy_number',
+  cars: 'SELECT * FROM insurance_term_vehicles ORDER BY position',
+  coverages: `SELECT c.* FROM insurance_coverages c JOIN insurance_terms t ON t.id = c.term_id
+    ORDER BY t.start_date, c.code, c.label, c.vehicle_id`,
+  premiums: `SELECT e.* FROM expenses e LEFT JOIN insurance_terms t ON t.id = e.source_id
+    WHERE e.source_type = 'insurance_term' ORDER BY t.start_date, e.vehicle_id, e.expense_amount`,
+  claims: 'SELECT * FROM insurance_claims ORDER BY claim_date, claim_type',
+  photos: 'SELECT * FROM photos ORDER BY id',
+  refs: 'SELECT * FROM photo_refs ORDER BY id',
+};
+
+async function tables(ctx: TestApp): Promise<Record<string, unknown[]>> {
+  const out: Record<string, unknown[]> = {};
+  for (const [name, query] of Object.entries(TABLES)) out[name] = await ctx.sql.all(query);
+  return out;
+}
+
+export async function newHarness(): Promise<Harness> {
+  setSystemTime(NOW);
+  const ctx = await createTestApp();
+  for (const car of CARS) await seedCar(ctx, car);
+  await seedCar(ctx, ARCHIVED_CAR);
+  await ctx.sql.run('UPDATE vehicles SET archived_at = ? WHERE id = ?', [
+    Math.floor(NOW.getTime() / 1000) - 86_400,
+    ARCHIVED_CAR,
+  ]);
+  const other = await createTestAppUser(ctx);
+  await seedCar(ctx, STRANGER_CAR, other);
+  const { cookie } = await requestAs(ctx, ctx.user.id);
+  return {
+    ctx,
+    request: (method, path, body) =>
+      sendSweepCall(ctx.app, cookie, method, path, body === undefined ? {} : { body }),
+    policyId: '',
+    termIds: [],
+    claimIds: [],
+    premiumIds: async (termId) =>
+      (
+        (await ctx.sql.all(
+          "SELECT id FROM expenses WHERE source_type = 'insurance_term' AND source_id = ? ORDER BY vehicle_id",
+          [termId]
+        )) as { id: string }[]
+      ).map((row) => row.id),
+  };
+}
+
+async function createTestAppUser(ctx: TestApp): Promise<string> {
+  const id = 'stranger-user';
+  await ctx.sql.run(
+    "INSERT INTO users (id, email, display_name) VALUES (?, 'stranger@example.com', 'Stranger')",
+    [id]
+  );
+  return id;
+}
+
+interface PolicyBody {
+  id: string;
+  terms: { id: string; startDate: string }[];
+}
+
+export async function createPolicy(h: Harness, body: unknown): Promise<void> {
+  const res = await h.ctx.authed('POST', '/api/v1/insurance', body);
+  const parsed = await json<DataEnvelope<PolicyBody>>(res);
+  expect(res.status, JSON.stringify(parsed)).toBe(201);
+  h.policyId = parsed.data.id;
+  h.termIds = [...parsed.data.terms]
+    .sort((a, b) => a.startDate.localeCompare(b.startDate))
+    .map((term) => term.id);
+}
+
+export async function fileClaim(h: Harness, body: Record<string, unknown>): Promise<void> {
+  const res = await h.ctx.authed('POST', `/api/v1/insurance/${h.policyId}/claims`, body);
+  const parsed = await json<DataEnvelope<{ id: string }>>(res);
+  expect(res.status, JSON.stringify(parsed)).toBe(201);
+  h.claimIds.push(parsed.data.id);
+}
+
+let photoSerial = 0;
+
+export async function attachPhoto(h: Harness, entityType: string, entityId: string): Promise<void> {
+  const n = ++photoSerial;
+  await h.ctx.sql.run(
+    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+     VALUES ('prov-1', ?, 'storage', 'fake', 'Fake storage', 'unused', 'active') ON CONFLICT DO NOTHING`,
+    [h.ctx.user.id]
+  );
+  await h.ctx.sql.run(
+    `INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size)
+     VALUES (?, ?, ?, ?, 'photo.jpg', 'image/jpeg', 1024)`,
+    [`photo-${n}`, h.ctx.user.id, entityType, entityId]
+  );
+  await h.ctx.sql.run(
+    `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+     VALUES (?, ?, 'prov-1', ?, 'active')`,
+    [`ref-${n}`, `photo-${n}`, `files/photo-${n}.jpg`]
+  );
+}
+
+const GENERATED_ID = /\b[a-z][a-z0-9]{23}\b/g;
+
+export function normalized(outcome: Outcome, userId: string): string {
+  const text = JSON.stringify(outcome).replaceAll(userId, 'OWNER');
+  const tokens = new Map<string, string>();
+  return text.replace(GENERATED_ID, (id) => {
+    if (!tokens.has(id)) tokens.set(id, `id#${tokens.size + 1}`);
+    return tokens.get(id) as string;
+  });
+}
+
+export async function outcomeOf(
+  setup: Step,
+  send: Send,
+  fast: boolean,
+  race?: Step,
+  cleanup?: Step
+): Promise<Outcome & { userId: string }> {
+  photoSerial = 0;
+  const h = await newHarness();
+  try {
+    const slowSetup = spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
+    try {
+      await setup(h);
+    } finally {
+      slowSetup.mockRestore();
+    }
+    const forced = fast ? null : spyOn(insuranceOneStatement, 'applies').mockReturnValue(false);
+    const storage = spyOn(photoService, 'deleteStoredPhotoObjects').mockResolvedValue();
+    const racing = race ? raceBeforeWrite(h, race, fast) : [];
+    if (race && (!fast || !insuranceOneStatement.applies())) await race(h);
+    let response: Response | undefined;
+    await traceRequest(() => h.request('GET', '/api/v1/auth/me'), false);
+    try {
+      const trace = await traceRequest(async () => {
+        response = await send(h);
+        return response.clone() as Response;
+      }, false);
+      const files = storage.mock.calls
+        .flatMap(([refs]) => refs.map((ref) => ref.storageRef))
+        .sort();
+      const res = response as Response;
+      return {
+        status: res.status,
+        body: await res.json(),
+        tables: await tables(h.ctx),
+        deletedFiles: files,
+        roundTrips: trace.roundTrips,
+        userId: h.ctx.user.id,
+      };
+    } finally {
+      storage.mockRestore();
+      for (const spy of racing) spy.mockRestore();
+      forced?.mockRestore();
+    }
+  } finally {
+    await cleanup?.(h);
+    h.ctx.close();
+    setSystemTime();
+  }
+}
+
+function raceBeforeWrite(
+  h: Harness,
+  race: Step,
+  fast: boolean
+): Mock<(...args: never[]) => unknown>[] {
+  if (!fast || !insuranceOneStatement.applies()) return [];
+  const { applyPlan, updateClaimInOneStatement } = fastWrites;
+  return [
+    spyOn(fastWrites, 'applyPlan').mockImplementation(async (...args) => {
+      await race(h);
+      return applyPlan(...args);
+    }),
+    spyOn(fastWrites, 'updateClaimInOneStatement').mockImplementation(async (...args) => {
+      await race(h);
+      return updateClaimInOneStatement(...args);
+    }),
+  ] as Mock<(...args: never[]) => unknown>[];
+}
