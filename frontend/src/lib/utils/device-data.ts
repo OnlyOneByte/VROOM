@@ -1,7 +1,7 @@
 import { loadOfflineChanges, loadOfflineExpenses } from '#lib/utils/sync/expense-outbox.ts';
 import { clearOfflineCaches } from '#lib/utils/offline-owner.ts';
 import { quickAddMemoryKey } from '#lib/components/expenses/form/expense-form/quick-add-memory.ts';
-import { importPicksKey } from '#lib/components/expenses/import-expenses/import-picks-memory.ts';
+import { forgetImportPicks } from '#lib/components/expenses/import-expenses/import-picks-memory.ts';
 import { PROVIDER_FORM_STATE_KEY } from '#lib/components/settings/storage-provider/provider-form-state.ts';
 import { clearedKey } from '#lib/location/location-cleared.ts';
 import { COMMUNITY_DISMISS_PREFIX } from '#lib/components/vehicles/community-dismiss.ts';
@@ -52,13 +52,13 @@ function forgetSmallStores(owner: string): void {
 		).filter((key): key is string => key?.startsWith(COMMUNITY_DISMISS_PREFIX) === true);
 		for (const key of [
 			quickAddMemoryKey(owner),
-			importPicksKey(owner),
 			clearedKey(owner),
 			recurringTriggerKey(owner),
 			...community
 		]) {
 			localStorage.removeItem(key);
 		}
+		forgetImportPicks(owner);
 		sessionStorage.removeItem(PROVIDER_FORM_STATE_KEY);
 	} catch (error) {
 		if (import.meta.env.DEV) console.warn("Failed to clear this device's saved settings:", error);

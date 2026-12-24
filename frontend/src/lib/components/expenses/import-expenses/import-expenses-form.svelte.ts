@@ -19,7 +19,12 @@ import { DETECT_SAMPLE_LENGTH, parseCsvHeaders } from '#lib/utils/import-mapping
 import { serverMessage } from '#lib/utils/server-messages.ts';
 import { detectionOutcome } from './import-detection';
 import { buildImportMapping, type ManualColumns } from './import-mapping';
-import { readImportPicks, rememberImportPicks, type ImportPicks } from './import-picks-memory';
+import {
+	holdImportPicks,
+	rememberedPicksFor,
+	type ImportPicks,
+	type PendingImportPicks
+} from './import-picks-memory';
 
 const IMPORT_MAX_BYTES = 5_000_000;
 
@@ -69,6 +74,7 @@ export class ImportExpensesForm {
 	manualDistanceUnit = $state<DistanceUnit>('miles');
 	manualVolumeUnit = $state<VolumeUnit>('gallons_us');
 	pendingChoices = $state<ImportChoiceField[]>([]);
+	rememberedChoices = $state<ImportChoiceField[]>([]);
 
 	categoryRemap = $state<Record<string, ExpenseCategory>>({});
 	unmappedCategories = $state<string[]>([]);
@@ -129,6 +135,7 @@ export class ImportExpensesForm {
 		this.manualDistanceUnit = 'miles';
 		this.manualVolumeUnit = 'gallons_us';
 		this.pendingChoices = [];
+		this.rememberedChoices = [];
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 	}
@@ -203,6 +210,7 @@ export class ImportExpensesForm {
 		this.manualDistanceUnit = 'miles';
 		this.manualVolumeUnit = 'gallons_us';
 		this.pendingChoices = [];
+		this.rememberedChoices = [];
 		this.categoryRemap = {};
 		this.unmappedCategories = [];
 		this.fileHeaders = [];
@@ -326,13 +334,14 @@ export class ImportExpensesForm {
 		const blocked = this.isPreviewing || this.needsChoices;
 		if (blocked || !this.preview || this.preview.readyCount === 0) return false;
 		this.isImporting = true;
+		const picks = this.#holdPicks();
 		try {
 			const result = await expenseApi.importExpensesCsv(
 				this.csvText,
 				false,
 				this.mapping ?? undefined
 			);
-			this.#rememberPicks();
+			picks?.save();
 			announceImport(result.imported, result.duplicates ?? 0);
 			onImported();
 			return true;
@@ -375,30 +384,30 @@ export class ImportExpensesForm {
 
 	#seedChoicesFromPreset(presetId: string, defaults: ImportFormatChoices) {
 		const open = (defaults.unresolved ?? []).filter(field => !!defaults[field]);
-		const remembered = readImportPicks(presetId);
-		const seed = <F extends ImportChoiceField>(field: F) =>
-			(open.includes(field) && remembered[field]) || defaults[field];
-		const dateFormat = seed('dateFormat');
-		const distanceUnit = seed('distanceUnit');
-		const volumeUnit = seed('volumeUnit');
+		const remembered = rememberedPicksFor(presetId, { ...defaults, unresolved: open });
+		const dateFormat = remembered.dateFormat ?? defaults.dateFormat;
+		const distanceUnit = remembered.distanceUnit ?? defaults.distanceUnit;
+		const volumeUnit = remembered.volumeUnit ?? defaults.volumeUnit;
 		if (dateFormat) this.manualDateFormat = dateFormat;
 		if (distanceUnit) this.manualDistanceUnit = distanceUnit;
 		if (volumeUnit) this.manualVolumeUnit = volumeUnit;
+		this.rememberedChoices = open.filter(field => !!remembered[field]);
 		this.pendingChoices = open.filter(field => !remembered[field]);
 	}
 
-	#rememberPicks() {
-		const defaults = this.detectedPreset?.defaults;
-		if (!this.detectedPreset || !defaults) return;
+	#holdPicks(): PendingImportPicks | null {
+		const preset = this.detectedPreset;
+		if (!preset?.defaults) return null;
 		const picks: ImportPicks = {
-			...(defaults.dateFormat && { dateFormat: this.manualDateFormat }),
-			...(defaults.distanceUnit && { distanceUnit: this.manualDistanceUnit }),
-			...(defaults.volumeUnit && { volumeUnit: this.manualVolumeUnit })
+			...(preset.defaults.dateFormat && { dateFormat: this.manualDateFormat }),
+			...(preset.defaults.distanceUnit && { distanceUnit: this.manualDistanceUnit }),
+			...(preset.defaults.volumeUnit && { volumeUnit: this.manualVolumeUnit })
 		};
-		rememberImportPicks(this.detectedPreset.id, picks);
+		return holdImportPicks(preset.id, preset.defaults, picks);
 	}
 
 	#settle(field: ImportChoiceField) {
 		this.pendingChoices = this.pendingChoices.filter(pending => pending !== field);
+		this.rememberedChoices = this.rememberedChoices.filter(remembered => remembered !== field);
 	}
 }

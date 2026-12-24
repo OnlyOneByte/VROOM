@@ -3,7 +3,12 @@ import type { Vehicle } from '#lib/types/index.ts';
 import type { ExpenseImportResult } from '#lib/services/expense-api.ts';
 import type { DetectedImportFormat } from '#lib/types/import-mapping.ts';
 import { ImportExpensesForm } from '../import-expenses-form.svelte';
-import { importPicksKey, readImportPicks } from '../import-picks-memory';
+import {
+	forgetImportPicks,
+	importPicksKey,
+	rememberedPicksFor,
+	type ImportPicks
+} from '../import-picks-memory';
 
 const mocks = vi.hoisted(() => ({
 	detectImportSource: vi.fn(),
@@ -52,6 +57,17 @@ const AMBIGUOUS_FUELLY: DetectedImportFormat = {
 	}
 };
 
+const LABELLED_METRIC_FUELLY: DetectedImportFormat = {
+	id: 'fuelly',
+	label: 'Fuelly',
+	defaults: {
+		dateFormat: 'mdy',
+		distanceUnit: 'kilometers',
+		volumeUnit: 'liters',
+		unresolved: ['distanceUnit', 'volumeUnit']
+	}
+};
+
 const FUEL_CSV = 'Date,Odometer,Fill Amount,Price\n04/03/2026,1000,10,40.00';
 
 function previewResult(overrides: Partial<ExpenseImportResult> = {}): ExpenseImportResult {
@@ -68,13 +84,42 @@ function previewResult(overrides: Partial<ExpenseImportResult> = {}): ExpenseImp
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
-async function importWithPicks(detected: DetectedImportFormat): Promise<void> {
+const METRIC_PICKS: Required<ImportPicks> = {
+	dateFormat: 'dmy',
+	distanceUnit: 'kilometers',
+	volumeUnit: 'liters'
+};
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>(settle => (resolve = settle));
+	return { promise, resolve };
+}
+
+function storedPicks(owner: string) {
+	return JSON.parse(localStorage.getItem(importPicksKey(owner)) ?? 'null');
+}
+
+async function openReadyForm(): Promise<ImportExpensesForm> {
+	const form = await openFile(AMBIGUOUS_FUELLY);
+	form.setManualDateFormat(METRIC_PICKS.dateFormat);
+	form.setManualDistanceUnit(METRIC_PICKS.distanceUnit);
+	form.setManualVolumeUnit(METRIC_PICKS.volumeUnit);
+	await flush();
+	return form;
+}
+
+async function importWithPicks(
+	detected: DetectedImportFormat,
+	chosen: ImportPicks = {}
+): Promise<void> {
+	const picks = { ...METRIC_PICKS, ...chosen };
 	mocks.detectImportSource.mockResolvedValue(detected);
 	const form = new ImportExpensesForm(() => [CAMRY]);
 	await form.loadFile(new File([FUEL_CSV], 'fuel.csv'));
-	form.setManualDateFormat('dmy');
-	form.setManualDistanceUnit('kilometers');
-	form.setManualVolumeUnit('liters');
+	form.setManualDateFormat(picks.dateFormat);
+	form.setManualDistanceUnit(picks.distanceUnit);
+	form.setManualVolumeUnit(picks.volumeUnit);
 	await flush();
 	mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 1 }));
 	expect(await form.commit(vi.fn())).toBe(true);
@@ -98,8 +143,12 @@ describe('the date order and units remembered per account and source app', () =>
 	test('an import stores its picks for the account and preset, and the next file from that preset starts from them', async () => {
 		await importWithPicks(AMBIGUOUS_FUELLY);
 
-		expect(JSON.parse(localStorage.getItem(importPicksKey('user-a')) ?? 'null')).toEqual({
-			fuelly: { dateFormat: 'dmy', distanceUnit: 'kilometers', volumeUnit: 'liters' }
+		expect(storedPicks('user-a')).toEqual({
+			fuelly: {
+				dateFormat: { pick: 'dmy', fileSaid: 'mdy' },
+				distanceUnit: { pick: 'kilometers', fileSaid: 'miles' },
+				volumeUnit: { pick: 'liters', fileSaid: 'gallons_us' }
+			}
 		});
 
 		const next = await openFile(AMBIGUOUS_FUELLY);
@@ -176,9 +225,126 @@ describe('the date order and units remembered per account and source app', () =>
 	test('a stored value that is not a preset date order or a known unit is ignored', () => {
 		localStorage.setItem(
 			importPicksKey('user-a'),
-			JSON.stringify({ fuelly: { dateFormat: 'iso', distanceUnit: 'kilometers', volumeUnit: 7 } })
+			JSON.stringify({
+				fuelly: {
+					dateFormat: { pick: 'iso', fileSaid: 'mdy' },
+					distanceUnit: { pick: 'kilometers', fileSaid: 'miles' },
+					volumeUnit: { pick: 7, fileSaid: 'gallons_us' }
+				}
+			})
 		);
 
-		expect(readImportPicks('fuelly')).toEqual({ distanceUnit: 'kilometers' });
+		expect(rememberedPicksFor('fuelly', AMBIGUOUS_FUELLY.defaults!)).toEqual({
+			distanceUnit: 'kilometers'
+		});
+	});
+});
+
+describe('remembered picks never override what the next file says', () => {
+	test('a file whose labels contradict the remembered units keeps its own units and asks again', async () => {
+		await importWithPicks(AMBIGUOUS_FUELLY, { distanceUnit: 'miles', volumeUnit: 'gallons_us' });
+
+		const metric = await openFile(LABELLED_METRIC_FUELLY);
+
+		expect(metric.manualDistanceUnit).toBe('kilometers');
+		expect(metric.manualVolumeUnit).toBe('liters');
+		expect(metric.pendingChoices).toEqual(['distanceUnit', 'volumeUnit']);
+		expect(metric.rememberedChoices).toEqual([]);
+		expect(metric.preview).toBeNull();
+	});
+
+	test('a date order the file reads differently from the remembered file asks again', async () => {
+		await importWithPicks(AMBIGUOUS_FUELLY);
+
+		const provedDmy = await openFile({
+			...AMBIGUOUS_FUELLY,
+			defaults: { ...AMBIGUOUS_FUELLY.defaults, dateFormat: 'dmy' }
+		});
+
+		expect(provedDmy.manualDateFormat).toBe('dmy');
+		expect(provedDmy.pendingChoices).toContain('dateFormat');
+		expect(provedDmy.rememberedChoices).not.toContain('dateFormat');
+	});
+
+	test('the fields filled from the last import are named until the user changes them', async () => {
+		await importWithPicks(AMBIGUOUS_FUELLY);
+		const next = await openFile(AMBIGUOUS_FUELLY);
+
+		expect(next.rememberedChoices).toEqual(['dateFormat', 'distanceUnit', 'volumeUnit']);
+		next.setManualVolumeUnit('gallons_uk');
+		expect(next.rememberedChoices).toEqual(['dateFormat', 'distanceUnit']);
+	});
+});
+
+describe('the picks saved belong to the import that was sent', () => {
+	test('changing a pick while the import is in flight saves the picks that were sent', async () => {
+		const form = await openReadyForm();
+		const commit = deferred<ExpenseImportResult>();
+		mocks.importExpensesCsv.mockReturnValueOnce(commit.promise);
+
+		const committing = form.commit(vi.fn());
+		form.setManualVolumeUnit('gallons_uk');
+		commit.resolve(previewResult({ dryRun: false, imported: 1 }));
+		expect(await committing).toBe(true);
+
+		expect(storedPicks('user-a')?.fuelly?.volumeUnit).toEqual({
+			pick: 'liters',
+			fileSaid: 'gallons_us'
+		});
+	});
+
+	test('closing the dialog while the import is in flight still saves its picks', async () => {
+		const form = await openReadyForm();
+		const commit = deferred<ExpenseImportResult>();
+		mocks.importExpensesCsv.mockReturnValueOnce(commit.promise);
+
+		const committing = form.commit(vi.fn());
+		form.reset();
+		commit.resolve(previewResult({ dryRun: false, imported: 1 }));
+		expect(await committing).toBe(true);
+
+		expect(storedPicks('user-a')?.fuelly?.dateFormat).toEqual({ pick: 'dmy', fileSaid: 'mdy' });
+	});
+
+	test('an import that finishes after the session changed accounts saves nothing for either', async () => {
+		const form = await openReadyForm();
+		const commit = deferred<ExpenseImportResult>();
+		mocks.importExpensesCsv.mockReturnValueOnce(commit.promise);
+
+		const committing = form.commit(vi.fn());
+		mocks.owner = 'user-b';
+		commit.resolve(previewResult({ dryRun: false, imported: 1 }));
+		expect(await committing).toBe(true);
+
+		expect(storedPicks('user-a')).toBeNull();
+		expect(storedPicks('user-b')).toBeNull();
+	});
+
+	test('an import that finishes after sign-out cleared the picks does not write them back', async () => {
+		await importWithPicks(AMBIGUOUS_FUELLY);
+		const form = await openReadyForm();
+		const commit = deferred<ExpenseImportResult>();
+		mocks.importExpensesCsv.mockReturnValueOnce(commit.promise);
+
+		const committing = form.commit(vi.fn());
+		forgetImportPicks('user-a');
+		commit.resolve(previewResult({ dryRun: false, imported: 1 }));
+		expect(await committing).toBe(true);
+
+		expect(storedPicks('user-a')).toBeNull();
+	});
+
+	test('a sign-out in another tab, while this tab still has the account, also stops the write', async () => {
+		const form = await openReadyForm();
+		const commit = deferred<ExpenseImportResult>();
+		mocks.importExpensesCsv.mockReturnValueOnce(commit.promise);
+
+		const committing = form.commit(vi.fn());
+		localStorage.setItem('vroom.import.picks.signed-out', 'other-tab');
+		commit.resolve(previewResult({ dryRun: false, imported: 1 }));
+		expect(await committing).toBe(true);
+
+		expect(mocks.owner).toBe('user-a');
+		expect(storedPicks('user-a')).toBeNull();
 	});
 });

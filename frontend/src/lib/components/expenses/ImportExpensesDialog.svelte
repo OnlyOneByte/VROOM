@@ -77,6 +77,8 @@
 				{vehicles}
 				targetVehicleId={form.targetVehicleId}
 				onVehicleChange={id => form.changeTargetVehicle(id)}
+				remembered={form.rememberedChoices}
+				awaitingChoices={form.needsChoices}
 			>
 				{#snippet choices()}
 					{@const defaults = form.detectedPreset?.defaults}

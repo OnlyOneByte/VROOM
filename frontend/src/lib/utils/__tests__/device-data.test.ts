@@ -153,6 +153,22 @@ describe('the small things kept for this account', () => {
 		expect(sessionStorage.getItem('provider-form-state')).toBeNull();
 	});
 
+	it('an import still in flight when sign-out starts does not write its picks back', async () => {
+		const { removeDeviceData } = await signIn('user-a');
+		const { holdImportPicks, importPicksKey } =
+			await import('#lib/components/expenses/import-expenses/import-picks-memory.ts');
+		const defaults = { dateFormat: 'mdy' as const, unresolved: ['dateFormat' as const] };
+		const duringCleanup = holdImportPicks('fuelly', defaults, { dateFormat: 'dmy' });
+		const afterCleanup = holdImportPicks('fuelly', defaults, { dateFormat: 'dmy' });
+
+		const signingOut = removeDeviceData('user-a', { keepUnsynced: true });
+		duringCleanup.save();
+		await signingOut;
+		afterCleanup.save();
+
+		expect(localStorage.getItem(importPicksKey('user-a'))).toBeNull();
+	});
+
 	it('forgets which cars had the community comparison dismissed, and keeps other settings', async () => {
 		const { removeDeviceData } = await signIn('user-a');
 		const { COMMUNITY_DISMISS_PREFIX } =
