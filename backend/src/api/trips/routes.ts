@@ -1,6 +1,7 @@
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
+import { carChangedHands } from '../../db/row-locks';
 import type { Trip } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
@@ -31,7 +32,13 @@ import {
 import { seesLocation, withoutHiddenLocation } from '../location/visibility';
 import { authorizedOwner } from '../vehicles/authorized-owner';
 import { savedCheckins } from './checkins';
-import { createTrip, deleteTrip, updateTrip } from './service';
+import {
+  createTrip,
+  deleteTrip,
+  STALE_TRIP,
+  saveTripEdit,
+  tripChangedWhileSaving,
+} from './service';
 import {
   createTripSchema,
   draftVehicleQuerySchema,
@@ -210,6 +217,8 @@ routes.get(
   }
 );
 
+const MAX_EDIT_ATTEMPTS = 3;
+
 type TripUpdateBody = Omit<z.infer<typeof updateTripSchema>, 'timeZone'>;
 
 async function tripChanges(c: Context, existing: Trip, data: TripUpdateBody) {
@@ -229,7 +238,21 @@ async function saveEdit(
   data: TripUpdateBody,
   timeZone: string | undefined
 ): Promise<Trip> {
-  return updateTrip(ownerId, seen, await tripChanges(c, seen, data), timeZone);
+  let current = seen;
+  for (let attempt = 1; ; attempt++) {
+    const saved = await saveTripEdit(
+      ownerId,
+      current,
+      await tripChanges(c, current, data),
+      timeZone
+    );
+    if (saved !== STALE_TRIP) return saved;
+    if (attempt === MAX_EDIT_ATTEMPTS) throw tripChangedWhileSaving();
+    const fresh = await repos().trips.findById(current.id);
+    if (!fresh || fresh.userId !== ownerId) throw new NotFoundError('Trip');
+    if (fresh.vehicleId !== seen.vehicleId) throw carChangedHands();
+    current = fresh;
+  }
 }
 
 routes.put(

@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, type Column, eq, isNull, type SQL, sql } from 'drizzle-orm';
+import { and, eq, isNull, type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
@@ -29,7 +29,7 @@ import {
   assertOdometerInOrderLocked,
   belowInitialMileage,
   clearlyInOrder,
-} from '../expenses/odometer-order';
+} from '../expenses/repository';
 import type { OdometerCheck } from '../expenses/validation';
 import {
   type StoredCoordinates,
@@ -323,7 +323,7 @@ async function updateTripInOneStatement(
   const update = db
     .update(trips)
     .set({ ...data, updatedAt: new Date() })
-    .where(and(asSeen(existing, ownerId), unchangedSince(existing), noOverlap))
+    .where(and(asSeen(existing, ownerId), noOverlap))
     .getSQL();
   const updated = sql`${sql.identifier('updated_trip')}`;
   const withDriver = driverChanged(existing, data);
@@ -545,16 +545,9 @@ export async function saveTripEdit(
     const [row] = await tx
       .update(trips)
       .set({ ...data, updatedAt: new Date() })
-      .where(
-        and(
-          eq(trips.id, id),
-          eq(trips.vehicleId, vehicleId),
-          eq(trips.userId, ownerId),
-          unchangedSince(existing)
-        )
-      )
+      .where(and(eq(trips.id, id), eq(trips.vehicleId, vehicleId), eq(trips.userId, ownerId)))
       .returning();
-    if (!row) return STALE_TRIP;
+    if (!row) throw new NotFoundError('Trip');
     const removedEntryIds = resync
       ? await resyncLinkedEntry(tx, row, {
           userId: ownerId,
@@ -625,24 +618,6 @@ async function lockedTrip(tx: AppHandle, seen: Trip, ownerId: string): Promise<T
   );
   if (!elsewhere) throw new NotFoundError('Trip');
   throw carChangedHands();
-}
-
-function sameOrBothNull<T>(column: Column, value: T | null): SQL {
-  return value === null ? isNull(column) : eq(column, value);
-}
-
-function unchangedSince(existing: Trip): SQL | undefined {
-  return and(
-    eq(trips.startOdometer, existing.startOdometer),
-    eq(trips.endOdometer, existing.endOdometer),
-    eq(trips.purpose, existing.purpose),
-    eq(trips.tripDate, existing.tripDate),
-    sameOrBothNull(trips.startLocation, existing.startLocation),
-    sameOrBothNull(trips.endLocation, existing.endLocation),
-    sameOrBothNull(trips.note, existing.note),
-    sameOrBothNull(trips.driverId, existing.driverId),
-    sameOrBothNull(trips.updatedAt, existing.updatedAt)
-  );
 }
 
 interface ResyncArgs {

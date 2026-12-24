@@ -6,11 +6,10 @@ import { CONFIG } from '../../config';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
 import { type serverInvites, users } from '../../db/schema';
-import { ConflictError, NotFoundError } from '../../errors';
+import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
-import { assignServerRole } from '../../permissions/grants';
-import { keepingARoleManager } from '../../permissions/role-managers';
+import { assignServerRole, keepingARoleManager } from '../../permissions/grants';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { recordAudit } from '../audit/audit-log';
 import { DEMO_USER_ID } from '../auth/demo-account';
@@ -170,12 +169,6 @@ signupRoutes.get('/pending-accounts', authorize(SERVER), async (c) => {
   });
 });
 
-const DECIDED = 'Someone already decided on this account. Reload and try again';
-
-function stillPending(id: string) {
-  return and(eq(users.id, id), isNotNull(users.pendingApprovalAt));
-}
-
 signupRoutes.post(
   '/pending-accounts/:id/approve',
   authorize(SERVER),
@@ -183,12 +176,10 @@ signupRoutes.post(
   async (c) => {
     const id = await appContext().asyncDb.transaction(async (tx) => {
       const user = await pendingUser(tx, c.req.valid('param').id);
-      const approved = await tx
+      await tx
         .update(users)
         .set({ pendingApprovalAt: null, updatedAt: new Date() })
-        .where(stillPending(user.id))
-        .returning({ id: users.id });
-      if (approved.length === 0) throw new ConflictError(DECIDED);
+        .where(eq(users.id, user.id));
       await assignServerRole(tx, user.id, 'member');
       await attachPendingInvites(tx, user.id, user.email);
       await recordAudit(tx, {
@@ -210,11 +201,7 @@ signupRoutes.delete(
   async (c) => {
     const id = await keepingARoleManager(appContext().asyncDb, async (tx) => {
       const user = await pendingUser(tx, c.req.valid('param').id);
-      const rejected = await tx
-        .delete(users)
-        .where(stillPending(user.id))
-        .returning({ id: users.id });
-      if (rejected.length === 0) throw new ConflictError(DECIDED);
+      await tx.delete(users).where(and(eq(users.id, user.id), isNotNull(users.pendingApprovalAt)));
       await recordAudit(tx, {
         action: 'account.rejected',
         actorUserId: c.get('user').id,

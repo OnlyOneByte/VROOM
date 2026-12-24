@@ -26,12 +26,6 @@ async function seedTestData(): Promise<void> {
   await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_B}', '${USER_B}', 'Honda', 'Civic', 2023)`
   );
-  await testDb.sql.run(
-    `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES ('${VEHICLE_A}', '${VEHICLE_A}', '${USER_A}', 'maintenance', 1717200000, 900)`
-  );
-  await testDb.sql.run(
-    `INSERT INTO odometer_entries (id, vehicle_id, user_id, odometer, recorded_at) VALUES ('${VEHICLE_A}', '${VEHICLE_A}', '${USER_A}', 1000, 1700000000)`
-  );
 }
 
 beforeEach(async () => {

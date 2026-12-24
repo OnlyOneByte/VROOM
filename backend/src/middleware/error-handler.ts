@@ -3,10 +3,8 @@ import { HTTPException } from 'hono/http-exception';
 import { ZodError } from 'zod';
 import { CONFIG } from '../config';
 import { looksLikeDriverError } from '../db/dialect';
-import { poolBusyCause } from '../db/pool-busy';
 import {
   createErrorResponse,
-  DatabaseBusyError,
   formatErrorResponse,
   handleDatabaseError,
   isAppError,
@@ -37,9 +35,7 @@ function logBeforeSessionCheck(err: Error): void {
   else logger.error('Server error before the session check', { errorName: err.name });
 }
 
-export const errorHandler: ErrorHandler = (thrown, c) => {
-  const busy = poolBusyCause(thrown);
-  const err = busy ? new DatabaseBusyError(busy.wait) : thrown;
+export const errorHandler: ErrorHandler = (err, c) => {
   const isDevelopment = CONFIG.env === 'development';
 
   if (hasDeferredSession(c)) {
@@ -77,7 +73,7 @@ export const errorHandler: ErrorHandler = (thrown, c) => {
   if (isAppError(err)) {
     return c.json(
       formatErrorResponse(err, isDevelopment),
-      err.statusCode as 200 | 201 | 400 | 401 | 403 | 404 | 409 | 422 | 500 | 503
+      err.statusCode as 200 | 201 | 400 | 401 | 403 | 404 | 409 | 422 | 500
     );
   }
 

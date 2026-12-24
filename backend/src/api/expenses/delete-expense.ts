@@ -2,13 +2,7 @@ import { and, eq, type SQL, sql } from 'drizzle-orm';
 import { aliasedColumns, decodeAliased, rawAll } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
-import {
-  carChangedHands,
-  type LockTarget,
-  lockTargets,
-  ownsCar,
-  writeUnderLocks,
-} from '../../db/row-locks';
+import { carChangedHands, ownsCar } from '../../db/row-locks';
 import {
   expenses,
   type PhotoRef,
@@ -16,9 +10,8 @@ import {
   photos,
   type UserProvider,
   userProviders,
-  vehicles,
 } from '../../db/schema';
-import { ConflictError, ExpenseChangedError, NotFoundError } from '../../errors';
+import { ExpenseChangedError, NotFoundError } from '../../errors';
 import { logger } from '../../utils/logger';
 
 export interface RemovedPhotos {
@@ -28,7 +21,6 @@ export interface RemovedPhotos {
 
 export interface DeleteGuard {
   ownerId: string;
-  vehicleId: string;
   expectedUpdatedAt?: Date;
 }
 
@@ -36,10 +28,9 @@ interface ExpenseDelete extends Partial<DeleteGuard> {
   id: string;
 }
 
-function expenseRow({ id, ownerId, vehicleId, expectedUpdatedAt }: ExpenseDelete): SQL | undefined {
+function expenseRow({ id, ownerId, expectedUpdatedAt }: ExpenseDelete): SQL | undefined {
   return and(
     eq(expenses.id, id),
-    vehicleId ? eq(expenses.vehicleId, vehicleId) : undefined,
     expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined,
     ownerId ? eq(expenses.userId, ownerId) : undefined,
     ownerId ? ownsCar(expenses.vehicleId, ownerId) : undefined
@@ -75,66 +66,28 @@ function removedPhotos(rows: readonly Record<string, unknown>[]): RemovedPhotos 
   return { refs, providers: [...providers.values()] };
 }
 
-interface ObservedExpense {
-  updatedAt: Date | null;
-  vehicleId: string;
-}
-
 async function refusedDelete(db: AppHandle, target: ExpenseDelete): Promise<Error> {
   const [now] = await db
-    .select({ updatedAt: expenses.updatedAt, vehicleId: expenses.vehicleId })
+    .select({ updatedAt: expenses.updatedAt })
     .from(expenses)
     .where(eq(expenses.id, target.id));
-  return refusal(target, now);
-}
-
-function refusal(target: ExpenseDelete, now: ObservedExpense | undefined): Error {
   if (!now) return new NotFoundError('Resource');
   const expected = target.expectedUpdatedAt;
   if (expected && now.updatedAt?.getTime() !== expected.getTime()) {
     return new ExpenseChangedError(now.updatedAt);
   }
-  if (target.vehicleId && now.vehicleId !== target.vehicleId) return expenseMovedCars();
   return carChangedHands();
 }
 
-function expenseMovedCars(): ConflictError {
-  return new ConflictError(
-    'This expense moved to another car while deleting. Reload and try again.'
-  );
-}
-
-function carThenExpense({ id, vehicleId }: ExpenseDelete): LockTarget[] {
-  if (!vehicleId) return [];
-  return [
-    ...lockTargets('share', [sql`select 1 from ${vehicles} where ${eq(vehicles.id, vehicleId)}`]),
-    ...lockTargets('update', [sql`select 1 from ${expenses} where ${eq(expenses.id, id)}`]),
-  ];
-}
-
-function observedUnderLocks(row: Record<string, unknown> | undefined): ObservedExpense | undefined {
-  if (row?.now_vehicle == null) return undefined;
-  const updatedAt = row.now_updated_at;
-  return {
-    vehicleId: String(row.now_vehicle),
-    updatedAt:
-      updatedAt == null
-        ? null
-        : (expenses.updatedAt.mapFromDriverValue(updatedAt as never) as Date),
-  };
-}
-
 async function deleteInOneStatement(db: AppDb, target: ExpenseDelete): Promise<RemovedPhotos> {
-  const rows = await writeUnderLocks<Record<string, unknown>>(
+  const rows = await rawAll<Record<string, unknown>>(
     db,
-    carThenExpense(target),
-    sql`with observed as (select ${expenses.vehicleId} as vehicle_id, ${expenses.updatedAt} as updated_at from ${expenses} where ${eq(expenses.id, target.id)}),
-    gone as (delete from ${expenses} where ${expenseRow(target)} returning ${expenses.id} as expense_id),
+    sql`with gone as (delete from ${expenses} where ${expenseRow(target)} returning ${expenses.id} as expense_id),
     gone_photos as (delete from ${photos} where ${eq(photos.entityType, 'expense')} and ${photos.entityId} in (select expense_id from gone) returning ${photos.id} as photo_id),
     refs as (${refsWithProviders(sql`select photo_id from gone_photos`, ownerOf(target))})
-    select (select count(*) from gone) as deleted, (select vehicle_id from observed) as now_vehicle, (select updated_at from observed) as now_updated_at, refs.* from (select 1 as one) as info left join refs on true`
+    select (select count(*) from gone) as deleted, refs.* from (select 1 as one) as info left join refs on true`
   );
-  if (Number(rows[0]?.deleted ?? 0) === 0) throw refusal(target, observedUnderLocks(rows[0]));
+  if (Number(rows[0]?.deleted ?? 0) === 0) throw await refusedDelete(db, target);
   return removedPhotos(rows);
 }
 

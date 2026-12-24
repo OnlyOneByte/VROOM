@@ -10,15 +10,8 @@ describe('userPreferences RMW inventory', () => {
     expect(await countRmwUpdates('api/settings/routes.ts')).toBe(1);
   });
 
-  test('providers routes keep no read-modify-write update', async () => {
-    expect(await countRmwUpdates('api/providers/routes.ts')).toBe(0);
-  });
-
-  test('storage config updates read the preferences only after locking them', async () => {
-    const src = await Bun.file(`${import.meta.dir}/../../providers/storage-config.ts`).text();
-    expect(await countRmwUpdates('api/providers/storage-config.ts')).toBe(3);
-    expect(src.match(/heldPreferences\(/g)?.length).toBe(4);
-    expect(src).not.toMatch(/preferences\.getOrCreate\([^)]*\);\n\s*if \(!prefs/);
+  test('providers routes keep exactly two read-modify-write updates', async () => {
+    expect(await countRmwUpdates('api/providers/routes.ts')).toBe(2);
   });
 
   test('backup orchestrator has no read-modify-write update', async () => {

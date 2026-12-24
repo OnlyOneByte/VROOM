@@ -7,7 +7,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { odometerOrderError } from '../odometer-order';
+import { odometerOrderError } from '../validation';
 
 let ctx: TestApp;
 let vehicleId: string;

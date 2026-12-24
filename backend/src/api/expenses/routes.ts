@@ -65,9 +65,7 @@ import {
 import {
   assertMaySeeExpense,
   assertMayTouchFinancialExpense,
-  carsAtCheck,
   exceptOwnArchived,
-  rememberCarsAtCheck,
   resolveExpenseReadScope,
   seesFinancials,
   type VehicleAccess,
@@ -384,7 +382,7 @@ const fromSplitGroup: ResourceOf = async (c) => {
 };
 
 const fromSplitGroupDeletable: ResourceOf = async (c) =>
-  exceptOwnArchived(c, rememberCarsAtCheck(c, (await fromSplitGroup(c)) as Resource[]));
+  exceptOwnArchived(c, (await fromSplitGroup(c)) as Resource[]);
 
 const fromSplitGroupAndBody: ResourceOf = async (c) => [
   ...((await fromSplitGroup(c)) as Resource[]),
@@ -649,8 +647,16 @@ routes.delete(
     assertMayTouchFinancialExpense(mayTouch, groupInfo.sourceType);
     assertMaySeeExpense(mayTouch, groupInfo);
 
-    const legs = repos().expenses.splitDeleteOnCarsAtCheck(id, groupInfo.ownerId, carsAtCheck(c));
-    await deleteWithPhotos(groupInfo.ownerId, legs.photoOwners, legs.deleteRows);
+    await deleteWithPhotos(
+      groupInfo.ownerId,
+      async () => [
+        {
+          entityType: 'expense',
+          entityIds: await repos().expenses.findIdsByGroupId(id, groupInfo.ownerId),
+        },
+      ],
+      () => repos().expenses.deleteSplitExpense(id, groupInfo.ownerId)
+    );
 
     return c.json({ success: true, message: 'Split expense deleted successfully' });
   }
@@ -1325,8 +1331,7 @@ routes.delete(
       );
     }
 
-    const guard = { ownerId: access.ownerId, vehicleId: existingExpense.vehicleId };
-    await repos().expenses.delete(id, { ...guard, expectedUpdatedAt }, (gone) =>
+    await repos().expenses.delete(id, { ownerId: access.ownerId, expectedUpdatedAt }, (gone) =>
       deleteStoredPhotoObjects(gone.refs, access.ownerId, gone.providers)
     );
     return c.json({ success: true, message: 'Expense deleted successfully' });

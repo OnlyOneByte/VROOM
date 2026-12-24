@@ -7,10 +7,9 @@ import {
   type AsyncPgDatabase,
   openAsyncPostgres,
   type PgConnection,
-  type PoolWaitLimits,
   pgliteConnection,
+  SLOW_CONNECTION_WAIT_MS,
 } from '../async-postgres';
-import { PoolBusyError, poolBusyCause } from '../pool-busy';
 import { freshPglite } from './start-pglite';
 
 interface Sent {
@@ -27,7 +26,7 @@ afterEach(async () => {
   sent = [];
 });
 
-async function openPool(size: number, limits?: PoolWaitLimits) {
+async function openPool(size: number) {
   const connections: PgConnection[] = [];
   for (let lane = 0; lane < size; lane++) {
     const client = await freshPglite();
@@ -41,7 +40,7 @@ async function openPool(size: number, limits?: PoolWaitLimits) {
       },
     });
   }
-  return openAsyncPostgres(connections, limits);
+  return openAsyncPostgres(connections);
 }
 
 type Handle = Pick<AsyncPgDatabase, 'execute'>;
@@ -177,10 +176,10 @@ describe('the Postgres connection pool', () => {
     await open.done;
   });
 
-  test('warns while a transaction is still waiting for a free connection', async () => {
+  test('logs a transaction that waited long for a free connection', async () => {
     const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
     try {
-      const { db } = await openPool(1, { slowMs: 50, limitMs: 5000 });
+      const { db } = await openPool(1);
       await db.transaction(async (tx) => {
         await insert(tx, 'quick');
       });
@@ -190,64 +189,17 @@ describe('the Postgres connection pool', () => {
       const waiting = db.transaction(async (tx) => {
         await insert(tx, 'next');
       });
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await new Promise((resolve) => setTimeout(resolve, SLOW_CONNECTION_WAIT_MS + 50));
+      open.release();
+      await open.done;
+      await waiting;
       expect(warn).toHaveBeenCalledTimes(1);
       const [message, context] = warn.mock.calls[0] ?? [];
-      expect(message).toContain('is still waiting');
-      expect(context).toMatchObject({ poolSize: 1, waitMs: 50 });
-      open.release();
-      await open.done;
-      await waiting;
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(await itemCount(db)).toBe(3);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  test('a wait that runs past the limit fails as busy and leaves the pool working', async () => {
-    const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
-    const error = spyOn(logger, 'error').mockImplementation(() => undefined);
-    try {
-      const { db } = await openPool(1, { slowMs: 20, limitMs: 80 });
-      const open = holdOpen(db, 'held');
-      await settled();
-      const late = db.transaction(async (tx) => {
-        await insert(tx, 'late');
-      });
-      const plain = insert(db, 'plain');
-      const [lateResult, plainResult] = await Promise.allSettled([late, plain]);
-      for (const result of [lateResult, plainResult]) {
-        expect(result.status).toBe('rejected');
-        const busy = poolBusyCause((result as PromiseRejectedResult).reason);
-        expect(busy).toBeInstanceOf(PoolBusyError);
-        expect(busy?.wait).toEqual({ waitMs: 80, poolSize: 1 });
-      }
-      expect(error).toHaveBeenCalledTimes(2);
-      open.release();
-      await open.done;
-      await db.transaction(async (tx) => {
-        await insert(tx, 'after');
-      });
-      expect(await itemCount(db)).toBe(2);
-    } finally {
-      warn.mockRestore();
-      error.mockRestore();
-    }
-  });
-
-  test('a wait that ends in time sends no warning', async () => {
-    const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
-    try {
-      const { db } = await openPool(1, { slowMs: 500, limitMs: 5000 });
-      const open = holdOpen(db, 'brief');
-      await settled();
-      const waiting = insert(db, 'soon');
-      open.release();
-      await open.done;
-      await waiting;
-      await new Promise((resolve) => setTimeout(resolve, 520));
-      expect(warn).not.toHaveBeenCalled();
+      expect(message).toContain('waited for a free Postgres connection');
+      expect(context).toMatchObject({ poolSize: 1 });
+      expect((context as { waitMs: number }).waitMs).toBeGreaterThanOrEqual(
+        SLOW_CONNECTION_WAIT_MS
+      );
     } finally {
       warn.mockRestore();
     }
@@ -259,10 +211,6 @@ describe('DATABASE_POOL_SIZE', () => {
     expect(DEFAULT_DATABASE_POOL_SIZE).toBe(1);
     expect(parseDatabasePoolSize(undefined)).toBe(1);
     expect(parseDatabasePoolSize('  ')).toBe(1);
-  });
-
-  test('takes four as an explicit opt-in', () => {
-    expect(parseDatabasePoolSize('4')).toBe(4);
   });
 
   test('accepts a whole number from 1 to 64', () => {

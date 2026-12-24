@@ -1,4 +1,14 @@
-import { and, eq, inArray, isNull, notInArray, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  notInArray,
+  type SQL,
+  type SQLWrapper,
+  sql,
+} from 'drizzle-orm';
 import type { Context } from 'hono';
 import { appContext } from '../app-context';
 import {
@@ -10,7 +20,7 @@ import {
   sqlFalse,
 } from '../db/dialect';
 import { firstRow } from '../db/first-row';
-import type { AppDb, AppHandle } from '../db/handle';
+import type { AppDb, AppHandle, AppTx } from '../db/handle';
 import {
   expenses,
   permissionOverrides,
@@ -24,7 +34,7 @@ import {
   vehicleShares,
   vehicles,
 } from '../db/schema';
-import { ForbiddenError, ScopeNotLoadedError, ValidationError } from '../errors';
+import { ConflictError, ForbiddenError, ScopeNotLoadedError, ValidationError } from '../errors';
 import { PERMISSION_REGISTRY } from './registry';
 import {
   type Actor,
@@ -33,6 +43,7 @@ import {
   type GrantSnapshot,
   type HeldOverride,
   type HeldRole,
+  isDemoActor,
   type LoadingResolver,
   type Resolver,
   type Resource,
@@ -1024,6 +1035,58 @@ export function requestResolver(c: Context): Resolver {
   const resolver = c.get('resolver');
   if (!resolver) throw new ScopeNotLoadedError('request');
   return resolver;
+}
+
+async function roleManagerCount(tx: AppHandle): Promise<number> {
+  const viaRoles = await tx
+    .selectDistinct({ userId: roleAssignments.userId })
+    .from(roleAssignments)
+    .innerJoin(rolePermissions, eq(rolePermissions.roleId, roleAssignments.roleId))
+    .where(
+      and(isNull(roleAssignments.scopeId), eq(rolePermissions.permission, ROLE_MANAGE_PERMISSION))
+    );
+  const viaOverrides = await tx
+    .selectDistinct({ userId: permissionOverrides.userId })
+    .from(permissionOverrides)
+    .where(
+      and(
+        eq(permissionOverrides.scope, 'server'),
+        eq(permissionOverrides.permission, ROLE_MANAGE_PERMISSION),
+        eq(permissionOverrides.effect, 'allow')
+      )
+    );
+  const candidates = [...new Set([...viaRoles, ...viaOverrides].map((row) => row.userId))].filter(
+    (userId) => !isDemoActor({ userId, disabled: false })
+  );
+  if (candidates.length === 0) return 0;
+  const waiting = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(inArray(users.id, candidates), isNotNull(users.pendingApprovalAt)));
+  const waitingIds = new Set(waiting.map((row) => row.id));
+  const server: Resource = { kind: 'server' };
+  let count = 0;
+  for (const userId of candidates) {
+    if (waitingIds.has(userId)) continue;
+    const resolver = await resolverFor(userId, [server], tx);
+    if (resolver.can(ROLE_MANAGE_PERMISSION, server).allow) count++;
+  }
+  return count;
+}
+
+export async function keepingARoleManager<T>(
+  asyncDb: AppDb,
+  change: (tx: AppTx) => Promise<T>,
+  refusal = 'At least one person must keep the permission to manage roles'
+): Promise<T> {
+  return asyncDb.transaction(async (tx) => {
+    const before = await roleManagerCount(tx);
+    const result = await change(tx);
+    if (before > 0 && (await roleManagerCount(tx)) === 0) {
+      throw new ConflictError(refusal);
+    }
+    return result;
+  });
 }
 
 export async function perPersonVehicleGrants(db: AppHandle, ownerId: string) {

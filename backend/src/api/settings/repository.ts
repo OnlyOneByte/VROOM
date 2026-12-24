@@ -6,12 +6,7 @@ import {
   rawAll,
 } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import {
-  holdAccountCurrency,
-  lockPreferencesRow,
-  lockRows,
-  ownerCurrency,
-} from '../../db/row-locks';
+import { ownerCurrency, rowLock } from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import { syncState, userPreferences, userProviders, users } from '../../db/schema';
 import { ConflictError, DatabaseError } from '../../errors';
@@ -208,10 +203,10 @@ export class PreferencesRepository {
     return this.db.transaction(async () => {
       const ids = Object.keys(providers);
       if (ids.length === 0) return null;
-      const named = and(eq(userProviders.userId, userId), inArray(userProviders.id, ids));
-      await lockPreferencesRow(this.db, userId, 'no key update');
-      await lockRows(this.db, 'key share', [sql`select 1 from ${userProviders} where ${named}`]);
-      const rows = await this.db.select({ id: userProviders.id }).from(userProviders).where(named);
+      const rows = await this.db
+        .select({ id: userProviders.id })
+        .from(userProviders)
+        .where(and(eq(userProviders.userId, userId), inArray(userProviders.id, ids)));
       const live = new Set(rows.map((row) => row.id));
       const kept = Object.fromEntries(Object.entries(providers).filter(([id]) => live.has(id)));
       if (Object.keys(kept).length === 0) return null;
@@ -230,8 +225,11 @@ export function updatePreferencesWithCurrency(
   updates: Partial<NewUserPreferences> & { currencyUnit: string }
 ): Promise<UserPreferences> {
   return db.transaction(async (tx) => {
-    const current = await holdAccountCurrency(tx, userId);
-    const from = minorUnitScale(current ?? DEFAULT_CURRENCY);
+    const [current] = await rawAll<{ currency: string }>(
+      tx,
+      sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`
+    );
+    const from = minorUnitScale(current?.currency ?? DEFAULT_CURRENCY);
     const to = minorUnitScale(updates.currencyUnit);
     if (from !== to) await rescaleOwnedMoney(tx, userId, from, to);
     const [updated] = await tx

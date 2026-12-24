@@ -9,7 +9,6 @@ import {
 } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb } from '../../db/handle';
-import { lockTargets, vehicleRow, writeUnderLocks } from '../../db/row-locks';
 import type {
   NewVehicle,
   PhotoRef,
@@ -66,11 +65,10 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
       union all select ${photos.id} from ${photos} where ${and(eq(photos.entityType, 'odometer_entry'), sql`${photos.entityId} in (select ${odometerEntries.id} from ${odometerEntries} where ${eq(odometerEntries.vehicleId, vehicleId)})`)}`;
     const groups = sql`select distinct ${expenses.groupId} from ${expenses} where ${and(eq(expenses.vehicleId, vehicleId), eq(expenses.userId, userId), isNotNull(expenses.groupId))}`;
     const otherCars = sql`select 1 from ${reminderVehicles} where ${reminderVehicles.reminderId} = ${reminders.id} and ${reminderVehicles.vehicleId} <> ${vehicleId}`;
-    const rows = await writeUnderLocks<Record<string, unknown>>(
+    const rows = await rawAll<Record<string, unknown>>(
       this.db,
-      lockTargets('update', [vehicleRow(vehicleId)]),
-      sql`with doomed as (${doomed}), gone_vehicle as (delete from ${vehicles} where ${and(eq(vehicles.id, vehicleId), eq(vehicles.userId, userId))} returning 1),
-      gone_photos as (delete from ${photos} where ${photos.id} in (select id from doomed) and exists (select 1 from gone_vehicle) returning 1),
+      sql`with doomed as (${doomed}), gone_vehicle as (delete from ${vehicles} where ${eq(vehicles.id, vehicleId)} returning 1),
+      gone_photos as (delete from ${photos} where ${photos.id} in (select id from doomed) and exists (select 1 from ${vehicles} where ${eq(vehicles.id, vehicleId)}) returning 1),
       info as (select (select count(*) from gone_vehicle) as deleted,
         (select ${jsonAggregate(sql`g.group_id`)} from (${groups}) g) as group_ids,
         (select max(${expenses.updatedAt}) from ${expenses} where ${and(eq(expenses.userId, userId), ne(expenses.vehicleId, vehicleId))} and ${expenses.groupId} in (${groups})) as latest_leg,
