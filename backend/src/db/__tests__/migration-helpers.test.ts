@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -65,9 +65,35 @@ function migrationsFolder(migrations: Record<string, string>): string {
 }
 
 function writeMigrations(folder: string, migrations: Record<string, string>): void {
+  writeSql(folder, migrations);
+  writeJournal(
+    folder,
+    readdirSync(folder)
+      .filter((file) => file.endsWith('.sql'))
+      .map((file) => file.replace(/\.sql$/, ''))
+      .sort()
+  );
+}
+
+function writeSql(folder: string, migrations: Record<string, string>): void {
   for (const [tag, sql] of Object.entries(migrations)) {
     writeFileSync(join(folder, `${tag}.sql`), sql);
   }
+}
+
+function writeJournal(folder: string, tags: string[]): void {
+  mkdirSync(join(folder, 'meta'), { recursive: true });
+  const entries = tags.map((tag, idx) => ({
+    idx,
+    version: '6',
+    when: idx,
+    tag,
+    breakpoints: true,
+  }));
+  writeFileSync(
+    join(folder, 'meta', '_journal.json'),
+    JSON.stringify({ version: '7', dialect: 'sqlite', entries })
+  );
 }
 
 afterEach(() => {
@@ -131,6 +157,28 @@ describe('openMigratedDatabase', () => {
     expect(tablesNow()).toEqual(['b']);
     writeMigrations(folder, { '0001_c': 'CREATE TABLE c (x)' });
     expect(tablesNow()).toEqual(['b', 'c']);
+  });
+
+  test('applies only journaled migrations and rebuilds when only the journal changes', () => {
+    const folder = migrationsFolder({ '0000_a': 'CREATE TABLE a (x)' });
+    writeSql(folder, { '0001_c': 'CREATE TABLE c (x)' });
+    const builds = spyOn(Database.prototype, 'serialize');
+    try {
+      const tablesNow = () => {
+        const db = openMigratedDatabase(folder);
+        const tables = getTables(db);
+        db.close();
+        return tables;
+      };
+      expect(tablesNow()).toEqual(['a']);
+      expect(tablesNow()).toEqual(['a']);
+      expect(builds).toHaveBeenCalledTimes(1);
+      writeJournal(folder, ['0000_a', '0001_c']);
+      expect(tablesNow()).toEqual(['a', 'c']);
+      expect(builds).toHaveBeenCalledTimes(2);
+    } finally {
+      builds.mockRestore();
+    }
   });
 
   test('opens independent databases with foreign keys enforced', () => {

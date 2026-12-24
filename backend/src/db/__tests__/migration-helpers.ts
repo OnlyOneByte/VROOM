@@ -139,9 +139,24 @@ export function applyMigrationsUpTo(
 const MAX_MIGRATED_IMAGES = 4;
 const migratedImages = new Map<string, Uint8Array>();
 
+interface JournaledMigrations {
+  journal: string;
+  migrations: MigrationFile[];
+}
+
+function readJournaledMigrations(dir: string): JournaledMigrations {
+  const journal = readFileSync(join(dir, 'meta', '_journal.json'), 'utf-8');
+  const { entries } = JSON.parse(journal) as { entries: JournalEntry[] };
+  const migrations = entries.map(({ idx, tag }) => {
+    const path = join(dir, `${tag}.sql`);
+    return { idx, tag, path, sql: readFileSync(path, 'utf-8') };
+  });
+  return { journal, migrations };
+}
+
 function migratedImage(dir: string): Uint8Array {
-  const migrations = loadMigrations(dir);
-  const key = `${dir}\0${Bun.hash(migrations.map((m) => `${m.tag}\0${m.sql}`).join('\0'))}`;
+  const { journal, migrations } = readJournaledMigrations(dir);
+  const key = `${dir}\0${Bun.hash([journal, ...migrations.map((m) => `${m.tag}\0${m.sql}`)].join('\0'))}`;
   const remembered = migratedImages.get(key);
   if (remembered) return remembered;
   const source = new Database(':memory:');
