@@ -30,25 +30,18 @@ export const ZONE = 'America/New_York';
 export type Mode = 'fast' | 'transaction' | 'dev';
 
 const realCuid2 = { ...cuid2 };
-const fixedIds = { on: false, issued: 0 };
+const fixedIds = { on: false, issued: [] as string[] };
 
 function nextFixedId(): string {
-  fixedIds.issued += 1;
-  return `fixed${String(fixedIds.issued).padStart(19, '0')}`;
+  const id = `fixed${String(fixedIds.issued.length + 1).padStart(19, '0')}`;
+  fixedIds.issued.push(id);
+  return id;
 }
 
 mock.module('@paralleldrive/cuid2', () => ({
   ...realCuid2,
   createId: () => (fixedIds.on ? nextFixedId() : realCuid2.createId()),
 }));
-
-function fixedIdsIssuedAfter(issued: number): string[] {
-  const ids: string[] = [];
-  for (let n = issued + 1; n <= fixedIds.issued; n++) {
-    ids.push(`fixed${String(n).padStart(19, '0')}`);
-  }
-  return ids;
-}
 
 export interface Harness {
   ctx: TestApp;
@@ -178,7 +171,6 @@ export async function attachPhoto(h: Harness, entityType: string, entityId: stri
 }
 
 const STAMP_KEYS = new Set(['createdAt', 'updatedAt', 'created_at', 'updated_at']);
-const FIXED_ID = /\bfixed\d{19}\b/g;
 
 function stampsPresent(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stampsPresent);
@@ -191,15 +183,34 @@ function stampsPresent(value: unknown): unknown {
   );
 }
 
+const ID_KEY = /^id$|Id$|_id$|Ids$|_ids$/;
+
 export function normalized(outcome: Outcome): string {
   const { createdIds, ...compared } = outcome;
   const created = new Set(createdIds);
   const labels = new Map<string, string>();
-  return JSON.stringify(stampsPresent(compared)).replace(FIXED_ID, (id) => {
-    if (!created.has(id)) return id;
-    if (!labels.has(id)) labels.set(id, `created#${labels.size + 1}`);
-    return labels.get(id) as string;
-  });
+  const label = (text: string) => {
+    if (!created.has(text)) return text;
+    if (!labels.has(text)) labels.set(text, `created#${labels.size + 1}`);
+    return labels.get(text) as string;
+  };
+  return JSON.stringify(createdIdsLabelled(stampsPresent(compared), label, false));
+}
+
+function createdIdsLabelled(
+  value: unknown,
+  label: (text: string) => string,
+  idPosition: boolean
+): unknown {
+  if (typeof value === 'string') return idPosition ? label(value) : value;
+  if (Array.isArray(value)) return value.map((item) => createdIdsLabelled(item, label, idPosition));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, field]) => [
+      key,
+      createdIdsLabelled(field, label, ID_KEY.test(key)),
+    ])
+  );
 }
 
 function seconds(at: unknown): number {
@@ -247,7 +258,7 @@ export function editedTermStamps(outcome: Outcome, termId: string) {
 async function withFixedIdsAndZone<T>(run: () => Promise<T>): Promise<T> {
   const processZone = process.env.TZ;
   fixedIds.on = true;
-  fixedIds.issued = 0;
+  fixedIds.issued = [];
   process.env.TZ = PROCESS_ZONE;
   try {
     return await run();
@@ -297,7 +308,7 @@ async function pinnedOutcomeOf(
       termIds: [...h.termIds],
       claimIds: [...h.claimIds],
     };
-    const issuedBeforeSend = fixedIds.issued;
+    const issuedBeforeSend = fixedIds.issued.length;
     const forced = forcedTransactionPath(mode);
     const storage = spyOn(photoService, 'deleteStoredPhotoObjects').mockResolvedValue();
     const transactionPath = !fast || !insuranceOneStatement.applies();
@@ -324,7 +335,7 @@ async function pinnedOutcomeOf(
         deletedFiles: files,
         roundTrips: trace.roundTrips,
         seeded,
-        createdIds: fixedIdsIssuedAfter(issuedBeforeSend),
+        createdIds: fixedIds.issued.slice(issuedBeforeSend),
         userId: h.ctx.user.id,
       };
     } finally {

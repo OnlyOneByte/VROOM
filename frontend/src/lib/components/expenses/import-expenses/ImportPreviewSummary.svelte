@@ -64,6 +64,12 @@
 			</Alert>
 		{/if}
 
+		{#if preview.reimportWarning}
+			<Alert variant="warning" role="status" class="mt-3" data-testid="import-reimport-warning">
+				<AlertDescription>{preview.reimportWarning}</AlertDescription>
+			</Alert>
+		{/if}
+
 		{#if preview.notices?.length}
 			<Alert role="status" class="mt-3" data-testid="import-notices">
 				<AlertDescription>

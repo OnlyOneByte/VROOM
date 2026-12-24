@@ -539,6 +539,31 @@ function expectSameOutcomes(fast: Outcome, slow: Outcome, dev: Outcome) {
   expect(normalized({ ...fast, roundTrips: 0 })).toBe(normalized({ ...dev, roundTrips: 0 }));
 }
 
+const CLAIM_ROUTES = new Set([FILE_CLAIM, EDIT_CLAIM, DELETE_CLAIM]);
+
+interface StampedClaim {
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+function claimStamps(outcome: Outcome) {
+  const data = (outcome.body as { data?: StampedClaim }).data;
+  const rows = outcome.tables.claims as { created_at: unknown; updated_at: unknown }[];
+  return {
+    returned: [data?.createdAt, data?.updatedAt],
+    stored: rows.map((row) => [row.created_at, row.updated_at]),
+  };
+}
+
+function expectSameClaimStamps(scenario: Scenario, fast: Outcome, slow: Outcome, dev: Outcome) {
+  if (!scenario.route || !CLAIM_ROUTES.has(scenario.route)) return;
+  expect(claimStamps(fast)).toEqual(claimStamps(dev));
+  expect(claimStamps(slow)).toEqual(claimStamps(dev));
+  if (scenario.status < 300 && scenario.route !== DELETE_CLAIM) {
+    expect(claimStamps(dev).returned.every((at) => typeof at === 'string')).toBe(true);
+  }
+}
+
 function expectStampsInOrder(scenario: Scenario, outcomes: Outcome[]) {
   for (const outcome of outcomes) {
     expect(stampsOutOfOrder(outcome)).toBe(0);
@@ -573,6 +598,7 @@ for (const [group, scenarios] of GROUPS) {
           const dev = await outcomeOf(setup, scenario.send, 'dev');
           expect(fast.status, JSON.stringify(fast.body)).toBe(scenario.status);
           expectSameOutcomes(fast, slow, dev);
+          expectSameClaimStamps(scenario, fast, slow, dev);
           expectStampsInOrder(scenario, [fast, slow, dev]);
           expectWithinBudget(scenario, fast, slow);
         },

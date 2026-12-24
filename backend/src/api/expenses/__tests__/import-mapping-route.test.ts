@@ -10,11 +10,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import {
-  DATE_ORDER_AND_UNITS_NOTICE,
-  IMPORT_FORMATS,
-  NEWLY_READ_COLUMN_NOTICE,
-} from '../import-mapping-presets';
+import { IMPORT_FORMATS } from '../import-mapping-presets';
 
 let ctx: TestApp;
 
@@ -54,9 +50,13 @@ interface ImportResponse {
     errorCount: number;
     unmappedCategories?: string[];
     notices?: string[];
+    reimportWarning?: string;
     rows: Array<{ row: number; status: string; message?: string }>;
   };
 }
+
+const EVERY_CHOICE_AND_BOTH_COLUMNS_WARNING =
+  'Rows imported from this file before may have been read with another date order, odometer unit and volume unit or without its odometer and volume columns, so they may be imported again.';
 
 const FLAT_TRACKER_CSV = [
   'Data,Odo (km),Fuel (litres),Price,Type',
@@ -336,7 +336,8 @@ describe('POST /import — the date order and units picked for a preset file', (
     const res = await importPreset('fuelly', csv, picked(defaults));
     const body = await json<ImportResponse>(res);
     expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
-    expect(body.data.notices).toEqual([DATE_ORDER_AND_UNITS_NOTICE, NEWLY_READ_COLUMN_NOTICE]);
+    expect(body.data.notices).toEqual([]);
+    expect(body.data.reimportWarning).toBe(EVERY_CHOICE_AND_BOTH_COLUMNS_WARNING);
     const [row] = await listExpenses();
     expect(row.date.slice(0, 10)).toBe('2026-03-25');
     expect(row.mileage).toBe(1000);
@@ -375,14 +376,15 @@ describe('POST /import — the date order and units picked for a preset file', (
     });
     const body = await json<ImportResponse>(await importPreset('drivvo', csv, picked(defaults)));
     expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
-    expect(body.data.notices).toEqual([DATE_ORDER_AND_UNITS_NOTICE, NEWLY_READ_COLUMN_NOTICE]);
+    expect(body.data.notices).toEqual([]);
+    expect(body.data.reimportWarning).toBe(EVERY_CHOICE_AND_BOTH_COLUMNS_WARNING);
     const [row] = await listExpenses();
     expect(row.date.slice(0, 10)).toBe('2026-04-25');
     expect(row.mileage).toBe(161);
     expect(row.volume).toBeCloseTo(37.854, 3);
   });
 
-  test('a preview of a file whose dates agree with the Fuelly order carries no date notice', async () => {
+  test('a labelled file that agrees with Fuelly previews exactly as dev did, with no warning', async () => {
     await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021, nickname: 'Daily Driver' });
     const csv = ['Date,Odometer (mi),Fill Amount (US gal),Price', '03/25/2026,1000,10,40.00'].join(
       '\n'
@@ -400,8 +402,12 @@ describe('POST /import — the date order and units picked for a preset file', (
       dryRun: true,
     });
     const body = await json<ImportResponse>(res);
-    expect(body.data.readyCount, JSON.stringify(body.data.rows)).toBe(1);
-    expect(body.data.notices ?? []).toEqual([NEWLY_READ_COLUMN_NOTICE]);
+    expect(body.data.readyCount).toBe(0);
+    expect(body.data.rows).toMatchObject([
+      { row: 2, status: 'error', message: 'Fuel rows require fuel amount and mileage' },
+    ]);
+    expect(body.data.notices).toEqual([]);
+    expect(body.data.reimportWarning).toBeUndefined();
   });
 
   test('an API request that picks no order keeps the Fuelly month-first order', async () => {

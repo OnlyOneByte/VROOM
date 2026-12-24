@@ -1,6 +1,7 @@
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
 import type { ExpenseCategory } from '../../db/types';
+import { ValidationError } from '../../errors';
 import { DistanceUnit, VolumeUnit } from '../../types';
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { alwaysAvailable, type ProviderDescriptor } from '../providers/descriptor';
@@ -10,6 +11,7 @@ import {
   applyMapping,
   type ColumnMapping,
   CSV_ACCEPT,
+  CsvMappingError,
   type DateParts,
   type ImportDateFormat,
   type NativeField,
@@ -39,6 +41,7 @@ export interface NativeCsvResult {
   rowErrors: Map<number, string>;
   wallClockRows: Map<number, number>;
   notices?: string[];
+  reimportWarning?: string;
 }
 
 export type ImportChoiceField = 'dateFormat' | 'distanceUnit' | 'volumeUnit';
@@ -381,46 +384,58 @@ function presetDefaults(preset: MappingPreset, sample: string): ImportChoices | 
   };
 }
 
-export const DATE_ORDER_NOTICE =
-  'Rows imported from this file before may have been read with the other date order, so they may be imported again.';
+const CHOICE_NAMES: Record<ImportChoiceField, string> = {
+  dateFormat: 'date order',
+  distanceUnit: 'odometer unit',
+  volumeUnit: 'volume unit',
+};
 
-export const UNITS_NOTICE =
-  'Rows imported from this file before may have been read in other units, so they may be imported again.';
+const COLUMN_NAMES: Partial<Record<NativeField, string>> = {
+  mileage: 'odometer',
+  volume: 'volume',
+};
 
-export const DATE_ORDER_AND_UNITS_NOTICE =
-  'Rows imported from this file before may have been read with the other date order and in other units, so they may be imported again.';
-
-export const NEWLY_READ_COLUMN_NOTICE =
-  'Rows imported from this file before were read without its odometer or volume column, so they may be imported again.';
-
-function readsColumnsDevSkipped(preset: MappingPreset, file: FileColumns): boolean {
-  return LOOSELY_MATCHED_FIELDS.some((field) => file.columns[field] !== preset.columns[field]);
+function listOf(names: string[]): string {
+  if (names.length < 2) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-function changesUnits(preset: MappingPreset, chosen: ColumnMapping): boolean {
-  return chosen.distanceUnit !== preset.distanceUnit || chosen.volumeUnit !== preset.volumeUnit;
+export function reimportWarningFor(differs: ImportChoiceField[], newlyRead: NativeField[]): string {
+  const choices = `with another ${listOf(differs.map((field) => CHOICE_NAMES[field]))}`;
+  const columns = newlyRead.map((field) => COLUMN_NAMES[field] ?? field);
+  const plural = columns.length === 1 ? 'column' : 'columns';
+  const skipped = columns.length > 0 ? ` or without its ${listOf(columns)} ${plural}` : '';
+  return `Rows imported from this file before may have been read ${choices}${skipped}, so they may be imported again.`;
 }
 
-function reimportNotice(dateOrderOpen: boolean, unitsChanged: boolean): string | undefined {
-  if (dateOrderOpen && unitsChanged) return DATE_ORDER_AND_UNITS_NOTICE;
-  if (dateOrderOpen) return DATE_ORDER_NOTICE;
-  return unitsChanged ? UNITS_NOTICE : undefined;
+function newColumnLeavesVolumeOpen(preset: MappingPreset, file: FileColumns): boolean {
+  if (file.columns.volume === preset.columns.volume) return false;
+  return !(file.volume?.sure && file.volume.unit === preset.volumeUnit);
 }
 
-function fileNotices(
+function newColumnLeavesDistanceOpen(preset: MappingPreset, file: FileColumns): boolean {
+  if (file.columns.mileage === preset.columns.mileage) return false;
+  return file.distance !== preset.distanceUnit;
+}
+
+function choicesDifferingFromPreset(
   preset: MappingPreset,
   file: FileColumns,
   text: string,
-  chosen: ColumnMapping
-): string[] {
-  const notices: string[] = [];
-  const reimport = reimportNotice(
-    leavesDateOrderOpen(preset, file, text),
-    changesUnits(preset, chosen)
-  );
-  if (reimport) notices.push(reimport);
-  if (readsColumnsDevSkipped(preset, file)) notices.push(NEWLY_READ_COLUMN_NOTICE);
-  return notices;
+  picked: ColumnMapping
+): ImportChoiceField[] {
+  const differs: ImportChoiceField[] = [];
+  const dateOrderPicked = picked.dateFormat !== preset.dateFormat;
+  if (leavesDateOrderOpen(preset, file, text) || dateOrderPicked) differs.push('dateFormat');
+  const distancePicked = picked.distanceUnit !== preset.distanceUnit;
+  if (distancePicked || newColumnLeavesDistanceOpen(preset, file)) differs.push('distanceUnit');
+  const volumePicked = picked.volumeUnit !== preset.volumeUnit;
+  if (volumePicked || newColumnLeavesVolumeOpen(preset, file)) differs.push('volumeUnit');
+  return differs;
+}
+
+function columnsDevSkipped(preset: MappingPreset, file: FileColumns): NativeField[] {
+  return LOOSELY_MATCHED_FIELDS.filter((field) => file.columns[field] !== preset.columns[field]);
 }
 
 function leavesDateOrderOpen(preset: MappingPreset, file: FileColumns, text: string): boolean {
@@ -429,7 +444,7 @@ function leavesDateOrderOpen(preset: MappingPreset, file: FileColumns, text: str
   return !settlesOnPresetOrder(preset, fileDateOrder(file, sample), sample);
 }
 
-function chosenMapping(
+function pickedMapping(
   preset: MappingPreset,
   mapping: ColumnMapping,
   file: FileColumns
@@ -438,7 +453,6 @@ function chosenMapping(
   const datePicked = !preset.dateParts && DATE_ORDERS.includes(mapping.dateFormat);
   return {
     ...base,
-    columns: file.columns,
     dateFormat: datePicked ? mapping.dateFormat : base.dateFormat,
     distanceUnit:
       (preset.distanceUnit && mapping.distanceUnit) || file.distance || base.distanceUnit,
@@ -453,10 +467,15 @@ function presetNativeCsv(
   { mapping, targetUnitsFor, timeZone }: ImportFormatOptions
 ): NativeCsvResult {
   const file = fileColumnsOf(preset, text);
-  const chosen = chosenMapping(preset, mapping, file);
+  const picked = pickedMapping(preset, mapping, file);
+  const differs = choicesDifferingFromPreset(preset, file, text, picked);
+  if (differs.length === 0) return applyMapping(text, picked, targetUnitsFor, timeZone);
+  const chosen = { ...picked, columns: file.columns };
   const result = applyMapping(text, chosen, targetUnitsFor, timeZone);
-  const notices = fileNotices(preset, file, text, chosen);
-  return notices.length > 0 ? { ...result, notices } : result;
+  return {
+    ...result,
+    reimportWarning: reimportWarningFor(differs, columnsDevSkipped(preset, file)),
+  };
 }
 
 function presetFormat(preset: MappingPreset): ImportFormat {
@@ -511,4 +530,17 @@ export function importFormatList(): { formats: { id: string; label: string }[]; 
 
 export function findImportFormat(id: string | undefined): ImportFormat | null {
   return IMPORT_FORMATS.find((format) => format.id === id) ?? null;
+}
+
+export function toNativeImportCsv(csv: string, opts: ImportFormatOptions): NativeCsvResult {
+  const { mapping, targetUnitsFor, timeZone } = opts;
+  try {
+    const format = findImportFormat(mapping.source);
+    return format
+      ? format.toNativeCsv(csv, opts)
+      : applyMapping(csv, mapping, targetUnitsFor, timeZone);
+  } catch (err) {
+    if (err instanceof CsvMappingError) throw new ValidationError(err.message);
+    throw err;
+  }
 }

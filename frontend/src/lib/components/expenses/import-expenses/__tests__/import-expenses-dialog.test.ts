@@ -20,7 +20,7 @@ interface DialogCase {
 	devRequest: ImportColumnMapping & { source: string };
 	defaults: ImportFormatChoices;
 	picks: [string, string][];
-	notices: string[];
+	reimportWarning: string | null;
 	request: ImportColumnMapping & { source: string };
 }
 
@@ -309,6 +309,26 @@ describe('ImportExpensesDialog', () => {
 		await waitFor(() => expect(importButton()).toHaveTextContent('Import 1 expense'));
 	});
 
+	test('a re-import warning shows as a warning, and ordinary import notes stay neutral', async () => {
+		const note = 'This file lists 1 photo. Photos are not imported.';
+		const warning = 'Rows imported from this file before may be imported again.';
+		mocks.importExpensesCsv.mockResolvedValue(
+			previewResult({ notices: [note], reimportWarning: warning })
+		);
+		renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+
+		const shown = await screen.findByTestId('import-reimport-warning');
+		expect(shown).toHaveTextContent(warning);
+		expect(shown).toHaveClass('text-warning');
+		const notes = screen.getByTestId('import-notices');
+		expect(notes).toHaveTextContent(note);
+		expect(notes).not.toHaveTextContent(warning);
+		expect(notes).not.toHaveClass('text-warning');
+		expect(notes).toHaveClass('text-card-foreground');
+	});
+
 	test("a detected preset shows its date order and unit pickers, pre-filled with the file's defaults", async () => {
 		mocks.detectImportSource.mockResolvedValue({
 			...FUELLY,
@@ -370,7 +390,11 @@ describe('ImportExpensesDialog', () => {
 				label: dialogCase.label,
 				defaults: dialogCase.defaults
 			});
-			mocks.importExpensesCsv.mockResolvedValue(previewResult({ notices: dialogCase.notices }));
+			mocks.importExpensesCsv.mockResolvedValue(
+				previewResult(
+					dialogCase.reimportWarning ? { reimportWarning: dialogCase.reimportWarning } : {}
+				)
+			);
 			const { onImported } = renderDialog();
 
 			await chooseFile(dialogCase.csv, 'export.csv');
@@ -387,13 +411,14 @@ describe('ImportExpensesDialog', () => {
 				await pick(label, option);
 			}
 			await waitFor(() => expect(importButton()).toBeEnabled());
-			if (dialogCase.notices.length > 0) {
-				for (const notice of dialogCase.notices) {
-					expect(screen.getByTestId('import-notices')).toHaveTextContent(notice);
-				}
+			if (dialogCase.reimportWarning) {
+				const warning = screen.getByTestId('import-reimport-warning');
+				expect(warning).toHaveTextContent(dialogCase.reimportWarning);
+				expect(warning).toHaveClass('text-warning');
 			} else {
-				expect(screen.queryByTestId('import-notices')).toBeNull();
+				expect(screen.queryByTestId('import-reimport-warning')).toBeNull();
 			}
+			expect(screen.queryByTestId('import-notices')).toBeNull();
 
 			mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 2 }));
 			await fireEvent.click(importButton());
