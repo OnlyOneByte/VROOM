@@ -17,7 +17,7 @@ import {
   seedCar,
   seedMembers,
 } from '../../../test-helpers/members';
-import { driverStats, loadCarShareData } from '../stats';
+import { driverStats, loadBalancesInSeparateReads, loadCarShareData } from '../stats';
 import { driverStats as devDriverStats } from './reference/dev-stats';
 
 let ctx: TestApp;
@@ -420,6 +420,52 @@ describe('per-driver figures', () => {
     );
     const data = await read(ctx.authed);
     expect(data.drivers.map((d) => d.driverId)).toEqual(listed.data.map((d) => d.id));
+  });
+
+  const SPLIT_SCOPE = { hideFinancials: false };
+
+  const separateReads = (ownerId: string, scale: (ownerId: string) => Promise<number>) =>
+    loadBalancesInSeparateReads(
+      appContext().asyncDb,
+      CAR,
+      { period: PERIOD_MS, split: SPLIT_SCOPE, viewerUserId: ctx.user.id, ownerId },
+      {
+        car: async () => ({ userId: ctx.user.id, carShareEnabled: true, carShareRules: null }),
+        scale,
+      }
+    );
+
+  test('split costs come in (date, created_at, id) order, a missing created_at first, from the aggregate and the separate reads alike', async () => {
+    await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [CAR]);
+    for (const [id, category, day, cents, createdAt] of [
+      ['ds-o-c', 'fuel', '06', 4, 500],
+      ['ds-o-e', 'misc', '07', 6, 100],
+      ['ds-o-b', 'maintenance', '06', 3, 400],
+      ['ds-o-a', 'regulatory', '05', 1, 900],
+      ['ds-o-n', 'fuel', '06', 2, null],
+      ['ds-o-d', 'fuel', '06', 5, 500],
+    ] as const) {
+      await ctx.sql.run(
+        'INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, CAR, ctx.user.id, category, at(`2024-03-${day}T12:00:00Z`), cents, createdAt]
+      );
+    }
+    const aggregate = await loadCarShareData(appContext().asyncDb, CAR, PERIOD_MS, SPLIT_SCOPE);
+    const separate = await separateReads(ctx.user.id, async () => 100);
+    for (const costs of [aggregate.costs, separate.data.costs]) {
+      expect(costs.map((cost) => cost.cents)).toEqual([1, 2, 3, 4, 5, 6]);
+    }
+  });
+
+  test("the separate balance reads take the scale for the owner they are given, not the car row's", async () => {
+    const scaledFor: string[] = [];
+    const read = await separateReads('ds-resolved-owner', async (ownerId) => {
+      scaledFor.push(ownerId);
+      return 1000;
+    });
+    expect(scaledFor).toEqual(['ds-resolved-owner']);
+    expect(read.data.scale).toBe(1000);
+    expect(read.data.car?.userId).toBe(ctx.user.id);
   });
 
   test("the period's costs are read in one statement, with the owner's currency read alongside", async () => {

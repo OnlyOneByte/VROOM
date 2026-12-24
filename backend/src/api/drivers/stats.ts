@@ -36,9 +36,6 @@ export interface SplitCost {
   category: string;
   cents: number;
   payer: string | null;
-  date: number;
-  createdAt: number;
-  id: string;
 }
 
 export interface SplitScope {
@@ -83,22 +80,35 @@ function spentInPeriod(vehicleId: string, period: Period): SQL {
   return sql`(select ${jsonAggregate(row)} from ${expenses} where ${and(eq(expenses.vehicleId, vehicleId), ...inPeriod(period))})`;
 }
 
-function splitCosts(vehicleId: string, period: Period, scope: SplitScope): SQL {
-  const where = and(
+const SPLIT_COST_ORDER = [
+  expenses.date,
+  sql`${expenses.createdAt} asc nulls first`,
+  expenses.id,
+] as const;
+
+const splitCostsIn = (vehicleId: string, period: Period, scope: SplitScope) =>
+  and(
     eq(expenses.vehicleId, vehicleId),
     ...inPeriod(period),
     inArray(expenses.category, SPLIT_CATEGORIES),
     scope.hideFinancials ? hiddenFinancialsScope() : undefined
   );
-  const row = jsonTuple([
-    expenses.category,
-    expenses.expenseAmount,
-    expenses.paidByDriverId,
-    expenses.date,
-    expenses.createdAt,
-    expenses.id,
-  ]);
-  return sql`(select ${jsonAggregate(row)} from ${expenses} where ${where})`;
+
+const SPLIT_COST_FIELDS = {
+  category: expenses.category,
+  cents: expenses.expenseAmount,
+  payer: expenses.paidByDriverId,
+} satisfies Record<string, Column>;
+
+function splitCosts(vehicleId: string, period: Period, scope: SplitScope): SQL {
+  const columns = Object.entries(SPLIT_COST_FIELDS).map(
+    ([key, column]) => sql`${column} as ${sql.identifier(key)}`
+  );
+  const ordered = sql`select ${sql.join(columns, sql`, `)},
+    row_number() over (order by ${sql.join([...SPLIT_COST_ORDER], sql`, `)}) as ord
+    from ${expenses} where ${splitCostsIn(vehicleId, period, scope)}`;
+  const row = jsonTuple(Object.values(fieldsOf('c', [...Object.keys(SPLIT_COST_FIELDS), 'ord'])));
+  return sql`(select ${jsonAggregate(row)} from (${ordered}) c)`;
 }
 
 const DRIVER_FIELDS = {
@@ -206,32 +216,14 @@ function spendingOf(rows: Tuple[]): Spending[] {
     .filter((e) => RUNNING_CATEGORIES.has(e.category));
 }
 
-const byCreatedThenId = (a: SplitCost, b: SplitCost) =>
-  (a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? -1 : 1) ||
-  (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-
-export function sameDateRunsInCreatedIdOrder(rows: readonly SplitCost[]): SplitCost[] {
-  const runs: SplitCost[][] = [];
-  for (const row of rows) {
-    const run = runs.at(-1);
-    if (run?.[0]?.date === row.date) run.push(row);
-    else runs.push([row]);
-  }
-  return runs.flatMap((run) => run.sort(byCreatedThenId));
-}
-
-const createdMs = (raw: unknown) =>
-  raw === null || raw === undefined ? Number.NEGATIVE_INFINITY : msOf(expenses.createdAt, raw);
-
 function costsOf(rows: Tuple[]): SplitCost[] {
-  return rows.map(([category, cents, payer, date, createdAt, id]) => ({
-    category: String(category),
-    cents: num(cents),
-    payer: idOf(payer),
-    date: msOf(expenses.date, date),
-    createdAt: createdMs(createdAt),
-    id: String(id),
-  }));
+  return [...rows]
+    .sort((a, b) => num(a[3]) - num(b[3]))
+    .map(([category, cents, payer]) => ({
+      category: String(category),
+      cents: num(cents),
+      payer: idOf(payer),
+    }));
 }
 
 function driversOf(vehicleId: string, records: DriverRecord[]): DriverView[] {
@@ -289,23 +281,10 @@ export async function loadCarShareData(
 
 function splitCostsReadAlone(db: AppDb, vehicleId: string, period: Period, scope: SplitScope) {
   return db
-    .select({
-      category: expenses.category,
-      cents: expenses.expenseAmount,
-      payer: expenses.paidByDriverId,
-      date: expenses.date,
-      createdAt: expenses.createdAt,
-      id: expenses.id,
-    })
+    .select(SPLIT_COST_FIELDS)
     .from(expenses)
-    .where(
-      and(
-        eq(expenses.vehicleId, vehicleId),
-        ...inPeriod(period),
-        inArray(expenses.category, SPLIT_CATEGORIES),
-        scope.hideFinancials ? hiddenFinancialsScope() : undefined
-      )
-    );
+    .where(splitCostsIn(vehicleId, period, scope))
+    .orderBy(...SPLIT_COST_ORDER);
 }
 
 async function entriesReadAlone(db: AppDb, vehicleId: string, period: Period) {
@@ -389,7 +368,7 @@ export interface BalanceReadsAsDev {
 export async function loadBalancesInSeparateReads(
   db: AppDb,
   vehicleId: string,
-  read: { period: Period; split: SplitScope; viewerUserId: string },
+  read: { period: Period; split: SplitScope; viewerUserId: string; ownerId: string },
   steps: DevReadSteps
 ): Promise<BalanceReadsAsDev> {
   const car = await steps.car();
@@ -399,18 +378,14 @@ export async function loadBalancesInSeparateReads(
   const statsDrivers = await listDrivers(db, vehicleId);
   const costs = await splitCostsReadAlone(db, vehicleId, read.period, read.split);
   const ownDriver = await ownDriverId(db, vehicleId, read.viewerUserId);
-  const scale = await steps.scale(car.userId);
+  const scale = await steps.scale(read.ownerId);
   return {
     data: {
       car: { ...car, carShareRules },
       period: read.period,
       ...entries,
       drivers,
-      costs: costs.map((cost) => ({
-        ...cost,
-        date: cost.date.getTime(),
-        createdAt: cost.createdAt === null ? Number.NEGATIVE_INFINITY : cost.createdAt.getTime(),
-      })),
+      costs,
       scale,
     },
     statsDrivers,
