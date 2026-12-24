@@ -186,9 +186,21 @@ deleted, as in dev. With the prefetched lookup (no awaited query), r0 still come
    createdAt, updatedAt, disabled: disabledAt != null, demo }`, the fields `getUserAttributes` maps
    today (`lucia.ts:266-277`).
 
-`validateAndRefreshSession` in `utils.ts` keeps its body, with `store.validate` and
-`store.invalidate` in place of the Lucia methods and `SESSION_COOKIE_NAME` in place of
-`lucia.sessionCookieName`:
+`validateAndRefreshSession` in `utils.ts` keeps its body. Its second parameter becomes a
+`SessionValidator` (in `session-types.ts`):
+
+```ts
+interface SessionValidator {
+  validate(token: string): Promise<SessionValidationResult>;
+  invalidate(token: string): Promise<void>;
+}
+```
+
+It calls `validate` and `invalidate` in place of the Lucia methods, and reads
+`SESSION_COOKIE_NAME` in place of `lucia.sessionCookieName`. `SessionStore` implements
+`SessionValidator`. S1 makes this change while Lucia is still live (section 9.1, "S1 seam"), so the
+same helper runs over Lucia in S1 and over the store in S2. It still returns bare `null` on every
+reject, as today (`utils.ts:94-96`), while `validate` returns the null envelope. The helper:
 
 - invalidate disabled users;
 - the `markSessionSeen` step rule;
@@ -265,6 +277,7 @@ Call sites change by name only, because the store keeps Lucia's signatures and r
 | `lucia.invalidateSession(id)` | `sessions.invalidate(id)` |
 | `lucia.deleteExpiredSessions()` | `sessions.deleteExpired()` |
 | `lucia.sessionCookieName` | `SESSION_COOKIE_NAME` |
+| `validateAndRefreshSession(id, appContext().lucia, c)` (`middleware/auth.ts:146, 172`, `routes.ts:860`) | S1: `validateAndRefreshSession(id, luciaValidator(appContext().lucia), c)`; S2: `validateAndRefreshSession(id, appContext().sessions, c)` |
 | `lucia.createSessionCookie(id)` (test helpers only) | `` `${SESSION_COOKIE_NAME}=${id}` `` |
 | `generateIdFromEntropySize(25)` (`demo.ts:52`) | `generateSessionToken()` |
 | `import type { Session, User } from 'lucia'` | `import type { AuthSession, SessionUser } from './session-types'` |
@@ -289,14 +302,31 @@ does two things:
 
 1. It updates the scan to the names that would now break the invariant: `sessions.create`,
    `setSessionCookie(` and `setCookie(`.
-2. It adds a behaviour assertion to `google-photos-connect.test.ts`, which is in the Postgres lane.
-   For the callback's success branch (`provider_connected=true`) and its two session-check branches
-   (`session_mismatch`, and `auth_error=invalid_state` with an expired cookie), it asserts:
-   - the set of `sessions` row ids is the same before and after;
-   - no `Set-Cookie` on the response names `SESSION_COOKIE_NAME`.
+2. It runs the behaviour test that S1 adds to `google-photos-connect.test.ts` (Postgres lane),
+   with only call-site names changed. S1 adds it while Lucia is live, so every expectation below is
+   shown to hold on dev's code before the switch.
 
-   It runs once with the caller's session inside the refresh window. There dev's
-   `validateSession` renews the row but still sets no cookie, and the store must do the same.
+The callback is not a deferred-session route, so over HTTP `optionalAuth` (`app.ts:123`) runs
+first and calls `validateAndRefreshSession` with the response context (`middleware/auth.ts:166-172`).
+That is where dev deletes an expired row (`core.js:69-71`) or renews a row in the refresh window
+and re-issues the cookie (`utils.ts:123`). Then the handler validates again
+(`routes.ts:1141`, `:1163-1167`). The test seeds the callback's state for user U and runs four
+cases over HTTP:
+
+| Case | Caller's cookie | Response | `sessions` rows after | `auth_session` `Set-Cookie` headers |
+|---|---|---|---|---|
+| C1 | U's session, outside the refresh window | 302 to `<returnTo>?provider_connected=true&nonce=<nonce>` (`routes.ts:1219`) | identical to before, every column | none |
+| C2 | another user's session, outside the window | 302 to `<returnTo>?provider_error=session_mismatch` | identical to before | none |
+| C3 | U's session, expired | 302 to `/auth?auth_error=invalid_state` | before minus exactly the caller's row; every other row identical | none |
+| C4 | U's session, inside the refresh window | as C1 | the caller's row renewed (`expires_at = floor((now + 30d) / 1000)`, `last_seen_at = floor(now / 1000)`); every other row identical | exactly one: value = the caller's token, `Expires` = the renewed expiry, the attributes of section 4.2 |
+
+The clock is frozen, and every seeded session has `last_seen_at = floor(now / 1000)` so the
+`markSessionSeen` step doesn't fire; the expected rows and headers are then exact. C1 and C4 reuse
+the file's existing token-exchange stub. No case adds a row id. Hono's
+`setCookie` appends a header, so in C4 "exactly one" also shows the handler issued no cookie of its
+own: the one header is `optionalAuth`'s re-issue, the same as dev. The test compares the full
+response status and `Location`, the full `sessions` rows and every `Set-Cookie` header naming
+`SESSION_COOKIE_NAME`.
 
 ## 7. How it unblocks drizzle-orm 1.x (AC5)
 
@@ -322,13 +352,19 @@ in a separate module that only the middleware imports.
 | Module | Holds | Imports (non-type) | Imported by |
 |---|---|---|---|
 | `auth/demo-session-id.ts` (new leaf) | `DEMO_SESSION_PREFIX`, `demoSessionExpiresAt`, moved verbatim from `utils.ts` | `config` | store, `utils.ts`, `demo.ts` |
-| `auth/session-types.ts` (new) | `AuthSession`, `SessionUser`, `AuthUser`, `SessionValidationResult` | none (types only) | everyone, type-only |
+| `auth/session-types.ts` (new) | `AuthSession`, `SessionUser`, `AuthUser`, `SessionValidationResult`, `SessionValidator` | none (types only) | everyone, type-only |
 | `auth/session-store.ts` (new) | `SESSION_COOKIE_NAME`, `generateSessionToken`, `class SessionStore` (`create`, `validate`, `invalidate`, `deleteExpired`), the prefetch `AsyncLocalStorage` with `withPrefetchedSession`, `lookupFromRow`, `demoRoleExists` | `drizzle-orm`, `@oslojs/encoding`, `config`, `db/schema`, `permissions/roles`, `./demo-session-id`, `./session-id` | `app-context.ts`, `session-prefetch.ts`, `demo.ts`, `middleware/auth.ts`, routes |
 | `auth/session-prefetch.ts` (new) | `sessionWithGrants`, moved from `lucia.ts` with the same signature; it decodes the session half with `lookupFromRow` | `drizzle-orm`, `db/dialect`, `db/schema`, `permissions/grants`, `./session-id`, `./session-store` | `middleware/auth.ts` only |
 | `permissions/roles.ts` | gains `builtInRoleId`, moved from `grants.ts`; `grants.ts` imports it and re-exports it, so its other importers don't change | unchanged (`build-registry`, `registry`, `vocabulary`) | store, `grants.ts` |
 
-`utils.ts` imports `demo-session-id.ts` for the demo helpers, and the store only as a type, which the
-cycle test ignores. `app-context.ts`'s `contextOn` builds `sessions: new SessionStore(asyncDb)` in
+`utils.ts` imports `demo-session-id.ts` for the demo helpers and `session-store.ts` for
+`SESSION_COOKIE_NAME`. That edge can't close a cycle: nothing the store imports reaches `utils.ts`
+or `app-context.ts`. Checked with the cycle test's `Bun.Transpiler` import scan over the live
+tree: the transitive imports of `config.ts`, `db/schema.ts`, `permissions/roles.ts` and
+`api/auth/session-id.ts` contain neither file, and `demo-session-id.ts` imports only `config`.
+In S1, `utils.ts` also holds `luciaValidator(lucia: Lucia): SessionValidator`, which delegates
+`validate` to `lucia.validateSession` and `invalidate` to `lucia.invalidateSession`. It needs only a
+type import of `Lucia`, so it adds no runtime edge, and S2 deletes it. `app-context.ts`'s `contextOn` builds `sessions: new SessionStore(asyncDb)` in
 place of `lucia`. That keeps the `contextOn` and no-module-instance rules from `db-access-ratchet`.
 `createPostgresAppContext` no longer needs the raw `AsyncPgDatabase` for auth.
 
@@ -357,22 +393,43 @@ The route budgets in `query-budgets.json` must not move. The existing budget tes
 
 | Slice | Size | Change |
 |---|---|---|
-| **S1** Store, boundary and pinned dev reference | M | Add the four modules in section 8, plus `@oslojs/encoding` `1.1.0` as an exact direct dep. Move `builtInRoleId` and the demo helpers, and update their importers. Add the dev reference (9.2), its fidelity test and the parity suite (9.4). Lucia stays the live path, and nothing in production calls the store yet. |
-| **S2** Switch call sites, remove Lucia | M | Apply the section 6 map at every production and test call site (9.3). Delete `lucia.ts`, remove `lucia` and `@lucia-auth/adapter-drizzle`, and delete the S1 fidelity test (its subject is gone). Retire the three `db-handle-imports` entries and the two remaining cycle entries. Add the provider-isolation behaviour test (section 6). |
+| **S1** Store, boundary and pinned dev reference | M | Add the four modules in section 8, plus `@oslojs/encoding` `1.1.0` as an exact direct dep. Move `builtInRoleId` and the demo helpers, and update their importers. Apply the S1 seam below. Add the dev reference (9.2), its fidelity test, the parity suite (9.4) and the provider-callback behaviour test (section 6). Lucia stays the live path, and nothing in production calls the store yet. |
+| **S2** Switch call sites, remove Lucia | M | Apply the section 6 map at every production and test call site (9.3). Delete `lucia.ts`, remove `lucia` and `@lucia-auth/adapter-drizzle`, and delete the S1 fidelity test (its subject is gone). Retire the three `db-handle-imports` entries and the two remaining cycle entries. Update the provider-callback source scan (section 6) and add the no-Lucia import guard (9.5). |
 | **S3** Docs | S | Replace "Lucia" with the session store in `CLAUDE.md:7`, `docs/architecture.md:58,98`, `docs/conventions/Overview.md:11`, `Testing.md:32` ("a real Lucia session") and `AddingADatabase.md:7,29`. `CLAUDE.md` needs a lease grant for S3. |
 | Follow-up | — | Bump drizzle-orm to 1.x (section 7), as its own ticket. |
 
 S2 depends on S1 and S3 depends on S2. The smoke script lives at
 `backend/src/scripts/postgres-move-smoke.ts`, not `src/db/`.
 
+New test files are named by their stem below; each lives at
+`backend/src/api/auth/__tests__/<stem>.test.ts`. The two new suites are `session-store-parity` and
+`session-reference-fidelity`.
+
+**S1 seam.** S1 switches `validateAndRefreshSession` to take a `SessionValidator` (section 4.3) and
+adds `luciaValidator` to `utils.ts` (section 8). Its three production callers
+(`middleware/auth.ts:146, 172`, `routes.ts:860`) pass `luciaValidator(appContext().lucia)`, so
+production still runs on Lucia with the same calls in the same order. The helper is then final in
+S1, and the tests run it over both backends before the cutover:
+
+- `session-reference-fidelity` runs it over `luciaValidator(createLucia(...))`, the installed path;
+- `session-store-parity` runs it over `new SessionStore(...)`;
+- both compare it against the reference's own copy of dev's helper (9.2).
+
+The `validate-and-refresh-session` unit test moves with the seam in S1: its mock becomes a
+`SessionValidator` with `validate` and `invalidate`, and its assertions don't change. S2 deletes
+`luciaValidator` and passes `appContext().sessions` at the same three call sites.
+
 **S1 lease:**
 
 - `backend/package.json`, `backend/bun.lock`;
 - `backend/src/api/auth/{session-store,session-prefetch,session-types,demo-session-id}.ts` (new);
-- `backend/src/api/auth/{utils,demo,lucia}.ts`, for the demo-helper imports;
+- `backend/src/api/auth/{utils,demo,lucia}.ts`, for the demo-helper imports and the seam;
+- `backend/src/api/auth/routes.ts` and `backend/src/middleware/auth.ts`, the seam's callers;
 - `backend/src/permissions/{roles,grants}.ts`, for the `builtInRoleId` move;
 - `backend/src/api/auth/__tests__/reference/session-dev.ts` (new);
-- `backend/src/api/auth/__tests__/session-store-parity.test.ts` and `session-reference-fidelity.test.ts` (new);
+- the new `session-store-parity` and `session-reference-fidelity` suites;
+- `backend/src/api/auth/__tests__/validate-and-refresh-session.test.ts`, for the seam;
+- `backend/src/api/auth/__tests__/google-photos-connect.test.ts`, for the provider-callback test;
 - `backend/src/api/auth/__tests__/session-ids-at-rest.test.ts` and
   `backend/src/db/__tests__/async-postgres.test.ts`, which import `DEMO_SESSION_PREFIX` from `utils`;
 - `backend/src/test-helpers/postgres-suites.txt`;
@@ -384,10 +441,11 @@ S2 depends on S1 and S3 depends on S2. The smoke script lives at
 - `backend/src/api/auth/{lucia,utils,demo,routes,session-routes,session-purge,session-store}.ts`;
 - `backend/src/middleware/auth.ts`, `backend/src/app-context.ts`;
 - `backend/src/scripts/postgres-move-smoke.ts`, `backend/src/test-helpers/http-client.ts`;
-- `backend/src/__tests__/db-handle-imports.test.ts`;
+- `backend/src/__tests__/db-handle-imports.test.ts`, which also gets the no-Lucia import guard;
 - `backend/src/__tests__/{import-cycles,no-code-comments,file-size}.allowlist.json`;
+- `backend/src/test-helpers/postgres-suites.txt`, to remove the fidelity suite's entry;
 - every test file in 9.3;
-- `backend/src/api/auth/__tests__/session-reference-fidelity.test.ts`, which S2 deletes.
+- the `session-reference-fidelity` suite, which S2 deletes.
 
 ### 9.2 The pinned dev reference (oracle after uninstall)
 
@@ -425,8 +483,9 @@ It imports nothing that S1 or S2 rewrites: `drizzle-orm`, `@oslojs/encoding`, `h
 `session-store.ts` or `session-prefetch.ts`. So in S2 it keeps compiling and running after both
 packages are uninstalled, and stays the oracle for both parity and cross-reads.
 
-**Fidelity test (S1 only).** `session-reference-fidelity.test.ts` runs P2 to P8 of 9.4 through the
-installed `createLucia` + `lucia.ts` + `utils.validateAndRefreshSession` and through the reference,
+**Fidelity test (S1 only).** The `session-reference-fidelity` suite runs P2 to P9 of 9.4 through
+the installed `createLucia` + `lucia.ts` + `utils.validateAndRefreshSession` (over
+`luciaValidator`, the S1 seam) and through the reference,
 on twin seeds. It asserts identical results, `Set-Cookie` headers and `sessions` rows. That shows
 the copy is faithful while the original still exists. S2 deletes it with the packages; the
 reference's code is then frozen at the S1 commit.
@@ -440,19 +499,19 @@ sorted, that each entry exists, and that a listed suite has no raw-SQLite access
 
 | Test file | Lane today | What uses the removed API | S1/S2 change |
 |---|---|---|---|
-| `api/auth/__tests__/session-store-parity.test.ts` | new | — | S1 adds it to the Postgres lane |
-| `api/auth/__tests__/session-reference-fidelity.test.ts` | new | `createLucia` | S1 adds it to the Postgres lane; S2 deletes it and its list entry |
+| `api/auth/__tests__/session-store-parity` | new | — | S1 adds it to the Postgres lane |
+| `api/auth/__tests__/session-reference-fidelity` | new | `createLucia` | S1 adds it to the Postgres lane; S2 deletes it and its `postgres-suites.txt` entry in the same commit, so `postgres-suites-guard` (:17-20) never sees a missing path |
 | `api/auth/__tests__/account-events`, `demo-garage-http`, `disabled-accounts`, `me-http`, `session-actor`, `session-api`, `session-details`, `session-ids-at-rest`, `sign-in-method-changes` | Postgres lane | `appContext().lucia.*`, spies on `createSession`/`validateSession`, `import type { Session } from 'lucia'` (`demo-garage-http:4`) | S2 renames per section 6 |
 | `api/auth/__tests__/provider-oauth-session.property` | Postgres lane | source scan for `lucia.createSession` | S2 updates the scan (section 6) |
-| `api/auth/__tests__/google-photos-connect` | Postgres lane | — | S2 adds the isolation behaviour test (section 6) |
+| `api/auth/__tests__/google-photos-connect` | Postgres lane | — | S1 adds the provider-callback behaviour test (section 6, C1 to C4) on Lucia; S2 changes only call-site names in it |
 | `api/auth/__tests__/session-cookie-reissue` | Postgres lane | the comment "Lucia's sqlite adapter stores expiry in seconds." (allowlisted) | S2 rewords it, with its allowlist entry |
 | `middleware/__tests__/auth-session-reuse`, `deferred-session` | Postgres lane | `AuthUser` from `lucia.ts`, `lucia.sessionCookieName` | S2 renames |
 | `db/__tests__/database-startup` | Postgres lane | `lucia.validateSession` (:199) | S2 renames |
 | `permissions/__tests__/snapshot-parity` | Postgres lane | `sessionWithGrants` from `lucia.ts` (:5), `lucia.createSession`/`validateSession` (:200-301) | S2 renames; it keeps checking `sessionWithGrants` against the snapshot |
-| `api/auth/__tests__/validate-and-refresh-session` | not listed: a pure unit test with a mocked object, no database | `import type { Lucia }`, mocks `validateSession`/`invalidateSession`/`sessionCookieName` (:3, :10-30) | S2 types the mock as `SessionStore`, renames its methods, and reads the cookie name from `SESSION_COOKIE_NAME`. Its assertions don't change. It needs no engine. |
+| `api/auth/__tests__/validate-and-refresh-session` | not listed: a pure unit test with a mocked object, no database | `import type { Lucia }`, mocks `validateSession`/`invalidateSession`/`sessionCookieName` (:3, :10-30) | S1 (the seam) types the mock as `SessionValidator`, renames its methods to `validate`/`invalidate`, and reads the cookie name from `SESSION_COOKIE_NAME`. Its assertions don't change. It needs no engine. |
 | `middleware/__tests__/idempotency` | not listed | `import type { AuthUser }` from `lucia.ts` (:3) | S2 changes the type import |
 | `db/__tests__/migration-startup` | not listed: SQLite boot only | `lucia.sessionCookieName` (:159) | S2 renames |
-| `db/__tests__/async-postgres` | not listed: it opens its own PGlite under `bun run test` | `createLucia(db, 'pg')` (:5, :569-597); `DEMO_SESSION_PREFIX` from `utils` (:7) | S1 changes the import path. S2 rewrites the block over `new SessionStore(portableDatabase(db))`, keeping its assertions: create, validate, invalidate, purge, the demo cap, and expired-demo rejection |
+| `db/__tests__/async-postgres` | not listed: it opens its own PGlite under `bun run test` | `createLucia(db, 'pg')` (:5, :569-597); `DEMO_SESSION_PREFIX` from `utils` (:7) | S1 changes the import path. S2 deletes the `Lucia sessions on Postgres` block (:569-597) and its imports. Under `bun run test` the preload sets `DATABASE_URL=:memory:` (`preload.ts:3-4`), so `db/schema.ts` exports the SQLite `sessions` table (`schema.ts:6, 88`) even over this file's own PGlite: a store there would not run the Postgres schema. Its assertions move to the parity suite instead, which `bun run test:postgres-suites` runs with `TEST_DB=postgres` and so the Postgres schema: create (P2), validate (P3), invalidate (P9), purge (P7), the demo cap and expired-demo rejection (P4) |
 | `api/insurance/__tests__/insurance-two-connections` | separate: `bun run test:postgres-locks` against a real Postgres in CI | `lucia.createSession` + `createSessionCookie` (:186-187, :828-829) | S2 renames. It runs only in CI's locks job, not in the sandbox |
 | `__tests__/db-handle-imports` | not listed: source scan | `lucia.ts` tolerated entries | S2 empties them |
 | `__tests__/import-cycles` | not listed: source scan | allowlist entries for `lucia.ts` | S1 and S2 delete stale entries (section 8) |
@@ -462,14 +521,23 @@ count ratchet requires.
 
 ### 9.4 Parity suite (both engines)
 
-`session-store-parity.test.ts` is in the Postgres lane, so every scenario runs on SQLite and on
-PGlite. Each scenario uses fixed user ids, fixed explicit session ids (random tokens are checked
-only for format), a frozen clock (`setSystemTime`) and a pinned TZ. It runs twice, on twin seeds:
-once through the pinned dev reference (9.2) and once through `SessionStore` plus the new
-`validateAndRefreshSession`. It asserts the results, the `Set-Cookie` headers (from a Hono context)
-and the full `sessions` rows are identical. The validate scenarios go through
-`validateAndRefreshSession`, not just `validate`, so they cover disabled-user invalidation, the
-`markSessionSeen` step, the demo override and the cookie re-issue.
+The `session-store-parity` suite is in the Postgres lane, so every scenario runs on SQLite under
+`bun run test` and on PGlite with the Postgres schema under `bun run test:postgres-suites`. Each
+scenario uses fixed user ids, fixed explicit session ids (random tokens are checked only for
+format), a frozen clock (`setSystemTime`) and a pinned TZ. It runs twice, on twin seeds: once
+through the pinned dev reference (9.2) and once through `SessionStore`. It asserts the results,
+the `Set-Cookie` headers (from a Hono context) and the full `sessions` rows are identical.
+
+Every validate scenario has two stages, asserted separately:
+
+- **Raw:** `store.validate(token)` against the reference's `validateSession` (Lucia core over dev's
+  adapter). A reject is the envelope `{ session: null, user: null }`.
+- **Helper:** `validateAndRefreshSession(token, store, c)` (the S1 seam) against the reference's
+  copy of dev's helper. A reject is bare `null`. This stage covers disabled-user invalidation, the
+  `markSessionSeen` step, the demo override and the cookie re-issue.
+
+The fidelity suite runs the same two stages over the installed Lucia: raw `lucia.validateSession`,
+and the helper over `luciaValidator(lucia)`.
 
 - **P1 Token.** A generated token is 40 characters matching `^[a-z2-7]{40}$`, and its stored id is
   `h1:` + sha256 hex.
@@ -478,8 +546,8 @@ and the full `sessions` rows are identical. The validate scenarios go through
   same message.
 - **P3 Expiry and refresh boundaries.** At `expiresAt - 15d - 1ms` the session is not renewed. At
   `expiresAt - 15d` it is renewed (`fresh`, row updated, `last_seen_at` set, cookie re-issued). At
-  `expiresAt - 1ms` it is valid. At `expiresAt` the row is deleted and the result is
-  `{ session: null, user: null }`.
+  `expiresAt - 1ms` it is valid. At `expiresAt` the row is deleted; the raw result is
+  `{ session: null, user: null }` and the helper returns `null` with no `Set-Cookie`.
 - **P3b Clock across the await.** Both implementations get the same test-only wrapper around the
   handle. It moves the frozen clock forward when the lookup's `select` resolves. Three cases:
   - the lookup starts at `expiresAt - 1ms` and resolves at `expiresAt + 1ms`: both reject and
@@ -499,8 +567,10 @@ and the full `sessions` rows are identical. The validate scenarios go through
   - Round trip, on the live path (S2: the store): `POST /api/v1/auth/demo` sets a cookie whose
     value matches `^demo_\d+_[a-z2-7]{40}$`. A row exists under `storedSessionId(cookieValue)`,
     and the next request with that cookie is the demo user.
-- **P5 Users.** Disabled users are invalidated and get the same result. Pending users get the same
-  user shape. A token with no row returns the null envelope, as does a deleted user's token.
+- **P5 Users.** Pending users get the same user shape in both stages. A token with no row, and a
+  deleted user's token, give the raw null envelope and a helper `null`. A disabled user's token
+  passes the raw stage with `user.disabled: true` and the row kept; the helper deletes the row and
+  returns `null`.
 - **P6 Prefetch.** The prefetched path (`sessionWithGrants` + `withPrefetchedSession`) and the direct
   lookup return identical results, also against the reference's own `sessionWithGrants`.
 - **P7 Purge.** Rows with `expires_at <= now` are deleted, including the boundary row.
@@ -508,13 +578,17 @@ and the full `sessions` rows are identical. The validate scenarios go through
   - a session created by the store validates under the reference, and the other way round;
   - a row the store renewed validates under the reference with the same expiry;
   - a demo session the store created validates under the reference.
+- **P9 Invalidate.** `invalidate(token)` deletes exactly that token's row; the next raw validate is
+  the null envelope, and other rows are untouched.
 
 ### 9.5 Per-slice gate
 
 S1:
 
 - the parity and fidelity suites, on both engines (in `bun run test` and
-  `bun run test:postgres-suites`);
+  `bun run test:postgres-suites`), each with its raw and helper stages;
+- `google-photos-connect`, with C1 to C4 passing on Lucia;
+- `validate-and-refresh-session`, with its assertions unchanged;
 - `import-cycles` and `no-code-comments`, with the shrunk and extended allowlists;
 - type-check and lint.
 
@@ -523,7 +597,10 @@ S2:
 - the parity suite against the reference, with Lucia uninstalled, on both engines;
 - every suite in 9.3 on its lane, with its assertions unchanged except where 9.3 says otherwise;
 - `query-budgets.test.ts` and `query-budget-debt.test.ts`;
-- a guard test that no `src/**` file imports `lucia` or `@lucia-auth/*`;
+- the no-Lucia import guard: a new test in `src/__tests__/db-handle-imports.test.ts` that scans
+  every `.ts` file under `src/`, tests and `__tests__/reference/` included, and fails on an import
+  of `lucia` or `@lucia-auth/*`. Type-check also fails on such an import once the packages are
+  gone, but the guard names the file;
 - `db-handle-imports.test.ts`, with no auth entries left;
 - `import-cycles.test.ts`, with the two remaining Lucia entries removed and none added;
 - the CI migration guard, plus the reviewer, confirms the diff has no production file under
@@ -558,6 +635,9 @@ S3 is docs only, so it is checked by review.
 | D9 | Three slices (S1 boundary + reference + parity with Lucia still installed, S2 switch, S3 docs) | Two-way | Low | Nothing |
 | D10 | Drop the unused Lucia surface (`readBearerToken`, `getUserSessions`, `deleteUserSessions`, `invalidateUserSessions`) | Two-way | Low: re-add if needed | Nothing |
 | D11 | Defer the drizzle-orm 1.x bump to a follow-up gated on S2 | Two-way | Low | Nothing |
+| D12 | S1 seam: `validateAndRefreshSession` takes a `SessionValidator`, with `luciaValidator` over the live Lucia until S2 | Two-way: internal signature, same calls in the same order | Low: one helper, three callers and one unit test | Nothing |
+| D13 | Move the standalone PGlite Lucia block of `async-postgres` into the two-engine parity suite instead of rewriting it in place | Two-way: test-only | Low: re-add a block that runs under `TEST_DB=postgres` | Nothing |
+| D14 | The provider-callback behaviour test (C1 to C4) lands in S1 on Lucia, and S2 runs it unchanged apart from names | Two-way: test-only | Low | Nothing |
 
 ### Where a one-way door would be
 
