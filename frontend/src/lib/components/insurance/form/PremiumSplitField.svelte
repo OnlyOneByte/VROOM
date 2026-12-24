@@ -12,6 +12,8 @@
 		fromMonthlyCost: boolean;
 		splitMethod: SplitMethod;
 		allocations: SplitAllocationDraft[];
+		savedPremium?: boolean;
+		savedShares?: Array<{ vehicleId: string; amount: number }>;
 		error?: string;
 		replacesExisting?: boolean;
 		onMethodChange: (_method: SplitMethod) => void;
@@ -24,6 +26,8 @@
 		fromMonthlyCost,
 		splitMethod,
 		allocations,
+		savedPremium = false,
+		savedShares,
 		error,
 		replacesExisting = false,
 		onMethodChange,
@@ -43,6 +47,8 @@
 		totalAmount={premiumTotal}
 		{splitMethod}
 		{allocations}
+		shares={savedShares}
+		totalLabel={savedPremium ? 'Premium (saved)' : undefined}
 		{onMethodChange}
 		{onAllocationsChange}
 	/>

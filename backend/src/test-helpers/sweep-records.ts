@@ -8,13 +8,14 @@ const PHOTO_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 
 const photoStoreOf = (id: string) => `${id}-photos`;
 const sweepPhotoIds = (id: string) => [id, `${id}-2`];
+const sweepOrphanOf = (id: string) => `${id}-orphan`;
 export const sweepSessionOf = (id: string) => `${id}-session`;
 export const sweepTripCarOf = (id: string) => `${id}-trip`;
 
 export async function storeSweepPhotos(ctx: TestApp, id: string): Promise<void> {
   const { getStorageProviderRegistry } = await import('../api/providers/domains/storage/registry');
   const store = await getStorageProviderRegistry().getProvider(photoStoreOf(id), ctx.user.id);
-  for (const photoId of sweepPhotoIds(id)) {
+  for (const photoId of [...sweepPhotoIds(id), sweepOrphanOf(id)]) {
     await store.upload({
       fileName: `${photoId}.jpg`,
       buffer: PHOTO_BYTES,
@@ -64,6 +65,14 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
       [photoId, photoId, photoStoreOf(id), `sweep/${photoId}.jpg`]
     );
   }
+  await run(
+    "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES (?, ?, 'odometer_entry', ?, 'gone.jpg', 'image/jpeg', ?)",
+    [sweepOrphanOf(id), owner, `${id}-gone`, PHOTO_BYTES.length]
+  );
+  await run(
+    "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES (?, ?, ?, ?, 'active')",
+    [sweepOrphanOf(id), sweepOrphanOf(id), photoStoreOf(id), `sweep/${sweepOrphanOf(id)}.jpg`]
+  );
   await run(
     "INSERT INTO vehicle_drivers (id, vehicle_id, name, created_by) VALUES (?, ?, 'Sweep', ?)",
     [id, id, owner]

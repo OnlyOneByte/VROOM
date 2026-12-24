@@ -12,7 +12,6 @@ import {
   MIN_VALID_MPG,
   maxOf,
   minOf,
-  termBillingMonths,
 } from './calculations';
 import { calendarDayIn, zonedMidnight } from './time-zone';
 import { NATIVE_SCALE, type UnitScale } from './unit-conversions';
@@ -231,19 +230,6 @@ export function toMonthKey(d: Date, calendar: Calendar = UTC_CALENDAR): string {
 export function shiftedMonthKey(d: Date, months: number, calendar: Calendar): string {
   const { year, month } = calendarParts(d, calendar);
   return toMonthKey(new Date(Date.UTC(year, month + months, 1)));
-}
-
-export function effectiveMonthlyPremium(term: {
-  startDate: Date | null;
-  endDate: Date | null;
-  monthlyCost: number | null;
-  totalCost: number | null;
-}): number {
-  if (term.totalCost != null && term.totalCost > 0 && term.startDate && term.endDate) {
-    return term.totalCost / termBillingMonths(term.startDate, term.endDate);
-  }
-  if (term.monthlyCost != null && term.monthlyCost > 0) return term.monthlyCost;
-  return 0;
 }
 
 interface AmortizationLoan {

@@ -31,6 +31,10 @@ export const SWEPT_KEYS = Object.entries(ROUTE_PERMISSIONS)
     return ra[0] - rb[0] || ra[1] - rb[1] || ra[2] - rb[2];
   });
 
+export const TRACED_PUBLIC_KEYS = ['GET /api/v1/calendar/feed/:file'] as const;
+
+export const BUDGETED_KEYS: readonly string[] = [...SWEPT_KEYS, ...TRACED_PUBLIC_KEYS];
+
 const isWrite = (method: string) => method !== 'GET' && method !== 'DELETE';
 
 export const quietPush = { send: async () => ({ kind: 'ok' as const }) };

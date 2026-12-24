@@ -12,6 +12,9 @@ updates:
         update-types:
           - "minor"
           - "patch"
+        exclude-patterns:
+          - "bits-ui"
+          - "prettier"
     labels:
       - "dependencies"
       - "frontend"
@@ -32,8 +35,8 @@ updates:
       - "dependencies"
       - "backend"
 
-  # The base images (oven/bun, node). node floats within a major, so every build pulls the latest
-  # patch and this opens a PR for a new major. oven/bun is pinned to the CI version.
+  # The base images (oven/bun, node). node floats within the .nvmrc major, so every build pulls the
+  # latest patch. oven/bun is pinned to the CI version.
   - package-ecosystem: "docker"
     directories:
       - "/backend"
@@ -45,9 +48,12 @@ updates:
       # together.
       - dependency-name: "oven/bun"
         versions: [">= 1.4.6"]
-      # Odd Node majors never become LTS.
+      # The image stays on the Node major CI tests (.nvmrc, via node-version-file). Dependabot
+      # does not manage .nvmrc, so a new major moves .nvmrc and both FROM lines in
+      # frontend/Dockerfile together, by hand, in one PR. .nvmrc holds the bare major on purpose:
+      # node:<major>-alpine and setup-node both resolve the latest patch, so a pinned patch would lag.
       - dependency-name: "node"
-        versions: ["~> 23.0", "~> 25.0", "~> 27.0"]
+        update-types: ["version-update:semver-major"]
     schedule:
       interval: "weekly"
       day: "monday"

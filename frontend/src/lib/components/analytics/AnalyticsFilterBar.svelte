@@ -39,7 +39,10 @@
 	let group = $state<HTMLElement | null>(null);
 
 	const isMobile = new IsMobile();
-	const sheet = lazyChunk(() => import('./AnalyticsFilterSheet.svelte'), "Couldn't open the filters");
+	const sheet = lazyChunk(
+		() => import('./AnalyticsFilterSheet.svelte'),
+		"Couldn't open the filters"
+	);
 	let menu = $state<FilterMenu | null>(null);
 	let sheetRequested = $state(false);
 

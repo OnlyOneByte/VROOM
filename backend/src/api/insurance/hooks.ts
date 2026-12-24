@@ -25,6 +25,8 @@ interface TermExpenseParams {
   carrier?: string;
   userId: string;
   splitConfig?: TermSplit;
+  timeZone?: string;
+  premium?: number;
 }
 
 export function effectiveTermCost(params: {
@@ -32,12 +34,19 @@ export function effectiveTermCost(params: {
   monthlyCost?: number | null;
   startDate: Date;
   endDate?: Date | null;
+  timeZone?: string;
 }): number {
   if (params.totalCost > 0) return params.totalCost;
   if (params.monthlyCost != null && params.monthlyCost > 0 && params.endDate) {
-    return params.monthlyCost * termBillingMonths(params.startDate, params.endDate);
+    return (
+      params.monthlyCost * termBillingMonths(params.startDate, params.endDate, params.timeZone)
+    );
   }
   return 0;
+}
+
+function termPremium(params: TermExpenseParams): number {
+  return params.premium ?? effectiveTermCost(params);
 }
 
 const MAX_TERM_PREMIUM = CONFIG.validation.expense.maxAmount;
@@ -156,7 +165,7 @@ function termExpenseInputsChanged(previous: TermExpenseParams, next: TermExpense
 }
 
 async function termExpensesInSync(params: TermExpenseParams): Promise<boolean> {
-  const expectsExpenses = effectiveTermCost(params) > 0 && params.vehicleIds.length > 0;
+  const expectsExpenses = termPremium(params) > 0 && params.vehicleIds.length > 0;
   const linked = await repos().expenses.findBySource(
     'insurance_term',
     params.termId,
@@ -179,7 +188,7 @@ export async function updateTermExpenses(
   }
 
   const { termId, vehicleIds, userId } = params;
-  const totalCost = effectiveTermCost(params);
+  const totalCost = termPremium(params);
   await premiumStep(
     termId,
     'The premium expense for this insurance term could not be updated, so nothing was saved. ' +

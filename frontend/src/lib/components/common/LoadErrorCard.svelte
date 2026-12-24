@@ -3,6 +3,7 @@
 	import { CircleAlert, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { focusFirstButton, focusLeftOn, focusMainHeading } from '#lib/utils/focus.ts';
+	import { CHUNK_RELOAD_HINT, lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { loadErrorScope } from './load-error-scope.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
@@ -31,6 +32,24 @@
 	let card = $state<HTMLDivElement | null>(null);
 	let isRetrying = $state(false);
 	let failures = $state(0);
+	const messageId = $props.id();
+	const offersReload = $derived(message === CHUNK_RELOAD_HINT);
+	let confirmingReload = $state(false);
+	const reloadConfirm = lazyChunk(
+		() => import('./ConfirmDialog.svelte'),
+		m.common_reload_page_confirm_failed()
+	);
+	let ReloadConfirm = $state<typeof import('./ConfirmDialog.svelte').default | null>(null);
+	$effect(() => {
+		if (offersReload) void reloadConfirm.promise;
+	});
+
+	function askToReload() {
+		reloadConfirm.open(module => {
+			ReloadConfirm = module.default;
+			confirmingReload = true;
+		});
+	}
 
 	const scope = loadErrorScope();
 	$effect(() => {
@@ -94,15 +113,33 @@
 				<CircleAlert class="h-5 w-5" />
 				<p class="font-medium">{title}</p>
 			</div>
-			<p class="text-sm text-muted-foreground {compact ? 'mb-3' : 'mb-4'}">{message}</p>
+			<p id={messageId} class="text-sm text-muted-foreground {compact ? 'mb-3' : 'mb-4'}">
+				{message}
+			</p>
 		{/key}
 	</div>
-	<Button size="lg" onclick={retry} aria-disabled={isRetrying}>
-		{#if isRetrying}
-			<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-			{m.common_retrying()}
-		{:else}
-			{m.common_retry()}
+	<div class="flex flex-wrap gap-3">
+		<Button size="lg" onclick={retry} aria-disabled={isRetrying}>
+			{#if isRetrying}
+				<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
+				{m.common_retrying()}
+			{:else}
+				{m.common_retry()}
+			{/if}
+		</Button>
+		{#if offersReload}
+			<Button size="lg" variant="outline" onclick={askToReload} aria-describedby={messageId}>
+				{m.common_reload_page()}
+			</Button>
+			{#if ReloadConfirm}
+				<ReloadConfirm
+					bind:open={confirmingReload}
+					title={m.common_reload_page_confirm_title()}
+					description={m.common_reload_page_confirm_description()}
+					confirmLabel={m.common_reload_page()}
+					onConfirm={() => location.reload()}
+				/>
+			{/if}
 		{/if}
-	</Button>
+	</div>
 </div>

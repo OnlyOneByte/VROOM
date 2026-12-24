@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { appContext } from '../../../app-context';
 import {
   createTestApp,
   type DataEnvelope,
@@ -12,6 +13,9 @@ import {
   seedCar,
   seedMembers,
 } from '../../../test-helpers/members';
+import type { SettlementEntry } from '../ledger';
+import { computeBalances, parseRules } from '../split';
+import { loadCarShareData } from '../stats';
 
 let ctx: TestApp;
 let m: Members;
@@ -28,6 +32,14 @@ interface Balances {
   total: number | null;
   unassigned: number | null;
   unpaid: number | null;
+}
+
+async function balancesWith(period: { from: number; to: number }, settlements: SettlementEntry[]) {
+  const data = await loadCarShareData(appContext().asyncDb, CAR, period);
+  return computeBalances(data, parseRules(data.car?.carShareRules), {
+    hideFinancials: false,
+    settlements,
+  });
 }
 
 let owner = '';
@@ -368,5 +380,48 @@ describe('split rules and balances', () => {
   test('balances need permission to see costs', async () => {
     await overrideOn(ctx, CAR, m.editor, 'vehicle.expense.read', 'deny');
     expect((await m.editor.request('GET', `${base}/balances${PERIOD}`)).status).toBe(403);
+  });
+
+  test('recorded payments between drivers count against their balances', async () => {
+    const period = { from: Date.parse('2024-03-01'), to: Date.parse('2024-03-31T23:59:59Z') };
+    const paid = (amount: number): SettlementEntry => ({
+      id: `sp-pay-${amount}`,
+      fromDriverId: editor,
+      toDriverId: owner,
+      amount,
+      date: new Date('2024-03-20'),
+      note: null,
+      createdAt: new Date('2024-03-20'),
+    });
+    const run = (settlements: SettlementEntry[]) => balancesWith(period, settlements);
+
+    const part = await run([paid(500)]);
+    expect([part.balances.get(owner), part.balances.get(editor)]).toEqual([-1500, 1500]);
+    expect(part.transfers).toEqual([{ from: editor, to: owner, amount: 1500 }]);
+
+    const full = await run([paid(2000)]);
+    expect(Object.fromEntries(full.settled)).toEqual({ [editor]: 2000, [owner]: -2000 });
+    expect([full.balances.get(owner), full.balances.get(editor)]).toEqual([0, 0]);
+    expect([...full.balances.values()].filter((b) => b !== 0)).toEqual([]);
+    expect(full.transfers).toEqual([]);
+    expect(full.paid).toEqual((await run([])).paid);
+  });
+
+  test('a payment in a period with no costs gives both drivers a balance', async () => {
+    const period = { from: Date.parse('2024-05-01'), to: Date.parse('2024-05-31T23:59:59Z') };
+    const payment: SettlementEntry = {
+      id: 'sp-pay-may',
+      fromDriverId: editor,
+      toDriverId: owner,
+      amount: 900,
+      date: new Date('2024-05-10'),
+      note: null,
+      createdAt: new Date('2024-05-10'),
+    };
+    const result = await balancesWith(period, [payment]);
+    expect(result.total).toBe(0);
+    expect(result.balances.get(editor)).toBe(-900);
+    expect(result.balances.get(owner)).toBe(900);
+    expect(result.transfers).toEqual([{ from: owner, to: editor, amount: 900 }]);
   });
 });

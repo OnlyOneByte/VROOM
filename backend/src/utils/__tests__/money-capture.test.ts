@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { seedGarage } from '../../db/seed';
 import { createTestApp, type TestApp } from '../../test-helpers/http-client';
+import { restoreProcessTimeZone } from './pin-process-time-zone';
 
 const FIXTURE = join(import.meta.dir, '__fixtures__', 'money-capture.jsonl');
 const UPDATE = process.env.UPDATE_MONEY_CAPTURE === '1';
@@ -160,7 +161,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   setSystemTime();
-  process.env.TZ = zone;
+  restoreProcessTimeZone(zone);
 });
 
 describe('money shown by the API on the sample garage', () => {

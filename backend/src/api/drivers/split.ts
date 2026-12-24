@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppDb } from '../../db/handle';
 import { vehicles } from '../../db/schema';
+import { type SettlementEntry, settledBy } from './ledger';
 import {
   type CarShareData,
   type CostGroup,
@@ -157,6 +158,17 @@ export function settle(balances: Map<string, number>): Transfer[] {
 
 export interface BalanceOptions {
   hideFinancials: boolean;
+  settlements?: readonly SettlementEntry[];
+}
+
+export function netBalances(
+  owed: Map<string, number>,
+  paid: Map<string, number>,
+  settled: Map<string, number>
+): Map<string, number> {
+  const ids = new Set([...owed.keys(), ...paid.keys(), ...settled.keys()]);
+  const of = (m: Map<string, number>, id: string) => m.get(id) ?? 0;
+  return new Map([...ids].map((id) => [id, of(owed, id) - of(paid, id) - of(settled, id)]));
 }
 
 export function computeBalances(data: CarShareData, rules: SplitRules, options: BalanceOptions) {
@@ -196,13 +208,14 @@ export function computeBalances(data: CarShareData, rules: SplitRules, options: 
     unassigned += result.unassigned;
     total += groupTotal;
   }
-  const ids = new Set([...owed.keys(), ...paid.keys()]);
-  const balances = new Map([...ids].map((id) => [id, (owed.get(id) ?? 0) - (paid.get(id) ?? 0)]));
+  const settled = settledBy(options.settlements);
+  const balances = netBalances(owed, paid, settled);
   return {
     rules,
     drivers,
     owed,
     paid,
+    settled,
     balances,
     unassigned,
     unpaid,

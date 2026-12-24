@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { UserProvider } from '../../../../../db/schema';
 import { encrypt } from '../../../../../utils/encryption';
 import { ALLOW_PRIVATE } from '../../../../../utils/outbound-url';
-import { type ModelProviderSettings, resolveModelSettings } from '../../model/model-registry';
+import type { ModelProviderSettings } from '../../model/model-descriptor';
+import { resolveModelSettings } from '../../model/model-registry';
 import type { ChatMessage, ToolDefinition } from '../llm-provider';
 import { OpenAiCompatibleLlmProvider } from '../openai-compatible';
 import { getLlmProvider } from '../registry';
@@ -299,7 +300,7 @@ describe('getLlmProvider / resolveModelSettings dispatch by provider type', () =
   test('resolveModelSettings throws when the model is missing (defense-in-depth vs a restored bad row)', async () => {
     await expect(
       resolveModelSettings(llmRow({ config: { baseUrl: 'https://x' } }), 'LLM')
-    ).rejects.toThrow(/LLM provider config is missing a model name/);
+    ).rejects.toThrow(/LLM config must include a model name/);
   });
 
   test('getLlmProvider returns a live adapter for openai-compatible and ollama', async () => {
@@ -331,7 +332,7 @@ describe('getLlmProvider / resolveModelSettings dispatch by provider type', () =
   test('getLlmProvider names the LLM domain when a required field is missing', async () => {
     await expect(
       getLlmProvider(llmRow({ providerType: 'ollama', config: { model: 'llama3.1' } }))
-    ).rejects.toThrow(/Ollama LLM requires a base URL/);
+    ).rejects.toThrow(/Self-hosted or OpenAI-compatible LLM requires a base URL/);
     await expect(
       getLlmProvider(
         llmRow({ providerType: 'anthropic', credentials: {}, config: { model: 'claude' } })

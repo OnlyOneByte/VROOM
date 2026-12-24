@@ -2,7 +2,7 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import type { Vehicle } from '../../db/schema';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../errors';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, vehicleParam } from '../../permissions/authorize';
 import { carAtCheck, requestResolver } from '../../permissions/grants';
@@ -61,19 +61,39 @@ async function callerDrivers(c: Context, vehicleId: string) {
   return (await listDrivers(appContext().asyncDb, vehicleId)).map((d) => forCaller(c, d));
 }
 
-async function requireCarShare(c: Context, vehicleId: string): Promise<Vehicle> {
-  const vehicle = carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
-  if (!vehicle?.carShareEnabled) throw new NotFoundError('Car sharing');
-  return vehicle;
+function requireEnabled<T extends { carShareEnabled: boolean }>(car: T | null | undefined): T {
+  if (!car?.carShareEnabled) throw new NotFoundError('Car sharing');
+  return car;
 }
 
-async function carShareData(c: Context, car: Vehicle, period: Period): Promise<CarShareData> {
-  const data = await loadCarShareData(appContext().asyncDb, car, period);
-  const seen = currencyAtCheck(c, car.userId, car.id);
-  if (seen !== null && minorUnitScale(seen) !== data.scale) {
-    throw new ConflictError('The currency changed while this was being read. Reload and try again');
+async function requireCarShare(c: Context, vehicleId: string): Promise<Vehicle> {
+  return requireEnabled(
+    carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId))
+  );
+}
+
+const allowed = () => {};
+
+async function carShareData(
+  c: Context,
+  vehicleId: string,
+  period: Period,
+  permitted: () => void = allowed
+): Promise<CarShareData> {
+  const known = carAtCheck(c, vehicleId)?.vehicle;
+  if (known) {
+    requireEnabled(known);
+    permitted();
   }
-  return data;
+  const { asyncDb } = appContext();
+  const data = await loadCarShareData(asyncDb, vehicleId, period);
+  if (!known) {
+    requireEnabled(data.car);
+    permitted();
+  }
+  const seen = data.car ? currencyAtCheck(c, data.car.userId, vehicleId) : null;
+  if (seen === null || minorUnitScale(seen) === data.scale) return data;
+  return loadCarShareData(asyncDb, vehicleId, period);
 }
 
 function ownDriverIn(c: Context, data: CarShareData): string | null {
@@ -128,10 +148,9 @@ driverRoutes.get(
   async (c) => {
     const { vehicleId } = c.req.valid('param');
     const query = c.req.valid('query');
-    const car = await requireCarShare(c, vehicleId);
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const data = await carShareData(c, car, periodOf(query));
+    const data = await carShareData(c, vehicleId, periodOf(query));
     return c.json({
       success: true,
       data: driverStats(data, {
@@ -192,15 +211,15 @@ driverRoutes.get(
   async (c) => {
     const { vehicleId } = c.req.valid('param');
     const query = c.req.valid('query');
-    const car = await requireCarShare(c, vehicleId);
     const resolver = requestResolver(c);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    if (!resolver.can('vehicle.expense.read', vehicle).allow) {
-      throw new ForbiddenError("You don't have permission to see this vehicle's costs");
-    }
+    const data = await carShareData(c, vehicleId, periodOf(query), () => {
+      if (!resolver.can('vehicle.expense.read', vehicle).allow) {
+        throw new ForbiddenError("You don't have permission to see this vehicle's costs");
+      }
+    });
     const access = await vehicleAccess(c, vehicleId);
-    const data = await carShareData(c, car, periodOf(query));
-    const result = computeBalances(data, parseRules(car.carShareRules), {
+    const result = computeBalances(data, parseRules(data.car?.carShareRules), {
       hideFinancials: !seesFinancials(access),
     });
     return c.json({
