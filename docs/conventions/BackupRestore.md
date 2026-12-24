@@ -40,7 +40,7 @@ There are three steps:
   `MONEY_CENTS_FIELDS` columns by 100. `coerceRow` then rounds them, since float products such as
   12.34 × 100 land just below the integer.
 - **`3.1.0`, to the minor unit of the backup's own currency** (scale `minorUnitScale`). Backups labelled `3.0.0` were written while every currency was still stored in cents, so they go through this step too:
-  - The scale is 1 for the currencies in `noDecimals` in `backend/src/shared-currencies.json` and 100 for the rest. The list is pinned rather than read from `Intl`, because Bun and the browsers disagree on the digits of some currencies (HUF, IDR, COP, PKR, IRR and others).
+  - The scale is 1 for the currencies in `noDecimals` in `backend/src/shared-currencies.json`, 1000 for those in `threeDecimals`, and 100 for the rest. The list is pinned rather than read from `Intl`, because Bun and the browsers disagree on the digits of some currencies (HUF, IDR, COP, PKR, IRR and others).
   - The currency is the backup's `userPreferences.currencyUnit`. A backup without preferences (restore keeps the account's own in that case) uses the account's currency.
   - A 2.0.0 or 3.0.0 backup holds cents, so `centsToMinorUnits` rescales each money column, rounding halves away from zero.
   - The legs of a split group and the absolute allocations of a reminder split are rescaled together with `rescaleParts`: each part is floored, and the units left are handed out by largest remainder, compared in whole numbers. Ties go to the leg with the lower `id`, and to the earlier allocation in a reminder split. So the parts still add up to the rounded total.
@@ -59,8 +59,8 @@ There are three steps:
 - **Restoring an older backup:** a backup taken before the minor-unit migration is a 2.0.0 or
   3.0.0 backup in cents. Restoring it on a newer build runs the `3.1.0` step once and gives the same
   amounts the migration would have stored.
-- **Rescaling can't run twice:** a 3.1.0 backup is never rescaled again, and an export after a
-  restore is 3.1.0. For a Sheets mirror this relies on its `Metadata` tab: a mirror whose tab was deleted is read as 2.0.0 and rescaled again.
+- **Rescaling can't run twice:** a 3.1.0 or later backup is never rescaled again, and an export
+  after a restore is written in the current format (`4.0.0` today). For a Sheets mirror this relies on its `Metadata` tab: a mirror whose tab was deleted is read as 2.0.0 and rescaled again.
 - **Merging into another currency:** a merge restore into an account whose currency differs in decimals from the backup's mixes two scales, as it already mixed two currencies before 3.1.0.
 - **Rolling back the build:** a build older than 3.1.0 refuses 3.1.0 backups with its "newer
   version" message. To roll back, reinstall that build and restore a backup it made. Once the minor-unit database migration has run, rolling back the build also needs the database from before it (that backup, or a copy of the database file), because the older build reads stored amounts as cents.
@@ -167,8 +167,10 @@ car out in both full and merge mode. It finds those cars by looking for an accep
 1. `parseZipBackup` — compression-ratio and uncompressed-size guards over the entries it inflates
    (`metadata.json` and the table CSVs; `photos/` entries are never inflated here), required-file
    check, CSV parse, `upgradeBackupTables`, then `coerceRow` per row.
-2. `validateBackupData` — metadata and `backupVersionError`, then `createInsertSchema(table)` per row, then
-   `validateReferentialIntegrity` (which also runs `validateUniqueConstraints`).
+2. `validateBackupData` — metadata and `backupVersionError`, then `createInsertSchema(table)` per
+   row with `validateJsonColumnShapes`, then `validateReferentialIntegrity`, then
+   `validateUniqueConstraints`. Every check runs, and the first that fails, in that order, picks
+   the reason the user sees (`BACKUP_CHECK_REASONS`).
 3. `restoreFromBackup` — wipe (replace mode only) and insert in ONE transaction on the async
    session (`appContext().asyncDb`). Inside it, the restore re-checks the guard that must hold at
    write time: the account currency is still the one the backup was parsed with.
