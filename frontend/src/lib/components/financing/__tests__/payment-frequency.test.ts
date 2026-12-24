@@ -251,7 +251,9 @@ describe.each(CADENCES)('a 25,000 loan at 6% APR over 60 months, paid $frequency
 			{ startDate: '2025-07-01T12:00:00', firstPaymentDate: '2025-06-01' }
 		],
 		['nothing left to pay', { computedBalance: 0 }],
-		['an invalid first due date', { firstPaymentDate: 'not a date' }]
+		['an invalid first due date', { firstPaymentDate: 'not a date' }],
+		['an impossible first due month', { firstPaymentDate: '2025-13-01' }],
+		['an impossible first due day', { firstPaymentDate: '2025-06-31' }]
 	])('the dialog shows no projection anywhere for %s', async (_case, overrides) => {
 		const saved = Math.round(cadence.minimum * 100 + 1000) / 100;
 		const onSaved = mountDialog({ ...cadenceLoan(cadence.frequency, saved), ...overrides });
@@ -327,6 +329,35 @@ describe.each(CADENCES)('a $frequency loan saves the payment its planner shows',
 		expect(shown).toContain(
 			`Paying ${formatCurrency(sent ?? 0, currency)}${cadence.suffix} saves `
 		);
+	});
+
+	test('cannot save a second edit before its summary replaces the previous one', async () => {
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+		vi.setSystemTime(new Date(2025, 5, 15, 12, 0, 0));
+		const onSaved = mountDialog(cadenceLoan(cadence.frequency, 300), 'USD');
+		await vi.advanceTimersByTimeAsync(0);
+		const input = screen.getByLabelText(`${cadence.label} payment ($)`) as HTMLInputElement;
+		const summary = () => screen.getByText(/^Paying /).textContent ?? '';
+
+		await fireEvent.input(input, { target: { value: cadence.halfCentTyped } });
+		await vi.advanceTimersByTimeAsync(300);
+		const firstShown = `Paying ${formatCurrency(cadence.halfCentSaved, 'USD')}${cadence.suffix} saves `;
+		expect(summary()).toContain(firstShown);
+
+		await fireEvent.input(input, { target: { value: '280' } });
+		expect(summary()).toContain(firstShown);
+		expect(saveButton().disabled).toBe(true);
+		await fireEvent.click(saveButton());
+		await vi.advanceTimersByTimeAsync(0);
+		expect(onSaved).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(300);
+		expect(summary()).toContain(`Paying $280.00${cadence.suffix} saves `);
+		expect(saveButton().disabled).toBe(false);
+		await fireEvent.click(saveButton());
+		await vi.advanceTimersByTimeAsync(0);
+		expect(onSaved).toHaveBeenCalledTimes(1);
+		expect(onSaved).toHaveBeenCalledWith(280);
 	});
 
 	test('in a three-decimal owner currency it compares and saves whole fils', async () => {

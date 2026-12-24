@@ -29,6 +29,7 @@
 		formatTimeSaved,
 		paymentPeriodSuffix,
 		plannedPayment,
+		previewShowsPayment,
 		plannerUnavailableMessage,
 		type PlannerState
 	} from '#lib/utils/payment-planner.ts';
@@ -156,7 +157,7 @@
 			isSaving,
 			currency,
 			financing.paymentFrequency
-		)
+		) && previewShowsPayment(inputAmount, debouncedInput, currency, financing.paymentFrequency)
 	);
 </script>
 

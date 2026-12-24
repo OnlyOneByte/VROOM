@@ -99,6 +99,17 @@ export function plannedPayment(
 	return isWeekCadence(frequency) ? fromMinor(toMinor(amount, currency), currency) : amount;
 }
 
+export function previewShowsPayment(
+	amount: number,
+	previewAmount: number,
+	currency: string | undefined,
+	frequency: PaymentFrequency
+): boolean {
+	return (
+		!isWeekCadence(frequency) || toMinor(amount, currency) === toMinor(previewAmount, currency)
+	);
+}
+
 function paymentChanged(
 	amount: number,
 	savedAmount: number,

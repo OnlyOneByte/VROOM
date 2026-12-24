@@ -48,10 +48,17 @@ function firstDueDay(financing: VehicleFinancing): CivilDay | null {
 	return Number.isNaN(first.year) ? null : first;
 }
 
+function isCalendarDay({ year, month, day }: CivilDay): boolean {
+	const date = new Date(Date.UTC(year, month, day));
+	return (
+		date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day
+	);
+}
+
 function firstPeriodicDueDay(financing: VehicleFinancing): CivilDay | null {
 	if (!financing.firstPaymentDate) return null;
 	const first = civilDay(financing.firstPaymentDate);
-	return Number.isNaN(first.year) ? null : first;
+	return isCalendarDay(first) ? first : null;
 }
 
 export function hasInvalidFirstDueDate(financing: VehicleFinancing): boolean {

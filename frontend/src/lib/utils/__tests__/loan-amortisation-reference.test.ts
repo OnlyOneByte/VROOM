@@ -416,6 +416,22 @@ describe('a weekly or bi-weekly payoff that cannot be projected', () => {
 		}
 	);
 
+	test.each([
+		['weekly', '2025-13-01'],
+		['bi-weekly', '2025-13-01'],
+		['weekly', '2025-06-31'],
+		['bi-weekly', '2025-06-31']
+	] as const)(
+		'the planner has no projection for a %s loan whose first due date %s is not a calendar day',
+		(frequency, firstPaymentDate) => {
+			const financing = { ...loan(frequency, 300), firstPaymentDate };
+			expect(projectedPayoffDate(financing, {}, 'USD')).toBeNull();
+			expect(computePlannerState(financing, 350, 111.35, 300, {}, 'USD').state).toBe(
+				'no-projection'
+			);
+		}
+	);
+
 	test.each(['weekly', 'bi-weekly'] as const)(
 		'the planner has no projection for a %s loan with an invalid start date',
 		frequency => {
