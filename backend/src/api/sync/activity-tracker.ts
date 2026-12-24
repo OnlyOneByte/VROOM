@@ -3,6 +3,7 @@ import { appContext, repos } from '../../app-context';
 import { users as usersTable } from '../../db/schema';
 import { logger } from '../../utils/logger';
 import { backupOrchestrator } from './backup-orchestrator';
+import { hasChangesSinceLastSync } from './pending-changes';
 
 interface UserActivity {
   userId: string;
@@ -110,13 +111,8 @@ export class UserActivityTracker {
     }
   }
 
-  async hasChangesSinceLastSync(userId: string): Promise<boolean> {
-    try {
-      return await repos().syncState.hasChangesSinceLastSync(userId);
-    } catch (error) {
-      logger.error('Failed to check changes', { userId, error });
-      return true;
-    }
+  hasChangesSinceLastSync(userId: string): Promise<boolean> {
+    return hasChangesSinceLastSync(userId);
   }
 }
 

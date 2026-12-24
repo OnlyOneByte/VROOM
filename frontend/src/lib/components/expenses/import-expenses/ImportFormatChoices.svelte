@@ -22,6 +22,7 @@
 		showDate?: boolean;
 		showDistance?: boolean;
 		showVolume?: boolean;
+		pendingHintId?: string;
 	}
 
 	let {
@@ -30,7 +31,8 @@
 		dateFormats,
 		showDate = true,
 		showDistance = false,
-		showVolume = false
+		showVolume = false,
+		pendingHintId
 	}: Props = $props();
 
 	const DISTANCE_UNITS: DistanceUnit[] = ['miles', 'kilometers'];
@@ -43,6 +45,11 @@
 		distance: form.pendingChoices.includes('distanceUnit'),
 		volume: form.pendingChoices.includes('volumeUnit')
 	});
+
+	function pendingAria(isPending: boolean) {
+		if (!isPending) return {};
+		return { 'aria-required': true, ...(pendingHintId && { 'aria-describedby': pendingHintId }) };
+	}
 
 	const dateLabel = $derived(
 		DATE_FORMATS.find(d => d.value === form.manualDateFormat)?.label ?? form.manualDateFormat
@@ -70,6 +77,7 @@
 				id="{idPrefix}-date-format"
 				class="w-full min-w-0 sm:flex-1"
 				data-testid="{idPrefix}-date-format"
+				{...pendingAria(pending.date)}
 			>
 				{pending.date ? PENDING_LABEL : dateLabel}
 			</Select.Trigger>
@@ -99,6 +107,7 @@
 				id="{idPrefix}-distance-unit"
 				class="w-full min-w-0 sm:flex-1"
 				data-testid="{idPrefix}-distance-unit"
+				{...pendingAria(pending.distance)}
 			>
 				{pending.distance ? PENDING_LABEL : getDistanceUnitLabel(form.manualDistanceUnit)}
 			</Select.Trigger>
@@ -130,6 +139,7 @@
 				id="{idPrefix}-volume-unit"
 				class="w-full min-w-0 sm:flex-1"
 				data-testid="{idPrefix}-volume-unit"
+				{...pendingAria(pending.volume)}
 			>
 				{pending.volume ? PENDING_LABEL : getVolumeUnitLabel(form.manualVolumeUnit)}
 			</Select.Trigger>

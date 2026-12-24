@@ -40,17 +40,7 @@
 			.filter(line => line.trim()).length
 	);
 
-	const CHOICE_NAMES = {
-		dateFormat: 'date format',
-		distanceUnit: 'odometer unit',
-		volumeUnit: 'volume unit'
-	} as const;
-
-	let pendingNames = $derived(
-		new Intl.ListFormat('en', { type: 'conjunction' }).format(
-			form.pendingChoices.map(field => CHOICE_NAMES[field])
-		)
-	);
+	const PENDING_HINT_ID = 'preset-choices-needed';
 
 	async function handleCommit() {
 		if (await form.commit(onImported)) open = false;
@@ -93,14 +83,19 @@
 					<ImportFormatChoices
 						{form}
 						idPrefix="preset"
+						pendingHintId={form.needsChoices ? PENDING_HINT_ID : undefined}
 						dateFormats={['mdy', 'dmy']}
 						showDate={!!defaults?.dateFormat}
 						showDistance={!!defaults?.distanceUnit}
 						showVolume={!!defaults?.volumeUnit}
 					/>
 					{#if form.needsChoices}
-						<p class="text-xs text-muted-foreground" data-testid="preset-choices-needed">
-							Pick the {pendingNames} your file uses to see the preview.
+						<p
+							id={PENDING_HINT_ID}
+							class="text-sm font-medium text-foreground"
+							data-testid="preset-choices-needed"
+						>
+							{form.pendingChoiceHint}
 						</p>
 					{/if}
 				{/snippet}
@@ -118,6 +113,7 @@
 				status={form.previewStatus}
 				needsTargetVehicle={form.needsTargetVehicle}
 				needsManualMapping={form.needsManualMapping}
+				needsChoices={form.needsChoices}
 				hasCsv={!!form.csvText.trim()}
 				vehicleColumn={form.detectedPreset?.vehicleColumn}
 			/>

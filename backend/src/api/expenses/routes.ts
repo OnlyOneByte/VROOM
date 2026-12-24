@@ -243,7 +243,7 @@ const createExpenseSchemaBase = baseExpenseSchema.omit({
 
 const pointRefine = (data: { latE6?: number | null; lngE6?: number | null }) =>
   pairIsComplete({ lat: data.latE6, lng: data.lngE6 });
-const POINT_MSG = { message: PAIR_MESSAGE, path: ['latE6'] };
+const POINT_MSG = { error: PAIR_MESSAGE, path: ['latE6'] };
 
 const createExpenseSchema = createExpenseSchemaBase
   .extend({ forceOverwrite: z.boolean().optional(), timeZone: timeZoneSchema })
@@ -255,7 +255,7 @@ const createExpenseSchema = createExpenseSchemaBase
       return hasType === hasId;
     },
     {
-      message: 'sourceType and sourceId must both be provided or both omitted',
+      error: 'sourceType and sourceId must both be provided or both omitted',
       path: ['sourceType'],
     }
   );
@@ -278,7 +278,7 @@ const updateExpenseSchema = createExpenseSchemaBase
       (data.sourceType === undefined) === (data.sourceId === undefined) &&
       (data.sourceType === null) === (data.sourceId === null),
     {
-      message: 'sourceType and sourceId must both be provided or both omitted',
+      error: 'sourceType and sourceId must both be provided or both omitted',
       path: ['sourceType'],
     }
   );

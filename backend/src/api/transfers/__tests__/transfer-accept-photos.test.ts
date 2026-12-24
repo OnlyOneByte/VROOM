@@ -14,10 +14,7 @@ import { shareCar } from '../../../test-helpers/members';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { handOverSourceOwner, providerForRef } from '../../photos/hand-over-source';
 import { queueHandOverCopies } from '../../photos/hand-overs';
-import {
-  getStorageProviderRegistry,
-  storageProviderRegistry,
-} from '../../providers/domains/storage/registry';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 import { MAX_RETRY_COUNT, processBatch } from '../../providers/sync-worker';
 import * as rules from '../hand-over-rules';
 
@@ -52,7 +49,7 @@ async function storedPhoto(
   owner = ctx.user.id,
   providerId = mine
 ): Promise<void> {
-  const provider = await storageProviderRegistry.getProvider(providerId, owner);
+  const provider = await getStorageProviderRegistry().getProvider(providerId, owner);
   const stored = await provider.upload({
     buffer: Buffer.from(BYTES),
     fileName: `${id}.jpg`,
@@ -181,7 +178,7 @@ describe('copying handed-over photos', () => {
     expect(await handOvers()).toEqual([]);
     const res = await thumbnail(member.request);
     expect(await res.text()).toBe(BYTES);
-    const original = await storageProviderRegistry.getProvider(mine, ctx.user.id);
+    const original = await getStorageProviderRegistry().getProvider(mine, ctx.user.id);
     expect((await original.list('VROOM')).length).toBe(1);
   });
 
@@ -196,7 +193,7 @@ describe('copying handed-over photos', () => {
     } finally {
       spy.mockRestore();
     }
-    const original = await storageProviderRegistry.getProvider(mine, ctx.user.id);
+    const original = await getStorageProviderRegistry().getProvider(mine, ctx.user.id);
     expect(await original.list('VROOM')).toEqual([]);
     expect(await (await thumbnail(member.request)).text()).toBe(BYTES);
   });
@@ -394,7 +391,7 @@ describe('handing the car on again', () => {
   test('to someone else goes ahead once the copy can no longer finish', async () => {
     const next = await nextPerson();
     await accepted();
-    const original = await storageProviderRegistry.getProvider(mine, ctx.user.id);
+    const original = await getStorageProviderRegistry().getProvider(mine, ctx.user.id);
     for (const file of await original.list('VROOM')) {
       await original.delete({ providerType: 'fake', externalId: file.key });
     }

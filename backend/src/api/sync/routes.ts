@@ -312,7 +312,7 @@ async function answerRestore(
 routes.get(
   '/restore/jobs/:jobId',
   authorize(ownAccount),
-  zValidator('param', z.object({ jobId: z.string().uuid() })),
+  zValidator('param', z.object({ jobId: z.uuid() })),
   (c) =>
     c.json(createSuccessResponse(restoreJobStatus(c.get('user').id, c.req.valid('param').jobId)))
 );
@@ -419,7 +419,7 @@ routes.post(
   }
 );
 
-const uploadParamSchema = z.object({ uploadId: z.string().uuid() });
+const uploadParamSchema = z.object({ uploadId: z.uuid() });
 const partParamSchema = uploadParamSchema.extend({
   part: z.coerce.number().int().min(0).max(10_000),
 });

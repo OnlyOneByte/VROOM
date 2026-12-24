@@ -59,7 +59,7 @@ export interface ImportFormat {
   toNativeCsv(text: string, opts: ImportFormatOptions): NativeCsvResult;
 }
 
-const DAY_MONTH_YEAR = /^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}\b/;
+const DAY_MONTH_YEAR = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\b/;
 
 const SAMPLE_PARSE_ATTEMPTS = 20;
 
@@ -86,6 +86,12 @@ function parseSampleRows(sample: string): Record<string, string>[] {
   return [];
 }
 
+function isCalendarDate(year: number, month: number, day: number): boolean {
+  const fullYear = year < 100 ? year + 2000 : year;
+  if (month < 1 || month > 12 || day < 1) return false;
+  return day <= new Date(Date.UTC(fullYear, month, 0)).getUTCDate();
+}
+
 export function inferDateOrder(sample: string, column: string): 'mdy' | 'dmy' | null {
   const rows = parseSampleRows(sample);
   const seen = new Set<'mdy' | 'dmy'>();
@@ -94,8 +100,11 @@ export function inferDateOrder(sample: string, column: string): 'mdy' | 'dmy' | 
     if (!match) continue;
     const first = Number(match[1]);
     const second = Number(match[2]);
-    if (first > 12 && second <= 12) seen.add('dmy');
-    if (second > 12 && first <= 12) seen.add('mdy');
+    const year = Number(match[3]);
+    const monthFirst = isCalendarDate(year, first, second);
+    const dayFirst = isCalendarDate(year, second, first);
+    if (dayFirst && !monthFirst) seen.add('dmy');
+    if (monthFirst && !dayFirst) seen.add('mdy');
   }
   return seen.size === 1 ? [...seen][0] : null;
 }
@@ -241,7 +250,7 @@ const UNIT_COLUMNS: Partial<Record<NativeField, UnitColumn>> = {
   volume: { read: readVolumeLabel, other: readDistanceLabel },
 };
 
-const LOOSELY_MATCHED_FIELDS: readonly NativeField[] = ['date', 'mileage', 'volume'];
+const LOOSELY_MATCHED_FIELDS: readonly NativeField[] = ['mileage', 'volume'];
 
 interface HeaderMatch {
   header: string;
@@ -352,6 +361,20 @@ function presetDefaults(preset: MappingPreset, sample: string): ImportChoices | 
 export const DATE_ORDER_NOTICE =
   'Rows imported from this file before may have been read with the other date order, so they may be imported again.';
 
+export const NEWLY_READ_COLUMN_NOTICE =
+  'Rows imported from this file before were read without its odometer or volume column, so they may be imported again.';
+
+function readsColumnsDevSkipped(preset: MappingPreset, file: FileColumns): boolean {
+  return LOOSELY_MATCHED_FIELDS.some((field) => file.columns[field] !== preset.columns[field]);
+}
+
+function fileNotices(preset: MappingPreset, file: FileColumns, text: string): string[] {
+  const notices: string[] = [];
+  if (leavesDateOrderOpen(preset, file, text)) notices.push(DATE_ORDER_NOTICE);
+  if (readsColumnsDevSkipped(preset, file)) notices.push(NEWLY_READ_COLUMN_NOTICE);
+  return notices;
+}
+
 function leavesDateOrderOpen(preset: MappingPreset, file: FileColumns, text: string): boolean {
   if (preset.dateParts || !preset.columns.date) return false;
   const sample = text.slice(0, IMPORT_DETECT_SAMPLE_LENGTH);
@@ -383,8 +406,8 @@ function presetNativeCsv(
 ): NativeCsvResult {
   const file = fileColumnsOf(preset, text);
   const result = applyMapping(text, chosenMapping(preset, mapping, file), targetUnitsFor, timeZone);
-  if (!leavesDateOrderOpen(preset, file, text)) return result;
-  return { ...result, notices: [DATE_ORDER_NOTICE] };
+  const notices = fileNotices(preset, file, text);
+  return notices.length > 0 ? { ...result, notices } : result;
 }
 
 function presetFormat(preset: MappingPreset): ImportFormat {

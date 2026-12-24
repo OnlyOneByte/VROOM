@@ -42,6 +42,16 @@ const VOLUME_TERMS: VolumeTerm[] = [
   { ...US, word: 'gallons us' },
   { ...US, word: 'gal us' },
   { ...UK, word: 'uk gallon', endings: ['', 's'], fuelio: 'part' },
+  { ...UK, word: 'imperial gallon', endings: ['', 's'] },
+  { ...UK, word: 'imperial gal', endings: ['', 's'] },
+  { ...UK, word: 'imp gallon', endings: ['', 's'] },
+  { ...UK, word: 'imp gal', endings: ['', 's'] },
+  { ...UK, word: 'gallon imperial' },
+  { ...UK, word: 'gallons imperial' },
+  { ...UK, word: 'gal imperial' },
+  { ...UK, word: 'gallon imp' },
+  { ...UK, word: 'gallons imp' },
+  { ...UK, word: 'gal imp' },
   { ...UK, word: 'imp', fuelio: 'part' },
   { ...UK, word: 'imperial' },
   { ...UK, word: 'uk gal', endings: ['', 's'] },
@@ -87,7 +97,7 @@ export interface UnitLabel<U> {
 
 const DOTTED_ABBREVIATION = /(?<![a-z])([a-z])\.([a-z])\.?(?![a-z])/gi;
 
-const UNIT_CONNECTOR = /(?<![a-z])(?:or|and)(?![a-z])/gi;
+const UNIT_CONNECTOR = /(?<![a-z])(?:or|and|vs|versus)(?![a-z])/gi;
 
 function termsNamedIn<T extends UnitTerm<unknown>>(terms: T[], label: string) {
   let rest = label.replace(DOTTED_ABBREVIATION, '$1$2');
@@ -98,7 +108,11 @@ function termsNamedIn<T extends UnitTerm<unknown>>(terms: T[], label: string) {
     rest = left;
   }
   const leftover = named.length > 1 ? rest.replace(UNIT_CONNECTOR, ' ') : rest;
-  return { named, wholeLabel: named.length > 0 && !/[a-z]/i.test(leftover) };
+  return {
+    named,
+    joined: leftover !== rest,
+    wholeLabel: named.length > 0 && !/[a-z]/i.test(leftover),
+  };
 }
 
 export function readDistanceLabel(label: string): UnitLabel<DistanceUnit> {
@@ -108,19 +122,20 @@ export function readDistanceLabel(label: string): UnitLabel<DistanceUnit> {
   return { unit, sure: unit !== null, names: named.length > 0, wholeLabel };
 }
 
-function soleVolume(named: VolumeTerm[]): VolumeLabel | null {
+function soleVolume(named: VolumeTerm[], joined: boolean): VolumeLabel | null {
   const sure = [...new Set(named.filter((term) => term.sure).map((term) => term.unit))];
   const anyGallon = named.some((term) => !term.sure);
   const [unit, other] = sure;
   if (other !== undefined) return null;
   if (unit === undefined) return anyGallon ? { unit: ANY_GALLON.unit, sure: false } : null;
-  return anyGallon && unit === VolumeUnit.LITERS ? null : { unit, sure: true };
+  const namedApart = joined || named.some((term) => term.sure && !term.qualifier);
+  return anyGallon && namedApart ? null : { unit, sure: true };
 }
 
 export function readVolumeLabel(label: string): UnitLabel<VolumeUnit> {
   const found = termsNamedIn(VOLUME_TERMS, label);
   const named = found.named.some((term) => !term.qualifier) ? found.named : [];
-  const volume = soleVolume(named);
+  const volume = soleVolume(named, found.joined);
   return {
     unit: volume?.unit ?? null,
     sure: volume?.sure ?? false,

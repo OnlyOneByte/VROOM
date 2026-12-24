@@ -10,7 +10,11 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { DATE_ORDER_NOTICE, IMPORT_FORMATS } from '../import-mapping-presets';
+import {
+  DATE_ORDER_NOTICE,
+  IMPORT_FORMATS,
+  NEWLY_READ_COLUMN_NOTICE,
+} from '../import-mapping-presets';
 
 let ctx: TestApp;
 
@@ -332,7 +336,7 @@ describe('POST /import — the date order and units picked for a preset file', (
     const res = await importPreset('fuelly', csv, picked(defaults));
     const body = await json<ImportResponse>(res);
     expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
-    expect(body.data.notices).toEqual([DATE_ORDER_NOTICE]);
+    expect(body.data.notices).toEqual([DATE_ORDER_NOTICE, NEWLY_READ_COLUMN_NOTICE]);
     const [row] = await listExpenses();
     expect(row.date.slice(0, 10)).toBe('2026-03-25');
     expect(row.mileage).toBe(1000);
@@ -371,7 +375,7 @@ describe('POST /import — the date order and units picked for a preset file', (
     });
     const body = await json<ImportResponse>(await importPreset('drivvo', csv, picked(defaults)));
     expect(body.data.imported, JSON.stringify(body.data.rows)).toBe(1);
-    expect(body.data.notices).toEqual([DATE_ORDER_NOTICE]);
+    expect(body.data.notices).toEqual([DATE_ORDER_NOTICE, NEWLY_READ_COLUMN_NOTICE]);
     const [row] = await listExpenses();
     expect(row.date.slice(0, 10)).toBe('2026-04-25');
     expect(row.mileage).toBe(161);
@@ -397,7 +401,7 @@ describe('POST /import — the date order and units picked for a preset file', (
     });
     const body = await json<ImportResponse>(res);
     expect(body.data.readyCount, JSON.stringify(body.data.rows)).toBe(1);
-    expect(body.data.notices ?? []).toEqual([]);
+    expect(body.data.notices ?? []).toEqual([NEWLY_READ_COLUMN_NOTICE]);
   });
 
   test('an API request that picks no order keeps the Fuelly month-first order', async () => {

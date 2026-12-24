@@ -321,13 +321,27 @@ describe('unit labels', () => {
 });
 
 describe('which header a preset column reads', () => {
-  test('a date, odometer or volume header that differs only in case or punctuation is read', () => {
-    const csv = 'DATE,odometer,Fill-Amount,Price\n25/03/2026,1000,10,40.00';
+  test('an odometer or volume header that differs only in case or punctuation is read', () => {
+    const csv = 'Date,odometer,Fill-Amount,Price\n25/03/2026,1000,10,40.00';
     const [row] = importRows('fuelly', csv, { dateFormat: 'dmy' });
     expect(row?.status, row?.message).toBe('ready');
     expect(day(row)).toBe('2026-03-25');
     expect(row?.expense?.mileage).toBe(1000);
     expect(row?.expense?.volume).toBe(10);
+  });
+
+  test('the date column reads only its exact header, as on dev', () => {
+    for (const header of ['DATE', 'date', 'Date:']) {
+      const csv = `${header},Odometer,Fill Amount,Price\n2024-03-15,1000,10,40`;
+      expect(nativeCells('fuelly', csv, { dateFormat: 'mdy' })[0], header).toMatchObject({
+        date: '',
+        mileage: '1000',
+      });
+      const drivvo = `${header},Odometer,Total price,Volume,Type of fuel\n25/03/2026,1,40,1,Gas`;
+      expect(nativeCells('drivvo', drivvo, { dateFormat: 'dmy' })[0], header).toMatchObject({
+        date: '',
+      });
+    }
   });
 
   test('every other column reads only its exact header', () => {
@@ -454,6 +468,12 @@ const DATE_ORDER_FILES = [
   { settles: 'dmy', dates: ['25/04/2026', '03/05/2026'] },
   { settles: null, dates: ['04/03/2026', '05/06/2026'] },
   { settles: null, dates: ['25/04/2026', '04/25/2026'] },
+  { settles: null, dates: ['02/30/2026', '04/03/2026'] },
+  { settles: null, dates: ['30/02/2026', '04/03/2026'] },
+  { settles: null, dates: ['31/04/2026', '04/31/2026'] },
+  { settles: 'mdy', dates: ['02/29/2024', '02/30/2024'] },
+  { settles: 'dmy', dates: ['29/02/24', '30/02/24'] },
+  { settles: null, dates: ['02/29/2026', '04/03/2026'] },
 ] as const;
 
 function nativeResult(id: string, csv: string, dateFormat: ImportDateFormat) {
@@ -480,7 +500,7 @@ describe('the date order a Fuelly or Drivvo file settles', () => {
         expect(choices?.unresolved).toEqual(agrees ? [] : ['dateFormat']);
         for (const order of ['mdy', 'dmy'] as const) {
           const result = nativeResult(preset.id, csv, order);
-          expect(result.notices).toEqual(agrees ? undefined : [DATE_ORDER_NOTICE]);
+          expect(result.notices?.includes(DATE_ORDER_NOTICE) ?? false).toBe(!agrees);
         }
       });
     }
@@ -583,6 +603,58 @@ describe('one label matcher reads bracketed and unbracketed unit labels', () => 
       const [row] = importRows('fuelly', csv, { volumeUnit: VolumeUnit.GALLONS_UK }, METRIC_CAR);
       expect(row?.status, `${volume}: ${row?.message}`).toBe('ready');
       expect(row?.expense?.volume).toBeCloseTo(45.461, 3);
+    }
+  });
+
+  test('a bare gallon offered beside a qualified gallon is left to the person, and its column still reads', () => {
+    for (const volume of [
+      'Volume (gal or UK gal)',
+      'Volume gal or UK gal',
+      'Volume (US gal or gal)',
+      'Volume gallons or imperial gallons',
+      'Volume (gal/UK gal)',
+      'Volume gal / US gal',
+    ]) {
+      const csv = drivvo('Odometer (km)', volume);
+      expect(detected('drivvo', csv)?.unresolved, volume).toEqual(['volumeUnit']);
+      expect(nativeCells('drivvo', csv, { dateFormat: 'dmy' })[0], volume).toMatchObject({
+        volume: '10',
+      });
+      const [row] = importRows(
+        'drivvo',
+        csv,
+        { dateFormat: 'dmy', volumeUnit: VolumeUnit.GALLONS_US },
+        METRIC_CAR
+      );
+      expect(row?.expense?.volume, volume).toBeCloseTo(37.854, 3);
+    }
+  });
+
+  test('vs or versus between two units joins them like or, so the column still reads', () => {
+    for (const [odometer, volume] of [
+      ['Odometer (km)', 'Volume L vs. UK gal'],
+      ['Odometer (km)', 'Volume (L vs UK gal)'],
+      ['Odometer (km)', 'Volume L versus US gal'],
+      ['Odometer km vs mi', 'Volume (L)'],
+      ['Odometer (mi vs. km)', 'Volume (L)'],
+    ] as const) {
+      const csv = drivvo(odometer, volume);
+      const unresolved = detected('drivvo', csv)?.unresolved;
+      expect(unresolved, `${odometer} ${volume}`).toEqual(
+        volume === 'Volume (L)' ? ['distanceUnit'] : ['volumeUnit']
+      );
+      const [row] = importRows(
+        'drivvo',
+        csv,
+        {
+          dateFormat: 'dmy',
+          distanceUnit: DistanceUnit.KILOMETERS,
+          volumeUnit: VolumeUnit.LITERS,
+        },
+        METRIC_CAR
+      );
+      expect(row?.expense?.mileage, odometer).toBe(100);
+      expect(row?.expense?.volume, volume).toBe(10);
     }
   });
 

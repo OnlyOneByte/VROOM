@@ -20,7 +20,7 @@
 
 	const mappedLead = $derived(
 		preset?.defaults
-			? `Columns are mapped automatically. The date format and units start from what ${preset.label} uses, so change them below if your file differs.`
+			? `Columns are mapped automatically. Units come from the column headers and the date order from the dates. Anything your file doesn't settle shows Choose… below, and the preview waits until you pick it.`
 			: 'Columns, units, and date format are mapped automatically.'
 	);
 </script>

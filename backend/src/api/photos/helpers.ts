@@ -3,7 +3,7 @@ import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { Expense } from '../../db/schema';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
-import { rateLimiter } from '../../middleware';
+import { rateLimiter } from '../../middleware/rate-limit';
 import type { ResourceOf } from '../../permissions/authorize';
 import { loadResolver } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
