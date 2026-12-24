@@ -224,6 +224,9 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
       path: `/api/v1/auth/sessions/${sessionHandleOf(storedSessionId(sweepSessionOf(vehicleId)))}`,
     },
     'GET /api/v1/photos/:entityType/:entityId': { path: `/api/v1/photos/vehicle/${vehicleId}` },
+    'GET /api/v1/insurance/:id/terms/:termId/premium-check': {
+      path: `/api/v1/insurance/${vehicleId}/terms/${vehicleId}/premium-check?timeZone=Etc/GMT-13`,
+    },
     'GET /api/v1/sync/restore/jobs/:jobId': { path: `/api/v1/sync/restore/jobs/${SWEEP_JOB_ID}` },
     'GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail': {
       path: `/api/v1/photos/vehicle/${vehicleId}/${vehicleId}-2/thumbnail`,

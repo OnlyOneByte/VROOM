@@ -109,6 +109,7 @@ import {
   importFormatList,
   toNativeImportCsv,
 } from './import-mapping-presets';
+import { splitGroupAccess } from './split-group-access';
 import {
   clearFuelFieldsIfNotFuel,
   createSplitExpenseSchema,
@@ -371,10 +372,7 @@ const fromSplitBody: ResourceOf = deferrable(
 );
 
 const fromSplitGroup: ResourceOf = async (c) => {
-  const group = await repos().expenses.getSplitGroupAccessInfo(
-    c.req.param('id') ?? '',
-    c.get('user').id
-  );
+  const group = await splitGroupAccess(c);
   if (!group) throw new NotFoundError('Split expense');
   const [only, ...others] = group.authors;
   const author = others.length === 0 ? (only ?? group.ownerId) : null;
@@ -530,11 +528,10 @@ routes.put(
   zValidator('json', updateSplitSchema),
   authorize(fromSplitGroupAndBody),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
     const data = c.req.valid('json');
 
-    const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
+    const groupInfo = await splitGroupAccess(c);
     if (!groupInfo) throw new NotFoundError('Split expense');
     if (groupInfo.sourceType === 'insurance_term') {
       throw new ValidationError(
@@ -635,10 +632,9 @@ routes.delete(
   zValidator('param', commonSchemas.idParam),
   authorize(fromSplitGroupDeletable),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
 
-    const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
+    const groupInfo = await splitGroupAccess(c);
     if (!groupInfo) throw new NotFoundError('Split expense');
     const { writesFinancials: mayTouch } = await requireSplitWriteAccess(c, {
       method: 'even',

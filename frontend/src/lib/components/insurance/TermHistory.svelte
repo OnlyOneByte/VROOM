@@ -15,6 +15,7 @@
 		onRefresh?: () => Promise<void>;
 		onDeleteTerm?: (_term: InsuranceTerm) => void;
 		onEditTerm?: (_term: InsuranceTerm) => void;
+		onEditPremium?: (_term: InsuranceTerm) => void;
 		readOnly?: boolean;
 		level?: 4 | 5;
 	}
@@ -27,6 +28,7 @@
 		onRefresh: _onRefresh,
 		onDeleteTerm,
 		onEditTerm,
+		onEditPremium,
 		readOnly = false,
 		level = 4
 	}: Props = $props();
@@ -65,6 +67,8 @@
 					vehicleNames={getTermVehicleNames(t.id)}
 					onEdit={readOnly ? undefined : handleEdit}
 					onDelete={readOnly ? undefined : onDeleteTerm}
+					{policyId}
+					onEditPremium={readOnly ? undefined : onEditPremium}
 				/>
 			{/each}
 		</div>

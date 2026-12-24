@@ -166,10 +166,10 @@ export function openAsyncPostgres(
 
   async function waitForLane<T>(pick: () => T | undefined, wait: CallWait): Promise<T> {
     for (;;) {
-      const picked = pick();
-      if (picked) return picked;
       const waited = performance.now() - wait.since;
       if (waited >= limitMs) giveUp();
+      const picked = pick();
+      if (picked) return picked;
       const expired = Promise.withResolvers<void>();
       const limit = setTimeout(expired.resolve, limitMs - waited);
       const slow = wait.warned

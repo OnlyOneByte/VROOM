@@ -6,6 +6,7 @@ import type {
 	InsurancePolicy,
 	PaginatedResponse,
 	Photo,
+	TermPremiumCheck,
 	Vehicle
 } from '#lib/types/index.ts';
 import {
@@ -32,6 +33,8 @@ const getClaims = vi.fn<(policyId: string) => Promise<InsuranceClaim[]>>();
 const getEntityDocuments =
 	vi.fn<(entityType: string, entityId: string) => Promise<PaginatedResponse<Photo>>>();
 const deleteTerm = vi.fn<(policyId: string, termId: string) => Promise<InsurancePolicy>>();
+const checkTermPremium =
+	vi.fn<(policyId: string, termId: string) => Promise<TermPremiumCheck | null>>();
 
 vi.mock('#lib/services/insurance-api.ts', () => ({
 	insuranceApi: {
@@ -39,6 +42,7 @@ vi.mock('#lib/services/insurance-api.ts', () => ({
 		getEntityDocuments: (entityType: string, entityId: string) =>
 			getEntityDocuments(entityType, entityId),
 		deleteTerm: (policyId: string, termId: string) => deleteTerm(policyId, termId),
+		checkTermPremium: (policyId: string, termId: string) => checkTermPremium(policyId, termId),
 		updateClaim: vi.fn(() => Promise.resolve({})),
 		getEntityDocumentThumbnailUrl: () => '/thumb',
 		uploadEntityDocument: vi.fn(),
@@ -111,6 +115,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	getClaims.mockResolvedValue([]);
 	getEntityDocuments.mockResolvedValue(photoPage([]));
+	checkTermPremium.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -517,5 +522,61 @@ describe('PolicyCard details', () => {
 		expect(screen.getByText(/Premium per vehicle/)).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Change split' })).toBeNull();
 		expect(screen.getByRole('button', { name: 'File claim' })).toBeInTheDocument();
+	});
+});
+
+describe('PolicyCard premium check', () => {
+	const OFFER: TermPremiumCheck = { stored: 700, recalculated: 600, offer: true };
+	const offeredFor = (termId: string) => (_policyId: string, forTerm: string) =>
+		Promise.resolve(forTerm === termId ? OFFER : { ...OFFER, offer: false });
+
+	test('Edit term on an offered current term opens the normal edit form', async () => {
+		checkTermPremium.mockImplementation(offeredFor('t-current'));
+		mount();
+		await settle();
+		expect(checkTermPremium).toHaveBeenCalledWith('p1', 't-current');
+		await fireEvent.click(
+			within(screen.getByTestId('premium-check')).getByRole('button', { name: 'Edit term' })
+		);
+		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t-current/edit');
+	});
+
+	test('an offered past term opens its edit form from the history, keeping only the return address', async () => {
+		checkTermPremium.mockImplementation(offeredFor('t-past'));
+		render(PolicyCard, {
+			props: {
+				policy: makePolicy({ terms: [PAST, CURRENT] }),
+				returnTo: '/insurance/p1',
+				onEdit: vi.fn(),
+				onRefresh: () => Promise.resolve()
+			}
+		});
+		await settle();
+		expect(screen.queryByTestId('premium-check')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: '1 past term' }));
+		await settle();
+		await fireEvent.click(
+			within(screen.getByTestId('premium-check')).getByRole('button', { name: 'Edit term' })
+		);
+		expect(goto).toHaveBeenCalledWith('/insurance/p1/terms/t-past/edit?returnTo=%2Finsurance%2Fp1');
+	});
+
+	test('a read-only policy and the demo garage do not check', async () => {
+		checkTermPremium.mockResolvedValue(OFFER);
+		mount({ readOnly: true });
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: '1 past term' }));
+		await settle();
+		cleanup();
+		const signOut = signInAsDemo();
+		try {
+			mount();
+			await settle();
+			expect(checkTermPremium).not.toHaveBeenCalled();
+			expect(screen.queryByTestId('premium-check')).toBeNull();
+		} finally {
+			cleanup();
+			signOut();
+		}
 	});
 });

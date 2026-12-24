@@ -181,7 +181,7 @@ Two alternatives were rejected:
 On Postgres the same `transaction(async (tx) => …)` signature runs through
 `src/db/async-postgres.ts`, so call sites are the same on both databases. Each backend process
 reserves a pool of `DATABASE_POOL_SIZE` Bun.sql connections (default 1, from 1 to 64) at startup;
-`4` is the documented opt-in for parallel transactions.
+`2` to `4` is the documented, experimental opt-in for parallel transactions.
 Transactions that read a row and then write it by id lock that row, take an advisory key, or
 check the value they read in the write's `WHERE` clause, so overlapping requests on different
 connections wait for each other or get a conflict instead of losing a write. With more than one

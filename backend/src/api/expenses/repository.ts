@@ -33,7 +33,6 @@ import { inAsyncTransaction } from '../../db/handle';
 import {
   carChangedHands,
   ownerCurrency as currencyOfOwner,
-  lockSplitGroup,
   ownsCar,
   ownsCars,
 } from '../../db/row-locks';
@@ -52,7 +51,7 @@ import type { WithStoredLocation } from '../location/point';
 import { type DeleteGuard, deleteExpenseWithPhotos, type FilesCleanup } from './delete-expense';
 import { searchCondition } from './expense-search';
 import { assertOdometerInOrder } from './odometer-order';
-import { expenseSplitService } from './split-service';
+import { expenseSplitService, lockedSplitLegIds, lockedSplitLegsForEdit } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import type { OdometerCheck, SplitConfig } from './validation';
 
@@ -559,12 +558,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   }
 
   async lockedGroupLegIds(groupId: string, userId: string): Promise<string[]> {
-    if (inAsyncTransaction()) await lockSplitGroup(this.db, groupId, userId);
-    const rows = await this.db
-      .select({ id: expenses.id })
-      .from(expenses)
-      .where(this.groupOwnedBy(groupId, userId));
-    return rows.map((r) => r.id);
+    return lockedSplitLegIds(this.db, groupId, userId);
   }
 
   async getSplitGroupAccessInfo(
@@ -1104,13 +1098,15 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<void> {
     try {
       await this.db.transaction(async (tx) => {
-        if (!groupLocked) await lockSplitGroup(tx, groupId, userId);
-        const siblings = await tx
-          .select({ id: expenses.id })
-          .from(expenses)
-          .where(this.groupOwnedBy(groupId, userId));
-        if (siblings.length === 0) throw new NotFoundError('Split expense');
-        const siblingIds = siblings.map((s) => s.id);
+        const siblingIds = groupLocked
+          ? (
+              await tx
+                .select({ id: expenses.id })
+                .from(expenses)
+                .where(this.groupOwnedBy(groupId, userId))
+            ).map(({ id }) => id)
+          : await lockedSplitLegIds(tx, groupId, userId);
+        if (siblingIds.length === 0) throw new NotFoundError('Split expense');
         await tx
           .delete(photos)
           .where(and(eq(photos.entityType, 'expense'), inArray(photos.entityId, siblingIds)));
@@ -1134,20 +1130,19 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   ): Promise<Expense[]> {
     try {
       return await this.db.transaction(async (tx) => {
-        await lockSplitGroup(tx, groupId, userId, splitCars(data.splitConfig));
-        const owned = ownsCars(splitCars(data.splitConfig), userId);
-        const rows = await tx
-          .select({ leg: expenses, owned: sql<number>`case when ${owned} then 1 else 0 end` })
-          .from(expenses)
-          .where(this.groupOwnedBy(groupId, userId))
-          .orderBy(asc(expenses.createdAt), asc(expenses.id));
-        const [firstOld, ...restOld] = rows.map((row) => row.leg);
+        const { legs, carsOwned } = await lockedSplitLegsForEdit(
+          tx,
+          groupId,
+          userId,
+          splitCars(data.splitConfig)
+        );
+        const [firstOld, ...restOld] = legs;
         if (!firstOld) {
           throw new NotFoundError('Split expense');
         }
         const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
         assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
-        if (Number(rows[0]?.owned) !== 1) throw carChangedHands();
+        if (!carsOwned) throw carChangedHands();
 
         const totalAmount =
           data.splitConfig.method === 'absolute'

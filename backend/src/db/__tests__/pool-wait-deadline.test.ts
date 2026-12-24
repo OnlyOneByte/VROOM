@@ -144,6 +144,30 @@ describe('the wait for a free Postgres connection, at the production limits', ()
     await taker;
   });
 
+  test('a waiter that resumes past its deadline gives up even though the connection is free by then', async () => {
+    const { connection, held, sent } = controlledConnection(/^select 'slow'/);
+    const { db } = openAsyncPostgres(connection);
+    const slow = Promise.resolve(db.execute(sql`select 'slow'`));
+    await flush();
+    const late = outcome(Promise.resolve(db.execute(sql`select 'late'`)));
+    await flush();
+    await advance(SLOW_CONNECTION_WAIT_MS);
+    const resumedAt = performance.now() + CONNECTION_WAIT_LIMIT_MS;
+    const delayedLoop = spyOn(performance, 'now').mockImplementation(() => resumedAt);
+    try {
+      held[0]?.finish();
+      await slow;
+      await flush();
+    } finally {
+      delayedLoop.mockRestore();
+    }
+    expect(late.settled).toBe(true);
+    expect(poolBusyCause(late.error)).toBeInstanceOf(PoolBusyError);
+    expect(sent).not.toContain("select 'late'");
+    await db.execute(sql`select 'after'`);
+    expect(sent).toContain("select 'after'");
+  });
+
   test('a pool timeout inside a repository answers 503 at the API boundary', async () => {
     const { connection, held } = controlledConnection(/^select 'slow'/);
     const { db } = openAsyncPostgres(connection);

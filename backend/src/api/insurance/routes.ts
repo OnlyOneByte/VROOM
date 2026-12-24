@@ -62,6 +62,7 @@ import {
 } from './hooks';
 import { ownerPolicyToApi, sharedPolicyToApi } from './payload';
 import { readPolicies } from './policy-reads';
+import { premiumCheck, premiumCheckQuery, premiumCheckToApi } from './premium-recalculation';
 import { confirmFromBefore, syncStructuredInsurance } from './structured-sync';
 import { newTermSplit, type TermEditUpdates, termEditPricing } from './term-pricing';
 import type { TermSplit } from './term-split';
@@ -450,6 +451,26 @@ routes.put(
       data: policy,
       message: 'Term updated successfully',
     });
+  }
+);
+
+routes.get(
+  '/:id/terms/:termId/premium-check',
+  zValidator('param', termParamsSchema),
+  zValidator('query', premiumCheckQuery),
+  authorize(fromPolicyOwnerReading),
+  async (c) => {
+    const { id, termId } = c.req.valid('param');
+    const { timeZone } = c.req.valid('query');
+    const ownerId = c.get('user').id;
+    const { policy, scale } = await loadedPolicyAtCheck(c, id);
+    if (policy.userId !== ownerId) throw new NotFoundError('Insurance policy');
+    const term = policy.terms.find((t) => t.id === termId);
+    if (!term) throw new NotFoundError('Term');
+    const check = premiumCheck(term, timeZone);
+    const offer =
+      check.offer && (await repos().insurancePolicies.coversOnlyActiveCarsOf(termId, ownerId));
+    return c.json({ success: true, data: premiumCheckToApi({ ...check, offer }, scale) });
   }
 );
 

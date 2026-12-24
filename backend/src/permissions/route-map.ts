@@ -124,6 +124,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'POST /api/v1/insurance/:id/terms': 'vehicle.insurance.write',
   'PUT /api/v1/insurance/:id/terms/:termId': 'vehicle.insurance.write',
   'DELETE /api/v1/insurance/:id/terms/:termId': 'vehicle.insurance.write',
+  'GET /api/v1/insurance/:id/terms/:termId/premium-check': 'vehicle.insurance.read',
   'GET /api/v1/insurance/:id/claims': 'vehicle.read',
   'POST /api/v1/insurance/:id/claims': 'vehicle.insurance.write',
   'PUT /api/v1/insurance/:id/claims/:claimId': 'vehicle.insurance.write',

@@ -406,6 +406,28 @@ describe.skipIf(!ON_POSTGRES)('the one-statement delete', () => {
     );
     expect(await photoCount('vehicle', vehicleId)).toBe(1);
   });
+
+  test('a car that changed owners before the delete ran keeps the car and every photo row', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    const expenseId = await seedExpense(vehicleId);
+    await seedPhoto({ id: 'car-photo', entityType: 'vehicle', entityId: vehicleId });
+    await seedPhoto({ id: 'receipt', entityType: 'expense', entityId: expenseId });
+    await ctx.sql.run(
+      `INSERT INTO users (id, email, display_name) VALUES ('new-owner', 'new@x.invalid', 'New')`
+    );
+    await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', ['new-owner', vehicleId]);
+
+    await expect(repos().vehicles.deleteInOneStatement(vehicleId, ctx.user.id)).rejects.toThrow(
+      NotFoundError
+    );
+
+    const left = (await ctx.sql.get('SELECT COUNT(*) AS n FROM vehicles WHERE id = ?', [
+      vehicleId,
+    ])) as { n: number };
+    expect(Number(left.n)).toBe(1);
+    expect(await photoCount('vehicle', vehicleId)).toBe(1);
+    expect(await photoCount('expense', expenseId)).toBe(1);
+  });
 });
 
 describe('a post-delete reminder-cleanup throw does NOT fail the vehicle delete', () => {

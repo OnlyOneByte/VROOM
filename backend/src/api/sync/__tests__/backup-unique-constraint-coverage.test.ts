@@ -8,7 +8,7 @@ import { TABLE_SCHEMA_MAP } from '../../../config';
 import { sqliteSource } from '../../../test-helpers/sqlite-source';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BACKUP_SRC = readFileSync(join(HERE, '..', 'backup.ts'), 'utf-8');
+const BACKUP_SRC = readFileSync(join(HERE, '..', 'backup-format.ts'), 'utf-8');
 
 function toCamel(col: string): string {
   return col.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
@@ -16,7 +16,7 @@ function toCamel(col: string): string {
 
 function uniqueCheckBody(): string {
   const start = BACKUP_SRC.indexOf('private validateUniqueConstraints(');
-  expect(start, 'validateUniqueConstraints should exist in backup.ts').toBeGreaterThan(-1);
+  expect(start, 'validateUniqueConstraints should exist in backup-format.ts').toBeGreaterThan(-1);
   const after = BACKUP_SRC.indexOf('validateFileSize(', start);
   return BACKUP_SRC.slice(start, after > start ? after : undefined);
 }

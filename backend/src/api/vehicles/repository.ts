@@ -70,8 +70,8 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
     const rows = await writeUnderLocks<Record<string, unknown>>(
       this.db,
       lockTargets('update', [vehicleRow(vehicleId)]),
-      sql`with doomed as (${doomed}), gone_vehicle as (delete from ${vehicles} where ${eq(vehicles.id, vehicleId)} returning 1),
-      gone_photos as (delete from ${photos} where ${photos.id} in (select id from doomed) and exists (select 1 from ${vehicles} where ${eq(vehicles.id, vehicleId)}) returning 1),
+      sql`with doomed as (${doomed}), gone_vehicle as (delete from ${vehicles} where ${and(eq(vehicles.id, vehicleId), eq(vehicles.userId, userId))} returning 1),
+      gone_photos as (delete from ${photos} where ${photos.id} in (select id from doomed) and exists (select 1 from gone_vehicle) returning 1),
       info as (select (select count(*) from gone_vehicle) as deleted,
         (select ${jsonAggregate(sql`g.group_id`)} from (${groups}) g) as group_ids,
         (select max(${expenses.updatedAt}) from ${expenses} where ${and(eq(expenses.userId, userId), ne(expenses.vehicleId, vehicleId))} and ${expenses.groupId} in (${groups})) as latest_leg,

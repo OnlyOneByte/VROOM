@@ -1,5 +1,18 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, notInArray, sql } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  notInArray,
+  sql,
+} from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
@@ -653,6 +666,20 @@ export class InsurancePolicyRepository {
       });
       throw new DatabaseError('Failed to update term in insurance policy', error);
     }
+  }
+
+  async coversOnlyActiveCarsOf(termId: string, ownerId: string): Promise<boolean> {
+    const activeOwnCar = and(
+      eq(vehicles.id, insuranceTermVehicles.vehicleId),
+      eq(vehicles.userId, ownerId),
+      isNull(vehicles.archivedAt)
+    );
+    const [row] = await this.db
+      .select({ others: count() })
+      .from(insuranceTermVehicles)
+      .leftJoin(vehicles, activeOwnCar)
+      .where(and(eq(insuranceTermVehicles.termId, termId), isNull(vehicles.id)));
+    return Number(row?.others ?? 0) === 0;
   }
 
   async deleteTerm(

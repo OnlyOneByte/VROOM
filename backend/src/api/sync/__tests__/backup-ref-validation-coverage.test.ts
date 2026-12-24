@@ -8,13 +8,15 @@ import { TABLE_SCHEMA_MAP } from '../../../config';
 import { sqliteSource } from '../../../test-helpers/sqlite-source';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BACKUP_SRC = readFileSync(join(HERE, '..', 'backup.ts'), 'utf-8');
+const BACKUP_SRC = readFileSync(join(HERE, '..', 'backup-format.ts'), 'utf-8');
 
 const NON_BACKED_UP_PARENTS = new Set(['users', 'user_providers', 'sessions']);
 
 function refIntegrityBody(): string {
   const start = BACKUP_SRC.indexOf('private validateReferentialIntegrity(');
-  expect(start, 'validateReferentialIntegrity should exist in backup.ts').toBeGreaterThan(-1);
+  expect(start, 'validateReferentialIntegrity should exist in backup-format.ts').toBeGreaterThan(
+    -1
+  );
   const end = BACKUP_SRC.indexOf('private validateUniqueConstraints(', start);
   expect(
     end,

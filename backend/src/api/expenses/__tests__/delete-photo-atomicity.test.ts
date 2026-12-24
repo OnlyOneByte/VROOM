@@ -286,7 +286,13 @@ describe('DELETE /expenses/:id with stored photos', () => {
     const [session, ...pipelined] = trace.sql;
     expect(session).toContain('as s0');
     expect(pipelined[0]).toBe('BEGIN');
-    expect(pipelined[1]).toContain('from "expenses" where "expenses"."id" = $1 for update');
+    const lock = pipelined[1] ?? '';
+    expect(lock).toMatch(
+      /^with "locked_0" as \(select 1 from "vehicles" where .* for share\), "locked_1" as \(select 1 from "expenses" /
+    );
+    expect(lock).toContain(
+      'from "expenses" where "expenses"."id" = $2 and (select count(*) from "locked_0") >= 0 for update'
+    );
     expect(pipelined[2]).toStartWith('with gone as (delete from "expenses"');
   });
 });
