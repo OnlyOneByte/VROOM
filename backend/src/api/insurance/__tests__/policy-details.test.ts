@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { CONFIG } from '../../../config';
+import { traceStatements } from '../../../db/statement-count';
 import { ConflictError, NotFoundError } from '../../../errors';
 import { ROUTE_PERMISSIONS } from '../../../permissions/route-map';
 import {
@@ -13,6 +14,8 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { backupService } from '../../sync/backup';
+import { restoreService } from '../../sync/restore';
 import { termDetailLocks } from '../details-guard';
 import * as detailsWrite from '../details-write';
 import { type FullPolicy, type FullTerm, readPolicies } from '../read';
@@ -881,23 +884,50 @@ describe('taking a car off a term', () => {
         coverages: [{ vehicleId: civic, code: 'collision', deductible: 1000 }],
       });
       expect(saved.status).toBe(200);
-      await ctx.sql.run(
-        `create function delete_civic_after_unlink() returns trigger language plpgsql as $$
-         begin delete from vehicles where id = '${civic}'; return null; end $$`
-      );
-      await ctx.sql.run(
-        `create trigger delete_civic_after_unlink after delete on insurance_term_vehicles
-         for each statement execute function delete_civic_after_unlink()`
-      );
+      try {
+        await ctx.sql.run(
+          `create function delete_civic_after_unlink() returns trigger language plpgsql as $$
+           begin delete from vehicles where id = '${civic}'; return null; end $$`
+        );
+        await ctx.sql.run(
+          `create trigger delete_civic_after_unlink after delete on insurance_term_vehicles
+           for each statement execute function delete_civic_after_unlink()`
+        );
 
-      const removed = await ctx.authed('PUT', termEditPath(policy), keepOnly(camry));
-      expect(removed.status).toBe(200);
-      const cars = await ctx.sql.all(
-        'SELECT vehicle_id FROM insurance_term_vehicles WHERE term_id = ?',
-        [policy.terms[0]?.id]
+        const removed = await ctx.authed('PUT', termEditPath(policy), keepOnly(camry));
+        expect(removed.status).toBe(200);
+        const cars = await ctx.sql.all(
+          'SELECT vehicle_id FROM insurance_term_vehicles WHERE term_id = ?',
+          [policy.terms[0]?.id]
+        );
+        expect(cars).toEqual([{ vehicle_id: camry }]);
+        expect(listed((await readPolicy(policy.id)).terms[0]).coverages).toEqual([]);
+      } finally {
+        await ctx.sql.run(
+          'drop trigger if exists delete_civic_after_unlink on insurance_term_vehicles'
+        );
+        await ctx.sql.run('drop function if exists delete_civic_after_unlink()');
+      }
+    }
+  );
+
+  test.skipIf(!ON_POSTGRES)(
+    'a merge restore locks the terms before it reads which cars they cover',
+    async () => {
+      const policy = await seedPolicy([await seedVehicle(ctx)]);
+      const zip = await backupService.exportAsZip(ctx.user.id);
+      const { live } = await traceStatements(() =>
+        restoreService.restoreFromBackup(ctx.user.id, zip, 'merge')
       );
-      expect(cars).toEqual([{ vehicle_id: camry }]);
-      expect(listed((await readPolicy(policy.id)).terms[0]).coverages).toEqual([]);
+      const lock = live.sent.findIndex(
+        (text) => text.includes('from "insurance_terms" where') && text.includes(' for share)')
+      );
+      const read = live.sent.findIndex((text) =>
+        text.startsWith('select "term_id", "vehicle_id" from "insurance_term_vehicles" where')
+      );
+      expect(policy.terms).toHaveLength(1);
+      expect(lock).toBeGreaterThan(-1);
+      expect(read).toBeGreaterThan(lock);
     }
   );
 

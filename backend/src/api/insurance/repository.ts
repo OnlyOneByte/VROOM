@@ -3,7 +3,7 @@ import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne, notInArray, sql }
 import { CONFIG } from '../../config';
 import { insertionOrder, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
+import { carChangedHands, lockRows, ownsCar, ownsCars } from '../../db/row-locks';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insuranceCoverages,
@@ -63,6 +63,20 @@ async function unlinkTermCars(tx: AppHandle, termId: string, keptVehicleIds: str
     .limit(1);
   if (covered.length > 0) throw new ConflictError(COVERED_CAR_REMOVED);
   await tx.delete(insuranceTermVehicles).where(termLinks);
+}
+
+export async function termCarPairsHeld(tx: AppHandle, termIds: Set<string>): Promise<Set<string>> {
+  const pairs = new Set<string>();
+  for (const batch of chunk([...termIds])) {
+    const terms = sql`select 1 from ${insuranceTerms} where ${inArray(insuranceTerms.id, batch)}`;
+    await lockRows(tx, 'share', [terms]);
+    const rows = await tx
+      .select({ termId: insuranceTermVehicles.termId, vehicleId: insuranceTermVehicles.vehicleId })
+      .from(insuranceTermVehicles)
+      .where(inArray(insuranceTermVehicles.termId, batch));
+    for (const row of rows) pairs.add(`${row.termId}:${row.vehicleId}`);
+  }
+  return pairs;
 }
 
 export class InsurancePolicyRepository {
