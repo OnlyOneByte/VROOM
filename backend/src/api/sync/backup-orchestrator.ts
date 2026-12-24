@@ -6,9 +6,9 @@ import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { type UserPreferences, userProviders } from '../../db/schema';
 import type { BackupConfig, ProviderBackupSettings } from '../../types';
-import { decrypt, secretContextOf } from '../../utils/encryption';
 import { logger } from '../../utils/logger';
 import { OPERATION_TIMEOUTS, withTimeout } from '../../utils/timeout';
+import { decodeStoredCredentials } from '../providers/instantiate';
 import { healthFailure, recordProviderHealth } from '../providers/provider-status';
 import {
   type BackupOrchestratorResult,
@@ -263,9 +263,7 @@ export class BackupOrchestrator {
 
         let decryptedCredentials: Record<string, unknown>;
         try {
-          decryptedCredentials = JSON.parse(
-            decrypt(providerRow.credentials, secretContextOf(providerRow))
-          ) as Record<string, unknown>;
+          decryptedCredentials = decodeStoredCredentials(providerRow) as Record<string, unknown>;
         } catch (error) {
           logger.warn('Failed to decrypt provider credentials, marking provider unusable', {
             providerId,

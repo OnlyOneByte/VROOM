@@ -30,7 +30,72 @@ export interface DialectSql {
   jsonTuple(values: SQLWrapper[]): SQL;
   jsonRecord(fields: Record<string, SQLWrapper>): SQL;
   jsonEquals(column: SQLWrapper, json: string | null): SQL;
+  jsonTypeAt(json: SQLWrapper, key?: string): SQL<JsonType | null>;
+  jsonStringAt(json: SQLWrapper, key: string): SQL<string | null>;
+  jsonNumberAt(json: SQLWrapper, key: string): SQL<number | null>;
+  jsonArrayEntries(json: SQLWrapper, key: string, alias: string): JsonArrayEntries;
+  jsonWithNumberAt(json: SQLWrapper, key: string, value: SQLWrapper): SQL;
+  jsonWithJsonAt(json: SQLWrapper, key: string, value: SQLWrapper): SQL;
+  jsonAggregateInOrder(value: SQLWrapper, order: SQLWrapper): SQL;
 }
+
+export type JsonType = 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null';
+
+export interface JsonArrayEntries {
+  source: SQL;
+  index: SQL<number>;
+  element: SQL;
+  type: SQL<JsonType>;
+}
+
+function checkedKey(key: string): string {
+  if (!/^[A-Za-z]\w*$/.test(key)) throw new TypeError(`json key ${key} is not a plain name`);
+  return key;
+}
+
+const sqlitePath = (key?: string) => sql.raw(key === undefined ? `'$'` : `'$.${checkedKey(key)}'`);
+
+const sqliteJsonType = (type: SQL) =>
+  sql`(CASE ${type} WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' ELSE ${type} END)`;
+
+const sqliteTypeAt = (json: SQLWrapper, key?: string) =>
+  sqliteJsonType(
+    sql`(CASE WHEN json_valid(${json}) THEN json_type(${json}, ${sqlitePath(key)}) END)`
+  );
+
+const sqliteJson: Pick<
+  DialectSql,
+  | 'jsonTypeAt'
+  | 'jsonStringAt'
+  | 'jsonNumberAt'
+  | 'jsonArrayEntries'
+  | 'jsonWithNumberAt'
+  | 'jsonWithJsonAt'
+  | 'jsonAggregateInOrder'
+> = {
+  jsonTypeAt: (json, key) => sqliteTypeAt(json, key) as SQL<JsonType | null>,
+  jsonStringAt: (json, key) =>
+    sql<
+      string | null
+    >`(CASE WHEN ${sqliteTypeAt(json, key)} = 'string' THEN json_extract(${json}, ${sqlitePath(key)}) END)`,
+  jsonNumberAt: (json, key) =>
+    sql<
+      number | null
+    >`(CASE WHEN ${sqliteTypeAt(json, key)} = 'number' THEN json_extract(${json}, ${sqlitePath(key)}) END)`,
+  jsonArrayEntries: (json, key, alias) => {
+    const name = sql.identifier(alias);
+    const array = sql`(CASE WHEN ${sqliteTypeAt(json, key)} = 'array' THEN ${json} ELSE '[]' END)`;
+    return {
+      source: sql`json_each(${array}, ${sqlitePath(key)}) AS ${name}`,
+      index: sql<number>`CAST(${name}.key AS INTEGER)`,
+      element: sql`${name}.value`,
+      type: sqliteJsonType(sql`${name}.type`) as SQL<JsonType>,
+    };
+  },
+  jsonWithNumberAt: (json, key, value) => sql`json_set(${json}, ${sqlitePath(key)}, ${value})`,
+  jsonWithJsonAt: (json, key, value) => sql`json_set(${json}, ${sqlitePath(key)}, json(${value}))`,
+  jsonAggregateInOrder: (value, order) => sql`json_group_array(json(${value}) ORDER BY ${order})`,
+};
 
 function jsonPairs(fields: Record<string, SQLWrapper>): SQL {
   return sql.join(
@@ -93,10 +158,42 @@ export const sqliteSql: DialectSql = {
   jsonTuple: (values) => sql`json_array(${listOf(values)})`,
   jsonRecord: (fields) => sql`json_object(${jsonPairs(fields)})`,
   jsonEquals: (column, json) => sql`json(${column}) is json(${json})`,
+  ...sqliteJson,
 };
 
 const utc = (column: Column) => sql`(to_timestamp(${column}) AT TIME ZONE 'UTC')`;
 const jsonb = (value: SQLWrapper) => sql`(${value})::jsonb`;
+const pgKey = (key: string) => sql.raw(`'${checkedKey(key)}'`);
+const pgPath = (key: string) => sql.raw(`'{${checkedKey(key)}}'`);
+const pgAt = (json: SQLWrapper, key: string) => sql`(${jsonb(json)} -> ${pgKey(key)})`;
+
+const pgJson: typeof sqliteJson = {
+  jsonTypeAt: (json, key) =>
+    sql<JsonType | null>`jsonb_typeof(${key === undefined ? jsonb(json) : pgAt(json, key)})`,
+  jsonStringAt: (json, key) =>
+    sql<
+      string | null
+    >`(CASE WHEN jsonb_typeof(${pgAt(json, key)}) = 'string' THEN ${jsonb(json)} ->> ${pgKey(key)} END)`,
+  jsonNumberAt: (json, key) =>
+    sql<
+      number | null
+    >`(CASE WHEN jsonb_typeof(${pgAt(json, key)}) = 'number' THEN CAST(${jsonb(json)} ->> ${pgKey(key)} AS NUMERIC) END)`,
+  jsonArrayEntries: (json, key, alias) => {
+    const name = sql.identifier(alias);
+    const array = sql`(CASE WHEN jsonb_typeof(${pgAt(json, key)}) = 'array' THEN ${pgAt(json, key)} ELSE '[]'::jsonb END)`;
+    return {
+      source: sql`jsonb_array_elements(${array}) WITH ORDINALITY AS ${name}(value, ord)`,
+      index: sql<number>`CAST(${name}.ord - 1 AS INTEGER)`,
+      element: sql`${name}.value`,
+      type: sql<JsonType>`jsonb_typeof(${name}.value)`,
+    };
+  },
+  jsonWithNumberAt: (json, key, value) =>
+    sql`jsonb_set(${jsonb(json)}, ${pgPath(key)}, to_jsonb(${value}))`,
+  jsonWithJsonAt: (json, key, value) =>
+    sql`jsonb_set(${jsonb(json)}, ${pgPath(key)}, ${jsonb(value)})`,
+  jsonAggregateInOrder: (value, order) => sql`jsonb_agg(${jsonb(value)} ORDER BY ${order})`,
+};
 
 type NextAlias = () => Name;
 
@@ -198,4 +295,5 @@ export const pgSql: DialectSql = {
   jsonTuple: (values) => sql`json_build_array(${listOf(values)})`,
   jsonRecord: (fields) => sql`json_build_object(${jsonPairs(fields)})`,
   jsonEquals: (column, json) => sql`${column} is not distinct from cast(${json} as jsonb)`,
+  ...pgJson,
 };

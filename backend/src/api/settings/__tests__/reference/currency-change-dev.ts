@@ -10,7 +10,6 @@ import {
   sql,
   type Table,
 } from 'drizzle-orm';
-import { CONFIG } from '../../../../config';
 import { rawAll, typed } from '../../../../db/dialect';
 import type { AppDb, AppHandle } from '../../../../db/handle';
 import { rowLock } from '../../../../db/row-locks';
@@ -31,7 +30,6 @@ import {
 } from '../../../../db/schema';
 import { DatabaseError } from '../../../../errors';
 import { minorUnitScale } from '../../../../utils/money';
-import { communityStatsMode } from '../../../admin/server-features';
 import { UPDATED_AT_STEP_MS } from '../../../expenses/updated-at';
 import { MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../../../sync/money-rescale';
 
@@ -180,7 +178,7 @@ async function rescaleOwnedMoney(
   await rescaleReminders(tx, userId, from, to);
 }
 
-export const DEV_SHA = 'b5309a8f2d87d5f95882e90a082e488d98c60289';
+export const DEV_SHA = 'b1dcd689f3eb8a2bc29f76306bc1ec2b49c0fa2f';
 
 export function devUpdatePreferencesWithCurrency(
   db: AppDb,
@@ -203,17 +201,4 @@ export function devUpdatePreferencesWithCurrency(
     if (!updated) throw new DatabaseError('User preferences row vanished during a currency change');
     return updated;
   });
-}
-
-export function devSettingsResponse(prefs: UserPreferences) {
-  return {
-    success: true,
-    data: {
-      ...prefs,
-      communityStatsMode: communityStatsMode(),
-      communityStatsMinGroup: CONFIG.communityStats.minGroup,
-      backupPhotosAvailable: CONFIG.backup.maxPhotoBytes > 0,
-    },
-    message: 'Settings updated successfully',
-  };
 }

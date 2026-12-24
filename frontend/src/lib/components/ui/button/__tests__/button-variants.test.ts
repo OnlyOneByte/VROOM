@@ -78,13 +78,16 @@ describe('Button aria-disabled focus ring', () => {
 		]);
 	});
 
-	test.each(VARIANTS)('%s swaps any fill it paints for the sunk surface while aria-disabled', variant => {
-		const classes = buttonVariants({ variant }).split(/\s+/);
-		const fills = classes.filter(cls => /^(dark:)?bg-(?!transparent)[a-z-]+(\/\d+)?$/.test(cls));
-		const disabledFills = classes.filter(cls => /^(dark:)?aria-disabled:bg-/.test(cls));
+	test.each(VARIANTS)(
+		'%s swaps any fill it paints for the sunk surface while aria-disabled',
+		variant => {
+			const classes = buttonVariants({ variant }).split(/\s+/);
+			const fills = classes.filter(cls => /^(dark:)?bg-(?!transparent)[a-z-]+(\/\d+)?$/.test(cls));
+			const disabledFills = classes.filter(cls => /^(dark:)?aria-disabled:bg-/.test(cls));
 
-		expect(disabledFills).toEqual(fills.length > 0 ? ['aria-disabled:bg-sunk'] : []);
-	});
+			expect(disabledFills).toEqual(fills.length > 0 ? ['aria-disabled:bg-sunk'] : []);
+		}
+	);
 
 	test('outline draws its edge in border-strong and drops to the hairline while aria-disabled', () => {
 		const classes = buttonVariants({ variant: 'outline' }).split(/\s+/);

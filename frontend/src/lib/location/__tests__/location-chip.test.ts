@@ -4,7 +4,9 @@ import type { LocationPrecision } from '#lib/types/index.ts';
 import LocationChip from '../LocationChip.svelte';
 import { DEMO_FIX, formatAccuracy, type LocationFix } from '../position.ts';
 
-type Success = (position: { coords: { latitude: number; longitude: number; accuracy: number } }) => void;
+type Success = (position: {
+	coords: { latitude: number; longitude: number; accuracy: number };
+}) => void;
 type Failure = (error: { code: number; PERMISSION_DENIED: 1; TIMEOUT: 3 }) => void;
 
 const getCurrentPosition = vi.fn<(ok: Success, fail: Failure, options: object) => void>();
@@ -196,7 +198,10 @@ describe('LocationChip', () => {
 		const group = await screen.findByRole('group', { name: 'Your places nearby' });
 		expect(places).toHaveBeenCalledWith(point);
 		expect(group).toHaveTextContent('Corner Fuel 66 ft Car Wash 295 ft');
-		expect(screen.getByRole('button', { name: /Corner Fuel/ })).toHaveAttribute('aria-pressed', 'true');
+		expect(screen.getByRole('button', { name: /Corner Fuel/ })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
 		expect(screen.getByText('corner fuel')).toBeInTheDocument();
 		expect(screen.queryByTestId('test-provider-hint')).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: /Car Wash/ }));

@@ -8,16 +8,21 @@ import { userPreferences, userProviders } from '../../../../db/schema';
 import { NotFoundError, ValidationError } from '../../../../errors';
 import type { PhotoCategory, StorageConfig } from '../../../../types';
 import { DEFAULT_STORAGE_CONFIG } from '../../../../types';
-import { decrypt, secretContextOf } from '../../../../utils/encryption';
 import {
   ALLOW_PRIVATE,
   assertSafeOutboundUrl,
-  explainRefusal,
   type PrivateEndpointPolicy,
-  privateEndpointPolicyFor,
 } from '../../../../utils/outbound-url';
 import { joinStoragePath, storagePathSchema } from '../../../../utils/paths';
-import { alwaysAvailable, type ProviderDescriptor, validateProviderConfig } from '../../descriptor';
+import { alwaysAvailable, type ProviderDescriptor } from '../../descriptor';
+import {
+  type InstantiationSpec,
+  instantiateProvider,
+  lookupDescriptor,
+  type ProviderRow,
+  readStoredCredentials,
+  type StoredCredentials,
+} from '../../instantiate';
 import { FakeStorageProvider } from './fake-provider';
 import { GoogleDriveProvider } from './google-drive-provider';
 import { GooglePhotosProvider } from './google-photos-provider';
@@ -44,13 +49,10 @@ function refreshTokenOf(credentials: Record<string, unknown>): string {
   return refreshToken;
 }
 
-export function decryptRefreshToken(row: UserProvider): string {
-  let credentials: Record<string, unknown>;
+export function decryptRefreshToken(row: ProviderRow): string {
+  let credentials: StoredCredentials;
   try {
-    credentials = JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<
-      string,
-      unknown
-    >;
+    credentials = readStoredCredentials(row);
   } catch {
     throw new ValidationError('Failed to decrypt provider credentials');
   }
@@ -69,21 +71,28 @@ function buildGooglePhotosProvider(
   return new GooglePhotosProvider(refreshTokenOf(credentials), undefined, albumId);
 }
 
-function buildS3Provider(
-  credentials: Record<string, unknown>,
-  config: unknown,
-  outbound: PrivateEndpointPolicy
-): StorageProvider {
+function s3CredentialsOf(credentials: Record<string, unknown>): {
+  accessKeyId: string;
+  secretAccessKey: string;
+} {
   const accessKeyId = credentials.accessKeyId;
   const secretAccessKey = credentials.secretAccessKey;
   if (typeof accessKeyId !== 'string' || typeof secretAccessKey !== 'string') {
     throw new ValidationError('Invalid S3 credentials: missing accessKeyId or secretAccessKey');
   }
+  return { accessKeyId, secretAccessKey };
+}
+
+function buildS3Provider(
+  credentials: Record<string, unknown>,
+  config: unknown,
+  outbound: PrivateEndpointPolicy
+): StorageProvider {
+  const { accessKeyId, secretAccessKey } = s3CredentialsOf(credentials);
   const s3Config = config as { endpoint: string; bucket: string; region: string };
   if (!s3Config?.endpoint || !s3Config?.bucket || !s3Config?.region) {
     throw new ValidationError('Invalid S3 config: missing endpoint, bucket, or region');
   }
-  assertSafeOutboundUrl(s3Config.endpoint, 'S3 endpoint', outbound);
   return new S3CompatProvider(
     { accessKeyId, secretAccessKey },
     { endpoint: s3Config.endpoint, bucket: s3Config.bucket, region: s3Config.region },
@@ -130,21 +139,25 @@ const webDavConfigSchema = z
     }
   });
 
+function webDavPasswordOf(credentials: Record<string, unknown>): string {
+  const password = credentials.password;
+  if (typeof password !== 'string' || password === '') {
+    throw new ValidationError('Invalid WebDAV credentials: missing password');
+  }
+  return password;
+}
+
 function buildWebDavProvider(
   credentials: Record<string, unknown>,
   config: Record<string, unknown> | null,
   outbound: PrivateEndpointPolicy
 ): StorageProvider {
-  const password = credentials.password;
-  if (typeof password !== 'string' || password === '') {
-    throw new ValidationError('Invalid WebDAV credentials: missing password');
-  }
+  const password = webDavPasswordOf(credentials);
   const url = config?.url;
   const username = config?.username;
   if (typeof url !== 'string' || typeof username !== 'string' || !url || !username) {
     throw new ValidationError(WEBDAV_CONFIG_MESSAGE);
   }
-  assertSafeOutboundUrl(url, 'WebDAV URL', outbound);
   return new WebDavProvider({ url, username }, password, outbound);
 }
 
@@ -378,10 +391,44 @@ export const STORAGE_PROVIDER_TYPES = Object.keys(STORAGE_PROVIDERS) as [
 export function storageProviderDescriptor(
   providerType: string
 ): StorageProviderDescriptor | undefined {
-  return Object.hasOwn(STORAGE_PROVIDERS, providerType)
-    ? STORAGE_PROVIDERS[providerType as StorageProviderType]
-    : undefined;
+  return lookupDescriptor<StorageProviderDescriptor>(STORAGE_PROVIDERS, providerType);
 }
+
+const STORAGE_OUTBOUND_TARGETS: Record<string, [key: string, label: string][]> = {
+  s3: [['endpoint', 'S3 endpoint']],
+  webdav: [['url', 'WebDAV URL']],
+};
+
+const STORAGE_CREDENTIAL_CHECKS: Record<string, (credentials: Record<string, unknown>) => unknown> =
+  {
+    s3: s3CredentialsOf,
+    webdav: webDavPasswordOf,
+  };
+
+const STORAGE_INSTANTIATION: InstantiationSpec<
+  'storage',
+  StorageProviderInput,
+  StorageProvider,
+  StorageFeatures
+> = {
+  descriptorOf: (row) => storageProviderDescriptor(row.providerType),
+  unsupported: (providerType) => `Unsupported provider type: ${providerType}`,
+  checkCredentials: ({ row, credentials }) => {
+    lookupDescriptor(STORAGE_CREDENTIAL_CHECKS, row.providerType)?.(credentials);
+  },
+  outboundTargets: ({ row, config }) =>
+    lookupDescriptor(STORAGE_OUTBOUND_TARGETS, row.providerType)?.map(([key, label]) => ({
+      url: config[key],
+      label,
+    })) ?? [],
+  input: ({ row, credentials, config, outbound }) => ({
+    id: row.id,
+    ownerId: row.userId,
+    credentials,
+    config,
+    outbound,
+  }),
+};
 
 export class StorageProviderRegistry {
   constructor(private db: AppDb) {}
@@ -479,31 +526,8 @@ export class StorageProviderRegistry {
     return this.resolveFolderPath(providerRow, storageConfig, providerId, category);
   }
 
-  async createProviderInstance(row: UserProvider): Promise<StorageProvider> {
-    const descriptor = storageProviderDescriptor(row.providerType);
-    if (!descriptor) {
-      throw new ValidationError(`Unsupported provider type: ${row.providerType}`);
-    }
-    const credentials =
-      descriptor.connect === 'none'
-        ? {}
-        : (JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<string, unknown>);
-    const config = row.config as Record<string, unknown> | null;
-    const outbound = await privateEndpointPolicyFor(row.userId);
-    let provider: StorageProvider;
-    try {
-      provider = descriptor.create({
-        id: row.id,
-        ownerId: row.userId,
-        credentials,
-        config,
-        outbound,
-      });
-    } catch (error) {
-      throw await explainRefusal(error);
-    }
-    validateProviderConfig(descriptor, config, Object.keys(config ?? {}));
-    return provider;
+  async createProviderInstance(row: ProviderRow): Promise<StorageProvider> {
+    return (await instantiateProvider(STORAGE_INSTANTIATION, row)).instance;
   }
 
   // Merge with defaults: older rows predate newer categories.

@@ -4,15 +4,23 @@ import {
   eq,
   getTableColumns,
   inArray,
-  isNotNull,
   type SQL,
   type SQLWrapper,
   sql,
   type Table,
 } from 'drizzle-orm';
-import { rawAll, typed, typedParam } from '../../db/dialect';
+import {
+  jsonAggregateInOrder,
+  jsonArrayEntries,
+  jsonNumberAt,
+  jsonStringAt,
+  jsonTypeAt,
+  jsonWithJsonAt,
+  jsonWithNumberAt,
+  rawAll,
+  typedParam,
+} from '../../db/dialect';
 import type { AppHandle } from '../../db/handle';
-import { type LockTarget, lockTargets } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -22,32 +30,11 @@ import {
   insuranceTerms,
   insuranceTermVehicles,
   reminders,
-  userPreferences,
-  users,
   vehicleFinancing,
   vehicles,
 } from '../../db/schema';
-import { MAX_BIND_PARAMS } from '../../utils/chunk';
 import { UPDATED_AT_STEP_MS } from '../expenses/updated-at';
-import { MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../sync/money-rescale';
-
-export type SplitReminder = {
-  id: string;
-  expenseAmount: number | null;
-  expenseSplitConfig: unknown;
-};
-
-export interface SeenMoney {
-  currency: string;
-  splits: SplitReminder[];
-}
-
-const BIND_PARAMS_PER_SPLIT = 5;
-const BIND_PARAMS_FOR_THE_REST = 1000;
-
-export const MAX_GUARDED_SPLITS = Math.floor(
-  (MAX_BIND_PARAMS - BIND_PARAMS_FOR_THE_REST) / BIND_PARAMS_PER_SPLIT
-);
+import { MONEY_CENTS_FIELDS } from '../sync/money-rescale';
 
 const sqlInt = (value: number): SQL => sql.raw(String(Math.trunc(value)));
 
@@ -116,35 +103,52 @@ function rescalePremiumShares(owned: SQL, from: number, to: number, guard?: SQL)
   return sql`update ${shares} set ${sql.join(assignments, sql`, `)} from (${sharesOfTotal(legs, from, to)}) as shares where ${guarded(sql`${shares.termId} = shares.grp and ${shares.vehicleId} = shares.ord`, guard)}`;
 }
 
-const splitConfig = (value: unknown): SQL =>
-  typed(sql`${sql.param(value, reminders.expenseSplitConfig)}`, reminders.expenseSplitConfig);
+function floorOf(value: SQL): SQL {
+  const whole = sql`cast(${value} as bigint)`;
+  return sql`(${whole} - case when ${value} < ${whole} then 1 else 0 end)`;
+}
 
-function rescaleReminders(
-  db: AppHandle,
-  owned: SQL,
-  splits: SplitReminder[],
-  from: number,
-  to: number,
-  guard?: SQL
-): SQL {
-  const rescaled =
-    rescaleMoneyTables({ reminders: splits }, from, to, { reminders }).reminders ?? [];
-  const changed = rescaled.filter(
-    (row, i) => row.expenseSplitConfig !== splits[i]?.expenseSplitConfig
-  );
-  const config = changed.length
-    ? {
-        expenseSplitConfig: sql`case ${reminders.id} ${sql.join(
-          changed.map(
-            (row) => sql`when ${String(row.id)} then ${splitConfig(row.expenseSplitConfig)}`
-          ),
-          sql` `
-        )} else ${reminders.expenseSplitConfig} end`,
-      }
-    : {};
+function roundedHalfAway(value: SQL, from: number, to: number): SQL {
+  const ratio = sql`(${value} * ${sqlInt(to)} * 1.0 / ${sqlInt(from)})`;
+  return sql`case when ${ratio} < 0 then -${floorOf(sql`-${ratio} + 0.5`)} else ${floorOf(sql`${ratio} + 0.5`)} end`;
+}
+
+const ALLOCATIONS = 'allocations';
+const AMOUNT = 'amount';
+
+function isRescalableSplit(config: SQLWrapper): SQL {
+  const allocation = jsonArrayEntries(config, ALLOCATIONS, 'allocation');
+  const amountType = jsonTypeAt(allocation.element, AMOUNT);
+  return sql`${jsonTypeAt(config)} = 'object' and ${jsonStringAt(config, 'method')} = 'absolute'
+    and exists (select 1 from ${allocation.source})
+    and not exists (select 1 from ${allocation.source} where ${allocation.type} <> 'object' or coalesce(${amountType}, 'missing') <> 'number')`;
+}
+
+function rescaledSplit(config: SQLWrapper, total: Column, from: number, to: number): SQL {
+  const allocation = jsonArrayEntries(config, ALLOCATIONS, 'allocation');
+  const amount = jsonNumberAt(allocation.element, AMOUNT);
+  const [scaleTo, scaleFrom] = [sqlInt(to), sqlInt(from)];
+  const parts = sql`select ${allocation.index} as idx, ${allocation.element} as element,
+    ${floorOf(sql`${amount} + 0.5`)} as part, sum(${amount}) over () as raw_total from ${allocation.source}`;
+  const newTotal = sql`case when ${total} is null then ${roundedHalfAway(sql`raw_total`, from, to)} else ${rescaledMoney(total, from, to)} end`;
+  const remainders = sql`select idx, element, part, ${newTotal} as total,
+    ((part * ${scaleTo}) % ${scaleFrom} + ${scaleFrom}) % ${scaleFrom} as remainder from (${parts}) as parts`;
+  const floored = sql`select idx, element, total, remainder, (part * ${scaleTo} - remainder) / ${scaleFrom} as floored
+    from (${remainders}) as remainders`;
+  const shares = sql`select idx, element, floored + case when row_number() over (order by remainder desc, idx)
+    <= total - cast(sum(floored) over () as bigint) then 1 else 0 end as share from (${floored}) as floored`;
+  const allocations = sql`(select ${jsonAggregateInOrder(jsonWithNumberAt(sql`element`, AMOUNT, sql`share`), sql`idx`)} from (${shares}) as shares)`;
+  return jsonWithJsonAt(config, ALLOCATIONS, allocations);
+}
+
+function rescaleReminders(db: AppHandle, owned: SQL, from: number, to: number, guard?: SQL): SQL {
+  const config = reminders.expenseSplitConfig;
   return db
     .update(reminders)
-    .set({ ...rescaledSet(reminders, from, to), ...config })
+    .set({
+      ...rescaledSet(reminders, from, to),
+      expenseSplitConfig: sql`case when ${isRescalableSplit(config)} then ${rescaledSplit(config, reminders.expenseAmount, from, to)} else ${config} end`,
+    })
     .where(and(owned, guard))
     .getSQL();
 }
@@ -172,92 +176,35 @@ function ownedMoneyRows(db: AppHandle, userId: string) {
   ];
   return {
     plain,
-    expenses: eq(expenses.userId, userId),
-    termVehicles: inArray(insuranceTermVehicles.termId, ownedTerms),
+    termVehicles: inArray(insuranceTermVehicles.termId, ownedTerms) as SQL,
     reminders: eq(reminders.userId, userId),
   };
 }
 
+export type StepGuard = (step: number) => SQL | undefined;
+
 export function rescaleStatements(
   db: AppHandle,
   userId: string,
-  splits: SplitReminder[],
   from: number,
   to: number,
-  guard?: SQL
+  guard: StepGuard = () => undefined
 ): SQL[] {
   const owned = ownedMoneyRows(db, userId);
+  const plain = owned.plain.map(([table, rows], step) =>
+    db
+      .update(table)
+      .set(rescaledSet(table, from, to))
+      .where(and(rows, guard(step)))
+      .getSQL()
+  );
+  const next = plain.length;
   return [
-    ...owned.plain.map(([table, rows]) =>
-      db
-        .update(table)
-        .set(rescaledSet(table, from, to))
-        .where(and(rows, guard))
-        .getSQL()
-    ),
-    rescaleExpenses(userId, from, to, guard),
-    rescalePremiumShares(owned.termVehicles, from, to, guard),
-    rescaleReminders(db, owned.reminders, splits, from, to, guard),
+    ...plain,
+    rescaleExpenses(userId, from, to, guard(next)),
+    rescalePremiumShares(owned.termVehicles, from, to, guard(next + 1)),
+    rescaleReminders(db, owned.reminders, from, to, guard(next + 2)),
   ];
-}
-
-export function rescaleLocks(db: AppHandle, userId: string): LockTarget[] {
-  const owned = ownedMoneyRows(db, userId);
-  const rows: [Table, SQL][] = [
-    ...owned.plain,
-    [expenses, owned.expenses],
-    [insuranceTermVehicles, owned.termVehicles],
-    [reminders, owned.reminders],
-  ];
-  return lockTargets(
-    'no key update',
-    rows.map(([table, where]) => sql`select 1 from ${table} where ${where}`)
-  );
-}
-
-const splitColumns = {
-  id: reminders.id,
-  expenseAmount: reminders.expenseAmount,
-  expenseSplitConfig: reminders.expenseSplitConfig,
-};
-
-export function readSplits(db: AppHandle, userId: string): Promise<SplitReminder[]> {
-  return db
-    .select(splitColumns)
-    .from(reminders)
-    .where(and(eq(reminders.userId, userId), isNotNull(reminders.expenseSplitConfig)));
-}
-
-export async function readSeenMoney(db: AppHandle, userId: string): Promise<SeenMoney | null> {
-  const rows = await db
-    .select({ currency: userPreferences.currencyUnit, ...splitColumns })
-    .from(users)
-    .leftJoin(userPreferences, eq(userPreferences.userId, users.id))
-    .leftJoin(
-      reminders,
-      and(eq(reminders.userId, users.id), isNotNull(reminders.expenseSplitConfig))
-    )
-    .where(eq(users.id, userId))
-    .orderBy(reminders.id);
-  const currency = rows[0]?.currency;
-  if (!currency) return null;
-  const splits = rows.flatMap(({ id, expenseAmount, expenseSplitConfig }) =>
-    id === null ? [] : [{ id, expenseAmount, expenseSplitConfig }]
-  );
-  return { currency, splits };
-}
-
-export function splitsUnchanged(userId: string, splits: SplitReminder[]): SQL {
-  const mine = sql`${reminders.userId} = ${userId} and ${reminders.expenseSplitConfig} is not null`;
-  const count = (where: SQL) => sql`(select count(*) from ${reminders} where ${where})`;
-  const total = sqlInt(splits.length);
-  if (splits.length === 0) return sql`${count(mine)} = 0`;
-  const seen = splits.map(
-    ({ id, expenseAmount, expenseSplitConfig }) =>
-      sql`(${typed(sql`${id}`, reminders.id)}, ${typed(sql`${sql.param(expenseAmount, reminders.expenseAmount)}`, reminders.expenseAmount)}, ${splitConfig(expenseSplitConfig)})`
-  );
-  const matching = sql`(select count(*) from ${reminders} join (values ${sql.join(seen, sql`, `)}) as seen (id, amount, config) on ${reminders.id} = seen.id where ${mine} and ${reminders.expenseAmount} is not distinct from seen.amount and ${reminders.expenseSplitConfig} = seen.config)`;
-  return sql`${count(mine)} = ${total} and ${matching} = ${total}`;
 }
 
 export async function rescaleOwnedMoney(
@@ -266,8 +213,7 @@ export async function rescaleOwnedMoney(
   from: number,
   to: number
 ): Promise<void> {
-  const splits = await readSplits(tx, userId);
-  for (const statement of rescaleStatements(tx, userId, splits, from, to)) {
+  for (const statement of rescaleStatements(tx, userId, from, to)) {
     await rawAll(tx, statement);
   }
 }

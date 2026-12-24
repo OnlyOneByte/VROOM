@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
-import { eq, type Table } from 'drizzle-orm';
+import { eq, getTableName, type Table } from 'drizzle-orm';
+import { Hono } from 'hono';
 import { appContext } from '../../../app-context';
 import {
   expenses,
@@ -15,24 +16,21 @@ import {
   vehicleFinancing,
   vehicles,
 } from '../../../db/schema';
-import { countStatements } from '../../../db/statement-count';
+import { errorHandler } from '../../../middleware';
 import {
   createTestApp,
   ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
-import { traceRequest } from '../../../test-helpers/query-trace';
+import { type QueryTrace, traceRequest } from '../../../test-helpers/query-trace';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
+import { DEFAULT_UNIT_PREFERENCES } from '../../../types';
 import { minorUnitScale } from '../../../utils/money';
 import { MONEY_CENTS_FIELDS } from '../../sync/money-rescale';
-import { MAX_GUARDED_SPLITS, readSeenMoney } from '../currency-rescale';
 import { changeCurrencyInOnePipeline, updatePreferencesWithCurrency } from '../repository';
-import {
-  DEV_SHA,
-  devSettingsResponse,
-  devUpdatePreferencesWithCurrency,
-} from './reference/currency-change-dev';
+import { DEV_SHA, devUpdatePreferencesWithCurrency } from './reference/currency-change-dev';
+import { devSettingsRoutes } from './reference/settings-routes-dev';
 
 const OWNER = 'parity-owner';
 const OTHER = 'parity-other';
@@ -40,8 +38,18 @@ const FROZEN_AT = Date.UTC(2025, 2, 30, 13, 45, 7);
 const STEP_MS = 37_000;
 const DAY = new Date(Date.UTC(2024, 5, 1));
 const PINNED_TZ = 'Pacific/Auckland';
-const BIG_SPLIT =
-  '{"method":"absolute","allocations":[{"vehicleId":"car-a","amount":9007199254740993}]}';
+
+const RESCALED_TABLES = [
+  vehicles,
+  vehicleFinancing,
+  insuranceTerms,
+  insuranceClaims,
+  insuranceCoverages,
+  insuranceTermDiscounts,
+  expenses,
+  insuranceTermVehicles,
+  reminders,
+].map((table) => getTableName(table));
 
 const TABLES: Record<string, Table> = {
   vehicles,
@@ -59,7 +67,15 @@ const TABLES: Record<string, Table> = {
 
 type Row = Record<string, unknown>;
 
-const STEPS = ['JPY', 'BHD', 'USD', 'EUR', 'KWD', 'JPY'];
+const STEPS: Record<string, unknown>[] = [
+  { currencyUnit: 'JPY' },
+  { currencyUnit: 'BHD', unitPreferences: { distanceUnit: 'kilometers' } },
+  { currencyUnit: 'USD', businessMileageRate: 0.5 },
+  { currencyUnit: 'EUR' },
+  { currencyUnit: 'KWD', unitPreferences: { volumeUnit: 'liters' } },
+  { currencyUnit: 'NOT-A-CURRENCY' },
+  { currencyUnit: 'JPY' },
+];
 
 let ctx: TestApp | undefined;
 let previousTz: string | undefined;
@@ -69,7 +85,8 @@ beforeAll(() => {
   process.env.TZ = PINNED_TZ;
 });
 afterAll(() => {
-  process.env.TZ = previousTz;
+  if (previousTz === undefined) delete process.env.TZ;
+  else process.env.TZ = previousTz;
 });
 afterEach(() => {
   setSystemTime();
@@ -84,15 +101,55 @@ const absolute = (amounts: unknown[]) => ({
   allocations: amounts.map((amount, i) => ({ vehicleId: `car-${'abc'[i % 3]}`, amount })),
 });
 
+const MALFORMED_SPLITS: Record<string, unknown> = {
+  'r-string-amount': absolute(['500', 501]),
+  'r-missing-amount': {
+    method: 'absolute',
+    allocations: [{ vehicleId: 'x' }, { vehicleId: 'y', amount: 900 }],
+  },
+  'r-not-an-object': { method: 'absolute', allocations: [5, { vehicleId: 'y', amount: 3 }] },
+  'r-json-string': JSON.stringify(absolute([1001, 2])),
+};
+
+const WELL_FORMED_SPLITS: [string, number | null, unknown][] = [
+  ['r-absolute', 10001, absolute([3333, 3334, 3334])],
+  ['r-no-total', null, absolute([501, 499])],
+  ['r-fraction', 1000, absolute([333.5, 666.5])],
+  ['r-fraction-no-total', null, absolute([100.25, 200.5])],
+  ['r-off-total', 1000, absolute([333, 333])],
+  ['r-negative', -500, absolute([-250, -250])],
+  [
+    'r-extra-keys',
+    250,
+    {
+      note: 'kept',
+      method: 'absolute',
+      allocations: [
+        { share: 'a', amount: 250, vehicleId: 'car-a' },
+        { vehicleId: 'car-b', amount: 0 },
+      ],
+      tail: [1, 2],
+    },
+  ],
+  ['r-even', 5005, { method: 'even', vehicleIds: ['car-a', 'car-b'] }],
+  [
+    'r-percentage',
+    5005,
+    { method: 'percentage', allocations: [{ vehicleId: 'a', percentage: 100 }] },
+  ],
+  ['r-array', 700, ['oops']],
+  ['r-empty', 0, { method: 'absolute', allocations: [] }],
+  ['r-plain', 4004, null],
+];
+
 async function seedOwner(owner: string, prefix: string): Promise<void> {
   const id = (name: string) => `${prefix}${name}`;
-  await db()
-    .insert(userPreferences)
-    .values({
-      userId: owner,
-      currencyUnit: 'USD',
-      unitPreferences: { distanceUnit: 'km' } as never,
-    });
+  await db().insert(userPreferences).values({
+    userId: owner,
+    currencyUnit: 'USD',
+    unitPreferences: DEFAULT_UNIT_PREFERENCES,
+    businessMileageRate: 0.67,
+  });
   await db()
     .insert(vehicles)
     .values([
@@ -221,21 +278,8 @@ async function seedOwner(owner: string, prefix: string): Promise<void> {
   await db()
     .insert(reminders)
     .values([
-      reminder('r-absolute', 10001, absolute([3333, 3334, 3334])),
-      reminder('r-no-amount', null, absolute([501, 499])),
-      reminder('r-string-amount', 1001, absolute(['500', 501])),
-      reminder('r-fraction', 1000, absolute([333.5, 666.5])),
-      reminder('r-missing', 900, {
-        method: 'absolute',
-        allocations: [{ vehicleId: 'x' }, { vehicleId: 'y', amount: 900 }],
-      }),
-      reminder(
-        'r-non-object',
-        700,
-        absolute([700]).allocations.map(() => 'oops')
-      ),
-      reminder('r-even', 5005, { method: 'even', vehicleIds: ['car-a', 'car-b'] }),
-      reminder('r-plain', 4004, null),
+      ...WELL_FORMED_SPLITS.map(([name, amount, split]) => reminder(name, amount, split)),
+      ...Object.entries(MALFORMED_SPLITS).map(([name, split]) => reminder(name, 900, split)),
     ]);
 }
 
@@ -263,76 +307,137 @@ async function snapshot(): Promise<Record<string, Row[]>> {
 }
 
 const json = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+const isMalformed = (row: Row) =>
+  Object.keys(MALFORMED_SPLITS).includes(String(row.id).replace(/^other-/, ''));
 
-async function runSteps(change: (code: string) => Promise<unknown>) {
+function apartFromMalformedSplits(tables: Record<string, Row[]>): Record<string, Row[]> {
+  return {
+    ...tables,
+    reminders: (tables.reminders ?? []).map((row) =>
+      isMalformed(row) ? { ...row, expenseSplitConfig: 'left as stored' } : row
+    ),
+  };
+}
+
+async function malformedSplits(): Promise<Record<string, unknown>> {
+  const rows = (await snapshot()).reminders ?? [];
+  return Object.fromEntries(
+    rows.filter(isMalformed).map((row) => [row.id, json(row.expenseSplitConfig)])
+  );
+}
+
+const warmApp = () => (ctx as TestApp).app;
+const warmCookie = () => (ctx as TestApp).cookie;
+
+const devApp = new Hono();
+devApp.onError(errorHandler);
+devApp.route('/api/v1/settings', devSettingsRoutes);
+
+const putSettings = (app: Hono, cookie: string, body: Record<string, unknown>) =>
+  sendSweepCall(app, cookie, 'PUT', '/api/v1/settings', { body });
+
+async function answer(res: Response) {
+  return {
+    status: res.status,
+    contentType: res.headers.get('content-type'),
+    body: await res.text(),
+  };
+}
+
+async function runSteps(send: (body: Record<string, unknown>) => Promise<unknown>) {
   const results: unknown[] = [];
-  for (const [i, code] of STEPS.entries()) {
+  for (const [i, body] of STEPS.entries()) {
     setSystemTime(new Date(FROZEN_AT + (i + 1) * STEP_MS));
-    results.push({ code, response: json(await change(code)), tables: await snapshot() });
+    await sendSweepCall(warmApp(), warmCookie(), 'GET', '/api/v1/auth/me', {});
+    const response = await send(body);
+    results.push({ body, response, tables: apartFromMalformedSplits(await snapshot()) });
   }
   return results;
 }
 
 async function devRun() {
-  ctx = await seedBoth();
-  const results = await runSteps(async (code) =>
-    devSettingsResponse(await devUpdatePreferencesWithCurrency(db(), OWNER, { currencyUnit: code }))
+  const app = await seedBoth();
+  ctx = app;
+  const results = await runSteps(async (body) =>
+    answer(await putSettings(devApp, app.cookie, body))
   );
-  ctx.close();
+  app.close();
+  ctx = undefined;
   return results;
 }
 
+const updatedTables = (statement: string) =>
+  RESCALED_TABLES.filter((name) => statement.includes(`update "${name}"`));
+
+function expectWriteShape(trace: QueryTrace): void {
+  const writes = trace.sql.map(updatedTables).filter((tables) => tables.length > 0);
+  expect(writes).toEqual(ON_POSTGRES ? [RESCALED_TABLES] : RESCALED_TABLES.map((name) => [name]));
+  const order = RESCALED_TABLES.map((name) =>
+    (trace.sql.find((text) => text.includes(`update "${name}"`)) ?? '').indexOf(`update "${name}"`)
+  );
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  const touchingReminders = trace.sql.filter((text) => text.includes('"reminders"'));
+  expect(touchingReminders.every((text) => text.includes('update "reminders"'))).toBe(true);
+}
+
+function expectedRoundTrips(rescales: boolean, accepted: boolean): number {
+  if (!accepted) return 1;
+  if (ON_POSTGRES) return 3;
+  return rescales ? 15 : 6;
+}
+
 async function routeRun() {
-  ctx = await seedBoth();
-  const app = ctx;
+  const app = await seedBoth();
+  ctx = app;
+  const seeded = await malformedSplits();
+  expect(Object.keys(seeded)).toHaveLength(2 * Object.keys(MALFORMED_SPLITS).length);
   let current = 'USD';
-  return runSteps(async (code) => {
-    const sent: { body?: Promise<unknown> } = {};
-    const trace = await traceChange(app, code, sent);
-    const rescales = minorUnitScale(current) !== minorUnitScale(code);
-    current = code;
-    expect(trace.status).toBe(200);
-    expect(trace.roundTrips).toBe(ON_POSTGRES ? 3 : rescales ? 15 : 5);
-    return sent.body;
+  const results = await runSteps(async (body) => {
+    let response: unknown;
+    const trace = await traceRequest(async () => {
+      const res = await putSettings(app.app, app.cookie, body);
+      response = await answer(res.clone() as Response);
+      return res;
+    }, false);
+    const code = String(body.currencyUnit);
+    const accepted = trace.status === 200;
+    const rescales = accepted && minorUnitScale(current) !== minorUnitScale(code);
+    if (accepted) current = code;
+    expect(trace.roundTrips).toBe(expectedRoundTrips(rescales, accepted));
+    if (rescales) expectWriteShape(trace);
+    return response;
   });
+  expect(await malformedSplits()).toEqual(seeded);
+  return results;
 }
 
 describe(`a currency change answers and stores exactly what dev ${DEV_SHA.slice(0, 7)} did`, () => {
   test(
-    'every response and every money table, for both accounts, after each step',
+    'every HTTP response and every money table, for both accounts, after each step',
     async () => {
       const dev = await devRun();
-      expect(await routeRun()).toEqual(dev);
+      const now = await routeRun();
+      expect(now).toEqual(dev);
     },
     SETUP_TIMEOUT_MS * 2
   );
 });
 
-async function traceChange(app: TestApp, code: string, sent: { body?: Promise<unknown> } = {}) {
-  await traceRequest(() => sendSweepCall(app.app, app.cookie, 'GET', '/api/v1/auth/me', {}), false);
-  return traceRequest(async () => {
-    const res = await sendSweepCall(app.app, app.cookie, 'PUT', '/api/v1/settings', {
-      body: { currencyUnit: code },
-    });
-    sent.body = res.clone().json();
-    return res;
-  }, false);
-}
-
-const ALLOCATION_WITHOUT_AMOUNT = /(^|-)r-missing$/;
+const OFF_TOTAL = /(^|-)r-off-total$/;
 
 function moneyOf(tables: Record<string, Row[]>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, rows] of Object.entries(tables)) {
     if (key === 'userPreferences') continue;
-    const wellFormed = rows.filter((row) => !ALLOCATION_WITHOUT_AMOUNT.test(String(row.id)));
-    const money = wellFormed.map((row) =>
-      Object.fromEntries(
-        Object.entries(row).filter(
-          ([name]) => MONEY_CENTS_FIELDS.has(name) || name === 'expenseSplitConfig'
+    const money = rows
+      .filter((row) => !OFF_TOTAL.test(String(row.id)))
+      .map((row) =>
+        Object.fromEntries(
+          Object.entries(row).filter(
+            ([name]) => MONEY_CENTS_FIELDS.has(name) || name === 'expenseSplitConfig'
+          )
         )
-      )
-    );
+      );
     const totals: Record<string, number> = {};
     for (const row of money) {
       for (const [name, value] of Object.entries(row)) {
@@ -346,13 +451,13 @@ function moneyOf(tables: Record<string, Row[]>): Record<string, unknown> {
 
 describe('a JPY to USD and back round trip', () => {
   test(
-    'leaves every money value and total of both accounts as it was, apart from a split allocation with no amount',
+    'leaves every money value, split allocation and total of both accounts as it was, apart from a split that does not add up to its amount',
     async () => {
-      ctx = await seedBoth();
-      const app = ctx;
-      const change = async (code: string) => {
-        const trace = await traceChange(app, code);
-        expect(trace.status).toBe(200);
+      const app = await seedBoth();
+      ctx = app;
+      const change = async (currencyUnit: string) => {
+        const res = await putSettings(app.app, app.cookie, { currencyUnit });
+        expect(res.status).toBe(200);
       };
       await change('JPY');
       await db()
@@ -369,204 +474,49 @@ describe('a JPY to USD and back round trip', () => {
   );
 });
 
-describe('round trips of a currency change', () => {
+describe.if(ON_POSTGRES)('the one-pipeline change on Postgres', () => {
   test(
-    'Postgres sends the lock and the whole rescale in one pipeline: 3 round trips',
+    'writes nothing when the currency it was given is no longer the stored one',
     async () => {
-      ctx = await seedBoth();
-      for (const code of ['JPY', 'EUR']) {
-        const trace = await traceChange(ctx, code);
-        expect(trace.status).toBe(200);
-        expect(trace.roundTrips).toBe(ON_POSTGRES ? 3 : 15);
-      }
+      const app = await seedBoth();
+      ctx = app;
+      await app.sql.run("UPDATE user_preferences SET currency_unit = 'JPY' WHERE user_id = ?", [
+        OWNER,
+      ]);
+      const before = await snapshot();
+      const changed = await changeCurrencyInOnePipeline(db(), OWNER, 'USD', {
+        currencyUnit: 'BHD',
+      });
+      expect(changed).toBeNull();
+      expect(await snapshot()).toEqual(before);
     },
     SETUP_TIMEOUT_MS
   );
 
-  const inexact: [string, (app: TestApp) => Promise<unknown>][] = [
-    [
-      'an amount past 2^53',
-      (app) =>
-        app.sql.run(
-          'INSERT INTO reminders (id, user_id, name, type, frequency, start_date, expense_amount, expense_split_config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [
-            'r-big',
-            OWNER,
-            'R',
-            'expense',
-            'monthly',
-            1717200000,
-            7,
-            BIG_SPLIT,
-            1717200000,
-            1717200000,
-          ]
-        ),
-    ],
-    [
-      'a split stored as a JSON string',
-      () =>
-        db()
-          .insert(reminders)
-          .values({
-            id: 'r-json-string',
-            userId: OWNER,
-            name: 'R',
-            type: 'expense',
-            frequency: 'monthly',
-            startDate: DAY,
-            expenseAmount: 1003,
-            expenseSplitConfig: JSON.stringify(absolute([1001, 2])) as never,
-          }),
-    ],
-  ];
-  for (const [what, seedOdd] of inexact) {
-    test.if(ON_POSTGRES)(
-      `${what} falls back to the locked change, with dev’s result`,
-      async () => {
-        const seed = async () => {
-          ctx = await seedBoth();
-          await seedOdd(ctx);
-          setSystemTime(new Date(FROZEN_AT + STEP_MS));
-        };
-        await seed();
-        const want = json(
-          await devUpdatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'JPY' })
-        );
-        const wantTables = await snapshot();
-        ctx?.close();
-        await seed();
-        const trace = await traceChange(ctx as unknown as TestApp, 'JPY');
-        expect(trace.roundTrips).toBeGreaterThan(3);
-        expect(await snapshot()).toEqual(wantTables);
-        const [prefs] = await db()
-          .select()
-          .from(userPreferences)
-          .where(eq(userPreferences.userId, OWNER));
-        expect(json(prefs)).toEqual(want);
-      },
-      SETUP_TIMEOUT_MS * 2
-    );
-  }
-});
-
-describe.if(ON_POSTGRES)(
-  'the one-pipeline change writes nothing when what it read went stale',
-  () => {
-    const stale: [string, (app: TestApp) => Promise<unknown>][] = [
-      [
-        'the currency changed',
-        (app) =>
-          app.sql.run("UPDATE user_preferences SET currency_unit = 'JPY' WHERE user_id = ?", [
-            OWNER,
-          ]),
-      ],
-      [
-        'a split changed',
-        (app) =>
-          app.sql.run(
-            'UPDATE reminders SET expense_split_config = \'{"method":"even"}\' WHERE id = \'r-absolute\''
-          ),
-      ],
-      [
-        'a reminder amount changed',
-        (app) => app.sql.run("UPDATE reminders SET expense_amount = 1 WHERE id = 'r-absolute'"),
-      ],
-      [
-        'a split reminder was added',
-        (app) =>
-          app.sql.run(
-            'INSERT INTO reminders (id, user_id, name, type, frequency, start_date, expense_amount, expense_split_config) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [
-              'r-new',
-              OWNER,
-              'R',
-              'expense',
-              'monthly',
-              1717200000,
-              3,
-              JSON.stringify(absolute([1, 2])),
-            ]
-          ),
-      ],
-    ];
-    for (const [what, change] of stale) {
-      test(
-        what,
-        async () => {
-          ctx = await seedBoth();
-          const seen = await readSeenMoney(db(), OWNER);
-          expect(seen?.splits.length).toBe(7);
-          await change(ctx);
-          const before = await snapshot();
-          const changed = await changeCurrencyInOnePipeline(db(), OWNER, seen as never, {
-            currencyUnit: 'BHD',
-          });
-          expect(changed).toBeNull();
-          expect(await snapshot()).toEqual(before);
-        },
-        SETUP_TIMEOUT_MS
+  test(
+    'with a stale currency it falls back to the locked change and rescales from the stored one',
+    async () => {
+      const seed = async () => {
+        const app = await seedBoth();
+        ctx = app;
+        await app.sql.run("UPDATE user_preferences SET currency_unit = 'JPY' WHERE user_id = ?", [
+          OWNER,
+        ]);
+        setSystemTime(new Date(FROZEN_AT + STEP_MS));
+      };
+      await seed();
+      const want = json(
+        await devUpdatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'BHD' })
       );
-    }
-
-    test(
-      'with nothing stale it writes, and the full change still matches dev',
-      async () => {
-        ctx = await seedBoth();
-        const seen = await readSeenMoney(db(), OWNER);
-        const changed = await changeCurrencyInOnePipeline(db(), OWNER, seen as never, {
-          currencyUnit: 'BHD',
-        });
-        expect(changed?.currencyUnit).toBe('BHD');
-        const updated = await updatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'JPY' });
-        expect(updated.currencyUnit).toBe('JPY');
-      },
-      SETUP_TIMEOUT_MS
-    );
-  }
-);
-
-const BOUND_TIMEOUT_MS = 60_000;
-
-async function seedSplitReminders(count: number): Promise<void> {
-  const rows = Array.from({ length: count }, (_, i) => ({
-    id: `bound-${String(i).padStart(6, '0')}`,
-    userId: OWNER,
-    name: 'R',
-    type: 'expense',
-    frequency: 'monthly',
-    startDate: DAY,
-    expenseAmount: 1001,
-    expenseSplitConfig: absolute([500, 501]) as never,
-  }));
-  for (let i = 0; i < rows.length; i += 2000) {
-    await db()
-      .insert(reminders)
-      .values(rows.slice(i, i + 2000));
-  }
-}
-
-describe.if(ON_POSTGRES)('the bind-parameter bound on guarded splits', () => {
-  for (const [count, fits] of [
-    [MAX_GUARDED_SPLITS, true],
-    [MAX_GUARDED_SPLITS + 1, false],
-  ] as const) {
-    test(
-      `${count} split reminders ${fits ? 'fit in one pipeline' : 'take the locked change'}`,
-      async () => {
-        ctx = await createTestApp({ id: OWNER, email: 'owner@parity.test' });
-        await db().insert(userPreferences).values({ userId: OWNER, currencyUnit: 'USD' });
-        await seedSplitReminders(count);
-        const { result, statements } = await countStatements(() =>
-          updatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'JPY' })
-        );
-        expect(result.currencyUnit).toBe('JPY');
-        expect(statements <= 3).toBe(fits);
-        const [first] = await db().select().from(reminders).where(eq(reminders.id, 'bound-000000'));
-        expect(first?.expenseAmount).toBe(10);
-        expect(first?.expenseSplitConfig).toEqual(absolute([5, 5]) as never);
-      },
-      BOUND_TIMEOUT_MS
-    );
-  }
+      const wantTables = apartFromMalformedSplits(await snapshot());
+      ctx?.close();
+      await seed();
+      const got = json(
+        await updatePreferencesWithCurrency(db(), OWNER, { currencyUnit: 'BHD' }, 'USD')
+      );
+      expect(got).toEqual(want);
+      expect(apartFromMalformedSplits(await snapshot())).toEqual(wantTables);
+    },
+    SETUP_TIMEOUT_MS * 2
+  );
 });

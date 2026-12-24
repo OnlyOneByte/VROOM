@@ -14,7 +14,7 @@ import { DATABASES, type DbErrorKind, type DialectName } from './registry';
 import type { DialectSql } from './sql';
 
 export type { DbErrorKind } from './registry';
-export { type DialectSql, sqlTrue } from './sql';
+export { type DialectSql, type JsonArrayEntries, type JsonType, sqlTrue } from './sql';
 
 const DIALECT_NAMES = Object.keys(DATABASES) as DialectName[];
 
@@ -39,6 +39,13 @@ export const {
   jsonTuple,
   jsonRecord,
   jsonEquals,
+  jsonTypeAt,
+  jsonStringAt,
+  jsonNumberAt,
+  jsonArrayEntries,
+  jsonWithNumberAt,
+  jsonWithJsonAt,
+  jsonAggregateInOrder,
 } = active;
 
 export function insertionOrder(table: Table, id: Column): SQL {

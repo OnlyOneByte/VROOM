@@ -6,6 +6,13 @@ import {
   oidcProviderSettings,
 } from '../../../config';
 import type { Availability, ProviderDescriptor } from '../../providers/descriptor';
+import {
+  instantiateServerProvider,
+  lookupDescriptor,
+  type ProviderRow,
+  type ServerInstantiationSpec,
+} from '../../providers/instantiate';
+import type { KindRegistry } from '../../providers/registries';
 import { githubApp, githubAuthProvider } from './github';
 import { googleAuthProvider } from './google';
 import {
@@ -133,25 +140,47 @@ export async function ensureSignInProvidersDiscovered(only?: string): Promise<vo
   await Promise.all(Object.values(table).map((descriptor) => descriptor.prepare?.()));
 }
 
-function descriptorFor(id: string): AuthProviderDescriptor | undefined {
-  const table = SIGN_IN_PROVIDERS;
-  return Object.hasOwn(table, id) ? table[id] : undefined;
+const SIGN_IN_INSTANTIATION: ServerInstantiationSpec<
+  'auth',
+  void,
+  OAuthProviderConfig,
+  AuthFeatures
+> = {
+  descriptorOf: (row) => lookupDescriptor(SIGN_IN_PROVIDERS, row.providerType),
+  unsupported: (providerType) => `Unsupported sign-in provider: ${providerType}`,
+  input: () => undefined,
+};
+
+export const SIGN_IN_REGISTRY = {
+  descriptors: SIGN_IN_PROVIDERS,
+  instantiate: (row: ProviderRow): OAuthProviderConfig =>
+    instantiateServerProvider(SIGN_IN_INSTANTIATION, row).instance,
+} satisfies KindRegistry;
+
+function signInRow(id: string): ProviderRow {
+  return { id, userId: '', domain: 'auth', providerType: id, credentials: '', config: {} };
+}
+
+function signInDescriptor(id: string): AuthProviderDescriptor | undefined {
+  return lookupDescriptor(SIGN_IN_PROVIDERS, id);
+}
+
+function instantiateSignIn(id: string): OAuthProviderConfig {
+  return SIGN_IN_REGISTRY.instantiate(signInRow(id));
 }
 
 export function getProvider(id: string): OAuthProviderConfig | undefined {
-  return descriptorFor(id)?.create();
+  return signInDescriptor(id) ? instantiateSignIn(id) : undefined;
 }
 
 export function getEnabledProvider(id: string): OAuthProviderConfig | undefined {
-  const descriptor = descriptorFor(id);
-  return descriptor?.availability() === 'available' ? descriptor.create() : undefined;
+  return signInDescriptor(id)?.availability() === 'available' ? instantiateSignIn(id) : undefined;
 }
 
 export function getEnabledProviders(): OAuthProviderConfig[] {
-  const table = SIGN_IN_PROVIDERS;
-  return Object.values(table)
-    .filter((descriptor) => descriptor.availability() === 'available')
-    .map((descriptor) => descriptor.create());
+  return Object.entries(SIGN_IN_PROVIDERS)
+    .filter(([, descriptor]) => descriptor.availability() === 'available')
+    .map(([id]) => instantiateSignIn(id));
 }
 
 export function hasSignInProvider(): boolean {
