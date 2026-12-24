@@ -67,6 +67,30 @@ describe('LoanHero', () => {
 		);
 	});
 
+	test.each(['weekly', 'bi-weekly'] as const)(
+		'a %s loan counts its payments against the term in months, not as monthly payments',
+		paymentFrequency => {
+			mount({ paymentFrequency });
+
+			expect(screen.getByTestId('loan-sentence')).toHaveTextContent(
+				/^3 payments made on a 60-month loan\. At \$400\.00 (a week|every two weeks) it's paid off in Nov 2029\.$/
+			);
+		}
+	);
+
+	test.each(['weekly', 'bi-weekly'] as const)(
+		'a %s loan without a projected payoff says so instead of giving a date',
+		paymentFrequency => {
+			const financing = makeLoan({ paymentFrequency });
+			render(LoanHero, { financing, payments: [], paymentsLoaded: true, payoffDate: null });
+
+			expect(screen.getByTestId('loan-sentence')).toHaveTextContent(
+				/^0 payments made on a 60-month loan\. At \$400\.00 (a week|every two weeks) there's no projected payoff\.$/
+			);
+			expect(screen.getByTestId('loan-sentence')).not.toHaveTextContent(/paid off/);
+		}
+	);
+
 	test('an extra or larger payment still counts as a payment made', () => {
 		mount();
 

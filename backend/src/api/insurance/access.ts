@@ -1,24 +1,40 @@
 import type { Context } from 'hono';
+import { appContext } from '../../app-context';
+import { dbCapabilities } from '../../db/dialect/active';
+import { type InsuranceClaim, userPreferences } from '../../db/schema';
 import { NotFoundError } from '../../errors';
+import { preferencesAtCheck } from '../../middleware/auth';
 import { bodyCarIds, deferrable, type ResourceOf } from '../../permissions/authorize';
-import { loadResolver } from '../../permissions/grants';
+import { loadResolver, vehicleResources } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
-import { type FullPolicy, readPolicies } from './read';
+import { insuranceOneStatement } from './one-statement';
+import { type PolicyReadOptions, readPolicies } from './policy-reads';
+import type { FullPolicy, Item } from './read';
 
-interface LoadedPolicy {
+export interface LoadedPolicy {
   policy: FullPolicy;
   scale: number;
+  items: Item[];
+  claims?: InsuranceClaim[];
+  fingerprint?: string;
 }
 
 const loadedAtCheck = new WeakMap<Context, LoadedPolicy>();
 
-async function loadPolicy(c: Context | undefined, policyId: string): Promise<LoadedPolicy> {
+async function loadPolicy(
+  c: Context | undefined,
+  policyId: string,
+  options: PolicyReadOptions = {}
+): Promise<LoadedPolicy> {
   const cached = c ? loadedAtCheck.get(c) : undefined;
   if (cached?.policy.id === policyId) return cached;
-  const { policies, scaleOf } = await readPolicies({ policyId });
+  const { policies, scaleOf, items, claims, fingerprint } = await readPolicies(
+    { policyId },
+    options
+  );
   const policy = policies[0];
   if (!policy) throw new NotFoundError('Insurance policy');
-  const loaded = { policy, scale: scaleOf(policy.userId) };
+  const loaded = { policy, scale: scaleOf(policy.userId), items, claims, fingerprint };
   if (c) loadedAtCheck.set(c, loaded);
   return loaded;
 }
@@ -38,14 +54,37 @@ export async function policyDocumentResources(
   return vehicles.length > 0 ? vehicles : owner;
 }
 
-export const fromPolicyOwner: ResourceOf = async (c) => {
-  const { policy } = await loadPolicy(c, c.req.param('id') ?? '');
+const writerPreferences = (c: Context): PolicyReadOptions =>
+  dbCapabilities().rowLocks ? { ensurePreferencesOf: c.get('user').id } : {};
+
+const ownerOf = async (c: Context, options: PolicyReadOptions): Promise<Resource> => {
+  const { policy } = await loadPolicy(c, c.req.param('id') ?? '', options);
   return { kind: 'account', userId: policy.userId };
 };
 
-export const fromPolicyOwnerWithBodyCar: ResourceOf = deferrable(fromPolicyOwner, (c) =>
-  bodyCarIds(c, 'vehicleId')
+const writerOf = (c: Context, options: PolicyReadOptions): Promise<Resource> =>
+  ownerOf(c, { ...options, ...writerPreferences(c) });
+
+const bodyCar = (c: Context) => bodyCarIds(c, 'vehicleId');
+
+export const fromPolicyOwnerReading: ResourceOf = deferrable((c) => ownerOf(c, {}), bodyCar);
+
+export const fromPolicyOwner: ResourceOf = deferrable((c) => writerOf(c, {}), bodyCar);
+
+export const fromPolicySnapshotOwner: ResourceOf = deferrable(
+  (c) => writerOf(c, { fingerprint: insuranceOneStatement.applies() }),
+  bodyCar
 );
+
+const oneClaim = (c: Context): PolicyReadOptions =>
+  insuranceOneStatement.applies() ? { claims: { claimId: c.req.param('claimId') ?? '' } } : {};
+
+export const fromPolicyOwnerWithClaim: ResourceOf = deferrable(
+  (c) => writerOf(c, oneClaim(c)),
+  bodyCar
+);
+
+export const fromPolicyOwnerWithBodyCar: ResourceOf = fromPolicyOwner;
 
 export async function policyAtCheck(c: Context, policyId: string): Promise<FullPolicy> {
   return (await loadPolicy(c, policyId)).policy;
@@ -55,13 +94,24 @@ export function loadedPolicyAtCheck(c: Context, policyId: string): Promise<Loade
   return loadPolicy(c, policyId);
 }
 
-export const fromPolicyReaders: ResourceOf = async (c) => {
-  const { policy } = await loadPolicy(c, c.req.param('id') ?? '');
+export async function withOwnPreferencesRow(c: Context): Promise<void> {
+  if (!dbCapabilities().rowLocks || preferencesAtCheck(c)) return;
+  await appContext()
+    .asyncDb.insert(userPreferences)
+    .values({ userId: c.get('user').id })
+    .onConflictDoNothing();
+}
+
+const readersOf = async (c: Context, options: PolicyReadOptions): Promise<Resource> => {
+  const { policy, claims = [] } = await loadPolicy(c, c.req.param('id') ?? '', options);
   const vehicles = coveredVehicles(policy);
   const first = vehicles[0];
   if (policy.userId === c.get('user').id || !first) {
     return { kind: 'account', userId: policy.userId };
   }
-  const resolver = await loadResolver(c, vehicles);
+  const claimCars = vehicleResources(claims.flatMap((claim) => claim.vehicleId ?? []));
+  const resolver = await loadResolver(c, [...vehicles, ...claimCars]);
   return vehicles.find((resource) => resolver.can('vehicle.read', resource).allow) ?? first;
 };
+
+export const fromPolicyReadersWithClaims: ResourceOf = (c) => readersOf(c, { claims: {} });

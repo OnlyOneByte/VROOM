@@ -321,6 +321,66 @@ describe('unit labels', () => {
     }
   });
 
+  const NAMED_GALLON_LABELS: [string, VolumeUnit | null][] = [
+    ['gal US', VolumeUnit.GALLONS_US],
+    ['gals US', VolumeUnit.GALLONS_US],
+    ['US gal', VolumeUnit.GALLONS_US],
+    ['US gals', VolumeUnit.GALLONS_US],
+    ['gallons (US)', VolumeUnit.GALLONS_US],
+    ['gal imp', VolumeUnit.GALLONS_UK],
+    ['imp gal', VolumeUnit.GALLONS_UK],
+    ['gals imp', VolumeUnit.GALLONS_UK],
+    ['imperial gallons', VolumeUnit.GALLONS_UK],
+    ['gallons (UK)', VolumeUnit.GALLONS_UK],
+    ['gal', null],
+    ['gals', null],
+    ['gallons', null],
+    ['gal imp/US', null],
+    ['gal US/imp', null],
+  ];
+
+  const spellingsOf = (label: string) => [
+    label,
+    label.toUpperCase(),
+    label.toLowerCase(),
+    `${label}.`,
+    `[${label}]`,
+    `(${label}).`,
+  ];
+
+  function expectLabelRead(spelling: string, unit: VolumeUnit | null) {
+    const read = volumeUnitInLabel(spelling);
+    if (unit) expect(read, spelling).toEqual({ unit, sure: true });
+    else expect(read?.sure ?? false, spelling).toBe(false);
+  }
+
+  function expectFuellyColumnRead(volume: string, unit: VolumeUnit | null) {
+    const csv = `Date,Odometer (mi),${volume},Price\n03/25/2026,1000,10,40.00`;
+    const choices = detected('fuelly', csv);
+    if (unit) expect(choices?.volumeUnit, volume).toBe(unit);
+    const open = choices?.unresolved?.includes('volumeUnit') ?? false;
+    expect(open, volume).toBe(unit !== VolumeUnit.GALLONS_US);
+    expect(nativeCells('fuelly', csv)[0], volume).toMatchObject({ volume: '10' });
+    const picked = unit ?? VolumeUnit.GALLONS_UK;
+    const [row] = importRows('fuelly', csv, { volumeUnit: picked });
+    expect(row?.status, `${volume}: ${row?.message}`).toBe('ready');
+    const usGallons = picked === VolumeUnit.GALLONS_UK ? 12.009 : 10;
+    expect(row?.expense?.volume, volume).toBeCloseTo(usGallons, 3);
+  }
+
+  for (const [label, unit] of NAMED_GALLON_LABELS) {
+    const outcome = unit
+      ? `is read as ${unit}`
+      : 'is left to the person, and its column still reads';
+    test(`"${label}" ${outcome}`, () => {
+      for (const spelling of spellingsOf(label)) {
+        expectLabelRead(spelling, unit);
+        expectFuellyColumnRead(`Fill Amount (${spelling})`, unit);
+        expectFuellyColumnRead(`Fill Amount ${spelling}`, unit);
+      }
+    });
+  }
+
   test('a picked unit wins over the one the header names', () => {
     const csv = 'Date,Odometer (km),Fill Amount (L),Price\n25/03/2026,160.9344,37.8541,40.00';
     const [row] = importRows('fuelly', csv, {

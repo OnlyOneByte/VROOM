@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, lt } from 'drizzle-orm';
 import type { AppDb } from '../../db/handle';
-import { expenses, vehicles } from '../../db/schema';
+import { expenses, type Vehicle, vehicles } from '../../db/schema';
 import type { ExpenseCategory } from '../../db/types';
 import { DatabaseError } from '../../errors';
 import type { UnitPreferences } from '../../types';
@@ -153,6 +153,26 @@ export class VehicleAnalytics {
     private readonly lookups: VehicleLookups
   ) {}
 
+  private async ownershipOf(
+    userId: string,
+    vehicleId: string,
+    known?: Vehicle
+  ): Promise<OwnershipRow | undefined> {
+    if (known?.id === vehicleId && known.userId === userId) return known;
+    const rows = await this.db
+      .select({
+        purchasePrice: vehicles.purchasePrice,
+        purchaseDate: vehicles.purchaseDate,
+        salePrice: vehicles.salePrice,
+        soldAt: vehicles.soldAt,
+        archivedAt: vehicles.archivedAt,
+      })
+      .from(vehicles)
+      .where(and(eq(vehicles.id, vehicleId), ownedVehiclesScope(userId)))
+      .limit(1);
+    return rows[0];
+  }
+
   private categorizeTCOExpenses(
     rows: Array<{
       category: string;
@@ -246,27 +266,18 @@ export class VehicleAnalytics {
     vehicleId: string,
     year?: number,
     timeZone?: string,
-    hideFinancials = false
+    hideFinancials = false,
+    known?: Vehicle
   ): Promise<VehicleTCOData> {
     const calendar = zonedCalendar(timeZone);
     try {
-      const [vehicleNameMap, vehicleRows] = await Promise.all([
+      const [vehicleNameMap, ownership] = await Promise.all([
         this.lookups.nameMap(userId, [vehicleId]),
-        this.db
-          .select({
-            purchasePrice: vehicles.purchasePrice,
-            purchaseDate: vehicles.purchaseDate,
-            salePrice: vehicles.salePrice,
-            soldAt: vehicles.soldAt,
-            archivedAt: vehicles.archivedAt,
-          })
-          .from(vehicles)
-          .where(and(eq(vehicles.id, vehicleId), ownedVehiclesScope(userId)))
-          .limit(1),
+        this.ownershipOf(userId, vehicleId, known),
       ]);
       const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
       const { purchasePrice, salePrice, ownershipStart, ownershipEnd } = tcoOwnership(
-        vehicleRows[0],
+        ownership,
         hideFinancials
       );
 

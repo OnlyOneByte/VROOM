@@ -45,7 +45,7 @@ function newestFirst(terms: InsuranceTerm[]): InsuranceTerm[] {
   });
 }
 
-function policyFields(terms: InsuranceTerm[]) {
+export function policyFields(terms: InsuranceTerm[]) {
   const ordered = newestFirst(terms);
   return Object.fromEntries(
     POLICY_FIELDS.map((field) => [
@@ -75,7 +75,7 @@ async function premiumsByTerm(termIds: string[], userId: string) {
   return rows.map((row) => ({ ...row, amount: Number(row.amount) }));
 }
 
-function termValues(
+export function termValues(
   term: InsuranceTerm,
   premiums: { termId: string | null; amount: number }[],
   policyNumber: string | null
@@ -96,11 +96,11 @@ const sameValue = (a: unknown, b: unknown) =>
     ? (a as Date | null)?.getTime() === (b as Date | null)?.getTime()
     : (a ?? null) === (b ?? null);
 
-function changed<T extends Record<string, unknown>>(row: Record<string, unknown>, next: T) {
+export function changed<T extends Record<string, unknown>>(row: Record<string, unknown>, next: T) {
   return Object.entries(next).some(([key, value]) => !sameValue(row[key], value));
 }
 
-type LegacyRow = { id: string; deductible: number | null; limitAmount: number | null };
+export type LegacyRow = { id: string; deductible: number | null; limitAmount: number | null };
 
 async function currentRows(termIds: string[]) {
   if (termIds.length === 0) return { legacy: [], shares: [] };
@@ -129,7 +129,7 @@ async function currentRows(termIds: string[]) {
   return { legacy, shares };
 }
 
-function legacyInSync(
+export function legacyInSync(
   rows: (LegacyRow & { fromBefore: boolean })[],
   id: string,
   kind: 'ded' | 'lim',

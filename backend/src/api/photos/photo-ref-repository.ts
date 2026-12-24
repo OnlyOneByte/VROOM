@@ -1,8 +1,8 @@
-import { and, asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, inArray, notExists, sql } from 'drizzle-orm';
 import { countNum, insertSelect } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
 import { carChangedHands, writeUnderLocks } from '../../db/row-locks';
-import { type NewPhotoRef, type PhotoRef, photoRefs, userProviders } from '../../db/schema';
+import { type NewPhotoRef, type PhotoRef, photoRefs, photos, userProviders } from '../../db/schema';
 import { chunk } from '../../utils/chunk';
 import { photoCarGuard } from './photo-repository';
 
@@ -182,5 +182,50 @@ export class PhotoRefRepository {
     for (const batch of chunk(photoIds)) {
       await this.db.delete(photoRefs).where(inArray(photoRefs.photoId, batch));
     }
+  }
+
+  async queueMissingForProvider(
+    userId: string,
+    providerId: string,
+    entityTypes: readonly string[]
+  ): Promise<number> {
+    let created = 0;
+    await this.db.transaction(async (tx) => {
+      for (const entityType of entityTypes) {
+        const notExistsClause = notExists(
+          tx
+            .select({ id: photoRefs.id })
+            .from(photoRefs)
+            .where(and(eq(photoRefs.photoId, photos.id), eq(photoRefs.providerId, providerId)))
+        );
+        const missingPhotos = await tx
+          .select({ id: photos.id })
+          .from(photos)
+          .where(
+            and(eq(photos.entityType, entityType), eq(photos.userId, userId), notExistsClause)
+          );
+        for (const photo of missingPhotos) {
+          await tx.insert(photoRefs).values({
+            photoId: photo.id,
+            providerId,
+            storageRef: '',
+            status: 'pending',
+          });
+          created++;
+        }
+      }
+    });
+    return created;
+  }
+
+  statusCountsForProvider(providerId: string) {
+    return this.db
+      .select({ entityType: photos.entityType, status: photoRefs.status, count: countNum() })
+      .from(photoRefs)
+      .innerJoin(photos, eq(photoRefs.photoId, photos.id))
+      .where(
+        and(eq(photoRefs.providerId, providerId), inArray(photoRefs.status, ['active', 'failed']))
+      )
+      .groupBy(photos.entityType, photoRefs.status);
   }
 }
