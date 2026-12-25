@@ -10,6 +10,9 @@ import {
   transferTimeoutMs,
   UploadHttpError,
 } from '../domains/storage/storage-provider';
+import { keepOAuthTokensOutOfGoogleSdkLogs } from './google-sdk-logging';
+
+keepOAuthTokensOutOfGoogleSdkLogs();
 
 interface DriveFolder {
   id: string;

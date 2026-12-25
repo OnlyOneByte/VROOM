@@ -64,6 +64,7 @@
     "drizzle-zod": "^0.8.3",
     "fflate": "0.8.4",
     "google-auth-library": "^11.0.0",
+    "google-logging-utils": "^2.1.0",
     "googleapis": "^191.0.0",
     "hono": "^5.0.1",
     "lucia": "^3.2.2",

@@ -9,6 +9,9 @@ import {
   isProviderBusy,
   readWithinSize,
 } from '../domains/storage/storage-provider';
+import { keepOAuthTokensOutOfGoogleSdkLogs } from './google-sdk-logging';
+
+keepOAuthTokensOutOfGoogleSdkLogs();
 
 const PHOTOS_API = 'https://photoslibrary.googleapis.com';
 export const VROOM_ALBUM_TITLE = 'VROOM';
