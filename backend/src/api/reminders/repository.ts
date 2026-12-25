@@ -91,10 +91,36 @@ function linked(rows: Array<{ reminder: Reminder; vehicleIds: unknown }>): Remin
   }));
 }
 
+type ClaimedReminder = Pick<Reminder, 'id' | 'type'>;
+
+function locksBeforeClaim(expected: ClaimExpectation): boolean {
+  return dbCapabilities().rowLocks && (expected.cars ?? []).length === 0;
+}
+
+function carsHeldInOrder(carIds: SQL): SQL {
+  return sql`(select count(*) from (select 1 from ${vehicles} where ${vehicles.id} in (${carIds}) order by ${vehicles.id}${rowLock('key share')}) as held_cars) >= 0`;
+}
+
 function carsHeldBeforeClaim(reminderId: string, expected: ClaimExpectation): SQL | undefined {
-  if (!dbCapabilities().rowLocks || (expected.cars ?? []).length > 0) return undefined;
-  const linkedCars = sql`select ${reminderVehicles.vehicleId} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, reminderId)}`;
-  return sql`(select count(*) from (select 1 from ${vehicles} where ${vehicles.id} in (${linkedCars}) order by ${vehicles.id}${rowLock('key share')}) as held_cars) >= 0`;
+  if (!locksBeforeClaim(expected)) return undefined;
+  return carsHeldInOrder(
+    sql`select ${reminderVehicles.vehicleId} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, reminderId)}`
+  );
+}
+
+function bookedCarsHeldBeforeClaim(
+  reminder: ClaimedReminder,
+  vehicleIds: readonly string[],
+  expected: ClaimExpectation
+): SQL | undefined {
+  const booksOnCars = reminder.type === 'expense' && vehicleIds.length > 0;
+  if (!locksBeforeClaim(expected) || !booksOnCars) return undefined;
+  return carsHeldInOrder(
+    sql.join(
+      vehicleIds.map((car) => sql`${car}`),
+      sql`, `
+    )
+  );
 }
 
 function logCreateFailure(error: unknown): void {
@@ -602,14 +628,19 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     });
   }
 
-  async stillDueAt(id: string, dueOdometer: number, expected: ClaimExpectation): Promise<boolean> {
+  async stillDueAt(
+    reminder: ClaimedReminder,
+    dueOdometer: number,
+    expected: ClaimExpectation,
+    vehicleIds: readonly string[]
+  ): Promise<boolean> {
     const rows = await this.db
       .update(reminders)
       .set({ updatedAt: sql`${reminders.updatedAt}` })
       .where(
         and(
-          eq(reminders.id, id),
-          carsHeldBeforeClaim(id, expected),
+          eq(reminders.id, reminder.id),
+          bookedCarsHeldBeforeClaim(reminder, vehicleIds, expected),
           eq(reminders.nextDueOdometer, dueOdometer),
           eq(reminders.isActive, true),
           claimUnchanged(expected)
