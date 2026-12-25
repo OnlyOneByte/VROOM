@@ -9,7 +9,7 @@ import {
   test,
 } from 'bun:test';
 import type { ReservedSQL } from 'bun';
-import type { SQL } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import {
   type AppContext,
@@ -31,6 +31,7 @@ import { expenseSplitService } from '../split-service';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const TEST_TIMEOUT_MS = 30_000;
+const WAIT_LIMIT_MS = 10_000;
 const ITS_CAR_LOCKS = /^select 1 from "vehicles" where "vehicles"."id" in \(/;
 const ITS_PROVIDER_ROWS = /^select 1 from "user_providers"/;
 const LEG_INSERT = /^insert into "expenses"/;
@@ -38,6 +39,12 @@ const LEG_INSERT = /^insert into "expenses"/;
 const nowSecond = () => Math.floor(Date.now() / 1000);
 const pg = new PgDialect();
 const textOf = (query: SQL) => pg.sqlToQuery(query).sql;
+const unspiedRawAll = dialect.rawAll;
+
+async function backendPidOf(db: AppHandle): Promise<number> {
+  const [row] = await unspiedRawAll<{ pid: number }>(db, sql`select pg_backend_pid() as pid`);
+  return row?.pid ?? -1;
+}
 
 function databaseUrl(base: string, name: string): string {
   const url = new URL(base);
@@ -46,9 +53,11 @@ function databaseUrl(base: string, name: string): string {
 }
 
 interface Gate {
-  reached: Promise<void>;
+  reached: Promise<number>;
   release: () => void;
 }
+
+type Arm = (seen: (db: AppHandle) => Promise<void>) => { mockRestore: () => void };
 
 describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
   'a purge overlapping split edits, split creates and reminder bookings on a real Postgres server',
@@ -158,25 +167,78 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return (await rowsOf('select 1 from users where id = $1', [userId])).length === 1;
     }
 
-    function gateOn(arm: (pause: () => Promise<void>) => { mockRestore: () => void }): Gate {
-      const reached = Promise.withResolvers<void>();
+    function gateOn(arm: Arm): Gate {
+      const reached = Promise.withResolvers<number>();
       const gate = Promise.withResolvers<void>();
       let armed = true;
-      const pause = async () => {
+      const pause = async (db: AppHandle) => {
         if (!armed) return;
         armed = false;
-        reached.resolve();
+        reached.resolve(await backendPidOf(db));
         await gate.promise;
       };
       spies.push(arm(pause), { mockRestore: () => gate.resolve() });
       return { reached: reached.promise, release: () => gate.resolve() };
     }
 
+    function witnessOn(arm: Arm): Promise<number> {
+      const seen = Promise.withResolvers<number>();
+      let armed = true;
+      spies.push(
+        arm(async (db) => {
+          if (!armed) return;
+          armed = false;
+          seen.resolve(await backendPidOf(db));
+        })
+      );
+      return seen.promise;
+    }
+
+    async function blocks(holderPid: number, pid: number): Promise<boolean> {
+      const [row] = await rowsOf<{ blocked: boolean }>(
+        'select $1::int = any(pg_blocking_pids($2::int)) as blocked',
+        [holderPid, pid]
+      );
+      return row?.blocked === true;
+    }
+
+    async function untilWaitingBehind(
+      holderPid: number,
+      contenderPid: Promise<number>,
+      contender: Promise<unknown>
+    ): Promise<void> {
+      const ended = contender.then(
+        () => -1,
+        () => -1
+      );
+      const pid = await Promise.race([contenderPid, ended]);
+      if (pid === -1) throw new Error('The second operation ended before it reached its lock');
+      const deadline = performance.now() + WAIT_LIMIT_MS;
+      while (performance.now() < deadline) {
+        if (await blocks(holderPid, pid)) return;
+      }
+      throw new Error(`Backend ${pid} never waited behind the holder (backend ${holderPid})`);
+    }
+
+    function locksOn(lockOn: RegExp, targets: readonly rowLocks.LockTarget[]): boolean {
+      return targets.some((target) => lockOn.test(textOf(target.rows)));
+    }
+
     function purgeGatedBefore(lockOn: RegExp): Gate {
       const unspied = rowLocks.lockAll;
       return gateOn((pause) =>
         spyOn(rowLocks, 'lockAll').mockImplementation(async (db, targets) => {
-          if (targets.some((target) => lockOn.test(textOf(target.rows)))) await pause();
+          if (locksOn(lockOn, targets)) await pause(db);
+          return unspied(db, targets);
+        })
+      );
+    }
+
+    function purgeSeenAtItsCarLocks(): Promise<number> {
+      const unspied = rowLocks.lockAll;
+      return witnessOn((seen) =>
+        spyOn(rowLocks, 'lockAll').mockImplementation(async (db, targets) => {
+          if (locksOn(ITS_CAR_LOCKS, targets)) await seen(db);
           return unspied(db, targets);
         })
       );
@@ -186,7 +248,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       const unspied = rowLocks.lockRows;
       return gateOn((pause) =>
         spyOn(rowLocks, 'lockRows').mockImplementation(async (db, strength, queries) => {
-          if (strength === 'update') await pause();
+          if (strength === 'update') await pause(db);
           return unspied(db, strength, queries);
         })
       );
@@ -197,8 +259,18 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return gateOn((pause) =>
         spyOn(dialect, 'rawAll').mockImplementation((async (db: AppHandle, query: SQL) => {
           const rows = await unspied(db, query);
-          if (armedWhen() && LEG_INSERT.test(textOf(query))) await pause();
+          if (armedWhen() && LEG_INSERT.test(textOf(query))) await pause(db);
           return rows;
+        }) as typeof dialect.rawAll)
+      );
+    }
+
+    function seenAtItsFirstLegInsert(armedWhen: () => boolean): Promise<number> {
+      const unspied = dialect.rawAll;
+      return witnessOn((seen) =>
+        spyOn(dialect, 'rawAll').mockImplementation((async (db: AppHandle, query: SQL) => {
+          if (armedWhen() && LEG_INSERT.test(textOf(query))) await seen(db);
+          return unspied(db, query);
         }) as typeof dialect.rawAll)
       );
     }
@@ -207,8 +279,18 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       const unspied = expenseSplitService.updateSiblings.bind(expenseSplitService);
       return gateOn((pause) =>
         spyOn(expenseSplitService, 'updateSiblings').mockImplementation(async (tx, params) => {
-          await pause();
+          await pause(tx);
           return unspied(tx, params);
+        })
+      );
+    }
+
+    function splitEditSeenAtItsLocks(): Promise<number> {
+      const unspied = rowLocks.lockKey;
+      return witnessOn((seen) =>
+        spyOn(rowLocks, 'lockKey').mockImplementation(async (db, key) => {
+          if (key.startsWith('split-group:')) await seen(db);
+          return unspied(db, key);
         })
       );
     }
@@ -325,14 +407,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const edit = await splitEditOnto(split, [carA, carB]);
         const before = await deadlocks();
         const editGate = splitEditGatedHoldingItsLegs();
-        const purgeGate = purgeGatedBefore(ITS_CAR_LOCKS);
+        const purgeAtItsCarLocks = purgeSeenAtItsCarLocks();
 
         const edited = edit();
-        await editGate.reached;
+        const editPid = await editGate.reached;
         expect(await rowLockFree('vehicles', carA, 'no key update')).toBe(false);
         const purge = purgeAccount(split.leaver);
-        await purgeGate.reached;
-        purgeGate.release();
+        await untilWaitingBehind(editPid, purgeAtItsCarLocks, purge);
         editGate.release();
 
         expect(await edited).toBe(200);
@@ -351,11 +432,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const edit = await splitEditOnto(split, [carA, carB, carC]);
         const before = await deadlocks();
         const purgeGate = purgeGatedHoldingTheAccount();
+        const editAtItsLocks = splitEditSeenAtItsLocks();
 
         const purge = purgeAccount(split.leaver);
-        await purgeGate.reached;
+        const purgePid = await purgeGate.reached;
         expect(await rowLockFree('vehicles', carA, 'share')).toBe(false);
         const edited = edit();
+        await untilWaitingBehind(purgePid, editAtItsLocks, edited);
         purgeGate.release();
 
         expect(await purge).toBe('purged');
@@ -367,7 +450,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a split edit through the route that moves every leg onto other cars after the purge read its cars rolls the purge back, and the next run marks the moved legs, without a deadlock',
+      'a split edit through the route that moves every leg onto other cars after the purge read its cars does not wait, since the purge locks none of those cars yet; the purge then rolls back, and the next run marks the moved legs, without a deadlock',
       async () => {
         const split = await splitByLeaver();
         const [, , carC, carD] = split.cars;
@@ -377,6 +460,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
         const purge = purgeAccount(split.leaver);
         await purgeGate.reached;
+        expect(await rowLockFree('vehicles', carC, 'share')).toBe(true);
+        expect(await rowLockFree('vehicles', carD, 'share')).toBe(true);
         expect(await edit()).toBe(200);
         purgeGate.release();
 
@@ -402,11 +487,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const edit = await splitEditOnto(split, [carC, carD]);
         const before = await deadlocks();
         const purgeGate = purgeGatedHoldingTheAccount();
+        const editAtItsLocks = splitEditSeenAtItsLocks();
 
         const purge = purgeAccount(split.leaver);
-        await purgeGate.reached;
+        const purgePid = await purgeGate.reached;
         expect(await rowLockFree('vehicles', carA, 'share')).toBe(false);
         const edited = edit();
+        await untilWaitingBehind(purgePid, editAtItsLocks, edited);
         purgeGate.release();
 
         expect(await purge).toBe('purged');
@@ -496,12 +583,14 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const fellBack = fallsBackAfterACurrencyChange(leavers.owner);
         const before = await deadlocks();
         const createGate = gatedAfterItsFirstLegInsert(fellBack);
+        const purgeAtItsCarLocks = purgeSeenAtItsCarLocks();
 
         const created = create();
-        await createGate.reached;
+        const createPid = await createGate.reached;
         expect(await rowLockFree('vehicles', carA, 'no key update')).toBe(false);
         expect(await rowLockFree('vehicles', carB, 'no key update')).toBe(true);
         const purge = purgeAccount(leavers.leaver);
+        await untilWaitingBehind(createPid, purgeAtItsCarLocks, purge);
         createGate.release();
 
         expect(await created).toBe(201);
@@ -521,11 +610,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const fellBack = fallsBackAfterACurrencyChange(leavers.owner);
         const before = await deadlocks();
         const purgeGate = purgeGatedHoldingTheAccount();
+        const createAtItsFirstLeg = seenAtItsFirstLegInsert(fellBack);
 
         const purge = purgeAccount(leavers.leaver);
-        await purgeGate.reached;
+        const purgePid = await purgeGate.reached;
         expect(await rowLockFree('vehicles', leavers.cars[0], 'share')).toBe(false);
         const created = create();
+        await untilWaitingBehind(purgePid, createAtItsFirstLeg, created);
         purgeGate.release();
 
         expect(await purge).toBe('purged');
@@ -584,14 +675,25 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       };
     }
 
-    function singleBookingGatedHoldingItsClaim(): Gate {
+    function bookingGatedHoldingItsClaim(): Gate {
       const repo = repos().reminders;
       const unspied = repo.claimPeriod.bind(repo);
       return gateOn((pause) =>
-        spyOn(repo, 'claimPeriod').mockImplementation(async (...args) => {
-          const claimed = await unspied(...args);
-          await pause();
+        spyOn(repo, 'claimPeriod').mockImplementation(async (tx, ...rest) => {
+          const claimed = await unspied(tx, ...rest);
+          await pause(tx);
           return claimed;
+        })
+      );
+    }
+
+    function bookingSeenAtItsClaim(): Promise<number> {
+      const repo = repos().reminders;
+      const unspied = repo.claimPeriod.bind(repo);
+      return witnessOn((seen) =>
+        spyOn(repo, 'claimPeriod').mockImplementation(async (tx, ...rest) => {
+          await seen(tx);
+          return unspied(tx, ...rest);
         })
       );
     }
@@ -612,15 +714,18 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     }
 
     test(
-      'a single-car booking through the trigger route that holds its claim lets the purge take its car locks and finish first, without a deadlock',
+      'a single-car booking through the trigger route that holds its claim holds its car only for key share, so the purge does not wait: it takes its car locks and finishes first, without a deadlock',
       async () => {
         const booking = await bookingOnTheLeaversCars(false);
+        const [car] = booking.cars as [string];
         const trigger = await bookingRoute(booking.owner);
         const before = await deadlocks();
-        const bookingGate = singleBookingGatedHoldingItsClaim();
+        const bookingGate = bookingGatedHoldingItsClaim();
 
         const triggered = trigger();
         await bookingGate.reached;
+        expect(await rowLockFree('vehicles', car, 'update')).toBe(false);
+        expect(await rowLockFree('vehicles', car, 'no key update')).toBe(true);
         expect(await purgeAccount(booking.leaver)).toBe('purged');
         bookingGate.release();
 
@@ -632,16 +737,18 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a single-car booking through the trigger route that starts while the purge holds the account and its car locks books and finishes first, without a deadlock',
+      'a single-car booking through the trigger route that starts while the purge holds the account and its car locks does not wait, since it takes its car only for key share, which the no key update lock allows: it books and finishes first, without a deadlock',
       async () => {
         const booking = await bookingOnTheLeaversCars(false);
+        const [car] = booking.cars as [string];
         const trigger = await bookingRoute(booking.owner);
         const before = await deadlocks();
         const purgeGate = purgeGatedHoldingTheAccount();
 
         const purge = purgeAccount(booking.leaver);
         await purgeGate.reached;
-        expect(await rowLockFree('vehicles', booking.cars[0] ?? '', 'share')).toBe(false);
+        expect(await rowLockFree('vehicles', car, 'share')).toBe(false);
+        expect(await rowLockFree('vehicles', car, 'key share')).toBe(true);
         expect(await trigger()).toBe(1);
         purgeGate.release();
 
@@ -653,19 +760,21 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a split booking through the trigger route that holds its first leg takes the cars in id order, so the purge waits behind it and both finish, without a deadlock',
+      'a split booking through the trigger route that holds both cars at its claim makes the purge wait behind it at its car locks, then both finish, without a deadlock',
       async () => {
         const booking = await bookingOnTheLeaversCars(true);
         const [carA, carB] = booking.cars as [string, string];
         const trigger = await bookingRoute(booking.owner);
         const before = await deadlocks();
-        const bookingGate = gatedAfterItsFirstLegInsert(() => true);
+        const bookingGate = bookingGatedHoldingItsClaim();
+        const purgeAtItsCarLocks = purgeSeenAtItsCarLocks();
 
         const triggered = trigger();
-        await bookingGate.reached;
+        const bookingPid = await bookingGate.reached;
         expect(await rowLockFree('vehicles', carA, 'no key update')).toBe(false);
-        expect(await rowLockFree('vehicles', carB, 'no key update')).toBe(true);
+        expect(await rowLockFree('vehicles', carB, 'no key update')).toBe(false);
         const purge = purgeAccount(booking.leaver);
+        await untilWaitingBehind(bookingPid, purgeAtItsCarLocks, purge);
         bookingGate.release();
 
         expect(await triggered).toBe(2);
@@ -683,11 +792,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const trigger = await bookingRoute(booking.owner);
         const before = await deadlocks();
         const purgeGate = purgeGatedHoldingTheAccount();
+        const bookingAtItsClaim = bookingSeenAtItsClaim();
 
         const purge = purgeAccount(booking.leaver);
-        await purgeGate.reached;
+        const purgePid = await purgeGate.reached;
         expect(await rowLockFree('vehicles', booking.cars[0] ?? '', 'share')).toBe(false);
         const triggered = trigger();
+        await untilWaitingBehind(purgePid, bookingAtItsClaim, triggered);
         purgeGate.release();
 
         expect(await purge).toBe('purged');
