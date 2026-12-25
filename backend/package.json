@@ -63,6 +63,7 @@
     "drizzle-orm": "^0.45.4",
     "drizzle-zod": "^0.8.3",
     "fflate": "0.8.4",
+    "google-auth-library": "^11.0.0",
     "googleapis": "^191.0.0",
     "hono": "^5.0.1",
     "lucia": "^3.2.2",
@@ -72,9 +73,7 @@
   },
   "overrides": {
     "qs": "^6.15.0",
-    "jws": "^4.0.1",
-    "google-auth-library": "10.5.0",
-    "cross-spawn": "^7.1.0"
+    "jws": "^4.0.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
