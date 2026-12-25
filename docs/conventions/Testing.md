@@ -34,7 +34,8 @@ no network, no port. It exercises the whole stack (middleware → auth → zVali
 handler → repository → DB), which repository-level unit tests bypass. Under `TEST_DB=postgres`
 the same harness runs on an in-process Postgres (PGlite) migrated from `drizzle-pg/`;
 `bun run test:postgres-suites` runs the suites listed in `src/test-helpers/postgres-suites.txt`
-that way (see `DatabaseMigrations.md`).
+that way. `bun run test:postgres-locks` runs the row-lock, connection-pool and race tests against a
+real Postgres server named by `POSTGRES_LOCK_TEST_URL` (see `DatabaseMigrations.md`).
 
 ```typescript
 import { createTestApp, json, type PaginatedEnvelope, type TestApp } from '../../../test-helpers/http-client';
