@@ -77,4 +77,33 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the purge takes its row locks in one o
     expect(claims).toHaveLength(1);
     expect(claims[0]).toMatch(/from "vehicles" where .* for key share\) as held_cars\) >= 0/i);
   });
+
+  test('a mileage booking claims its reminder only after it holds the car, the order the purge takes them in', async () => {
+    await seedCar(ctx, 'lock-order-mileage-car');
+    await ctx.sql.run(
+      "INSERT INTO reminders (id, user_id, name, type, frequency, trigger_mode, interval_mileage, last_service_odometer, next_due_odometer, start_date, next_due_date, expense_amount, expense_category) VALUES ('lock-order-mileage', ?, 'Oil', 'expense', 'custom', 'mileage', 5000, 30000, 35000, 0, NULL, 1000, 'misc')",
+      [ctx.user.id]
+    );
+    await ctx.sql.run(
+      "INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES ('lock-order-mileage', 'lock-order-mileage-car')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO odometer_entries (id, vehicle_id, user_id, odometer, recorded_at) VALUES ('lock-order-reading', 'lock-order-mileage-car', ?, 35200, ?)",
+      [ctx.user.id, Math.floor(Date.now() / 1000) - 3600]
+    );
+
+    const { result, live } = await traceStatements(() =>
+      ctx.authed('POST', '/api/v1/reminders/trigger')
+    );
+
+    expect(result.status).toBe(200);
+    const body = (await result.json()) as { data: { createdExpenses: unknown[] } };
+    expect(body.data.createdExpenses).toHaveLength(1);
+    const firstOnTheReminder = live.sent.find((statement) =>
+      /^update "reminders"/i.test(statement)
+    );
+    expect(firstOnTheReminder).toMatch(
+      /from "vehicles" where .* for key share\) as held_cars\) >= 0/i
+    );
+  });
 });

@@ -609,6 +609,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       .where(
         and(
           eq(reminders.id, id),
+          carsHeldBeforeClaim(id, expected),
           eq(reminders.nextDueOdometer, dueOdometer),
           eq(reminders.isActive, true),
           claimUnchanged(expected)
