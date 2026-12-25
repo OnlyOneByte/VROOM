@@ -81,6 +81,9 @@ function photoEntityOwner(): SQL {
   return sql`coalesce(${byEntity}, ${photos.userId})`;
 }
 
+const carsWithExpensesBy = (userId: string) =>
+  sql`${vehicles.id} in (select ${expenses.vehicleId} from ${expenses} where ${eq(expenses.createdBy, userId)})`;
+
 function locksAheadOfTheAccount(userId: string): LockTarget[] {
   const share = (rows: SQL): LockTarget => ({ strength: 'share', rows });
   const update = (rows: SQL): LockTarget => ({ strength: 'update', rows });
@@ -88,6 +91,9 @@ function locksAheadOfTheAccount(userId: string): LockTarget[] {
     share(sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`),
     update(
       sql`select 1 from ${vehicles} where ${eq(vehicles.userId, userId)} order by ${vehicles.id}`
+    ),
+    share(
+      sql`select 1 from ${vehicles} where ${carsWithExpensesBy(userId)} order by ${vehicles.id}`
     ),
     share(
       sql`select 1 from ${vehicleShares} where ${or(eq(vehicleShares.ownerId, userId), eq(vehicleShares.sharedWithId, userId))} order by ${vehicleShares.id}`

@@ -5,7 +5,7 @@ import { dbCapabilities } from '../../db/dialect/active';
 import { type AppHandle, inAsyncTransaction } from '../../db/handle';
 import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
+import { expenses, photos, userPreferences, users, vehicles } from '../../db/schema';
 import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
 
@@ -22,6 +22,7 @@ interface SiblingParams {
   sourceType?: string;
   sourceId?: string;
   createdBy?: string | null;
+  createdByDeletedAt?: Date | null;
   payerFor?: (vehicleId: string) => string | null;
   updatedAt?: Date;
 }
@@ -113,6 +114,7 @@ export class ExpenseSplitService {
       sourceType: params.sourceType ?? null,
       sourceId: params.sourceId ?? null,
       paidByDriverId: params.payerFor?.(allocation.vehicleId) ?? null,
+      ...(params.createdByDeletedAt ? { createdByDeletedAt: params.createdByDeletedAt } : {}),
       ...(params.updatedAt ? { updatedAt: params.updatedAt } : {}),
     }));
   }
@@ -167,6 +169,7 @@ export class ExpenseSplitService {
           groupId: params.groupId,
           userId: template.userId,
           createdBy: params.createdBy,
+          createdByDeletedAt: template.createdByDeletedAt,
           splitMethod: params.splitMethod,
           groupTotal: params.groupTotal,
           allocations: [allocation],
@@ -217,13 +220,19 @@ interface SplitGroup {
   groupId: string;
   userId: string;
   addedCars?: readonly string[];
+  holdAuthors?: boolean;
+}
+
+function authorRows(groupId: string, userId: string): SQL {
+  const authored = sql`${users.id} in (select ${expenses.createdBy} from ${expenses} where ${legsOf(groupId, userId)})`;
+  return sql`select 1 from ${users} where ${authored} and (select count(*) from locked_cars) >= 0 order by ${users.id}${rowLock('key share')}`;
 }
 
 type SplitLegsQuery = (afterLocks: SQL | undefined, lock: SQL) => SQL;
 
 async function selectLockedSplitLegs<T>(
   db: AppHandle,
-  { groupId, userId, addedCars = [] }: SplitGroup,
+  { groupId, userId, addedCars = [], holdAuthors = false }: SplitGroup,
   legs: SplitLegsQuery
 ): Promise<T[]> {
   if (!dbCapabilities().rowLocks || !inAsyncTransaction()) {
@@ -239,11 +248,11 @@ async function selectLockedSplitLegs<T>(
     sql`(select count(*) from locked_prefs) >= 0`
   );
   const carRows = sql`select 1 from ${vehicles} where ${ownedCars} order by ${vehicles.id}${rowLock('share')}`;
-  const afterLocks = sql`(select count(*) from locked_cars) >= 0`;
-  return rawAll<T>(
-    db,
-    sql`with locked_prefs as (${prefs}), locked_cars as (${carRows}) ${legs(afterLocks, rowLock('update'))}`
-  );
+  const ctes = [sql`locked_prefs as (${prefs})`, sql`locked_cars as (${carRows})`];
+  if (holdAuthors) ctes.push(sql`locked_authors as (${authorRows(groupId, userId)})`);
+  const lastHeld = sql.raw(holdAuthors ? 'locked_authors' : 'locked_cars');
+  const afterLocks = sql`(select count(*) from ${lastHeld}) >= 0`;
+  return rawAll<T>(db, sql`with ${sql.join(ctes, sql`, `)} ${legs(afterLocks, rowLock('update'))}`);
 }
 
 export interface LockedSplitLeg {
@@ -303,7 +312,7 @@ export async function lockedSplitLegsForEdit(
   const owned = ownsCars(addedCars, userId);
   const rows = await selectLockedSplitLegs<Record<string, unknown>>(
     db,
-    { groupId, userId, addedCars },
+    { groupId, userId, addedCars, holdAuthors: true },
     (afterLocks, lock) =>
       sql`select ${aliasedColumns(expenses, 'e')}, case when ${owned} then 1 else 0 end as owned from ${expenses} where ${and(legsOf(groupId, userId), afterLocks)} order by ${expenses.createdAt}, ${expenses.id}${lock}`
   );
