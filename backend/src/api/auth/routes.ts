@@ -24,7 +24,7 @@ import { confirmListedAdminOnSignIn, setupPending, signupSettings } from '../sig
 import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
 import { deletionRoutes } from './deletion-routes';
 import { DEMO_USER_ID, isDemoAvailable, startDemoSession } from './demo';
-import { attachPendingInvitesOnSignIn, resolveNewUser } from './new-user';
+import { attachPendingInvitesOnSignIn, resolveNewUser, scheduledSignIns } from './new-user';
 import {
   googleStorageClient,
   PHOTOS_SCOPES,
@@ -37,11 +37,12 @@ import {
   getEnabledProviders,
   getProvider,
 } from './providers/registry';
-import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
+import { IDP_TIMEOUT_MS } from './providers/types';
 import { markInstalledApp, sessionDetailsOf } from './session-details';
 import { storedSessionId } from './session-id';
 import { endSessionsStartedBy, holdSignInMethods, sessionRoutes } from './session-routes';
 import { startConfirmedSession } from './sign-in-confirm';
+import { exchangeAuthTokensOrRedirect } from './token-exchange';
 import {
   clearSessionCookie,
   consumeOAuthState,
@@ -243,22 +244,6 @@ routes.get(
     return c.redirect(url.toString());
   }
 );
-
-async function exchangeAuthTokens(
-  providerConfig: ReturnType<typeof getProvider> & object,
-  code: string,
-  codeVerifier: string | undefined,
-  flow: OAuthFlow
-) {
-  const cv = providerConfig.supportsPKCE ? codeVerifier : undefined;
-  const tokens = await withTimeout(
-    providerConfig.validateAuthorizationCode(code, cv, flow),
-    IDP_TIMEOUT_MS,
-    'Sign-in token exchange'
-  );
-  const userInfo = await providerConfig.fetchUserInfo(tokens.accessToken);
-  return userInfo;
-}
 
 export async function updateExistingUserProfile(
   userId: string,
@@ -484,31 +469,6 @@ async function createAuthSession(
   return true;
 }
 
-async function exchangeAuthTokensOrRedirect(
-  c: Context,
-  providerConfig: ReturnType<typeof getProvider> & object,
-  code: string,
-  codeVerifier: string | undefined,
-  authProviderId: string,
-  errorPrefix: string,
-  flow: OAuthFlow
-): Promise<
-  { userInfo: Awaited<ReturnType<typeof providerConfig.fetchUserInfo>> } | { redirect: string }
-> {
-  try {
-    const userInfo = await withoutIdleTimeout(c, () =>
-      exchangeAuthTokens(providerConfig, code, codeVerifier, flow)
-    );
-    return { userInfo };
-  } catch (err) {
-    logger.error(`${errorPrefix} token exchange or user info fetch failed`, {
-      error: err instanceof Error ? err.message : String(err),
-      provider: authProviderId,
-    });
-    return { redirect: err instanceof NoVerifiedEmailError ? 'no_email' : 'provider_unavailable' };
-  }
-}
-
 routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
   const authProviderId = c.req.param('authProvider') ?? '';
   const url = new URL(c.req.url);
@@ -528,6 +488,7 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
   const providerConfig = getProvider(authProviderId);
   if (!providerConfig) return c.redirect(authRedirect('auth_error=unknown_provider'));
 
+  const leaving = await scheduledSignIns();
   const tokenResult = await exchangeAuthTokensOrRedirect(
     c,
     providerConfig,
@@ -548,7 +509,7 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
 
   const signIn = existingAuthRow
     ? await signInExistingUser(existingAuthRow, userInfo)
-    : await resolveNewUser(authProviderId, userInfo);
+    : await resolveNewUser(authProviderId, userInfo, leaving);
   if ('redirect' in signIn) return c.redirect(signIn.redirect);
   const { userId } = signIn;
 

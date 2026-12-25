@@ -5,12 +5,14 @@ import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-hel
 import { seedCar } from '../../../test-helpers/members';
 import { purgeAccount } from '../deletion-purge';
 
-const LOCKING = /\bfor (share|update|no key update|key share)\)?(?:\s+select\b.*)?$/i;
+const LOCKING =
+  /\bfor (share|update|no key update|key share)( skip locked)?\)?(?:\s+select\b.*)?$/i;
 const FIRST_TABLE = /from "(\w+)"/i;
 
 function lockedTables(statements: readonly string[]): string[] {
   return statements.flatMap((statement) => {
-    const strength = LOCKING.exec(statement)?.[1]?.toLowerCase();
+    const match = LOCKING.exec(statement);
+    const strength = match?.[1] && `${match[1]}${match[2] ?? ''}`.toLowerCase();
     const table = FIRST_TABLE.exec(statement)?.[1];
     return strength && table ? [`${table} ${strength}`] : [];
   });
@@ -25,7 +27,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the purge takes its row locks in one o
 
   afterEach(() => ctx.close());
 
-  test('preferences, its cars, its shares, its storage, its roles and reminders, then the account and its sessions', async () => {
+  test("preferences, its cars, its shares, its storage, its roles and reminders, then the account and its sessions, and only then, without waiting, what it credits on others' cars", async () => {
     await seedCar(ctx, 'lock-order-car');
     const due = Math.floor(Date.now() / 1000) - 60;
     await ctx.sql.run(
@@ -40,13 +42,14 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the purge takes its row locks in one o
     expect(result).toBe('purged');
     expect(lockedTables(live.sent)).toEqual([
       'user_preferences share',
-      'vehicles no key update',
+      'vehicles update',
       'vehicle_shares share',
       'user_providers update',
       'roles update',
       'reminders update',
-      'users no key update',
+      'users update',
       'sessions update',
+      'expenses update skip locked',
     ]);
   });
 });

@@ -35,7 +35,6 @@ import {
   syncBuiltInRoles,
 } from '../../../permissions/grants';
 import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
-import { reminderTriggerService } from '../../reminders/trigger-service';
 import { scheduleDeletion } from '../deletion';
 import { purgeAccount } from '../deletion-purge';
 
@@ -404,7 +403,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     async function githubSignIn(
       userId: string,
-      accountId: string
+      accountId: string,
+      whileProviderAnswers: () => Promise<void> = async () => undefined
     ): Promise<() => Promise<Response>> {
       const { app } = await import('../../../app');
       const { CONFIG } = await import('../../../config');
@@ -425,10 +425,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         spyOn(githubAuthProvider, 'validateAuthorizationCode').mockResolvedValue({
           accessToken: placeholder('access'),
         }),
-        spyOn(githubAuthProvider, 'fetchUserInfo').mockResolvedValue({
-          providerAccountId: accountId,
-          email: `${userId}@vroom.test`,
-          displayName: userId,
+        spyOn(githubAuthProvider, 'fetchUserInfo').mockImplementation(async () => {
+          await whileProviderAnswers();
+          return {
+            providerAccountId: accountId,
+            email: `${userId}@vroom.test`,
+            displayName: userId,
+          };
         })
       );
       const start = await app.request('/api/v1/auth/login/github');
@@ -497,6 +500,34 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         expect(sessionCookieOf(res)).toBeNull();
         expect(res.headers.get('location') ?? '').not.toContain('/dashboard');
         expect(await rowsOf('select id from sessions where user_id = $1', [userId])).toEqual([]);
+        expect((await deletedAudits(userId)).length).toBe(1);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a purge that commits while the provider answers an in-flight sign-in leaves it without a session or a new account',
+      async () => {
+        const userId = await account('member');
+        await withPreferences(userId);
+        const accountId = await linkGithub(userId);
+        const outcomes: string[] = [];
+        const callback = await githubSignIn(userId, accountId, async () => {
+          outcomes.push(await purgeAccount(userId));
+        });
+        await dueNow(userId);
+        const before = await deadlocks();
+        const res = await callback();
+        expect(outcomes).toEqual(['purged']);
+        expect(sessionCookieOf(res)).toBeNull();
+        expect(res.headers.get('location') ?? '').toContain('auth_error=invalid_state');
+        expect(
+          await rowsOf('select id from users where email = $1', [`${userId}@vroom.test`])
+        ).toEqual([]);
+        expect(
+          await rowsOf('select id from user_providers where provider_account_id = $1', [accountId])
+        ).toEqual([]);
         expect((await deletedAudits(userId)).length).toBe(1);
         expect(await deadlocks()).toBe(before);
       },
@@ -691,68 +722,347 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       TEST_TIMEOUT_MS
     );
 
-    async function dueReminderOf(owner: string): Promise<{ car: string; reminder: string }> {
+    async function dueSplitReminderOf(owner: string): Promise<string> {
       await withPreferences(owner);
-      const car = await seedCarOf(owner);
+      const cars = [await seedCarOf(owner), `${owner}-car-2`];
+      await appContext()
+        .asyncDb.insert(vehicles)
+        .values({ id: cars[1] as string, userId: owner, make: 'VW', model: 'Polo', year: 2021 });
       const reminder = `${owner}-reminder`;
       await watcher.unsafe(
-        "insert into reminders (id, user_id, name, type, frequency, start_date, next_due_date, expense_amount, expense_category) values ($1, $2, 'Tax', 'expense', 'monthly', $3, $3, 1000, 'misc')",
-        [reminder, owner, nowSecond() - 86_400]
+        "insert into reminders (id, user_id, name, type, frequency, start_date, next_due_date, expense_amount, expense_category, expense_split_config) values ($1, $2, 'Tax', 'expense', 'monthly', $3, $3, 1000, 'misc', $4::jsonb)",
+        [
+          reminder,
+          owner,
+          nowSecond() - 86_400,
+          JSON.stringify({ method: 'even', vehicleIds: cars }),
+        ]
       );
-      await watcher.unsafe(
-        'insert into reminder_vehicles (reminder_id, vehicle_id) values ($1, $2)',
-        [reminder, car]
-      );
+      for (const car of cars) {
+        await watcher.unsafe(
+          'insert into reminder_vehicles (reminder_id, vehicle_id) values ($1, $2)',
+          [reminder, car]
+        );
+      }
       await dueNow(owner);
-      return { car, reminder };
+      return reminder;
     }
 
-    async function bookedFor(owner: string): Promise<number> {
-      const { createdExpenses } = await reminderTriggerService.processOverdueReminders(owner);
-      return createdExpenses.length;
+    async function sessionCookieFor(userId: string): Promise<string> {
+      const lucia = appContext().lucia;
+      const now = nowSecond();
+      const session = await lucia.createSession(userId, {
+        createdAt: now,
+        lastSeenAt: now,
+        device: null,
+        network: null,
+        signInMethod: 'github',
+      });
+      const cookie = lucia.createSessionCookie(session.id);
+      return `${cookie.name}=${cookie.value}`;
+    }
+
+    async function bookingRoute(
+      userId: string
+    ): Promise<(timeZone?: string) => Promise<{ status: number; booked: number }>> {
+      const { app } = await import('../../../app');
+      const { CONFIG } = await import('../../../config');
+      const config = CONFIG as unknown as { disableRateLimit: boolean };
+      const saved = config.disableRateLimit;
+      config.disableRateLimit = true;
+      spies.push({ mockRestore: () => (config.disableRateLimit = saved) });
+      const cookie = await sessionCookieFor(userId);
+      return async (timeZone) => {
+        const query = timeZone ? `?timeZone=${encodeURIComponent(timeZone)}` : '';
+        const res = await app.request(`/api/v1/reminders/trigger${query}`, {
+          method: 'POST',
+          headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' },
+        });
+        const body = (await res.json()) as { data?: { createdExpenses: unknown[] } };
+        return { status: res.status, booked: body.data?.createdExpenses.length ?? -1 };
+      };
+    }
+
+    async function waitsOn(table: string, count = 1): Promise<boolean> {
+      const deadline = performance.now() + WAIT_LIMIT_MS;
+      while (performance.now() < deadline) {
+        const rows = (await watcher.unsafe(
+          "select count(distinct a.pid)::int as n from pg_stat_activity a join pg_locks l on l.pid = a.pid join pg_class c on c.oid = l.relation where a.datname = current_database() and a.wait_event_type = 'Lock' and l.locktype = 'tuple' and c.relname = $1",
+          [table]
+        )) as { n: number }[];
+        if ((rows[0]?.n ?? 0) >= count) return true;
+        await sleep(20);
+      }
+      return false;
     }
 
     test(
-      'a purge and a reminder booking through the trigger service finish in either order without a deadlock',
+      'a booking through the trigger route that holds the cars first finishes, and the purge behind it then goes ahead, without a deadlock',
       async () => {
+        const owner = await account('member');
+        const reminder = await dueSplitReminderOf(owner);
+        const trigger = await bookingRoute(owner);
         const before = await deadlocks();
-
-        const bookingFirst = await account('member');
-        const claimed = await dueReminderOf(bookingFirst);
         await holder.unsafe('begin');
-        await holder.unsafe('select id from users where id = $1 for update', [bookingFirst]);
-        const booking = bookedFor(bookingFirst);
-        expect(await waitingOnLocks(1)).toBe(true);
-        const purgeBehind = purgeAccount(bookingFirst);
-        expect(await waitingOnLocks(2)).toBe(true);
+        await holder.unsafe('select 1 from reminders where id = $1 for update', [reminder]);
+        const booking = trigger('Europe/Berlin');
+        expect(await waitsOn('reminders')).toBe(true);
+        const purge = purgeAccount(owner);
+        expect(await waitsOn('vehicles')).toBe(true);
         await holder.unsafe('commit');
-        expect(await booking).toBe(1);
-        expect(await purgeBehind).toBe('purged');
-        expect(await rowsOf('select id from reminders where id = $1', [claimed.reminder])).toEqual(
-          []
-        );
-        expect(await rowsOf('select id from expenses where user_id = $1', [bookingFirst])).toEqual(
-          []
-        );
+        expect(await booking).toEqual({ status: 200, booked: 2 });
+        expect(await purge).toBe('purged');
+        expect(await rowsOf('select id from expenses where user_id = $1', [owner])).toEqual([]);
+        expect(await rowsOf('select id from reminders where id = $1', [reminder])).toEqual([]);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
 
-        const purgeFirst = await account('member');
-        const held = await dueReminderOf(purgeFirst);
-        const sessionId = await signedIn(purgeFirst);
+    for (const [order, timeZone, waitsAt] of [
+      ['at the cars', undefined, 'vehicles'],
+      ['at the time zone it saves', 'Europe/Berlin', 'users'],
+    ] as const) {
+      test(
+        `a booking through the trigger route behind a purge that holds the account waits ${order}, then books nothing, without a deadlock`,
+        async () => {
+          const owner = await account('member');
+          const reminder = await dueSplitReminderOf(owner);
+          const trigger = await bookingRoute(owner);
+          const sessionId = await signedIn(owner);
+          const before = await deadlocks();
+          await blocker.unsafe('begin');
+          await blocker.unsafe('select 1 from sessions where id = $1 for share', [sessionId]);
+          const purge = purgeAccount(owner);
+          expect(await waitsOn('sessions')).toBe(true);
+          const booking = trigger(timeZone);
+          expect(await waitsOn(waitsAt)).toBe(true);
+          await blocker.unsafe('commit');
+          expect(await purge).toBe('purged');
+          expect((await booking).booked).toBe(0);
+          expect(await rowsOf('select id from expenses where user_id = $1', [owner])).toEqual([]);
+          expect(await rowsOf('select id from reminders where id = $1', [reminder])).toEqual([]);
+          expect(await deadlocks()).toBe(before);
+        },
+        TEST_TIMEOUT_MS
+      );
+    }
+
+    async function inviteFrom(conn: ReservedSQL, car: string, owner: string, invitee: string) {
+      await conn.unsafe(
+        "insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, expires_at) values ($1, $2, $3, $4, 'viewer', 'pending', $5)",
+        [`${car}-new-invite`, car, owner, invitee, nowSecond() + 604_800]
+      );
+    }
+
+    test(
+      'a new invite to its car committed while the purge waits on the car keeps the request blocked',
+      async () => {
+        const owner = await account('member');
+        const invitee = await account('member');
+        await withPreferences(owner);
+        const car = await seedCarOf(owner);
+        await dueNow(owner);
+        const before = await deadlocks();
+        await holder.unsafe('begin');
+        await inviteFrom(holder, car, owner, invitee);
+        const purge = purgeAccount(owner);
+        expect(await waitsOn('vehicles')).toBe(true);
+        await holder.unsafe('commit');
+        expect(await purge).toBe('shared');
+        expect(await rowsOf('select id from vehicles where id = $1', [car])).toEqual([{ id: car }]);
+        expect(await rowsOf('select id from vehicle_shares where vehicle_id = $1', [car])).toEqual([
+          { id: `${car}-new-invite` },
+        ]);
+        expect(await deletedAudits(owner)).toEqual([]);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a new invite to its car queued behind a purge that holds the car is refused once the car is gone',
+      async () => {
+        const owner = await account('member');
+        const invitee = await account('member');
+        await withPreferences(owner);
+        const car = await seedCarOf(owner);
+        const sessionId = await signedIn(owner);
+        await dueNow(owner);
+        const before = await deadlocks();
         await blocker.unsafe('begin');
         await blocker.unsafe('select 1 from sessions where id = $1 for share', [sessionId]);
-        const purgeAhead = purgeAccount(purgeFirst);
-        expect(await waitingOnLocks(1)).toBe(true);
-        const bookingBehind = bookedFor(purgeFirst);
+        const purge = purgeAccount(owner);
+        expect(await waitsOn('sessions')).toBe(true);
+        await holder.unsafe('begin');
+        const invite = inviteFrom(holder, car, owner, invitee).then(
+          () => 'inserted',
+          () => 'refused'
+        );
         expect(await waitingOnLocks(2)).toBe(true);
         await blocker.unsafe('commit');
-        expect(await purgeAhead).toBe('purged');
-        expect(await bookingBehind).toBe(0);
-        expect(await rowsOf('select id from reminders where id = $1', [held.reminder])).toEqual([]);
-        expect(await rowsOf('select id from expenses where user_id = $1', [purgeFirst])).toEqual(
+        expect(await purge).toBe('purged');
+        expect(await invite).toBe('refused');
+        await holder.unsafe('rollback');
+        expect(await rowsOf('select id from vehicle_shares where vehicle_id = $1', [car])).toEqual(
           []
         );
-
         expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    async function splitByLeaver(): Promise<{ leaver: string; owner: string; cars: string[] }> {
+      const leaver = await account('member');
+      const owner = await account('member');
+      await withPreferences(leaver, owner);
+      const cars = [`${owner}-car-a`, `${owner}-car-b`, `${owner}-car-c`];
+      for (const car of cars) {
+        await appContext()
+          .asyncDb.insert(vehicles)
+          .values({ id: car, userId: owner, make: 'VW', model: 'Up', year: 2020 });
+      }
+      for (const car of cars.slice(0, 2)) {
+        await watcher.unsafe(
+          "insert into expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount, group_id, group_total, split_method, updated_at) values ($1, $2, $3, $4, 'maintenance', $5, 4200, $6, 8400, 'even', $5)",
+          [`${car}-leg`, car, owner, leaver, nowSecond(), `${owner}-split`]
+        );
+      }
+      await dueNow(leaver);
+      return { leaver, owner, cars };
+    }
+
+    async function addLeg(conn: ReservedSQL, car: string, owner: string, leaver: string) {
+      await conn.unsafe(
+        "insert into expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount, group_id, group_total, split_method) values ($1, $2, $3, $4, 'maintenance', $5, 2800, $6, 8400, 'even')",
+        [`${car}-leg`, car, owner, leaver, nowSecond(), `${owner}-split`]
+      );
+    }
+
+    interface Credit {
+      id: string;
+      created_by: string | null;
+      deleted_at: unknown;
+      updated_at: unknown;
+    }
+
+    const creditsOf = async (owner: string) =>
+      (await rowsOf(
+        'select id, created_by, created_by_deleted_at as deleted_at, updated_at from expenses where group_id = $1 order by id',
+        [`${owner}-split`]
+      )) as Credit[];
+
+    test(
+      "a split edit holding the former member's legs keeps the request scheduled, and the leg it adds keeps its author",
+      async () => {
+        const { leaver, owner, cars } = await splitByLeaver();
+        const before = await deadlocks();
+        await holder.unsafe('begin');
+        await holder.unsafe('select 1 from expenses where group_id = $1 for update', [
+          `${owner}-split`,
+        ]);
+        expect(await purgeAccount(leaver)).toBe('expenses_in_use');
+        await addLeg(holder, cars[2] as string, owner, leaver);
+        await holder.unsafe('commit');
+        expect((await creditsOf(owner)).map((leg) => leg.created_by)).toEqual([
+          leaver,
+          leaver,
+          leaver,
+        ]);
+        expect(await rowsOf('select id from users where id = $1', [leaver])).toEqual([
+          { id: leaver },
+        ]);
+        expect(await dueAt(leaver)).not.toBeNull();
+        expect(await deletedAudits(leaver)).toEqual([]);
+
+        expect(await purgeAccount(leaver)).toBe('purged');
+        const credits = await creditsOf(owner);
+        expect(credits.map((leg) => [leg.created_by, leg.deleted_at === null])).toEqual([
+          [null, false],
+          [null, false],
+          [null, false],
+        ]);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a leg crediting the former member that commits while the purge waits on the account is credited to a former member',
+      async () => {
+        const { leaver, owner, cars } = await splitByLeaver();
+        const before = await deadlocks();
+        await holder.unsafe('begin');
+        await addLeg(holder, cars[2] as string, owner, leaver);
+        const purge = purgeAccount(leaver);
+        expect(await waitsOn('users')).toBe(true);
+        await holder.unsafe('commit');
+        expect(await purge).toBe('purged');
+        const credits = await creditsOf(owner);
+        expect(credits.map((leg) => [leg.id, leg.created_by, leg.deleted_at === null])).toEqual(
+          cars.map((car) => [`${car}-leg`, null, false])
+        );
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a leg crediting the former member queued behind a purge that holds the account is refused, without a deadlock',
+      async () => {
+        const { leaver, owner, cars } = await splitByLeaver();
+        const sessionId = await signedIn(leaver);
+        const before = await deadlocks();
+        await blocker.unsafe('begin');
+        await blocker.unsafe('select 1 from sessions where id = $1 for share', [sessionId]);
+        const purge = purgeAccount(leaver);
+        expect(await waitsOn('sessions')).toBe(true);
+        await holder.unsafe('begin');
+        const added = addLeg(holder, cars[2] as string, owner, leaver).then(
+          () => 'inserted',
+          () => 'refused'
+        );
+        expect(await waitsOn('users')).toBe(true);
+        await blocker.unsafe('commit');
+        expect(await purge).toBe('purged');
+        expect(await added).toBe('refused');
+        await holder.unsafe('rollback');
+        expect(
+          (await creditsOf(owner)).map((leg) => [leg.created_by, leg.deleted_at === null])
+        ).toEqual([
+          [null, false],
+          [null, false],
+        ]);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      "an owner's edit of an expense the former member added, committed first, is followed by a later version",
+      async () => {
+        const { leaver, owner, cars } = await splitByLeaver();
+        const single = `${cars[2]}-single`;
+        await watcher.unsafe(
+          "insert into expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount, updated_at) values ($1, $2, $3, $4, 'fuel', $5, 4200, $5)",
+          [single, cars[2], owner, leaver, nowSecond()]
+        );
+        const edited = nowSecond() + 1;
+        await holder.unsafe('begin');
+        await holder.unsafe(
+          'update expenses set expense_amount = 4300, updated_at = $1 where id = $2',
+          [edited, single]
+        );
+        expect(await purgeAccount(leaver)).toBe('expenses_in_use');
+        await holder.unsafe('commit');
+        expect(await purgeAccount(leaver)).toBe('purged');
+        const [row] = (await rowsOf(
+          'select created_by, expense_amount, updated_at from expenses where id = $1',
+          [single]
+        )) as { created_by: string | null; expense_amount: unknown; updated_at: unknown }[];
+        expect(row?.created_by).toBeNull();
+        expect(Number(row?.expense_amount)).toBe(4300);
+        expect(Number(row?.updated_at)).toBeGreaterThan(edited);
       },
       TEST_TIMEOUT_MS
     );

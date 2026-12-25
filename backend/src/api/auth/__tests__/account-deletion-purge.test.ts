@@ -680,6 +680,65 @@ describe('expenses a former member added on cars that stay', () => {
   });
 });
 
+describe('a server-wide AI provider at the leaving account', () => {
+  const LLM = 'purge-leaving-llm';
+  const VLM = 'purge-leaving-vlm';
+
+  async function provider(id: string, owner: string, domain: 'llm' | 'vlm'): Promise<void> {
+    await ctx.sql.run(
+      "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status) VALUES (?, ?, ?, 'openai', 'AI', '', 'active')",
+      [id, owner, domain]
+    );
+  }
+
+  async function serverUses(column: 'ai_llm_provider_id' | 'ai_vision_provider_id', id: string) {
+    await ctx.sql.run(
+      `INSERT INTO server_settings (id, ${column}) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET ${column} = excluded.${column}`,
+      [id]
+    );
+  }
+
+  const bindings = () =>
+    ctx.sql.all<{ llm: string | null; vlm: string | null }>(
+      'SELECT ai_llm_provider_id AS llm, ai_vision_provider_id AS vlm FROM server_settings WHERE id = 1'
+    );
+
+  beforeEach(async () => {
+    await provider(LLM, ctx.user.id, 'llm');
+    await provider(VLM, ctx.user.id, 'vlm');
+    await markDue(ctx.user.id);
+  });
+
+  for (const [column, id] of [
+    ['ai_llm_provider_id', LLM],
+    ['ai_vision_provider_id', VLM],
+  ] as const) {
+    test(`the server's ${column} at its provider keeps the request blocked and the binding in place`, async () => {
+      await serverUses(column, id);
+      const before = await bindings();
+
+      expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('server_ai_provider');
+
+      expect(await stillThere(ctx.user.id)).toBe(true);
+      expect(await bindings()).toEqual(before);
+      expect(await ctx.sql.all('SELECT id FROM user_providers WHERE id = ?', [id])).toEqual([
+        { id },
+      ]);
+      expect(await deletedAudits(ctx.user.id)).toEqual([]);
+    });
+  }
+
+  test("a server binding at another account's provider does not block, and stays", async () => {
+    const other = await createInvitee(ctx, 'purge-ai-other');
+    await provider('purge-other-llm', other.id, 'llm');
+    await serverUses('ai_llm_provider_id', 'purge-other-llm');
+
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+
+    expect((await bindings())[0]?.llm).toBe('purge-other-llm');
+  });
+});
+
 describe('blocked requests ahead in the queue', () => {
   const ELIGIBLE = 'purge-blocked-zzz-eligible';
 
@@ -723,6 +782,8 @@ describe('blocked requests ahead in the queue', () => {
       shared: PURGE_BATCH_SIZE,
       last_admin: 0,
       photos_elsewhere: 0,
+      server_ai_provider: 0,
+      expenses_in_use: 0,
       failed: 0,
     });
     expect(await stillThere(ELIGIBLE)).toBe(false);

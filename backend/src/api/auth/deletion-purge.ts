@@ -5,6 +5,7 @@ import {
   eq,
   exists,
   gt,
+  inArray,
   isNull,
   lte,
   ne,
@@ -15,6 +16,7 @@ import {
 } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { rawAll } from '../../db/dialect';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
 import { type LockTarget, lockAll, lockRows, rowLock } from '../../db/row-locks';
 import {
@@ -28,6 +30,7 @@ import {
   reminders,
   roleAssignments,
   roles,
+  serverSettings,
   sessions,
   userPreferences,
   userProviders,
@@ -44,7 +47,13 @@ import { DEMO_USER_ID } from './demo-account';
 
 export const PURGE_BATCH_SIZE = 25;
 
-export type PurgeBlocker = 'not_due' | 'shared' | 'last_admin' | 'photos_elsewhere';
+export type PurgeBlocker =
+  | 'not_due'
+  | 'shared'
+  | 'last_admin'
+  | 'photos_elsewhere'
+  | 'server_ai_provider'
+  | 'expenses_in_use';
 
 export type PurgeOutcome = 'purged' | PurgeBlocker;
 
@@ -79,10 +88,9 @@ function locksAheadOfTheAccount(userId: string): LockTarget[] {
   const update = (rows: SQL): LockTarget => ({ strength: 'update', rows });
   return [
     share(sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`),
-    {
-      strength: 'no key update',
-      rows: sql`select 1 from ${vehicles} where ${eq(vehicles.userId, userId)} order by ${vehicles.id}`,
-    },
+    update(
+      sql`select 1 from ${vehicles} where ${eq(vehicles.userId, userId)} order by ${vehicles.id}`
+    ),
     share(
       sql`select 1 from ${vehicleShares} where ${or(eq(vehicleShares.ownerId, userId), eq(vehicleShares.sharedWithId, userId))} order by ${vehicleShares.id}`
     ),
@@ -100,7 +108,7 @@ async function lockDueAccount(tx: AppHandle, userId: string, now: Date): Promise
   const due = and(eq(users.id, userId), lte(users.deletionDueAt, now), ne(users.id, DEMO_USER_ID));
   const rows = await rawAll(
     tx,
-    sql`select ${users.id} from ${users} where ${due}${rowLock('no key update')}`
+    sql`select ${users.id} from ${users} where ${due}${rowLock('update')}`
   );
   if (rows.length === 0) return false;
   await lockRows(tx, 'update', [
@@ -131,12 +139,45 @@ async function photosElsewhereNeedTheAccount(tx: AppHandle, userId: string): Pro
   return namingIt.length > 0;
 }
 
+async function serverUsesItsProvider(tx: AppHandle, userId: string): Promise<boolean> {
+  const its = tx
+    .select({ id: userProviders.id })
+    .from(userProviders)
+    .where(eq(userProviders.userId, userId));
+  const bound = await tx
+    .select({ id: serverSettings.id })
+    .from(serverSettings)
+    .where(
+      or(
+        inArray(serverSettings.aiLlmProviderId, its),
+        inArray(serverSettings.aiVisionProviderId, its)
+      )
+    )
+    .limit(1);
+  return bound.length > 0;
+}
+
+const createdOnOthersCars = (userId: string) =>
+  and(eq(expenses.createdBy, userId), ne(expenses.userId, userId));
+
+async function holdsItsExpensesOnOthersCars(tx: AppHandle, userId: string): Promise<boolean> {
+  if (!dbCapabilities().rowLocks) return true;
+  const onOthersCars = createdOnOthersCars(userId);
+  const [row] = await rawAll<{ held: number | string; total: number | string }>(
+    tx,
+    sql`with held as (select ${expenses.id} from ${expenses} where ${onOthersCars}${rowLock('update')} skip locked) select (select count(*) from held) as held, (select count(*) from ${expenses} where ${onOthersCars}) as total`
+  );
+  return Number(row?.held) === Number(row?.total);
+}
+
 async function blockerOf(tx: AppHandle, userId: string, now: Date): Promise<PurgeBlocker | null> {
   for (const target of locksAheadOfTheAccount(userId)) await lockAll(tx, [target]);
   if (!(await lockDueAccount(tx, userId, now))) return 'not_due';
   if (await hasSharedCar(tx, userId, now)) return 'shared';
   if (!(await leavesAnAdmin(tx, userId))) return 'last_admin';
   if (await photosElsewhereNeedTheAccount(tx, userId)) return 'photos_elsewhere';
+  if (await serverUsesItsProvider(tx, userId)) return 'server_ai_provider';
+  if (!(await holdsItsExpensesOnOthersCars(tx, userId))) return 'expenses_in_use';
   return null;
 }
 
@@ -164,7 +205,7 @@ async function keepRolesOthersHold(tx: AppHandle, userId: string): Promise<void>
 }
 
 async function attributeToFormerMember(tx: AppHandle, userId: string, now: Date): Promise<void> {
-  const onOthersCars = and(eq(expenses.createdBy, userId), ne(expenses.userId, userId));
+  const onOthersCars = createdOnOthersCars(userId);
   const updatedAt = await nextUpdatedAtFor(tx, onOthersCars);
   await tx
     .update(expenses)
@@ -239,6 +280,8 @@ export async function purgeDueDeletions(now = new Date()): Promise<PurgeTally> {
     shared: 0,
     last_admin: 0,
     photos_elsewhere: 0,
+    server_ai_provider: 0,
+    expenses_in_use: 0,
     failed: 0,
   };
   let after: DueRequest | null = null;

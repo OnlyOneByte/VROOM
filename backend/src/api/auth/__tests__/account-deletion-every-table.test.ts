@@ -614,6 +614,25 @@ describe('purging an account touches every table it has rows in', () => {
     expect(await snapshot()).toEqual(before);
   });
 
+  test("the server's AI provider at the leaving account's provider blocks the purge, and every row stays as it was", async () => {
+    const db = appContext().asyncDb;
+    await db.insert(schema.userProviders).values({
+      id: 'gone-llm',
+      userId: GONE,
+      domain: 'llm',
+      providerType: 'openai',
+      displayName: 'AI',
+      credentials: '',
+    });
+    await db
+      .update(schema.serverSettings)
+      .set({ aiLlmProviderId: 'gone-llm' })
+      .where(eq(schema.serverSettings.id, 1));
+    const before = await snapshot();
+    expect(await purgeAccount(GONE, PURGE_AT)).toBe('server_ai_provider');
+    expect(await snapshot()).toEqual(before);
+  });
+
   test("a bystander's notifications about the leaving account's cars and reminders go with them, and the feeds keep their shape", async () => {
     const storedIds = async () =>
       (

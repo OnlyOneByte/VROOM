@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, type Mock, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import { userProviders } from '../../../db/schema';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
@@ -14,6 +14,7 @@ let githubApp: { clientId: string; clientSecret: string };
 let config: { disableRateLimit: boolean };
 let saved: { disableRateLimit: boolean; clientId: string; clientSecret: string };
 const spies: { mockRestore: () => void }[] = [];
+let userInfo: Mock<OAuthProviderConfig['fetchUserInfo']>;
 
 beforeEach(async () => {
   ctx = await createTestApp();
@@ -27,15 +28,16 @@ beforeEach(async () => {
   config.disableRateLimit = true;
   githubApp.clientId = placeholder('id');
   githubApp.clientSecret = placeholder('app');
+  userInfo = spyOn(githubAuthProvider, 'fetchUserInfo').mockResolvedValue({
+    providerAccountId: 'gh-leaving',
+    email: ctx.user.email,
+    displayName: 'Test User',
+  });
   spies.push(
     spyOn(githubAuthProvider, 'validateAuthorizationCode').mockResolvedValue({
       accessToken: placeholder('access'),
     }),
-    spyOn(githubAuthProvider, 'fetchUserInfo').mockResolvedValue({
-      providerAccountId: 'gh-leaving',
-      email: ctx.user.email,
-      displayName: 'Test User',
-    })
+    userInfo
   );
   await appContext().asyncDb.insert(userProviders).values({
     userId: ctx.user.id,
@@ -96,6 +98,52 @@ describe('signing in while the account is purged', () => {
     expect(await ctx.sql.all('SELECT id FROM sessions WHERE user_id = ?', [ctx.user.id])).toEqual(
       []
     );
+  });
+
+  test('a purge that commits while the provider answers ends that sign-in, with no session and no new account', async () => {
+    const due = await dueNow();
+    await ctx.sql.run("UPDATE server_settings SET signup_mode = 'open' WHERE id = 1");
+    const outcomes: string[] = [];
+    userInfo.mockImplementation(async () => {
+      outcomes.push(await purgeAccount(ctx.user.id, due));
+      return { providerAccountId: 'gh-leaving', email: ctx.user.email, displayName: 'Test User' };
+    });
+
+    const res = await signIn();
+
+    expect(outcomes).toEqual(['purged']);
+    expect(res.headers.get('location')).toContain('auth_error=invalid_state');
+    expect(res.headers.get('set-cookie') ?? '').not.toContain('auth_session=');
+    expect(
+      await ctx.sql.all('SELECT id FROM users WHERE lower(email) = lower(?)', [ctx.user.email])
+    ).toEqual([]);
+    expect(
+      await ctx.sql.all("SELECT id FROM user_providers WHERE provider_account_id = 'gh-leaving'")
+    ).toEqual([]);
+    expect(await ctx.sql.all('SELECT id FROM sessions')).toEqual([]);
+  });
+
+  test("a newcomer's first sign-in that overlaps another account's purge still opens the new account", async () => {
+    const due = await dueNow();
+    await ctx.sql.run("UPDATE server_settings SET signup_mode = 'open' WHERE id = 1");
+    const outcomes: string[] = [];
+    userInfo.mockImplementation(async () => {
+      outcomes.push(await purgeAccount(ctx.user.id, due));
+      return {
+        providerAccountId: 'gh-newcomer',
+        email: 'newcomer@vroom.test',
+        displayName: 'Newcomer',
+      };
+    });
+
+    const res = await signIn();
+
+    expect(outcomes).toEqual(['purged']);
+    expect(res.headers.get('location')).toContain('/dashboard');
+    expect(res.headers.get('set-cookie') ?? '').toContain('auth_session=');
+    expect(
+      await ctx.sql.all("SELECT id FROM user_providers WHERE provider_account_id = 'gh-newcomer'")
+    ).toHaveLength(1);
   });
 
   test('a sign-in before the purge cancels the request and keeps the account', async () => {
