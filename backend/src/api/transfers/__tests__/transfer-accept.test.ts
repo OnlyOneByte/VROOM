@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { traceStatements } from '../../../db/statement-count';
 import { shareRoleId } from '../../../permissions/grants';
 import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
@@ -80,6 +82,19 @@ async function addPerson(prefix: string, level: 'editor' | 'viewer'): Promise<In
 }
 
 describe('accepting an ownership offer', () => {
+  test.skipIf(!ON_POSTGRES)('locks the car before its transfer row', async () => {
+    const id = await offer();
+    const { result, live } = await traceStatements(() => accept(id));
+    expect(result.status, await result.clone().text()).toBe(200);
+    const locks = live.sent.filter(
+      (text) => text.startsWith('with "locked_0"') && text.includes('from vehicle_transfers')
+    );
+    expect(locks).toHaveLength(1);
+    const lock = locks[0] ?? '';
+    expect(lock.indexOf('from "vehicles"')).toBeGreaterThan(-1);
+    expect(lock.indexOf('from "vehicles"')).toBeLessThan(lock.indexOf('from vehicle_transfers'));
+  });
+
   test('moves the car and its records, and keeps who wrote each one', async () => {
     const mine = await addExpense(ctx.authed);
     const theirs = await addExpense(member.request);

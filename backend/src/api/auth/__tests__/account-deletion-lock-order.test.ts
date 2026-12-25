@@ -26,7 +26,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the purge takes its row locks in one o
 
   afterEach(() => ctx.close());
 
-  test('preferences, its cars, its shares, its storage, its roles and reminders, then the account and its sessions, and no expense rows', async () => {
+  test('preferences, its cars, its shares, its storage, its roles and reminders, its cars for the delete, then the account and its sessions, and no expense rows', async () => {
     await seedCar(ctx, 'lock-order-car');
     const due = Math.floor(Date.now() / 1000) - 60;
     await ctx.sql.run(
@@ -46,6 +46,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the purge takes its row locks in one o
       'user_providers update',
       'roles update',
       'reminders update',
+      'vehicles update',
       'users update',
       'sessions update',
     ]);

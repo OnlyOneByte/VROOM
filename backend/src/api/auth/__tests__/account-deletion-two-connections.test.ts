@@ -889,7 +889,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     }
 
     test(
-      'a new invite to its car committed while the purge waits on the account keeps the request blocked',
+      'a new invite to its car committed while the purge waits on the car keeps the request blocked',
       async () => {
         const owner = await account('member');
         const invitee = await account('member');
@@ -900,7 +900,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         await holder.unsafe('begin');
         await inviteFrom(holder, car, owner, invitee);
         const purge = purgeAccount(owner);
-        expect(await waitsOn('users')).toBe(true);
+        expect(await waitsOn('vehicles')).toBe(true);
         await holder.unsafe('commit');
         expect(await purge).toBe('shared');
         expect(await rowsOf('select id from vehicles where id = $1', [car])).toEqual([{ id: car }]);
@@ -914,7 +914,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a new invite to its car queued behind a purge that holds the account is refused once the car is gone',
+      'a new invite to its car queued behind a purge that holds the account waits at the car and is refused once the car is gone, without a deadlock',
       async () => {
         const owner = await account('member');
         const invitee = await account('member');
@@ -932,7 +932,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           () => 'inserted',
           () => 'refused'
         );
-        expect(await waitsOn('users')).toBe(true);
+        expect(await waitsOn('vehicles')).toBe(true);
         await blocker.unsafe('commit');
         expect(await purge).toBe('purged');
         expect(await invite).toBe('refused');

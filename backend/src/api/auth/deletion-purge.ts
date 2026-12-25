@@ -85,11 +85,10 @@ function locksAheadOfTheAccount(userId: string): LockTarget[] {
   const share = (rows: SQL): LockTarget => ({ strength: 'share', rows });
   const noKeyUpdate = (rows: SQL): LockTarget => ({ strength: 'no key update', rows });
   const update = (rows: SQL): LockTarget => ({ strength: 'update', rows });
+  const itsCars = sql`select 1 from ${vehicles} where ${eq(vehicles.userId, userId)} order by ${vehicles.id}`;
   return [
     share(sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`),
-    noKeyUpdate(
-      sql`select 1 from ${vehicles} where ${eq(vehicles.userId, userId)} order by ${vehicles.id}`
-    ),
+    noKeyUpdate(itsCars),
     share(
       sql`select 1 from ${vehicleShares} where ${or(eq(vehicleShares.ownerId, userId), eq(vehicleShares.sharedWithId, userId))} order by ${vehicleShares.id}`
     ),
@@ -100,6 +99,7 @@ function locksAheadOfTheAccount(userId: string): LockTarget[] {
     update(
       sql`select 1 from ${reminders} where ${eq(reminders.userId, userId)} order by ${reminders.id}`
     ),
+    update(itsCars),
   ];
 }
 

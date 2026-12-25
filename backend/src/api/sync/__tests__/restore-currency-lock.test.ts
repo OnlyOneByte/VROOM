@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { appContext } from '../../../app-context';
 import * as dialect from '../../../db/dialect';
+import * as rowLocks from '../../../db/row-locks';
 import { lockAccountMoney } from '../../../db/row-locks';
 import { traceStatements } from '../../../db/statement-count';
 import {
@@ -9,6 +12,7 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 import * as currencyRescale from '../../settings/currency-rescale';
 import * as settingsRepository from '../../settings/repository';
 import { restoreService } from '../restore';
@@ -251,5 +255,156 @@ describe('a restore and a currency change in one account run one after the other
       expenses: { [SEED_EXPENSE]: 30 },
       loan: { originalAmount: 4000, paymentAmount: 20 },
     });
+  });
+});
+
+describe('the settings row of a replace restore', () => {
+  const settingsWrites = (sent: string[]) =>
+    sent.filter((text) => /^(insert into|update|delete from) "user_preferences"/.test(text));
+  const currencies = async () =>
+    (
+      await ctx.sql.all<{ currency: string }>(
+        'SELECT currency_unit AS currency FROM user_preferences WHERE user_id = ?',
+        [ctx.user.id]
+      )
+    ).map((row) => row.currency);
+  const BACKUP_SETTINGS = ['fr', 'ocean', 0.5, 'monthly', 15] as const;
+  const LIVE_SETTINGS = ['es', 'dark', 0.25, 'daily', 30] as const;
+  const setSettings = (values: readonly (string | number)[]) =>
+    ctx.sql.run(
+      'UPDATE user_preferences SET language = ?, theme_preference = ?, business_mileage_rate = ?, backup_frequency = ?, sync_inactivity_minutes = ? WHERE user_id = ?',
+      [...values, ctx.user.id]
+    );
+  const storedSettings = () =>
+    ctx.sql.all(
+      'SELECT currency_unit, language, theme_preference, business_mileage_rate, backup_frequency, sync_inactivity_minutes FROM user_preferences WHERE user_id = ?',
+      [ctx.user.id]
+    );
+  const storedRow = async () => {
+    const [row] = await ctx.sql.all<Record<string, unknown>>(
+      'SELECT * FROM user_preferences WHERE user_id = ?',
+      [ctx.user.id]
+    );
+    const { created_at: _created, updated_at: _updated, ...settings } = row ?? {};
+    return settings;
+  };
+  const keptRow = () =>
+    ON_POSTGRES
+      ? spyOn(rowLocks, 'lockAccountRowsForRestore')
+      : spyOn(rowLocks, 'lockAccountRowsForRestore').mockResolvedValue(true);
+
+  function frozenYenBackup(): Buffer {
+    const dir = join(import.meta.dir, 'fixtures', 'backup-3.1.0-jpy');
+    const zip = new ZipArchive();
+    for (const name of readdirSync(dir).sort()) zip.addFile(name, readFileSync(join(dir, name)));
+    return zip.toBuffer();
+  }
+
+  test("a replace that locked the settings row updates it with the backup's settings and never deletes it", async () => {
+    await setCurrency(ctx.user.id, 'USD');
+    await setSettings(BACKUP_SETTINGS);
+    const zip = await backupOf(ctx.user.id, 'KWD', 12000);
+    await setSettings(LIVE_SETTINGS);
+    const locked = keptRow();
+    try {
+      const { result, live } = await traceStatements(() =>
+        restoreService.restoreFromBackup(ctx.user.id, zip, 'replace')
+      );
+      expect(await locked.mock.results[0]?.value).toBe(true);
+      expect(result.imported?.userPreferences).toBe(1);
+      const writes = settingsWrites(live.sent);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toMatch(
+        /^update "user_preferences" set .*"currency_unit" = .* where "user_preferences"\."user_id" = (\?|\$\d+) returning/
+      );
+    } finally {
+      locked.mockRestore();
+    }
+    expect(await storedSettings()).toEqual([
+      {
+        currency_unit: 'KWD',
+        language: 'fr',
+        theme_preference: 'ocean',
+        business_mileage_rate: 0.5,
+        backup_frequency: 'monthly',
+        sync_inactivity_minutes: 15,
+      },
+    ]);
+  });
+
+  test('a kept settings row restored from a backup without a language column clears the language, as an inserted row does', async () => {
+    await setCurrency(ctx.user.id, 'JPY');
+    await setSettings(LIVE_SETTINGS);
+    const locked = keptRow();
+    try {
+      const result = await restoreService.restoreFromBackup(
+        ctx.user.id,
+        frozenYenBackup(),
+        'replace'
+      );
+      expect(result.success, JSON.stringify(result)).toBe(true);
+      expect(await locked.mock.results[0]?.value).toBe(true);
+    } finally {
+      locked.mockRestore();
+    }
+    const settings = await ctx.authed('GET', '/api/v1/settings');
+    expect(settings.status).toBe(200);
+    const { data } = (await settings.json()) as { data: { language: string | null } };
+    expect(data.language).toBeNull();
+    expect(await storedSettings()).toEqual([
+      {
+        currency_unit: 'JPY',
+        language: null,
+        theme_preference: 'default',
+        business_mileage_rate: 0,
+        backup_frequency: 'weekly',
+        sync_inactivity_minutes: 5,
+      },
+    ]);
+  });
+
+  test.skipIf(ON_POSTGRES)(
+    'the kept-row update stores the same settings row as the delete and insert',
+    async () => {
+      await setCurrency(ctx.user.id, 'JPY');
+      await setSettings(LIVE_SETTINGS);
+      const locked = keptRow();
+      try {
+        await restoreService.restoreFromBackup(ctx.user.id, frozenYenBackup(), 'replace');
+      } finally {
+        locked.mockRestore();
+      }
+      const updated = await storedRow();
+      await setSettings(LIVE_SETTINGS);
+      const plain = spyOn(rowLocks, 'lockAccountRowsForRestore');
+      try {
+        await restoreService.restoreFromBackup(ctx.user.id, frozenYenBackup(), 'replace');
+        expect(await plain.mock.results[0]?.value).toBe(false);
+      } finally {
+        plain.mockRestore();
+      }
+      expect(updated).toEqual(await storedRow());
+    }
+  );
+
+  test("a replace into an account with no settings row inserts the backup's row, never an upsert", async () => {
+    await setCurrency(ctx.user.id, 'USD');
+    const zip = await backupOf(ctx.user.id, 'KWD', 12000);
+    await ctx.sql.run('DELETE FROM user_preferences WHERE user_id = ?', [ctx.user.id]);
+    const locked = spyOn(rowLocks, 'lockAccountRowsForRestore');
+    try {
+      const { result, live } = await traceStatements(() =>
+        restoreService.restoreFromBackup(ctx.user.id, zip, 'replace')
+      );
+      expect(await locked.mock.results[0]?.value).toBe(false);
+      expect(result.imported?.userPreferences).toBe(1);
+      const writes = settingsWrites(live.sent).filter((text) => !text.startsWith('delete'));
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toMatch(/^insert into "user_preferences"/);
+      expect(writes[0]).not.toMatch(/on conflict/i);
+    } finally {
+      locked.mockRestore();
+    }
+    expect(await currencies()).toEqual(['KWD']);
   });
 });

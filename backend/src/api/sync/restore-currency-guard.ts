@@ -59,18 +59,23 @@ interface RestorePlan {
   data: ParsedBackupData;
 }
 
+interface LockedAccount {
+  noRowCurrency: string | undefined;
+  lockedPreferences: boolean;
+}
+
 export async function lockAndCheckCurrency(
   tx: AppHandle,
   userId: string,
   { mode, parsedWithCurrency, data }: RestorePlan,
   readCurrency: CurrencyReader
-): Promise<string | undefined> {
+): Promise<LockedAccount> {
   if (mode !== 'preview') await lockAccountMoney(tx, userId);
-  await lockAccountRowsForRestore(tx, userId);
+  const lockedPreferences = await lockAccountRowsForRestore(tx, userId);
   if (!sameScale(await readCurrency(), parsedWithCurrency)) throw currencyChanged();
   const noRowCurrency = noRowMergeCurrency(mode, parsedWithCurrency, data);
   if (noRowCurrency) await refuseOverHeldMoney(tx, userId);
-  return noRowCurrency;
+  return { noRowCurrency, lockedPreferences };
 }
 
 export async function refuseIfDefaultRowWon(
