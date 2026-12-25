@@ -731,7 +731,7 @@ class ReminderTriggerService {
     const none = { created: null, booked: [], members: [] as string[] };
     const { created, booked, members } = await appContext().asyncDb.transaction(async (tx) => {
       const expected = bookingExpectation(reminder, vehicleIds, new Set());
-      if (!(await repos().reminders.stillDueAt(reminder.id, dueOdometer, expected))) {
+      if (!(await repos().reminders.stillDueAt(reminder, dueOdometer, expected, vehicleIds))) {
         return none;
       }
       const claimed = await repos().reminders.createMileageNotification(
