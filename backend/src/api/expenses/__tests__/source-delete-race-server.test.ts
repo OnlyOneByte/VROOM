@@ -9,7 +9,7 @@ import {
   SERVER_URL,
   type ServerApp,
 } from '../../../test-helpers/postgres-server-app';
-import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import * as storageRegistry from '../../providers/domains/storage/registry';
 
 const TIMEOUT_MS = 30_000;
 const USER = 'source-owner';
@@ -23,6 +23,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     let server: ServerApp;
     let owner: Awaited<ReturnType<ServerApp['signIn']>>;
     let recipient: Awaited<ReturnType<ServerApp['signIn']>>;
+    let registry: storageRegistry.StorageProviderRegistry;
+    let registrySpy: { mockRestore: () => void } | undefined;
     let carId = '';
     let expenseId = '';
     let round = 0;
@@ -85,6 +87,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     beforeAll(async () => {
       server = await openServerApp();
+      registry = new storageRegistry.StorageProviderRegistry(appContext().asyncDb);
+      registrySpy = spyOn(storageRegistry, 'getStorageProviderRegistry').mockReturnValue(registry);
       owner = await server.signIn(USER);
       recipient = await server.signIn(RECIPIENT);
       await appContext().asyncDb.insert(userProviders).values({
@@ -110,7 +114,10 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       );
     }, TIMEOUT_MS);
 
-    afterAll(() => server?.close());
+    afterAll(() => {
+      registrySpy?.mockRestore();
+      return server?.close();
+    });
 
     test(
       'leaves no photo behind for an expense deleted during the upload',
@@ -258,7 +265,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     function watchStoredDeletes() {
       const deleted: string[] = [];
-      const spy = spyOn(getStorageProviderRegistry(), 'createProviderInstance').mockImplementation(
+      const spy = spyOn(registry, 'createProviderInstance').mockImplementation(
         async () =>
           ({
             type: 'fake',
