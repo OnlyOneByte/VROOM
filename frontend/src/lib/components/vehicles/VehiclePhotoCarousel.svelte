@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Star, Trash2, Upload, ImagePlus, LoaderCircle } from '@lucide/svelte';
+	import { Star, Trash, Upload, ImagePlus, LoaderCircle } from '@lucide/svelte';
 	import * as Carousel from '#lib/components/ui/carousel/index.ts';
 	import type { CarouselAPI } from '#lib/components/ui/carousel/context.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -121,7 +121,7 @@
 
 									{#if isOwner}
 										<div
-											class="absolute inset-x-0 bottom-0 flex items-center justify-end gap-2 lg:gap-1 bg-gradient-to-t from-black/60 to-transparent p-2 opacity-100 lg:opacity-0 transition-opacity lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+											class="absolute inset-x-0 bottom-0 flex items-center justify-end gap-2 lg:gap-1 bg-linear-to-t from-black/60 to-transparent p-2 opacity-100 lg:opacity-0 transition-opacity lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
 										>
 											{#if !photo.isCover}
 												<Button
@@ -145,7 +145,7 @@
 												{#if deletingPhotoId === photo.id}
 													<LoaderCircle class="h-3 w-3 animate-spin" />
 												{:else}
-													<Trash2 class="h-3 w-3" />
+													<Trash class="h-3 w-3" />
 												{/if}
 											</Button>
 										</div>

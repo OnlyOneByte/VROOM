@@ -2,7 +2,7 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { onMount } from 'svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
-	import { Plus, Trash2, LoaderCircle, ShieldAlert } from '@lucide/svelte';
+	import { Plus, Trash, LoaderCircle, ShieldAlert } from '@lucide/svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -307,7 +307,7 @@
 										{/if}
 									</div>
 									{#if claim.description}
-										<p class="mt-1 line-clamp-2 text-xs break-words text-muted-foreground">
+										<p class="mt-1 line-clamp-2 text-xs wrap-break-word text-muted-foreground">
 											{claim.description}
 										</p>
 									{/if}
@@ -465,7 +465,7 @@
 						onclick={() => requestDelete(id)}
 						disabled={isSaving}
 					>
-						<Trash2 />
+						<Trash />
 						Delete claim
 					</Button>
 				{/if}

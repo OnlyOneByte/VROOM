@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Upload, Trash2, ImagePlus, LoaderCircle } from '@lucide/svelte';
+	import { Upload, Trash, ImagePlus, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { expenseApi, type PhotoSectionEntityType } from '#lib/services/expense-api.ts';
@@ -150,7 +150,7 @@
 					{/if}
 
 					<div
-						class="absolute inset-x-0 bottom-0 flex items-center justify-end bg-gradient-to-t from-black/60 to-transparent p-2 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+						class="absolute inset-x-0 bottom-0 flex items-center justify-end bg-linear-to-t from-black/60 to-transparent p-2 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
 					>
 						<Button
 							variant="outline"
@@ -160,7 +160,7 @@
 							onclick={() => requestDelete(photo.id)}
 							disabled={demo}
 						>
-							<Trash2 class="h-3 w-3 text-destructive" />
+							<Trash class="h-3 w-3 text-destructive" />
 						</Button>
 					</div>
 				</div>

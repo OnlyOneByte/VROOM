@@ -109,7 +109,7 @@
 					</Badge>
 				{/each}
 				<div class="flex items-center gap-1.5 flex-1 min-w-[120px]">
-					<Tag class="h-4 w-4 text-muted-foreground flex-shrink-0" />
+					<Tag class="h-4 w-4 text-muted-foreground shrink-0" />
 					<input
 						bind:value={tagSearchTerm}
 						oninput={() => {

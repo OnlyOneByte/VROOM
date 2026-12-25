@@ -248,7 +248,7 @@
 			<ul class="divide-y divide-border" data-testid="audit-list">
 				{#each events as event (event.id)}
 					<li class="py-3">
-						<p class="text-sm font-medium break-words">{auditSentence(event)}</p>
+						<p class="text-sm font-medium wrap-break-word">{auditSentence(event)}</p>
 						<p class="text-xs text-muted-foreground">
 							{auditActor(event)} ·
 							<time datetime={new Date(event.occurredAt * 1000).toISOString()}>{when(event)}</time>

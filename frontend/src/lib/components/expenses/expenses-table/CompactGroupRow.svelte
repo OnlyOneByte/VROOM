@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Pencil, Trash2 } from '@lucide/svelte';
+	import { Pencil, Trash } from '@lucide/svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -145,7 +145,7 @@
 					aria-describedby={insuranceLinked ? blockedId : undefined}
 					title={insuranceLinked ? insuranceDeleteBlocked() : m.exp_delete_expense()}
 				>
-					<Trash2 class="h-3.5 w-3.5 mr-1" />
+					<Trash class="h-3.5 w-3.5 mr-1" />
 					{m.common_delete()}
 				</Button>
 				{#if insuranceLinked}

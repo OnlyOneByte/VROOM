@@ -14,7 +14,7 @@
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
-	import { ArrowLeft, Shield, Trash2, LoaderCircle } from '@lucide/svelte';
+	import { ArrowLeft, Shield, Trash, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -759,7 +759,7 @@
 						aria-describedby={demo ? DEMO_SAVE_NOTE_ID : undefined}
 						class="rounded-full text-destructive"
 					>
-						<Trash2 class="size-4" aria-hidden="true" />
+						<Trash class="size-4" aria-hidden="true" />
 						<span class="max-sm:sr-only">Delete</span>
 					</Button>
 				{/if}
@@ -832,7 +832,7 @@
 							<LoaderCircle class="h-4 w-4 animate-spin mr-2" />
 							Deleting...
 						{:else}
-							<Trash2 class="h-4 w-4 mr-2" />
+							<Trash class="h-4 w-4 mr-2" />
 							Delete policy
 						{/if}
 					</AlertDialogAction>

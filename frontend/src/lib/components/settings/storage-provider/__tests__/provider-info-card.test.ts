@@ -86,7 +86,7 @@ describe('ProviderInfoCard header', () => {
 		await mount({ provider: provider({ config: { accountEmail: email } }) });
 
 		const line = screen.getByText(new RegExp(email.replaceAll('.', '\\.')));
-		expect(line).toHaveClass('break-words');
+		expect(line).toHaveClass('wrap-break-word');
 		expect(line).not.toHaveClass('truncate');
 	});
 
