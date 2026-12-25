@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { CloudOff, Ellipsis, Flag, LoaderCircle, MapPin, RotateCw, Trash2 } from '@lucide/svelte';
+	import { CloudOff, Ellipsis, Flag, LoaderCircle, MapPin, RotateCw, Trash } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Switch } from '#lib/components/ui/switch/index.ts';
@@ -150,7 +150,7 @@
 						</Button>
 					{/if}
 					<Button variant="ghost" class="h-10 w-full justify-start" onclick={openDiscard}>
-						<Trash2 class="mr-2 h-4 w-4" aria-hidden="true" />
+						<Trash class="mr-2 h-4 w-4" aria-hidden="true" />
 						Discard trip
 					</Button>
 					<div class="flex min-h-10 items-center justify-between gap-3 border-t px-3 pt-1">
@@ -178,7 +178,7 @@
 				aria-label="Discard trip"
 				onclick={openDiscard}
 			>
-				<Trash2 class="h-4 w-4" aria-hidden="true" />
+				<Trash class="h-4 w-4" aria-hidden="true" />
 			</Button>
 		{/if}
 	</section>

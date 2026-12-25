@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Ellipsis, Pencil, Trash2 } from '@lucide/svelte';
+	import { Ellipsis, Pencil, Trash } from '@lucide/svelte';
 	import * as Popover from '#lib/components/ui/popover/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
@@ -46,7 +46,7 @@
 	let ended = $derived(hasTermEnded(term));
 	let figures = $derived(termFigures(term));
 	const figure =
-		'font-(family-name:--font-fig) text-lg leading-tight font-semibold break-words text-foreground tabular-nums';
+		'font-(family-name:--font-fig) text-lg leading-tight font-semibold wrap-break-word text-foreground tabular-nums';
 	let splitKind = $derived(premiumShares?.custom ? 'custom split' : 'split evenly');
 	let sharesHeading = $derived(premiumShares?.booked ? BOOKED_SO_FAR_LABEL : 'Premium per vehicle');
 	let termLabel = $derived(isCurrent ? (ended ? 'Latest term' : 'Current term') : 'Past term');
@@ -97,7 +97,7 @@
 									confirmOpen = true;
 								}}
 							>
-								<Trash2 />
+								<Trash />
 								Delete term
 							</Button>
 						{/if}
@@ -138,7 +138,9 @@
 						<ul class="space-y-1">
 							{#each premiumShares.rows as row, i (i)}
 								<li class="flex items-baseline justify-between gap-3 text-sm">
-									<span class="min-w-0 break-words font-medium text-foreground">{row.name}</span>
+									<span class="min-w-0 wrap-break-word font-medium text-foreground">
+										{row.name}
+									</span>
 									<span class="shrink-0 font-semibold text-foreground tabular-nums">
 										{formatCurrency(row.amount)}
 									</span>
@@ -146,7 +148,7 @@
 							{/each}
 							{#if premiumShares.unassigned !== undefined}
 								<li class="flex items-baseline justify-between gap-3 text-sm">
-									<span class="min-w-0 break-words text-muted-foreground">
+									<span class="min-w-0 wrap-break-word text-muted-foreground">
 										{UNASSIGNED_PREMIUM_LABEL}
 									</span>
 									<span class="shrink-0 font-semibold text-foreground tabular-nums">
@@ -166,7 +168,7 @@
 			{:else if vehicleNames.length > 0}
 				<div class="col-span-full">
 					<dt class="text-xs text-muted-foreground">Vehicles</dt>
-					<dd class="text-sm font-medium break-words text-foreground">
+					<dd class="text-sm font-medium wrap-break-word text-foreground">
 						{vehicleNames.join(', ')}
 					</dd>
 				</div>
@@ -190,7 +192,7 @@
 			{/if}
 			{#if vehicleNames.length > 0}
 				<dt class="text-muted-foreground">Vehicles</dt>
-				<dd class="font-medium break-words text-foreground">{vehicleNames.join(', ')}</dd>
+				<dd class="font-medium wrap-break-word text-foreground">{vehicleNames.join(', ')}</dd>
 			{/if}
 		{/if}
 	</dl>

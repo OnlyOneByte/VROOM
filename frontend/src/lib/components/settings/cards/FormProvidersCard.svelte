@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { focusFirstButton } from '#lib/utils/focus.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
-	import { Bot, MapPinned, Sparkles, Plus, LoaderCircle, Pencil, Trash2 } from '@lucide/svelte';
+	import { Bot, MapPinned, Sparkles, Plus, LoaderCircle, Pencil, Trash } from '@lucide/svelte';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import HowItWorks from '#lib/components/common/how-it-works.svelte';
@@ -347,14 +347,14 @@
 								</div>
 								<div class="min-w-0">
 									<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-										<p class="font-medium break-words">{provider.displayName}</p>
+										<p class="font-medium wrap-break-word">{provider.displayName}</p>
 										<ProviderStatusBadge
 											status={provider.status}
 											lastCheckedAt={provider.lastCheckedAt}
 											lastErrorCode={provider.lastErrorCode}
 										/>
 									</div>
-									<p class="text-sm break-words text-muted-foreground">
+									<p class="text-sm wrap-break-word text-muted-foreground">
 										{labelFor(provider.providerType)}
 										{#if typeof provider.config['model'] === 'string'}
 											· {provider.config['model']}
@@ -386,7 +386,7 @@
 									onpointerenter={prefetchConfirm}
 									onfocus={prefetchConfirm}
 								>
-									<Trash2 class="h-4 w-4 text-destructive" aria-hidden="true" />
+									<Trash class="h-4 w-4 text-destructive" aria-hidden="true" />
 								</Button>
 							</div>
 						</div>

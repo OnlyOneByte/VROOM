@@ -111,7 +111,7 @@
 				<div class="flex items-start gap-3">
 					<KeyRound class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 					<div class="min-w-0 space-y-1">
-						<p class="font-medium break-words">
+						<p class="font-medium wrap-break-word">
 							{offer.direction === 'incoming'
 								? `${person(offer)} wants to make you the owner of “${offer.vehicleName}”`
 								: `Waiting for ${person(offer)} to take over “${offer.vehicleName}”`}
@@ -171,7 +171,7 @@
 					class="mt-0.5 h-4 w-4 shrink-0 {copy.stuck > 0 ? 'text-warning' : ''}"
 					aria-hidden="true"
 				/>
-				<p class="min-w-0 break-words">{copyStatusLine(copy)}</p>
+				<p class="min-w-0 wrap-break-word">{copyStatusLine(copy)}</p>
 			</li>
 		{/each}
 	</ul>

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { Building2, ChevronRight } from '@lucide/svelte';
+	import { BuildingComplex, ChevronRight } from '@lucide/svelte';
 	import { Card, CardContent } from '#lib/components/ui/card/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import ExpirationAlert from './ExpirationAlert.svelte';
@@ -29,7 +29,7 @@
 			href={resolve(paramRoutes.insurancePolicy, { id: policy.id })}
 			class="flex min-h-11 items-center gap-3 rounded-xl p-4 focus-visible:outline-2"
 		>
-			<Building2 class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+			<BuildingComplex class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
 			<div class="min-w-0 flex-1">
 				<svelte:element this={`h${level}`} class="truncate text-base font-semibold text-foreground">
 					{policy.company}

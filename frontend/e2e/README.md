@@ -64,8 +64,8 @@ attached. Only Chromium runs in CI. The five-project matrix at `workers: 1` cost
 times as much, for regressions that are rarely engine-specific, so the other engines and the
 mobile viewports are a local, pre-release check.
 
-The `Accessibility (axe)` job runs the core-pages axe suite against the real backend, and the
-real-backend smoke suite is written to run in the same job once its workflow step lands; see
+The `Accessibility (axe)` job runs the core-pages axe suite against the real backend, then the
+real-backend smoke suite against the same servers, non-blocking, with its report uploaded as `smoke`; see
 [The core-pages axe suite](#the-core-pages-axe-suite-e2e-a11y) and
 [The real-backend smoke suite](#the-real-backend-smoke-suite-e2e-a11ysmokespects).
 
@@ -326,16 +326,20 @@ replies, and needs neither server.
 
 **Runtime target.** The whole smoke suite finishes inside 3 minutes at its 2 workers, and each test
 inside 60 seconds. Both are enforced in `smoke.config.ts`: `globalTimeout` is 180 000 ms, so a run
-that grows past the budget fails instead of slowly eating the job's 20-minute limit, and
-`timeout` is 60 000 ms per test. The HTML report goes to `playwright-report/smoke/`, inside the
-folder the `Accessibility (axe)` job already uploads as `accessibility`, and lists each test's
+that grows past the budget fails instead of slowly eating the job's 26-minute timeout, and
+`timeout` is 60 000 ms per test. The HTML report goes to `playwright-report/smoke/` and lists each test's
 duration.
 
-**In CI.** The workflow step that runs it waits for the owner's approval, because CI workflows are
-guarded. It sets `DATABASE_URL=$RUNNER_TEMP/a11y.db` and `E2E_DISPOSABLE_DB=1` before the backend
-starts, and then runs `npx playwright test -c e2e-a11y/smoke.config.ts` after the axe scans in
-the `Accessibility (axe)` job, reusing its boot steps. Until it lands, the suite runs only
-locally.
+**In CI.** The `Accessibility (axe)` job runs it in its `Run the real-backend smoke suite` step,
+after the axe scans and the `accessibility` upload, reusing the job's boot steps: the backend
+starts on `DATABASE_URL=$RUNNER_TEMP/a11y.db`, and the step sets `E2E_DISPOSABLE_DB=1` and the same
+`DATABASE_URL` before it runs `npx playwright test -c e2e-a11y/smoke.config.ts`. The step is
+non-blocking (`continue-on-error`) until the suite has been green on `dev`, so a smoke failure
+doesn't fail the job. It starts Playwright only when the run and its upload fit before the job's
+26-minute timeout, and otherwise warns and fails, still non-blocking. The report uploads as its own
+`smoke` artifact: `playwright-report/smoke/`, `test-results/smoke/` and the backend log. A
+separate step first checks that the upload still fits before the timeout, and skips it with a
+warning when it doesn't.
 
 **Flakes.** The suite runs with `retries: 0`, like the axe scans, and the rules in
 `docs/conventions/Flaky-Tests.md` apply unchanged: fix it the same day or quarantine it. The

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Pencil, Trash2 } from '@lucide/svelte';
+	import { Pencil, Trash } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Sheet from '#lib/components/ui/sheet/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -136,7 +136,7 @@
 		data-testid="trip-detail"
 	>
 		<Sheet.Header>
-			<Sheet.Title class="break-words">{title}</Sheet.Title>
+			<Sheet.Title class="wrap-break-word">{title}</Sheet.Title>
 			<Sheet.Description>
 				{formatDate(trip.tripDate)} · {vehicleName} · {capitalize(trip.purpose)}
 			</Sheet.Description>
@@ -171,7 +171,7 @@
 			</dl>
 
 			{#if trip.note}
-				<p class="text-sm break-words text-muted-foreground">{trip.note}</p>
+				<p class="text-sm wrap-break-word text-muted-foreground">{trip.note}</p>
 			{/if}
 
 			{#if loading && !route}
@@ -237,11 +237,13 @@
 											{clock(point.recordedAt)}
 										</span>
 										<span class="min-w-0 flex-1">
-											<span class="block font-medium break-words">
+											<span class="block font-medium wrap-break-word">
 												{point.label || KIND_LABELS[point.kind]}
 											</span>
 											{#if point.note}
-												<span class="block break-words text-muted-foreground">{point.note}</span>
+												<span class="block wrap-break-word text-muted-foreground">
+													{point.note}
+												</span>
 											{/if}
 										</span>
 									</li>
@@ -304,7 +306,7 @@
 						class="flex-1 text-destructive hover:text-destructive"
 						onclick={() => act(onDelete)}
 					>
-						<Trash2 class="mr-2 h-4 w-4" aria-hidden="true" />
+						<Trash class="mr-2 h-4 w-4" aria-hidden="true" />
 						Delete trip
 					</Button>
 				{/if}

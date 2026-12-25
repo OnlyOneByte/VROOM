@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ChevronDown, ChevronUp, Pencil, Trash2, RefreshCw, LoaderCircle } from '@lucide/svelte';
+	import { ChevronDown, ChevronUp, Pencil, Trash, RefreshCw, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Progress } from '#lib/components/ui/progress/index.ts';
@@ -178,8 +178,8 @@
 					<Icon class="size-5 text-foreground" />
 				</div>
 				<div class="min-w-0">
-					<p class="min-w-0 font-medium break-words">{provider.displayName}</p>
-					<p class="text-sm text-muted-foreground break-words">
+					<p class="min-w-0 font-medium wrap-break-word">{provider.displayName}</p>
+					<p class="text-sm text-muted-foreground wrap-break-word">
 						{#if provider.config?.['accountEmail']}
 							{provider.config['accountEmail']} ·
 						{/if}
@@ -204,7 +204,7 @@
 					aria-label="Delete {provider.displayName}"
 					onclick={() => onDelete(provider)}
 				>
-					<Trash2 class="h-4 w-4 text-destructive" />
+					<Trash class="h-4 w-4 text-destructive" />
 				</Button>
 				<Button
 					variant="ghost"
