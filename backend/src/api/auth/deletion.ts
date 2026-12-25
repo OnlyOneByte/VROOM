@@ -95,7 +95,7 @@ function activeShare(now: Date): SQL {
   ) as SQL;
 }
 
-export function sharedCarsOf(db: AppHandle, ownerId: string, now: Date) {
+function sharedCarsOf(db: AppHandle, ownerId: string, now: Date) {
   return db
     .select({ id: vehicleShares.id })
     .from(vehicleShares)

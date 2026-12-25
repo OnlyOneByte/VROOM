@@ -337,14 +337,6 @@ async function seedSharing(): Promise<void> {
   const db = appContext().asyncDb;
   await db.insert(schema.vehicleShares).values([
     {
-      id: 'gone-share-declined',
-      vehicleId: 'gone-car',
-      ownerId: GONE,
-      sharedWithId: KEPT,
-      level: 'viewer',
-      status: 'declined',
-    },
-    {
       id: 'gone-share-on-kept-car',
       vehicleId: 'kept-car',
       ownerId: KEPT,

@@ -26,8 +26,9 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the purge takes its row locks in one o
 
   afterEach(() => ctx.close());
 
-  test('preferences, its cars, its shares, its storage, its roles and reminders, its cars for the delete, then the account and its sessions, and no expense rows', async () => {
-    await seedCar(ctx, 'lock-order-car');
+  test('preferences, then its cars for update in one statement, its shares, its storage, its roles and reminders, then the account and its sessions, and no expense rows', async () => {
+    await seedCar(ctx, 'lock-order-car-b');
+    await seedCar(ctx, 'lock-order-car-a');
     const due = Math.floor(Date.now() / 1000) - 60;
     await ctx.sql.run(
       'UPDATE users SET deletion_requested_at = ?, deletion_due_at = ? WHERE id = ?',
@@ -41,14 +42,39 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the purge takes its row locks in one o
     expect(result).toBe('purged');
     expect(lockedTables(live.sent)).toEqual([
       'user_preferences share',
-      'vehicles no key update',
+      'vehicles update',
       'vehicle_shares share',
       'user_providers update',
       'roles update',
       'reminders update',
-      'vehicles update',
       'users update',
       'sessions update',
     ]);
+    const carLocks = live.sent.filter((statement) =>
+      lockedTables([statement]).includes('vehicles update')
+    );
+    expect(carLocks).toHaveLength(1);
+    expect(carLocks[0]).toMatch(/order by "vehicles"."id"/i);
+  });
+
+  test('a single-car booking claims its reminder only after it holds the car, the order the purge takes them in', async () => {
+    await seedCar(ctx, 'lock-order-car');
+    const due = Math.floor(Date.now() / 1000) - 86_400;
+    await ctx.sql.run(
+      "INSERT INTO reminders (id, user_id, name, type, frequency, start_date, next_due_date, expense_amount, expense_category) VALUES ('lock-order-reminder', ?, 'Tax', 'expense', 'monthly', ?, ?, 1000, 'misc')",
+      [ctx.user.id, due, due]
+    );
+    await ctx.sql.run(
+      "INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES ('lock-order-reminder', 'lock-order-car')"
+    );
+
+    const { result, live } = await traceStatements(() =>
+      ctx.authed('POST', '/api/v1/reminders/trigger')
+    );
+
+    expect(result.status).toBe(200);
+    const claims = live.sent.filter((statement) => /^update "reminders"/i.test(statement));
+    expect(claims).toHaveLength(1);
+    expect(claims[0]).toMatch(/from "vehicles" where .* for key share\) as held_cars\) >= 0/i);
   });
 });

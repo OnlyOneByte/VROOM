@@ -630,49 +630,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'an expired invite renewed while the purge waits on the car keeps the request blocked',
-      async () => {
-        const owner = await account('member');
-        const invitee = await account('member');
-        const car = await seedCarOf(owner);
-        const share = `${owner}-invite`;
-        await appContext()
-          .asyncDb.insert(vehicleShares)
-          .values({
-            id: share,
-            vehicleId: car,
-            ownerId: owner,
-            sharedWithId: invitee,
-            level: 'viewer',
-            status: 'pending',
-            expiresAt: new Date(Date.now() - 86_400_000),
-          });
-        await dueNow(owner);
-        await holder.unsafe('begin');
-        await holder.unsafe('select 1 from vehicles where id = $1 for key share', [car]);
-        await holder.unsafe('select 1 from vehicle_shares where id = $1 for no key update', [
-          share,
-        ]);
-        await holder.unsafe('update vehicle_shares set expires_at = $1 where id = $2', [
-          nowSecond() + 604_800,
-          share,
-        ]);
-        const purge = purgeAccount(owner);
-        expect(await waitingOnLocks(1)).toBe(true);
-        await holder.unsafe(
-          "insert into share_notifications (id, user_id, vehicle_id, kind, vehicle_name, person_id, level, created_at) values ($1, $2, $3, 'invited', 'Up', $4, 'viewer', $5)",
-          [`${owner}-invited`, invitee, car, owner, Date.now()]
-        );
-        await holder.unsafe('commit');
-        expect(await purge).toBe('shared');
-        expect(await rowsOf('select id from vehicles where id = $1', [car])).toEqual([{ id: car }]);
-        expect(await dueAt(owner)).not.toBeNull();
-        expect(await deletedAudits(owner)).toEqual([]);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    test(
       "a grant of the leaver's role committed while the purge waits keeps the role and the grant",
       async () => {
         const author = await account('member');
@@ -767,9 +724,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return `${cookie.name}=${cookie.value}`;
     }
 
-    async function bookingRoute(
+    async function postAs(
       userId: string
-    ): Promise<(timeZone?: string) => Promise<{ status: number; booked: number }>> {
+    ): Promise<(path: string, body?: unknown) => Promise<Response>> {
       const { app } = await import('../../../app');
       const { CONFIG } = await import('../../../config');
       const config = CONFIG as unknown as { disableRateLimit: boolean };
@@ -777,12 +734,25 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       config.disableRateLimit = true;
       spies.push({ mockRestore: () => (config.disableRateLimit = saved) });
       const cookie = await sessionCookieFor(userId);
+      return async (path, body) =>
+        app.request(path, {
+          method: 'POST',
+          headers: {
+            Cookie: cookie,
+            'Sec-Fetch-Site': 'same-origin',
+            ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+    }
+
+    async function bookingRoute(
+      userId: string
+    ): Promise<(timeZone?: string) => Promise<{ status: number; booked: number }>> {
+      const post = await postAs(userId);
       return async (timeZone) => {
         const query = timeZone ? `?timeZone=${encodeURIComponent(timeZone)}` : '';
-        const res = await app.request(`/api/v1/reminders/trigger${query}`, {
-          method: 'POST',
-          headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' },
-        });
+        const res = await post(`/api/v1/reminders/trigger${query}`);
         const body = (await res.json()) as { data?: { createdExpenses: unknown[] } };
         return { status: res.status, booked: body.data?.createdExpenses.length ?? -1 };
       };
@@ -807,30 +777,35 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       expect((await deletedAudits(owner)).length).toBe(1);
     }
 
-    test(
-      'a split booking through the trigger route that holds the cars first finishes, and the purge waiting at the cars then goes ahead, without a deadlock',
-      async () => {
-        const owner = await account('member');
-        const reminder = await dueReminderOf(owner, true);
-        const trigger = await bookingRoute(owner);
-        const before = await deadlocks();
-        await holder.unsafe('begin');
-        await holder.unsafe('select 1 from reminders where id = $1 for update', [reminder]);
-        const booking = trigger('Europe/Berlin');
-        expect(await waitsOn('reminders')).toBe(true);
-        const purge = purgeAccount(owner);
-        expect(await waitsOn('vehicles')).toBe(true);
-        await holder.unsafe('commit');
-        expect(await booking).toEqual({ status: 200, booked: 2 });
-        expect(await purge).toBe('purged');
-        await bookedNothingLeft(owner, reminder);
-        expect(await deadlocks()).toBe(before);
-      },
-      TEST_TIMEOUT_MS
-    );
+    for (const [kind, split, timeZone, booked] of [
+      ['a split booking', true, 'Europe/Berlin', 2],
+      ['a single-car booking', false, undefined, 1],
+    ] as const) {
+      test(
+        `${kind} through the trigger route takes its cars before its reminder, so the purge waits at the cars and then goes ahead, without a deadlock`,
+        async () => {
+          const owner = await account('member');
+          const reminder = await dueReminderOf(owner, split);
+          const trigger = await bookingRoute(owner);
+          const before = await deadlocks();
+          await holder.unsafe('begin');
+          await holder.unsafe('select 1 from reminders where id = $1 for update', [reminder]);
+          const booking = trigger(timeZone);
+          expect(await waitsOn('reminders')).toBe(true);
+          const purge = purgeAccount(owner);
+          expect(await waitsOn('vehicles')).toBe(true);
+          await holder.unsafe('commit');
+          expect(await booking).toEqual({ status: 200, booked });
+          expect(await purge).toBe('purged');
+          await bookedNothingLeft(owner, reminder);
+          expect(await deadlocks()).toBe(before);
+        },
+        TEST_TIMEOUT_MS
+      );
+    }
 
     test(
-      'a single-car booking through the trigger route that holds the reminder and then books on the car finishes, and the purge waiting at the reminder then goes ahead, without a deadlock',
+      'a single-car booking through the trigger route that holds the reminder and then books on the car finishes, and the purge waiting at the car then goes ahead, without a deadlock',
       async () => {
         const owner = await account('member');
         const reminder = await dueReminderOf(owner, false);
@@ -841,7 +816,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const booking = trigger();
         expect(await waitsOn('users')).toBe(true);
         const purge = purgeAccount(owner);
-        expect(await waitsOn('reminders')).toBe(true);
+        expect(await waitsOn('vehicles')).toBe(true);
         await holder.unsafe('commit');
         expect(await booking).toEqual({ status: 200, booked: 1 });
         expect(await purge).toBe('purged');
@@ -853,7 +828,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     for (const [kind, split, timeZone, waitsAt] of [
       ['a split booking', true, undefined, 'vehicles'],
-      ['a single-car booking', false, undefined, 'reminders'],
+      ['a single-car booking', false, undefined, 'vehicles'],
       ['a split booking that saves its time zone', true, 'Europe/Berlin', 'users'],
       ['a single-car booking that saves its time zone', false, 'Europe/Berlin', 'users'],
     ] as const) {
@@ -881,65 +856,182 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       );
     }
 
-    async function inviteFrom(conn: ReservedSQL, car: string, owner: string, invitee: string) {
-      await conn.unsafe(
-        "insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, expires_at) values ($1, $2, $3, $4, 'viewer', 'pending', $5)",
-        [`${car}-new-invite`, car, owner, invitee, nowSecond() + 604_800]
+    async function ownerAndInvitee(): Promise<{ owner: string; invitee: string; car: string }> {
+      const owner = await account('member');
+      const invitee = await account('member');
+      await withPreferences(owner, invitee);
+      const car = await seedCarOf(owner);
+      await dueNow(owner);
+      return { owner, invitee, car };
+    }
+
+    async function expiredInvite(car: string, owner: string, invitee: string): Promise<string> {
+      const share = `${car}-invite`;
+      await appContext()
+        .asyncDb.insert(vehicleShares)
+        .values({
+          id: share,
+          vehicleId: car,
+          ownerId: owner,
+          sharedWithId: invitee,
+          level: 'viewer',
+          status: 'pending',
+          expiresAt: new Date(Date.now() - 86_400_000),
+        });
+      await watcher.unsafe(
+        "insert into share_notifications (id, user_id, vehicle_id, kind, vehicle_name, person_id, level, created_at) values ($1, $2, $3, 'invited', 'Up', $4, 'viewer', $5)",
+        [`${share}-notice`, invitee, car, owner, Date.now()]
       );
+      return share;
+    }
+
+    const sharesOn = (car: string) =>
+      rowsOf('select id, status from vehicle_shares where vehicle_id = $1 order by id', [car]);
+
+    async function stillScheduled(owner: string, car: string): Promise<void> {
+      expect(await rowsOf('select id from vehicles where id = $1', [car])).toEqual([{ id: car }]);
+      expect(await dueAt(owner)).not.toBeNull();
+      expect(await deletedAudits(owner)).toEqual([]);
+    }
+
+    async function purgeHeldAtSessions(owner: string): Promise<Promise<string>> {
+      const sessionId = await signedIn(owner);
+      await blocker.unsafe('begin');
+      await blocker.unsafe('select 1 from sessions where id = $1 for share', [sessionId]);
+      const purge = purgeAccount(owner);
+      expect(await waitsOn('sessions')).toBe(true);
+      return purge;
     }
 
     test(
-      'a new invite to its car committed while the purge waits on the car keeps the request blocked',
+      'an invite through the share route that holds the car first is created, and the purge waiting at the car then stays blocked, without a deadlock',
       async () => {
-        const owner = await account('member');
-        const invitee = await account('member');
-        await withPreferences(owner);
-        const car = await seedCarOf(owner);
-        await dueNow(owner);
+        const { owner, invitee, car } = await ownerAndInvitee();
+        const invite = await postAs(owner);
         const before = await deadlocks();
         await holder.unsafe('begin');
-        await inviteFrom(holder, car, owner, invitee);
+        await holder.unsafe('select 1 from users where id = $1 for update', [invitee]);
+        const created = invite('/api/v1/shares', {
+          vehicleId: car,
+          email: `${invitee}@vroom.test`,
+          level: 'viewer',
+        });
+        expect(await waitsOn('users')).toBe(true);
         const purge = purgeAccount(owner);
         expect(await waitsOn('vehicles')).toBe(true);
         await holder.unsafe('commit');
+        expect((await created).status).toBe(201);
         expect(await purge).toBe('shared');
-        expect(await rowsOf('select id from vehicles where id = $1', [car])).toEqual([{ id: car }]);
-        expect(await rowsOf('select id from vehicle_shares where vehicle_id = $1', [car])).toEqual([
-          { id: `${car}-new-invite` },
-        ]);
-        expect(await deletedAudits(owner)).toEqual([]);
+        expect(await sharesOn(car)).toEqual([{ id: expect.any(String), status: 'pending' }]);
+        await stillScheduled(owner, car);
         expect(await deadlocks()).toBe(before);
       },
       TEST_TIMEOUT_MS
     );
 
     test(
-      'a new invite to its car queued behind a purge that holds the account waits at the car and is refused once the car is gone, without a deadlock',
+      'an invite through the share route behind a purge that holds the car waits at the car and is refused once the car is gone, without a deadlock',
       async () => {
-        const owner = await account('member');
-        const invitee = await account('member');
-        await withPreferences(owner);
-        const car = await seedCarOf(owner);
-        const sessionId = await signedIn(owner);
-        await dueNow(owner);
+        const { owner, invitee, car } = await ownerAndInvitee();
+        const invite = await postAs(owner);
         const before = await deadlocks();
-        await blocker.unsafe('begin');
-        await blocker.unsafe('select 1 from sessions where id = $1 for share', [sessionId]);
-        const purge = purgeAccount(owner);
-        expect(await waitsOn('sessions')).toBe(true);
-        await holder.unsafe('begin');
-        const invite = inviteFrom(holder, car, owner, invitee).then(
-          () => 'inserted',
-          () => 'refused'
-        );
+        const purge = await purgeHeldAtSessions(owner);
+        const created = invite('/api/v1/shares', {
+          vehicleId: car,
+          email: `${invitee}@vroom.test`,
+          level: 'viewer',
+        });
         expect(await waitsOn('vehicles')).toBe(true);
         await blocker.unsafe('commit');
         expect(await purge).toBe('purged');
-        expect(await invite).toBe('refused');
-        await holder.unsafe('rollback');
-        expect(await rowsOf('select id from vehicle_shares where vehicle_id = $1', [car])).toEqual(
-          []
-        );
+        expect((await created).status).toBeGreaterThanOrEqual(400);
+        expect(await sharesOn(car)).toEqual([]);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a resend of an expired invite through the share route that holds the car first renews it, and the purge waiting at the car then stays blocked, without a deadlock',
+      async () => {
+        const { owner, invitee, car } = await ownerAndInvitee();
+        const share = await expiredInvite(car, owner, invitee);
+        const resend = await postAs(owner);
+        const before = await deadlocks();
+        await holder.unsafe('begin');
+        await holder.unsafe('select 1 from users where id = $1 for update', [invitee]);
+        const renewed = resend(`/api/v1/shares/${share}/resend`);
+        expect(await waitsOn('users')).toBe(true);
+        const purge = purgeAccount(owner);
+        expect(await waitsOn('vehicles')).toBe(true);
+        await holder.unsafe('commit');
+        expect((await renewed).status).toBe(200);
+        expect(await purge).toBe('shared');
+        await stillScheduled(owner, car);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a resend of an expired invite through the share route behind a purge that holds the car waits at the car, and the blocked purge lets it renew, without a deadlock',
+      async () => {
+        const { owner, invitee, car } = await ownerAndInvitee();
+        const share = await expiredInvite(car, owner, invitee);
+        const resend = await postAs(owner);
+        const before = await deadlocks();
+        const purge = await purgeHeldAtSessions(owner);
+        const renewed = resend(`/api/v1/shares/${share}/resend`);
+        expect(await waitsOn('vehicles')).toBe(true);
+        await blocker.unsafe('commit');
+        expect(await purge).toBe('shared');
+        expect((await renewed).status).toBe(200);
+        await stillScheduled(owner, car);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a decline of an expired invite through the share route that holds the car first is saved, and the purge waiting at the car then stays blocked by the declined row, without a deadlock',
+      async () => {
+        const { owner, invitee, car } = await ownerAndInvitee();
+        const share = await expiredInvite(car, owner, invitee);
+        const decline = await postAs(invitee);
+        const before = await deadlocks();
+        await holder.unsafe('begin');
+        await holder.unsafe('select 1 from share_notifications where id = $1 for update', [
+          `${share}-notice`,
+        ]);
+        const declined = decline(`/api/v1/shares/${share}/decline`);
+        expect(await waitsOn('share_notifications')).toBe(true);
+        const purge = purgeAccount(owner);
+        expect(await waitsOn('vehicles')).toBe(true);
+        await holder.unsafe('commit');
+        expect((await declined).status).toBe(200);
+        expect(await purge).toBe('shared');
+        expect(await sharesOn(car)).toEqual([{ id: share, status: 'declined' }]);
+        await stillScheduled(owner, car);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a decline of an expired invite through the share route behind a purge that holds the car waits at the car, and the blocked purge lets it through, without a deadlock',
+      async () => {
+        const { owner, invitee, car } = await ownerAndInvitee();
+        const share = await expiredInvite(car, owner, invitee);
+        const decline = await postAs(invitee);
+        const before = await deadlocks();
+        const purge = await purgeHeldAtSessions(owner);
+        const declined = decline(`/api/v1/shares/${share}/decline`);
+        expect(await waitsOn('vehicles')).toBe(true);
+        await blocker.unsafe('commit');
+        expect(await purge).toBe('shared');
+        expect((await declined).status).toBe(200);
+        expect(await sharesOn(car)).toEqual([{ id: share, status: 'declined' }]);
+        await stillScheduled(owner, car);
         expect(await deadlocks()).toBe(before);
       },
       TEST_TIMEOUT_MS

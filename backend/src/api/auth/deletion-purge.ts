@@ -36,12 +36,12 @@ import {
   users,
   vehicleShares,
   vehicles,
+  vehicleTransfers,
 } from '../../db/schema';
 import { holdRoleManagers, leavesAnAdmin } from '../../permissions/role-managers';
 import { logger } from '../../utils/logger';
 import { auditRow } from '../audit/audit-log';
 import { UPDATED_AT_STEP_MS } from '../expenses/updated-at';
-import { sharedCarsOf } from './deletion';
 import { DEMO_USER_ID } from './demo-account';
 
 export const PURGE_BATCH_SIZE = 25;
@@ -83,12 +83,12 @@ function photoEntityOwner(): SQL {
 
 function locksAheadOfTheAccount(userId: string): LockTarget[] {
   const share = (rows: SQL): LockTarget => ({ strength: 'share', rows });
-  const noKeyUpdate = (rows: SQL): LockTarget => ({ strength: 'no key update', rows });
   const update = (rows: SQL): LockTarget => ({ strength: 'update', rows });
-  const itsCars = sql`select 1 from ${vehicles} where ${eq(vehicles.userId, userId)} order by ${vehicles.id}`;
   return [
     share(sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`),
-    noKeyUpdate(itsCars),
+    update(
+      sql`select 1 from ${vehicles} where ${eq(vehicles.userId, userId)} order by ${vehicles.id}`
+    ),
     share(
       sql`select 1 from ${vehicleShares} where ${or(eq(vehicleShares.ownerId, userId), eq(vehicleShares.sharedWithId, userId))} order by ${vehicleShares.id}`
     ),
@@ -99,7 +99,6 @@ function locksAheadOfTheAccount(userId: string): LockTarget[] {
     update(
       sql`select 1 from ${reminders} where ${eq(reminders.userId, userId)} order by ${reminders.id}`
     ),
-    update(itsCars),
   ];
 }
 
@@ -116,8 +115,23 @@ async function lockDueAccount(tx: AppHandle, userId: string, now: Date): Promise
   return true;
 }
 
-async function hasSharedCar(tx: AppHandle, userId: string, now: Date): Promise<boolean> {
-  return (await sharedCarsOf(tx, userId, now).limit(1)).length > 0;
+async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boolean> {
+  const anyShare = tx
+    .select({ id: vehicleShares.id })
+    .from(vehicleShares)
+    .where(eq(vehicleShares.vehicleId, vehicles.id));
+  const openTransfer = tx
+    .select({ id: vehicleTransfers.id })
+    .from(vehicleTransfers)
+    .where(
+      and(eq(vehicleTransfers.vehicleId, vehicles.id), eq(vehicleTransfers.status, 'pending'))
+    );
+  const linked = await tx
+    .select({ id: vehicles.id })
+    .from(vehicles)
+    .where(and(eq(vehicles.userId, userId), or(exists(anyShare), exists(openTransfer))))
+    .limit(1);
+  return linked.length > 0;
 }
 
 async function photosElsewhereNeedTheAccount(tx: AppHandle, userId: string): Promise<boolean> {
@@ -162,7 +176,7 @@ const createdOnOthersCars = (userId: string) =>
 async function blockerOf(tx: AppHandle, userId: string, now: Date): Promise<PurgeBlocker | null> {
   for (const target of locksAheadOfTheAccount(userId)) await lockAll(tx, [target]);
   if (!(await lockDueAccount(tx, userId, now))) return 'not_due';
-  if (await hasSharedCar(tx, userId, now)) return 'shared';
+  if (await hasLinkedCar(tx, userId)) return 'shared';
   if (!(await leavesAnAdmin(tx, userId))) return 'last_admin';
   if (await photosElsewhereNeedTheAccount(tx, userId)) return 'photos_elsewhere';
   if (await serverUsesItsProvider(tx, userId)) return 'server_ai_provider';

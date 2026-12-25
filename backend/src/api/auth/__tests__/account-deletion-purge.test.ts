@@ -178,6 +178,53 @@ describe('shared cars at the deadline', () => {
     expect(await stillThere(ctx.user.id)).toBe(true);
   });
 
+  for (const [kind, status, expiresIn] of [
+    ['an expired invite', 'pending', -60],
+    ['a declined share', 'declined', null],
+    ['a revoked share', 'revoked', null],
+  ] as const) {
+    test(`${kind} still on the car blocks it and deletes nothing`, async () => {
+      const member = await createInvitee(ctx, 'purge-member');
+      await seedCar(ctx, OWN_CAR);
+      await seedOwnExpense(OWN_CAR);
+      await ctx.sql.run(
+        "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, expires_at) VALUES ('purge-share-row', ?, ?, ?, 'viewer', ?, ?)",
+        [
+          OWN_CAR,
+          ctx.user.id,
+          member.id,
+          status,
+          expiresIn === null ? null : dueSecond() + expiresIn,
+        ]
+      );
+      await markDue(ctx.user.id);
+      const before = await ownedCounts(ctx.user.id);
+
+      expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('shared');
+      expect(await ownedCounts(ctx.user.id)).toEqual(before);
+      expect(await deletedAudits(ctx.user.id)).toEqual([]);
+    });
+  }
+
+  test('an open transfer of the car blocks it and deletes nothing', async () => {
+    const member = await createInvitee(ctx, 'purge-member');
+    await seedCar(ctx, OWN_CAR);
+    await ctx.sql.run(
+      "INSERT INTO vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, status, expires_at) VALUES ('purge-transfer', ?, 'Camry', ?, ?, 'pending', ?)",
+      [OWN_CAR, ctx.user.id, member.id, dueSecond() + 86_400]
+    );
+    await markDue(ctx.user.id);
+    const before = await ownedCounts(ctx.user.id);
+
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('shared');
+    expect(await ownedCounts(ctx.user.id)).toEqual(before);
+    await ctx.sql.run(
+      "UPDATE vehicle_transfers SET status = 'declined' WHERE id = 'purge-transfer'"
+    );
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+    expect(await ctx.sql.get('SELECT id FROM vehicles WHERE id = ?', [OWN_CAR])).toBeNull();
+  });
+
   test('a car handed over through an accepted transfer lets the purge go ahead', async () => {
     const member = await createInvitee(ctx, 'purge-member');
     await seedCar(ctx, OWN_CAR);
