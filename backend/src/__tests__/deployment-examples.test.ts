@@ -328,10 +328,13 @@ describe('the Postgres example', () => {
   });
 
   test('every CI Postgres service runs the image the example ships', () => {
-    const example = /image: (postgres:\S+)/.exec(repoFile(OVERRIDE))?.[1] ?? 'missing image';
-    const ci = matches(repoFile('.github/workflows/ci-cd.yml'), /^ {8}image: (postgres:\S+)$/gm);
-    expect(ci.length).toBeGreaterThan(0);
-    for (const image of ci) expect(image).toBe(example);
+    const example = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeImages).services.postgres?.image;
+    expect(example).toMatch(/^postgres:\d+\.\d+-alpine$/);
+    const images = ciPostgresServiceImages();
+    expect(Object.keys(images)).toEqual(
+      expect.arrayContaining(['backend-postgres/postgres', 'postgres-move-smoke/postgres'])
+    );
+    for (const image of Object.values(images)) expect(image).toBe(example);
   });
 });
 
@@ -380,14 +383,35 @@ describe('the Litestream example', () => {
   });
 
   test('the restore drill runs the Litestream image the add-on pins', () => {
-    const addOn =
-      /image: (litestream\/litestream:\S+)/.exec(repoFile(OVERRIDE))?.[1] ?? 'missing image';
-    const drill = repoFile('docs/deployment.md').split('### Restore drill')[1].split('```')[1];
-    const tags = matches(drill, /(litestream\/litestream:\S+)/g);
-    expect(tags.length).toBeGreaterThan(0);
-    for (const tag of tags) expect(tag).toBe(addOn);
+    const addOn = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeImages).services.litestream?.image;
+    expect(addOn).toMatch(/^litestream\/litestream:\d+\.\d+\.\d+$/);
+    expect(drillRestoreImage()).toBe(addOn);
   });
 });
+
+type ComposeImages = { services: Record<string, { image?: string }> };
+type ServiceWorkflow = { jobs: Record<string, { services?: Record<string, { image?: unknown }> }> };
+
+function ciPostgresServiceImages(): Record<string, unknown> {
+  const workflow = Bun.YAML.parse(repoFile('.github/workflows/ci-cd.yml')) as ServiceWorkflow;
+  const images: Record<string, unknown> = {};
+  for (const [job, { services }] of Object.entries(workflow.jobs)) {
+    for (const [name, { image }] of Object.entries(services ?? {})) {
+      if (name.includes('postgres') || String(image).includes('postgres')) {
+        images[`${job}/${name}`] = image;
+      }
+    }
+  }
+  return images;
+}
+
+function drillRestoreImage(): string | undefined {
+  const drill = repoFile(DEPLOYMENT_GUIDE).split('### Restore drill')[1].split('```')[1];
+  const commands = drill.replace(/\\\n/g, ' ').split('\n');
+  const restore = commands.find((line) => /^docker run .* restore /.test(line)) ?? '';
+  const words = restore.split(/\s+/);
+  return words[words.indexOf('restore') - 1];
+}
 
 function publishedPorts(stack: string, name: string): string[] {
   const yaml = repoFile(stack);
