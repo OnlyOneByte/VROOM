@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { appContext, repos } from '../../../app-context';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
+import { lockVehicles } from '../../../db/row-locks';
 import { photoRefs, userProviders } from '../../../db/schema';
 import { ConflictError } from '../../../errors';
 import {
@@ -300,8 +301,17 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         () => false
       );
 
-    const waitOnTheHold = (vehicleId: string) =>
-      server.query('select 1 from vehicles where id = ? for update', [vehicleId]);
+    function holdCar(vehicleId: string) {
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const done = appContext().asyncDb.transaction(async (tx) => {
+        await lockVehicles(tx, [vehicleId]);
+        held.resolve();
+        await release.promise;
+      });
+      done.catch(() => held.resolve());
+      return { held: held.promise, release: () => release.resolve(), done };
+    }
 
     const move = (expenseId: string, body: Record<string, unknown>) =>
       owner('PUT', `/api/v1/expenses/${expenseId}`, body).then((r) => r.status);
@@ -368,22 +378,21 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const from = higher as string;
           const to = lower as string;
           const id = await expenseOn(from, reading);
-          const results = await server.whileHolding<number | boolean>(
-            'select 1 from vehicles where id = ? for update',
-            [to],
-            [
-              () => move(id, { vehicleId: to, ...reading }),
-              async () => {
-                await server.untilBlocked(1);
-                const free = await isUnlocked(from);
-                await waitOnTheHold(to);
-                return free;
-              },
-            ],
-            0,
-            2
-          );
-          expect(results).toEqual([200, true]);
+          const hold = holdCar(to);
+          await hold.held;
+          let settled = false;
+          const moving = move(id, { vehicleId: to, ...reading }).finally(() => {
+            settled = true;
+          });
+          let free: boolean;
+          try {
+            await server.untilBlocked(1, () => settled);
+            free = await isUnlocked(from);
+          } finally {
+            hold.release();
+            await hold.done;
+          }
+          expect([await moving, free]).toEqual([200, true]);
           expect(await carOf(id)).toEqual([{ vehicle_id: to }]);
         },
         TIMEOUT_MS
