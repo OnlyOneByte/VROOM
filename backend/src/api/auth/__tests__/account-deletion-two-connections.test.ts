@@ -894,13 +894,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       expect(await deletedAudits(owner)).toEqual([]);
     }
 
-    async function purgeHeldAtSessions(owner: string): Promise<Promise<string>> {
+    async function purgeHeldAtSessions(owner: string): Promise<{ purge: Promise<string> }> {
       const sessionId = await signedIn(owner);
       await blocker.unsafe('begin');
       await blocker.unsafe('select 1 from sessions where id = $1 for share', [sessionId]);
       const purge = purgeAccount(owner);
       expect(await waitsOn('sessions')).toBe(true);
-      return purge;
+      return { purge };
     }
 
     test(
@@ -935,7 +935,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const { owner, invitee, car } = await ownerAndInvitee();
         const invite = await postAs(owner);
         const before = await deadlocks();
-        const purge = await purgeHeldAtSessions(owner);
+        const { purge } = await purgeHeldAtSessions(owner);
         const created = invite('/api/v1/shares', {
           vehicleId: car,
           email: `${invitee}@vroom.test`,
@@ -980,7 +980,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const share = await expiredInvite(car, owner, invitee);
         const resend = await postAs(owner);
         const before = await deadlocks();
-        const purge = await purgeHeldAtSessions(owner);
+        const { purge } = await purgeHeldAtSessions(owner);
         const renewed = resend(`/api/v1/shares/${share}/resend`);
         expect(await waitsOn('vehicles')).toBe(true);
         await blocker.unsafe('commit');
@@ -1024,7 +1024,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const share = await expiredInvite(car, owner, invitee);
         const decline = await postAs(invitee);
         const before = await deadlocks();
-        const purge = await purgeHeldAtSessions(owner);
+        const { purge } = await purgeHeldAtSessions(owner);
         const declined = decline(`/api/v1/shares/${share}/decline`);
         expect(await waitsOn('vehicles')).toBe(true);
         await blocker.unsafe('commit');

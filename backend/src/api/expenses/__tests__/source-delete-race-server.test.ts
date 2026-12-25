@@ -300,6 +300,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         () => false
       );
 
+    const waitOnTheHold = (vehicleId: string) =>
+      server.query('select 1 from vehicles where id = ? for update', [vehicleId]);
+
     const move = (expenseId: string, body: Record<string, unknown>) =>
       owner('PUT', `/api/v1/expenses/${expenseId}`, body).then((r) => r.status);
 
@@ -372,9 +375,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
               () => move(id, { vehicleId: to, ...reading }),
               async () => {
                 await server.untilBlocked(1);
-                return isUnlocked(from);
+                const free = await isUnlocked(from);
+                await waitOnTheHold(to);
+                return free;
               },
-            ]
+            ],
+            0,
+            2
           );
           expect(results).toEqual([200, true]);
           expect(await carOf(id)).toEqual([{ vehicle_id: to }]);
@@ -382,6 +389,25 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         TIMEOUT_MS
       );
     }
+
+    test(
+      'an edit that submits no car refuses when another transaction moves its expense',
+      async () => {
+        const from = await newCar('Edited');
+        const to = await newCar('Moved To');
+        const id = await expenseOn(from, { mileage: 1000 });
+        const [status] = await server.whileHolding(
+          'update expenses set vehicle_id = ? where id = ?',
+          [to, id],
+          [() => move(id, { description: 'stale edit', mileage: 1200 })]
+        );
+        expect(status).toBe(409);
+        expect(
+          await server.query('select vehicle_id, description from expenses where id = ?', [id])
+        ).toEqual([{ vehicle_id: to, description: null }]);
+      },
+      TIMEOUT_MS
+    );
 
     test(
       'two opposite mileage-bearing moves both finish',

@@ -257,3 +257,60 @@ describe('moving an expense to another car in a transaction', () => {
     expect(await carOf(id)).toEqual([{ vehicle_id: cars.from }]);
   });
 });
+
+describe('an edit in a transaction that does not submit a car', () => {
+  const description = async (id: string) =>
+    ctx.sql.all('SELECT vehicle_id, description FROM expenses WHERE id = ?', [id]);
+
+  test('refuses when the expense left the car the route read', async () => {
+    const id = await expenseOn(cars.from, 1000);
+    await moveBehindTheRoute(id, cars.elsewhere);
+    const editing = repos().expenses.update(
+      id,
+      { description: 'stale edit' },
+      null,
+      undefined,
+      ctx.user.id,
+      cars.from
+    );
+    await expect(editing).rejects.toBeInstanceOf(ConflictError);
+    await expect(editing).rejects.toThrow(CAR_CHANGED);
+    expect(await description(id)).toEqual([{ vehicle_id: cars.elsewhere, description: null }]);
+  });
+
+  test('refuses when the expense leaves its car between the read and the update', async () => {
+    const id = await expenseOn(cars.from, 1000);
+    const check = spyOn(odometerOrder, 'assertOdometerInOrder').mockImplementationOnce(
+      async (tx) => {
+        await tx.update(expenses).set({ vehicleId: cars.elsewhere }).where(eq(expenses.id, id));
+      }
+    );
+    try {
+      const editing = repos().expenses.update(
+        id,
+        { description: 'stale edit' },
+        null,
+        undefined,
+        ctx.user.id,
+        cars.from
+      );
+      await expect(editing).rejects.toThrow(CAR_CHANGED);
+      expect(check).toHaveBeenCalledTimes(1);
+    } finally {
+      check.mockRestore();
+    }
+    expect(await description(id)).toEqual([{ vehicle_id: cars.from, description: null }]);
+  });
+
+  test('binds the car the route read in the update', async () => {
+    const id = await expenseOn(cars.from, 1000);
+    const trace = await traceRequest(
+      () => ctx.authed('PUT', `/api/v1/expenses/${id}`, { description: 'kept', mileage: 1200 }),
+      false
+    );
+    expect(trace.status).toBe(200);
+    const update = trace.sql.find((text) => /^update "expenses"/i.test(text));
+    expect(update).toContain('"expenses"."vehicle_id" = ');
+    expect(await description(id)).toEqual([{ vehicle_id: cars.from, description: 'kept' }]);
+  });
+});

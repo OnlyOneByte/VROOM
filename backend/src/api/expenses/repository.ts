@@ -729,7 +729,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
           and(
             eq(expenses.id, id),
             expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined,
-            stillOnSourceCar(ownerId, current.vehicleId, data.vehicleId)
+            stillOnSourceCar(ownerId, authorizedCar ?? current.vehicleId, data.vehicleId)
           )
         )
         .returning();

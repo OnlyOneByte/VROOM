@@ -57,7 +57,7 @@ export function refusedEdit(now: { updatedAt: Date | null } | undefined, expecte
 
 export async function lockCarsForEdit(tx: AppHandle, edit: CarsOfEdit): Promise<void> {
   const { stored, authorizedCar, target, odometer } = edit;
-  if (target !== undefined && authorizedCar !== undefined && stored.vehicleId !== authorizedCar) {
+  if (authorizedCar !== undefined && stored.vehicleId !== authorizedCar) {
     throw refusedEdit(stored, edit.expectedUpdatedAt);
   }
   if (!isMove(stored.vehicleId, target)) {
@@ -86,5 +86,5 @@ export function stillOnSourceCar(
   from: string,
   to: string | undefined
 ): SQL | undefined {
-  return and(ownerId ? stillOwnedBy(ownerId, to) : undefined, onSourceCar(from, to));
+  return and(ownerId ? stillOwnedBy(ownerId, to) : undefined, eq(expenses.vehicleId, from));
 }
