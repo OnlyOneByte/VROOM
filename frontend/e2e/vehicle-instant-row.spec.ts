@@ -15,6 +15,7 @@ async function holdVehicleLists(page: Page, post: 'slow' | 'quick') {
 	const posted = gate();
 	const recentHeld = gate();
 	const tabHeld = gate();
+	let saved = false;
 	let markAnswered: () => void = () => {};
 	const answered = new Promise<void>(resolve => (markAnswered = resolve));
 	page.on('response', response => {
@@ -25,12 +26,15 @@ async function holdVehicleLists(page: Page, post: 'slow' | 'quick') {
 		url => url.pathname === '/api/v1/expenses',
 		async route => {
 			if (route.request().method() === 'POST') {
+				saved = true;
 				posted.open();
 				if (post === 'slow') await saving.opened;
 				return route.fallback();
 			}
 			const query = new URL(route.request().url()).searchParams;
-			if (query.get('vehicleId') === 'vehicle-camry' && query.has('sortBy')) {
+			if (post === 'quick') {
+				if (saved && query.get('vehicleId') === 'vehicle-camry') await lists.opened;
+			} else if (query.get('vehicleId') === 'vehicle-camry' && query.has('sortBy')) {
 				(query.get('limit') === '3' ? recentHeld : tabHeld).open();
 				await lists.opened;
 			}
@@ -43,6 +47,7 @@ async function holdVehicleLists(page: Page, post: 'slow' | 'quick') {
 	};
 	return {
 		release,
+		saved: () => saved,
 		answered,
 		posted: posted.opened,
 		recentHeld: recentHeld.opened,
@@ -88,9 +93,13 @@ test.describe("A new expense shows on its vehicle's page before the page's lists
 		}) => {
 			const lists = await holdVehicleLists(page, post);
 			await saveFromVehicle(page);
-			await lists.posted;
-			if (post === 'quick') await reopenOnceSynced(page, lists.answered);
-			else await lists.recentHeld;
+			if (post === 'slow') {
+				await lists.posted;
+				await lists.recentHeld;
+			} else {
+				await reopenOnceSynced(page, lists.answered);
+				expect(lists.saved()).toBe(true);
+			}
 
 			const recent = page.locator('section, div').filter({
 				has: page.getByRole('heading', { name: 'Recent expenses' })
@@ -99,7 +108,7 @@ test.describe("A new expense shows on its vehicle's page before the page's lists
 			await expect(recent.getByText('Unsynced')).toHaveCount(post === 'slow' ? 1 : 0);
 
 			await page.getByRole('tab', { name: 'Expenses' }).click();
-			await lists.tabHeld;
+			if (post === 'slow') await lists.tabHeld;
 			const tab = page.getByRole('tabpanel', { name: 'Expenses' });
 			await expect(tab.getByTestId('expense-ledger').getByText('Car wash on Elm')).toBeVisible();
 			await expect(tab.getByRole('heading', { name: '1 expense', exact: true })).toBeVisible();
