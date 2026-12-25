@@ -240,6 +240,30 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       };
     }
 
+    async function holdRow(table: 'vehicles', id: string) {
+      const [database] = await server.query<{ name: string }>('select current_database() as name');
+      const url = new URL(SERVER_URL ?? '');
+      url.pathname = `/${database?.name ?? ''}`;
+      const client = new Bun.SQL(url.toString(), { max: 1 });
+      const holder = await client.reserve();
+      const release = async () => {
+        try {
+          await holder.unsafe('COMMIT');
+        } finally {
+          holder.release();
+          await client.close();
+        }
+      };
+      try {
+        await holder.unsafe('BEGIN');
+        await holder.unsafe(`select 1 from "${table}" where id = $1 for update`, [id]);
+      } catch (error) {
+        await release().catch(() => undefined);
+        throw error;
+      }
+      return { release };
+    }
+
     test(
       'a split edit that waits on a replace into another currency is refused',
       async () => {
@@ -367,23 +391,21 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         expect(offer.status, await offer.clone().text()).toBe(201);
         const transferId = ((await offer.json()) as { data: { id: string } }).data.id;
         await withoutSettingsRow(seller.id);
+        const before = await server.deadlocks();
+        const car = await holdRow('vehicles', vehicleId);
+        const restore = restoring(zip, seller.id)();
+        const accept = behindWaiters(1, async () =>
+          responseOutcome(await buyer.request('POST', `/api/v1/transfers/${transferId}/accept`))
+        )();
         let carQueue: Awaited<ReturnType<typeof tupleLocksOn>> | undefined;
-        const accept = behindWaiters(1, async () => {
-          const response = buyer
-            .request('POST', `/api/v1/transfers/${transferId}/accept`)
-            .then(responseOutcome);
+        try {
           await server.untilBlocked(2);
           carQueue = await tupleLocksOn('vehicles');
-          return response;
-        });
-        const before = await server.deadlocks();
-        const outcomes = await server.whileHolding(
-          'select 1 from vehicles where id = ? for update',
-          [vehicleId],
-          [restoring(zip, seller.id), accept],
-          0,
-          2
-        );
+        } finally {
+          await car.release();
+          await Promise.allSettled([restore, accept]);
+        }
+        const outcomes = await Promise.all([restore, accept]);
         expect({
           carQueue,
           outcomes,
