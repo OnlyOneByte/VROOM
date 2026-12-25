@@ -19,7 +19,7 @@ const AdminIndex = (await import('../+page.svelte')).default;
 describe('admin redirects', () => {
 	test('the old server settings address opens Server settings', async () => {
 		render((await import('../../settings/server/+page.svelte')).default);
-		expect(goto).toHaveBeenCalledWith('/admin/settings', { replaceState: true });
+		expect(goto).toHaveBeenCalledWith('/admin/settings', { replace: true });
 	});
 
 	test('/admin opens the first tab the role can see', async () => {
@@ -28,7 +28,7 @@ describe('admin redirects', () => {
 		);
 		render(AdminIndex);
 		await vi.waitFor(() =>
-			expect(goto).toHaveBeenCalledWith('/admin/settings', { replaceState: true })
+			expect(goto).toHaveBeenCalledWith('/admin/settings', { replace: true })
 		);
 	});
 
@@ -40,7 +40,7 @@ describe('admin redirects', () => {
 		);
 		render(AdminIndex);
 		await vi.waitFor(() =>
-			expect(goto).toHaveBeenCalledWith('/admin/users', { replaceState: true })
+			expect(goto).toHaveBeenCalledWith('/admin/users', { replace: true })
 		);
 		cleanup();
 		goto.mockClear();
@@ -48,7 +48,7 @@ describe('admin redirects', () => {
 		serverRules.mockRejectedValue(new Error('offline'));
 		render(AdminIndex);
 		await vi.waitFor(() =>
-			expect(goto).toHaveBeenCalledWith('/admin/users', { replaceState: true })
+			expect(goto).toHaveBeenCalledWith('/admin/users', { replace: true })
 		);
 	});
 });

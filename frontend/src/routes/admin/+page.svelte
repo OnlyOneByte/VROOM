@@ -16,7 +16,7 @@
 	}
 
 	onMount(async () => {
-		void goto(resolve(await firstTab()), { replaceState: true });
+		void goto(resolve(await firstTab()), { replace: true });
 	});
 </script>
 
