@@ -66,7 +66,7 @@
 						<div class="min-w-0">
 							<a
 								href={resolve(paramRoutes.vehicle, { id: v.vehicleId })}
-								class="block rounded-sm font-semibold break-words text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+								class="block rounded-sm font-semibold wrap-break-word text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 							>
 								{v.vehicleName}
 							</a>

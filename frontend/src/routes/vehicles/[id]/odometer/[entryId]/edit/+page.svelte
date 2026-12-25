@@ -17,7 +17,7 @@
 		validateOdometerForm,
 		type OdometerFormErrors
 	} from '#lib/utils/odometer-form-validation.ts';
-	import { ArrowLeft, Info, LoaderCircle, Trash2, WifiOff } from '@lucide/svelte';
+	import { ArrowLeft, Info, LoaderCircle, Trash, WifiOff } from '@lucide/svelte';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
@@ -606,7 +606,7 @@
 							})}
 						class="rounded-full text-destructive"
 					>
-						<Trash2 class="size-4" />
+						<Trash class="size-4" />
 						Delete
 					</Button>
 				{/if}

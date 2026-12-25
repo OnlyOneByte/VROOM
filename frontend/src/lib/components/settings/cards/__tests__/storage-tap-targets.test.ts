@@ -112,7 +112,7 @@ describe('Storage Providers controls are 40px tap targets on phones', () => {
 		render(StorageProvidersCard, { props: {} });
 
 		const email = await screen.findByText(/demo@example\.com/);
-		expect(email.className).toMatch(/(^|\s)break-words(\s|$)/);
+		expect(email.className).toMatch(/(^|\s)wrap-break-word(\s|$)/);
 		expect(email.className).not.toMatch(/(^|\s)truncate(\s|$)/);
 		const grid = screen.getByRole('region', { name: 'Your storage' }).parentElement?.parentElement;
 		expect(grid?.className).toMatch(/(^|\s)grid(\s|$)/);

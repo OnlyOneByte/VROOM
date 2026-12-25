@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
-	import { ArrowLeft, Shield, Trash2 } from '@lucide/svelte';
+	import { ArrowLeft, Shield, Trash } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { categoryLabels } from '#lib/utils/expense-helpers.ts';
 	import { formatCurrency, formatDate, dateOnlyToISO } from '#lib/utils/formatters.ts';
@@ -107,7 +107,7 @@
 				onclick={onForceDelete}
 				disabled={isDeleting || authStore.user?.demo === true}
 			>
-				<Trash2 class="mr-2 h-4 w-4 text-destructive" />
+				<Trash class="mr-2 h-4 w-4 text-destructive" />
 				{m.expf_force_delete()}
 			</Button>
 		{/if}

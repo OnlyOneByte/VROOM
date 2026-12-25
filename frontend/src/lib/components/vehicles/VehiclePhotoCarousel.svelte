@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Star, Trash2, Upload, ImagePlus, LoaderCircle } from '@lucide/svelte';
+	import { Star, Trash, Upload, ImagePlus, LoaderCircle } from '@lucide/svelte';
 	import * as Carousel from '#lib/components/ui/carousel/index.ts';
 	import type { CarouselAPI } from '#lib/components/ui/carousel/context.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -145,7 +145,7 @@
 												{#if deletingPhotoId === photo.id}
 													<LoaderCircle class="h-3 w-3 animate-spin" />
 												{:else}
-													<Trash2 class="h-3 w-3" />
+													<Trash class="h-3 w-3" />
 												{/if}
 											</Button>
 										</div>

@@ -12,7 +12,7 @@
 		EyeOff,
 		KeyRound,
 		LoaderCircle,
-		Trash2,
+		Trash,
 		SlidersHorizontal
 	} from '@lucide/svelte';
 	import InitialsAvatar from '#lib/components/common/InitialsAvatar.svelte';
@@ -379,7 +379,7 @@
 							class="h-10 w-full justify-start text-destructive hover:text-destructive"
 							onclick={() => fromMenu(() => confirmRevoke(share))}
 						>
-							<Trash2 />
+							<Trash />
 							{share.status === 'accepted' ? 'Remove access…' : 'Cancel invitation…'}<span
 								class="sr-only"
 							>
