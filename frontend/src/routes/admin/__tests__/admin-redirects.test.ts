@@ -27,9 +27,7 @@ describe('admin redirects', () => {
 			packRules([{ action: 'server.signup.manage', subject: 'all' }]) as PackedRules
 		);
 		render(AdminIndex);
-		await vi.waitFor(() =>
-			expect(goto).toHaveBeenCalledWith('/admin/settings', { replace: true })
-		);
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/admin/settings', { replace: true }));
 	});
 
 	test('/admin opens Users for an admin, and when permissions fail to load', async () => {
@@ -39,16 +37,12 @@ describe('admin redirects', () => {
 			) as PackedRules
 		);
 		render(AdminIndex);
-		await vi.waitFor(() =>
-			expect(goto).toHaveBeenCalledWith('/admin/users', { replace: true })
-		);
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/admin/users', { replace: true }));
 		cleanup();
 		goto.mockClear();
 
 		serverRules.mockRejectedValue(new Error('offline'));
 		render(AdminIndex);
-		await vi.waitFor(() =>
-			expect(goto).toHaveBeenCalledWith('/admin/users', { replace: true })
-		);
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/admin/users', { replace: true }));
 	});
 });

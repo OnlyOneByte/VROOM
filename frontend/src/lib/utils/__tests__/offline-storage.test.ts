@@ -312,23 +312,31 @@ describe('Offline Storage', () => {
 			expect(savedData[0].timestamp).toBeTypeOf('number');
 		});
 
-		it('builds the id from the time and nine base-36 characters of a random draw', async () => {
-			const random = vi.spyOn(Math, 'random').mockReturnValue(0.123456789);
-			try {
-				await addOfflineExpense({
-					vehicleId: 'vehicle-1',
-					tags: ['fuel'],
-					category: 'fuel',
-					amount: 10,
-					date: '2024-01-01'
-				});
-			} finally {
-				random.mockRestore();
-			}
+		it.each([
+			{ draw: 0.123456789, suffix: '4fzzzxjyl' },
+			{ draw: 0.5, suffix: 'i00000000' }
+		])(
+			'builds the id from the time and nine base-36 characters of the draw $draw',
+			async ({ draw, suffix }) => {
+				const now = vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
+				const random = vi.spyOn(Math, 'random').mockReturnValue(draw);
+				try {
+					await addOfflineExpense({
+						vehicleId: 'vehicle-1',
+						tags: ['fuel'],
+						category: 'fuel',
+						amount: 10,
+						date: '2024-01-01'
+					});
+				} finally {
+					random.mockRestore();
+					now.mockRestore();
+				}
 
-			const savedData = JSON.parse(localStorageMock.setItem.mock.calls[0][1]);
-			expect(savedData[0].id).toMatch(/^offline_\d+_4fzzzxjyl$/);
-		});
+				const savedData: OfflineExpense[] = JSON.parse(localStorageMock.setItem.mock.calls[0][1]);
+				expect(savedData[0]?.id).toBe(`offline_1700000000000_${suffix}`);
+			}
+		);
 
 		it('persists fuelType into the outbox so an electric charge survives sync', async () => {
 			await addOfflineExpense({
