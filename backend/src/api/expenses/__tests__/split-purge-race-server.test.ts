@@ -450,21 +450,24 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a split edit through the route that moves every leg onto other cars after the purge read its cars does not wait, since the purge locks none of those cars yet; the purge then rolls back, and the next run marks the moved legs, without a deadlock',
+      'a split edit through the route that holds the original cars and moves every leg onto other cars makes the purge, which read those cars while the edit was open, wait behind it at its car locks; the purge then finds cars it did not lock and rolls back, and the next run marks the moved legs, without a deadlock',
       async () => {
         const split = await splitByLeaver();
-        const [, , carC, carD] = split.cars;
+        const [carA, carB, carC, carD] = split.cars;
         const edit = await splitEditOnto(split, [carC, carD]);
         const before = await deadlocks();
-        const purgeGate = purgeGatedBefore(ITS_CAR_LOCKS);
+        const editGate = splitEditGatedHoldingItsLegs();
+        const purgeAtItsCarLocks = purgeSeenAtItsCarLocks();
 
+        const edited = edit();
+        const editPid = await editGate.reached;
+        expect(await rowLockFree('vehicles', carA, 'no key update')).toBe(false);
+        expect(await rowLockFree('vehicles', carB, 'no key update')).toBe(false);
         const purge = purgeAccount(split.leaver);
-        await purgeGate.reached;
-        expect(await rowLockFree('vehicles', carC, 'share')).toBe(true);
-        expect(await rowLockFree('vehicles', carD, 'share')).toBe(true);
-        expect(await edit()).toBe(200);
-        purgeGate.release();
+        await untilWaitingBehind(editPid, purgeAtItsCarLocks, purge);
+        editGate.release();
 
+        expect(await edited).toBe(200);
         expect(await purge).toBe('expenses_moved');
         expect(await stillThere(split.leaver)).toBe(true);
         const kept = await creditsOf(split.group);
@@ -524,7 +527,10 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return { leaver, owner, cars };
     }
 
-    function fallsBackAfterACurrencyChange(owner: string): () => boolean {
+    function fallsBackAfterACurrencyChange(
+      owner: string,
+      afterTheMiss: () => Promise<void> = async () => undefined
+    ): () => boolean {
       const repo = repos().expenses;
       const direct = repo.createSplitExpenseIfCurrency.bind(repo);
       let fellBack = false;
@@ -536,10 +542,22 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           );
           const guarded = await direct(...args);
           fellBack = guarded === null;
+          if (fellBack) await afterTheMiss();
           return guarded;
         })
       );
       return () => fellBack;
+    }
+
+    function parkedAfterTheFastPathMiss(owner: string) {
+      const missed = Promise.withResolvers<void>();
+      const resumed = Promise.withResolvers<void>();
+      spies.push({ mockRestore: () => resumed.resolve() });
+      const fellBack = fallsBackAfterACurrencyChange(owner, async () => {
+        missed.resolve();
+        await resumed.promise;
+      });
+      return { fellBack, missed: missed.promise, resume: () => resumed.resolve() };
     }
 
     async function splitCreateOnto({ owner, cars: [carA, carB] }: LeaversCars) {
@@ -603,19 +621,26 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a split create through the route that falls back while the purge holds the account waits at the cars and finishes after it, without a deadlock',
+      'a split create through the route whose fast path missed on a currency change before the purge took the account falls back while the purge holds it, waits at the cars and finishes after it, without a deadlock',
       async () => {
         const leavers = await expensesByLeaver();
+        const [carA, carB] = leavers.cars;
         const create = await splitCreateOnto(leavers);
-        const fellBack = fallsBackAfterACurrencyChange(leavers.owner);
+        const { fellBack, missed, resume } = parkedAfterTheFastPathMiss(leavers.owner);
         const before = await deadlocks();
         const purgeGate = purgeGatedHoldingTheAccount();
         const createAtItsFirstLeg = seenAtItsFirstLegInsert(fellBack);
 
+        const created = create();
+        await missed;
+        expect(fellBack()).toBe(true);
+        expect(await rowLockFree('vehicles', carA, 'update')).toBe(true);
+        expect(await rowLockFree('vehicles', carB, 'update')).toBe(true);
         const purge = purgeAccount(leavers.leaver);
         const purgePid = await purgeGate.reached;
-        expect(await rowLockFree('vehicles', leavers.cars[0], 'share')).toBe(false);
-        const created = create();
+        expect(await rowLockFree('vehicles', carA, 'share')).toBe(false);
+        expect(await rowLockFree('vehicles', carB, 'share')).toBe(false);
+        resume();
         await untilWaitingBehind(purgePid, createAtItsFirstLeg, created);
         purgeGate.release();
 
