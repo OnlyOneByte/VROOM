@@ -326,7 +326,7 @@ replies, and needs neither server.
 
 **Runtime target.** The whole smoke suite finishes inside 3 minutes at its 2 workers, and each test
 inside 60 seconds. Both are enforced in `smoke.config.ts`: `globalTimeout` is 180 000 ms, so a run
-that grows past the budget fails instead of slowly eating the job's 20-minute limit, and
+that grows past the budget fails instead of slowly eating the job's 26-minute timeout, and
 `timeout` is 60 000 ms per test. The HTML report goes to `playwright-report/smoke/` and lists each test's
 duration.
 
@@ -337,7 +337,9 @@ starts on `DATABASE_URL=$RUNNER_TEMP/a11y.db`, and the step sets `E2E_DISPOSABLE
 non-blocking (`continue-on-error`) until the suite has been green on `dev`, so a smoke failure
 doesn't fail the job. It starts Playwright only when the run and its upload fit before the job's
 26-minute timeout, and otherwise warns and fails, still non-blocking. The report uploads as its own
-`smoke` artifact: `playwright-report/smoke/`, `test-results/smoke/` and the backend log.
+`smoke` artifact: `playwright-report/smoke/`, `test-results/smoke/` and the backend log. A
+separate step first checks that the upload still fits before the timeout, and skips it with a
+warning when it doesn't.
 
 **Flakes.** The suite runs with `retries: 0`, like the axe scans, and the rules in
 `docs/conventions/Flaky-Tests.md` apply unchanged: fix it the same day or quarantine it. The
