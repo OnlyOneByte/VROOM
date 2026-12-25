@@ -22,6 +22,7 @@ interface SiblingParams {
   sourceType?: string;
   sourceId?: string;
   createdBy?: string | null;
+  createdByDeletedAt?: Date | null;
   payerFor?: (vehicleId: string) => string | null;
   updatedAt?: Date;
 }
@@ -113,23 +114,25 @@ export class ExpenseSplitService {
       sourceType: params.sourceType ?? null,
       sourceId: params.sourceId ?? null,
       paidByDriverId: params.payerFor?.(allocation.vehicleId) ?? null,
+      ...(params.createdByDeletedAt ? { createdByDeletedAt: params.createdByDeletedAt } : {}),
       ...(params.updatedAt ? { updatedAt: params.updatedAt } : {}),
     }));
   }
 
   async createSiblings(tx: AppHandle, params: SiblingParams): Promise<Expense[]> {
-    const siblings: Expense[] = [];
+    const rows = this.siblingRows(params);
+    const siblings = new Map<NewExpense, Expense>();
 
-    for (const newExpense of this.siblingRows(params)) {
+    for (const newExpense of [...rows].sort(byCarId)) {
       const [inserted] = await rawAll<Record<string, unknown>>(
         tx,
         sql`${insertSelect(expenses, newExpense, sql`where ${ownsCar(newExpense.vehicleId, params.userId)}`)} returning ${aliasedColumns(expenses, 'e')}`
       );
       if (!inserted) throw carChangedHands();
-      siblings.push(decodeAliased<Expense>(expenses, inserted, 'e'));
+      siblings.set(newExpense, decodeAliased<Expense>(expenses, inserted, 'e'));
     }
 
-    return siblings;
+    return rows.flatMap((row) => siblings.get(row) ?? []);
   }
 
   async updateSiblings(
@@ -167,6 +170,7 @@ export class ExpenseSplitService {
           groupId: params.groupId,
           userId: template.userId,
           createdBy: params.createdBy,
+          createdByDeletedAt: formerMemberMarker(params.existing, params.createdBy),
           splitMethod: params.splitMethod,
           groupTotal: params.groupTotal,
           allocations: [allocation],
@@ -209,6 +213,16 @@ export class ExpenseSplitService {
 }
 
 export const expenseSplitService = new ExpenseSplitService();
+
+function byCarId(a: NewExpense, b: NewExpense): number {
+  if (a.vehicleId === b.vehicleId) return 0;
+  return a.vehicleId < b.vehicleId ? -1 : 1;
+}
+
+function formerMemberMarker(legs: readonly Expense[], createdBy: string | null): Date | null {
+  if (createdBy !== null) return null;
+  return legs.find((leg) => leg.createdByDeletedAt)?.createdByDeletedAt ?? null;
+}
 
 const legsOf = (groupId: string, userId: string) =>
   and(eq(expenses.groupId, groupId), eq(expenses.userId, userId));

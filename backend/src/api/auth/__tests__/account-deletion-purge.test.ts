@@ -861,6 +861,7 @@ describe('blocked requests ahead in the queue', () => {
       last_admin: 0,
       photos_elsewhere: 0,
       server_ai_provider: 0,
+      expenses_moved: 0,
       failed: 0,
     });
     expect(await stillThere(ELIGIBLE)).toBe(false);
