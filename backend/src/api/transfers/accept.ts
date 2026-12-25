@@ -327,8 +327,8 @@ function rowsReadByMove(
 ): SQL[] {
   const { vehicleId: car, from, to } = m;
   return [
-    sql`select 1 from vehicle_transfers where id = ${m.transfer.id}`,
     vehicleRow(car),
+    sql`select 1 from vehicle_transfers where id = ${m.transfer.id}`,
     sql`select 1 from vehicle_shares where vehicle_id = ${car}`,
     sql`select 1 from roles where id in ${ownerRoles(sql`${car}`, sql`${from}`, sql`${to}`)}`,
     sql`select 1 from role_assignments where scope_id = ${car}`,
