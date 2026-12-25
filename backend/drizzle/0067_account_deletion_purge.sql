@@ -1,1 +1,0 @@
-CREATE INDEX `users_deletion_due_idx` ON `users` (`deletion_due_at`,`id`);

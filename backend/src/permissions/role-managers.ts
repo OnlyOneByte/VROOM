@@ -43,16 +43,10 @@ function leaverAndRemainingManagers(leaving: string): SQL {
   return sql`(select ${users.id} from ${users} where ${eq(users.id, leaving)} or (${remaining}))`;
 }
 
-function countingTheLeaversGrants(rows: readonly MemberRow[], leaving: string): MemberRow[] {
-  return rows.map((row) =>
-    row.k === 'actor' && String(row.a) === leaving ? { ...row, b: '0' } : row
-  );
-}
-
 export async function leavesAnAdmin(tx: AppHandle, leaving: string): Promise<boolean> {
-  const rows = countingTheLeaversGrants(
-    await rawAll<MemberRow>(tx, memberAccessQuery(leaverAndRemainingManagers(leaving), [])),
-    leaving
+  const rows = await rawAll<MemberRow>(
+    tx,
+    memberAccessQuery(leaverAndRemainingManagers(leaving), [])
   );
   const userIds = [...new Set(rows.filter((row) => row.k === 'actor').map((row) => String(row.a)))];
   const { resolvers } = await memberAccessFromRows(rows, userIds, []);

@@ -13,7 +13,7 @@ import {
 } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { carChangedHands, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
+import { carChangedHands, ownsCar, ownsCars } from '../../db/row-locks';
 import type {
   NewReminder,
   NewReminderNotification,
@@ -89,12 +89,6 @@ function linked(rows: Array<{ reminder: Reminder; vehicleIds: unknown }>): Remin
     reminder,
     vehicleIds: rawJsonValue<string[]>(vehicleIds) ?? [],
   }));
-}
-
-function carsHeldBeforeClaim(reminderId: string, expected: ClaimExpectation): SQL | undefined {
-  if (!dbCapabilities().rowLocks || (expected.cars ?? []).length > 0) return undefined;
-  const linkedCars = sql`select ${reminderVehicles.vehicleId} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, reminderId)}`;
-  return sql`(select count(*) from (select 1 from ${vehicles} where ${vehicles.id} in (${linkedCars}) order by ${vehicles.id}${rowLock('key share')}) as held_cars) >= 0`;
 }
 
 function logCreateFailure(error: unknown): void {
@@ -470,7 +464,6 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       .where(
         and(
           eq(reminders.id, id),
-          carsHeldBeforeClaim(id, expected),
           eq(reminders.nextDueDate, expectedCurrentDueDate),
           eq(reminders.isActive, true),
           claimUnchanged(expected)

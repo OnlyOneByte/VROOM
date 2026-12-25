@@ -3,7 +3,6 @@ import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-stat
 import { logger } from '../../utils/logger';
 import { purgeExpiredTripLocations } from '../trips/retention';
 import { purgeOldAccountEvents } from './account-events';
-import { purgeDueDeletions } from './deletion-purge';
 
 const PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const FIRST_PURGE_DELAY_MS = 60 * 1000;
@@ -34,14 +33,6 @@ export async function purgeExpiredSessions(): Promise<void> {
   } catch (error) {
     ok = false;
     logger.error('Expired trip check-in cleanup failed', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-  try {
-    if ((await purgeDueDeletions()).failed > 0) ok = false;
-  } catch (error) {
-    ok = false;
-    logger.error('Due account deletion failed', {
       error: error instanceof Error ? error.message : String(error),
     });
   }
