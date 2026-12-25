@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { clientsClaim } from 'workbox-core';
-import { precacheAndRoute } from 'workbox-precaching';
+import { clientsClaim } from '@vite-pwa/workbox-swkit/core';
+import { precacheAndRoute } from '@vite-pwa/workbox-swkit/precaching';
 
-vi.mock('workbox-core', () => ({ clientsClaim: vi.fn() }));
-vi.mock('workbox-precaching', () => ({ precacheAndRoute: vi.fn() }));
+vi.mock('@vite-pwa/workbox-swkit/core', () => ({ clientsClaim: vi.fn() }));
+vi.mock('@vite-pwa/workbox-swkit/precaching', () => ({ precacheAndRoute: vi.fn() }));
 
 type Listener = (event: unknown) => void;
 
