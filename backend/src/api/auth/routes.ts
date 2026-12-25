@@ -37,11 +37,12 @@ import {
   getEnabledProviders,
   getProvider,
 } from './providers/registry';
-import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
+import { IDP_TIMEOUT_MS } from './providers/types';
 import { markInstalledApp, sessionDetailsOf } from './session-details';
 import { storedSessionId } from './session-id';
 import { endSessionsStartedBy, holdSignInMethods, sessionRoutes } from './session-routes';
-import { confirmSignIn } from './sign-in-confirm';
+import { startConfirmedSession } from './sign-in-confirm';
+import { exchangeAuthTokensOrRedirect } from './token-exchange';
 import {
   clearSessionCookie,
   consumeOAuthState,
@@ -243,22 +244,6 @@ routes.get(
     return c.redirect(url.toString());
   }
 );
-
-async function exchangeAuthTokens(
-  providerConfig: ReturnType<typeof getProvider> & object,
-  code: string,
-  codeVerifier: string | undefined,
-  flow: OAuthFlow
-) {
-  const cv = providerConfig.supportsPKCE ? codeVerifier : undefined;
-  const tokens = await withTimeout(
-    providerConfig.validateAuthorizationCode(code, cv, flow),
-    IDP_TIMEOUT_MS,
-    'Sign-in token exchange'
-  );
-  const userInfo = await providerConfig.fetchUserInfo(tokens.accessToken);
-  return userInfo;
-}
 
 export async function updateExistingUserProfile(
   userId: string,
@@ -472,14 +457,8 @@ async function createAuthSession(
   providerAccountId: string
 ): Promise<boolean> {
   const details = sessionDetailsOf(c, signInMethod);
-  const session = await appContext().lucia.createSession(userId, details);
-  const stillLinked = await confirmSignIn(
-    userId,
-    signInMethod,
-    providerAccountId,
-    storedSessionId(session.id)
-  );
-  if (!stillLinked) return false;
+  const session = await startConfirmedSession(userId, details, signInMethod, providerAccountId);
+  if (!session) return false;
   setSessionCookie(c, appContext().lucia.sessionCookieName, session);
   if (!(await hasSignedInFrom(userId, details.device, storedSessionId(session.id)))) {
     await recordAccountEvent(userId, 'signed_in_new_browser', {
@@ -488,31 +467,6 @@ async function createAuthSession(
     });
   }
   return true;
-}
-
-async function exchangeAuthTokensOrRedirect(
-  c: Context,
-  providerConfig: ReturnType<typeof getProvider> & object,
-  code: string,
-  codeVerifier: string | undefined,
-  authProviderId: string,
-  errorPrefix: string,
-  flow: OAuthFlow
-): Promise<
-  { userInfo: Awaited<ReturnType<typeof providerConfig.fetchUserInfo>> } | { redirect: string }
-> {
-  try {
-    const userInfo = await withoutIdleTimeout(c, () =>
-      exchangeAuthTokens(providerConfig, code, codeVerifier, flow)
-    );
-    return { userInfo };
-  } catch (err) {
-    logger.error(`${errorPrefix} token exchange or user info fetch failed`, {
-      error: err instanceof Error ? err.message : String(err),
-      provider: authProviderId,
-    });
-    return { redirect: err instanceof NoVerifiedEmailError ? 'no_email' : 'provider_unavailable' };
-  }
 }
 
 routes.get('/callback/:authProvider', authRateLimiter, async (c) => {

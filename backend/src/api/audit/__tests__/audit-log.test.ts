@@ -352,7 +352,7 @@ describe('the audit log', () => {
 
   test('an unknown action or an unusable person or time is refused', async () => {
     for (const query of [
-      'action=account.deleted',
+      'action=account.renamed',
       'actor=a%27b',
       'until=-1',
       'until=soon',
