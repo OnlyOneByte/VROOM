@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import * as rowLocks from '../../../db/row-locks';
+import { traceStatements } from '../../../db/statement-count';
 import {
   createTestApp,
   type DataEnvelope,
@@ -98,6 +100,31 @@ describe('a split edit on a split a former member added', () => {
     );
   });
 
+  test('copies the marker from a later leg when the first leg has none, even when the edit removes the marked leg', async () => {
+    const [first, marked, added] = CARS as [string, string, string];
+    const deletedAt = SPENT_ON + WEEK_SECONDS;
+    for (const [car, createdAt, marker] of [
+      [first, SPENT_ON, null],
+      [marked, SPENT_ON + 60, deletedAt],
+    ] as const) {
+      await ctx.sql.run(
+        "INSERT INTO expenses (id, vehicle_id, user_id, created_by, created_by_deleted_at, category, date, expense_amount, group_id, group_total, split_method, created_at) VALUES (?, ?, ?, NULL, ?, 'maintenance', ?, 4200, ?, 8400, 'even', ?)",
+        [`${car}-leg`, car, ctx.user.id, marker, SPENT_ON, GROUP, createdAt]
+      );
+    }
+
+    const res = await ctx.authed('PUT', `/api/v1/expenses/split/${GROUP}`, {
+      splitConfig: { method: 'even', vehicleIds: [first, added] },
+      totalAmount: 84,
+    });
+
+    expect(res.status).toBe(200);
+    expect(await credits()).toEqual([
+      { vehicle: first, by: null, deletedAt: null },
+      { vehicle: added, by: null, deletedAt },
+    ]);
+  });
+
   test('keeps a member author on the leg it adds while the member stays', async () => {
     const member = await createInvitee(ctx, 'marker-staying-member');
     await splitOnTwoCars(member.id);
@@ -107,6 +134,22 @@ describe('a split edit on a split a former member added', () => {
     expect(await credits()).toEqual(
       CARS.map((vehicle) => ({ vehicle, by: member.id, deletedAt: null }))
     );
+  });
+});
+
+describe.skipIf(ACTIVE_DIALECT !== 'pg')('the split edit and the purge meet on the cars', () => {
+  test('the edit holds its cars for no key update, which waits on the share the purge takes, before its legs and without the account row', async () => {
+    const former = await createInvitee(ctx, 'marker-edit-lock-member');
+    await splitOnTwoCars(former.id);
+
+    const { live } = await traceStatements(() => editOntoEveryCar());
+
+    const legLock = live.sent.find((statement) => /locked_cars/.test(statement));
+    expect(legLock).toMatch(
+      /locked_cars as \(select 1 from "vehicles" where .* order by "vehicles"."id" for no key update\)/i
+    );
+    expect(legLock).toMatch(/from "expenses" where .* for update$/i);
+    expect(legLock).not.toMatch(/from "users"/i);
   });
 });
 

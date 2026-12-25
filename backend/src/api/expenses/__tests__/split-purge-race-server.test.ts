@@ -318,7 +318,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a split edit through the route that holds its legs while the purge waits behind a held transaction keeps the purge at the account, and its added leg is credited to a former member, without a deadlock',
+      'a split edit through the route that holds its cars and legs while the purge waits behind a held transaction keeps the purge at the cars, and its added leg is credited to a former member, without a deadlock',
       async () => {
         const split = await splitByLeaver();
         const edit = await splitEditOntoEveryCar(split);
@@ -332,8 +332,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         expect(await waitsOn('user_preferences')).toBe(true);
         const edited = edit();
         await editGate.reached;
+        expect(await rowLockFree('vehicles', split.cars[0] ?? '', 'share')).toBe(false);
         await holder.unsafe('commit');
-        expect(await waitsOn('users')).toBe(true);
+        expect(await waitsOn('vehicles')).toBe(true);
         editGate.release();
         expect(await edited).toBe(200);
         expect(await purge).toBe('purged');
@@ -344,7 +345,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'a split edit through the route that starts while the purge holds the account waits, then adds a leg credited to a former member, without a deadlock',
+      'a split edit through the route that starts while the purge holds the account waits at the cars, then adds a leg credited to a former member, without a deadlock',
       async () => {
         const split = await splitByLeaver();
         const edit = await splitEditOntoEveryCar(split);
@@ -359,7 +360,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const purge = purgeAccount(split.leaver);
         await purgeGate.reached;
         await holder.unsafe('commit');
-        expect(await waitsOn('users')).toBe(true);
+        expect(await waitsOn('vehicles')).toBe(true);
         purgeGate.release();
         expect(await purge).toBe('purged');
         expect(await edited).toBe(200);
@@ -445,8 +446,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       );
       expect(legs[0]?.n).toBe(booked);
       const credits = await rowsOf<{ created_by: string | null; deleted_at: unknown }>(
-        'select created_by, created_by_deleted_at as deleted_at from expenses where id = any($1::text[]) order by id',
-        [cars.map((car) => `${car}-by-leaver`)]
+        `select created_by, created_by_deleted_at as deleted_at from expenses where id in (${cars.map((_, i) => `$${i + 1}`).join(', ')}) order by id`,
+        cars.map((car) => `${car}-by-leaver`)
       );
       expect(credits.map((row) => [row.created_by, row.deleted_at === null])).toEqual(
         cars.map(() => [null, false])

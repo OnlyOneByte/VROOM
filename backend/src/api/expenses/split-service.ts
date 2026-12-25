@@ -3,9 +3,16 @@ import { and, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import { type AppHandle, inAsyncTransaction } from '../../db/handle';
-import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
+import {
+  carChangedHands,
+  type LockStrength,
+  lockKey,
+  ownsCar,
+  ownsCars,
+  rowLock,
+} from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import { expenses, photos, userPreferences, users, vehicles } from '../../db/schema';
+import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
 import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
 
@@ -169,7 +176,7 @@ export class ExpenseSplitService {
           groupId: params.groupId,
           userId: template.userId,
           createdBy: params.createdBy,
-          createdByDeletedAt: template.createdByDeletedAt,
+          createdByDeletedAt: formerMemberMarker(params.existing, params.createdBy),
           splitMethod: params.splitMethod,
           groupTotal: params.groupTotal,
           allocations: [allocation],
@@ -213,6 +220,11 @@ export class ExpenseSplitService {
 
 export const expenseSplitService = new ExpenseSplitService();
 
+function formerMemberMarker(legs: readonly Expense[], createdBy: string | null): Date | null {
+  if (createdBy !== null) return null;
+  return legs.find((leg) => leg.createdByDeletedAt)?.createdByDeletedAt ?? null;
+}
+
 const legsOf = (groupId: string, userId: string) =>
   and(eq(expenses.groupId, groupId), eq(expenses.userId, userId));
 
@@ -220,19 +232,14 @@ interface SplitGroup {
   groupId: string;
   userId: string;
   addedCars?: readonly string[];
-  holdAuthors?: boolean;
-}
-
-function authorRows(groupId: string, userId: string): SQL {
-  const authored = sql`${users.id} in (select ${expenses.createdBy} from ${expenses} where ${legsOf(groupId, userId)})`;
-  return sql`select 1 from ${users} where ${authored} and (select count(*) from locked_cars) >= 0 order by ${users.id}${rowLock('key share')}`;
+  carLock?: LockStrength;
 }
 
 type SplitLegsQuery = (afterLocks: SQL | undefined, lock: SQL) => SQL;
 
 async function selectLockedSplitLegs<T>(
   db: AppHandle,
-  { groupId, userId, addedCars = [], holdAuthors = false }: SplitGroup,
+  { groupId, userId, addedCars = [], carLock = 'share' }: SplitGroup,
   legs: SplitLegsQuery
 ): Promise<T[]> {
   if (!dbCapabilities().rowLocks || !inAsyncTransaction()) {
@@ -247,12 +254,12 @@ async function selectLockedSplitLegs<T>(
     eq(vehicles.userId, userId),
     sql`(select count(*) from locked_prefs) >= 0`
   );
-  const carRows = sql`select 1 from ${vehicles} where ${ownedCars} order by ${vehicles.id}${rowLock('share')}`;
-  const ctes = [sql`locked_prefs as (${prefs})`, sql`locked_cars as (${carRows})`];
-  if (holdAuthors) ctes.push(sql`locked_authors as (${authorRows(groupId, userId)})`);
-  const lastHeld = sql.raw(holdAuthors ? 'locked_authors' : 'locked_cars');
-  const afterLocks = sql`(select count(*) from ${lastHeld}) >= 0`;
-  return rawAll<T>(db, sql`with ${sql.join(ctes, sql`, `)} ${legs(afterLocks, rowLock('update'))}`);
+  const carRows = sql`select 1 from ${vehicles} where ${ownedCars} order by ${vehicles.id}${rowLock(carLock)}`;
+  const afterLocks = sql`(select count(*) from locked_cars) >= 0`;
+  return rawAll<T>(
+    db,
+    sql`with locked_prefs as (${prefs}), locked_cars as (${carRows}) ${legs(afterLocks, rowLock('update'))}`
+  );
 }
 
 export interface LockedSplitLeg {
@@ -312,7 +319,7 @@ export async function lockedSplitLegsForEdit(
   const owned = ownsCars(addedCars, userId);
   const rows = await selectLockedSplitLegs<Record<string, unknown>>(
     db,
-    { groupId, userId, addedCars, holdAuthors: true },
+    { groupId, userId, addedCars, carLock: 'no key update' },
     (afterLocks, lock) =>
       sql`select ${aliasedColumns(expenses, 'e')}, case when ${owned} then 1 else 0 end as owned from ${expenses} where ${and(legsOf(groupId, userId), afterLocks)} order by ${expenses.createdAt}, ${expenses.id}${lock}`
   );
