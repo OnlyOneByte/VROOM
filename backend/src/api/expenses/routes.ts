@@ -111,6 +111,7 @@ import {
   importFormatList,
   toNativeImportCsv,
 } from './import-mapping-presets';
+import type { SeenExpense } from './move-guards';
 import {
   clearFuelFieldsIfNotFuel,
   createSplitExpenseSchema,
@@ -1168,12 +1169,7 @@ function oneStatementEdit(
     expectedUpdatedAt: Date | undefined;
     currency: string | null;
   }
-): {
-  updatedAt: Date | null;
-  ownerId: string;
-  currency: string;
-  fallbackCurrency: string;
-} | null {
+): SeenExpense | null {
   const { odometer, expectedUpdatedAt, currency } = edit;
   if (currency === null || odometer !== null || existing.groupId !== null) return null;
   if (expectedUpdatedAt && expectedUpdatedAt.getTime() !== existing.updatedAt?.getTime()) {
@@ -1182,6 +1178,7 @@ function oneStatementEdit(
   return {
     updatedAt: existing.updatedAt,
     ownerId: existing.userId,
+    vehicleId: existing.vehicleId,
     currency,
     fallbackCurrency: DEFAULT_CURRENCY,
   };
@@ -1286,7 +1283,8 @@ routes.put(
           normalizedUpdate,
           odometer,
           expectedUpdatedAt,
-          existingExpense.userId
+          existingExpense.userId,
+          existingExpense.vehicleId
         )
       ));
 

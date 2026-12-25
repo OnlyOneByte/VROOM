@@ -230,6 +230,14 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
     return rows[0] ?? null;
   }
 
+  async deleteOwned(vehicleId: string, ownerId: string): Promise<void> {
+    const gone = await this.db
+      .delete(vehicles)
+      .where(and(eq(vehicles.id, vehicleId), eq(vehicles.userId, ownerId)))
+      .returning({ id: vehicles.id });
+    if (gone.length === 0) throw new NotFoundError('Resource');
+  }
+
   createIfCurrency(data: NewVehicle, currency: string): Promise<Vehicle | null> {
     return insertIfCurrency<Vehicle>(this.db, vehicles, data, data.userId, currency);
   }

@@ -50,6 +50,14 @@ import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { WithStoredLocation } from '../location/point';
 import { type DeleteGuard, deleteExpenseWithPhotos, type FilesCleanup } from './delete-expense';
 import { searchCondition } from './expense-search';
+import {
+  lockCarsForEdit,
+  refusedEdit,
+  type SeenExpense,
+  stillOnSourceCar,
+  stillOwnedOnRoute,
+  storedEditVersion,
+} from './move-guards';
 import { assertOdometerInOrder } from './odometer-order';
 import {
   expenseSplitService,
@@ -512,18 +520,6 @@ function splitCars(config: SplitConfig): string[] {
     : config.allocations.map((allocation) => allocation.vehicleId);
 }
 
-function stillOwnedBy(ownerId: string, vehicleId: string | undefined): SQL | undefined {
-  return and(eq(expenses.userId, ownerId), ownsCar(vehicleId ?? expenses.vehicleId, ownerId));
-}
-
-function refusedEdit(now: { updatedAt: Date | null } | undefined, expected?: Date): Error {
-  if (!now) return new NotFoundError('Resource');
-  if (expected && now.updatedAt?.getTime() !== expected.getTime()) {
-    return new ExpenseChangedError(now.updatedAt);
-  }
-  return carChangedHands();
-}
-
 export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
   constructor(db: AppDb) {
     super(db, expenses);
@@ -679,7 +675,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
   async updateIfUnchanged(
     id: string,
     data: Partial<WithStoredLocation<NewExpense>>,
-    seen: { updatedAt: Date | null; ownerId: string; currency: string; fallbackCurrency: string }
+    seen: SeenExpense
   ): Promise<Expense | null> {
     const ownerCurrency = currencyOfOwner(expenses.userId, seen.fallbackCurrency);
     const [updated] = await this.db
@@ -691,7 +687,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
           seen.updatedAt ? eq(expenses.updatedAt, seen.updatedAt) : isNull(expenses.updatedAt),
           isNull(expenses.groupId),
           sql`${ownerCurrency} = ${seen.currency}`,
-          stillOwnedBy(seen.ownerId, data.vehicleId)
+          stillOwnedOnRoute(seen.ownerId, seen.vehicleId, data.vehicleId)
         )
       )
       .returning();
@@ -703,24 +699,21 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     data: Partial<WithStoredLocation<NewExpense>>,
     odometer: OdometerCheck | null = null,
     expectedUpdatedAt?: Date,
-    ownerId?: string
+    ownerId?: string,
+    authorizedCar?: string
   ): Promise<Expense> {
     return this.db.transaction(async (tx) => {
-      const storedVersion = async () => {
-        const [row] = await tx
-          .select({
-            updatedAt: expenses.updatedAt,
-            groupId: expenses.groupId,
-            userId: expenses.userId,
-          })
-          .from(expenses)
-          .where(eq(expenses.id, id));
-        return row;
-      };
+      const storedVersion = () => storedEditVersion(tx, id);
       const current = await storedVersion();
       if (!current) throw new NotFoundError('Resource');
       assertNotChanged(current.updatedAt, expectedUpdatedAt);
-      await assertOdometerInOrder(tx, odometer);
+      await lockCarsForEdit(tx, {
+        stored: current,
+        authorizedCar,
+        target: data.vehicleId,
+        odometer,
+        expectedUpdatedAt,
+      });
       const legTimes = current.groupId
         ? (
             await tx
@@ -736,7 +729,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
           and(
             eq(expenses.id, id),
             expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined,
-            ownerId ? stillOwnedBy(ownerId, data.vehicleId) : undefined
+            stillOnSourceCar(ownerId, authorizedCar ?? current.vehicleId, data.vehicleId)
           )
         )
         .returning();
