@@ -8,8 +8,9 @@ import {
   spyOn,
   test,
 } from 'bun:test';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ReservedSQL } from 'bun';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
   type AppContext,
   appContext,
@@ -19,6 +20,7 @@ import {
 } from '../../../app-context';
 import { openAsyncPostgres } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
+import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import * as rowLocks from '../../../db/row-locks';
 import {
@@ -1094,6 +1096,77 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       expect(row?.expiresAt?.getTime() ?? 0).toBeGreaterThan(Date.now());
     }
 
+    async function pollUntil<T>(probe: () => Promise<T | undefined>, failure: string): Promise<T> {
+      const deadline = performance.now() + WAIT_LIMIT_MS;
+      while (performance.now() < deadline) {
+        const found = await probe();
+        if (found !== undefined) return found;
+      }
+      throw new Error(failure);
+    }
+
+    async function blocks(blockerPid: number, pid: number): Promise<boolean> {
+      const rows = (await watcher.unsafe(
+        'select $1::int = any(pg_blocking_pids($2::int)) as blocked',
+        [blockerPid, pid]
+      )) as { blocked: boolean }[];
+      return rows[0]?.blocked === true;
+    }
+
+    async function routeWaitingOnTheHolder(): Promise<number> {
+      const rows = (await holder.unsafe('select pg_backend_pid() as pid')) as { pid: number }[];
+      const holderPid = rows[0]?.pid ?? -1;
+      return pollUntil(async () => {
+        const waiting = (await watcher.unsafe(
+          'select distinct pid from pg_locks where not granted and $1::int = any(pg_blocking_pids(pid))',
+          [holderPid]
+        )) as { pid: number }[];
+        return waiting.length === 1 ? waiting[0]?.pid : undefined;
+      }, `No route call waited behind the holder (backend ${holderPid})`);
+    }
+
+    const purgeScope = new AsyncLocalStorage<true>();
+
+    async function purgeBlockedBehind(
+      owner: string,
+      routePid: number
+    ): Promise<{ purge: Promise<string> }> {
+      const reached = Promise.withResolvers<number>();
+      const gate = Promise.withResolvers<void>();
+      const unspied = rowLocks.lockAll;
+      let gated = false;
+      spies.push(
+        spyOn(rowLocks, 'lockAll').mockImplementation(async (db, targets) => {
+          if (purgeScope.getStore() && !gated) {
+            gated = true;
+            const [row] = await rawAll<{ pid: number }>(db, sql`select pg_backend_pid() as pid`);
+            reached.resolve(row?.pid ?? -1);
+            await gate.promise;
+          }
+          return unspied(db, targets);
+        }),
+        { mockRestore: () => gate.resolve() }
+      );
+      const purge = purgeScope.run(true, () => purgeAccount(owner));
+      const purgePid = await Promise.race([reached.promise, purge.then(() => -1)]);
+      if (!gated) throw new Error('The purge finished before it reached its gate');
+      gate.resolve();
+      await pollUntil(
+        async () => ((await blocks(routePid, purgePid)) ? true : undefined),
+        `The purge (backend ${purgePid}) never waited behind the route (backend ${routePid})`
+      );
+      return { purge };
+    }
+
+    async function remindersUnlocked(owner: string): Promise<boolean> {
+      return watcher
+        .unsafe('select id from reminders where user_id = $1 for key share nowait', [owner])
+        .then(
+          () => true,
+          () => false
+        );
+    }
+
     async function stillScheduled(owner: string, car: string): Promise<void> {
       expect(await rowsOf('select id from vehicles where id = $1', [car])).toEqual([{ id: car }]);
       expect(await dueAt(owner)).not.toBeNull();
@@ -1104,6 +1177,10 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       'an invite through the share route that holds the car first is created, and the purge waiting at the car then stays blocked, without a deadlock',
       async () => {
         const { owner, invitee, car } = await ownerAndInvitee();
+        await watcher.unsafe(
+          "insert into reminders (id, user_id, name, type, frequency, start_date, next_due_date, expense_amount, expense_category) values ($1, $2, 'Tax', 'expense', 'monthly', $3, $3, 1000, 'misc')",
+          [`${owner}-reminder`, owner, nowSecond() + 86_400]
+        );
         const invite = await postAs(owner);
         const before = await deadlocks();
         await holder.unsafe('begin');
@@ -1113,9 +1190,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           email: `${invitee}@vroom.test`,
           level: 'viewer',
         });
-        expect(await waitsOn('users')).toBe(true);
-        const purge = purgeAccount(owner);
-        expect(await waitsOn('vehicles')).toBe(true);
+        const { purge } = await purgeBlockedBehind(owner, await routeWaitingOnTheHolder());
+        expect(await remindersUnlocked(owner)).toBe(true);
         await holder.unsafe('commit');
         expect((await created).status).toBe(201);
         expect(await purge).toBe('shared');
