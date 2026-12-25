@@ -480,6 +480,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const seen = {
             updatedAt: row.updatedAt,
             ownerId: userId,
+            vehicleId: row.vehicleId,
             currency: 'USD',
             fallbackCurrency: 'USD',
           };
