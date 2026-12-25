@@ -1130,7 +1130,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     groupId: string,
     data: { splitConfig: SplitConfig; totalAmount?: number },
     userId: string,
-    expected: { updatedAt?: Date; authorize?: (legs: readonly Expense[]) => Promise<void> } = {}
+    expected: { updatedAt?: Date; authorize?: Parameters<typeof lockedSplitLegsForEdit>[4] } = {}
   ): Promise<Expense[]> {
     const update = async (tx: AppHandle) => {
       const { legs, carsOwned } = await lockedSplitLegsForEdit(

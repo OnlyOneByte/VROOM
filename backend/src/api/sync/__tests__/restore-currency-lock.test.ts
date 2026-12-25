@@ -428,12 +428,12 @@ describe('a split edit authorized before a same-currency replace', () => {
       [groupId]
     );
 
-  async function editorSplit() {
+  async function editorSplit(level: 'editor' | 'co_owner' = 'editor') {
     await setCurrency(ctx.user.id, 'USD');
     const cars = [await car('Kept'), await car('Moved')];
     const otherCar = await car('Unshared');
     const editor = await createInvitee(ctx, 'split-editor');
-    for (const shared of cars) await shareCar(ctx, shared, editor, 'editor');
+    for (const shared of cars) await shareCar(ctx, shared, editor, level);
     const created = await ctx.authed('POST', '/api/v1/expenses/split', {
       splitConfig: { method: 'even', vehicleIds: cars },
       category: 'maintenance',
@@ -445,24 +445,27 @@ describe('a split edit authorized before a same-currency replace', () => {
     return { cars, otherCar, editor, groupId };
   }
 
-  async function backupWhere(groupId: string, apply: string, undo: string) {
-    await ctx.sql.run(apply, [groupId]);
+  async function backupWhere(groupId: string, apply: string, undo: string, params = [groupId]) {
+    await ctx.sql.run(apply, params);
     const zip = await backupOf(ctx.user.id, 'USD', 1234);
     const backupLegs = await legRows(groupId);
-    await ctx.sql.run(undo, [groupId]);
+    await ctx.sql.run(undo, params);
     return { zip, backupLegs };
   }
 
   async function editRacingReplace(
     split: Awaited<ReturnType<typeof editorSplit>>,
     zip: Buffer,
-    pausedAt: [object, string] = [appContext().repos.preferences, 'writeAtScale']
+    {
+      pausedAt = [appContext().repos.preferences, 'writeAtScale'],
+      vehicleIds = split.cars,
+    }: { pausedAt?: [object, string]; vehicleIds?: string[] } = {}
   ) {
     const before = await legRows(split.groupId);
     const paused = pauseFirstCallBefore(...pausedAt);
     try {
       const edit = split.editor.request('PUT', `/api/v1/expenses/split/${split.groupId}`, {
-        splitConfig: { method: 'even', vehicleIds: split.cars },
+        splitConfig: { method: 'even', vehicleIds },
         totalAmount: 12,
       });
       expect(await reachedWithin(paused.reached), 'the edit paused before its write').toBe(true);
@@ -476,13 +479,24 @@ describe('a split edit authorized before a same-currency replace', () => {
     }
   }
 
-  test("is refused when the replace moved a leg to a car the editor can't write between the edit's read and its lock, and the backup's legs stay", async () => {
-    const split = await editorSplit();
-    const { zip, backupLegs } = await backupWhere(
+  const byCar = (a: { car: string }, b: { car: string }) => (a.car < b.car ? -1 : 1);
+
+  const legMovedTo = (split: Awaited<ReturnType<typeof editorSplit>>) =>
+    backupWhere(
       split.groupId,
       `UPDATE expenses SET vehicle_id = '${split.otherCar}' WHERE group_id = ? AND vehicle_id = '${split.cars[1]}'`,
       `UPDATE expenses SET vehicle_id = '${split.cars[1]}' WHERE group_id = ? AND vehicle_id = '${split.otherCar}'`
     );
+
+  const editorShares = (split: Awaited<ReturnType<typeof editorSplit>>) =>
+    ctx.sql.all<{ car: string }>(
+      'SELECT vehicle_id AS car FROM vehicle_shares WHERE shared_with_id = ? ORDER BY vehicle_id',
+      [split.editor.id]
+    );
+
+  test("is refused when the replace moved a leg to a car the editor can't write between the edit's read and its lock, and the backup's legs stay", async () => {
+    const split = await editorSplit();
+    const { zip, backupLegs } = await legMovedTo(split);
     expect(backupLegs.map((leg) => leg.car)).toEqual([split.cars[0], split.otherCar].sort());
     const outcome = await editRacingReplace(split, zip);
     expect(outcome.before.map((leg) => leg.car)).toEqual([...split.cars].sort());
@@ -491,6 +505,55 @@ describe('a split edit authorized before a same-currency replace', () => {
       message: CAR_CHANGED,
     });
     expect(await legRows(split.groupId)).toEqual(backupLegs);
+  });
+
+  test("checks the car it already loaded from the request again under the lock, so a replace that dropped the editor's share on it is refused and the backup's legs stay", async () => {
+    const split = await editorSplit();
+    const { zip, backupLegs } = await legMovedTo(split);
+    await shareCar(ctx, split.otherCar, split.editor, 'editor');
+    const outcome = await editRacingReplace(split, zip, {
+      vehicleIds: [...split.cars, split.otherCar],
+    });
+    expect(outcome.before.map((leg) => leg.car)).toEqual([...split.cars].sort());
+    expect({ status: outcome.status, message: outcome.message }).toEqual({
+      status: 409,
+      message: CAR_CHANGED,
+    });
+    expect(await legRows(split.groupId)).toEqual(backupLegs);
+    expect(await editorShares(split)).toEqual(split.cars.map((car) => ({ car })).sort(byCar));
+  });
+
+  test("is refused when the replace restored one of the split's cars archived under the same id, and the backup's legs stay", async () => {
+    const split = await editorSplit();
+    const archived = split.cars[1] ?? '';
+    const { zip, backupLegs } = await backupWhere(
+      split.groupId,
+      'UPDATE vehicles SET archived_at = created_at WHERE id = ?',
+      'UPDATE vehicles SET archived_at = NULL WHERE id = ?',
+      [archived]
+    );
+    const outcome = await editRacingReplace(split, zip);
+    expect({ status: outcome.status, message: outcome.message }).toEqual({
+      status: 409,
+      message: CAR_CHANGED,
+    });
+    expect(await legRows(split.groupId)).toEqual(backupLegs);
+    const [restored] = await ctx.sql.all<{ archived: unknown }>(
+      'SELECT archived_at AS archived FROM vehicles WHERE id = ?',
+      [archived]
+    );
+    expect(restored?.archived).not.toBeNull();
+  });
+
+  test('saves the requested allocations when the replace moved a leg to a car the co-owner may edit and delete from', async () => {
+    const split = await editorSplit('co_owner');
+    await shareCar(ctx, split.otherCar, split.editor, 'co_owner');
+    const { zip, backupLegs } = await legMovedTo(split);
+    expect(backupLegs.map((leg) => leg.car)).toEqual([split.cars[0], split.otherCar].sort());
+    const outcome = await editRacingReplace(split, zip);
+    expect(outcome.status).toBe(200);
+    const saved = (await legRows(split.groupId)).map(({ car, amount }) => ({ car, amount }));
+    expect(saved).toEqual(split.cars.map((car) => ({ car, amount: 600 })).sort(byCar));
   });
 
   test('is refused when the replace made the split financial for an editor without financial access, and the backup stays', async () => {
@@ -518,10 +581,9 @@ describe('a split edit authorized before a same-currency replace', () => {
     );
     const locked = spyOn(appContext().repos.preferences, 'writeAtScale');
     try {
-      const outcome = await editRacingReplace(split, zip, [
-        appContext().repos.expenses,
-        'getSplitExpense',
-      ]);
+      const outcome = await editRacingReplace(split, zip, {
+        pausedAt: [appContext().repos.expenses, 'getSplitExpense'],
+      });
       expect({ status: outcome.status, writes: locked.mock.calls.length }).toEqual({
         status: 404,
         writes: 0,

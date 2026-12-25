@@ -36,6 +36,7 @@ import {
   carAtCheck,
   loadResolver,
   readableCarsAtCheck,
+  vehicleResources,
 } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import { neutralizeCsvRow } from '../../utils/csv-safety';
@@ -94,6 +95,7 @@ import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-serv
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
+import { withCurrentGrants } from './current-grants';
 import { assertSingleExpenseEditAllowed } from './edit-guards';
 import { ownRowActions, rowActions, type SplitGroupInfo, splitActions } from './entry-actions';
 import {
@@ -295,13 +297,12 @@ async function assertFinancingSourceValid(
 }
 
 async function assertSplitFinancingSourceValid(
-  sourceType: string | undefined,
-  sourceId: string | undefined,
+  source: { sourceType?: string | null; sourceId?: string | null } | undefined,
   splitConfig: SplitConfig
 ): Promise<void> {
-  if (sourceType !== 'financing') return;
+  if (source?.sourceType !== 'financing') return;
   for (const vehicleId of splitConfigVehicleIds(splitConfig)) {
-    await assertFinancingSourceValid(sourceType, sourceId, vehicleId);
+    await assertFinancingSourceValid(source.sourceType, source.sourceId, vehicleId);
   }
 }
 
@@ -311,10 +312,7 @@ async function requireSplitWriteAccess(
 ): Promise<{ ownerId: string; createdBy: string | null; writesFinancials: boolean }> {
   const actingUserId = c.get('user').id;
   const vehicleIds = [...new Set(splitConfigVehicleIds(splitConfig))];
-  await loadResolver(
-    c,
-    vehicleIds.map((vehicleId) => vehicleResource(vehicleId))
-  );
+  await loadResolver(c, vehicleResources(vehicleIds));
   const accesses: VehicleAccess[] = [];
   for (const vehicleId of vehicleIds) accesses.push(await vehicleAccess(c, vehicleId));
   const [ownerId, ...otherOwners] = [...new Set(accesses.map((access) => access.ownerId))];
@@ -377,12 +375,15 @@ function splitGroupResources({ vehicleIds, ownerId, authors }: SplitGroupInfo): 
   return vehicleIds.map((vehicleId) => vehicleResource(vehicleId, author));
 }
 
+const splitGroupsAtCheck = new WeakMap<Context, SplitGroupInfo>();
+
 const fromSplitGroup: ResourceOf = async (c) => {
   const group = await repos().expenses.getSplitGroupAccessInfo(
     c.req.param('id') ?? '',
     c.get('user').id
   );
   if (!group) throw new NotFoundError('Split expense');
+  splitGroupsAtCheck.set(c, group);
   return splitGroupResources(group);
 };
 
@@ -481,7 +482,7 @@ routes.post(
       writesFinancials: mayTouch,
     } = await requireSplitWriteAccess(c, data.splitConfig);
     assertMayTouchFinancialExpense(mayTouch, data.sourceType);
-    await assertSplitFinancingSourceValid(data.sourceType, data.sourceId, data.splitConfig);
+    await assertSplitFinancingSourceValid(data, data.splitConfig);
 
     const payers = new Map<string, string | null>();
     for (const vehicleId of splitConfigVehicleIds(data.splitConfig)) {
@@ -560,21 +561,19 @@ routes.put(
     const { id } = c.req.valid('param');
     const data = c.req.valid('json');
 
-    const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, c.get('user').id);
+    const groupInfo = splitGroupsAtCheck.get(c);
     if (!groupInfo) throw new NotFoundError('Split expense');
     const existing = await repos().expenses.getSplitExpense(id, groupInfo.ownerId);
     await authorizeSplitEdit(c, existing, data.splitConfig);
-    await assertSplitFinancingSourceValid(
-      existing[0]?.sourceType ?? undefined,
-      existing[0]?.sourceId ?? undefined,
-      data.splitConfig
-    );
+    await assertSplitFinancingSourceValid(existing[0], data.splitConfig);
 
     const scale = await repos().preferences.moneyScale(groupInfo.ownerId);
     const siblings = await repos().preferences.writeAtScale(groupInfo.ownerId, scale, () =>
       repos().expenses.updateSplitExpense(id, splitFromApi(data, scale), groupInfo.ownerId, {
         updatedAt: data.expectedUpdatedAt,
-        authorize: (locked) => authorizeSplitEdit(c, locked, data.splitConfig),
+        authorize: withCurrentGrants(c, splitConfigVehicleIds(data.splitConfig), (legs) =>
+          authorizeSplitEdit(c, legs, data.splitConfig)
+        ),
       })
     );
     const first = siblings[0];

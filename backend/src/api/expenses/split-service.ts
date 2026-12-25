@@ -294,12 +294,16 @@ export async function lockedSplitLegsOnCars(
   return settled;
 }
 
-export type LockedLegsCheck = (legs: readonly Expense[]) => Promise<void>;
+export type LockedLegsCheck = (legs: readonly Expense[], db: AppHandle) => Promise<void>;
 
-async function authorizeLockedLegs(legs: readonly Expense[], authorize: LockedLegsCheck) {
+async function authorizeLockedLegs(
+  db: AppHandle,
+  legs: readonly Expense[],
+  authorize: LockedLegsCheck
+) {
   if (legs.length === 0) throw carChangedHands();
   try {
-    await authorize(legs);
+    await authorize(legs, db);
   } catch (error) {
     if (
       error instanceof NotFoundError ||
@@ -327,6 +331,6 @@ export async function lockedSplitLegsForEdit(
       sql`select ${aliasedColumns(expenses, 'e')}, case when ${owned} then 1 else 0 end as owned from ${expenses} where ${and(legsOf(groupId, userId), afterLocks)} order by ${expenses.createdAt}, ${expenses.id}${lock}`
   );
   const legs = rows.map((row) => decodeAliased<Expense>(expenses, row, 'e'));
-  if (authorize) await authorizeLockedLegs(legs, authorize);
+  if (authorize) await authorizeLockedLegs(db, legs, authorize);
   return { legs, carsOwned: Number(rows[0]?.owned) === 1 };
 }
