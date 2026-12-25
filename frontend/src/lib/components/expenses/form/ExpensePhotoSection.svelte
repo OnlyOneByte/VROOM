@@ -150,7 +150,7 @@
 					{/if}
 
 					<div
-						class="absolute inset-x-0 bottom-0 flex items-center justify-end bg-linear-to-t from-black/60 to-transparent p-2 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+						class="absolute inset-x-0 bottom-0 flex items-center justify-end bg-gradient-to-t from-black/60 to-transparent p-2 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
 					>
 						<Button
 							variant="outline"
