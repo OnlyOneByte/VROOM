@@ -10,6 +10,9 @@ import {
   transferTimeoutMs,
   UploadHttpError,
 } from '../domains/storage/storage-provider';
+import { keepGoogleSdkDebugLoggingOff } from './google-sdk-logging';
+
+keepGoogleSdkDebugLoggingOff();
 
 interface DriveFolder {
   id: string;
