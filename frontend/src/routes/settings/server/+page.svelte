@@ -4,5 +4,5 @@
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 
-	onMount(() => void goto(resolve(routes.adminSettings), { replaceState: true }));
+	onMount(() => void goto(resolve(routes.adminSettings), { replace: true }));
 </script>
