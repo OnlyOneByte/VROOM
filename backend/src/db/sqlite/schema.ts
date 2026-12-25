@@ -824,7 +824,9 @@ export const reminderNotifications = sqliteTable(
     id: text('id')
       .primaryKey()
       .$defaultFn(() => createId()),
-    reminderId: text('reminder_id').references(() => reminders.id, { onDelete: 'cascade' }),
+    reminderId: text('reminder_id')
+      .notNull()
+      .references(() => reminders.id, { onDelete: 'cascade' }),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -890,7 +892,9 @@ export const shareNotifications = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    vehicleId: text('vehicle_id').references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: text('vehicle_id')
+      .notNull()
+      .references(() => vehicles.id, { onDelete: 'cascade' }),
     kind: text('kind', { enum: SHARE_NOTIFICATION_KINDS }).notNull(),
     vehicleName: text('vehicle_name').notNull(),
     personId: text('person_id').references(() => users.id, { onDelete: 'set null' }),

@@ -5,11 +5,9 @@ import {
   eq,
   exists,
   gt,
-  inArray,
   isNull,
   lte,
   ne,
-  notExists,
   notInArray,
   or,
   type SQL,
@@ -18,18 +16,19 @@ import {
 import { appContext } from '../../app-context';
 import { rawAll } from '../../db/dialect';
 import type { AppHandle } from '../../db/handle';
-import { type LockStrength, lockRows, rowLock } from '../../db/row-locks';
+import { type LockTarget, lockAll, lockRows, rowLock } from '../../db/row-locks';
 import {
   auditEvents,
   expenses,
+  insuranceClaims,
+  insurancePolicies,
+  odometerEntries,
   photoRefs,
   photos,
-  reminderNotifications,
   reminders,
   roleAssignments,
   roles,
   sessions,
-  shareNotifications,
   userPreferences,
   userProviders,
   users,
@@ -45,7 +44,9 @@ import { DEMO_USER_ID } from './demo-account';
 
 export const PURGE_BATCH_SIZE = 25;
 
-export type PurgeOutcome = 'purged' | 'not_due' | 'shared' | 'handing_over' | 'last_admin';
+export type PurgeBlocker = 'not_due' | 'shared' | 'last_admin' | 'photos_elsewhere';
+
+export type PurgeOutcome = 'purged' | PurgeBlocker;
 
 export type PurgeTally = Record<PurgeOutcome | 'failed', number>;
 
@@ -54,28 +55,45 @@ interface DueRequest {
   dueAt: Date | null;
 }
 
-class StorageStillRead extends Error {}
+const ownerOfCar = (car: SQL) =>
+  sql`(select ${vehicles.userId} from ${vehicles} where ${vehicles.id} = ${car})`;
 
-function carsTheAccountTouches(userId: string) {
-  const authored = sql`select ${expenses.vehicleId} from ${expenses} where ${eq(expenses.createdBy, userId)}`;
-  return sql`select 1 from ${vehicles} where ${or(eq(vehicles.userId, userId), sql`${vehicles.id} in (${authored})`)} order by ${vehicles.id}`;
+const carOf = (table: typeof expenses | typeof odometerEntries) =>
+  sql`(select ${table.vehicleId} from ${table} where ${table.id} = ${photos.entityId})`;
+
+function photoEntityOwner(): SQL {
+  const policyOwner = sql`(select ${insurancePolicies.userId} from ${insurancePolicies} where ${insurancePolicies.id} = ${photos.entityId})`;
+  const claimOwner = sql`(select ${insurancePolicies.userId} from ${insuranceClaims} inner join ${insurancePolicies} on ${eq(insurancePolicies.id, insuranceClaims.policyId)} where ${insuranceClaims.id} = ${photos.entityId})`;
+  const byEntity = sql`case ${photos.entityType}
+    when 'vehicle' then ${ownerOfCar(sql`${photos.entityId}`)}
+    when 'expense' then ${ownerOfCar(carOf(expenses))}
+    when 'odometer_entry' then ${ownerOfCar(carOf(odometerEntries))}
+    when 'insurance_policy' then ${policyOwner}
+    when 'insurance_claim' then ${claimOwner}
+  end`;
+  return sql`coalesce(${byEntity}, ${photos.userId})`;
 }
 
-async function lockInTurn(tx: AppHandle, strength: LockStrength, rows: readonly SQL[]) {
-  for (const row of rows) await lockRows(tx, strength, [row]);
-}
-
-async function lockAheadOfTheAccount(tx: AppHandle, userId: string): Promise<void> {
-  await lockInTurn(tx, 'share', [
-    sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`,
-    carsTheAccountTouches(userId),
-    sql`select 1 from ${vehicleShares} where ${or(eq(vehicleShares.ownerId, userId), eq(vehicleShares.sharedWithId, userId))} order by ${vehicleShares.id}`,
-  ]);
-  await lockInTurn(tx, 'update', [
-    sql`select 1 from ${userProviders} where ${eq(userProviders.userId, userId)} order by ${userProviders.id}`,
-    sql`select 1 from ${roles} where ${eq(roles.ownerUserId, userId)} order by ${roles.id}`,
-    sql`select 1 from ${reminders} where ${eq(reminders.userId, userId)} order by ${reminders.id}`,
-  ]);
+function locksAheadOfTheAccount(userId: string): LockTarget[] {
+  const share = (rows: SQL): LockTarget => ({ strength: 'share', rows });
+  const update = (rows: SQL): LockTarget => ({ strength: 'update', rows });
+  return [
+    share(sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`),
+    {
+      strength: 'no key update',
+      rows: sql`select 1 from ${vehicles} where ${eq(vehicles.userId, userId)} order by ${vehicles.id}`,
+    },
+    share(
+      sql`select 1 from ${vehicleShares} where ${or(eq(vehicleShares.ownerId, userId), eq(vehicleShares.sharedWithId, userId))} order by ${vehicleShares.id}`
+    ),
+    update(
+      sql`select 1 from ${userProviders} where ${eq(userProviders.userId, userId)} order by ${userProviders.id}`
+    ),
+    update(sql`select 1 from ${roles} where ${eq(roles.ownerUserId, userId)} order by ${roles.id}`),
+    update(
+      sql`select 1 from ${reminders} where ${eq(reminders.userId, userId)} order by ${reminders.id}`
+    ),
+  ];
 }
 
 async function lockDueAccount(tx: AppHandle, userId: string, now: Date): Promise<boolean> {
@@ -95,33 +113,36 @@ async function hasSharedCar(tx: AppHandle, userId: string, now: Date): Promise<b
   return (await sharedCarsOf(tx, userId, now).limit(1)).length > 0;
 }
 
-async function blockerOf(
-  tx: AppHandle,
-  userId: string,
-  now: Date
-): Promise<Exclude<PurgeOutcome, 'purged' | 'handing_over'> | null> {
-  await lockAheadOfTheAccount(tx, userId);
+async function photosElsewhereNeedTheAccount(tx: AppHandle, userId: string): Promise<boolean> {
+  const elsewhere = sql`${photoEntityOwner()} <> ${userId}`;
+  const atItsStorage = await tx
+    .select({ id: photoRefs.id })
+    .from(photoRefs)
+    .innerJoin(userProviders, eq(userProviders.id, photoRefs.providerId))
+    .innerJoin(photos, eq(photos.id, photoRefs.photoId))
+    .where(and(eq(userProviders.userId, userId), elsewhere))
+    .limit(1);
+  if (atItsStorage.length > 0) return true;
+  const namingIt = await tx
+    .select({ id: photos.id })
+    .from(photos)
+    .where(and(eq(photos.userId, userId), elsewhere))
+    .limit(1);
+  return namingIt.length > 0;
+}
+
+async function blockerOf(tx: AppHandle, userId: string, now: Date): Promise<PurgeBlocker | null> {
+  for (const target of locksAheadOfTheAccount(userId)) await lockAll(tx, [target]);
   if (!(await lockDueAccount(tx, userId, now))) return 'not_due';
   if (await hasSharedCar(tx, userId, now)) return 'shared';
   if (!(await leavesAnAdmin(tx, userId))) return 'last_admin';
+  if (await photosElsewhereNeedTheAccount(tx, userId)) return 'photos_elsewhere';
   return null;
 }
 
-async function removeStorageNobodyElseReads(tx: AppHandle, userId: string): Promise<void> {
-  const readByOthers = tx
-    .select({ id: photoRefs.id })
-    .from(photoRefs)
-    .innerJoin(photos, eq(photos.id, photoRefs.photoId))
-    .where(and(eq(photoRefs.providerId, userProviders.id), ne(photos.userId, userId)));
-  await tx
-    .delete(userProviders)
-    .where(and(eq(userProviders.userId, userId), notExists(readByOthers)));
-  const kept = await tx
-    .select({ id: userProviders.id })
-    .from(userProviders)
-    .where(eq(userProviders.userId, userId))
-    .limit(1);
-  if (kept.length > 0) throw new StorageStillRead();
+async function removeItsPhotosAndStorage(tx: AppHandle, userId: string): Promise<void> {
+  await tx.delete(photos).where(sql`${photoEntityOwner()} = ${userId}`);
+  await tx.delete(userProviders).where(eq(userProviders.userId, userId));
 }
 
 async function keepRolesOthersHold(tx: AppHandle, userId: string): Promise<void> {
@@ -144,9 +165,6 @@ async function keepRolesOthersHold(tx: AppHandle, userId: string): Promise<void>
 
 async function attributeToFormerMember(tx: AppHandle, userId: string, now: Date): Promise<void> {
   const onOthersCars = and(eq(expenses.createdBy, userId), ne(expenses.userId, userId));
-  await lockRows(tx, 'update', [
-    sql`select 1 from ${expenses} where ${onOthersCars} order by ${expenses.id}`,
-  ]);
   const updatedAt = await nextUpdatedAtFor(tx, onOthersCars);
   await tx
     .update(expenses)
@@ -154,34 +172,10 @@ async function attributeToFormerMember(tx: AppHandle, userId: string, now: Date)
     .where(onOthersCars);
 }
 
-async function keepOthersNotifications(tx: AppHandle, userId: string): Promise<void> {
-  const ownCars = tx.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, userId));
-  await tx
-    .update(shareNotifications)
-    .set({ vehicleId: null })
-    .where(
-      and(ne(shareNotifications.userId, userId), inArray(shareNotifications.vehicleId, ownCars))
-    );
-  const ownReminders = tx
-    .select({ id: reminders.id })
-    .from(reminders)
-    .where(eq(reminders.userId, userId));
-  await tx
-    .update(reminderNotifications)
-    .set({ reminderId: null })
-    .where(
-      and(
-        ne(reminderNotifications.userId, userId),
-        inArray(reminderNotifications.reminderId, ownReminders)
-      )
-    );
-}
-
 async function removeAccount(tx: AppHandle, userId: string, now: Date): Promise<void> {
-  await removeStorageNobodyElseReads(tx, userId);
+  await removeItsPhotosAndStorage(tx, userId);
   await keepRolesOthersHold(tx, userId);
   await attributeToFormerMember(tx, userId, now);
-  await keepOthersNotifications(tx, userId);
   await tx.delete(users).where(eq(users.id, userId));
   await tx.insert(auditEvents).values({
     id: createId(),
@@ -196,19 +190,14 @@ async function removeAccount(tx: AppHandle, userId: string, now: Date): Promise<
   });
 }
 
-export async function purgeAccount(userId: string, now = new Date()): Promise<PurgeOutcome> {
-  try {
-    return await appContext().asyncDb.transaction(async (tx) => {
-      await holdRoleManagers(tx);
-      const blocker = await blockerOf(tx, userId, now);
-      if (blocker) return blocker;
-      await removeAccount(tx, userId, now);
-      return 'purged';
-    });
-  } catch (error) {
-    if (error instanceof StorageStillRead) return 'handing_over';
-    throw error;
-  }
+export function purgeAccount(userId: string, now = new Date()): Promise<PurgeOutcome> {
+  return appContext().asyncDb.transaction(async (tx) => {
+    await holdRoleManagers(tx);
+    const blocker = await blockerOf(tx, userId, now);
+    if (blocker) return blocker;
+    await removeAccount(tx, userId, now);
+    return 'purged';
+  });
 }
 
 function duePage(now: Date, after: DueRequest | null): Promise<DueRequest[]> {
@@ -229,7 +218,11 @@ function duePage(now: Date, after: DueRequest | null): Promise<DueRequest[]> {
 
 async function tryPurge(userId: string, now: Date): Promise<PurgeOutcome | 'failed'> {
   try {
-    return await purgeAccount(userId, now);
+    const outcome = await purgeAccount(userId, now);
+    if (outcome !== 'purged' && outcome !== 'not_due') {
+      logger.info('Account deletion stays blocked', { userId, reason: outcome });
+    }
+    return outcome;
   } catch (error) {
     logger.error('Account deletion failed', {
       userId,
@@ -244,8 +237,8 @@ export async function purgeDueDeletions(now = new Date()): Promise<PurgeTally> {
     purged: 0,
     not_due: 0,
     shared: 0,
-    handing_over: 0,
     last_admin: 0,
+    photos_elsewhere: 0,
     failed: 0,
   };
   let after: DueRequest | null = null;

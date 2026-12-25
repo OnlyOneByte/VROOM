@@ -48,18 +48,19 @@ const DETACHED: Record<string, Record<string, Record<string, null>>> = {
   roles: { 'kept-role-authored-by-gone': { owner_user_id: null } },
   server_invites: { 'kept-invite': { created_by: null, used_by: null } },
   server_settings: { '1': { updated_by: null, community_collector_url_by: null } },
-  share_notifications: {
-    'kept-sn': { person_id: null },
-    'kept-sn-removed-from-gone-car': { vehicle_id: null, person_id: null },
-    'kept-sn-role-on-gone-car': { vehicle_id: null },
-  },
-  reminder_notifications: { 'kept-rn-on-gone-rem': { reminder_id: null } },
+  share_notifications: { 'kept-sn': { person_id: null } },
   vehicle_drivers: { 'kept-driver-gone': { user_id: null, created_by: null } },
   vehicle_shares: { 'kept-share': { financials_shown_by: null } },
   vehicle_transfers: {
     'kept-transfer-from-gone': { vehicle_id: null, from_user_id: null },
     'kept-transfer-to-gone': { to_user_id: null },
   },
+};
+
+const TAKEN_WITH_ITS_RECORDS: Record<string, string[]> = {
+  photos: ['kept-photo-on-gone-car'],
+  share_notifications: ['kept-sn-removed-from-gone-car', 'kept-sn-role-on-gone-car'],
+  reminder_notifications: ['kept-rn-on-gone-rem'],
 };
 
 interface NotificationView {
@@ -295,6 +296,15 @@ async function seedStorage(): Promise<void> {
       status: 'active',
     });
   }
+  await db.insert(schema.photos).values({
+    id: 'kept-photo-on-gone-car',
+    userId: KEPT,
+    entityType: 'vehicle',
+    entityId: 'gone-car',
+    fileName: 'b.jpg',
+    mimeType: 'image/jpeg',
+    fileSize: 3,
+  });
   await db.insert(schema.vehicleTransfers).values([
     {
       id: 'kept-transfer-from-gone',
@@ -511,7 +521,8 @@ function expectedAfter(before: Snapshot): Snapshot {
   for (const [table, rows] of Object.entries(before)) {
     out[table] = {};
     for (const [key, row] of Object.entries(rows)) {
-      if (!isGone(key)) out[table][key] = { ...row, ...DETACHED[table]?.[key] };
+      if (isGone(key) || TAKEN_WITH_ITS_RECORDS[table]?.includes(key)) continue;
+      out[table][key] = { ...row, ...DETACHED[table]?.[key] };
     }
   }
   return out;
@@ -588,7 +599,22 @@ describe('purging an account touches every table it has rows in', () => {
     expect(after).toEqual(expected);
   });
 
-  test("a bystander keeps notifications about the leaving account's cars and reminders, out of the feeds", async () => {
+  test("a photo row naming the leaving account on a bystander's car blocks the purge, and every row stays as it was", async () => {
+    await appContext().asyncDb.insert(schema.photos).values({
+      id: 'kept-photo-named-gone',
+      userId: GONE,
+      entityType: 'vehicle',
+      entityId: 'kept-car',
+      fileName: 'c.jpg',
+      mimeType: 'image/jpeg',
+      fileSize: 3,
+    });
+    const before = await snapshot();
+    expect(await purgeAccount(GONE, PURGE_AT)).toBe('photos_elsewhere');
+    expect(await snapshot()).toEqual(before);
+  });
+
+  test("a bystander's notifications about the leaving account's cars and reminders go with them, and the feeds keep their shape", async () => {
     const storedIds = async () =>
       (
         await ctx.sql.all<{ id: string }>(
@@ -607,7 +633,11 @@ describe('purging an account touches every table it has rows in', () => {
 
     expect(await purgeAccount(GONE, PURGE_AT)).toBe('purged');
 
-    expect(await storedIds()).toEqual(storedBefore);
+    const takenWith = [
+      ...(TAKEN_WITH_ITS_RECORDS.share_notifications ?? []),
+      ...(TAKEN_WITH_ITS_RECORDS.reminder_notifications ?? []),
+    ];
+    expect(await storedIds()).toEqual(storedBefore.filter((id) => !takenWith.includes(id)));
     const shares = await ctx.authed('GET', '/api/v1/shares/notifications');
     expect(shares.status).toBe(200);
     const listed = (await json<DataEnvelope<NotificationView[]>>(shares)).data;

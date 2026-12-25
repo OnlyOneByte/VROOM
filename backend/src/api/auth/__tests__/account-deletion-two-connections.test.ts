@@ -14,15 +14,11 @@ import {
   appContext,
   createPostgresAppContext,
   installAppContext,
-  repos,
 } from '../../../app-context';
 import { openAsyncPostgres } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import {
-  photoHandOvers,
-  photoRefs,
-  photos,
   rolePermissions,
   roles,
   serverSettings,
@@ -39,6 +35,7 @@ import {
   syncBuiltInRoles,
 } from '../../../permissions/grants';
 import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
+import { reminderTriggerService } from '../../reminders/trigger-service';
 import { scheduleDeletion } from '../deletion';
 import { purgeAccount } from '../deletion-purge';
 
@@ -506,126 +503,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       TEST_TIMEOUT_MS
     );
 
-    interface HandOver {
-      from: string;
-      to: string;
-      reader: string;
-      car: string;
-      provider: string;
-      photo: string;
-    }
-
-    async function handedOverPhoto(reader: 'recipient' | 'later owner'): Promise<HandOver> {
-      const from = await account('member');
-      const to = await account('member');
-      const later = await account('member');
-      const owner = reader === 'recipient' ? to : later;
-      const car = await seedCarOf(owner);
-      const provider = `${from}-storage`;
-      const photo = `${from}-photo`;
-      const db = appContext().asyncDb;
-      await db.insert(userProviders).values({
-        id: provider,
-        userId: from,
-        domain: 'storage',
-        providerType: 's3',
-        displayName: 'Bucket',
-        credentials: '',
-        status: 'active',
-      });
-      await db.insert(photos).values({
-        id: photo,
-        userId: owner,
-        entityType: 'vehicle',
-        entityId: car,
-        fileName: 'a.jpg',
-        mimeType: 'image/jpeg',
-        fileSize: 3,
-      });
-      await db.insert(photoRefs).values({
-        id: `${photo}-ref`,
-        photoId: photo,
-        providerId: provider,
-        storageRef: 'VROOM/a.jpg',
-        status: 'active',
-      });
-      await db.insert(vehicleTransfers).values({
-        id: `${from}-transfer`,
-        vehicleId: car,
-        vehicleName: 'Up',
-        fromUserId: from,
-        toUserId: to,
-        status: 'accepted',
-        copyPhotos: true,
-        expiresAt: new Date(Date.now() + 86_400_000),
-      });
-      await db.insert(photoHandOvers).values({
-        refId: `${photo}-ref`,
-        transferId: `${from}-transfer`,
-        createdAt: new Date(Date.now() - 8 * 86_400_000),
-      });
-      await dueNow(from);
-      return { from, to, reader: owner, car, provider, photo };
-    }
-
-    test(
-      'a disconnect that removes a live hand-over source holds the purge, which then sees it gone',
-      async () => {
-        const h = await handedOverPhoto('recipient');
-        await holder.unsafe('begin');
-        await holder.unsafe('select 1 from user_preferences where user_id = $1 for no key update', [
-          h.from,
-        ]);
-        await holder.unsafe('select id from user_providers where id = $1 for update', [h.provider]);
-        await holder.unsafe('delete from photo_refs where provider_id = $1', [h.provider]);
-        await holder.unsafe('delete from user_providers where id = $1', [h.provider]);
-        const purge = purgeAccount(h.from);
-        expect(await waitingOnLocks(1)).toBe(true);
-        await holder.unsafe('commit');
-        expect(await purge).toBe('purged');
-        expect((await deletedAudits(h.from)).length).toBe(1);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    test(
-      'a hand-over the purge waits on while it is still read blocks the purge once the wait ends',
-      async () => {
-        const h = await handedOverPhoto('recipient');
-        await holder.unsafe('begin');
-        await holder.unsafe('select id from user_providers where id = $1 for update', [h.provider]);
-        const purge = purgeAccount(h.from);
-        expect(await waitingOnLocks(1)).toBe(true);
-        await holder.unsafe('commit');
-        expect(await purge).toBe('handing_over');
-        expect(await rowsOf('select id from photo_refs where photo_id = $1', [h.photo])).toEqual([
-          { id: `${h.photo}-ref` },
-        ]);
-        expect(await deletedAudits(h.from)).toEqual([]);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    test(
-      'a car handed back to the recipient during the purge keeps the source it reads from',
-      async () => {
-        const h = await handedOverPhoto('later owner');
-        await holder.unsafe('begin');
-        await holder.unsafe('update vehicles set user_id = $1 where id = $2', [h.to, h.car]);
-        await holder.unsafe('update photos set user_id = $1 where id = $2', [h.to, h.photo]);
-        const purge = purgeAccount(h.from);
-        await holder.unsafe('commit');
-        expect(await purge).toBe('handing_over');
-        expect(await rowsOf('select id from user_providers where id = $1', [h.provider])).toEqual([
-          { id: h.provider },
-        ]);
-        expect(await rowsOf('select id from photo_refs where photo_id = $1', [h.photo])).toEqual([
-          { id: `${h.photo}-ref` },
-        ]);
-      },
-      TEST_TIMEOUT_MS
-    );
-
     test(
       'a recipient accepting the car while the purge waits is not aborted, and the purge then goes ahead',
       async () => {
@@ -690,7 +567,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     }
 
     test(
-      "an editor's expense saved during the purge is not aborted, and the purge stays blocked",
+      "an editor's expense saved while the purge waits on the car is not aborted, and the purge stays blocked",
       async () => {
         const owner = await account('member');
         const { car, editor } = await sharedCarOf(owner);
@@ -707,8 +584,10 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           "insert into expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount) values ($1, $2, $3, $4, 'fuel', $5, 4200)",
           [`${owner}-expense`, car, owner, editor, nowSecond()]
         );
-        expect(await purgeAccount(owner)).toBe('shared');
+        const purge = purgeAccount(owner);
+        expect(await waitingOnLocks(1)).toBe(true);
         await holder.unsafe('commit');
+        expect(await purge).toBe('shared');
         expect(await rowsOf('select id from expenses where id = $1', [`${owner}-expense`])).toEqual(
           [{ id: `${owner}-expense` }]
         );
@@ -828,215 +707,145 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return { car, reminder };
     }
 
-    async function claimReminder(reminder: string): Promise<void> {
-      await holder.unsafe(
-        'update reminders set next_due_date = next_due_date + 2592000, last_triggered_at = $1 where id = $2',
-        [nowSecond(), reminder]
-      );
-    }
-
-    async function bookExpense(owner: string, car: string, reminder: string): Promise<void> {
-      await holder.unsafe(
-        "insert into expenses (id, vehicle_id, user_id, category, date, expense_amount, source_type, source_id) values ($1, $2, $3, 'misc', $4, 1000, 'reminder', $5)",
-        [`${reminder}-booked`, car, owner, nowSecond(), reminder]
-      );
+    async function bookedFor(owner: string): Promise<number> {
+      const { createdExpenses } = await reminderTriggerService.processOverdueReminders(owner);
+      return createdExpenses.length;
     }
 
     test(
-      'a reminder booking that claims first finishes, and the purge then goes ahead without a deadlock',
+      'a purge and a reminder booking through the trigger service finish in either order without a deadlock',
       async () => {
-        const owner = await account('member');
-        const { car, reminder } = await dueReminderOf(owner);
         const before = await deadlocks();
+
+        const bookingFirst = await account('member');
+        const claimed = await dueReminderOf(bookingFirst);
         await holder.unsafe('begin');
-        await claimReminder(reminder);
-        const purge = purgeAccount(owner);
+        await holder.unsafe('select id from users where id = $1 for update', [bookingFirst]);
+        const booking = bookedFor(bookingFirst);
         expect(await waitingOnLocks(1)).toBe(true);
-        await bookExpense(owner, car, reminder);
+        const purgeBehind = purgeAccount(bookingFirst);
+        expect(await waitingOnLocks(2)).toBe(true);
         await holder.unsafe('commit');
-        expect(await purge).toBe('purged');
-        expect(await rowsOf('select id from reminders where id = $1', [reminder])).toEqual([]);
-        expect(await rowsOf('select id from expenses where user_id = $1', [owner])).toEqual([]);
-        expect(await deadlocks()).toBe(before);
-      },
-      TEST_TIMEOUT_MS
-    );
+        expect(await booking).toBe(1);
+        expect(await purgeBehind).toBe('purged');
+        expect(await rowsOf('select id from reminders where id = $1', [claimed.reminder])).toEqual(
+          []
+        );
+        expect(await rowsOf('select id from expenses where user_id = $1', [bookingFirst])).toEqual(
+          []
+        );
 
-    test(
-      'a reminder booking behind a purge that holds the reminder claims nothing, without a deadlock',
-      async () => {
-        const owner = await account('member');
-        const { reminder } = await dueReminderOf(owner);
-        const sessionId = await signedIn(owner);
-        const before = await deadlocks();
+        const purgeFirst = await account('member');
+        const held = await dueReminderOf(purgeFirst);
+        const sessionId = await signedIn(purgeFirst);
         await blocker.unsafe('begin');
         await blocker.unsafe('select 1 from sessions where id = $1 for share', [sessionId]);
-        const purge = purgeAccount(owner);
+        const purgeAhead = purgeAccount(purgeFirst);
         expect(await waitingOnLocks(1)).toBe(true);
-        await holder.unsafe('begin');
-        const claim = claimReminder(reminder);
+        const bookingBehind = bookedFor(purgeFirst);
         expect(await waitingOnLocks(2)).toBe(true);
         await blocker.unsafe('commit');
-        expect(await purge).toBe('purged');
-        await claim;
-        await holder.unsafe('commit');
-        expect(await rowsOf('select id from reminders where id = $1', [reminder])).toEqual([]);
+        expect(await purgeAhead).toBe('purged');
+        expect(await bookingBehind).toBe(0);
+        expect(await rowsOf('select id from reminders where id = $1', [held.reminder])).toEqual([]);
+        expect(await rowsOf('select id from expenses where user_id = $1', [purgeFirst])).toEqual(
+          []
+        );
+
         expect(await deadlocks()).toBe(before);
       },
       TEST_TIMEOUT_MS
     );
 
-    async function restoreHandedOverPhoto(h: HandOver): Promise<void> {
-      await holder.unsafe('select 1 from user_preferences where user_id = $1 for update', [h.to]);
-      await holder.unsafe('select 1 from vehicles where user_id = $1 order by id for update', [
-        h.to,
-      ]);
-      await holder.unsafe('delete from photos where id = $1', [h.photo]);
-      await holder.unsafe(
+    async function storageOf(userId: string): Promise<string> {
+      const provider = `${userId}-storage`;
+      await appContext().asyncDb.insert(userProviders).values({
+        id: provider,
+        userId,
+        domain: 'storage',
+        providerType: 's3',
+        displayName: 'Bucket',
+        credentials: '',
+        status: 'active',
+      });
+      return provider;
+    }
+
+    async function photoRefIn(
+      conn: ReservedSQL,
+      photo: string,
+      owner: string,
+      car: string,
+      provider: string
+    ): Promise<void> {
+      await conn.unsafe(
         "insert into photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) values ($1, $2, 'vehicle', $3, 'a.jpg', 'image/jpeg', 3)",
-        [h.photo, h.to, h.car]
+        [photo, owner, car]
       );
-      await holder.unsafe(
+      await conn.unsafe(
         "insert into photo_refs (id, photo_id, provider_id, storage_ref, status) values ($1, $2, $3, 'VROOM/a.jpg', 'active')",
-        [`${h.photo}-ref`, h.photo, h.provider]
+        [`${photo}-ref`, photo, provider]
       );
     }
 
     test(
-      "a recipient's replace restore that reinserts a handed-over ref first keeps it, and the purge stays blocked without a deadlock",
+      "a ref from another account's car to the leaving storage committed while the purge waits on that storage keeps the request blocked",
       async () => {
-        const h = await handedOverPhoto('recipient');
-        await withPreferences(h.from, h.to);
+        const leaving = await account('member');
+        const other = await account('member');
+        await withPreferences(leaving, other);
+        const car = await seedCarOf(other);
+        const provider = await storageOf(leaving);
+        await dueNow(leaving);
         const before = await deadlocks();
         await holder.unsafe('begin');
-        await restoreHandedOverPhoto(h);
-        const purge = purgeAccount(h.from);
+        await photoRefIn(holder, `${other}-photo`, other, car, provider);
+        const purge = purgeAccount(leaving);
         expect(await waitingOnLocks(1)).toBe(true);
         await holder.unsafe('commit');
-        expect(await purge).toBe('handing_over');
+        expect(await purge).toBe('photos_elsewhere');
+        expect(await rowsOf('select id from user_providers where id = $1', [provider])).toEqual([
+          { id: provider },
+        ]);
         expect(
-          await rowsOf('select provider_id from photo_refs where photo_id = $1', [h.photo])
-        ).toEqual([{ provider_id: h.provider }]);
-        expect(await deletedAudits(h.from)).toEqual([]);
+          await rowsOf('select id from photo_refs where provider_id = $1', [provider])
+        ).toEqual([{ id: `${other}-photo-ref` }]);
+        expect(await dueAt(leaving)).not.toBeNull();
+        expect(await deletedAudits(leaving)).toEqual([]);
         expect(await deadlocks()).toBe(before);
       },
       TEST_TIMEOUT_MS
     );
 
     test(
-      "a recipient's replace restore behind a purge that holds the source storage waits, keeps the ref, and nothing deadlocks",
+      'a ref to the leaving storage queued behind a purge that holds it is refused once the storage is gone, without a deadlock',
       async () => {
-        const h = await handedOverPhoto('recipient');
-        await withPreferences(h.from, h.to);
-        const sessionId = await signedIn(h.from);
+        const leaving = await account('member');
+        const other = await account('member');
+        await withPreferences(leaving, other);
+        const car = await seedCarOf(other);
+        const provider = await storageOf(leaving);
+        const sessionId = await signedIn(leaving);
+        await dueNow(leaving);
         const before = await deadlocks();
         await blocker.unsafe('begin');
         await blocker.unsafe('select 1 from sessions where id = $1 for share', [sessionId]);
-        const purge = purgeAccount(h.from);
+        const purge = purgeAccount(leaving);
         expect(await waitingOnLocks(1)).toBe(true);
         await holder.unsafe('begin');
-        const restore = restoreHandedOverPhoto(h);
+        const insert = photoRefIn(holder, `${other}-photo`, other, car, provider).then(
+          () => 'inserted',
+          () => 'refused'
+        );
         expect(await waitingOnLocks(2)).toBe(true);
         await blocker.unsafe('commit');
-        expect(await purge).toBe('handing_over');
-        await restore;
-        await holder.unsafe('commit');
+        expect(await purge).toBe('purged');
+        expect(await insert).toBe('refused');
+        await holder.unsafe('rollback');
         expect(
-          await rowsOf('select provider_id from photo_refs where photo_id = $1', [h.photo])
-        ).toEqual([{ provider_id: h.provider }]);
-        expect(await rowsOf('select id from users where id = $1', [h.from])).toEqual([
-          { id: h.from },
-        ]);
-        expect(await deadlocks()).toBe(before);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    interface FormerSplit {
-      leaving: string;
-      owner: string;
-      cars: string[];
-      group: string;
-    }
-
-    async function splitByLeaver(): Promise<FormerSplit> {
-      const leaving = await account('member');
-      const owner = await account('member');
-      await withPreferences(leaving, owner);
-      const cars = [1, 2, 3, 4].map((n) => `${owner}-car-${n}`);
-      for (const car of cars) {
-        await appContext()
-          .asyncDb.insert(vehicles)
-          .values({ id: car, userId: owner, make: 'VW', model: 'Up', year: 2020 });
-      }
-      const group = `${owner}-split`;
-      for (const [i, car] of cars.slice(0, 2).entries()) {
-        await watcher.unsafe(
-          "insert into expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount, group_id, group_total, split_method) values ($1, $2, $3, $4, 'maintenance', $5, 4200, $6, 8400, 'even')",
-          [`${group}-leg-${i}`, car, owner, leaving, nowSecond(), group]
-        );
-      }
-      await dueNow(leaving);
-      return { leaving, owner, cars, group };
-    }
-
-    async function legsOf(group: string): Promise<unknown[]> {
-      return rowsOf(
-        'select vehicle_id, created_by, created_by_deleted_at is not null as former from expenses where group_id = $1 order by vehicle_id',
-        [group]
-      );
-    }
-
-    test(
-      'a split edit holding its legs before the purge keeps the former-member mark on the legs it adds',
-      async () => {
-        const f = await splitByLeaver();
-        const before = await deadlocks();
-        await holder.unsafe('begin');
-        await holder.unsafe('select id from expenses where group_id = $1 for update', [f.group]);
-        await holder.unsafe('delete from expenses where id = $1', [`${f.group}-leg-0`]);
-        await holder.unsafe(
-          "insert into expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount, group_id, group_total, split_method) values ($1, $2, $3, $4, 'maintenance', $5, 4200, $6, 8400, 'even')",
-          [`${f.group}-leg-new`, f.cars[2], f.owner, f.leaving, nowSecond(), f.group]
-        );
-        const purge = purgeAccount(f.leaving);
-        expect(await waitingOnLocks(1)).toBe(true);
-        await holder.unsafe('commit');
-        expect(await purge).toBe('purged');
-        expect(await legsOf(f.group)).toEqual([
-          { vehicle_id: f.cars[1], created_by: null, former: true },
-          { vehicle_id: f.cars[2], created_by: null, former: true },
-        ]);
-        expect(await deadlocks()).toBe(before);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    test(
-      'a split edit behind a purge that holds the legs copies the former-member mark onto the legs it adds',
-      async () => {
-        const f = await splitByLeaver();
-        const before = await deadlocks();
-        await blocker.unsafe('begin');
-        await blocker.unsafe('select 1 from users where id = $1 for key share', [f.leaving]);
-        const purge = purgeAccount(f.leaving);
-        expect(await waitingOnLocks(1)).toBe(true);
-        const edit = repos().expenses.updateSplitExpense(
-          f.group,
-          {
-            splitConfig: { method: 'even', vehicleIds: [f.cars[2] ?? '', f.cars[3] ?? ''] },
-            totalAmount: 8400,
-          },
-          f.owner
-        );
-        expect(await waitingOnLocks(2)).toBe(true);
-        await blocker.unsafe('commit');
-        expect(await purge).toBe('purged');
-        await edit;
-        expect(await legsOf(f.group)).toEqual([
-          { vehicle_id: f.cars[2], created_by: null, former: true },
-          { vehicle_id: f.cars[3], created_by: null, former: true },
-        ]);
+          await rowsOf('select id from photo_refs where provider_id = $1', [provider])
+        ).toEqual([]);
+        expect((await deletedAudits(leaving)).length).toBe(1);
         expect(await deadlocks()).toBe(before);
       },
       TEST_TIMEOUT_MS

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c70cb2fe-3b98-4134-91aa-0ea598c281d5",
+  "id": "a0702fd6-c6a1-4fd1-b329-9bca1c9a4c32",
   "prevId": "67f7b604-a511-4ec5-85ca-d9f51923165d",
   "tables": {
     "account_events": {
@@ -2817,7 +2817,7 @@
           "name": "reminder_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "autoincrement": false
         },
         "user_id": {
@@ -3971,7 +3971,7 @@
           "name": "vehicle_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "autoincrement": false
         },
         "kind": {

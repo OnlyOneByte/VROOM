@@ -1,5 +1,5 @@
 {
-  "id": "46298d8c-7f90-4697-a3dd-e66cd4684dd9",
+  "id": "3b4de034-cf8d-4fb8-af10-a8f4a9195d36",
   "prevId": "e243de20-094f-4dfb-a6d0-66674ac623c8",
   "version": "7",
   "dialect": "postgresql",
@@ -3215,7 +3215,7 @@
           "name": "reminder_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "user_id": {
           "name": "user_id",
@@ -4490,7 +4490,7 @@
           "name": "vehicle_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "kind": {
           "name": "kind",

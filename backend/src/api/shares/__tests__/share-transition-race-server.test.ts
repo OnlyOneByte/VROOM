@@ -105,5 +105,30 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      'an accept while the car is deleted: both finish',
+      async () => {
+        const { id, vehicleId } = await pendingShare();
+        const before = await server.deadlocks();
+        const [deleted, accepted] = await server.whileHolding(
+          'select 1 from vehicles where id = ? for update',
+          [vehicleId],
+          [
+            () => owner('DELETE', `/api/v1/vehicles/${vehicleId}`).then((r) => r.status),
+            async () => {
+              await server.untilBlocked(1);
+              return sharee('POST', `/api/v1/shares/${id}/accept`).then((r) => r.status);
+            },
+          ],
+          0,
+          2
+        );
+        expect(deleted).toBe(200);
+        expect([404, 409]).toContain(accepted ?? 0);
+        expect(await server.deadlocks()).toBe(before);
+      },
+      TIMEOUT_MS
+    );
   }
 );

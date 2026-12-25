@@ -152,5 +152,45 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       },
       TIMEOUT_MS
     );
+
+    test(
+      "two deletes of a photo's only two copies: one is refused and the photo keeps a copy",
+      async () => {
+        const id = `provider-owner-${++round}`;
+        const user = await server.signIn(id);
+        await repos().preferences.getOrCreate(id);
+        const providers = [await drive(id, 'copy@vroom.test')(), await webdav(id)()];
+        const photoId = `photo-${id}`;
+        await server.query(
+          `insert into photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size)
+           values (?, ?, 'vehicle', ?, 'a.jpg', 'image/jpeg', 1)`,
+          [photoId, id, `car-${id}`]
+        );
+        for (const providerId of providers) {
+          await server.query(
+            `insert into photo_refs (id, photo_id, provider_id, storage_ref, status)
+             values (?, ?, ?, 'file', 'active')`,
+            [`ref-${providerId}`, photoId, providerId]
+          );
+        }
+        const statuses = await server.whileHolding(
+          'select 1 from user_preferences where user_id = ? for update',
+          [id],
+          providers.map(
+            (providerId) => () =>
+              user('DELETE', `/api/v1/providers/${providerId}`).then((r) => r.status)
+          ),
+          100,
+          2
+        );
+        expect([...statuses].sort()).toEqual([204, 409]);
+        const left = await server.query(
+          "select 1 from photo_refs where photo_id = ? and status = 'active'",
+          [photoId]
+        );
+        expect(left).toHaveLength(1);
+      },
+      TIMEOUT_MS
+    );
   }
 );

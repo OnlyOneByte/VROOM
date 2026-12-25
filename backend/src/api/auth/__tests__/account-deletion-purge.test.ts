@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
-import { photoHandOvers, users, vehicleShares, vehicles } from '../../../db/schema';
+import { users, vehicleShares, vehicles } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
 import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
 import { failWrites } from '../../../test-helpers/fail-writes';
@@ -14,10 +14,9 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedCar, shareCar } from '../../../test-helpers/members';
 import { jobStatuses, resetJobStatusesForTest } from '../../../utils/job-status';
-import { copyingFromProvider } from '../../photos/hand-over-source';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
-import { MAX_RETRY_COUNT, processBatch } from '../../providers/sync-worker';
+import { processBatch } from '../../providers/sync-worker';
 import { cancelDeletion } from '../deletion';
 import { PURGE_BATCH_SIZE, purgeAccount, purgeDueDeletions } from '../deletion-purge';
 import { DEMO_USER_ID } from '../demo-account';
@@ -326,7 +325,7 @@ describe('the last full admin at the deadline', () => {
   });
 });
 
-describe('photos a hand-over recipient still reads', () => {
+describe('photos a hand-over recipient still reads from the leaving storage', () => {
   const buckets = new Map<string, FakeStorageProvider>();
   let createInstance: { mockRestore: () => void };
   let member: Invitee;
@@ -417,7 +416,7 @@ describe('photos a hand-over recipient still reads', () => {
 
   test('wait until the copy finishes, then the recipient still reads them after the purge', async () => {
     await markDue(ctx.user.id);
-    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('handing_over');
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('photos_elsewhere');
     expect(await stillThere(ctx.user.id)).toBe(true);
     expect(await ctx.sql.all('SELECT id FROM user_providers WHERE id = ?', [mine])).toEqual([
       { id: mine },
@@ -443,7 +442,7 @@ describe('photos a hand-over recipient still reads', () => {
     await ctx.sql.run('DELETE FROM photo_hand_overs');
     await markDue(ctx.user.id);
 
-    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('handing_over');
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('photos_elsewhere');
 
     expect(await stillThere(ctx.user.id)).toBe(true);
     expect(await ctx.sql.all('SELECT id FROM user_providers WHERE id = ?', [mine])).toEqual([
@@ -454,38 +453,158 @@ describe('photos a hand-over recipient still reads', () => {
     ).toEqual([{ provider_id: mine }]);
     expect(await deletedAudits(ctx.user.id)).toEqual([]);
   });
+});
 
-  const stalls: Record<string, () => Promise<void>> = {
-    'is past the copy patience': async () => {
-      await appContext()
-        .asyncDb.update(photoHandOvers)
-        .set({ createdAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) });
-    },
-    'has spent its copy retries': async () => {
-      await ctx.sql.run(
-        "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status, retry_count) VALUES ('ref-ph-stuck', 'ph-purge', ?, '', 'failed', ?)",
-        [theirs, MAX_RETRY_COUNT]
-      );
-    },
+describe("photo refs at the leaving storage, by the owner of the photo's record", () => {
+  const STORAGE = 'leaving-storage';
+  const OTHERS_CAR = 'purge-others-car';
+  let other: Invitee;
+
+  const othersRecords: Record<string, string> = {
+    vehicle: OTHERS_CAR,
+    expense: 'purge-others-expense',
+    odometer_entry: 'purge-others-reading',
+    insurance_policy: 'purge-others-policy',
+    insurance_claim: 'purge-others-claim',
   };
 
-  for (const [stall, run] of Object.entries(stalls)) {
-    test(`a hand-over that ${stall} still blocks the purge while the recipient reads from it`, async () => {
-      await run();
-      expect(await copyingFromProvider(mine, new Date(), MAX_RETRY_COUNT)).toBe(false);
-      await markDue(ctx.user.id);
+  async function photoAtLeavingStorage(
+    id: string,
+    owner: string,
+    entityType: string,
+    entityId: string
+  ): Promise<void> {
+    await ctx.sql.run(
+      "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES (?, ?, ?, ?, 'a.jpg', 'image/jpeg', 3)",
+      [id, owner, entityType, entityId]
+    );
+    await ctx.sql.run(
+      "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES (?, ?, ?, 'VROOM/a.jpg', 'active')",
+      [`${id}-ref`, id, STORAGE]
+    );
+  }
 
-      expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('handing_over');
+  const rowsAtStorage = () =>
+    ctx.sql.all<{ id: string }>('SELECT id FROM photo_refs WHERE provider_id = ? ORDER BY id', [
+      STORAGE,
+    ]);
 
-      expect(await ctx.sql.all('SELECT id FROM user_providers WHERE id = ?', [mine])).toEqual([
-        { id: mine },
+  beforeEach(async () => {
+    other = await createInvitee(ctx, 'purge-photo-other');
+    await ctx.sql.run(
+      "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status) VALUES (?, ?, 'storage', 's3', 'Bucket', '', 'active')",
+      [STORAGE, ctx.user.id]
+    );
+    await seedCar(ctx, OWN_CAR);
+    await ctx.sql.run(
+      "INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, 'VW', 'Up', 2020)",
+      [OTHERS_CAR, other.id]
+    );
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES ('purge-others-expense', ?, ?, 'fuel', 1767225600, 4200)",
+      [OTHERS_CAR, other.id]
+    );
+    await ctx.sql.run(
+      "INSERT INTO odometer_entries (id, vehicle_id, user_id, odometer, recorded_at) VALUES ('purge-others-reading', ?, ?, 1000, 1767225600)",
+      [OTHERS_CAR, other.id]
+    );
+    await ctx.sql.run(
+      "INSERT INTO insurance_policies (id, user_id, company) VALUES ('purge-others-policy', ?, 'Mutual')",
+      [other.id]
+    );
+    await ctx.sql.run(
+      "INSERT INTO insurance_claims (id, policy_id, claim_date, claim_type) VALUES ('purge-others-claim', 'purge-others-policy', 1767225600, 'collision')"
+    );
+    await markDue(ctx.user.id);
+  });
+
+  for (const [entityType, entityId] of Object.entries(othersRecords)) {
+    test(`a ref from a photo on another account's ${entityType} keeps the request blocked, whoever the photo row names`, async () => {
+      await photoAtLeavingStorage('purge-ph', ctx.user.id, entityType, entityId);
+      const before = await ownedCounts(ctx.user.id);
+
+      expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('photos_elsewhere');
+
+      expect(await stillThere(ctx.user.id)).toBe(true);
+      expect(await ownedCounts(ctx.user.id)).toEqual(before);
+      expect(await ctx.sql.all('SELECT id FROM user_providers WHERE id = ?', [STORAGE])).toEqual([
+        { id: STORAGE },
       ]);
-      const res = await thumbnail();
-      expect(res.status).toBe(200);
-      expect(await res.text()).toBe(BYTES);
+      expect(await rowsAtStorage()).toEqual([{ id: 'purge-ph-ref' }]);
+      expect(await deletedAudits(ctx.user.id)).toEqual([]);
+      expect(
+        await ctx.sql.all('SELECT deletion_due_at AS due FROM users WHERE id = ?', [ctx.user.id])
+      ).toEqual([{ due: dueSecond() }]);
+    });
+  }
+
+  for (const [entityType, entityId] of Object.entries(othersRecords)) {
+    test(`a photo row naming it on another account's ${entityType}, kept at that account's storage, keeps the request blocked`, async () => {
+      await ctx.sql.run(
+        "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status) VALUES ('purge-other-storage', ?, 'storage', 's3', 'Bucket', '', 'active')",
+        [other.id]
+      );
+      await ctx.sql.run(
+        "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES ('purge-ph-named', ?, ?, ?, 'a.jpg', 'image/jpeg', 3)",
+        [ctx.user.id, entityType, entityId]
+      );
+      await ctx.sql.run(
+        "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES ('purge-ph-named-ref', 'purge-ph-named', 'purge-other-storage', 'VROOM/a.jpg', 'active')"
+      );
+
+      expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('photos_elsewhere');
+
+      expect(await stillThere(ctx.user.id)).toBe(true);
+      expect(
+        await ctx.sql.all("SELECT id, user_id FROM photos WHERE id = 'purge-ph-named'")
+      ).toEqual([{ id: 'purge-ph-named', user_id: ctx.user.id }]);
       expect(await deletedAudits(ctx.user.id)).toEqual([]);
     });
   }
+
+  test('a photo row naming it whose record is gone does not block, and goes with the account', async () => {
+    await ctx.sql.run(
+      "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES ('purge-ph-orphan', ?, 'vehicle', 'purge-gone-car', 'a.jpg', 'image/jpeg', 3)",
+      [ctx.user.id]
+    );
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+    expect(await ctx.sql.all("SELECT id FROM photos WHERE id = 'purge-ph-orphan'")).toEqual([]);
+  });
+
+  test('a ref from a photo on its own car goes with the account, even when the photo row names someone else', async () => {
+    await photoAtLeavingStorage('purge-ph-mine', ctx.user.id, 'vehicle', OWN_CAR);
+    await photoAtLeavingStorage('purge-ph-named-other', other.id, 'vehicle', OWN_CAR);
+
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+
+    expect(await ctx.sql.all('SELECT id FROM user_providers WHERE id = ?', [STORAGE])).toEqual([]);
+    expect(await rowsAtStorage()).toEqual([]);
+    expect(
+      await ctx.sql.all(
+        "SELECT id FROM photos WHERE id IN ('purge-ph-mine', 'purge-ph-named-other')"
+      )
+    ).toEqual([]);
+  });
+
+  test("a photo on another account's car kept at that account's own storage does not block", async () => {
+    await ctx.sql.run(
+      "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status) VALUES ('purge-other-storage', ?, 'storage', 's3', 'Bucket', '', 'active')",
+      [other.id]
+    );
+    await ctx.sql.run(
+      "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES ('purge-ph-theirs', ?, 'vehicle', ?, 'a.jpg', 'image/jpeg', 3)",
+      [other.id, OTHERS_CAR]
+    );
+    await ctx.sql.run(
+      "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES ('purge-ph-theirs-ref', 'purge-ph-theirs', 'purge-other-storage', 'VROOM/a.jpg', 'active')"
+    );
+
+    expect(await purgeAccount(ctx.user.id, atSecond(dueSecond()))).toBe('purged');
+
+    expect(
+      await ctx.sql.all("SELECT id, photo_id FROM photo_refs WHERE id = 'purge-ph-theirs-ref'")
+    ).toEqual([{ id: 'purge-ph-theirs-ref', photo_id: 'purge-ph-theirs' }]);
+  });
 });
 
 describe('expenses a former member added on cars that stay', () => {
@@ -552,17 +671,11 @@ describe('expenses a former member added on cars that stay', () => {
     ]);
   });
 
-  test('stay credited to a former member when the owner moves the split to other cars', async () => {
-    const res = await ctx.authed('PUT', '/api/v1/expenses/split/former-split', {
-      splitConfig: { method: 'even', vehicleIds: [CARS[2], CARS[3]] },
-      totalAmount: 84,
-    });
-    expect(res.status, await res.clone().text()).toBe(200);
-
+  test('every leg of a split the former member added is credited to a former member', async () => {
     const legs = await attribution('group_id', 'former-split');
     expect(legs.map(({ vehicle, by, deletedAt }) => ({ vehicle, by, deletedAt }))).toEqual([
-      { vehicle: CARS[2], by: null, deletedAt: dueSecond() },
-      { vehicle: CARS[3], by: null, deletedAt: dueSecond() },
+      { vehicle: CARS[0], by: null, deletedAt: dueSecond() },
+      { vehicle: CARS[1], by: null, deletedAt: dueSecond() },
     ]);
   });
 });
@@ -608,8 +721,8 @@ describe('blocked requests ahead in the queue', () => {
       purged: 1,
       not_due: 0,
       shared: PURGE_BATCH_SIZE,
-      handing_over: 0,
       last_admin: 0,
+      photos_elsewhere: 0,
       failed: 0,
     });
     expect(await stillThere(ELIGIBLE)).toBe(false);

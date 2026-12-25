@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
 import { type ShareNotification, shareNotifications, users, vehicles } from '../../db/schema';
@@ -18,11 +18,7 @@ interface ShareEvent {
   level?: string;
 }
 
-type CarNotification = ShareNotification & { vehicleId: string };
-
-const onACar = (n: ShareNotification): n is CarNotification => n.vehicleId !== null;
-
-export interface ShareNotificationView extends Omit<CarNotification, 'personId'> {
+export interface ShareNotificationView extends Omit<ShareNotification, 'personId'> {
   title: string;
   body: string;
   url: string | null;
@@ -101,7 +97,7 @@ export function sharePush(
 }
 
 function toNotificationView(
-  { personId: _personId, ...n }: CarNotification,
+  { personId: _personId, ...n }: ShareNotification,
   personName: string | null
 ): ShareNotificationView {
   return { ...n, ...describe(n, personName) };
@@ -150,12 +146,10 @@ export async function listShareNotifications(
     .select({ notification: shareNotifications, personName: users.displayName })
     .from(shareNotifications)
     .leftJoin(users, eq(users.id, shareNotifications.personId))
-    .where(and(eq(shareNotifications.userId, userId), isNotNull(shareNotifications.vehicleId)))
+    .where(eq(shareNotifications.userId, userId))
     .orderBy(desc(shareNotifications.createdAt), desc(shareNotifications.id))
     .limit(SHARE_NOTIFICATIONS_LIMIT);
-  return rows.flatMap(({ notification, personName }) =>
-    onACar(notification) ? [toNotificationView(notification, personName)] : []
-  );
+  return rows.map((row) => toNotificationView(row.notification, row.personName));
 }
 
 export async function markShareNotificationsRead(

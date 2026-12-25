@@ -89,11 +89,11 @@ devNotificationRoutes.get('/notifications', authorize(ownAccount), async (c) => 
   const unreadOnly = c.req.query('unreadOnly') === 'true';
   const notifications = await findNotifications(user.id, unreadOnly);
   const names = new Map<string, string | null>();
-  for (const reminderId of new Set(notifications.flatMap((n) => n.reminderId ?? []))) {
+  for (const reminderId of new Set(notifications.map((n) => n.reminderId))) {
     names.set(reminderId, await readableReminderName(c, reminderId));
   }
   return c.json({
     success: true,
-    data: notifications.map((n) => ({ ...n, reminderName: names.get(n.reminderId ?? '') ?? null })),
+    data: notifications.map((n) => ({ ...n, reminderName: names.get(n.reminderId) ?? null })),
   });
 });

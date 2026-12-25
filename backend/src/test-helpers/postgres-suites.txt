@@ -54,6 +54,7 @@ src/api/assistant/__tests__/assistant-tool-roundtrip.test.ts
 src/api/audit/__tests__/audit-log.test.ts
 src/api/auth/__tests__/account-deletion-every-table.test.ts
 src/api/auth/__tests__/account-deletion-http.test.ts
+src/api/auth/__tests__/account-deletion-lock-order.test.ts
 src/api/auth/__tests__/account-deletion-purge.test.ts
 src/api/auth/__tests__/account-deletion-sign-in.test.ts
 src/api/auth/__tests__/account-events.test.ts

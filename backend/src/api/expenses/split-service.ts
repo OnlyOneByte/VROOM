@@ -22,7 +22,6 @@ interface SiblingParams {
   sourceType?: string;
   sourceId?: string;
   createdBy?: string | null;
-  createdByDeletedAt?: Date | null;
   payerFor?: (vehicleId: string) => string | null;
   updatedAt?: Date;
 }
@@ -103,7 +102,6 @@ export class ExpenseSplitService {
       expenseAmount: allocation.amount,
       userId: params.userId,
       createdBy: params.createdBy ?? null,
-      createdByDeletedAt: params.createdByDeletedAt ?? null,
       groupId: params.groupId,
       groupTotal: params.groupTotal,
       splitMethod: params.splitMethod,
@@ -169,7 +167,6 @@ export class ExpenseSplitService {
           groupId: params.groupId,
           userId: template.userId,
           createdBy: params.createdBy,
-          createdByDeletedAt: template.createdByDeletedAt,
           splitMethod: params.splitMethod,
           groupTotal: params.groupTotal,
           allocations: [allocation],
