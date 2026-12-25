@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
-import { clientsClaim } from 'workbox-core';
-import { precacheAndRoute } from 'workbox-precaching';
+import { clientsClaim } from '@vite-pwa/workbox-swkit/core';
+import { precacheAndRoute } from '@vite-pwa/workbox-swkit/precaching';
 
 interface PushServiceWorker extends ServiceWorkerGlobalScope {
 	__WB_MANIFEST: Array<string | { url: string; revision: string | null }>;
