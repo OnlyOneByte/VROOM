@@ -3,9 +3,18 @@ import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 
 const VEHICLE = '/vehicles/vehicle-camry';
 
+function gate() {
+	let open: () => void = () => {};
+	const opened = new Promise<void>(resolve => (open = resolve));
+	return { opened, open: () => open() };
+}
+
 async function holdVehicleLists(page: Page, post: 'slow' | 'quick') {
-	let release: () => void = () => {};
-	const held = new Promise<void>(resolve => (release = resolve));
+	const lists = gate();
+	const saving = gate();
+	const posted = gate();
+	const recentHeld = gate();
+	const tabHeld = gate();
 	let saved = false;
 	let markAnswered: () => void = () => {};
 	const answered = new Promise<void>(resolve => (markAnswered = resolve));
@@ -18,15 +27,32 @@ async function holdVehicleLists(page: Page, post: 'slow' | 'quick') {
 		async route => {
 			if (route.request().method() === 'POST') {
 				saved = true;
-				if (post === 'slow') await new Promise(resolve => setTimeout(resolve, 3000));
+				posted.open();
+				if (post === 'slow') await saving.opened;
 				return route.fallback();
 			}
-			const forVehicle = new URL(route.request().url()).searchParams.get('vehicleId');
-			if (saved && forVehicle === 'vehicle-camry') await held;
+			const query = new URL(route.request().url()).searchParams;
+			if (post === 'quick') {
+				if (saved && query.get('vehicleId') === 'vehicle-camry') await lists.opened;
+			} else if (query.get('vehicleId') === 'vehicle-camry' && query.has('sortBy')) {
+				(query.get('limit') === '3' ? recentHeld : tabHeld).open();
+				await lists.opened;
+			}
 			return route.fallback();
 		}
 	);
-	return { release: () => release(), saved: () => saved, answered };
+	const release = () => {
+		lists.open();
+		saving.open();
+	};
+	return {
+		release,
+		saved: () => saved,
+		answered,
+		posted: posted.opened,
+		recentHeld: recentHeld.opened,
+		tabHeld: tabHeld.opened
+	};
 }
 
 async function saveFromVehicle(page: Page) {
@@ -67,8 +93,13 @@ test.describe("A new expense shows on its vehicle's page before the page's lists
 		}) => {
 			const lists = await holdVehicleLists(page, post);
 			await saveFromVehicle(page);
-			if (post === 'quick') await reopenOnceSynced(page, lists.answered);
-			expect(lists.saved()).toBe(true);
+			if (post === 'slow') {
+				await lists.posted;
+				await lists.recentHeld;
+			} else {
+				await reopenOnceSynced(page, lists.answered);
+				expect(lists.saved()).toBe(true);
+			}
 
 			const recent = page.locator('section, div').filter({
 				has: page.getByRole('heading', { name: 'Recent expenses' })
@@ -77,6 +108,7 @@ test.describe("A new expense shows on its vehicle's page before the page's lists
 			await expect(recent.getByText('Unsynced')).toHaveCount(post === 'slow' ? 1 : 0);
 
 			await page.getByRole('tab', { name: 'Expenses' }).click();
+			if (post === 'slow') await lists.tabHeld;
 			const tab = page.getByRole('tabpanel', { name: 'Expenses' });
 			await expect(tab.getByTestId('expense-ledger').getByText('Car wash on Elm')).toBeVisible();
 			await expect(tab.getByRole('heading', { name: '1 expense', exact: true })).toBeVisible();
