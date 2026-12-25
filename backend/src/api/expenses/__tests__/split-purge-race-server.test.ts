@@ -9,6 +9,8 @@ import {
   test,
 } from 'bun:test';
 import type { ReservedSQL } from 'bun';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import {
   type AppContext,
   appContext,
@@ -18,7 +20,9 @@ import {
 } from '../../../app-context';
 import { openAsyncPostgres } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
+import * as dialect from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
+import type { AppHandle } from '../../../db/handle';
 import * as rowLocks from '../../../db/row-locks';
 import { serverSettings, userPreferences, userProviders, users } from '../../../db/schema';
 import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
@@ -27,11 +31,13 @@ import { expenseSplitService } from '../split-service';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const TEST_TIMEOUT_MS = 30_000;
-const WAIT_LIMIT_MS = 10_000;
-const STILL_RUNNING = 'still running' as const;
+const ITS_CAR_LOCKS = /^select 1 from "vehicles" where "vehicles"."id" in \(/;
+const ITS_PROVIDER_ROWS = /^select 1 from "user_providers"/;
+const LEG_INSERT = /^insert into "expenses"/;
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const nowSecond = () => Math.floor(Date.now() / 1000);
+const pg = new PgDialect();
+const textOf = (query: SQL) => pg.sqlToQuery(query).sql;
 
 function databaseUrl(base: string, name: string): string {
   const url = new URL(base);
@@ -45,7 +51,7 @@ interface Gate {
 }
 
 describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
-  'a purge overlapping split edits and reminder bookings on a real Postgres server',
+  'a purge overlapping split edits, split creates and reminder bookings on a real Postgres server',
   () => {
     const name = `vroom_split_purge_${crypto.randomUUID().replaceAll('-', '')}`;
     const admin = new Bun.SQL(SERVER_URL ?? '', { max: 1 });
@@ -54,8 +60,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const spies: { mockRestore: () => void }[] = [];
     let previous: AppContext | undefined;
     let watcher: ReservedSQL;
-    let holder: ReservedSQL;
-    let blocker: ReservedSQL;
     let serial = 0;
 
     async function reserve(): Promise<ReservedSQL> {
@@ -84,8 +88,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         .values({ id: 1, signupMode: 'open', setupCompletedAt: new Date() })
         .onConflictDoNothing();
       watcher = await reserve();
-      holder = await reserve();
-      blocker = await reserve();
     }, TEST_TIMEOUT_MS);
 
     afterAll(async () => {
@@ -97,8 +99,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     });
 
     beforeEach(async () => {
-      await holder.unsafe('rollback').catch(() => undefined);
-      await blocker.unsafe('rollback').catch(() => undefined);
+      await watcher.unsafe('rollback').catch(() => undefined);
     });
 
     afterEach(() => {
@@ -144,19 +145,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return row?.n ?? -1;
     }
 
-    async function waitsOn(table: string): Promise<boolean> {
-      const deadline = performance.now() + WAIT_LIMIT_MS;
-      while (performance.now() < deadline) {
-        const [row] = await rowsOf<{ n: number }>(
-          "select count(distinct a.pid)::int as n from pg_stat_activity a join pg_locks l on l.pid = a.pid join pg_class c on c.oid = l.relation where a.datname = current_database() and a.wait_event_type = 'Lock' and l.locktype = 'tuple' and c.relname = $1",
-          [table]
-        );
-        if ((row?.n ?? 0) >= 1) return true;
-        await sleep(20);
-      }
-      return false;
-    }
-
     async function rowLockFree(table: string, id: string, strength: string): Promise<boolean> {
       try {
         await watcher.unsafe(`select 1 from ${table} where id = $1 for ${strength} nowait`, [id]);
@@ -166,9 +154,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       }
     }
 
-    function settledSoon<T>(work: Promise<T>): Promise<T | typeof STILL_RUNNING> {
-      const timedOut = sleep(WAIT_LIMIT_MS).then((): typeof STILL_RUNNING => STILL_RUNNING);
-      return Promise.race<T | typeof STILL_RUNNING>([work, timedOut]);
+    async function stillThere(userId: string): Promise<boolean> {
+      return (await rowsOf('select 1 from users where id = $1', [userId])).length === 1;
     }
 
     function gateOn(arm: (pause: () => Promise<void>) => { mockRestore: () => void }): Gate {
@@ -185,6 +172,16 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return { reached: reached.promise, release: () => gate.resolve() };
     }
 
+    function purgeGatedBefore(lockOn: RegExp): Gate {
+      const unspied = rowLocks.lockAll;
+      return gateOn((pause) =>
+        spyOn(rowLocks, 'lockAll').mockImplementation(async (db, targets) => {
+          if (targets.some((target) => lockOn.test(textOf(target.rows)))) await pause();
+          return unspied(db, targets);
+        })
+      );
+    }
+
     function purgeGatedHoldingTheAccount(): Gate {
       const unspied = rowLocks.lockRows;
       return gateOn((pause) =>
@@ -192,6 +189,17 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           if (strength === 'update') await pause();
           return unspied(db, strength, queries);
         })
+      );
+    }
+
+    function gatedAfterItsFirstLegInsert(armedWhen: () => boolean): Gate {
+      const unspied = dialect.rawAll;
+      return gateOn((pause) =>
+        spyOn(dialect, 'rawAll').mockImplementation((async (db: AppHandle, query: SQL) => {
+          const rows = await unspied(db, query);
+          if (armedWhen() && LEG_INSERT.test(textOf(query))) await pause();
+          return rows;
+        }) as typeof dialect.rawAll)
       );
     }
 
@@ -231,14 +239,14 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     interface LeaversSplit {
       leaver: string;
       owner: string;
-      cars: string[];
+      cars: [string, string, string, string];
       group: string;
     }
 
     async function splitByLeaver(): Promise<LeaversSplit> {
       const leaver = await account('split-leaver');
       const owner = await account('split-owner');
-      const cars = await carsOf(owner, 3);
+      const cars = (await carsOf(owner, 4)) as LeaversSplit['cars'];
       const group = `${owner}-split`;
       for (const car of cars.slice(0, 2)) {
         await watcher.unsafe(
@@ -250,12 +258,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return { leaver, owner, cars, group };
     }
 
-    async function splitEditOntoEveryCar({ owner, cars, group }: LeaversSplit) {
+    async function splitEditOnto({ owner, group }: LeaversSplit, vehicleIds: string[]) {
       const request = await requestAs(owner);
       return () =>
         request('PUT', `/api/v1/expenses/split/${group}`, {
-          splitConfig: { method: 'even', vehicleIds: cars },
-          totalAmount: 84,
+          splitConfig: { method: 'even', vehicleIds },
+          totalAmount: 90,
         }).then((res) => res.status);
     }
 
@@ -266,7 +274,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       );
     }
 
-    async function expectEveryLegCreditedToAFormerMember({ cars, group }: LeaversSplit) {
+    async function expectEveryLegCreditedToAFormerMember(group: string, cars: string[]) {
       const credits = await creditsOf(group);
       expect(credits.map((leg) => [leg.vehicle_id, leg.created_by])).toEqual(
         cars.map((car) => [car, null])
@@ -277,94 +285,253 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     }
 
     test(
-      'the purge holds the cars the leaver added expenses on for share after the preferences and before the provider rows, and holds no expense row',
+      'the purge holds the cars the leaver added expenses on for no key update before the provider rows, and holds no expense row',
       async () => {
         const split = await splitByLeaver();
-        const [authoredA, authoredB, untouched] = split.cars as [string, string, string];
-        const provider = `${split.leaver}-storage`;
-        await appContext().asyncDb.insert(userProviders).values({
-          id: provider,
-          userId: split.leaver,
-          domain: 'storage',
-          providerType: 's3',
-          displayName: 'Bucket',
-          credentials: '',
-          status: 'active',
-        });
+        const [authoredA, authoredB, untouched] = split.cars;
+        await appContext()
+          .asyncDb.insert(userProviders)
+          .values({
+            id: `${split.leaver}-storage`,
+            userId: split.leaver,
+            domain: 'storage',
+            providerType: 's3',
+            displayName: 'Bucket',
+            credentials: '',
+            status: 'active',
+          });
+        const purgeGate = purgeGatedBefore(ITS_PROVIDER_ROWS);
 
-        await blocker.unsafe('begin');
-        await blocker.unsafe('select 1 from user_providers where id = $1 for update', [provider]);
-        await holder.unsafe('begin');
-        await holder.unsafe('select 1 from user_preferences where user_id = $1 for update', [
-          split.leaver,
-        ]);
         const purge = purgeAccount(split.leaver);
-        expect(await waitsOn('user_preferences')).toBe(true);
-        expect(await rowLockFree('vehicles', authoredA, 'no key update')).toBe(true);
-        await holder.unsafe('commit');
-        expect(await waitsOn('user_providers')).toBe(true);
+        await purgeGate.reached;
+
         for (const car of [authoredA, authoredB]) {
-          expect(await rowLockFree('vehicles', car, 'no key update')).toBe(false);
-          expect(await rowLockFree('vehicles', car, 'share')).toBe(true);
-        }
-        expect(await rowLockFree('vehicles', untouched, 'update')).toBe(true);
-        for (const car of [authoredA, authoredB]) {
+          expect(await rowLockFree('vehicles', car, 'share')).toBe(false);
+          expect(await rowLockFree('vehicles', car, 'key share')).toBe(true);
           expect(await rowLockFree('expenses', `${car}-leg`, 'update')).toBe(true);
         }
-        await blocker.unsafe('commit');
+        expect(await rowLockFree('vehicles', untouched, 'update')).toBe(true);
+        purgeGate.release();
         expect(await purge).toBe('purged');
       },
       TEST_TIMEOUT_MS
     );
 
     test(
-      'a split edit through the route that holds its cars and legs while the purge waits behind a held transaction keeps the purge at the cars, and its added leg is credited to a former member, without a deadlock',
+      'a split edit through the route that holds its cars and legs first: the purge, which read its cars while the edit was open, takes them after it and marks every leg, without a deadlock',
       async () => {
         const split = await splitByLeaver();
-        const edit = await splitEditOntoEveryCar(split);
+        const [carA, carB] = split.cars;
+        const edit = await splitEditOnto(split, [carA, carB]);
         const before = await deadlocks();
         const editGate = splitEditGatedHoldingItsLegs();
-        await holder.unsafe('begin');
-        await holder.unsafe('select 1 from user_preferences where user_id = $1 for update', [
-          split.leaver,
-        ]);
-        const purge = purgeAccount(split.leaver);
-        expect(await waitsOn('user_preferences')).toBe(true);
+        const purgeGate = purgeGatedBefore(ITS_CAR_LOCKS);
+
         const edited = edit();
         await editGate.reached;
-        expect(await rowLockFree('vehicles', split.cars[0] ?? '', 'share')).toBe(false);
-        await holder.unsafe('commit');
-        expect(await waitsOn('vehicles')).toBe(true);
+        expect(await rowLockFree('vehicles', carA, 'no key update')).toBe(false);
+        const purge = purgeAccount(split.leaver);
+        await purgeGate.reached;
+        purgeGate.release();
         editGate.release();
+
         expect(await edited).toBe(200);
         expect(await purge).toBe('purged');
-        await expectEveryLegCreditedToAFormerMember(split);
+        await expectEveryLegCreditedToAFormerMember(split.group, [carA, carB]);
         expect(await deadlocks()).toBe(before);
       },
       TEST_TIMEOUT_MS
     );
 
     test(
-      'a split edit through the route that starts while the purge holds the account waits at the cars, then adds a leg credited to a former member, without a deadlock',
+      'a split edit through the route that adds a car while the purge holds the account waits at the cars, then adds a leg with the former-member marker, without a deadlock',
       async () => {
         const split = await splitByLeaver();
-        const edit = await splitEditOntoEveryCar(split);
+        const [carA, carB, carC] = split.cars;
+        const edit = await splitEditOnto(split, [carA, carB, carC]);
         const before = await deadlocks();
         const purgeGate = purgeGatedHoldingTheAccount();
-        await holder.unsafe('begin');
-        await holder.unsafe('select 1 from user_preferences where user_id = $1 for update', [
-          split.owner,
-        ]);
-        const edited = edit();
-        expect(await waitsOn('user_preferences')).toBe(true);
+
         const purge = purgeAccount(split.leaver);
         await purgeGate.reached;
-        await holder.unsafe('commit');
-        expect(await waitsOn('vehicles')).toBe(true);
+        expect(await rowLockFree('vehicles', carA, 'share')).toBe(false);
+        const edited = edit();
         purgeGate.release();
+
         expect(await purge).toBe('purged');
         expect(await edited).toBe(200);
-        await expectEveryLegCreditedToAFormerMember(split);
+        await expectEveryLegCreditedToAFormerMember(split.group, [carA, carB, carC]);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a split edit through the route that moves every leg onto other cars after the purge read its cars rolls the purge back, and the next run marks the moved legs, without a deadlock',
+      async () => {
+        const split = await splitByLeaver();
+        const [, , carC, carD] = split.cars;
+        const edit = await splitEditOnto(split, [carC, carD]);
+        const before = await deadlocks();
+        const purgeGate = purgeGatedBefore(ITS_CAR_LOCKS);
+
+        const purge = purgeAccount(split.leaver);
+        await purgeGate.reached;
+        expect(await edit()).toBe(200);
+        purgeGate.release();
+
+        expect(await purge).toBe('expenses_moved');
+        expect(await stillThere(split.leaver)).toBe(true);
+        const kept = await creditsOf(split.group);
+        expect(kept.map((leg) => [leg.vehicle_id, leg.created_by, leg.deleted_at])).toEqual([
+          [carC, split.leaver, null],
+          [carD, split.leaver, null],
+        ]);
+        expect(await purgeAccount(split.leaver)).toBe('purged');
+        await expectEveryLegCreditedToAFormerMember(split.group, [carC, carD]);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a split edit through the route that moves every leg onto other cars while the purge holds the account waits at the cars, then puts the marker on every new leg, without a deadlock',
+      async () => {
+        const split = await splitByLeaver();
+        const [carA, , carC, carD] = split.cars;
+        const edit = await splitEditOnto(split, [carC, carD]);
+        const before = await deadlocks();
+        const purgeGate = purgeGatedHoldingTheAccount();
+
+        const purge = purgeAccount(split.leaver);
+        await purgeGate.reached;
+        expect(await rowLockFree('vehicles', carA, 'share')).toBe(false);
+        const edited = edit();
+        purgeGate.release();
+
+        expect(await purge).toBe('purged');
+        expect(await edited).toBe(200);
+        await expectEveryLegCreditedToAFormerMember(split.group, [carC, carD]);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    interface LeaversCars {
+      leaver: string;
+      owner: string;
+      cars: [string, string];
+    }
+
+    async function expensesByLeaver(): Promise<LeaversCars> {
+      const leaver = await account('create-leaver');
+      const owner = await account('create-owner');
+      const cars = (await carsOf(owner, 2)) as [string, string];
+      for (const car of cars) {
+        await watcher.unsafe(
+          "insert into expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount) values ($1, $2, $3, $4, 'misc', $5, 4200)",
+          [`${car}-by-leaver`, car, owner, leaver, nowSecond() - 3600]
+        );
+      }
+      await dueNow(leaver);
+      return { leaver, owner, cars };
+    }
+
+    function fallsBackAfterACurrencyChange(owner: string): () => boolean {
+      const repo = repos().expenses;
+      const direct = repo.createSplitExpenseIfCurrency.bind(repo);
+      let fellBack = false;
+      spies.push(
+        spyOn(repo, 'createSplitExpenseIfCurrency').mockImplementation(async (...args) => {
+          await watcher.unsafe(
+            "update user_preferences set currency_unit = 'EUR' where user_id = $1",
+            [owner]
+          );
+          const guarded = await direct(...args);
+          fellBack = guarded === null;
+          return guarded;
+        })
+      );
+      return () => fellBack;
+    }
+
+    async function splitCreateOnto({ owner, cars: [carA, carB] }: LeaversCars) {
+      const request = await requestAs(owner);
+      return () =>
+        request('POST', '/api/v1/expenses/split', {
+          splitConfig: { method: 'even', vehicleIds: [carB, carA] },
+          category: 'maintenance',
+          date: new Date((nowSecond() - 600) * 1000).toISOString(),
+          totalAmount: 42,
+        }).then((res) => res.status);
+    }
+
+    async function expectCreatedAndCredited({ owner, cars }: LeaversCars) {
+      const created = await rowsOf<{
+        vehicle_id: string;
+        created_by: string | null;
+        deleted_at: unknown;
+      }>(
+        'select vehicle_id, created_by, created_by_deleted_at as deleted_at from expenses where user_id = $1 and group_id is not null order by vehicle_id',
+        [owner]
+      );
+      expect(created.map((leg) => [leg.vehicle_id, leg.created_by, leg.deleted_at])).toEqual(
+        cars.map((car) => [car, null, null])
+      );
+      const credits = await rowsOf<{ created_by: string | null; deleted_at: unknown }>(
+        'select created_by, created_by_deleted_at as deleted_at from expenses where id in ($1, $2) order by id',
+        cars.map((car) => `${car}-by-leaver`)
+      );
+      expect(credits.map((row) => [row.created_by, row.deleted_at === null])).toEqual(
+        cars.map(() => [null, false])
+      );
+    }
+
+    test(
+      'a split create through the route that falls back and holds its first car takes the cars in id order, so the purge waits behind it and both finish, without a deadlock',
+      async () => {
+        const leavers = await expensesByLeaver();
+        const [carA, carB] = leavers.cars;
+        const create = await splitCreateOnto(leavers);
+        const fellBack = fallsBackAfterACurrencyChange(leavers.owner);
+        const before = await deadlocks();
+        const createGate = gatedAfterItsFirstLegInsert(fellBack);
+
+        const created = create();
+        await createGate.reached;
+        expect(await rowLockFree('vehicles', carA, 'no key update')).toBe(false);
+        expect(await rowLockFree('vehicles', carB, 'no key update')).toBe(true);
+        const purge = purgeAccount(leavers.leaver);
+        createGate.release();
+
+        expect(await created).toBe(201);
+        expect(await purge).toBe('purged');
+        expect(fellBack()).toBe(true);
+        await expectCreatedAndCredited(leavers);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a split create through the route that falls back while the purge holds the account waits at the cars and finishes after it, without a deadlock',
+      async () => {
+        const leavers = await expensesByLeaver();
+        const create = await splitCreateOnto(leavers);
+        const fellBack = fallsBackAfterACurrencyChange(leavers.owner);
+        const before = await deadlocks();
+        const purgeGate = purgeGatedHoldingTheAccount();
+
+        const purge = purgeAccount(leavers.leaver);
+        await purgeGate.reached;
+        expect(await rowLockFree('vehicles', leavers.cars[0], 'share')).toBe(false);
+        const created = create();
+        purgeGate.release();
+
+        expect(await purge).toBe('purged');
+        expect(await created).toBe(201);
+        expect(fellBack()).toBe(true);
+        await expectCreatedAndCredited(leavers);
         expect(await deadlocks()).toBe(before);
       },
       TEST_TIMEOUT_MS
@@ -394,7 +561,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           reminder,
           owner,
           nowSecond() - 86_400,
-          split ? JSON.stringify({ method: 'even', vehicleIds: cars }) : null,
+          split ? JSON.stringify({ method: 'even', vehicleIds: [...cars].reverse() }) : null,
         ]
       );
       for (const car of cars) {
@@ -417,17 +584,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       };
     }
 
-    function bookingGatedHoldingItsCars(split: boolean): Gate {
-      if (split) {
-        const unspied = expenseSplitService.createSiblings.bind(expenseSplitService);
-        return gateOn((pause) =>
-          spyOn(expenseSplitService, 'createSiblings').mockImplementation(async (tx, params) => {
-            const created = await unspied(tx, params);
-            await pause();
-            return created;
-          })
-        );
-      }
+    function singleBookingGatedHoldingItsClaim(): Gate {
       const repo = repos().reminders;
       const unspied = repo.claimPeriod.bind(repo);
       return gateOn((pause) =>
@@ -454,47 +611,91 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       );
     }
 
-    for (const [kind, split, booked] of [
-      ['a split booking', true, 2],
-      ['a single-car booking', false, 1],
-    ] as const) {
-      test(
-        `${kind} through the trigger route that holds its cars lets the purge take its car locks and finish, without a deadlock`,
-        async () => {
-          const booking = await bookingOnTheLeaversCars(split);
-          const trigger = await bookingRoute(booking.owner);
-          const before = await deadlocks();
-          const bookingGate = bookingGatedHoldingItsCars(split);
-          const triggered = trigger();
-          await bookingGate.reached;
-          const purge = purgeAccount(booking.leaver);
-          expect(await settledSoon(purge)).toBe('purged');
-          bookingGate.release();
-          expect(await triggered).toBe(booked);
-          await expectBookedAndCredited(booking, booked);
-          expect(await deadlocks()).toBe(before);
-        },
-        TEST_TIMEOUT_MS
-      );
+    test(
+      'a single-car booking through the trigger route that holds its claim lets the purge take its car locks and finish first, without a deadlock',
+      async () => {
+        const booking = await bookingOnTheLeaversCars(false);
+        const trigger = await bookingRoute(booking.owner);
+        const before = await deadlocks();
+        const bookingGate = singleBookingGatedHoldingItsClaim();
 
-      test(
-        `${kind} through the trigger route that starts while the purge holds the account and its car locks books and finishes, without a deadlock`,
-        async () => {
-          const booking = await bookingOnTheLeaversCars(split);
-          const trigger = await bookingRoute(booking.owner);
-          const before = await deadlocks();
-          const purgeGate = purgeGatedHoldingTheAccount();
-          const purge = purgeAccount(booking.leaver);
-          await purgeGate.reached;
-          expect(await rowLockFree('vehicles', booking.cars[0] ?? '', 'no key update')).toBe(false);
-          expect(await settledSoon(trigger())).toBe(booked);
-          purgeGate.release();
-          expect(await purge).toBe('purged');
-          await expectBookedAndCredited(booking, booked);
-          expect(await deadlocks()).toBe(before);
-        },
-        TEST_TIMEOUT_MS
-      );
-    }
+        const triggered = trigger();
+        await bookingGate.reached;
+        expect(await purgeAccount(booking.leaver)).toBe('purged');
+        bookingGate.release();
+
+        expect(await triggered).toBe(1);
+        await expectBookedAndCredited(booking, 1);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a single-car booking through the trigger route that starts while the purge holds the account and its car locks books and finishes first, without a deadlock',
+      async () => {
+        const booking = await bookingOnTheLeaversCars(false);
+        const trigger = await bookingRoute(booking.owner);
+        const before = await deadlocks();
+        const purgeGate = purgeGatedHoldingTheAccount();
+
+        const purge = purgeAccount(booking.leaver);
+        await purgeGate.reached;
+        expect(await rowLockFree('vehicles', booking.cars[0] ?? '', 'share')).toBe(false);
+        expect(await trigger()).toBe(1);
+        purgeGate.release();
+
+        expect(await purge).toBe('purged');
+        await expectBookedAndCredited(booking, 1);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a split booking through the trigger route that holds its first leg takes the cars in id order, so the purge waits behind it and both finish, without a deadlock',
+      async () => {
+        const booking = await bookingOnTheLeaversCars(true);
+        const [carA, carB] = booking.cars as [string, string];
+        const trigger = await bookingRoute(booking.owner);
+        const before = await deadlocks();
+        const bookingGate = gatedAfterItsFirstLegInsert(() => true);
+
+        const triggered = trigger();
+        await bookingGate.reached;
+        expect(await rowLockFree('vehicles', carA, 'no key update')).toBe(false);
+        expect(await rowLockFree('vehicles', carB, 'no key update')).toBe(true);
+        const purge = purgeAccount(booking.leaver);
+        bookingGate.release();
+
+        expect(await triggered).toBe(2);
+        expect(await purge).toBe('purged');
+        await expectBookedAndCredited(booking, 2);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a split booking through the trigger route that starts while the purge holds the account and its car locks waits at the cars and books after it, without a deadlock',
+      async () => {
+        const booking = await bookingOnTheLeaversCars(true);
+        const trigger = await bookingRoute(booking.owner);
+        const before = await deadlocks();
+        const purgeGate = purgeGatedHoldingTheAccount();
+
+        const purge = purgeAccount(booking.leaver);
+        await purgeGate.reached;
+        expect(await rowLockFree('vehicles', booking.cars[0] ?? '', 'share')).toBe(false);
+        const triggered = trigger();
+        purgeGate.release();
+
+        expect(await purge).toBe('purged');
+        expect(await triggered).toBe(2);
+        await expectBookedAndCredited(booking, 2);
+        expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
   }
 );

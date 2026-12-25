@@ -3,14 +3,7 @@ import { and, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import { type AppHandle, inAsyncTransaction } from '../../db/handle';
-import {
-  carChangedHands,
-  type LockStrength,
-  lockKey,
-  ownsCar,
-  ownsCars,
-  rowLock,
-} from '../../db/row-locks';
+import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
 import { ConflictError, NotFoundError, ValidationError } from '../../errors';
@@ -127,18 +120,19 @@ export class ExpenseSplitService {
   }
 
   async createSiblings(tx: AppHandle, params: SiblingParams): Promise<Expense[]> {
-    const siblings: Expense[] = [];
+    const rows = this.siblingRows(params);
+    const siblings = new Map<NewExpense, Expense>();
 
-    for (const newExpense of this.siblingRows(params)) {
+    for (const newExpense of [...rows].sort(byCarId)) {
       const [inserted] = await rawAll<Record<string, unknown>>(
         tx,
         sql`${insertSelect(expenses, newExpense, sql`where ${ownsCar(newExpense.vehicleId, params.userId)}`)} returning ${aliasedColumns(expenses, 'e')}`
       );
       if (!inserted) throw carChangedHands();
-      siblings.push(decodeAliased<Expense>(expenses, inserted, 'e'));
+      siblings.set(newExpense, decodeAliased<Expense>(expenses, inserted, 'e'));
     }
 
-    return siblings;
+    return rows.flatMap((row) => siblings.get(row) ?? []);
   }
 
   async updateSiblings(
@@ -220,6 +214,11 @@ export class ExpenseSplitService {
 
 export const expenseSplitService = new ExpenseSplitService();
 
+function byCarId(a: NewExpense, b: NewExpense): number {
+  if (a.vehicleId === b.vehicleId) return 0;
+  return a.vehicleId < b.vehicleId ? -1 : 1;
+}
+
 function formerMemberMarker(legs: readonly Expense[], createdBy: string | null): Date | null {
   if (createdBy !== null) return null;
   return legs.find((leg) => leg.createdByDeletedAt)?.createdByDeletedAt ?? null;
@@ -232,14 +231,13 @@ interface SplitGroup {
   groupId: string;
   userId: string;
   addedCars?: readonly string[];
-  carLock?: LockStrength;
 }
 
 type SplitLegsQuery = (afterLocks: SQL | undefined, lock: SQL) => SQL;
 
 async function selectLockedSplitLegs<T>(
   db: AppHandle,
-  { groupId, userId, addedCars = [], carLock = 'share' }: SplitGroup,
+  { groupId, userId, addedCars = [] }: SplitGroup,
   legs: SplitLegsQuery
 ): Promise<T[]> {
   if (!dbCapabilities().rowLocks || !inAsyncTransaction()) {
@@ -254,7 +252,7 @@ async function selectLockedSplitLegs<T>(
     eq(vehicles.userId, userId),
     sql`(select count(*) from locked_prefs) >= 0`
   );
-  const carRows = sql`select 1 from ${vehicles} where ${ownedCars} order by ${vehicles.id}${rowLock(carLock)}`;
+  const carRows = sql`select 1 from ${vehicles} where ${ownedCars} order by ${vehicles.id}${rowLock('share')}`;
   const afterLocks = sql`(select count(*) from locked_cars) >= 0`;
   return rawAll<T>(
     db,
@@ -319,7 +317,7 @@ export async function lockedSplitLegsForEdit(
   const owned = ownsCars(addedCars, userId);
   const rows = await selectLockedSplitLegs<Record<string, unknown>>(
     db,
-    { groupId, userId, addedCars, carLock: 'no key update' },
+    { groupId, userId, addedCars },
     (afterLocks, lock) =>
       sql`select ${aliasedColumns(expenses, 'e')}, case when ${owned} then 1 else 0 end as owned from ${expenses} where ${and(legsOf(groupId, userId), afterLocks)} order by ${expenses.createdAt}, ${expenses.id}${lock}`
   );

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { repos } from '../../../app-context';
+import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import * as rowLocks from '../../../db/row-locks';
 import { traceStatements } from '../../../db/statement-count';
@@ -12,7 +15,8 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
 import { seedCar } from '../../../test-helpers/members';
-import { purgeAccount } from '../../auth/deletion-purge';
+import { logger } from '../../../utils/logger';
+import { purgeAccount, purgeDueDeletions } from '../../auth/deletion-purge';
 
 const CARS = ['marker-car-a', 'marker-car-b', 'marker-car-c'];
 const GROUP = 'marker-split';
@@ -138,7 +142,7 @@ describe('a split edit on a split a former member added', () => {
 });
 
 describe.skipIf(ACTIVE_DIALECT !== 'pg')('the split edit and the purge meet on the cars', () => {
-  test('the edit holds its cars for no key update, which waits on the share the purge takes, before its legs and without the account row', async () => {
+  test('the edit holds its cars for share, by id, before its legs and without the account row', async () => {
     const former = await createInvitee(ctx, 'marker-edit-lock-member');
     await splitOnTwoCars(former.id);
 
@@ -146,15 +150,66 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the split edit and the purge meet on t
 
     const legLock = live.sent.find((statement) => /locked_cars/.test(statement));
     expect(legLock).toMatch(
-      /locked_cars as \(select 1 from "vehicles" where .* order by "vehicles"."id" for no key update\)/i
+      /locked_cars as \(select 1 from "vehicles" where .* order by "vehicles"."id" for share\)/i
     );
     expect(legLock).toMatch(/from "expenses" where .* for update$/i);
     expect(legLock).not.toMatch(/from "users"/i);
   });
 });
 
-describe('the locks the purge takes ahead of the account', () => {
-  test('hold the cars with an expense the leaver added, by id, after the preferences and before the provider rows, and never the expense rows', async () => {
+describe('a split create that falls back after the currency changed', () => {
+  test('inserts its legs car by car in id order and answers in the order the request named them', async () => {
+    const [carA, carB] = CARS as [string, string];
+    const repo = repos().expenses;
+    const direct = repo.createSplitExpenseIfCurrency.bind(repo);
+    const inserted: string[] = [];
+    let fellBack = false;
+    const unspiedOwnsCar = rowLocks.ownsCar;
+    const spies = [
+      spyOn(repo, 'createSplitExpenseIfCurrency').mockImplementation(async (...args) => {
+        const changed = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'EUR' });
+        expect(changed.status).toBe(200);
+        const guarded = await direct(...args);
+        fellBack = guarded === null;
+        return guarded;
+      }),
+      spyOn(rowLocks, 'ownsCar').mockImplementation((vehicleId, ownerId) => {
+        if (fellBack && typeof vehicleId === 'string') inserted.push(vehicleId);
+        return unspiedOwnsCar(vehicleId, ownerId);
+      }),
+    ];
+    let res: Response;
+    try {
+      res = await ctx.authed('POST', '/api/v1/expenses/split', {
+        splitConfig: {
+          method: 'absolute',
+          allocations: [
+            { vehicleId: carB, amount: 30 },
+            { vehicleId: carA, amount: 12 },
+          ],
+        },
+        category: 'maintenance',
+        date: new Date(SPENT_ON * 1000).toISOString(),
+        totalAmount: 42,
+      });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+
+    const body =
+      await json<DataEnvelope<{ siblings: { vehicleId: string; expenseAmount: number }[] }>>(res);
+    expect(res.status, JSON.stringify(body)).toBe(201);
+    expect(fellBack).toBe(true);
+    expect(inserted).toEqual([carA, carB]);
+    expect(body.data.siblings.map((leg) => [leg.vehicleId, leg.expenseAmount])).toEqual([
+      [carB, 30],
+      [carA, 12],
+    ]);
+  });
+});
+
+describe.skipIf(ACTIVE_DIALECT !== 'pg')('the locks the purge takes ahead of the account', () => {
+  test('hold the cars with an expense the leaver added for no key update, by id, after the preferences and before the provider rows, and never the expense rows', async () => {
     const former = await createInvitee(ctx, 'marker-lock-member');
     await splitOnTwoCars(former.id);
     const pg = new PgDialect();
@@ -176,15 +231,79 @@ describe('the locks the purge takes ahead of the account', () => {
     expect(taken.map(({ strength, text }) => [strength, lockedTable(text)])).toEqual([
       ['share', 'user_preferences'],
       ['update', 'vehicles'],
-      ['share', 'vehicles'],
+      ['no key update', 'vehicles'],
       ['share', 'vehicle_shares'],
       ['update', 'user_providers'],
       ['update', 'roles'],
       ['update', 'reminders'],
       ['update', 'sessions'],
     ]);
-    const authoredCars = taken[2]?.text ?? '';
-    expect(authoredCars).toContain('"expenses"."created_by" = $');
-    expect(authoredCars).toEndWith('order by "vehicles"."id"');
+    expect(taken[2]?.text).toBe(
+      'select 1 from "vehicles" where "vehicles"."id" in ($1, $2) order by "vehicles"."id"'
+    );
   });
 });
+
+describe.skipIf(ACTIVE_DIALECT !== 'pg')(
+  'a purge whose leaver has an expense on a car it did not lock',
+  () => {
+    async function dueNow(userId: string): Promise<Date> {
+      const due = Math.floor(Date.now() / 1000);
+      await ctx.sql.run(
+        'UPDATE users SET deletion_requested_at = ?, deletion_due_at = ? WHERE id = ?',
+        [due - WEEK_SECONDS, due, userId]
+      );
+      return new Date(due * 1000);
+    }
+
+    function legsMoveOntoTheThirdCarWhileItLocks(): { mockRestore: () => void } {
+      const unspied = rowLocks.lockAll;
+      let moved = false;
+      return spyOn(rowLocks, 'lockAll').mockImplementation(async (db, targets) => {
+        if (!moved && targets.some((target) => target.strength === 'no key update')) {
+          moved = true;
+          await rawAll(
+            db,
+            sql`update expenses set vehicle_id = ${CARS[2]} where id = ${`${CARS[1]}-leg`}`
+          );
+        }
+        return unspied(db, targets);
+      });
+    }
+
+    test('rolls the whole purge back, logs it as blocked, and the next run marks every leg', async () => {
+      const former = await createInvitee(ctx, 'marker-moved-member');
+      await splitOnTwoCars(former.id);
+      const now = await dueNow(former.id);
+      const info = spyOn(logger, 'info');
+      const moving = legsMoveOntoTheThirdCarWhileItLocks();
+      let first: Awaited<ReturnType<typeof purgeDueDeletions>>;
+      try {
+        first = await purgeDueDeletions(now);
+      } finally {
+        moving.mockRestore();
+      }
+
+      expect(first.expenses_moved).toBe(1);
+      expect(first.purged).toBe(0);
+      expect(info).toHaveBeenCalledWith('Account deletion stays blocked', {
+        userId: former.id,
+        reason: 'expenses_moved',
+      });
+      info.mockRestore();
+      const stillThere = await ctx.sql.all('SELECT id FROM users WHERE id = ?', [former.id]);
+      expect(stillThere).toHaveLength(1);
+      expect(await credits()).toEqual(
+        CARS.slice(0, 2).map((vehicle) => ({ vehicle, by: former.id, deletedAt: null }))
+      );
+
+      const next = await purgeDueDeletions(now);
+
+      expect(next.purged).toBe(1);
+      const deletedAt = Math.floor(now.getTime() / 1000);
+      expect(await credits()).toEqual(
+        CARS.slice(0, 2).map((vehicle) => ({ vehicle, by: null, deletedAt }))
+      );
+    });
+  }
+);
