@@ -6,7 +6,7 @@ import { type AppHandle, inAsyncTransaction } from '../../db/handle';
 import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../errors';
+import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
 
 interface SiblingParams {
@@ -294,34 +294,11 @@ export async function lockedSplitLegsOnCars(
   return settled;
 }
 
-export type LockedLegsCheck = (legs: readonly Expense[], db: AppHandle) => Promise<void>;
-
-async function authorizeLockedLegs(
-  db: AppHandle,
-  legs: readonly Expense[],
-  authorize: LockedLegsCheck
-) {
-  if (legs.length === 0) throw carChangedHands();
-  try {
-    await authorize(legs, db);
-  } catch (error) {
-    if (
-      error instanceof NotFoundError ||
-      error instanceof ForbiddenError ||
-      error instanceof ValidationError
-    ) {
-      throw carChangedHands();
-    }
-    throw error;
-  }
-}
-
 export async function lockedSplitLegsForEdit(
   db: AppHandle,
   groupId: string,
   userId: string,
-  addedCars: readonly string[],
-  authorize?: LockedLegsCheck
+  addedCars: readonly string[]
 ): Promise<{ legs: Expense[]; carsOwned: boolean }> {
   const owned = ownsCars(addedCars, userId);
   const rows = await selectLockedSplitLegs<Record<string, unknown>>(
@@ -330,7 +307,8 @@ export async function lockedSplitLegsForEdit(
     (afterLocks, lock) =>
       sql`select ${aliasedColumns(expenses, 'e')}, case when ${owned} then 1 else 0 end as owned from ${expenses} where ${and(legsOf(groupId, userId), afterLocks)} order by ${expenses.createdAt}, ${expenses.id}${lock}`
   );
-  const legs = rows.map((row) => decodeAliased<Expense>(expenses, row, 'e'));
-  if (authorize) await authorizeLockedLegs(db, legs, authorize);
-  return { legs, carsOwned: Number(rows[0]?.owned) === 1 };
+  return {
+    legs: rows.map((row) => decodeAliased<Expense>(expenses, row, 'e')),
+    carsOwned: Number(rows[0]?.owned) === 1,
+  };
 }

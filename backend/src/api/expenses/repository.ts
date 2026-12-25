@@ -1130,20 +1130,21 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     groupId: string,
     data: { splitConfig: SplitConfig; totalAmount?: number },
     userId: string,
-    expected: { updatedAt?: Date; authorize?: Parameters<typeof lockedSplitLegsForEdit>[4] } = {}
+    expectedUpdatedAt?: Date
   ): Promise<Expense[]> {
     const update = async (tx: AppHandle) => {
       const { legs, carsOwned } = await lockedSplitLegsForEdit(
         tx,
         groupId,
         userId,
-        splitCars(data.splitConfig),
-        expected.authorize
+        splitCars(data.splitConfig)
       );
       const [firstOld, ...restOld] = legs;
-      if (!firstOld) throw new NotFoundError('Split expense');
+      if (!firstOld) {
+        throw new NotFoundError('Split expense');
+      }
       const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
-      assertNotChanged(latestOf(legTimes), expected.updatedAt);
+      assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
       if (!carsOwned) throw carChangedHands();
 
       const totalAmount =

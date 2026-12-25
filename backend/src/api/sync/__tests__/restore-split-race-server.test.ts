@@ -16,7 +16,6 @@ const TIMEOUT_MS = 30_000;
 const USER = 'restore-split-user';
 const SCALE_CHANGED = 'The currency changed while this was being saved. Reload and try again';
 const OFFER_CHANGED = 'This offer changed in the meantime. Reload and try again.';
-const CAR_CHANGED = 'This car changed owners or was removed while saving. Reload and try again.';
 
 type Request = Awaited<ReturnType<ServerApp['signIn']>>;
 
@@ -264,68 +263,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           outcomes: ['restored', `409 ${SCALE_CHANGED}`],
           legs: backupLegs,
           currency: ['JPY'],
-        });
-      },
-      TIMEOUT_MS
-    );
-
-    const legCars = async (groupId: string) =>
-      (
-        await server.query<{ car: string }>(
-          'select vehicle_id as car from expenses where group_id = ? order by vehicle_id',
-          [groupId]
-        )
-      ).map((row) => row.car);
-
-    test(
-      "a split edit that waits on a same-currency replace moving a leg to a car its editor can't write is refused",
-      async () => {
-        const { id, request } = await account();
-        const editor = await account();
-        const split = await splitOf(request);
-        const [kept, moved] = split.cars;
-        const otherCar = await carOf(request);
-        for (const vehicleId of split.cars) {
-          const invite = await request('POST', '/api/v1/shares', {
-            vehicleId,
-            email: `${editor.id}@vroom.test`,
-            level: 'editor',
-          });
-          const shareId = ((await invite.json()) as { data: { id: string } }).data.id;
-          const accepted = await editor.request('POST', `/api/v1/shares/${shareId}/accept`);
-          expect(accepted.status).toBe(200);
-        }
-        expect(await currencies(id), 'the account has a USD settings row').toEqual(['USD']);
-        const moveLeg = (from: string, to: string) =>
-          server.query('update expenses set vehicle_id = ? where group_id = ? and vehicle_id = ?', [
-            to,
-            split.groupId,
-            from,
-          ]);
-        await moveLeg(moved ?? '', otherCar);
-        const zip = await backupService.exportAsZip(id);
-        const backupCars = await legCars(split.groupId);
-        const backupLegs = await legs(split.groupId);
-        await moveLeg(otherCar, moved ?? '');
-        expect(await legCars(split.groupId)).toEqual([kept, moved].sort());
-        expect(backupCars).toEqual([kept, otherCar].sort());
-        const outcomes = await server.whileHolding(
-          'select 1 from user_preferences where user_id = ? for update',
-          [id],
-          [restoring(zip, id), behindWaiters(1, editTo(editor.request, split))],
-          0,
-          2
-        );
-        expect({
-          outcomes,
-          cars: await legCars(split.groupId),
-          legs: await legs(split.groupId),
-          currency: await currencies(id),
-        }).toEqual({
-          outcomes: ['restored', `409 ${CAR_CHANGED}`],
-          cars: backupCars,
-          legs: backupLegs,
-          currency: ['USD'],
         });
       },
       TIMEOUT_MS
