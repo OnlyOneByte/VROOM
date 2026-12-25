@@ -331,6 +331,9 @@ function vehicleResource(vehicleId: string, entryCreatedBy?: string | null): Res
   return { kind: 'vehicle', vehicleId, entryCreatedBy };
 }
 
+const requestedCars = (config: SplitConfig) =>
+  splitConfigVehicleIds(config).map((vehicleId) => vehicleResource(vehicleId));
+
 const fromQueryVehicle = queryVehicleOrOwnAccount();
 
 const fromBodyVehicle: ResourceOf = deferrable(
@@ -358,7 +361,7 @@ const fromExpense: ResourceOf = deferrable(
 const fromSplitBody: ResourceOf = deferrable(
   async (c) => {
     const { splitConfig } = await readJsonBody<{ splitConfig: SplitConfig }>(c);
-    return splitConfigVehicleIds(splitConfig).map((vehicleId) => vehicleResource(vehicleId));
+    return requestedCars(splitConfig);
   },
   async (c) => {
     try {
@@ -538,7 +541,7 @@ async function authorizeSplitEdit(c: Context, legs: readonly Expense[], config: 
     );
   }
   await requireSplitWriteAccess(c, { method: 'even', vehicleIds: group.vehicleIds });
-  for (const resource of splitGroupResources(group))
+  for (const resource of [...splitGroupResources(group), ...requestedCars(config)])
     requireCan(c, 'vehicle.expense.write', resource);
   const { ownerId, writesFinancials: mayTouch } = await requireSplitWriteAccess(c, config);
   if (ownerId !== group.ownerId) {

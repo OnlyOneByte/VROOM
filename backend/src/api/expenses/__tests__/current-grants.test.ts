@@ -62,4 +62,13 @@ describe('withCurrentGrants', () => {
       expect(live.sent).toHaveLength(withActor ? 1 : 2);
     });
   }
+
+  test('keeps the current grants on the request once the check passes, so the response is filtered by them', async () => {
+    const vehicleId = await car();
+    const { c, earlier } = await requestOn(vehicleId, true);
+    await ctx.sql.run('UPDATE vehicles SET archived_at = created_at WHERE id = ?', [vehicleId]);
+    await withCurrentGrants(c, [vehicleId], async () => {})([], appContext().asyncDb);
+    expect(c.get('resolver')).not.toBe(earlier);
+    expect(writes(c.get('resolver'), vehicleId)).toBe(false);
+  });
 });

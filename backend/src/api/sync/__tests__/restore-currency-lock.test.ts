@@ -545,6 +545,72 @@ describe('a split edit authorized before a same-currency replace', () => {
     expect(restored?.archived).not.toBeNull();
   });
 
+  test("is refused when the replace left the legs alone but restored a requested car with no leg archived, and the split's legs stay", async () => {
+    const split = await editorSplit();
+    await shareCar(ctx, split.otherCar, split.editor, 'editor');
+    const { zip, backupLegs } = await backupWhere(
+      split.groupId,
+      'UPDATE vehicles SET archived_at = created_at WHERE id = ?',
+      'UPDATE vehicles SET archived_at = NULL WHERE id = ?',
+      [split.otherCar]
+    );
+    expect(backupLegs).toEqual(await legRows(split.groupId));
+    const outcome = await editRacingReplace(split, zip, {
+      vehicleIds: [...split.cars, split.otherCar],
+    });
+    expect({ status: outcome.status, message: outcome.message }).toEqual({
+      status: 409,
+      message: CAR_CHANGED,
+    });
+    expect(await legRows(split.groupId)).toEqual(backupLegs);
+    const [restored] = await ctx.sql.all<{ archived: unknown }>(
+      'SELECT archived_at AS archived FROM vehicles WHERE id = ?',
+      [split.otherCar]
+    );
+    expect(restored?.archived).not.toBeNull();
+  });
+
+  test('hides the coordinates in its response when the location grant was revoked before the lock, while the edit itself is still allowed', async () => {
+    const split = await editorSplit();
+    await ctx.sql.run(
+      'UPDATE expenses SET lat_e6 = 52520000, lng_e6 = 13405000 WHERE group_id = ?',
+      [split.groupId]
+    );
+    for (const shared of split.cars) {
+      await ctx.sql.run(
+        "INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES (?, ?, 'vehicle', ?, 'vehicle.location.read', 'allow')",
+        [`po-location-${shared}`, split.editor.id, shared]
+      );
+    }
+    type Siblings = { data: { siblings: { latE6: number | null; lngE6: number | null }[] } };
+    const points = (body: Siblings) =>
+      body.data.siblings.map(({ latE6, lngE6 }) => ({ latE6, lngE6 }));
+    const shown = await split.editor.request('GET', `/api/v1/expenses/split/${split.groupId}`);
+    expect(points((await shown.json()) as Siblings)).toEqual(
+      split.cars.map(() => ({ latE6: 52520000, lngE6: 13405000 }))
+    );
+    const paused = pauseFirstCallBefore(appContext().repos.preferences, 'writeAtScale');
+    try {
+      const edit = split.editor.request('PUT', `/api/v1/expenses/split/${split.groupId}`, {
+        splitConfig: { method: 'even', vehicleIds: split.cars },
+        totalAmount: 12,
+      });
+      expect(await reachedWithin(paused.reached), 'the edit paused before its write').toBe(true);
+      await ctx.sql.run(
+        "DELETE FROM permission_overrides WHERE permission = 'vehicle.location.read' AND user_id = ?",
+        [split.editor.id]
+      );
+      paused.resume();
+      const response = await edit;
+      expect(response.status).toBe(200);
+      expect(points((await response.json()) as Siblings)).toEqual(
+        split.cars.map(() => ({ latE6: null, lngE6: null }))
+      );
+    } finally {
+      paused.restore();
+    }
+  });
+
   test('saves the requested allocations when the replace moved a leg to a car the co-owner may edit and delete from', async () => {
     const split = await editorSplit('co_owner');
     await shareCar(ctx, split.otherCar, split.editor, 'co_owner');

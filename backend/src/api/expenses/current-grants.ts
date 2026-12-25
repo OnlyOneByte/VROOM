@@ -38,8 +38,9 @@ export function withCurrentGrants(
     c.set('resolver', current);
     try {
       await check(legs);
-    } finally {
+    } catch (error) {
       c.set('resolver', earlier);
+      throw error;
     }
   };
 }
