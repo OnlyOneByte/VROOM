@@ -100,7 +100,7 @@ describe('signing in while the account is purged', () => {
     );
   });
 
-  test('a purge that commits while the provider answers ends that sign-in, with no session and no new account', async () => {
+  test('a purge that commits while the provider answers leaves no session on the purged id, and the identity signs up again under a new id', async () => {
     const due = await dueNow();
     await ctx.sql.run("UPDATE server_settings SET signup_mode = 'open' WHERE id = 1");
     const outcomes: string[] = [];
@@ -112,15 +112,18 @@ describe('signing in while the account is purged', () => {
     const res = await signIn();
 
     expect(outcomes).toEqual(['purged']);
-    expect(res.headers.get('location')).toContain('auth_error=invalid_state');
-    expect(res.headers.get('set-cookie') ?? '').not.toContain('auth_session=');
-    expect(
-      await ctx.sql.all('SELECT id FROM users WHERE lower(email) = lower(?)', [ctx.user.email])
-    ).toEqual([]);
-    expect(
-      await ctx.sql.all("SELECT id FROM user_providers WHERE provider_account_id = 'gh-leaving'")
-    ).toEqual([]);
-    expect(await ctx.sql.all('SELECT id FROM sessions')).toEqual([]);
+    expect(await ctx.sql.all('SELECT id FROM users WHERE id = ?', [ctx.user.id])).toEqual([]);
+    expect(await ctx.sql.all('SELECT id FROM sessions WHERE user_id = ?', [ctx.user.id])).toEqual(
+      []
+    );
+    const cookie = res.headers.get('set-cookie')?.match(/auth_session=([^;]+)/)?.[1] ?? '';
+    const { user } = await appContext().lucia.validateSession(cookie);
+    expect(user?.id).toBeDefined();
+    expect(user?.id).not.toBe(ctx.user.id);
+    const [relinked] = await ctx.sql.all<{ user_id: string }>(
+      "SELECT user_id FROM user_providers WHERE provider_account_id = 'gh-leaving'"
+    );
+    expect(relinked?.user_id).toBe(user?.id ?? '');
   });
 
   test("a newcomer's first sign-in that overlaps another account's purge still opens the new account", async () => {

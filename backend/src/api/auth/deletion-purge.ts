@@ -16,7 +16,6 @@ import {
 } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { rawAll } from '../../db/dialect';
-import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
 import { type LockTarget, lockAll, lockRows, rowLock } from '../../db/row-locks';
 import {
@@ -41,7 +40,7 @@ import {
 import { holdRoleManagers, leavesAnAdmin } from '../../permissions/role-managers';
 import { logger } from '../../utils/logger';
 import { auditRow } from '../audit/audit-log';
-import { nextUpdatedAtFor } from '../expenses/updated-at';
+import { UPDATED_AT_STEP_MS } from '../expenses/updated-at';
 import { sharedCarsOf } from './deletion';
 import { DEMO_USER_ID } from './demo-account';
 
@@ -52,8 +51,7 @@ export type PurgeBlocker =
   | 'shared'
   | 'last_admin'
   | 'photos_elsewhere'
-  | 'server_ai_provider'
-  | 'expenses_in_use';
+  | 'server_ai_provider';
 
 export type PurgeOutcome = 'purged' | PurgeBlocker;
 
@@ -85,10 +83,11 @@ function photoEntityOwner(): SQL {
 
 function locksAheadOfTheAccount(userId: string): LockTarget[] {
   const share = (rows: SQL): LockTarget => ({ strength: 'share', rows });
+  const noKeyUpdate = (rows: SQL): LockTarget => ({ strength: 'no key update', rows });
   const update = (rows: SQL): LockTarget => ({ strength: 'update', rows });
   return [
     share(sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`),
-    update(
+    noKeyUpdate(
       sql`select 1 from ${vehicles} where ${eq(vehicles.userId, userId)} order by ${vehicles.id}`
     ),
     share(
@@ -160,16 +159,6 @@ async function serverUsesItsProvider(tx: AppHandle, userId: string): Promise<boo
 const createdOnOthersCars = (userId: string) =>
   and(eq(expenses.createdBy, userId), ne(expenses.userId, userId));
 
-async function holdsItsExpensesOnOthersCars(tx: AppHandle, userId: string): Promise<boolean> {
-  if (!dbCapabilities().rowLocks) return true;
-  const onOthersCars = createdOnOthersCars(userId);
-  const [row] = await rawAll<{ held: number | string; total: number | string }>(
-    tx,
-    sql`with held as (select ${expenses.id} from ${expenses} where ${onOthersCars}${rowLock('update')} skip locked) select (select count(*) from held) as held, (select count(*) from ${expenses} where ${onOthersCars}) as total`
-  );
-  return Number(row?.held) === Number(row?.total);
-}
-
 async function blockerOf(tx: AppHandle, userId: string, now: Date): Promise<PurgeBlocker | null> {
   for (const target of locksAheadOfTheAccount(userId)) await lockAll(tx, [target]);
   if (!(await lockDueAccount(tx, userId, now))) return 'not_due';
@@ -177,7 +166,6 @@ async function blockerOf(tx: AppHandle, userId: string, now: Date): Promise<Purg
   if (!(await leavesAnAdmin(tx, userId))) return 'last_admin';
   if (await photosElsewhereNeedTheAccount(tx, userId)) return 'photos_elsewhere';
   if (await serverUsesItsProvider(tx, userId)) return 'server_ai_provider';
-  if (!(await holdsItsExpensesOnOthersCars(tx, userId))) return 'expenses_in_use';
   return null;
 }
 
@@ -204,13 +192,17 @@ async function keepRolesOthersHold(tx: AppHandle, userId: string): Promise<void>
     .where(and(eq(roles.ownerUserId, userId), exists(heldByOthers)));
 }
 
+function laterVersion(): SQL<Date> {
+  const step = UPDATED_AT_STEP_MS / 1000;
+  const wallClock = Math.floor(Date.now() / 1000);
+  return sql<Date>`case when ${expenses.updatedAt} >= ${wallClock} then ${expenses.updatedAt} + ${step} else ${wallClock} end`;
+}
+
 async function attributeToFormerMember(tx: AppHandle, userId: string, now: Date): Promise<void> {
-  const onOthersCars = createdOnOthersCars(userId);
-  const updatedAt = await nextUpdatedAtFor(tx, onOthersCars);
   await tx
     .update(expenses)
-    .set({ createdBy: null, createdByDeletedAt: now, updatedAt })
-    .where(onOthersCars);
+    .set({ createdBy: null, createdByDeletedAt: now, updatedAt: laterVersion() })
+    .where(createdOnOthersCars(userId));
 }
 
 async function removeAccount(tx: AppHandle, userId: string, now: Date): Promise<void> {
@@ -281,7 +273,6 @@ export async function purgeDueDeletions(now = new Date()): Promise<PurgeTally> {
     last_admin: 0,
     photos_elsewhere: 0,
     server_ai_provider: 0,
-    expenses_in_use: 0,
     failed: 0,
   };
   let after: DueRequest | null = null;

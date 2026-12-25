@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { AppHandle } from '../../db/handle';
@@ -60,33 +60,10 @@ async function grantNewUserAccess(
   }
 }
 
-const signInKey = (providerType: string, providerAccountId: string) =>
-  JSON.stringify([providerType, providerAccountId]);
-
-export async function scheduledSignIns(): Promise<ReadonlySet<string>> {
-  const links = await appContext()
-    .asyncDb.select({
-      providerType: userProviders.providerType,
-      providerAccountId: userProviders.providerAccountId,
-    })
-    .from(users)
-    .innerJoin(userProviders, eq(userProviders.userId, users.id))
-    .where(and(isNotNull(users.deletionDueAt), eq(userProviders.domain, 'auth')));
-  return new Set(
-    links.flatMap(({ providerType, providerAccountId }) =>
-      providerAccountId ? [signInKey(providerType, providerAccountId)] : []
-    )
-  );
-}
-
 export async function resolveNewUser(
   authProviderId: string,
-  userInfo: { providerAccountId: string; email: string; displayName: string; avatarUrl?: string },
-  scheduledBefore: ReadonlySet<string> = new Set()
+  userInfo: { providerAccountId: string; email: string; displayName: string; avatarUrl?: string }
 ): Promise<{ userId: string } | { redirect: string }> {
-  if (scheduledBefore.has(signInKey(authProviderId, userInfo.providerAccountId))) {
-    return { redirect: `${CONFIG.frontend.url}/auth?auth_error=invalid_state` };
-  }
   const { asyncDb } = appContext();
   const email = userInfo.email.toLowerCase();
   const existingByEmail = await asyncDb.select().from(users).where(eq(users.email, email)).limit(1);

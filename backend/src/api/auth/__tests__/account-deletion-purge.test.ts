@@ -680,6 +680,37 @@ describe('expenses a former member added on cars that stay', () => {
   });
 });
 
+describe('the version the former-member attribution writes', () => {
+  test('each row it credits gets a later version than its own, and never one behind the clock', async () => {
+    const former = await createInvitee(ctx, 'purge-version-member');
+    await seedCar(ctx, OWN_CAR);
+    const ahead = requestedSecond + 3600;
+    for (const [id, updatedAt] of [
+      ['version-ahead', ahead],
+      ['version-old', 1767225600],
+      ['version-unset', null],
+    ] as const) {
+      await ctx.sql.run(
+        "INSERT INTO expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount, updated_at) VALUES (?, ?, ?, ?, 'fuel', 1767225600, 4200, ?)",
+        [id, OWN_CAR, ctx.user.id, former.id, updatedAt]
+      );
+    }
+    await markDue(former.id);
+    const clock = Math.floor(Date.now() / 1000);
+
+    expect(await purgeAccount(former.id, atSecond(dueSecond()))).toBe('purged');
+
+    const rows = await ctx.sql.all<{ id: string; updated_at: number | string }>(
+      'SELECT id, updated_at FROM expenses WHERE id LIKE ? ORDER BY id',
+      ['version-%']
+    );
+    const version = new Map(rows.map((row) => [row.id, Number(row.updated_at)]));
+    expect(version.get('version-ahead')).toBe(ahead + 1);
+    expect(version.get('version-old')).toBeGreaterThanOrEqual(clock);
+    expect(version.get('version-unset')).toBeGreaterThanOrEqual(clock);
+  });
+});
+
 describe('a server-wide AI provider at the leaving account', () => {
   const LLM = 'purge-leaving-llm';
   const VLM = 'purge-leaving-vlm';
@@ -783,7 +814,6 @@ describe('blocked requests ahead in the queue', () => {
       last_admin: 0,
       photos_elsewhere: 0,
       server_ai_provider: 0,
-      expenses_in_use: 0,
       failed: 0,
     });
     expect(await stillThere(ELIGIBLE)).toBe(false);

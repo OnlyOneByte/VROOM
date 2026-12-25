@@ -24,7 +24,7 @@ import { confirmListedAdminOnSignIn, setupPending, signupSettings } from '../sig
 import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
 import { deletionRoutes } from './deletion-routes';
 import { DEMO_USER_ID, isDemoAvailable, startDemoSession } from './demo';
-import { attachPendingInvitesOnSignIn, resolveNewUser, scheduledSignIns } from './new-user';
+import { attachPendingInvitesOnSignIn, resolveNewUser } from './new-user';
 import {
   googleStorageClient,
   PHOTOS_SCOPES,
@@ -488,7 +488,6 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
   const providerConfig = getProvider(authProviderId);
   if (!providerConfig) return c.redirect(authRedirect('auth_error=unknown_provider'));
 
-  const leaving = await scheduledSignIns();
   const tokenResult = await exchangeAuthTokensOrRedirect(
     c,
     providerConfig,
@@ -509,7 +508,7 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
 
   const signIn = existingAuthRow
     ? await signInExistingUser(existingAuthRow, userInfo)
-    : await resolveNewUser(authProviderId, userInfo, leaving);
+    : await resolveNewUser(authProviderId, userInfo);
   if ('redirect' in signIn) return c.redirect(signIn.redirect);
   const { userId } = signIn;
 
