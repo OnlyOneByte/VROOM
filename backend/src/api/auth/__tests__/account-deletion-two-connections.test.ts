@@ -8,8 +8,9 @@ import {
   spyOn,
   test,
 } from 'bun:test';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ReservedSQL } from 'bun';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
   type AppContext,
   appContext,
@@ -19,6 +20,7 @@ import {
 } from '../../../app-context';
 import { openAsyncPostgres } from '../../../db/async-postgres';
 import { bunSqlStart } from '../../../db/connection';
+import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import * as rowLocks from '../../../db/row-locks';
 import {
@@ -1094,6 +1096,76 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       expect(row?.expiresAt?.getTime() ?? 0).toBeGreaterThan(Date.now());
     }
 
+    async function pollUntil<T>(probe: () => Promise<T | undefined>, failure: string): Promise<T> {
+      const deadline = performance.now() + WAIT_LIMIT_MS;
+      while (performance.now() < deadline) {
+        const found = await probe();
+        if (found !== undefined) return found;
+      }
+      throw new Error(failure);
+    }
+
+    async function blocks(blockerPid: number, pid: number): Promise<boolean> {
+      const rows = (await watcher.unsafe(
+        'select $1::int = any(pg_blocking_pids($2::int)) as blocked',
+        [blockerPid, pid]
+      )) as { blocked: boolean }[];
+      return rows[0]?.blocked === true;
+    }
+
+    async function routeWaitingOnTheHolder(): Promise<number> {
+      const rows = (await holder.unsafe('select pg_backend_pid() as pid')) as { pid: number }[];
+      const holderPid = rows[0]?.pid ?? -1;
+      return pollUntil(async () => {
+        const waiting = (await watcher.unsafe(
+          'select distinct pid from pg_locks where not granted and $1::int = any(pg_blocking_pids(pid))',
+          [holderPid]
+        )) as { pid: number }[];
+        return waiting.length === 1 ? waiting[0]?.pid : undefined;
+      }, `No route call waited behind the holder (backend ${holderPid})`);
+    }
+
+    const purgeScope = new AsyncLocalStorage<true>();
+
+    async function purgeWaitingAtTheCarBehind(
+      owner: string,
+      routePid: number
+    ): Promise<{ purge: Promise<string> }> {
+      const reached = Promise.withResolvers<number>();
+      const gate = Promise.withResolvers<void>();
+      const unspied = rowLocks.lockAll;
+      let gated = false;
+      let inFlight: readonly rowLocks.LockTarget[] = [];
+      spies.push(
+        spyOn(rowLocks, 'lockAll').mockImplementation(async (db, targets) => {
+          if (!purgeScope.getStore()) return unspied(db, targets);
+          if (!gated) {
+            gated = true;
+            const [row] = await rawAll<{ pid: number }>(db, sql`select pg_backend_pid() as pid`);
+            reached.resolve(row?.pid ?? -1);
+            await gate.promise;
+          }
+          inFlight = targets;
+          try {
+            return await unspied(db, targets);
+          } finally {
+            inFlight = [];
+          }
+        }),
+        { mockRestore: () => gate.resolve() }
+      );
+      const purge = purgeScope.run(true, () => purgeAccount(owner));
+      const purgePid = await Promise.race([reached.promise, purge.then(() => -1)]);
+      if (!gated) throw new Error('The purge finished before it reached its gate');
+      gate.resolve();
+      const lockingTheCars = () => inFlight.some(({ rows }) => rows.queryChunks.includes(vehicles));
+      await pollUntil(async () => {
+        if (!lockingTheCars()) return undefined;
+        return (await blocks(routePid, purgePid)) && lockingTheCars() ? true : undefined;
+      }, `The purge (backend ${purgePid}) never waited at the car behind the route (backend ${routePid})`);
+      return { purge };
+    }
+
     async function stillScheduled(owner: string, car: string): Promise<void> {
       expect(await rowsOf('select id from vehicles where id = $1', [car])).toEqual([{ id: car }]);
       expect(await dueAt(owner)).not.toBeNull();
@@ -1113,9 +1185,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           email: `${invitee}@vroom.test`,
           level: 'viewer',
         });
-        expect(await waitsOn('users')).toBe(true);
-        const purge = purgeAccount(owner);
-        expect(await waitsOn('vehicles')).toBe(true);
+        const { purge } = await purgeWaitingAtTheCarBehind(owner, await routeWaitingOnTheHolder());
         await holder.unsafe('commit');
         expect((await created).status).toBe(201);
         expect(await purge).toBe('shared');
@@ -1159,9 +1229,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         await holder.unsafe('begin');
         await holder.unsafe('select 1 from users where id = $1 for update', [invitee]);
         const renewed = resend(`/api/v1/shares/${share}/resend`);
-        expect(await waitsOn('users')).toBe(true);
-        const purge = purgeAccount(owner);
-        expect(await waitsOn('vehicles')).toBe(true);
+        const { purge } = await purgeWaitingAtTheCarBehind(owner, await routeWaitingOnTheHolder());
         await holder.unsafe('commit');
         expect((await renewed).status).toBe(200);
         expect(await purge).toBe('shared');
@@ -1205,9 +1273,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           `${share}-notice`,
         ]);
         const declined = decline(`/api/v1/shares/${share}/decline`);
-        expect(await waitsOn('share_notifications')).toBe(true);
-        const purge = purgeAccount(owner);
-        expect(await waitsOn('vehicles')).toBe(true);
+        const { purge } = await purgeWaitingAtTheCarBehind(owner, await routeWaitingOnTheHolder());
         await holder.unsafe('commit');
         expect((await declined).status).toBe(200);
         expect(await purge).toBe('shared');
