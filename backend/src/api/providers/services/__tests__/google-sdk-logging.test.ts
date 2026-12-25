@@ -39,7 +39,7 @@ describe('Google SDK debug logging', () => {
     'google-drive-service',
     'google-sheets-service',
   ]) {
-    test(`an OAuth refresh never writes the access token to the logs once ${service} loads`, async () => {
+    test(`keeps Google SDK debug logging off once ${service} loads`, async () => {
       const { stdout, stderr } = await refreshWithSdkLoggingOn(
         `./src/api/providers/services/${service}`
       );

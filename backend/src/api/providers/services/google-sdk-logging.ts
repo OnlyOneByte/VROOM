@@ -1,5 +1,5 @@
 import { setBackend } from 'google-logging-utils';
 
-export function keepOAuthTokensOutOfGoogleSdkLogs(): void {
+export function keepGoogleSdkDebugLoggingOff(): void {
   setBackend(null);
 }
