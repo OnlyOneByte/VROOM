@@ -54,7 +54,7 @@ import {
   lockCarsForEdit,
   refusedEdit,
   type SeenExpense,
-  stillOwnedBy,
+  stillOnSourceCar,
   stillOwnedOnRoute,
   storedEditVersion,
 } from './move-guards';
@@ -707,7 +707,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
       const current = await storedVersion();
       if (!current) throw new NotFoundError('Resource');
       assertNotChanged(current.updatedAt, expectedUpdatedAt);
-      const moving = await lockCarsForEdit(tx, {
+      await lockCarsForEdit(tx, {
         stored: current,
         authorizedCar,
         target: data.vehicleId,
@@ -729,8 +729,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
           and(
             eq(expenses.id, id),
             expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined,
-            ownerId ? stillOwnedBy(ownerId, data.vehicleId) : undefined,
-            moving ? eq(expenses.vehicleId, current.vehicleId) : undefined
+            stillOnSourceCar(ownerId, current.vehicleId, data.vehicleId)
           )
         )
         .returning();

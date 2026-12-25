@@ -30,12 +30,16 @@ export function stillOwnedBy(ownerId: string, vehicleId: string | undefined): SQ
   return and(eq(expenses.userId, ownerId), ownsCar(vehicleId ?? expenses.vehicleId, ownerId));
 }
 
+function onSourceCar(from: string, to: string | undefined): SQL | undefined {
+  return to === undefined ? undefined : eq(expenses.vehicleId, from);
+}
+
 export function stillOwnedOnRoute(
   ownerId: string,
   from: string,
   to: string | undefined
 ): SQL | undefined {
-  if (!isMove(from, to)) return stillOwnedBy(ownerId, to);
+  if (!isMove(from, to)) return and(stillOwnedBy(ownerId, to), onSourceCar(from, to));
   return and(
     eq(expenses.userId, ownerId),
     eq(expenses.vehicleId, from),
@@ -51,18 +55,17 @@ export function refusedEdit(now: { updatedAt: Date | null } | undefined, expecte
   return carChangedHands();
 }
 
-export async function lockCarsForEdit(tx: AppHandle, edit: CarsOfEdit): Promise<boolean> {
+export async function lockCarsForEdit(tx: AppHandle, edit: CarsOfEdit): Promise<void> {
   const { stored, authorizedCar, target, odometer } = edit;
-  if (!isMove(authorizedCar ?? stored.vehicleId, target)) {
-    await assertOdometerInOrder(tx, odometer);
-    return false;
-  }
-  if (authorizedCar && stored.vehicleId !== authorizedCar) {
+  if (target !== undefined && authorizedCar !== undefined && stored.vehicleId !== authorizedCar) {
     throw refusedEdit(stored, edit.expectedUpdatedAt);
+  }
+  if (!isMove(stored.vehicleId, target)) {
+    await assertOdometerInOrder(tx, odometer);
+    return;
   }
   await lockVehicles(tx, [stored.vehicleId, target]);
   await assertOdometerInOrderLocked(tx, odometer);
-  return true;
 }
 
 export async function storedEditVersion(tx: AppHandle, id: string) {
@@ -76,4 +79,12 @@ export async function storedEditVersion(tx: AppHandle, id: string) {
     .from(expenses)
     .where(eq(expenses.id, id));
   return row;
+}
+
+export function stillOnSourceCar(
+  ownerId: string | undefined,
+  from: string,
+  to: string | undefined
+): SQL | undefined {
+  return and(ownerId ? stillOwnedBy(ownerId, to) : undefined, onSourceCar(from, to));
 }

@@ -294,6 +294,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     const carOf = (expenseId: string) =>
       server.query('select vehicle_id from expenses where id = ?', [expenseId]);
 
+    const isUnlocked = (vehicleId: string) =>
+      server.query('select 1 from vehicles where id = ? for update nowait', [vehicleId]).then(
+        () => true,
+        () => false
+      );
+
     const move = (expenseId: string, body: Record<string, unknown>) =>
       owner('PUT', `/api/v1/expenses/${expenseId}`, body).then((r) => r.status);
 
@@ -347,6 +353,30 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             [() => move(id, { vehicleId: to, ...reading })]
           );
           expect(status).toBe(200);
+          expect(await carOf(id)).toEqual([{ vehicle_id: to }]);
+        },
+        TIMEOUT_MS
+      );
+
+      test(
+        `moving an expense ${path} waits on the lower-id car before it touches the other`,
+        async () => {
+          const [lower, higher] = [await newCar('Lower'), await newCar('Higher')].sort();
+          const from = higher as string;
+          const to = lower as string;
+          const id = await expenseOn(from, reading);
+          const results = await server.whileHolding<number | boolean>(
+            'select 1 from vehicles where id = ? for update',
+            [to],
+            [
+              () => move(id, { vehicleId: to, ...reading }),
+              async () => {
+                await server.untilBlocked(1);
+                return isUnlocked(from);
+              },
+            ]
+          );
+          expect(results).toEqual([200, true]);
           expect(await carOf(id)).toEqual([{ vehicle_id: to }]);
         },
         TIMEOUT_MS
