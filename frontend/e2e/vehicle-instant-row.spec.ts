@@ -3,9 +3,15 @@ import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 
 const VEHICLE = '/vehicles/vehicle-camry';
 
+function gate() {
+	let open: () => void = () => {};
+	const held = new Promise<void>(resolve => (open = resolve));
+	return { held, open: () => open() };
+}
+
 async function holdVehicleLists(page: Page, post: 'slow' | 'quick') {
-	let release: () => void = () => {};
-	const held = new Promise<void>(resolve => (release = resolve));
+	const lists = gate();
+	const saving = gate();
 	let saved = false;
 	let markAnswered: () => void = () => {};
 	const answered = new Promise<void>(resolve => (markAnswered = resolve));
@@ -18,15 +24,19 @@ async function holdVehicleLists(page: Page, post: 'slow' | 'quick') {
 		async route => {
 			if (route.request().method() === 'POST') {
 				saved = true;
-				if (post === 'slow') await new Promise(resolve => setTimeout(resolve, 3000));
+				if (post === 'slow') await saving.held;
 				return route.fallback();
 			}
 			const forVehicle = new URL(route.request().url()).searchParams.get('vehicleId');
-			if (saved && forVehicle === 'vehicle-camry') await held;
+			if (saved && forVehicle === 'vehicle-camry') await lists.held;
 			return route.fallback();
 		}
 	);
-	return { release: () => release(), saved: () => saved, answered };
+	const release = () => {
+		lists.open();
+		saving.open();
+	};
+	return { release, saved: () => saved, answered };
 }
 
 async function saveFromVehicle(page: Page) {
