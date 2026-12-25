@@ -27,7 +27,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           # Same single source of truth as ci-cd.yml, so the two jobs cannot resolve different
-          # 22.x releases and disagree about whether the lockfile installs.
+          # releases of the Node 26 major and disagree about whether the lockfile installs.
           node-version-file: .nvmrc
 
       - name: Install frontend dependencies
@@ -60,9 +60,7 @@ jobs:
         # status would otherwise be `tee`'s, so a red suite would publish a badge measured from
         # a run nobody was told had failed.
         shell: bash
-        run: |
-          bun test --coverage --coverage-reporter=text --coverage-reporter=lcov --timeout 30000 2>&1 | tee coverage-output.txt
-          bun src/test-helpers/coverage-floor.ts coverage/lcov.info 0 | tee -a coverage-output.txt
+        run: bun run test:coverage 2>&1 | tee coverage-output.txt
 
       - name: Generate badge data
         run: |

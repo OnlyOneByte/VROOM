@@ -326,6 +326,13 @@ describe('the Postgres example', () => {
     expect(job).toContain('- 127.0.0.1:5432:5432');
     expect(job).not.toMatch(/- "?5432:5432/);
   });
+
+  test('every CI Postgres service runs the image the example ships', () => {
+    const example = /image: (postgres:\S+)/.exec(repoFile(OVERRIDE))?.[1] ?? 'missing image';
+    const ci = matches(repoFile('.github/workflows/ci-cd.yml'), /^ {8}image: (postgres:\S+)$/gm);
+    expect(ci.length).toBeGreaterThan(0);
+    for (const image of ci) expect(image).toBe(example);
+  });
 });
 
 describe('the Litestream example', () => {
@@ -370,6 +377,15 @@ describe('the Litestream example', () => {
     for (const run of runs) expect(run).toContain('--user "$(id -u):$(id -g)"');
     expect(runs[1]).not.toContain('--env-file');
     expect(runs[1]).toContain('-p 127.0.0.1:');
+  });
+
+  test('the restore drill runs the Litestream image the add-on pins', () => {
+    const addOn =
+      /image: (litestream\/litestream:\S+)/.exec(repoFile(OVERRIDE))?.[1] ?? 'missing image';
+    const drill = repoFile('docs/deployment.md').split('### Restore drill')[1].split('```')[1];
+    const tags = matches(drill, /(litestream\/litestream:\S+)/g);
+    expect(tags.length).toBeGreaterThan(0);
+    for (const tag of tags) expect(tag).toBe(addOn);
   });
 });
 
