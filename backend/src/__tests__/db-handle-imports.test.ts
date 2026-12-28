@@ -1,6 +1,21 @@
 import { expect } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { type Node, SyntaxKind } from 'typescript/unstable/ast';
+import {
+  isCallExpression,
+  isExportDeclaration,
+  isExternalModuleReference,
+  isIdentifier,
+  isImportDeclaration,
+  isImportTypeNode,
+  isLiteralTypeNode,
+  isModuleDeclaration,
+  isNoSubstitutionTemplateLiteral,
+  isStringLiteral,
+} from 'typescript/unstable/ast/is';
+import { API } from 'typescript/unstable/async';
+import { createVirtualFileSystem } from 'typescript/unstable/fs';
 import { countRatchet, ratchet } from '../test-helpers/debt-ratchet';
 
 const SRC_ROOT = join(import.meta.dir, '..');
@@ -135,28 +150,65 @@ ratchet({
   },
 });
 
-const LUCIA_SPECIFIER =
-  /\b(?:from|import|require|module)\s*\(?\s*(['"`])(?:lucia|@lucia-auth\/[^'"`/]+)(?:\/[^'"`]*)?\1/;
-const LUCIA_PACKAGE = /^(?:lucia|@lucia-auth\/[^/]+)(?:\/.*)?$/;
+const LUCIA_PACKAGE = /^(?:lucia(?:\/|$)|@lucia-auth\/)/;
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
+const PARSE_ROOT = '/lucia-guard/';
+const PARSE_CONFIG = JSON.stringify({
+  compilerOptions: { allowJs: true, noLib: true, noResolve: true, types: [], jsx: 'preserve' },
+  include: ['**/*'],
+});
 
-type SourceLoader = 'ts' | 'tsx' | 'js' | 'jsx';
-
-function loaderFor(file: string): SourceLoader {
-  const [, language = 'ts', jsx = ''] = /\.[cm]?([jt])s(x?)$/.exec(file) ?? [];
-  return `${language}s${jsx}` as SourceLoader;
+function stringValue(node: Node | undefined): string | undefined {
+  if (node && (isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node))) return node.text;
+  return undefined;
 }
 
-function parsedImports(src: string, loader: SourceLoader): string[] {
-  const withoutShebang = src.replace(/^#!.*/, '');
-  return new Bun.Transpiler({ loader }).scanImports(withoutShebang).map(({ path }) => path);
-}
-
-function importsLucia(src: string, loader: SourceLoader = 'ts'): boolean {
+function loadsModule(callee: Node): boolean {
   return (
-    LUCIA_SPECIFIER.test(src) ||
-    parsedImports(src, loader).some((specifier) => LUCIA_PACKAGE.test(specifier))
+    callee.kind === SyntaxKind.ImportKeyword || (isIdentifier(callee) && callee.text === 'require')
   );
+}
+
+function moduleSpecifierOf(node: Node): Node | undefined {
+  if (isImportDeclaration(node) || isExportDeclaration(node)) return node.moduleSpecifier;
+  if (isExternalModuleReference(node)) return node.expression;
+  if (isModuleDeclaration(node)) return node.name;
+  if (isImportTypeNode(node) && isLiteralTypeNode(node.argument)) return node.argument.literal;
+  if (isCallExpression(node) && loadsModule(node.expression)) return node.arguments[0];
+  return undefined;
+}
+
+function moduleSpecifiers(root: Node): string[] {
+  const found: string[] = [];
+  const visit = (node: Node): undefined => {
+    const specifier = stringValue(moduleSpecifierOf(node));
+    if (specifier !== undefined) found.push(specifier);
+    node.forEachChild(visit);
+  };
+  visit(root);
+  return found;
+}
+
+async function filesImportingLucia(sources: Record<string, string>): Promise<string[]> {
+  const files: Record<string, string> = { [`${PARSE_ROOT}tsconfig.json`]: PARSE_CONFIG };
+  for (const [name, text] of Object.entries(sources)) files[PARSE_ROOT + name] = text;
+  const api = new API({ fs: createVirtualFileSystem(files), cwd: PARSE_ROOT });
+  try {
+    const snapshot = await api.updateSnapshot({ openProject: `${PARSE_ROOT}tsconfig.json` });
+    const [project] = snapshot.getProjects();
+    if (!project) throw new Error('TypeScript opened no project for the Lucia guard');
+    const importers: string[] = [];
+    for (const name of Object.keys(sources)) {
+      const sourceFile = await project.program.getSourceFile(PARSE_ROOT + name);
+      if (!sourceFile) throw new Error(`TypeScript did not parse ${name}`);
+      if (moduleSpecifiers(sourceFile).some((specifier) => LUCIA_PACKAGE.test(specifier))) {
+        importers.push(name);
+      }
+    }
+    return importers;
+  } finally {
+    await api.close();
+  }
 }
 
 function everySource(dir: string = SRC_ROOT): string[] {
@@ -172,6 +224,65 @@ function everySource(dir: string = SRC_ROOT): string[] {
   return out;
 }
 
+const lucia = (quote: string) => `${quote}lucia${quote}`;
+const adapter = (quote: string) => `${quote}@lucia-auth/adapter-drizzle${quote}`;
+const adapterSubpath = (quote: string) => `${quote}@lucia-auth/adapter-drizzle/sqlite${quote}`;
+
+const IMPORTING_PROBES = [
+  `import type { Session } from ${lucia("'")}`,
+  `import /* c */ type /* c */ { Session } from /* c */ ${lucia("'")}`,
+  `export type { X } from ${adapter("'")}`,
+  `import { Lucia } from ${lucia("'")};`,
+  `import { Lucia } from${lucia('"')};`,
+  `import { Lucia }from${lucia("'")}`,
+  `import type { Session } from /* pinned */ ${lucia('"')};`,
+  `import { type Session } from${lucia("'")};`,
+  `export * from ${lucia("'")};`,
+  `import { DrizzleSQLiteAdapter } from ${adapter("'")};`,
+  `import { DrizzleSQLiteAdapter } from ${adapterSubpath('"')};`,
+  `import { Session } from ${lucia("'").replace('lucia', 'lucia/dist/core')};`,
+  `const { Lucia } = await import(${lucia("'")});`,
+  `const { Lucia } = await import(${lucia('`')});`,
+  `const { Lucia } = await import( /* lazy */ ${lucia('"')} );`,
+  `import ${lucia("'")};`,
+  `const { Lucia } = require(${lucia("'")});`,
+  `import lucia = require(${lucia('"')});`,
+  `type Session = import(${lucia("'")}).Session;`,
+  `declare module ${lucia("'")} {}`,
+  `#!/usr/bin/env bun\nimport ${lucia("'")};`,
+];
+
+const NOT_IMPORTING_PROBES = [
+  `// import type { Session } from ${lucia("'")}`,
+  `/* import { Lucia } from ${lucia("'")} */ export const x = 1;`,
+  `const hint = "import type { Session } from 'lucia'";`,
+  `const name = ${lucia("'")};`,
+  `const doc = \`require(${lucia("'")})\`;`,
+  "import { createLucia } from '../lucia';",
+  "import { SESSION_COOKIE_NAME } from './session-store';",
+  "import { encodeBase32LowerCaseNoPadding } from '@oslojs/encoding';",
+  `import { x } from ${lucia("'").replace('lucia', 'lucia-ish')};`,
+];
+
+const TSX_PROBE = `const view = <Login /> && import(${lucia("'")});`;
+
+function probeSources(): Record<string, string> {
+  const sources: Record<string, string> = { 'probe-tsx.tsx': TSX_PROBE };
+  IMPORTING_PROBES.forEach((source, i) => {
+    sources[`importing-${i}.ts`] = source;
+  });
+  NOT_IMPORTING_PROBES.forEach((source, i) => {
+    sources[`not-importing-${i}.ts`] = source;
+  });
+  return sources;
+}
+
+const liveSources = Object.fromEntries(
+  everySource().map((file) => [relative(SRC_ROOT, file), readFileSync(file, 'utf-8')])
+);
+const liveLuciaImporters = await filesImportingLucia(liveSources);
+const probeLuciaImporters = new Set(await filesImportingLucia(probeSources()));
+
 ratchet({
   name: 'Nothing under src/ imports Lucia',
   tolerated: [],
@@ -179,62 +290,16 @@ ratchet({
     'Sessions run on SessionStore in backend/src/api/auth/session-store.ts. Import ' +
     'SESSION_COOKIE_NAME, generateSessionToken and the session types from there and from ' +
     'session-types.ts, never from lucia or @lucia-auth/*. Files importing Lucia:',
-  scan: () =>
-    everySource()
-      .filter((file) => importsLucia(readFileSync(file, 'utf-8'), loaderFor(file)))
-      .map((file) => relative(SRC_ROOT, file)),
+  scan: () => liveLuciaImporters,
   probe: () => {
-    const lucia = (quote: string) => `${quote}lucia${quote}`;
-    const adapter = (quote: string) => `${quote}@lucia-auth/adapter-drizzle${quote}`;
-    const adapterSubpath = (quote: string) => `${quote}@lucia-auth/adapter-drizzle/sqlite${quote}`;
-    const importing = [
-      `import { Lucia } from ${lucia("'")};`,
-      `import { Lucia } from${lucia('"')};`,
-      `import { Lucia }from${lucia("'")}`,
-      `import type { Session } from ${lucia('"')};`,
-      `import { type Session } from${lucia("'")};`,
-      `export type { Session } from ${lucia("'")};`,
-      `export * from ${lucia('`')};`,
-      `import { DrizzleSQLiteAdapter } from ${adapter("'")};`,
-      `import { DrizzleSQLiteAdapter } from ${adapterSubpath('"')};`,
-      `const { Lucia } = await import(${lucia("'")});`,
-      `const { Lucia } = await import(${lucia('`')});`,
-      `const { Lucia } = await import( ${lucia('"')} );`,
-      `import ${lucia("'")};`,
-      `import${lucia("'")};`,
-      `const { Lucia } = require(${lucia("'")});`,
-      `import lucia = require(${lucia('"')});`,
-      `type Session = import(${lucia("'")}).Session;`,
-      `declare module ${lucia("'")} {}`,
-      `import { Lucia } from /* pinned */ ${lucia("'")};`,
-      `const { Lucia } = await import(/* lazy */ ${lucia('`')});`,
-    ];
-    for (const source of importing) expect(importsLucia(source), source).toBe(true);
-    const notImporting = [
-      "import { createLucia } from '../lucia';",
-      "import { SESSION_COOKIE_NAME } from './session-store';",
-      "import { encodeBase32LowerCaseNoPadding } from '@oslojs/encoding';",
-      `import { x } from ${lucia("'").replace('lucia', 'lucia-ish')};`,
-      '// lucia is gone',
-    ];
-    for (const source of notImporting) expect(importsLucia(source), source).toBe(false);
-    expect(importsLucia(`#!/usr/bin/env bun\nimport ${lucia("'")};`)).toBe(true);
-    expect(importsLucia(`const view = <Login /> && import(${lucia("'")});`, 'tsx')).toBe(true);
-    expect([
-      loaderFor('a.ts'),
-      loaderFor('a.d.ts'),
-      loaderFor('a.mts'),
-      loaderFor('a.tsx'),
-    ]).toEqual(['ts', 'ts', 'ts', 'tsx']);
-    expect([loaderFor('a.js'), loaderFor('a.cjs'), loaderFor('a.jsx')]).toEqual([
-      'js',
-      'js',
-      'jsx',
-    ]);
-    const scanned = everySource();
-    expect(scanned).toContain(import.meta.path);
-    expect(scanned.map((file) => relative(SRC_ROOT, file))).toContain(
-      'api/auth/__tests__/reference/session-dev.ts'
-    );
+    IMPORTING_PROBES.forEach((source, i) => {
+      expect(probeLuciaImporters.has(`importing-${i}.ts`), source).toBe(true);
+    });
+    NOT_IMPORTING_PROBES.forEach((source, i) => {
+      expect(probeLuciaImporters.has(`not-importing-${i}.ts`), source).toBe(false);
+    });
+    expect(probeLuciaImporters.has('probe-tsx.tsx'), TSX_PROBE).toBe(true);
+    expect(Object.keys(liveSources)).toContain(relative(SRC_ROOT, import.meta.path));
+    expect(Object.keys(liveSources)).toContain('api/auth/__tests__/reference/session-dev.ts');
   },
 });
