@@ -10,7 +10,7 @@ services:
       - WAL_CHECKPOINTS=off
 
   litestream:
-    image: litestream/litestream:0.3.13
+    image: litestream/litestream:0.5.21
     container_name: vroom-litestream
     command: replicate
     # The backend's own user (bun), so Litestream never leaves root-owned files in the shared volume.
