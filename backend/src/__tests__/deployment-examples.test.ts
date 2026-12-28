@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -334,7 +334,88 @@ describe('the Postgres example', () => {
     expect(Object.keys(images)).toEqual(
       expect.arrayContaining(['backend-postgres/postgres', 'postgres-move-smoke/postgres'])
     );
-    for (const image of Object.values(images)) expect(image).toBe(example);
+    const jobs = serviceWorkflow().jobs;
+    for (const [service, image] of Object.entries(images)) {
+      expect(image, `${service} must take its image from the compose example`).toBe(
+        POSTGRES_IMAGE_OUTPUT
+      );
+      expect(jobs[service.split('/')[0]]?.needs).toContain(POSTGRES_IMAGE_JOB);
+    }
+    expect(jobs[POSTGRES_IMAGE_JOB]?.outputs).toEqual({
+      image: `\${{ steps.${POSTGRES_IMAGE_STEP}.outputs.image }}`,
+    });
+    expect(readPostgresImage(REPO_ROOT)).toEqual({ exitCode: 0, output: `image=${example}\n` });
+  });
+
+  test('the CI image step reads a newly pinned tag from the example alone', () => {
+    const dir = composeCopyWithImage('postgres:99.1-alpine');
+    try {
+      expect(readPostgresImage(dir)).toEqual({
+        exitCode: 0,
+        output: 'image=postgres:99.1-alpine\n',
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    [
+      'an inline comment on the image line',
+      (compose: string) =>
+        compose.replace(EXAMPLE_POSTGRES_IMAGE_LINE, '$& # pinned by Dependabot'),
+    ],
+    [
+      'another service on the same image',
+      (compose: string) =>
+        compose.replace(
+          /^ {2}postgres:$/m,
+          '  postgres-replica:\n    image: postgres:17.6-alpine\n\n  postgres:'
+        ),
+    ],
+    [
+      'another service on another image',
+      (compose: string) =>
+        compose.replace(
+          /^ {2}postgres:$/m,
+          '  postgres-old:\n    image: postgres:16.1-alpine\n\n  postgres:'
+        ),
+    ],
+  ])('the CI image step writes one output from services.postgres.image with %s', (_, edit) => {
+    const example = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeImages).services.postgres?.image;
+    const dir = composeCopy(edit);
+    try {
+      expect(readPostgresImage(dir)).toEqual({ exitCode: 0, output: `image=${example}\n` });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('dependabot bumps the example Postgres within its major only', () => {
+    const ignores = dependabotIgnores('docker-compose', 'postgres');
+    expect(ignores).toEqual([
+      { 'dependency-name': 'postgres', 'update-types': ['version-update:semver-major'] },
+    ]);
+  });
+
+  test.each(['postgres:17-alpine', 'postgres:latest', 'postgres:17.6'])(
+    'the CI image step fails on an unpinned tag: %s',
+    (tag) => {
+      const dir = composeCopyWithImage(tag);
+      try {
+        expect(readPostgresImage(dir)).toEqual({ exitCode: 1, output: '' });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  test('the required Postgres job fails, not skips, when the image step fails', () => {
+    const job = serviceWorkflow().jobs['backend-postgres'];
+    expect(job?.if).toBe(`\${{ !cancelled() }}`);
+    const guard = job?.steps?.[0];
+    expect(guard?.env?.RESULT).toBe(`\${{ needs.${POSTGRES_IMAGE_JOB}.result }}`);
+    expect(guard?.run).toContain('[ "$RESULT" = success ] || exit 1');
   });
 });
 
@@ -390,10 +471,70 @@ describe('the Litestream example', () => {
 });
 
 type ComposeImages = { services: Record<string, { image?: string }> };
-type ServiceWorkflow = { jobs: Record<string, { services?: Record<string, { image?: unknown }> }> };
+type ServiceStep = {
+  id?: string;
+  uses?: string;
+  run?: string;
+  env?: Record<string, string>;
+  with?: Record<string, unknown>;
+};
+type ServiceJob = {
+  needs?: string | string[];
+  if?: string;
+  outputs?: Record<string, string>;
+  services?: Record<string, { image?: unknown }>;
+  steps?: ServiceStep[];
+};
+type ServiceWorkflow = { jobs: Record<string, ServiceJob> };
+
+const POSTGRES_IMAGE_JOB = 'postgres-image';
+const POSTGRES_IMAGE_STEP = 'read';
+const POSTGRES_IMAGE_OUTPUT = `\${{ needs.${POSTGRES_IMAGE_JOB}.outputs.image }}`;
+const POSTGRES_EXAMPLE = 'docs/examples/docker-compose.postgres.yml';
+const EXAMPLE_POSTGRES_IMAGE_LINE = /^ {4}image: postgres:\S+$/m;
+
+function serviceWorkflow(): ServiceWorkflow {
+  return Bun.YAML.parse(repoFile('.github/workflows/ci-cd.yml')) as ServiceWorkflow;
+}
+
+function composeCopy(edit: (compose: string) => string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pg-image-'));
+  mkdirSync(join(dir, 'docs/examples'), { recursive: true });
+  const original = repoFile(POSTGRES_EXAMPLE);
+  const edited = edit(original);
+  expect(edited).not.toBe(original);
+  writeFileSync(join(dir, POSTGRES_EXAMPLE), edited);
+  return dir;
+}
+
+function composeCopyWithImage(image: string): string {
+  return composeCopy((compose) =>
+    compose.replace(EXAMPLE_POSTGRES_IMAGE_LINE, `    image: ${image}`)
+  );
+}
+
+function readPostgresImage(root: string): { exitCode: number; output: string } {
+  const job = serviceWorkflow().jobs[POSTGRES_IMAGE_JOB];
+  const step = job?.steps?.find((s) => s.id === POSTGRES_IMAGE_STEP);
+  expect(step?.run, `${POSTGRES_IMAGE_JOB} needs a step with id read`).toBeTruthy();
+  const outputDir = mkdtempSync(join(tmpdir(), 'pg-output-'));
+  const output = join(outputDir, 'output');
+  writeFileSync(output, '');
+  try {
+    const run = Bun.spawnSync(['bash', '-e', '-c', step?.run ?? 'exit 1'], {
+      cwd: root,
+      env: { PATH: process.env.PATH ?? '', GITHUB_OUTPUT: output },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    return { exitCode: run.exitCode, output: readFileSync(output, 'utf8') };
+  } finally {
+    rmSync(outputDir, { recursive: true, force: true });
+  }
+}
 
 function ciPostgresServiceImages(): Record<string, unknown> {
-  const workflow = Bun.YAML.parse(repoFile('.github/workflows/ci-cd.yml')) as ServiceWorkflow;
+  const workflow = serviceWorkflow();
   const images: Record<string, unknown> = {};
   for (const [job, { services }] of Object.entries(workflow.jobs)) {
     for (const [name, { image }] of Object.entries(services ?? {})) {
@@ -725,3 +866,89 @@ describe('the frontend image runs the Node CI tests', () => {
     );
   });
 });
+
+describe('the backend image and every CI job run the Bun in .github/.bun-version', () => {
+  const bunVersion = () => repoFile('.github/.bun-version').trim();
+  const workflowFiles = () =>
+    readdirSync(join(REPO_ROOT, '.github/workflows'))
+      .filter((file) => file.endsWith('.yml'))
+      .map((file) => `.github/workflows/${file}`);
+
+  test('.github/.bun-version pins one exact Bun release', () => {
+    expect(bunVersion()).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  test('every oven/bun stage in backend/Dockerfile is on the .github/.bun-version release', () => {
+    const tags = matches(repoFile('backend/Dockerfile'), /^FROM oven\/bun:(\S+)/gm);
+    expect(tags).toEqual([bunVersion(), `${bunVersion()}-alpine`]);
+  });
+
+  test('the lowest bun-types the backend allows is the .github/.bun-version release', () => {
+    const range = JSON.parse(repoFile('backend/package.json')).devDependencies?.['bun-types'];
+    const floor = String(range).match(/^[\^~]?(\d+\.\d+\.\d+)$/)?.[1];
+    expect(floor, `bun-types range ${range} must be ^X.Y.Z, ~X.Y.Z or X.Y.Z`).toBeDefined();
+    expect(
+      floor,
+      'bun-types newer than the runtime lets the type-checker accept Bun APIs the runtime lacks'
+    ).toBe(bunVersion());
+  });
+
+  test('the bun-types the lockfile resolves is the .github/.bun-version release', () => {
+    const resolved = matches(
+      repoFile('backend/bun.lock'),
+      /^\s*"(?:[^"]*\/)?bun-types": \["bun-types@([^"]+)"/gm
+    );
+    expect(resolved.length).toBeGreaterThan(0);
+    for (const version of resolved) {
+      expect(
+        version,
+        'CI type-checks against the locked bun-types, so they must match the Bun CI runs'
+      ).toBe(bunVersion());
+    }
+  });
+
+  test('every CI setup-bun step reads .github/.bun-version', () => {
+    const setups = workflowFiles().flatMap((workflow) => {
+      const text = repoFile(workflow);
+      expect(text, `${workflow} pins a literal bun-version`).not.toMatch(/^\s*bun-version:/m);
+      return setupBunSteps(workflow, Bun.YAML.parse(text) as ServiceWorkflow);
+    });
+    expect(setups.length).toBeGreaterThan(0);
+    for (const { where, inputs } of setups) {
+      expect(inputs, `${where}: setup-bun must read .github/.bun-version`).toEqual({
+        'bun-version-file': '.github/.bun-version',
+      });
+    }
+  });
+
+  test('dependabot proposes Bun minors and patches, never a new major, for the image and the types', () => {
+    const majorOnly = (name: string) => [
+      { 'dependency-name': name, 'update-types': ['version-update:semver-major'] },
+    ];
+    expect(dependabotIgnores('docker', 'oven/bun')).toEqual(majorOnly('oven/bun'));
+    expect(dependabotIgnores('bun', 'bun-types')).toEqual(majorOnly('bun-types'));
+  });
+});
+
+type DependabotIgnore = { 'dependency-name'?: string } & Record<string, unknown>;
+type DependabotConfig = {
+  updates: { 'package-ecosystem': string; ignore?: DependabotIgnore[] }[];
+};
+
+function dependabotIgnores(ecosystem: string, dependency: string): DependabotIgnore[] {
+  const { updates } = Bun.YAML.parse(repoFile('.github/dependabot.yml')) as DependabotConfig;
+  const entries = updates.filter((update) => update['package-ecosystem'] === ecosystem);
+  expect(entries, `dependabot.yml needs one ${ecosystem} ecosystem`).toHaveLength(1);
+  return (entries[0]?.ignore ?? []).filter((ignore) => ignore['dependency-name'] === dependency);
+}
+
+function setupBunSteps(
+  workflow: string,
+  { jobs }: ServiceWorkflow
+): { where: string; inputs: unknown }[] {
+  return Object.entries(jobs ?? {}).flatMap(([job, { steps }]) =>
+    (steps ?? [])
+      .filter((step) => step.uses?.startsWith('oven-sh/setup-bun@'))
+      .map((step) => ({ where: `${workflow} ${job}`, inputs: step.with }))
+  );
+}
