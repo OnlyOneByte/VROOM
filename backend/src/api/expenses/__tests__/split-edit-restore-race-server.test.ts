@@ -158,6 +158,20 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       TIMEOUT_MS
     );
 
+    async function loanOn(request: Request, vehicleId: string): Promise<string> {
+      const loan = await request('POST', `/api/v1/financing/vehicles/${vehicleId}/financing`, {
+        financingType: 'loan',
+        provider: 'TestBank',
+        originalAmount: 20000,
+        termMonths: 60,
+        startDate: '2024-01-01T00:00:00.000Z',
+        paymentAmount: 400,
+        apr: 5,
+      });
+      expect(loan.status, await loan.clone().text()).toBeLessThan(300);
+      return ((await loan.json()) as { data: { id: string } }).data.id;
+    }
+
     test(
       'checks a restored source before copying it, and the next backup restores whole',
       async () => {
@@ -166,21 +180,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           await carOf(owner.request, 'Financed'),
           await carOf(owner.request, 'Plain'),
         ];
-        const loan = await owner.request(
-          'POST',
-          `/api/v1/financing/vehicles/${financed}/financing`,
-          {
-            financingType: 'loan',
-            provider: 'TestBank',
-            originalAmount: 20000,
-            termMonths: 60,
-            startDate: '2024-01-01T00:00:00.000Z',
-            paymentAmount: 400,
-            apr: 5,
-          }
-        );
-        expect(loan.status, await loan.clone().text()).toBeLessThan(300);
-        const financingId = ((await loan.json()) as { data: { id: string } }).data.id;
+        const financingId = await loanOn(owner.request, financed);
         const groupId = await splitOf(owner.request, [financed], {
           sourceType: 'financing',
           sourceId: financingId,
@@ -210,6 +210,50 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           afterEdit: backupLegs,
           restoredAgain: 'restored',
           afterRestore: backupLegs,
+        });
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'copies a source the restore unlinked, and the next backup restores whole',
+      async () => {
+        const owner = await account('unlinked');
+        const [financed, plain] = [
+          await carOf(owner.request, 'Financed'),
+          await carOf(owner.request, 'Plain'),
+        ];
+        const financingId = await loanOn(owner.request, financed);
+        const groupId = await splitOf(owner.request, [financed], { category: 'maintenance' });
+        const zip = await backupService.exportAsZip(owner.id);
+        await server.query(
+          "update expenses set source_type = 'financing', source_id = ? where group_id = ?",
+          [financingId, groupId]
+        );
+
+        const outcomes = await whileOwnerSettingsHeld(owner.id, [
+          restoring(owner.id, zip),
+          behindWaiters(1, editTo(owner.request, groupId, [financed, plain])),
+        ]);
+        const afterEdit = await legs(groupId);
+        const nextBackup = await backupService.exportAsZip(owner.id);
+        const restoredAgain = await restoring(owner.id, nextBackup)();
+
+        expect({
+          outcomes,
+          edited: afterEdit.map((leg) => [
+            leg.vehicle_id,
+            leg.amount,
+            leg.source_type,
+            leg.source_id,
+          ]),
+          restoredAgain,
+          afterRestore: await legs(groupId),
+        }).toEqual({
+          outcomes: ['restored', '200'],
+          edited: [financed, plain].sort().map((vehicleId) => [vehicleId, 2000, null, null]),
+          restoredAgain: 'restored',
+          afterRestore: afterEdit,
         });
       },
       TIMEOUT_MS

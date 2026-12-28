@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { repos } from '../../../app-context';
+import { eq } from 'drizzle-orm';
+import { appContext, repos } from '../../../app-context';
+import { expenses } from '../../../db/schema';
 import {
   createTestApp,
   type DataEnvelope,
@@ -24,31 +26,43 @@ afterEach(() => ctx.close());
 
 type Method = (...args: unknown[]) => Promise<unknown>;
 
-function pauseBeforeWriteTransaction() {
-  const host = repos().preferences as unknown as Record<string, Method>;
-  const original = host.writeAtScale as Method;
+type PausePoint = 'before the write transaction' | 'after locating the group';
+
+function pauseAt(point: PausePoint) {
+  const repo = point === 'before the write transaction' ? repos().preferences : repos().expenses;
+  const name =
+    point === 'before the write transaction' ? 'writeAtScale' : 'getSplitGroupAccessInfo';
+  const host = repo as unknown as Record<string, Method>;
+  const original = host[name] as Method;
   const reached = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
-  host.writeAtScale = async (...args: unknown[]) => {
-    host.writeAtScale = original;
+  host[name] = async (...args: unknown[]) => {
+    host[name] = original;
+    if (point === 'after locating the group') {
+      const located = await original.apply(repo, args);
+      reached.resolve();
+      await resume.promise;
+      return located;
+    }
     reached.resolve();
     await resume.promise;
-    return original.apply(repos().preferences, args);
+    return original.apply(repo, args);
   };
   return {
     reached: reached.promise,
     resume: () => resume.resolve(),
     restore: () => {
-      host.writeAtScale = original;
+      host[name] = original;
     },
   };
 }
 
 async function editWhile(
   send: () => Promise<Response>,
-  meanwhile: () => Promise<unknown>
+  meanwhile: () => Promise<unknown>,
+  point: PausePoint = 'before the write transaction'
 ): Promise<{ status: number; message?: string }> {
-  const paused = pauseBeforeWriteTransaction();
+  const paused = pauseAt(point);
   try {
     const pending = send();
     await paused.reached;
@@ -98,6 +112,13 @@ async function financingOn(vehicleId: string): Promise<string> {
   const body = await json<DataEnvelope<{ id: string }>>(res);
   expect(res.status, JSON.stringify(body)).toBeLessThan(300);
   return body.data.id;
+}
+
+async function denyMember(vehicleId: string, permission: string): Promise<void> {
+  await ctx.sql.run(
+    "INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES (?, ?, 'vehicle', ?, ?, 'deny')",
+    [`deny-${permission}-${vehicleId}`, member.id, vehicleId, permission]
+  );
 }
 
 describe('a split edit authorizes the legs it locked', () => {
@@ -225,5 +246,121 @@ describe('a split edit authorizes the legs it locked', () => {
 
     expect(res.status).toBe(403);
     expect(await legRows(groupId)).toEqual(before);
+  });
+
+  test('refuses a locked leg the member may not write even when they may delete it', async () => {
+    const [a, b, third] = [await car('Write A'), await car('Write B'), await car('Write C')];
+    for (const vehicleId of [a, b, third]) await member.acceptShare(vehicleId, 'co_owner');
+    await denyMember(third, 'vehicle.expense.write');
+    const groupId = await ownerSplit([a, b], { category: 'maintenance' });
+
+    let moved: Record<string, unknown>[] = [];
+    const outcome = await editWhile(
+      () =>
+        member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
+          splitConfig: { method: 'even', vehicleIds: [a, b] },
+          totalAmount: 40,
+        }),
+      async () => {
+        await ctx.sql.run(
+          'UPDATE expenses SET vehicle_id = ? WHERE group_id = ? AND vehicle_id = ?',
+          [third, groupId, b]
+        );
+        moved = await legRows(groupId);
+      }
+    );
+
+    expect(outcome).toEqual({ status: 409, message: CHANGED_ELSEWHERE });
+    expect(await legRows(groupId)).toEqual(moved);
+  });
+
+  test('reads the permissions again under the locks for a car the request already loaded', async () => {
+    const [a, b] = [await car('Kept A'), await car('Kept B')];
+    await member.acceptShare(a, 'co_owner');
+    await member.acceptShare(b, 'co_owner');
+    const groupId = await ownerSplit([a, b], { category: 'maintenance' });
+    const [share] = (await ctx.sql.all(
+      'SELECT id FROM vehicle_shares WHERE vehicle_id = ? AND shared_with_id = ?',
+      [b, member.id]
+    )) as { id: string }[];
+    const before = await legRows(groupId);
+
+    const outcome = await editWhile(
+      () =>
+        member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
+          splitConfig: { method: 'even', vehicleIds: [a, b] },
+          totalAmount: 40,
+        }),
+      async () => {
+        expect((await ctx.authed('DELETE', `/api/v1/shares/${share?.id}`)).status).toBe(200);
+      }
+    );
+
+    expect(outcome).toEqual({ status: 404, message: 'Vehicle not found' });
+    expect(await legRows(groupId)).toEqual(before);
+  });
+
+  test('checks the delete permission on the exact legs the edit removes', async () => {
+    const [a, b] = [await car('Twice A'), await car('Once B')];
+    await member.acceptShare(a, 'co_owner');
+    await member.acceptShare(b, 'co_owner');
+    await denyMember(a, 'vehicle.expense.delete');
+    const groupId = await ownerSplit([a, b], { category: 'maintenance' });
+    const db = appContext().asyncDb;
+    const [legOnA] = await db.select().from(expenses).where(eq(expenses.vehicleId, a));
+    if (!legOnA) throw new Error('the split has no leg on car A');
+    await db.insert(expenses).values({ ...legOnA, id: 'second-leg-on-a' });
+    const before = await legRows(groupId);
+
+    const res = await member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
+      splitConfig: { method: 'even', vehicleIds: [a, b] },
+      totalAmount: 40,
+    });
+
+    expect(res.status).toBe(403);
+    expect(await legRows(groupId)).toEqual(before);
+  });
+
+  test('a group lost right after it was located gives 409', async () => {
+    const [a, b] = [await car('Lost A'), await car('Lost B')];
+    const groupId = await ownerSplit([a, b]);
+
+    const outcome = await editWhile(
+      () =>
+        ctx.authed('PUT', `/api/v1/expenses/split/${groupId}`, {
+          splitConfig: { method: 'even', vehicleIds: [a, b] },
+          totalAmount: 40,
+        }),
+      () => ctx.sql.run('DELETE FROM expenses WHERE group_id = ?', [groupId]),
+      'after locating the group'
+    );
+
+    expect(outcome).toEqual({ status: 409, message: CHANGED_ELSEWHERE });
+    expect(await legRows(groupId)).toEqual([]);
+  });
+
+  test('a source unlinked before the locks is not checked and not copied', async () => {
+    const [a, b] = [await car('Was financed'), await car('Never financed')];
+    const financingId = await financingOn(a);
+    const groupId = await ownerSplit([a], { sourceType: 'financing', sourceId: financingId });
+
+    const outcome = await editWhile(
+      () =>
+        ctx.authed('PUT', `/api/v1/expenses/split/${groupId}`, {
+          splitConfig: { method: 'even', vehicleIds: [a, b] },
+          totalAmount: 40,
+        }),
+      () =>
+        ctx.sql.run('UPDATE expenses SET source_type = NULL, source_id = NULL WHERE group_id = ?', [
+          groupId,
+        ]),
+      'before the write transaction'
+    );
+
+    expect(outcome.status).toBe(200);
+    const rows = (await legRows(groupId)) as { vehicle_id: string; source_type: unknown }[];
+    expect(rows.map((row) => [row.vehicle_id, row.source_type])).toEqual(
+      [a, b].sort().map((vehicleId) => [vehicleId, null])
+    );
   });
 });

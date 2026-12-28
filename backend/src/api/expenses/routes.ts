@@ -115,7 +115,10 @@ import type { SeenExpense } from './move-guards';
 import {
   assertFinancingSourceValid,
   assertSplitFinancingSourceValid,
-  authorizeLockedLegs,
+  authorizeLockedEdit,
+  locatedSplitGroup,
+  locateSplitGroup,
+  refuseSplitMove,
 } from './split-edit-access';
 import {
   clearFuelFieldsIfNotFuel,
@@ -367,10 +370,12 @@ const fromSplitGroup: ResourceOf = async (c) => {
 const fromSplitGroupDeletable: ResourceOf = async (c) =>
   exceptOwnArchived(c, rememberCarsAtCheck(c, (await fromSplitGroup(c)) as Resource[]));
 
-const fromSplitGroupAndBody: ResourceOf = async (c) => [
-  ...((await fromSplitGroup(c)) as Resource[]),
-  ...((await fromSplitBody(c)) as Resource[]),
-];
+const fromSplitEdit: ResourceOf = async (c) => {
+  const group = await locateSplitGroup(c);
+  const destination = (await fromSplitBody(c)) as Resource[];
+  await loadResolver(c, [...vehicleResources(group.vehicleIds), ...destination]);
+  return destination;
+};
 
 function groupOf(siblings: readonly Expense[]): SplitGroupInfo {
   const first = siblings[0];
@@ -515,37 +520,15 @@ routes.put(
   '/split/:id',
   zValidator('param', commonSchemas.idParam),
   zValidator('json', updateSplitSchema),
-  authorize(fromSplitGroupAndBody),
+  authorize(fromSplitEdit),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
     const data = c.req.valid('json');
-
-    const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
-    if (!groupInfo) throw new NotFoundError('Split expense');
-    if (groupInfo.sourceType === 'insurance_term') {
-      throw new ValidationError(
-        'This split is managed by an insurance term. Edit the term to change how its premium is split.'
-      );
-    }
-    const existingConfig: SplitConfig = { method: 'even', vehicleIds: groupInfo.vehicleIds };
-    await requireSplitWriteAccess(c, existingConfig);
-    const { ownerId: newOwnerId, writesFinancials: mayTouch } = await requireSplitWriteAccess(
-      c,
-      data.splitConfig
-    );
-    if (newOwnerId !== groupInfo.ownerId) {
-      throw new ValidationError('A split cannot be moved to a vehicle owned by a different user');
-    }
-    assertMayTouchFinancialExpense(mayTouch, groupInfo.sourceType);
-    assertMaySeeExpense(mayTouch, groupInfo);
+    const groupInfo = locatedSplitGroup(c);
     const vehicleIds = splitConfigVehicleIds(data.splitConfig);
-    await assertSplitFinancingSourceValid(groupInfo.sourceType, groupInfo.sourceId, vehicleIds);
-    const authorizeLegs = authorizeLockedLegs(c, {
-      ownerId: groupInfo.ownerId,
-      vehicleIds,
-      writesFinancials: mayTouch,
-    });
+    const { ownerId: newOwnerId } = await requireSplitWriteAccess(c, data.splitConfig);
+    if (newOwnerId !== groupInfo.ownerId) await refuseSplitMove(c, vehicleIds);
+    const authorizeEdit = authorizeLockedEdit(c, vehicleIds);
 
     const scale = await repos().preferences.moneyScale(groupInfo.ownerId);
     const siblings = await repos().preferences.writeAtScale(groupInfo.ownerId, scale, () =>
@@ -554,7 +537,7 @@ routes.put(
         splitFromApi(data, scale),
         groupInfo.ownerId,
         data.expectedUpdatedAt,
-        authorizeLegs
+        authorizeEdit
       )
     );
     const first = siblings[0];
