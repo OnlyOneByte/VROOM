@@ -7,6 +7,7 @@ import { failWrites } from '../../../test-helpers/fail-writes';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { DEMO_USER_ID } from '../demo';
 import { STORED_SESSION_PREFIX, storedSessionId } from '../session-id';
+import { SESSION_COOKIE_NAME } from '../session-store';
 
 let ctx: TestApp;
 
@@ -25,7 +26,7 @@ interface SessionView {
   signInMethod: string | null;
 }
 
-const cookieFor = (sessionId: string) => `${appContext().lucia.sessionCookieName}=${sessionId}`;
+const cookieFor = (sessionId: string) => `${SESSION_COOKIE_NAME}=${sessionId}`;
 const currentId = () => ctx.cookie.split('=')[1] as string;
 
 function send(cookie: string, method: string, path: string): Promise<Response> {
@@ -40,7 +41,7 @@ async function signInAgain(
   details: Partial<SessionView> = {}
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
-  const session = await appContext().lucia.createSession(userId, {
+  const session = await appContext().sessions.create(userId, {
     createdAt: now - 3600,
     lastSeenAt: now - 600,
     device: 'Safari on iOS',
@@ -166,9 +167,7 @@ describe('DELETE /auth/sessions/:id', () => {
     const mine = (await list()).data.find((s) => s.current) as SessionView;
     const res = await send(ctx.cookie, 'DELETE', `/api/v1/auth/sessions/${mine.id}`);
     expect(res.status).toBe(204);
-    expect(res.headers.get('set-cookie') ?? '').toContain(
-      `${appContext().lucia.sessionCookieName}=;`
-    );
+    expect(res.headers.get('set-cookie') ?? '').toContain(`${SESSION_COOKIE_NAME}=;`);
     expect(await works(currentId())).toBe(401);
   });
 });

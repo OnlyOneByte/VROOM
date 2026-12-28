@@ -3,7 +3,7 @@ import { AnalyticsInsightsRepository } from './api/analytics/insights';
 import { AnalyticsQueryRepository } from './api/analytics/query-repository';
 import { AnalyticsRepository } from './api/analytics/repository';
 import { AuthProviderRepository } from './api/auth/auth-provider-repository';
-import { createLucia } from './api/auth/lucia';
+import { SessionStore } from './api/auth/session-store';
 import { CommunityCollectorRepository } from './api/community/collector-repository';
 import { CommunityStatsRepository } from './api/community/repository';
 import { ExpenseRepository } from './api/expenses/repository';
@@ -28,18 +28,18 @@ import type { AppDb } from './db/handle';
 
 export function createAppContext(sqlite: Database) {
   const asyncDb = openAsyncDatabase(sqlite).db;
-  return contextOn(asyncDb, createLucia(asyncDb));
+  return contextOn(asyncDb);
 }
 
 export function createPostgresAppContext(db: AsyncPgDatabase): AppContext {
-  return contextOn(portableDatabase(db), createLucia(db, 'pg'));
+  return contextOn(portableDatabase(db));
 }
 
-function contextOn(asyncDb: AppDb, lucia: ReturnType<typeof createLucia>) {
+function contextOn(asyncDb: AppDb) {
   const analyticsQuery = new AnalyticsQueryRepository(asyncDb);
   return {
     asyncDb,
-    lucia,
+    sessions: new SessionStore(asyncDb),
     repos: {
       analytics: new AnalyticsRepository(asyncDb),
       analyticsInsights: new AnalyticsInsightsRepository(asyncDb, analyticsQuery),

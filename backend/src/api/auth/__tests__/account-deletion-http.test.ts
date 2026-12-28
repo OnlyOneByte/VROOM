@@ -23,6 +23,7 @@ import { cancelDeletion, scheduleDeletion } from '../deletion';
 import { prepareDemoGarage } from '../demo';
 import type { OAuthProviderConfig } from '../providers/types';
 import { storedSessionId } from '../session-id';
+import { SESSION_COOKIE_NAME } from '../session-store';
 
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -337,7 +338,7 @@ describe('requesting deletion', () => {
 
   test('signs the account out everywhere and stores a deadline exactly seven days out', async () => {
     const other = await createInvitee(ctx, 'deletion-bystander');
-    await appContext().lucia.createSession(ctx.user.id, {});
+    await appContext().sessions.create(ctx.user.id, {});
     expect(await sessionCount()).toBe(2);
 
     const res = await requestDeletion();
@@ -395,7 +396,7 @@ describe('requesting deletion', () => {
   test('a delayed request whose session was ended ends no newer session while deletion is pending', async () => {
     const [delayedSession] = await storedSessionsOf();
     const first = await scheduled();
-    const fresh = await appContext().lucia.createSession(ctx.user.id, {});
+    const fresh = await appContext().sessions.create(ctx.user.id, {});
 
     at(5_000);
     const delayed = scheduleDeletion({
@@ -614,7 +615,7 @@ describe('signing in during the grace period', () => {
       { headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' } },
       ip
     );
-    const name = appContext().lucia.sessionCookieName;
+    const name = SESSION_COOKIE_NAME;
     const session = res.headers
       .get('set-cookie')
       ?.split(/,(?=\s*\w+=)/)

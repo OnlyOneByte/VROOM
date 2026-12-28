@@ -1,7 +1,6 @@
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { appContext } from '../../app-context';
 import { DemoReadOnlyError } from '../../errors';
 import { requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
@@ -14,6 +13,7 @@ import {
 } from './deletion';
 import { DEMO_USER_ID } from './demo';
 import { storedSessionId } from './session-id';
+import { SESSION_COOKIE_NAME } from './session-store';
 import { clearSessionCookie } from './utils';
 
 export const DELETION_CONFIRMATION = 'DELETE';
@@ -48,7 +48,7 @@ deletionRoutes.post(
   zValidator('json', confirmSchema),
   async (c) => {
     const scheduled = await scheduleDeletion(accountOf(c));
-    clearSessionCookie(c, appContext().lucia.sessionCookieName);
+    clearSessionCookie(c, SESSION_COOKIE_NAME);
     return c.json({ success: true, data: scheduled });
   }
 );

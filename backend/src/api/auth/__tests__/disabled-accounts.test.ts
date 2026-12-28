@@ -5,6 +5,7 @@ import { sessions, userProviders, users } from '../../../db/schema';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import type { OAuthProviderConfig } from '../providers/types';
 import { storedSessionId } from '../session-id';
+import { SESSION_COOKIE_NAME } from '../session-store';
 
 let ctx: TestApp;
 let githubAuthProvider: OAuthProviderConfig;
@@ -101,10 +102,10 @@ describe('a turned-off account', () => {
   });
 
   test('a sign-in that is under way when the account is turned off gets no session', async () => {
-    const lucia = appContext().lucia;
-    const original = lucia.createSession.bind(lucia);
+    const store = appContext().sessions;
+    const original = store.create.bind(store);
     spies.push(
-      spyOn(lucia, 'createSession').mockImplementation(async (...args) => {
+      spyOn(store, 'create').mockImplementation(async (...args) => {
         const session = await original(...args);
         await turnOff();
         return session;
@@ -134,7 +135,7 @@ describe('a turned-off account', () => {
     expect(res.headers.get('location')).toContain('/dashboard');
     const cookie = sessionCookieOf(res);
     const me = await ctx.app.request('/api/v1/auth/me', {
-      headers: { Cookie: `${appContext().lucia.sessionCookieName}=${cookie}` },
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${cookie}` },
     });
     expect(me.status).toBe(200);
   });

@@ -1,14 +1,16 @@
 import type { Context } from 'hono';
 import { deleteCookie, setCookie } from 'hono/cookie';
 import type { CookieOptions } from 'hono/utils/cookie';
-import type { Lucia, Session, User } from 'lucia';
 import { CONFIG } from '../../config';
 import { logger } from '../../utils/logger';
+import { demoSessionExpiresAt } from './demo-session-id';
 import { LAST_SEEN_STEP_SECONDS, markSessionSeen } from './session-details';
+import { SESSION_COOKIE_NAME } from './session-store';
+import type { AuthSession, SessionUser, SessionValidator } from './session-types';
 
 interface SessionRefreshResult {
-  session: Session;
-  user: User;
+  session: AuthSession;
+  user: SessionUser;
   refreshed: boolean;
 }
 
@@ -40,7 +42,7 @@ function sessionCookieOptions(): CookieOptions {
 export function setSessionCookie(
   c: Context,
   cookieName: string,
-  session: Pick<Session, 'id' | 'expiresAt'>
+  session: Pick<AuthSession, 'id' | 'expiresAt'>
 ): void {
   const demoExpiresAt = demoSessionExpiresAt(session.id);
   const expires =
@@ -74,29 +76,21 @@ export function consumeOAuthState(
   return entry;
 }
 
-export const DEMO_SESSION_PREFIX = 'demo_';
-
-export function demoSessionExpiresAt(sessionId: string): Date | null {
-  if (!sessionId.startsWith(DEMO_SESSION_PREFIX)) return null;
-  const issuedAt = Number(sessionId.slice(DEMO_SESSION_PREFIX.length).split('_')[0]);
-  return new Date((Number.isFinite(issuedAt) ? issuedAt : 0) + CONFIG.demo.sessionDuration);
-}
-
-// Lucia extends the DB expiry without rewriting the cookie; re-issue it or the browser drops a live session.
+// The store extends the DB expiry without rewriting the cookie; re-issue it or the browser drops a live session.
 export async function validateAndRefreshSession(
   sessionId: string,
-  lucia: Lucia,
+  sessions: SessionValidator,
   c?: Context
 ): Promise<SessionRefreshResult | null> {
   const demoExpiresAt = demoSessionExpiresAt(sessionId);
-  const { session, user } = await lucia.validateSession(sessionId);
+  const { session, user } = await sessions.validate(sessionId);
 
   if (!session || !user) {
     return null;
   }
 
   if (user.disabled) {
-    await lucia.invalidateSession(sessionId);
+    await sessions.invalidate(sessionId);
     return null;
   }
 
@@ -123,7 +117,7 @@ export async function validateAndRefreshSession(
     };
   }
 
-  if (c) setSessionCookie(c, lucia.sessionCookieName, session);
+  if (c) setSessionCookie(c, SESSION_COOKIE_NAME, session);
 
   logger.info('Session cookie re-issued for an extended session', {
     userId: user.id,

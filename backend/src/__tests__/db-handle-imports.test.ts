@@ -11,17 +11,12 @@ const DIALECT_DIRS = ['db/sqlite/', 'db/pg/'];
 const SQLITE_HANDLE_TYPE =
   /\b(?:AsyncAppDatabase|AsyncHandle|AsyncTransaction|SqliteAppDatabase|SQLiteColumn|SQLiteTable)\b/;
 
-const TOLERATED = ['api/auth/lucia.ts'];
+const TOLERATED: string[] = [];
 
 const SQLITE_ADAPTER_IMPORT =
   /(?:\bfrom\s+|\bimport\s*\(\s*)(['"])(?:\.{1,2}\/)+(?:db\/)?async-sqlite(?:\.ts)?\1/;
 
-const ADAPTER_IMPORT_TOLERATED = [
-  'api/auth/lucia.ts',
-  'app-context.ts',
-  'db/boot.ts',
-  'db/connection.ts',
-];
+const ADAPTER_IMPORT_TOLERATED = ['app-context.ts', 'db/boot.ts', 'db/connection.ts'];
 
 function productionSources(dir: string = SRC_ROOT): string[] {
   const out: string[] = [];
@@ -58,9 +53,7 @@ function offendingSources(offends: (src: string) => boolean): string[] {
 
 const DIALECT_NAME = /\b(?:ACTIVE_DIALECT|dialectFromUrl)\b/g;
 
-const DIALECT_NAME_TOLERATED: Record<string, number> = {
-  'api/auth/lucia.ts': 3,
-};
+const DIALECT_NAME_TOLERATED: Record<string, number> = {};
 
 function dialectNameUses(src: string): number {
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
@@ -139,5 +132,53 @@ ratchet({
     expect(isDialectFile('db/sqlite/schema.ts')).toBe(true);
     expect(isDialectFile('db/connection.ts')).toBe(false);
     expect(isDialectFile('db/schema.ts')).toBe(false);
+  },
+});
+
+const LUCIA_IMPORT =
+  /(?:\bfrom\s+|\bimport\s*\(\s*|^\s*import\s+|\brequire\s*\(\s*)(['"])(?:lucia|@lucia-auth\/[^'"]+)(?:\/[^'"]*)?\1/m;
+
+function importsLucia(src: string): boolean {
+  return LUCIA_IMPORT.test(src);
+}
+
+function everySource(dir: string = SRC_ROOT): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) {
+      if (entry !== 'node_modules') out.push(...everySource(full));
+    } else if (entry.endsWith('.ts') && full !== import.meta.path) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+ratchet({
+  name: 'Nothing under src/ imports Lucia',
+  tolerated: [],
+  guidance:
+    'Sessions run on SessionStore in backend/src/api/auth/session-store.ts. Import ' +
+    'SESSION_COOKIE_NAME, generateSessionToken and the session types from there and from ' +
+    'session-types.ts, never from lucia or @lucia-auth/*. Files importing Lucia:',
+  scan: () =>
+    everySource()
+      .filter((file) => importsLucia(readFileSync(file, 'utf-8')))
+      .map((file) => relative(SRC_ROOT, file)),
+  probe: () => {
+    expect(importsLucia("import { Lucia } from 'lucia';")).toBe(true);
+    expect(importsLucia('import type { Session } from "lucia";')).toBe(true);
+    expect(
+      importsLucia("import { DrizzleSQLiteAdapter } from '@lucia-auth/adapter-drizzle';")
+    ).toBe(true);
+    expect(importsLucia("const { Lucia } = await import('lucia');")).toBe(true);
+    expect(importsLucia("import 'lucia';")).toBe(true);
+    expect(importsLucia("import { createLucia } from '../lucia';")).toBe(false);
+    expect(importsLucia("import { SESSION_COOKIE_NAME } from './session-store';")).toBe(false);
+    expect(importsLucia('// lucia is gone')).toBe(false);
+    expect(everySource().map((file) => relative(SRC_ROOT, file))).toContain(
+      'api/auth/__tests__/reference/session-dev.ts'
+    );
   },
 });

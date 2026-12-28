@@ -40,7 +40,9 @@ import {
   type VehicleFacts,
   withImplied,
 } from './resolve';
-import { DEMO_ROLE_KEY, ROLE_REACH, ROLE_TEMPLATES, type RoleScope } from './roles';
+import { builtInRoleId, DEMO_ROLE_KEY, ROLE_REACH, ROLE_TEMPLATES, type RoleScope } from './roles';
+
+export { builtInRoleId };
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -77,10 +79,6 @@ export function refuseUnheld(
   if (missing.length > 0) {
     throw new ForbiddenError(`You can only grant permissions you hold: ${missing.join(', ')}`);
   }
-}
-
-export function builtInRoleId(key: string): string {
-  return `builtin_${key}`;
 }
 
 const PLANNED_PERMISSIONS = PERMISSION_REGISTRY.list.filter((d) => d.planned).map((d) => d.id);
