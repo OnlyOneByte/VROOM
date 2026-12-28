@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext, repos } from '../../../app-context';
 import { expenses } from '../../../db/schema';
-import { activityChecksSettled } from '../../../middleware/activity';
 import {
   createTestApp,
   type DataEnvelope,
@@ -464,37 +463,32 @@ describe('a split edit authorizes the legs it locked', () => {
     expect(await legRows(groupId)).toEqual(before);
   });
 
-  test('a refusal in an account with no settings row writes no settings row', async () => {
-    const [financed, plain] = [await car('Row financed'), await car('Row plain')];
-    await member.acceptShare(financed, 'co_owner');
-    await member.acceptShare(plain, 'co_owner');
-    const financingId = await financingOn(financed);
-    const groupId = await ownerSplit([financed], {
-      sourceType: 'financing',
-      sourceId: financingId,
+  test('a stale version gets the same conflict body as the other locked refusals', async () => {
+    const [a, b] = [await car('Stale A'), await car('Stale B')];
+    const created = await ctx.authed('POST', '/api/v1/expenses/split', {
+      splitConfig: { method: 'even', vehicleIds: [a, b] },
+      category: 'maintenance',
+      totalAmount: 30,
+      date: '2024-02-01T00:00:00.000Z',
     });
-    const settingsRows = () =>
-      ctx.sql.all('SELECT user_id FROM user_preferences WHERE user_id = ?', [ctx.user.id]);
-    await activityChecksSettled();
-    expect(await settingsRows()).toHaveLength(1);
-    await ctx.sql.run('DELETE FROM user_preferences WHERE user_id = ?', [ctx.user.id]);
+    const split =
+      await json<DataEnvelope<{ groupId: string; siblings: { updatedAt: string }[] }>>(created);
+    const { groupId } = split.data;
+    const expectedUpdatedAt = split.data.siblings
+      .map((leg) => leg.updatedAt)
+      .sort()
+      .at(-1);
+    const edit = (totalAmount: number) =>
+      ctx.authed('PUT', `/api/v1/expenses/split/${groupId}`, {
+        splitConfig: { method: 'even', vehicleIds: [a, b] },
+        totalAmount,
+        expectedUpdatedAt,
+      });
+    expect((await edit(40)).status).toBe(200);
     const before = await legRows(groupId);
 
-    const res = await member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
-      splitConfig: { method: 'even', vehicleIds: [plain] },
-      totalAmount: 40,
-    });
-
-    expect(await outcomeOf(res)).toEqual(REFUSED);
+    expect(await outcomeOf(await edit(50))).toEqual(REFUSED);
     expect(await legRows(groupId)).toEqual(before);
-    expect(await settingsRows()).toEqual([]);
-
-    const allowed = await member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
-      splitConfig: { method: 'even', vehicleIds: [financed] },
-      totalAmount: 40,
-    });
-    expect(allowed.status).toBe(200);
-    expect(await settingsRows()).toHaveLength(1);
   });
 
   test('the response hides what the permissions read under the locks hide', async () => {

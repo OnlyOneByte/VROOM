@@ -136,25 +136,29 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return held;
     }
 
-    function editHeldInItsTransaction(ownerId: string) {
-      const held = heldGate();
+    function editPidInItsTransaction(ownerId: string): Promise<number> {
+      const seen = Promise.withResolvers<number>();
+      let armed = true;
       const preferences = repos().preferences;
       const unspied = preferences.lockedMoneyScale.bind(preferences);
       spies.push(
         spyOn(preferences, 'lockedMoneyScale').mockImplementation(async (userId, rowRequired) => {
-          if (userId === ownerId && inAsyncTransaction()) await held.hold(appContext().asyncDb);
+          if (armed && userId === ownerId && inAsyncTransaction()) {
+            armed = false;
+            seen.resolve(await backendPidOf(appContext().asyncDb));
+          }
           return unspied(userId, rowRequired);
         })
       );
-      return held;
+      return seen.promise;
     }
 
-    async function transactionStates(pids: readonly number[]): Promise<string[]> {
-      const rows = await server.query<{ state: string }>(
-        'select state from pg_stat_activity where pid = any(?::int[]) order by pid',
-        [`{${pids.join(',')}}`]
+    async function blockedBy(holderPid: number, pid: number): Promise<boolean> {
+      const [row] = await server.query<{ blocked: boolean }>(
+        'select ?::int = any(pg_blocking_pids(?::int)) as blocked',
+        [holderPid, pid]
       );
-      return rows.map((row) => row.state);
+      return row?.blocked === true;
     }
 
     async function reachedOrEnded(reached: Promise<number>, run: Promise<string>, what: string) {
@@ -171,20 +175,25 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       const heldRestore = restoreHeldBeforeCommit();
       const restored = restoring(ownerId, zip)();
       const restorePid = await reachedOrEnded(heldRestore.reached, restored, 'restore');
-      const heldEdit = editHeldInItsTransaction(ownerId);
+      const editPid = editPidInItsTransaction(ownerId);
       const edited = edit();
-      const editPid = await reachedOrEnded(heldEdit.reached, edited, 'edit');
-      const overlap = {
-        twoBackends: editPid !== restorePid,
-        states: await transactionStates([restorePid, editPid]),
+      let editEnded = false;
+      const endEdit = () => {
+        editEnded = true;
+      };
+      edited.then(endEdit, endEdit);
+      const pid = await reachedOrEnded(editPid, edited, 'edit');
+      await server.untilBlocked(1, () => editEnded);
+      const waited = {
+        otherBackend: pid !== restorePid,
+        blocked: await blockedBy(restorePid, pid),
       };
       heldRestore.release();
       const restoreOutcome = await restored;
-      heldEdit.release();
       const editOutcome = await edited;
-      expect(overlap, 'the edit held its transaction open while the restore held its own').toEqual({
-        twoBackends: true,
-        states: ['idle in transaction', 'idle in transaction'],
+      expect(waited, 'the edit waited on a lock the held restore transaction holds').toEqual({
+        otherBackend: true,
+        blocked: true,
       });
       return [restoreOutcome, editOutcome];
     }

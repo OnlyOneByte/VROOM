@@ -5,7 +5,6 @@ import { AppError, ExpenseChangedError, NotFoundError, ValidationError } from '.
 import { enforce } from '../../permissions/authorize';
 import { grantSnapshot, loadingResolverFor, vehicleResources } from '../../permissions/grants';
 import { createLoadingResolver, type LoadingResolver } from '../../permissions/resolve';
-import { minorUnitScale } from '../../utils/money';
 import {
   accessFrom,
   assertMaySeeExpense,
@@ -14,7 +13,6 @@ import {
   type VehicleAccess,
   writesFinancials,
 } from '../../utils/vehicle-access';
-import { DEFAULT_CURRENCY } from '../settings/repository';
 import { type SplitGroupInfo, splitAuthor } from './entry-actions';
 import type { LockedSplitEdit } from './split-service';
 import type { SplitConfig } from './validation';
@@ -215,6 +213,10 @@ function lockedSplitEdit(c: Context, ownerId: string, destination: readonly stri
 
 type SplitEdit = { splitConfig: SplitConfig; totalAmount?: number };
 
+function withoutStoredVersion(error: unknown): never {
+  throw error instanceof ExpenseChangedError ? new ExpenseChangedError(null) : error;
+}
+
 export async function writeLockedSplitEdit(
   c: Context,
   edit: {
@@ -227,27 +229,18 @@ export async function writeLockedSplitEdit(
 ): Promise<{ siblings: Expense[]; scale: number }> {
   const { groupId, ownerId, expectedUpdatedAt } = edit;
   const locked = lockedSplitEdit(c, ownerId, edit.destination);
-  const settings = await repos().preferences.getByUserId(ownerId);
-  const scale = minorUnitScale(settings?.currencyUnit ?? DEFAULT_CURRENCY);
-  const split = edit.atScale(scale);
-  if (!settings) {
-    await repos().expenses.checkSplitEdit(
-      groupId,
-      split,
-      ownerId,
-      expectedUpdatedAt,
-      locked.authorize
-    );
-  }
-  const siblings = await repos().preferences.writeAtScale(ownerId, scale, () =>
-    repos().expenses.updateSplitExpense(
-      groupId,
-      split,
-      ownerId,
-      expectedUpdatedAt,
-      locked.authorize
+  const scale = await repos().preferences.moneyScale(ownerId);
+  const siblings = await repos()
+    .preferences.writeAtScale(ownerId, scale, () =>
+      repos().expenses.updateSplitExpense(
+        groupId,
+        edit.atScale(scale),
+        ownerId,
+        expectedUpdatedAt,
+        locked.authorize
+      )
     )
-  );
+    .catch(withoutStoredVersion);
   locked.viewWithLockedPermissions();
   return { siblings, scale };
 }

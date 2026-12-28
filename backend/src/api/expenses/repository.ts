@@ -1115,7 +1115,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     expectedUpdatedAt?: Date,
     authorizeEdit?: (locked: LockedSplitEdit) => Promise<void>
   ): Promise<Expense[]> {
-    return this.inSplitEditTransaction(groupId, async (tx) => {
+    const update = async (tx: AppHandle) => {
       const { existing, plan, totalAmount, legTimes } = await lockedSplitEditPlan(tx, {
         groupId,
         data,
@@ -1132,27 +1132,9 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
         groupTotal: totalAmount,
         updatedAt: nextUpdatedAt(legTimes),
       });
-    });
-  }
-
-  async checkSplitEdit(
-    groupId: string,
-    data: { splitConfig: SplitConfig; totalAmount?: number },
-    userId: string,
-    expectedUpdatedAt: Date | undefined,
-    authorizeEdit: (locked: LockedSplitEdit) => Promise<void>
-  ): Promise<void> {
-    await this.inSplitEditTransaction(groupId, (tx) =>
-      lockedSplitEditPlan(tx, { groupId, data, userId, expectedUpdatedAt, authorizeEdit })
-    );
-  }
-
-  private async inSplitEditTransaction<T>(
-    groupId: string,
-    run: (tx: AppHandle) => Promise<T>
-  ): Promise<T> {
+    };
     try {
-      return await (inAsyncTransaction() ? run(this.db) : this.db.transaction(run));
+      return await (inAsyncTransaction() ? update(this.db) : this.db.transaction(update));
     } catch (error) {
       if (error instanceof AppError) throw error;
       logger.error('Failed to update split expense', {

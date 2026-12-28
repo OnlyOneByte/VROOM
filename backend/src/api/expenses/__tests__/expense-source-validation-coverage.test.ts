@@ -59,20 +59,16 @@ describe('expense source-link validation coverage', () => {
     );
   });
 
-  test('the locked split edit runs the locked check on every transaction that reads the legs', () => {
+  test('the locked split edit runs the locked check in the transaction that writes', () => {
     const lockedWrite = LOCKED_EDIT_SRC.slice(
       LOCKED_EDIT_SRC.indexOf('export async function writeLockedSplitEdit(')
     );
-    for (const call of [
-      'repos().expenses.checkSplitEdit(',
-      'repos().expenses.updateSplitExpense(',
-    ]) {
-      const calls = lockedWrite.split(call);
-      expect(calls.length - 1, `${call} appears once`).toBe(1);
-      expect(calls[1]?.split(')')[0], `${call} passes the locked check`).toContain(
-        'locked.authorize'
-      );
-    }
+    const call = 'repos().expenses.updateSplitExpense(';
+    const calls = lockedWrite.split(call);
+    expect(calls.length - 1, `${call} appears once`).toBe(1);
+    expect(calls[1], `${call} passes the locked check`).toMatch(
+      /^\s*groupId,\s*edit\.atScale\(scale\),\s*ownerId,\s*expectedUpdatedAt,\s*locked\.authorize\s*\)/
+    );
   });
 
   test('the import path stays source-link-free (it never sets sourceType/sourceId)', async () => {
