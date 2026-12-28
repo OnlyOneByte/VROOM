@@ -7,10 +7,9 @@ const PERSIST_CALLS = [
   'repos().expenses.update(',
   'repos().expenses.updateIfUnchanged(',
   'repos().expenses.createSplitExpense(',
-  'repos().expenses.updateSplitExpense(',
 ] as const;
 
-const VALIDATOR_RE = /await assert(Split)?FinancingSourceValid\(|lockedSplitEdit\(/g;
+const VALIDATOR_RE = /await assert(Split)?FinancingSourceValid\(/g;
 const LOCKED_EDIT_SRC = await Bun.file(`${import.meta.dir}/../split-edit-access.ts`).text();
 
 function handlerStartBefore(offset: number): number {
@@ -24,12 +23,14 @@ function handlerStartBefore(offset: number): number {
 }
 
 describe('expense source-link validation coverage', () => {
-  test('routes.ts has exactly five expense-persist write paths', () => {
+  test('routes.ts has exactly four expense-persist write paths and the locked split edit', () => {
     for (const call of PERSIST_CALLS) {
       const n = ROUTES_SRC.split(call).length - 1;
       expect(n, `${call} should appear exactly once`).toBe(1);
     }
     expect(ROUTES_SRC).toContain('repos().expenses.importExpenses(');
+    expect(ROUTES_SRC.split('writeLockedSplitEdit(c, ').length - 1).toBe(1);
+    expect(ROUTES_SRC).not.toContain('repos().expenses.updateSplitExpense(');
   });
 
   test('every expense-persist call is preceded WITHIN ITS HANDLER by a financing-source validator', () => {
@@ -56,6 +57,22 @@ describe('expense source-link validation coverage', () => {
     expect(lockedCheck).toContain(
       'await assertSplitFinancingSourceValid(shape.sourceType, shape.sourceId, destination)'
     );
+  });
+
+  test('the locked split edit runs the locked check on every transaction that reads the legs', () => {
+    const lockedWrite = LOCKED_EDIT_SRC.slice(
+      LOCKED_EDIT_SRC.indexOf('export async function writeLockedSplitEdit(')
+    );
+    for (const call of [
+      'repos().expenses.checkSplitEdit(',
+      'repos().expenses.updateSplitExpense(',
+    ]) {
+      const calls = lockedWrite.split(call);
+      expect(calls.length - 1, `${call} appears once`).toBe(1);
+      expect(calls[1]?.split(')')[0], `${call} passes the locked check`).toContain(
+        'locked.authorize'
+      );
+    }
   });
 
   test('the import path stays source-link-free (it never sets sourceType/sourceId)', async () => {

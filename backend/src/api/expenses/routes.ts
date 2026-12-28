@@ -122,7 +122,7 @@ import {
   assertSplitFinancingSourceValid,
   locatedSplitGroup,
   locateSplitGroup,
-  lockedSplitEdit,
+  writeLockedSplitEdit,
 } from './split-edit-access';
 import {
   clearFuelFieldsIfNotFuel,
@@ -531,29 +531,20 @@ routes.put(
     const data = c.req.valid('json');
     const located = locatedSplitGroup(c);
     await requireSplitWriteAccess(c, { method: 'even', vehicleIds: located.vehicleIds });
-    const { ownerId, writesFinancials: mayTouch } = await requireSplitWriteAccess(
-      c,
-      data.splitConfig
-    );
+    const { writesFinancials: mayTouch } = await requireSplitWriteAccess(c, data.splitConfig);
     assertMayTouchFinancialExpense(mayTouch, located.sourceType);
     assertMaySeeExpense(mayTouch, located);
-    const edit = lockedSplitEdit(c, ownerId, splitConfigVehicleIds(data.splitConfig));
-
-    const scale = await repos().preferences.moneyScale(ownerId);
-    const siblings = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().expenses.updateSplitExpense(
-        id,
-        splitFromApi(data, scale),
-        ownerId,
-        data.expectedUpdatedAt,
-        edit.authorize
-      )
-    );
+    const { siblings, scale } = await writeLockedSplitEdit(c, {
+      groupId: id,
+      ownerId: located.ownerId,
+      expectedUpdatedAt: data.expectedUpdatedAt,
+      destination: splitConfigVehicleIds(data.splitConfig),
+      atScale: (atScale) => splitFromApi(data, atScale),
+    });
     const first = siblings[0];
     if (!first?.groupId || first.groupTotal == null || !first.splitMethod) {
       throw new ValidationError('Split expense update returned invalid data');
     }
-    edit.viewWithLockedPermissions();
 
     return c.json({
       success: true,

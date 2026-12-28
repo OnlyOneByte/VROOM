@@ -7,7 +7,8 @@ import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/r
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
 import { ConflictError, NotFoundError, ValidationError } from '../../errors';
-import { percentageToBasisPoints, type SplitConfig } from './validation';
+import { assertNotChanged, latestOf } from './updated-at';
+import { percentageToBasisPoints, type SplitConfig, splitConfigVehicleIds } from './validation';
 
 interface SiblingParams {
   groupId: string;
@@ -365,4 +366,27 @@ export async function lockedSplitLegsForEdit(
     legs: rows.map((row) => decodeAliased<Expense>(expenses, row, 'e')),
     carsOwned: Number(rows[0]?.owned) === 1,
   };
+}
+
+export async function lockedSplitEditPlan(
+  tx: AppHandle,
+  edit: {
+    groupId: string;
+    data: { splitConfig: SplitConfig; totalAmount?: number };
+    userId: string;
+    expectedUpdatedAt: Date | undefined;
+    authorizeEdit: ((locked: LockedSplitEdit) => Promise<void>) | undefined;
+  }
+) {
+  const cars = splitConfigVehicleIds(edit.data.splitConfig);
+  const { legs, carsOwned } = await lockedSplitLegsForEdit(tx, edit.groupId, edit.userId, cars);
+  const { totalAmount, plan } = planSplitEdit(edit.data, legs);
+  await edit.authorizeEdit?.({ legs, removed: plan.removed });
+  const [firstOld, ...restOld] = legs;
+  if (!firstOld) throw new NotFoundError('Split expense');
+  const existing: [Expense, ...Expense[]] = [firstOld, ...restOld];
+  const legTimes = existing.map((leg) => leg.updatedAt);
+  assertNotChanged(latestOf(legTimes), edit.expectedUpdatedAt);
+  if (!carsOwned) throw carChangedHands();
+  return { existing, plan, totalAmount, legTimes };
 }
