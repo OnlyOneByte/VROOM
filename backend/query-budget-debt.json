@@ -138,13 +138,7 @@
     }
   },
   "unbudgeted": [
-    "GET /api/v1/auth/link/:authProvider",
     "GET /api/v1/auth/callback/link/:authProvider",
-    "GET /api/v1/auth/capabilities",
-    "GET /api/v1/auth/sessions",
-    "GET /api/v1/auth/events",
-    "GET /api/v1/auth/accounts",
-    "GET /api/v1/auth/providers/connect/google",
     "GET /api/v1/auth/callback/provider/google",
     "GET /api/v1/photos/receipt-drafts",
     "GET /api/v1/providers",
