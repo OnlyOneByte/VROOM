@@ -5,6 +5,7 @@ import { AppError, ExpenseChangedError, NotFoundError, ValidationError } from '.
 import { enforce } from '../../permissions/authorize';
 import { grantSnapshot, loadingResolverFor, vehicleResources } from '../../permissions/grants';
 import { createLoadingResolver, type LoadingResolver } from '../../permissions/resolve';
+import { minorUnitScale } from '../../utils/money';
 import {
   accessFrom,
   assertMaySeeExpense,
@@ -13,8 +14,10 @@ import {
   type VehicleAccess,
   writesFinancials,
 } from '../../utils/vehicle-access';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import { type SplitGroupInfo, splitAuthor } from './entry-actions';
 import type { LockedSplitEdit } from './split-service';
+import type { SplitConfig } from './validation';
 
 export async function assertFinancingSourceValid(
   sourceType: string | null | undefined,
@@ -193,7 +196,7 @@ async function refuseLockedEdit(
   return resolver;
 }
 
-export function lockedSplitEdit(c: Context, ownerId: string, destination: readonly string[]) {
+function lockedSplitEdit(c: Context, ownerId: string, destination: readonly string[]) {
   let lockedPermissions: LoadingResolver | undefined;
   return {
     authorize: async (locked: LockedSplitEdit): Promise<void> => {
@@ -208,4 +211,43 @@ export function lockedSplitEdit(c: Context, ownerId: string, destination: readon
       if (lockedPermissions) c.set('resolver', lockedPermissions);
     },
   };
+}
+
+type SplitEdit = { splitConfig: SplitConfig; totalAmount?: number };
+
+export async function writeLockedSplitEdit(
+  c: Context,
+  edit: {
+    groupId: string;
+    ownerId: string;
+    expectedUpdatedAt: Date | undefined;
+    destination: readonly string[];
+    atScale: (scale: number) => SplitEdit;
+  }
+): Promise<{ siblings: Expense[]; scale: number }> {
+  const { groupId, ownerId, expectedUpdatedAt } = edit;
+  const locked = lockedSplitEdit(c, ownerId, edit.destination);
+  const settings = await repos().preferences.getByUserId(ownerId);
+  const scale = minorUnitScale(settings?.currencyUnit ?? DEFAULT_CURRENCY);
+  const split = edit.atScale(scale);
+  if (!settings) {
+    await repos().expenses.checkSplitEdit(
+      groupId,
+      split,
+      ownerId,
+      expectedUpdatedAt,
+      locked.authorize
+    );
+  }
+  const siblings = await repos().preferences.writeAtScale(ownerId, scale, () =>
+    repos().expenses.updateSplitExpense(
+      groupId,
+      split,
+      ownerId,
+      expectedUpdatedAt,
+      locked.authorize
+    )
+  );
+  locked.viewWithLockedPermissions();
+  return { siblings, scale };
 }

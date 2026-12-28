@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { sql } from 'drizzle-orm';
-import { appContext } from '../../../app-context';
+import { appContext, repos } from '../../../app-context';
 import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
-import type { AppHandle } from '../../../db/handle';
+import { type AppHandle, inAsyncTransaction } from '../../../db/handle';
 import { permissionOverrides } from '../../../db/schema';
 import { AppError } from '../../../errors';
 import {
@@ -16,7 +16,6 @@ import { restoreService } from '../../sync/restore';
 import * as restoreGrants from '../../sync/restore-grants';
 
 const TIMEOUT_MS = 30_000;
-const WAIT_LIMIT_MS = 10_000;
 const CHANGED_ELSEWHERE =
   'This expense was changed elsewhere. Reload it, then make your change again.';
 
@@ -108,51 +107,60 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           error instanceof AppError ? `${error.statusCode} ${error.message}` : String(error)
       );
 
-    function restoreHeldBeforeCommit() {
+    function heldGate() {
       const reached = Promise.withResolvers<number>();
       const gate = Promise.withResolvers<void>();
-      const unspied = restoreGrants.reapplyVehicleGrants;
       let armed = true;
+      const hold = async (db: AppHandle) => {
+        if (!armed) return;
+        armed = false;
+        reached.resolve(await backendPidOf(db));
+        await gate.promise;
+      };
+      spies.push({ mockRestore: () => gate.resolve() });
+      return { hold, reached: reached.promise, release: () => gate.resolve() };
+    }
+
+    function restoreHeldBeforeCommit() {
+      const held = heldGate();
+      const unspied = restoreGrants.reapplyVehicleGrants;
       spies.push(
         spyOn(restoreGrants, 'reapplyVehicleGrants').mockImplementation(
           async (tx, userId, live) => {
             const report = await unspied(tx, userId, live);
-            if (!armed) return report;
-            armed = false;
-            reached.resolve(await backendPidOf(tx));
-            await gate.promise;
+            await held.hold(tx);
             return report;
           }
-        ),
-        { mockRestore: () => gate.resolve() }
+        )
       );
-      return { reached: reached.promise, release: () => gate.resolve() };
+      return held;
     }
 
-    async function waitsBehind(holderPid: number): Promise<boolean> {
-      const [row] = await server.query<{ blocked: boolean }>(
-        'select exists (select 1 from pg_stat_activity where datname = current_database() and ?::int = any(pg_blocking_pids(pid))) as blocked',
-        [holderPid]
+    function editHeldInItsTransaction(ownerId: string) {
+      const held = heldGate();
+      const preferences = repos().preferences;
+      const unspied = preferences.lockedMoneyScale.bind(preferences);
+      spies.push(
+        spyOn(preferences, 'lockedMoneyScale').mockImplementation(async (userId, rowRequired) => {
+          if (userId === ownerId && inAsyncTransaction()) await held.hold(appContext().asyncDb);
+          return unspied(userId, rowRequired);
+        })
       );
-      return row?.blocked === true;
+      return held;
     }
 
-    async function untilWaitingBehind(holderPid: number, contender: Promise<unknown>) {
-      let ended = false;
-      contender.then(
-        () => {
-          ended = true;
-        },
-        () => {
-          ended = true;
-        }
+    async function transactionStates(pids: readonly number[]): Promise<string[]> {
+      const rows = await server.query<{ state: string }>(
+        'select state from pg_stat_activity where pid = any(?::int[]) order by pid',
+        [`{${pids.join(',')}}`]
       );
-      const deadline = performance.now() + WAIT_LIMIT_MS;
-      while (performance.now() < deadline) {
-        if (ended) throw new Error('The edit ended before it waited behind the restore');
-        if (await waitsBehind(holderPid)) return;
-      }
-      throw new Error(`No backend waited behind the restore (backend ${holderPid})`);
+      return rows.map((row) => row.state);
+    }
+
+    async function reachedOrEnded(reached: Promise<number>, run: Promise<string>, what: string) {
+      const pid = await Promise.race([reached, run.then(() => -1)]);
+      if (pid === -1) throw new Error(`The ${what} ended before its gate: ${await run}`);
+      return pid;
     }
 
     async function editBehindHeldRestore(
@@ -160,18 +168,25 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       zip: Buffer,
       edit: () => Promise<string>
     ): Promise<string[]> {
-      const held = restoreHeldBeforeCommit();
+      const heldRestore = restoreHeldBeforeCommit();
       const restored = restoring(ownerId, zip)();
-      const restorePid = await Promise.race([held.reached, restored.then(() => -1)]);
-      if (restorePid === -1)
-        throw new Error(`The restore ended before its gate: ${await restored}`);
+      const restorePid = await reachedOrEnded(heldRestore.reached, restored, 'restore');
+      const heldEdit = editHeldInItsTransaction(ownerId);
       const edited = edit();
-      try {
-        await untilWaitingBehind(restorePid, edited);
-      } finally {
-        held.release();
-      }
-      return [await restored, await edited];
+      const editPid = await reachedOrEnded(heldEdit.reached, edited, 'edit');
+      const overlap = {
+        twoBackends: editPid !== restorePid,
+        states: await transactionStates([restorePid, editPid]),
+      };
+      heldRestore.release();
+      const restoreOutcome = await restored;
+      heldEdit.release();
+      const editOutcome = await edited;
+      expect(overlap, 'the edit held its transaction open while the restore held its own').toEqual({
+        twoBackends: true,
+        states: ['idle in transaction', 'idle in transaction'],
+      });
+      return [restoreOutcome, editOutcome];
     }
 
     async function memberEditAcrossRestore(thirdCarFinancials: Financials) {

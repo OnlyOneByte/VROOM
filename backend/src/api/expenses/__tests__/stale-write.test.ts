@@ -247,7 +247,7 @@ describe('PUT /expenses/split/:id with expectedUpdatedAt', () => {
   test('a split edit rereads the owner currency scale for the write', async () => {
     expect((await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'BHD' })).status).toBe(200);
     const { groupId, other } = await createSplit();
-    const reread = spyOn(PreferencesRepository.prototype, 'moneyScale');
+    const reread = spyOn(PreferencesRepository.prototype, 'getByUserId');
     try {
       const res = await splitPut(groupId, {
         splitConfig: { method: 'even', vehicleIds: [vehicleId, other] },

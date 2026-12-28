@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext, repos } from '../../../app-context';
 import { expenses } from '../../../db/schema';
+import { activityChecksSettled } from '../../../middleware/activity';
 import {
   createTestApp,
   type DataEnvelope,
@@ -430,6 +431,70 @@ describe('a split edit authorizes the legs it locked', () => {
     expect(await outcomeOf(await edit([own]))).toEqual(REFUSED);
     expect((await outcomeOf(await edit([a, own]))).status).toBe(400);
     expect(await legRows(groupId)).toEqual(before);
+  });
+
+  test('edits only the group the request located when another owner has a group with that id', async () => {
+    const [a, b] = [await car('Other A'), await car('Other B')];
+    await member.acceptShare(a, 'co_owner');
+    await member.acceptShare(b, 'co_owner');
+    const created = await member.request('POST', '/api/v1/vehicles', {
+      make: 'Mine',
+      model: 'Same id',
+      year: 2022,
+    });
+    const own = (await json<DataEnvelope<{ id: string }>>(created)).data.id;
+    const memberSplit = await member.request('POST', '/api/v1/expenses/split', {
+      splitConfig: { method: 'even', vehicleIds: [own] },
+      category: 'maintenance',
+      totalAmount: 30,
+      date: '2024-02-01T00:00:00.000Z',
+    });
+    expect(memberSplit.status).toBe(201);
+    const groupId = (await json<DataEnvelope<{ groupId: string }>>(memberSplit)).data.groupId;
+    const ownerGroup = await ownerSplit([a, b], { category: 'maintenance' });
+    await ctx.sql.run('UPDATE expenses SET group_id = ? WHERE group_id = ?', [groupId, ownerGroup]);
+    const before = await legRows(groupId);
+
+    const res = await member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
+      splitConfig: { method: 'even', vehicleIds: [a, b] },
+      totalAmount: 40,
+    });
+
+    expect(await outcomeOf(res)).toEqual(REFUSED);
+    expect(await legRows(groupId)).toEqual(before);
+  });
+
+  test('a refusal in an account with no settings row writes no settings row', async () => {
+    const [financed, plain] = [await car('Row financed'), await car('Row plain')];
+    await member.acceptShare(financed, 'co_owner');
+    await member.acceptShare(plain, 'co_owner');
+    const financingId = await financingOn(financed);
+    const groupId = await ownerSplit([financed], {
+      sourceType: 'financing',
+      sourceId: financingId,
+    });
+    const settingsRows = () =>
+      ctx.sql.all('SELECT user_id FROM user_preferences WHERE user_id = ?', [ctx.user.id]);
+    await activityChecksSettled();
+    expect(await settingsRows()).toHaveLength(1);
+    await ctx.sql.run('DELETE FROM user_preferences WHERE user_id = ?', [ctx.user.id]);
+    const before = await legRows(groupId);
+
+    const res = await member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
+      splitConfig: { method: 'even', vehicleIds: [plain] },
+      totalAmount: 40,
+    });
+
+    expect(await outcomeOf(res)).toEqual(REFUSED);
+    expect(await legRows(groupId)).toEqual(before);
+    expect(await settingsRows()).toEqual([]);
+
+    const allowed = await member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
+      splitConfig: { method: 'even', vehicleIds: [financed] },
+      totalAmount: 40,
+    });
+    expect(allowed.status).toBe(200);
+    expect(await settingsRows()).toHaveLength(1);
   });
 
   test('the response hides what the permissions read under the locks hide', async () => {
