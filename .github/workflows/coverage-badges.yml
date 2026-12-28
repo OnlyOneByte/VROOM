@@ -48,7 +48,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.5"
+          bun-version-file: .github/.bun-version
 
       - name: Install backend dependencies
         working-directory: ./backend
