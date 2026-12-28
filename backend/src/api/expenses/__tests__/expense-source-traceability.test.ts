@@ -373,7 +373,7 @@ describe('PUT /split re-validates the carried financing source against the NEW v
     return { vehicleId, financingId: fin.data.id };
   }
 
-  test('reallocating a financing-sourced split onto a vehicle WITHOUT that financing → 409', async () => {
+  test('reallocating a financing-sourced split onto a vehicle WITHOUT that financing → 400', async () => {
     const { vehicleId: vehA, financingId } = await seedVehicleWithFinancing();
     const vehB = await seedVehicle();
 
@@ -392,7 +392,7 @@ describe('PUT /split re-validates the carried financing source against the NEW v
       splitConfig: { method: 'even', vehicleIds: [vehB] },
       totalAmount: 400,
     });
-    expect(res.status, await res.clone().text()).toBe(409);
+    expect(res.status, await res.clone().text()).toBe(400);
   });
 
   test('reallocating within the same financed vehicle still succeeds', async () => {

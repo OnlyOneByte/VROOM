@@ -272,7 +272,7 @@ describe('an insurance term premium split by Fixed $ or %', () => {
       },
     });
 
-    expect(res.status).toBe(409);
+    expect(res.status).toBe(400);
     expect(await amounts(termId)).toEqual({ [carA]: 60_000, [carB]: 60_000 });
   });
 

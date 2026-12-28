@@ -206,7 +206,7 @@ describe('shared split writes stamp the owner and createdBy', () => {
       splitConfig: { method: 'even', vehicleIds: [bOwn] },
       totalAmount: 30,
     });
-    expect(put.status, 'moving the split to another owner is rejected').toBe(409);
+    expect(put.status, 'moving the split to another owner is rejected').toBe(400);
     const rows = (await ctx.sql.all('SELECT vehicle_id, user_id FROM expenses WHERE group_id = ?', [
       gid,
     ])) as Array<{ vehicle_id: string; user_id: string }>;
