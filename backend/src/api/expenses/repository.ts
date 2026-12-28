@@ -38,13 +38,7 @@ import {
 } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, users } from '../../db/schema';
-import {
-  AppError,
-  ConflictError,
-  DatabaseError,
-  ExpenseChangedError,
-  NotFoundError,
-} from '../../errors';
+import { ConflictError, DatabaseError, ExpenseChangedError, NotFoundError } from '../../errors';
 import { zonedCalendar } from '../../utils/analytics-charts';
 import { getPeriodStartDate } from '../../utils/calculations';
 import { chunk, MAX_BIND_PARAMS, rowsPerInsert } from '../../utils/chunk';
@@ -67,11 +61,9 @@ import {
 import { assertOdometerInOrder } from './odometer-order';
 import {
   expenseSplitService,
-  type LockedSplitEdit,
   lockedSplitLegIds,
   lockedSplitLegsForEdit,
   lockedSplitLegsOnCars,
-  planSplitEdit,
 } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import type { OdometerCheck, SplitConfig } from './validation';
@@ -584,7 +576,6 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     ownerId: string;
     authors: (string | null)[];
     sourceType: string | null;
-    sourceId: string | null;
     category: string;
   } | null> {
     const rows = await this.db
@@ -593,7 +584,6 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
         userId: expenses.userId,
         createdBy: expenses.createdBy,
         sourceType: expenses.sourceType,
-        sourceId: expenses.sourceId,
         category: expenses.category,
       })
       .from(expenses)
@@ -611,7 +601,6 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
       ownerId,
       authors: [...new Set(own.map((r) => r.createdBy))],
       sourceType: own[0].sourceType,
-      sourceId: own[0].sourceId,
       category: own[0].category,
     };
   }
@@ -1134,34 +1123,48 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     groupId: string,
     data: { splitConfig: SplitConfig; totalAmount?: number },
     userId: string,
-    expectedUpdatedAt?: Date,
-    authorizeEdit?: (locked: LockedSplitEdit) => Promise<void>
+    expectedUpdatedAt?: Date
   ): Promise<Expense[]> {
     const update = async (tx: AppHandle) => {
-      const cars = splitCars(data.splitConfig);
-      const { legs, carsOwned } = await lockedSplitLegsForEdit(tx, groupId, userId, cars);
+      const { legs, carsOwned } = await lockedSplitLegsForEdit(
+        tx,
+        groupId,
+        userId,
+        splitCars(data.splitConfig)
+      );
       const [firstOld, ...restOld] = legs;
-      const { totalAmount, plan } = planSplitEdit(data, legs);
-      await authorizeEdit?.({ legs, removed: plan.removed });
-      if (!firstOld) throw new NotFoundError('Split expense');
+      if (!firstOld) {
+        throw new NotFoundError('Split expense');
+      }
       const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
       assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
       if (!carsOwned) throw carChangedHands();
 
+      const totalAmount =
+        data.splitConfig.method === 'absolute'
+          ? data.splitConfig.allocations.reduce((sum, a) => sum + a.amount, 0)
+          : (data.totalAmount ?? firstOld.groupTotal ?? firstOld.expenseAmount);
+
       return expenseSplitService.updateSiblings(tx, {
         groupId,
         existing: [firstOld, ...restOld],
-        plan,
         createdBy: firstOld.createdBy,
         splitMethod: data.splitConfig.method,
         groupTotal: totalAmount,
+        allocations: expenseSplitService.computeAllocations(data.splitConfig, totalAmount),
         updatedAt: nextUpdatedAt(legTimes),
       });
     };
     try {
       return await (inAsyncTransaction() ? update(this.db) : this.db.transaction(update));
     } catch (error) {
-      if (error instanceof AppError) throw error;
+      if (
+        error instanceof NotFoundError ||
+        error instanceof ExpenseChangedError ||
+        error instanceof ConflictError
+      ) {
+        throw error;
+      }
       logger.error('Failed to update split expense', {
         groupId,
         error: error instanceof Error ? error.message : String(error),

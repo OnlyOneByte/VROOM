@@ -10,8 +10,7 @@ const PERSIST_CALLS = [
   'repos().expenses.updateSplitExpense(',
 ] as const;
 
-const VALIDATOR_RE = /await assert(Split)?FinancingSourceValid\(|authorizeLockedEdit\(/g;
-const LOCKED_EDIT_SRC = await Bun.file(`${import.meta.dir}/../split-edit-access.ts`).text();
+const VALIDATOR_RE = /await assert(Split)?FinancingSourceValid\(/g;
 
 function handlerStartBefore(offset: number): number {
   const regRe = /routes\.(post|put|get|delete|patch)\(/g;
@@ -47,15 +46,6 @@ describe('expense source-link validation coverage', () => {
         `the handler that calls ${call} must validate the financing source link before persisting`
       ).toBe(true);
     }
-  });
-
-  test('the locked split-edit check validates the financing source of the locked legs', () => {
-    const lockedCheck = LOCKED_EDIT_SRC.slice(
-      LOCKED_EDIT_SRC.indexOf('async function refuseLockedEdit(')
-    );
-    expect(lockedCheck).toContain(
-      'await assertSplitFinancingSourceValid(shape.sourceType, shape.sourceId, destination)'
-    );
   });
 
   test('the import path stays source-link-free (it never sets sourceType/sourceId)', async () => {
