@@ -76,8 +76,9 @@ another account), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422)
 `OpenInvitesFullError` (429, too many open share invites for one vehicle),
 `ServerAiLimitError` (429, `SERVER_AI_LIMIT`, the account has used this month's requests on the
 server's AI provider and nothing else can serve the request),
-`DatabaseError` (500), `ScopeNotLoadedError` (500), and `DatabaseBusyError` (503, every pool
-connection stayed busy too long). Sync and provider failures use a separate `SyncError` carrying a
+`DatabaseError` (500), `ScopeNotLoadedError` (500), and `DatabaseBusyError` (503, a call reached
+its deadline still waiting to acquire a Postgres connection). Sync and provider failures use a
+separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
 transient network blip and avoid retrying what will never succeed.
@@ -324,9 +325,10 @@ reminder does.
 The role-manager count skips accounts still waiting for approval, so a role given to one can't
 stand in for the last real role manager.
 
-A backup reads one snapshot: `createBackup` in `src/api/sync/backup-read.ts` (re-exported through
-the `backup.ts` barrel) reads every table in one deferred read transaction, and the Sheets mirror
-uses `createBackup` too. While it is open every
+A backup reads one snapshot: `createBackup`, defined in `src/api/sync/backup-read.ts` and called
+as `backupService.createBackup` (`backupService` is re-exported by the `backup.ts` barrel), reads
+every table in one statement on Postgres and in one deferred read transaction on SQLite, and the
+Sheets mirror uses `backupService.createBackup` too. While the SQLite transaction is open every
 other query waits, so it holds only the reads; zipping, CSV writing and the Sheets upload happen
 after it closes. On the seeded garage it is held for about 5 ms (median of 20 runs, 10 ms worst),
 and with 10,000 extra expenses about 33 ms (82 ms worst).

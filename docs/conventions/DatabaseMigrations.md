@@ -28,12 +28,13 @@ Review the generated SQL before committing:
 local `bun run dev`, prod, and `createTestApp()`. There is no manual apply step; `bun run db:init`
 just invokes it standalone (plus `--seed` via `bun run db:seed`).
 
-After the migrations, `runMigrations()` also folds every `users.email` with `toLowerCase()`, the
-same fold signup uses (it calls `migrateDatabase()` in `backend/src/db/boot.ts`, which runs
-`foldUserEmailCase()` from `backend/src/db/connection.ts`), because SQLite's `lower()` only folds
-A–Z. If two or more accounts fold to the same email, startup stops before changing any email and lists their user ids; migrations that
-already ran stay applied. Change `users.email` for all but one id in each group (see Production for
-running SQL) and restart.
+`runMigrations()` calls `migrateDatabase()` in `backend/src/db/boot.ts`, which starts the database
+the target names. On SQLite, after the migrations, it also runs `foldUserEmailCase()` from
+`backend/src/db/connection.ts`, which folds every `users.email` with `toLowerCase()`, the same fold
+signup uses, because SQLite's `lower()` only folds A–Z. Postgres startup (`startPostgres()`) runs
+no such fold. If two or more SQLite accounts fold to the same email, startup stops before changing
+any email and lists their user ids; migrations that already ran stay applied. Change `users.email`
+for all but one id in each group (see Production for running SQL) and restart.
 
 ## Rules
 
@@ -142,9 +143,15 @@ list you missed. What they point at:
 |---|---|
 | `backend/src/config.ts` | `TABLE_SCHEMA_MAP` + `TABLE_FILENAME_MAP`. A new table's CSV must also go in `OPTIONAL_BACKUP_FILES` — existing backups do not contain it, and a required-but-absent file fails the whole restore. |
 | `backend/src/types.ts` | `BackupData` and `ParsedBackupData`. |
-| `backend/src/api/sync/backup-read.ts`, `backup-service.ts`, `backup-format.ts` | Query the table in `createBackup()` (`backup-read.ts`); emit its CSV in `exportAsZip()` (`backup-service.ts`); check its FKs in `validateReferentialIntegrity()` (`backup-format.ts`). `backup.ts` is only a re-export barrel. |
+| `backend/src/api/sync/backup-read.ts` | `createBackup()` holds no per-table query: it picks a snapshot reader. Read the table in both, `readBackupInOneStatement()` (Postgres, one statement) and `readBackup()` (SQLite, one read transaction). |
+| `backend/src/api/sync/backup-format.ts` | Check the table's FKs in `validateReferentialIntegrity()`. |
 | `backend/src/api/sync/restore.ts` | `insertBackupData()` (FK order), `deleteUserData()`, and the per-table count in `ImportSummary`. |
 | `backend/src/api/providers/services/google-sheets-service.ts` | `SHEET_HEADERS` (one entry per table, covering every column) and `SHEET_TABS` (the title of each tab, keyed like `SHEET_HEADERS`; `SHEET_NAMES` is derived from it and consumed by `createSpreadsheet` and `ensureRequiredSheets`). The `updateSpreadsheetWithUserData()` write fan-out is typed `Record<table key, rows>` and `readSpreadsheetData()` loops over `SHEET_TABS` and reads each tab with `readSheetData()`, both keyed by `SHEET_TABS`; `sheets-header-coverage.test.ts` guards the written tabs. |
+
+`exportAsZip()` in `backup-service.ts` needs no per-table edit: its `backupEntries()` writes one CSV
+for every snapshot key that has an entry in `TABLE_SCHEMA_MAP` and `TABLE_FILENAME_MAP`.
+`backup.ts` holds no code of its own; it is a barrel that only re-exports from `backup-format.ts`,
+`backup-read.ts`, `backup-service.ts` and `money-rescale.ts`.
 
 `coerceRow()` in `backup-format.ts` derives CSV-string → JS-value coercion from Drizzle column
 metadata, so most new columns need no mapping. Two cases to confirm with a round-trip test:
