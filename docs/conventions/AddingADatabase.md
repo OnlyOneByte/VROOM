@@ -4,8 +4,9 @@ VROOM runs on SQLite by default, or on Postgres when `DATABASE_URL` is a `postgr
 Each database is one entry in `DATABASES` (`backend/src/db/dialect/registry.ts`). Code outside
 `backend/src/db/` asks what the database can do, through `dbCapabilities()` and
 `ACTIVE_DATABASE` in `backend/src/db/dialect/active.ts`, and writes SQL through the helpers in
-`backend/src/db/dialect/`. No file outside `db/` asks which database is running, and the
-ratchet in `db-handle-imports.test.ts` keeps it that way.
+`backend/src/db/dialect/`. The ratchet in `db-handle-imports.test.ts` permits no reference to
+`ACTIVE_DIALECT` or `dialectFromUrl` in production TypeScript outside `backend/src/db/`. It
+does not scan tests or test helpers, and it allows `ACTIVE_DATABASE`.
 
 A third database is a bounded job, not a free one. Drizzle has no query builder that works on
 every database, so the repositories are written against one builder type and each database
@@ -26,7 +27,7 @@ the contract kit and the Postgres-style CI lane, not from the type checker.
 | 7 | `db/boot.ts` | A `STARTUP` entry: `start` (open, migrate, finish setup) and `healthy`. The type requires one per database. `start` gets a Postgres driver factory today, so the new database needs its own way for tests to inject a driver. |
 | 8 | `db/` dialect branches | Each of these picks between SQLite and Postgres today. Give the new database its own branch: `schema.ts` (which table twins) and `dialect/index.ts` (`rawAll`, `typed`, column defaults, `refreshPlannerStats`), where it would otherwise get SQLite's branch. `connection.ts` refuses the SQLite handle with a message that names Postgres. `app-context.ts` needs a sibling of `createPostgresAppContext`. |
 | 9 | `db/dialect/index.ts` error codes | `codeOf()` accepts only `SQLITE_*` codes and five-character SQLSTATEs, and `looksLikeDriverError()` knows only `SQLITE_` and `ERR_POSTGRES`. A driver with other codes, such as MySQL's `ER_DUP_ENTRY` (errno 1062), needs both taught to read them. Otherwise `classifyDbError` returns null and a constraint violation becomes a 500, whatever `errorCodes` says. |
-| 10 | `api/auth/session-store.ts` | No edit. `SessionStore` reads and writes the active `sessions` table through Drizzle and decodes the prefetched session row with `decodeAliased` from `db/dialect/`, so it runs on the new database once rows 3 and 4 are done. `db-handle-imports.test.ts` lets no file outside `db/` name the dialect; the JSON SQL elsewhere goes through the row 3 helpers. |
+| 10 | `api/auth/session-store.ts` | No edit. `SessionStore` reads and writes the active `sessions` table through Drizzle and decodes the prefetched session row with `decodeAliased` from `db/dialect/`. It follows the dialect wiring in `db/` that row 8 covers: the `sessions` twin that `schema.ts` selects, and the `rawAll` branch that `api/auth/session-prefetch.ts` reads the session row through. `db-handle-imports.test.ts` permits no reference to `ACTIVE_DIALECT` or `dialectFromUrl` in production code outside `db/`; the JSON SQL elsewhere goes through the row 3 helpers. |
 | 11 | `test-helpers/provider-contracts/database-subjects.ts` | A contract subject that opens a fresh, migrated database. `DATABASE_SUBJECTS` is typed per database, so type-checking fails until it exists. |
 | 12 | Test harness and CI | The Postgres lane hangs on `TEST_DB=postgres`: `test-helpers/preload.ts` picks the test `DATABASE_URL` from it, and `ON_POSTGRES` in `test-helpers/http-client.ts` and `test-helpers/test-db.ts` picks the test database and its migrations. Add a `TEST_DB` value for the new database there, a script like `test:postgres-suites`, and a CI lane like Backend Tests (Postgres) that runs `test-helpers/postgres-suites.txt` against it. |
 | 13 | Docs | `docs/deployment.md` (the `DATABASE_URL` form and an example compose file), `architecture.md` and the README. |
