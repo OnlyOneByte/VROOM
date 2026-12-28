@@ -113,11 +113,6 @@ import {
 } from './import-mapping-presets';
 import type { SeenExpense } from './move-guards';
 import {
-  assertFinancingSourceValid,
-  assertSplitFinancingSourceValid,
-  authorizeLockedLegs,
-} from './split-edit-access';
-import {
   clearFuelFieldsIfNotFuel,
   createSplitExpenseSchema,
   expectedUpdatedAtSchema,
@@ -285,6 +280,32 @@ const updateExpenseSchema = createExpenseSchemaBase
       path: ['sourceType'],
     }
   );
+
+async function assertFinancingSourceValid(
+  sourceType: string | null | undefined,
+  sourceId: string | null | undefined,
+  vehicleId: string
+): Promise<void> {
+  if (sourceType !== 'financing') return;
+  const financing = await repos().financing.findByVehicleId(vehicleId);
+  if (!financing?.isActive) {
+    throw new ValidationError('Vehicle has no active financing');
+  }
+  if (sourceId !== financing.id) {
+    throw new ValidationError('Source ID does not match the active financing record');
+  }
+}
+
+async function assertSplitFinancingSourceValid(
+  sourceType: string | undefined,
+  sourceId: string | undefined,
+  splitConfig: SplitConfig
+): Promise<void> {
+  if (sourceType !== 'financing') return;
+  for (const vehicleId of splitConfigVehicleIds(splitConfig)) {
+    await assertFinancingSourceValid(sourceType, sourceId, vehicleId);
+  }
+}
 
 async function requireSplitWriteAccess(
   c: Context,
@@ -459,11 +480,7 @@ routes.post(
       writesFinancials: mayTouch,
     } = await requireSplitWriteAccess(c, data.splitConfig);
     assertMayTouchFinancialExpense(mayTouch, data.sourceType);
-    await assertSplitFinancingSourceValid(
-      data.sourceType,
-      data.sourceId,
-      splitConfigVehicleIds(data.splitConfig)
-    );
+    await assertSplitFinancingSourceValid(data.sourceType, data.sourceId, data.splitConfig);
 
     const payers = new Map<string, string | null>();
     for (const vehicleId of splitConfigVehicleIds(data.splitConfig)) {
@@ -539,13 +556,22 @@ routes.put(
     }
     assertMayTouchFinancialExpense(mayTouch, groupInfo.sourceType);
     assertMaySeeExpense(mayTouch, groupInfo);
-    const vehicleIds = splitConfigVehicleIds(data.splitConfig);
-    await assertSplitFinancingSourceValid(groupInfo.sourceType, groupInfo.sourceId, vehicleIds);
-    const authorizeLegs = authorizeLockedLegs(c, {
-      ownerId: groupInfo.ownerId,
-      vehicleIds,
-      writesFinancials: mayTouch,
-    });
+
+    const existing = await repos().expenses.getSplitExpense(id, groupInfo.ownerId);
+    const kept = new Set(splitConfigVehicleIds(data.splitConfig));
+    await loadResolver(c, vehicleResources(existing.map((row) => row.vehicleId)));
+    for (const leg of existing.filter((row) => !kept.has(row.vehicleId))) {
+      requireCan(
+        c,
+        'vehicle.expense.delete',
+        vehicleResource(leg.vehicleId, leg.createdBy ?? groupInfo.ownerId)
+      );
+    }
+    await assertSplitFinancingSourceValid(
+      existing[0]?.sourceType ?? undefined,
+      existing[0]?.sourceId ?? undefined,
+      data.splitConfig
+    );
 
     const scale = await repos().preferences.moneyScale(groupInfo.ownerId);
     const siblings = await repos().preferences.writeAtScale(groupInfo.ownerId, scale, () =>
@@ -553,8 +579,7 @@ routes.put(
         id,
         splitFromApi(data, scale),
         groupInfo.ownerId,
-        data.expectedUpdatedAt,
-        authorizeLegs
+        data.expectedUpdatedAt
       )
     );
     const first = siblings[0];

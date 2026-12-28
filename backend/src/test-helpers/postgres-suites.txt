@@ -141,7 +141,6 @@ src/api/expenses/__tests__/shared-expense-write.test.ts
 src/api/expenses/__tests__/shared-split-detail.test.ts
 src/api/expenses/__tests__/shared-split-write.test.ts
 src/api/expenses/__tests__/sort-paginated.test.ts
-src/api/expenses/__tests__/split-edit-locked-legs.test.ts
 src/api/expenses/__tests__/split-financing-balance-roundtrip.test.ts
 src/api/expenses/__tests__/split-former-member.test.ts
 src/api/expenses/__tests__/split-leg-date-category-lock.test.ts
