@@ -84,7 +84,7 @@ cd frontend && npm run all:fix && npm run validate
 `all:fix` auto-fixes lint and formatting. `validate` runs the checks: the backend also builds,
 while the frontend runs lint, format check, type check, and tests. The frontend's
 `npm run validate:local` runs the build instead of the format check. CI runs the same checks as
-separate steps and skips only the frontend format check. The backend's `bun run check` covers
+separate steps, the frontend format check included. The backend's `bun run check` covers
 formatting too.
 
 On a Linux arm64 host where Biome's default binary won't start, the backend's `all:fix`,
