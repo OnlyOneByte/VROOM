@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { type Node, SyntaxKind } from 'typescript/unstable/ast';
 import {
+  isAsExpression,
   isCallExpression,
   isExportDeclaration,
   isExternalModuleReference,
@@ -11,8 +12,12 @@ import {
   isImportTypeNode,
   isLiteralTypeNode,
   isModuleDeclaration,
+  isNonNullExpression,
   isNoSubstitutionTemplateLiteral,
+  isParenthesizedExpression,
+  isSatisfiesExpression,
   isStringLiteral,
+  isTypeAssertion,
 } from 'typescript/unstable/ast/is';
 import { API } from 'typescript/unstable/async';
 import { createVirtualFileSystem } from 'typescript/unstable/fs';
@@ -158,7 +163,23 @@ const PARSE_CONFIG = JSON.stringify({
   include: ['**/*'],
 });
 
-function stringValue(node: Node | undefined): string | undefined {
+function withoutWrappers(node: Node | undefined): Node | undefined {
+  let inner = node;
+  while (
+    inner &&
+    (isParenthesizedExpression(inner) ||
+      isAsExpression(inner) ||
+      isSatisfiesExpression(inner) ||
+      isTypeAssertion(inner) ||
+      isNonNullExpression(inner))
+  ) {
+    inner = inner.expression;
+  }
+  return inner;
+}
+
+function stringValue(wrapped: Node | undefined): string | undefined {
+  const node = withoutWrappers(wrapped);
   if (node && (isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node))) return node.text;
   return undefined;
 }
@@ -250,6 +271,13 @@ const IMPORTING_PROBES = [
   `type Session = import(${lucia("'")}).Session;`,
   `declare module ${lucia("'")} {}`,
   `#!/usr/bin/env bun\nimport ${lucia("'")};`,
+  `export const load = () => import((${lucia("'")}));`,
+  `export const load = () => import(${lucia("'")} as const);`,
+  `export const load = () => import(<const>${lucia("'")});`,
+  `export const load = () => import(${lucia("'")} satisfies string);`,
+  `export const load = () => import(((${lucia('`')} as const)));`,
+  `const { Lucia } = require((${lucia('"')}));`,
+  `export const load = () => import(${lucia("'")}!);`,
 ];
 
 const NOT_IMPORTING_PROBES = [
@@ -258,6 +286,7 @@ const NOT_IMPORTING_PROBES = [
   `const hint = "import type { Session } from 'lucia'";`,
   `const name = ${lucia("'")};`,
   `const doc = \`require(${lucia("'")})\`;`,
+  `const name = (${lucia("'")} as const);`,
   "import { createLucia } from '../lucia';",
   "import { SESSION_COOKIE_NAME } from './session-store';",
   "import { encodeBase32LowerCaseNoPadding } from '@oslojs/encoding';",
