@@ -112,9 +112,9 @@ jobs:
         run: bun run build
 
   postgres-image:
-    # The Postgres the CI services run is the one docs/examples/docker-compose.postgres.yml ships,
-    # so Dependabot's docker-compose bump of that file alone moves CI with it. Plain shell with no
-    # install: anything but one pinned postgres:<major>.<minor>-alpine tag fails the step.
+    # The Postgres the CI services run is services.postgres.image in
+    # docs/examples/docker-compose.postgres.yml, so Dependabot's docker-compose bump of that file
+    # alone moves CI with it. Anything but one pinned postgres:<major>.<minor>-alpine tag fails.
     name: Read the Postgres image
     runs-on: ubuntu-latest
     permissions:
@@ -125,14 +125,21 @@ jobs:
       - name: Checkout the Postgres example
         uses: actions/checkout@v7
         with:
-          sparse-checkout: docs/examples
+          sparse-checkout: |
+            .github
+            docs/examples
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .github/.bun-version
 
       - name: Read the image the example pins
         id: read
         run: |
-          image=$(sed -n 's/^ *image: *\(postgres:[^ ]*\) *$/\1/p' docs/examples/docker-compose.postgres.yml)
-          if ! printf '%s' "$image" | grep -qxE 'postgres:[0-9]+\.[0-9]+-alpine'; then
-            echo "::error::docs/examples/docker-compose.postgres.yml must pin one postgres:<major>.<minor>-alpine image, found: ${image:-none}"
+          image=$(bun -e 'const compose = Bun.YAML.parse(await Bun.file("docs/examples/docker-compose.postgres.yml").text()); process.stdout.write(String(compose?.services?.postgres?.image ?? ""))')
+          if [[ ! "$image" =~ ^postgres:[0-9]+\.[0-9]+-alpine$ ]]; then
+            echo "::error::services.postgres.image in docs/examples/docker-compose.postgres.yml must be one postgres:<major>.<minor>-alpine tag, found: ${image:-none}"
             exit 1
           fi
           echo "image=$image" >> "$GITHUB_OUTPUT"

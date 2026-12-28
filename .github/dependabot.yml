@@ -34,7 +34,7 @@ updates:
         exclude-patterns:
           - "bun-types"
     ignore:
-      # bun-types has its own PR, outside the group: its range floor must equal
+      # bun-types has its own PR, outside the group: its range floor and locked version must equal
       # .github/.bun-version (deployment-examples.test.ts), so that PR also moves
       # .github/.bun-version and both oven/bun tags in backend/Dockerfile. A new major is planned
       # by hand.
@@ -69,9 +69,16 @@ updates:
     labels:
       - "dependencies"
 
+  # CI's Postgres services run the image docs/examples/docker-compose.postgres.yml pins, so a
+  # minor bump of that file alone moves CI with it. A new Postgres major cannot reuse an existing
+  # data volume by changing the tag (it needs a dump and restore, or pg_upgrade, and the 18 image
+  # keeps its data under a different path than the volume mount), so it is planned by hand.
   - package-ecosystem: "docker-compose"
     directory: "/docs/examples"
     target-branch: "dev"
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
     schedule:
       interval: "weekly"
       day: "monday"
