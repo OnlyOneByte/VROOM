@@ -190,8 +190,9 @@ per file and construct. A new site, or a higher count, fails with the file named
 site into the dialect layer, the test asks you to lower or delete its baseline entry.
 
 CI's `Backend Tests (Postgres)` job runs three steps. The first two run on an
-in-process Postgres (PGlite); the third runs against a real Postgres 17.6 server, a
-`postgres:17.6-alpine` service container. If any one fails, the job fails. `bun run test:postgres-suites` runs every backend suite listed in
+in-process Postgres (PGlite); the third runs against a real Postgres server, a service container
+on the image `docs/examples/docker-compose.postgres.yml` pins, which the job reads from that file.
+If any one fails, the job fails. `bun run test:postgres-suites` runs every backend suite listed in
 `backend/src/test-helpers/postgres-suites.txt` under `TEST_DB=postgres`. `bun run test:postgres`
 runs the raw analytics, insights and odometer SQL on Postgres. It captures each query on the seeded
 SQLite garage, copies the tables into an in-process Postgres (PGlite), and compares the rows.

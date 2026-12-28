@@ -43,7 +43,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.5"
+          bun-version-file: .github/.bun-version
 
       - name: Cache Bun dependencies
         uses: actions/cache@v6
@@ -111,15 +111,46 @@ jobs:
       - name: Build application
         run: bun run build
 
+  postgres-image:
+    # The Postgres the CI services run is the one docs/examples/docker-compose.postgres.yml ships,
+    # so Dependabot's docker-compose bump of that file alone moves CI with it. Plain shell with no
+    # install: anything but one pinned postgres:<major>.<minor>-alpine tag fails the step.
+    name: Read the Postgres image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.read.outputs.image }}
+    steps:
+      - name: Checkout the Postgres example
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: docs/examples
+
+      - name: Read the image the example pins
+        id: read
+        run: |
+          image=$(sed -n 's/^ *image: *\(postgres:[^ ]*\) *$/\1/p' docs/examples/docker-compose.postgres.yml)
+          if ! printf '%s' "$image" | grep -qxE 'postgres:[0-9]+\.[0-9]+-alpine'; then
+            echo "::error::docs/examples/docker-compose.postgres.yml must pin one postgres:<major>.<minor>-alpine image, found: ${image:-none}"
+            exit 1
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "CI runs $image"
+
   backend-postgres:
     name: Backend Tests (Postgres)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # A required check, so it still runs when the image job failed, and fails itself: a job
+    # skipped for a failed need would count as passing.
+    needs: postgres-image
+    if: ${{ !cancelled() }}
     # The row-lock test needs two real connections, so it runs against a Postgres service
     # container. It is only reachable on the runner's loopback; its password is throwaway.
     services:
       postgres:
-        image: postgres:17.6-alpine
+        image: ${{ needs.postgres-image.outputs.image }}
         env:
           POSTGRES_USER: vroom
           POSTGRES_DB: vroom
@@ -136,13 +167,21 @@ jobs:
         working-directory: ./backend
 
     steps:
+      - name: Check the Postgres image was read from the example
+        working-directory: .
+        env:
+          RESULT: ${{ needs.postgres-image.result }}
+        run: |
+          echo "Read the Postgres image: $RESULT"
+          [ "$RESULT" = success ] || exit 1
+
       - name: Checkout code
         uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.5"
+          bun-version-file: .github/.bun-version
 
       - name: Cache Bun dependencies
         uses: actions/cache@v6
@@ -171,9 +210,10 @@ jobs:
     name: Postgres boot and SQLite move (optional)
     runs-on: ubuntu-latest
     continue-on-error: true
+    needs: postgres-image
     services:
       postgres:
-        image: postgres:17.6-alpine
+        image: ${{ needs.postgres-image.outputs.image }}
         env:
           POSTGRES_USER: vroom
           POSTGRES_DB: vroom
@@ -206,7 +246,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.5"
+          bun-version-file: .github/.bun-version
 
       - name: Cache Bun dependencies
         uses: actions/cache@v6
@@ -696,7 +736,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.5"
+          bun-version-file: .github/.bun-version
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -784,7 +824,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.5"
+          bun-version-file: .github/.bun-version
 
       - name: Setup Node.js
         uses: actions/setup-node@v7

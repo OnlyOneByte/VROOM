@@ -31,23 +31,32 @@ updates:
         update-types:
           - "minor"
           - "patch"
+        exclude-patterns:
+          - "bun-types"
+    ignore:
+      # bun-types has its own PR, outside the group: its range floor must equal
+      # .github/.bun-version (deployment-examples.test.ts), so that PR also moves
+      # .github/.bun-version and both oven/bun tags in backend/Dockerfile. A new major is planned
+      # by hand.
+      - dependency-name: "bun-types"
+        update-types: ["version-update:semver-major"]
     labels:
       - "dependencies"
       - "backend"
 
   # The base images (oven/bun, node). node floats within the .nvmrc major, so every build pulls the
-  # latest patch. oven/bun is pinned to the CI version.
+  # latest patch. oven/bun is pinned to .github/.bun-version, the Bun every CI setup-bun step reads.
   - package-ecosystem: "docker"
     directories:
       - "/backend"
       - "/frontend"
     target-branch: "dev"
     ignore:
-      # The image stays on the Bun that CI's setup-bun steps test (1.4.5). A newer image would
-      # ship a Bun CI never ran, so bump the image and every bun-version in .github/workflows
-      # together.
+      # A minor or patch oven/bun PR fails CI until it also moves .github/.bun-version and the
+      # bun-types floor in backend/package.json (deployment-examples.test.ts), so the image never
+      # ships a Bun CI did not run. A new major is planned by hand.
       - dependency-name: "oven/bun"
-        versions: [">= 1.4.6"]
+        update-types: ["version-update:semver-major"]
       # The image stays on the Node major CI tests (.nvmrc, via node-version-file). Dependabot
       # does not manage .nvmrc, so a new major moves .nvmrc and both FROM lines in
       # frontend/Dockerfile together, by hand, in one PR. .nvmrc holds the bare major on purpose:
