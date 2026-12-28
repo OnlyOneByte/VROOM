@@ -830,7 +830,6 @@ jobs:
 
       - name: Run the real-backend smoke suite
         id: smoke
-        continue-on-error: true
         timeout-minutes: 4
         working-directory: ./frontend
         env:
