@@ -38,7 +38,13 @@ import {
 } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, users } from '../../db/schema';
-import { ConflictError, DatabaseError, ExpenseChangedError, NotFoundError } from '../../errors';
+import {
+  AppError,
+  ConflictError,
+  DatabaseError,
+  ExpenseChangedError,
+  NotFoundError,
+} from '../../errors';
 import { zonedCalendar } from '../../utils/analytics-charts';
 import { getPeriodStartDate } from '../../utils/calculations';
 import { chunk, MAX_BIND_PARAMS, rowsPerInsert } from '../../utils/chunk';
@@ -576,6 +582,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     ownerId: string;
     authors: (string | null)[];
     sourceType: string | null;
+    sourceId: string | null;
     category: string;
   } | null> {
     const rows = await this.db
@@ -584,6 +591,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
         userId: expenses.userId,
         createdBy: expenses.createdBy,
         sourceType: expenses.sourceType,
+        sourceId: expenses.sourceId,
         category: expenses.category,
       })
       .from(expenses)
@@ -601,6 +609,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
       ownerId,
       authors: [...new Set(own.map((r) => r.createdBy))],
       sourceType: own[0].sourceType,
+      sourceId: own[0].sourceId,
       category: own[0].category,
     };
   }
@@ -1123,19 +1132,15 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     groupId: string,
     data: { splitConfig: SplitConfig; totalAmount?: number },
     userId: string,
-    expectedUpdatedAt?: Date
+    expectedUpdatedAt?: Date,
+    authorizeLegs?: (legs: readonly Expense[]) => Promise<void>
   ): Promise<Expense[]> {
     const update = async (tx: AppHandle) => {
-      const { legs, carsOwned } = await lockedSplitLegsForEdit(
-        tx,
-        groupId,
-        userId,
-        splitCars(data.splitConfig)
-      );
+      const cars = splitCars(data.splitConfig);
+      const { legs, carsOwned } = await lockedSplitLegsForEdit(tx, groupId, userId, cars);
+      await authorizeLegs?.(legs);
       const [firstOld, ...restOld] = legs;
-      if (!firstOld) {
-        throw new NotFoundError('Split expense');
-      }
+      if (!firstOld) throw new NotFoundError('Split expense');
       const legTimes = [firstOld, ...restOld].map((leg) => leg.updatedAt);
       assertNotChanged(latestOf(legTimes), expectedUpdatedAt);
       if (!carsOwned) throw carChangedHands();
@@ -1158,13 +1163,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     try {
       return await (inAsyncTransaction() ? update(this.db) : this.db.transaction(update));
     } catch (error) {
-      if (
-        error instanceof NotFoundError ||
-        error instanceof ExpenseChangedError ||
-        error instanceof ConflictError
-      ) {
-        throw error;
-      }
+      if (error instanceof AppError) throw error;
       logger.error('Failed to update split expense', {
         groupId,
         error: error instanceof Error ? error.message : String(error),
