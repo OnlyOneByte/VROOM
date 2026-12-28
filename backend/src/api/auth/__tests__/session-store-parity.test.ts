@@ -50,8 +50,8 @@ import {
 interface SessionPath {
   validate(token: string): Promise<unknown>;
   helper(token: string, c: Context): Promise<unknown>;
-  prefetchedValidate(token: string): Promise<unknown>;
-  prefetchedHelper(token: string, c: Context): Promise<unknown>;
+  prefetchedValidate(token: string, onEntry?: () => void): Promise<unknown>;
+  prefetchedHelper(token: string, c: Context, onEntry?: () => void): Promise<unknown>;
   create(userId: string, details: object, sessionId?: string): Promise<{ id: string }>;
   invalidate(token: string): Promise<void>;
   purge(): Promise<void>;
@@ -67,13 +67,19 @@ function storePath(resolveLookupAt?: number): SessionPath {
   return {
     validate: (token) => store.validate(token),
     helper: (token, c) => validateAndRefreshSession(token, store, c),
-    prefetchedValidate: async (token) => {
+    prefetchedValidate: async (token, onEntry) => {
       const prefetched = await sessionWithGrants(appContext().asyncDb, token, 'mine');
-      return withPrefetchedSession(prefetched, () => store.validate(token));
+      return withPrefetchedSession(prefetched, () => {
+        onEntry?.();
+        return store.validate(token);
+      });
     },
-    prefetchedHelper: async (token, c) => {
+    prefetchedHelper: async (token, c, onEntry) => {
       const prefetched = await sessionWithGrants(appContext().asyncDb, token, 'mine');
-      return withPrefetchedSession(prefetched, () => validateAndRefreshSession(token, store, c));
+      return withPrefetchedSession(prefetched, () => {
+        onEntry?.();
+        return validateAndRefreshSession(token, store, c);
+      });
     },
     create: (userId, details, sessionId) =>
       store.create(userId, details, sessionId ? { sessionId } : undefined),
@@ -91,15 +97,19 @@ function referencePath(resolveLookupAt?: number): SessionPath {
   return {
     validate: (token) => reference.validateSession(token),
     helper: (token, c) => devValidateAndRefreshSession(token, reference, c),
-    prefetchedValidate: async (token) => {
+    prefetchedValidate: async (token, onEntry) => {
       const prefetched = await devSessionWithGrants(appContext().asyncDb, token, 'mine');
-      return devWithPrefetchedSession(prefetched, () => reference.validateSession(token));
+      return devWithPrefetchedSession(prefetched, () => {
+        onEntry?.();
+        return reference.validateSession(token);
+      });
     },
-    prefetchedHelper: async (token, c) => {
+    prefetchedHelper: async (token, c, onEntry) => {
       const prefetched = await devSessionWithGrants(appContext().asyncDb, token, 'mine');
-      return devWithPrefetchedSession(prefetched, () =>
-        devValidateAndRefreshSession(token, reference, c)
-      );
+      return devWithPrefetchedSession(prefetched, () => {
+        onEntry?.();
+        return devValidateAndRefreshSession(token, reference, c);
+      });
     },
     create: (userId, details, sessionId) =>
       reference.createSession(userId, details, sessionId ? { sessionId } : undefined),
@@ -162,6 +172,7 @@ const demo = (extra: Partial<SeedSession> = {}): SeedSession => ({
   expiresAt: NOW + DEMO_LIFETIME,
   ...extra,
 });
+const UNREPRESENTABLE_EXPIRY = (8_640_000_000_000 + 1) * SECOND;
 const removeOwner = async () => {
   await appContext().asyncDb.delete(users).where(eq(users.id, OWNER.id));
 };
@@ -191,6 +202,10 @@ const validations: [string, ValidationCase][] = [
     { sessions: [{ token: OTHER_TOKEN, userId: OWNER.id }], token: OWNER_TOKEN },
   ],
   ['a session whose user is gone', { sessions: [owner()], prepare: removeOwner }],
+  [
+    'a stored expiry too large to be a date',
+    { sessions: [owner({ expiresAt: UNREPRESENTABLE_EXPIRY })] },
+  ],
   ['a pending user', { sessions: [owner({ userId: PENDING.id })] }],
   ['a disabled user', { sessions: [owner({ userId: DISABLED.id })] }],
   [
@@ -263,6 +278,62 @@ describe('the prefetched lookup: the session store and the pinned dev reference 
 
   test('the refresh helper over the prefetched row', async () => {
     await expectTwins({ ...window, run: (path, c) => path.prefetchedHelper(OWNER_TOKEN, c) });
+  });
+
+  test('a prefetched row with a stored expiry too large to be a date', async () => {
+    const outcome = await expectTwins({
+      sessions: [owner({ expiresAt: UNREPRESENTABLE_EXPIRY })],
+      run: (path) => path.prefetchedValidate(OWNER_TOKEN),
+    });
+    expect(outcome).toMatchObject({ result: { value: { session: null, user: null } }, rows: [] });
+  });
+
+  const clockAfterTurns = (turns: number, ms: number) => () => {
+    const advance = (left: number) => queueMicrotask(() => (left > 1 ? advance(left - 1) : at(ms)));
+    advance(turns);
+  };
+
+  const handoffs: [string, Omit<Scenario, 'run'>, number, (value: unknown) => void][] = [
+    [
+      'expiry one turn after entry rejects the prefetched session and deletes it',
+      { sessions: [owner()], startAt: EXPIRES - 1 },
+      1,
+      (outcome) => expect(outcome).toMatchObject({ rows: [] }),
+    ],
+    [
+      'expiry two turns after entry still accepts the prefetched session',
+      { sessions: [owner()], startAt: EXPIRES - 1 },
+      2,
+      (outcome) => expect(outcome).toMatchObject({ rows: [{ id: storedSessionId(OWNER_TOKEN) }] }),
+    ],
+  ];
+
+  for (const [name, scenario, turns, pinned] of handoffs) {
+    const clock = clockAfterTurns(turns, EXPIRES);
+    test(`raw validation: ${name}`, async () => {
+      const outcome = await expectTwins({
+        ...scenario,
+        run: (path) => path.prefetchedValidate(OWNER_TOKEN, clock),
+      });
+      pinned(outcome);
+    });
+
+    test(`the refresh helper: ${name}`, async () => {
+      const outcome = await expectTwins({
+        ...scenario,
+        run: (path, c) => path.prefetchedHelper(OWNER_TOKEN, c, clock),
+      });
+      pinned(outcome);
+    });
+  }
+
+  test('the refresh window opening one turn after entry renews the prefetched session', async () => {
+    const outcome = await expectTwins({
+      sessions: [owner()],
+      startAt: EXPIRES - HALF_LIFE - 1,
+      run: (path) => path.prefetchedValidate(OWNER_TOKEN, clockAfterTurns(1, EXPIRES - HALF_LIFE)),
+    });
+    expect(outcome).toMatchObject({ result: { value: { session: { fresh: true } } } });
   });
 
   test('the prefetch itself returns the same lookup, grants and preferences', async () => {

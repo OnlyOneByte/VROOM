@@ -56,6 +56,7 @@ export function demoRoleExists(userId: SQLWrapper): SQL<unknown> {
 }
 
 const secondsOf = (ms: number) => Math.floor(ms / 1000);
+const isStillBefore = (deadline: number) => Date.now() < deadline;
 
 function storedSessionOf(row: Record<string, unknown>): StoredSession {
   const { id, userId, expiresAt, ...attributes } = row;
@@ -123,14 +124,9 @@ export class SessionStore implements SessionValidator {
   async validate(token: string): Promise<SessionValidationResult> {
     const storedId = storedSessionId(token);
     const demoExpiresAt = demoSessionExpiresAt(token);
-    if (demoExpiresAt && demoExpiresAt <= new Date()) {
-      await this.deleteStored(storedId);
-      return noSession();
-    }
-    const [stored, user] =
-      prefetchedSessions.getStore()?.get(storedId) ?? (await this.lookup(storedId));
+    const [stored, user] = await this.liveLookup(storedId, demoExpiresAt);
     if (!stored) return noSession();
-    if (!user || Date.now() >= stored.expiresAt.getTime()) {
+    if (!user || !isStillBefore(stored.expiresAt.getTime())) {
       await this.deleteStored(storedId);
       return noSession();
     }
@@ -141,7 +137,7 @@ export class SessionStore implements SessionValidator {
       fresh: false,
       expiresAt: stored.expiresAt,
     };
-    if (Date.now() >= stored.expiresAt.getTime() - SESSION_LIFETIME_MS / 2) {
+    if (!isStillBefore(stored.expiresAt.getTime() - SESSION_LIFETIME_MS / 2)) {
       session.fresh = true;
       session.expiresAt = new Date(Date.now() + SESSION_LIFETIME_MS);
       if (!demoExpiresAt) await this.renew(storedId, session.expiresAt);
@@ -155,6 +151,14 @@ export class SessionStore implements SessionValidator {
 
   async deleteExpired(): Promise<void> {
     await this.db.delete(sessions).where(lte(sessions.expiresAt, secondsOf(Date.now())));
+  }
+
+  private async liveLookup(storedId: string, demoExpiresAt: Date | null): Promise<SessionLookup> {
+    if (demoExpiresAt && demoExpiresAt <= new Date()) {
+      await this.deleteStored(storedId);
+      return [null, null];
+    }
+    return prefetchedSessions.getStore()?.get(storedId) ?? (await this.lookup(storedId));
   }
 
   private async lookup(storedId: string): Promise<SessionLookup> {
