@@ -131,13 +131,18 @@ export interface VehicleExpensesData {
   expenseBreakdown: Array<{ category: string; amount: number }>;
 }
 
+export interface VehicleHealthInputs {
+  covered: boolean;
+  maintenance: Array<{ date: Date; mileage: number | null }>;
+}
+
 export interface VehicleLookups {
   nameMap(userId: string, filter: VehicleFilter): Promise<Map<string, string>>;
-  coveredVehicleIds(
-    vehicleIds: string[],
-    userId: string,
+  healthInputs(
+    vehicleId: string,
+    ownerId: string,
     timeZone: string | undefined
-  ): Promise<Set<string>>;
+  ): Promise<VehicleHealthInputs>;
   allExpenses(
     userId: string,
     range: DateRange | undefined,
@@ -223,22 +228,16 @@ export class VehicleAnalytics {
     timeZone?: string
   ): Promise<VehicleHealthData> {
     try {
-      const [vehicleNameMap, maintenanceRows] = await Promise.all([
+      const [vehicleNameMap, { covered, maintenance }] = await Promise.all([
         this.lookups.nameMap(userId, [vehicleId]),
-        this.db
-          .select({ date: expenses.date, mileage: expenses.mileage })
-          .from(expenses)
-          .where(and(eq(expenses.vehicleId, vehicleId), eq(expenses.category, 'maintenance')))
-          .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id)),
+        this.lookups.healthInputs(vehicleId, userId, timeZone),
       ]);
 
       const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
+      const insuranceCoverage = covered ? 100 : 0;
 
-      const coveredVehicleIds = await this.lookups.coveredVehicleIds([vehicleId], userId, timeZone);
-      const insuranceCoverage = coveredVehicleIds.has(vehicleId) ? 100 : 0;
-
-      const maintenanceRegularity = computeRegularityScore(maintenanceRows);
-      const mileageIntervalAdherence = computeMileageScore(maintenanceRows);
+      const maintenanceRegularity = computeRegularityScore(maintenance);
+      const mileageIntervalAdherence = computeMileageScore(maintenance);
       const overallScore = Math.round(
         maintenanceRegularity * 0.4 + mileageIntervalAdherence * 0.35 + insuranceCoverage * 0.25
       );

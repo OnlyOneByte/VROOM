@@ -4,7 +4,7 @@
 
 <script lang="ts">
 	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import { Bell, BellRing, Ellipsis, Gauge, Pause, Pencil, Receipt, Trash2 } from '@lucide/svelte';
+	import { Bell, BellRing, Ellipsis, Gauge, Pause, Pencil, Receipt, Trash } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Popover from '#lib/components/ui/popover/index.ts';
 	import type { ReminderWithVehicles } from '#lib/types/index.ts';
@@ -231,7 +231,7 @@
 					class="h-10 w-full justify-start text-destructive hover:text-destructive"
 					onclick={() => choose(onDelete)}
 				>
-					<Trash2 />
+					<Trash />
 					Delete
 				</Button>
 			{/if}

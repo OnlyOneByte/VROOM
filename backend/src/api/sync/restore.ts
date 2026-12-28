@@ -15,6 +15,7 @@ import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
 import { refreshPlannerStats } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import type { AppColumn, AppHandle, AppTable } from '../../db/handle';
+import { heldAccountCurrency } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -42,7 +43,7 @@ import {
   vehicleShares,
   vehicles,
 } from '../../db/schema';
-import { DEFAULT_CHECKIN_SETTINGS, isVehicleKind } from '../../db/types';
+import { isVehicleKind } from '../../db/types';
 import {
   AppError,
   ConflictError,
@@ -61,7 +62,6 @@ import {
 } from '../../types';
 import { chunk, rowsPerInsert } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
-import { minorUnitScale } from '../../utils/money';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake } from '../../utils/vehicle-catalog';
 import { isReservedAccount } from '../auth/demo-account';
@@ -71,10 +71,7 @@ import { type HeldHandOvers, holdHandOvers, putBackHandOvers } from '../photos/h
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { createSheetsServiceForProvider } from '../providers/services/google-sheets-service';
-import { DEFAULT_CURRENCY } from '../settings/repository';
-import { isKnownRegion } from '../settings/validation';
 import { inviteExpiry, notExpired } from '../shares/repository';
-import { DEFAULT_RETENTION_DAYS } from '../trips/retention';
 import {
   backupService,
   coerceRow,
@@ -82,6 +79,7 @@ import {
   storageProviderIdentity,
   upgradeBackupTables,
 } from './backup';
+import { lockAndCheckCurrency, refuseIfDefaultRowWon } from './restore-currency-guard';
 import { type RegrantReport, reapplyVehicleGrants } from './restore-grants';
 import {
   type HandedOverCar,
@@ -90,6 +88,13 @@ import {
   withoutHandedOverCars,
 } from './restore-handed-over';
 import { type PhotoRestoreStatus, stagePhotoRestore } from './restore-photos';
+import {
+  importPreferences,
+  keepsSettingsRow,
+  type ProviderScopedPrefs,
+  withCurrentLocationSettings,
+  withoutCommunityConsent,
+} from './restore-preferences';
 
 export interface ImportSummary {
   vehicles: number;
@@ -187,19 +192,6 @@ const clampShareLevel = (level: unknown): string =>
 type RestoreMode = 'replace' | 'merge' | 'preview';
 
 export type RestorePhase = 'downloading' | 'reading' | 'restoring' | 'photos';
-
-type ProviderScopedPrefs = Pick<
-  typeof userPreferences.$inferSelect,
-  | 'backupConfig'
-  | 'storageConfig'
-  | 'providerDefaults'
-  | 'locationEnabled'
-  | 'locationConsentedAt'
-  | 'locationPrecision'
-  | 'locationAutoTag'
-  | 'locationRetentionDays'
-  | 'checkinSettings'
->;
 
 const INSURANCE_DETAIL_KEYS = [
   'insuranceCoverages',
@@ -362,21 +354,23 @@ class RestoreService {
     try {
       await this.db.transaction(async (tx) => {
         signal?.throwIfAborted();
-        if (
-          minorUnitScale((await this.accountCurrency(userId, tx)) ?? DEFAULT_CURRENCY) !==
-          minorUnitScale(parsedWithCurrency ?? DEFAULT_CURRENCY)
-        ) {
-          throw new ConflictError(
-            'The currency changed while this backup was being read. Reload and try again.'
-          );
-        }
+        const readCurrency = () => this.accountCurrency(userId, tx);
+        const { noRowCurrency, lockedPreferences } = await lockAndCheckCurrency(
+          tx,
+          userId,
+          { mode, parsedWithCurrency, data },
+          readCurrency
+        );
+        const keptPreferences = mode === 'replace' && lockedPreferences;
         const restorable = await withoutHandedOverCars(tx, userId, data, handedOver);
         // Read before the wipe: deleteUserData cascades vehicle_shares.
         const consented = await this.consentedShareKeys(tx, userId);
         const currentPrefs = await this.currentProviderPrefs(tx, userId);
         const live = mode === 'replace' ? await perPersonVehicleGrants(tx, userId) : undefined;
         const handOvers =
-          mode === 'replace' ? await this.wipeForReplace(tx, userId, restorable) : undefined;
+          mode === 'replace'
+            ? await this.wipeForReplace(tx, userId, restorable, keptPreferences)
+            : undefined;
         const merge = mode !== 'replace';
         imported = await this.insertBackupData(
           tx,
@@ -385,8 +379,10 @@ class RestoreService {
           consented,
           currentPrefs,
           merge,
-          skips
+          skips,
+          keptPreferences
         );
+        await refuseIfDefaultRowWon(noRowCurrency, imported.userPreferences, readCurrency);
         if (mode === 'preview') {
           throw new MergePreviewRollback(mergeCounts(summary, imported));
         }
@@ -423,12 +419,7 @@ class RestoreService {
     userId: string,
     db: AppHandle = this.db
   ): Promise<string | undefined> {
-    const row = await db
-      .select({ currency: userPreferences.currencyUnit })
-      .from(userPreferences)
-      .where(eq(userPreferences.userId, userId))
-      .then(firstRow);
-    return row?.currency;
+    return heldAccountCurrency(db, userId);
   }
 
   private async parseOrReject(file: Buffer, accountCurrency?: string): Promise<ParsedBackupData> {
@@ -547,10 +538,11 @@ class RestoreService {
   private async wipeForReplace(
     tx: AppHandle,
     userId: string,
-    data: ParsedBackupData
+    data: ParsedBackupData,
+    kept: boolean
   ): Promise<HeldHandOvers> {
     const held = await holdHandOvers(tx, userId);
-    await this.deleteUserData(tx, userId, { keepPreferences: !data.userPreferences?.length });
+    await this.deleteUserData(tx, userId, { keepPreferences: keepsSettingsRow(kept, data) });
     return held;
   }
 
@@ -789,7 +781,8 @@ class RestoreService {
     consentedShares: Set<string>,
     currentPrefs: ProviderScopedPrefs | undefined,
     merge: boolean,
-    skips: { trips: number } = { trips: 0 }
+    skips: { trips: number } = { trips: 0 },
+    keptPreferences = false
   ): Promise<ImportSummary> {
     type Row = Record<string, unknown>;
     const gate = <T extends Row>(rows: T[], keep: (row: T) => boolean): T[] =>
@@ -1039,16 +1032,19 @@ class RestoreService {
     );
     if (!merge) await this.grantAcceptedShareRoles(tx, userId);
     const ownedProviders = await this.ownedProviderIds(tx, userId);
-    const addedPreferences = await insert(
-      userPreferences,
+    const addedPreferences = await importPreferences(
+      tx,
+      userId,
+      keptPreferences,
       this.stampUserId(data.userPreferences, userId).map((row) =>
-        this.withCurrentLocationSettings(
-          this.withoutCommunityConsent(
+        withCurrentLocationSettings(
+          withoutCommunityConsent(
             this.keepOwnedProviderSettings(row, currentPrefs, ownedProviders)
           ),
           currentPrefs
         )
-      )
+      ),
+      (rows) => insert(userPreferences, rows)
     );
     const addedSyncState = await insert(syncState, this.stampUserId(data.syncState, userId));
     const { addedPhotos, addedPhotoRefs } = await this.insertPhotos(
@@ -1087,7 +1083,7 @@ class RestoreService {
       odometer: addedOdometer.length,
       photos: addedPhotos.length,
       photoRefs: addedPhotoRefs.length,
-      userPreferences: addedPreferences.length,
+      userPreferences: addedPreferences,
       syncState: addedSyncState.length,
       trips: addedTrips.length,
       tripCheckins: addedCheckins.length,
@@ -1155,31 +1151,6 @@ class RestoreService {
       merge
     );
     return { addedPhotos, addedPhotoRefs };
-  }
-
-  private withCurrentLocationSettings<T extends Record<string, unknown>>(
-    row: T,
-    current: ProviderScopedPrefs | undefined
-  ): T {
-    return {
-      ...row,
-      locationEnabled: current?.locationEnabled ?? false,
-      locationConsentedAt: current?.locationConsentedAt ?? null,
-      locationPrecision: current?.locationPrecision ?? 'exact',
-      locationAutoTag: current?.locationAutoTag ?? false,
-      locationRetentionDays: current ? current.locationRetentionDays : DEFAULT_RETENTION_DAYS,
-      checkinSettings: current?.checkinSettings ?? DEFAULT_CHECKIN_SETTINGS,
-    };
-  }
-
-  private withoutCommunityConsent<T extends Record<string, unknown>>(row: T): T {
-    const region = row.communityRegion;
-    return {
-      ...row,
-      communityStatsOptIn: false,
-      communityStatsConsentedAt: null,
-      communityRegion: typeof region === 'string' && isKnownRegion(region) ? region : null,
-    };
   }
 
   private currentProviderPrefs(

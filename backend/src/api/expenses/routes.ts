@@ -65,7 +65,9 @@ import {
 import {
   assertMaySeeExpense,
   assertMayTouchFinancialExpense,
+  carsAtCheck,
   exceptOwnArchived,
+  rememberCarsAtCheck,
   resolveExpenseReadScope,
   seesFinancials,
   type VehicleAccess,
@@ -109,6 +111,7 @@ import {
   importFormatList,
   toNativeImportCsv,
 } from './import-mapping-presets';
+import type { SeenExpense } from './move-guards';
 import {
   clearFuelFieldsIfNotFuel,
   createSplitExpenseSchema,
@@ -229,6 +232,7 @@ const createExpenseSchemaBase = baseExpenseSchema.omit({
   userId: true,
   // createdBy is server-set; accepting it from the client would allow forged authorship.
   createdBy: true,
+  createdByDeletedAt: true,
   groupId: true,
   groupTotal: true,
   splitMethod: true,
@@ -382,7 +386,7 @@ const fromSplitGroup: ResourceOf = async (c) => {
 };
 
 const fromSplitGroupDeletable: ResourceOf = async (c) =>
-  exceptOwnArchived(c, (await fromSplitGroup(c)) as Resource[]);
+  exceptOwnArchived(c, rememberCarsAtCheck(c, (await fromSplitGroup(c)) as Resource[]));
 
 const fromSplitGroupAndBody: ResourceOf = async (c) => [
   ...((await fromSplitGroup(c)) as Resource[]),
@@ -647,16 +651,8 @@ routes.delete(
     assertMayTouchFinancialExpense(mayTouch, groupInfo.sourceType);
     assertMaySeeExpense(mayTouch, groupInfo);
 
-    await deleteWithPhotos(
-      groupInfo.ownerId,
-      async () => [
-        {
-          entityType: 'expense',
-          entityIds: await repos().expenses.findIdsByGroupId(id, groupInfo.ownerId),
-        },
-      ],
-      () => repos().expenses.deleteSplitExpense(id, groupInfo.ownerId)
-    );
+    const legs = repos().expenses.splitDeleteOnCarsAtCheck(id, groupInfo.ownerId, carsAtCheck(c));
+    await deleteWithPhotos(groupInfo.ownerId, legs.photoOwners, legs.deleteRows);
 
     return c.json({ success: true, message: 'Split expense deleted successfully' });
   }
@@ -1173,12 +1169,7 @@ function oneStatementEdit(
     expectedUpdatedAt: Date | undefined;
     currency: string | null;
   }
-): {
-  updatedAt: Date | null;
-  ownerId: string;
-  currency: string;
-  fallbackCurrency: string;
-} | null {
+): SeenExpense | null {
   const { odometer, expectedUpdatedAt, currency } = edit;
   if (currency === null || odometer !== null || existing.groupId !== null) return null;
   if (expectedUpdatedAt && expectedUpdatedAt.getTime() !== existing.updatedAt?.getTime()) {
@@ -1187,6 +1178,7 @@ function oneStatementEdit(
   return {
     updatedAt: existing.updatedAt,
     ownerId: existing.userId,
+    vehicleId: existing.vehicleId,
     currency,
     fallbackCurrency: DEFAULT_CURRENCY,
   };
@@ -1291,7 +1283,8 @@ routes.put(
           normalizedUpdate,
           odometer,
           expectedUpdatedAt,
-          existingExpense.userId
+          existingExpense.userId,
+          existingExpense.vehicleId
         )
       ));
 
@@ -1331,7 +1324,8 @@ routes.delete(
       );
     }
 
-    await repos().expenses.delete(id, { ownerId: access.ownerId, expectedUpdatedAt }, (gone) =>
+    const guard = { ownerId: access.ownerId, vehicleId: existingExpense.vehicleId };
+    await repos().expenses.delete(id, { ...guard, expectedUpdatedAt }, (gone) =>
       deleteStoredPhotoObjects(gone.refs, access.ownerId, gone.providers)
     );
     return c.json({ success: true, message: 'Expense deleted successfully' });

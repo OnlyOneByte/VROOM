@@ -25,7 +25,7 @@ Branches key on Drizzle's runtime `columnType`, each set listing both SQLite and
 ## Backup Versions
 
 `metadata.version` records the format a backup was written in (`CONFIG.backup.currentVersion`,
-`4.0.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
+`4.1.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
 older version, and the current major with a minor at or below the current one. It refuses a newer
 major or minor with a message telling the user to update VROOM, and a version that isn't a number.
 
@@ -61,8 +61,9 @@ There are three steps:
   zero- or two-decimal currency that gives the same amounts the migration would have stored; for
   a three-decimal currency the step multiplies by 10 and the migration doesn't.
 - **Rescaling can't run twice:** a 3.1.0 or later backup is never rescaled again, and an export
-  after a restore is written in the current format (`4.0.0` today). For a Sheets mirror this relies on its `Metadata` tab: a mirror whose tab was deleted is read as 2.0.0 and rescaled again.
+  after a restore is written in the current format (`4.1.0` today). For a Sheets mirror this relies on its `Metadata` tab: a mirror whose tab was deleted is read as 2.0.0 and rescaled again.
 - **Merging into another currency:** a merge restore into an account whose currency differs in decimals from the backup's mixes two scales, as it already mixed two currencies before 3.1.0.
+  - An account with no settings row holds its money at the default (USD) scale only because no row says otherwise. So a merge into such an account, of a backup whose settings are in a currency with other decimals, refuses with the existing "The currency changed while this backup was being read. Reload and try again." 409 and writes nothing when the account already owns a car, insurance policy, expense or reminder, or when a default settings row was committed after the backup was read and kept the backup's settings out (`restore-currency-guard.ts`). A retry finds the row the first request created and merges as above. Replace, a backup without settings, and a backup in a two-decimal currency skip this check (`restore-no-row-merge.test.ts`).
 - **Rolling back the build:** a build older than 3.1.0 refuses 3.1.0 backups with its "newer
   version" message. To roll back, reinstall that build and restore a backup it made. Once the minor-unit database migration has run, rolling back the build also needs the database from before it (that backup, or a copy of the database file), because the older build reads stored amounts as cents.
 - **Tests:** `backup-minor-units.test.ts` covers each case, including a cents-holding 3.0.0 yen
@@ -138,6 +139,17 @@ still in progress are left out, as the trip in progress is. Older backups lack t
 - The frozen `fixtures/backup-4.0.0-insurance/` fixture pins this format
   (`backup-insurance-fixture.test.ts`).
 
+## Former-Member Attribution in a Backup
+
+`4.1.0` adds the expenses column `createdByDeletedAt`, the time the person who wrote the entry
+deleted their account. It is in `expenses.csv` and the Sheets `Expenses` tab, right after
+`createdBy`. It is nullable, so an older backup or Sheets mirror needs no upgrade step and
+restores with no attribution. Restore keeps the value as written.
+
+- The frozen `fixtures/backup-4.0.0-expenses/` fixture is the expense layout from before the
+  column, and `fixtures/backup-4.1.0-former-member/` pins this format
+  (`backup-former-member-fixtures.test.ts`).
+
 ## Cars Handed Over Since the Backup
 
 A backup can hold a car that its owner has since handed to someone else. The restore leaves that
@@ -176,6 +188,19 @@ car out in both full and merge mode. It finds those cars by looking for an accep
 3. `restoreFromBackup` — wipe (replace mode only) and insert in ONE transaction on the async
    session (`appContext().asyncDb`). Inside it, the restore re-checks the guard that must hold at
    write time: the account currency is still the one the backup was parsed with.
+   On Postgres the transaction's first statement takes the account money lock (`lockAccountMoney()`,
+   `pg_advisory_xact_lock` on `account-currency:<userId>`), which a currency change takes too. A
+   restore and a currency change in one account therefore run one after the other, and the
+   currency check after the lock reads what the other one committed. Preview doesn't take it. Every
+   mode then locks the settings row, then the account's cars in a fresh statement
+   (`lockAccountRowsForRestore()`), so a car write waits for the restore. On SQLite the single
+   writer already serializes them. On Postgres a settings PUT that changes the
+   currency reads the settings row after the lock and applies every field it carries (units,
+   storage, backup settings, provider defaults) to that row in the same transaction. A currency
+   change can wait for a restore; past the statement timeout it fails like any timed-out
+   statement and changes no currency and no amount, though in an account that had no settings
+   row, the default row its request created before the transaction stays. A replace keeps its plain settings insert, so a default row
+   committed after its wipe makes it roll back with the "records that conflict" 409.
 4. Per-person grants (overrides and non-share role assignments on the account's cars) are never
    read from or written to a backup. In replace mode the restore reads them from the database
    before the wipe and re-applies them after the insert (`restore-grants.ts`). A role or an allow
@@ -220,6 +245,11 @@ deliberately bare `createInsertSchema(table)`, so both restore paths share one c
    unique index. Merge mode gates the table's rows on their parent through the `gate` / `mine`
    checks in `insertBackupData`. If the table hangs off a car, also drop its rows in `withoutCars`
    (`restore-handed-over.ts`).
+
+A column the format does not carry yet is listed in `COLUMNS_OUTSIDE_THE_FORMAT` (empty today) in
+`backup-format.ts`: `backupColumns` leaves it out of the CSV header and the Sheets header guard,
+and `coerceRow` drops it from restored rows, so a backup neither writes nor restores it. Taking it
+off that list is a format change (see Changing the format).
 
 New *columns* need no manual mapping — CSV headers, coercion, and Zod validation all derive from
 Drizzle metadata. New *tables* do. The invariant is that every table round-trips, and committed guards

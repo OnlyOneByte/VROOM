@@ -4,7 +4,7 @@ import { expenses } from '../../../db/schema';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import RAW_CASES from '../../../test-helpers/odometer-parity-cases.json';
 import { seedVehicle } from '../../../test-helpers/seed';
-import { assertOdometerInOrderLocked } from '../repository';
+import { assertOdometerInOrderLocked } from '../odometer-order';
 
 const midday = (day: string) => new Date(`${day}T12:00:00.000Z`);
 

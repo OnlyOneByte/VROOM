@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, type SQL, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, type SQL, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
 import { firstRow } from '../../db/first-row';
@@ -17,8 +17,9 @@ import {
 import { ConflictError, ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
-import { keepingARoleManager, ROLE_MANAGE_PERMISSION, resolverFor } from '../../permissions/grants';
+import { ROLE_MANAGE_PERMISSION, resolverFor } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
+import { keepingARoleManager } from '../../permissions/role-managers';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { recordAudit } from '../audit/audit-log';
 import { recordAccountEvent } from '../auth/account-events';
@@ -230,10 +231,12 @@ adminUserRoutes.post(
     const changed = await appContext().asyncDb.transaction(async (tx) => {
       const user = await targetAccount(tx, id);
       if (!user.disabledAt) return false;
-      await tx
+      const [enabled] = await tx
         .update(users)
         .set({ disabledAt: null, updatedAt: new Date() })
-        .where(eq(users.id, user.id));
+        .where(and(eq(users.id, user.id), isNotNull(users.disabledAt)))
+        .returning({ id: users.id });
+      if (!enabled) return false;
       await refuseOutranking(
         tx,
         actorId,

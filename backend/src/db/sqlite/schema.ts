@@ -41,10 +41,15 @@ export const users = sqliteTable(
     disabledAt: integer('disabled_at', { mode: 'timestamp' }),
     pendingApprovalAt: integer('pending_approval_at', { mode: 'timestamp' }),
     timeZone: text('time_zone'),
+    deletionRequestedAt: integer('deletion_requested_at', { mode: 'timestamp' }),
+    deletionDueAt: integer('deletion_due_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => [uniqueIndex('users_email_lower_idx').on(sql`lower(${table.email})`)]
+  (table) => [
+    uniqueIndex('users_email_lower_idx').on(sql`lower(${table.email})`),
+    index('users_deletion_due_idx').on(table.deletionDueAt, table.id),
+  ]
 );
 
 export const vehicles = sqliteTable(
@@ -387,6 +392,7 @@ export const expenses = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdByDeletedAt: integer('created_by_deleted_at', { mode: 'timestamp' }),
     paidByDriverId: text('paid_by_driver_id').references(() => vehicleDrivers.id, {
       onDelete: 'set null',
     }),
@@ -1155,6 +1161,8 @@ export const moneyUnitMigrations = sqliteTable('money_unit_migrations', {
   name: text('name').primaryKey(),
 });
 
+const setNull = { onDelete: 'set null' } as const;
+
 export const serverSettings = sqliteTable('server_settings', {
   id: integer('id').primaryKey(),
   signupMode: text('signup_mode').notNull().default('invite'),
@@ -1168,15 +1176,9 @@ export const serverSettings = sqliteTable('server_settings', {
   privateNetworkAllowlist: text('private_network_allowlist'),
   communityCollectorEnabled: integer('community_collector_enabled', { mode: 'boolean' }),
   communityCollectorUrl: text('community_collector_url'),
-  communityCollectorUrlBy: text('community_collector_url_by').references(() => users.id, {
-    onDelete: 'set null',
-  }),
-  aiLlmProviderId: text('ai_llm_provider_id').references(() => userProviders.id, {
-    onDelete: 'set null',
-  }),
-  aiVisionProviderId: text('ai_vision_provider_id').references(() => userProviders.id, {
-    onDelete: 'set null',
-  }),
+  communityCollectorUrlBy: text('community_collector_url_by').references(() => users.id, setNull),
+  aiLlmProviderId: text('ai_llm_provider_id').references(() => userProviders.id, setNull),
+  aiVisionProviderId: text('ai_vision_provider_id').references(() => userProviders.id, setNull),
   aiMonthlyCap: integer('ai_monthly_cap'),
 });
 

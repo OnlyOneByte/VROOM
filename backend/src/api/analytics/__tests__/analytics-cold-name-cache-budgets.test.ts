@@ -98,7 +98,7 @@ test('round trips on dev and now, warm and with the name cache expired', () => {
     'GET /api/v1/analytics/quick-stats': { dev: { warm: 9, cold: 9 }, final: { warm: 3, cold: 3 } },
     'GET /api/v1/analytics/vehicle-health': {
       dev: { warm: 3, cold: 4 },
-      final: { warm: 3, cold: 4 },
+      final: { warm: 2, cold: 3 },
     },
     'GET /api/v1/analytics/vehicle-tco': { dev: { warm: 4, cold: 5 }, final: { warm: 2, cold: 3 } },
     'GET /api/v1/analytics/vehicle-expenses': {

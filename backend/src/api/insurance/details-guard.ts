@@ -1,14 +1,4 @@
-import {
-  and,
-  type Column,
-  eq,
-  isNotNull,
-  isNull,
-  notInArray,
-  type SQL,
-  sql,
-  type Table,
-} from 'drizzle-orm';
+import { and, type Column, eq, isNotNull, isNull, type SQL, sql, type Table } from 'drizzle-orm';
 import { rawAll } from '../../db/dialect';
 import type { AppHandle } from '../../db/handle';
 import {
@@ -29,6 +19,13 @@ import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { ARCHIVED_CAR_MESSAGE } from '../../utils/vehicle-access';
 import { ownerCurrencyIs } from '../settings/repository';
 import type { TermDetailsInput } from './details-validation';
+import {
+  CARS_CHANGED,
+  outside,
+  policyCarRows,
+  policyCarsWithin,
+  termCarRows,
+} from './policy-locks';
 import type { FullPolicy, FullTerm } from './read';
 
 export interface TermTarget {
@@ -39,8 +36,6 @@ export interface TermTarget {
 }
 
 const CURRENCY_CHANGED = 'The currency changed while this was being saved. Reload and try again';
-const CARS_CHANGED =
-  'The cars on this policy changed while this was being saved. Reload and try again';
 
 const rowOf = (table: Table, column: Column, id: string) =>
   sql`select 1 from ${table} where ${eq(column, id)}`;
@@ -89,17 +84,6 @@ function termOnPolicy({ policy, term }: TermTarget): SQL {
   );
 }
 
-const termCarRows = (where: SQL) =>
-  sql`select 1 from ${insuranceTermVehicles} inner join ${vehicles} on ${eq(vehicles.id, insuranceTermVehicles.vehicleId)} where ${where}`;
-
-const policyCarRows = (policyId: string, where?: SQL) =>
-  termCarRows(
-    passes(
-      sql`${insuranceTermVehicles.termId} in (select ${insuranceTerms.id} from ${insuranceTerms} where ${eq(insuranceTerms.policyId, policyId)})`,
-      where
-    )
-  );
-
 function archivedCarOnTerm(termId: string): SQL {
   const archived = passes(eq(insuranceTermVehicles.termId, termId), isNotNull(vehicles.archivedAt));
   return sql`exists (${termCarRows(archived)})`;
@@ -113,9 +97,6 @@ function carOnTerm(termId: string, vehicleId: string): SQL {
   return sql`exists (select 1 from ${insuranceTermVehicles} where ${linked})`;
 }
 
-const outside = (ids: string[]) =>
-  ids.length > 0 ? notInArray(insuranceTermVehicles.vehicleId, ids) : undefined;
-
 function termCarsAre(term: FullTerm): SQL {
   const ids = termCars(term);
   const members = sql`select 1 from ${insuranceTermVehicles} where ${eq(insuranceTermVehicles.termId, term.id)}`;
@@ -124,11 +105,6 @@ function termCarsAre(term: FullTerm): SQL {
     sql`(select count(*) from (${members}) as members) = ${ids.length}`,
     sql`not exists (select 1 from ${insuranceTermVehicles} where ${others})`
   );
-}
-
-function policyCarsWithin(policy: FullPolicy): SQL {
-  const others = policyCarRows(policy.id, outside(policy.vehicleIds));
-  return sql`not exists (${others})`;
 }
 
 function policyCarsAllArchived(policyId: string): SQL {
@@ -153,7 +129,7 @@ export function termStillWritable(target: TermTarget, input: TermDetailsInput): 
 export function policyStillWritable(policy: FullPolicy): SQL {
   return passes(
     policyOwned(policy),
-    policyCarsWithin(policy),
+    policyCarsWithin(policy.id, policy.vehicleIds),
     sql`not (${policyCarsAllArchived(policy.id)})`
   );
 }
@@ -187,7 +163,7 @@ export async function refuseTermSave(db: AppHandle, target: TermTarget): Promise
 export async function refusePolicySave(db: AppHandle, policy: FullPolicy): Promise<never> {
   const row = await flags(db, {
     found: policyOwned(policy),
-    sameCars: policyCarsWithin(policy),
+    sameCars: policyCarsWithin(policy.id, policy.vehicleIds),
   });
   if (!row.found) throw new NotFoundError('Insurance policy');
   if (!row.sameCars) throw new ConflictError(CARS_CHANGED);

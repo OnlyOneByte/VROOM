@@ -11,7 +11,8 @@ import {
   users,
   vehicleShares,
 } from '../../../db/schema';
-import { assignServerRole, keepingARoleManager } from '../../../permissions/grants';
+import { assignServerRole } from '../../../permissions/grants';
+import { keepingARoleManager } from '../../../permissions/role-managers';
 import {
   createTestApp,
   type RequestFn,

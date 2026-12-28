@@ -300,7 +300,7 @@
 							<div class="max-w-[80%] space-y-1">
 								<span class="sr-only">{message.role === 'user' ? 'You:' : 'Assistant:'}</span>
 								<div
-									class="px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words {message.role ===
+									class="px-3.5 py-2.5 text-sm whitespace-pre-wrap wrap-break-word {message.role ===
 									'user'
 										? 'rounded-(--r-lg) rounded-br-(--r-sm) bg-foreground text-background'
 										: 'rounded-(--r-lg) rounded-bl-(--r-sm) bg-sunk text-foreground'}"

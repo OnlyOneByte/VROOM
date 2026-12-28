@@ -71,10 +71,10 @@
 			{#each columns as { header, i } (i)}
 				{@const mapped = fieldFor(header)}
 				<tr class="border-b">
-					<th scope="row" class="py-2 pr-3 text-left font-normal break-words">
+					<th scope="row" class="py-2 pr-3 text-left font-normal wrap-break-word">
 						<label for="map-column-{i}">{header}</label>
 					</th>
-					<td class="py-2 pr-3 break-words text-muted-foreground tabular-nums">
+					<td class="py-2 pr-3 wrap-break-word text-muted-foreground tabular-nums">
 						{examples[i] ?? ''}
 					</td>
 					<td class="w-[45%] py-2">

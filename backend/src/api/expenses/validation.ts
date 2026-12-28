@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CONFIG } from '../../config';
 import { EXPENSE_CATEGORIES, isElectricFuelType, type SplitConfig } from '../../db/types';
-import { type CodedMessage, codedMessage, schemaMessage } from '../../utils/coded-messages';
+import { schemaMessage } from '../../utils/coded-messages';
 import { expenseDollarsToCents, toParsedUnits } from '../../utils/money';
 import { DUPLICATE_VEHICLE_MESSAGE, dateInput, hasUniqueVehicleIds } from '../../utils/validation';
 
@@ -19,23 +19,6 @@ export interface OdometerCheck {
   timeZone: string;
   excludeId?: string;
   initialMileage?: number | null;
-}
-
-export function odometerOrderError(
-  mileage: number,
-  { before, after }: OdometerNeighbours,
-  initialMileage?: number | null
-): CodedMessage | null {
-  if (initialMileage && mileage < initialMileage) {
-    return codedMessage('MILEAGE_BELOW_INITIAL');
-  }
-  if (before != null && mileage <= before) {
-    return codedMessage('MILEAGE_NOT_AFTER_EARLIER', { before });
-  }
-  if (after != null && mileage >= after) {
-    return codedMessage('MILEAGE_NOT_BEFORE_LATER', { after });
-  }
-  return null;
 }
 
 const SPLIT_TOTAL_OUT_OF_RANGE_MESSAGE = schemaMessage('SPLIT_TOTAL_OUT_OF_RANGE', {

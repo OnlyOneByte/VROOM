@@ -50,7 +50,7 @@
 	let pending = $derived(authStore.user?.setupPending === true);
 
 	function leave() {
-		void goto(resolve(routes.dashboard), { replaceState: true });
+		void goto(resolve(routes.dashboard), { replace: true });
 	}
 
 	$effect(() => {

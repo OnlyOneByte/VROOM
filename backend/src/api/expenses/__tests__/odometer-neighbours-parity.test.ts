@@ -7,7 +7,7 @@ import { traceStatements } from '../../../db/statement-count';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { zonedDayWindow } from '../../../utils/time-zone';
-import { assertOdometerInOrderLocked, clearlyInOrder } from '../repository';
+import { assertOdometerInOrderLocked, clearlyInOrder } from '../odometer-order';
 
 type Reading = { id: string; at: number; value: number };
 

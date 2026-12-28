@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { getTableColumns } from 'drizzle-orm';
 import { TABLE_SCHEMA_MAP } from '../../../../config';
 import {
   FakeGoogleStore,
@@ -10,6 +9,7 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../../test-helpers/http-client';
+import { backupColumns } from '../../../sync/backup-format';
 import {
   GoogleSheetsService,
   SHEET_HEADERS,
@@ -25,11 +25,11 @@ describe('Google Sheets header coverage (column drift guard)', () => {
     expect(Object.keys(SHEET_HEADERS).sort()).toEqual(Object.keys(TABLE_SCHEMA_MAP).sort());
   });
 
-  test('every schema column is present in its table sheet headers (no silent drop)', () => {
+  test('every backed-up schema column is present in its table sheet headers (no silent drop)', () => {
     const drift: string[] = [];
 
     for (const [key, table] of Object.entries(TABLE_SCHEMA_MAP)) {
-      const schemaCols = Object.keys(getTableColumns(table));
+      const schemaCols = backupColumns(table);
       const headers = new Set<string>(SHEET_HEADERS[key as keyof typeof SHEET_HEADERS] ?? []);
       const missing = schemaCols.filter((col) => !headers.has(col));
       if (missing.length > 0) {
@@ -45,11 +45,11 @@ describe('Google Sheets header coverage (column drift guard)', () => {
     ).toEqual([]);
   });
 
-  test('every sheet header names a real schema column (no stale headers)', () => {
+  test('every sheet header names a backed-up schema column (no stale headers)', () => {
     const stale: string[] = [];
 
     for (const [key, table] of Object.entries(TABLE_SCHEMA_MAP)) {
-      const schemaCols = new Set<string>(Object.keys(getTableColumns(table)));
+      const schemaCols = new Set<string>(backupColumns(table));
       const extra = (SHEET_HEADERS[key as keyof typeof SHEET_HEADERS] ?? []).filter(
         (h) => !schemaCols.has(h)
       );

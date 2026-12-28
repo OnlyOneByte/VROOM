@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
-	import { Pencil, Trash2 } from '@lucide/svelte';
+	import { Pencil, Trash } from '@lucide/svelte';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import RecurringExpenseBadge from '../RecurringExpenseBadge.svelte';
@@ -151,7 +151,7 @@
 					class="{MOBILE_ROW_ACTION_CLASS} text-destructive hover:text-destructive hover:bg-destructive/10"
 					onclick={() => onDelete(expense)}
 				>
-					<Trash2 class="h-3.5 w-3.5 mr-1" />
+					<Trash class="h-3.5 w-3.5 mr-1" />
 					{m.common_delete()}
 				</Button>
 			{/if}

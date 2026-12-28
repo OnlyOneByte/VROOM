@@ -189,13 +189,20 @@ For JSON results use the dialect helpers: `jsonAggregate`, `jsonTuple`, `jsonRec
 per file and construct. A new site, or a higher count, fails with the file named. When you move a
 site into the dialect layer, the test asks you to lower or delete its baseline entry.
 
-CI's `Backend Tests (Postgres)` job runs two suites on an in-process Postgres (PGlite). If either
-one fails, the job fails. `bun run test:postgres-suites` runs every backend suite listed in
+CI's `Backend Tests (Postgres)` job runs three steps. The first two run on an
+in-process Postgres (PGlite); the third runs against a real Postgres 17.6 server, a
+`postgres:17.6-alpine` service container. If any one fails, the job fails. `bun run test:postgres-suites` runs every backend suite listed in
 `backend/src/test-helpers/postgres-suites.txt` under `TEST_DB=postgres`. `bun run test:postgres`
 runs the raw analytics, insights and odometer SQL on Postgres. It captures each query on the seeded
 SQLite garage, copies the tables into an in-process Postgres (PGlite), and compares the rows.
 A query that fails is listed in `EXPECTED_FAILURES` with the issue that fixes it. A new failure,
-or a listed one that now passes, fails the run.
+or a listed one that now passes, fails the run. `bun run test:postgres-locks` runs the row-lock and
+connection-pool tests, which need more than one real connection: the `*-two-connections.test.ts` files it
+lists, `src/db/__tests__/postgres-pool-server.test.ts` and every `*race-server.test.ts` file. CI
+points them at the service with `POSTGRES_LOCK_TEST_URL`; to run them locally, set it to the URL of a Postgres
+server whose user may create databases, since each file creates a fresh one. Without it they skip,
+but the script sets `REQUIRE_POSTGRES_LOCK_TEST=1`, so its run fails naming the variable instead. A
+race test that fails on the real server fails the job.
 
 ## Production
 

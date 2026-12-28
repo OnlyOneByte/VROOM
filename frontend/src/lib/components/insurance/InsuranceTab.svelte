@@ -252,7 +252,7 @@
 							)}
 						>
 							<span class="min-w-0">
-								<span class="block font-semibold break-words text-foreground">
+								<span class="block font-semibold wrap-break-word text-foreground">
 									{policy.company}
 								</span>
 								<span class="block text-sm text-muted-foreground">{policyMeta(policy, term)}</span>
@@ -295,7 +295,7 @@
 							</div>
 						{/if}
 						{#if policy.notes?.trim()}
-							<p class="-mt-1 pb-3 text-sm break-words text-muted-foreground">{policy.notes}</p>
+							<p class="-mt-1 pb-3 text-sm wrap-break-word text-muted-foreground">{policy.notes}</p>
 						{/if}
 					</li>
 				{/each}
@@ -318,7 +318,7 @@
 							{@const cost = costText(term)}
 							<li class="flex items-center justify-between gap-4 py-3">
 								<span class="min-w-0">
-									<span class="block font-semibold break-words text-foreground">
+									<span class="block font-semibold wrap-break-word text-foreground">
 										{policy.company}
 									</span>
 									<span class="block text-sm text-muted-foreground">
@@ -368,7 +368,7 @@
 					{#each claims as claim (claim.id)}
 						<li class="flex items-center justify-between gap-4 py-3">
 							<span class="min-w-0">
-								<span class="block font-semibold break-words text-foreground">
+								<span class="block font-semibold wrap-break-word text-foreground">
 									{claimTitle(claim)}
 								</span>
 								<span class="block text-sm text-muted-foreground">{claimMeta(claim)}</span>

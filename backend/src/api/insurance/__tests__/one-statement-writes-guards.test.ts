@@ -75,6 +75,7 @@ interface Race {
   race: Step;
   send: Send;
   atScale?: boolean;
+  status?: number;
 }
 
 const RACES: Race[] = [
@@ -106,6 +107,33 @@ const RACES: Race[] = [
         [h.policyId, 1_767_225_600, 1_798_761_600]
       ),
     send: (h) => h.request('PUT', `/api/v1/insurance/${h.policyId}`, { company: 'Renamed' }),
+  },
+  {
+    name: 'a term for another car added after a policy delete is checked',
+    setup: withPolicy,
+    race: async (h) => {
+      await h.ctx.sql.run(
+        "INSERT INTO insurance_terms (id, policy_id, start_date, end_date, status, refund_total) VALUES ('raced-term', ?, ?, ?, 'active', 0)",
+        [h.policyId, 1_767_225_600, 1_798_761_600]
+      );
+      await h.ctx.sql.run(
+        "INSERT INTO insurance_term_vehicles (term_id, vehicle_id) VALUES ('raced-term', ?)",
+        [C]
+      );
+    },
+    send: (h) => h.request('DELETE', `/api/v1/insurance/${h.policyId}`),
+    status: 200,
+  },
+  {
+    name: 'a car added to a term after its delete is checked',
+    setup: withPolicy,
+    race: (h) =>
+      h.ctx.sql.run('INSERT INTO insurance_term_vehicles (term_id, vehicle_id) VALUES (?, ?)', [
+        h.termIds[0],
+        C,
+      ]),
+    send: (h) => h.request('DELETE', `/api/v1/insurance/${h.policyId}/terms/${h.termIds[0]}`),
+    status: 200,
   },
   {
     name: 'a currency change to the same scale after the check',
@@ -192,6 +220,7 @@ describe('a change between the check and the one-statement write', () => {
         expect(normalized({ ...raced, roundTrips: 0 })).toBe(
           normalized({ ...slow, roundTrips: 0 })
         );
+        if (race.status) expect(raced.status).toBe(race.status);
         if (ON_POSTGRES) expect(raced.roundTrips).toBeGreaterThan(3);
       },
       SETUP_TIMEOUT_MS

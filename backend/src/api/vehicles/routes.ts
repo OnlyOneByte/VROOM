@@ -692,7 +692,7 @@ routes.delete(
         { entityType: 'expense', entityIds: await repos().expenses.findIdsByVehicleId(id) },
         { entityType: 'odometer_entry', entityIds: await repos().odometer.findIdsByVehicleId(id) },
       ],
-      () => repos().vehicles.delete(id)
+      () => repos().vehicles.deleteOwned(id, user.id)
     );
 
     // Errors are logged, not thrown: the delete has already committed, and a retry would 404.

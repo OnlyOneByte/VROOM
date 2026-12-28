@@ -402,7 +402,7 @@ export async function addOfflineExpense(
 	const offlineExpense: OfflineExpense = {
 		...expense,
 		amount: roundToMinorUnit(expense.amount, expense.currency),
-		id: `offline_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+		id: `offline_${Date.now()}_${Math.random().toString(36).slice(2, 11).padEnd(9, '0')}`,
 		clientId,
 		timestamp: Date.now(),
 		synced: false,

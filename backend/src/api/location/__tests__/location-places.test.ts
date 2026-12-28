@@ -37,7 +37,7 @@ async function ok<T>(pending: Response | Promise<Response>, status = 200): Promi
 const turnOn = (by: RequestFn) => ok(by('PUT', '/api/v1/settings', { locationEnabled: true }));
 
 const tagExpense = (by: RequestFn, location: string, point: object) =>
-  ok(
+  ok<{ id: string }>(
     by('POST', '/api/v1/expenses', {
       vehicleId: CAR,
       category: 'fuel',
@@ -108,6 +108,22 @@ describe('POST /api/v1/location/places', () => {
 
     expect((await placesFor(ctx.authed)).map((p) => p.label)).toEqual(['Owner place']);
     expect((await placesFor(m.editor.request)).map((p) => p.label)).toEqual(['Editor place']);
+  });
+
+  test("does not suggest a former member's places to the owner", async () => {
+    await turnOn(ctx.authed);
+    await turnOn(m.editor.request);
+    const legacy = await tagExpense(ctx.authed, 'Owner place', near(10));
+    const former = await tagExpense(m.editor.request, 'Editor place', near(20));
+    await ctx.sql.run('UPDATE expenses SET created_by = NULL WHERE id = ?', [legacy.id]);
+    await ctx.sql.run(
+      'UPDATE expenses SET created_by = NULL, created_by_deleted_at = 1700000500 WHERE id = ?',
+      [former.id]
+    );
+
+    expect(await placesFor(ctx.authed)).toEqual([
+      expect.objectContaining({ label: 'Owner place', uses: 1 }),
+    ]);
   });
 
   test('a name used many times nearby does not crowd out a nearer place', async () => {

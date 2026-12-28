@@ -2,9 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
+import { PoolBusyError } from '../../db/pool-busy';
 import {
   AuthenticationError,
   ConflictError,
+  DatabaseBusyError,
   DatabaseError,
   formatErrorResponse,
   NotFoundError,
@@ -44,6 +46,24 @@ describe('errorHandler — application error branches', () => {
       expect(body.success).toBe(false);
       expect(body.error.code).toBe(code);
       expect(body.error.message).toBe(err.message);
+    }
+  });
+
+  test('a busy pool answers 503 even when the query layer wraps the error', async () => {
+    const wait = { waitMs: 15_000, poolSize: 4 };
+    for (const err of [
+      new DatabaseBusyError(),
+      new PoolBusyError(wait),
+      new Error('Failed query', { cause: new PoolBusyError(wait) }),
+      new DatabaseError(
+        'Failed to save',
+        new Error('Failed query', { cause: new PoolBusyError(wait) })
+      ),
+    ]) {
+      const res = await appThatThrows(err).request('/boom');
+      expect(res.status).toBe(503);
+      const body = (await res.json()) as ErrorBody;
+      expect(body.error.code).toBe('DatabaseBusyError');
     }
   });
 

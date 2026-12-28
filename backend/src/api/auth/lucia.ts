@@ -320,4 +320,7 @@ interface DatabaseUserAttributes {
   demo?: boolean;
 }
 
-export type AuthUser = Omit<User, 'disabledAt' | 'timeZone'>;
+export type AuthUser = Omit<
+  User,
+  'disabledAt' | 'timeZone' | 'deletionRequestedAt' | 'deletionDueAt'
+>;

@@ -29,7 +29,7 @@ import {
 } from '../../utils/validation';
 import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, memberView } from '../drivers/attribution';
-import { assertOdometerInOrder } from '../expenses/repository';
+import { assertOdometerInOrder } from '../expenses/odometer-order';
 import { expectedUpdatedAtSchema, type OdometerCheck } from '../expenses/validation';
 import {
   authoredCoordinates,

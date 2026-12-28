@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { AppDb } from '../db/handle';
 import { NotFoundError } from '../errors';
 
-export abstract class BaseRepository<T, TNew extends Record<string, unknown>> {
+export abstract class RowRepository<T, TNew extends Record<string, unknown>> {
   constructor(
     protected db: AppDb,
     protected table: Table & { id: Column }
@@ -38,16 +38,21 @@ export abstract class BaseRepository<T, TNew extends Record<string, unknown>> {
     return result[0] as T;
   }
 
+  protected async findIdsByColumn(column: Column, value: unknown): Promise<string[]> {
+    const rows = await this.db.select().from(this.table).where(eq(column, value));
+    return rows.map((r) => (r as { id: string }).id);
+  }
+}
+
+export abstract class BaseRepository<T, TNew extends Record<string, unknown>> extends RowRepository<
+  T,
+  TNew
+> {
   async delete(id: string): Promise<void> {
     const result = await this.db.delete(this.table).where(eq(this.table.id, id)).returning();
 
     if (result.length === 0) {
       throw new NotFoundError('Resource');
     }
-  }
-
-  protected async findIdsByColumn(column: Column, value: unknown): Promise<string[]> {
-    const rows = await this.db.select().from(this.table).where(eq(column, value));
-    return rows.map((r) => (r as { id: string }).id);
   }
 }

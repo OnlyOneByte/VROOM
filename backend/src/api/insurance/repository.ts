@@ -33,6 +33,12 @@ import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { ARCHIVED_CAR_MESSAGE, requireVehiclesOwner } from '../../utils/vehicle-access';
 import { ownsCoveredCars } from './owner-scope';
+import {
+  coversOnlyHeldCars,
+  lockCoveredCars,
+  lockOwnedPolicy,
+  refuseChangedCars,
+} from './policy-locks';
 import type {
   CreatePolicyData,
   CreateTermInput,
@@ -306,7 +312,7 @@ export class InsurancePolicyRepository {
       logger.error('Failed to create insurance policy', {
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to create insurance policy');
+      throw new DatabaseError('Failed to create insurance policy', error);
     }
   }
 
@@ -348,7 +354,7 @@ export class InsurancePolicyRepository {
       return this.attachTermsAndCoverage(policies);
     } catch (error) {
       logger.error('Error finding insurance policies for user', { error });
-      throw new DatabaseError('Failed to find insurance policies for user');
+      throw new DatabaseError('Failed to find insurance policies for user', error);
     }
   }
 
@@ -366,7 +372,7 @@ export class InsurancePolicyRepository {
       return this.attachTermsAndCoverage(policies);
     } catch (error) {
       logger.error('Error finding insurance policies for vehicle', { vehicleId, error });
-      throw new DatabaseError('Failed to find insurance policies for vehicle');
+      throw new DatabaseError('Failed to find insurance policies for vehicle', error);
     }
   }
 
@@ -409,7 +415,7 @@ export class InsurancePolicyRepository {
         id,
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to update insurance policy');
+      throw new DatabaseError('Failed to update insurance policy', error);
     }
   }
 
@@ -434,16 +440,20 @@ export class InsurancePolicyRepository {
         id,
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to delete insurance policy');
+      throw new DatabaseError('Failed to delete insurance policy', error);
     }
   }
 
-  async deleteWithChildren(id: string, userId: string): Promise<RemovedFiles | null> {
+  async deleteWithChildren(
+    id: string,
+    userId: string,
+    cars: string[]
+  ): Promise<RemovedFiles | null> {
     const rows = await unlessRolledBack('policy delete', () =>
       writeUnderLocks<Record<string, unknown>>(
         this.db,
-        policyWriteLocks(userId, id),
-        policyDeleteStatement(id, userId)
+        policyWriteLocks(userId, id, cars),
+        policyDeleteStatement(id, userId, cars)
       )
     );
     const removed = rows && decodeWrite(rows);
@@ -460,15 +470,7 @@ export class InsurancePolicyRepository {
       const termId = createId();
       await this.db.transaction(async (tx) => {
         await requireVehiclesOwner(term.vehicleCoverage.vehicleIds, userId, tx);
-        const existing = await tx
-          .select()
-          .from(insurancePolicies)
-          .where(ownedPolicy(policyId, userId))
-          .limit(1);
-
-        if (existing.length === 0) {
-          throw new NotFoundError('Insurance policy');
-        }
+        await lockOwnedPolicy(tx, policyId, userId);
 
         await this.assertTermFits(tx, policyId, {
           startDate: term.startDate,
@@ -531,7 +533,7 @@ export class InsurancePolicyRepository {
         policyId,
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to add term to insurance policy');
+      throw new DatabaseError('Failed to add term to insurance policy', error);
     }
   }
 
@@ -546,18 +548,10 @@ export class InsurancePolicyRepository {
       const { vehicleCoverage, ...termFields } = updates;
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Term update requires field-by-field mapping and junction management
       await this.db.transaction(async (tx) => {
-        if (vehicleCoverage) {
-          await requireVehiclesOwner(vehicleCoverage.vehicleIds, userId, tx);
-        }
-        const existing = await tx
-          .select()
-          .from(insurancePolicies)
-          .where(ownedPolicy(policyId, userId))
-          .limit(1);
-
-        if (existing.length === 0) {
-          throw new NotFoundError('Insurance policy');
-        }
+        let heldCars: string[] | undefined;
+        if (vehicleCoverage) await requireVehiclesOwner(vehicleCoverage.vehicleIds, userId, tx);
+        else heldCars = await lockCoveredCars(tx, termId, userId);
+        const policyUpdatedAt = await lockOwnedPolicy(tx, policyId, userId);
 
         const termRows = await tx
           .select()
@@ -569,7 +563,7 @@ export class InsurancePolicyRepository {
         if (!storedTerm) {
           throw new NotFoundError('Term');
         }
-        const now = notBefore(existing[0]?.updatedAt, storedTerm.updatedAt);
+        const now = notBefore(policyUpdatedAt, storedTerm.updatedAt);
         const archivedCovered = await tx
           .select({ id: vehicles.id })
           .from(insuranceTermVehicles)
@@ -626,7 +620,9 @@ export class InsurancePolicyRepository {
 
         const covered = vehicleCoverage
           ? ownsCars(vehicleCoverage.vehicleIds, userId)
-          : ownsCoveredCars(termId, userId);
+          : heldCars
+            ? coversOnlyHeldCars(termId, heldCars, userId)
+            : ownsCoveredCars(termId, userId);
         const saved = await tx
           .update(insuranceTerms)
           .set(setFields)
@@ -677,7 +673,7 @@ export class InsurancePolicyRepository {
         termId,
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to update term in insurance policy');
+      throw new DatabaseError('Failed to update term in insurance policy', error);
     }
   }
 
@@ -695,22 +691,25 @@ export class InsurancePolicyRepository {
     return Number(row?.others ?? 0) === 0;
   }
 
+  async coveredCarIds(policyId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectDistinct({ id: insuranceTermVehicles.vehicleId })
+      .from(insuranceTermVehicles)
+      .innerJoin(insuranceTerms, eq(insuranceTerms.id, insuranceTermVehicles.termId))
+      .where(eq(insuranceTerms.policyId, policyId))
+      .orderBy(insuranceTermVehicles.vehicleId);
+    return rows.map((row) => row.id);
+  }
+
   async deleteTerm(
     policyId: string,
     termId: string,
-    userId: string
+    userId: string,
+    heldCars?: readonly string[]
   ): Promise<InsurancePolicyWithVehicles> {
     try {
       const updatedPolicy = await this.db.transaction(async (tx) => {
-        const existing = await tx
-          .select()
-          .from(insurancePolicies)
-          .where(ownedPolicy(policyId, userId))
-          .limit(1);
-
-        if (existing.length === 0) {
-          throw new NotFoundError('Insurance policy');
-        }
+        await lockOwnedPolicy(tx, policyId, userId);
 
         const termRows = await tx
           .select()
@@ -721,6 +720,7 @@ export class InsurancePolicyRepository {
         if (termRows.length === 0) {
           throw new NotFoundError('Term');
         }
+        if (heldCars) refuseChangedCars(await this.coveredCarIds(policyId), heldCars);
 
         await tx.delete(insuranceTerms).where(eq(insuranceTerms.id, termId));
 
@@ -739,13 +739,13 @@ export class InsurancePolicyRepository {
       const coverage = await this.fetchTermsAndCoverage(this.db, policyId);
       return { ...updatedPolicy, ...coverage };
     } catch (error) {
-      if (error instanceof NotFoundError) throw error;
+      if (error instanceof NotFoundError || error instanceof ConflictError) throw error;
       logger.error('Failed to delete term from insurance policy', {
         policyId,
         termId,
         error: error instanceof Error ? error.message : String(error),
       });
-      throw new DatabaseError('Failed to delete term from insurance policy');
+      throw new DatabaseError('Failed to delete term from insurance policy', error);
     }
   }
 }

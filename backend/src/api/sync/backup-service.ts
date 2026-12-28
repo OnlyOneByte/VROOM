@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
-import { and, eq, getTableColumns } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
 import { CONFIG, getRequiredBackupFiles, TABLE_FILENAME_MAP, TABLE_SCHEMA_MAP } from '../../config';
 import { firstRow } from '../../db/first-row';
@@ -28,7 +28,7 @@ import {
   isMissingObject,
 } from '../providers/domains/storage/storage-provider';
 import { healthFailure } from '../providers/provider-status';
-import { coerceRow, upgradeBackupTables } from './backup-format';
+import { backupColumns, coerceRow, upgradeBackupTables } from './backup-format';
 import { type PhotoExportReport, photoEntries } from './backup-photos';
 import { BackupSnapshotReader } from './backup-read';
 import { hasZipBackup } from './backup-strategy';
@@ -282,7 +282,7 @@ class BackupService extends BackupSnapshotReader {
       const filename = TABLE_FILENAME_MAP[key];
       if (table && filename) {
         const data = backup[key as keyof BackupData] as Record<string, unknown>[];
-        const csv = this.convertToCSV(data, Object.keys(getTableColumns(table)));
+        const csv = this.convertToCSV(data, backupColumns(table));
         yield { name: filename, data: Buffer.from(csv, 'utf-8') };
       }
     }

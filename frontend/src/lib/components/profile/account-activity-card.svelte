@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Ellipsis, Link, LogIn, LogOut, Shield, ShieldAlert, Unlink } from '@lucide/svelte';
+	import { Ellipsis, Link, LogIn, LogOut, Shield, ShieldAlert, LinkBroken } from '@lucide/svelte';
 	import {
 		Card,
 		CardContent,
@@ -60,7 +60,7 @@
 	const ICONS = {
 		signed_in_new_browser: LogIn,
 		method_linked: Link,
-		method_unlinked: Unlink,
+		method_unlinked: LinkBroken,
 		session_ended: LogOut,
 		other_sessions_ended: LogOut,
 		account_disabled: Shield,

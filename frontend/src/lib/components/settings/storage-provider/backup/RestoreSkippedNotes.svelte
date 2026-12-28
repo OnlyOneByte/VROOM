@@ -27,7 +27,7 @@
 			</p>
 			<ul class="list-disc ps-4">
 				{#each cars as car (car.id)}
-					<li class="font-medium break-words">{car.name}</li>
+					<li class="font-medium wrap-break-word">{car.name}</li>
 				{/each}
 			</ul>
 		</AlertDescription>

@@ -6,7 +6,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { type AppContext, appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { sessions, userProviders, users } from '../../db/schema';
+import { userProviders, users } from '../../db/schema';
 import { createErrorResponse, isUniqueConstraintError, NotFoundError } from '../../errors';
 import { rateLimiter, requireAuth, sessionFor } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
@@ -22,6 +22,7 @@ import { withoutIdleTimeout, withTimeout } from '../../utils/timeout';
 import { MAX_PUSH_ENDPOINT_CHARS } from '../push/push-endpoint';
 import { confirmListedAdminOnSignIn, setupPending, signupSettings } from '../signup/store';
 import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
+import { deletionRoutes } from './deletion-routes';
 import { DEMO_USER_ID, isDemoAvailable, startDemoSession } from './demo';
 import { attachPendingInvitesOnSignIn, resolveNewUser } from './new-user';
 import {
@@ -36,35 +37,22 @@ import {
   getEnabledProviders,
   getProvider,
 } from './providers/registry';
-import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
+import { IDP_TIMEOUT_MS } from './providers/types';
 import { markInstalledApp, sessionDetailsOf } from './session-details';
 import { storedSessionId } from './session-id';
 import { endSessionsStartedBy, holdSignInMethods, sessionRoutes } from './session-routes';
+import { startConfirmedSession } from './sign-in-confirm';
+import { exchangeAuthTokensOrRedirect } from './token-exchange';
 import {
   clearSessionCookie,
   consumeOAuthState,
   oauthStateExpired,
+  serializeSessionUser,
   setSessionCookie,
   validateAndRefreshSession,
 } from './utils';
 
 const routes = new Hono();
-
-function serializeSessionUser(u: {
-  id: string;
-  email: string;
-  displayName: string;
-  createdAt: Date | null;
-  updatedAt: Date | null;
-}) {
-  return {
-    id: u.id,
-    email: u.email,
-    displayName: u.displayName,
-    createdAt: u.createdAt?.toISOString() ?? null,
-    updatedAt: u.updatedAt?.toISOString() ?? null,
-  };
-}
 
 // In-memory OAuth state: single instance only, and lost on restart.
 const oauthStateStore = new Map<
@@ -256,22 +244,6 @@ routes.get(
     return c.redirect(url.toString());
   }
 );
-
-async function exchangeAuthTokens(
-  providerConfig: ReturnType<typeof getProvider> & object,
-  code: string,
-  codeVerifier: string | undefined,
-  flow: OAuthFlow
-) {
-  const cv = providerConfig.supportsPKCE ? codeVerifier : undefined;
-  const tokens = await withTimeout(
-    providerConfig.validateAuthorizationCode(code, cv, flow),
-    IDP_TIMEOUT_MS,
-    'Sign-in token exchange'
-  );
-  const userInfo = await providerConfig.fetchUserInfo(tokens.accessToken);
-  return userInfo;
-}
 
 export async function updateExistingUserProfile(
   userId: string,
@@ -485,31 +457,8 @@ async function createAuthSession(
   providerAccountId: string
 ): Promise<boolean> {
   const details = sessionDetailsOf(c, signInMethod);
-  const session = await appContext().lucia.createSession(userId, details);
-  const stillLinked = await appContext().asyncDb.transaction(async (tx) => {
-    await holdSignInMethods(tx, userId);
-    const [owner] = await tx
-      .select({ disabledAt: users.disabledAt })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-    const [link] = await tx
-      .select({ id: userProviders.id })
-      .from(userProviders)
-      .where(
-        and(
-          eq(userProviders.userId, userId),
-          eq(userProviders.domain, 'auth'),
-          eq(userProviders.providerType, signInMethod),
-          eq(userProviders.providerAccountId, providerAccountId)
-        )
-      )
-      .limit(1);
-    const allowed = link !== undefined && owner !== undefined && owner.disabledAt === null;
-    if (!allowed) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
-    return allowed;
-  });
-  if (!stillLinked) return false;
+  const session = await startConfirmedSession(userId, details, signInMethod, providerAccountId);
+  if (!session) return false;
   setSessionCookie(c, appContext().lucia.sessionCookieName, session);
   if (!(await hasSignedInFrom(userId, details.device, storedSessionId(session.id)))) {
     await recordAccountEvent(userId, 'signed_in_new_browser', {
@@ -518,31 +467,6 @@ async function createAuthSession(
     });
   }
   return true;
-}
-
-async function exchangeAuthTokensOrRedirect(
-  c: Context,
-  providerConfig: ReturnType<typeof getProvider> & object,
-  code: string,
-  codeVerifier: string | undefined,
-  authProviderId: string,
-  errorPrefix: string,
-  flow: OAuthFlow
-): Promise<
-  { userInfo: Awaited<ReturnType<typeof providerConfig.fetchUserInfo>> } | { redirect: string }
-> {
-  try {
-    const userInfo = await withoutIdleTimeout(c, () =>
-      exchangeAuthTokens(providerConfig, code, codeVerifier, flow)
-    );
-    return { userInfo };
-  } catch (err) {
-    logger.error(`${errorPrefix} token exchange or user info fetch failed`, {
-      error: err instanceof Error ? err.message : String(err),
-      provider: authProviderId,
-    });
-    return { redirect: err instanceof NoVerifiedEmailError ? 'no_email' : 'provider_unavailable' };
-  }
 }
 
 routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
@@ -1097,5 +1021,6 @@ routes.get('/callback/provider/google', authRateLimiter, async (c) => {
 
 routes.route('/sessions', sessionRoutes);
 routes.route('/events', accountEventRoutes);
+routes.route('/deletion', deletionRoutes);
 
 export { routes };

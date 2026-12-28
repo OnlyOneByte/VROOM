@@ -70,7 +70,7 @@ describe('dashboard and the first-run setup', () => {
 	test('a new server admin landing on the dashboard is sent to setup', async () => {
 		auth.user = { ...ADMIN, setupPending: true };
 		render(Page);
-		await waitFor(() => expect(goto).toHaveBeenCalledWith('/setup', { replaceState: true }));
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/setup', { replace: true }));
 	});
 
 	test('everyone else stays on the dashboard', async () => {

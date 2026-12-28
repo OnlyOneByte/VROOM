@@ -27,6 +27,21 @@ describe('the Postgres JSON helpers render compact, stable SQL', () => {
     expect(rendered.sql.match(/ AS m OFFSET 0\)/g)?.length).toBe(bound);
   });
 
+  test('JSON values in a merge bind as text, so Bun.sql does not encode them a second time', () => {
+    const pg = DIALECT_SQL.pg;
+    const query = pg.jsonMergePatch(
+      pg.jsonAddMissingEntries(pgProbe.prefs, 'providers', { p: { enabled: true } }),
+      { geo: 'provider-id', providers: { p: { keep: 3 } } }
+    );
+    const rendered = new PgDialect().sqlToQuery(query);
+    expect(rendered.sql).not.toMatch(/\$\d+::jsonb/);
+    for (const value of ['"provider-id"', '3', '{"enabled":true}']) {
+      const at = rendered.params.indexOf(value);
+      expect(at, value).toBeGreaterThanOrEqual(0);
+      expect(rendered.sql).toContain(`($${at + 1}::text)::jsonb`);
+    }
+  });
+
   test('the same JSON update gives the same SQL text', () => {
     const render = () =>
       new PgDialect().sqlToQuery(

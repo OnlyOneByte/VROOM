@@ -193,7 +193,6 @@
   "frontend/e2e/support/mock-api.ts: Playwright runs route handlers in reverse registration order, so specs override these defaults by calling page.route() after mockApi().",
   "frontend/playwright.config.ts: A preview server can serve a stale bundle, so it is never reused.",
   "frontend/playwright.config.ts: The html reporter's default open mode starts a server that never returns, hanging CI.",
-  "frontend/postcss.config.js: Tailwind v4 runs through @tailwindcss/vite; the PostCSS plugin breaks @import 'tailwindcss' under Vite 8.",
   "frontend/scripts/type-check.mjs: Must mirror svelte-check's own --tsgo resolution order.",
   "frontend/scripts/type-check.mjs: The parent treats an unwritable report as a missing report.",
   "frontend/scripts/type-check.mjs: svelte-check --tsgo never prunes its shadow .ts files, so stale ones would keep reporting errors.",

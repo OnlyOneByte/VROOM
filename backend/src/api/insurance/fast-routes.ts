@@ -14,7 +14,7 @@ import {
 import { knownTimeZoneOrNone } from '../../utils/validation';
 import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { currencyAtCheck } from '../settings/money-scale';
-import { type LoadedPolicy, loadedPolicyAtCheck } from './access';
+import { type LoadedPolicy, loadedPolicyAtCheck, policyAtCheck } from './access';
 import type { updateClaimSchema } from './claims-validation';
 import {
   applyPlan,
@@ -163,7 +163,8 @@ export async function updatePolicyFast(
 export async function deletePolicyFast(c: Context, policyId: string): Promise<Response | null> {
   if (!insuranceOneStatement.applies()) return null;
   const userId = c.get('user').id;
-  const removed = await repos().insurancePolicies.deleteWithChildren(policyId, userId);
+  const { vehicleIds } = await policyAtCheck(c, policyId);
+  const removed = await repos().insurancePolicies.deleteWithChildren(policyId, userId, vehicleIds);
   if (!removed) return null;
   await deleteStoredPhotoObjects(removed.refs, userId, removed.providers);
   return c.json({ success: true, message: 'Insurance policy deleted successfully' });

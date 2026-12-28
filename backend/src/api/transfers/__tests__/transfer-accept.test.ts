@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { traceStatements } from '../../../db/statement-count';
+import { shareRoleId } from '../../../permissions/grants';
 import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
@@ -79,6 +82,19 @@ async function addPerson(prefix: string, level: 'editor' | 'viewer'): Promise<In
 }
 
 describe('accepting an ownership offer', () => {
+  test.skipIf(!ON_POSTGRES)('locks the car before its transfer row', async () => {
+    const id = await offer();
+    const { result, live } = await traceStatements(() => accept(id));
+    expect(result.status, await result.clone().text()).toBe(200);
+    const locks = live.sent.filter(
+      (text) => text.startsWith('with "locked_0"') && text.includes('from vehicle_transfers')
+    );
+    expect(locks).toHaveLength(1);
+    const lock = locks[0] ?? '';
+    expect(lock.indexOf('from "vehicles"')).toBeGreaterThan(-1);
+    expect(lock.indexOf('from "vehicles"')).toBeLessThan(lock.indexOf('from vehicle_transfers'));
+  });
+
   test('moves the car and its records, and keeps who wrote each one', async () => {
     const mine = await addExpense(ctx.authed);
     const theirs = await addExpense(member.request);
@@ -121,6 +137,54 @@ describe('accepting an ownership offer', () => {
     expect(
       await rows('SELECT kind, person_id FROM share_notifications WHERE user_id = ?', [ctx.user.id])
     ).toEqual([{ kind: 'transfer_accepted', person_id: member.id }]);
+  });
+
+  test("credits unattributed expenses to the previous owner, but keeps a former member's without an author", async () => {
+    const mine = await addExpense(ctx.authed);
+    const legacy = await addExpense(ctx.authed);
+    const former = await addExpense(member.request);
+    await ctx.sql.run('UPDATE expenses SET created_by = NULL WHERE id = ?', [legacy]);
+    await ctx.sql.run(
+      'UPDATE expenses SET created_by = NULL, created_by_deleted_at = 1700000500 WHERE id = ?',
+      [former]
+    );
+
+    await accepted();
+
+    expect(
+      await rows(
+        'SELECT id, user_id, created_by, created_by_deleted_at FROM expenses WHERE vehicle_id = ? ORDER BY id',
+        [car]
+      )
+    ).toEqual(
+      [
+        { id: mine, user_id: member.id, created_by: ctx.user.id, created_by_deleted_at: null },
+        { id: legacy, user_id: member.id, created_by: ctx.user.id, created_by_deleted_at: null },
+        { id: former, user_id: member.id, created_by: null, created_by_deleted_at: 1700000500 },
+      ].sort((a, b) => a.id.localeCompare(b.id))
+    );
+  });
+
+  test("a former member's expense stays the new owner's to delete, not an editor's", async () => {
+    const mine = await addExpense(ctx.authed);
+    const former = await addExpense(member.request);
+    await ctx.sql.run(
+      'UPDATE expenses SET created_by = NULL, created_by_deleted_at = 1700000500 WHERE id = ?',
+      [former]
+    );
+    await accepted();
+    await ctx.sql.run(
+      "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES ('share-back', ?, ?, ?, 'editor', 'accepted', ?)",
+      [car, member.id, ctx.user.id, ctx.user.email]
+    );
+    await ctx.sql.run(
+      "INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES ('ra-back', ?, ?, ?, ?)",
+      [ctx.user.id, shareRoleId('editor'), car, member.id]
+    );
+
+    expect((await ctx.authed('DELETE', `/api/v1/expenses/${former}`)).status).toBe(403);
+    expect((await ctx.authed('DELETE', `/api/v1/expenses/${mine}`)).status).toBe(200);
+    expect((await member.request('DELETE', `/api/v1/expenses/${former}`)).status).toBe(200);
   });
 
   test('makes the recipient the owner and ends their membership', async () => {

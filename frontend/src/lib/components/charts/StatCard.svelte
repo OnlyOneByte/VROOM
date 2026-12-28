@@ -125,7 +125,7 @@
 								{/if}
 							</div>
 						{:else}
-							<span class="block text-sm font-medium text-muted-foreground break-words">
+							<span class="block text-sm font-medium text-muted-foreground wrap-break-word">
 								{label}
 							</span>
 							<div
@@ -157,7 +157,7 @@
 								{/if}
 							</div>
 						{:else}
-							<span class="block text-sm font-medium text-muted-foreground break-words">
+							<span class="block text-sm font-medium text-muted-foreground wrap-break-word">
 								{secondaryLabel}
 							</span>
 							<div

@@ -80,7 +80,7 @@
 							variant="ghost"
 							size="icon-lg"
 							onclick={() => askToDiscard(expense, onRemovePending)}
-							class="-m-3 flex-shrink-0 text-muted-foreground hover:text-destructive"
+							class="-m-3 shrink-0 text-muted-foreground hover:text-destructive"
 							aria-label={m.exp_discard_pending()}
 							title={m.exp_discard_pending()}
 						>
@@ -107,7 +107,7 @@
 								{/if}
 							</div>
 						</div>
-						<Clock class="h-4 w-4 text-warning flex-shrink-0" />
+						<Clock class="h-4 w-4 text-warning shrink-0" />
 					</div>
 				{/each}
 			</div>
@@ -142,7 +142,7 @@
 							variant="ghost"
 							size="icon-lg"
 							onclick={() => askToDiscard(expense, removeNeedsAttention)}
-							class="-m-3 flex-shrink-0 text-muted-foreground hover:text-destructive"
+							class="-m-3 shrink-0 text-muted-foreground hover:text-destructive"
 							aria-label={m.exp_discard_entry()}
 							title={m.exp_discard_entry()}
 						>
@@ -186,7 +186,7 @@
 								</Button>
 							{/if}
 						</div>
-						<TriangleAlert class="h-4 w-4 text-warning flex-shrink-0" />
+						<TriangleAlert class="h-4 w-4 text-warning shrink-0" />
 					</div>
 				{/each}
 			</div>

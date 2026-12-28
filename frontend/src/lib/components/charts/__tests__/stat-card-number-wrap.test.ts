@@ -18,10 +18,10 @@ describe('StatCard keeps numbers whole', () => {
 		for (const text of ['25,850', '850']) {
 			const value = screen.getByText(text, { exact: true });
 			expect(value).toHaveClass('tabular-nums', 'whitespace-nowrap');
-			expect(value).not.toHaveClass('break-words');
+			expect(value).not.toHaveClass('wrap-break-word');
 		}
 		for (const text of ['Current Odometer', 'Distance Driven']) {
-			expect(screen.getByText(text)).toHaveClass('break-words');
+			expect(screen.getByText(text)).toHaveClass('wrap-break-word');
 		}
 		const halves = container.querySelector('[data-stat-halves]');
 		expect(halves).toHaveClass('flex-col');

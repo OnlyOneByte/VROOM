@@ -1,6 +1,6 @@
 import { and, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { ConflictError } from '../errors';
-import { rawAll } from './dialect';
+import { rawAll, writerLock } from './dialect';
 import { dbCapabilities } from './dialect/active';
 import type { AppHandle } from './handle';
 import { inAsyncTransaction } from './handle';
@@ -39,10 +39,37 @@ export async function lockRows(
   await lockAll(db, lockTargets(strength, queries));
 }
 
+const accountCurrencyKey = (userId: string) => `account-currency:${userId}`;
+
+export async function lockAccountMoney(db: AppHandle, userId: string): Promise<void> {
+  const lock = writerLock(accountCurrencyKey(userId));
+  if (!lock) return;
+  if (!inAsyncTransaction())
+    throw new Error('The account money lock lasts only inside a transaction');
+  await rawAll(db, lock);
+}
+
 export async function lockAll(db: AppHandle, targets: readonly LockTarget[]): Promise<void> {
   if (!dbCapabilities().rowLocks || targets.length === 0) return;
   if (!inAsyncTransaction()) throw new Error('Row locks last only inside a transaction');
   await rawAll(db, lockStatement(targets));
+}
+
+export async function lockKey(db: AppHandle, key: string): Promise<boolean> {
+  const lock = writerLock(key);
+  if (!lock) return false;
+  if (!inAsyncTransaction()) throw new Error('A key lock lasts only inside a transaction');
+  await rawAll(db, lock);
+  return true;
+}
+
+export async function checkUnderKey(
+  db: AppHandle,
+  key: string,
+  check: () => Promise<boolean>
+): Promise<boolean> {
+  if (!(await check())) return false;
+  return (await lockKey(db, key)) ? check() : true;
 }
 
 interface Pipelining {
@@ -94,4 +121,46 @@ export function carChangedHands(): ConflictError {
 
 export function ownerCurrency(userId: SQLWrapper | string, fallback: string): SQL {
   return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('key share')}), ${fallback})`;
+}
+
+export async function heldAccountCurrency(
+  db: AppHandle,
+  userId: string
+): Promise<string | undefined> {
+  const lock = inAsyncTransaction() ? rowLock('key share') : sql``;
+  const [row] = await rawAll<{ currency: string }>(
+    db,
+    sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${lock}`
+  );
+  return row?.currency;
+}
+
+export async function lockPreferencesRow(
+  db: AppHandle,
+  userId: string,
+  strength: LockStrength
+): Promise<boolean> {
+  if (!dbCapabilities().rowLocks) return false;
+  const row = sql`select 1 as found from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock(strength)}`;
+  if ((await rawAll(db, row)).length > 0) return true;
+  return (await rawAll(db, row)).length > 0;
+}
+
+export async function lockAccountRowsForRestore(db: AppHandle, userId: string): Promise<boolean> {
+  if (!dbCapabilities().rowLocks) return false;
+  if (!inAsyncTransaction()) throw new Error('Row locks last only inside a transaction');
+  const lockedPreferences = await lockPreferencesRow(db, userId, 'update');
+  await lockRows(db, 'update', [
+    sql`select 1 from ${vehicles} where ${vehicles.userId} = ${userId} order by ${vehicles.id}`,
+  ]);
+  return lockedPreferences;
+}
+
+export function lockOverridesOf(
+  db: AppHandle,
+  userId: string,
+  scope: 'server' | 'vehicle',
+  scopeId: string | null | undefined
+): Promise<boolean> {
+  return lockKey(db, `overrides:${userId}:${scope}:${scope === 'server' ? '' : (scopeId ?? '')}`);
 }

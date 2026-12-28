@@ -364,7 +364,7 @@
 									<li
 										class="grid grid-cols-[minmax(0,8rem)_minmax(4rem,1fr)_auto] items-center gap-3 text-sm"
 									>
-										<span class="break-words">{row.label}</span>
+										<span class="wrap-break-word">{row.label}</span>
 										<span
 											class="h-2.5 rounded-full bg-muted-foreground/15"
 											aria-hidden="true"

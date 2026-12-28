@@ -264,7 +264,7 @@
 	onMount(loadDashboardData);
 
 	$effect(() => {
-		if (authStore.user?.setupPending) void goto(resolve(routes.setup), { replaceState: true });
+		if (authStore.user?.setupPending) void goto(resolve(routes.setup), { replace: true });
 	});
 
 	const nextPeriodRequest = latest();

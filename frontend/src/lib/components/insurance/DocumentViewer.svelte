@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Upload, Trash2, FileText, Download, LoaderCircle, ImagePlus } from '@lucide/svelte';
+	import { Upload, Trash, FileText, Download, LoaderCircle, ImagePlus } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import MediaCaptureDialog from '#lib/components/common/MediaCaptureDialog.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
@@ -189,7 +189,7 @@
 							aria-label={`Delete ${doc.fileName}`}
 							onclick={() => requestDelete(doc.id)}
 						>
-							<Trash2 class="h-4 w-4" />
+							<Trash class="h-4 w-4" />
 						</Button>
 					</div>
 				{/if}

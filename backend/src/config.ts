@@ -521,7 +521,7 @@ export const CONFIG = {
     maxUncompressedSize: 200 * 1024 * 1024,
     // Measured from the real compressed size: the ZIP directory's declared size is attacker-controlled.
     maxCompressionRatio: 1000,
-    currentVersion: '4.0.0',
+    currentVersion: '4.1.0',
     maxPhotoBytes: env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     maxUploadSize: 50 * 1024 * 1024 + env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     supportedModes: ['preview', 'replace', 'merge'] as const,

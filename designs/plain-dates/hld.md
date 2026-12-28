@@ -1,313 +1,344 @@
-# HLD: Date-only fields stored as plain dates (`YYYY-MM-DD`)
+# HLD: Insurance term dates stored as plain dates (`YYYY-MM-DD`), wave A
 
-Status: approved (vr-13c). The owner approved the direction on 2026-12-23, and on 2026-12-24 approved this HLD and decisions D1 and D3 to D6. Risk: high, because the backup format and the migration are one-way. It's built slice by slice, starting with S1.
+Status: **narrowed to wave A, for review** (vr-13c). On 2026-12-23 the owner approved storing date-only fields as plain dates. On 2026-12-24 the owner approved D1 and D3 to D6. On 2026-12-29 the owner narrowed the work to wave A. This HLD applies D1 and D3 to D6 to the six wave-A columns. Every other decision here is two-way (section 11), so nothing new needs owner approval.
 
-Approval conditions. Every slice must keep them:
-- **C1.** The backfill is non-destructive and spans one release. Release N only adds `*_day` columns and fills them, and the instant columns stay until the contract (S7), at least one release later (sections 5a and 8).
-- **C2.** The backfill runs in `migratedImage()` and `migratedPglite()`, and `PLAIN_DATE_BACKFILL_VERSION` is part of both cache keys (section 9).
-- **C3.** Old backups (below 5.0.0) keep restoring, converted at import (section 6).
-- **C4.** The release notes for release N state that 5.0.0 backups need that version or newer to restore (sections 6 and 8).
+Approval conditions, which every slice keeps:
+- **C1.** Release N is expand only. It adds columns, indexes and triggers, and fills them. It drops and rewrites nothing. The contract comes at least one release later (section 5).
+- **C2.** `migratedImage()` and `migratedPglite()` run the backfill, and `PLAIN_DATE_BACKFILL_VERSION` is part of both cache keys (section 6i).
+- **C3.** Backups older than 5.0.0 keep restoring, converted at import (section 6e).
+- **C4.** The release notes for N say that 5.0.0 backups restore only on N or newer.
 
 ## 1. Problem
 
-Date-only values (a policy term's start and end, a claim day, a purchase day) are saved as an instant. The frontend sends the picked day at **noon local time** (`dateOnlyToISO`, `frontend/src/lib/utils/formatters.ts:196`). The backend stores it as epoch seconds. The calendar day is then recovered by reading that instant in some zone. That zone is not always the saver's:
+The forms send a picked day as local noon (`dateOnlyToISO`, `frontend/src/lib/utils/formatters.ts:196-199`), and the backend stores it as epoch seconds. The day is later read back in some zone, and it isn't always the saver's. Pacific/Auckland noon on 1 January is 31 December 23:00 UTC, so a shared viewer in Los Angeles sees 31 December and a different month count. `termBillingMonths` takes a zone on the backend (`backend/src/utils/calculations.ts:158`). The frontend's copy (`frontend/src/lib/utils/insurance.ts:57`) uses the device zone.
 
-- A shared viewer in another zone reads a different day. Pacific/Auckland noon on 1 Jan is 31 Dec 23:00 UTC.
-- So a month count differs between viewers. `termBillingMonths` takes a zone (`backend/src/utils/calculations.ts:158`), and the frontend has its own copy (`frontend/src/lib/utils/insurance.ts:57`).
-- A client that posts a bare `YYYY-MM-DD` gets **UTC midnight**: `dateInput` uses `z.coerce.date` (`backend/src/utils/validation.ts:70-77`). That is a second, inconsistent convention that is already in the data.
+Goal: each wave-A column holds the calendar day itself, as `YYYY-MM-DD`, on both engines, in the API and in backups.
 
-Goal: a date-only field is the calendar day itself, `YYYY-MM-DD`, on both engines, in the API, in backups and in the frontend. Nobody's zone is involved in storing or comparing it. A zone is needed only to work out "today" for the viewer.
+## 2. Scope (AC1)
 
-Non-goals:
-- Instants stay instants: `*_at`, `created_at`, sync times, trip `started_at`/`ended_at`, check-ins.
-- Reminder schedules stay instants (section 2).
-- No change to which records a route returns.
-- `expenses.date` moves in a second wave with its own LLD (section 10, S8).
+Wave A covers exactly these six columns, on SQLite (`backend/src/db/sqlite/schema.ts`) and on Postgres (`pgTwin`, `backend/src/db/pg/schema.ts:160-161`). All six are epoch-second instants today: an `integer` timestamp on SQLite and an epoch-seconds `bigint` on Postgres.
 
-## 2. Inventory (AC1)
+| Column | Null | Row key | Written today by |
+|---|---|---|---|
+| `insurance_terms.start_date` | NOT NULL | `id` | The API (`write-plan.ts`, `write-statement.ts:277-284`), restore (`restore.ts:870`) and seed (`seed.ts:302`) |
+| `insurance_terms.end_date` | NOT NULL | `id` | The same. Indexed by `it_policy_end_date_idx (policy_id, end_date)` (`schema.ts:263`) |
+| `insurance_terms.cancelled_on` | null | `id` | Restore and Sheets restore. The API writes only `null` (`write-plan.ts:74`). |
+| `insurance_terms.first_due_date` | null | `id` | A server copy of `start_date` (`structured-sync.ts:91`, `insurance-upgrade.ts:128`) |
+| `insurance_term_vehicles.added_on` | null | `(term_id, vehicle_id)`, a compound PK with no `id` (`schema.ts:267-281`) | Restore and Sheets restore. The API writes only `null` (`write-statement.ts:322`). |
+| `insurance_term_vehicles.removed_on` | null | `(term_id, vehicle_id)` | The same |
 
-How each field is stored today:
-- **SQLite:** `integer(..., { mode: 'timestamp' })`, epoch seconds (`backend/src/db/sqlite/schema.ts`).
-- **Postgres:** the `pgTwin` mapping `SQLiteTimestamp` → `epochSeconds`, which is a `bigint` of epoch seconds (`backend/src/db/pg/schema.ts:26-30,73-77`). For example, `drizzle-pg/0000_baseline.sql:110-111`.
+**Later waves, not designed here:** `expenses.date`, `odometer_entries.recorded_at`, `trips.trip_date`, `insurance_claims.claim_date`, `vehicle_financing.start_date`/`first_payment_date`, `vehicles.purchase_date`/`sold_at`, and the reminder dates.
 
-"Writer" means what produces the instant.
+## 3. Storage and the API (D1, D4)
 
-### 2a. Date-only: in scope, wave A
+- **Type (D1).** Each column gets a `text` column holding `YYYY-MM-DD` on both engines. Postgres gets it through the existing `pgTwin` `SQLiteText` branch, so the PG type mapping doesn't change. Text days compare and sort correctly. A day is valid when it matches `^\d{4}-\d{2}-\d{2}$` and names a real Gregorian day. `isPlainDate` in the new `backend/src/utils/plain-date.ts` checks this, alongside `plainDayOf` (section 6b) and `noonIn(day, zone)`.
+- **Response (D4).** From N, the insurance payloads (`backend/src/api/insurance/payload.ts:26-27,79-90`) send each wave-A field as `"YYYY-MM-DD"` or `null`, under the same field name.
+- **Request (D4).** In N, `plainDateInput` replaces `dateInput` on the term fields (`backend/src/api/insurance/validation.ts:24-25,55-56`). It's a union:
+  - a plain `YYYY-MM-DD`, stored as is;
+  - a legacy ISO instant, converted by section 6d.
 
-| Table.column | SQLite / PG today | Null | Writers today | Indexes |
+  The `endDate > startDate` refine compares the resolved days. Release N+1 removes the instant branch, in S7.
+- **What else reads the instant columns in N.** Every other consumer keeps reading the instant columns, unchanged from dev (D10):
+  - the in-force predicate (`in-force.ts:33`);
+  - overlap and ordering (`insurance/repository.ts:127,208-209,331`);
+  - pricing and `termBillingMonths`;
+  - the calendar feed (`calendar/feed-data.ts:62,150`);
+  - community stats (`community/repository.ts:256-273`);
+  - analytics (`analytics/financing.ts:647-648`).
+
+  Their output stays byte-identical to dev, and the existing indexes keep serving them. The contract slice moves them to the day columns (section 5b).
+
+## 4. Frontend date handling
+
+- **N writes as dev does (D11).** All three term writers already send the device zone: `createPolicy`, `addTerm` and `updateTerm` (`frontend/src/lib/services/insurance-api.ts:38,52,63`), read through `knownTimeZoneOrNone` (`backend/src/api/insurance/fast-routes.ts:44-47`). The forms keep sending noon instants with `timeZone`, and N derives exactly the day the device showed (section 6d). So an N bundle still works against a rolled-back N−1 server (section 6h).
+- **N reads days.** Most read helpers already accept a plain day:
+  - `toDateInputValue` (`formatters.ts:201-202`), `formatDate` (`formatters.ts:185-193`) and `getDaysRemaining` (`insurance.ts:19-24`);
+  - `termBillingMonths` (`insurance.ts:44-47`);
+  - `stillOnTerm` (`insurance-coverage.ts:4-5`), and the sorts at `insurance.ts:226,264,297`, which compare values of one form.
+
+  The one site that misreads a plain day is `dashboard-data.ts:112`. It calls `new Date(lastTerm.endDate)`, which is UTC midnight and so the day before, west of UTC. S4 fixes it, so the response change and its readers land in one PR.
+- **N+1 writes plain days (S7).** The term forms send the picked day: `dateOnlyToISO` goes from `InsuranceTermForm.svelte:317-318`, `InsurancePolicyForm.svelte:316-317` and `changedTermDate` (`insurance.ts:105-108`). The types become a `PlainDate` string alias. A guard test forbids `new Date(<wave-A field>)`.
+
+### 4a. Offline and persisted client state (AC15)
+
+No outbox carries these dates:
+- The four outboxes are expenses, readings, reminders and vehicles (`frontend/src/lib/utils/sync/outbox-queues.ts:3-8`). There's also the active-trip queue (`lib/active-trip/trip-queue-db.ts`). None of them holds an insurance term or term-car field: `QueuedVehicleEdit.payload` is `UpdateVehicleRequest` (`lib/types/vehicle.ts:43-61`).
+- Insurance writes are never queued. `insurance-api.ts` calls `apiClient` directly, and `saveOrQueue` is used only by `VehicleForm.svelte`, `ReminderForm.svelte` and `routes/reminders/+page.svelte`.
+
+Two persisted stores do hold these dates, and neither holds a queued write:
+- **The IndexedDB read cache** (`frontend/src/lib/utils/read-cache.ts:3-31`). It stores response bodies for `/insurance`, `/insurance/vehicles/:id/policies` and `/analytics/insurance`. A body cached from N−1 holds instants, and the tolerant readers above show it as dev does. The cache isn't cleared and `DB_VERSION` isn't bumped. It refreshes on the next online read.
+- **Back drafts in sessionStorage** (`back-draft.svelte.ts:9-12`). `InsurancePolicyForm.svelte:86-87,125-157` saves `startDate`/`endDate` as the date input's `YYYY-MM-DD` strings, which are already plain days. They need no upgrade.
+
+So there's no queue to upgrade, and no queued write can be lost.
+
+## 5. Migration (AC3)
+
+### 5a. Expand: release N, S2
+
+- **`schema.ts` gains:**
+  - six nullable text columns: `startDateDay: text('start_date_day')`, `endDateDay`, `cancelledOnDay`, `firstDueDateDay` on `insurance_terms`, and `addedOnDay`, `removedOnDay` on `insurance_term_vehicles`;
+  - the end-day index (section 6k);
+  - two pending partial indexes (section 6a).
+- **One custom migration per engine.** `drizzle-kit generate --custom --name insurance_plain_dates_expand` appends a journal entry with the next `when` to `backend/drizzle/` and `backend/drizzle-pg/`. Its SQL is hand-written:
+  - `ALTER TABLE … ADD COLUMN`;
+  - `CREATE INDEX`;
+  - the stale-day triggers (section 6c).
+
+  No generated migration is edited (DatabaseMigrations.md, "Never hand-edit a *generated* migration"). Hand-written DDL needs a hand-written snapshot (DatabaseMigrations.md, "Generating a migration"), so the committed `NNNN_snapshot.json` describes the new `schema.ts`. Two checks prove it:
+  - `db:generate` and `db:generate:pg` then print "No schema changes";
+  - `migration-general.test.ts` checks the snapshot chain.
+
+  Nothing in it is a rebuild: on both engines these are plain `ADD COLUMN`, `CREATE INDEX` and `CREATE TRIGGER` statements. N−1 runs on the expanded schema unchanged, because Drizzle lists columns explicitly.
+- **Backfill (D7).** It's non-destructive and idempotent: it fills only `*_day IS NULL` cells whose instant is set, and never touches an instant (sections 6a to 6c). It runs at every boot, after `migrate()`:
+  - SQLite: `STARTUP.sqlite.start`, `backend/src/db/boot.ts:58-63`, after `migrate(db, …)`;
+  - Postgres: `startPostgres`, `boot.ts:25-44`, after `open(...)` and before `refreshPlannerStats`.
+
+  A failed chunk rolls back on its own and is logged at error. Boot continues, because the read fallback (section 6c) serves pending rows and the contract precondition catches leftovers. A second run finds nothing to do. Concurrent PG boots are safe because every update is a compare-and-set. N adds no lock and no change to the migrator.
+- **Dual write (S3).** Every N writer goes through one mapper, `toPhysicalRow(tableKey, logicalRow, zone)` in `backend/src/db/plain-date-columns.ts`. It writes the day into `*_day`, and writes the instant column only when the day changes:
+  - a legacy instant is stored verbatim;
+  - a plain input is stored as `noonIn(day, zone)`.
+
+  The instant column therefore always reads, in the writer's zone, as the saved day, as on dev. The writers that use it:
+  - `write-plan.ts`, and through it `write-statement.ts`;
+  - `structured-sync.ts:81-95`;
+  - restore (`restore.ts:810-885`);
+  - the 4.0.0 upgrade step (`insurance-upgrade.ts`);
+  - the seed (section 6j).
+
+  The legacy columns are kept.
+
+### 5b. Contract: later slice S6, preconditions only (D6)
+
+S6 is one slice, release N+1 or later, with its own LLD. Before it can merge and run:
+1. Release N has shipped, and no process older than N can still write. The S6 release notes require stopping the fleet before the upgrade.
+2. No row is pending (an instant set and its day null). The migration re-checks this inside its own transaction, after taking exclusive table locks and doing a final fill, and aborts with nothing applied if a row is still pending.
+3. Every consumer in section 3's list reads the day columns. `termBillingMonths` and the in-force predicate are zone-free. Same-day ties are ordered `(day, created_at, id)`, with tests on both engines.
+4. The statements run in this order:
+   - drop the stale-day triggers (SQLite refuses `DROP COLUMN` on a column a trigger names);
+   - drop the pending indexes;
+   - drop `it_policy_end_date_idx`;
+   - drop and rename the columns;
+   - rename the day index back to `it_policy_end_date_idx`.
+5. On SQLite, `insurance_terms` is rebuilt child-first for its NOT NULL columns. Its children are `insurance_term_vehicles`, `insurance_coverages`, `insurance_term_discounts` (cascade) and `insurance_claims.term_id` (set null) (`schema.ts:272,297,330,348`). `PRAGMA foreign_keys` is a no-op inside the migrator's transaction (`schema.ts:783`). A `foreign_key_check` runs after the rebuild. On Postgres it's `DROP`, `RENAME` and `SET NOT NULL`.
+6. `toPhysicalRow` becomes the identity on the renamed text columns. The backfill module and `PLAIN_DATE_BACKFILL_VERSION` are deleted.
+7. The upgrade instructions include a verified pre-contract database copy: the SQLite file, or `pg_dump -Fc` checked with `pg_restore --list`.
+
+## 6. Answers
+
+### 6a. Backfill cursor and update key (AC4)
+
+| Table | Pending predicate (repeated literally, so the partial index serves it) | Cursor | Update key and log identity |
+|---|---|---|---|
+| `insurance_terms` | `start_date_day IS NULL OR end_date_day IS NULL OR (cancelled_on IS NOT NULL AND cancelled_on_day IS NULL) OR (first_due_date IS NOT NULL AND first_due_date_day IS NULL)` | `id > :after ORDER BY id LIMIT 500`. Index: `it_plain_day_pending_idx ON (id) WHERE <predicate>` | `id` |
+| `insurance_term_vehicles` | `(added_on IS NOT NULL AND added_on_day IS NULL) OR (removed_on IS NOT NULL AND removed_on_day IS NULL)` | `(term_id > :t OR (term_id = :t AND vehicle_id > :v)) ORDER BY term_id, vehicle_id LIMIT 500`. Index: `itv_plain_day_pending_idx ON (term_id, vehicle_id) WHERE <predicate>` | `(term_id, vehicle_id)`. Never `term_id` alone, which would give one car's dates to another. |
+
+How a chunk runs:
+- It reads the key, the instants, the days and the owner. For a term the owner is `insurance_policies.user_id`. For a term car it's the term's policy's owner.
+- Zones come from one batched statement per chunk (section 6b).
+- The updates commit together. The cursor moves past a row whose compare-and-set misses, so a pass always ends. A miss stays pending for the next boot.
+- The log line counts per table: `filled`, `ambiguous`, `cas_missed`, `unstorable`. Each ambiguous or unstorable row is logged with its key.
+
+Test (S2, both engines): one term with **two cars** whose `added_on` and `removed_on` differ. Each car must get its own days.
+
+### 6b. A total zone mapping (D3, AC5)
+
+`plainDayOf(instant, zone?)` returns `{ day, ambiguous }`. It's applied in this order:
+1. **Zone.** The owner's `users.time_zone`. If that's unset, the zone of the owner's most recently updated reminder with a non-null `time_zone` (by `updated_at` desc, then `id` desc). If neither exists, there's no zone. Only zones that pass `storedTimeZone` (`backend/src/utils/time-zone.ts:10`) count. Insurance rows record no writer, so D3's writer step doesn't apply here.
+2. **Exactly 00:00:00 UTC** gives the UTC date. That's a bare `YYYY-MM-DD` that `dateInput`'s `z.coerce.date` stored (`backend/src/utils/validation.ts:70-77`).
+3. **A known zone** gives `calendarDayIn(instant, zone)` (`time-zone.ts:53`), at any time of day.
+4. **No zone** gives the UTC date, for every instant. It's flagged `ambiguous` only when the UTC hour is 22 or 23. That's the approved ambiguous-hour rule, unchanged.
+   - A noon-anchored save lands at UTC hour `12 − offset`. So for every offset from −09:30 to +12:00 the UTC date is the saved day, including UTC hour 00. For example, 2014-01-01T00:30Z was noon in Pacific/Norfolk (+11:30) and gives 2014-01-01.
+   - Hours 22–23 are noon at −10/−11, which gives the UTC date, or at +12:45/+13/+14, which gives the next day.
+
+Every instant whose UTC year is 0000–9999 gets exactly one day. An instant outside that range can't be written as `YYYY-MM-DD`. It's `unstorable` (section 6f).
+
+| Saved day | Saver zone | Stored instant | Zone found | Day |
 |---|---|---|---|---|
-| `insurance_terms.start_date` | int ts / bigint | NOT NULL | Term and policy forms, local noon (`InsuranceTermForm.svelte:317`, `InsurancePolicyForm.svelte:316`). Sheets and backup restore. | `it_policy_end_date_idx` is on `end_date` only |
-| `insurance_terms.end_date` | int ts / bigint | NOT NULL | Same forms, local noon | `it_policy_end_date_idx (policy_id, end_date)` |
-| `insurance_terms.cancelled_on` | int ts / bigint | null | Restore and Sheets only (no route writes it yet) | none |
-| `insurance_terms.first_due_date` | int ts / bigint | null | Server copy of `start_date` (`structured-sync.ts:88`, `sync/insurance-upgrade.ts:128`, PG `0032` backfill) | none |
-| `insurance_term_vehicles.added_on` | int ts / bigint | null | Restore and Sheets only | none |
-| `insurance_term_vehicles.removed_on` | int ts / bigint | null | Restore and Sheets only. Read as a day by `stillOnTerm` (`frontend/src/lib/utils/insurance-coverage.ts:4`) | none |
-| `insurance_claims.claim_date` | int ts / bigint | NOT NULL | `ClaimsSection.svelte:181`, local noon | none (ordered by it, `claims-repository.ts:54`) |
-| `vehicle_financing.start_date` | int ts / bigint | NOT NULL | `vehicle-form-model.ts:264`, local noon | none |
-| `vehicle_financing.first_payment_date` | int ts / bigint | null | `vehicle-form-model.ts:274`, local noon | none |
-| `vehicles.purchase_date` | int ts / bigint | null | `vehicle-form-model.ts:250`, local noon | none |
-| `vehicles.sold_at` | int ts / bigint | null | `ArchiveVehicleDialog.svelte:72`: `dateOnlyToISO(soldOn)`. Date-only despite the name | none |
-| `trips.trip_date` | int ts / bigint | NOT NULL | `TripForm.svelte:169` and `active-trip.svelte.ts:718`, local noon | `trips_vehicle_date_idx`, `trips_user_date_idx` |
-| `odometer_entries.recorded_at` | int ts / bigint | NOT NULL | Odometer pages, local noon (`odometer/new/+page.svelte:131`). Trip service copies `trip_date` (`trips/service.ts:190,282`) | `odometer_vehicle_date_idx`, `odometer_user_date_idx` |
+| 2026-01-01 | Pacific/Auckland | 2025-12-31T23:00Z | owner Auckland | 2026-01-01 |
+| 2026-01-01 | Pacific/Auckland | 2025-12-31T23:00Z | owner unset, reminder Pacific/Honolulu | 2025-12-31 (the reminder's zone decides) |
+| 2026-01-01 | Pacific/Kiritimati | 2025-12-31T22:00Z | none | 2025-12-31, ambiguous, logged |
+| 2014-01-01 | Pacific/Norfolk | 2014-01-01T00:30Z | none | 2014-01-01 |
+| 2026-01-01 | bare string | 2026-01-01T00:00Z | Los Angeles | 2026-01-01 (rule 2) |
 
-### 2b. Date-only: wave B (own LLD, slice S8)
+### 6c. A chunk never writes a day from a superseded instant (AC6)
 
-| Table.column | Today | Why it's separate |
-|---|---|---|
-| `expenses.date` | int ts / bigint, NOT NULL | It is in 5 indexes (`schema.ts:404-408`) and 12 non-test modules use it for ranges and analytics. Writers: the expense form at local noon (`expense-payload.ts:24`), CSV import at UTC midnight (`import-csv.ts:190`), and materialisers. Insurance (`insurance/hooks.ts:74`) and financing copy plain days. Reminders (`reminders/expense-booking.ts:71`) copy the zoned `due_date`. It is the biggest table, and analytics parity needs its own budget and parity work. Until S8, a wave-A plain day that becomes an expense date is converted at the boundary to noon in the owner's zone, which is what the frontend sends today. |
+The update compares-and-sets against the instant it read:
 
-### 2c. Stay instants (out of scope, with reasons)
+```sql
+UPDATE insurance_terms SET start_date_day = :day
+WHERE id = :id AND start_date_day IS NULL AND start_date = :readInstant
+RETURNING 1
+```
 
-| Table.column | Reason |
+The term-car update is the same, keyed by `term_id = :t AND vehicle_id = :v`. Each race comes out safe:
+- **An older instance changes the instant after the read and before this update.** The `WHERE` no longer matches, the update changes 0 rows, and the cell stays pending. On Postgres READ COMMITTED, an update that waits on that row lock re-checks its `WHERE` against the committed version, so the same holds.
+- **An older instance changes the instant after this update commits.** The custom migration's stale-day trigger clears the day:
+  - SQLite, one trigger per column: `AFTER UPDATE OF start_date ON insurance_terms WHEN NEW.start_date IS NOT OLD.start_date AND NEW.start_date_day IS OLD.start_date_day BEGIN UPDATE insurance_terms SET start_date_day = NULL WHERE id = NEW.id; END`. On term cars the key is `term_id = NEW.term_id AND vehicle_id = NEW.vehicle_id`.
+  - Postgres, one plpgsql function per table on `BEFORE UPDATE OF <cols>`: `NEW.<col>_day := NULL` under the same condition, using `IS DISTINCT FROM`.
+
+  An N writer never sets off the trigger, because it changes the instant only when it also changes the day. An insert from an older instance has a null day, so the row is pending again.
+- **Read fallback (D9).** A null day on a set instant is read as `plainDayOf(instant, zone)`, with zones from the same resolver. This is one batched statement, and only when a loaded row has a null day, so it adds nothing to the measured budgets. The insurance read path that feeds `payload.ts` and the backup exporter both use it. So a pending row reads as the day the backfill will write.
+
+### 6d. Legacy writes that carry no zone (AC7)
+
+- **With a zone.** The first-party writers send `timeZone` on every term write (section 4). A legacy instant with a valid zone is stored as `calendarDayIn(instant, timeZone)`, which is exactly the day that device showed. It's lossless.
+- **With no zone.** These are third-party clients, or requests whose zone `knownTimeZoneOrNone` discarded as invalid. The request takes section 6b's mapping, so it gets the same day the backfill would give that instant. The write succeeds, and the response returns the stored day so the caller can see it.
+  - It's logged as `legacy zoneless date input`, with the route and the source: `owner`, `reminder`, `utc` or `utc_ambiguous`.
+  - The instant is kept verbatim, so nothing the caller sent is lost.
+- **Server-side writers with no request** (restore, seed, `structured-sync`) pass the account's zone, or `UTC`, to `toPhysicalRow`. `first_due_date_day` is copied from `start_date_day`. Between S3 and S5, a restored backup still carries instants. Each one is mapped by section 6b's rule with the account's zones, so a restore leaves no pending row.
+- **N+1 (S7).** An instant gets `400 Enter the date as YYYY-MM-DD` (`VALIDATION_ERROR`, with the field path). Insurance writes aren't queued (section 4a), so this can't drop a queued write. An N tab still open on N+1 sees the error and reloads.
+
+### 6e. Backup 5.0.0 (D5, AC8)
+
+- **Version.** `CONFIG.backup.currentVersion` goes from `4.1.0` to `5.0.0` (`backend/src/config.ts:524`). It's a major, because old data needs an upgrade step (BackupRestore.md, "Changing the format").
+- **The logical format is independent of N's physical columns.** `PLAIN_DATE_FIELDS` in `plain-date-columns.ts` lists the six logical keys (`insuranceTerms.startDate`, …, `insuranceTermVehicles.removedOn`), with their nullability and their N sidecar keys. The sidecar keys go into `COLUMNS_OUTSIDE_THE_FORMAT` (`backup-format.ts:111`) in S2. Then:
+  - `backupColumns` leaves them out of the ZIP headers (`backup-service.ts:281-285`) and out of `SHEET_HEADERS`;
+  - `sheets-header-coverage.test.ts` stays green;
+  - a 4.1.0 file is unchanged before S5.
+- **Validation (both parsers).**
+  - `coerceRow` (ZIP at `backup-service.ts:379`, Sheets at `restore.ts:494-510`) checks `PLAIN_DATE_FIELDS` before its timestamp branch (`backup-format.ts:161`). A logical plain-date key keeps its trimmed string. It isn't turned into a `Date`, even though the N column is still a timestamp.
+  - `TABLE_SCHEMAS` (`backup-format.ts:102-105`) is built with `createInsertSchema(table, overrides)`. The overrides make each logical key `isPlainDate`, with the field's nullability. A bad value fails with the existing `rows` reason, and nothing is silently nulled.
+  - The sidecar keys aren't part of the validated row.
+- **Mapping to N's columns.** Both restore modes insert through `toPhysicalRow(key, row, accountZone ?? 'UTC')` at `restore.ts:870-885`. In N that writes `startDateDay: day` plus `startDate: noonIn(day, zone)`. After S6 it writes `startDate: day`. The file format is the same before and after the contract.
+- **Export.** `backup-read.ts` emits the day under the logical key, using the read fallback for pending rows. Sidecars never appear in the file. ZIP and the Sheets mirror both take their rows from `createBackup` (`google-sheets-service.ts:582`).
+- **Old backups (< 5.0.0, ZIP or Sheets).** A new step, `{ to: '5.0.0', upgrade: insuranceInstantsToDays }`, goes into `BACKUP_UPGRADE_STEPS` (`backup-format.ts:41-45`), after `structuredInsurance`.
+  - It runs on raw rows, before `coerceRow`.
+  - It parses each instant as `coerceRow` does today, then applies section 6b's `plainDayOf`. That's the same rule as the backfill.
+  - Its zone is the restoring account's `users.time_zone`. When that's unset, it uses the most recently updated reminder zone among the account's reminders and the backup's (by `updatedAt` desc, then `id` desc). Otherwise there's no zone.
+  - `upgradeBackupTables(version, tables, accountCurrency)` (`backup-format.ts:47-59`) takes `{ currency, zones }` instead. Both callers pass it: `backup-service.ts:368` and `restore.ts:486`.
+  - An in-place upgrade and a restore of the same rows into the same account therefore give the same day. An owner in Auckland with a reminder in Honolulu gets Auckland on both paths.
+  - The restore result reports how many dates it converted with each zone source, and how many were ambiguous.
+- **Tests (S5, both engines).**
+  - A frozen `fixtures/backup-5.0.0-insurance/` with its hash pin.
+  - The frozen 4.x insurance fixture restored with account zones Auckland, Honolulu and none, asserting exact days.
+  - In-place upgrade against restore: identical days.
+  - A 5.0.0 file refused under `currentVersion` 4.1.0.
+
+### 6f. Stored range equals restore range; input bounds are separate (AC9)
+
+- **Storable** means any day that `isPlainDate` accepts, from 0000-01-01 to 9999-12-31. That's D1's format itself, not a new limit. The backfill, the read fallback, export, both restore validators and the 5.0.0 step all use this one check, so any day the database can hold exports and restores.
+- **Input bounds, for new API values only.**
+  - A plain day must have a year from 1900 to 2100 (`DATE_OUT_OF_RANGE_MESSAGE`, `validation.ts:64`). The check is skipped when the value equals the field's stored day: `write-plan.ts` already has the stored term. So a term holding an older out-of-range day can still be edited.
+  - A legacy instant keeps today's UTC-year check (`validation.ts:70-77`). Its mapped day may be 1899-12-31 or 2101-01-01, which is storable.
+- **Round-trip test (S5, both engines).** Two legacy values survive the boot backfill, a 5.0.0 ZIP and Sheets export and restore, and a 4.1.0-fixture restore:
+  - 2100-12-31T22:00Z, owner Pacific/Kiritimati, giving 2101-01-01;
+  - 1900-01-01T01:00Z, owner America/Los_Angeles, giving 1899-12-31.
+- **Named limit.** An instant whose UTC year is outside 0000–9999 can come only from a hand-edited restore cell, never from the API. It's `unstorable`. The backfill leaves it pending and logs it, and the contract precondition (section 5b) makes an operator fix it first. The 5.0.0 step refuses such a file with the `rows` reason.
+
+### 6g. Sheets mirror version marker (AC10)
+
+- **Where it's written (S1, one release before N).** On every sync, the mirror records `vroom.backupVersion` as spreadsheet-level developer metadata, next to the `Metadata` tab it already writes (`google-sheets-service.ts:590-599`). Developer metadata isn't a cell or a tab. Deleting the `Metadata` tab doesn't remove it, and the UI doesn't show or edit it.
+- **How it's read (S1 and later).** It's read with the `spreadsheets.get` that lists the tabs (`google-sheets-service.ts:538-540`, adding `developerMetadata` to the field mask). The version is taken in this order:
+  1. the marker, when present;
+  2. otherwise the `Metadata` tab;
+  3. otherwise today's layout inference (`google-sheets-service.ts:741-752`).
+
+  The result goes through `backupVersionError` (`backup-format.ts:90-100`) as usual. So a reader from S1 on refuses a 5.0.0 mirror whose `Metadata` tab is gone, with its "made by a newer version" message. It doesn't infer 2.0.0 and rescale money. Genuine legacy mirrors have no marker, because no build before S1 wrote one, so they're inferred as before.
+- **Ordering.** S1 must reach a release before S5 merges. "N−1" in this HLD means a release that contains S1.
+- **Named residual.** A build older than S1 can't be changed. It still infers 2.0.0 for any mirror without a `Metadata` tab, as it already does for 4.x mirrors (BackupRestore.md, "Rescaling can't run twice"). The release notes say not to delete the `Metadata` tab.
+
+### 6h. Rollback to N−1 (AC11)
+
+Reinstalling the N−1 build on an N database:
+
+| Kept | Lost |
 |---|---|
-| `reminders.start_date`, `end_date`, `next_due_date`; `reminder_notifications.due_date` | A reminder's schedule has a time of day and fires a push. Its zone is stored beside it (`reminders.time_zone`, `docs/architecture.md:267-272`). The values are zoned instants, and the dates are already planned in that zone (`reminders/validation.ts:35-60`). `rn_reminder_user_due_idx` relies on the instant. |
-| `vehicle_financing.end_date` | Stamped `now` by the server when financing closes (`financing/hooks.ts:16`). It's an event time. |
-| `vehicles.archived_at`, `users.*_at`, `sync_state.*`, `trips.started_at`/`ended_at`, `trip_drafts.started_at`, `trip_checkins.recorded_at`, `photo_refs.synced_at`, every `created_at`/`updated_at`/`expires_at`/`*_at` | Real instants. |
+| Every row and every instant. N stores the received instant verbatim, or noon in the writer's zone (section 5a), so N−1 shows each N-saved row as dev would have. | Day parity across zones. A viewer, or a traveller, in a zone other than the saver's can again see a different day: the original bug. |
+| The day columns, indexes and triggers. N−1's migrator applies nothing, because the database's newest migration is newer than every N−1 journal entry, and N−1's queries list their columns. The triggers keep clearing the days of rows N−1 edits. | Days that N−1 edits or inserts. They're re-derived by the D3 mapping at the next N boot, the same as the first backfill. |
+| Backups older than 5.0.0, which N−1 restores as before. | Restoring N's 5.0.0 ZIPs and N-synced mirrors on N−1. N−1 refuses them loudly (section 6g), with nothing half-restored. Take a 4.1.x backup before upgrading. N−1's next mirror sync rewrites the mirror as 4.1.x. |
+| N bundles still open: they send noon instants with `timeZone` (D11), which N−1 accepts as dev does. Their readers accept both forms. | — |
 
-Seeded and test rows (`db/seed.ts` uses `daysAgo`) carry arbitrary times of day. The mapping in section 5 handles them.
+No step in N is destructive, so the N−1 rollback needs no database snapshot. A rollback across S6 needs the snapshot from section 5b, step 7.
 
-## 3. Storage (AC2)
+### 6i. Test templates (C2, AC12)
 
-- **Column type.** `text('<name>')` holding `YYYY-MM-DD` on SQLite. On Postgres it's `text` through the existing `pgTwin` `SQLiteText` branch, so there's no new PG type mapping and `pg-schema-parity` keeps working.
-  - Plain dates in this form compare and sort correctly as text, so `it_policy_end_date_idx`, the trips indexes and the odometer indexes keep serving the same predicates.
-  - PG `date` was considered and rejected: it needs a new `pgTwin` branch and a driver round-trip type, and it would make the engines diverge.
-- **Validity.** It's enforced at every write edge, not by a DB CHECK. `pgTwin` doesn't emit checks, and a SQLite CHECK needs a table rebuild. The edges are:
-  - the API (`plainDateInput`, section 4);
-  - restore (`coerceRow`, section 6);
-  - the backfill (section 5).
+- **SQLite: one core, a sync driver.** The backfill core is a generator, `backfillSteps()`, which yields each statement as a Drizzle `sql` object and receives that statement's rows. It uses `UPDATE … RETURNING 1`, so every step is a read. Two drivers run it:
+  - `runPlainDateBackfillSync(db)` takes the sync bun:sqlite Drizzle handle, which is the adapter here. Boot already holds it (`getDb()`, `boot.ts:59`). `migratedImage()` (`backend/src/db/__tests__/migration-helpers.ts:157-180`) wraps its `source` with `drizzle(source)` and calls the driver after `applyMigrationsUpTo(...)`, before `source.serialize()`, inside the existing `try`. The function stays synchronous, so `openMigratedDatabase` and its callers are unchanged.
+  - `runPlainDateBackfill(appDb)` is the async driver, for Postgres (section 5a).
+- **Postgres.** `migratedPglite()` (`backend/src/db/__tests__/start-pglite.ts:78-87`) is already async. After `PgDialect().migrate(...)`, the same `buildDataDir` callback runs `await runPlainDateBackfill(openAsyncPostgres(pgliteConnection(engine)).db)`. That's the `PgConnection` adapter `migratedPostgres` already builds its app handle from (`backend/src/test-helpers/http-client.ts:79-91`), and `migratedPostgres` gets the same call after its `migrate`.
+- **Cache keys.** `PLAIN_DATE_BACKFILL_VERSION`, exported by `backend/src/db/plain-date-backfill.ts`, is appended to the SQLite template key (`migration-helpers.ts:159`) and to `snapshotKey` (`start-pglite.ts:66-67`). It's bumped whenever the mapping or the core changes.
+- **Sequencing test (S2).** A fixture migrations folder has the expand migration and then a data migration that inserts a legacy term at 22:00Z and one at 12:00Z. The templates built from it must hold the filled days, so an empty template can't hide a missing hook.
 
-  A shared `isPlainDate` checks the regex, a real calendar day (no 2025-02-30) and the year bounds 1900–2100 that `dateInput` uses today.
-- **Shared helpers.** These live in `backend/src/utils/plain-date.ts`, with a twin in `frontend/src/lib/utils/plain-date.ts`:
-  - `isPlainDate`, `comparePlainDates`, `addMonths(day, n)` (clamped to the month end), `monthsBetween(start, end)`;
-  - `todayIn(zone)` (it wraps `calendarDayIn`);
-  - `plainDayOf(instant, zone?)`, which is section 5's mapping;
-  - `noonIn(day, zone)`, for the boundary to wave-B expenses and for dual-writing during the expand release.
-- **Derived logic becomes zone-free:**
-  - `termBillingMonths(start, end)` and the frontend copy take plain days, so every viewer sees the same month count. That's the reported bug.
-  - In-force is `start_date <= today AND end_date >= today`, with `today = todayIn(viewer zone)` (it replaces `coveredDay` in `insurance/in-force.ts`). It's the same number of queries.
-  - The calendar feed emits `DTSTART;VALUE=DATE:YYYYMMDD` directly from the day.
-  - Financing `elapsedMonths` takes plain days.
+### 6j. Seed (AC13)
 
-## 4. API contract (AC2)
+`seedGarageRows` (`backend/src/scripts/seed.ts:202`) inserts terms and term cars directly (`seed.ts:278-305`). `initializeDatabase` calls `bootDatabase()` first, and with it the backfill (`seed.ts:418-435`). The demo garage also runs the seed through `seedGarage` (`src/api/auth/demo.ts:41`).
 
-The field names don't change: `startDate`, `endDate`, `claimDate`, `purchaseDate`, `soldAt`, `tripDate`, `recordedAt`, and the rest.
+In S3, the seed builds each term's days with `calendarDayIn(daysAgo(n), zone)` and inserts through the same `toPhysicalRow` as the API and restore. N's seed therefore writes both columns, and after S6 writes days only, with no other change.
 
-| | Release N (expand: both forms accepted) | Release N+1 (contract) and later |
+Test (S3, both engines): seed an account, then assert there are no pending rows, every insurance payload field is a plain day, and a 5.0.0 export of the account validates.
+
+### 6k. Index for the new end-date column (AC14)
+
+`index('it_policy_end_date_day_idx').on(table.policyId, table.endDateDay)` in `schema.ts` mirrors `it_policy_end_date_idx (policy_id, end_date)` (`schema.ts:263`), and both engines get it in the expand migration.
+- N runs no route predicate on the day columns (D10). So the index is in place, and checked with `EXPLAIN` on both engines in S2, before S6 moves the ordering and overlap queries (`insurance/repository.ts:127,208-209,331`) onto it.
+- S6 drops the old index and renames this one to `it_policy_end_date_idx` (section 5b, step 4).
+- The two pending partial indexes (section 6a) serve the backfill's only new predicate.
+
+## 7. Slices (AC16)
+
+Each slice merges into `dev` on its own and leaves every reader, writer and backup path coherent. The non-destructive slices come first, then the destructive contract, then the UI.
+
+| # | Slice | Size | Paths | Depends on | Coherent alone because |
+|---|---|---|---|---|---|
+| S1 | Sheets version marker: write it, then read it in the order of section 6g, with tests for a missing tab, a marker that wins, and an unmarked legacy mirror | S | `api/providers/services/google-sheets-service.ts` | — | Additive. The version it records is still 4.1.0. |
+| S2 | Expand: `schema.ts` columns and indexes, the custom migration on both engines (columns, indexes, triggers, hand-written snapshot), `utils/plain-date.ts`, the backfill core and both drivers, the boot hooks, the template hooks and both cache keys, the sidecars in `COLUMNS_OUTSIDE_THE_FORMAT`, the migration tests (two cars on one term, a compare-and-set miss, the trigger after an older-style update) | M | `src/db/**`, `drizzle*/`, `api/sync/backup-format.ts`, `test-helpers/http-client.ts` | — | Nobody reads the days yet. Backups stay 4.1.0 with no sidecar columns. |
+| S3 | Dual write: the `plain-date-columns.ts` mapper, `plainDateInput` (both forms, section 6d), every writer in section 5a, the seed, and `plain-date-writers.test.ts` (each writer leaves no pending row, on both engines) | M | `api/insurance/*`, `api/sync/restore.ts`, `insurance-upgrade.ts`, `scripts/seed.ts` | S2 | Responses are still instants, and both columns are written |
+| S4 | Read days: the read fallback, payloads sending days (D4), the `dashboard-data.ts:112` fix, zone-pinned frontend tests (Auckland, Honolulu, Los Angeles, and a shared viewer seeing the same month count), and parity tests showing the other consumers unchanged (D10) | S | `api/insurance/{read,payload}.ts`, `frontend/src/lib/components/dashboard/dashboard-data.ts` | S3 | Every reader of the response accepts both forms |
+| S5 | Backup 5.0.0: the version bump, logical validation and the export mapping, `toPhysicalRow` on restore, the `5.0.0` step with its zone policy and counts, the fixtures, the range round-trip, `BackupRestore.md`, the release-notes line (C4) | M | `api/sync/*`, `config.ts`, `docs/conventions/BackupRestore.md` | S3, and S1 already in a release | The format, both parsers and both restore modes change together |
+| S6 | Contract, after its preconditions (section 5b), with its own LLD | L | `src/db/**`, `drizzle*/`, the section 3 consumers | N released | One PR: the schema rename and every consumer switch land together |
+| S7 | UI: the forms send plain days, `PlainDate` types, the `new Date(<field>)` guard, and the server's instant branch removed (the N+1 cutoff, section 6d) | S | `frontend/src/lib/{components/insurance,utils,services}`, `api/insurance/validation.ts` | S3, and N released. Not S6. | N accepts plain days, so it can merge in any order with S6 |
+
+Releases:
+- **N−1:** a release containing S1.
+- **N:** S2, S3, S4 and S5.
+- **N+1:** S7 always, whenever S6 ships, so instants are accepted for exactly one release.
+- **S6:** N+1 or later.
+
+## 8. Writers and readers at each point
+
+| Build | Writes | Reads |
 |---|---|---|
-| Response | `"YYYY-MM-DD"` or `null` | Same |
-| Request: `"YYYY-MM-DD"` | Stored as is (no UTC-midnight coercion any more) | Same |
-| Request: an ISO instant (`2026-01-01T11:00:00.000Z`) or a `Date` | Accepted. It's mapped to a day with `plainDayOf(instant, zone)`, where zone = the body's `timeZone` when the route takes one (insurance `savingClientZone`, `insurance/routes.ts:65`), otherwise the account's `users.time_zone`, otherwise none. The logger records `legacy instant date input` with the route, so the deprecation is visible. | 400 `Enter the date as YYYY-MM-DD` (`VALIDATION_ERROR`, field path) |
-| Insurance body `timeZone` | Still read, both to map legacy instants and as the viewer's "today" zone | Read only for "today". It no longer affects billing months |
+| N−1 against an N database | Instants only. The trigger clears stale days, and inserts are pending. | Instants |
+| N | The day, plus the instant when the day changes | The day, falling back on a null day (section 6c) |
+| N+1 before S6 | Plain input only. The instant is written as `noonIn(day, zone)`. | The day |
+| After S6 | The day only | The day |
 
-- **Input schema.** `plainDateInput` lives in `backend/src/utils/validation.ts`. It replaces `dateInput` for the wave-A fields, and `dateInput` stays for instants and expenses. In N it's a union of a plain string and a legacy instant, transformed to `string`. In N+1 the legacy branch is deleted.
-- **Why one release is enough.** N covers queued offline writes and cached bundles that still send instants. A queue that stays offline across both releases is rewritten on the device (section 7), so N+1's 400 never drops a queued write.
-- **Response change at N.** Changing the response format at N is a released-contract change (one-way, decision D4). The only first-party consumer is the frontend, and it ships in the same release with a reader that accepts both forms (S5). The Google Sheets mirror is covered under backups.
+## 9. Tests, by slice
 
-## 5. Migration and backfill (AC3)
+- **S2:**
+  - the migration on both engines;
+  - the backfill: two cars on one term, a compare-and-set miss, the trigger after an older-style update, every row of section 6b's table, and idempotency on a second run;
+  - the template sequencing test.
+- **S3:** writer coverage, and the seed.
+- **S4:** payloads, and parity of the unchanged consumers against the dev reference (backend rule 5).
+- **S5:** backups and range (sections 6e and 6f).
+- **S1:** the Sheets marker.
 
-### 5a. Two steps
+## 10. Risks
 
-**Step 1, expand** (release N; SQLite `drizzle/0066_plain_dates_expand.sql`, PG `drizzle-pg/0038_plain_dates_expand.sql`, or the next free numbers):
-- `ALTER TABLE ... ADD COLUMN <col>_day text` for every wave-A column. The columns are nullable and have no default, so this is a plain ALTER on both engines with no rebuild.
-- `schema.ts` gains them as `startDay: text('start_day')` and so on, and drizzle-kit generates the DDL and the snapshots.
-- A hand-written statement adds a **stale-day trigger** per table. It's in the same migration file, with a journal entry above the previous one.
-  - SQLite: `AFTER UPDATE OF <col> ... WHEN NEW.<col> IS NOT OLD.<col> AND NEW.<col>_day IS OLD.<col>_day BEGIN UPDATE <t> SET <col>_day = NULL WHERE rowid = NEW.rowid; END`.
-  - PG: a `BEFORE UPDATE OF <col>` row trigger that sets `NEW.<col>_day := NULL` under the same condition, with one plpgsql function per table.
-  - Purpose: if the build is rolled back to N-1 and N-1 edits a date, the derived day goes stale, and the trigger nulls it so the next N boot backfills it again (section 8).
-  - Release N always writes the instant and the day together, and writes the instant only when the day changes, so its own writes never fire the trigger.
-
-**Release N runtime.**
-- It reads `*_day` and writes both. The instant it writes is `noonIn(day, ownerZone)`, which is what N-1 itself would store, so N-1 still shows the right day after a rollback.
-- The repository maps `startDay` to the API's `startDate`, so routes and payloads see one field.
-
-**Step 2, contract** (release N+1 or later, in a different release cycle from step 1, so the release squash never folds the two into one milestone).
-
-SQLite: first a guard statement, then:
-- For nullable columns: `DROP INDEX` where one exists, `ALTER TABLE DROP COLUMN <col>`, `ALTER TABLE RENAME COLUMN <col>_day TO <col>`, then recreate the index.
-- For NOT NULL columns, a table rebuild (SQLite can't add NOT NULL in place):
-  - `insurance_claims`, `trips` and `odometer_entries` have no FK children, so the generated `__new_` rebuild is safe.
-  - **`insurance_terms` is a parent** of `insurance_term_vehicles`, `insurance_coverages` and `insurance_term_discounts` (cascade) and of `insurance_claims.term_id` (set null).
-  - `DROP TABLE` runs those actions while foreign keys are on, and `PRAGMA foreign_keys` is a no-op inside the migrator's transaction (`schema.ts:777`). So the rebuild goes child-first: copy the four children into `__keep_*` tables, delete them, rebuild the parent, reinsert the children, then drop the `__keep_*` tables.
-  - The migration test asserts that every child row and its `term_id` survive.
-- Drop the stale-day triggers.
-
-PG: the guard, then `DROP TRIGGER`/`FUNCTION`, `DROP COLUMN <col>`, `RENAME COLUMN <col>_day TO <col>`, `SET NOT NULL` where the field had it, and recreate the indexes on the renamed columns.
-
-The guard (both engines) fails the migration if any row still has `<col> IS NOT NULL AND <col>_day IS NULL`:
-- On SQLite, by inserting the count into a temp table with `CHECK (n = 0)`.
-- On PG, with `DO $$ ... RAISE EXCEPTION $$`.
-
-Drizzle runs all pending migrations in one transaction (drizzle-orm 0.45.4 `sqlite-core/dialect.js:657-675`, and the same on PG), so a failed guard rolls everything back and leaves the database as it was.
-
-In `schema.ts`, the contract removes the integer columns and gives the text columns back their original names. drizzle-kit can't generate a type change plus rename without prompts, so the SQL is hand-written (DatabaseMigrations.md, "A data backfill that changes a column's declared type must also change `schema.ts` and ship a snapshot"), and the generated snapshot is committed.
-
-### 5b. Where the backfill runs: a boot step in `backend/src/db`
-
-New module: `backend/src/db/plain-date-backfill.ts`.
-
-**Staged migrate.** It replaces the single `migrate()` call on each engine. For SQLite, that's `STARTUP.sqlite.start` in `boot.ts:82`. For PG, it's `bunSqlStart().migrate` in `connection.ts:107`, so the `PostgresStart` interface doesn't change:
-- `readMigrationFiles(config)` splits at a barrier: migrations whose journal `when` is ≥ `PLAIN_DATE_CONTRACT_WHEN`. That's the contract's `when`, and it survives the squash, because a milestone keeps the cycle's highest `when` and the expand milestone is older.
-- `db.dialect.migrate(prefix, db.session, cfg)` → `backfillPlainDates(asyncDb)` → `migrate(rest)`. Until the contract slice exists, the barrier is `Infinity`, so it's migrate all, then backfill.
-- This is the only new primitive in `db/`. It's about 40 lines and uses drizzle's public `readMigrationFiles` plus the dialect's `migrate(list, session, config)`, which `migrate()` calls itself.
-- A database jumping from before N straight to N+1 or later still gets expand → backfill → contract, in that order.
-
-**The backfill:**
-- It uses raw SQL with frozen table and column names, not the `schema.ts` objects, so it keeps working after the contract removes the integer columns from the schema.
-- Pending rows are `<col> IS NOT NULL AND <col>_day IS NULL`, read per table in id-ordered chunks of 500, with each chunk written in one transaction.
-- Each row's owner is resolved by join: terms → policy → `user_id`, term vehicles → term → policy, claims → policy, financing → vehicle, vehicles, trips and odometer → `user_id`.
-- After the contract, the backfill finds no `*_day` columns. It checks `PRAGMA table_info` or `information_schema` first and returns.
-
-### 5c. Time-zone mapping: `plainDayOf(instant, zone?)`
-
-1. **Zone resolution.** The writer's `users.time_zone`, when the row records a writer (`created_by` on trips and odometer). Otherwise the owner's `users.time_zone`. Otherwise the owner's most recently updated non-null `reminders.time_zone`. Otherwise none. Only zones that pass `storedTimeZone` (`utils/time-zone.ts:10`) count.
-2. **Exactly 00:00:00 UTC → the UTC date.** That's a bare `YYYY-MM-DD` that `dateInput` or CSV import coerced. A real local noon at UTC+12 is the same date, and UTC−12 is uninhabited.
-3. **A zone is known → the calendar day in that zone** (`calendarDayIn`). This is exact for any time of day the writer's zone produced (noon, midnight, seeded times) and has no DST edge cases.
-4. **No zone.** Noon-anchored writes put the UTC hour at `12 − offset`.
-   - Hours 01–21 map to the UTC date for every inhabited offset.
-   - Hours 22–23 are ambiguous: −10/−11 (Hawaii, American Samoa) means the UTC date, and +13/+14 (NZ summer, Tonga, Samoa, Kiribati) means the next day.
-   - These rows take the **UTC date** and are counted and logged as `ambiguous` with table and id (a warn line at boot), so the choice is never silent.
-
-Examples, all saved through `dateOnlyToISO`:
-
-| Saved day | Saver zone | Stored instant | Zone known | Result |
-|---|---|---|---|---|
-| 2026-01-01 | Pacific/Auckland (+13) | 2025-12-31T23:00Z | Auckland | 2026-01-01 |
-| 2026-01-01 | Pacific/Honolulu (−10) | 2026-01-01T22:00Z | Honolulu | 2026-01-01 |
-| 2026-01-01 | Pacific/Kiritimati (+14) | 2025-12-31T22:00Z | none | 2025-12-31 (ambiguous, logged) |
-| 2026-01-01 | bare string via API | 2026-01-01T00:00Z | Los_Angeles | 2026-01-01 (rule 2) |
-| 2026-07-01 | America/Los_Angeles (−7) | 2026-07-01T19:00Z | none | 2026-07-01 |
-
-Slice S0 shrinks rule 4's set before the backfill runs. Every authenticated write that already carries a client `timeZone` records it with the existing `rememberTimeZone`, one release before N.
-
-### 5d. Idempotency
-
-The backfill is row-based. It only fills `*_day IS NULL` rows from the instant, and the result depends only on the instant and the resolved zone. A second run finds nothing. A crash part way leaves the committed chunks, and the next boot resumes. Two PG replicas booting at once write the same values. No marker table is needed, so the backup-coverage exclusion list doesn't change.
-
-### 5e. Failure handling
-
-- An error in a chunk rolls back that chunk. `runMigrations` logs `Plain-date backfill failed` with the table, the error and the rows left, and rethrows. The server doesn't start, the same as a failed migration today (`boot.ts:105-120`). The fix is to restart after fixing the cause, since the backfill resumes.
-- An invalid stored zone is treated as unknown (rule 4).
-- An instant outside 1900–2100 is still mapped, and an `out_of_range` count is logged. Nothing is dropped.
-- At the end, a summary info line gives the per-table counts: `filled`, `ambiguous`, `out_of_range`.
-- The contract guard (5a) is the backstop. It refuses to drop an instant column whose day is missing.
-
-## 6. Backups (AC4)
-
-- **Version bump.** `CONFIG.backup.currentVersion` goes from `4.0.0` to **`5.0.0`** in release N (`config.ts:528`). It's a major, because old data needs an upgrade step (BackupRestore.md, "Changing the format" step 1).
-- **Format.** In 5.0.0, wave-A columns carry `YYYY-MM-DD` under their usual names, in ZIP CSV and Sheets alike.
-  - During N, the exporter writes the `*_day` value into the `<col>` cell and leaves the `*_day` columns out of the file.
-  - The importer fills both physical columns, and `noonIn(day, ownerZone)` gives the instant.
-  - So the file format is the same before and after the contract.
-- **Restoring an old backup** (any version below 5.0.0, ZIP or Sheets):
-  - A new step, `{ to: '5.0.0', upgrade: instantsToPlainDates }`, is added to `BACKUP_UPGRADE_STEPS` (`backup.ts:163`). It runs on raw rows before `coerceRow`.
-  - It converts each wave-A cell with `plainDayOf`. The zone chain is: the backup's own `reminders.timeZone` for that owner, then the restoring account's `users.time_zone`, then none.
-  - The step signature (`backup.ts:117-120`) becomes `upgrade(tables, { currency, timeZone })`. Both call sites (`backup.ts:1034`, `restore.ts:497`) pass the account's zone next to its currency.
-  - The step is tolerant: a cell already matching `YYYY-MM-DD` is kept. That covers a Sheets mirror whose `Metadata` tab was deleted, which is read as 2.0.0.
-  - Rows that rule 4 maps are counted in the restore result's warnings.
-- **`coerceRow`** (`backup.ts:234`). Wave-A columns are `SQLiteText`, so they're no longer turned into `Date`.
-  - A new `PLAIN_DATE_COLUMNS` check validates them with `isPlainDate`.
-  - An invalid NOT NULL value fails validation with the existing `rows` reason (`BACKUP_CHECK_REASONS`), so nothing is silently nulled.
-- **A new backup on an older server.** `backupVersionError` (`backup.ts:212-222`) on a 4.x build refuses 5.0.0 with its existing "made by a newer version of VROOM … Update VROOM" message, for ZIP and Sheets alike. Sheets writes `CONFIG.backup.currentVersion` into `Metadata` (`google-sheets-service.ts:593`).
-  - Nothing is half-restored, and the file stays valid for the newer server.
-  - We don't write a 4.x-compatible copy. It would need an instant in a zone, which is the bug being fixed.
-- **Release notes (C4).** Release N's notes say that backups made by N use format 5.0.0 and restore only on N or newer, and that older backups keep restoring on N. S4 adds that line to the release PR's notes draft, and the release PR checks it's there.
-- **Fixtures and tests.** A frozen `fixtures/backup-5.0.0-plain-dates/`, with hash pin and restore test (`backup-format-fixture.test.ts` pattern).
-  - Upgrade tests: the frozen `backup-4.0.0-insurance` fixture restored with account zones Pacific/Auckland, Pacific/Honolulu and none, asserting exact days. Plus a 5.0.0 file refused under a `currentVersion` of 4.0.0.
-  - `BackupRestore.md` gets a `5.0.0` step entry.
-
-## 7. Frontend date handling
-
-- **Types.** `frontend/src/lib/types/{insurance,vehicle,financing,trip,odometer}.ts` type the wave-A fields as `PlainDate` (a `string` alias documented by the name, not a brand).
-- **Writers send the picker's value as is.** That means dropping `dateOnlyToISO` at:
-  - `InsuranceTermForm.svelte:317-318` and `InsurancePolicyForm.svelte:316-317`;
-  - `insurance.ts:107` (`changedTermDate`) and `ClaimsSection.svelte:181`;
-  - `vehicle-form-model.ts:250,264,274` and `ArchiveVehicleDialog.svelte:72`;
-  - `TripForm.svelte:169` and `active-trip.svelte.ts:718`;
-  - both odometer pages.
-
-  `dateOnlyToISO` stays for `expenses.date` until S8.
-- **Readers stop parsing these fields with `new Date(...)`:**
-  - `stillOnTerm` becomes a plain string comparison against `todayIn(device zone)`.
-  - `termBillingMonths` and `effectiveTermCost` use `monthsBetween`.
-  - `financing-calculations.ts:669` uses `addMonths` on the plain day.
-  - Display goes through `formatDate`, which already shows `YYYY-MM-DD` at local noon (`formatters.ts:186-193`).
-  - `toDateInputValue` already passes plain strings through.
-  - Comparisons in the form validators (`new Date(startDate) >= new Date(endDate)`) become `comparePlainDates`.
-- **Tolerant reader first (S5).** Before the backend switches its output, the readers accept both forms. A value with a `T` is read through `toDateInputValue` in the device zone. Then `dev` is never broken between merges.
-- **Offline queue.** `utils/sync/pending-rows.ts` and the outboxes (`odometer-outbox.ts`, `outbox-ops.ts`) get a one-time versioned pass on load. Queued wave-A fields holding an ISO instant are rewritten to `toDateInputValue(value)` in the device zone, which is the zone that wrote them. So a queue that stays offline past N+1 replays without a 400, and offline writes never drop.
-- **Guards.**
-  - `no-utc-date-input.test.ts` `RAW_DATE_ONLY_PERSISTED` currently forbids sending raw form dates. It's narrowed to the keys that are still instants (`date` for expenses, reminder dates).
-  - A new rule forbids `new Date(<wave-A field>)`.
-  - The zone-pinned tests (`insurance-saved-term-views-plus13.test.ts`, `insurance-dates-pinned-zones.test.ts`) gain cases for Pacific/Kiritimati (+14), Pacific/Honolulu (−10) and a shared viewer in a zone other than the saver's that sees the same month count.
-
-## 8. Rollout and rollback (AC5)
-
-Releases and their order: S0 and S5 (release N−1) → S1–S4 and S6 (release N) → S7 (release N+1 or later, at least one release after N).
-
-| Point | Roll back how | Data effect |
-|---|---|---|
-| After S0 or S1 only | Reinstall the previous build | None. S1 adds nullable columns and triggers that older builds ignore. |
-| Release N → N−1 | Reinstall N−1. The instant columns are still dual-written with N−1's convention, so N−1 reads correct days. | No loss. N−1 edits fire the stale-day trigger, inserts leave `*_day` null, and the next N boot backfills them again. N's **backups (5.0.0) won't restore on N−1**: it refuses them loudly. Use an N−1 backup (retention keeps up to 50) or the database itself. |
-| Release N+1 → N | Not by reinstalling alone: N needs the instant columns that N+1 dropped. Restore the database copy taken before the upgrade (SQLite file or PG dump), or install N on a fresh database and restore a 5.0.0 backup, which N reads. | Writes made since the upgrade are lost unless they're in a 5.0.0 backup. Covered by release notes and an upgrade banner. |
-| A backfill result an owner disputes (an ambiguous row) | During N: fix the day in the UI. The original instant is still stored, and the boot log lists the ids. After N+1: only an older backup still has the instant. | — |
-
-The one-way parts:
-1. The **contract migration (S7)**: it drops the instant columns, so the original instants are gone (D6).
-2. The **5.0.0 backup format**: older builds can't restore it (D5).
-3. The **API response format** change to `YYYY-MM-DD` (D4).
-4. The **backfill's ambiguous-row choice** becomes permanent at the contract (D3).
-
-Everything before S7 is reversible by reinstalling a build.
-
-## 9. Test-DB templates (AC6, vr-fb9)
-
-- `migratedImage()` (`backend/src/db/__tests__/migration-helpers.ts:157-176`) and `migratedPglite()` (`backend/src/db/__tests__/start-pglite.ts:78`) build their template through the same staged path as boot: the SQL prefix up to the barrier, then `backfillPlainDates` on the template's async handle (SQLite: `openAsyncDatabase(source)`; PGlite: `drizzle(engine)`, splitting the `PgDialect().migrate` list it already passes at `start-pglite.ts:82`), then the rest.
-- Each cache key gets `PLAIN_DATE_BACKFILL_VERSION`, a constant exported by `plain-date-backfill.ts` and bumped whenever the mapping changes:
-  - the SQLite key at `migration-helpers.ts:159`;
-  - `snapshotKey` at `start-pglite.ts:66`.
-- On an empty template the backfill fills nothing. It runs so the template is exactly what production boot produces, and so a contract migration in the journal is applied behind the barrier the way it is in production.
-- vr-fb9 confirmed that there's no separate regeneration step, and that both templates rebuild in process when a new journal entry lands.
-- Per-migration tests (`applyMigrationsUpTo`) call the exported `backfillPlainDates` between the expand and contract steps:
-  - `migration-0066.test.ts` seeds multi-zone rows, applies expand, backfills, and asserts the days.
-  - The contract test asserts that the guard rejects a pending row, and that the child rows of a rebuilt `insurance_terms` survive.
-  - Both run on SQLite and PGlite.
-
-## 10. Slices (AC7)
-
-| # | Slice | Size | Area / paths | Depends on |
-|---|---|---|---|---|
-| S0 | Record the client time zone on every write that already sends `timeZone` (insurance, financing, trips), using `rememberTimeZone`. Ships one release before N. | S | backend/api | — |
-| S1 | Expand migrations (SQLite and PG), the stale-day triggers, `plain-date-backfill.ts` with `plainDayOf`, the staged migrate in `boot.ts`, the template hooks plus key version (section 9), and the migration tests on both engines | M | backend/data: `src/db/**`, `drizzle*/**` | S0 shipped (soft) |
-| S2 | `utils/plain-date.ts` and `plainDateInput` (both forms). Insurance terms, term vehicles and claims read the day and dual-write. Payloads emit plain dates. In-force, billing months, calendar feed, community, currency rescale and Sheets columns switch over. Parity tests on both engines. | L | backend/insurance, analytics, calendar | S1, S5 |
-| S3 | The same switch for vehicles (`purchase_date`, `sold_at`), financing (`start_date`, `first_payment_date`), trips and odometer | M | backend/vehicles, financing, trips, odometer | S2 |
-| S4 | Backup 5.0.0: version bump, the `instantsToPlainDates` step with zone context, `coerceRow` plain-date columns, the exporter mapping during N, the Sheets path, the frozen fixture, `BackupRestore.md`, the release-notes line (C4) | M | backend/sync | S2, S3 (same release) |
-| S5 | Frontend tolerant reader: the `plain-date.ts` twin, `PlainDate` types, readers that accept both forms. No change to what's sent yet. Ships in release N−1. | M | frontend | — (first) |
-| S6 | Frontend writers send plain days, the offline queue rewrite, the guard updates, zone-pinned tests | M | frontend | S2, S3, S5 |
-| S7 | Contract (release N+1 or later): guard, drops and renames, the child-first `insurance_terms` rebuild, dropped triggers, schema rename, barrier `when`, rejecting legacy instants (`plainDateInput` keeps only the plain branch), docs (`DatabaseMigrations.md` staged migrate) | M | backend/data plus validation | N released |
-| S8 | `expenses.date`, wave B: its own LLD (analytics parity, budgets, materialisers, CSV import, 6.0.0 backup step) | L (LLD first) | backend and frontend | S7 |
-
-S0 and S5 ship in release N−1. S1–S4 and S6 must all land in one release cycle, and the release PR checks that S4 is in whenever S2 is.
+- **Rule 4's hours 22–23 are a guess.** They apply only when the owner has no account zone and no reminder zone. Each case is logged with its key, and stays correctable through the normal edit form until S6.
+- **Shared editors.** Insurance rows record no writer. So a term an editor saved before N from a far-off zone is read in the owner's zone. From N on, the request's zone is used.
+- **Rolling Postgres deploys during N.** Older replicas leave pending rows until the next N boot, and reads cover them meanwhile. S6's precondition 1 rules them out before the contract.
+- **A build older than S1** still misreads a metadata-less mirror (section 6g). That residual already exists today.
 
 ## 11. Decisions
 
 | # | Decision | Door | Cost to reverse | Closes off |
 |---|---|---|---|---|
-| D1 (approved) | Store wave-A date-only fields as `text` `YYYY-MM-DD` on both engines (not PG `date`) | one-way once S7 ships | A new migration pair to another type, plus another backup bump | PG-native date arithmetic in SQL (`date - date`). Plain-date strings still compare correctly. |
-| D2 | Two steps (expand with dual-write, then contract a release later), with stale-day triggers during expand | two-way until S7 | Before S7, drop the columns and triggers in a new migration | — |
-| D3 (approved) | Backfill zone chain: writer → owner → owner's reminder zone → UTC-hour rule, with ambiguous 22–23 UTC rows taking the UTC date and being logged | one-way at S7 (instants dropped) | Before S7, re-run with a new `PLAIN_DATE_BACKFILL_VERSION`. After it, only old backups hold the instant. | Re-deriving disputed days from the original instant after the contract |
-| D4 (approved) | The API emits `YYYY-MM-DD` under the same field names from release N, and accepts instants only in N | one-way (released API format) | Another contract change for clients | Clients that parse these fields as instants |
-| D5 (approved) | Backup format 5.0.0 (major). 4.x builds refuse these files. Old backups convert at import. | one-way (backup format) | A 6.0.0 step to undo, and 5.0.0 files keep existing | Restoring new backups on 4.x builds |
-| D6 (approved) | The contract drops the instant columns (and rebuilds `insurance_terms` child-first on SQLite) | one-way (destructive migration) | Restore from a pre-upgrade database copy | Rollback below N without a database copy |
-| D7 | A staged-migrate barrier in `src/db/boot.ts`, keyed by the contract's journal `when`, with the TS backfill between the stages | two-way | Remove the wrapper once no supported upgrade path crosses N | — |
-| D8 | Reminders and `vehicle_financing.end_date` stay instants. `expenses.date` waits for wave B. | two-way | A later LLD can add them | — |
-| D9 | No DB CHECK on the format. It's validated at the API, restore and backfill. | two-way | A later rebuild can add a CHECK | — |
-| D10 | Template DBs run the backfill inside the staged build, and the backfill version is in both cache keys (vr-fb9) | two-way | Test-only | — |
+| D1 (approved) | Wave-A columns are `text` `YYYY-MM-DD` on both engines, not PG `date` | one-way at S6 | A new migration pair and a backup bump | PG-native date arithmetic |
+| D3 (approved) | Backfill zone: owner, then the owner's latest reminder zone, then none. Exact 00:00Z gives the UTC date. With no zone, the UTC date, with hours 22–23 flagged. It's made total (section 6b), and the choice is unchanged. | one-way at S6 | Before S6: the row still has its instant, and a fixed mapping can re-derive it. After S6: only pre-contract copies hold the instant. | Re-deriving after the contract |
+| D4 (approved) | The insurance payloads send `YYYY-MM-DD` from N. Instants are accepted in N only, and refused from N+1 (S7). | one-way (released API format) | Another API change | Clients that parse these fields as instants |
+| D5 (approved) | Backup format 5.0.0, a major. Older backups convert at import, and 4.x refuses 5.0.0. | one-way (backup format) | A 6.0.0 step, while 5.0.0 files keep existing | Restoring new backups on 4.x |
+| D6 (approved) | The contract drops the instant columns, in the later slice S6 | one-way (destructive) | Restore the pre-contract copy | Rollback below N without that copy |
+| D7 | The backfill runs at every boot after `migrate()`, with a compare-and-set per cell. No staged migrator and no lock. A failure is logged, and boot continues. | two-way | Code only. S6 deletes it. | — |
+| D8 | Stale-day triggers in the expand migration | two-way | S6 drops them, or an earlier custom migration can | — |
+| D9 | The read fallback for null days, through the backfill's own resolver | two-way | Code only | — |
+| D10 | Every consumer except the payloads and backups stays on the instant columns through N | two-way | Code only. S6 moves them. | — |
+| D11 | N's forms keep sending noon instants with `timeZone`. They send plain days from N+1 (S7). | two-way | Code only | — |
+| D12 | The Sheets developer-metadata marker, shipped a release ahead (AC10, as the ticket specifies) | two-way | Stop writing it, and readers fall back to the `Metadata` tab, as today | — |
+| D13 | Storable range = D1's whole format. The API input bounds (1900–2100 for a plain day) are kept separate (AC9). | two-way | Code only. The input bounds can move without touching stored data. | — |
+| D14 | No DB CHECK on the format. Validity is enforced by the API, restore, the backfill and `toPhysicalRow`. | two-way | A later rebuild can add one | — |
+| D15 | Two pending partial indexes, plus `it_policy_end_date_day_idx` (AC14) | two-way | `DROP INDEX` | — |
+| D16 | Template hooks run the backfill, with `PLAIN_DATE_BACKFILL_VERSION` in both cache keys (C2) | two-way | Test-only | — |
 
-## 12. Risks and open questions
-
-- **Rule 4 is a guess.** A user with no zone saved in Honolulu or Kiritimati gets the UTC date. Mitigations: S0 shrinks this set, the rows are logged, and they stay fixable through release N. Open: should N show the owner a "check these dates" notice listing their ambiguous rows? That's UI and isn't in these slices, so it would be a follow-up.
-- **A skipped release.** Pre-N → N+1 relies on the staged migrate. The contract guard turns a bug there into a refused boot, not a loss.
-- **The SQLite child-first rebuild** of `insurance_terms` is the riskiest SQL. It's covered by a row-for-row test of every child table on a seeded database.
-- **Cached PWA bundles.** With S5 in release N−1, every bundle that can meet an N server already has the tolerant reader.
-- **Shared editors.** Insurance tables record no writer, so a term an editor saved in a far-off zone is read in the owner's zone. Up to one day can shift, but only where the two zones put noon on different UTC dates (for example Honolulu and Auckland). Open: should the backfill take a sharer's zone when the policy has exactly one editor? It isn't proposed here.
-- **Query budgets.** In-force and range predicates keep their shape (text instead of integer bounds), so the counts shouldn't change. S2 and S3 re-measure them.
+No one-way decision beyond D1 and D3 to D6 remains. D2 (expand and contract with dual write) is now covered by C1, D7 and D8, and it stays two-way until S6. N's instant column alone still reproduces dev's behaviour, so dropping the day columns before S6 loses nothing dev had. The wide-scope decisions (the old request gate, storable-range format, Sheets refusal rule and UI-edit rewrite, formerly D11, D17, D18 and D20) are gone, and D7 to D16 here are new numbers.

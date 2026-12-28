@@ -91,7 +91,7 @@
 						<span class="min-w-0 text-foreground">
 							{row.message}
 							{#if found}
-								<span class="block break-words text-muted-foreground">{found}</span>
+								<span class="block wrap-break-word text-muted-foreground">{found}</span>
 							{/if}
 						</span>
 					</div>

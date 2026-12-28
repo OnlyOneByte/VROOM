@@ -346,7 +346,7 @@ describe('trips page list', () => {
 		await settle();
 
 		const paragraph = screen.getByText(note);
-		expect(paragraph).toHaveClass('break-words', 'line-clamp-2');
+		expect(paragraph).toHaveClass('wrap-break-word', 'line-clamp-2');
 	});
 
 	test('a truncation note appears when the API holds more trips than were fetched', async () => {

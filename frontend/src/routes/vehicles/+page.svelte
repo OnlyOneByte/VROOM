@@ -199,7 +199,7 @@
 		<div class="min-w-0 flex-1">
 			<a
 				href={resolve(paramRoutes.vehicle, { id: v.id })}
-				class="block rounded-sm text-lg font-semibold break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring"
+				class="block rounded-sm text-lg font-semibold wrap-break-word outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring"
 			>
 				{getVehicleDisplayName(v)}
 			</a>
@@ -313,7 +313,7 @@
 						<li class="relative py-3" data-testid="garage-archived-row">
 							<a
 								href={resolve(paramRoutes.vehicle, { id: v.id })}
-								class="block rounded-sm text-sm font-medium break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring"
+								class="block rounded-sm text-sm font-medium wrap-break-word outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring"
 							>
 								{getVehicleDisplayName(v)}
 							</a>

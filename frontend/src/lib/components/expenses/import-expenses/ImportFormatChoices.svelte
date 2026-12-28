@@ -46,6 +46,12 @@
 		volume: form.pendingChoices.includes('volumeUnit')
 	});
 
+	const choose = $derived({
+		date: form.choicesToPick.includes('dateFormat'),
+		distance: form.choicesToPick.includes('distanceUnit'),
+		volume: form.choicesToPick.includes('volumeUnit')
+	});
+
 	function pendingAria(isPending: boolean) {
 		if (!isPending) return {};
 		return { 'aria-required': true, ...(pendingHintId && { 'aria-describedby': pendingHintId }) };
@@ -79,7 +85,7 @@
 				data-testid="{idPrefix}-date-format"
 				{...pendingAria(pending.date)}
 			>
-				{pending.date ? PENDING_LABEL : dateLabel}
+				{choose.date ? PENDING_LABEL : dateLabel}
 			</Select.Trigger>
 			<Select.Content>
 				{#each dateOptions as d (d.value)}
@@ -109,7 +115,7 @@
 				data-testid="{idPrefix}-distance-unit"
 				{...pendingAria(pending.distance)}
 			>
-				{pending.distance ? PENDING_LABEL : getDistanceUnitLabel(form.manualDistanceUnit)}
+				{choose.distance ? PENDING_LABEL : getDistanceUnitLabel(form.manualDistanceUnit)}
 			</Select.Trigger>
 			<Select.Content>
 				{#each DISTANCE_UNITS as u (u)}
@@ -141,7 +147,7 @@
 				data-testid="{idPrefix}-volume-unit"
 				{...pendingAria(pending.volume)}
 			>
-				{pending.volume ? PENDING_LABEL : getVolumeUnitLabel(form.manualVolumeUnit)}
+				{choose.volume ? PENDING_LABEL : getVolumeUnitLabel(form.manualVolumeUnit)}
 			</Select.Trigger>
 			<Select.Content>
 				{#each VOLUME_UNITS as u (u)}

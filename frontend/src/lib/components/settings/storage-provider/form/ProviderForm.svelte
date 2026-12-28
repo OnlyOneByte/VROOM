@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { resolve } from '$app/paths';
-	import { ArrowLeft, LoaderCircle, Trash2 } from '@lucide/svelte';
+	import { ArrowLeft, LoaderCircle, Trash } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import {
 		Card,
@@ -643,7 +643,7 @@
 								<LoaderCircle class="animate-spin" aria-hidden="true" />
 								Deleting…
 							{:else}
-								<Trash2 class="text-destructive" aria-hidden="true" />
+								<Trash class="text-destructive" aria-hidden="true" />
 								Delete storage
 							{/if}
 						</Button>

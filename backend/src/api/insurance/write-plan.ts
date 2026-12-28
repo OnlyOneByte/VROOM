@@ -23,13 +23,20 @@ import {
   stored,
   type TermState,
 } from './write-model';
-import { noChanges, type PolicyChanges, type Values, WRITE_STAMP } from './write-statement';
+import {
+  type CoverWithin,
+  noChanges,
+  type PolicyChanges,
+  type Values,
+  WRITE_STAMP,
+} from './write-statement';
 
 export interface Plan {
   changes: PolicyChanges;
   activeCars: string[];
   unarchivedCoverOf?: string;
   lockedTerms?: string[];
+  coverWithin?: CoverWithin;
 }
 
 interface Fit {
@@ -383,7 +390,8 @@ export function planUpdateTerm(snapshot: FullPolicy, input: TermEditInput): Plan
 
 export function planDeleteTerm(snapshot: FullPolicy, termId: string, now: Date): Plan | null {
   const state = stateOf(snapshot);
-  if (!state.terms.some((t) => t.term.id === termId)) return null;
+  const deleted = state.terms.find((t) => t.term.id === termId);
+  if (!deleted) return null;
   const draft = emptyDraft(noChanges());
   draft.changes.termDeletes.push(termId);
   draft.changes.expenseTerms.push(termId);
@@ -398,7 +406,14 @@ export function planDeleteTerm(snapshot: FullPolicy, termId: string, now: Date):
     },
     policySet
   );
-  return { changes: draft.changes, activeCars: [], lockedTerms: [termId] };
+  const rewritten = draft.changes.tvUpdates.map(({ key }) => String(key.vehicleId));
+  const cars = [...new Set([...deleted.cars, ...rewritten])];
+  return {
+    changes: draft.changes,
+    activeCars: [],
+    lockedTerms: [termId],
+    coverWithin: { termId, cars },
+  };
 }
 
 export function planUpdatePolicy(

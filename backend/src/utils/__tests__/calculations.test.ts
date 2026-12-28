@@ -28,6 +28,7 @@ function makeChargeExpense(overrides: {
     missedFillup: overrides.missedFillup ?? false,
     userId: 'test-user',
     createdBy: null,
+    createdByDeletedAt: null,
     paidByDriverId: null,
     groupId: null,
     groupTotal: null,

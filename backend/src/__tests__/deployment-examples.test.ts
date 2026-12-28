@@ -326,6 +326,16 @@ describe('the Postgres example', () => {
     expect(job).toContain('- 127.0.0.1:5432:5432');
     expect(job).not.toMatch(/- "?5432:5432/);
   });
+
+  test('every CI Postgres service runs the image the example ships', () => {
+    const example = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeImages).services.postgres?.image;
+    expect(example).toMatch(/^postgres:\d+\.\d+-alpine$/);
+    const images = ciPostgresServiceImages();
+    expect(Object.keys(images)).toEqual(
+      expect.arrayContaining(['backend-postgres/postgres', 'postgres-move-smoke/postgres'])
+    );
+    for (const image of Object.values(images)) expect(image).toBe(example);
+  });
 });
 
 describe('the Litestream example', () => {
@@ -371,7 +381,37 @@ describe('the Litestream example', () => {
     expect(runs[1]).not.toContain('--env-file');
     expect(runs[1]).toContain('-p 127.0.0.1:');
   });
+
+  test('the restore drill runs the Litestream image the add-on pins', () => {
+    const addOn = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeImages).services.litestream?.image;
+    expect(addOn).toMatch(/^litestream\/litestream:\d+\.\d+\.\d+$/);
+    expect(drillRestoreImage()).toBe(addOn);
+  });
 });
+
+type ComposeImages = { services: Record<string, { image?: string }> };
+type ServiceWorkflow = { jobs: Record<string, { services?: Record<string, { image?: unknown }> }> };
+
+function ciPostgresServiceImages(): Record<string, unknown> {
+  const workflow = Bun.YAML.parse(repoFile('.github/workflows/ci-cd.yml')) as ServiceWorkflow;
+  const images: Record<string, unknown> = {};
+  for (const [job, { services }] of Object.entries(workflow.jobs)) {
+    for (const [name, { image }] of Object.entries(services ?? {})) {
+      if (name.includes('postgres') || String(image).includes('postgres')) {
+        images[`${job}/${name}`] = image;
+      }
+    }
+  }
+  return images;
+}
+
+function drillRestoreImage(): string | undefined {
+  const drill = repoFile(DEPLOYMENT_GUIDE).split('### Restore drill')[1].split('```')[1];
+  const commands = drill.replace(/\\\n/g, ' ').split('\n');
+  const restore = commands.find((line) => /^docker run .* restore /.test(line)) ?? '';
+  const words = restore.split(/\s+/);
+  return words[words.indexOf('restore') - 1];
+}
 
 function publishedPorts(stack: string, name: string): string[] {
   const yaml = repoFile(stack);

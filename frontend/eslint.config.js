@@ -80,7 +80,7 @@ export default [
 			'no-unused-vars': 'off'
 		}
 	},
-	...svelte.configs['flat/recommended'],
+	...svelte.configs.recommended,
 	{
 		files: ['**/*.svelte'],
 		languageOptions: {

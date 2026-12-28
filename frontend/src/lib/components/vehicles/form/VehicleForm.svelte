@@ -8,7 +8,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import { ArrowLeft, ChevronDown, Trash2, LoaderCircle } from '@lucide/svelte';
+	import { ArrowLeft, ChevronDown, Trash, LoaderCircle } from '@lucide/svelte';
 	import Button from '#lib/components/ui/button/button.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
@@ -1088,7 +1088,7 @@
 						disabled={demo || isDeleting || isSubmitting}
 						class="rounded-full text-destructive"
 					>
-						<Trash2 class="size-4" aria-hidden="true" />
+						<Trash class="size-4" aria-hidden="true" />
 						<span class="max-sm:sr-only">Delete</span>
 					</Button>
 				{/if}

@@ -135,7 +135,7 @@ const paths: DeletePath[] = [
         ? spyOn(repos().vehicles, 'deleteInOneStatement').mockRejectedValue(
             new Error('forced row failure')
           )
-        : spyOn(repos().vehicles, 'delete').mockRejectedValue(new Error('forced row failure')),
+        : spyOn(repos().vehicles, 'deleteOwned').mockRejectedValue(new Error('forced row failure')),
   },
   {
     name: 'an insurance policy',

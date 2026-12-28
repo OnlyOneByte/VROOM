@@ -65,7 +65,7 @@ describe('First-run setup page', () => {
 		await fireEvent.click(await screen.findByRole('radio', { name: /Approval/ }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue to my garage' }));
 
-		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replaceState: true }));
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replace: true }));
 		expect(api.completeSetup).toHaveBeenCalledWith('approval');
 		expect(auth.user?.setupPending).toBe(false);
 	});
@@ -75,7 +75,7 @@ describe('First-run setup page', () => {
 		render(SetupPage);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Continue to my garage' }));
 
-		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replaceState: true }));
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replace: true }));
 		expect(showError).not.toHaveBeenCalled();
 		expect(auth.user?.setupPending).toBe(false);
 	});
@@ -87,7 +87,7 @@ describe('First-run setup page', () => {
 
 		auth.user = { ...ADMIN, setupPending: false };
 
-		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replaceState: true }));
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replace: true }));
 	});
 
 	test('a mode set on the server is shown, locked, and kept', async () => {
@@ -122,7 +122,7 @@ describe('First-run setup page', () => {
 	test('someone with nothing to set up goes straight to the garage', async () => {
 		auth.user = { ...ADMIN, setupPending: false };
 		render(SetupPage);
-		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replaceState: true }));
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replace: true }));
 		expect(api.getSettings).not.toHaveBeenCalled();
 	});
 });

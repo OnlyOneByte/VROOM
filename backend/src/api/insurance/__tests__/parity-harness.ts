@@ -395,7 +395,13 @@ function raceBeforeWrite(
 ): Mock<(...args: never[]) => unknown>[] {
   if (!fast || !insuranceOneStatement.applies()) return [];
   const { applyPlan, updateClaimInOneStatement } = fastWrites;
+  const policies = repos().insurancePolicies;
+  const deleteWithChildren = policies.deleteWithChildren.bind(policies);
   return [
+    spyOn(policies, 'deleteWithChildren').mockImplementation(async (...args) => {
+      await race(h);
+      return deleteWithChildren(...args);
+    }),
     spyOn(fastWrites, 'applyPlan').mockImplementation(async (...args) => {
       await race(h);
       return applyPlan(...args);

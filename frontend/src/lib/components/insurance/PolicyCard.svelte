@@ -9,12 +9,12 @@
 	import {
 		ChevronDown,
 		ChevronUp,
-		Building2,
+		BuildingComplex,
 		Ellipsis,
 		Pencil,
 		Plus,
 		RefreshCw,
-		Trash2,
+		Trash,
 		Upload
 	} from '@lucide/svelte';
 	import { Card, CardContent } from '#lib/components/ui/card/index.ts';
@@ -167,7 +167,7 @@
 	<CardContent class="p-4">
 		<div class="flex items-center justify-between gap-2">
 			<div class="flex min-w-0 items-center gap-2.5">
-				<Building2 class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+				<BuildingComplex class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
 				<div class="min-w-0">
 					<svelte:element
 						this={`h${level}`}
@@ -247,7 +247,7 @@
 									class="h-10 w-full justify-start"
 									onclick={() => fromMenu(() => (confirmDeleteTerm = true))}
 								>
-									<Trash2 />
+									<Trash />
 									Delete term
 								</Button>
 							{/if}
@@ -273,7 +273,7 @@
 		{#if policy.notes}
 			<div class="mt-3">
 				<p class="text-xs font-medium text-muted-foreground mb-1">Notes</p>
-				<p class="text-sm break-words whitespace-pre-line text-foreground">{policy.notes}</p>
+				<p class="text-sm wrap-break-word whitespace-pre-line text-foreground">{policy.notes}</p>
 			</div>
 		{/if}
 

@@ -1,12 +1,21 @@
 import { and, eq, inArray, type SQL, sql, type Table } from 'drizzle-orm';
 import {
+  aliasedColumns,
+  decodeAliased,
   insertSelectFields,
   jsonAddMissingEntries,
   jsonMergePatch,
   rawAll,
 } from '../../db/dialect';
 import type { AppDb, AppHandle } from '../../db/handle';
-import { ownerCurrency, rowLock } from '../../db/row-locks';
+import {
+  heldAccountCurrency,
+  lockAccountMoney,
+  lockPreferencesRow,
+  lockRows,
+  ownerCurrency,
+  rowLock,
+} from '../../db/row-locks';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import { syncState, userPreferences, userProviders, users } from '../../db/schema';
 import { ConflictError, DatabaseError } from '../../errors';
@@ -15,6 +24,12 @@ import { minorUnitScale } from '../../utils/money';
 import { rescaleOwnedMoney } from './currency-rescale';
 
 export const DEFAULT_CURRENCY = 'USD';
+
+class MissingSettingsRow extends Error {}
+
+function currencyChanged(): ConflictError {
+  return new ConflictError('The currency changed while this was being saved. Reload and try again');
+}
 
 export function ownerCurrencyIs(ownerId: string, currency: string): SQL {
   return sql`${ownerCurrency(ownerId, DEFAULT_CURRENCY)} = ${currency}`;
@@ -46,6 +61,23 @@ const JSON_FIELD_COLUMNS = {
   providerDefaults: 'provider_defaults',
 } as const;
 
+type MissingEntries = { parent: string; entries: Record<string, Record<string, unknown>> };
+
+export function mergedJsonField(
+  column: keyof typeof JSON_FIELD_COLUMNS,
+  patch: Record<string, unknown>,
+  addMissing?: MissingEntries
+): SQL {
+  // Column names come from a closed map; never interpolate user input into SQL.
+  const sqlColumn = sql.raw(JSON_FIELD_COLUMNS[column]);
+  const base = addMissing
+    ? jsonAddMissingEntries(sqlColumn, addMissing.parent, addMissing.entries)
+    : sqlColumn;
+  return jsonMergePatch(base, patch);
+}
+
+export type PreferencesSet = { [K in keyof NewUserPreferences]?: NewUserPreferences[K] | SQL };
+
 export class PreferencesRepository {
   constructor(private db: AppDb) {}
 
@@ -76,21 +108,29 @@ export class PreferencesRepository {
     return minorUnitScale(prefs?.currencyUnit ?? DEFAULT_CURRENCY);
   }
 
-  async lockedMoneyScale(userId: string): Promise<number> {
-    const [row] = await rawAll<{ currency: string }>(
-      this.db,
-      sql`select ${ownerCurrency(userId, DEFAULT_CURRENCY)} as currency`
-    );
-    return minorUnitScale(row?.currency ?? DEFAULT_CURRENCY);
+  async lockedMoneyScale(userId: string, rowRequired = false): Promise<number> {
+    const currency = await heldAccountCurrency(this.db, userId);
+    if (currency === undefined && rowRequired) throw new MissingSettingsRow();
+    return minorUnitScale(currency ?? DEFAULT_CURRENCY);
   }
 
-  writeAtScale<T>(userId: string, scale: number, write: () => Promise<T>): Promise<T> {
+  async writeAtScale<T>(userId: string, scale: number, write: () => Promise<T>): Promise<T> {
+    try {
+      return await this.writeWhileRowHeld(userId, scale, write);
+    } catch (error) {
+      if (!(error instanceof MissingSettingsRow)) throw error;
+    }
+    await this.getOrCreate(userId);
+    try {
+      return await this.writeWhileRowHeld(userId, scale, write);
+    } catch (error) {
+      throw error instanceof MissingSettingsRow ? currencyChanged() : error;
+    }
+  }
+
+  private writeWhileRowHeld<T>(userId: string, scale: number, write: () => Promise<T>): Promise<T> {
     return this.db.transaction(async () => {
-      if ((await this.lockedMoneyScale(userId)) !== scale) {
-        throw new ConflictError(
-          'The currency changed while this was being saved. Reload and try again'
-        );
-      }
+      if ((await this.lockedMoneyScale(userId, true)) !== scale) throw currencyChanged();
       return write();
     });
   }
@@ -173,18 +213,13 @@ export class PreferencesRepository {
     userId: string,
     column: keyof typeof JSON_FIELD_COLUMNS,
     patch: Record<string, unknown>,
-    addMissing?: { parent: string; entries: Record<string, Record<string, unknown>> }
+    addMissing?: MissingEntries
   ): Promise<UserPreferences | null> {
-    // Column names come from a closed map; never interpolate user input into SQL.
-    const sqlColumn = sql.raw(JSON_FIELD_COLUMNS[column]);
-    const base = addMissing
-      ? jsonAddMissingEntries(sqlColumn, addMissing.parent, addMissing.entries)
-      : sqlColumn;
     try {
       const result = await this.db
         .update(userPreferences)
         .set({
-          [column]: jsonMergePatch(base, patch),
+          [column]: mergedJsonField(column, patch, addMissing),
           updatedAt: new Date(),
         })
         .where(eq(userPreferences.userId, userId))
@@ -195,20 +230,28 @@ export class PreferencesRepository {
     }
   }
 
+  async liveBackupProviders(
+    userId: string,
+    providers: Record<string, Record<string, unknown>>
+  ): Promise<Record<string, Record<string, unknown>>> {
+    const ids = Object.keys(providers);
+    if (ids.length === 0) return {};
+    const named = and(eq(userProviders.userId, userId), inArray(userProviders.id, ids));
+    await lockRows(this.db, 'key share', [sql`select 1 from ${userProviders} where ${named}`]);
+    const rows = await this.db.select({ id: userProviders.id }).from(userProviders).where(named);
+    const live = new Set(rows.map((row) => row.id));
+    return Object.fromEntries(Object.entries(providers).filter(([id]) => live.has(id)));
+  }
+
   mergeLiveBackupProviders(
     userId: string,
     providers: Record<string, Record<string, unknown>>,
     defaultsIfMissing?: Record<string, unknown>
   ): Promise<UserPreferences | null> {
     return this.db.transaction(async () => {
-      const ids = Object.keys(providers);
-      if (ids.length === 0) return null;
-      const rows = await this.db
-        .select({ id: userProviders.id })
-        .from(userProviders)
-        .where(and(eq(userProviders.userId, userId), inArray(userProviders.id, ids)));
-      const live = new Set(rows.map((row) => row.id));
-      const kept = Object.fromEntries(Object.entries(providers).filter(([id]) => live.has(id)));
+      if (Object.keys(providers).length === 0) return null;
+      await lockPreferencesRow(this.db, userId, 'no key update');
+      const kept = await this.liveBackupProviders(userId, providers);
       if (Object.keys(kept).length === 0) return null;
       const addMissing = defaultsIfMissing && {
         parent: 'providers',
@@ -219,25 +262,39 @@ export class PreferencesRepository {
   }
 }
 
+export type PatchBeforeWrite = () => Promise<PreferencesSet>;
+
+export type LockedPreferencesCheck = (locked: UserPreferences) => Promise<PatchBeforeWrite>;
+
+const NO_LOCKED_PATCH: LockedPreferencesCheck = async () => async () => ({});
+
+const VANISHED_DURING_CURRENCY_CHANGE = 'User preferences row vanished during a currency change';
+
 export function updatePreferencesWithCurrency(
   db: AppDb,
   userId: string,
-  updates: Partial<NewUserPreferences> & { currencyUnit: string }
+  updates: Partial<NewUserPreferences> & { currencyUnit: string },
+  checkLocked: LockedPreferencesCheck = NO_LOCKED_PATCH
 ): Promise<UserPreferences> {
   return db.transaction(async (tx) => {
-    const [current] = await rawAll<{ currency: string }>(
+    await lockAccountMoney(tx, userId);
+    const [row] = await rawAll<Record<string, unknown>>(
       tx,
-      sql`select ${userPreferences.currencyUnit} as currency from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`
+      sql`select ${aliasedColumns(userPreferences, 'p')} from ${userPreferences} where ${userPreferences.userId} = ${userId}${rowLock('update')}`
     );
-    const from = minorUnitScale(current?.currency ?? DEFAULT_CURRENCY);
+    if (!row) throw new DatabaseError(VANISHED_DURING_CURRENCY_CHANGE);
+    const locked = decodeAliased<UserPreferences>(userPreferences, row, 'p');
+    const from = minorUnitScale(locked.currencyUnit);
     const to = minorUnitScale(updates.currencyUnit);
+    const patchBeforeWrite = await checkLocked(locked);
     if (from !== to) await rescaleOwnedMoney(tx, userId, from, to);
+    const patch = await patchBeforeWrite();
     const [updated] = await tx
       .update(userPreferences)
-      .set({ ...updates, updatedAt: new Date() })
+      .set({ ...patch, ...updates, updatedAt: new Date() })
       .where(eq(userPreferences.userId, userId))
       .returning();
-    if (!updated) throw new DatabaseError('User preferences row vanished during a currency change');
+    if (!updated) throw new DatabaseError(VANISHED_DURING_CURRENCY_CHANGE);
     return updated;
   });
 }

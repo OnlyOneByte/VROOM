@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { appContext } from '../../../app-context';
+import { appContext, repos } from '../../../app-context';
 import { userProviders } from '../../../db/schema';
 import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
@@ -119,6 +120,58 @@ describe('deleting a car removes its stored photo files', () => {
     const left = await ctx.sql.get('SELECT COUNT(*) AS n FROM photos');
     expect(Number((left as { n: number }).n)).toBe(0);
   });
+
+  test.skipIf(ON_POSTGRES)(
+    'a car handed over before the delete runs is kept with its photos and stored files',
+    async () => {
+      const vehicleId = await seedVehicle(ctx, { nickname: 'Handed over' });
+      const expenseId = await createExpense(vehicleId);
+      await attachPhoto('vehicle', vehicleId, 'v1', 'prov-mine');
+      await attachPhoto('expense', expenseId, 'e1', 'prov-mine');
+      const deletedFiles: string[] = [];
+      const create = spyOn(
+        getStorageProviderRegistry(),
+        'createProviderInstance'
+      ).mockImplementation(
+        async () =>
+          ({
+            type: 'fake',
+            delete: async ({ externalId }: { externalId: string }) => {
+              deletedFiles.push(externalId);
+            },
+          }) as never
+      );
+      const handOver = spyOn(repos().vehicles, 'deleteInOneStatement').mockImplementationOnce(
+        async () => {
+          await ctx.sql.run("UPDATE vehicles SET user_id = 'other' WHERE id = ?", [vehicleId]);
+          return null;
+        }
+      );
+      try {
+        const res = await ctx.authed('DELETE', `/api/v1/vehicles/${vehicleId}`);
+        expect(res.status).toBe(404);
+      } finally {
+        handOver.mockRestore();
+        create.mockRestore();
+      }
+
+      expect(deletedFiles).toEqual([]);
+      expect(await ctx.sql.all('SELECT user_id FROM vehicles WHERE id = ?', [vehicleId])).toEqual([
+        { user_id: 'other' },
+      ]);
+      expect(await ctx.sql.all('SELECT id FROM expenses WHERE id = ?', [expenseId])).toEqual([
+        { id: expenseId },
+      ]);
+      expect(await ctx.sql.all('SELECT id FROM photos ORDER BY id')).toEqual([
+        { id: 'e1' },
+        { id: 'v1' },
+      ]);
+      expect(await ctx.sql.all('SELECT id FROM photo_refs ORDER BY id')).toEqual([
+        { id: 'e1-ref' },
+        { id: 'v1-ref' },
+      ]);
+    }
+  );
 
   test('a car with no photos builds no provider', async () => {
     const vehicleId = await seedVehicle(ctx, { nickname: 'Bare' });

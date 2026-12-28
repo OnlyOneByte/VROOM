@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Car, LoaderCircle, Trash2 } from '@lucide/svelte';
+	import { Car, LoaderCircle, Trash } from '@lucide/svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { Card, CardContent } from '#lib/components/ui/card/index.ts';
 	import {
@@ -85,7 +85,7 @@
 					<LoaderCircle class="h-4 w-4 animate-spin mr-2" />
 					Deleting...
 				{:else}
-					<Trash2 class="h-4 w-4 mr-2" />
+					<Trash class="h-4 w-4 mr-2" />
 					Delete vehicle
 				{/if}
 			</AlertDialogAction>

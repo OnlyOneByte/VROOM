@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { appContext } from '../../../app-context';
+import { driverBackfills } from '../../../db/schema';
 import {
   createTestApp,
   type DataEnvelope,
@@ -12,6 +14,7 @@ import {
   seedCar,
   seedMembers,
 } from '../../../test-helpers/members';
+import { applyBackfill, planBackfill } from '../backfill';
 
 let ctx: TestApp;
 let m: Members;
@@ -168,6 +171,55 @@ describe('backfilling past entries', () => {
 
     await ctx.authed('PATCH', `${base}/${guest.id}`, { archived: true });
     expect((await ctx.authed('POST', `${base}/backfill/preview`, range)).status).toBe(400);
+  });
+
+  test('"who logged it" leaves a former member\'s expense unknown, but a date range still fills it', async () => {
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, created_by_deleted_at) VALUES ('bf-former', ?, ?, 'maintenance', ?, 3800, 1700000500)",
+      [CAR, ctx.user.id, Math.floor(Date.parse('2024-05-10') / 1000)]
+    );
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES ('bf-legacy', ?, ?, 'maintenance', ?, 1200)",
+      [CAR, ctx.user.id, Math.floor(Date.parse('2024-05-11') / 1000)]
+    );
+    const owner = await driverOf(ctx.user.id);
+
+    const preview = await post<Summary>(`${base}/backfill/preview`, { mode: 'logged' });
+    expect(preview.expenses).toBe(2);
+    await post(`${base}/backfill`, { mode: 'logged' }, 201);
+    expect(await payerOf('bf-former')).toBeNull();
+    expect(await payerOf('bf-legacy')).toBe(owner);
+
+    const guest = await post<{ id: string }>(base, { name: 'Riley' }, 201);
+    const range = {
+      mode: 'range',
+      driverId: guest.id,
+      from: '2024-05-01T00:00:00.000Z',
+      to: '2024-05-31T23:59:59.000Z',
+    };
+    await post(`${base}/backfill`, range, 201);
+    expect(await payerOf('bf-former')).toBe(guest.id);
+  });
+
+  test('"who logged it" skips an expense that became a former member\'s after planning', async () => {
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES ('bf-late', ?, ?, 'maintenance', ?, 1200)",
+      [CAR, ctx.user.id, Math.floor(Date.parse('2024-05-11') / 1000)]
+    );
+    const { asyncDb } = appContext();
+    const planned = await planBackfill(asyncDb, CAR, { mode: 'logged' }, false);
+    expect(planned.map((e) => e.id)).toContain('bf-late');
+
+    await ctx.sql.run(
+      "UPDATE expenses SET created_by_deleted_at = 1700000500 WHERE id = 'bf-late'"
+    );
+    const { entries } = await applyBackfill(asyncDb, CAR, 'logged', planned, ctx.user.id, false);
+
+    expect(await payerOf('bf-late')).toBeNull();
+    expect(entries.map((e) => e.id)).not.toContain('bf-late');
+    const logged = (await asyncDb.select().from(driverBackfills)).flatMap((b) => b.entries);
+    expect(logged.map((e) => e.id)).not.toContain('bf-late');
+    expect(logged.length).toBeGreaterThan(0);
   });
 
   test('a split leg it fills in moves past the version of its other legs', async () => {

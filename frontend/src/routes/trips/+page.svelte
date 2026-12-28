@@ -303,7 +303,7 @@
 				class="-my-1 flex min-h-10 w-full items-center rounded-sm text-left font-semibold underline-offset-4 outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
 				onclick={() => openDetail(trip)}
 			>
-				<span class="line-clamp-2 break-words">{route(trip)}</span>
+				<span class="line-clamp-2 wrap-break-word">{route(trip)}</span>
 			</button>
 			<p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
 				<Badge variant={trip.purpose === 'business' ? 'info' : 'secondary'}>
@@ -313,7 +313,7 @@
 				<span class="max-w-40 truncate">{vehicleNames.get(trip.vehicleId) ?? 'Vehicle'}</span>
 			</p>
 			{#if trip.note}
-				<p class="line-clamp-2 text-sm break-words text-muted-foreground">{trip.note}</p>
+				<p class="line-clamp-2 text-sm wrap-break-word text-muted-foreground">{trip.note}</p>
 			{/if}
 		</div>
 		<div class="shrink-0 text-right">

@@ -308,11 +308,11 @@
 						<li class="flex gap-3 py-3">
 							<InitialsAvatar name={accountName(account)} />
 							<div class="min-w-0 flex-1 space-y-1">
-								<p class="font-medium break-words">
+								<p class="font-medium wrap-break-word">
 									{accountName(account)}
 									{#if you(account)}<span class="font-normal">(you)</span>{/if}
 								</p>
-								<p class="text-sm break-words text-muted-foreground">
+								<p class="text-sm wrap-break-word text-muted-foreground">
 									{[
 										signInLabel(account),
 										account.status === 'waiting' ? null : vehiclesLabel(account),
