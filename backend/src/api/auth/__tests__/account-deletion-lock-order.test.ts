@@ -31,9 +31,19 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the purge takes its row locks in one o
     return ctx.close();
   });
 
-  test('preferences, then its cars for update in one statement, its shares, its storage, its roles and reminders, then the account and its sessions, and no expense rows', async () => {
+  test('preferences, then its cars for update in one statement, the cars it added expenses on for no key update by id, its shares, its storage, its roles and reminders, then the account and its sessions, and no expense rows', async () => {
     await seedCar(ctx, 'lock-order-car-b');
     await seedCar(ctx, 'lock-order-car-a');
+    await ctx.sql.run(
+      "INSERT INTO users (id, email, display_name) VALUES ('lock-order-owner', 'lock-order-owner@test.invalid', 'Owner')"
+    );
+    for (const car of ['lock-order-owned-b', 'lock-order-owned-a']) {
+      await seedCar(ctx, car, 'lock-order-owner');
+      await ctx.sql.run(
+        "INSERT INTO expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount) VALUES (?, ?, 'lock-order-owner', ?, 'misc', 1767225600, 1000)",
+        [`${car}-expense`, car, ctx.user.id]
+      );
+    }
     const due = Math.floor(Date.now() / 1000) - 60;
     await ctx.sql.run(
       'UPDATE users SET deletion_requested_at = ?, deletion_due_at = ? WHERE id = ?',
@@ -48,6 +58,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the purge takes its row locks in one o
     expect(lockedTables(live.sent)).toEqual([
       'user_preferences share',
       'vehicles update',
+      'vehicles no key update',
       'vehicle_shares share',
       'user_providers update',
       'roles update',
@@ -60,6 +71,13 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('the purge takes its row locks in one o
     );
     expect(carLocks).toHaveLength(1);
     expect(carLocks[0]).toMatch(/order by "vehicles"."id"/i);
+    const authoredCarLocks = live.sent.filter((statement) =>
+      lockedTables([statement]).includes('vehicles no key update')
+    );
+    expect(authoredCarLocks).toHaveLength(1);
+    expect(authoredCarLocks[0]).toMatch(
+      /"vehicles"."id" in \(\$\d+, \$\d+\) order by "vehicles"."id" for no key update/i
+    );
   });
 
   test('a single-car booking claims its reminder only after it holds the car, the order the purge takes them in', async () => {

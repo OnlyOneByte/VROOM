@@ -16,6 +16,7 @@ import {
 } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { rawAll } from '../../db/dialect';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
 import { type LockTarget, lockAll, lockRows, rowLock } from '../../db/row-locks';
 import {
@@ -51,7 +52,8 @@ export type PurgeBlocker =
   | 'shared'
   | 'last_admin'
   | 'photos_elsewhere'
-  | 'server_ai_provider';
+  | 'server_ai_provider'
+  | 'expenses_moved';
 
 export type PurgeOutcome = 'purged' | PurgeBlocker;
 
@@ -81,14 +83,58 @@ function photoEntityOwner(): SQL {
   return sql`coalesce(${byEntity}, ${photos.userId})`;
 }
 
-function locksAheadOfTheAccount(userId: string): LockTarget[] {
-  const share = (rows: SQL): LockTarget => ({ strength: 'share', rows });
-  const update = (rows: SQL): LockTarget => ({ strength: 'update', rows });
+const share = (rows: SQL): LockTarget => ({ strength: 'share', rows });
+const update = (rows: SQL): LockTarget => ({ strength: 'update', rows });
+
+function locksOnItsOwnRows(userId: string): LockTarget[] {
   return [
     share(sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`),
     update(
       sql`select 1 from ${vehicles} where ${eq(vehicles.userId, userId)} order by ${vehicles.id}`
     ),
+  ];
+}
+
+async function carsWithExpensesBy(tx: AppHandle, userId: string): Promise<string[]> {
+  const rows = await tx
+    .selectDistinct({ id: expenses.vehicleId })
+    .from(expenses)
+    .where(eq(expenses.createdBy, userId));
+  return rows.map((row) => row.id).sort();
+}
+
+function carLocks(cars: readonly string[]): LockTarget[] {
+  if (cars.length === 0) return [];
+  return [
+    {
+      strength: 'no key update',
+      rows: sql`select 1 from ${vehicles} where ${inArray(vehicles.id, [...cars])} order by ${vehicles.id}`,
+    },
+  ];
+}
+
+async function hasExpensesOffCars(
+  tx: AppHandle,
+  userId: string,
+  cars: readonly string[]
+): Promise<boolean> {
+  const off = await tx
+    .select({ id: expenses.id })
+    .from(expenses)
+    .where(and(eq(expenses.createdBy, userId), notInArray(expenses.vehicleId, [...cars])))
+    .limit(1);
+  return off.length > 0;
+}
+
+async function lockCarsWithItsExpenses(tx: AppHandle, userId: string): Promise<boolean> {
+  if (!dbCapabilities().rowLocks) return true;
+  const cars = await carsWithExpensesBy(tx, userId);
+  await lockAll(tx, carLocks(cars));
+  return !(await hasExpensesOffCars(tx, userId, cars));
+}
+
+function locksAheadOfTheAccount(userId: string): LockTarget[] {
+  return [
     share(
       sql`select 1 from ${vehicleShares} where ${or(eq(vehicleShares.ownerId, userId), eq(vehicleShares.sharedWithId, userId))} order by ${vehicleShares.id}`
     ),
@@ -173,8 +219,16 @@ async function serverUsesItsProvider(tx: AppHandle, userId: string): Promise<boo
 const createdOnOthersCars = (userId: string) =>
   and(eq(expenses.createdBy, userId), ne(expenses.userId, userId));
 
+class ExpensesMovedWhileLocking extends Error {}
+
+async function lockInTurn(tx: AppHandle, targets: readonly LockTarget[]): Promise<void> {
+  for (const target of targets) await lockAll(tx, [target]);
+}
+
 async function blockerOf(tx: AppHandle, userId: string, now: Date): Promise<PurgeBlocker | null> {
-  for (const target of locksAheadOfTheAccount(userId)) await lockAll(tx, [target]);
+  await lockInTurn(tx, locksOnItsOwnRows(userId));
+  if (!(await lockCarsWithItsExpenses(tx, userId))) throw new ExpensesMovedWhileLocking();
+  await lockInTurn(tx, locksAheadOfTheAccount(userId));
   if (!(await lockDueAccount(tx, userId, now))) return 'not_due';
   if (await hasLinkedCar(tx, userId)) return 'shared';
   if (!(await leavesAnAdmin(tx, userId))) return 'last_admin';
@@ -237,14 +291,19 @@ async function removeAccount(tx: AppHandle, userId: string, now: Date): Promise<
   });
 }
 
-export function purgeAccount(userId: string, now = new Date()): Promise<PurgeOutcome> {
-  return appContext().asyncDb.transaction(async (tx) => {
-    await holdRoleManagers(tx);
-    const blocker = await blockerOf(tx, userId, now);
-    if (blocker) return blocker;
-    await removeAccount(tx, userId, now);
-    return 'purged';
-  });
+export async function purgeAccount(userId: string, now = new Date()): Promise<PurgeOutcome> {
+  try {
+    return await appContext().asyncDb.transaction(async (tx) => {
+      await holdRoleManagers(tx);
+      const blocker = await blockerOf(tx, userId, now);
+      if (blocker) return blocker;
+      await removeAccount(tx, userId, now);
+      return 'purged';
+    });
+  } catch (error) {
+    if (error instanceof ExpensesMovedWhileLocking) return 'expenses_moved';
+    throw error;
+  }
 }
 
 function duePage(now: Date, after: DueRequest | null): Promise<DueRequest[]> {
@@ -287,6 +346,7 @@ export async function purgeDueDeletions(now = new Date()): Promise<PurgeTally> {
     last_admin: 0,
     photos_elsewhere: 0,
     server_ai_provider: 0,
+    expenses_moved: 0,
     failed: 0,
   };
   let after: DueRequest | null = null;
