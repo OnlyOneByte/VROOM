@@ -1,5 +1,6 @@
 import type { ReservedSQL } from 'bun';
 import type { Hono } from 'hono';
+import { SESSION_COOKIE_NAME } from '../api/auth/session-store';
 import { positionalPlaceholders, type SqlParam } from './test-sql';
 
 export const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
@@ -83,11 +84,10 @@ export async function openServerApp(): Promise<ServerApp> {
   async function signIn(id: string, role = 'member'): Promise<Request> {
     await db.insert(schema.users).values({ id, email: `${id}@vroom.test`, displayName: id });
     await assignServerRole(db, id, role);
-    const session = await appContext().lucia.createSession(id, {});
-    const cookie = appContext().lucia.createSessionCookie(session.id);
+    const session = await appContext().sessions.create(id, {});
     const headers: Record<string, string> = {
       'Sec-Fetch-Site': 'same-origin',
-      Cookie: `${cookie.name}=${cookie.value}`,
+      Cookie: `${SESSION_COOKIE_NAME}=${session.id}`,
     };
     return async (method, path, body) =>
       await app.request(path, {

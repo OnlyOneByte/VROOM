@@ -98,9 +98,9 @@ async function githubSessions(): Promise<number> {
 }
 
 function whenSessionIsCreated(run: 'before' | 'after', step: () => Promise<unknown>) {
-  const lucia = appContext().lucia;
-  const original = lucia.createSession.bind(lucia);
-  const spy = spyOn(lucia, 'createSession').mockImplementation(async (...args) => {
+  const store = appContext().sessions;
+  const original = store.create.bind(store);
+  const spy = spyOn(store, 'create').mockImplementation(async (...args) => {
     if (run === 'before') await step();
     const session = await original(...args);
     if (run === 'after') await step();

@@ -115,13 +115,13 @@ describe('a request cancelled before the purge', () => {
       "INSERT INTO user_providers (id, user_id, domain, provider_type, provider_account_id, display_name, credentials) VALUES ('purge-link', ?, 'auth', 'github', 'purge-gh', 'github', '')",
       [ctx.user.id]
     );
-    const session = await appContext().lucia.createSession(ctx.user.id, {});
+    const session = await appContext().sessions.create(ctx.user.id, {});
     return storedSessionId(session.id);
   }
 
   test('a cancel keeps the account and writes no deletion audit', async () => {
     await markDue(ctx.user.id);
-    const session = await appContext().lucia.createSession(ctx.user.id, {});
+    const session = await appContext().sessions.create(ctx.user.id, {});
     expect(await cancelDeletion({ id: ctx.user.id, sessionId: storedSessionId(session.id) })).toBe(
       true
     );

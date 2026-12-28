@@ -12,8 +12,9 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { DEMO_USER_ID } from '../demo-account';
-import { createLucia, sessionWithGrants, withPrefetchedSession } from '../lucia';
 import { storedSessionId } from '../session-id';
+import { sessionWithGrants } from '../session-prefetch';
+import { SessionStore, withPrefetchedSession } from '../session-store';
 import { validateAndRefreshSession } from '../utils';
 import {
   devLuciaFor,
@@ -30,6 +31,7 @@ import {
   EXPIRES,
   HALF_LIFE,
   inRequest,
+  LIFETIME,
   MINUTE,
   NOW,
   OTHER_TOKEN,
@@ -48,8 +50,8 @@ import {
 interface SessionPath {
   validate(token: string): Promise<unknown>;
   helper(token: string, c: Context): Promise<unknown>;
-  prefetchedValidate(token: string): Promise<unknown>;
-  prefetchedHelper(token: string, c: Context): Promise<unknown>;
+  prefetchedValidate(token: string, onEntry?: () => void): Promise<unknown>;
+  prefetchedHelper(token: string, c: Context, onEntry?: () => void): Promise<unknown>;
   create(userId: string, details: object, sessionId?: string): Promise<{ id: string }>;
   invalidate(token: string): Promise<void>;
   purge(): Promise<void>;
@@ -60,52 +62,59 @@ function sessionDb(resolveLookupAt?: number) {
   return resolveLookupAt === undefined ? db : advancingClockAfterSelect(db, resolveLookupAt);
 }
 
-function livePath(resolveLookupAt?: number): SessionPath {
-  const db = sessionDb(resolveLookupAt);
-  const lucia = ON_POSTGRES
-    ? createLucia(db as unknown as AsyncPgDatabase, 'pg')
-    : createLucia(db as unknown as SqliteAppDatabase);
+function storePath(resolveLookupAt?: number): SessionPath {
+  const store = new SessionStore(sessionDb(resolveLookupAt));
   return {
-    validate: (token) => lucia.validateSession(token),
-    helper: (token, c) => validateAndRefreshSession(token, lucia, c),
-    prefetchedValidate: async (token) => {
+    validate: (token) => store.validate(token),
+    helper: (token, c) => validateAndRefreshSession(token, store, c),
+    prefetchedValidate: async (token, onEntry) => {
       const prefetched = await sessionWithGrants(appContext().asyncDb, token, 'mine');
-      return withPrefetchedSession(prefetched, () => lucia.validateSession(token));
+      return withPrefetchedSession(prefetched, () => {
+        onEntry?.();
+        return store.validate(token);
+      });
     },
-    prefetchedHelper: async (token, c) => {
+    prefetchedHelper: async (token, c, onEntry) => {
       const prefetched = await sessionWithGrants(appContext().asyncDb, token, 'mine');
-      return withPrefetchedSession(prefetched, () => validateAndRefreshSession(token, lucia, c));
+      return withPrefetchedSession(prefetched, () => {
+        onEntry?.();
+        return validateAndRefreshSession(token, store, c);
+      });
     },
     create: (userId, details, sessionId) =>
-      lucia.createSession(userId, details, sessionId ? { sessionId } : undefined),
-    invalidate: (token) => lucia.invalidateSession(token),
-    purge: () => lucia.deleteExpiredSessions(),
+      store.create(userId, details, sessionId ? { sessionId } : undefined),
+    invalidate: (token) => store.invalidate(token),
+    purge: () => store.deleteExpired(),
   };
 }
 
 function referencePath(resolveLookupAt?: number): SessionPath {
   const db = sessionDb(resolveLookupAt);
-  const lucia = devLuciaFor(
+  const reference = devLuciaFor(
     db as unknown as SqliteAppDatabase | AsyncPgDatabase,
     ON_POSTGRES ? 'pg' : 'sqlite'
   );
   return {
-    validate: (token) => lucia.validateSession(token),
-    helper: (token, c) => devValidateAndRefreshSession(token, lucia, c),
-    prefetchedValidate: async (token) => {
+    validate: (token) => reference.validateSession(token),
+    helper: (token, c) => devValidateAndRefreshSession(token, reference, c),
+    prefetchedValidate: async (token, onEntry) => {
       const prefetched = await devSessionWithGrants(appContext().asyncDb, token, 'mine');
-      return devWithPrefetchedSession(prefetched, () => lucia.validateSession(token));
+      return devWithPrefetchedSession(prefetched, () => {
+        onEntry?.();
+        return reference.validateSession(token);
+      });
     },
-    prefetchedHelper: async (token, c) => {
+    prefetchedHelper: async (token, c, onEntry) => {
       const prefetched = await devSessionWithGrants(appContext().asyncDb, token, 'mine');
-      return devWithPrefetchedSession(prefetched, () =>
-        devValidateAndRefreshSession(token, lucia, c)
-      );
+      return devWithPrefetchedSession(prefetched, () => {
+        onEntry?.();
+        return devValidateAndRefreshSession(token, reference, c);
+      });
     },
     create: (userId, details, sessionId) =>
-      lucia.createSession(userId, details, sessionId ? { sessionId } : undefined),
-    invalidate: (token) => lucia.invalidateSession(token),
-    purge: () => lucia.deleteExpiredSessions(),
+      reference.createSession(userId, details, sessionId ? { sessionId } : undefined),
+    invalidate: (token) => reference.invalidateSession(token),
+    purge: () => reference.deleteExpiredSessions(),
   };
 }
 
@@ -134,10 +143,10 @@ async function outcomeOf(scenario: Scenario, pathFor: (resolveLookupAt?: number)
 }
 
 async function expectTwins(scenario: Scenario) {
-  const live = await outcomeOf(scenario, livePath);
+  const store = await outcomeOf(scenario, storePath);
   const reference = await outcomeOf(scenario, referencePath);
-  expect(reference).toStrictEqual(live);
-  return live;
+  expect(reference).toStrictEqual(store);
+  return store;
 }
 
 let ctx: TestApp;
@@ -163,6 +172,7 @@ const demo = (extra: Partial<SeedSession> = {}): SeedSession => ({
   expiresAt: NOW + DEMO_LIFETIME,
   ...extra,
 });
+const UNREPRESENTABLE_EXPIRY = (8_640_000_000_000 + 1) * SECOND;
 const removeOwner = async () => {
   await appContext().asyncDb.delete(users).where(eq(users.id, OWNER.id));
 };
@@ -192,6 +202,10 @@ const validations: [string, ValidationCase][] = [
     { sessions: [{ token: OTHER_TOKEN, userId: OWNER.id }], token: OWNER_TOKEN },
   ],
   ['a session whose user is gone', { sessions: [owner()], prepare: removeOwner }],
+  [
+    'a stored expiry too large to be a date',
+    { sessions: [owner({ expiresAt: UNREPRESENTABLE_EXPIRY })] },
+  ],
   ['a pending user', { sessions: [owner({ userId: PENDING.id })] }],
   ['a disabled user', { sessions: [owner({ userId: DISABLED.id })] }],
   [
@@ -237,7 +251,7 @@ const validations: [string, ValidationCase][] = [
 const tokenIn = (scenario: ValidationCase) =>
   scenario.token ?? scenario.sessions?.[0]?.token ?? OWNER_TOKEN;
 
-describe('raw validation: live Lucia and the pinned dev reference agree on this engine', () => {
+describe('raw validation: the session store and the pinned dev reference agree on this engine', () => {
   for (const [name, scenario] of validations) {
     test(name, async () => {
       const token = tokenIn(scenario);
@@ -246,7 +260,7 @@ describe('raw validation: live Lucia and the pinned dev reference agree on this 
   }
 });
 
-describe('the refresh helper: live and the pinned dev reference agree on this engine', () => {
+describe('the refresh helper: the session store and the pinned dev reference agree on this engine', () => {
   for (const [name, scenario] of validations) {
     test(name, async () => {
       const token = tokenIn(scenario);
@@ -255,7 +269,7 @@ describe('the refresh helper: live and the pinned dev reference agree on this en
   }
 });
 
-describe('the prefetched lookup: live and the pinned dev reference agree on this engine', () => {
+describe('the prefetched lookup: the session store and the pinned dev reference agree on this engine', () => {
   const window = { sessions: [owner()], startAt: EXPIRES - HALF_LIFE };
 
   test('raw validation over the prefetched row', async () => {
@@ -266,17 +280,73 @@ describe('the prefetched lookup: live and the pinned dev reference agree on this
     await expectTwins({ ...window, run: (path, c) => path.prefetchedHelper(OWNER_TOKEN, c) });
   });
 
+  test('a prefetched row with a stored expiry too large to be a date', async () => {
+    const outcome = await expectTwins({
+      sessions: [owner({ expiresAt: UNREPRESENTABLE_EXPIRY })],
+      run: (path) => path.prefetchedValidate(OWNER_TOKEN),
+    });
+    expect(outcome).toMatchObject({ result: { value: { session: null, user: null } }, rows: [] });
+  });
+
+  const clockAfterTurns = (turns: number, ms: number) => () => {
+    const advance = (left: number) => queueMicrotask(() => (left > 1 ? advance(left - 1) : at(ms)));
+    advance(turns);
+  };
+
+  const handoffs: [string, Omit<Scenario, 'run'>, number, (value: unknown) => void][] = [
+    [
+      'expiry one turn after entry rejects the prefetched session and deletes it',
+      { sessions: [owner()], startAt: EXPIRES - 1 },
+      1,
+      (outcome) => expect(outcome).toMatchObject({ rows: [] }),
+    ],
+    [
+      'expiry two turns after entry still accepts the prefetched session',
+      { sessions: [owner()], startAt: EXPIRES - 1 },
+      2,
+      (outcome) => expect(outcome).toMatchObject({ rows: [{ id: storedSessionId(OWNER_TOKEN) }] }),
+    ],
+  ];
+
+  for (const [name, scenario, turns, pinned] of handoffs) {
+    const clock = clockAfterTurns(turns, EXPIRES);
+    test(`raw validation: ${name}`, async () => {
+      const outcome = await expectTwins({
+        ...scenario,
+        run: (path) => path.prefetchedValidate(OWNER_TOKEN, clock),
+      });
+      pinned(outcome);
+    });
+
+    test(`the refresh helper: ${name}`, async () => {
+      const outcome = await expectTwins({
+        ...scenario,
+        run: (path, c) => path.prefetchedHelper(OWNER_TOKEN, c, clock),
+      });
+      pinned(outcome);
+    });
+  }
+
+  test('the refresh window opening one turn after entry renews the prefetched session', async () => {
+    const outcome = await expectTwins({
+      sessions: [owner()],
+      startAt: EXPIRES - HALF_LIFE - 1,
+      run: (path) => path.prefetchedValidate(OWNER_TOKEN, clockAfterTurns(1, EXPIRES - HALF_LIFE)),
+    });
+    expect(outcome).toMatchObject({ result: { value: { session: { fresh: true } } } });
+  });
+
   test('the prefetch itself returns the same lookup, grants and preferences', async () => {
     await seedUsers();
     await seedSession(owner());
-    const live = await sessionWithGrants(appContext().asyncDb, OWNER_TOKEN, 'mine');
+    const prefetched = await sessionWithGrants(appContext().asyncDb, OWNER_TOKEN, 'mine');
     const reference = await devSessionWithGrants(appContext().asyncDb, OWNER_TOKEN, 'mine');
-    expect<unknown>(reference).toStrictEqual(live);
-    expect(live.lookup[0]?.id).toBe(storedSessionId(OWNER_TOKEN));
+    expect<unknown>(reference).toStrictEqual(prefetched);
+    expect(prefetched.lookup[0]?.id).toBe(storedSessionId(OWNER_TOKEN));
   });
 });
 
-describe('creating sessions: live Lucia and the pinned dev reference agree on this engine', () => {
+describe('creating sessions: the session store and the pinned dev reference agree on this engine', () => {
   const details = {
     createdAt: seconds(NOW),
     lastSeenAt: seconds(NOW),
@@ -311,7 +381,7 @@ describe('creating sessions: live Lucia and the pinned dev reference agree on th
   });
 
   test('a generated token has the same format and is stored only as its h1 hash', async () => {
-    for (const pathFor of [livePath, referencePath]) {
+    for (const pathFor of [storePath, referencePath]) {
       await seedUsers();
       const { id } = await pathFor().create(OWNER.id, {});
       expect(id).toMatch(/^[a-z2-7]{40}$/);
@@ -322,7 +392,7 @@ describe('creating sessions: live Lucia and the pinned dev reference agree on th
   });
 });
 
-describe('invalidating and purging: live Lucia and the pinned dev reference agree on this engine', () => {
+describe('invalidating and purging: the session store and the pinned dev reference agree on this engine', () => {
   test('invalidating deletes exactly that session, and it then fails raw validation', async () => {
     await expectTwins({
       sessions: [owner(), { token: OTHER_TOKEN, userId: OWNER.id }],
@@ -345,4 +415,59 @@ describe('invalidating and purging: live Lucia and the pinned dev reference agre
     });
     expect(outcome.rows.map((stored) => stored.id)).toEqual([storedSessionId(tokenOf('c'))]);
   });
+});
+
+describe('cross-reads: each side reads the rows the other writes, on this engine', () => {
+  const sides: [string, typeof storePath, typeof storePath][] = [
+    ['the store', storePath, referencePath],
+    ['the reference', referencePath, storePath],
+  ];
+  const details = {
+    createdAt: seconds(NOW),
+    lastSeenAt: seconds(NOW),
+    device: 'Safari on iPhone',
+    network: '198.51.100.0/24',
+    signInMethod: 'github',
+  };
+
+  for (const [writer, write, read] of sides) {
+    test(`a session ${writer} creates validates the same under the other`, async () => {
+      await seedUsers();
+      await write().create(OWNER.id, details, OWNER_TOKEN);
+      at(NOW + MINUTE);
+      const expected = (await write().validate(OWNER_TOKEN)) as { user: { id: string } | null };
+      expect(expected.user?.id).toBe(OWNER.id);
+      expect(await read().validate(OWNER_TOKEN)).toStrictEqual(expected);
+    });
+
+    test(`a demo session ${writer} creates validates the same under the other`, async () => {
+      await seedUsers();
+      await write().create(DEMO_USER_ID, { signInMethod: 'demo' }, DEMO_TOKEN);
+      at(NOW + MINUTE);
+      const expected = (await write().validate(DEMO_TOKEN)) as { user: { demo: boolean } | null };
+      expect(expected.user?.demo).toBe(true);
+      expect(await read().validate(DEMO_TOKEN)).toStrictEqual(expected);
+    });
+
+    test(`a session ${writer} renews validates under the other with the renewed expiry`, async () => {
+      await seedUsers();
+      await seedSession(owner());
+      const renewedAt = at(EXPIRES - HALF_LIFE);
+      const renewed = (await write().validate(OWNER_TOKEN)) as {
+        session: { fresh: boolean; expiresAt: Date };
+        user: unknown;
+      };
+      expect(renewed.session).toMatchObject({
+        fresh: true,
+        expiresAt: new Date(renewedAt + LIFETIME),
+      });
+      const rows = await sessionRows();
+      at(renewedAt + MINUTE);
+      expect(await read().validate(OWNER_TOKEN)).toStrictEqual({
+        user: renewed.user,
+        session: { ...renewed.session, fresh: false, lastSeenAt: seconds(renewedAt) },
+      });
+      expect(await sessionRows()).toStrictEqual(rows);
+    });
+  }
 });

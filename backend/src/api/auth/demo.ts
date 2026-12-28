@@ -1,6 +1,5 @@
 import { and, eq, lte } from 'drizzle-orm';
 import type { Context } from 'hono';
-import { generateIdFromEntropySize } from 'lucia';
 import { appContext } from '../../app-context';
 import { sessions, users } from '../../db/schema';
 import { assignServerRole } from '../../permissions/grants';
@@ -9,8 +8,10 @@ import { seedGarage } from '../../scripts/seed';
 import { logger } from '../../utils/logger';
 import { demoGarageEnabled } from '../admin/server-features';
 import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-account';
+import { DEMO_SESSION_PREFIX, demoSessionExpiresAt } from './demo-session-id';
 import { sessionDetailsOf } from './session-details';
-import { DEMO_SESSION_PREFIX, demoSessionExpiresAt, setSessionCookie } from './utils';
+import { generateSessionToken, SESSION_COOKIE_NAME } from './session-store';
+import { setSessionCookie } from './utils';
 
 export { DEMO_USER_ID };
 
@@ -49,11 +50,11 @@ export async function startDemoSession(c: Context): Promise<Date> {
   await appContext()
     .asyncDb.delete(sessions)
     .where(and(eq(sessions.userId, DEMO_USER_ID), lte(sessions.expiresAt, Math.floor(now / 1000))));
-  const sessionId = `${DEMO_SESSION_PREFIX}${now}_${generateIdFromEntropySize(25)}`;
-  await appContext().lucia.createSession(DEMO_USER_ID, sessionDetailsOf(null, 'demo'), {
+  const sessionId = `${DEMO_SESSION_PREFIX}${now}_${generateSessionToken()}`;
+  await appContext().sessions.create(DEMO_USER_ID, sessionDetailsOf(null, 'demo'), {
     sessionId,
   });
   const expiresAt = demoSessionExpiresAt(sessionId) as Date;
-  setSessionCookie(c, appContext().lucia.sessionCookieName, { id: sessionId, expiresAt });
+  setSessionCookie(c, SESSION_COOKIE_NAME, { id: sessionId, expiresAt });
   return expiresAt;
 }

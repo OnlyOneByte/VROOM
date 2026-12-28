@@ -1,6 +1,6 @@
 import { describe, expect, setSystemTime, test } from 'bun:test';
 import { type Context, Hono } from 'hono';
-import type { AuthUser } from '../../api/auth/lucia';
+import type { AuthUser } from '../../api/auth/session-types';
 import { errorHandler } from '../error-handler';
 import { idempotency, prefersRespondAsync } from '../idempotency';
 

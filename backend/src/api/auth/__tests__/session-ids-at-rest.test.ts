@@ -3,9 +3,10 @@ import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
 import { sessions } from '../../../db/schema';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { DEMO_SESSION_PREFIX } from '../demo-session-id';
 import { hashStoredSessionIds, STORED_SESSION_PREFIX, storedSessionId } from '../session-id';
 import { purgeExpiredSessions } from '../session-purge';
-import { DEMO_SESSION_PREFIX } from '../utils';
+import { SESSION_COOKIE_NAME } from '../session-store';
 
 let ctx: TestApp;
 
@@ -15,7 +16,7 @@ beforeEach(async () => {
 afterEach(() => ctx.close());
 
 const DAY_SECONDS = 24 * 60 * 60;
-const cookieName = () => appContext().lucia.sessionCookieName;
+const cookieName = () => SESSION_COOKIE_NAME;
 const cookieValue = () => ctx.cookie.split('=')[1] as string;
 
 async function storedIds(): Promise<string[]> {
@@ -68,19 +69,19 @@ describe('sign-in sessions at rest', () => {
 
   test('a demo session from before the upgrade keeps its own expiry', async () => {
     const live = `${DEMO_SESSION_PREFIX}${Date.now()}_pre`;
-    const { lucia } = appContext();
+    const store = appContext().sessions;
     await appContext()
       .asyncDb.insert(sessions)
       .values({ id: live, userId: ctx.user.id, expiresAt: Math.floor(Date.now() / 1000) + 3600 });
     await hashStoredSessionIds(appContext().asyncDb);
-    expect((await lucia.validateSession(live)).session?.id).toBe(live);
+    expect((await store.validate(live)).session?.id).toBe(live);
 
     const old = `${DEMO_SESSION_PREFIX}${Date.now() - 30 * DAY_SECONDS * 1000}_pre`;
     await appContext()
       .asyncDb.insert(sessions)
       .values({ id: old, userId: ctx.user.id, expiresAt: Math.floor(Date.now() / 1000) + 3600 });
     await hashStoredSessionIds(appContext().asyncDb);
-    expect((await lucia.validateSession(old)).session).toBeNull();
+    expect((await store.validate(old)).session).toBeNull();
     expect(await storedIds()).not.toContain(storedSessionId(old));
   });
 
