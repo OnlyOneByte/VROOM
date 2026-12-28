@@ -3,8 +3,8 @@
 ## Row Type Coercion
 
 A backup is a ZIP holding `metadata.json` plus one CSV per table, and CSV parsing returns every value
-as a string. The exported `coerceRow` in `backup.ts` converts those strings to real JS types using
-Drizzle column metadata. Both restore paths share it — the ZIP path via `parseZipBackup`, the Sheets
+as a string. The exported `coerceRow` in `backup-format.ts` (re-exported by the `backup.ts` barrel)
+converts those strings to real JS types using Drizzle column metadata. Both restore paths share it — the ZIP path via `parseZipBackup`, the Sheets
 path via `restoreFromSheets` — and there is no second conversion layer.
 
 Branches key on Drizzle's runtime `columnType`, each set listing both SQLite and Pg names:
@@ -25,8 +25,8 @@ Branches key on Drizzle's runtime `columnType`, each set listing both SQLite and
 ## Backup Versions
 
 `metadata.version` records the format a backup was written in (`CONFIG.backup.currentVersion`,
-`4.1.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
-older version, and the current major with a minor at or below the current one. It refuses a newer
+`4.1.0` today), and restore keeps it as written. `backupVersionError` in `backup-format.ts` accepts
+any older version, and the current major with a minor at or below the current one. It refuses a newer
 major or minor with a message telling the user to update VROOM, and a version that isn't a number.
 
 An older backup reaches the current shape through `BACKUP_UPGRADE_STEPS`, an ordered list of

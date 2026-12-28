@@ -76,7 +76,8 @@ another account), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422)
 `OpenInvitesFullError` (429, too many open share invites for one vehicle),
 `ServerAiLimitError` (429, `SERVER_AI_LIMIT`, the account has used this month's requests on the
 server's AI provider and nothing else can serve the request),
-`DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
+`DatabaseError` (500), `ScopeNotLoadedError` (500), and `DatabaseBusyError` (503, every pool
+connection stayed busy too long). Sync and provider failures use a separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
 transient network blip and avoid retrying what will never succeed.
@@ -192,7 +193,7 @@ connection:
   uncommitted rows. A statement outside a transaction holds a connection while it runs, too. When
   every connection is in use, the next database call waits for one. A call still waiting after a
   second logs a warning with the wait and the pool size, and one still waiting 15 seconds after it
-  started fails with `PoolBusyError`, which the error handler answers with a 503.
+  started fails with `PoolBusyError`, which the error handler turns into a `DatabaseBusyError` (503).
 - A query outside any transaction, including one run through `outsideTransaction(fn)`, runs on a
   connection no transaction holds. It doesn't wait for open transactions and never sees their
   uncommitted rows. With `DATABASE_POOL_SIZE=1` it waits for the open transaction, as on SQLite.
@@ -322,8 +323,9 @@ reminder does.
 The role-manager count skips accounts still waiting for approval, so a role given to one can't
 stand in for the last real role manager.
 
-A backup reads one snapshot: `createBackup` in `src/api/sync/backup.ts` reads every table in one
-deferred read transaction, and the Sheets mirror uses `createBackup` too. While it is open every
+A backup reads one snapshot: `createBackup` in `src/api/sync/backup-read.ts` (re-exported through
+the `backup.ts` barrel) reads every table in one deferred read transaction, and the Sheets mirror
+uses `createBackup` too. While it is open every
 other query waits, so it holds only the reads; zipping, CSV writing and the Sheets upload happen
 after it closes. On the seeded garage it is held for about 5 ms (median of 20 runs, 10 ms worst),
 and with 10,000 extra expenses about 33 ms (82 ms worst).

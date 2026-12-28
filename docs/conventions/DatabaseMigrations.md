@@ -24,13 +24,14 @@ Review the generated SQL before committing:
   the chain intact, `db:generate` on an unchanged schema writes nothing and prints "No schema
   changes, nothing to migrate".
 
-`runMigrations()` in `backend/src/db/boot.ts` applies pending migrations at every startup —
+`runMigrations()` in `backend/src/boot.ts` applies pending migrations at every startup —
 local `bun run dev`, prod, and `createTestApp()`. There is no manual apply step; `bun run db:init`
 just invokes it standalone (plus `--seed` via `bun run db:seed`).
 
 After the migrations, `runMigrations()` also folds every `users.email` with `toLowerCase()`, the
-same fold signup uses, because SQLite's `lower()` only folds A–Z. If two or more accounts fold to
-the same email, startup stops before changing any email and lists their user ids; migrations that
+same fold signup uses (it calls `migrateDatabase()` in `backend/src/db/boot.ts`, which runs
+`foldUserEmailCase()` from `backend/src/db/connection.ts`), because SQLite's `lower()` only folds
+A–Z. If two or more accounts fold to the same email, startup stops before changing any email and lists their user ids; migrations that
 already ran stay applied. Change `users.email` for all but one id in each group (see Production for
 running SQL) and restart.
 
@@ -141,12 +142,12 @@ list you missed. What they point at:
 |---|---|
 | `backend/src/config.ts` | `TABLE_SCHEMA_MAP` + `TABLE_FILENAME_MAP`. A new table's CSV must also go in `OPTIONAL_BACKUP_FILES` — existing backups do not contain it, and a required-but-absent file fails the whole restore. |
 | `backend/src/types.ts` | `BackupData` and `ParsedBackupData`. |
-| `backend/src/api/sync/backup.ts` | Query the table in `createBackup()`; emit its CSV in `exportAsZip()`; check its FKs in `validateReferentialIntegrity()`. |
+| `backend/src/api/sync/backup-read.ts`, `backup-service.ts`, `backup-format.ts` | Query the table in `createBackup()` (`backup-read.ts`); emit its CSV in `exportAsZip()` (`backup-service.ts`); check its FKs in `validateReferentialIntegrity()` (`backup-format.ts`). `backup.ts` is only a re-export barrel. |
 | `backend/src/api/sync/restore.ts` | `insertBackupData()` (FK order), `deleteUserData()`, and the per-table count in `ImportSummary`. |
 | `backend/src/api/providers/services/google-sheets-service.ts` | `SHEET_HEADERS` (one entry per table, covering every column) and `SHEET_TABS` (the title of each tab, keyed like `SHEET_HEADERS`; `SHEET_NAMES` is derived from it and consumed by `createSpreadsheet` and `ensureRequiredSheets`). The `updateSpreadsheetWithUserData()` write fan-out is typed `Record<table key, rows>` and `readSpreadsheetData()` loops over `SHEET_TABS` and reads each tab with `readSheetData()`, both keyed by `SHEET_TABS`; `sheets-header-coverage.test.ts` guards the written tabs. |
 
-`coerceRow()` in `backup.ts` derives CSV-string → JS-value coercion from Drizzle column metadata,
-so most new columns need no mapping. Two cases to confirm with a round-trip test:
+`coerceRow()` in `backup-format.ts` derives CSV-string → JS-value coercion from Drizzle column
+metadata, so most new columns need no mapping. Two cases to confirm with a round-trip test:
 
 - `NOT NULL` boolean (e.g. `expenses.missedFillup`): empty CSV cells coerce to `false` via the
   generic `SQLiteBoolean` branch, and `createInsertSchema()` may reject `null` even when the column
