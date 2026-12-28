@@ -12,8 +12,22 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
 
-const CHANGED_ELSEWHERE =
-  'This expense was changed elsewhere. Reload it, then make your change again.';
+const REFUSED = {
+  status: 409,
+  message: 'This expense was changed elsewhere. Reload it, then make your change again.',
+  details: { updatedAt: null },
+};
+
+interface Outcome {
+  status: number;
+  message?: string;
+  details?: unknown;
+}
+
+async function outcomeOf(res: Response): Promise<Outcome> {
+  const body = await json<{ error?: { message: string; details?: unknown } }>(res);
+  return { status: res.status, message: body.error?.message, details: body.error?.details };
+}
 
 let ctx: TestApp;
 let member: Invitee;
@@ -61,16 +75,14 @@ async function editWhile(
   send: () => Promise<Response>,
   meanwhile: () => Promise<unknown>,
   point: PausePoint = 'before the write transaction'
-): Promise<{ status: number; message?: string }> {
+): Promise<Outcome> {
   const paused = pauseAt(point);
   try {
     const pending = send();
     await paused.reached;
     await meanwhile();
     paused.resume();
-    const res = await pending;
-    const body = await json<{ error?: { message: string } }>(res);
-    return { status: res.status, message: body.error?.message };
+    return await outcomeOf(await pending);
   } finally {
     paused.restore();
   }
@@ -151,7 +163,21 @@ describe('a split edit authorizes the legs it locked', () => {
       moved = await legRows(groupId);
     });
 
-    expect(outcome).toEqual({ status: 409, message: CHANGED_ELSEWHERE });
+    expect(outcome).toEqual(REFUSED);
+    expect(await legRows(groupId)).toEqual(moved);
+  });
+
+  test('refuses a locked leg on a car where the caller may write expenses but not financials', async () => {
+    const { cars, groupId, moveLegToThirdCar, edit } = await memberSplitWithThirdCar('co_owner');
+    await denyMember(cars.third, 'vehicle.financing.write');
+
+    let moved: Record<string, unknown>[] = [];
+    const outcome = await editWhile(edit, async () => {
+      await moveLegToThirdCar();
+      moved = await legRows(groupId);
+    });
+
+    expect(outcome).toEqual(REFUSED);
     expect(await legRows(groupId)).toEqual(moved);
   });
 
@@ -184,7 +210,7 @@ describe('a split edit authorizes the legs it locked', () => {
       linked = await legRows(groupId);
     });
 
-    expect(outcome).toEqual({ status: 409, message: CHANGED_ELSEWHERE });
+    expect(outcome).toEqual(REFUSED);
     expect(await legRows(groupId)).toEqual(linked);
   });
 
@@ -206,7 +232,7 @@ describe('a split edit authorizes the legs it locked', () => {
       termed = await legRows(groupId);
     });
 
-    expect(outcome).toEqual({ status: 409, message: CHANGED_ELSEWHERE });
+    expect(outcome).toEqual(REFUSED);
     expect(await legRows(groupId)).toEqual(termed);
   });
 
@@ -223,12 +249,12 @@ describe('a split edit authorizes the legs it locked', () => {
       ctx.sql.run('DELETE FROM expenses WHERE group_id = ?', [groupId])
     );
 
-    expect(outcome).toEqual({ status: 409, message: CHANGED_ELSEWHERE });
+    expect(outcome).toEqual(REFUSED);
     expect(await legRows(groupId)).toEqual([]);
     expect((await edit('never-a-split-group')()).status).toBe(404);
   });
 
-  test('a removed leg the member may not delete still gives 403 and writes nothing', async () => {
+  test('a removed leg the member may not delete gives the plain 409 and writes nothing', async () => {
     const [a, b] = [await car('Keep'), await car('Drop')];
     await member.acceptShare(a, 'co_owner');
     await member.acceptShare(b, 'co_owner');
@@ -244,7 +270,7 @@ describe('a split edit authorizes the legs it locked', () => {
       totalAmount: 40,
     });
 
-    expect(res.status).toBe(403);
+    expect(await outcomeOf(res)).toEqual(REFUSED);
     expect(await legRows(groupId)).toEqual(before);
   });
 
@@ -270,7 +296,7 @@ describe('a split edit authorizes the legs it locked', () => {
       }
     );
 
-    expect(outcome).toEqual({ status: 409, message: CHANGED_ELSEWHERE });
+    expect(outcome).toEqual(REFUSED);
     expect(await legRows(groupId)).toEqual(moved);
   });
 
@@ -296,7 +322,7 @@ describe('a split edit authorizes the legs it locked', () => {
       }
     );
 
-    expect(outcome).toEqual({ status: 404, message: 'Vehicle not found' });
+    expect(outcome).toEqual(REFUSED);
     expect(await legRows(groupId)).toEqual(before);
   });
 
@@ -317,7 +343,7 @@ describe('a split edit authorizes the legs it locked', () => {
       totalAmount: 40,
     });
 
-    expect(res.status).toBe(403);
+    expect(await outcomeOf(res)).toEqual(REFUSED);
     expect(await legRows(groupId)).toEqual(before);
   });
 
@@ -335,7 +361,7 @@ describe('a split edit authorizes the legs it locked', () => {
       'after locating the group'
     );
 
-    expect(outcome).toEqual({ status: 409, message: CHANGED_ELSEWHERE });
+    expect(outcome).toEqual(REFUSED);
     expect(await legRows(groupId)).toEqual([]);
   });
 
@@ -362,5 +388,89 @@ describe('a split edit authorizes the legs it locked', () => {
     expect(rows.map((row) => [row.vehicle_id, row.source_type])).toEqual(
       [a, b].sort().map((vehicleId) => [vehicleId, null])
     );
+  });
+
+  test('a caller who cannot see the stored cars gets the 404 before any locked read', async () => {
+    const [a, b, viewed] = [await car('Hidden A'), await car('Hidden B'), await car('Viewed')];
+    await member.acceptShare(viewed, 'viewer');
+    const groupId = await ownerSplit([a, b]);
+    const before = await legRows(groupId);
+
+    const res = await member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
+      splitConfig: { method: 'even', vehicleIds: [viewed] },
+      totalAmount: 40,
+    });
+
+    expect(await outcomeOf(res)).toEqual({
+      status: 404,
+      message: 'Vehicle not found',
+      details: undefined,
+    });
+    expect(await legRows(groupId)).toEqual(before);
+  });
+
+  test('moving the split onto the caller own car is refused at the locked read', async () => {
+    const [a, b] = [await car('Theirs A'), await car('Theirs B')];
+    await member.acceptShare(a, 'co_owner');
+    await member.acceptShare(b, 'co_owner');
+    const created = await member.request('POST', '/api/v1/vehicles', {
+      make: 'Mine',
+      model: 'Own',
+      year: 2022,
+    });
+    const own = (await json<DataEnvelope<{ id: string }>>(created)).data.id;
+    const groupId = await ownerSplit([a, b], { category: 'maintenance' });
+    const before = await legRows(groupId);
+    const edit = (vehicleIds: string[]) =>
+      member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
+        splitConfig: { method: 'even', vehicleIds },
+        totalAmount: 40,
+      });
+
+    expect(await outcomeOf(await edit([own]))).toEqual(REFUSED);
+    expect((await outcomeOf(await edit([a, own]))).status).toBe(400);
+    expect(await legRows(groupId)).toEqual(before);
+  });
+
+  test('the response hides what the permissions read under the locks hide', async () => {
+    const [a, b] = [await car('Shown A'), await car('Shown B')];
+    await member.acceptShare(a, 'co_owner');
+    await member.acceptShare(b, 'co_owner');
+    const groupId = await ownerSplit([a, b], { category: 'maintenance' });
+    await ctx.sql.run(
+      'UPDATE expenses SET lat_e6 = 52520000, lng_e6 = 13405000 WHERE group_id = ?',
+      [groupId]
+    );
+    for (const vehicleId of [a, b]) {
+      await ctx.sql.run(
+        "INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES (?, ?, 'vehicle', ?, 'vehicle.location.read', 'allow')",
+        [`allow-location-${vehicleId}`, member.id, vehicleId]
+      );
+    }
+
+    type EditedSplit = DataEnvelope<{
+      siblings: { vehicleId: string; latE6: number | null; canDelete: boolean }[];
+    }>;
+    let edited: EditedSplit | undefined;
+    const outcome = await editWhile(
+      async () => {
+        const res = await member.request('PUT', `/api/v1/expenses/split/${groupId}`, {
+          splitConfig: { method: 'even', vehicleIds: [a, b] },
+          totalAmount: 40,
+        });
+        edited = (await res.clone().json()) as EditedSplit;
+        return res;
+      },
+      async () => {
+        await ctx.sql.run('DELETE FROM permission_overrides WHERE id = ?', [`allow-location-${a}`]);
+        await denyMember(a, 'vehicle.expense.delete');
+      }
+    );
+
+    expect(outcome.status).toBe(200);
+    const byCar = new Map(
+      edited?.data.siblings.map((leg) => [leg.vehicleId, [leg.latE6, leg.canDelete]])
+    );
+    expect(Object.fromEntries(byCar)).toEqual({ [a]: [null, false], [b]: [52520000, false] });
   });
 });

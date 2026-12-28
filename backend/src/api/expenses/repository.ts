@@ -584,7 +584,6 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     ownerId: string;
     authors: (string | null)[];
     sourceType: string | null;
-    sourceId: string | null;
     category: string;
   } | null> {
     const rows = await this.db
@@ -593,7 +592,6 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
         userId: expenses.userId,
         createdBy: expenses.createdBy,
         sourceType: expenses.sourceType,
-        sourceId: expenses.sourceId,
         category: expenses.category,
       })
       .from(expenses)
@@ -611,7 +609,6 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
       ownerId,
       authors: [...new Set(own.map((r) => r.createdBy))],
       sourceType: own[0].sourceType,
-      sourceId: own[0].sourceId,
       category: own[0].category,
     };
   }

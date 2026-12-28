@@ -36,7 +36,6 @@ import {
   carAtCheck,
   loadResolver,
   readableCarsAtCheck,
-  vehicleResources,
 } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import { neutralizeCsvRow } from '../../utils/csv-safety';
@@ -96,7 +95,13 @@ import { reminderTriggerService } from '../reminders/trigger-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { assertSingleExpenseEditAllowed } from './edit-guards';
-import { ownRowActions, rowActions, type SplitGroupInfo, splitActions } from './entry-actions';
+import {
+  ownRowActions,
+  rowActions,
+  type SplitGroupInfo,
+  splitActions,
+  splitAuthor,
+} from './entry-actions';
 import {
   buildImportPlan,
   CsvImportError,
@@ -115,10 +120,9 @@ import type { SeenExpense } from './move-guards';
 import {
   assertFinancingSourceValid,
   assertSplitFinancingSourceValid,
-  authorizeLockedEdit,
   locatedSplitGroup,
   locateSplitGroup,
-  refuseSplitMove,
+  lockedSplitEdit,
 } from './split-edit-access';
 import {
   clearFuelFieldsIfNotFuel,
@@ -356,26 +360,27 @@ const fromSplitBody: ResourceOf = deferrable(
   }
 );
 
+function splitGroupResources(group: SplitGroupInfo): Resource[] {
+  const author = splitAuthor(group);
+  return group.vehicleIds.map((vehicleId) => vehicleResource(vehicleId, author));
+}
+
 const fromSplitGroup: ResourceOf = async (c) => {
   const group = await repos().expenses.getSplitGroupAccessInfo(
     c.req.param('id') ?? '',
     c.get('user').id
   );
   if (!group) throw new NotFoundError('Split expense');
-  const [only, ...others] = group.authors;
-  const author = others.length === 0 ? (only ?? group.ownerId) : null;
-  return group.vehicleIds.map((vehicleId) => vehicleResource(vehicleId, author));
+  return splitGroupResources(group);
 };
 
 const fromSplitGroupDeletable: ResourceOf = async (c) =>
   exceptOwnArchived(c, rememberCarsAtCheck(c, (await fromSplitGroup(c)) as Resource[]));
 
-const fromSplitEdit: ResourceOf = async (c) => {
-  const group = await locateSplitGroup(c);
-  const destination = (await fromSplitBody(c)) as Resource[];
-  await loadResolver(c, [...vehicleResources(group.vehicleIds), ...destination]);
-  return destination;
-};
+const fromSplitEdit: ResourceOf = async (c) => [
+  ...splitGroupResources(await locateSplitGroup(c)),
+  ...((await fromSplitBody(c)) as Resource[]),
+];
 
 function groupOf(siblings: readonly Expense[]): SplitGroupInfo {
   const first = siblings[0];
@@ -524,26 +529,31 @@ routes.put(
   async (c) => {
     const { id } = c.req.valid('param');
     const data = c.req.valid('json');
-    const groupInfo = locatedSplitGroup(c);
-    const vehicleIds = splitConfigVehicleIds(data.splitConfig);
-    const { ownerId: newOwnerId } = await requireSplitWriteAccess(c, data.splitConfig);
-    if (newOwnerId !== groupInfo.ownerId) await refuseSplitMove(c, vehicleIds);
-    const authorizeEdit = authorizeLockedEdit(c, vehicleIds);
+    const located = locatedSplitGroup(c);
+    await requireSplitWriteAccess(c, { method: 'even', vehicleIds: located.vehicleIds });
+    const { ownerId, writesFinancials: mayTouch } = await requireSplitWriteAccess(
+      c,
+      data.splitConfig
+    );
+    assertMayTouchFinancialExpense(mayTouch, located.sourceType);
+    assertMaySeeExpense(mayTouch, located);
+    const edit = lockedSplitEdit(c, ownerId, splitConfigVehicleIds(data.splitConfig));
 
-    const scale = await repos().preferences.moneyScale(groupInfo.ownerId);
-    const siblings = await repos().preferences.writeAtScale(groupInfo.ownerId, scale, () =>
+    const scale = await repos().preferences.moneyScale(ownerId);
+    const siblings = await repos().preferences.writeAtScale(ownerId, scale, () =>
       repos().expenses.updateSplitExpense(
         id,
         splitFromApi(data, scale),
-        groupInfo.ownerId,
+        ownerId,
         data.expectedUpdatedAt,
-        authorizeEdit
+        edit.authorize
       )
     );
     const first = siblings[0];
     if (!first?.groupId || first.groupTotal == null || !first.splitMethod) {
       throw new ValidationError('Split expense update returned invalid data');
     }
+    edit.viewWithLockedPermissions();
 
     return c.json({
       success: true,
