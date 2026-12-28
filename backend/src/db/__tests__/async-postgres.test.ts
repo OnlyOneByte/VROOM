@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { PGlite } from '@electric-sql/pglite';
 import { count, eq, sql } from 'drizzle-orm';
-import { DEMO_USER_ID } from '../../api/auth/demo-account';
-import { createLucia } from '../../api/auth/lucia';
-import { storedSessionId } from '../../api/auth/session-id';
-import { DEMO_SESSION_PREFIX } from '../../api/auth/utils';
-import { CONFIG } from '../../config';
 import { LATE_QUERY, takeTransactionViolations } from '../../test-helpers/transaction-guard';
 import {
   type AsyncPgDatabase,
@@ -20,7 +15,7 @@ import {
   TransactionRolledBackError,
 } from '../async-sqlite';
 import { inAsyncTransaction, UnsupportedTransactionOptionError } from '../handle';
-import { roles, sessions, users } from '../pg/schema';
+import { roles, users } from '../pg/schema';
 import { traceStatements } from '../statement-count';
 import { pgliteScope } from './start-pglite';
 
@@ -563,43 +558,5 @@ describe('the Bun.sql connection', () => {
       await connection.query(text, [], 'object');
     }
     expect(calls).toEqual(['tagged BEGIN', 'unsafe select 1', 'tagged COMMIT', 'unsafe ROLLBACK']);
-  });
-});
-
-describe('Lucia sessions on Postgres', () => {
-  test('a session is created, validated and invalidated; a demo session is capped and expires', async () => {
-    await db.insert(users).values([user('u'), { ...user(DEMO_USER_ID), id: DEMO_USER_ID }]);
-    const lucia = createLucia(db, 'pg');
-    const created = await lucia.createSession('u', {});
-    const { session: valid, user: owner } = await lucia.validateSession(created.id);
-    expect(valid?.userId).toBe('u');
-    expect(owner?.email).toBe('u@x.test');
-    expect(valid?.expiresAt.getTime()).toBeGreaterThan(Date.now() + 29 * 24 * 3600 * 1000);
-    await lucia.invalidateSession(created.id);
-    expect((await lucia.validateSession(created.id)).session).toBeNull();
-    await lucia.deleteExpiredSessions();
-
-    const issued = Date.now();
-    const demo = await lucia.createSession(
-      DEMO_USER_ID,
-      {},
-      { sessionId: `${DEMO_SESSION_PREFIX}${issued}_a` }
-    );
-    const [stored] = await db
-      .select()
-      .from(sessions)
-      .where(eq(sessions.id, storedSessionId(demo.id)));
-    expect(Number(stored?.expiresAt)).toBe(
-      Math.floor((issued + CONFIG.demo.sessionDuration) / 1000)
-    );
-    const stale = `${DEMO_SESSION_PREFIX}${issued - CONFIG.demo.sessionDuration - 1000}_b`;
-    await lucia.createSession(DEMO_USER_ID, {}, { sessionId: stale });
-    expect((await lucia.validateSession(stale)).session).toBeNull();
-    expect(
-      await db
-        .select()
-        .from(sessions)
-        .where(eq(sessions.id, storedSessionId(stale)))
-    ).toEqual([]);
   });
 });

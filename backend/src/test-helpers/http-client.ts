@@ -1,5 +1,6 @@
 import { afterEach, beforeEach } from 'bun:test';
 import type { Hono } from 'hono';
+import { SESSION_COOKIE_NAME } from '../api/auth/session-store';
 import { pgliteTestSql, sqliteTestSql, type TestSql } from './test-sql';
 
 export const SETUP_TIMEOUT_MS = 30_000;
@@ -151,9 +152,8 @@ async function createPostgresTestApp(seedUser: Partial<TestUser>): Promise<TestA
     .values({ id: 1, signupMode: 'open', setupCompletedAt: new Date() })
     .onConflictDoNothing();
 
-  const session = await appContext().lucia.createSession(id, {});
-  const sessionCookie = appContext().lucia.createSessionCookie(session.id);
-  const cookie = `${sessionCookie.name}=${sessionCookie.value}`;
+  const session = await appContext().sessions.create(id, {});
+  const cookie = `${SESSION_COOKIE_NAME}=${session.id}`;
   return {
     app,
     user: { id, email, displayName },
@@ -203,9 +203,8 @@ export async function createTestApp(seedUser: Partial<TestUser> = {}): Promise<T
     .onConflictDoNothing()
     .run();
 
-  const session = await appContext().lucia.createSession(id, {});
-  const sessionCookie = appContext().lucia.createSessionCookie(session.id);
-  const cookie = `${sessionCookie.name}=${sessionCookie.value}`;
+  const session = await appContext().sessions.create(id, {});
+  const cookie = `${SESSION_COOKIE_NAME}=${session.id}`;
 
   return {
     app,
@@ -246,10 +245,7 @@ export async function requestAs(
   userId: string
 ): Promise<{ cookie: string; request: RequestFn }> {
   const { appContext } = await import('../app-context');
-  const sessionCookie = appContext().lucia.createSessionCookie(
-    (await appContext().lucia.createSession(userId, {})).id
-  );
-  const cookie = `${sessionCookie.name}=${sessionCookie.value}`;
+  const cookie = `${SESSION_COOKIE_NAME}=${(await appContext().sessions.create(userId, {})).id}`;
   return {
     cookie,
     request: (method, path, body) => sendRequest(ctx.app, method, path, body, cookie),

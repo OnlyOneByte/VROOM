@@ -4,10 +4,7 @@ import { sessions, userProviders, users } from '../../db/schema';
 import { clearDeletion } from './deletion';
 import { storedSessionId } from './session-id';
 import { holdSignInMethods } from './session-routes';
-
-type Lucia = ReturnType<typeof appContext>['lucia'];
-type SignInSession = Awaited<ReturnType<Lucia['createSession']>>;
-type SessionDetails = Parameters<Lucia['createSession']>[1];
+import type { AuthSession, StoredSessionDetails } from './session-types';
 
 export function confirmSignIn(
   userId: string,
@@ -58,10 +55,10 @@ async function accountExists(userId: string): Promise<boolean> {
 
 async function sessionWhileAccountExists(
   userId: string,
-  details: SessionDetails
-): Promise<SignInSession | null> {
+  details: StoredSessionDetails
+): Promise<AuthSession | null> {
   try {
-    return await appContext().lucia.createSession(userId, details);
+    return await appContext().sessions.create(userId, details);
   } catch (error) {
     if (await accountExists(userId)) throw error;
     return null;
@@ -70,10 +67,10 @@ async function sessionWhileAccountExists(
 
 export async function startConfirmedSession(
   userId: string,
-  details: SessionDetails,
+  details: StoredSessionDetails,
   signInMethod: string,
   providerAccountId: string
-): Promise<SignInSession | null> {
+): Promise<AuthSession | null> {
   const session = await sessionWhileAccountExists(userId, details);
   if (!session) return null;
   const stored = storedSessionId(session.id);

@@ -31,7 +31,7 @@ export async function signUpSession(): Promise<string> {
     displayName: 'Moved account',
   });
   if (!('userId' in result)) throw new Error(`Sign-up was refused: ${result.redirect}`);
-  return (await appContext().lucia.createSession(result.userId, {})).id;
+  return (await appContext().sessions.create(result.userId, {})).id;
 }
 
 function headers(session: string): Record<string, string> {

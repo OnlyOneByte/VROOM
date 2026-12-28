@@ -17,6 +17,7 @@ import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import { serverSettings, users, vehicles } from '../../../db/schema';
 import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
+import { SESSION_COOKIE_NAME } from '../../auth/session-store';
 import * as currencyRescale from '../../settings/currency-rescale';
 import * as fastWrites from '../fast-writes';
 
@@ -183,9 +184,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         .values({ id: 1, signupMode: 'open', setupCompletedAt: new Date() })
         .onConflictDoNothing();
       await db.insert(vehicles).values({ id: CAR, userId, make: 'Two', model: 'Car', year: 2020 });
-      const session = await appContext().lucia.createSession(userId, {});
-      const sessionCookie = appContext().lucia.createSessionCookie(session.id);
-      cookie = `${sessionCookie.name}=${sessionCookie.value}`;
+      const session = await appContext().sessions.create(userId, {});
+      cookie = `${SESSION_COOKIE_NAME}=${session.id}`;
       watcher = await reserve();
     }, TEST_TIMEOUT_MS);
 
@@ -825,9 +825,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       await db
         .insert(vehicles)
         .values({ id: `${id}-car`, userId: id, make: 'F', model: 'C', year: 2021 });
-      const session = await appContext().lucia.createSession(id, {});
-      const sessionCookie = appContext().lucia.createSessionCookie(session.id);
-      return { id, cookie: `${sessionCookie.name}=${sessionCookie.value}` };
+      const session = await appContext().sessions.create(id, {});
+      return { id, cookie: `${SESSION_COOKIE_NAME}=${session.id}` };
     }
 
     test(

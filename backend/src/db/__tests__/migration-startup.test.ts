@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { storedSessionId } from '../../api/auth/session-id';
-import { appContext } from '../../app-context';
+import { SESSION_COOKIE_NAME } from '../../api/auth/session-store';
 import { bootDatabase, runMigrations } from '../../boot';
 import { createTestApp } from '../../test-helpers/http-client';
 import { foldUserEmailCase } from '../connection';
@@ -156,7 +156,7 @@ describe('startup email case fold', () => {
       expect(ids).toContain(storedSessionId(before));
       expect(ids).not.toContain(before);
       const res = await ctx.app.request('/api/v1/vehicles', {
-        headers: { Cookie: `${appContext().lucia.sessionCookieName}=${before}` },
+        headers: { Cookie: `${SESSION_COOKIE_NAME}=${before}` },
       });
       expect(res.status).toBe(200);
     } finally {

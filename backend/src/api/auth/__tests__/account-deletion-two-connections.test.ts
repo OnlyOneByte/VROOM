@@ -42,6 +42,7 @@ import {
 import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
 import { scheduleDeletion } from '../deletion';
 import { purgeAccount } from '../deletion-purge';
+import { SESSION_COOKIE_NAME } from '../session-store';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const TEST_TIMEOUT_MS = 30_000;
@@ -449,7 +450,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     }
 
     function sessionCookieOf(res: Response): string | null {
-      const name = appContext().lucia.sessionCookieName;
+      const name = SESSION_COOKIE_NAME;
       const match = (res.headers.get('set-cookie') ?? '').match(new RegExp(`${name}=([^;]+)`));
       return match?.[1] ?? null;
     }
@@ -475,7 +476,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         expect(res.headers.get('location')).toContain('/dashboard');
         const session = sessionCookieOf(res);
         expect(session).not.toBeNull();
-        const { user } = await appContext().lucia.validateSession(session ?? '');
+        const { user } = await appContext().sessions.validate(session ?? '');
         expect(user?.id).toBe(userId);
         expect(await dueAt(userId)).toBeNull();
         expect(await deletedAudits(userId)).toEqual([]);
@@ -527,7 +528,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         expect(outcomes).toEqual(['purged']);
         expect(await rowsOf('select id from users where id = $1', [userId])).toEqual([]);
         expect(await rowsOf('select id from sessions where user_id = $1', [userId])).toEqual([]);
-        const { user } = await appContext().lucia.validateSession(sessionCookieOf(res) ?? '');
+        const { user } = await appContext().sessions.validate(sessionCookieOf(res) ?? '');
         expect(user?.id).toBeDefined();
         expect(user?.id).not.toBe(userId);
         expect(
@@ -716,17 +717,15 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     }
 
     async function sessionCookieFor(userId: string): Promise<string> {
-      const lucia = appContext().lucia;
       const now = nowSecond();
-      const session = await lucia.createSession(userId, {
+      const session = await appContext().sessions.create(userId, {
         createdAt: now,
         lastSeenAt: now,
         device: null,
         network: null,
         signInMethod: 'github',
       });
-      const cookie = lucia.createSessionCookie(session.id);
-      return `${cookie.name}=${cookie.value}`;
+      return `${SESSION_COOKIE_NAME}=${session.id}`;
     }
 
     async function postAs(

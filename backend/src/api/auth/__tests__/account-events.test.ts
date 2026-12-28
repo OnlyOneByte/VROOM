@@ -16,6 +16,7 @@ import { DEMO_USER_ID } from '../demo';
 import type { OAuthProviderConfig } from '../providers/types';
 import { storedSessionId } from '../session-id';
 import { purgeExpiredSessions } from '../session-purge';
+import { SESSION_COOKIE_NAME } from '../session-store';
 
 const FIREFOX_MAC =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 14.6; rv:133.0) Gecko/20100101 Firefox/133.0';
@@ -72,7 +73,7 @@ afterEach(() => {
   ctx.close();
 });
 
-const cookieFor = (sessionId: string) => `${appContext().lucia.sessionCookieName}=${sessionId}`;
+const cookieFor = (sessionId: string) => `${SESSION_COOKIE_NAME}=${sessionId}`;
 
 function send(cookie: string, method: string, path: string, headers: Record<string, string> = {}) {
   return Promise.resolve(
@@ -107,7 +108,7 @@ async function link(providerType: string, accountId: string, userId = ctx.user.i
 async function otherSession(device = 'Safari on iOS'): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   return (
-    await appContext().lucia.createSession(ctx.user.id, {
+    await appContext().sessions.create(ctx.user.id, {
       createdAt: now,
       lastSeenAt: now,
       device,
@@ -366,7 +367,7 @@ describe('account security events', () => {
     await link('github', 'gh-1');
     await addUser('someone-else');
     const now = Math.floor(Date.now() / 1000);
-    await appContext().lucia.createSession('someone-else', {
+    await appContext().sessions.create('someone-else', {
       createdAt: now,
       lastSeenAt: now,
       device: 'Firefox on macOS',
@@ -438,7 +439,7 @@ describe('account security events', () => {
       .values({ id: DEMO_USER_ID, email: 'demo@example.com', displayName: 'Demo' })
       .onConflictDoNothing();
     await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'demo');
-    const visitor = (await appContext().lucia.createSession(DEMO_USER_ID, {})).id;
+    const visitor = (await appContext().sessions.create(DEMO_USER_ID, {})).id;
 
     expect((await send(cookieFor(visitor), 'GET', '/api/v1/auth/events')).status).toBe(403);
     const { recordAccountEvent } = await import('../account-events');
@@ -497,7 +498,7 @@ describe('which session made each change', () => {
   test('an event never points at another person’s session', async () => {
     await addUser('someone-else');
     const now = Math.floor(Date.now() / 1000);
-    const theirs = await appContext().lucia.createSession('someone-else', {
+    const theirs = await appContext().sessions.create('someone-else', {
       createdAt: now,
       lastSeenAt: now,
       device: 'Firefox on macOS',
@@ -566,7 +567,7 @@ describe('installed app sessions', () => {
       .values({ id: DEMO_USER_ID, email: 'demo@example.com', displayName: 'Demo' })
       .onConflictDoNothing();
     await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'demo');
-    const visitor = (await appContext().lucia.createSession(DEMO_USER_ID, {})).id;
+    const visitor = (await appContext().sessions.create(DEMO_USER_ID, {})).id;
     await send(cookieFor(visitor), 'GET', '/api/v1/auth/me', { 'X-Vroom-App': 'installed' });
     expect(await installedApp(visitor)).toBe(false);
   });

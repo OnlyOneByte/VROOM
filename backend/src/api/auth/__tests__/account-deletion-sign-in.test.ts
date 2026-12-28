@@ -78,11 +78,11 @@ async function dueNow(): Promise<Date> {
 describe('signing in while the account is purged', () => {
   test('a purge that lands before the sign-in session is saved gets the sign-in refusal', async () => {
     const due = await dueNow();
-    const lucia = appContext().lucia;
-    const original = lucia.createSession.bind(lucia);
+    const store = appContext().sessions;
+    const original = store.create.bind(store);
     const outcomes: string[] = [];
     spies.push(
-      spyOn(lucia, 'createSession').mockImplementation(async (...args) => {
+      spyOn(store, 'create').mockImplementation(async (...args) => {
         outcomes.push(await purgeAccount(ctx.user.id, due));
         return original(...args);
       })
@@ -117,7 +117,7 @@ describe('signing in while the account is purged', () => {
       []
     );
     const cookie = res.headers.get('set-cookie')?.match(/auth_session=([^;]+)/)?.[1] ?? '';
-    const { user } = await appContext().lucia.validateSession(cookie);
+    const { user } = await appContext().sessions.validate(cookie);
     expect(user?.id).toBeDefined();
     expect(user?.id).not.toBe(ctx.user.id);
     const [relinked] = await ctx.sql.all<{ user_id: string }>(

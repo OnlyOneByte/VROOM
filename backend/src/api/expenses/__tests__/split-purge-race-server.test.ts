@@ -27,6 +27,7 @@ import * as rowLocks from '../../../db/row-locks';
 import { serverSettings, userPreferences, userProviders, users } from '../../../db/schema';
 import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
 import { purgeAccount } from '../../auth/deletion-purge';
+import { SESSION_COOKIE_NAME } from '../../auth/session-store';
 import { expenseSplitService } from '../split-service';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
@@ -304,13 +305,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       const saved = config.disableRateLimit;
       config.disableRateLimit = true;
       spies.push({ mockRestore: () => (config.disableRateLimit = saved) });
-      const session = await appContext().lucia.createSession(userId, {});
-      const cookie = appContext().lucia.createSessionCookie(session.id);
+      const session = await appContext().sessions.create(userId, {});
       return async (method, path, body) =>
         app.request(path, {
           method,
           headers: {
-            Cookie: `${cookie.name}=${cookie.value}`,
+            Cookie: `${SESSION_COOKIE_NAME}=${session.id}`,
             'Sec-Fetch-Site': 'same-origin',
             ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           },

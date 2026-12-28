@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
 import { storedSessionId } from '../../api/auth/session-id';
-import { appContext } from '../../app-context';
+import { SESSION_COOKIE_NAME } from '../../api/auth/session-store';
 import { CONFIG } from '../../config';
 import { traceStatements } from '../../db/statement-count';
 import { DEFERRED_SESSION_ROUTES } from '../../permissions/route-guard';
@@ -37,7 +37,7 @@ afterEach(() => {
   ctx.close();
 });
 
-const cookieName = () => appContext().lucia.sessionCookieName;
+const cookieName = () => SESSION_COOKIE_NAME;
 const expense = () => ({
   vehicleId,
   category: 'maintenance',
