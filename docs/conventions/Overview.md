@@ -8,7 +8,7 @@ for how the system fits together, see [`docs/architecture.md`](../architecture.m
 
 - Monorepo: `frontend/` and `backend/` directories
 - Frontend: SvelteKit + Svelte 5 (runes mode), Tailwind CSS v4, shadcn-svelte components on bits-ui, layerchart for charts, Vitest + Playwright for tests, ESLint + Prettier
-- Backend: Hono on Bun, Drizzle ORM with SQLite (default) or Postgres, Lucia for auth, Biome for linting/formatting
+- Backend: Hono on Bun, Drizzle ORM with SQLite (default) or Postgres, its own cookie session store (`backend/src/api/auth/session-store.ts`) for auth, Biome for linting/formatting
 
 ## Validation
 

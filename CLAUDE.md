@@ -4,7 +4,8 @@ VROOM is a self-hostable PWA for tracking the true cost of car ownership. Two ap
 repo:
 
 - `backend/` — Hono on Bun, Drizzle ORM + SQLite (WAL; the default) or Postgres (when
-  `DATABASE_URL` is a `postgres://` or `postgresql://` URL), Lucia auth, Biome. Dev port 3001.
+  `DATABASE_URL` is a `postgres://` or `postgresql://` URL), cookie sessions in its own
+  session store (`src/api/auth/session-store.ts`), Biome. Dev port 3001.
 - `frontend/` — SvelteKit + Svelte 5 runes, Tailwind v4, shadcn-svelte, layerchart. Dev port 5173.
 
 Coding conventions live in `docs/conventions/*.md`. Read `Overview.md`, `SveltePatterns.md`,
