@@ -10,7 +10,7 @@ const PERSIST_CALLS = [
   'repos().expenses.updateSplitExpense(',
 ] as const;
 
-const VALIDATOR_RE = /await assert(Split)?FinancingSourceValid\(|authorizeLockedEdit\(/g;
+const VALIDATOR_RE = /await assert(Split)?FinancingSourceValid\(|lockedSplitEdit\(/g;
 const LOCKED_EDIT_SRC = await Bun.file(`${import.meta.dir}/../split-edit-access.ts`).text();
 
 function handlerStartBefore(offset: number): number {
