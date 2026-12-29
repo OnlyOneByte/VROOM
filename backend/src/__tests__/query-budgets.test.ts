@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { and, inArray, isNull, ne } from 'drizzle-orm';
 import { clearReceiptDraftCache } from '../api/photos/receipt-draft-cache';
 import { setPhotosServiceBuilderForTest } from '../api/photos/receipt-drafts-route';
 import { GooglePhotosService } from '../api/providers/services/google-photos-service';
@@ -8,6 +9,7 @@ import { finishedRestoreJobForTests } from '../api/sync/restore-jobs';
 import { appContext } from '../app-context';
 import * as schema from '../db/schema';
 import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
+import { roleManageGrantOf } from '../permissions/role-managers';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import { FakePhotosStore, makeFakePhotosClient } from '../test-helpers/fake-google-photos-client';
 import {
@@ -364,19 +366,87 @@ async function budgetAdmin(ctx: TestApp, idPrefix: string): Promise<Invitee> {
   return admin;
 }
 
+const BUDGET_ROLE_PERMISSION = 'server.users.read';
+
+function serverRoleBody(name: string) {
+  return { scope: 'server', name, permissions: [BUDGET_ROLE_PERMISSION] };
+}
+
+async function created<T>(res: Response): Promise<T> {
+  const body = await json<DataEnvelope<T>>(res);
+  expect(res.status, JSON.stringify(body)).toBe(201);
+  return body.data;
+}
+
+async function serverRole(admin: Invitee, name: string): Promise<string> {
+  const role = await created<{ id: string }>(
+    await admin.request('POST', '/api/v1/roles', serverRoleBody(name))
+  );
+  return role.id;
+}
+
 async function adminWithOneCustomRole(ctx: TestApp): Promise<{ admin: Invitee; roleId: string }> {
   const admin = await budgetAdmin(ctx, 'budget-role-admin');
-  const res = await admin.request('POST', '/api/v1/roles', {
-    scope: 'server',
-    name: 'Budget custom role',
-    permissions: ['server.users.read'],
-  });
-  const created = await json<DataEnvelope<{ id: string }>>(res);
-  expect(res.status, JSON.stringify(created)).toBe(201);
-  return { admin, roleId: created.data.id };
+  return { admin, roleId: await serverRole(admin, 'Budget custom role') };
 }
 
 let customRole: Promise<{ admin: Invitee; roleId: string }> | undefined;
+
+async function roleWriterAdmin(ctx: TestApp): Promise<Invitee> {
+  customRole ??= adminWithOneCustomRole(ctx);
+  const { admin } = await customRole;
+  await expectStatus(await admin.request('GET', '/api/v1/settings'), 200);
+  return admin;
+}
+
+async function expectStatus(res: Response, status: number): Promise<void> {
+  expect(res.status, await res.clone().text()).toBe(status);
+}
+
+async function parkOtherRoleManagers(managerId: string): Promise<string[]> {
+  const db = appContext().asyncDb;
+  const others = await db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(
+      and(
+        ne(schema.users.id, managerId),
+        isNull(schema.users.pendingApprovalAt),
+        roleManageGrantOf(schema.users.id)
+      )
+    );
+  const ids = others.map((row) => row.id);
+  if (ids.length > 0) {
+    await db
+      .update(schema.users)
+      .set({ pendingApprovalAt: new Date(PENDING_SINCE) })
+      .where(inArray(schema.users.id, ids));
+  }
+  return ids;
+}
+
+async function unparkRoleManagers(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await appContext()
+    .asyncDb.update(schema.users)
+    .set({ pendingApprovalAt: null })
+    .where(inArray(schema.users.id, ids));
+}
+
+function asSoleRoleManager(
+  scenario: (ctx: TestApp, writer: Invitee) => Promise<PreparedCall>
+): (ctx: TestApp) => Promise<PreparedCall> {
+  return async (ctx) => {
+    const writer = await roleWriterAdmin(ctx);
+    const prepared = await scenario(ctx, writer);
+    const parked = await parkOtherRoleManagers(writer.id);
+    const check = async (res: Response) => {
+      await unparkRoleManagers(parked);
+      await prepared.check?.(res);
+    };
+    return { ...prepared, cookie: writer.cookie, check };
+  };
+}
 
 async function oneCustomRole(ctx: TestApp): Promise<PreparedCall> {
   customRole ??= adminWithOneCustomRole(ctx);
@@ -398,6 +468,139 @@ async function customRolePermissions(ctx: TestApp): Promise<PreparedCall> {
       'server.users.read',
     ]);
   return { path: `/api/v1/roles/${roleId}/permissions`, call: {}, cookie: admin.cookie, check };
+}
+
+interface CreatedRole {
+  name: string;
+  builtIn: boolean;
+  permissions: string[];
+}
+
+async function createOneRole(): Promise<PreparedCall> {
+  const check = async (res: Response) =>
+    expect(await created<CreatedRole>(res)).toEqual(
+      expect.objectContaining({
+        name: 'Budget created role',
+        builtIn: false,
+        permissions: [BUDGET_ROLE_PERMISSION],
+      })
+    );
+  return { path: '/api/v1/roles', call: { body: serverRoleBody('Budget created role') }, check };
+}
+
+async function renameOneRole(writer: Invitee): Promise<PreparedCall> {
+  const roleId = await serverRole(writer, 'Budget old name');
+  const check = async (res: Response) =>
+    expect(await dataOf<{ id: string; name: string }>(res)).toEqual(
+      expect.objectContaining({ id: roleId, name: 'Budget new name' })
+    );
+  return { path: `/api/v1/roles/${roleId}`, call: { body: { name: 'Budget new name' } }, check };
+}
+
+const TWO_ROLE_PERMISSIONS = [BUDGET_ROLE_PERMISSION, 'server.audit.read'];
+
+async function setTwoRolePermissions(writer: Invitee): Promise<PreparedCall> {
+  const roleId = await serverRole(writer, 'Budget edited role');
+  const check = async (res: Response) => {
+    expect((await dataOf<{ permissions: string[] }>(res)).permissions).toEqual(
+      TWO_ROLE_PERMISSIONS
+    );
+    const saved = await writer.request('GET', `/api/v1/roles/${roleId}/permissions`);
+    expect([...(await dataOf<{ permissions: string[] }>(saved)).permissions].sort()).toEqual(
+      [...TWO_ROLE_PERMISSIONS].sort()
+    );
+  };
+  return {
+    path: `/api/v1/roles/${roleId}/permissions`,
+    call: { body: { permissions: TWO_ROLE_PERMISSIONS } },
+    check,
+  };
+}
+
+async function deleteUnassignedRole(writer: Invitee): Promise<PreparedCall> {
+  const roleId = await serverRole(writer, 'Budget unused role');
+  const check = async (res: Response) => {
+    await expectStatus(res, 200);
+    await expectStatus(await writer.request('GET', `/api/v1/roles/${roleId}/permissions`), 404);
+  };
+  return { path: `/api/v1/roles/${roleId}`, call: {}, check };
+}
+
+interface Assignment {
+  userId: string;
+  roleId: string;
+  scopeId: string | null;
+}
+
+async function roleWithHolderToBe(ctx: TestApp, writer: Invitee, idPrefix: string) {
+  const roleId = await serverRole(writer, `Budget role of ${idPrefix}`);
+  const holder = await createInvitee(ctx, idPrefix);
+  return { roleId, holderId: holder.id };
+}
+
+async function assignRoleToOneUser(ctx: TestApp, writer: Invitee): Promise<PreparedCall> {
+  const { roleId, holderId } = await roleWithHolderToBe(ctx, writer, 'budget-role-holder');
+  const check = async (res: Response) =>
+    expect(await created<Assignment>(res)).toEqual(
+      expect.objectContaining({ userId: holderId, roleId, scopeId: null })
+    );
+  return { path: '/api/v1/role-assignments', call: { body: { userId: holderId, roleId } }, check };
+}
+
+async function removeOneAssignment(ctx: TestApp, writer: Invitee): Promise<PreparedCall> {
+  const { roleId, holderId } = await roleWithHolderToBe(ctx, writer, 'budget-role-former-holder');
+  await created<Assignment>(
+    await writer.request('POST', '/api/v1/role-assignments', { userId: holderId, roleId })
+  );
+  const path = `/api/v1/role-assignments?userId=${holderId}&roleId=${roleId}`;
+  const check = async (res: Response) => {
+    await expectStatus(res, 200);
+    await expectStatus(await writer.request('DELETE', path), 404);
+  };
+  return { path, call: {}, check };
+}
+
+interface Override {
+  userId: string;
+  scope: string;
+  scopeId: string | null;
+  permission: string;
+  effect: string;
+}
+
+function serverOverride(userId: string) {
+  return { userId, scope: 'server', permission: BUDGET_ROLE_PERMISSION };
+}
+
+async function setOneOverride(ctx: TestApp): Promise<PreparedCall> {
+  const target = await createInvitee(ctx, 'budget-override-target');
+  const check = async (res: Response) =>
+    expect(await dataOf<Override>(res)).toEqual(
+      expect.objectContaining({ ...serverOverride(target.id), scopeId: null, effect: 'allow' })
+    );
+  return {
+    path: '/api/v1/overrides',
+    call: { body: { ...serverOverride(target.id), effect: 'allow' } },
+    check,
+  };
+}
+
+async function removeOneOverride(ctx: TestApp, writer: Invitee): Promise<PreparedCall> {
+  const target = await createInvitee(ctx, 'budget-override-former-target');
+  await expectStatus(
+    await writer.request('PUT', '/api/v1/overrides', {
+      ...serverOverride(target.id),
+      effect: 'allow',
+    }),
+    200
+  );
+  const query = new URLSearchParams(serverOverride(target.id)).toString();
+  const check = async (res: Response) => {
+    await expectStatus(res, 200);
+    const left = await writer.request('GET', `/api/v1/overrides?userId=${target.id}&scope=server`);
+    expect(await dataOf<Override[]>(left)).toEqual([]);
+  };
+  return { path: `/api/v1/overrides?${query}`, call: {}, check };
 }
 
 async function oneOwnOverride(ctx: TestApp): Promise<PreparedCall> {
@@ -607,6 +810,16 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'GET /api/v1/roles': (ctx) => oneCustomRole(ctx),
   'GET /api/v1/roles/:id/permissions': (ctx) => customRolePermissions(ctx),
   'GET /api/v1/overrides': (ctx) => oneOwnOverride(ctx),
+  'POST /api/v1/roles': asSoleRoleManager(createOneRole),
+  'PATCH /api/v1/roles/:id': asSoleRoleManager((_ctx, writer) => renameOneRole(writer)),
+  'PUT /api/v1/roles/:id/permissions': asSoleRoleManager((_ctx, writer) =>
+    setTwoRolePermissions(writer)
+  ),
+  'DELETE /api/v1/roles/:id': asSoleRoleManager((_ctx, writer) => deleteUnassignedRole(writer)),
+  'POST /api/v1/role-assignments': asSoleRoleManager(assignRoleToOneUser),
+  'DELETE /api/v1/role-assignments': asSoleRoleManager(removeOneAssignment),
+  'PUT /api/v1/overrides': asSoleRoleManager(setOneOverride),
+  'DELETE /api/v1/overrides': asSoleRoleManager(removeOneOverride),
   'GET /api/v1/admin/invites': (ctx) => onePendingInvite(ctx),
   'GET /api/v1/admin/pending-accounts': (ctx) => onePendingAccount(ctx),
   'POST /api/v1/shares/:id/resend': (ctx) => ownerResendsPendingShare(ctx),
