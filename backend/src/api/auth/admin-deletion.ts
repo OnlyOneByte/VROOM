@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { rawAll } from '../../db/dialect';
 import type { AppHandle } from '../../db/handle';
@@ -8,11 +8,12 @@ import { AppError, AuthenticationError, ValidationError } from '../../errors';
 import type { Resolver } from '../../permissions/resolve';
 import { heldTargetFor, refuseSelf, targetFor } from './admin-deletion-target';
 import {
-  activeShare,
   type DeletionPreview,
   deletionPreview,
   type ScheduledDeletion,
+  type ScheduleGuard,
   scheduleDeletion,
+  sharedCarCount,
 } from './deletion';
 
 export interface AdminActor {
@@ -53,14 +54,13 @@ export async function adminDeletionPreview(
 const carsOf = (ownerId: string) =>
   sql`select ${vehicles.id} from ${vehicles} where ${eq(vehicles.userId, ownerId)}`;
 
-async function lockedLiveSession(tx: AppHandle, actor: AdminActor, now: Date): Promise<boolean> {
-  const session = and(
-    eq(sessions.id, actor.sessionId),
-    eq(sessions.userId, actor.id),
-    gt(sessions.expiresAt, secondsOf(now))
+async function lockedLiveSession(tx: AppHandle, actor: AdminActor): Promise<boolean> {
+  const mine = and(eq(sessions.id, actor.sessionId), eq(sessions.userId, actor.id));
+  const [row] = await rawAll<{ expires_at: number | string }>(
+    tx,
+    sql`select ${sessions.expiresAt} as expires_at from ${sessions} where ${mine}${rowLock('share')}`
   );
-  const rows = await rawAll(tx, sql`select 1 from ${sessions} where ${session}${rowLock('share')}`);
-  return rows.length > 0;
+  return row !== undefined && Number(row.expires_at) > secondsOf(new Date());
 }
 
 async function lockedSharedCarCount(tx: AppHandle, ownerId: string, now: Date): Promise<number> {
@@ -71,12 +71,29 @@ async function lockedSharedCarCount(tx: AppHandle, ownerId: string, now: Date): 
       rows: sql`select 1 from ${vehicleShares} where ${vehicleShares.vehicleId} in (${carsOf(ownerId)})`,
     },
   ]);
-  const [row] = await tx
-    .select({ count: sql<number>`cast(count(distinct ${vehicles.id}) as integer)`.mapWith(Number) })
-    .from(vehicles)
-    .innerJoin(vehicleShares, eq(vehicleShares.vehicleId, vehicles.id))
-    .where(and(eq(vehicles.userId, ownerId), activeShare(now)));
-  return row?.count ?? 0;
+  return sharedCarCount(tx, ownerId, now);
+}
+
+export function adminScheduleGuard(
+  actor: AdminActor,
+  targetId: string,
+  confirm: string,
+  now: Date
+): ScheduleGuard {
+  return {
+    refuse: async (tx) => {
+      if (!(await lockedLiveSession(tx, actor))) {
+        throw new AuthenticationError('Sign in again to delete this account');
+      }
+      const target = await heldTargetFor(tx, actor.id, targetId);
+      if (!sameEmail(target.email, confirm)) {
+        throw new ValidationError(`Type ${target.email} to confirm which account to delete`);
+      }
+      const shared = await lockedSharedCarCount(tx, target.id, now);
+      if (shared > 0) throw new HasSharedCarsError(shared);
+    },
+    refuseShared: (count) => new HasSharedCarsError(count),
+  };
 }
 
 export function scheduleDeletionByAdmin(
@@ -89,16 +106,6 @@ export function scheduleDeletionByAdmin(
   return scheduleDeletion(
     { id: targetId, sessionId: actor.sessionId, actorId: actor.id },
     now,
-    async (tx) => {
-      if (!(await lockedLiveSession(tx, actor, now))) {
-        throw new AuthenticationError('Sign in again to delete this account');
-      }
-      const target = await heldTargetFor(tx, actor.id, targetId);
-      if (!sameEmail(target.email, confirm)) {
-        throw new ValidationError(`Type ${target.email} to confirm which account to delete`);
-      }
-      const shared = await lockedSharedCarCount(tx, target.id, now);
-      if (shared > 0) throw new HasSharedCarsError(shared);
-    }
+    adminScheduleGuard(actor, targetId, confirm, now)
   );
 }

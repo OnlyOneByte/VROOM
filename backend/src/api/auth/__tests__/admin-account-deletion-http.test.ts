@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
+import { sql } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
+import { rawAll } from '../../../db/dialect';
+import type { AppHandle } from '../../../db/handle';
 import { assignServerRole, shareRoleId } from '../../../permissions/grants';
 import {
   createTestApp,
@@ -12,7 +15,8 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedCar } from '../../../test-helpers/members';
 import { activityTracker } from '../../sync/activity-tracker';
-import { scheduleDeletionByAdmin } from '../admin-deletion';
+import { adminScheduleGuard, scheduleDeletionByAdmin } from '../admin-deletion';
+import { scheduleDeletion } from '../deletion';
 import { purgeAccount } from '../deletion-purge';
 import { DEMO_USER_ID } from '../demo-account';
 
@@ -344,6 +348,63 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
     ]);
     await expect(attempt(live)).rejects.toMatchObject({ statusCode: 401 });
     await expectNothingScheduled(member);
+  });
+
+  test('when the caller’s session expires while the request waits for its locks', async () => {
+    const member = await createInvitee(ctx, 'expiring-session');
+    const live = await sessionIdOf(ctx.user.id);
+    await ctx.sql.run('UPDATE sessions SET expires_at = ? WHERE id = ?', [
+      Math.floor(startMs / 1000) + 1,
+      live,
+    ]);
+    const actor = { id: ctx.user.id, sessionId: live };
+    const requestedAt = new Date();
+    const guard = adminScheduleGuard(actor, member.id, member.email, requestedAt);
+    const lockedAfterExpiry = async (tx: AppHandle) => {
+      setSystemTime(new Date(startMs + 2000));
+      await guard.refuse(tx);
+    };
+
+    const attempt = scheduleDeletion(
+      { id: member.id, sessionId: live, actorId: actor.id },
+      requestedAt,
+      { ...guard, refuse: lockedAfterExpiry }
+    );
+
+    await expect(attempt).rejects.toMatchObject({ statusCode: 401 });
+    await expectNothingScheduled(member);
+  });
+
+  test('when a new car and its share land after the check, with has_shared_cars and a count', async () => {
+    const owner = await createInvitee(ctx, 'late-share');
+    const sharee = await createInvitee(ctx, 'late-share-sharee');
+    const actor = { id: ctx.user.id, sessionId: await sessionIdOf(ctx.user.id) };
+    const requestedAt = new Date();
+    const guard = adminScheduleGuard(actor, owner.id, owner.email, requestedAt);
+    const shareLandsAfterCheck = async (tx: AppHandle) => {
+      await guard.refuse(tx);
+      await rawAll(
+        tx,
+        sql`insert into vehicles (id, user_id, make, model, year) values ('late-car', ${owner.id}, 'Toyota', 'Camry', 2022)`
+      );
+      await rawAll(
+        tx,
+        sql`insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) values ('late-share', 'late-car', ${owner.id}, ${sharee.id}, 'editor', 'accepted')`
+      );
+    };
+
+    const attempt = scheduleDeletion(
+      { id: owner.id, sessionId: actor.sessionId, actorId: actor.id },
+      requestedAt,
+      { ...guard, refuse: shareLandsAfterCheck }
+    );
+
+    await expect(attempt).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'has_shared_cars',
+      details: { count: 1 },
+    });
+    await expectNothingScheduled(owner);
   });
 });
 

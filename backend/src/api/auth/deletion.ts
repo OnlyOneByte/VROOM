@@ -4,7 +4,7 @@ import { appContext } from '../../app-context';
 import { insertSelect, rawAll, sqlTrue } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import type { AppHandle } from '../../db/handle';
-import { type LockTarget, lockAll, writeUnderLocks } from '../../db/row-locks';
+import { type LockStrength, type LockTarget, lockAll, writeUnderLocks } from '../../db/row-locks';
 import {
   auditEvents,
   expenses,
@@ -66,10 +66,13 @@ export interface DeletionAccount {
   actorId?: string;
 }
 
-export type ScheduleRefusal = (tx: AppHandle) => Promise<void>;
+export interface ScheduleGuard {
+  refuse: (tx: AppHandle) => Promise<void>;
+  refuseShared: (count: number) => Error;
+}
 
 export class SharedVehiclesError extends AppError {
-  constructor(vehicles: Pick<SharedVehicle, 'id' | 'people'>[]) {
+  constructor(vehicles: SharedVehicle[]) {
     super(
       'Hand each shared car over to someone who accepts it, or delete it, before the account is deleted',
       409,
@@ -93,7 +96,7 @@ export class LastAdminError extends AppError {
   }
 }
 
-export function activeShare(now: Date): SQL {
+function activeShare(now: Date): SQL {
   return or(
     eq(vehicleShares.status, 'accepted'),
     and(eq(vehicleShares.status, 'pending'), notExpired(now))
@@ -106,6 +109,15 @@ function sharedCarsOf(db: AppHandle, ownerId: string, now: Date) {
     .from(vehicleShares)
     .innerJoin(vehicles, eq(vehicles.id, vehicleShares.vehicleId))
     .where(and(eq(vehicles.userId, ownerId), activeShare(now)));
+}
+
+export async function sharedCarCount(db: AppHandle, ownerId: string, now: Date): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`cast(count(distinct ${vehicles.id}) as integer)`.mapWith(Number) })
+    .from(vehicles)
+    .innerJoin(vehicleShares, eq(vehicleShares.vehicleId, vehicles.id))
+    .where(and(eq(vehicles.userId, ownerId), activeShare(now)));
+  return row?.count ?? 0;
 }
 
 function ownedCount(
@@ -206,8 +218,8 @@ const REQUESTED_AT = sql.identifier(users.deletionRequestedAt.name);
 const DUE_AT = sql.identifier(users.deletionDueAt.name);
 const DEADLINE = sql`${REQUESTED_AT} as requested_at, ${DUE_AT} as due_at`;
 
-const userLock = (userId: string): LockTarget => ({
-  strength: 'no key update',
+const userLock = (userId: string, strength: LockStrength = 'no key update'): LockTarget => ({
+  strength,
   rows: sql`select 1 from ${users} where ${users.id} = ${userId}`,
 });
 
@@ -305,11 +317,12 @@ async function writeInSteps(
 function writeKeepingAnAdmin(
   account: DeletionAccount,
   now: Date,
-  refuse?: ScheduleRefusal
+  guard?: ScheduleGuard
 ): Promise<ScheduleOutcome> {
+  const heldAgainstNewRows = guard ? 'update' : 'no key update';
   return appContext().asyncDb.transaction(async (tx) => {
-    await lockAll(tx, [...roleManagersLock(), userLock(account.id)]);
-    await refuse?.(tx);
+    await lockAll(tx, [...roleManagersLock(), userLock(account.id, heldAgainstNewRows)]);
+    await guard?.refuse(tx);
     if (!(await leavesAnAdmin(tx, account.id))) throw new LastAdminError();
     if (dbCapabilities().oneStatement) {
       return (await writeInOneStatement(tx, account, now, true)).outcome;
@@ -321,9 +334,9 @@ function writeKeepingAnAdmin(
 async function writeRequest(
   account: DeletionAccount,
   now: Date,
-  refuse?: ScheduleRefusal
+  guard?: ScheduleGuard
 ): Promise<ScheduleOutcome> {
-  if (refuse || !dbCapabilities().oneStatement) return writeKeepingAnAdmin(account, now, refuse);
+  if (guard || !dbCapabilities().oneStatement) return writeKeepingAnAdmin(account, now, guard);
   const { outcome, manager } = await writeInOneStatement(appContext().asyncDb, account, now, false);
   return manager && outcome === 'shared' ? writeKeepingAnAdmin(account, now) : outcome;
 }
@@ -331,17 +344,18 @@ async function writeRequest(
 export async function scheduleDeletion(
   account: DeletionAccount,
   now = new Date(),
-  refuse?: ScheduleRefusal
+  guard?: ScheduleGuard
 ): Promise<ScheduledDeletion> {
-  const outcome = await writeRequest(account, now, refuse);
+  const outcome = await writeRequest(account, now, guard);
   if (outcome === 'signed_out') {
     throw new AuthenticationError('Sign in again to delete this account');
   }
   if (outcome === 'shared') {
-    const { sharedVehicles } = await deletionPreview(account.id, now);
-    throw new SharedVehiclesError(
-      account.actorId ? sharedVehicles.map(({ id, people }) => ({ id, people })) : sharedVehicles
-    );
+    if (guard) {
+      const stillShared = await sharedCarCount(appContext().asyncDb, account.id, now);
+      throw guard.refuseShared(Math.max(stillShared, 1));
+    }
+    throw new SharedVehiclesError((await deletionPreview(account.id, now)).sharedVehicles);
   }
   return outcome;
 }

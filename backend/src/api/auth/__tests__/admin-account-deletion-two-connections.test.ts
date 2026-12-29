@@ -8,6 +8,7 @@ import {
 
 const TIMEOUT_MS = 30_000;
 const STAGGER_MS = 300;
+const EXPIRY_WAIT_MS = 1500;
 const ROLE_LOCK = "select pg_advisory_xact_lock(hashtextextended('role-managers', 0))";
 const UNDER_ROLE_LOCK = `with held as (${ROLE_LOCK})`;
 const DENY_DELETE = `${UNDER_ROLE_LOCK} update permission_overrides set effect = 'deny' where user_id = ? and scope = 'server' and permission = 'server.users.delete' and exists (select 1 from held)`;
@@ -195,6 +196,68 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         );
         expect(answers).toEqual(['409 has_shared_cars']);
         await nothingScheduledFor(owner.id);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'an uncommitted restore of a new car with its share holds the request, which then refuses with has_shared_cars',
+      async () => {
+        await account('admin');
+        const by = await deleter();
+        const owner = await account();
+        const sharee = await account();
+        const answers = await server.whileHolding(
+          `with car as (insert into vehicles (id, user_id, make, model, year) values (?, ?, 'Toyota', 'Camry', 2022) returning id) insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) select ?, id, ?, ?, 'editor', 'accepted' from car`,
+          [`${owner.id}-restored`, owner.id, `${owner.id}-share`, owner.id, sharee.id],
+          [scheduleAnswer(by, owner)]
+        );
+        expect(answers).toEqual(['409 has_shared_cars']);
+        await nothingScheduledFor(owner.id);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'an uncommitted hand-over to the account where the old owner stays holds the request, which then refuses with has_shared_cars',
+      async () => {
+        await account('admin');
+        const by = await deleter();
+        const from = await account();
+        const to = await account();
+        await carOf(from, `${from.id}-car`);
+        const answers = await server.whileHolding(
+          `with moved as (update vehicles set user_id = ? where id = ? returning id) insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) select ?, id, ?, ?, 'co_owner', 'accepted' from moved`,
+          [to.id, `${from.id}-car`, `${from.id}-stays`, to.id, from.id],
+          [scheduleAnswer(by, to)]
+        );
+        expect(answers).toEqual(['409 has_shared_cars']);
+        await nothingScheduledFor(to.id);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a caller session that expires while the request waits for its locks refuses and schedules nothing',
+      async () => {
+        await account('admin');
+        const by = await deleter();
+        const target = await account();
+        const expireSoon = () =>
+          server
+            .query(
+              'update sessions set expires_at = floor(extract(epoch from clock_timestamp()))::bigint + 1 where user_id = ?',
+              [by.id]
+            )
+            .then(() => 0);
+        const statuses = await server.whileHolding(
+          'select 1 from users where id = ? for update',
+          [target.id],
+          [schedule(by, target), expireSoon],
+          EXPIRY_WAIT_MS
+        );
+        expect(statuses).toEqual([401, 0]);
+        await nothingScheduledFor(target.id);
       },
       TIMEOUT_MS
     );

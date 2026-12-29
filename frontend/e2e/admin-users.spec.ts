@@ -150,7 +150,7 @@ test('on a 375px phone an admin deletes the account they confirmed, without side
 	page,
 	context
 }, testInfo) => {
-	const unbroken = 'W'.repeat(64);
+	const unbroken = `${'W'.repeat(64)}@example.com`;
 	await addSessionCookie(context);
 	await mockApi(page);
 	await mockServerAdmin(page);
@@ -168,7 +168,9 @@ test('on a 375px phone an admin deletes the account they confirmed, without side
 		fulfillData(
 			route,
 			ADMIN_ACCOUNTS.map(account =>
-				account.id === 'user-sam' ? { ...account, displayName: unbroken } : account
+				account.id === 'user-sam'
+					? { ...account, email: unbroken, displayName: unbroken }
+					: account
 			)
 		)
 	);
@@ -201,7 +203,9 @@ test('on a 375px phone an admin deletes the account they confirmed, without side
 	const dialog = page.getByTestId('admin-delete-account');
 
 	await page.goto('/admin/users');
-	await page.getByRole('button', { name: 'Manage sam@example.com' }).click();
+	await page.getByRole('button', { name: `Manage ${unbroken}` }).click();
+	await expect(sheet.getByRole('heading', { name: unbroken })).toBeVisible();
+	expect(await overflow()).toBeLessThanOrEqual(1);
 	await expect(sheet.getByRole('button', { name: 'Turn off' })).toHaveCount(0);
 	await sheet.getByRole('button', { name: 'Delete account' }).click();
 	await expect(dialog.getByTestId('admin-delete-counts')).toBeVisible();
@@ -217,12 +221,12 @@ test('on a 375px phone an admin deletes the account they confirmed, without side
 	preview.sharedVehicleCount = 0;
 	await sheet.getByRole('button', { name: 'Delete account' }).click();
 	await expect(dialog.getByRole('heading', { name: `Delete ${unbroken}?` })).toBeVisible();
-	await expect(dialog.getByText('sam@example.com', { exact: true })).toBeVisible();
-	await dialog.getByLabel('Type sam@example.com to confirm').fill('sam@example.com');
+	await expect(dialog.getByText(unbroken, { exact: true })).toBeVisible();
+	await dialog.getByLabel(`Type ${unbroken} to confirm`).fill(unbroken);
 	expect(await overflow()).toBeLessThanOrEqual(1);
 	await accessible('admin-delete-confirm');
 	await dialog.getByRole('button', { name: 'Delete account' }).click();
 	await expect.poll(() => scheduled).toHaveLength(1);
 	expect(scheduled[0]?.url).toContain('/admin/users/user-sam/deletion');
-	expect(scheduled[0]?.body).toEqual({ confirm: 'sam@example.com' });
+	expect(scheduled[0]?.body).toEqual({ confirm: unbroken });
 });

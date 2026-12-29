@@ -137,7 +137,7 @@
 				<Sheet.Title class="font-(family-name:--font-fig) text-2xl wrap-anywhere uppercase">
 					{name}
 				</Sheet.Title>
-				<Sheet.Description>
+				<Sheet.Description class="wrap-anywhere">
 					{account.email} · {admin ? adminLabel : roleLabel}
 					{account.status === 'disabled' ? ' · turned off' : ''}
 				</Sheet.Description>
