@@ -14,7 +14,7 @@ OpenID Connect (OIDC). How much work a new one takes depends on what it speaks:
 Register VROOM as a client with your identity provider. Use the authorization-code flow with
 PKCE and the scopes `openid profile email`. Register both callbacks:
 - `https://<your VROOM>/api/v1/auth/callback/oidc` for sign-in;
-- `https://<your VROOM>/api/v1/auth/callback/link/oidc` for linking an account on Profile.
+- `https://<your VROOM>/api/v1/auth/callback/link/oidc` for linking an account in Settings → Account.
 
 Then set:
 
@@ -64,7 +64,7 @@ OIDC_KEYCLOAK_REDIRECT_URI=https://cars.example.com/api/v1/auth/callback/keycloa
 - **Accounts stay separate:** they are keyed by provider, issuer and subject, so the same
   person at two providers is two sign-ins.
   - **Signing in with a second provider:** it is refused while that email already has an
-    account. The person signs in with the first provider and links the second on Profile.
+    account. The person signs in with the first provider and links the second in Settings → Account.
   - **Who can link:** linking needs the `account.signin.manage` permission, which members and
     admins have.
 - **Allowed ids:** lowercase letters, digits and dashes, starting with a letter, at most 31
@@ -88,7 +88,7 @@ sets `GITLAB_REDIRECT_URI` to its public address. The link callback is derived f
 
 The registry entry gives you the rest:
 - the sign-in button and the `/login/<id>` and `/callback/<id>` routes;
-- account linking on Profile;
+- account linking in Settings → Account;
 - the provider catalog;
 - the production startup check. That check refuses to start with no sign-in provider, and its
   message lists `<PREFIX>_CLIENT_ID/SECRET`.
