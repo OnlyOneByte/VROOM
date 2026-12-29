@@ -204,8 +204,9 @@ function createActiveTrip() {
 
 	async function runFlush(): Promise<FlushOutcome> {
 		const queue = store;
-		if (!queue) return { kind: 'idle' };
-		const outcome = await withQueueLock(() => flushTrip(queue, activeTripApi));
+		const account = owner;
+		if (!queue || account === null) return { kind: 'idle' };
+		const outcome = await withQueueLock(() => flushTrip(queue, activeTripApi, account));
 		if (queue === store) {
 			setTrip(await queue.read());
 			report(outcome);
@@ -232,12 +233,13 @@ function createActiveTrip() {
 
 	function reconcile() {
 		const queue = store;
-		if (!queue) return Promise.resolve();
-		return withQueueLock(() => reconcileWith(queue));
+		const account = owner;
+		if (!queue || account === null) return Promise.resolve();
+		return withQueueLock(() => reconcileWith(queue, account));
 	}
 
-	async function reconcileWith(queue: TripQueueStore) {
-		const drafts = (await activeTripApi.list()).filter(draft => draft.canEnd);
+	async function reconcileWith(queue: TripQueueStore, account: string) {
+		const drafts = (await activeTripApi.list(account)).filter(draft => draft.canEnd);
 		const local = await queue.read();
 		if (local?.serverId && !local.end && !local.discarded) {
 			if (!drafts.some(draft => draft.id === local.serverId)) {

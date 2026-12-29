@@ -10,15 +10,11 @@
     },
     "GET /api/v1/reminders/:id/expenses": {
       "issue": "#3443",
-      "postgres": 8
+      "postgres": 6
     },
     "POST /api/v1/vehicles/:vehicleId/drivers": {
       "issue": "#3444",
       "postgres": 5
-    },
-    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview": {
-      "issue": "#3444",
-      "postgres": 8
     },
     "PUT /api/v1/vehicles/:vehicleId/drivers/rules": {
       "issue": "#3444",
@@ -135,32 +131,36 @@
     "DELETE /api/v1/photos/orphans": {
       "issue": "#3442",
       "postgres": 6
+    },
+    "GET /api/v1/providers/:id/sync-status": {
+      "issue": "#3545",
+      "postgres": 4
+    },
+    "GET /api/v1/sync/backups/providers": {
+      "issue": "#3545",
+      "postgres": 6
+    },
+    "GET /api/v1/sync/restore/providers": {
+      "issue": "#3545",
+      "postgres": 4
+    },
+    "GET /api/v1/photos/receipt-drafts": {
+      "issue": "#3545",
+      "postgres": 5
+    },
+    "GET /api/v1/roles": {
+      "issue": "#3545",
+      "postgres": 8
+    },
+    "GET /api/v1/roles/:id/permissions": {
+      "issue": "#3545",
+      "postgres": 4
     }
   },
   "unbudgeted": [
-    "GET /api/v1/auth/link/:authProvider",
     "GET /api/v1/auth/callback/link/:authProvider",
-    "GET /api/v1/auth/capabilities",
-    "GET /api/v1/auth/sessions",
-    "GET /api/v1/auth/events",
-    "GET /api/v1/auth/accounts",
-    "GET /api/v1/auth/providers/connect/google",
     "GET /api/v1/auth/callback/provider/google",
-    "GET /api/v1/photos/receipt-drafts",
-    "GET /api/v1/providers",
-    "GET /api/v1/providers/catalog",
-    "GET /api/v1/providers/pending/:nonce",
-    "GET /api/v1/providers/:id/sync-status",
-    "GET /api/v1/sync/backups/providers",
-    "GET /api/v1/sync/restore/providers",
-    "GET /api/v1/sync/restore/photos",
-    "GET /api/v1/sync/restore/jobs/:jobId",
     "GET /api/v1/community/compare",
-    "GET /api/v1/roles",
-    "GET /api/v1/roles/:id/permissions",
-    "GET /api/v1/overrides",
-    "GET /api/v1/admin/invites",
-    "GET /api/v1/admin/pending-accounts",
     "POST /api/v1/auth/logout",
     "POST /api/v1/auth/refresh",
     "POST /api/v1/vehicles/:vehicleId/photos",

@@ -30,11 +30,7 @@ import type { AnalyticsPreload } from './repository';
 import { ownedScope, readableRowsOf, vehicleName } from './vehicle-scope';
 
 export type InsightId =
-  | 'recordMonth'
-  | 'repairFree'
-  | 'winterPenalty'
-  | 'costPerTrip'
-  | 'cheapestStation';
+  'recordMonth' | 'repairFree' | 'winterPenalty' | 'costPerTrip' | 'cheapestStation';
 export type InsightUnit = 'money' | 'days' | 'percent' | 'moneyPerVolume';
 
 export interface Insight {

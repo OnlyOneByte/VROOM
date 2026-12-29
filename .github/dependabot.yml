@@ -15,6 +15,10 @@ updates:
         exclude-patterns:
           - "bits-ui"
           - "prettier"
+    ignore:
+      # bits-ui stays at dev's version: newer releases put routes over frontend/bundle-budgets.json.
+      - dependency-name: "bits-ui"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
     labels:
       - "dependencies"
       - "frontend"

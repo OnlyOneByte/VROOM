@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXPORT_COLUMNS } from '../routes';
+import { EXPORT_COLUMNS } from '../export';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const IMPORTER = join(HERE, '..', 'import-csv.ts');

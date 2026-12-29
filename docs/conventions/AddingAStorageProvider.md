@@ -15,7 +15,7 @@ NAS boxes.
 
 | File | What goes in it | WebDAV |
 |---|---|---|
-| `backend/src/api/providers/domains/storage/<name>-provider.ts` | A class that implements `StorageProvider`: `upload`, `download`, `delete`, `list`, `healthCheck` and `getExternalUrl` | `webdav-provider.ts` |
+| `backend/src/api/providers/domains/storage/<name>-provider.ts` | A class that implements `StorageProvider`: `upload`, `uploadFile`, `download`, `delete`, `list`, `healthCheck` and `getExternalUrl`, plus `capabilities` when it can't delete, list or store every file type (it defaults to `FULL_CRUD`) | `webdav-provider.ts` |
 | `backend/src/api/providers/domains/storage/registry.ts` | One entry in `STORAGE_PROVIDERS`: label, config schema and fields, secrets, `connect`, `features`, `create` and `identity` | the `webdav` entry |
 | *Tests* | The provider's own test, a contract subject, and a local test server if it talks HTTP | `webdav-provider.test.ts`, `fake-webdav-server.ts`, a `webdav` subject in `provider-contracts.test.ts` |
 | *Docs* | README and `architecture.md`, where they list the providers | |
@@ -75,6 +75,11 @@ webdav: {
   message and no response body reaches the user.
 - **Respect `maxBytes` on download** with `readWithinSize`, and close response bodies you
   don't read.
+- **Implement `uploadFile`**, which sends a file from disk without reading it into memory. The
+  type marks it optional, but the backup ZIP with photos is always a temp file, and
+  `zip-strategy.ts` fails every automatic backup that includes photos on a provider without it
+  ("This storage can't take backups that include photos"). The storage contract doesn't check it,
+  so cover it in the provider's own test.
 
 ## Tests
 
