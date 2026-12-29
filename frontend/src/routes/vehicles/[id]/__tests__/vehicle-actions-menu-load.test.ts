@@ -10,24 +10,34 @@ vi.mock('#lib/utils/error-handling.ts', async importOriginal => ({
 	handleErrorWithNotification: (...args: unknown[]) => notify(...args)
 }));
 
-const idle = vi.hoisted(() => ({ settle: () => {} }));
+type IdleChain = { cancelled: boolean; done: Promise<void> };
+const idle = vi.hoisted(() => ({ chains: [] as IdleChain[] }));
 vi.mock('#lib/utils/idle.ts', async importOriginal => {
 	const actual = await importOriginal<typeof import('#lib/utils/idle.ts')>();
 	return {
 		...actual,
-		loadWhenIdle: (loads: Parameters<typeof actual.loadWhenIdle>[0]) =>
+		loadWhenIdle: (loads: Parameters<typeof actual.loadWhenIdle>[0]) => {
+			let finish: () => void = () => {};
+			const chain: IdleChain = {
+				cancelled: false,
+				done: new Promise<void>(resolve => (finish = resolve))
+			};
+			idle.chains.push(chain);
 			actual.loadWhenIdle([
-				...loads,
+				...loads.map(load => () => (chain.cancelled ? Promise.resolve() : load())),
 				() => {
-					idle.settle();
+					finish();
 					return Promise.resolve();
 				}
-			])
+			]);
+		}
 	};
 });
 
-function prefetchSettled() {
-	return new Promise<void>(resolve => (idle.settle = resolve));
+async function drainIdleChains() {
+	for (const chain of idle.chains) chain.cancelled = true;
+	await Promise.all(idle.chains.map(chain => chain.done));
+	idle.chains = [];
 }
 
 const menu = {
@@ -132,7 +142,11 @@ async function mount() {
 
 	testingLibrary.render(Page, { props: { data: { vehicleId: 'v1' } } });
 	const more = await testingLibrary.screen.findByRole('button', { name: 'More actions' });
-	return { ...testingLibrary, more };
+	const prefetched = async () => {
+		await testingLibrary.waitFor(() => expect(idle.chains).toHaveLength(1));
+		await idle.chains[0]?.done;
+	};
+	return { ...testingLibrary, more, prefetched };
 }
 
 const narrowDefault = vi.mocked(window.matchMedia).getMockImplementation();
@@ -145,25 +159,24 @@ beforeEach(() => {
 	notify.mockClear();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await drainIdleChains();
 	if (narrowDefault) vi.mocked(window.matchMedia).mockImplementation(narrowDefault);
 });
 
 describe('the More actions menu is prefetched only where it can show', () => {
 	test('on a wide screen, where the menu is hidden, the idle prefetch skips it', async () => {
 		screenWidth(true);
-		const settled = prefetchSettled();
-		await mount();
-		await settled;
+		const { prefetched } = await mount();
+		await prefetched();
 		expect(requested.has('finance')).toBe(true);
 		expect(menu.requests).toBe(0);
 	});
 
 	test('on a phone the idle prefetch loads it, and a failed prefetch says nothing', async () => {
 		screenWidth(false);
-		const settled = prefetchSettled();
-		await mount();
-		await settled;
+		const { prefetched } = await mount();
+		await prefetched();
 		expect(menu.requests).toBe(1);
 		expect(notify).not.toHaveBeenCalled();
 	});
