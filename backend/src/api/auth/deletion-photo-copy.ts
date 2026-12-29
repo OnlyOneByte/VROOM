@@ -61,7 +61,7 @@ export function photoEntityOwner(): SQL {
 
 const recipientHoldsReadableCopy = () =>
   sql`exists (select 1 from photo_refs o join user_providers ou on ou.id = o.provider_id
-    where o.photo_id = ${photoRefs.photoId} and ou.user_id = ${photoEntityOwner()} and o.status = 'active'
+    where o.photo_id = ${photoRefs.photoId} and ou.user_id = ${photoEntityOwner()} and o.status = 'active' and o.storage_ref <> ''
       and ou.status not in ('needs_reauth', 'error'))`;
 
 const photoRowNamesAnotherAccount = () => sql`${photos.userId} <> ${photoEntityOwner()}`;
@@ -360,7 +360,7 @@ async function activeAtTarget(tx: AppHandle, move: Repoint): Promise<boolean> {
       and(
         eq(photoRefs.photoId, move.photoId),
         eq(photoRefs.providerId, move.target.id),
-        eq(photoRefs.status, 'active')
+        namesAStoredObject()
       )
     );
   return rows.length > 0;
@@ -470,6 +470,35 @@ async function removeUnusedUpload(written: Written, photo: CopyCandidate): Promi
   }
 }
 
+async function mayReferenceUpload(
+  written: Written & { row: UserProvider },
+  photo: CopyCandidate
+): Promise<boolean> {
+  try {
+    const refs = await appContext()
+      .asyncDb.select({ id: photoRefs.id })
+      .from(photoRefs)
+      .where(
+        and(
+          eq(photoRefs.photoId, photo.photoId),
+          eq(photoRefs.providerId, written.row.id),
+          eq(photoRefs.storageRef, written.stored.externalId)
+        )
+      );
+    if (refs.length === 0) return false;
+  } catch (error) {
+    logger.warn('Account deletion photo copy: the repoint could not be read again', {
+      refId: photo.refId,
+      code: failureCode(error),
+    });
+  }
+  logger.warn('Account deletion photo copy: the repoint was not confirmed, so the copy is kept', {
+    refId: photo.refId,
+    photoId: photo.photoId,
+  });
+  return true;
+}
+
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 async function readsBack(written: Written, photo: CopyCandidate, source: Buffer): Promise<boolean> {
@@ -510,7 +539,7 @@ async function heldBy(photoId: string): Promise<Set<string>> {
   const refs = await appContext()
     .asyncDb.select({ providerId: photoRefs.providerId })
     .from(photoRefs)
-    .where(and(eq(photoRefs.photoId, photoId), eq(photoRefs.status, 'active')));
+    .where(and(eq(photoRefs.photoId, photoId), namesAStoredObject()));
   return new Set(refs.map((ref) => ref.providerId));
 }
 
@@ -617,17 +646,8 @@ async function settle(
       now,
     });
   } catch (error) {
-    if (error instanceof RepointNotConfirmed) {
-      logger.warn(
-        'Account deletion photo copy: the repoint was not confirmed, so the copy is kept',
-        {
-          refId: photo.refId,
-          photoId: photo.photoId,
-        }
-      );
-    } else {
+    if (!(error instanceof RepointNotConfirmed) || !(await mayReferenceUpload(written, photo)))
       await removeUnusedUpload(written, photo);
-    }
     throw error;
   }
   if (outcome === 'repointed') return 'copied';
