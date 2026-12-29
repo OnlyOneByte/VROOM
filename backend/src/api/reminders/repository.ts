@@ -1,5 +1,18 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, desc, eq, inArray, isNotNull, isNull, lte, ne, or, type SQL, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import {
   aliasedColumns,
@@ -15,12 +28,14 @@ import { dbCapabilities } from '../../db/dialect/active';
 import type { AppDb, AppHandle } from '../../db/handle';
 import { carChangedHands, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
 import type {
+  Expense,
   NewReminder,
   NewReminderNotification,
   Reminder,
   ReminderNotification,
 } from '../../db/schema';
 import {
+  expenses,
   reminderNotifications,
   reminders,
   reminderVehicles,
@@ -47,6 +62,10 @@ import { absoluteTotalAfterPrune, pruneVehicleFromSplitConfig } from './split-co
 export interface ReminderWithVehicles {
   reminder: Reminder;
   vehicleIds: string[];
+}
+
+export interface ReminderWithSourceExpenses extends ReminderWithVehicles {
+  expenses: Expense[];
 }
 
 export interface NotificationFeedRow {
@@ -245,6 +264,33 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     if (!reminder) return null;
     const vehicleIds = await this.getVehicleIds(this.db, id);
     return { reminder, vehicleIds };
+  }
+
+  async findWithSourceExpenses(id: string): Promise<ReminderWithSourceExpenses | null> {
+    const rows = await this.db
+      .select({
+        reminder: reminders,
+        vehicleIds: sql<unknown>`(select ${jsonAggregate(reminderVehicles.vehicleId)} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, reminders.id)})`,
+        expense: expenses,
+      })
+      .from(reminders)
+      .leftJoin(
+        expenses,
+        and(
+          eq(expenses.sourceType, 'reminder'),
+          eq(expenses.sourceId, id),
+          eq(expenses.userId, reminders.userId)
+        )
+      )
+      .where(eq(reminders.id, id))
+      .orderBy(asc(expenses.date), asc(expenses.createdAt), asc(expenses.id));
+    const [first] = rows;
+    if (!first) return null;
+    return {
+      reminder: first.reminder,
+      vehicleIds: rawJsonValue<string[]>(first.vehicleIds) ?? [],
+      expenses: rows.flatMap((row) => (row.expense ? [row.expense] : [])),
+    };
   }
 
   async findReplay(clientId: string, userId: string): Promise<ReminderWithVehicles | null> {

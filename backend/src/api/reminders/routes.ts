@@ -16,7 +16,7 @@ import {
   requireCan,
   vehicleEntry,
 } from '../../permissions/authorize';
-import { loadResolver, vehicleResources } from '../../permissions/grants';
+import { carAtCheck, loadResolver, vehicleResources } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import { logger } from '../../utils/logger';
 import {
@@ -43,7 +43,11 @@ import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { withMileageDue } from './mileage-due';
 import { recurringCostSummary } from './reminder-cost';
-import type { NotificationFeedRow, ReminderWithVehicles } from './repository';
+import type {
+  NotificationFeedRow,
+  ReminderWithSourceExpenses,
+  ReminderWithVehicles,
+} from './repository';
 import {
   endOfDayIn,
   firstDueOnOrAfter,
@@ -146,7 +150,10 @@ const fromBodyVehicles: ResourceOf = deferrable(
 );
 
 async function reminderResources(c: Context): Promise<Resource[]> {
-  const existing = await repos().reminders.findByIdWithVehicles(c.req.param('id') ?? '');
+  return resourcesOf(c, await repos().reminders.findByIdWithVehicles(c.req.param('id') ?? ''));
+}
+
+function resourcesOf(c: Context, existing: ReminderWithVehicles | null): Resource[] {
   if (!existing) throw new NotFoundError('Reminder');
   const { reminder, vehicleIds } = existing;
   if (vehicleIds.length > 0) {
@@ -160,12 +167,32 @@ async function reminderResources(c: Context): Promise<Resource[]> {
 
 const fromReminder: ResourceOf = reminderResources;
 
-const fromReminderReadable: ResourceOf = async (c) => {
-  const all = await reminderResources(c);
-  const resolver = await loadResolver(c, all);
-  const readable = all.filter((r) => resolver.can('vehicle.reminder.read', r).allow);
-  return readable.length > 0 ? readable : all.slice(0, 1);
-};
+const sourceExpenseLoads = new WeakMap<Context, Promise<ReminderWithSourceExpenses | null>>();
+
+function reminderWithSourceExpenses(c: Context): Promise<ReminderWithSourceExpenses | null> {
+  const loading =
+    sourceExpenseLoads.get(c) ?? repos().reminders.findWithSourceExpenses(c.req.param('id') ?? '');
+  sourceExpenseLoads.set(c, loading);
+  return loading;
+}
+
+const fromReminderReadable: ResourceOf = deferrable(
+  async (c) => {
+    const all = resourcesOf(c, await reminderWithSourceExpenses(c));
+    const resolver = await loadResolver(c, all);
+    const readable = all.filter((r) => resolver.can('vehicle.reminder.read', r).allow);
+    return readable.length > 0 ? readable : all.slice(0, 1);
+  },
+  () => 'mine'
+);
+
+function ownerCarAtCheck(
+  c: Context,
+  ownerId: string,
+  vehicleIds: readonly string[]
+): string | undefined {
+  return vehicleIds.find((vehicleId) => carAtCheck(c, vehicleId)?.vehicle.userId === ownerId);
+}
 
 const fromReminderDeletable: ResourceOf = async (c) =>
   exceptOwnArchived(c, await reminderResources(c));
@@ -570,14 +597,9 @@ routes.get(
   zValidator('param', commonSchemas.idParam),
   authorize(fromReminderReadable),
   async (c) => {
-    const { id } = c.req.valid('param');
-    const existing = await repos().reminders.findByIdWithVehicles(id);
+    const existing = await reminderWithSourceExpenses(c);
     if (!existing) throw new NotFoundError('Reminder');
-    const materialized = await repos().expenses.findBySource(
-      'reminder',
-      id,
-      existing.reminder.userId
-    );
+    const { reminder, vehicleIds, expenses: materialized } = existing;
     const resolver = await loadResolver(
       c,
       vehicleResources(materialized.map((expense) => expense.vehicleId))
@@ -587,13 +609,17 @@ routes.get(
       if (!resolver.can('vehicle.expense.read', vehicle).allow) return false;
       return financialAccessOf(resolver, expense.vehicleId).read || !isFinancialExpense(expense);
     });
-    const scale = await repos().preferences.moneyScale(existing.reminder.userId);
+    const ownerCar = ownerCarAtCheck(c, reminder.userId, [
+      ...vehicleIds,
+      ...materialized.map((expense) => expense.vehicleId),
+    ]);
+    const scale = await moneyScaleAtCheck(c, reminder.userId, ownerCar);
     return c.json({
       success: true,
       data: readable.map((expense) =>
         withoutSplitTotals(
           c,
-          existing.reminder.userId,
+          reminder.userId,
           memberView(c, expense.vehicleId, expenseToApi(expense, scale))
         )
       ),
