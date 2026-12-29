@@ -1,9 +1,20 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, type Column, eq, type SQL, sql } from 'drizzle-orm';
+import { rawAll, typed } from '../../db/dialect';
+import { dbCapabilities } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
-import { type ShareNotification, shareNotifications, users, vehicles } from '../../db/schema';
+import {
+  deletionStorageNotices,
+  type ShareNotification,
+  shareNotifications,
+  userProviders,
+  users,
+  vehicles,
+} from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { ROLE_TEMPLATES } from '../../permissions/roles';
+import { formatDateIn } from '../../utils/money';
+import { storedTimeZone } from '../../utils/time-zone';
 import { type PushPayload, queuePush } from '../push/push-service';
 
 export type ShareNotificationKind = ShareNotification['kind'];
@@ -23,6 +34,26 @@ export interface ShareNotificationView extends Omit<ShareNotification, 'personId
   body: string;
   url: string | null;
 }
+
+const STORAGE_SETTINGS_URL = '/settings/storage';
+
+export interface StorageNoticeView {
+  id: string;
+  userId: string;
+  vehicleId: null;
+  kind: 'storage_needed';
+  vehicleName: null;
+  level: null;
+  isRead: boolean;
+  createdAt: Date;
+  photoCount: number;
+  dueAt: Date;
+  title: string;
+  body: string;
+  url: string;
+}
+
+export type NotificationView = ShareNotificationView | StorageNoticeView;
 
 function levelName(level: string | null): string {
   return ROLE_TEMPLATES.find((template) => template.key === level)?.name ?? 'a member';
@@ -96,13 +127,6 @@ export function sharePush(
   };
 }
 
-function toNotificationView(
-  { personId: _personId, ...n }: ShareNotification,
-  personName: string | null
-): ShareNotificationView {
-  return { ...n, ...describe(n, personName) };
-}
-
 export type PendingPush = { userId: string; payload: PushPayload };
 
 export async function recordShareEvent(tx: AppHandle, event: ShareEvent): Promise<PendingPush> {
@@ -138,18 +162,141 @@ export function sendPushes(pending: readonly PendingPush[]): void {
   for (const { userId, payload } of pending) queuePush(userId, payload);
 }
 
+const nullAs = (column: Column) => typed(sql`null`, column);
+
+function shareNoticeRows(userId: string): SQL {
+  const n = shareNotifications;
+  const notice = deletionStorageNotices;
+  return sql`select ${n.id} as id, ${n.userId} as user_id, ${n.vehicleId} as vehicle_id, ${n.kind} as kind,
+      ${n.vehicleName} as vehicle_name, ${n.level} as level, ${n.isRead} as is_read, ${n.createdAt} as created_at,
+      ${users.displayName} as person_name, ${nullAs(notice.photoCount)} as photo_count,
+      ${nullAs(notice.dueAt)} as due_at, ${nullAs(users.timeZone)} as time_zone, 0 as pinned
+    from ${n} left join ${users} on ${eq(users.id, n.personId)}
+    where ${eq(n.userId, userId)}`;
+}
+
+function storageNoticeRows(userId: string): SQL {
+  const n = deletionStorageNotices;
+  const stillDue = sql`exists (select 1 from ${users} l where l.id = ${n.leaverId} and l.deletion_due_at = ${n.dueAt})`;
+  const hasStorage = sql`exists (select 1 from ${userProviders} s where s.user_id = ${n.recipientId} and s.domain = 'storage' and s.status <> 'disabled')`;
+  return sql`select ${n.id}, ${n.recipientId}, ${nullAs(shareNotifications.vehicleId)}, 'storage_needed',
+      ${nullAs(shareNotifications.vehicleName)}, ${nullAs(shareNotifications.level)}, ${n.isRead}, ${n.createdAt},
+      ${nullAs(users.displayName)}, ${n.photoCount}, ${n.dueAt}, ${users.timeZone},
+      case when ${n.isRead} then 0 else 1 end
+    from ${n} inner join ${users} on ${eq(users.id, n.recipientId)}
+    where ${eq(n.recipientId, userId)} and ${stillDue} and not ${hasStorage}`;
+}
+
+interface NotificationRow {
+  id: string;
+  user_id: string;
+  vehicle_id: string | null;
+  kind: string;
+  vehicle_name: string | null;
+  level: string | null;
+  is_read: unknown;
+  created_at: unknown;
+  person_name: string | null;
+  photo_count: unknown;
+  due_at: unknown;
+  time_zone: string | null;
+}
+
+function purgeDay(dueAt: Date, timeZone: string | null): string {
+  return formatDateIn('en-US', dueAt, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    timeZone: storedTimeZone(timeZone) ?? 'UTC',
+  });
+}
+
+function toStorageNoticeView(row: NotificationRow, base: StorageNoticeBase): StorageNoticeView {
+  const photoCount = Number(row.photo_count);
+  const dueAt = deletionStorageNotices.dueAt.mapFromDriverValue(row.due_at) as Date;
+  const photosLabel = photoCount === 1 ? '1 photo' : `${photoCount} photos`;
+  return {
+    id: base.id,
+    userId: base.userId,
+    vehicleId: null,
+    kind: 'storage_needed',
+    vehicleName: null,
+    level: null,
+    isRead: base.isRead,
+    createdAt: base.createdAt,
+    photoCount,
+    dueAt,
+    title: 'Connect photo storage',
+    body: `${photosLabel} handed over to you will be removed on ${purgeDay(dueAt, row.time_zone)}. Connect storage to keep them.`,
+    url: STORAGE_SETTINGS_URL,
+  };
+}
+
+type StorageNoticeBase = Pick<StorageNoticeView, 'id' | 'userId' | 'isRead' | 'createdAt'>;
+
+function toView(row: NotificationRow): NotificationView {
+  const isRead = shareNotifications.isRead.mapFromDriverValue(row.is_read) as boolean;
+  const createdAt = shareNotifications.createdAt.mapFromDriverValue(row.created_at) as Date;
+  if (row.kind === 'storage_needed') {
+    return toStorageNoticeView(row, { id: row.id, userId: row.user_id, isRead, createdAt });
+  }
+  const notice = {
+    id: row.id,
+    userId: row.user_id,
+    vehicleId: row.vehicle_id as string,
+    kind: row.kind as ShareNotificationKind,
+    vehicleName: row.vehicle_name as string,
+    level: row.level,
+    isRead,
+    createdAt,
+  };
+  return { ...notice, ...describe(notice, row.person_name) };
+}
+
 export async function listShareNotifications(
   db: AppHandle,
   userId: string
-): Promise<ShareNotificationView[]> {
-  const rows = await db
-    .select({ notification: shareNotifications, personName: users.displayName })
-    .from(shareNotifications)
-    .leftJoin(users, eq(users.id, shareNotifications.personId))
-    .where(eq(shareNotifications.userId, userId))
-    .orderBy(desc(shareNotifications.createdAt), desc(shareNotifications.id))
-    .limit(SHARE_NOTIFICATIONS_LIMIT);
-  return rows.map((row) => toNotificationView(row.notification, row.personName));
+): Promise<NotificationView[]> {
+  const rows = await rawAll<NotificationRow>(
+    db,
+    sql`select * from (${shareNoticeRows(userId)} union all ${storageNoticeRows(userId)}) listed
+      order by listed.pinned desc, listed.created_at desc, listed.id desc limit ${SHARE_NOTIFICATIONS_LIMIT}`
+  );
+  return rows.map(toView);
+}
+
+async function markOneReadInOneStatement(db: AppHandle, share: SQL, notice: SQL): Promise<number> {
+  const [row] = await rawAll<{ updated: number | string }>(
+    db,
+    sql`with a as (update ${shareNotifications} set is_read = true where ${share} returning 1),
+      b as (update ${deletionStorageNotices} set is_read = true where ${notice} returning 1)
+      select (select count(*) from a) + (select count(*) from b) as updated`
+  );
+  return Number(row?.updated ?? 0);
+}
+
+async function markOneReadInSteps(db: AppHandle, share: SQL, notice: SQL): Promise<number> {
+  const shares = await db
+    .update(shareNotifications)
+    .set({ isRead: true })
+    .where(share)
+    .returning({ id: shareNotifications.id });
+  if (shares.length > 0) return shares.length;
+  const notices = await db
+    .update(deletionStorageNotices)
+    .set({ isRead: true })
+    .where(notice)
+    .returning({ id: deletionStorageNotices.id });
+  return notices.length;
+}
+
+async function markOneRead(db: AppHandle, userId: string, id: string): Promise<void> {
+  const share = sql`${shareNotifications.userId} = ${userId} and ${shareNotifications.id} = ${id}`;
+  const notice = sql`${deletionStorageNotices.recipientId} = ${userId} and ${deletionStorageNotices.id} = ${id}`;
+  const updated = dbCapabilities().oneStatement
+    ? await markOneReadInOneStatement(db, share, notice)
+    : await markOneReadInSteps(db, share, notice);
+  if (updated === 0) throw new NotFoundError('Notification');
 }
 
 export async function markShareNotificationsRead(
@@ -157,13 +304,11 @@ export async function markShareNotificationsRead(
   userId: string,
   id?: string
 ): Promise<void> {
-  const mine = eq(shareNotifications.userId, userId);
-  const updated = await db
+  if (id) return markOneRead(db, userId, id);
+  await db
     .update(shareNotifications)
     .set({ isRead: true })
-    .where(id ? and(mine, eq(shareNotifications.id, id)) : mine)
-    .returning({ id: shareNotifications.id });
-  if (id && updated.length === 0) throw new NotFoundError('Notification');
+    .where(eq(shareNotifications.userId, userId));
 }
 
 export async function settleInvitationNotices(
