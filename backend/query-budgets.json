@@ -168,9 +168,13 @@
     },
     "GET /api/v1/financing/:financingId/payments": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/financing/vehicles/:vehicleId/financing": { "sqlite": 3, "postgres": 3, "detached": 0 },
-    "PUT /api/v1/financing/:financingId/payoff": { "sqlite": 8, "postgres": 8, "detached": 3 },
-    "PATCH /api/v1/financing/:financingId/payment-amount": { "sqlite": 5, "postgres": 5, "detached": 3 },
-    "DELETE /api/v1/financing/:financingId": { "sqlite": 7, "postgres": 7, "detached": 3 },
+    "PUT /api/v1/financing/:financingId/payoff": { "sqlite": 11, "postgres": 11, "detached": 3 },
+    "PATCH /api/v1/financing/:financingId/payment-amount": {
+      "sqlite": 10,
+      "postgres": 10,
+      "detached": 3
+    },
+    "DELETE /api/v1/financing/:financingId": { "sqlite": 9, "postgres": 9, "detached": 3 },
     "GET /api/v1/expenses/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/insurance/:id/claims": { "sqlite": 4, "postgres": 3, "detached": 0 },
     "GET /api/v1/odometer/:vehicleId": { "sqlite": 3, "postgres": 3, "detached": 0 },

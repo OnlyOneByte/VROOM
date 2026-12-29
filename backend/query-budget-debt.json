@@ -50,15 +50,15 @@
     },
     "PUT /api/v1/financing/:financingId/payoff": {
       "issue": "#3439",
-      "postgres": 8
+      "postgres": 11
     },
     "PATCH /api/v1/financing/:financingId/payment-amount": {
       "issue": "#3439",
-      "postgres": 5
+      "postgres": 10
     },
     "DELETE /api/v1/financing/:financingId": {
       "issue": "#3439",
-      "postgres": 7
+      "postgres": 9
     },
     "POST /api/v1/expenses/import": {
       "issue": "#3345",

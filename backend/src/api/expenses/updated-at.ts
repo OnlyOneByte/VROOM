@@ -1,4 +1,4 @@
-import { type SQL, sql } from 'drizzle-orm';
+import type { SQL } from 'drizzle-orm';
 import type { AppHandle } from '../../db/handle';
 import { expenses } from '../../db/schema';
 import { ExpenseChangedError } from '../../errors';
@@ -18,12 +18,6 @@ export function nextUpdatedAt(previous: (Date | null)[]): Date {
 export async function nextUpdatedAtFor(tx: AppHandle, where: SQL | undefined): Promise<Date> {
   const rows = await tx.select({ updatedAt: expenses.updatedAt }).from(expenses).where(where);
   return nextUpdatedAt(rows.map((row) => row.updatedAt));
-}
-
-export function nextUpdatedAtOf(where: SQL | undefined): SQL<Date> {
-  const wallClock = Math.floor(Date.now() / 1000);
-  const bumped = sql`(select max(${expenses.updatedAt}) from ${expenses} where ${where}) + ${UPDATED_AT_STEP_MS / 1000}`;
-  return sql<Date>`case when ${bumped} > ${wallClock} then ${bumped} else ${wallClock} end`;
 }
 
 export function assertNotChanged(stored: Date | null, expected: Date | undefined): void {

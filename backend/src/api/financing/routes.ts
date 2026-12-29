@@ -3,8 +3,8 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { type VehicleFinancing, vehicleFinancing } from '../../db/schema';
-import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
+import { vehicleFinancing } from '../../db/schema';
+import { ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, deferrable, type ResourceOf, vehicleParam } from '../../permissions/authorize';
 import { carAtCheck, requestResolver } from '../../permissions/grants';
@@ -157,6 +157,10 @@ async function financingAccount(financingId: string): Promise<FinancingOwnerAcco
   return account;
 }
 
+async function financingOwner(financingId: string): Promise<string> {
+  return (await financingAccount(financingId)).ownerId;
+}
+
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
 
@@ -178,51 +182,9 @@ function replacementFields(financingData: z.infer<typeof vehicleFinancingBodySch
 }
 
 async function financingRowToApi<T extends { vehicleId: string }>(row: T): Promise<T> {
-  const currency = await repos().financing.findVehicleOwnerCurrency(row.vehicleId);
-  if (currency === undefined) throw new NotFoundError('Financing');
-  return financingWithBalanceToApi(row, minorUnitScale(currency ?? DEFAULT_CURRENCY));
-}
-
-function minorOrNull(parsed: number, scale: number): number | null {
-  try {
-    return parsedToMinor(parsed, scale);
-  } catch (error) {
-    if (error instanceof ValidationError) return null;
-    throw error;
-  }
-}
-
-async function updateIfCurrencyHeld(
-  financingId: string,
-  paymentAmount: number,
-  { ownerId, currency }: FinancingOwnerAccount
-): Promise<VehicleFinancing | null> {
-  if (currency === null) return null;
-  const minor = minorOrNull(paymentAmount, minorUnitScale(currency));
-  if (minor === null) return null;
-  return repos().financing.updateIfCurrency(
-    financingId,
-    { paymentAmount: minor },
-    ownerId,
-    currency
-  );
-}
-
-async function updatePaymentAmount(
-  financingId: string,
-  paymentAmount: number
-): Promise<VehicleFinancing> {
-  const account = await financingAccount(financingId);
-  const scale = minorUnitScale(account.currency ?? DEFAULT_CURRENCY);
-  const guarded = await updateIfCurrencyHeld(financingId, paymentAmount, account);
-  if (guarded) return financingWithBalanceToApi(guarded, scale);
-  const updated = await repos().preferences.writeAtScale(account.ownerId, scale, () =>
-    repos().financing.update(financingId, {
-      paymentAmount: parsedToMinor(paymentAmount, scale),
-      updatedAt: new Date(),
-    })
-  );
-  return financingRowToApi(updated);
+  const vehicle = await repos().vehicles.findById(row.vehicleId);
+  if (!vehicle) throw new NotFoundError('Financing');
+  return financingWithBalanceToApi(row, await repos().preferences.moneyScale(vehicle.userId));
 }
 
 routes.get(
@@ -318,9 +280,18 @@ routes.patch(
   async (c) => {
     const { financingId } = c.req.valid('param');
     const { paymentAmount } = c.req.valid('json');
+    const { ownerId, currency } = await financingAccount(financingId);
+    const scale = minorUnitScale(currency ?? DEFAULT_CURRENCY);
+
+    const updated = await repos().preferences.writeAtScale(ownerId, scale, () =>
+      repos().financing.update(financingId, {
+        paymentAmount: parsedToMinor(paymentAmount, scale),
+        updatedAt: new Date(),
+      })
+    );
     return c.json({
       success: true,
-      data: await updatePaymentAmount(financingId, paymentAmount),
+      data: await financingRowToApi(updated),
       message: 'Payment amount updated successfully',
     });
   }
@@ -361,7 +332,7 @@ routes.put(
   async (c) => {
     const { financingId } = c.req.valid('param');
 
-    const updated = await deactivateFinancing(financingId);
+    const updated = await deactivateFinancing(financingId, await financingOwner(financingId));
 
     return c.json({
       success: true,
@@ -378,7 +349,7 @@ routes.delete(
   async (c) => {
     const { financingId } = c.req.valid('param');
 
-    await deactivateFinancing(financingId);
+    await deactivateFinancing(financingId, await financingOwner(financingId));
 
     return c.json({
       success: true,

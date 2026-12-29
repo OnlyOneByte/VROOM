@@ -192,16 +192,6 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
     return row ?? null;
   }
 
-  async findVehicleOwnerCurrency(vehicleId: string): Promise<string | null | undefined> {
-    const [row] = await this.db
-      .select({ currency: userPreferences.currencyUnit })
-      .from(vehicles)
-      .leftJoin(userPreferences, eq(userPreferences.userId, vehicles.userId))
-      .where(eq(vehicles.id, vehicleId))
-      .limit(1);
-    return row ? row.currency : undefined;
-  }
-
   async updateIfCurrency(
     id: string,
     data: Partial<NewVehicleFinancing>,
