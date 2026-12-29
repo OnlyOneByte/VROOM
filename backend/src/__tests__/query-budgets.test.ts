@@ -9,6 +9,7 @@ import { appContext } from '../app-context';
 import * as schema from '../db/schema';
 import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
+import { AUTH_WRITE_SCENARIOS, type PreparedCall } from '../test-helpers/auth-budget-scenarios';
 import { FakePhotosStore, makeFakePhotosClient } from '../test-helpers/fake-google-photos-client';
 import {
   createTestApp,
@@ -63,13 +64,6 @@ const FORM_SAVE: Record<string, (call: SweepCall, plainCarId: string) => SweepCa
 };
 
 const IMPORT_ROWS = 20;
-
-interface PreparedCall {
-  path?: string;
-  call: SweepCall;
-  cookie?: string;
-  check?: (res: Response) => Promise<void>;
-}
 
 async function createdId(ctx: TestApp, path: string, body: object): Promise<string> {
   const res = await ctx.authed('POST', path, body);
@@ -472,6 +466,7 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'GET /api/v1/overrides': (ctx) => oneOwnOverride(ctx),
   'GET /api/v1/admin/invites': (ctx) => onePendingInvite(ctx),
   'GET /api/v1/admin/pending-accounts': (ctx) => onePendingAccount(ctx),
+  ...AUTH_WRITE_SCENARIOS,
 };
 
 const PREPARED: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
@@ -571,6 +566,7 @@ beforeAll(async () => {
     const call = worst?.call ?? swapped;
     const cookie = worst?.cookie ?? (await requestAs(ctx, ctx.user.id)).cookie;
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
+    await worst?.ready?.();
     const measured: Response[] = [];
     traces[key] = await traceRequest(async () => {
       const res = await sendSweepCall(ctx.app, cookie, method, worst?.path ?? path, call);
