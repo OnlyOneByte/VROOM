@@ -7,6 +7,7 @@ import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-ser
 import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
 import { finishedRestoreJobForTests } from '../api/sync/restore-jobs';
 import { appContext } from '../app-context';
+import { CONFIG } from '../config';
 import * as schema from '../db/schema';
 import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
 import { roleManageGrantOf } from '../permissions/role-managers';
@@ -258,9 +259,9 @@ const PENDING_SINCE = '2024-06-02T00:00:00.000Z';
 const VLM_REPLY = '{"amount": 23.45, "category": "fuel", "vendor": "Shell"}';
 const realFetch = globalThis.fetch;
 
-async function dataOf<T>(res: Response): Promise<T> {
+async function dataOf<T>(res: Response, status = 200): Promise<T> {
   const body = await json<DataEnvelope<T>>(res);
-  expect(res.status, JSON.stringify(body)).toBe(200);
+  expect(res.status, JSON.stringify(body)).toBe(status);
   return body.data;
 }
 
@@ -652,6 +653,100 @@ async function onePendingAccount(ctx: TestApp): Promise<PreparedCall> {
   return { path: '/api/v1/admin/pending-accounts', call: {}, cookie: admin.cookie, check };
 }
 
+function expectData(expected: object, status = 200): (res: Response) => Promise<void> {
+  return async (res) =>
+    expect(await dataOf<object>(res, status)).toEqual(expect.objectContaining(expected));
+}
+
+let writesAdmin: Promise<Invitee> | undefined;
+
+function adminForWrites(ctx: TestApp): Promise<Invitee> {
+  writesAdmin ??= budgetAdmin(ctx, 'budget-writes-admin');
+  return writesAdmin;
+}
+
+async function adminCall(
+  ctx: TestApp,
+  path: string,
+  call: SweepCall,
+  check: (res: Response) => Promise<void>
+): Promise<PreparedCall> {
+  return { path, call, cookie: (await adminForWrites(ctx)).cookie, check };
+}
+
+async function newInvite(ctx: TestApp): Promise<PreparedCall> {
+  const email = 'budget-new-invite@test.invalid';
+  const check = expectData({ email, status: 'active' }, 201);
+  return adminCall(ctx, '/api/v1/admin/invites', { body: { email } }, check);
+}
+
+async function revokedInvite(ctx: TestApp): Promise<PreparedCall> {
+  const admin = await adminForWrites(ctx);
+  const res = await admin.request('POST', '/api/v1/admin/invites', {
+    email: 'budget-revoked-invite@test.invalid',
+  });
+  const created = await json<DataEnvelope<{ id: string }>>(res);
+  expect(res.status, JSON.stringify(created)).toBe(201);
+  const check = expectData({ id: created.data.id, status: 'revoked' });
+  return adminCall(ctx, `/api/v1/admin/invites/${created.data.id}`, {}, check);
+}
+
+async function pendingAccountId(id: string): Promise<string> {
+  await appContext()
+    .asyncDb.insert(schema.users)
+    .values({
+      id,
+      email: `${id}@test.invalid`,
+      displayName: 'Budget pending',
+      pendingApprovalAt: new Date(PENDING_SINCE),
+    });
+  return id;
+}
+
+async function approvedAccount(ctx: TestApp): Promise<PreparedCall> {
+  const id = await pendingAccountId('budget-approved-account');
+  const path = `/api/v1/admin/pending-accounts/${id}/approve`;
+  return adminCall(ctx, path, {}, expectData({ id }));
+}
+
+async function rejectedAccount(ctx: TestApp): Promise<PreparedCall> {
+  const id = await pendingAccountId('budget-rejected-account');
+  return adminCall(ctx, `/api/v1/admin/pending-accounts/${id}`, {}, expectData({ id }));
+}
+
+async function disabledUser(ctx: TestApp): Promise<PreparedCall> {
+  const { id } = await createInvitee(ctx, 'budget-disabled-user');
+  const check = expectData({ id, status: 'disabled' });
+  return adminCall(ctx, `/api/v1/admin/users/${id}/disable`, {}, check);
+}
+
+async function enabledUser(ctx: TestApp): Promise<PreparedCall> {
+  const { id } = await createInvitee(ctx, 'budget-enabled-user');
+  await ctx.sql.run('UPDATE users SET disabled_at = 1767225600 WHERE id = ?', [id]);
+  const check = expectData({ id, status: 'active' });
+  return adminCall(ctx, `/api/v1/admin/users/${id}/enable`, {}, check);
+}
+
+async function signedOutUser(ctx: TestApp): Promise<PreparedCall> {
+  const { id } = await createInvitee(ctx, 'budget-signed-out-user');
+  const check = expectData({ id, ended: 1 });
+  return adminCall(ctx, `/api/v1/admin/users/${id}/sessions/end`, {}, check);
+}
+
+const signupConfig = CONFIG.signup as { mode?: string };
+const signupModeWas = signupConfig.mode;
+
+async function toggledSignupMode(ctx: TestApp): Promise<PreparedCall> {
+  signupConfig.mode = undefined;
+  const admin = await adminForWrites(ctx);
+  const current = await dataOf<{ mode: string; modeLocked: boolean }>(
+    await admin.request('GET', '/api/v1/admin/signup')
+  );
+  expect(current.modeLocked).toBe(false);
+  const mode = current.mode === 'approval' ? 'invite' : 'approval';
+  return adminCall(ctx, '/api/v1/admin/signup', { body: { mode } }, expectData({ mode }));
+}
+
 const FAKE_STORAGE = {
   domain: 'storage',
   providerType: 'fake',
@@ -822,6 +917,14 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'DELETE /api/v1/overrides': asSoleRoleManager(removeOneOverride),
   'GET /api/v1/admin/invites': (ctx) => onePendingInvite(ctx),
   'GET /api/v1/admin/pending-accounts': (ctx) => onePendingAccount(ctx),
+  'POST /api/v1/admin/invites': (ctx) => newInvite(ctx),
+  'DELETE /api/v1/admin/invites/:id': (ctx) => revokedInvite(ctx),
+  'POST /api/v1/admin/pending-accounts/:id/approve': (ctx) => approvedAccount(ctx),
+  'DELETE /api/v1/admin/pending-accounts/:id': (ctx) => rejectedAccount(ctx),
+  'POST /api/v1/admin/users/:id/disable': (ctx) => disabledUser(ctx),
+  'POST /api/v1/admin/users/:id/enable': (ctx) => enabledUser(ctx),
+  'POST /api/v1/admin/users/:id/sessions/end': (ctx) => signedOutUser(ctx),
+  'PUT /api/v1/admin/signup': (ctx) => toggledSignupMode(ctx),
   'POST /api/v1/shares/:id/resend': (ctx) => ownerResendsPendingShare(ctx),
   'POST /api/v1/shares/:id/accept': (ctx) => inviteeAnswersPendingShare(ctx, 'accept'),
   'POST /api/v1/shares/:id/decline': (ctx) => inviteeAnswersPendingShare(ctx, 'decline'),
@@ -972,6 +1075,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
+  signupConfig.mode = signupModeWas;
   stopReceiptStubs();
   setPushSenderForTest(null);
   sweepConfig(false);
