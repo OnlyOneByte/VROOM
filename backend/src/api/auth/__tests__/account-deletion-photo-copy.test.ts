@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import * as rowLocks from '../../../db/row-locks';
 import {
   createTestApp,
   type DataEnvelope,
@@ -11,7 +12,11 @@ import { seedCar, shareCar } from '../../../test-helpers/members';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 import type { UploadParams } from '../../providers/domains/storage/storage-provider';
-import { copyLeaverPhotos, copyPhotosForPendingDeletions } from '../deletion-photo-copy';
+import {
+  copyLeaverPhotos,
+  copyPhotosForPendingDeletions,
+  PHOTO_COPY_BATCH,
+} from '../deletion-photo-copy';
 import { purgeDueDeletions } from '../deletion-purge';
 import { purgeExpiredSessions } from '../session-purge';
 
@@ -550,15 +555,143 @@ describe('photos on a car handed over before the account leaves', () => {
     expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
   });
 
-  test('a default storage that cannot be opened falls back to a healthy spare', async () => {
+  test('a default storage that is turned off leaves the copy to a healthy spare, which the recipient then reads', async () => {
     const spare = `${receiving}-spare`;
     await addStorage(member.id, spare);
-    openingFails(receiving);
+    await ctx.sql.run("UPDATE user_providers SET status = 'disabled' WHERE id = ?", [receiving]);
 
     expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(1);
 
     expect(await refsOf(PHOTO)).toEqual([{ provider_id: spare, status: 'active' }]);
+    expect((await purgeDueDeletions(atDeadline())).purged).toBe(1);
+    const res = await thumbnail();
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(BYTES);
   });
+
+  test('a default storage that throws while opening gets no copy anywhere, and the purge waits', async () => {
+    const spare = `${receiving}-spare`;
+    await addStorage(member.id, spare);
+    openingFails(receiving);
+    const spareUploads = spyOn(bucket(spare), 'upload');
+    const downloads = spyOn(bucket(leaving), 'download');
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+    expect((await purgeDueDeletions(atDeadline())).photos_elsewhere).toBe(1);
+
+    expect(spareUploads).not.toHaveBeenCalled();
+    expect(downloads).not.toHaveBeenCalled();
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+    expect(await droppedAudits()).toEqual([]);
+  });
+
+  test('storage that needs signing in again by the time the upload starts is not written to', async () => {
+    const source = bucket(leaving);
+    const realDownload = source.download.bind(source);
+    spyOn(source, 'download').mockImplementation(async (...args) => {
+      await ctx.sql.run("UPDATE user_providers SET status = 'needs_reauth' WHERE id = ?", [
+        receiving,
+      ]);
+      return realDownload(...args);
+    });
+    const uploads = spyOn(bucket(receiving), 'upload');
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+    expect(uploads).not.toHaveBeenCalled();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+  });
+
+  test.each([
+    ['needs signing in again', 'needs_reauth'],
+    ['is in error', 'error'],
+  ])(
+    'storage that %s by the repoint does not take the ref, the upload is removed and no other storage is tried',
+    async (_, status) => {
+      const spare = `${receiving}-spare`;
+      await addStorage(member.id, spare);
+      const store = bucket(receiving);
+      const realUpload = store.upload.bind(store);
+      let uploadedKey = '';
+      spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
+        const stored = await realUpload(params);
+        uploadedKey = stored.externalId;
+        await ctx.sql.run('UPDATE user_providers SET status = ? WHERE id = ?', [status, receiving]);
+        return stored;
+      });
+      const spareUploads = spyOn(bucket(spare), 'upload');
+
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+      expect(uploadedKey).not.toBe('');
+      await expect(
+        store.download({ providerType: 'fake', externalId: uploadedKey })
+      ).rejects.toThrow();
+      expect(spareUploads).not.toHaveBeenCalled();
+      expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+    }
+  );
+
+  test('a repoint that fails after a successful upload removes that upload and tries no other storage', async () => {
+    const spare = `${receiving}-spare`;
+    await addStorage(member.id, spare);
+    const store = bucket(receiving);
+    const realUpload = store.upload.bind(store);
+    let uploadedKey = '';
+    spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
+      const stored = await realUpload(params);
+      uploadedKey = stored.externalId;
+      return stored;
+    });
+    const spareUploads = spyOn(bucket(spare), 'upload');
+    const failingLocks = spyOn(rowLocks, 'lockAll').mockRejectedValue(
+      new Error('could not serialize access')
+    );
+
+    try {
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+    } finally {
+      failingLocks.mockRestore();
+    }
+
+    expect(uploadedKey).not.toBe('');
+    await expect(
+      store.download({ providerType: 'fake', externalId: uploadedKey })
+    ).rejects.toThrow();
+    expect(spareUploads).not.toHaveBeenCalled();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+  });
+
+  test.each([
+    ['cannot be read back', () => Promise.reject(new Error('AccessDenied'))],
+    ['reads back different bytes', () => Promise.resolve(Buffer.from('other-bytes'))],
+  ])(
+    'a copy that %s through the recipient storage is removed, the ref stays and no other storage is tried',
+    async (_, readBack) => {
+      const spare = `${receiving}-spare`;
+      await addStorage(member.id, spare);
+      const store = bucket(receiving);
+      const realUpload = store.upload.bind(store);
+      let uploadedKey = '';
+      spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
+        const stored = await realUpload(params);
+        uploadedKey = stored.externalId;
+        return stored;
+      });
+      spyOn(store, 'download').mockImplementation(readBack);
+      const deletes = spyOn(store, 'delete');
+      const spareUploads = spyOn(bucket(spare), 'upload');
+
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+      expect(uploadedKey).not.toBe('');
+      expect(deletes).toHaveBeenCalledWith({ providerType: store.type, externalId: uploadedKey });
+      expect(spareUploads).not.toHaveBeenCalled();
+      expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+      expect((await purgeDueDeletions(atDeadline())).photos_elsewhere).toBe(1);
+    }
+  );
 
   test('storage that needs signing in again or is in error is never written to, and the purge waits', async () => {
     const spare = `${receiving}-spare`;
@@ -637,6 +770,27 @@ describe('photos on a car handed over before the account leaves', () => {
     expect(await copyLeaverPhotos(leaveRequest(), inGrace(), 1)).toBe(0);
     expect(failing).toHaveBeenCalledTimes(2);
     expect(await refsOf('copy-photo-2')).toEqual([{ provider_id: revoked, status: 'active' }]);
+  });
+
+  test('on the scheduled purge path, a ref behind a full batch of failing ones is copied within two runs', async () => {
+    const revoked = `${leaving}-revoked`;
+    await addStorage(ctx.user.id, revoked);
+    for (let i = 0; i < PHOTO_COPY_BATCH; i++) {
+      const n = String(i).padStart(3, '0');
+      await photoOnTheCar(`copy-failing-${n}`, `a-revoked-ref-${n}`, revoked);
+    }
+    const failing = spyOn(bucket(revoked), 'download').mockRejectedValue(new Error('revoked'));
+    dueSecond = Math.floor(Date.now() / 1000) - 60;
+    await scheduleLeave(ctx.user.id);
+
+    await purgeExpiredSessions();
+    expect(failing).toHaveBeenCalledTimes(PHOTO_COPY_BATCH);
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+
+    await purgeExpiredSessions();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
+    expect(failing).toHaveBeenCalledTimes(PHOTO_COPY_BATCH);
+    expect(await stillThere(ctx.user.id)).toBe(true);
   });
 
   test("an active copy in recipient storage that needs signing in again doesn't count, so the purge waits", async () => {
