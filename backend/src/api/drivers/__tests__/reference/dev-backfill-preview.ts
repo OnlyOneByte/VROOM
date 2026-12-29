@@ -26,8 +26,7 @@ import { listDrivers } from './dev-drivers-repository';
 export const DEV_BACKFILL_PREVIEW_SHA = '532e0365183596cc1399daf0c90d701d9953b88b';
 
 type BackfillRequest =
-  | { mode: 'logged' }
-  | { mode: 'range'; driverId: string; from: number; to: number };
+  { mode: 'logged' } | { mode: 'range'; driverId: string; from: number; to: number };
 
 type Kind = BackfilledEntry['kind'];
 
