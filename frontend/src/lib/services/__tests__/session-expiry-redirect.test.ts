@@ -67,15 +67,15 @@ function installDevicePushSubscription(
 	const fakeSubscription = (at: string): FakeSubscription => ({
 		endpoint: at,
 		toJSON: () => ({ endpoint: at, keys: { p256dh: 'p256dh', auth: 'auth' } }),
-		unsubscribe
+		unsubscribe: () => unsubscribe(at)
 	});
-	const unsubscribe = vi.fn(() =>
+	const unsubscribe = vi.fn((at: string) =>
 		refuseUnsubscribe
 			? Promise.reject(new Error('push service unreachable'))
 			: new Promise<boolean>(resolve => {
 					finishUnsubscribe = () => {
 						heldUnsubscribes.delete(finishUnsubscribe);
-						current = null;
+						if (current?.endpoint === at) current = null;
 						resolve(true);
 					};
 					if (holdUnsubscribe) heldUnsubscribes.add(finishUnsubscribe);
@@ -87,9 +87,8 @@ function installDevicePushSubscription(
 		return Promise.resolve(current);
 	});
 	current = endpoint ? fakeSubscription(endpoint) : null;
-	const registration = {
-		pushManager: { getSubscription: () => Promise.resolve(current), subscribe }
-	};
+	const getSubscription = vi.fn(() => Promise.resolve(current));
+	const registration = { pushManager: { getSubscription, subscribe } };
 	vi.stubGlobal('Notification', { permission: 'granted' });
 	vi.stubGlobal('PushManager', class {});
 	sharedServiceWorker.getRegistration = () => Promise.resolve(registration);
@@ -97,6 +96,11 @@ function installDevicePushSubscription(
 	return {
 		unsubscribe,
 		subscribe,
+		getSubscription,
+		currentSubscription: () => current,
+		replaceWith: (at: string) => {
+			current = fakeSubscription(at);
+		},
 		finishUnsubscribe: () => finishUnsubscribe(),
 		currentEndpoint: () => current?.endpoint ?? null
 	};
@@ -371,7 +375,9 @@ describe('push on a device the next account signs in on', () => {
 		render(PushNotificationsCard);
 		await vi.waitFor(() => expect(device.unsubscribe).toHaveBeenCalledTimes(1));
 		await vi.waitFor(() => expect(requested('/push/vapid-public-key')).toBe(true));
-		expect(screen.getByTestId('push-loading')).toBeInTheDocument();
+		expect(screen.queryByTestId('push-toggle')?.getAttribute('aria-checked') ?? 'false').toBe(
+			'false'
+		);
 
 		device.finishUnsubscribe();
 
@@ -483,33 +489,141 @@ describe('push on a device the next account signs in on', () => {
 		expect(device.unsubscribe).not.toHaveBeenCalled();
 	});
 
-	it('an enable that finishes after the account switched releases the new subscription', async () => {
-		const device = installDevicePushSubscription(null);
-		let sendVapidKey = () => {};
-		mockFetch.mockImplementation((url: string) => {
+	function holdRequest(heldPath: string, respond?: () => Response) {
+		let release = () => {};
+		const answerNormally = mockFetch.getMockImplementation();
+		let held = false;
+		mockFetch.mockImplementation((url: string, init?: globalThis.RequestInit) => {
 			const path = String(url).replace('/api/v1', '');
-			if (path === '/push/vapid-public-key') {
-				return new Promise<Response>(resolve => {
-					sendVapidKey = () => resolve(answer({ enabled: true, publicKey: 'AAAA' }));
-				});
-			}
-			return Promise.resolve(answer({ id: 'sub-1' }));
+			if (path !== heldPath || held) return answerNormally?.(url, init);
+			held = true;
+			return new Promise<Response>(resolve => {
+				release = () => resolve(respond ? respond() : answerNormally?.(url, init));
+			});
 		});
+		return () => release();
+	}
+
+	function removedEndpoints(): string[] {
+		return mockFetch.mock.calls
+			.filter(([url, init]) => String(url).endsWith('/push/subscribe') && init?.method === 'DELETE')
+			.map(([, init]) => (JSON.parse(String(init.body)) as { endpoint: string }).endpoint);
+	}
+
+	function logoutBody(): unknown {
+		const call = mockFetch.mock.calls.find(([url]) => String(url).endsWith('/auth/logout'));
+		return call?.[1]?.body ? JSON.parse(String(call[1].body)) : null;
+	}
+
+	it("an enable whose server key arrives after the account switched doesn't subscribe", async () => {
+		const device = installDevicePushSubscription(null);
+		const sendVapidKey = holdRequest('/push/vapid-public-key');
 
 		const enabling = enablePush();
 		await vi.waitFor(() => expect(requested('/push/vapid-public-key')).toBe(true));
 		authStore.setUser(accountB);
 		await pushReleaseSettled();
-		expect(device.unsubscribe).not.toHaveBeenCalled();
 		sendVapidKey();
 
 		expect(await enabling).toEqual({ ok: false, reason: 'error' });
-		expect(device.subscribe).toHaveBeenCalledTimes(1);
-		expect(device.unsubscribe).toHaveBeenCalledTimes(1);
-		expect(device.currentEndpoint()).toBeNull();
+		expect(device.subscribe).not.toHaveBeenCalled();
+		expect(device.unsubscribe).not.toHaveBeenCalled();
 		expect(postedEndpoints()).toEqual([]);
 		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
 		expect(await devicePushStatus()).toBe('off');
+	});
+
+	it("an enable resumed after the next account turned its own push on leaves the next account's subscription on", async () => {
+		const device = installDevicePushSubscription(null);
+		const sendVapidKey = holdRequest('/push/vapid-public-key');
+		const enablingAsPrevious = enablePush();
+		await vi.waitFor(() => expect(requested('/push/vapid-public-key')).toBe(true));
+
+		authStore.setUser(accountB);
+		await pushReleaseSettled();
+		expect(await enablePush()).toEqual({ ok: true });
+		expect(localStorage.getItem('vroom_push_owner')).toBe(accountB.id);
+		sendVapidKey();
+
+		expect(await enablingAsPrevious).toEqual({ ok: false, reason: 'error' });
+		expect(device.unsubscribe).not.toHaveBeenCalled();
+		expect(device.currentEndpoint()).toBe(NEXT_ENDPOINT);
+		expect(localStorage.getItem('vroom_push_owner')).toBe(accountB.id);
+		expect(await devicePushStatus()).toBe('subscribed');
+	});
+
+	it('an enable whose server registration finishes after the account switched releases the subscription it made', async () => {
+		const device = installDevicePushSubscription(null);
+		const finishRegistration = holdRequest('/push/subscribe');
+
+		const enabling = enablePush();
+		await vi.waitFor(() => expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]));
+		authStore.setUser(accountB);
+		finishRegistration();
+
+		expect(await enabling).toEqual({ ok: false, reason: 'error' });
+		await pushReleaseSettled();
+		expect(device.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(device.unsubscribe).toHaveBeenCalledWith(NEXT_ENDPOINT);
+		expect(device.currentEndpoint()).toBeNull();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		expect(await devicePushStatus()).toBe('off');
+	});
+
+	it("a 401 for a request this tab sent before it switched accounts leaves the next account's push on", async () => {
+		const deliverExpiry = holdRequest('/expenses', () => unauthorized());
+		const failing = apiClient.get('/expenses').catch((error: unknown) => error);
+		await vi.waitFor(() => expect(requested('/expenses')).toBe(true));
+		const device = installDevicePushSubscription(NEXT_ENDPOINT);
+		pushTurnedOnBy(accountB);
+
+		await authStore.recheckSession();
+		expect(authStore.user?.id).toBe(accountB.id);
+		deliverExpiry();
+		await failing;
+		await pushReleaseSettled();
+
+		expect(device.unsubscribe).not.toHaveBeenCalled();
+		expect(device.currentEndpoint()).toBe(NEXT_ENDPOINT);
+		expect(localStorage.getItem('vroom_push_owner')).toBe(accountB.id);
+	});
+
+	it('signing out turns off the subscription it checked, even if the device holds another one by the time it acts', async () => {
+		const device = installDevicePushSubscription('https://push.example/signing-out');
+		pushTurnedOnBy(mockUser);
+		device.getSubscription.mockImplementationOnce(() => {
+			const checked = device.currentSubscription();
+			device.replaceWith(NEXT_ENDPOINT);
+			return Promise.resolve(checked);
+		});
+
+		await authStore.logout();
+
+		expect(device.getSubscription).toHaveBeenCalledTimes(1);
+		expect(device.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(device.unsubscribe).toHaveBeenCalledWith('https://push.example/signing-out');
+		expect(device.currentEndpoint()).toBe(NEXT_ENDPOINT);
+		expect(removedEndpoints()).toEqual(['https://push.example/signing-out']);
+		expect(logoutBody()).toEqual({ pushEndpoint: 'https://push.example/signing-out' });
+	});
+
+	it("takes the browser's push lock for every change, so another tab's sign-in or enable can't interleave", async () => {
+		const request = vi.fn((_name: string, task: () => Promise<unknown>) => task());
+		Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
+		try {
+			const device = installDevicePushSubscription(null);
+			expect(await enablePush()).toEqual({ ok: true });
+			authStore.setUser(accountB);
+			await pushReleaseSettled();
+
+			expect(device.unsubscribe).toHaveBeenCalledWith(NEXT_ENDPOINT);
+			expect(request).toHaveBeenCalledTimes(2);
+			expect(new Set(request.mock.calls.map(([name]) => name))).toEqual(
+				new Set(['vroom-push-subscription'])
+			);
+		} finally {
+			Reflect.deleteProperty(navigator, 'locks');
+		}
 	});
 
 	it('a cold start that finds the session ended turns off the push of the account it last knew', async () => {

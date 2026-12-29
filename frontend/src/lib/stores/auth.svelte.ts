@@ -97,13 +97,17 @@ function scheduleDevicePush(task: (push: PushModule) => Promise<unknown>): void 
 		.catch(warnPushReleaseFailed);
 }
 
-function releaseDevicePush(outgoingUserId: string | undefined): void {
+function releaseDevicePush(outgoingUserId: string | null | undefined): void {
 	if (!outgoingUserId) return;
 	scheduleDevicePush(push => push.releasePushForSignOut({ deviceOnly: true, outgoingUserId }));
 }
 
-function reconcileDevicePush(currentUserId: string): void {
-	scheduleDevicePush(push => push.reconcilePushOwner(currentUserId));
+function releaseDevicePushOfOtherAccount(incomingUserId: string): void {
+	scheduleDevicePush(async push => {
+		const outgoingUserId = push.pushOwner();
+		if (outgoingUserId === incomingUserId) return null;
+		return push.releasePushForSignOut({ deviceOnly: true, outgoingUserId });
+	});
 }
 
 function createAuthStore() {
@@ -130,7 +134,7 @@ function createAuthStore() {
 		rememberUser(nextUser);
 		setOfflineQueueOwner(nextUser.id);
 		setReadCacheOwner(nextUser.id);
-		reconcileDevicePush(nextUser.id);
+		releaseDevicePushOfOtherAccount(nextUser.id);
 	}
 
 	function signOut(): void {
@@ -195,8 +199,8 @@ function createAuthStore() {
 			if (newToken) token = newToken;
 		},
 
-		clearUser() {
-			releaseDevicePush(user?.id);
+		clearUser(endedUserId: string | null = user?.id ?? null) {
+			releaseDevicePush(endedUserId);
 			signOut();
 		},
 
@@ -316,4 +320,4 @@ function createAuthStore() {
 
 export const authStore = createAuthStore();
 
-provideSessionEnd(() => authStore.clearUser());
+provideSessionEnd(endedUserId => authStore.clearUser(endedUserId));

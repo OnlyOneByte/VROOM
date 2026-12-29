@@ -10,8 +10,9 @@ const releasePushForSignOut = vi.hoisted(() =>
 		Promise.resolve<string | null>(null)
 	)
 );
-const reconcilePushOwner = vi.hoisted(() => vi.fn((_userId: string) => Promise.resolve()));
-vi.mock('#lib/utils/push.ts', () => ({ releasePushForSignOut, reconcilePushOwner }));
+const devicePush = vi.hoisted(() => ({ owner: null as string | null }));
+const pushOwner = vi.hoisted(() => vi.fn(() => devicePush.owner));
+vi.mock('#lib/utils/push.ts', () => ({ releasePushForSignOut, pushOwner }));
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -86,6 +87,7 @@ describe('Auth Store', () => {
 		authStore.clearUser();
 		await pushReleaseSettled();
 		vi.clearAllMocks();
+		devicePush.owner = mockUser.id;
 		authStore.setLoading(true);
 	});
 
@@ -148,6 +150,18 @@ describe('Auth Store', () => {
 			expect(mockFetch).not.toHaveBeenCalled();
 		});
 
+		it('releases the push of the account whose session ended, not the one signed in now', async () => {
+			authStore.setUser(otherUser);
+			await devicePushReleases(1);
+			vi.clearAllMocks();
+
+			authStore.clearUser(mockUser.id);
+
+			await devicePushReleases(1);
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true, outgoingUserId: '1' });
+			expect(authStore.isAuthenticated).toBe(false);
+		});
+
 		it('leaves push alone in a tab that holds no account, whatever another tab remembers', async () => {
 			localStorage.setItem('vroom_last_user', JSON.stringify(otherUser));
 
@@ -174,39 +188,58 @@ describe('Auth Store', () => {
 	});
 
 	describe('signing in on a device another account used', () => {
-		it('checks who owns this device push subscription every time someone signs in', async () => {
+		it("releases the previous account's push through the sign-out release when a different user signs in", async () => {
 			authStore.setUser(mockUser);
 			authStore.setUser(otherUser);
 
-			await vi.waitFor(() => expect(reconcilePushOwner).toHaveBeenCalledTimes(2));
-			expect(reconcilePushOwner).toHaveBeenNthCalledWith(1, '1');
-			expect(reconcilePushOwner).toHaveBeenNthCalledWith(2, '2');
-			expect(releasePushForSignOut).not.toHaveBeenCalled();
+			await devicePushReleases(1);
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true, outgoingUserId: '1' });
 			expect(authStore.user).toEqual(otherUser);
 		});
 
-		it('checks the push owner on a cold start, against the user the server signs in', async () => {
+		it('does not release push when the same user signs in again', async () => {
+			authStore.setUser(mockUser);
+			authStore.setUser({ ...mockUser, displayName: 'Renamed' });
+			await pushReleaseSettled();
+
+			expect(pushOwner).toHaveBeenCalledTimes(2);
+			expect(releasePushForSignOut).not.toHaveBeenCalled();
+		});
+
+		it('releases push another account turned on, on a cold start the server signs a different user into', async () => {
 			localStorage.setItem('vroom_last_user', JSON.stringify(mockUser));
 			mockFetch.mockResolvedValueOnce(mockApiResponse({ user: otherUser }));
 
 			await authStore.initialize({ fromCache: false });
 
-			await vi.waitFor(() => expect(reconcilePushOwner).toHaveBeenCalledWith('2'));
+			await devicePushReleases(1);
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true, outgoingUserId: '1' });
 			expect(authStore.user).toEqual(otherUser);
 		});
 
-		it('still signs the new user in when checking the push owner throws', async () => {
-			const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-			reconcilePushOwner.mockImplementationOnce(() => {
-				throw new Error('no service worker');
+		it('releases a subscription no account is recorded for when someone signs in', async () => {
+			devicePush.owner = null;
+
+			authStore.setUser(mockUser);
+
+			await devicePushReleases(1);
+			expect(releasePushForSignOut).toHaveBeenCalledWith({
+				deviceOnly: true,
+				outgoingUserId: null
 			});
+		});
+
+		it('still signs the new user in when releasing the previous push throws', async () => {
+			const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+			const failure = new Error('no service worker');
+			releasePushForSignOut.mockRejectedValueOnce(failure);
 			authStore.setUser(mockUser);
 
 			authStore.setUser(otherUser);
 
 			expect(authStore.user).toEqual(otherUser);
 			expect(authStore.isAuthenticated).toBe(true);
-			await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+			await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.any(String), failure));
 			warn.mockRestore();
 		});
 	});

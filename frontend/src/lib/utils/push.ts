@@ -1,7 +1,7 @@
 import { browser } from '$app/env';
 import { pushApi, type PushSubscribeInput } from '#lib/services/push-api.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
-import { authStore, pushReleaseSettled } from '#lib/stores/auth.svelte.ts';
+import { currentAccountId } from '#lib/services/api-client.ts';
 
 export type PushStatus = 'unsupported' | 'unconfigured' | 'denied' | 'subscribed' | 'off' | 'error';
 
@@ -67,6 +67,7 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuf
 }
 
 const PUSH_OWNER_KEY = 'vroom_push_owner';
+const PUSH_LOCK = 'vroom-push-subscription';
 
 function recordPushOwner(userId: string | null): void {
 	try {
@@ -77,7 +78,7 @@ function recordPushOwner(userId: string | null): void {
 	}
 }
 
-function pushOwner(): string | null {
+export function pushOwner(): string | null {
 	try {
 		return localStorage.getItem(PUSH_OWNER_KEY);
 	} catch {
@@ -89,10 +90,19 @@ function ownedBy(userId: string | null): boolean {
 	return pushOwner() === userId;
 }
 
-async function unsubscribeDevice(sub: PushSubscription): Promise<boolean> {
-	const owner = pushOwner();
+let inTabQueue: Promise<unknown> = Promise.resolve();
+
+function exclusive<T>(task: () => Promise<T>): Promise<T> {
+	const locks: LockManager | null = browser ? navigator.locks : null;
+	if (locks) return locks.request(PUSH_LOCK, task);
+	const run = inTabQueue.then(task);
+	inTabQueue = run.catch(() => undefined);
+	return run;
+}
+
+async function releaseSubscription(sub: PushSubscription): Promise<boolean> {
 	const gone = await sub.unsubscribe();
-	if (gone && pushOwner() === owner) recordPushOwner(null);
+	if (gone) recordPushOwner(null);
 	return gone;
 }
 
@@ -103,10 +113,11 @@ async function readSubscription(): Promise<PushSubscription | null> {
 	return registration.pushManager.getSubscription();
 }
 
-export async function getExistingSubscription(): Promise<PushSubscription | null> {
-	await pushReleaseSettled();
-	const sub = await readSubscription();
-	return sub && ownedBy(authStore.user?.id ?? null) ? sub : null;
+export function getExistingSubscription(): Promise<PushSubscription | null> {
+	return exclusive(async () => {
+		const sub = await readSubscription();
+		return sub && ownedBy(currentAccountId()) ? sub : null;
+	});
 }
 
 function toSubscribePayload(sub: PushSubscription): PushSubscribeInput {
@@ -118,42 +129,48 @@ function toSubscribePayload(sub: PushSubscription): PushSubscribeInput {
 	};
 }
 
+const NOT_ENABLED: PushEnableOutcome = { ok: false, reason: 'error' };
+
+async function subscribeDevice(
+	registration: ServiceWorkerRegistration,
+	publicKey: string,
+	startedBy: string | null
+): Promise<PushEnableOutcome> {
+	const accountSwitched = () => currentAccountId() !== startedBy;
+	if (accountSwitched()) return NOT_ENABLED;
+	const existing = await registration.pushManager.getSubscription();
+	const reusable = existing && ownedBy(startedBy) ? existing : null;
+	if (existing && !reusable && !(await releaseSubscription(existing))) return NOT_ENABLED;
+	const sub =
+		reusable ??
+		(await registration.pushManager.subscribe({
+			userVisibleOnly: true,
+			applicationServerKey: urlBase64ToUint8Array(publicKey)
+		}));
+	if (!accountSwitched()) await pushApi.subscribe(toSubscribePayload(sub));
+	if (accountSwitched()) {
+		await releaseSubscription(sub).catch(warnReleaseFailed);
+		return NOT_ENABLED;
+	}
+	recordPushOwner(startedBy);
+	return { ok: true };
+}
+
 export async function enablePush(): Promise<PushEnableOutcome> {
 	if (!isPushSupported()) return { ok: false, reason: 'unsupported' };
 
-	const startedBy = authStore.user?.id ?? null;
-	const accountSwitched = () => (authStore.user?.id ?? null) !== startedBy;
+	const startedBy = currentAccountId();
 	let permission = getNotificationPermission();
 	if (permission === 'default') {
 		permission = await Notification.requestPermission();
 	}
 	if (permission !== 'granted') return { ok: false, reason: 'denied' };
-	if (accountSwitched()) return { ok: false, reason: 'error' };
 
 	try {
-		await pushReleaseSettled();
 		const vapid = await pushApi.getVapidPublicKey();
 		if (!vapid.enabled) return { ok: false, reason: 'unconfigured' };
 		const registration = await navigator.serviceWorker.ready;
-		const existing = await registration.pushManager.getSubscription();
-		const reusable = existing !== null && ownedBy(startedBy);
-		if (existing && !reusable && !(await unsubscribeDevice(existing))) {
-			return { ok: false, reason: 'error' };
-		}
-
-		const sub =
-			(reusable ? existing : null) ??
-			(await registration.pushManager.subscribe({
-				userVisibleOnly: true,
-				applicationServerKey: urlBase64ToUint8Array(vapid.publicKey)
-			}));
-		if (!accountSwitched()) await pushApi.subscribe(toSubscribePayload(sub));
-		if (accountSwitched()) {
-			await unsubscribeDevice(sub).catch(warnReleaseFailed);
-			return { ok: false, reason: 'error' };
-		}
-		recordPushOwner(startedBy);
-		return { ok: true };
+		return await exclusive(() => subscribeDevice(registration, vapid.publicKey, startedBy));
 	} catch (e) {
 		if (e instanceof ApiError && e.code === 'PUSH_NOT_CONFIGURED') {
 			return { ok: false, reason: 'unconfigured' };
@@ -174,24 +191,24 @@ export async function releasePushForSignOut({
 	deviceOnly = false,
 	outgoingUserId = null
 }: { deviceOnly?: boolean; outgoingUserId?: string | null } = {}): Promise<string | null> {
-	const sub = await readSubscription().catch(warnReleaseFailed);
-	if (!sub || !ownedBy(outgoingUserId)) return null;
-	await (deviceOnly ? unsubscribeDevice(sub) : disablePush()).catch(warnReleaseFailed);
-	return sub.endpoint;
+	const endpoint = await exclusive(async () => {
+		const sub = await readSubscription();
+		if (!sub || !ownedBy(outgoingUserId)) return null;
+		await releaseSubscription(sub).catch(warnReleaseFailed);
+		return sub.endpoint;
+	}).catch(warnReleaseFailed);
+	if (endpoint && !deviceOnly) await pushApi.unsubscribe(endpoint).catch(warnReleaseFailed);
+	return endpoint;
 }
 
-export async function reconcilePushOwner(currentUserId: string): Promise<void> {
-	const sub = await readSubscription().catch(warnReleaseFailed);
-	if (sub && !ownedBy(currentUserId)) await unsubscribeDevice(sub).catch(warnReleaseFailed);
-}
-
-export async function disablePush(): Promise<void> {
-	const sub = await readSubscription();
-	if (!sub) return;
-	const { endpoint } = sub;
-	try {
-		await unsubscribeDevice(sub);
-	} finally {
-		await pushApi.unsubscribe(endpoint);
-	}
+export function disablePush(): Promise<void> {
+	return exclusive(async () => {
+		const sub = await readSubscription();
+		if (!sub) return;
+		try {
+			await releaseSubscription(sub);
+		} finally {
+			await pushApi.unsubscribe(sub.endpoint);
+		}
+	});
 }

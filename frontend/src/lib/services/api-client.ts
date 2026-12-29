@@ -34,12 +34,12 @@ export const UNSAVED_ON_EXPIRY_MESSAGE =
 
 let sessionExpiry: Promise<void> | null = null;
 
-function handleSessionExpiry(url: string): Promise<void> {
+function handleSessionExpiry(url: string, sentAs: string | null): Promise<void> {
 	if (!browser) return Promise.resolve();
 	if (SELF_REPORTED_401_PATHS.some(path => url.includes(path))) return Promise.resolve();
 
 	if (!sessionExpiry) {
-		sessionExpiry = endSession();
+		sessionExpiry = endSession(sentAs);
 		setTimeout(() => {
 			sessionExpiry = null;
 		}, SESSION_EXPIRY_WINDOW_MS);
@@ -47,11 +47,11 @@ function handleSessionExpiry(url: string): Promise<void> {
 	return sessionExpiry;
 }
 
-async function endSession(): Promise<void> {
+async function endSession(sentAs: string | null): Promise<void> {
 	const changesLost = hasPendingSave();
 	try {
 		const { appStore } = await import('#lib/stores/app.svelte.ts');
-		endLocalSession();
+		endLocalSession(sentAs);
 		appStore.addNotification(
 			changesLost
 				? { type: 'error', message: UNSAVED_ON_EXPIRY_MESSAGE, duration: 15000, urgent: true }
@@ -117,6 +117,7 @@ async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Pro
 	const { body, headers: customHeaders, method, signal, keepalive } = options;
 	const fullUrl = url.startsWith('http') ? url : `${getApiBaseUrl()}${url}`;
 	const headers: Record<string, string> = { ...(customHeaders || {}) };
+	const sentAs = currentAccountId();
 
 	if (body instanceof Blob) {
 		headers['Content-Type'] = 'application/octet-stream';
@@ -165,7 +166,7 @@ async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Pro
 			// Non-JSON error body: keep the status-based message.
 		}
 		const error = new ApiError(message, response.status, details, code);
-		if (isSessionExpiryError(error)) await handleSessionExpiry(fullUrl);
+		if (isSessionExpiryError(error)) await handleSessionExpiry(fullUrl, sentAs);
 		if (JSON.stringify(details ?? {}).includes('"messageCode"')) {
 			await loadServerMessages().catch(() => undefined);
 		}
@@ -191,6 +192,10 @@ function confirmedAs(id: string): Promise<boolean> {
 	if (readCacheOwner?.verified) return Promise.resolve(readCacheOwner.id === id);
 	if (awaitingConfirmation.length >= MAX_AWAITING_CONFIRMATION) return Promise.resolve(false);
 	return new Promise(resolve => awaitingConfirmation.push(confirmed => resolve(confirmed === id)));
+}
+
+export function currentAccountId(): string | null {
+	return readCacheOwner?.id ?? null;
 }
 
 const stillOwnedBy = (id: string) => readCacheOwner?.verified === true && readCacheOwner.id === id;
