@@ -1,4 +1,4 @@
-import { expect, type Mock, mock, setSystemTime, spyOn } from 'bun:test';
+import { expect, type Mock, setSystemTime, spyOn } from 'bun:test';
 import * as cuid2 from '@paralleldrive/cuid2';
 import { repos } from '../../../app-context';
 import {
@@ -29,19 +29,13 @@ export const ZONE = 'America/New_York';
 
 export type Mode = 'fast' | 'transaction' | 'dev';
 
-const realCuid2 = { ...cuid2 };
-const fixedIds = { on: false, issued: [] as string[] };
+const fixedIds = { issued: [] as string[] };
 
 function nextFixedId(): string {
   const id = `fixed${String(fixedIds.issued.length + 1).padStart(19, '0')}`;
   fixedIds.issued.push(id);
   return id;
 }
-
-mock.module('@paralleldrive/cuid2', () => ({
-  ...realCuid2,
-  createId: () => (fixedIds.on ? nextFixedId() : realCuid2.createId()),
-}));
 
 export interface Harness {
   ctx: TestApp;
@@ -257,13 +251,13 @@ export function editedTermStamps(outcome: Outcome, termId: string) {
 
 async function withFixedIdsAndZone<T>(run: () => Promise<T>): Promise<T> {
   const processZone = process.env.TZ;
-  fixedIds.on = true;
   fixedIds.issued = [];
+  const ids = spyOn(cuid2, 'createId').mockImplementation(nextFixedId);
   process.env.TZ = PROCESS_ZONE;
   try {
     return await run();
   } finally {
-    fixedIds.on = false;
+    ids.mockRestore();
     if (processZone === undefined) delete process.env.TZ;
     else process.env.TZ = processZone;
   }

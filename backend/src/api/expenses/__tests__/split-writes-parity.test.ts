@@ -31,14 +31,8 @@ const STRANGER = 'split-parity-stranger';
 const [A, B, C, D] = ['car-a', 'car-b', 'car-c', 'car-d'];
 const STRANGER_CAR = 'car-stranger';
 
-const realCuid2 = { ...cuid2 };
-const fixedIds = { on: false, issued: 0 };
-
-mock.module('@paralleldrive/cuid2', () => ({
-  ...realCuid2,
-  createId: () =>
-    fixedIds.on ? `fixed${String(++fixedIds.issued).padStart(19, '0')}` : realCuid2.createId(),
-}));
+const fixedIds = { issued: 0 };
+const nextFixedId = () => `fixed${String(++fixedIds.issued).padStart(19, '0')}`;
 
 const devApp = new Hono();
 devApp.onError(errorHandler);
@@ -69,7 +63,6 @@ let open: TestApp | undefined;
 afterEach(() => {
   open?.close();
   open = undefined;
-  fixedIds.on = false;
   setSystemTime();
   mock.restore();
 });
@@ -149,7 +142,7 @@ async function createSplit(ctx: TestApp, cookie: string, cars: string[]): Promis
 async function seeded(): Promise<Seeded> {
   setSystemTime(NOW);
   fixedIds.issued = 0;
-  fixedIds.on = true;
+  spyOn(cuid2, 'createId').mockImplementation(nextFixedId);
   const ctx = await createTestApp({ id: OWNER, email: `${OWNER}@parity.test` });
   open = ctx;
   for (const car of [D, C, B, A]) await seedCar(ctx, car);
@@ -227,7 +220,6 @@ async function run(mode: Mode, call: Call): Promise<Outcome & { before: Record<s
   s.ctx.close();
   open = undefined;
   mock.restore();
-  fixedIds.on = false;
   return outcome;
 }
 

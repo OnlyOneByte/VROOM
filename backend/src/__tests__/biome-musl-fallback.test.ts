@@ -148,7 +148,7 @@ describe('resolveMuslBiome', () => {
     );
   });
 
-  function runRunner(root: string): { exitCode: number; stdout: string; stderr: string } {
+  function runRunner(root: string): { exitCode: number | null; stdout: string; stderr: string } {
     mkdirSync(join(root, 'scripts'));
     writeFileSync(
       join(root, 'scripts', 'musl-biome.ts'),

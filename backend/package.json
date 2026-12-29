@@ -81,7 +81,7 @@
     "@electric-sql/pglite": "^0.6.4",
     "@libsql/client": "^0.18.0",
     "@types/web-push": "^3.6.4",
-    "bun-types": "^1.4.5",
+    "bun-types": "^1.5.0",
     "drizzle-kit": "^0.31.11",
     "fast-check": "^4.11.0",
     "typescript": "^7.0.2",
