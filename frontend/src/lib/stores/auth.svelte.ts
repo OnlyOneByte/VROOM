@@ -97,7 +97,8 @@ function scheduleDevicePush(task: (push: PushModule) => Promise<unknown>): void 
 		.catch(warnPushReleaseFailed);
 }
 
-function releaseDevicePush(outgoingUserId: string | null): void {
+function releaseDevicePush(outgoingUserId: string | undefined): void {
+	if (!outgoingUserId) return;
 	scheduleDevicePush(push => push.releasePushForSignOut({ deviceOnly: true, outgoingUserId }));
 }
 
@@ -195,7 +196,7 @@ function createAuthStore() {
 		},
 
 		clearUser() {
-			releaseDevicePush((user ?? lastKnownUser())?.id ?? null);
+			releaseDevicePush(user?.id);
 			signOut();
 		},
 
@@ -214,6 +215,7 @@ function createAuthStore() {
 				signOut();
 				return;
 			}
+			const outgoingUserId = (user ?? lastKnownUser())?.id;
 			if (!user) {
 				user = fromCache ? lastKnownUser() : null;
 				setReadCacheOwner(user?.id ?? null, false);
@@ -236,7 +238,7 @@ function createAuthStore() {
 			} catch (err) {
 				const signedOut = isSignedOutResponse(err);
 				if (signedOut) {
-					releaseDevicePush((user ?? lastKnownUser())?.id ?? null);
+					releaseDevicePush(outgoingUserId);
 					applyLanguage(null);
 				}
 				const cached = signedOut ? null : (user ?? lastKnownUser());
@@ -296,9 +298,11 @@ function createAuthStore() {
 	async function runLogout(keepUnsynced: boolean): Promise<void> {
 		setReadCacheOwner(null);
 		const signedOutUserId = user?.id ?? null;
-		const pushEndpoint = await import('#lib/utils/push.ts')
-			.then(m => m.releasePushForSignOut({ outgoingUserId: signedOutUserId }))
-			.catch(warnPushReleaseFailed);
+		const pushEndpoint = signedOutUserId
+			? await import('#lib/utils/push.ts')
+					.then(m => m.releasePushForSignOut({ outgoingUserId: signedOutUserId }))
+					.catch(warnPushReleaseFailed)
+			: null;
 		if (signedOutUserId) {
 			await import('#lib/utils/device-data.ts')
 				.then(m => m.removeDeviceData(signedOutUserId, { keepUnsynced }))

@@ -148,6 +148,16 @@ describe('Auth Store', () => {
 			expect(mockFetch).not.toHaveBeenCalled();
 		});
 
+		it('leaves push alone in a tab that holds no account, whatever another tab remembers', async () => {
+			localStorage.setItem('vroom_last_user', JSON.stringify(otherUser));
+
+			authStore.clearUser();
+			await pushReleaseSettled();
+
+			expect(releasePushForSignOut).not.toHaveBeenCalled();
+			expect(authStore.isAuthenticated).toBe(false);
+		});
+
 		it('still signs out, and says why, when turning push off fails', async () => {
 			const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 			const failure = new Error('push service unreachable');

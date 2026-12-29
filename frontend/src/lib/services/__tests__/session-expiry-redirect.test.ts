@@ -57,7 +57,10 @@ interface FakeSubscription {
 
 function installDevicePushSubscription(
 	endpoint: string | null,
-	{ holdUnsubscribe = false }: { holdUnsubscribe?: boolean } = {}
+	{
+		holdUnsubscribe = false,
+		refuseUnsubscribe = false
+	}: { holdUnsubscribe?: boolean; refuseUnsubscribe?: boolean } = {}
 ) {
 	let current: FakeSubscription | null = null;
 	let finishUnsubscribe = () => {};
@@ -66,17 +69,18 @@ function installDevicePushSubscription(
 		toJSON: () => ({ endpoint: at, keys: { p256dh: 'p256dh', auth: 'auth' } }),
 		unsubscribe
 	});
-	const unsubscribe = vi.fn(
-		() =>
-			new Promise<boolean>(resolve => {
-				finishUnsubscribe = () => {
-					heldUnsubscribes.delete(finishUnsubscribe);
-					current = null;
-					resolve(true);
-				};
-				if (holdUnsubscribe) heldUnsubscribes.add(finishUnsubscribe);
-				else finishUnsubscribe();
-			})
+	const unsubscribe = vi.fn(() =>
+		refuseUnsubscribe
+			? Promise.reject(new Error('push service unreachable'))
+			: new Promise<boolean>(resolve => {
+					finishUnsubscribe = () => {
+						heldUnsubscribes.delete(finishUnsubscribe);
+						current = null;
+						resolve(true);
+					};
+					if (holdUnsubscribe) heldUnsubscribes.add(finishUnsubscribe);
+					else finishUnsubscribe();
+				})
 	);
 	const subscribe = vi.fn(() => {
 		current = fakeSubscription('https://push.example/next-account');
@@ -165,6 +169,7 @@ describe('api client — global session expiry on 401', () => {
 
 		it('does not ask the server, so the expiry is handled once', async () => {
 			const { unsubscribe } = installDevicePushSubscription('https://push.example/expired');
+			pushTurnedOnBy(mockUser);
 
 			await expect(apiClient.get('/expenses')).rejects.toThrow();
 			await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
@@ -505,6 +510,95 @@ describe('push on a device the next account signs in on', () => {
 		expect(postedEndpoints()).toEqual([]);
 		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
 		expect(await devicePushStatus()).toBe('off');
+	});
+
+	it('a cold start that finds the session ended turns off the push of the account it last knew', async () => {
+		authStore.clearUser();
+		await pushReleaseSettled();
+		const device = installDevicePushSubscription('https://push.example/expired');
+		pushTurnedOnBy(mockUser);
+		localStorage.setItem('vroom_last_user', JSON.stringify(mockUser));
+		mockFetch.mockImplementation(() => Promise.resolve(unauthorized()));
+
+		await authStore.initialize({ fromCache: false });
+		await pushReleaseSettled();
+
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(device.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(device.currentEndpoint()).toBeNull();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
+	it('a start-up check that ends after another tab signed the next account in leaves its push on', async () => {
+		authStore.clearUser();
+		await pushReleaseSettled();
+		localStorage.setItem('vroom_last_user', JSON.stringify(mockUser));
+		let answerSessionCheck = () => {};
+		mockFetch.mockImplementation(
+			() =>
+				new Promise<Response>(resolve => {
+					answerSessionCheck = () => resolve(unauthorized());
+				})
+		);
+
+		const starting = authStore.initialize({ fromCache: false });
+		await vi.waitFor(() => expect(requested('/auth/me')).toBe(true));
+		const device = installDevicePushSubscription(NEXT_ENDPOINT);
+		pushTurnedOnBy(accountB);
+		localStorage.setItem('vroom_last_user', JSON.stringify(accountB));
+		answerSessionCheck();
+		await starting;
+		await pushReleaseSettled();
+
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(device.unsubscribe).not.toHaveBeenCalled();
+		expect(device.currentEndpoint()).toBe(NEXT_ENDPOINT);
+		expect(localStorage.getItem('vroom_push_owner')).toBe(accountB.id);
+	});
+
+	it("keeps the previous account as the owner while its push can't be turned off, so the next account sees Off", async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const device = installDevicePushSubscription('https://push.example/previous-account', {
+			refuseUnsubscribe: true
+		});
+		pushTurnedOnBy(mockUser);
+
+		authStore.clearUser();
+		await pushReleaseSettled();
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(localStorage.getItem('vroom_push_owner')).toBe(mockUser.id);
+
+		authStore.setUser(accountB);
+		await pushReleaseSettled();
+
+		expect(device.unsubscribe).toHaveBeenCalledTimes(2);
+		expect(device.currentEndpoint()).toBe('https://push.example/previous-account');
+		expect(localStorage.getItem('vroom_push_owner')).toBe(mockUser.id);
+		expect(await devicePushStatus()).toBe('off');
+		expect(warn).toHaveBeenCalledWith(expect.any(String), expect.any(Error));
+	});
+
+	it("an enable whose permission prompt is open when the account switches doesn't turn push on for the next account", async () => {
+		const device = installDevicePushSubscription(null);
+		let answerPrompt = (_answer: 'default' | 'granted' | 'denied') => {};
+		vi.stubGlobal('Notification', {
+			permission: 'default',
+			requestPermission: () =>
+				new Promise(resolve => {
+					answerPrompt = resolve;
+				})
+		});
+
+		const enabling = enablePush();
+		authStore.setUser(accountB);
+		await pushReleaseSettled();
+		answerPrompt('granted');
+
+		expect(await enabling).toEqual({ ok: false, reason: 'error' });
+		expect(device.subscribe).not.toHaveBeenCalled();
+		expect(postedEndpoints()).toEqual([]);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		expect(await getExistingSubscription()).toBeNull();
 	});
 
 	it("says why when this device's subscription can't be read, and still signs out", async () => {

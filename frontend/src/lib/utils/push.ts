@@ -85,9 +85,15 @@ function pushOwner(): string | null {
 	}
 }
 
-function ownedByAnotherAccount(userId: string | null | undefined): boolean {
+function ownedBy(userId: string | null): boolean {
+	return pushOwner() === userId;
+}
+
+async function unsubscribeDevice(sub: PushSubscription): Promise<boolean> {
 	const owner = pushOwner();
-	return owner !== null && userId != null && owner !== userId;
+	const gone = await sub.unsubscribe();
+	if (gone && pushOwner() === owner) recordPushOwner(null);
+	return gone;
 }
 
 async function readSubscription(): Promise<PushSubscription | null> {
@@ -100,7 +106,7 @@ async function readSubscription(): Promise<PushSubscription | null> {
 export async function getExistingSubscription(): Promise<PushSubscription | null> {
 	await pushReleaseSettled();
 	const sub = await readSubscription();
-	return sub && !ownedByAnotherAccount(authStore.user?.id) ? sub : null;
+	return sub && ownedBy(authStore.user?.id ?? null) ? sub : null;
 }
 
 function toSubscribePayload(sub: PushSubscription): PushSubscribeInput {
@@ -115,32 +121,35 @@ function toSubscribePayload(sub: PushSubscription): PushSubscribeInput {
 export async function enablePush(): Promise<PushEnableOutcome> {
 	if (!isPushSupported()) return { ok: false, reason: 'unsupported' };
 
+	const startedBy = authStore.user?.id ?? null;
+	const accountSwitched = () => (authStore.user?.id ?? null) !== startedBy;
 	let permission = getNotificationPermission();
 	if (permission === 'default') {
 		permission = await Notification.requestPermission();
 	}
 	if (permission !== 'granted') return { ok: false, reason: 'denied' };
+	if (accountSwitched()) return { ok: false, reason: 'error' };
 
-	const startedBy = authStore.user?.id ?? null;
-	const accountSwitched = () => (authStore.user?.id ?? null) !== startedBy;
 	try {
 		await pushReleaseSettled();
 		const vapid = await pushApi.getVapidPublicKey();
 		if (!vapid.enabled) return { ok: false, reason: 'unconfigured' };
 		const registration = await navigator.serviceWorker.ready;
 		const existing = await registration.pushManager.getSubscription();
-		const foreign = existing !== null && ownedByAnotherAccount(startedBy);
-		if (foreign) await existing.unsubscribe();
+		const reusable = existing !== null && ownedBy(startedBy);
+		if (existing && !reusable && !(await unsubscribeDevice(existing))) {
+			return { ok: false, reason: 'error' };
+		}
 
 		const sub =
-			(foreign ? null : existing) ??
+			(reusable ? existing : null) ??
 			(await registration.pushManager.subscribe({
 				userVisibleOnly: true,
 				applicationServerKey: urlBase64ToUint8Array(vapid.publicKey)
 			}));
 		if (!accountSwitched()) await pushApi.subscribe(toSubscribePayload(sub));
 		if (accountSwitched()) {
-			await sub.unsubscribe().catch(warnReleaseFailed);
+			await unsubscribeDevice(sub).catch(warnReleaseFailed);
 			return { ok: false, reason: 'error' };
 		}
 		recordPushOwner(startedBy);
@@ -166,24 +175,22 @@ export async function releasePushForSignOut({
 	outgoingUserId = null
 }: { deviceOnly?: boolean; outgoingUserId?: string | null } = {}): Promise<string | null> {
 	const sub = await readSubscription().catch(warnReleaseFailed);
-	if (!sub || ownedByAnotherAccount(outgoingUserId)) return null;
-	recordPushOwner(null);
-	await (deviceOnly ? sub.unsubscribe() : disablePush()).catch(warnReleaseFailed);
+	if (!sub || !ownedBy(outgoingUserId)) return null;
+	await (deviceOnly ? unsubscribeDevice(sub) : disablePush()).catch(warnReleaseFailed);
 	return sub.endpoint;
 }
 
 export async function reconcilePushOwner(currentUserId: string): Promise<void> {
 	const sub = await readSubscription().catch(warnReleaseFailed);
-	if (sub && pushOwner() !== currentUserId) await releasePushForSignOut({ deviceOnly: true });
+	if (sub && !ownedBy(currentUserId)) await unsubscribeDevice(sub).catch(warnReleaseFailed);
 }
 
 export async function disablePush(): Promise<void> {
 	const sub = await readSubscription();
 	if (!sub) return;
 	const { endpoint } = sub;
-	recordPushOwner(null);
 	try {
-		await sub.unsubscribe();
+		await unsubscribeDevice(sub);
 	} finally {
 		await pushApi.unsubscribe(endpoint);
 	}
