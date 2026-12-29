@@ -115,13 +115,16 @@ export async function enablePush(): Promise<PushEnableOutcome> {
 	}
 }
 
-export async function releasePushForSignOut(): Promise<string | null> {
-	const endpoint = await getExistingSubscription().then(
-		sub => sub?.endpoint ?? null,
-		() => null
-	);
-	if (endpoint) await disablePush().catch(() => undefined);
-	return endpoint;
+export async function releasePushForSignOut({
+	deviceOnly = false
+}: { deviceOnly?: boolean } = {}): Promise<string | null> {
+	const sub = await getExistingSubscription().catch(() => null);
+	if (!sub) return null;
+	const release = deviceOnly ? sub.unsubscribe() : disablePush();
+	await release.catch((error: unknown) => {
+		console.warn('Could not turn off push notifications on this device:', error);
+	});
+	return sub.endpoint;
 }
 
 export async function disablePush(): Promise<void> {

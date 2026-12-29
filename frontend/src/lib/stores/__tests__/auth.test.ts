@@ -5,7 +5,9 @@ import { rememberSeenExpenses, seenExpense } from '#lib/utils/sync/queued-change
 import { BACK_DRAFTS_KEY } from '#lib/utils/offline-owner.ts';
 import type { Expense, User } from '../../types/index.js';
 
-const releasePushForSignOut = vi.hoisted(() => vi.fn(() => Promise.resolve<string | null>(null)));
+const releasePushForSignOut = vi.hoisted(() =>
+	vi.fn((_options?: { deviceOnly?: boolean }) => Promise.resolve<string | null>(null))
+);
 vi.mock('#lib/utils/push.ts', () => ({ releasePushForSignOut }));
 
 const mockFetch = vi.fn();
@@ -53,6 +55,12 @@ function mockApiError(status: number, message = 'Error') {
 
 const PENDING_SIGN_OUT = 'vroom_pending_sign_out';
 
+const otherUser: User = { ...mockUser, id: '2', email: 'other@example.com' };
+
+async function devicePushReleases(expected: number): Promise<void> {
+	await vi.waitFor(() => expect(releasePushForSignOut).toHaveBeenCalledTimes(expected));
+}
+
 const queuedRow = {
 	id: 'q1',
 	clientId: 'c-q1',
@@ -67,12 +75,14 @@ const queuedRow = {
 };
 
 describe('Auth Store', () => {
-	beforeEach(() => {
+	beforeEach(async () => {
 		localStorage.removeItem(PENDING_SIGN_OUT);
 		sessionStorage.clear();
 		vi.clearAllMocks();
 		mockLocation.href = '';
 		authStore.clearUser();
+		await devicePushReleases(1);
+		vi.clearAllMocks();
 		authStore.setLoading(true);
 	});
 
@@ -125,6 +135,73 @@ describe('Auth Store', () => {
 			authStore.clearUser();
 			expect(seenExpense('e1')).toBeUndefined();
 		});
+
+		it("turns this device's push off without asking the server, whose session is gone", async () => {
+			authStore.setUser(mockUser, 'test-token');
+			authStore.clearUser();
+
+			await devicePushReleases(1);
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true });
+			expect(mockFetch).not.toHaveBeenCalled();
+		});
+
+		it('still signs out, and says why, when turning push off fails', async () => {
+			const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+			const failure = new Error('push service unreachable');
+			releasePushForSignOut.mockRejectedValueOnce(failure);
+			authStore.setUser(mockUser, 'test-token');
+
+			authStore.clearUser();
+
+			expect(authStore.user).toBe(null);
+			expect(authStore.isAuthenticated).toBe(false);
+			await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.any(String), failure));
+			warn.mockRestore();
+		});
+	});
+
+	describe('signing in on a device another account used', () => {
+		it("turns the previous account's push off when a different user signs in", async () => {
+			authStore.setUser(mockUser);
+			authStore.setUser(otherUser);
+
+			await devicePushReleases(1);
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true });
+			expect(authStore.user).toEqual(otherUser);
+		});
+
+		it('keeps push on when the same user signs in again', async () => {
+			authStore.setUser(mockUser);
+			authStore.setUser({ ...mockUser, displayName: 'Renamed' });
+			authStore.clearUser();
+
+			await devicePushReleases(1);
+		});
+
+		it('turns push off when the remembered user turns out to be someone else', async () => {
+			authStore.setUser(mockUser);
+			mockFetch.mockResolvedValueOnce(mockApiResponse({ user: otherUser }));
+
+			await authStore.initialize();
+
+			await devicePushReleases(1);
+			expect(authStore.user).toEqual(otherUser);
+		});
+
+		it('still signs the new user in when turning push off throws', async () => {
+			const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+			releasePushForSignOut.mockImplementationOnce(() => {
+				throw new Error('no service worker');
+			});
+			authStore.setUser(mockUser);
+
+			authStore.setUser(otherUser);
+
+			expect(authStore.user).toEqual(otherUser);
+			expect(authStore.isAuthenticated).toBe(true);
+			await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+			warn.mockRestore();
+		});
 	});
 
 	describe('setLoading', () => {
@@ -175,6 +252,17 @@ describe('Auth Store', () => {
 			expect(authStore.user).toBe(null);
 			expect(authStore.isAuthenticated).toBe(false);
 			expect(authStore.isLoading).toBe(false);
+		});
+
+		it("turns this device's push off when the session turns out to have ended", async () => {
+			authStore.setUser(mockUser);
+			mockFetch.mockResolvedValueOnce(mockApiError(401, 'Unauthorized'));
+
+			await authStore.initialize();
+
+			await devicePushReleases(1);
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true });
+			expect(authStore.isAuthenticated).toBe(false);
 		});
 
 		it('handles network errors', async () => {

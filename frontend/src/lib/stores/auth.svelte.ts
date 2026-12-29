@@ -77,6 +77,14 @@ function finishPendingSignOut(): Promise<boolean> {
 
 if (browser) window.addEventListener('online', () => void finishPendingSignOut());
 
+function releaseDevicePush(): void {
+	void import('#lib/utils/push.ts')
+		.then(m => m.releasePushForSignOut({ deviceOnly: true }))
+		.catch((error: unknown) => {
+			console.warn('Could not turn off push notifications on this device:', error);
+		});
+}
+
 function createAuthStore() {
 	let user = $state<User | null>(null);
 	let isAuthenticated = $state(false);
@@ -90,6 +98,7 @@ function createAuthStore() {
 
 	function signIn(nextUser: User): void {
 		if (user && user.id !== nextUser.id) {
+			releaseDevicePush();
 			signOut();
 			accountKey++;
 		}
@@ -166,6 +175,7 @@ function createAuthStore() {
 		},
 
 		clearUser() {
+			releaseDevicePush();
 			signOut();
 		},
 
@@ -205,7 +215,10 @@ function createAuthStore() {
 				applyLanguage(result.demo ? null : result.language);
 			} catch (err) {
 				const signedOut = isSignedOutResponse(err);
-				if (signedOut) applyLanguage(null);
+				if (signedOut) {
+					releaseDevicePush();
+					applyLanguage(null);
+				}
 				const cached = signedOut ? null : (user ?? lastKnownUser());
 				if (!cached) {
 					signOut();

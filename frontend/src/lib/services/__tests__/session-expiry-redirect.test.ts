@@ -5,6 +5,12 @@ import { trackPendingSave } from '../../utils/pending-saves';
 import { authStore } from '../../stores/auth.svelte';
 import { appStore } from '../../stores/app.svelte';
 import { handleErrorWithNotification } from '../../utils/error-handling';
+import {
+	derivePushStatus,
+	getExistingSubscription,
+	getNotificationPermission,
+	isPushSupported
+} from '../../utils/push';
 import type { User } from '../../types/index.js';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
@@ -25,6 +31,34 @@ function unauthorized(code = 'AuthenticationError'): Response {
 	return new Response(JSON.stringify({ error: { code, message: 'Invalid or expired session' } }), {
 		status: 401,
 		headers: { 'content-type': 'application/json' }
+	});
+}
+
+function writableNavigator(): { serviceWorker: unknown } {
+	return navigator as unknown as { serviceWorker: unknown };
+}
+
+function installDevicePushSubscription(endpoint: string) {
+	let current: { endpoint: string; unsubscribe: () => Promise<boolean> } | null = null;
+	const unsubscribe = vi.fn(() => {
+		current = null;
+		return Promise.resolve(true);
+	});
+	current = { endpoint, unsubscribe };
+	const registration = { pushManager: { getSubscription: () => Promise.resolve(current) } };
+	vi.stubGlobal('Notification', { permission: 'granted' });
+	vi.stubGlobal('PushManager', class {});
+	writableNavigator().serviceWorker = { getRegistration: () => Promise.resolve(registration) };
+	return { unsubscribe };
+}
+
+async function devicePushStatus() {
+	const subscription = await getExistingSubscription();
+	return derivePushStatus({
+		supported: isPushSupported(),
+		configured: true,
+		permission: getNotificationPermission(),
+		subscribed: subscription !== null
 	});
 }
 
@@ -53,6 +87,38 @@ describe('api client — global session expiry on 401', () => {
 		expect(authStore.isAuthenticated).toBe(false);
 		expect(expiryWarningShown()).toBe(true);
 		expect(goto).toHaveBeenCalledWith('/auth');
+	});
+
+	describe("with this device subscribed to the expired account's reminders", () => {
+		const originalServiceWorker = navigator.serviceWorker;
+
+		afterEach(() => {
+			vi.unstubAllGlobals();
+			writableNavigator().serviceWorker = originalServiceWorker;
+		});
+
+		it('turns push off on this device, so the next account starts with it off', async () => {
+			const { unsubscribe } = installDevicePushSubscription('https://push.example/expired');
+			expect(await devicePushStatus()).toBe('subscribed');
+
+			await expect(apiClient.get('/expenses')).rejects.toThrow();
+
+			expect(authStore.isAuthenticated).toBe(false);
+			await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+			expect(await devicePushStatus()).toBe('off');
+		});
+
+		it('does not ask the server, so the expiry is handled once', async () => {
+			const { unsubscribe } = installDevicePushSubscription('https://push.example/expired');
+
+			await expect(apiClient.get('/expenses')).rejects.toThrow();
+			await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+			vi.advanceTimersByTime(2000);
+
+			const urls = mockFetch.mock.calls.map(([url]) => String(url));
+			expect(urls).toEqual(['/api/v1/expenses']);
+			expect(goto).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	it('signs the user out before it warns, so the app store reset keeps only the expiry notice', async () => {
