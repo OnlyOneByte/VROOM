@@ -244,10 +244,10 @@ describe('PUT /expenses/split/:id with expectedUpdatedAt', () => {
     expect(await legAmounts(groupId)).toHaveLength(3);
   });
 
-  test('a split edit rereads the owner currency scale for the write', async () => {
+  test('a split edit writes at the owner currency scale and checks it under the lock', async () => {
     expect((await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'BHD' })).status).toBe(200);
     const { groupId, other } = await createSplit();
-    const reread = spyOn(PreferencesRepository.prototype, 'moneyScale');
+    const reread = spyOn(PreferencesRepository.prototype, 'lockedMoneyScale');
     try {
       const res = await splitPut(groupId, {
         splitConfig: { method: 'even', vehicleIds: [vehicleId, other] },
@@ -255,7 +255,7 @@ describe('PUT /expenses/split/:id with expectedUpdatedAt', () => {
       });
       expect(res.status).toBe(200);
       expect((await json<DataEnvelope<{ groupTotal: number }>>(res)).data.groupTotal).toBe(12.345);
-      expect(reread).toHaveBeenCalledWith(ctx.user.id);
+      expect(reread).toHaveBeenCalledWith(ctx.user.id, true);
     } finally {
       reread.mockRestore();
     }

@@ -67,7 +67,7 @@ import {
   splitCoordinates,
   storedCoordinates,
 } from '../location/point';
-import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
+import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
@@ -110,6 +110,7 @@ import {
 import {
   assertFinancingSourceValid,
   assertSplitFinancingSourceValid,
+  deleteSplitGroup,
   locatedSplitGroup,
   locateSplitGroup,
   writeLockedSplitEdit,
@@ -519,8 +520,7 @@ routes.delete(
     assertMayTouchFinancialExpense(mayTouch, groupInfo.sourceType);
     assertMaySeeExpense(mayTouch, groupInfo);
 
-    const legs = repos().expenses.splitDeleteOnCarsAtCheck(id, groupInfo.ownerId, carsAtCheck(c));
-    await deleteWithPhotos(groupInfo.ownerId, legs.photoOwners, legs.deleteRows);
+    await deleteSplitGroup(id, groupInfo.ownerId, carsAtCheck(c));
 
     return c.json({ success: true, message: 'Split expense deleted successfully' });
   }
