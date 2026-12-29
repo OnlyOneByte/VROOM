@@ -238,6 +238,7 @@ src/api/photos/__tests__/photo-serve-headers.test.ts
 src/api/photos/__tests__/photo-service.property.test.ts
 src/api/photos/__tests__/photo-user-scoped.property.test.ts
 src/api/photos/__tests__/photos-import-roundtrip.test.ts
+src/api/photos/__tests__/receipt-drafts-read-parity.test.ts
 src/api/photos/__tests__/receipt-drafts-route.test.ts
 src/api/photos/__tests__/set-cover-entity-scope.test.ts
 src/api/photos/__tests__/shared-entity-photo-access.test.ts
@@ -327,6 +328,7 @@ src/api/reminders/__tests__/trigger-push-hook.test.ts
 src/api/reminders/__tests__/trigger-recipients-preread.test.ts
 src/api/roles/__tests__/grant-keys.test.ts
 src/api/roles/__tests__/member-list-statements.test.ts
+src/api/roles/__tests__/role-permissions-read-parity.test.ts
 src/api/roles/__tests__/role-write-audit-order.test.ts
 src/api/roles/__tests__/roles-http.test.ts
 src/api/roles/__tests__/roles-list-parity.test.ts
