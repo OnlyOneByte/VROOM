@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { CheckinPoint, TripDraft } from '#lib/services/active-trip-api.ts';
+import { ApiError } from '#lib/utils/error-handling.ts';
 import type { LocalTrip, TripQueueStore } from '../trip-queue.ts';
 
 const { api, stores, getVehicles, currentFix, settings } = vi.hoisted(() => ({
@@ -175,6 +176,28 @@ describe('activeTrip', () => {
 		expect(api.checkIn.mock.calls.map(call => call.at(-1))).toEqual(['u1']);
 		expect(api.end.mock.calls.map(call => call.at(-1))).toEqual(['u1']);
 		expect(box.current).toBeNull();
+	});
+
+	test('keeps the queued trip when another account holds the session', async () => {
+		const signedIn = 'u2';
+		const asSession = <T>(owner: unknown, value: T) =>
+			owner === undefined || owner === signedIn
+				? Promise.resolve(value)
+				: Promise.reject(new ApiError('Queued for another account', 412));
+		api.list.mockImplementation((owner?: string) => asSession(owner, []));
+		api.checkIn.mockImplementation((...args: unknown[]) => asSession(args[3], 1));
+		const queued = trip({ points: [point(1)] });
+		const box = memoryStore(queued);
+		stores.set('u1', box);
+		const activeTrip = await controller();
+
+		await activeTrip.init('u1');
+
+		expect(box.current).toEqual(queued);
+		expect(activeTrip.trip).toMatchObject({ clientId: 'c1', serverId: 'd1' });
+		expect(activeTrip.waiting).toBe(true);
+		expect(api.list.mock.calls).toEqual([['u1']]);
+		activeTrip.reset();
 	});
 
 	test('drops a started trip the server no longer has', async () => {

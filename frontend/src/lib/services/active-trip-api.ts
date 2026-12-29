@@ -55,8 +55,8 @@ export interface EndTripRequest {
 }
 
 export const activeTripApi = {
-	list(): Promise<TripDraft[]> {
-		return apiClient.get<TripDraft[]>('/trips/active');
+	list(owner: string): Promise<TripDraft[]> {
+		return apiClient.get<TripDraft[]>('/trips/active', queuedFor(owner));
 	},
 
 	start(data: StartTripRequest, owner: string): Promise<TripDraft> {

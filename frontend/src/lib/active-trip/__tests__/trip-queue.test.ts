@@ -330,8 +330,8 @@ describe('flushTrip replays as the queue owner', () => {
 
 	function serve(status: (path: string) => number) {
 		sent.length = 0;
-		const fetch = vi.fn(async (url: string, init: globalThis.RequestInit) => {
-			const path = new URL(url, 'http://localhost').pathname;
+		vi.mocked(fetch).mockImplementation(async (input, init = {}) => {
+			const path = new URL(String(input), 'http://localhost').pathname;
 			const headers = new Headers(init.headers);
 			sent.push({ method: init.method ?? 'GET', path, queuedFor: headers.get('X-Queued-For') });
 			const code = status(path);
@@ -342,11 +342,10 @@ describe('flushTrip replays as the queue owner', () => {
 				headers: { 'content-type': 'application/json' }
 			});
 		});
-		vi.stubGlobal('fetch', fetch);
 	}
 
 	afterEach(() => {
-		vi.unstubAllGlobals();
+		vi.mocked(fetch).mockReset();
 	});
 
 	it('sends X-Queued-For with the owner on the start, check-ins and end', async () => {
