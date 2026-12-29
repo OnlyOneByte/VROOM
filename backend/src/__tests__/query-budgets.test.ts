@@ -6,6 +6,7 @@ import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-ser
 import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
 import { finishedRestoreJobForTests } from '../api/sync/restore-jobs';
 import { appContext } from '../app-context';
+import { CONFIG } from '../config';
 import * as schema from '../db/schema';
 import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
@@ -528,11 +529,16 @@ async function signedOutUser(ctx: TestApp): Promise<PreparedCall> {
   return adminCall(ctx, `/api/v1/admin/users/${id}/sessions/end`, {}, check);
 }
 
+const signupConfig = CONFIG.signup as { mode?: string };
+const signupModeWas = signupConfig.mode;
+
 async function toggledSignupMode(ctx: TestApp): Promise<PreparedCall> {
+  signupConfig.mode = undefined;
   const admin = await adminForWrites(ctx);
-  const current = await dataOf<{ mode: string }>(
+  const current = await dataOf<{ mode: string; modeLocked: boolean }>(
     await admin.request('GET', '/api/v1/admin/signup')
   );
+  expect(current.modeLocked).toBe(false);
   const mode = current.mode === 'approval' ? 'invite' : 'approval';
   return adminCall(ctx, '/api/v1/admin/signup', { body: { mode } }, expectData({ mode }));
 }
@@ -709,6 +715,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
+  signupConfig.mode = signupModeWas;
   stopReceiptStubs();
   setPushSenderForTest(null);
   sweepConfig(false);
