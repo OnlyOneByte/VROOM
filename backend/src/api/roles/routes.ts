@@ -27,7 +27,7 @@ import {
 } from '../../permissions/grants';
 import { PERMISSION_REGISTRY } from '../../permissions/registry';
 import type { Resource } from '../../permissions/resolve';
-import { keepingARoleManager } from '../../permissions/role-managers';
+import { holdRoleManagers, keepingARoleManager } from '../../permissions/role-managers';
 import { DEMO_ROLE_KEY, type RoleScope } from '../../permissions/roles';
 import { readJsonBody } from '../../utils/request-body';
 import { commonSchemas, zValidator } from '../../utils/validation';
@@ -419,6 +419,7 @@ assignmentRoutes.post(
     try {
       const created = await inTransaction(async (tx) => {
         const { role, scopeId } = await assignable(c, tx, input, 'given out');
+        if (role.scope === 'server') await holdRoleManagers(tx);
         const row = await repo.insertAssignment(tx, {
           userId: input.userId,
           roleId: role.id,

@@ -26,7 +26,10 @@ export interface PersonOnCar {
 
 export interface SharedCarToResolve {
 	id: string;
+	name: string;
+	addedAt: number | null;
 	people: number;
+	invites: number;
 	sharedWith: PersonOnCar[];
 	offeredTo: string | null;
 	archived: boolean;
@@ -50,6 +53,10 @@ export interface AdminScheduledDeletion {
 	id: string;
 	requestedAt: number;
 	dueAt: number;
+}
+
+function deletionPath(id: string): string {
+	return `/admin/users/${encodeURIComponent(id)}/deletion`;
 }
 
 export interface AuditEvent {
@@ -174,18 +181,18 @@ export const adminApi = {
 	},
 
 	deletionPreview(id: string): Promise<AdminDeletionPreview> {
-		return apiClient.get<AdminDeletionPreview>(`/admin/users/${id}/deletion`);
+		return apiClient.get<AdminDeletionPreview>(deletionPath(id));
 	},
 
 	scheduleDeletion(id: string, confirm: string): Promise<AdminScheduledDeletion> {
-		return apiClient.post<AdminScheduledDeletion>(`/admin/users/${id}/deletion`, { confirm });
+		return apiClient.post<AdminScheduledDeletion>(deletionPath(id), { confirm });
 	},
 
 	async handOverCar(id: string, vehicleId: string, toUserId: string): Promise<void> {
-		await apiClient.post(`/admin/users/${id}/deletion/cars/${vehicleId}/hand-over`, { toUserId });
+		await apiClient.post(`${deletionPath(id)}/hand-over`, { vehicleId, toUserId });
 	},
 
 	async deleteCar(id: string, vehicleId: string): Promise<void> {
-		await apiClient.delete(`/admin/users/${id}/deletion/cars/${vehicleId}`);
+		await apiClient.delete(`${deletionPath(id)}/car${buildQueryString({ vehicleId })}`);
 	}
 };

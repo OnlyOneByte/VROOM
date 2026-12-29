@@ -1,192 +1,146 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import type { ReservedSQL } from 'bun';
-import {
-  type AppContext,
-  appContext,
-  createPostgresAppContext,
-  installAppContext,
-} from '../../../app-context';
-import { openAsyncPostgres } from '../../../db/async-postgres';
-import { bunSqlStart } from '../../../db/connection';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
-import { serverSettings, users } from '../../../db/schema';
 import {
-  assignServerRole,
-  ROLE_MANAGE_PERMISSION,
-  syncBuiltInRoles,
-} from '../../../permissions/grants';
-import { type AdminActor, scheduleDeletionByAdmin } from '../admin-deletion';
+  openServerApp,
+  SERVER_URL,
+  type ServerApp,
+} from '../../../test-helpers/postgres-server-app';
 
-const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
-const TEST_TIMEOUT_MS = 30_000;
-const WAIT_LIMIT_MS = 10_000;
+const TIMEOUT_MS = 30_000;
+const STAGGER_MS = 300;
 const ROLE_LOCK = "select pg_advisory_xact_lock(hashtextextended('role-managers', 0))";
-const LAST_ADMIN = 'Make someone else a full admin before this account is deleted';
-const OUTRANKED = 'Only someone who can manage roles can delete this account';
-const FORBIDDEN = "You don't have permission to do that";
+const UNDER_ROLE_LOCK = `with held as (${ROLE_LOCK})`;
+const DENY_DELETE = `${UNDER_ROLE_LOCK} update permission_overrides set effect = 'deny' where user_id = ? and scope = 'server' and permission = 'server.users.delete' and exists (select 1 from held)`;
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+type Request = Awaited<ReturnType<ServerApp['signIn']>>;
 
-function databaseUrl(base: string, name: string): string {
-  const url = new URL(base);
-  url.pathname = `/${name}`;
-  return url.toString();
+interface Account {
+  id: string;
+  email: string;
+  request: Request;
 }
 
 describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
   'admin account deletion from two backend connections on a real Postgres server',
   () => {
-    const name = `vroom_admin_deletion_${crypto.randomUUID().replaceAll('-', '')}`;
-    const server = new Bun.SQL(SERVER_URL ?? '', { max: 1 });
-    const clients: InstanceType<typeof Bun.SQL>[] = [];
-    const reservations: ReservedSQL[] = [];
-    let previous: AppContext | undefined;
-    let watcher: ReservedSQL;
-    let holder: ReservedSQL;
+    let server: ServerApp;
     let serial = 0;
 
-    async function reserve(): Promise<ReservedSQL> {
-      const client = new Bun.SQL(databaseUrl(SERVER_URL ?? '', name), { max: 1 });
-      clients.push(client);
-      const reserved = await client.reserve();
-      reservations.push(reserved);
-      return reserved;
-    }
-
     beforeAll(async () => {
-      try {
-        previous = appContext();
-      } catch {
-        previous = undefined;
-      }
-      await server.unsafe(`CREATE DATABASE ${name}`);
-      await bunSqlStart(databaseUrl(SERVER_URL ?? '', name), 1).migrate();
-      const connected = await bunSqlStart(databaseUrl(SERVER_URL ?? '', name), 4).connect();
-      const pooled = openAsyncPostgres(Array.isArray(connected) ? connected : [connected]);
-      installAppContext(createPostgresAppContext(pooled.db));
-      const db = appContext().asyncDb;
-      await syncBuiltInRoles(db);
-      await db
-        .insert(serverSettings)
-        .values({ id: 1, signupMode: 'open', setupCompletedAt: new Date() })
-        .onConflictDoNothing();
-      watcher = await reserve();
-      holder = await reserve();
-    }, TEST_TIMEOUT_MS);
+      server = await openServerApp();
+    }, TIMEOUT_MS);
 
-    afterAll(async () => {
-      if (previous) installAppContext(previous);
-      for (const reserved of reservations) reserved.release();
-      await Promise.all(clients.map((client) => client.close()));
-      await server.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-      await server.close();
-    });
+    afterAll(() => server?.close());
 
     beforeEach(async () => {
-      await holder.unsafe('rollback').catch(() => undefined);
-      await watcher.unsafe(
+      await server.query(
         "delete from role_assignments where scope_id is null and role_id = 'builtin_admin'"
       );
     });
 
-    async function account(role: 'member' | 'admin'): Promise<{ id: string; email: string }> {
+    async function account(role: 'member' | 'admin' = 'member'): Promise<Account> {
       const id = `two-conn-admin-deletion-${++serial}`;
-      const email = `${id}@vroom.test`;
-      const db = appContext().asyncDb;
-      await db.insert(users).values({ id, email, displayName: id });
-      await assignServerRole(db, id, role);
-      return { id, email };
+      return { id, email: `${id}@vroom.test`, request: await server.signIn(id, role) };
     }
 
     async function allow(userId: string, permission: string): Promise<void> {
-      await watcher.unsafe(
-        "insert into permission_overrides (id, user_id, scope, scope_id, permission, effect) values ($1, $2, 'server', null, $3, 'allow')",
+      await server.query(
+        "insert into permission_overrides (id, user_id, scope, scope_id, permission, effect) values (?, ?, 'server', null, ?, 'allow')",
         [`${userId}-allow-${permission}`, userId, permission]
       );
     }
 
-    async function actor(...permissions: string[]): Promise<AdminActor> {
-      const { id } = await account('member');
-      for (const permission of ['server.users.delete', ...permissions]) await allow(id, permission);
-      const sessionId = `${id}-session`;
-      await watcher.unsafe('insert into sessions (id, user_id, expires_at) values ($1, $2, $3)', [
-        sessionId,
-        id,
-        Math.floor(Date.now() / 1000) + 3600,
-      ]);
-      return { id, sessionId };
-    }
-
-    function request(by: AdminActor, target: { id: string; email: string }): Promise<string> {
-      return scheduleDeletionByAdmin(by, target.id, target.email).then(
-        () => 'scheduled',
-        (error: Error) => error.message
-      );
-    }
-
-    async function waitingOnLocks(count: number): Promise<boolean> {
-      const deadline = performance.now() + WAIT_LIMIT_MS;
-      while (performance.now() < deadline) {
-        const rows = (await watcher.unsafe(
-          "select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'"
-        )) as { n: number }[];
-        if ((rows[0]?.n ?? 0) >= count) return true;
-        await sleep(20);
+    async function deleter(...permissions: string[]): Promise<Account> {
+      const actor = await account();
+      for (const permission of ['server.users.delete', ...permissions]) {
+        await allow(actor.id, permission);
       }
-      return false;
+      return actor;
+    }
+
+    function schedule(by: Account, target: Account): () => Promise<number> {
+      return () =>
+        by
+          .request('POST', `/api/v1/admin/users/${target.id}/deletion`, { confirm: target.email })
+          .then((res) => res.status);
+    }
+
+    function deleteCar(by: Account, owner: Account, vehicleId: string): () => Promise<number> {
+      const query = new URLSearchParams({ vehicleId });
+      return () =>
+        by
+          .request('DELETE', `/api/v1/admin/users/${owner.id}/deletion/car?${query}`)
+          .then((res) => res.status);
     }
 
     async function nothingScheduledFor(userId: string): Promise<void> {
-      const due = (await watcher.unsafe('select deletion_due_at from users where id = $1', [
-        userId,
-      ])) as { deletion_due_at: unknown }[];
-      expect(due[0]?.deletion_due_at ?? null).toBeNull();
-      const audits = (await watcher.unsafe('select id from audit_events where target_id = $1', [
-        userId,
-      ])) as unknown[];
+      const [row] = await server.query<{ due: unknown }>(
+        'select deletion_due_at as due from users where id = ?',
+        [userId]
+      );
+      expect(row?.due ?? null).toBeNull();
+      const audits = await server.query(
+        "select id from audit_events where target_id = ? and action like 'account.%'",
+        [userId]
+      );
       expect(audits).toEqual([]);
     }
 
+    async function sharedCarOf(owner: Account, carId: string): Promise<void> {
+      const sharee = await account();
+      await server.query(
+        "insert into vehicles (id, user_id, make, model, year) values (?, ?, 'Toyota', 'Camry', 2022)",
+        [carId, owner.id]
+      );
+      await server.query(
+        "insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) values (?, ?, ?, ?, 'editor', 'accepted')",
+        [`${carId}-share`, carId, owner.id, sharee.id]
+      );
+    }
+
+    async function carStays(carId: string): Promise<void> {
+      expect(await server.query('select id from vehicles where id = ?', [carId])).toHaveLength(1);
+    }
+
     test(
-      'an uncommitted grant that makes the target outrank the caller holds the request, which then refuses',
+      'a server role given out over the API holds a deletion that started after it, which then refuses',
       async () => {
-        await account('admin');
-        const deleter = await actor();
-        const target = await account('member');
-        await holder.unsafe('begin');
-        await holder.unsafe(ROLE_LOCK);
-        await holder.unsafe(
-          "insert into role_assignments (id, user_id, role_id, scope_id) values ($1, $2, 'builtin_admin', null)",
-          [`${target.id}-made-admin`, target.id]
+        const admin = await account('admin');
+        const by = await deleter();
+        const target = await account();
+        const statuses = await server.whileHolding(
+          'select 1 from users where id = ? for update',
+          [target.id],
+          [
+            () =>
+              admin
+                .request('POST', '/api/v1/role-assignments', {
+                  userId: target.id,
+                  roleId: 'builtin_admin',
+                })
+                .then((res) => res.status),
+            schedule(by, target),
+          ],
+          STAGGER_MS,
+          2
         );
-        const pending = request(deleter, target);
-        expect(await waitingOnLocks(1)).toBe(true);
-        await holder.unsafe('commit');
-        expect(await pending).toBe(OUTRANKED);
+        expect(statuses).toEqual([201, 403]);
         await nothingScheduledFor(target.id);
       },
-      TEST_TIMEOUT_MS
+      TIMEOUT_MS
     );
 
     test(
       'an uncommitted denial of server.users.delete to the caller holds the request, which then refuses',
       async () => {
         await account('admin');
-        const deleter = await actor();
-        const target = await account('member');
-        await holder.unsafe('begin');
-        await holder.unsafe(ROLE_LOCK);
-        await holder.unsafe(
-          "insert into permission_overrides (id, user_id, scope, scope_id, permission, effect) values ($1, $2, 'server', null, 'server.users.delete', 'deny')",
-          [`${deleter.id}-deny`, deleter.id]
-        );
-        const pending = request(deleter, target);
-        expect(await waitingOnLocks(1)).toBe(true);
-        await holder.unsafe('commit');
-        expect(await pending).toBe(FORBIDDEN);
+        const by = await deleter();
+        const target = await account();
+        const statuses = await server.whileHolding(DENY_DELETE, [by.id], [schedule(by, target)]);
+        expect(statuses).toEqual([403]);
         await nothingScheduledFor(target.id);
       },
-      TEST_TIMEOUT_MS
+      TIMEOUT_MS
     );
 
     test(
@@ -194,21 +148,17 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       async () => {
         const leaving = await account('admin');
         const staying = await account('admin');
-        const manager = await actor(ROLE_MANAGE_PERMISSION);
+        const manager = await deleter('server.roles.manage');
         const now = Math.floor(Date.now() / 1000);
-        await holder.unsafe('begin');
-        await holder.unsafe(ROLE_LOCK);
-        await holder.unsafe(
-          'update users set deletion_requested_at = $1, deletion_due_at = $2 where id = $3',
-          [now, now + 604_800, staying.id]
+        const statuses = await server.whileHolding(
+          `${UNDER_ROLE_LOCK} update users set deletion_requested_at = ?, deletion_due_at = ? where id = ? and exists (select 1 from held)`,
+          [now, now + 604_800, staying.id],
+          [schedule(manager, leaving)]
         );
-        const pending = request(manager, leaving);
-        expect(await waitingOnLocks(1)).toBe(true);
-        await holder.unsafe('commit');
-        expect(await pending).toBe(LAST_ADMIN);
+        expect(statuses).toEqual([409]);
         await nothingScheduledFor(leaving.id);
       },
-      TEST_TIMEOUT_MS
+      TIMEOUT_MS
     );
 
     test(
@@ -216,20 +166,58 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       async () => {
         const first = await account('admin');
         const second = await account('admin');
-        const manager = await actor(ROLE_MANAGE_PERMISSION);
-        await holder.unsafe('begin');
-        await holder.unsafe(ROLE_LOCK);
-        const both = [request(manager, first), request(manager, second)];
-        expect(await waitingOnLocks(2)).toBe(true);
-        await holder.unsafe('commit');
-        expect((await Promise.all(both)).sort()).toEqual([LAST_ADMIN, 'scheduled']);
-        const due = (await watcher.unsafe(
-          'select id from users where id in ($1, $2) and deletion_due_at is not null',
+        const manager = await deleter('server.roles.manage');
+        const statuses = await server.whileHolding(
+          ROLE_LOCK,
+          [],
+          [schedule(manager, first), schedule(manager, second)],
+          0,
+          2
+        );
+        expect([...statuses].sort()).toEqual([200, 409]);
+        const due = await server.query(
+          'select id from users where id in (?, ?) and deletion_due_at is not null',
           [first.id, second.id]
-        )) as unknown[];
+        );
         expect(due).toHaveLength(1);
       },
-      TEST_TIMEOUT_MS
+      TIMEOUT_MS
+    );
+
+    test(
+      'an uncommitted denial of server.users.delete holds a shared-car delete, which then refuses and keeps the car',
+      async () => {
+        await account('admin');
+        const by = await deleter();
+        const owner = await account();
+        await sharedCarOf(owner, `${owner.id}-car`);
+        const statuses = await server.whileHolding(
+          DENY_DELETE,
+          [by.id],
+          [deleteCar(by, owner, `${owner.id}-car`)]
+        );
+        expect(statuses).toEqual([403]);
+        await carStays(`${owner.id}-car`);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'an uncommitted removal of the car’s last share holds a shared-car delete, which then finds nothing to resolve',
+      async () => {
+        await account('admin');
+        const by = await deleter();
+        const owner = await account();
+        await sharedCarOf(owner, `${owner.id}-car`);
+        const statuses = await server.whileHolding(
+          'delete from vehicle_shares where vehicle_id = ?',
+          [`${owner.id}-car`],
+          [deleteCar(by, owner, `${owner.id}-car`)]
+        );
+        expect(statuses).toEqual([404]);
+        await carStays(`${owner.id}-car`);
+      },
+      TIMEOUT_MS
     );
   }
 );

@@ -12,16 +12,24 @@
 	import {
 		adminApi,
 		type AdminDeletionPreview,
+		type PersonOnCar,
 		type SharedCarToResolve
 	} from '#lib/services/admin-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { ApiError, logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatDateWith, formatNumber } from '#lib/utils/formatters.ts';
 	import {
-		carHeading,
+		carAddedOn,
+		carLabel,
+		carNote,
+		carSharing,
+		choiceSummary,
+		DELETE_CAR_CONSEQUENCES,
 		emailMatches,
-		peopleLabel,
-		type AccountToDelete
+		HAND_OVER_CONSEQUENCES,
+		lookalikeCars,
+		type AccountToDelete,
+		type CarChoice
 	} from './admin-delete-account.ts';
 
 	type Step = 1 | 2 | 3;
@@ -29,7 +37,7 @@
 	interface Props {
 		open: boolean;
 		target: AccountToDelete | null;
-		onScheduled: () => Promise<void>;
+		onScheduled: (_accountId: string) => Promise<void>;
 	}
 
 	let { open = $bindable(false), target, onScheduled }: Props = $props();
@@ -42,18 +50,19 @@
 	let scheduleError = $state<string | null>(null);
 	let stillShared = $state(false);
 	let isScheduling = $state(false);
-	let busyCar = $state<string | null>(null);
-	let carToDelete = $state<{ car: SharedCarToResolve; label: string } | null>(null);
-	let deleteCarOpen = $state(false);
+	let choice = $state<CarChoice | null>(null);
+	let choiceOpen = $state(false);
 	let heading = $state<HTMLHeadingElement | null>(null);
+	let session = 0;
 
 	const sharedLeft = $derived(preview?.sharedVehicleCount ?? 0);
+	const lookalikes = $derived(lookalikeCars(preview?.sharedCars ?? []));
 	const graceNote = $derived(
 		`${target?.name ?? 'They'} is signed out everywhere now, and the account is deleted in ${preview?.graceDays ?? 7} days. Signing in before then cancels it, unless you turn the account off first.`
 	);
 	const unlisted = $derived(preview ? sharedLeft - preview.sharedCars.length : 0);
 	const unlistedNote = $derived(
-		`${unlisted} more shared ${unlisted === 1 ? 'car shows' : 'cars show'} once these are dealt with.`
+		`${unlisted} more linked ${unlisted === 1 ? 'car shows' : 'cars show'} once these are dealt with.`
 	);
 	const confirmed = $derived(target !== null && emailMatches(typed, target.email));
 	const counts = $derived(
@@ -67,40 +76,46 @@
 				]
 			: []
 	);
+	const choiceTitle = $derived(
+		choice?.kind === 'hand-over' ? 'Hand this car over?' : 'Delete this car?'
+	);
 
-	let latestLoad = 0;
 	async function load() {
 		const id = target?.id;
 		if (!id) return;
-		const request = ++latestLoad;
+		const opened = session;
 		isLoading = true;
 		try {
 			const next = await adminApi.deletionPreview(id);
-			if (request !== latestLoad || target?.id !== id) return;
+			if (opened !== session) return;
 			preview = next;
 			loadError = null;
 			if (next.sharedVehicleCount === 0) stillShared = false;
 		} catch (err) {
-			if (request !== latestLoad) return;
+			if (opened !== session) return;
 			logLoadFailure(err, 'load what deleting the account removes');
 			preview = null;
 			loadError = userFacingErrorMessage(err);
 		} finally {
-			if (request === latestLoad) isLoading = false;
+			if (opened === session) isLoading = false;
 		}
 	}
 
 	$effect(() => {
-		if (!open || !target) return;
-		void target.id;
+		const id = open ? target?.id : undefined;
 		untrack(() => {
+			session++;
+			choiceOpen = false;
+			choice = null;
+			if (!id) return;
 			step = 1;
 			preview = null;
 			loadError = null;
+			isLoading = false;
 			typed = '';
 			scheduleError = null;
 			stillShared = false;
-			busyCar = null;
+			isScheduling = false;
 			void load();
 		});
 	});
@@ -112,52 +127,54 @@
 		heading?.focus();
 	}
 
-	async function handOver(car: SharedCarToResolve, toUserId: string, name: string) {
-		const id = target?.id;
-		if (!id || busyCar) return;
-		busyCar = car.id;
-		try {
-			await adminApi.handOverCar(id, car.id, toUserId);
-			appStore.showSuccess(`Offered to ${name}. It leaves the list once they accept.`);
-			await load();
-		} catch (err) {
-			appStore.showError(`Couldn't hand it over. ${userFacingErrorMessage(err)}`);
-		} finally {
-			busyCar = null;
+	function choose(kind: CarChoice['kind'], car: SharedCarToResolve, person: PersonOnCar | null) {
+		if (!target) return;
+		choice = { kind, accountId: target.id, accountName: target.name, session, car, person };
+		choiceOpen = true;
+	}
+
+	async function act(chosen: CarChoice) {
+		if (chosen.kind === 'hand-over' && chosen.person) {
+			await adminApi.handOverCar(chosen.accountId, chosen.car.id, chosen.person.id);
+			return `Offered to ${chosen.person.name}. It leaves the list once they accept.`;
 		}
+		await adminApi.deleteCar(chosen.accountId, chosen.car.id);
+		return 'Car deleted';
 	}
 
-	function askToDeleteCar(car: SharedCarToResolve, label: string) {
-		carToDelete = { car, label };
-		deleteCarOpen = true;
-	}
-
-	async function deleteCar() {
-		const id = target?.id;
-		const chosen = carToDelete;
-		if (!id || !chosen) return;
+	async function confirmChoice() {
+		const chosen = choice;
+		if (!chosen || chosen.session !== session || target?.id !== chosen.accountId) {
+			choiceOpen = false;
+			return;
+		}
+		let done: string;
 		try {
-			await adminApi.deleteCar(id, chosen.car.id);
+			done = await act(chosen);
 		} catch (err) {
-			appStore.showError(`Couldn't delete the car. ${userFacingErrorMessage(err)}`);
+			const failed =
+				chosen.kind === 'hand-over' ? "Couldn't hand it over" : "Couldn't delete the car";
+			appStore.showError(`${failed}. ${userFacingErrorMessage(err)}`);
 			throw err;
 		}
-		appStore.showSuccess('Car deleted');
-		await load();
+		appStore.showSuccess(done);
+		if (chosen.session === session) await load();
 	}
 
 	async function scheduleDeletion() {
 		const confirmedTarget = target;
 		if (!confirmedTarget || !confirmed || isScheduling) return;
+		const opened = session;
 		isScheduling = true;
 		scheduleError = null;
 		try {
 			const { dueAt } = await adminApi.scheduleDeletion(confirmedTarget.id, typed.trim());
 			const when = formatDateWith(new Date(dueAt * 1000), { dateStyle: 'long' });
 			appStore.showSuccess(`${confirmedTarget.name} will be deleted on ${when}`);
-			open = false;
-			await onScheduled();
+			if (opened === session) open = false;
+			await onScheduled(confirmedTarget.id);
 		} catch (err) {
+			if (opened !== session) return;
 			if (err instanceof ApiError && err.code === 'SHARED_VEHICLES') {
 				stillShared = true;
 				await goTo(2);
@@ -166,7 +183,7 @@
 			}
 			scheduleError = userFacingErrorMessage(err);
 		} finally {
-			isScheduling = false;
+			if (opened === session) isScheduling = false;
 		}
 	}
 </script>
@@ -175,7 +192,7 @@
 	<Dialog.Content class="sm:max-w-lg" data-testid="admin-delete-account">
 		{#if target}
 			<Dialog.Header class="min-w-0">
-				<Dialog.Title class="break-words">Delete {target.name}?</Dialog.Title>
+				<Dialog.Title class="wrap-anywhere">Delete {target.name}?</Dialog.Title>
 				<Dialog.Description class="break-all">{target.email}</Dialog.Description>
 			</Dialog.Header>
 
@@ -251,22 +268,23 @@
 						</p>
 					{:else}
 						<ul class="divide-y" data-testid="admin-delete-shared-cars">
-							{#each preview.sharedCars as car, position (car.id)}
-								{@const title = carHeading(car, position)}
+							{#each preview.sharedCars as car (car.id)}
+								{@const added = carAddedOn(car)}
+								{@const note = carNote(car)}
+								{@const lookalike = lookalikes.has(car.id)}
 								<li class="min-w-0 space-y-2 py-3" data-testid="admin-delete-shared-car">
-									<p class="text-sm font-medium break-words">{title}</p>
-									<p class="text-sm text-muted-foreground">Shared with {peopleLabel(car.people)}</p>
-									{#if car.offeredTo}
-										<p class="text-sm" data-testid="admin-delete-car-note">
-											Offered to {car.offeredTo}. It leaves this list once they accept.
-										</p>
-									{:else if car.archived}
-										<p class="text-sm" data-testid="admin-delete-car-note">
-											Archived cars can't be handed over. Delete it, or ask them to unarchive it.
-										</p>
-									{:else if car.sharedWith.length === 0}
-										<p class="text-sm" data-testid="admin-delete-car-note">
-											Nobody has accepted it yet, so there's nobody to hand it over to.
+									<p class="text-sm font-medium wrap-anywhere">{car.name}</p>
+									{#if added}
+										<p class="text-sm text-muted-foreground">Added {added}</p>
+									{/if}
+									<p class="text-sm text-muted-foreground wrap-anywhere">{carSharing(car)}</p>
+									{#if note}
+										<p class="text-sm wrap-anywhere" data-testid="admin-delete-car-note">{note}</p>
+									{/if}
+									{#if lookalike}
+										<p class="text-sm" data-testid="admin-delete-car-lookalike">
+											Another car here looks the same, so it can't be deleted from here. Hand one
+											over first.
 										</p>
 									{/if}
 									<div class="flex flex-wrap gap-2">
@@ -275,22 +293,18 @@
 												<Button
 													variant="outline"
 													class="max-w-full"
-													disabled={busyCar !== null}
-													onclick={() => handOver(car, person.id, person.name)}
+													onclick={() => choose('hand-over', car, person)}
 												>
-													{#if busyCar === car.id}
-														<LoaderCircle class="animate-spin" aria-hidden="true" />
-													{/if}
 													<span class="truncate">Hand over to {person.name}</span>
 												</Button>
 											{/each}
 										{/if}
 										<Button
 											variant="outline"
-											class="text-destructive"
-											disabled={busyCar !== null}
-											aria-label="Delete {title}"
-											onclick={() => askToDeleteCar(car, title)}
+											class="max-w-full text-destructive"
+											disabled={lookalike}
+											aria-label="Delete {carLabel(car)}"
+											onclick={() => choose('delete', car, null)}
 										>
 											Delete car
 										</Button>
@@ -313,7 +327,7 @@
 					<h3 bind:this={heading} tabindex="-1" class="text-base font-semibold outline-none">
 						Confirm
 					</h3>
-					<p class="text-sm text-muted-foreground">{graceNote}</p>
+					<p class="text-sm text-muted-foreground wrap-anywhere">{graceNote}</p>
 					<div class="space-y-1">
 						<Label for="admin-delete-confirm" class="break-all">
 							Type {target.email} to confirm
@@ -328,7 +342,7 @@
 						/>
 					</div>
 					{#if scheduleError}
-						<p id="admin-delete-error" class="text-sm text-destructive" role="alert">
+						<p id="admin-delete-error" class="text-sm text-destructive wrap-anywhere" role="alert">
 							{scheduleError}
 						</p>
 					{/if}
@@ -350,9 +364,16 @@
 </Dialog.Root>
 
 <ConfirmDialog
-	bind:open={deleteCarOpen}
-	title="Delete {carToDelete?.label ?? 'this car'}?"
-	description="It's deleted now, for the owner and everyone it's shared with: its expenses, photos, reminders, insurance terms, odometer and trip records."
-	confirmLabel="Delete car"
-	onConfirm={deleteCar}
-/>
+	bind:open={choiceOpen}
+	title={choiceTitle}
+	description={choice?.kind === 'hand-over' ? HAND_OVER_CONSEQUENCES : DELETE_CAR_CONSEQUENCES}
+	confirmLabel={choice?.kind === 'hand-over' ? 'Send offer' : 'Delete car'}
+	destructive={choice?.kind !== 'hand-over'}
+	onConfirm={confirmChoice}
+>
+	{#if choice}
+		<p class="text-sm font-medium wrap-anywhere" data-testid="admin-delete-car-choice">
+			{choiceSummary(choice)}
+		</p>
+	{/if}
+</ConfirmDialog>

@@ -2,25 +2,21 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
+import { requestResolver } from '../../permissions/grants';
 import { commonSchemas, zValidator } from '../../utils/validation';
-import {
-  adminDeletionPreview,
-  deleteSharedCar,
-  handOverSharedCar,
-  scheduleDeletionByAdmin,
-} from './admin-deletion';
+import { adminDeletionPreview, scheduleDeletionByAdmin } from './admin-deletion';
+import { deleteSharedCar, handOverSharedCar } from './admin-deletion-cars';
 import { storedSessionId } from './session-id';
 
 const confirmSchema = z
   .object({ confirm: z.string().trim().min(1, "Type the account's email to confirm") })
   .strict();
 
-const handOverSchema = z.object({ toUserId: z.string().min(1, 'Choose who takes over the car') });
+const carSchema = z.object({ vehicleId: z.string().min(1, 'Choose a car') });
 
-const carParams = z.object({
-  id: commonSchemas.idParam.shape.id,
-  vehicleId: commonSchemas.idParam.shape.id,
-});
+const handOverSchema = carSchema
+  .extend({ toUserId: z.string().min(1, 'Choose who takes over the car') })
+  .strict();
 
 export const adminDeletionRoutes = new Hono();
 adminDeletionRoutes.use('*', requireAuth);
@@ -32,7 +28,8 @@ adminDeletionRoutes.get(
   zValidator('param', commonSchemas.idParam),
   async (c) => {
     const { id } = c.req.valid('param');
-    return c.json({ success: true, data: await adminDeletionPreview(c.get('user').id, id) });
+    const preview = await adminDeletionPreview(requestResolver(c), c.get('user').id, id);
+    return c.json({ success: true, data: preview });
   }
 );
 
@@ -50,24 +47,26 @@ adminDeletionRoutes.post(
 );
 
 adminDeletionRoutes.post(
-  '/:id/deletion/cars/:vehicleId/hand-over',
+  '/:id/deletion/hand-over',
   authorize(serverResource),
-  zValidator('param', carParams),
+  zValidator('param', commonSchemas.idParam),
   zValidator('json', handOverSchema),
   async (c) => {
-    const { id, vehicleId } = c.req.valid('param');
-    await handOverSharedCar(c.get('user').id, id, vehicleId, c.req.valid('json').toUserId);
+    const { id } = c.req.valid('param');
+    const { vehicleId, toUserId } = c.req.valid('json');
+    await handOverSharedCar(c.get('user').id, id, vehicleId, toUserId);
     return c.json({ success: true, message: 'Offer sent' });
   }
 );
 
 adminDeletionRoutes.delete(
-  '/:id/deletion/cars/:vehicleId',
+  '/:id/deletion/car',
   authorize(serverResource),
-  zValidator('param', carParams),
+  zValidator('param', commonSchemas.idParam),
+  zValidator('query', carSchema),
   async (c) => {
-    const { id, vehicleId } = c.req.valid('param');
-    await deleteSharedCar(c.get('user').id, id, vehicleId);
+    const { id } = c.req.valid('param');
+    await deleteSharedCar(c.get('user').id, id, c.req.valid('query').vehicleId);
     return c.json({ success: true, message: 'Car deleted' });
   }
 );

@@ -1,6 +1,12 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Route, test } from '@playwright/test';
 import { scanA11y } from './support/axe';
-import { addSessionCookie, fulfillData, mockApi, mockServerAdmin } from './support/mock-api';
+import {
+	addSessionCookie,
+	ADMIN_ACCOUNTS,
+	fulfillData,
+	mockApi,
+	mockServerAdmin
+} from './support/mock-api';
 
 test('an admin finds Users under More and signs an account out everywhere', async ({
 	page,
@@ -144,6 +150,8 @@ test('on a 375px phone an admin deletes the account they confirmed, without side
 	page,
 	context
 }, testInfo) => {
+	const unbroken = 'W'.repeat(64);
+	const sharee = 'K'.repeat(64);
 	await addSessionCookie(context);
 	await mockApi(page);
 	await mockServerAdmin(page);
@@ -157,29 +165,54 @@ test('on a 375px phone an admin deletes the account they confirmed, without side
 			]
 		})
 	);
+	await page.route('**/api/v1/admin/users', route =>
+		fulfillData(
+			route,
+			ADMIN_ACCOUNTS.map(account =>
+				account.id === 'user-sam' ? { ...account, displayName: unbroken } : account
+			)
+		)
+	);
+	const shared = {
+		id: 'car/../shared',
+		name: '2019 Honda Fit',
+		addedAt: 1_614_859_200,
+		people: 3,
+		invites: 0,
+		sharedWith: [
+			{ id: 'user-kim', name: sharee },
+			{ id: 'user-morgan', name: 'Morgan Lee' }
+		],
+		offeredTo: null as string | null,
+		archived: false
+	};
+	const ended = { ...shared, id: 'car-ended', people: 0, sharedWith: [], addedAt: null };
 	const preview = {
 		graceDays: 7,
 		dueAt: null,
-		sharedVehicleCount: 1,
+		sharedVehicleCount: 2,
 		removes: { vehicles: 2, expenses: 41, photos: 3, trips: 0, insurancePolicies: 1 },
-		sharedCars: [
-			{
-				id: 'car-shared',
-				people: 3,
-				sharedWith: [
-					{ id: 'user-kim', name: 'Kimberly Alexandra Montgomery-Fitzgerald' },
-					{ id: 'user-morgan', name: 'Morgan Lee' }
-				],
-				offeredTo: null,
-				archived: false
-			}
-		]
+		sharedCars: [shared, ended] as (typeof shared)[]
 	};
-	await page.route('**/api/v1/admin/users/*/deletion/cars/*', route => {
-		preview.sharedVehicleCount = 0;
-		preview.sharedCars = [];
+	const carRequests: { method: string; url: string; body: unknown }[] = [];
+	const answerCar = (route: Route) => {
+		const request = route.request();
+		carRequests.push({
+			method: request.method(),
+			url: request.url(),
+			body: request.method() === 'POST' ? request.postDataJSON() : null
+		});
+		if (request.method() === 'POST') {
+			preview.sharedVehicleCount = 0;
+			preview.sharedCars = [];
+		} else {
+			preview.sharedVehicleCount = 1;
+			preview.sharedCars = [shared];
+		}
 		return fulfillData(route, null);
-	});
+	};
+	await page.route('**/api/v1/admin/users/*/deletion/hand-over', answerCar);
+	await page.route(url => url.pathname.endsWith('/deletion/car'), answerCar);
 	const scheduled: { url: string; body: unknown }[] = [];
 	await page.route('**/api/v1/admin/users/*/deletion', route => {
 		if (route.request().method() === 'GET') return fulfillData(route, preview);
@@ -189,10 +222,16 @@ test('on a 375px phone an admin deletes the account they confirmed, without side
 	await page.setViewportSize({ width: 375, height: 812 });
 	const overflow = () =>
 		page.evaluate(() => {
-			const dialog = document.querySelector('[data-testid="admin-delete-account"]');
 			const sideways = document.documentElement.scrollWidth - window.innerWidth;
-			return Math.max(sideways, dialog ? dialog.scrollWidth - dialog.clientWidth : 0);
+			const boxes = [
+				...document.querySelectorAll(
+					'[data-testid="manage-account"], [data-testid="admin-delete-account"], [role="alertdialog"]'
+				)
+			];
+			return Math.max(sideways, ...boxes.map(box => box.scrollWidth - box.clientWidth));
 		});
+	const accessible = async (label: string) =>
+		expect((await scanA11y(page, testInfo, label)).ids).toEqual([]);
 
 	await page.goto('/admin/users');
 	await page.getByRole('button', { name: 'Manage sam@example.com' }).click();
@@ -202,18 +241,40 @@ test('on a 375px phone an admin deletes the account they confirmed, without side
 	const dialog = page.getByTestId('admin-delete-account');
 	await expect(dialog.getByTestId('admin-delete-counts')).toBeVisible();
 	expect(await overflow()).toBeLessThanOrEqual(1);
-	await scanA11y(page, testInfo, 'admin-delete-account');
+	await accessible('admin-delete-counts');
 
 	await dialog.getByRole('button', { name: 'Continue' }).click();
-	await expect(dialog.getByTestId('admin-delete-shared-car')).toBeVisible();
+	await expect(dialog.getByTestId('admin-delete-shared-car')).toHaveCount(2);
 	expect(await overflow()).toBeLessThanOrEqual(1);
-	await dialog.getByRole('button', { name: /^Delete Car 1/ }).click();
-	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete car' }).click();
+	await accessible('admin-delete-shared-cars');
+
+	await dialog.getByRole('button', { name: 'Delete 2019 Honda Fit', exact: true }).click();
+	const confirmCar = page.getByRole('alertdialog');
+	await expect(confirmCar.getByTestId('admin-delete-car-choice')).toContainText(unbroken);
+	expect(await overflow()).toBeLessThanOrEqual(1);
+	await accessible('admin-delete-car-confirm');
+	await confirmCar.getByRole('button', { name: 'Delete car' }).click();
+	await expect(dialog.getByTestId('admin-delete-shared-car')).toHaveCount(1);
+
+	await dialog.getByRole('button', { name: `Hand over to ${sharee}` }).click();
+	await expect(confirmCar.getByTestId('admin-delete-car-choice')).toContainText(sharee);
+	expect(await overflow()).toBeLessThanOrEqual(1);
+	await accessible('admin-delete-hand-over-confirm');
+	await confirmCar.getByRole('button', { name: 'Send offer' }).click();
 	await expect(dialog.getByTestId('admin-delete-no-shared')).toBeVisible();
+	const removed = new URL(carRequests[0]?.url ?? 'https://invalid');
+	expect(carRequests[0]?.method).toBe('DELETE');
+	expect(removed.pathname).toBe('/api/v1/admin/users/user-sam/deletion/car');
+	expect(removed.searchParams.get('vehicleId')).toBe('car-ended');
+	expect(carRequests[1]).toMatchObject({
+		method: 'POST',
+		body: { vehicleId: 'car/../shared', toUserId: 'user-kim' }
+	});
 
 	await dialog.getByRole('button', { name: 'Continue' }).click();
 	await dialog.getByLabel('Type sam@example.com to confirm').fill('sam@example.com');
 	expect(await overflow()).toBeLessThanOrEqual(1);
+	await accessible('admin-delete-confirm');
 	await dialog.getByRole('button', { name: 'Delete account' }).click();
 	await expect.poll(() => scheduled).toHaveLength(1);
 	expect(scheduled[0]?.url).toContain('/admin/users/user-sam/deletion');

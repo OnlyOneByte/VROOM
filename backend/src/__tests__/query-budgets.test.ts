@@ -1125,13 +1125,13 @@ async function adminScheduledDeletion(ctx: TestApp): Promise<PreparedCall> {
 
 async function adminHandedOverCar(ctx: TestApp): Promise<PreparedCall> {
   const { leaver, sharee, carId } = await leaverWithSharedCar(ctx, 'budget-hand-over-leaver');
-  const path = `/api/v1/admin/users/${leaver.id}/deletion/cars/${carId}/hand-over`;
-  return adminCall(ctx, path, { body: { toUserId: sharee.id } }, answersOk);
+  const path = `/api/v1/admin/users/${leaver.id}/deletion/hand-over`;
+  return adminCall(ctx, path, { body: { vehicleId: carId, toUserId: sharee.id } }, answersOk);
 }
 
 async function adminDeletedCar(ctx: TestApp): Promise<PreparedCall> {
   const { leaver, carId } = await leaverWithSharedCar(ctx, 'budget-car-delete-leaver');
-  const path = `/api/v1/admin/users/${leaver.id}/deletion/cars/${carId}`;
+  const path = `/api/v1/admin/users/${leaver.id}/deletion/car?vehicleId=${carId}`;
   return adminCall(ctx, path, {}, answersOk);
 }
 
@@ -1798,9 +1798,8 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'POST /api/v1/admin/users/:id/sessions/end': (ctx) => signedOutUser(ctx),
   'GET /api/v1/admin/users/:id/deletion': (ctx) => adminDeletionPreview(ctx),
   'POST /api/v1/admin/users/:id/deletion': (ctx) => adminScheduledDeletion(ctx),
-  'POST /api/v1/admin/users/:id/deletion/cars/:vehicleId/hand-over': (ctx) =>
-    adminHandedOverCar(ctx),
-  'DELETE /api/v1/admin/users/:id/deletion/cars/:vehicleId': (ctx) => adminDeletedCar(ctx),
+  'POST /api/v1/admin/users/:id/deletion/hand-over': (ctx) => adminHandedOverCar(ctx),
+  'DELETE /api/v1/admin/users/:id/deletion/car': (ctx) => adminDeletedCar(ctx),
   'PUT /api/v1/admin/signup': (ctx) => toggledSignupMode(ctx),
   'POST /api/v1/shares/:id/resend': (ctx) => ownerResendsPendingShare(ctx),
   'POST /api/v1/shares/:id/accept': (ctx) => inviteeAnswersPendingShare(ctx, 'accept'),

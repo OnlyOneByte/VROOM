@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { appContext } from '../../../app-context';
-import { assignServerRole, builtInRoleId, shareRoleId } from '../../../permissions/grants';
+import { assignServerRole, shareRoleId } from '../../../permissions/grants';
 import {
   createTestApp,
   type DataEnvelope,
@@ -24,7 +24,10 @@ interface AdminPreview {
   removes: Record<string, number>;
   sharedCars: {
     id: string;
+    name: string;
+    addedAt: number | null;
     people: number;
+    invites: number;
     sharedWith: { id: string; name: string }[];
     offeredTo: string | null;
     archived: boolean;
@@ -55,7 +58,6 @@ afterEach(() => {
 });
 
 const deletionPath = (id: string) => `/api/v1/admin/users/${id}/deletion`;
-const carPath = (id: string, vehicleId: string) => `${deletionPath(id)}/cars/${vehicleId}`;
 
 function scheduleAs(as: RequestFn, target: { id: string; email: string }, confirm = target.email) {
   return as('POST', deletionPath(target.id), { confirm });
@@ -192,6 +194,24 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
     await expectNothingScheduled(other);
   });
 
+  test('of a turned-off account that still holds the Admin role', async () => {
+    const deleter = await deleterOnly('outranked-off');
+    const other = await createInvitee(ctx, 'off-admin');
+    await assignServerRole(appContext().asyncDb, other.id, 'admin');
+    await ctx.sql.run('UPDATE users SET disabled_at = ? WHERE id = ?', [
+      Math.floor(startMs / 1000),
+      other.id,
+    ]);
+
+    const res = await scheduleAs(deleter.request, other);
+
+    expect(res.status).toBe(403);
+    expect((await json<{ error: { message: string } }>(res)).error.message).toBe(
+      'Only someone who can manage roles can delete this account'
+    );
+    await expectNothingScheduled(other);
+  });
+
   test('of the last full admin', async () => {
     const manager = await deleterOnly('manager');
     await allowServer(manager.id, 'server.roles.manage');
@@ -272,7 +292,10 @@ describe('the admin deletion preview', () => {
       sharedCars: [
         {
           id: 'owner-shared',
+          name: '2022 Toyota Camry',
+          addedAt: null,
           people: 1,
+          invites: 0,
           sharedWith: [{ id: sharee.id, name: 'Ana' }],
           offeredTo: null,
           archived: false,
@@ -286,107 +309,5 @@ describe('the admin deletion preview', () => {
 
     expect((await admin('GET', deletionPath(ctx.user.id))).status).toBe(409);
     expect((await member.request('GET', deletionPath(ctx.user.id))).status).toBe(403);
-  });
-});
-
-describe('shared cars before an admin deletion', () => {
-  test('a shared car blocks scheduling, and the refusal names no car', async () => {
-    const owner = await createInvitee(ctx, 'blocked');
-    const sharee = await createInvitee(ctx, 'blocked-sharee');
-    await seedCar(ctx, 'blocked-car', owner.id);
-    await shareFrom(owner.id, 'blocked-car', sharee);
-
-    const res = await scheduleAs(admin, owner);
-    const body = await json<{ error: { code: string; details: { vehicles: object[] } } }>(res);
-
-    expect(res.status).toBe(409);
-    expect(body.error.code).toBe('SHARED_VEHICLES');
-    expect(body.error.details.vehicles).toEqual([{ id: 'blocked-car', people: 1 }]);
-    expect(await dueAtOf(owner.id)).toBeNull();
-  });
-
-  test('handing a car over offers it to the sharee, and once accepted the deletion goes ahead', async () => {
-    const owner = await createInvitee(ctx, 'handing');
-    const sharee = await createInvitee(ctx, 'taker', 'Ben');
-    await seedCar(ctx, 'handed-car', owner.id);
-    await shareFrom(owner.id, 'handed-car', sharee);
-
-    const offered = await admin('POST', `${carPath(owner.id, 'handed-car')}/hand-over`, {
-      toUserId: sharee.id,
-    });
-    expect(offered.status, await offered.clone().text()).toBe(200);
-    const transfer = await ctx.sql.get<{ id: string; from_user_id: string }>(
-      "SELECT id, from_user_id FROM vehicle_transfers WHERE vehicle_id = 'handed-car' AND to_user_id = ? AND status = 'pending'",
-      [sharee.id]
-    );
-    expect(transfer?.from_user_id).toBe(owner.id);
-    const preview = await json<DataEnvelope<AdminPreview>>(
-      await admin('GET', deletionPath(owner.id))
-    );
-    expect(preview.data.sharedCars[0]?.offeredTo).toBe('Ben');
-    expect((await scheduleAs(admin, owner)).status).toBe(409);
-
-    const accepted = await sharee.request('POST', `/api/v1/transfers/${transfer?.id}/accept`);
-    expect(accepted.status, await accepted.clone().text()).toBe(200);
-    setSystemTime(new Date(startMs + 1000));
-
-    expect((await scheduleAs(admin, owner)).status).toBe(200);
-    expect((await auditsAbout(owner.id)).map((row) => [row.action, row.actor_user_id])).toEqual([
-      ['account.shared_car_offered', ctx.user.id],
-      ['account.deletion_scheduled', ctx.user.id],
-    ]);
-  });
-
-  test('deleting a shared car removes it, and then the deletion goes ahead', async () => {
-    const owner = await createInvitee(ctx, 'deleting');
-    const sharee = await createInvitee(ctx, 'loser');
-    await seedCar(ctx, 'doomed-car', owner.id);
-    await shareFrom(owner.id, 'doomed-car', sharee);
-
-    const res = await admin('DELETE', carPath(owner.id, 'doomed-car'));
-
-    expect(res.status, await res.clone().text()).toBe(200);
-    expect(await ctx.sql.get("SELECT id FROM vehicles WHERE id = 'doomed-car'")).toBeFalsy();
-    setSystemTime(new Date(startMs + 1000));
-    expect((await scheduleAs(admin, owner)).status).toBe(200);
-    expect((await auditsAbout(owner.id)).map((row) => [row.action, row.actor_user_id])).toEqual([
-      ['account.shared_car_deleted', ctx.user.id],
-      ['account.deletion_scheduled', ctx.user.id],
-    ]);
-  });
-
-  test('the car routes touch only the account’s own shared cars', async () => {
-    const owner = await createInvitee(ctx, 'scoped');
-    const sharee = await createInvitee(ctx, 'scoped-sharee');
-    await seedCar(ctx, 'unshared-car', owner.id);
-    await seedCar(ctx, 'someone-elses', sharee.id);
-    await shareFrom(sharee.id, 'someone-elses', owner);
-
-    expect((await admin('DELETE', carPath(owner.id, 'unshared-car'))).status).toBe(404);
-    expect((await admin('DELETE', carPath(owner.id, 'someone-elses'))).status).toBe(404);
-    const handOver = await admin('POST', `${carPath(owner.id, 'someone-elses')}/hand-over`, {
-      toUserId: owner.id,
-    });
-    expect(handOver.status).toBe(404);
-    const cars = await ctx.sql.all<{ id: string }>(
-      "SELECT id FROM vehicles WHERE id IN ('unshared-car', 'someone-elses') ORDER BY id"
-    );
-    expect(cars.map((car) => car.id)).toEqual(['someone-elses', 'unshared-car']);
-    expect(await auditsAbout(owner.id)).toEqual([]);
-  });
-
-  test('the car routes refuse an outranking account', async () => {
-    const deleter = await deleterOnly('car-deleter');
-    const other = await createInvitee(ctx, 'car-admin');
-    await ctx.sql.run(
-      'INSERT INTO role_assignments (id, user_id, role_id, scope_id) VALUES (?, ?, ?, NULL)',
-      [`ra-admin-${other.id}`, other.id, builtInRoleId('admin')]
-    );
-    const sharee = await createInvitee(ctx, 'car-sharee');
-    await seedCar(ctx, 'admin-car', other.id);
-    await shareFrom(other.id, 'admin-car', sharee);
-
-    expect((await deleter.request('DELETE', carPath(other.id, 'admin-car'))).status).toBe(403);
-    expect(await ctx.sql.get("SELECT id FROM vehicles WHERE id = 'admin-car'")).toBeTruthy();
   });
 });

@@ -46,9 +46,11 @@
 		deleteOpen = true;
 	}
 
-	async function afterScheduled() {
-		deleting = null;
-		onClose();
+	async function afterScheduled(accountId: string) {
+		if (deleting?.id === accountId) {
+			deleting = null;
+			onClose();
+		}
 		await onChanged();
 	}
 
@@ -132,7 +134,9 @@
 	>
 		{#if account}
 			<Sheet.Header>
-				<Sheet.Title class="font-(family-name:--font-fig) text-2xl uppercase">{name}</Sheet.Title>
+				<Sheet.Title class="font-(family-name:--font-fig) text-2xl wrap-anywhere uppercase">
+					{name}
+				</Sheet.Title>
 				<Sheet.Description>
 					{account.email} · {admin ? adminLabel : roleLabel}
 					{account.status === 'disabled' ? ' · turned off' : ''}

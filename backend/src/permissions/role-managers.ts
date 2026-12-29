@@ -43,14 +43,20 @@ function leaverAndRemainingManagers(leaving: string): SQL {
   return sql`(select ${users.id} from ${users} where ${eq(users.id, leaving)} or (${remaining}))`;
 }
 
-function countingTheLeaversGrants(rows: readonly MemberRow[], leaving: string): MemberRow[] {
+function signInIgnored(rows: readonly MemberRow[], userId: string): MemberRow[] {
   return rows.map((row) =>
-    row.k === 'actor' && String(row.a) === leaving ? { ...row, b: '0' } : row
+    row.k === 'actor' && String(row.a) === userId ? { ...row, b: '0' } : row
   );
 }
 
+async function grantsIgnoringSignIn(tx: AppHandle, userId: string): Promise<Resolver | undefined> {
+  const rows = signInIgnored(await rawAll<MemberRow>(tx, memberAccessQuery([userId], [])), userId);
+  const { resolvers } = await memberAccessFromRows(rows, [userId], []);
+  return resolvers.get(userId);
+}
+
 export async function leavesAnAdmin(tx: AppHandle, leaving: string): Promise<boolean> {
-  const rows = countingTheLeaversGrants(
+  const rows = signInIgnored(
     await rawAll<MemberRow>(tx, memberAccessQuery(leaverAndRemainingManagers(leaving), [])),
     leaving
   );
@@ -125,6 +131,6 @@ export async function refuseOutranking(
   refusal: string
 ): Promise<void> {
   if (actor.can(ROLE_MANAGE_PERMISSION, SERVER).allow) return;
-  const target = await resolverFor(targetId, [SERVER], tx);
-  if (target.can(ROLE_MANAGE_PERMISSION, SERVER).allow) throw new ForbiddenError(refusal);
+  const target = await grantsIgnoringSignIn(tx, targetId);
+  if (target?.can(ROLE_MANAGE_PERMISSION, SERVER).allow) throw new ForbiddenError(refusal);
 }

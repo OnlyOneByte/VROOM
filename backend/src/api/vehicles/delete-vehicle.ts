@@ -1,10 +1,16 @@
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
+import type { AppHandle } from '../../db/handle';
+import type { PhotoRef } from '../../db/schema';
 import { expenses } from '../../db/schema';
 import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { nextUpdatedAtFor } from '../expenses/updated-at';
-import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
+import {
+  deleteStoredPhotoObjects,
+  type PhotoOwners,
+  storedPhotoObjects,
+} from '../photos/photo-service';
 
 // Must run before the vehicle delete: the FK cascade removes the legs.
 async function splitGroupIdsForVehicle(vehicleId: string, userId: string): Promise<string[]> {
@@ -46,37 +52,71 @@ function logCleanUpFailure(vehicleId: string, error: unknown): void {
   });
 }
 
-export async function deleteOwnedVehicle(id: string, ownerId: string): Promise<void> {
+type FinishRemoval = () => Promise<void>;
+
+async function removeInOneStatement(id: string, ownerId: string): Promise<FinishRemoval | null> {
   const deleted = await repos().vehicles.deleteInOneStatement(id, ownerId);
-  if (deleted) {
+  if (!deleted) return null;
+  return async () => {
     await deleteStoredPhotoObjects(deleted.refs, ownerId, deleted.providers);
     try {
       await repos().vehicles.cleanUpAfterDeleteInOneStatement(id, ownerId, deleted);
     } catch (error) {
       logCleanUpFailure(id, error);
     }
-    return;
-  }
+  };
+}
 
-  // Photos have no FK: the vehicle cascade would orphan them, so delete them before the row goes.
+async function removeInSteps(id: string, ownerId: string): Promise<FinishRemoval> {
   const splitGroupIds = await splitGroupIdsForVehicle(id, ownerId);
-  await deleteWithPhotos(
-    ownerId,
-    async () => [
-      { entityType: 'vehicle', entityIds: [id] },
-      { entityType: 'expense', entityIds: await repos().expenses.findIdsByVehicleId(id) },
-      { entityType: 'odometer_entry', entityIds: await repos().odometer.findIdsByVehicleId(id) },
-    ],
-    () => repos().vehicles.deleteOwned(id, ownerId)
-  );
-
-  // Errors are logged, not thrown: the delete has already committed, and a retry would 404.
-  try {
-    await shrinkSplitGroupsToSurvivingLegs(ownerId, splitGroupIds);
-    // Split configs are JSON with no FK: prune deleted legs or reminders will target them.
-    await repos().reminders.pruneSplitConfigsForDeletedVehicle(ownerId, id);
-    await repos().reminders.deactivateVehicleless(ownerId);
-  } catch (error) {
-    logCleanUpFailure(id, error);
+  const refs: PhotoRef[] = [];
+  // Photos have no FK: the vehicle cascade would orphan them, so delete them before the row goes.
+  const owners: PhotoOwners[] = [
+    { entityType: 'vehicle', entityIds: [id] },
+    { entityType: 'expense', entityIds: await repos().expenses.findIdsByVehicleId(id) },
+    { entityType: 'odometer_entry', entityIds: await repos().odometer.findIdsByVehicleId(id) },
+  ];
+  for (const { entityType, entityIds } of owners) {
+    refs.push(...(await storedPhotoObjects(entityType, entityIds)));
+    if (entityIds.length > 0) await repos().photos.deleteByEntities(entityType, entityIds);
   }
+  await repos().vehicles.deleteOwned(id, ownerId);
+  return async () => {
+    await deleteStoredPhotoObjects(refs, ownerId);
+    // Errors are logged, not thrown: the delete has already committed, and a retry would 404.
+    try {
+      await shrinkSplitGroupsToSurvivingLegs(ownerId, splitGroupIds);
+      // Split configs are JSON with no FK: prune deleted legs or reminders will target them.
+      await repos().reminders.pruneSplitConfigsForDeletedVehicle(ownerId, id);
+      await repos().reminders.deactivateVehicleless(ownerId);
+    } catch (error) {
+      logCleanUpFailure(id, error);
+    }
+  };
+}
+
+export async function deleteOwnedVehicle(id: string, ownerId: string): Promise<void> {
+  const finish =
+    (await removeInOneStatement(id, ownerId)) ??
+    (await appContext().asyncDb.transaction(() => removeInSteps(id, ownerId)));
+  await finish();
+}
+
+export interface GuardedRemoval {
+  before(tx: AppHandle): Promise<void>;
+  after(tx: AppHandle): Promise<void>;
+}
+
+export async function deleteOwnedVehicleGuarded(
+  id: string,
+  ownerId: string,
+  guard: GuardedRemoval
+): Promise<void> {
+  const finish = await appContext().asyncDb.transaction(async (tx) => {
+    await guard.before(tx);
+    const removal = (await removeInOneStatement(id, ownerId)) ?? (await removeInSteps(id, ownerId));
+    await guard.after(tx);
+    return removal;
+  });
+  await finish();
 }
