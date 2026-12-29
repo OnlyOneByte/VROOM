@@ -6,7 +6,7 @@ import type { Expense, Reminder } from '../../db/schema';
 import { expenses, vehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { ValidationError } from '../../errors';
-import { expenseSplitService } from '../expenses/split-service';
+import { expenseSplitWriter as expenseSplitService } from '../expenses/split-repository';
 import type { ClaimExpectation } from './claim-expectation';
 import type { ReminderWithVehicles } from './repository';
 

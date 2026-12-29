@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
 import { eq, type SQL, sql } from 'drizzle-orm';
 import { ExpenseRepository } from '../../api/expenses/repository';
-import { expenseSplitService } from '../../api/expenses/split-service';
+import { expenseSplitWriter as expenseSplitService } from '../../api/expenses/split-repository';
 import { InsurancePolicyRepository } from '../../api/insurance/repository';
 import { OdometerRepository } from '../../api/odometer/repository';
 import { PhotoRefRepository } from '../../api/photos/photo-ref-repository';

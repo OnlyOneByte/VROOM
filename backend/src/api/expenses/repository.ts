@@ -60,12 +60,12 @@ import {
 } from './move-guards';
 import { assertOdometerInOrder } from './odometer-order';
 import {
-  expenseSplitService,
-  type LockedSplitEdit,
+  expenseSplitWriter,
   lockedSplitEditPlan,
   lockedSplitLegIds,
   lockedSplitLegsOnCars,
-} from './split-service';
+} from './split-repository';
+import { expenseSplitService, type LockedSplitEdit } from './split-service';
 import { assertNotChanged, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import type { OdometerCheck, SplitConfig } from './validation';
 
@@ -990,7 +990,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
       return await this.db.transaction(async (tx) => {
         const groupId = createId();
 
-        return expenseSplitService.createSiblings(tx, {
+        return expenseSplitWriter.createSiblings(tx, {
           groupId,
           userId: ownerId,
           createdBy,
@@ -1123,7 +1123,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
         expectedUpdatedAt,
         authorizeEdit,
       });
-      return expenseSplitService.updateSiblings(tx, {
+      return expenseSplitWriter.updateSiblings(tx, {
         groupId,
         existing,
         plan,

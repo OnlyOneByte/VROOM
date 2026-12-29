@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import fc from 'fast-check';
-import { ExpenseSplitService } from '../split-service';
+import { ExpenseSplitWriter as ExpenseSplitService } from '../split-repository';
 import { percentagesSumTo100, type SplitConfig } from '../validation';
 
 const service = new ExpenseSplitService();

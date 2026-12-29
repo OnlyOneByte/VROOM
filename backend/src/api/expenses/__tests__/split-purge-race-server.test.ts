@@ -28,7 +28,7 @@ import { serverSettings, userPreferences, userProviders, users } from '../../../
 import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
 import { purgeAccount } from '../../auth/deletion-purge';
 import { SESSION_COOKIE_NAME } from '../../auth/session-store';
-import { expenseSplitService } from '../split-service';
+import { expenseSplitWriter as expenseSplitService } from '../split-repository';
 
 const SERVER_URL = process.env.POSTGRES_LOCK_TEST_URL;
 const TEST_TIMEOUT_MS = 30_000;
