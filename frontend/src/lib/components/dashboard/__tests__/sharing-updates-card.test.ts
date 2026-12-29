@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import type { ShareNotification } from '#lib/types/index.ts';
 
 vi.mock('#lib/services/share-api.ts', () => ({
@@ -60,5 +60,36 @@ describe('SharingUpdatesCard', () => {
 		expect(
 			screen.getByRole('link', { name: 'Alex now has access to Family Van' }).getAttribute('href')
 		).toBe('/vehicles/v1?tab=people');
+	});
+
+	test('mark all read leaves the storage notice up, and with one other update there is no mark all', async () => {
+		const { shareApi } = await import('#lib/services/share-api.ts');
+		const storage = notice({
+			id: 'storage',
+			kind: 'storage_needed',
+			vehicleId: null,
+			title: 'Connect photo storage',
+			body: STORAGE_BODY,
+			url: '/settings/storage'
+		});
+		const first = render(SharingUpdatesCard, {
+			notifications: [storage, notice({})],
+			loadError: null,
+			onRetry: () => {}
+		});
+		expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
+		first.unmount();
+
+		render(SharingUpdatesCard, {
+			notifications: [storage, notice({}), notice({ id: 'n2', body: 'Sam now has access to Van' })],
+			loadError: null,
+			onRetry: () => {}
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+
+		expect(shareApi.markAllNotificationsRead).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('link', { name: STORAGE_BODY })).toBeTruthy();
+		expect(screen.queryByText('Alex now has access to Family Van')).toBeNull();
+		expect(screen.queryByText('Sam now has access to Van')).toBeNull();
 	});
 });

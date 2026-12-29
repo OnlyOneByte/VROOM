@@ -170,7 +170,7 @@ function shareNoticeRows(userId: string): SQL {
   return sql`select ${n.id} as id, ${n.userId} as user_id, ${n.vehicleId} as vehicle_id, ${n.kind} as kind,
       ${n.vehicleName} as vehicle_name, ${n.level} as level, ${n.isRead} as is_read, ${n.createdAt} as created_at,
       ${users.displayName} as person_name, ${nullAs(notice.photoCount)} as photo_count,
-      ${nullAs(notice.dueAt)} as due_at, ${nullAs(users.timeZone)} as time_zone
+      ${nullAs(notice.dueAt)} as due_at, ${nullAs(users.timeZone)} as time_zone, 0 as pinned
     from ${n} left join ${users} on ${eq(users.id, n.personId)}
     where ${eq(n.userId, userId)}`;
 }
@@ -181,7 +181,8 @@ function storageNoticeRows(userId: string): SQL {
   const hasStorage = sql`exists (select 1 from ${userProviders} s where s.user_id = ${n.recipientId} and s.domain = 'storage' and s.status <> 'disabled')`;
   return sql`select ${n.id}, ${n.recipientId}, ${nullAs(shareNotifications.vehicleId)}, 'storage_needed',
       ${nullAs(shareNotifications.vehicleName)}, ${nullAs(shareNotifications.level)}, ${n.isRead}, ${n.createdAt},
-      ${nullAs(users.displayName)}, ${n.photoCount}, ${n.dueAt}, ${users.timeZone}
+      ${nullAs(users.displayName)}, ${n.photoCount}, ${n.dueAt}, ${users.timeZone},
+      case when ${n.isRead} then 0 else 1 end
     from ${n} inner join ${users} on ${eq(users.id, n.recipientId)}
     where ${eq(n.recipientId, userId)} and ${stillDue} and not ${hasStorage}`;
 }
@@ -259,53 +260,43 @@ export async function listShareNotifications(
   const rows = await rawAll<NotificationRow>(
     db,
     sql`select * from (${shareNoticeRows(userId)} union all ${storageNoticeRows(userId)}) listed
-      order by listed.created_at desc, listed.id desc limit ${SHARE_NOTIFICATIONS_LIMIT}`
+      order by listed.pinned desc, listed.created_at desc, listed.id desc limit ${SHARE_NOTIFICATIONS_LIMIT}`
   );
   return rows.map(toView);
 }
 
-function readUpdates(userId: string, id: string | undefined) {
-  const share = eq(shareNotifications.userId, userId);
-  const notice = eq(deletionStorageNotices.recipientId, userId);
-  return {
-    share: id ? and(share, eq(shareNotifications.id, id)) : share,
-    notice: id ? and(notice, eq(deletionStorageNotices.id, id)) : notice,
-  };
-}
-
-async function markReadInOneStatement(
-  db: AppHandle,
-  userId: string,
-  id: string | undefined
-): Promise<number> {
-  const where = readUpdates(userId, id);
+async function markOneReadInOneStatement(db: AppHandle, share: SQL, notice: SQL): Promise<number> {
   const [row] = await rawAll<{ updated: number | string }>(
     db,
-    sql`with a as (update ${shareNotifications} set is_read = true where ${where.share} returning 1),
-      b as (update ${deletionStorageNotices} set is_read = true where ${where.notice} returning 1)
+    sql`with a as (update ${shareNotifications} set is_read = true where ${share} returning 1),
+      b as (update ${deletionStorageNotices} set is_read = true where ${notice} returning 1)
       select (select count(*) from a) + (select count(*) from b) as updated`
   );
   return Number(row?.updated ?? 0);
 }
 
-async function markReadInSteps(
-  db: AppHandle,
-  userId: string,
-  id: string | undefined
-): Promise<number> {
-  const where = readUpdates(userId, id);
+async function markOneReadInSteps(db: AppHandle, share: SQL, notice: SQL): Promise<number> {
   const shares = await db
     .update(shareNotifications)
     .set({ isRead: true })
-    .where(where.share)
+    .where(share)
     .returning({ id: shareNotifications.id });
-  if (id && shares.length > 0) return shares.length;
+  if (shares.length > 0) return shares.length;
   const notices = await db
     .update(deletionStorageNotices)
     .set({ isRead: true })
-    .where(where.notice)
+    .where(notice)
     .returning({ id: deletionStorageNotices.id });
-  return shares.length + notices.length;
+  return notices.length;
+}
+
+async function markOneRead(db: AppHandle, userId: string, id: string): Promise<void> {
+  const share = sql`${shareNotifications.userId} = ${userId} and ${shareNotifications.id} = ${id}`;
+  const notice = sql`${deletionStorageNotices.recipientId} = ${userId} and ${deletionStorageNotices.id} = ${id}`;
+  const updated = dbCapabilities().oneStatement
+    ? await markOneReadInOneStatement(db, share, notice)
+    : await markOneReadInSteps(db, share, notice);
+  if (updated === 0) throw new NotFoundError('Notification');
 }
 
 export async function markShareNotificationsRead(
@@ -313,10 +304,11 @@ export async function markShareNotificationsRead(
   userId: string,
   id?: string
 ): Promise<void> {
-  const updated = dbCapabilities().oneStatement
-    ? await markReadInOneStatement(db, userId, id)
-    : await markReadInSteps(db, userId, id);
-  if (id && updated === 0) throw new NotFoundError('Notification');
+  if (id) return markOneRead(db, userId, id);
+  await db
+    .update(shareNotifications)
+    .set({ isRead: true })
+    .where(eq(shareNotifications.userId, userId));
 }
 
 export async function settleInvitationNotices(

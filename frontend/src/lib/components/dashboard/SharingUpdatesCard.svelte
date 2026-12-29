@@ -22,6 +22,7 @@
 
 	let readIds = $state<string[]>([]);
 	let unread = $derived(notifications.filter(n => !n.isRead && !readIds.includes(n.id)));
+	let readTogether = $derived(unread.filter(n => n.kind !== 'storage_needed'));
 
 	const LINKED_TABS: Partial<Record<ShareNotification['kind'], string>> = {
 		accepted: '?tab=people',
@@ -47,7 +48,7 @@
 
 	function markAll() {
 		return markRead(
-			unread.map(n => n.id),
+			readTogether.map(n => n.id),
 			() => shareApi.markAllNotificationsRead()
 		);
 	}
@@ -59,7 +60,7 @@
 	<Card.Root class="gap-3 py-5" data-testid="sharing-updates">
 		<Card.Header class="flex flex-row flex-wrap items-center justify-between gap-2 px-5">
 			<Card.Title level={2} class="text-lg">{m.dash_sharing_updates()}</Card.Title>
-			{#if unread.length > 1}
+			{#if readTogether.length > 1}
 				<Button variant="ghost" size="sm" class="h-10" onclick={markAll}>
 					<Check class="h-4 w-4" />
 					{m.dash_mark_all_read()}

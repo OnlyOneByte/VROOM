@@ -13,6 +13,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedCar } from '../../../test-helpers/members';
+import { SHARE_NOTIFICATIONS_LIMIT } from '../../shares/notifications';
 import { copyPhotosForPendingDeletions } from '../deletion-photo-copy';
 import { purgeDueDeletions } from '../deletion-purge';
 import { storageNoticesInsert } from '../deletion-storage-notice';
@@ -20,6 +21,8 @@ import { storageNoticesInsert } from '../deletion-storage-notice';
 const START = new Date('2026-01-01T12:00:00.000Z');
 const DUE_SECOND = START.getTime() / 1000 + 7 * 24 * 60 * 60;
 const LEAVING_STORAGE = 'notice-leaving-storage';
+const LEAVING_BACKUP = 'notice-leaving-backup';
+const DAY_MS = 86_400_000;
 const FILE_NAME = 'secret-receipt-name.jpg';
 const CONFIRM = { confirm: 'DELETE' };
 
@@ -61,15 +64,41 @@ async function storage(userId: string, id: string, status: string): Promise<void
   );
 }
 
+async function refAt(photo: string, provider: string): Promise<void> {
+  await ctx.sql.run(
+    "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES (?, ?, ?, ?, 'active')",
+    [`${photo}-${provider}-ref`, photo, provider, `VROOM/${FILE_NAME}`]
+  );
+}
+
 async function photoAtLeavingStorage(photo: string, ownerId: string, car: string): Promise<void> {
   await ctx.sql.run(
     "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES (?, ?, 'vehicle', ?, ?, 'image/jpeg', 3)",
     [photo, ownerId, car, FILE_NAME]
   );
-  await ctx.sql.run(
-    "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES (?, ?, ?, ?, 'active')",
-    [`${photo}-ref`, photo, LEAVING_STORAGE, `VROOM/${FILE_NAME}`]
-  );
+  await refAt(photo, LEAVING_STORAGE);
+}
+
+async function shareUpdates(
+  recipientId: string,
+  car: string,
+  count: number,
+  createdAt: Date,
+  isRead: boolean
+): Promise<void> {
+  await appContext()
+    .asyncDb.insert(shareNotifications)
+    .values(
+      Array.from({ length: count }, (_, i) => ({
+        id: `${recipientId}-update-${i}`,
+        userId: recipientId,
+        vehicleId: car,
+        kind: 'role_changed' as const,
+        vehicleName: 'Camry',
+        isRead,
+        createdAt,
+      }))
+    );
 }
 
 async function recipientWithPhotos(prefix: string, photoCount: number): Promise<Invitee> {
@@ -167,6 +196,19 @@ describe('at the start of the grace period', () => {
     expect(await storageNotices(turnedOff)).toHaveLength(1);
   });
 
+  test('a photo kept on two of the leaver storages counts once', async () => {
+    await storage(ctx.user.id, LEAVING_BACKUP, 'active');
+    const recipient = await recipientWithPhotos('notice-backup', 1);
+    await refAt('notice-backup-photo-0', LEAVING_BACKUP);
+
+    await requestDeletion();
+
+    expect((await storedNotices()).map((n) => Number(n.photo_count))).toEqual([1]);
+    expect(await storageNotices(recipient)).toEqual([
+      expect.objectContaining({ photoCount: 1, body: expect.stringMatching(/^1 photo handed/) }),
+    ]);
+  });
+
   test('a leaver with no photos on anyone else records sends no notice', async () => {
     await seedCar(ctx, 'notice-own-car');
     await photoAtLeavingStorage('notice-own-photo', ctx.user.id, 'notice-own-car');
@@ -230,6 +272,16 @@ describe('the notice is sent once and goes when it no longer applies', () => {
     expect(notices[0]?.body).toContain('Jan 9, 2026');
   });
 
+  test('deleting the recipient account takes their notice', async () => {
+    const recipient = await recipientWithPhotos('notice-gone', 1);
+    await requestDeletion();
+    expect(await storedNotices()).toHaveLength(1);
+
+    await ctx.sql.run('DELETE FROM users WHERE id = ?', [recipient.id]);
+
+    expect(await storedNotices()).toEqual([]);
+  });
+
   test('the purge takes the notices with the account', async () => {
     const recipient = await recipientWithPhotos('notice-purge', 1);
     await requestDeletion();
@@ -276,7 +328,34 @@ describe('reading the notice', () => {
     } as unknown as Listed);
   });
 
-  test('it can be marked read on its own or with the rest, only by its recipient', async () => {
+  test('an unread notice stays in the list ahead of newer updates that fill it, read or not', async () => {
+    const recipient = await recipientWithPhotos('notice-crowd', 1);
+    const unreadToo = await recipientWithPhotos('notice-crowd-unread', 1);
+    await requestDeletion();
+    const later = new Date(START.getTime() + DAY_MS);
+    await shareUpdates(recipient.id, 'notice-crowd-car', SHARE_NOTIFICATIONS_LIMIT, later, true);
+    await shareUpdates(
+      unreadToo.id,
+      'notice-crowd-unread-car',
+      SHARE_NOTIFICATIONS_LIMIT,
+      later,
+      false
+    );
+    setSystemTime(new Date(START.getTime() + 2 * DAY_MS));
+
+    for (const who of [recipient, unreadToo]) {
+      const list = await listed(who);
+      expect(list).toHaveLength(SHARE_NOTIFICATIONS_LIMIT);
+      expect(list[0]).toMatchObject({ kind: 'storage_needed', isRead: false });
+      expect(list.slice(1).every((n) => n.kind === 'role_changed')).toBe(true);
+    }
+
+    const [notice] = await storageNotices(recipient);
+    await recipient.request('PUT', `/api/v1/shares/notifications/${notice?.id}/read`);
+    expect(await storageNotices(recipient)).toEqual([]);
+  });
+
+  test('it is marked read on its own, only by its recipient', async () => {
     const recipient = await recipientWithPhotos('notice-read', 1);
     const other = await recipientWithPhotos('notice-read-other', 1);
     await requestDeletion();
@@ -291,8 +370,28 @@ describe('reading the notice', () => {
     const one = await recipient.request('PUT', `/api/v1/shares/notifications/${notice.id}/read`);
     expect(one.status).toBe(200);
     expect((await storageNotices(recipient))[0]?.isRead).toBe(true);
+  });
 
-    expect((await other.request('PUT', '/api/v1/shares/notifications/read')).status).toBe(200);
-    expect((await storageNotices(other))[0]?.isRead).toBe(true);
+  test('mark all read leaves a notice that came after the list was fetched unread', async () => {
+    const recipient = await recipientWithPhotos('notice-bulk', 1);
+    await shareUpdates(
+      recipient.id,
+      'notice-bulk-car',
+      2,
+      new Date(START.getTime() - 60_000),
+      false
+    );
+    const onScreen = await listed(recipient);
+    expect(onScreen.map((n) => n.kind)).toEqual(['role_changed', 'role_changed']);
+
+    await requestDeletion();
+    const bulk = await recipient.request('PUT', '/api/v1/shares/notifications/read');
+    expect(bulk.status).toBe(200);
+
+    const after = await listed(recipient);
+    expect(after.filter((n) => n.kind === 'role_changed').every((n) => n.isRead)).toBe(true);
+    expect(after.filter((n) => n.kind === 'storage_needed')).toEqual([
+      expect.objectContaining({ isRead: false }),
+    ]);
   });
 });

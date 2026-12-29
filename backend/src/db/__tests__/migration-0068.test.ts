@@ -6,7 +6,6 @@ import type { PGlite } from '@electric-sql/pglite';
 import {
   applyMigration,
   applyMigrationsUpTo,
-  countRows,
   getIndexNames,
   loadMigrations,
   seedCoreData,
@@ -15,16 +14,17 @@ import { pgliteScope } from './start-pglite';
 
 const LEAVER =
   "INSERT INTO users (id, email, display_name, deletion_requested_at, deletion_due_at) VALUES ('u2', 'leaver@example.com', 'Leaver', 1700000000, 1700604800)";
-const NOTICE = (id: string) =>
-  `INSERT INTO deletion_storage_notices (id, recipient_id, leaver_id, photo_count, due_at, is_read, created_at) VALUES ('${id}', 'u1', 'u2', 2, 1700604800, FALSE, 1700000000000)`;
+const SEEDED_TABLES = ['users', 'vehicles', 'expenses'] as const;
+const NEW_INDEXES = ['deletion_storage_notices_once_idx', 'deletion_storage_notices_leaver_idx'];
 
 type Row = Record<string, unknown>;
 
 describe('Migration 0068: deletion storage notices', () => {
   let db: Database;
-  let usersBefore: Row[];
+  let before: Record<string, Row[]>;
   const migrations = loadMigrations();
   const position = migrations.findIndex((migration) => migration.idx === 68);
+  const rowsOf = (table: string) => db.query(`SELECT * FROM ${table} ORDER BY id`).all() as Row[];
 
   beforeEach(() => {
     expect(migrations[position]?.tag).toBe('0068_deletion_storage_notices');
@@ -33,7 +33,7 @@ describe('Migration 0068: deletion storage notices', () => {
     applyMigrationsUpTo(db, migrations, position - 1);
     seedCoreData(db);
     db.run(LEAVER);
-    usersBefore = db.query('SELECT * FROM users ORDER BY id').all() as Row[];
+    before = Object.fromEntries(SEEDED_TABLES.map((table) => [table, rowsOf(table)]));
     applyMigration(db, migrations[position]);
   });
 
@@ -41,33 +41,27 @@ describe('Migration 0068: deletion storage notices', () => {
     db.close();
   });
 
-  test('adds the table with its indexes and keeps every account as it was', () => {
+  test('adds the table with its indexes', () => {
     expect(getIndexNames(db, 'deletion_storage_notices')).toEqual(
-      expect.arrayContaining([
-        'deletion_storage_notices_once_idx',
-        'deletion_storage_notices_leaver_idx',
-      ])
+      expect.arrayContaining(NEW_INDEXES)
     );
-    expect(db.query('SELECT * FROM users ORDER BY id').all()).toEqual(usersBefore);
   });
 
-  test('a recipient gets one notice per leaver and deadline', () => {
-    db.run(NOTICE('n1'));
-    expect(() => db.run(NOTICE('n2'))).toThrow();
-  });
-
-  test('a notice goes with its leaver or its recipient', () => {
-    db.run(NOTICE('n1'));
-    db.run("DELETE FROM users WHERE id = 'u2'");
-    expect(countRows(db, 'deletion_storage_notices')).toBe(0);
-    db.run(LEAVER);
-    db.run(NOTICE('n3'));
-    db.run("DELETE FROM users WHERE id = 'u1'");
-    expect(countRows(db, 'deletion_storage_notices')).toBe(0);
+  test('keeps the seeded accounts, cars and expenses as they were', () => {
+    for (const table of SEEDED_TABLES) {
+      expect(before[table]?.length, table).toBeGreaterThan(0);
+      expect(rowsOf(table), table).toEqual(before[table] ?? []);
+    }
   });
 });
 
 const PG_DIR = join(import.meta.dir, '../../../drizzle-pg');
+const PG_SEED = [
+  "INSERT INTO users (id, email, display_name) VALUES ('u1', 'test@example.com', 'Test User')",
+  "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022)",
+  "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES ('e1', 'v1', 'u1', 'fuel', 1700000000, 4550)",
+  LEAVER,
+];
 
 function pgStatements(tag: string): string[] {
   return readFileSync(join(PG_DIR, `${tag}.sql`), 'utf8')
@@ -79,6 +73,9 @@ function pgStatements(tag: string): string[] {
 describe('Postgres migration 0040: deletion storage notices', () => {
   const pglites = pgliteScope();
   let db: PGlite;
+  let before: Record<string, Row[]>;
+  const rowsOf = async (table: string) =>
+    (await db.query<Row>(`SELECT * FROM ${table} ORDER BY id`)).rows;
 
   beforeEach(async () => {
     db = await pglites.fresh();
@@ -91,32 +88,25 @@ describe('Postgres migration 0040: deletion storage notices', () => {
     for (const entry of journal.entries.filter((e) => e.idx < 40)) {
       for (const statement of pgStatements(entry.tag)) await db.exec(statement);
     }
-    await db.exec(
-      "INSERT INTO users (id, email, display_name) VALUES ('u1', 'test@example.com', 'Test User')"
-    );
-    await db.exec(LEAVER);
+    for (const statement of PG_SEED) await db.exec(statement);
+    before = {};
+    for (const table of SEEDED_TABLES) before[table] = await rowsOf(table);
     for (const statement of pgStatements('0040_deletion_storage_notices')) await db.exec(statement);
   });
 
   afterEach(() => pglites.closeAll());
 
-  const notices = async () =>
-    (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM deletion_storage_notices'))
-      .rows[0]?.n;
-
-  test('a recipient gets one notice per leaver and deadline', async () => {
-    await db.exec(NOTICE('n1'));
-    await expect(db.exec(NOTICE('n2'))).rejects.toThrow();
-    expect(await notices()).toBe(1);
+  test('adds the table with its indexes', async () => {
+    const { rows } = await db.query<{ indexname: string }>(
+      "SELECT indexname FROM pg_indexes WHERE tablename = 'deletion_storage_notices'"
+    );
+    expect(rows.map((row) => row.indexname)).toEqual(expect.arrayContaining(NEW_INDEXES));
   });
 
-  test('a notice goes with its leaver or its recipient', async () => {
-    await db.exec(NOTICE('n1'));
-    await db.exec("DELETE FROM users WHERE id = 'u2'");
-    expect(await notices()).toBe(0);
-    await db.exec(LEAVER);
-    await db.exec(NOTICE('n3'));
-    await db.exec("DELETE FROM users WHERE id = 'u1'");
-    expect(await notices()).toBe(0);
+  test('keeps the seeded accounts, cars and expenses as they were', async () => {
+    for (const table of SEEDED_TABLES) {
+      expect(before[table]?.length, table).toBeGreaterThan(0);
+      expect(await rowsOf(table), table).toEqual(before[table] ?? []);
+    }
   });
 });

@@ -50,7 +50,10 @@ int, `due_at` timestamp, `is_read` bool, `created_at`, and a unique key on
   keep them.", and the url is `/settings/storage`. No file names. A notice drops out of the read
   when the recipient has any storage row that isn't `disabled` (connecting storage clears it,
   AC2), or when the leaver's `deletion_due_at` no longer equals `due_at` (cancelled). The
-  leaver's purge removes it through the cascade. The mark-read routes cover it too.
+  leaver's purge removes it through the cascade. An unread notice sorts ahead of the share rows,
+  so newer updates can't push it past the list limit. Its own mark-read route marks it read; the
+  mark-all route leaves it alone, so a notice that arrived after the card loaded is never
+  dismissed unseen, and the card's mark-all hides only the share rows.
 - Backup: add the table to `EXCLUDED_BY_DESIGN` under "records of what passed between accounts on
   this server", next to `share_notifications`, and to the CLAUDE.md list.
 - Frontend: add `storage_needed` to the `ShareNotification` kind, allow a null `vehicleId`, and
