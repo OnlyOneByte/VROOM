@@ -35,21 +35,38 @@ function spawnGit(git: string, args: string[]) {
   }
 }
 
-function gitShow(ref: string, repoPath: string, { gitDir, git = 'git' }: GitReader): string {
+function runGit(args: string[], { gitDir, git = 'git' }: GitReader): string {
   const repo = gitDir ? ['--git-dir', gitDir] : [];
-  const shown = spawnGit(git, [...repo, 'show', `${ref}:${repoPath}`]);
-  if (shown.exitCode !== 0) {
-    throw new Error(`git show ${ref}:${repoPath} failed: ${shown.stderr.toString().trim()}`);
+  const run = spawnGit(git, [...repo, ...args]);
+  if (run.exitCode !== 0) {
+    throw new Error(`git ${args.join(' ')} failed: ${run.stderr.toString().trim()}`);
   }
-  return shown.stdout.toString();
+  return run.stdout.toString();
+}
+
+function renamesSince(ref: string, reader: GitReader): Map<string, string> {
+  const diff = runGit(['diff', '--name-status', '-M', '--diff-filter=R', ref, 'HEAD'], reader);
+  const pairs = diff
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.split('\t'));
+  return new Map(pairs.map(([, from = '', to = '']) => [from, to]));
+}
+
+function followRenames(entry: string, renames: Map<string, string>): string {
+  return entry
+    .split(' ')
+    .map((token) => renames.get(token) ?? token)
+    .join(' ');
 }
 
 export function jsonListAt(ref: string, repoPath: string, reader: GitReader = {}): string[] {
-  const list: unknown = JSON.parse(gitShow(ref, repoPath, reader));
+  const list: unknown = JSON.parse(runGit(['show', `${ref}:${repoPath}`], reader));
   if (!Array.isArray(list) || !list.every((entry) => typeof entry === 'string')) {
     throw new Error(`${ref}:${repoPath} is not a JSON list of strings`);
   }
-  return list;
+  const renames = renamesSince(ref, reader);
+  return list.map((entry) => followRenames(entry, renames));
 }
 
 export type BaseComparison = { skipped: string } | { added: string[] };

@@ -356,6 +356,30 @@ describe('the cycle baseline only shrinks against the base revision', () => {
   );
 
   test.skipIf(NO_GIT_TO_BUILD_FIXTURES)(
+    'an entry whose file was renamed since the base follows the rename; a new edge still counts',
+    () => {
+      withBaselineRepo((repo, commit) => {
+        const base = commit({
+          [BASELINE_PATH]: '["src/a.ts -> src/b.ts", "src/b.ts -> src/a.ts"]\n',
+          'src/a.ts': 'export const a = 1;\nexport const shared = "fixture body";\n',
+        });
+        rmSync(join(repo, 'src/a.ts'));
+        commit({ 'src/c.ts': 'export const a = 1;\nexport const shared = "fixture body";\n' });
+        expect(jsonListAt(base, BASELINE_PATH, { gitDir: gitDirOf(repo) })).toEqual([
+          'src/c.ts -> src/b.ts',
+          'src/b.ts -> src/c.ts',
+        ]);
+        expect(
+          compareWithBase(baselineIn(repo, base), ['src/b.ts -> src/c.ts', 'src/c.ts -> src/b.ts'])
+        ).toEqual({ added: [] });
+        expect(compareWithBase(baselineIn(repo, base), ['src/c.ts -> src/d.ts'])).toEqual({
+          added: ['src/c.ts -> src/d.ts'],
+        });
+      });
+    }
+  );
+
+  test.skipIf(NO_GIT_TO_BUILD_FIXTURES)(
     'with a base ref, a revision it cannot see or a missing or unreadable baseline fails',
     () => {
       withBaselineRepo((repo, commit) => {
