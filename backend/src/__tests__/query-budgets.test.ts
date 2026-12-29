@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
+import { sessionHandleOf, storedSessionId } from '../api/auth/session-id';
+import { SESSION_COOKIE_NAME } from '../api/auth/session-store';
 import { clearReceiptDraftCache } from '../api/photos/receipt-draft-cache';
 import { setPhotosServiceBuilderForTest } from '../api/photos/receipt-drafts-route';
 import { GooglePhotosService } from '../api/providers/services/google-photos-service';
@@ -6,10 +9,10 @@ import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-ser
 import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
 import { finishedRestoreJobForTests } from '../api/sync/restore-jobs';
 import { appContext } from '../app-context';
+import { CONFIG } from '../config';
 import * as schema from '../db/schema';
 import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
-import { AUTH_WRITE_SCENARIOS, type PreparedCall } from '../test-helpers/auth-budget-scenarios';
 import { FakePhotosStore, makeFakePhotosClient } from '../test-helpers/fake-google-photos-client';
 import {
   createTestApp,
@@ -64,6 +67,14 @@ const FORM_SAVE: Record<string, (call: SweepCall, plainCarId: string) => SweepCa
 };
 
 const IMPORT_ROWS = 20;
+
+interface PreparedCall {
+  path?: string;
+  call: SweepCall;
+  cookie?: string;
+  ready?: () => Promise<void>;
+  check?: (res: Response) => Promise<void>;
+}
 
 async function createdId(ctx: TestApp, path: string, body: object): Promise<string> {
   const res = await ctx.authed('POST', path, body);
@@ -442,6 +453,140 @@ async function onePendingAccount(ctx: TestApp): Promise<PreparedCall> {
   return { path: '/api/v1/admin/pending-accounts', call: {}, cookie: admin.cookie, check };
 }
 
+const RENAMED = 'Budget renamed';
+
+const storedIdOf = (user: Invitee) =>
+  storedSessionId(user.cookie.slice(`${SESSION_COOKIE_NAME}=`.length));
+
+async function sessionsOf(userId: string): Promise<string[]> {
+  const rows = await appContext()
+    .asyncDb.select({ id: schema.sessions.id })
+    .from(schema.sessions)
+    .where(eq(schema.sessions.userId, userId));
+  return rows.map((row) => row.id);
+}
+
+async function expiresAtOf(storedId: string): Promise<number> {
+  const [row] = await appContext()
+    .asyncDb.select({ expiresAt: schema.sessions.expiresAt })
+    .from(schema.sessions)
+    .where(eq(schema.sessions.id, storedId));
+  return Number(row?.expiresAt);
+}
+
+async function withTwoSessions(ctx: TestApp, idPrefix: string) {
+  const user = await createInvitee(ctx, idPrefix);
+  const other = await appContext().sessions.create(user.id, { signInMethod: 'github' });
+  const otherStored = storedSessionId(other.id);
+  expect((await sessionsOf(user.id)).sort()).toEqual([storedIdOf(user), otherStored].sort());
+  return { user, otherStored };
+}
+
+async function linkSignIn(userId: string, providerType: string): Promise<string> {
+  const [row] = await appContext()
+    .asyncDb.insert(schema.userProviders)
+    .values({
+      userId,
+      domain: 'auth',
+      providerType,
+      providerAccountId: `${userId}-${providerType}`,
+      displayName: providerType,
+      credentials: '',
+    })
+    .returning({ id: schema.userProviders.id });
+  return row?.id as string;
+}
+
+async function signInMethodsOf(userId: string): Promise<string[]> {
+  const rows = await appContext()
+    .asyncDb.select({ id: schema.userProviders.id })
+    .from(schema.userProviders)
+    .where(eq(schema.userProviders.userId, userId));
+  return rows.map((row) => row.id);
+}
+
+async function oneSessionLogout(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-logout');
+  expect(await sessionsOf(user.id)).toEqual([storedIdOf(user)]);
+  const check = async (res: Response) => {
+    expect(res.status, JSON.stringify(await json<unknown>(res))).toBe(200);
+    expect(await sessionsOf(user.id)).toEqual([]);
+  };
+  return { path: '/api/v1/auth/logout', call: {}, cookie: user.cookie, check };
+}
+
+async function sessionDueForRefresh(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-refresh');
+  const storedId = storedIdOf(user);
+  const dueAt = Math.floor((Date.now() + CONFIG.auth.sessionDuration / 4) / 1000);
+  const ready = async () => {
+    await appContext()
+      .asyncDb.update(schema.sessions)
+      .set({ expiresAt: dueAt })
+      .where(eq(schema.sessions.id, storedId));
+  };
+  const check = async (res: Response) => {
+    expect(res.status, JSON.stringify(await json<unknown>(res))).toBe(200);
+    expect(res.headers.get('set-cookie') ?? '').toContain(SESSION_COOKIE_NAME);
+    expect(await expiresAtOf(storedId)).toBeGreaterThan(dueAt);
+  };
+  return { path: '/api/v1/auth/refresh', call: {}, cookie: user.cookie, ready, check };
+}
+
+async function displayNameChange(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-rename');
+  const check = async (res: Response) => {
+    expect(res.status, JSON.stringify(await json<unknown>(res))).toBe(200);
+    const [row] = await appContext()
+      .asyncDb.select({ displayName: schema.users.displayName })
+      .from(schema.users)
+      .where(eq(schema.users.id, user.id));
+    expect(row?.displayName).toBe(RENAMED);
+  };
+  return {
+    path: '/api/v1/auth/me',
+    call: { body: { displayName: RENAMED } },
+    cookie: user.cookie,
+    check,
+  };
+}
+
+async function endOtherSession(ctx: TestApp): Promise<PreparedCall> {
+  const { user, otherStored } = await withTwoSessions(ctx, 'budget-end-session');
+  const check = async (res: Response) => {
+    expect(res.status).toBe(204);
+    expect(await sessionsOf(user.id)).toEqual([storedIdOf(user)]);
+  };
+  return {
+    path: `/api/v1/auth/sessions/${sessionHandleOf(otherStored)}`,
+    call: {},
+    cookie: user.cookie,
+    check,
+  };
+}
+
+async function endOtherSessions(ctx: TestApp): Promise<PreparedCall> {
+  const { user } = await withTwoSessions(ctx, 'budget-end-sessions');
+  const check = async (res: Response) => {
+    const parsed = await json<DataEnvelope<{ ended: number }>>(res);
+    expect(res.status, JSON.stringify(parsed)).toBe(200);
+    expect(parsed.data.ended).toBe(1);
+    expect(await sessionsOf(user.id)).toEqual([storedIdOf(user)]);
+  };
+  return { path: '/api/v1/auth/sessions', call: {}, cookie: user.cookie, check };
+}
+
+async function unlinkOneOfTwo(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-unlink');
+  const kept = await linkSignIn(user.id, 'google');
+  const unlinked = await linkSignIn(user.id, 'github');
+  const check = async (res: Response) => {
+    expect(res.status).toBe(204);
+    expect(await signInMethodsOf(user.id)).toEqual([kept]);
+  };
+  return { path: `/api/v1/auth/accounts/${unlinked}`, call: {}, cookie: user.cookie, check };
+}
+
 const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> = {
   'GET /api/v1/sync/backups/providers': (ctx) =>
     oneStorageProvider(ctx, async (res) => {
@@ -466,7 +611,12 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'GET /api/v1/overrides': (ctx) => oneOwnOverride(ctx),
   'GET /api/v1/admin/invites': (ctx) => onePendingInvite(ctx),
   'GET /api/v1/admin/pending-accounts': (ctx) => onePendingAccount(ctx),
-  ...AUTH_WRITE_SCENARIOS,
+  'POST /api/v1/auth/logout': (ctx) => oneSessionLogout(ctx),
+  'POST /api/v1/auth/refresh': (ctx) => sessionDueForRefresh(ctx),
+  'PATCH /api/v1/auth/me': (ctx) => displayNameChange(ctx),
+  'DELETE /api/v1/auth/sessions/:id': (ctx) => endOtherSession(ctx),
+  'DELETE /api/v1/auth/sessions': (ctx) => endOtherSessions(ctx),
+  'DELETE /api/v1/auth/accounts/:id': (ctx) => unlinkOneOfTwo(ctx),
 };
 
 const PREPARED: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
