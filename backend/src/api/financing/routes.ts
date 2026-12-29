@@ -3,7 +3,7 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { vehicleFinancing } from '../../db/schema';
+import { type VehicleFinancing, vehicleFinancing } from '../../db/schema';
 import { ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, deferrable, type ResourceOf, vehicleParam } from '../../permissions/authorize';
@@ -25,11 +25,9 @@ import {
   zValidator,
 } from '../../utils/validation';
 import { currencyAtCheck } from '../settings/money-scale';
-import { DEFAULT_CURRENCY } from '../settings/repository';
 import { deactivateFinancing } from './hooks';
 import {
   amortizedSchedule,
-  type FinancingOwnerAccount,
   type FinancingWithPayments,
   INTEREST_METHODS,
   withComputedBalance,
@@ -126,8 +124,17 @@ const financingParamsSchema = z.object({
   financingId: z.string().min(1, 'Financing ID is required'),
 });
 
+const authorizedLoads = new WeakMap<Context, Promise<VehicleFinancing | null>>();
+
+function authorizedFinancing(c: Context): Promise<VehicleFinancing | null> {
+  const loading =
+    authorizedLoads.get(c) ?? repos().financing.findById(c.req.param('financingId') ?? '');
+  authorizedLoads.set(c, loading);
+  return loading;
+}
+
 const fromFinancing: ResourceOf = async (c) => {
-  const financing = await repos().financing.findById(c.req.param('financingId') ?? '');
+  const financing = await authorizedFinancing(c);
   if (!financing) throw new NotFoundError('Financing');
   return { kind: 'vehicle', vehicleId: financing.vehicleId };
 };
@@ -151,14 +158,12 @@ const fromFinancingWithPayments: ResourceOf = deferrable(
   () => 'mine'
 );
 
-async function financingAccount(financingId: string): Promise<FinancingOwnerAccount> {
-  const account = await repos().financing.findOwnerAccount(financingId);
-  if (!account) throw new NotFoundError('Financing');
-  return account;
-}
-
-async function financingOwner(financingId: string): Promise<string> {
-  return (await financingAccount(financingId)).ownerId;
+async function financingOwner(c: Context): Promise<string> {
+  const financing = await authorizedFinancing(c);
+  if (!financing) throw new NotFoundError('Financing');
+  const owner = await repos().vehicles.findById(financing.vehicleId);
+  if (!owner) throw new NotFoundError('Financing');
+  return owner.userId;
 }
 
 routes.use('*', requireAuth);
@@ -280,8 +285,8 @@ routes.patch(
   async (c) => {
     const { financingId } = c.req.valid('param');
     const { paymentAmount } = c.req.valid('json');
-    const { ownerId, currency } = await financingAccount(financingId);
-    const scale = minorUnitScale(currency ?? DEFAULT_CURRENCY);
+    const ownerId = await financingOwner(c);
+    const scale = await repos().preferences.moneyScale(ownerId);
 
     const updated = await repos().preferences.writeAtScale(ownerId, scale, () =>
       repos().financing.update(financingId, {
@@ -332,7 +337,7 @@ routes.put(
   async (c) => {
     const { financingId } = c.req.valid('param');
 
-    const updated = await deactivateFinancing(financingId, await financingOwner(financingId));
+    const updated = await deactivateFinancing(financingId, await financingOwner(c));
 
     return c.json({
       success: true,
@@ -349,7 +354,7 @@ routes.delete(
   async (c) => {
     const { financingId } = c.req.valid('param');
 
-    await deactivateFinancing(financingId, await financingOwner(financingId));
+    await deactivateFinancing(financingId, await financingOwner(c));
 
     return c.json({
       success: true,

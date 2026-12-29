@@ -54,7 +54,7 @@
     },
     "PATCH /api/v1/financing/:financingId/payment-amount": {
       "issue": "#3439",
-      "postgres": 10
+      "postgres": 11
     },
     "DELETE /api/v1/financing/:financingId": {
       "issue": "#3439",

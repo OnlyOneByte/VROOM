@@ -83,11 +83,6 @@ export interface FinancingWithPayments {
   ownerCurrency: string;
 }
 
-export interface FinancingOwnerAccount {
-  ownerId: string;
-  currency: string | null;
-}
-
 export interface FinancingWithBalance {
   financing: VehicleFinancing;
   balance: number;
@@ -179,17 +174,6 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
     currency: string
   ): Promise<VehicleFinancing | null> {
     return insertIfCurrency<VehicleFinancing>(this.db, vehicleFinancing, data, ownerId, currency);
-  }
-
-  async findOwnerAccount(id: string): Promise<FinancingOwnerAccount | null> {
-    const [row] = await this.db
-      .select({ ownerId: vehicles.userId, currency: userPreferences.currencyUnit })
-      .from(vehicleFinancing)
-      .innerJoin(vehicles, eq(vehicles.id, vehicleFinancing.vehicleId))
-      .leftJoin(userPreferences, eq(userPreferences.userId, vehicles.userId))
-      .where(eq(vehicleFinancing.id, id))
-      .limit(1);
-    return row ?? null;
   }
 
   async updateIfCurrency(
