@@ -3,7 +3,7 @@ import { createId } from '@paralleldrive/cuid2';
 import { and, asc, type Column, eq, gt, isNotNull, ne, or, type SQL, sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import type { AppHandle } from '../../db/handle';
-import { type LockTarget, lockAll } from '../../db/row-locks';
+import { type LockTarget, lockAll, lockRows, lockTargets } from '../../db/row-locks';
 import {
   expenses,
   insuranceClaims,
@@ -323,32 +323,22 @@ function carOfEntity(entityType: string, entityId: string): SQL | null {
   return null;
 }
 
+const sourceRefRow = (refId: string) =>
+  sql`select 1 from ${photoRefs} where ${eq(photoRefs.id, refId)}`;
+
 function repointLocks(move: Repoint): LockTarget[] {
   const car = carOfEntity(move.entityType, move.entityId);
-  const providerRow = (id: string): LockTarget => ({
-    strength: 'share',
-    rows: sql`select 1 from ${userProviders} where ${eq(userProviders.id, id)}`,
-  });
+  const providerRow = (id: string) =>
+    sql`select 1 from ${userProviders} where ${eq(userProviders.id, id)}`;
   return [
-    ...(car
-      ? [
-          {
-            strength: 'share' as const,
-            rows: sql`select 1 from ${vehicles} where ${vehicles.id} = ${car}`,
-          },
-        ]
-      : []),
-    providerRow(move.target.id),
-    providerRow(move.fromProviderId),
-    {
-      strength: 'share',
-      rows: sql`select 1 from ${users} where ${eq(users.id, move.request.id)}`,
-    },
-    { strength: 'share', rows: sql`select 1 from ${photos} where ${eq(photos.id, move.photoId)}` },
-    {
-      strength: 'update',
-      rows: sql`select 1 from ${photoRefs} where ${eq(photoRefs.id, move.refId)}`,
-    },
+    ...lockTargets('share', [
+      ...(car ? [sql`select 1 from ${vehicles} where ${vehicles.id} = ${car}`] : []),
+      providerRow(move.target.id),
+      providerRow(move.fromProviderId),
+      sql`select 1 from ${users} where ${eq(users.id, move.request.id)}`,
+      sql`select 1 from ${photos} where ${eq(photos.id, move.photoId)}`,
+    ]),
+    { strength: 'update', rows: sourceRefRow(move.refId) },
   ];
 }
 
@@ -470,13 +460,14 @@ async function removeUnusedUpload(written: Written, photo: CopyCandidate): Promi
   }
 }
 
-async function mayReferenceUpload(
+function referencedOnceSettled(
   written: Written & { row: UserProvider },
   photo: CopyCandidate
 ): Promise<boolean> {
-  try {
-    const refs = await appContext()
-      .asyncDb.select({ id: photoRefs.id })
+  return appContext().asyncDb.transaction(async (tx) => {
+    await lockRows(tx, 'share', [sourceRefRow(photo.refId)]);
+    const refs = await tx
+      .select({ id: photoRefs.id })
       .from(photoRefs)
       .where(
         and(
@@ -485,7 +476,16 @@ async function mayReferenceUpload(
           eq(photoRefs.storageRef, written.stored.externalId)
         )
       );
-    if (refs.length === 0) return false;
+    return refs.length > 0;
+  });
+}
+
+async function mayReferenceUpload(
+  written: Written & { row: UserProvider },
+  photo: CopyCandidate
+): Promise<boolean> {
+  try {
+    if (!(await referencedOnceSettled(written, photo))) return false;
   } catch (error) {
     logger.warn('Account deletion photo copy: the repoint could not be read again', {
       refId: photo.refId,

@@ -51,12 +51,19 @@ read back, repoint `photo_refs` in a locked transaction) had four loose ends:
 - `lost` returned, or any error other than `RepointNotConfirmed` (thrown before any write in the
   transaction, so the transaction rolled back): remove the upload, as today.
 - `RepointNotConfirmed` (the writes ran and the commit outcome is unknown): call a new
-  `mayReferenceUpload(written, photo)`. It runs one read on the plain handle:
+  `mayReferenceUpload(written, photo)`. A plain read is not enough on Postgres: the COMMIT can still
+  be completing on the server after the client lost the connection, and a read on another pooled
+  connection would not see it yet. So the re-read first waits for the repoint's transaction to
+  settle. `referencedOnceSettled` opens its own transaction, takes `FOR SHARE` on the leaver's
+  source ref (the repoint holds that row `FOR UPDATE` and deletes it, so this waits until it
+  commits or rolls back; on SQLite a new transaction already waits for the open one), then, in a
+  new READ COMMITTED statement that sees the settled outcome, runs
   `select id from photo_refs where photo_id = :photo and provider_id = :target and storage_ref =
   :uploadedKey`.
   - No row: the transaction rolled back, so remove the upload (best effort).
   - A row: the commit landed, so keep the upload. The ref is readable.
-  - The re-read itself throws: the outcome is still unknown, so keep the upload and log it. An
+  - The re-read itself throws, including a lock wait cut off by the connection's 30 s
+    `statement_timeout`: the outcome is still unknown, so keep the upload and log it. An
     orphaned object is recoverable. A ref pointing at a deleted object is not.
 - The error is rethrown in every case, so the batch logs it and the purge keeps waiting, as today.
 
@@ -82,11 +89,11 @@ No code change. Tests are added or cited as listed below.
 
 | AC | Test (in `account-deletion-photo-copy.test.ts`) |
 |---|---|
-| AC1 | "a repoint whose commit is not confirmed keeps its upload, which the recipient then reads after the purge" (commit lands, call throws, so the upload is kept and the ref is readable); new: "a repoint whose acknowledgement is lost and whose transaction rolled back removes its upload, and the ref stays"; new: "a repoint whose acknowledgement is lost and whose ref cannot be read again keeps its upload" |
+| AC1 | "a repoint whose commit is not confirmed keeps its upload, which the recipient then reads after the purge"; "a repoint whose acknowledgement is lost while its commit is still in flight waits for it, keeps its upload, and the recipient reads it after the purge"; "a repoint whose acknowledgement is lost while its transaction is still open waits for its rollback, then removes its upload, and the ref stays"; "a repoint whose acknowledgement is lost and whose transaction rolled back removes its upload, and the ref stays"; "a repoint whose acknowledgement is lost and whose ref cannot be read again keeps its upload". On a pooled Postgres server (`account-deletion-two-connections.test.ts`, run by `test:postgres-locks`): "a repoint whose acknowledgement is lost while it still holds its locks makes the re-read wait until it %s" (commits: upload kept, ref readable; rolls back: upload removed, ref stays), which also asserts the re-read is blocked behind the repoint's backend |
 | AC2 | "a request cancelled during a successful upload reads nothing back, removes the upload and starts no later download" |
 | AC3 | new: "with more resume points than one batch, a run forgets the cancelled ones and keeps the rest, in one statement that binds nothing" (`SQLITE_BATCH_SIZE + 1` cursors); existing "a run looks every resume point up in one statement…" |
 | AC4 | "the last checks before the upload and before the read-back each read the request, the car owner and the storage in one statement"; "a car that changes hands during the upload…"; "a cancelled request starts no further upload or download"; "storage whose settings change during the %s…" |
-| AC5 | "%s on the leaving storage is never copied" (pending with an empty key, failed, active with an empty key); "a source ref that %s once its bytes are downloaded is not uploaded"; "a source ref that %s during the read-back is not repointed, and the upload is removed" |
+| AC5 | "%s on the leaving storage is never copied" (pending with an empty key, failed, active with an empty key); "a source ref that %s once its bytes are downloaded is not uploaded" and "a source ref that %s during the read-back is not repointed, and the upload is removed", each with a changed key, a pending empty-key ref, and status-only changes to failed and to pending that keep the downloaded key |
 | AC6 | new: "an active recipient ref with no key is not taken as the copy, so the purge copies the photo and the recipient reads it"; new: "an active ref with no key at the recipient side is counted in the drop audit row, not taken as a copy" |
 | AC7 | `bun run type-check`, `bun run check`, and every existing vr-47jr test in the file stays green |
 
@@ -98,7 +105,7 @@ confused with the `lost` outcome.
 | Decision | Door | Cost to reverse | Closes off |
 |---|---|---|---|
 | Unknown commit outcome and a failing re-read means keep the upload (possible orphan) rather than delete it (possible dangling ref) | two-way: the ticket specifies "delete only if the ref doesn't reference that object" | one branch in `mayReferenceUpload` | nothing; orphans can be swept later |
-| Re-read on the plain handle, matching by (photo, target provider, uploaded key) rather than by the new ref's id | two-way | small; the new ref's id could be passed out of the transaction instead | nothing |
+| Re-read in its own transaction after a share lock on the source ref, matching by (photo, target provider, uploaded key) | two-way | one function; a lock wait is bounded by statement_timeout | nothing |
 | Tighten "already copied" in the shared SQL fragment rather than adding a purge-specific check | two-way | revert three predicates | nothing; purge and copier stay on one definition |
 | No code change for AC2, AC3, AC4 or AC5: vr-47jr already meets them, and they get tests | two-way | none | nothing |
 

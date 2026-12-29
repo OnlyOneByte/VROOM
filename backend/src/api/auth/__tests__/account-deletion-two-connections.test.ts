@@ -40,8 +40,15 @@ import {
   syncBuiltInRoles,
 } from '../../../permissions/grants';
 import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
+import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 import { scheduleDeletion } from '../deletion';
-import { type Repoint, type RepointOutcome, repointToRecipient } from '../deletion-photo-copy';
+import {
+  copyLeaverPhotos,
+  type Repoint,
+  type RepointOutcome,
+  repointToRecipient,
+} from '../deletion-photo-copy';
 import { purgeAccount } from '../deletion-purge';
 import { SESSION_COOKIE_NAME } from '../session-store';
 
@@ -1814,6 +1821,110 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           await rowsOf('select id from user_providers where id = $1', [`${other}-late-storage`])
         ).toEqual([{ id: `${other}-late-storage` }]);
         expect(await deadlocks()).toBe(before);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    async function copiesIntoFakeStorage(target: string): Promise<FakeStorageProvider> {
+      const source = new FakeStorageProvider();
+      spyOn(source, 'download').mockResolvedValue(Buffer.from('abc'));
+      const destination = new FakeStorageProvider();
+      const [row] = await appContext()
+        .asyncDb.select()
+        .from(userProviders)
+        .where(eq(userProviders.id, target));
+      if (!row) throw new Error('The copy needs the recipient storage');
+      const registry = getStorageProviderRegistry();
+      spies.push(
+        spyOn(registry, 'getDefaultProvider').mockResolvedValue({
+          provider: destination,
+          providerId: target,
+          folderPath: 'VROOM',
+        }),
+        spyOn(registry, 'getProvidersByDomain').mockResolvedValue([row]),
+        spyOn(registry, 'getProvider').mockResolvedValue(source),
+        spyOn(registry, 'createProviderInstance').mockResolvedValue(destination),
+        spyOn(registry, 'resolveProviderFolderPath').mockResolvedValue('VROOM')
+      );
+      return destination;
+    }
+
+    function repointAcknowledgementLost(commits: boolean): {
+      pid: Promise<number>;
+      release: () => void;
+      settled: () => Promise<unknown>;
+    } {
+      const db = appContext().asyncDb;
+      const realTransaction = db.transaction.bind(db);
+      const reached = Promise.withResolvers<number>();
+      const gate = Promise.withResolvers<void>();
+      let settled: Promise<unknown> = Promise.resolve();
+      spies.push(
+        spyOn(db, 'transaction').mockImplementationOnce((async (
+          run: Parameters<typeof db.transaction>[0],
+          config?: Parameters<typeof db.transaction>[1]
+        ) => {
+          settled = realTransaction(async (tx) => {
+            const outcome = await run(tx);
+            const [row] = await rawAll<{ pid: number }>(tx, sql`select pg_backend_pid() as pid`);
+            reached.resolve(row?.pid ?? -1);
+            await gate.promise;
+            if (!commits) throw new Error('Connection terminated');
+            return outcome;
+          }, config).catch(() => undefined);
+          await reached.promise;
+          throw new Error('Connection terminated');
+        }) as typeof db.transaction),
+        { mockRestore: () => gate.resolve() }
+      );
+      return { pid: reached.promise, release: () => gate.resolve(), settled: () => settled };
+    }
+
+    test.each([
+      ['commits, keeps the upload the recipient now reads', true],
+      ['rolls back, then removes the upload and leaves the ref', false],
+    ])(
+      'a repoint whose acknowledgement is lost while it still holds its locks makes the re-read wait until it %s',
+      async (_, commits) => {
+        const leaving = await account('member');
+        const other = await account('member');
+        await withPreferences(leaving, other);
+        const provider = await storageOf(leaving);
+        const target = await storageOf(other);
+        const photo = await photoAtLeavingStorage(other, provider);
+        await dueNow(leaving);
+        const { request } = await repointOf(leaving, other, photo, target);
+        const destination = await copiesIntoFakeStorage(target);
+        const deletes = spyOn(destination, 'delete');
+        const held = repointAcknowledgementLost(commits);
+
+        const copy = copyLeaverPhotos(request);
+        const pid = await Promise.race([held.pid, copy.then(() => -1)]);
+        if (pid === -1) throw new Error('The copy finished before its repoint held its locks');
+        await waiterBehind(pid, 're-read of the unconfirmed repoint');
+        held.release();
+
+        expect(await copy).toBe(0);
+        await held.settled();
+        const [uploaded] = await destination.list('');
+        if (commits) {
+          expect(deletes).not.toHaveBeenCalled();
+          expect(uploaded).toBeDefined();
+          expect(await refsOfPhoto(photo)).toEqual([
+            { provider_id: target, storage_ref: uploaded?.key },
+          ]);
+          expect(
+            (
+              await destination.download({ providerType: 'fake', externalId: uploaded?.key ?? '' })
+            ).toString()
+          ).toBe('abc');
+        } else {
+          expect(deletes).toHaveBeenCalledTimes(1);
+          expect(uploaded).toBeUndefined();
+          expect(await refsOfPhoto(photo)).toEqual([
+            { provider_id: provider, storage_ref: 'VROOM/a.jpg' },
+          ]);
+        }
       },
       TEST_TIMEOUT_MS
     );
