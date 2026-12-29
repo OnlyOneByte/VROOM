@@ -351,6 +351,20 @@ async function mockSetupPending(page: Page) {
 	);
 }
 
+async function mockDeletionPreview(page: Page) {
+	await page.route(
+		url => url.pathname === '/api/v1/auth/deletion',
+		route =>
+			fulfillData(route, {
+				graceDays: 7,
+				sharedVehicles: [],
+				sharedVehicleCount: 0,
+				dueAt: null,
+				removes: { vehicles: 2, expenses: 148, photos: 12, trips: 9, insurancePolicies: 1 }
+			})
+	);
+}
+
 async function mockOneStorageProvider(page: Page) {
 	await page.route(
 		url => url.pathname === '/api/v1/providers/catalog',
@@ -473,6 +487,11 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 	'/settings/account': {
 		debt: [],
 		ready: page => page.getByRole('button', { name: /^More for / }).first()
+	},
+	'/settings/account/delete': {
+		debt: [],
+		mock: mockDeletionPreview,
+		ready: page => page.getByTestId('delete-account-counts')
 	},
 	'/settings/display': { debt: [], ready: pageHeading('Look and units') },
 	'/settings/data': { debt: [], ready: pageHeading('Your data') },

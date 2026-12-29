@@ -517,6 +517,8 @@
 	"auth_error_signup_invite_required_body": "Ask its admin for an invite, or someone who wants to share a vehicle with you. Then sign in with the email they invited.",
 	"auth_error_signup_domain_not_allowed_title": "Your email domain can’t join this server",
 	"auth_error_signup_domain_not_allowed_body": "This server only takes accounts from certain email domains. Try another account, or ask its admin.",
+	"auth_deletion_scheduled_title": "Your account is scheduled for deletion",
+	"auth_deletion_scheduled_body": "It’s deleted on {deadline}. To cancel, sign in before then.",
 	"language_label": "Language",
 	"language_description": "Auto follows this browser. Your choice applies on every device you sign in on.",
 	"language_auto": "Auto",

@@ -273,4 +273,37 @@ describe('sign-in page', () => {
 		expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
 		loginWith.mockRestore();
 	});
+
+	test('after an account deletion is scheduled, the sign-in page keeps its exact local deadline on screen', async () => {
+		const dueAt = Math.floor(Date.UTC(2026, 0, 8, 12) / 1000);
+		const { formatDateWith } = await import('#lib/utils/formatters.ts');
+		const deadline = formatDateWith(new Date(dueAt * 1000), {
+			dateStyle: 'long',
+			timeStyle: 'short'
+		});
+		page.url = new URL(`https://app.example/auth?deletion_due=${dueAt}`);
+		authApi.getProviders.mockResolvedValue([{ id: 'google', displayName: 'Google' }]);
+		render(AuthPage);
+
+		const notice = screen.getByTestId('auth-deletion-scheduled');
+		expect(notice).toHaveAttribute('role', 'status');
+		expect(notice).toHaveTextContent('Your account is scheduled for deletion');
+		expect(notice).toHaveTextContent(
+			`It’s deleted on ${deadline}. To cancel, sign in before then.`
+		);
+		expect(deadline).toMatch(/2026/);
+		expect(deadline).toMatch(/\d:\d\d/);
+		expect(await screen.findByRole('button', { name: 'Continue with Google' })).toBeEnabled();
+	});
+
+	test.each(['', 'soon', '-5', '1.5'])(
+		'a deletion_due of %j shows no deletion notice',
+		async raw => {
+			page.url = new URL(`https://app.example/auth?deletion_due=${raw}`);
+			authApi.getProviders.mockResolvedValue([]);
+			render(AuthPage);
+			await signupInfoSettled();
+			expect(screen.queryByTestId('auth-deletion-scheduled')).toBeNull();
+		}
+	);
 });

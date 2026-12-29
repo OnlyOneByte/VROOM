@@ -9,6 +9,9 @@ vi.mock('#lib/services/auth-api.ts', () => ({
 	ACCOUNT_DELETION_CONFIRMATION: 'DELETE'
 }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+vi.mock('$app/state', () => ({
+	page: { url: new URL('https://app.example/settings/account/delete') }
+}));
 vi.mock('#lib/utils/push.ts', () => ({
 	releasePushForSignOut: () => Promise.resolve(null),
 	deviceSubscriptionEndpoint: () => Promise.resolve(null)
@@ -32,9 +35,12 @@ afterEach(() => {
 });
 
 describe('Settings › Account › Delete account', () => {
-	test('starts the three steps at step 1, while its counts load', () => {
+	test('starts the three steps at step 1 inside the shared form layout, while its counts load', () => {
 		authStore.setUser({ ...USER });
-		render(DeleteAccountPage);
+		const { container } = render(DeleteAccountPage);
+		const layout = container.querySelector('.max-w-2xl');
+		expect(layout).not.toBeNull();
+		expect(layout).toContainElement(screen.getByTestId('delete-account-flow'));
 		expect(screen.getByRole('heading', { level: 1, name: 'Delete account' })).toBeInTheDocument();
 		expect(screen.getByText('Step 1 of 3')).toBeInTheDocument();
 		expect(screen.getByTestId('delete-account-counts-loading')).toBeInTheDocument();
