@@ -66,7 +66,7 @@ const USER: User = {
 const ROADSTER = { id: 'car-roadster', name: '2021 Mazda Roadster', people: 2 };
 const CAMRY = { id: 'car-camry', name: 'Family Camry', people: 1 };
 const ROADSTER_LABEL = `${ROADSTER.name} (RD-2021)`;
-const CAMRY_LABEL = `${CAMRY.name} (CAM-1)`;
+const CAMRY_LABEL = `${CAMRY.name} (2021 Toyota Camry · CAM-1)`;
 
 function vehicle(id: string, extra: Partial<Vehicle> = {}): Vehicle {
 	return {
@@ -267,7 +267,7 @@ describe('step 2: each shared car is handed over or deleted', () => {
 		const roadster = cars.find(row => row.textContent?.includes(ROADSTER.name))!;
 		const camry = cars.find(row => row.textContent?.includes(CAMRY.name))!;
 		expect(roadster).toHaveTextContent('RD-2021 · Shared with 2 people');
-		expect(camry).toHaveTextContent('CAM-1 · Shared with 1 person');
+		expect(camry).toHaveTextContent('2021 Toyota Camry · CAM-1 · Shared with 1 person');
 		expect(
 			within(roadster).getByRole('link', { name: `Hand over ${ROADSTER_LABEL}` })
 		).toHaveAttribute('href', `/vehicles/${ROADSTER.id}?tab=people`);
@@ -280,7 +280,7 @@ describe('step 2: each shared car is handed over or deleted', () => {
 		expect(continueButton()).toBeDisabled();
 	});
 
-	test('two cars with the same name are told apart by their plates, in the rows and the confirmations', async () => {
+	test('two cars with the same name are told apart by plate or VIN, in the rows and the confirmations', async () => {
 		const first = { id: 'civic-a', name: '2021 Honda Civic', people: 1 };
 		const second = { id: 'civic-b', name: '2021 Honda Civic', people: 1 };
 		authApi.getDeletionPreview.mockResolvedValue(sharing(first, second));
@@ -291,7 +291,7 @@ describe('step 2: each shared car is handed over or deleted', () => {
 		await atStepTwo();
 
 		const deleteSecond = screen.getByRole('button', {
-			name: 'Delete 2021 Honda Civic (VIN ending 004352)'
+			name: 'Delete 2021 Honda Civic (VIN ending 4352)'
 		});
 		expect(
 			screen.getByRole('button', { name: 'Delete 2021 Honda Civic (AAA111)' })
@@ -300,11 +300,37 @@ describe('step 2: each shared car is handed over or deleted', () => {
 		await fireEvent.click(deleteSecond);
 		const dialog = await openedDialog();
 		expect(
-			within(dialog).getByText('Delete 2021 Honda Civic (VIN ending 004352)?')
+			within(dialog).getByText('Delete 2021 Honda Civic (VIN ending 4352)?')
 		).toBeInTheDocument();
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete car' }));
 		await waitFor(() => expect(vehicleApi.deleteVehicle).toHaveBeenCalledWith(second.id));
 		expect(vehicleApi.deleteVehicle).toHaveBeenCalledTimes(1);
+	});
+
+	test('two cars nothing tells apart are not deleted here: each links to its own page to delete it', async () => {
+		const first = { id: 'civic-a', name: '2021 Honda Civic', people: 1 };
+		const second = { id: 'civic-b', name: '2021 Honda Civic', people: 1 };
+		authApi.getDeletionPreview.mockResolvedValue(sharing(first, second));
+		vehicleApi.getVehicles.mockResolvedValue([
+			vehicle(first.id, { make: 'Honda', model: 'Civic' }),
+			vehicle(second.id, { make: 'Honda', model: 'Civic' })
+		]);
+		await atStepTwo();
+
+		const rows = screen.getAllByTestId('delete-account-shared-car');
+		expect(rows).toHaveLength(2);
+		expect(rows[0]?.textContent).toBe(rows[1]?.textContent);
+		expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull();
+		const opens = screen.getAllByRole('link', { name: 'Open 2021 Honda Civic to delete it' });
+		expect(opens.map(link => link.textContent?.trim())).toEqual([
+			'Open the car to delete it',
+			'Open the car to delete it'
+		]);
+		expect(opens.map(link => link.getAttribute('href')).sort()).toEqual([
+			`/vehicles/${first.id}`,
+			`/vehicles/${second.id}`
+		]);
+		expect(vehicleApi.deleteVehicle).not.toHaveBeenCalled();
 	});
 
 	test('an archived car says to unarchive it first and links to its page instead of a hand-over', async () => {
@@ -402,7 +428,12 @@ describe('step 2: each shared car is handed over or deleted', () => {
 		checkAgain.focus();
 		await fireEvent.click(checkAgain);
 		const busy = await screen.findByRole('button', { name: 'Checking…' });
-		expect(busy).toBeDisabled();
+		expect(busy).toHaveAttribute('aria-disabled', 'true');
+		expect(busy).toHaveAttribute('aria-busy', 'true');
+		expect(busy).not.toBeDisabled();
+		expect(busy).toHaveFocus();
+		await fireEvent.click(busy);
+		expect(authApi.getDeletionPreview).toHaveBeenCalledTimes(2);
 		expect(continueButton()).toBeDisabled();
 
 		pending.settle(preview());
@@ -411,6 +442,30 @@ describe('step 2: each shared car is handed over or deleted', () => {
 		);
 		expect(continueButton()).toBeEnabled();
 		await waitFor(() => expect(continueButton()).toHaveFocus());
+	});
+
+	test('Check again keeps focus while it checks and after, when the car is still shared', async () => {
+		authApi.getDeletionPreview.mockResolvedValueOnce(sharing(ROADSTER));
+		await atStepTwo();
+
+		const pending = deferred<AccountDeletionPreview>();
+		authApi.getDeletionPreview.mockReturnValueOnce(pending.promise);
+		const checkAgain = screen.getByRole('button', { name: 'Check again' });
+		checkAgain.focus();
+		await fireEvent.click(checkAgain);
+		const busy = await screen.findByRole('button', { name: 'Checking…' });
+		expect(busy).toBe(checkAgain);
+		expect(busy).not.toBeDisabled();
+		expect(busy).toHaveAttribute('aria-disabled', 'true');
+		expect(busy).toHaveFocus();
+
+		pending.settle(sharing(ROADSTER));
+		expect(await screen.findByRole('button', { name: 'Check again' })).toBe(checkAgain);
+		await tick();
+		expect(checkAgain).toHaveFocus();
+		expect(checkAgain).not.toHaveAttribute('aria-disabled');
+		expect(screen.getByTestId('delete-account-shared-car')).toHaveTextContent(ROADSTER.name);
+		expect(continueButton()).toBeDisabled();
 	});
 
 	test('a refresh that fails drops the old answer, so Continue waits for a good one', async () => {
@@ -482,7 +537,7 @@ describe('step 2: each shared car is handed over or deleted', () => {
 		const dialog = await openedDialog();
 		expect(within(dialog).getByText(`Delete ${ROADSTER_LABEL}?`)).toBeInTheDocument();
 		expect(dialog).toHaveTextContent(
-			`${ROADSTER_LABEL} is deleted now, with its expenses, fuel and charging history, odometer readings, logged trips and check-ins, financing details, uploaded photos and insurance coverage. Insurance claims stay without the car, split expenses keep only their other cars' shares, and reminders for this car alone are turned off. The 2 people it's shared with lose it. Cancelling your account deletion won't restore it.`
+			`${ROADSTER_LABEL} is deleted now, for you and everyone it's shared with or invited to: its expenses, photos, reminders, insurance terms, odometer and trip records. Cancelling account deletion won't restore it.`
 		);
 
 		authApi.getDeletionPreview.mockResolvedValueOnce(preview());

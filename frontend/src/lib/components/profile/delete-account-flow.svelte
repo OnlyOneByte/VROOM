@@ -36,6 +36,7 @@
 	import {
 		deleteCarConfirmation,
 		describeSharedCar,
+		markLookalikes,
 		peopleAction,
 		peopleLabel,
 		sharedCarNote,
@@ -89,12 +90,16 @@
 			transferApi.list(),
 			Promise.all(shared.map(car => shareApi.listForVehicle(car.id)))
 		]);
-		return shared.map((car, index) =>
-			describeSharedCar(
-				car,
-				vehicles.find(vehicle => vehicle.id === car.id),
-				shares[index] ?? [],
-				transfers.offers.find(offer => offer.vehicleId === car.id && offer.direction === 'outgoing')
+		return markLookalikes(
+			shared.map((car, index) =>
+				describeSharedCar(
+					car,
+					vehicles.find(vehicle => vehicle.id === car.id),
+					shares[index] ?? [],
+					transfers.offers.find(
+						offer => offer.vehicleId === car.id && offer.direction === 'outgoing'
+					)
+				)
 			)
 		);
 	}
@@ -145,6 +150,7 @@
 	}
 
 	async function checkAgain(event: MouseEvent) {
+		if (isLoading) return;
 		const trigger = event.currentTarget as HTMLElement;
 		await load();
 		await tick();
@@ -337,14 +343,25 @@
 											{peopleAction(car).text}
 										</Button>
 									{/if}
-									<Button
-										variant="outline"
-										data-car-action
-										onclick={() => askToDeleteCar(car)}
-										aria-label="Delete {car.label}"
-									>
-										Delete
-									</Button>
+									{#if car.lookalike}
+										<Button
+											variant="outline"
+											data-car-action
+											href={resolve(paramRoutes.vehicle, { id: car.id })}
+											aria-label="Open {car.label} to delete it"
+										>
+											Open the car to delete it
+										</Button>
+									{:else}
+										<Button
+											variant="outline"
+											data-car-action
+											onclick={() => askToDeleteCar(car)}
+											aria-label="Delete {car.label}"
+										>
+											Delete
+										</Button>
+									{/if}
 								</span>
 							</li>
 						{/each}
@@ -367,7 +384,7 @@
 			{#if sharedLeft > 0}
 				<Button
 					variant="outline"
-					disabled={isLoading}
+					aria-disabled={isLoading || undefined}
 					aria-busy={isLoading || undefined}
 					onclick={checkAgain}
 				>

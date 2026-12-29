@@ -1,6 +1,6 @@
 import type { SharedVehicleToResolve } from '#lib/services/auth-api.ts';
 import type { GrantedShare, TransferOffer, Vehicle } from '#lib/types/index.ts';
-import { formatDate } from '#lib/utils/formatters.ts';
+import { getVehicleModelName } from '#lib/utils/vehicle-helpers.ts';
 
 export type SharedCarStatus =
 	| { kind: 'ready' }
@@ -12,21 +12,29 @@ export interface SharedCar extends SharedVehicleToResolve {
 	label: string;
 	detail: string | null;
 	status: SharedCarStatus;
+	lookalike: boolean;
 }
 
 export function peopleLabel(people: number): string {
 	return people === 1 ? '1 person' : `${people} people`;
 }
 
-const VIN_TAIL = 6;
+const VIN_TAIL = 4;
 
-export function carDetail(vehicle: Vehicle | undefined): string | null {
-	if (!vehicle) return null;
+function plateOrVin(vehicle: Vehicle): string | null {
 	const plate = vehicle.licensePlate?.trim();
 	if (plate) return plate;
 	const vin = vehicle.vin?.trim();
-	if (vin) return `VIN ending ${vin.slice(-VIN_TAIL)}`;
-	return `Added ${formatDate(vehicle.createdAt)}`;
+	return vin ? `VIN ending ${vin.slice(-VIN_TAIL)}` : null;
+}
+
+export function carDetail(name: string, vehicle: Vehicle | undefined): string | null {
+	if (!vehicle) return null;
+	const modelName = getVehicleModelName(vehicle);
+	const parts = [modelName === name ? null : modelName, plateOrVin(vehicle)].filter(
+		(part): part is string => part !== null
+	);
+	return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 export function sharedCarStatus(
@@ -46,13 +54,20 @@ export function describeSharedCar(
 	shares: GrantedShare[],
 	offer: TransferOffer | undefined
 ): SharedCar {
-	const detail = carDetail(vehicle);
+	const detail = carDetail(car.name, vehicle);
 	return {
 		...car,
 		detail,
 		label: detail ? `${car.name} (${detail})` : car.name,
-		status: sharedCarStatus(vehicle, shares, offer)
+		status: sharedCarStatus(vehicle, shares, offer),
+		lookalike: false
 	};
+}
+
+export function markLookalikes(cars: SharedCar[]): SharedCar[] {
+	const seen = new Map<string, number>();
+	for (const car of cars) seen.set(car.label, (seen.get(car.label) ?? 0) + 1);
+	return cars.map(car => ({ ...car, lookalike: (seen.get(car.label) ?? 0) > 1 }));
 }
 
 export function sharedCarNote(car: SharedCar): string | null {
@@ -74,7 +89,7 @@ export function deleteCarConfirmation(car: SharedCar): {
 } {
 	return {
 		title: `Delete ${car.label}?`,
-		description: `${car.label} is deleted now, with its expenses, fuel and charging history, odometer readings, logged trips and check-ins, financing details, uploaded photos and insurance coverage. Insurance claims stay without the car, split expenses keep only their other cars' shares, and reminders for this car alone are turned off. The ${peopleLabel(car.people)} it's shared with lose it. Cancelling your account deletion won't restore it.`
+		description: `${car.label} is deleted now, for you and everyone it's shared with or invited to: its expenses, photos, reminders, insurance terms, odometer and trip records. Cancelling account deletion won't restore it.`
 	};
 }
 

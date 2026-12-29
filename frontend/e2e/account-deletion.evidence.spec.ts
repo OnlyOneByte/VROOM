@@ -276,8 +276,9 @@ test.describe('Account deletion', () => {
 				await page.keyboard.press('Enter');
 				const dialog = page.getByRole('alertdialog');
 				await expect(dialog).toContainText(`Delete ${CIVIC_LABEL}?`);
-				await expect(dialog).toContainText('logged trips and check-ins');
-				await expect(dialog).toContainText("Cancelling your account deletion won't restore it.");
+				await expect(dialog).toContainText(
+					`${CIVIC_LABEL} is deleted now, for you and everyone it's shared with or invited to: its expenses, photos, reminders, insurance terms, odometer and trip records. Cancelling account deletion won't restore it.`
+				);
 				await capture(page, testInfo, `step-2-delete-car-confirm-${tag}`);
 
 				server.failCarDelete = true;
