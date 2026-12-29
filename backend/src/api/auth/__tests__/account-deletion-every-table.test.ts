@@ -381,6 +381,13 @@ async function seedSharing(): Promise<void> {
       level: 'viewer',
     },
   ]);
+  await db
+    .insert(schema.users)
+    .values({ id: 'kept-leaver', email: 'kept-leaver@test.invalid', displayName: 'Other' });
+  await db.insert(schema.deletionStorageNotices).values([
+    { id: 'gone-dsn', recipientId: KEPT, leaverId: GONE, photoCount: 2, dueAt: PURGE_AT },
+    { id: 'kept-dsn', recipientId: KEPT, leaverId: 'kept-leaver', photoCount: 1, dueAt: T },
+  ]);
   await db.insert(schema.roles).values([
     { id: 'gone-role', scope: 'vehicle', name: 'Helper', ownerUserId: GONE },
     { id: 'kept-role-authored-by-gone', scope: 'server', name: 'Auditor', ownerUserId: GONE },

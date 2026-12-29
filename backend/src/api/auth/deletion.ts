@@ -25,12 +25,14 @@ import {
 import { auditRow } from '../audit/audit-log';
 import { notExpired } from '../shares/repository';
 import { vehicleLabel } from '../transfers/repository';
+import { storageNoticesInsert } from './deletion-storage-notice';
 
 export const DELETION_GRACE_DAYS = 7;
 export const DELETION_GRACE_SECONDS = DELETION_GRACE_DAYS * 24 * 60 * 60;
 export const SHARED_VEHICLE_LIST_LIMIT = 50;
 
 const secondsOf = (now: Date) => Math.floor(now.getTime() / 1000);
+const dueSecondOf = (now: Date) => secondsOf(now) + DELETION_GRACE_SECONDS;
 const countOf = (query: SQL) => sql<number>`(${query})`.mapWith(Number);
 
 export interface SharedVehicle {
@@ -227,7 +229,7 @@ function armUpdate(
     notExists(sharedCarsOf(db, account.id, now)),
     adminsChecked ? undefined : sql`not ${roleManageGrantOf(account.id)}`
   );
-  return sql`update ${users} set ${REQUESTED_AT} = ${requestedAt}, ${DUE_AT} = ${requestedAt + DELETION_GRACE_SECONDS} where ${open} returning ${DEADLINE}`;
+  return sql`update ${users} set ${REQUESTED_AT} = ${requestedAt}, ${DUE_AT} = ${dueSecondOf(now)} where ${open} returning ${DEADLINE}`;
 }
 
 function pendingDeadline(userId: string): SQL {
@@ -267,8 +269,14 @@ async function writeInOneStatement(
     scheduledAudit(account, now),
     sql`where exists (select 1 from r)`
   );
+  const notices = storageNoticesInsert(
+    account.id,
+    dueSecondOf(now),
+    now,
+    sql`exists (select 1 from r)`
+  );
   const manager = adminsChecked ? sql`false` : roleManageGrantOf(account.id);
-  const write = sql`with s as (${liveSession(account.sessionId)}), r as (${armUpdate(db, account, now, adminsChecked)}), p as (${pendingDeadline(account.id)}), a as (${audit} returning 1), d as (delete from ${sessions} where ${sessions.userId} = ${account.id} and exists (select 1 from s) and (exists (select 1 from r) or exists (select 1 from p)) returning 1) select coalesce((select requested_at from r), (select requested_at from p)) as requested_at, coalesce((select due_at from r), (select due_at from p)) as due_at, exists (select 1 from s) as live, ${manager} as manager`;
+  const write = sql`with s as (${liveSession(account.sessionId)}), r as (${armUpdate(db, account, now, adminsChecked)}), p as (${pendingDeadline(account.id)}), a as (${audit} returning 1), n as (${notices} returning 1), d as (delete from ${sessions} where ${sessions.userId} = ${account.id} and exists (select 1 from s) and (exists (select 1 from r) or exists (select 1 from p)) returning 1) select coalesce((select requested_at from r), (select requested_at from p)) as requested_at, coalesce((select due_at from r), (select due_at from p)) as due_at, exists (select 1 from s) as live, ${manager} as manager`;
   const locks = adminsChecked ? [] : [...roleManagersLock(), userLock(account.id)];
   const [row] = await writeUnderLocks<StatementRow>(db, locks, write);
   return { outcome: outcomeOf(row, Boolean(row?.live)), manager: Boolean(row?.manager) };
@@ -282,7 +290,10 @@ async function writeInSteps(
   const live = (await rawAll(tx, liveSession(account.sessionId))).length > 0;
   if (!live) return 'signed_out';
   const [armed] = await rawAll<DeadlineRow>(tx, armUpdate(tx, account, now, true));
-  if (armed) await tx.insert(auditEvents).values(scheduledAudit(account, now));
+  if (armed) {
+    await tx.insert(auditEvents).values(scheduledAudit(account, now));
+    await rawAll(tx, storageNoticesInsert(account.id, dueSecondOf(now), now));
+  }
   const [pending] = armed ? [] : await rawAll<DeadlineRow>(tx, pendingDeadline(account.id));
   const outcome = outcomeOf(armed ?? pending, live);
   if (typeof outcome !== 'string') {

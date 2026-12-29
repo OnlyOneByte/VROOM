@@ -65,12 +65,14 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           .then((res) => res.status);
     }
 
-    function deleteCar(by: Account, owner: Account, vehicleId: string): () => Promise<number> {
-      const query = new URLSearchParams({ vehicleId });
-      return () =>
-        by
-          .request('DELETE', `/api/v1/admin/users/${owner.id}/deletion/car?${query}`)
-          .then((res) => res.status);
+    function scheduleAnswer(by: Account, target: Account): () => Promise<string> {
+      return async () => {
+        const res = await by.request('POST', `/api/v1/admin/users/${target.id}/deletion`, {
+          confirm: target.email,
+        });
+        const body = (await res.json()) as { error?: { code: string } };
+        return `${res.status} ${body.error?.code ?? 'ok'}`;
+      };
     }
 
     async function nothingScheduledFor(userId: string): Promise<void> {
@@ -86,21 +88,15 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       expect(audits).toEqual([]);
     }
 
-    async function sharedCarOf(owner: Account, carId: string): Promise<void> {
-      const sharee = await account();
+    async function carOf(owner: Account, carId: string): Promise<void> {
       await server.query(
         "insert into vehicles (id, user_id, make, model, year) values (?, ?, 'Toyota', 'Camry', 2022)",
         [carId, owner.id]
       );
-      await server.query(
-        "insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) values (?, ?, ?, ?, 'editor', 'accepted')",
-        [`${carId}-share`, carId, owner.id, sharee.id]
-      );
     }
 
-    async function carStays(carId: string): Promise<void> {
-      expect(await server.query('select id from vehicles where id = ?', [carId])).toHaveLength(1);
-    }
+    const SHARE =
+      "insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) values (?, ?, ?, ?, 'editor', 'accepted')";
 
     test(
       'a server role given out over the API holds a deletion that started after it, which then refuses',
@@ -185,37 +181,56 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'an uncommitted denial of server.users.delete holds a shared-car delete, which then refuses and keeps the car',
+      'an uncommitted share of the account’s car holds the request, which then refuses with has_shared_cars',
       async () => {
         await account('admin');
         const by = await deleter();
         const owner = await account();
-        await sharedCarOf(owner, `${owner.id}-car`);
-        const statuses = await server.whileHolding(
-          DENY_DELETE,
-          [by.id],
-          [deleteCar(by, owner, `${owner.id}-car`)]
+        const sharee = await account();
+        await carOf(owner, `${owner.id}-car`);
+        const answers = await server.whileHolding(
+          SHARE,
+          [`${owner.id}-share`, `${owner.id}-car`, owner.id, sharee.id],
+          [scheduleAnswer(by, owner)]
         );
-        expect(statuses).toEqual([403]);
-        await carStays(`${owner.id}-car`);
+        expect(answers).toEqual(['409 has_shared_cars']);
+        await nothingScheduledFor(owner.id);
       },
       TIMEOUT_MS
     );
 
     test(
-      'an uncommitted removal of the car’s last share holds a shared-car delete, which then finds nothing to resolve',
+      'an uncommitted revoke of the car’s last share holds the request, which then schedules',
       async () => {
         await account('admin');
         const by = await deleter();
         const owner = await account();
-        await sharedCarOf(owner, `${owner.id}-car`);
-        const statuses = await server.whileHolding(
-          'delete from vehicle_shares where vehicle_id = ?',
-          [`${owner.id}-car`],
-          [deleteCar(by, owner, `${owner.id}-car`)]
+        const sharee = await account();
+        await carOf(owner, `${owner.id}-car`);
+        await server.query(SHARE, [`${owner.id}-share`, `${owner.id}-car`, owner.id, sharee.id]);
+        const answers = await server.whileHolding(
+          "update vehicle_shares set status = 'revoked' where id = ?",
+          [`${owner.id}-share`],
+          [scheduleAnswer(by, owner)]
         );
-        expect(statuses).toEqual([404]);
-        await carStays(`${owner.id}-car`);
+        expect(answers).toEqual(['200 ok']);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'an uncommitted sign-out of the caller holds the request, which then refuses and schedules nothing',
+      async () => {
+        await account('admin');
+        const by = await deleter();
+        const target = await account();
+        const statuses = await server.whileHolding(
+          'delete from sessions where user_id = ?',
+          [by.id],
+          [schedule(by, target)]
+        );
+        expect(statuses).toEqual([401]);
+        await nothingScheduledFor(target.id);
       },
       TIMEOUT_MS
     );

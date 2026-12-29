@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import { assignServerRole, shareRoleId } from '../../../permissions/grants';
 import {
@@ -11,6 +11,8 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedCar } from '../../../test-helpers/members';
+import { activityTracker } from '../../sync/activity-tracker';
+import { scheduleDeletionByAdmin } from '../admin-deletion';
 import { purgeAccount } from '../deletion-purge';
 import { DEMO_USER_ID } from '../demo-account';
 
@@ -22,17 +24,9 @@ interface AdminPreview {
   dueAt: number | null;
   sharedVehicleCount: number;
   removes: Record<string, number>;
-  sharedCars: {
-    id: string;
-    name: string;
-    addedAt: number | null;
-    people: number;
-    invites: number;
-    sharedWith: { id: string; name: string }[];
-    offeredTo: string | null;
-    archived: boolean;
-  }[];
 }
+
+type ShareStatus = 'accepted' | 'pending' | 'declined' | 'revoked';
 
 interface AuditRow {
   action: string;
@@ -99,11 +93,25 @@ async function deleterOnly(prefix: string): Promise<Invitee> {
   return deleter;
 }
 
-async function shareFrom(ownerId: string, vehicleId: string, member: Invitee): Promise<void> {
+async function shareFrom(
+  ownerId: string,
+  vehicleId: string,
+  member: Invitee,
+  status: ShareStatus = 'accepted'
+): Promise<void> {
   await ctx.sql.run(
-    "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, 'editor', 'accepted', ?)",
-    [`share-${vehicleId}-${member.id}`, vehicleId, ownerId, member.id, member.email]
+    "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email, expires_at) VALUES (?, ?, ?, ?, 'editor', ?, ?, ?)",
+    [
+      `share-${vehicleId}-${member.id}`,
+      vehicleId,
+      ownerId,
+      member.id,
+      status,
+      member.email,
+      Math.floor(startMs / 1000) + 7 * 24 * 60 * 60,
+    ]
   );
+  if (status !== 'accepted') return;
   await ctx.sql.run(
     'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, ?, ?)',
     [`ra-${vehicleId}-${member.id}`, member.id, shareRoleId('editor'), vehicleId, ownerId]
@@ -118,6 +126,23 @@ async function expectNothingScheduled(target: { id: string }, sessions = 1): Pro
 
 async function errorCode(res: Response): Promise<string> {
   return (await json<{ error: { code: string } }>(res)).error.code;
+}
+
+async function sessionIdOf(userId: string): Promise<string> {
+  const row = await ctx.sql.get<{ id: string }>('SELECT id FROM sessions WHERE user_id = ?', [
+    userId,
+  ]);
+  return row?.id ?? '';
+}
+
+async function ownerSharing(prefix: string, statuses: ShareStatus[]): Promise<Invitee> {
+  const owner = await createInvitee(ctx, prefix);
+  for (const [i, status] of statuses.entries()) {
+    const sharee = await createInvitee(ctx, `${prefix}-sharee-${i}`);
+    await seedCar(ctx, `${prefix}-car-${i}`, owner.id);
+    await shareFrom(owner.id, `${prefix}-car-${i}`, sharee, status);
+  }
+  return owner;
 }
 
 describe('an admin schedules an account for deletion', () => {
@@ -160,6 +185,18 @@ describe('an admin schedules an account for deletion', () => {
     expect(again.status).toBe(200);
     expect((await json<DataEnvelope<{ dueAt: number }>>(again)).data.dueAt).toBe(first.data.dueAt);
     expect(await auditsAbout(member.id)).toHaveLength(1);
+  });
+
+  test('leaves the acting admin’s sync and backup state alone', async () => {
+    const member = await createInvitee(ctx, 'untracked');
+    const marked = spyOn(activityTracker, 'markDataChanged').mockResolvedValue(undefined);
+    try {
+      expect((await scheduleAs(admin, member)).status).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(marked).not.toHaveBeenCalled();
+    } finally {
+      marked.mockRestore();
+    }
   });
 
   test('a caller who holds only server.users.delete can schedule it', async () => {
@@ -270,15 +307,50 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
     );
     expect(await dueAtOf(DEMO_USER_ID)).toBeNull();
   });
+  test('while it still owns a car shared with another account, with has_shared_cars', async () => {
+    const owner = await ownerSharing('sharing', ['accepted', 'pending', 'revoked', 'accepted']);
+
+    const res = await scheduleAs(admin, owner);
+    const body = await json<{ error: { code: string; details: { count: number } } }>(res);
+
+    expect(res.status).toBe(409);
+    expect(body.error.code).toBe('has_shared_cars');
+    expect(body.error.details).toEqual({ count: 3 });
+    await expectNothingScheduled(owner);
+  });
+
+  test('from a session that has been signed out', async () => {
+    const member = await createInvitee(ctx, 'signed-out-actor');
+    await ctx.sql.run('DELETE FROM sessions WHERE user_id = ?', [ctx.user.id]);
+
+    const res = await scheduleAs(admin, member);
+
+    expect(res.status).toBe(401);
+    await expectNothingScheduled(member);
+  });
+
+  test('when the caller’s session ended or expired before the write took its lock', async () => {
+    const member = await createInvitee(ctx, 'late-session');
+    const live = await sessionIdOf(ctx.user.id);
+    const others = await sessionIdOf(member.id);
+    const attempt = (sessionId: string) =>
+      scheduleDeletionByAdmin({ id: ctx.user.id, sessionId }, member.id, member.email);
+
+    await expect(attempt('ended-session')).rejects.toMatchObject({ statusCode: 401 });
+    await expect(attempt(others)).rejects.toMatchObject({ statusCode: 401 });
+    await ctx.sql.run('UPDATE sessions SET expires_at = ? WHERE id = ?', [
+      Math.floor(startMs / 1000) - 1,
+      live,
+    ]);
+    await expect(attempt(live)).rejects.toMatchObject({ statusCode: 401 });
+    await expectNothingScheduled(member);
+  });
 });
 
 describe('the admin deletion preview', () => {
-  test('counts what goes and names only the people each shared car is shared with', async () => {
-    const owner = await createInvitee(ctx, 'owner');
-    const sharee = await createInvitee(ctx, 'sharee', 'Ana');
-    await seedCar(ctx, 'owner-car', owner.id);
-    await seedCar(ctx, 'owner-shared', owner.id);
-    await shareFrom(owner.id, 'owner-shared', sharee);
+  test('shows only counts: what goes and how many cars are still shared', async () => {
+    const owner = await ownerSharing('owner', ['accepted', 'declined']);
+    await seedCar(ctx, 'owner-own-car', owner.id);
 
     const res = await admin('GET', deletionPath(owner.id));
     const body = await json<DataEnvelope<AdminPreview>>(res);
@@ -288,19 +360,7 @@ describe('the admin deletion preview', () => {
       graceDays: 7,
       dueAt: null,
       sharedVehicleCount: 1,
-      removes: { vehicles: 2, expenses: 0, photos: 0, trips: 0, insurancePolicies: 0 },
-      sharedCars: [
-        {
-          id: 'owner-shared',
-          name: '2022 Toyota Camry',
-          addedAt: null,
-          people: 1,
-          invites: 0,
-          sharedWith: [{ id: sharee.id, name: 'Ana' }],
-          offeredTo: null,
-          archived: false,
-        },
-      ],
+      removes: { vehicles: 3, expenses: 0, photos: 0, trips: 0, insurancePolicies: 0 },
     });
   });
 

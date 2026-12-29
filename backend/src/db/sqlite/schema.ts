@@ -30,12 +30,15 @@ import {
   TRANSFER_STATUSES,
 } from '../types';
 
+const cuidId = () =>
+  text('id')
+    .primaryKey()
+    .$defaultFn(() => createId());
+
 export const users = sqliteTable(
   'users',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     email: text('email').notNull().unique(),
     displayName: text('display_name').notNull(),
     disabledAt: integer('disabled_at', { mode: 'timestamp' }),
@@ -55,9 +58,7 @@ export const users = sqliteTable(
 export const vehicles = sqliteTable(
   'vehicles',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -99,9 +100,7 @@ export const vehicles = sqliteTable(
 export const vehicleDrivers = sqliteTable(
   'vehicle_drivers',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     vehicleId: text('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
@@ -129,9 +128,7 @@ export interface BackfilledEntry {
 export const driverBackfills = sqliteTable(
   'driver_backfills',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     vehicleId: text('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
@@ -147,9 +144,7 @@ export const driverBackfills = sqliteTable(
 export const vehicleFinancing = sqliteTable(
   'vehicle_financing',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     vehicleId: text('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
@@ -182,9 +177,7 @@ export const vehicleFinancing = sqliteTable(
 export const insurancePolicies = sqliteTable(
   'insurance_policies',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -208,9 +201,7 @@ export const insurancePolicies = sqliteTable(
 export const insurancePolicyDrivers = sqliteTable(
   'insurance_policy_drivers',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     policyId: text('policy_id')
       .notNull()
       .references(() => insurancePolicies.id, { onDelete: 'cascade' }),
@@ -227,9 +218,7 @@ export const insurancePolicyDrivers = sqliteTable(
 export const insuranceTerms = sqliteTable(
   'insurance_terms',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     policyId: text('policy_id')
       .notNull()
       .references(() => insurancePolicies.id, { onDelete: 'cascade' }),
@@ -289,9 +278,7 @@ export const insuranceTermVehicles = sqliteTable(
 export const insuranceCoverages = sqliteTable(
   'insurance_coverages',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     termId: text('term_id')
       .notNull()
       .references(() => insuranceTerms.id, { onDelete: 'cascade' }),
@@ -322,9 +309,7 @@ export const insuranceCoverages = sqliteTable(
 export const insuranceTermDiscounts = sqliteTable(
   'insurance_term_discounts',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     termId: text('term_id')
       .notNull()
       .references(() => insuranceTerms.id, { onDelete: 'cascade' }),
@@ -339,9 +324,7 @@ export const insuranceTermDiscounts = sqliteTable(
 export const insuranceClaims = sqliteTable(
   'insurance_claims',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     policyId: text('policy_id')
       .notNull()
       .references(() => insurancePolicies.id, { onDelete: 'cascade' }),
@@ -369,9 +352,7 @@ export type SplitMethod = 'even' | 'absolute' | 'percentage';
 export const expenses = sqliteTable(
   'expenses',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     vehicleId: text('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
@@ -424,9 +405,7 @@ export const expenses = sqliteTable(
 export const userProviders = sqliteTable(
   'user_providers',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -527,9 +506,7 @@ export const sessions = sqliteTable(
 export const auditEvents = sqliteTable(
   'audit_events',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     occurredAt: integer('occurred_at').notNull(),
     actorUserId: text('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
     actorKind: text('actor_kind').notNull(),
@@ -549,9 +526,7 @@ export const auditEvents = sqliteTable(
 export const accountEvents = sqliteTable(
   'account_events',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -569,9 +544,7 @@ export const accountEvents = sqliteTable(
 export const odometerEntries = sqliteTable(
   'odometer_entries',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     vehicleId: text('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
@@ -604,9 +577,7 @@ export const odometerEntries = sqliteTable(
 export const trips = sqliteTable(
   'trips',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     vehicleId: text('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
@@ -643,9 +614,7 @@ export const trips = sqliteTable(
 export const tripDrafts = sqliteTable(
   'trip_drafts',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     vehicleId: text('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
@@ -671,9 +640,7 @@ export const tripDrafts = sqliteTable(
 export const tripCheckins = sqliteTable(
   'trip_checkins',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     vehicleId: text('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
@@ -704,9 +671,7 @@ export const tripCheckins = sqliteTable(
 export const photos = sqliteTable(
   'photos',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -729,9 +694,7 @@ export const photos = sqliteTable(
 export const photoRefs = sqliteTable(
   'photo_refs',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     photoId: text('photo_id')
       .notNull()
       .references(() => photos.id, { onDelete: 'cascade' }),
@@ -760,9 +723,7 @@ export const photoRefs = sqliteTable(
 export const reminders = sqliteTable(
   'reminders',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -821,9 +782,7 @@ export const reminderVehicles = sqliteTable(
 export const reminderNotifications = sqliteTable(
   'reminder_notifications',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     reminderId: text('reminder_id')
       .notNull()
       .references(() => reminders.id, { onDelete: 'cascade' }),
@@ -850,9 +809,7 @@ export const reminderNotifications = sqliteTable(
 export const vehicleShares = sqliteTable(
   'vehicle_shares',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     vehicleId: text('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'cascade' }),
@@ -886,9 +843,7 @@ export const vehicleShares = sqliteTable(
 export const shareNotifications = sqliteTable(
   'share_notifications',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -910,12 +865,37 @@ export const shareNotifications = sqliteTable(
   ]
 );
 
+export const deletionStorageNotices = sqliteTable(
+  'deletion_storage_notices',
+  {
+    id: cuidId(),
+    recipientId: text('recipient_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    leaverId: text('leaver_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    photoCount: integer('photo_count').notNull(),
+    dueAt: integer('due_at', { mode: 'timestamp' }).notNull(),
+    isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex('deletion_storage_notices_once_idx').on(
+      table.recipientId,
+      table.leaverId,
+      table.dueAt
+    ),
+    index('deletion_storage_notices_leaver_idx').on(table.leaverId),
+  ]
+);
+
 export const vehicleTransfers = sqliteTable(
   'vehicle_transfers',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     vehicleId: text('vehicle_id').references(() => vehicles.id, { onDelete: 'set null' }),
     vehicleName: text('vehicle_name').notNull(),
     fromUserId: text('from_user_id').references(() => users.id, { onDelete: 'set null' }),
@@ -956,9 +936,7 @@ export const photoHandOvers = sqliteTable(
 export const roles = sqliteTable(
   'roles',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     scope: text('scope', { enum: ['server', 'vehicle'] }).notNull(),
     key: text('key'),
     name: text('name').notNull(),
@@ -988,9 +966,7 @@ export const rolePermissions = sqliteTable(
 export const roleAssignments = sqliteTable(
   'role_assignments',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -1014,9 +990,7 @@ export const roleAssignments = sqliteTable(
 export const permissionOverrides = sqliteTable(
   'permission_overrides',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -1054,9 +1028,7 @@ export interface CalendarFeedOptions {
 export const calendarFeeds = sqliteTable(
   'calendar_feeds',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -1074,9 +1046,7 @@ export const calendarFeeds = sqliteTable(
 export const pushSubscriptions = sqliteTable(
   'push_subscriptions',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -1097,9 +1067,7 @@ export const pushSubscriptions = sqliteTable(
 export const communityStats = sqliteTable(
   'community_stats',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     scope: text('scope').notNull(),
     metric: text('metric').notNull(),
     bucketKey: text('bucket_key').notNull(),
@@ -1197,9 +1165,7 @@ export const serverAiUsage = sqliteTable(
 export const serverInvites = sqliteTable(
   'server_invites',
   {
-    id: text('id')
-      .primaryKey()
-      .$defaultFn(() => createId()),
+    id: cuidId(),
     email: text('email').notNull(),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),

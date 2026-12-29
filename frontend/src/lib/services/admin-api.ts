@@ -19,22 +19,6 @@ export interface ServerAccount {
 	signInMethods: string[];
 }
 
-export interface PersonOnCar {
-	id: string;
-	name: string;
-}
-
-export interface SharedCarToResolve {
-	id: string;
-	name: string;
-	addedAt: number | null;
-	people: number;
-	invites: number;
-	sharedWith: PersonOnCar[];
-	offeredTo: string | null;
-	archived: boolean;
-}
-
 export interface AdminDeletionPreview {
 	graceDays: number;
 	dueAt: number | null;
@@ -46,7 +30,6 @@ export interface AdminDeletionPreview {
 		trips: number;
 		insurancePolicies: number;
 	};
-	sharedCars: SharedCarToResolve[];
 }
 
 export interface AdminScheduledDeletion {
@@ -186,13 +169,5 @@ export const adminApi = {
 
 	scheduleDeletion(id: string, confirm: string): Promise<AdminScheduledDeletion> {
 		return apiClient.post<AdminScheduledDeletion>(deletionPath(id), { confirm });
-	},
-
-	async handOverCar(id: string, vehicleId: string, toUserId: string): Promise<void> {
-		await apiClient.post(`${deletionPath(id)}/hand-over`, { vehicleId, toUserId });
-	},
-
-	async deleteCar(id: string, vehicleId: string): Promise<void> {
-		await apiClient.delete(`${deletionPath(id)}/car${buildQueryString({ vehicleId })}`);
 	}
 };

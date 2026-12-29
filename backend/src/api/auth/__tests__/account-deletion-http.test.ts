@@ -732,7 +732,7 @@ describe('round trips', () => {
     expect(byAdmin.status).toBe(200);
 
     expect({ member: member.roundTrips, admin: byAdmin.roundTrips }).toEqual(
-      ON_POSTGRES ? { member: 3, admin: 8 } : { member: 9, admin: 9 }
+      ON_POSTGRES ? { member: 3, admin: 8 } : { member: 10, admin: 10 }
     );
   });
 });

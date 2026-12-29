@@ -83,7 +83,8 @@ A green build is the floor, not "done".
      `permission_overrides`), since a restore must never grant access: restored shares
      re-create theirs;
    - records of what passed between accounts on this server: sharing notifications
-     (`share_notifications`), and vehicle transfers and their photo hand-overs
+     (`share_notifications`), the notices that a leaving account's photos need storage
+     (`deletion_storage_notices`), and vehicle transfers and their photo hand-overs
      (`vehicle_transfers`, `photo_hand_overs`);
    - state that belongs to the server, not to one account: the audit log (`audit_events`),
      server settings (`server_settings`), sign-up invites (`server_invites`), the per-account

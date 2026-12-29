@@ -3,8 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type {
 	AdminDeletionPreview,
 	AdminScheduledDeletion,
-	ServerAccount,
-	SharedCarToResolve
+	ServerAccount
 } from '#lib/services/admin-api.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
 import { onWideScreen } from '#lib/components/layout/__tests__/wide-screen.ts';
@@ -13,8 +12,6 @@ const { adminApi, apiClient, appStore } = vi.hoisted(() => ({
 	adminApi: {
 		deletionPreview: vi.fn<(id: string) => Promise<AdminDeletionPreview>>(),
 		scheduleDeletion: vi.fn<(id: string, confirm: string) => Promise<AdminScheduledDeletion>>(),
-		handOverCar: vi.fn<(id: string, vehicleId: string, toUserId: string) => Promise<void>>(),
-		deleteCar: vi.fn<(id: string, vehicleId: string) => Promise<void>>(),
 		disable: vi.fn(),
 		enable: vi.fn(),
 		endSessions: vi.fn(),
@@ -60,32 +57,9 @@ function preview(extra: Partial<AdminDeletionPreview> = {}): AdminDeletionPrevie
 		dueAt: null,
 		sharedVehicleCount: 0,
 		removes: { vehicles: 2, expenses: 14, photos: 3, trips: 1, insurancePolicies: 0 },
-		sharedCars: [],
 		...extra
 	};
 }
-
-const ADDED_2021 = Date.UTC(2021, 2, 4, 12) / 1000;
-const ADDED_2023 = Date.UTC(2023, 6, 9, 12) / 1000;
-
-function car(id: string, extra: Partial<SharedCarToResolve> = {}): SharedCarToResolve {
-	return {
-		id,
-		name: '2019 Honda Fit',
-		addedAt: ADDED_2021,
-		people: 1,
-		invites: 0,
-		sharedWith: [{ id: 'ana', name: 'Ana' }],
-		offeredTo: null,
-		archived: false,
-		...extra
-	};
-}
-
-const SHARED = preview({
-	sharedVehicleCount: 2,
-	sharedCars: [car('car-a'), car('car-b', { addedAt: ADDED_2023 })]
-});
 
 const onChanged = vi.fn<() => Promise<void>>();
 const onClose = vi.fn<() => void>();
@@ -111,20 +85,19 @@ async function openDeletion(shown = account('sam'), rights = { canDelete: true }
 	return { ...rendered, dialog: await screen.findByTestId('admin-delete-account') };
 }
 
-async function toStep(dialog: HTMLElement, step: number) {
-	for (let at = 1; at < step; at++) {
-		const next = await within(dialog).findByRole('button', { name: 'Continue' });
-		await waitFor(() => expect(next).toBeEnabled());
-		await fireEvent.click(next);
-	}
+function deleteButton(dialog: HTMLElement): HTMLElement {
+	return within(dialog).getByRole('button', { name: 'Delete account' });
+}
+
+async function typeEmail(dialog: HTMLElement, value: string) {
+	const input = await within(dialog).findByLabelText(/^Type .* to confirm$/);
+	await fireEvent.input(input, { target: { value } });
 }
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	adminApi.deletionPreview.mockResolvedValue(preview());
 	adminApi.scheduleDeletion.mockResolvedValue({ id: 'sam', requestedAt: 1, dueAt: 1_800_000_000 });
-	adminApi.handOverCar.mockResolvedValue();
-	adminApi.deleteCar.mockResolvedValue();
 	onChanged.mockResolvedValue();
 });
 afterEach(cleanup);
@@ -147,201 +120,85 @@ describe('Manage sheet: Delete account', () => {
 		expect(screen.queryByRole('button', { name: 'Delete account' })).toBeNull();
 	});
 
-	test('the first step shows only counts, with loading and error states', async () => {
+	test('shows only counts, with a loading state that keeps Delete off', async () => {
 		let answer: (value: AdminDeletionPreview) => void = () => undefined;
 		adminApi.deletionPreview.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
 		const { dialog } = await openDeletion();
 
 		expect(within(dialog).getByTestId('admin-delete-counts-loading')).toBeInTheDocument();
-		expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeDisabled();
+		expect(deleteButton(dialog)).toBeDisabled();
 		answer(preview());
 		const counts = await within(dialog).findByTestId('admin-delete-counts');
 		expect(counts).toHaveTextContent('Vehicles 2');
 		expect(counts).toHaveTextContent('Expenses 14');
+		expect(counts).toHaveTextContent('Photos 3');
+		expect(counts).toHaveTextContent('Trips 1');
 		expect(counts).toHaveTextContent('Insurance policies 0');
+		expect(within(dialog).queryByRole('list')).toBeNull();
 		expect(adminApi.deletionPreview).toHaveBeenCalledWith('sam');
 	});
 
-	test('a failed preview says so and retries', async () => {
+	test('a failed preview says so, keeps Delete off and retries', async () => {
 		adminApi.deletionPreview.mockRejectedValueOnce(new Error('offline'));
 		const { dialog } = await openDeletion();
 
 		expect(await within(dialog).findByText("Couldn't load what gets deleted")).toBeInTheDocument();
+		expect(deleteButton(dialog)).toBeDisabled();
 		await fireEvent.click(within(dialog).getByRole('button', { name: /try again|retry/i }));
 		expect(await within(dialog).findByTestId('admin-delete-counts')).toBeInTheDocument();
 	});
 
-	test('without shared cars the second step says so and lets the admin go on', async () => {
+	test.each([
+		[
+			1,
+			'This user still shares 1 car. They must hand it over or delete it before an admin can delete the account.'
+		],
+		[
+			3,
+			'This user still shares 3 cars. They must hand them over or delete them before an admin can delete the account.'
+		]
+	])('with %i shared cars it says so and Delete stays off', async (cars, message) => {
+		adminApi.deletionPreview.mockResolvedValue(preview({ sharedVehicleCount: cars }));
 		const { dialog } = await openDeletion();
-		await toStep(dialog, 2);
 
-		expect(await within(dialog).findByTestId('admin-delete-no-shared')).toBeInTheDocument();
-		expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeEnabled();
-	});
-
-	test('shared cars are told apart by model and date added, without nickname or plate', async () => {
-		adminApi.deletionPreview.mockResolvedValue(SHARED);
-		const { dialog } = await openDeletion();
-		await toStep(dialog, 2);
-
-		const cars = await within(dialog).findAllByTestId('admin-delete-shared-car');
-		expect(cars[0]).toHaveTextContent('2019 Honda Fit');
-		expect(cars[0]).toHaveTextContent('Added Mar 4, 2021');
-		expect(cars[1]).toHaveTextContent('Added Jul 9, 2023');
-		expect(cars[0]).toHaveTextContent('Shared with Ana');
-		expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeDisabled();
-		expect(
-			within(dialog).getByRole('button', { name: 'Delete 2019 Honda Fit, added Jul 9, 2023' })
-		).toBeEnabled();
-	});
-
-	test('a hand-over is sent only after its consequences are shown and confirmed', async () => {
-		adminApi.deletionPreview.mockResolvedValue(SHARED);
-		const { dialog } = await openDeletion();
-		await toStep(dialog, 2);
-		const cars = await within(dialog).findAllByTestId('admin-delete-shared-car');
-
-		await fireEvent.click(
-			within(cars[1] as HTMLElement).getByRole('button', { name: 'Hand over to Ana' })
+		expect(await within(dialog).findByTestId('admin-delete-still-shared')).toHaveTextContent(
+			message
 		);
-		const confirm = await screen.findByRole('alertdialog');
-		expect(confirm).toHaveTextContent('including its financing and insurance costs');
-		expect(confirm).toHaveTextContent("Cancelling the account deletion doesn't take the car back");
-		expect(within(confirm).getByTestId('admin-delete-car-choice')).toHaveTextContent(
-			"Sam's 2019 Honda Fit, added Jul 9, 2023, offered to Ana"
-		);
-		expect(adminApi.handOverCar).not.toHaveBeenCalled();
-		adminApi.deletionPreview.mockResolvedValue(
-			preview({
-				sharedVehicleCount: 2,
-				sharedCars: [car('car-a'), car('car-b', { addedAt: ADDED_2023, offeredTo: 'Ana' })]
-			})
-		);
-		await fireEvent.click(within(confirm).getByRole('button', { name: 'Send offer' }));
-
-		await waitFor(() => expect(adminApi.handOverCar).toHaveBeenCalledWith('sam', 'car-b', 'ana'));
-		expect(await within(dialog).findByText(/Offered to Ana/)).toBeInTheDocument();
-	});
-
-	test('a shared car is deleted only after its cascade is shown and confirmed', async () => {
-		adminApi.deletionPreview.mockResolvedValue(
-			preview({ sharedVehicleCount: 1, sharedCars: [car('car-a')] })
-		);
-		const { dialog } = await openDeletion();
-		await toStep(dialog, 2);
-
-		await fireEvent.click(
-			await within(dialog).findByRole('button', {
-				name: 'Delete 2019 Honda Fit, added Mar 4, 2021'
-			})
-		);
-		const confirm = await screen.findByRole('alertdialog');
-		expect(confirm).toHaveTextContent('financing');
-		expect(confirm).toHaveTextContent('Insurance policies stay but stop covering it');
-		expect(confirm).toHaveTextContent("Cancelling the account deletion doesn't bring it back");
-		expect(adminApi.deleteCar).not.toHaveBeenCalled();
-		adminApi.deletionPreview.mockResolvedValue(preview());
-		await fireEvent.click(within(confirm).getByRole('button', { name: 'Delete car' }));
-
-		await waitFor(() => expect(adminApi.deleteCar).toHaveBeenCalledWith('sam', 'car-a'));
-		await waitFor(() =>
-			expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeEnabled()
-		);
-	});
-
-	test('cars that look the same here cannot be deleted, so the wrong one is never removed', async () => {
-		adminApi.deletionPreview.mockResolvedValue(
-			preview({ sharedVehicleCount: 2, sharedCars: [car('car-a'), car('car-b')] })
-		);
-		const { dialog } = await openDeletion();
-		await toStep(dialog, 2);
-
-		const cars = await within(dialog).findAllByTestId('admin-delete-shared-car');
-		for (const shown of cars) {
-			expect(within(shown).getByTestId('admin-delete-car-lookalike')).toBeInTheDocument();
-			expect(within(shown).getByRole('button', { name: /^Delete / })).toBeDisabled();
-			expect(within(shown).getByRole('button', { name: 'Hand over to Ana' })).toBeEnabled();
-		}
-	});
-
-	test('a car whose sharing ended can only be deleted, and says why it still counts', async () => {
-		adminApi.deletionPreview.mockResolvedValue(
-			preview({
-				sharedVehicleCount: 1,
-				sharedCars: [car('car-a', { people: 0, sharedWith: [], addedAt: null })]
-			})
-		);
-		const { dialog } = await openDeletion();
-		await toStep(dialog, 2);
-
-		const shown = await within(dialog).findByTestId('admin-delete-shared-car');
-		expect(shown).toHaveTextContent('No longer shared');
-		expect(within(shown).getByTestId('admin-delete-car-note')).toHaveTextContent(
-			'old invitations still hold up the deletion'
-		);
-		expect(within(shown).queryByRole('button', { name: /Hand over/ })).toBeNull();
-		expect(within(shown).getByRole('button', { name: 'Delete 2019 Honda Fit' })).toBeEnabled();
-	});
-});
-
-describe('the car confirmation belongs to the account it was opened for', () => {
-	onWideScreen();
-
-	test('it closes when the sheet moves to another account and never acts on either', async () => {
-		adminApi.deletionPreview.mockResolvedValue(SHARED);
-		const { dialog, rerender } = await openDeletion();
-		await toStep(dialog, 2);
-		const cars = await within(dialog).findAllByTestId('admin-delete-shared-car');
-		await fireEvent.click(within(cars[0] as HTMLElement).getByRole('button', { name: /^Delete / }));
-		expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
-
-		await rerender(sheet(account('kim'), { canDelete: true }));
-
-		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-		await fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
-		await screen.findByTestId('admin-delete-account');
-		expect(screen.queryByRole('alertdialog')).toBeNull();
-		expect(adminApi.deleteCar).not.toHaveBeenCalled();
-	});
-});
-
-describe('the admin deletion requests', () => {
-	test('send car ids as data, so reserved characters cannot change the path', async () => {
-		const { adminApi: real } = await vi.importActual<typeof import('#lib/services/admin-api.ts')>(
-			'#lib/services/admin-api.ts'
-		);
-		apiClient.post.mockResolvedValue(undefined);
-		apiClient.delete.mockResolvedValue(undefined);
-
-		for (const vehicleId of ['..', '../other/x', 'a/b?c#d', '%2E%2E']) {
-			await real.handOverCar('user/1', vehicleId, 'ana');
-			expect(apiClient.post).toHaveBeenLastCalledWith('/admin/users/user%2F1/deletion/hand-over', {
-				vehicleId,
-				toUserId: 'ana'
-			});
-			await real.deleteCar('user/1', vehicleId);
-			const path = apiClient.delete.mock.lastCall?.[0] ?? '';
-			const url = new URL(`https://vroom.test/api/v1${path}`);
-			expect(url.pathname).toBe('/api/v1/admin/users/user%2F1/deletion/car');
-			expect(url.searchParams.get('vehicleId')).toBe(vehicleId);
-		}
+		expect(within(dialog).queryByLabelText('Type sam@example.com to confirm')).toBeNull();
+		expect(deleteButton(dialog)).toBeDisabled();
+		expect(adminApi.scheduleDeletion).not.toHaveBeenCalled();
 	});
 });
 
 describe('the deletion confirmation', () => {
 	onWideScreen();
 
+	test('names the account by display name and email', async () => {
+		const { dialog } = await openDeletion(account('sam', { displayName: 'Sam Rivera' }));
+
+		await within(dialog).findByTestId('admin-delete-counts');
+		expect(within(dialog).getByRole('heading', { name: 'Delete Sam Rivera?' })).toBeInTheDocument();
+		expect(within(dialog).getByText('sam@example.com')).toBeInTheDocument();
+		expect(within(dialog).getByLabelText('Type sam@example.com to confirm')).toBeInTheDocument();
+	});
+
+	test('the Delete account control is named by its visible label', async () => {
+		const { dialog } = await openDeletion();
+
+		const button = deleteButton(dialog);
+		expect(button).toHaveAccessibleName('Delete account');
+		expect(button).toHaveTextContent('Delete account');
+	});
+
 	test('stays disabled until the account’s own email is typed, then deletes that account', async () => {
 		const { dialog } = await openDeletion();
-		await toStep(dialog, 3);
-		const deleteButton = within(dialog).getByRole('button', { name: 'Delete account' });
-		const input = within(dialog).getByLabelText('Type sam@example.com to confirm');
+		const input = await within(dialog).findByLabelText('Type sam@example.com to confirm');
 
 		await fireEvent.input(input, { target: { value: 'kim@example.com' } });
-		expect(deleteButton).toBeDisabled();
+		expect(deleteButton(dialog)).toBeDisabled();
 		await fireEvent.input(input, { target: { value: ' SAM@example.com ' } });
-		expect(deleteButton).toBeEnabled();
-		await fireEvent.click(deleteButton);
+		expect(deleteButton(dialog)).toBeEnabled();
+		await fireEvent.click(deleteButton(dialog));
 
 		await waitFor(() =>
 			expect(adminApi.scheduleDeletion).toHaveBeenCalledWith('sam', 'SAM@example.com')
@@ -352,10 +209,7 @@ describe('the deletion confirmation', () => {
 
 	test('closes and resets when the sheet moves to another account', async () => {
 		const { dialog, rerender } = await openDeletion();
-		await toStep(dialog, 3);
-		await fireEvent.input(within(dialog).getByLabelText('Type sam@example.com to confirm'), {
-			target: { value: 'sam@example.com' }
-		});
+		await typeEmail(dialog, 'sam@example.com');
 
 		await rerender(sheet(account('kim'), { canDelete: true }));
 
@@ -363,26 +217,27 @@ describe('the deletion confirmation', () => {
 		expect(adminApi.scheduleDeletion).not.toHaveBeenCalled();
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
 		const reopened = await screen.findByTestId('admin-delete-account');
-		expect(within(reopened).getByTestId('admin-delete-step')).toHaveTextContent('Step 1 of 3');
 		await waitFor(() => expect(adminApi.deletionPreview).toHaveBeenLastCalledWith('kim'));
 		expect(within(reopened).getByText('kim@example.com')).toBeInTheDocument();
+		const input = await within(reopened).findByLabelText('Type kim@example.com to confirm');
+		expect(input).toHaveValue('');
+		expect(deleteButton(reopened)).toBeDisabled();
 	});
 
 	async function submitThenMoveOn(answer: Promise<AdminScheduledDeletion>) {
 		adminApi.scheduleDeletion.mockReturnValueOnce(answer);
 		const { dialog, rerender } = await openDeletion();
-		await toStep(dialog, 3);
-		await fireEvent.input(within(dialog).getByLabelText('Type sam@example.com to confirm'), {
-			target: { value: 'sam@example.com' }
-		});
-		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete account' }));
+		await typeEmail(dialog, 'sam@example.com');
+		await fireEvent.click(deleteButton(dialog));
 		await waitFor(() =>
 			expect(adminApi.scheduleDeletion).toHaveBeenCalledWith('sam', 'sam@example.com')
 		);
 		await rerender(sheet(account('kim'), { canDelete: true }));
 		await waitFor(() => expect(screen.queryByTestId('admin-delete-account')).toBeNull());
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
-		return screen.findByTestId('admin-delete-account');
+		const reopened = await screen.findByTestId('admin-delete-account');
+		await within(reopened).findByLabelText('Type kim@example.com to confirm');
+		return reopened;
 	}
 
 	test('an earlier account’s schedule answered later leaves the next account’s dialog alone', async () => {
@@ -396,38 +251,53 @@ describe('the deletion confirmation', () => {
 		expect(onClose).not.toHaveBeenCalled();
 		expect(screen.getByTestId('admin-delete-account')).toBe(reopened);
 		expect(reopened).toHaveAttribute('data-state', 'open');
-		expect(within(reopened).getByTestId('admin-delete-step')).toHaveTextContent('Step 1 of 3');
 		expect(within(reopened).getByText('kim@example.com')).toBeInTheDocument();
+		await typeEmail(reopened, 'kim@example.com');
+		expect(deleteButton(reopened)).toBeEnabled();
 	});
 
-	test('an earlier account’s shared-cars refusal does not move the next account’s dialog', async () => {
+	test('an earlier account’s shared-cars refusal does not touch the next account’s dialog', async () => {
 		let refuse: (error: Error) => void = () => undefined;
 		const reopened = await submitThenMoveOn(new Promise((_, reject) => (refuse = reject)));
 
-		refuse(new ApiError('Hand each shared car over', 409, undefined, 'SHARED_VEHICLES'));
+		refuse(new ApiError('Still shared', 409, { count: 2 }, 'has_shared_cars'));
 
 		await new Promise(resolve => setTimeout(resolve, 0));
-		expect(within(reopened).getByTestId('admin-delete-step')).toHaveTextContent('Step 1 of 3');
 		expect(within(reopened).queryByTestId('admin-delete-still-shared')).toBeNull();
+		expect(within(reopened).getByLabelText('Type kim@example.com to confirm')).toBeInTheDocument();
 		expect(onChanged).not.toHaveBeenCalled();
 	});
 
-	test('a car shared in the meantime sends the admin back to the shared cars', async () => {
+	test('a car shared in the meantime is refused by the server, said so, and Delete turns off', async () => {
 		const { dialog } = await openDeletion();
-		await toStep(dialog, 3);
 		adminApi.scheduleDeletion.mockRejectedValueOnce(
-			new ApiError('Hand each shared car over', 409, undefined, 'SHARED_VEHICLES')
+			new ApiError('Still shared', 409, { count: 2 }, 'has_shared_cars')
 		);
-		adminApi.deletionPreview.mockResolvedValue(
-			preview({ sharedVehicleCount: 1, sharedCars: [SHARED.sharedCars[0]!] })
-		);
-		await fireEvent.input(within(dialog).getByLabelText('Type sam@example.com to confirm'), {
-			target: { value: 'sam@example.com' }
-		});
-		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete account' }));
+		await typeEmail(dialog, 'sam@example.com');
+		await fireEvent.click(deleteButton(dialog));
 
-		expect(await within(dialog).findByTestId('admin-delete-still-shared')).toBeInTheDocument();
-		expect(within(dialog).getByTestId('admin-delete-step')).toHaveTextContent('Step 2 of 3');
+		expect(await within(dialog).findByTestId('admin-delete-still-shared')).toHaveTextContent(
+			'This user still shares 2 cars.'
+		);
+		expect(deleteButton(dialog)).toBeDisabled();
 		expect(onChanged).not.toHaveBeenCalled();
+		expect(onClose).not.toHaveBeenCalled();
+	});
+});
+
+describe('the admin deletion requests', () => {
+	test('keep the account id inside its own path segment', async () => {
+		const { adminApi: real } = await vi.importActual<typeof import('#lib/services/admin-api.ts')>(
+			'#lib/services/admin-api.ts'
+		);
+		apiClient.get.mockResolvedValue(preview());
+		apiClient.post.mockResolvedValue({ id: 'x', requestedAt: 1, dueAt: 2 });
+
+		await real.deletionPreview('user/../1?x#y');
+		expect(apiClient.get).toHaveBeenLastCalledWith('/admin/users/user%2F..%2F1%3Fx%23y/deletion');
+		await real.scheduleDeletion('user/1', 'a@example.com');
+		expect(apiClient.post).toHaveBeenLastCalledWith('/admin/users/user%2F1/deletion', {
+			confirm: 'a@example.com'
+		});
 	});
 });

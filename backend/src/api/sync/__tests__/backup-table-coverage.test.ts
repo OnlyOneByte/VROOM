@@ -23,6 +23,7 @@ const EXCLUDED_BY_DESIGN = [
   'role_assignments',
   'permission_overrides',
   'share_notifications',
+  'deletion_storage_notices',
   'vehicle_transfers',
   'photo_hand_overs',
   'server_settings',

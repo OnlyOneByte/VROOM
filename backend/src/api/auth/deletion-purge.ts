@@ -12,7 +12,6 @@ import {
   notInArray,
   or,
   type SQL,
-  type SQLWrapper,
   sql,
 } from 'drizzle-orm';
 import { appContext } from '../../app-context';
@@ -147,17 +146,21 @@ async function lockDueAccount(tx: AppHandle, userId: string, now: Date): Promise
   return true;
 }
 
-export function linkedToOthers(car: SQLWrapper): SQL {
-  const anyShare = sql`select 1 from ${vehicleShares} where ${eq(vehicleShares.vehicleId, car)}`;
-  const openTransfer = sql`select 1 from ${vehicleTransfers} where ${and(eq(vehicleTransfers.vehicleId, car), eq(vehicleTransfers.status, 'pending'))}`;
-  return sql`(exists (${anyShare}) or exists (${openTransfer}))`;
-}
-
 async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boolean> {
+  const anyShare = tx
+    .select({ id: vehicleShares.id })
+    .from(vehicleShares)
+    .where(eq(vehicleShares.vehicleId, vehicles.id));
+  const openTransfer = tx
+    .select({ id: vehicleTransfers.id })
+    .from(vehicleTransfers)
+    .where(
+      and(eq(vehicleTransfers.vehicleId, vehicles.id), eq(vehicleTransfers.status, 'pending'))
+    );
   const linked = await tx
     .select({ id: vehicles.id })
     .from(vehicles)
-    .where(and(eq(vehicles.userId, userId), linkedToOthers(vehicles.id)))
+    .where(and(eq(vehicles.userId, userId), or(exists(anyShare), exists(openTransfer))))
     .limit(1);
   return linked.length > 0;
 }

@@ -1094,26 +1094,16 @@ async function signedOutUser(ctx: TestApp): Promise<PreparedCall> {
   return adminCall(ctx, `/api/v1/admin/users/${id}/sessions/end`, {}, check);
 }
 
-async function leaverWithSharedCar(ctx: TestApp, idPrefix: string) {
-  const leaver = await createInvitee(ctx, idPrefix);
-  const sharee = await createInvitee(ctx, `${idPrefix}-sharee`);
-  const carId = `${idPrefix}-car`;
+async function adminDeletionPreview(ctx: TestApp): Promise<PreparedCall> {
+  const leaver = await createInvitee(ctx, 'budget-preview-leaver');
+  const sharee = await createInvitee(ctx, 'budget-preview-sharee');
+  const carId = 'budget-preview-leaver-car';
   await seedCar(ctx, carId, leaver.id);
   await ctx.sql.run(
     "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, 'editor', 'accepted', ?)",
     [`${carId}-share`, carId, leaver.id, sharee.id, sharee.email]
   );
-  return { leaver, sharee, carId };
-}
-
-const answersOk = async (res: Response) => expect(res.status, await res.text()).toBe(200);
-
-async function adminDeletionPreview(ctx: TestApp): Promise<PreparedCall> {
-  const { leaver, carId } = await leaverWithSharedCar(ctx, 'budget-preview-leaver');
-  const check = expectData({
-    sharedVehicleCount: 1,
-    sharedCars: [expect.objectContaining({ id: carId })],
-  });
+  const check = expectData({ sharedVehicleCount: 1 });
   return adminCall(ctx, `/api/v1/admin/users/${leaver.id}/deletion`, {}, check);
 }
 
@@ -1121,18 +1111,6 @@ async function adminScheduledDeletion(ctx: TestApp): Promise<PreparedCall> {
   const leaver = await createInvitee(ctx, 'budget-admin-deleted');
   const path = `/api/v1/admin/users/${leaver.id}/deletion`;
   return adminCall(ctx, path, { body: { confirm: leaver.email } }, expectData({ id: leaver.id }));
-}
-
-async function adminHandedOverCar(ctx: TestApp): Promise<PreparedCall> {
-  const { leaver, sharee, carId } = await leaverWithSharedCar(ctx, 'budget-hand-over-leaver');
-  const path = `/api/v1/admin/users/${leaver.id}/deletion/hand-over`;
-  return adminCall(ctx, path, { body: { vehicleId: carId, toUserId: sharee.id } }, answersOk);
-}
-
-async function adminDeletedCar(ctx: TestApp): Promise<PreparedCall> {
-  const { leaver, carId } = await leaverWithSharedCar(ctx, 'budget-car-delete-leaver');
-  const path = `/api/v1/admin/users/${leaver.id}/deletion/car?vehicleId=${carId}`;
-  return adminCall(ctx, path, {}, answersOk);
 }
 
 const signupConfig = CONFIG.signup as { mode?: string };
@@ -1798,8 +1776,6 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'POST /api/v1/admin/users/:id/sessions/end': (ctx) => signedOutUser(ctx),
   'GET /api/v1/admin/users/:id/deletion': (ctx) => adminDeletionPreview(ctx),
   'POST /api/v1/admin/users/:id/deletion': (ctx) => adminScheduledDeletion(ctx),
-  'POST /api/v1/admin/users/:id/deletion/hand-over': (ctx) => adminHandedOverCar(ctx),
-  'DELETE /api/v1/admin/users/:id/deletion/car': (ctx) => adminDeletedCar(ctx),
   'PUT /api/v1/admin/signup': (ctx) => toggledSignupMode(ctx),
   'POST /api/v1/shares/:id/resend': (ctx) => ownerResendsPendingShare(ctx),
   'POST /api/v1/shares/:id/accept': (ctx) => inviteeAnswersPendingShare(ctx, 'accept'),
