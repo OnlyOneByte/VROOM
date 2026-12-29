@@ -333,6 +333,65 @@ describe('step 2: each shared car is handed over or deleted', () => {
 		expect(vehicleApi.deleteVehicle).not.toHaveBeenCalled();
 	});
 
+	test('names that differ only in case or spacing count as the same car: each links to its own page', async () => {
+		const first = { id: 'civic-a', name: 'Family Civic', people: 1 };
+		const second = { id: 'civic-b', name: ' family  CIVIC ', people: 1 };
+		authApi.getDeletionPreview.mockResolvedValue(sharing(first, second));
+		vehicleApi.getVehicles.mockResolvedValue([
+			vehicle(first.id, { nickname: first.name, make: 'Honda', model: 'Civic' }),
+			vehicle(second.id, { nickname: second.name, make: 'Honda', model: 'Civic' })
+		]);
+		await atStepTwo();
+
+		expect(screen.getAllByTestId('delete-account-shared-car')).toHaveLength(2);
+		expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull();
+		expect(
+			screen
+				.getAllByRole('link', { name: /to delete it$/ })
+				.map(link => link.getAttribute('href'))
+				.sort()
+		).toEqual([`/vehicles/${first.id}`, `/vehicles/${second.id}`]);
+	});
+
+	test('two cars whose long names differ only past where the row truncates both keep Delete', async () => {
+		const stem = 'The long-distance family road trip Honda Civic we take to the coast every summer';
+		const first = { id: 'civic-a', name: `${stem} one`, people: 1 };
+		const second = { id: 'civic-b', name: `${stem} two`, people: 1 };
+		authApi.getDeletionPreview.mockResolvedValue(sharing(first, second));
+		vehicleApi.getVehicles.mockResolvedValue([
+			vehicle(first.id, { nickname: first.name, make: 'Honda', model: 'Civic' }),
+			vehicle(second.id, { nickname: second.name, make: 'Honda', model: 'Civic' })
+		]);
+		await atStepTwo();
+
+		expect(
+			screen.getByRole('button', { name: `Delete ${first.name} (2021 Honda Civic)` })
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole('button', { name: `Delete ${second.name} (2021 Honda Civic)` })
+		).toBeInTheDocument();
+		expect(screen.queryByRole('link', { name: /to delete it$/ })).toBeNull();
+	});
+
+	test('two cars that differ only by plate both keep Delete', async () => {
+		const first = { id: 'civic-a', name: '2021 Honda Civic', people: 1 };
+		const second = { id: 'civic-b', name: '2021 Honda Civic', people: 1 };
+		authApi.getDeletionPreview.mockResolvedValue(sharing(first, second));
+		vehicleApi.getVehicles.mockResolvedValue([
+			vehicle(first.id, { make: 'Honda', model: 'Civic', licensePlate: 'AAA111' }),
+			vehicle(second.id, { make: 'Honda', model: 'Civic', licensePlate: 'BBB222' })
+		]);
+		await atStepTwo();
+
+		expect(
+			screen.getByRole('button', { name: 'Delete 2021 Honda Civic (AAA111)' })
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole('button', { name: 'Delete 2021 Honda Civic (BBB222)' })
+		).toBeInTheDocument();
+		expect(screen.queryByRole('link', { name: /to delete it$/ })).toBeNull();
+	});
+
 	test('an archived car says to unarchive it first and links to its page instead of a hand-over', async () => {
 		authApi.getDeletionPreview.mockResolvedValue(sharing(ROADSTER));
 		vehicleApi.getVehicles.mockResolvedValue([

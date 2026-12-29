@@ -12,7 +12,17 @@ export interface SharedCar extends SharedVehicleToResolve {
 	label: string;
 	detail: string | null;
 	status: SharedCarStatus;
+	identity: string;
 	lookalike: boolean;
+}
+
+export interface CarIdentityFields {
+	name: string;
+	year?: number | null | undefined;
+	make?: string | null | undefined;
+	model?: string | null | undefined;
+	licensePlate?: string | null | undefined;
+	vin?: string | null | undefined;
 }
 
 export function peopleLabel(people: number): string {
@@ -26,6 +36,21 @@ function plateOrVin(vehicle: Vehicle): string | null {
 	if (plate) return plate;
 	const vin = vehicle.vin?.trim();
 	return vin ? `VIN ending ${vin.slice(-VIN_TAIL)}` : null;
+}
+
+function identityPart(value: string | number | null | undefined): string {
+	return String(value ?? '')
+		.trim()
+		.replace(/\s+/g, ' ')
+		.toLowerCase();
+}
+
+export function carIdentity(car: CarIdentityFields): string {
+	const plate = identityPart(car.licensePlate);
+	const vinTail = identityPart(car.vin).slice(-VIN_TAIL);
+	return [car.name, car.year, car.make, car.model, plate || vinTail]
+		.map(identityPart)
+		.join('\u0000');
 }
 
 export function carDetail(name: string, vehicle: Vehicle | undefined): string | null {
@@ -60,14 +85,15 @@ export function describeSharedCar(
 		detail,
 		label: detail ? `${car.name} (${detail})` : car.name,
 		status: sharedCarStatus(vehicle, shares, offer),
+		identity: carIdentity({ ...vehicle, name: car.name }),
 		lookalike: false
 	};
 }
 
 export function markLookalikes(cars: SharedCar[]): SharedCar[] {
-	const seen = new Map<string, number>();
-	for (const car of cars) seen.set(car.label, (seen.get(car.label) ?? 0) + 1);
-	return cars.map(car => ({ ...car, lookalike: (seen.get(car.label) ?? 0) > 1 }));
+	const counts = new Map<string, number>();
+	for (const car of cars) counts.set(car.identity, (counts.get(car.identity) ?? 0) + 1);
+	return cars.map(car => ({ ...car, lookalike: (counts.get(car.identity) ?? 0) > 1 }));
 }
 
 export function sharedCarNote(car: SharedCar): string | null {
