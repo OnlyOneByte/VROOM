@@ -44,6 +44,7 @@ import { type ClaimExpectation, claimUnchanged } from './claim-expectation';
 import { recipientRowsQuery } from './recipients';
 import {
   decodeSourceExpenses,
+  type GrantsOverCars,
   type ReminderSourceExpenses,
   sourceExpensesQuery,
 } from './source-expenses';
@@ -243,17 +244,12 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return { reminder, vehicleIds };
   }
 
-  async vehicleIdsOf(id: string): Promise<string[]> {
-    return this.getVehicleIds(this.db, id);
-  }
-
   async findWithSourceExpenses(
     id: string,
-    vehicleIds: readonly string[],
-    grantSnapshot: SQL
+    grantsOver: GrantsOverCars
   ): Promise<ReminderSourceExpenses | null> {
-    const query = sourceExpensesQuery(id, grantSnapshot);
-    return decodeSourceExpenses(await rawAll<Record<string, unknown>>(this.db, query), vehicleIds);
+    const query = sourceExpensesQuery(id, grantsOver);
+    return decodeSourceExpenses(await rawAll<Record<string, unknown>>(this.db, query));
   }
 
   // Unscoped by user: callers must authorize against the returned vehicleIds.

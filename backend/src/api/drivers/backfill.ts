@@ -16,8 +16,7 @@ import { nextUpdatedAtFor } from '../expenses/updated-at';
 import { carShareEnabled, listDrivers } from './repository';
 
 export type BackfillRequest =
-  | { mode: 'logged' }
-  | { mode: 'range'; driverId: string; from: number; to: number };
+  { mode: 'logged' } | { mode: 'range'; driverId: string; from: number; to: number };
 
 type Kind = BackfilledEntry['kind'];
 

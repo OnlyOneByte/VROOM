@@ -515,6 +515,7 @@ const NO_TEXT = sql`cast(null as text)`;
 const builtInFlag = sql`case when ${roles.builtIn} then '1' else '0' end`;
 const vehicleCells = aliasedColumns(vehicles, 'v');
 const noVehicleCells = nullColumns(vehicles);
+const textRow = (id: string): SQL => sql`(cast(${id} as text))`;
 
 export interface ExpenseCars {
   expenseId: string;
@@ -543,22 +544,27 @@ export function carsOfUser(userId: UserRef): SQL {
 }
 
 export function snapshotUnion(userId: UserRef, cars: SnapshotCars): SQL {
-  const ownerCurrency = sql`(select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${vehicles.userId})`;
-  const ownDriver = sql`(select ${vehicleDrivers.id} from ${vehicleDrivers} where ${and(eq(vehicleDrivers.vehicleId, vehicles.id), eq(vehicleDrivers.userId, userId), isNull(vehicleDrivers.archivedAt))})`;
   const ids = Array.isArray(cars) ? [...cars] : [];
-  const anyCars = !Array.isArray(cars) || ids.length > 0;
   const inCars = (column: SQLWrapper): SQL => {
     if (cars === 'mine') return sql`${column} in ${carsOfUser(userId)}`;
     if (isExpenseCars(cars)) return carsOfExpense(cars, column);
     return sql`${column} in (select id from snapshot_cars)`;
   };
+  const union = snapshotUnionWhere(userId, ids.length || !Array.isArray(cars) ? inCars : undefined);
+  if (!Array.isArray(cars) || ids.length === 0) return union;
+  return sql`with snapshot_cars(id) as (values ${sql.join(ids.map(textRow), sql`, `)}) ${union}`;
+}
+
+export function snapshotUnionWhere(userId: UserRef, inCars?: (column: SQLWrapper) => SQL): SQL {
+  const ownerCurrency = sql`(select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${vehicles.userId})`;
+  const ownDriver = sql`(select ${vehicleDrivers.id} from ${vehicleDrivers} where ${and(eq(vehicleDrivers.vehicleId, vehicles.id), eq(vehicleDrivers.userId, userId), isNull(vehicleDrivers.archivedAt))})`;
   const parts: SQL[] = [
-    sql`select 'veh' as k, ${vehicles.id} as a, ${vehicles.userId} as b, ${ownDriver} as c, ${ownerCurrency} as d, ${insertionOrder(vehicles, vehicles.id)} as e, ${vehicleCells} from ${vehicles} where ${anyCars ? inCars(vehicles.id) : sqlFalse()}`,
+    sql`select 'veh' as k, ${vehicles.id} as a, ${vehicles.userId} as b, ${ownDriver} as c, ${ownerCurrency} as d, ${insertionOrder(vehicles, vehicles.id)} as e, ${vehicleCells} from ${vehicles} where ${inCars ? inCars(vehicles.id) : sqlFalse()}`,
     sql`select 'srole', ${roles.id}, ${roles.key}, ${builtInFlag}, ${NO_TEXT}, null, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${serverRolesWhere(userId)}`,
     sql`select 'sover', ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${NO_TEXT}, ${NO_TEXT}, null, ${noVehicleCells} from ${permissionOverrides} where ${overridesWhere(userId, 'server', null)}`,
     sql`select 'perm', ${rolePermissions.roleId}, ${rolePermissions.permission}, ${NO_TEXT}, ${NO_TEXT}, null, ${noVehicleCells} from ${rolePermissions} where ${rolePermissions.roleId} in (select ${roleAssignments.roleId} from ${roleAssignments} where ${eq(roleAssignments.userId, userId)})`,
   ];
-  if (anyCars) {
+  if (inCars) {
     parts.push(
       sql`select 'share', ${vehicleShares.vehicleId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT}, ${insertionOrder(vehicleShares, vehicleShares.id)}, ${noVehicleCells} from ${vehicleShares} where ${and(inCars(vehicleShares.vehicleId), eq(vehicleShares.sharedWithId, userId), eq(vehicleShares.status, 'accepted'))}`,
       sql`select 'vrole', ${roleAssignments.scopeId}, ${roles.id}, ${roles.key}, ${builtInFlag}, null, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(eq(roleAssignments.userId, userId), inCars(roleAssignments.scopeId), eq(roles.scope, 'vehicle'))}`,
@@ -566,13 +572,7 @@ export function snapshotUnion(userId: UserRef, cars: SnapshotCars): SQL {
       sql`select 'demo', ${roleAssignments.userId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT}, null, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(sql`${roleAssignments.userId} in (select ${vehicles.userId} from ${vehicles} where ${inCars(vehicles.id)})`, isNull(roleAssignments.scopeId), eq(roles.builtIn, true), eq(roles.key, DEMO_ROLE_KEY))}`
     );
   }
-  const union = sql.join(parts, sql` union all `);
-  if (!Array.isArray(cars) || ids.length === 0) return union;
-  const rows = sql.join(
-    ids.map((id) => sql`(cast(${id} as text))`),
-    sql`, `
-  );
-  return sql`with snapshot_cars(id) as (values ${rows}) ${union}`;
+  return sql.join(parts, sql` union all `);
 }
 
 const vehicleRowFrom = (row: SnapshotRow): Vehicle =>

@@ -13,7 +13,7 @@ import { commonSchemas, zValidator } from '../../../../utils/validation';
 import { financialAccessOf, isFinancialExpense } from '../../../../utils/vehicle-access';
 import { memberView, withoutSplitTotals } from '../../../drivers/attribution';
 
-export const DEV_REFERENCE_SHA = 'a35b497081f665abf15e9b290c05c7ae3553218d';
+export const DEV_REFERENCE_SHA = '5634250e845de4d5a87d5e7c5e894e808528d27a';
 
 const db = () => appContext().asyncDb;
 

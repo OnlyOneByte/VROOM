@@ -1,8 +1,8 @@
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
-import { repos } from '../../app-context';
+import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { NewReminder, Reminder } from '../../db/schema';
+import type { Expense, NewReminder, Reminder } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { ConflictError, NotFoundError, ReminderChangedError, ValidationError } from '../../errors';
 import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
@@ -17,12 +17,18 @@ import {
   vehicleEntry,
 } from '../../permissions/authorize';
 import {
+  grantSnapshot,
+  loadingResolverFor,
   loadResolver,
   primeRequestResolver,
-  snapshotUnion,
+  snapshotUnionWhere,
   vehicleResources,
 } from '../../permissions/grants';
-import type { Resource } from '../../permissions/resolve';
+import {
+  createLoadingResolver,
+  type LoadingResolver,
+  type Resource,
+} from '../../permissions/resolve';
 import { logger } from '../../utils/logger';
 import {
   expenseToApi,
@@ -173,19 +179,44 @@ const fromReminder: ResourceOf = reminderResources;
 const sourceExpenseLoads = new WeakMap<Context, Promise<ReminderSourceExpenses | null>>();
 
 async function loadSourceExpenses(c: Context): Promise<ReminderSourceExpenses | null> {
-  const id = c.req.param('id') ?? '';
   const userId = c.get('user').id;
   const actor = c.get('actor');
   const primed = actor?.userId === userId && !c.get('resolver') ? actor : null;
-  const vehicleIds = await repos().reminders.vehicleIdsOf(id);
-  if (!primed) await loadResolver(c, vehicleResources(vehicleIds));
-  const loaded = await repos().reminders.findWithSourceExpenses(
-    id,
-    vehicleIds,
-    snapshotUnion(userId, vehicleIds)
+  const loaded = await repos().reminders.findWithSourceExpenses(c.req.param('id') ?? '', (inCars) =>
+    snapshotUnionWhere(userId, inCars)
   );
-  if (loaded && primed) primeRequestResolver(c, primed, loaded.grantRows, vehicleIds);
+  if (loaded && primed) primeRequestResolver(c, primed, loaded.grantRows, loaded.vehicleIds);
   return loaded;
+}
+
+async function resolverReadAfter(c: Context, vehicleIds: string[]): Promise<LoadingResolver> {
+  const userId = c.get('user').id;
+  const actor = c.get('actor');
+  const db = appContext().asyncDb;
+  const resolver =
+    actor?.userId === userId
+      ? createLoadingResolver(actor, {
+          serverGrants: async (id) => (await grantSnapshot(db, id, [])).server,
+          vehiclesFacts: async (id, ids) => (await grantSnapshot(db, id, ids)).vehicles,
+          snapshot: (id, ids) => grantSnapshot(db, id, ids),
+        })
+      : await loadingResolverFor(userId, db);
+  await resolver.load(vehicleResources(vehicleIds));
+  c.set('resolver', resolver);
+  return resolver;
+}
+
+async function readableSourceExpenses(c: Context, materialized: Expense[]): Promise<Expense[]> {
+  if (materialized.length === 0) return [];
+  const resolver = await resolverReadAfter(
+    c,
+    materialized.map((expense) => expense.vehicleId)
+  );
+  return materialized.filter((expense) => {
+    const vehicle = vehicleResource(expense.vehicleId);
+    if (!resolver.can('vehicle.expense.read', vehicle).allow) return false;
+    return financialAccessOf(resolver, expense.vehicleId).read || !isFinancialExpense(expense);
+  });
 }
 
 function reminderWithSourceExpenses(c: Context): Promise<ReminderSourceExpenses | null> {
@@ -607,15 +638,7 @@ routes.get(
     const existing = await reminderWithSourceExpenses(c);
     if (!existing) throw new NotFoundError('Reminder');
     const { reminder, ownerCurrency, expenses: materialized } = existing;
-    const resolver = await loadResolver(
-      c,
-      vehicleResources(materialized.map((expense) => expense.vehicleId))
-    );
-    const readable = materialized.filter((expense) => {
-      const vehicle = vehicleResource(expense.vehicleId);
-      if (!resolver.can('vehicle.expense.read', vehicle).allow) return false;
-      return financialAccessOf(resolver, expense.vehicleId).read || !isFinancialExpense(expense);
-    });
+    const readable = await readableSourceExpenses(c, materialized);
     const scale = minorUnitScale(ownerCurrency ?? DEFAULT_CURRENCY);
     return c.json({
       success: true,

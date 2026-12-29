@@ -10,7 +10,13 @@ import {
   socketFrom,
   type TestApp,
 } from '../../../test-helpers/http-client';
-import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
+import {
+  type Members,
+  overrideOn,
+  seedCar,
+  seedMembers,
+  shareCar,
+} from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
 import { SESSION_COOKIE_NAME } from '../../auth/session-store';
@@ -33,6 +39,7 @@ const TIED = 'rxp-r-tied';
 const MISSING = 'rxp-r-missing';
 const DENIED_THEN_HIDDEN = 'rxp-r-denied-then-hidden';
 const HIDDEN_THEN_DENIED = 'rxp-r-hidden-then-denied';
+const REVOKED = 'rxp-r-revoked';
 const ROUTE_KEY = 'GET /api/v1/reminders/:id/expenses';
 const limits = CONFIG.rateLimit.global as { limit: number };
 const savedLimit = limits.limit;
@@ -333,26 +340,54 @@ describe('GET /reminders/:id/expenses matches dev', () => {
     }
   });
 
-  test('expenses are checked against the grants read with them', async () => {
-    const linkedCars = ReminderRepository.prototype.vehicleIdsOf;
-    const handOver = spyOn(ReminderRepository.prototype, 'vehicleIdsOf').mockImplementation(
-      async function (this: ReminderRepository, id: string) {
-        const cars = await linkedCars.call(this, id);
-        await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [m.viewer.id, CAR]);
-        await ctx.sql.run('DELETE FROM vehicle_shares WHERE vehicle_id = ?', [CAR]);
-        await ctx.sql.run(
-          'UPDATE expenses SET user_id = ?, source_type = NULL, source_id = NULL WHERE vehicle_id = ?',
-          [m.viewer.id, CAR]
-        );
-        await ctx.sql.run('DELETE FROM reminder_vehicles WHERE vehicle_id = ?', [CAR]);
-        return cars;
-      }
+  test('an expense on a car whose share was revoked before the request returns no row', async () => {
+    await shareCar(ctx, CAR_TWO, m.viewer, 'viewer');
+    await reminder(REVOKED, ctx.user.id, [CAR]);
+    await expense({ id: 'rxp-v1', car: CAR, reminderId: REVOKED, category: 'misc', date: BASE });
+    await expense({
+      id: 'rxp-v2',
+      car: CAR_TWO,
+      reminderId: REVOKED,
+      category: 'misc',
+      date: BASE + 1,
+    });
+    expect(await ids(m.viewer.cookie, REVOKED)).toEqual(['rxp-v1', 'rxp-v2']);
+    await ctx.sql.run(
+      "UPDATE vehicle_shares SET status = 'revoked' WHERE vehicle_id = ? AND shared_with_id = ?",
+      [CAR_TWO, m.viewer.id]
     );
+    await ctx.sql.run('DELETE FROM role_assignments WHERE user_id = ? AND scope_id = ?', [
+      m.viewer.id,
+      CAR_TWO,
+    ]);
+    await expectParity(REVOKED);
+    expect(await ids(m.viewer.cookie, REVOKED)).toEqual(['rxp-v1']);
+    expect(await ids(ctx.cookie, REVOKED)).toEqual(['rxp-v1', 'rxp-v2']);
+  });
+
+  test('expense visibility comes from grants read after the expenses, not the authorize check', async () => {
+    const read = ReminderRepository.prototype.findWithSourceExpenses;
+    const denyAfterRead = spyOn(
+      ReminderRepository.prototype,
+      'findWithSourceExpenses'
+    ).mockImplementation(async function (this: ReminderRepository, ...args) {
+      const loaded = await read.apply(this, args);
+      await overrideOn(ctx, CAR, m.viewer, 'vehicle.expense.read', 'deny');
+      return loaded;
+    });
     try {
       expect(await ids(m.viewer.cookie, THREE)).toEqual([]);
     } finally {
-      handOver.mockRestore();
+      denyAfterRead.mockRestore();
     }
+    const trace = await traceRequest(async () =>
+      ctx.app.request(path(TIED), { headers: { cookie: m.coOwner.cookie } })
+    );
+    expect(trace.roundTrips).toBe(3);
+    const [, data, grants] = trace.sql;
+    expect(data).toContain('"source_id"');
+    expect(grants).toContain("'veh' as k");
+    expect(grants).not.toContain('"source_id"');
   });
 
   test('a signed-in caller is limited per account, not by a busy shared address', async () => {

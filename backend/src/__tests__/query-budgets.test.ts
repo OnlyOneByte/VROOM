@@ -1,10 +1,15 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { clearReceiptDraftCache } from '../api/photos/receipt-draft-cache';
+import { setPhotosServiceBuilderForTest } from '../api/photos/receipt-drafts-route';
+import { GooglePhotosService } from '../api/providers/services/google-photos-service';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
 import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
+import { finishedRestoreJobForTests } from '../api/sync/restore-jobs';
 import { appContext } from '../app-context';
 import * as schema from '../db/schema';
 import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
+import { FakePhotosStore, makeFakePhotosClient } from '../test-helpers/fake-google-photos-client';
 import {
   createTestApp,
   type DataEnvelope,
@@ -63,6 +68,7 @@ interface PreparedCall {
   path?: string;
   call: SweepCall;
   cookie?: string;
+  check?: (res: Response) => Promise<void>;
 }
 
 async function createdId(ctx: TestApp, path: string, body: object): Promise<string> {
@@ -241,6 +247,141 @@ const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<Prep
     tripDeleteWithReadingPhoto(ctx, data.vehicleIds[3] as string),
 };
 
+const BACKUP_PROVIDER = 'budget-backup-provider';
+const PHOTOS_PROVIDER = 'budget-photos-provider';
+const OWN_FINISHED_JOB = '00000000-0000-4000-8000-000000000002';
+const LAST_BACKUP_AT = '2024-06-01T00:00:00.000Z';
+const VLM_REPLY = '{"amount": 23.45, "category": "fuel", "vendor": "Shell"}';
+const realFetch = globalThis.fetch;
+
+async function dataOf<T>(res: Response): Promise<T> {
+  const body = await json<DataEnvelope<T>>(res);
+  expect(res.status, JSON.stringify(body)).toBe(200);
+  return body.data;
+}
+
+async function userWithOneStorageProvider(ctx: TestApp): Promise<Invitee> {
+  const user = await createInvitee(ctx, 'budget-storage');
+  await ctx.sql.run(
+    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+     VALUES (?, ?, 'storage', 'fake', 'Budget backups', '', 'active')`,
+    [BACKUP_PROVIDER, user.id]
+  );
+  const zipBackup = { enabled: true, folderPath: 'VROOM', retentionCount: 5 };
+  const backupConfig = {
+    providers: { [BACKUP_PROVIDER]: { ...zipBackup, lastBackupAt: LAST_BACKUP_AT } },
+  };
+  await ctx.sql.run(
+    'INSERT INTO user_preferences (user_id, backup_config) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET backup_config = excluded.backup_config',
+    [user.id, JSON.stringify(backupConfig)]
+  );
+  return user;
+}
+
+let storageUser: Promise<Invitee> | undefined;
+
+async function oneStorageProvider(
+  ctx: TestApp,
+  check: (res: Response) => Promise<void>
+): Promise<PreparedCall> {
+  storageUser ??= userWithOneStorageProvider(ctx);
+  return { call: {}, cookie: (await storageUser).cookie, check };
+}
+
+async function noPhotoRestore(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-photo-restore');
+  const check = async (res: Response) => expect(await dataOf<unknown>(res)).toBeNull();
+  return { call: {}, cookie: user.cookie, check };
+}
+
+async function ownFinishedRestoreJob(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-restore-job');
+  finishedRestoreJobForTests(user.id, OWN_FINISHED_JOB, { success: true });
+  const check = async (res: Response) =>
+    expect((await dataOf<{ state: string }>(res)).state).toBe('done');
+  return {
+    path: `/api/v1/sync/restore/jobs/${OWN_FINISHED_JOB}`,
+    call: {},
+    cookie: user.cookie,
+    check,
+  };
+}
+
+const vlmReply = async () =>
+  new Response(JSON.stringify({ choices: [{ message: { content: VLM_REPLY } }] }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+function stopReceiptStubs(): void {
+  setPhotosServiceBuilderForTest(null);
+  clearReceiptDraftCache();
+  globalThis.fetch = realFetch;
+}
+
+async function oneReceiptDraft(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-receipts');
+  await ctx.sql.run(
+    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
+     VALUES (?, ?, 'storage', 'google-photos', 'Budget photos', '', ?, 'active')`,
+    [PHOTOS_PROVIDER, user.id, JSON.stringify({ albumId: 'album-vroom' })]
+  );
+  const vlm = await user.request('POST', '/api/v1/providers', {
+    domain: 'vlm',
+    providerType: 'openai-compatible',
+    displayName: 'Budget VLM',
+    credentials: { apiKey: ['budget', 'vlm', 'key'].join('-') },
+    config: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
+  });
+  expect(vlm.status, await vlm.clone().text()).toBe(201);
+  const store = new FakePhotosStore();
+  store.seedSearchablePhotos([{ filename: 'budget-receipt.jpg' }]);
+  setPhotosServiceBuilderForTest(
+    () => new GooglePhotosService('budget-token', makeFakePhotosClient(store), 'album-vroom')
+  );
+  globalThis.fetch = vlmReply as unknown as typeof fetch;
+  const check = async (res: Response) => {
+    try {
+      expect((await dataOf<{ drafts: unknown[] }>(res)).drafts).toEqual([
+        {
+          photoId: store.searchableIds[0],
+          draft: JSON.parse(VLM_REPLY),
+          thumbnailUrl: expect.any(String),
+        },
+      ]);
+    } finally {
+      stopReceiptStubs();
+    }
+  };
+  return { call: {}, cookie: user.cookie, check };
+}
+
+const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> = {
+  'GET /api/v1/sync/backups/providers': (ctx) =>
+    oneStorageProvider(ctx, async (res) => {
+      const lists = await dataOf<{ providerId: string; backups: unknown[]; error?: string }[]>(res);
+      expect(lists).toEqual([
+        expect.objectContaining({ providerId: BACKUP_PROVIDER, backups: [] }),
+      ]);
+      expect(lists[0]?.error).toBeUndefined();
+    }),
+  'GET /api/v1/sync/restore/providers': (ctx) =>
+    oneStorageProvider(ctx, async (res) => {
+      const offered = await dataOf<{ providerId: string; sourceTypes: string[] }[]>(res);
+      expect(offered).toEqual([
+        expect.objectContaining({ providerId: BACKUP_PROVIDER, sourceTypes: ['zip'] }),
+      ]);
+    }),
+  'GET /api/v1/sync/restore/photos': (ctx) => noPhotoRestore(ctx),
+  'GET /api/v1/sync/restore/jobs/:jobId': (ctx) => ownFinishedRestoreJob(ctx),
+  'GET /api/v1/photos/receipt-drafts': (ctx) => oneReceiptDraft(ctx),
+};
+
+const PREPARED: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
+  ...WORST_PATH,
+  ...BUDGET_SCENARIOS,
+};
+
 function importFile(carId: string, rows: number): string {
   const lines = Array.from(
     { length: rows },
@@ -329,14 +470,17 @@ beforeAll(async () => {
   for (const [key, method, path, swept] of sweep) {
     if (!budgets.routes[key]) continue;
     const swapped = FORM_SAVE[key]?.(swept ?? {}, data.vehicleIds[1] as string) ?? swept ?? {};
-    const worst = await WORST_PATH[key]?.(ctx, data);
+    const worst = await PREPARED[key]?.(ctx, data);
     const call = worst?.call ?? swapped;
     const cookie = worst?.cookie ?? (await requestAs(ctx, ctx.user.id)).cookie;
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
-    traces[key] = await traceRequest(
-      () => sendSweepCall(ctx.app, cookie, method, worst?.path ?? path, call),
-      method === 'GET'
-    );
+    const measured: Response[] = [];
+    traces[key] = await traceRequest(async () => {
+      const res = await sendSweepCall(ctx.app, cookie, method, worst?.path ?? path, call);
+      if (worst?.check) measured.push(res.clone() as Response);
+      return res;
+    }, method === 'GET');
+    if (worst?.check) await worst.check(measured.at(-1) as Response);
     if (key !== LANDING) continue;
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
     traces[LANDING_CHART] = await traceRequest(
@@ -371,6 +515,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
+  stopReceiptStubs();
   setPushSenderForTest(null);
   sweepConfig(false);
 });
@@ -402,6 +547,24 @@ test('every traced public route is listed in TRACED_PUBLIC_KEYS', () => {
 test('the public calendar feed is traced with every event kind in it', () => {
   expect(traces[CALENDAR_FEED]?.status).toBe(200);
   for (const title of FEED_EVENT_TITLES) expect(feedBody).toContain(title);
+});
+
+test('each scenario route is budgeted at exactly its measured count', () => {
+  const unbudgetedScenarios = Object.keys(BUDGET_SCENARIOS).filter((key) => !budgets.routes[key]);
+  expect(unbudgetedScenarios, 'these scenario routes have no entry in query-budgets.json').toEqual(
+    []
+  );
+  const unmeasuredScenarios = Object.keys(BUDGET_SCENARIOS).filter((key) => !traces[key]);
+  expect(unmeasuredScenarios, 'these scenario routes recorded no measurement').toEqual([]);
+  const measured = Object.keys(BUDGET_SCENARIOS).map((key) => [
+    key,
+    { [DB]: traces[key]?.roundTrips, detached: traces[key]?.detached },
+  ]);
+  const budgeted = Object.keys(BUDGET_SCENARIOS).map((key) => [
+    key,
+    { [DB]: budgets.routes[key]?.[DB], detached: budgets.routes[key]?.detached },
+  ]);
+  expect(measured).toEqual(budgeted);
 });
 
 function mostRepeated(sql: string[]): string {
