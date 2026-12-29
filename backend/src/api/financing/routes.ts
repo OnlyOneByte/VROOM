@@ -3,11 +3,11 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { vehicleFinancing } from '../../db/schema';
-import { ForbiddenError, NotFoundError } from '../../errors';
+import { type VehicleFinancing, vehicleFinancing } from '../../db/schema';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, deferrable, type ResourceOf, vehicleParam } from '../../permissions/authorize';
-import { carAtCheck, requestResolver } from '../../permissions/grants';
+import { carAtCheck, type LoadedCar, requestResolver } from '../../permissions/grants';
 import { schemaMessage } from '../../utils/coded-messages';
 import {
   boundedDollarsToCents,
@@ -25,6 +25,7 @@ import {
   zValidator,
 } from '../../utils/validation';
 import { currencyAtCheck } from '../settings/money-scale';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import { deactivateFinancing } from './hooks';
 import {
   amortizedSchedule,
@@ -124,11 +125,20 @@ const financingParamsSchema = z.object({
   financingId: z.string().min(1, 'Financing ID is required'),
 });
 
+const checkedFinancing = new WeakMap<Context, VehicleFinancing>();
+
 const fromFinancing: ResourceOf = async (c) => {
   const financing = await repos().financing.findById(c.req.param('financingId') ?? '');
   if (!financing) throw new NotFoundError('Financing');
+  checkedFinancing.set(c, financing);
   return { kind: 'vehicle', vehicleId: financing.vehicleId };
 };
+
+function carOfCheckedFinancing(c: Context, financingId: string): LoadedCar | undefined {
+  const financing = checkedFinancing.get(c);
+  if (financing?.id !== financingId) return undefined;
+  return carAtCheck(c, financing.vehicleId);
+}
 
 const withPaymentsLoads = new WeakMap<Context, Promise<FinancingWithPayments | null>>();
 
@@ -181,6 +191,60 @@ async function financingRowToApi<T extends { vehicleId: string }>(row: T): Promi
   const vehicle = await repos().vehicles.findById(row.vehicleId);
   if (!vehicle) throw new NotFoundError('Financing');
   return financingWithBalanceToApi(row, await repos().preferences.moneyScale(vehicle.userId));
+}
+
+function rowToApiAtCheck<T extends { vehicleId: string }>(
+  row: T,
+  car: LoadedCar | undefined
+): Promise<T> | T {
+  if (!car) return financingRowToApi(row);
+  return financingWithBalanceToApi(row, minorUnitScale(car.ownerCurrency ?? DEFAULT_CURRENCY));
+}
+
+async function ownerAtCheck(car: LoadedCar | undefined, financingId: string): Promise<string> {
+  return car ? car.vehicle.userId : financingOwner(financingId);
+}
+
+function minorOrNull(parsed: number, scale: number): number | null {
+  try {
+    return parsedToMinor(parsed, scale);
+  } catch (error) {
+    if (error instanceof ValidationError) return null;
+    throw error;
+  }
+}
+
+async function updatePaymentAmountAtCheck(
+  car: LoadedCar | undefined,
+  financingId: string,
+  paymentAmount: number
+): Promise<VehicleFinancing | null> {
+  if (!car?.ownerCurrency) return null;
+  const scale = minorUnitScale(car.ownerCurrency);
+  const minor = minorOrNull(paymentAmount, scale);
+  if (minor === null) return null;
+  const updated = await repos().financing.updateIfCurrency(
+    financingId,
+    { paymentAmount: minor },
+    car.vehicle.userId,
+    car.ownerCurrency
+  );
+  return updated && financingWithBalanceToApi(updated, scale);
+}
+
+async function updatePaymentAmount(
+  financingId: string,
+  paymentAmount: number
+): Promise<VehicleFinancing> {
+  const ownerId = await financingOwner(financingId);
+  const scale = await repos().preferences.moneyScale(ownerId);
+  const updated = await repos().preferences.writeAtScale(ownerId, scale, () =>
+    repos().financing.update(financingId, {
+      paymentAmount: parsedToMinor(paymentAmount, scale),
+      updatedAt: new Date(),
+    })
+  );
+  return financingRowToApi(updated);
 }
 
 routes.get(
@@ -276,18 +340,13 @@ routes.patch(
   async (c) => {
     const { financingId } = c.req.valid('param');
     const { paymentAmount } = c.req.valid('json');
-    const ownerId = await financingOwner(financingId);
-    const scale = await repos().preferences.moneyScale(ownerId);
-
-    const updated = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().financing.update(financingId, {
-        paymentAmount: parsedToMinor(paymentAmount, scale),
-        updatedAt: new Date(),
-      })
-    );
+    const car = carOfCheckedFinancing(c, financingId);
+    const updated =
+      (await updatePaymentAmountAtCheck(car, financingId, paymentAmount)) ??
+      (await updatePaymentAmount(financingId, paymentAmount));
     return c.json({
       success: true,
-      data: await financingRowToApi(updated),
+      data: updated,
       message: 'Payment amount updated successfully',
     });
   }
@@ -328,11 +387,12 @@ routes.put(
   async (c) => {
     const { financingId } = c.req.valid('param');
 
-    const updated = await deactivateFinancing(financingId, await financingOwner(financingId));
+    const car = carOfCheckedFinancing(c, financingId);
+    const updated = await deactivateFinancing(financingId, await ownerAtCheck(car, financingId));
 
     return c.json({
       success: true,
-      data: await financingRowToApi(updated),
+      data: await rowToApiAtCheck(updated, car),
       message: 'Financing marked as paid off',
     });
   }
@@ -345,7 +405,8 @@ routes.delete(
   async (c) => {
     const { financingId } = c.req.valid('param');
 
-    await deactivateFinancing(financingId, await financingOwner(financingId));
+    const car = carOfCheckedFinancing(c, financingId);
+    await deactivateFinancing(financingId, await ownerAtCheck(car, financingId));
 
     return c.json({
       success: true,
