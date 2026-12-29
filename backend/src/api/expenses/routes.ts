@@ -484,8 +484,7 @@ routes.get(
       assertMaySeeExpense(seesFinancials(access), groupInfo);
     }
 
-    const scale = await moneyScaleAtCheck(c, groupInfo.ownerId, groupInfo.vehicleIds[0]);
-    const siblings = await repos().expenses.getSplitExpense(id, groupInfo.ownerId);
+    const { siblings, scale } = await repos().expenses.splitAtOwnerScale(id, groupInfo.ownerId);
     const first = siblings[0];
     if (!first?.groupId || first.groupTotal == null || !first.splitMethod) {
       throw new ValidationError('Split expense data is invalid');

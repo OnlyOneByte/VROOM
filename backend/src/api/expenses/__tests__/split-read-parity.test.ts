@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { Hono } from 'hono';
+import { appContext, repos } from '../../../app-context';
 import { errorHandler, optionalAuth } from '../../../middleware';
 import { routeGuard } from '../../../permissions/route-guard';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { type Members, seedCar, seedMembers, shareCar } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
+import { updatePreferencesWithCurrency } from '../../settings/repository';
 import { DEV_REFERENCE_SHA, devSplitReadRoutes } from './reference/dev-split-read';
 
 pinProcessTimeZone('America/New_York');
@@ -132,12 +134,19 @@ function byId(body: SplitBody): SplitBody {
   return { ...body, data: { ...body.data, siblings: sorted } };
 }
 
+function siblingsById(text: string): string {
+  const parsed = JSON.parse(text) as SplitBody;
+  expect(JSON.stringify(parsed)).toBe(text);
+  return JSON.stringify(byId(parsed));
+}
+
 async function response(app: { request: TestApp['app']['request'] }, cookie: string, url: string) {
   const res = await app.request(url, { headers: { cookie } });
+  const text = await res.text();
   return {
     status: res.status,
     contentType: res.headers.get('content-type'),
-    body: byId((await res.json()) as SplitBody),
+    body: res.status === 200 ? siblingsById(text) : text,
   };
 }
 
@@ -179,8 +188,55 @@ async function denyEditorExpenseReads(): Promise<void> {
   }
 }
 
-const FULL_LEG_READ = /^select "id", "vehicle_id", .* from "expenses"/i;
+const FULL_LEG_READ =
+  /^select ("expenses"\.)?"id", ("expenses"\.)?"vehicle_id", .* from "expenses"/i;
 const PREFERENCES_READ = /^select [^()]* from "user_preferences"/i;
+
+async function setOwnerCurrencyWithoutRescale(currency: string): Promise<void> {
+  await ctx.sql.run('UPDATE user_preferences SET currency_unit = ? WHERE user_id = ?', [
+    currency,
+    ctx.user.id,
+  ]);
+}
+
+async function resetSharedPairAtUsd(): Promise<void> {
+  await setOwnerCurrencyWithoutRescale('USD');
+  const legs: [string, number, number][] = [
+    ['srp-s2', 1_001, BASE],
+    ['srp-s1', 2_002, BASE + 1],
+  ];
+  for (const [id, amount, at] of legs) {
+    await ctx.sql.run(
+      'UPDATE expenses SET expense_amount = ?, group_total = 3003, updated_at = ? WHERE id = ?',
+      [amount, at, id]
+    );
+  }
+}
+
+async function changeOwnerCurrency(currencyUnit: string): Promise<void> {
+  await updatePreferencesWithCurrency(appContext().asyncDb, ctx.user.id, { currencyUnit });
+}
+
+async function withCurrencyChangeAfterHandlerGroupCheck<T>(
+  currencyUnit: string,
+  run: () => Promise<T>
+): Promise<T> {
+  const repo = repos().expenses;
+  const original = repo.getSplitGroupAccessInfo;
+  let calls = 0;
+  repo.getSplitGroupAccessInfo = async (...args) => {
+    const info = await original.apply(repo, args);
+    calls += 1;
+    if (calls === 2) await changeOwnerCurrency(currencyUnit);
+    return info;
+  };
+  try {
+    return await run();
+  } finally {
+    repo.getSplitGroupAccessInfo = original;
+    expect(calls).toBe(2);
+  }
+}
 
 beforeEach(async () => {
   setSystemTime(NOW);
@@ -303,17 +359,44 @@ describe('GET /expenses/split/:id matches dev', () => {
     }
   });
 
-  test('the owner currency comes from the permission check, one round trip fewer than dev', async () => {
-    for (const { cookie } of callers.slice(0, 4)) {
-      for (const groupId of [SHARED_PAIR, THREE_LEGS]) {
+  test('a currency change committed during the handler group check reads like dev', async () => {
+    await resetSharedPairAtUsd();
+    const viewerRead = (app: { request: TestApp['app']['request'] }) =>
+      withCurrencyChangeAfterHandlerGroupCheck('BHD', () =>
+        response(app, m.viewer.cookie, path(SHARED_PAIR))
+      );
+    const expected = await viewerRead(referenceApp);
+    await resetSharedPairAtUsd();
+    const actual = await viewerRead(ctx.app);
+    expect(actual).toEqual(expected);
+    expect(actual.status).toBe(200);
+    const body = JSON.parse(actual.body) as { data: { groupTotal: number } };
+    expect(body.data.groupTotal).toBe(30.03);
+  });
+
+  test('the owner currency is read with the legs, one round trip fewer than dev', async () => {
+    const successPaths: { cookie: string; groupId: string }[] = [
+      ...callers
+        .slice(0, 4)
+        .flatMap(({ cookie }) => [SHARED_PAIR, THREE_LEGS].map((groupId) => ({ cookie, groupId }))),
+      { cookie: ctx.cookie, groupId: OWN_PAIR },
+      { cookie: ctx.cookie, groupId: FINANCIAL },
+      { cookie: m.coOwner.cookie, groupId: MOVED },
+    ];
+    const check = async () => {
+      for (const { cookie, groupId } of successPaths) {
         expect(await tripsOnBoth(cookie, groupId)).toEqual({ groupId, dev: 6, now: 5 });
         const trace = await traceRequest(async () =>
           ctx.app.request(path(groupId), { headers: { cookie } })
         );
         expect(trace.sql.filter((text) => PREFERENCES_READ.test(text))).toEqual([]);
-        expect(trace.sql.filter((text) => FULL_LEG_READ.test(text))).toHaveLength(1);
+        const legReads = trace.sql.filter((text) => FULL_LEG_READ.test(text));
+        expect(legReads).toHaveLength(1);
+        expect(legReads[0]).toContain('"user_preferences"');
       }
-    }
-    expect(await tripsOnBoth(ctx.cookie, OWN_PAIR)).toEqual({ groupId: OWN_PAIR, dev: 6, now: 5 });
+    };
+    await check();
+    await ctx.sql.run('DELETE FROM user_preferences WHERE user_id = ?', [ctx.user.id]);
+    await check();
   });
 });

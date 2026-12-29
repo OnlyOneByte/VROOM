@@ -15,8 +15,17 @@ import type { Expense, NewExpense, PhotoRef, SplitMethod } from '../../db/schema
 import { expenses, photoRefs, photos, userPreferences, vehicles } from '../../db/schema';
 import { ConflictError, DatabaseError, NotFoundError, ValidationError } from '../../errors';
 import { logger } from '../../utils/logger';
+import { minorUnitScale } from '../../utils/money';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import { assertNotChanged, latestOf } from './updated-at';
 import { percentageToBasisPoints, type SplitConfig, splitConfigVehicleIds } from './validation';
+
+export const legOwnerCurrency = (userId: string) =>
+  sql<
+    string | null
+  >`(select ${userPreferences.currencyUnit} from ${userPreferences} where ${eq(userPreferences.userId, userId)})`;
+
+export const ownerScale = (currency: string | null) => minorUnitScale(currency ?? DEFAULT_CURRENCY);
 
 interface SiblingParams {
   groupId: string;
