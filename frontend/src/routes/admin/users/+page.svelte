@@ -51,6 +51,7 @@
 	let canManage = $state(false);
 	let canApprove = $state(false);
 	let canManageRoles = $state(false);
+	let canDelete = $state(false);
 	const opened = page.url.searchParams;
 	let query = $state(opened.get('q')?.trim() ?? '');
 	let filter = $state<AccountFilter>(
@@ -105,6 +106,7 @@
 		canManage = can(rules, 'server.users.manage');
 		canApprove = can(rules, 'server.signup.manage');
 		canManageRoles = can(rules, 'server.roles.manage');
+		canDelete = can(rules, 'server.users.delete');
 		void loadAccounts();
 		if (canManageRoles) void loadAdminRole();
 	}
@@ -209,7 +211,7 @@
 				Reject
 			</Button>
 		</span>
-	{:else if account.status !== 'waiting' && canManage}
+	{:else if account.status !== 'waiting' && (canManage || canDelete)}
 		<Button
 			variant="link"
 			class="min-h-10 px-1"
@@ -341,7 +343,9 @@
 <ManageAccountSheet
 	account={managing}
 	{adminRole}
+	{canManage}
 	{canManageRoles}
+	{canDelete}
 	onClose={() => (managingId = null)}
 	onChanged={loadAccounts}
 />

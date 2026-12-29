@@ -19,6 +19,39 @@ export interface ServerAccount {
 	signInMethods: string[];
 }
 
+export interface PersonOnCar {
+	id: string;
+	name: string;
+}
+
+export interface SharedCarToResolve {
+	id: string;
+	people: number;
+	sharedWith: PersonOnCar[];
+	offeredTo: string | null;
+	archived: boolean;
+}
+
+export interface AdminDeletionPreview {
+	graceDays: number;
+	dueAt: number | null;
+	sharedVehicleCount: number;
+	removes: {
+		vehicles: number;
+		expenses: number;
+		photos: number;
+		trips: number;
+		insurancePolicies: number;
+	};
+	sharedCars: SharedCarToResolve[];
+}
+
+export interface AdminScheduledDeletion {
+	id: string;
+	requestedAt: number;
+	dueAt: number;
+}
+
 export interface AuditEvent {
 	id: string;
 	occurredAt: number;
@@ -138,5 +171,21 @@ export const adminApi = {
 
 	async removeServerRole(userId: string, roleId: string): Promise<void> {
 		await apiClient.delete(`/role-assignments${buildQueryString({ userId, roleId })}`);
+	},
+
+	deletionPreview(id: string): Promise<AdminDeletionPreview> {
+		return apiClient.get<AdminDeletionPreview>(`/admin/users/${id}/deletion`);
+	},
+
+	scheduleDeletion(id: string, confirm: string): Promise<AdminScheduledDeletion> {
+		return apiClient.post<AdminScheduledDeletion>(`/admin/users/${id}/deletion`, { confirm });
+	},
+
+	async handOverCar(id: string, vehicleId: string, toUserId: string): Promise<void> {
+		await apiClient.post(`/admin/users/${id}/deletion/cars/${vehicleId}/hand-over`, { toUserId });
+	},
+
+	async deleteCar(id: string, vehicleId: string): Promise<void> {
+		await apiClient.delete(`/admin/users/${id}/deletion/cars/${vehicleId}`);
 	}
 };

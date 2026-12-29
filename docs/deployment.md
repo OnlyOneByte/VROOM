@@ -911,6 +911,14 @@ Anyone whose role holds `server.users.manage` (admins, by default) can turn an a
 - **Signing an account out everywhere** ends its sessions but leaves it on, so it can sign in again at once. The account sees it in its recent activity and it is in the audit log, both with the number of sessions that were still live. When it had no live sessions, nothing is recorded.
 - **In the app**, these are on **More → Admin → Users** (`/admin/users`): search and filter accounts, approve or reject waiting ones, and open **Manage** to make an account admin or remove it, turn it off or on, or sign it out everywhere. Server roles are on the **Roles** tab and sign-up settings on **Server settings** (`/admin/settings`; the old `/settings/server` link goes there).
 
+## Deleting accounts
+
+Anyone whose role holds `server.users.delete` (admins, by default) can delete another account from its **Manage** sheet (API: `POST /api/v1/admin/users/:id/deletion` with `{ "confirm": "<the account's email>" }`). It follows the same lifecycle as deleting your own account: the account is signed out everywhere at once, and it and everything it owns are deleted after 7 days. Signing in before then cancels the deletion, so turn the account off first if it must not come back.
+
+- **Shared cars come first.** While a car the account owns is shared, the deletion is refused. The sheet lists each shared car by the people it is shared with, never by name, and lets the admin offer it to one of them (they take it over once they accept) or delete it now (`POST /api/v1/admin/users/:id/deletion/cars/:vehicleId/hand-over`, `DELETE /api/v1/admin/users/:id/deletion/cars/:vehicleId`). `GET /api/v1/admin/users/:id/deletion` shows only how many vehicles, expenses, photos, trips and insurance policies go.
+- **Limits:** you can't delete your own account here (use Settings) or the demo account. Only someone who can manage roles can delete an account that can manage roles, and the server always keeps a full admin. The server checks these while it holds the lock the role changes take, and the typed email must be the account's own.
+- **Recorded:** scheduling the deletion, offering a car and deleting a car are each in the audit log under the admin who did it. The purge adds its own row when the account is gone.
+
 ## Recovering admin access
 
 If no one can manage the server any more (every admin is turned off, or there is no admin), run the recovery command on the host. It needs direct access to the database and has no web route.

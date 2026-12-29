@@ -1,13 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
-import { TRANSFER_REMINDER_MODES } from '../../db/types';
-import {
-  ConflictError,
-  isUniqueConstraintError,
-  NotFoundError,
-  ValidationError,
-} from '../../errors';
+import { ConflictError, isUniqueConstraintError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, deferrable, ownAccount, type ResourceOf } from '../../permissions/authorize';
 import { carAtCheck } from '../../permissions/grants';
@@ -15,20 +9,16 @@ import { logger } from '../../utils/logger';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { sendPushes } from '../shares/notifications';
-import { inviteExpiry } from '../shares/repository';
 import { activityTracker } from '../sync/activity-tracker';
 import { acceptTransfer } from './accept';
 import { handOverRules } from './hand-over-rules';
+import { offerTransfer, transferChoicesSchema } from './offer';
 import {
   cancelTransfer,
-  createTransfer,
   declineTransfer,
-  expireTransfer,
   listTransfers,
   type NoticedTransfer,
   toTransferView,
-  transferTarget,
-  vehicleLabel,
 } from './repository';
 
 const routes = new Hono();
@@ -39,11 +29,7 @@ routes.use('*', changeTracker);
 const offerSchema = z.object({
   vehicleId: z.string().min(1, 'Vehicle ID is required'),
   toUserId: z.string().min(1, 'Choose who takes over the car'),
-  oldOwnerStays: z.boolean().default(false),
-  copyRoles: z.boolean().default(true),
-  reminders: z.enum(TRANSFER_REMINDER_MODES).default('copy'),
-  copyInsuranceCosts: z.boolean().default(false),
-  copyPhotos: z.boolean().default(false),
+  ...transferChoicesSchema.shape,
 });
 
 type Offer = z.infer<typeof offerSchema>;
@@ -56,8 +42,6 @@ const fromOfferVehicle: ResourceOf = deferrable(
   (c) => [(c.req.valid('json' as never) as Offer).vehicleId]
 );
 
-const NOT_A_MEMBER = 'Choose someone who already has access to this car';
-
 routes.get('/', authorize(ownAccount), async (c) => {
   const overview = await listTransfers(appContext().asyncDb, c.get('user').id);
   return c.json({ success: true, data: { ...overview, rules: handOverRules() } });
@@ -68,46 +52,16 @@ routes.post('/', zValidator('json', offerSchema), authorize(fromOfferVehicle), a
   const { vehicleId, toUserId, ...choices } = c.req.valid('json');
   const vehicle = carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
   if (!vehicle) throw new NotFoundError('Vehicle');
-  if (toUserId === user.id) throw new ValidationError(NOT_A_MEMBER);
-
-  const db = appContext().asyncDb;
-  const target = await transferTarget(db, vehicle, toUserId);
-  if (!target?.member) throw new ValidationError(NOT_A_MEMBER);
-  if (target.blocked) throw new ValidationError(`${target.name} can't take over a car right now`);
-  if (target.currency !== target.ownerCurrency) {
-    throw new ValidationError(
-      `${target.name} uses ${target.currency} and you use ${target.ownerCurrency}. One of you needs to change currency first.`
-    );
-  }
-  if (target.plateTaken) {
-    throw new ConflictError(`${target.name} already has a car with this license plate`);
-  }
-  const alreadyOffered = new ConflictError(
-    'This car already has an open ownership offer. Cancel it first.'
-  );
-  if (target.pendingId && !target.pendingClosed) throw alreadyOffered;
-  if (target.pendingId) await expireTransfer(db, target.pendingId);
-
-  const offered = await createTransfer(
-    db,
-    {
-      ...choices,
-      vehicleId,
-      vehicleName: vehicleLabel(vehicle),
-      fromUserId: user.id,
-      toUserId,
-      expiresAt: inviteExpiry(),
-    },
-    user.displayName
-  ).catch((error: unknown) => {
-    if (isUniqueConstraintError(error)) throw alreadyOffered;
-    throw error;
+  const { noticed, personName } = await offerTransfer(appContext().asyncDb, {
+    vehicle,
+    from: { id: user.id, displayName: user.displayName },
+    toUserId,
+    choices,
   });
-  if (!offered) throw alreadyOffered;
   return c.json(
     {
       success: true,
-      data: settled(offered, user.id, target.name),
+      data: settled(noticed, user.id, personName),
       message: 'Offer sent',
     },
     201

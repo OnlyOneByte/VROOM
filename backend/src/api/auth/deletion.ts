@@ -61,10 +61,13 @@ export interface ScheduledDeletion {
 export interface DeletionAccount {
   id: string;
   sessionId: string;
+  actorId?: string;
 }
 
+export type ScheduleRefusal = (tx: AppHandle) => Promise<void>;
+
 export class SharedVehiclesError extends AppError {
-  constructor(vehicles: SharedVehicle[]) {
+  constructor(vehicles: Pick<SharedVehicle, 'id' | 'people'>[]) {
     super(
       'Hand each shared car over to someone who accepts it, or delete it, before the account is deleted',
       409,
@@ -88,7 +91,7 @@ export class LastAdminError extends AppError {
   }
 }
 
-function activeShare(now: Date): SQL {
+export function activeShare(now: Date): SQL {
   return or(
     eq(vehicleShares.status, 'accepted'),
     and(eq(vehicleShares.status, 'pending'), notExpired(now))
@@ -231,14 +234,14 @@ function pendingDeadline(userId: string): SQL {
   return sql`select ${DEADLINE} from ${users} where ${and(eq(users.id, userId), isNotNull(users.deletionDueAt))}`;
 }
 
-function scheduledAudit(userId: string, now: Date) {
+function scheduledAudit(account: DeletionAccount, now: Date) {
   return {
     id: createId(),
     ...auditRow({
       action: 'account.deletion_scheduled',
-      actorUserId: userId,
+      actorUserId: account.actorId ?? account.id,
       targetType: 'user',
-      targetId: userId,
+      targetId: account.id,
       details: { graceDays: DELETION_GRACE_DAYS },
     }),
     occurredAt: now.getTime(),
@@ -261,7 +264,7 @@ async function writeInOneStatement(
 ): Promise<{ outcome: ScheduleOutcome; manager: boolean }> {
   const audit = insertSelect(
     auditEvents,
-    scheduledAudit(account.id, now),
+    scheduledAudit(account, now),
     sql`where exists (select 1 from r)`
   );
   const manager = adminsChecked ? sql`false` : roleManageGrantOf(account.id);
@@ -279,7 +282,7 @@ async function writeInSteps(
   const live = (await rawAll(tx, liveSession(account.sessionId))).length > 0;
   if (!live) return 'signed_out';
   const [armed] = await rawAll<DeadlineRow>(tx, armUpdate(tx, account, now, true));
-  if (armed) await tx.insert(auditEvents).values(scheduledAudit(account.id, now));
+  if (armed) await tx.insert(auditEvents).values(scheduledAudit(account, now));
   const [pending] = armed ? [] : await rawAll<DeadlineRow>(tx, pendingDeadline(account.id));
   const outcome = outcomeOf(armed ?? pending, live);
   if (typeof outcome !== 'string') {
@@ -288,9 +291,14 @@ async function writeInSteps(
   return outcome;
 }
 
-function writeKeepingAnAdmin(account: DeletionAccount, now: Date): Promise<ScheduleOutcome> {
+function writeKeepingAnAdmin(
+  account: DeletionAccount,
+  now: Date,
+  refuse?: ScheduleRefusal
+): Promise<ScheduleOutcome> {
   return appContext().asyncDb.transaction(async (tx) => {
     await lockAll(tx, [...roleManagersLock(), userLock(account.id)]);
+    await refuse?.(tx);
     if (!(await leavesAnAdmin(tx, account.id))) throw new LastAdminError();
     if (dbCapabilities().oneStatement) {
       return (await writeInOneStatement(tx, account, now, true)).outcome;
@@ -299,22 +307,30 @@ function writeKeepingAnAdmin(account: DeletionAccount, now: Date): Promise<Sched
   });
 }
 
-async function writeRequest(account: DeletionAccount, now: Date): Promise<ScheduleOutcome> {
-  if (!dbCapabilities().oneStatement) return writeKeepingAnAdmin(account, now);
+async function writeRequest(
+  account: DeletionAccount,
+  now: Date,
+  refuse?: ScheduleRefusal
+): Promise<ScheduleOutcome> {
+  if (refuse || !dbCapabilities().oneStatement) return writeKeepingAnAdmin(account, now, refuse);
   const { outcome, manager } = await writeInOneStatement(appContext().asyncDb, account, now, false);
   return manager && outcome === 'shared' ? writeKeepingAnAdmin(account, now) : outcome;
 }
 
 export async function scheduleDeletion(
   account: DeletionAccount,
-  now = new Date()
+  now = new Date(),
+  refuse?: ScheduleRefusal
 ): Promise<ScheduledDeletion> {
-  const outcome = await writeRequest(account, now);
+  const outcome = await writeRequest(account, now, refuse);
   if (outcome === 'signed_out') {
     throw new AuthenticationError('Sign in again to delete this account');
   }
   if (outcome === 'shared') {
-    throw new SharedVehiclesError((await deletionPreview(account.id, now)).sharedVehicles);
+    const { sharedVehicles } = await deletionPreview(account.id, now);
+    throw new SharedVehiclesError(
+      account.actorId ? sharedVehicles.map(({ id, people }) => ({ id, people })) : sharedVehicles
+    );
   }
   return outcome;
 }

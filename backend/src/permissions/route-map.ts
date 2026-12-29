@@ -273,6 +273,10 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'POST /api/v1/admin/users/:id/disable': 'server.users.manage',
   'POST /api/v1/admin/users/:id/enable': 'server.users.manage',
   'POST /api/v1/admin/users/:id/sessions/end': 'server.users.manage',
+  'GET /api/v1/admin/users/:id/deletion': 'server.users.delete',
+  'POST /api/v1/admin/users/:id/deletion': 'server.users.delete',
+  'POST /api/v1/admin/users/:id/deletion/cars/:vehicleId/hand-over': 'server.users.delete',
+  'DELETE /api/v1/admin/users/:id/deletion/cars/:vehicleId': 'server.users.delete',
 
   'GET /api/v1/push/vapid-public-key': 'account.push.read',
   'POST /api/v1/push/subscribe': 'account.push.write',

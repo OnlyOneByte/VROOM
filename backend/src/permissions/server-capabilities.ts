@@ -10,7 +10,6 @@ export const SERVER_PERMISSIONS = definePermissions({
   'server.users.delete': {
     label: 'Delete accounts',
     scope: 'server',
-    planned: true,
     implies: ['server.users.read'],
   },
   'server.roles.manage': { label: 'Create roles and assign them', scope: 'server' },

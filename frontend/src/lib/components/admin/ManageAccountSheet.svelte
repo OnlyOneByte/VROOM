@@ -9,22 +9,48 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 	import { accountName } from '#lib/utils/admin-accounts.ts';
+	import AdminDeleteAccountDialog from './AdminDeleteAccountDialog.svelte';
+	import type { AccountToDelete } from './admin-delete-account.ts';
 
 	interface Props {
 		account: ServerAccount | null;
 		adminRole: { id: string; name: string } | null;
+		canManage: boolean;
 		canManageRoles: boolean;
+		canDelete: boolean;
 		onClose: () => void;
 		onChanged: () => Promise<void>;
 	}
 
-	let { account, adminRole, canManageRoles, onClose, onChanged }: Props = $props();
+	let { account, adminRole, canManage, canManageRoles, canDelete, onClose, onChanged }: Props =
+		$props();
 
 	const wide = new MediaQuery('min-width: 64rem');
 	let confirmDisable = $state(false);
 	let confirmSessions = $state(false);
 	let confirmAdmin = $state(false);
 	let busy = $state<'enable' | 'role' | null>(null);
+	let deleting = $state<AccountToDelete | null>(null);
+	let deleteOpen = $state(false);
+
+	$effect(() => {
+		if (deleting && account?.id !== deleting.id) {
+			deleteOpen = false;
+			deleting = null;
+		}
+	});
+
+	function askToDelete() {
+		if (!account) return;
+		deleting = { id: account.id, email: account.email, name };
+		deleteOpen = true;
+	}
+
+	async function afterScheduled() {
+		deleting = null;
+		onClose();
+		await onChanged();
+	}
 
 	let name = $derived(account ? accountName(account) : '');
 	let admin = $derived(account?.admin ?? false);
@@ -114,29 +140,31 @@
 			</Sheet.Header>
 
 			<div class="divide-y divide-border px-4">
-				<section
-					class="flex items-center justify-between gap-4 py-4"
-					aria-labelledby="manage-account-title"
-				>
-					<div class="min-w-0">
-						<h3 id="manage-account-title" class="text-sm font-medium">Account</h3>
-						<p class="text-sm text-muted-foreground">
-							{account.status === 'disabled'
-								? "Turned-off accounts can't sign in. Their data is kept."
-								: 'Turning it off signs it out everywhere until you turn it back on.'}
-						</p>
-					</div>
-					{#if account.status === 'disabled'}
-						<Button variant="outline" size="lg" disabled={busy === 'enable'} onclick={enable}>
-							{#if busy === 'enable'}<LoaderCircle class="animate-spin" aria-hidden="true" />{/if}
-							Turn on
-						</Button>
-					{:else}
-						<Button variant="outline" size="lg" onclick={() => (confirmDisable = true)}>
-							Turn off
-						</Button>
-					{/if}
-				</section>
+				{#if canManage}
+					<section
+						class="flex items-center justify-between gap-4 py-4"
+						aria-labelledby="manage-account-title"
+					>
+						<div class="min-w-0">
+							<h3 id="manage-account-title" class="text-sm font-medium">Account</h3>
+							<p class="text-sm text-muted-foreground">
+								{account.status === 'disabled'
+									? "Turned-off accounts can't sign in. Their data is kept."
+									: 'Turning it off signs it out everywhere until you turn it back on.'}
+							</p>
+						</div>
+						{#if account.status === 'disabled'}
+							<Button variant="outline" size="lg" disabled={busy === 'enable'} onclick={enable}>
+								{#if busy === 'enable'}<LoaderCircle class="animate-spin" aria-hidden="true" />{/if}
+								Turn on
+							</Button>
+						{:else}
+							<Button variant="outline" size="lg" onclick={() => (confirmDisable = true)}>
+								Turn off
+							</Button>
+						{/if}
+					</section>
+				{/if}
 
 				<section
 					class="flex items-center justify-between gap-4 py-4"
@@ -159,23 +187,25 @@
 					{/if}
 				</section>
 
-				<section
-					class="flex items-center justify-between gap-4 py-4"
-					aria-labelledby="manage-sessions-title"
-				>
-					<div class="min-w-0">
-						<h3 id="manage-sessions-title" class="text-sm font-medium">Sessions</h3>
-						<p class="text-sm text-muted-foreground">{account.sessionCount} active</p>
-					</div>
-					<Button
-						variant="outline"
-						size="lg"
-						disabled={account.sessionCount === 0}
-						onclick={() => (confirmSessions = true)}
+				{#if canManage}
+					<section
+						class="flex items-center justify-between gap-4 py-4"
+						aria-labelledby="manage-sessions-title"
 					>
-						Sign out everywhere
-					</Button>
-				</section>
+						<div class="min-w-0">
+							<h3 id="manage-sessions-title" class="text-sm font-medium">Sessions</h3>
+							<p class="text-sm text-muted-foreground">{account.sessionCount} active</p>
+						</div>
+						<Button
+							variant="outline"
+							size="lg"
+							disabled={account.sessionCount === 0}
+							onclick={() => (confirmSessions = true)}
+						>
+							Sign out everywhere
+						</Button>
+					</section>
+				{/if}
 
 				<section class="py-4" aria-labelledby="manage-owns-title">
 					<h3 id="manage-owns-title" class="text-sm font-medium">Owns</h3>
@@ -186,6 +216,23 @@
 						{account.expenseCount === 1 ? 'expense' : 'expenses'}
 					</p>
 				</section>
+
+				{#if canDelete}
+					<section
+						class="flex flex-wrap items-center justify-between gap-4 py-4"
+						aria-labelledby="manage-delete-title"
+					>
+						<div class="min-w-0 flex-1 basis-48">
+							<h3 id="manage-delete-title" class="text-sm font-medium">Delete account</h3>
+							<p class="text-sm text-muted-foreground">
+								Signs them out now and deletes the account and everything it owns after 7 days.
+							</p>
+						</div>
+						<Button variant="outline" size="lg" class="text-destructive" onclick={askToDelete}>
+							Delete account
+						</Button>
+					</section>
+				{/if}
 			</div>
 
 			<Sheet.Footer class="pb-[max(1rem,env(safe-area-inset-bottom))]">
@@ -218,3 +265,4 @@
 	destructive={false}
 	onConfirm={() => setAdmin(true)}
 />
+<AdminDeleteAccountDialog bind:open={deleteOpen} target={deleting} onScheduled={afterScheduled} />

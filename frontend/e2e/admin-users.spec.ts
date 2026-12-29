@@ -139,3 +139,83 @@ test('the old server settings address opens Server settings', async ({ page, con
 		'page'
 	);
 });
+
+test('on a 375px phone an admin deletes the account they confirmed, without sideways scrolling', async ({
+	page,
+	context
+}, testInfo) => {
+	await addSessionCookie(context);
+	await mockApi(page);
+	await mockServerAdmin(page);
+	await page.route('**/api/v1/auth/capabilities', route =>
+		fulfillData(route, {
+			permissions: [],
+			roles: [],
+			rules: [
+				['server.users.read', 'all'],
+				['server.users.delete', 'all']
+			]
+		})
+	);
+	const preview = {
+		graceDays: 7,
+		dueAt: null,
+		sharedVehicleCount: 1,
+		removes: { vehicles: 2, expenses: 41, photos: 3, trips: 0, insurancePolicies: 1 },
+		sharedCars: [
+			{
+				id: 'car-shared',
+				people: 3,
+				sharedWith: [
+					{ id: 'user-kim', name: 'Kimberly Alexandra Montgomery-Fitzgerald' },
+					{ id: 'user-morgan', name: 'Morgan Lee' }
+				],
+				offeredTo: null,
+				archived: false
+			}
+		]
+	};
+	await page.route('**/api/v1/admin/users/*/deletion/cars/*', route => {
+		preview.sharedVehicleCount = 0;
+		preview.sharedCars = [];
+		return fulfillData(route, null);
+	});
+	const scheduled: { url: string; body: unknown }[] = [];
+	await page.route('**/api/v1/admin/users/*/deletion', route => {
+		if (route.request().method() === 'GET') return fulfillData(route, preview);
+		scheduled.push({ url: route.request().url(), body: route.request().postDataJSON() });
+		return fulfillData(route, { id: 'user-sam', requestedAt: 1_710_000_000, dueAt: 1_710_604_800 });
+	});
+	await page.setViewportSize({ width: 375, height: 812 });
+	const overflow = () =>
+		page.evaluate(() => {
+			const dialog = document.querySelector('[data-testid="admin-delete-account"]');
+			const sideways = document.documentElement.scrollWidth - window.innerWidth;
+			return Math.max(sideways, dialog ? dialog.scrollWidth - dialog.clientWidth : 0);
+		});
+
+	await page.goto('/admin/users');
+	await page.getByRole('button', { name: 'Manage sam@example.com' }).click();
+	const sheet = page.getByTestId('manage-account');
+	await expect(sheet.getByRole('button', { name: 'Turn off' })).toHaveCount(0);
+	await sheet.getByRole('button', { name: 'Delete account' }).click();
+	const dialog = page.getByTestId('admin-delete-account');
+	await expect(dialog.getByTestId('admin-delete-counts')).toBeVisible();
+	expect(await overflow()).toBeLessThanOrEqual(1);
+	await scanA11y(page, testInfo, 'admin-delete-account');
+
+	await dialog.getByRole('button', { name: 'Continue' }).click();
+	await expect(dialog.getByTestId('admin-delete-shared-car')).toBeVisible();
+	expect(await overflow()).toBeLessThanOrEqual(1);
+	await dialog.getByRole('button', { name: /^Delete Car 1/ }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete car' }).click();
+	await expect(dialog.getByTestId('admin-delete-no-shared')).toBeVisible();
+
+	await dialog.getByRole('button', { name: 'Continue' }).click();
+	await dialog.getByLabel('Type sam@example.com to confirm').fill('sam@example.com');
+	expect(await overflow()).toBeLessThanOrEqual(1);
+	await dialog.getByRole('button', { name: 'Delete account' }).click();
+	await expect.poll(() => scheduled).toHaveLength(1);
+	expect(scheduled[0]?.url).toContain('/admin/users/user-sam/deletion');
+	expect(scheduled[0]?.body).toEqual({ confirm: 'sam@example.com' });
+});

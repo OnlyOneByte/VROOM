@@ -1,5 +1,21 @@
 {
   "overBudget": {
+    "GET /api/v1/admin/users/:id/deletion": {
+      "issue": "#0",
+      "postgres": 7
+    },
+    "POST /api/v1/admin/users/:id/deletion": {
+      "issue": "#0",
+      "postgres": 9
+    },
+    "POST /api/v1/admin/users/:id/deletion/cars/:vehicleId/hand-over": {
+      "issue": "#0",
+      "postgres": 8
+    },
+    "DELETE /api/v1/admin/users/:id/deletion/cars/:vehicleId": {
+      "issue": "#0",
+      "postgres": 7
+    },
     "POST /api/v1/auth/deletion": {
       "issue": "#3545",
       "postgres": 8

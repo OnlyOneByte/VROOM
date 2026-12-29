@@ -3,7 +3,7 @@ import { rawAll, writerLock } from '../db/dialect';
 import type { AppDb, AppHandle, AppTx } from '../db/handle';
 import { type LockTarget, lockKey } from '../db/row-locks';
 import { permissionOverrides, roleAssignments, rolePermissions, users } from '../db/schema';
-import { ConflictError } from '../errors';
+import { ConflictError, ForbiddenError } from '../errors';
 import {
   type MemberRow,
   memberAccessFromRows,
@@ -11,7 +11,7 @@ import {
   ROLE_MANAGE_PERMISSION,
   resolverFor,
 } from './grants';
-import { isDemoActor, type Resource } from './resolve';
+import { isDemoActor, type Resolver, type Resource } from './resolve';
 import { FULL_ADMIN_PERMISSIONS } from './server-admins';
 
 const ROLE_MANAGERS_LOCK = 'role-managers';
@@ -116,4 +116,15 @@ export async function keepingARoleManager<T>(
     }
     return result;
   });
+}
+
+export async function refuseOutranking(
+  tx: AppHandle,
+  actor: Resolver,
+  targetId: string,
+  refusal: string
+): Promise<void> {
+  if (actor.can(ROLE_MANAGE_PERMISSION, SERVER).allow) return;
+  const target = await resolverFor(targetId, [SERVER], tx);
+  if (target.can(ROLE_MANAGE_PERMISSION, SERVER).allow) throw new ForbiddenError(refusal);
 }
