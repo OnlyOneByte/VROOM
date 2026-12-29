@@ -192,6 +192,9 @@ export function fromBackendExpense(backendExpense: BackendExpenseResponse): Expe
 	if (backendExpense.sourceId) {
 		frontendExpense.sourceId = backendExpense.sourceId;
 	}
+	if (backendExpense.createdByDeletedAt) {
+		frontendExpense.createdByDeletedAt = backendExpense.createdByDeletedAt;
+	}
 
 	return frontendExpense;
 }

@@ -11,7 +11,9 @@
 	import { EXPENSE_CATEGORY_INFO } from '#lib/constants/expense-categories.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { expenseEditHref } from './expense-table-actions';
+	import FormerMemberBadge from './FormerMemberBadge.svelte';
 	import {
+		addedByFormerMember,
 		fillLabel,
 		odometerLabel,
 		rowDate,
@@ -54,6 +56,7 @@
 		underMonth = false
 	}: Props = $props();
 	let shownTags = $derived(tagsBesideCategory(expense.tags, expense.category));
+	let formerMember = $derived(addedByFormerMember([expense]));
 
 	let vehicle: Vehicle | undefined = $derived(vehicleMap.get(expense.vehicleId));
 	let IconComponent = $derived(getCategoryIcon(expense.category));
@@ -83,9 +86,14 @@
 				</span>
 			{/each}
 		</p>
-		{#if expense.sourceType === 'reminder'}
-			<div class="mt-1.5">
-				<RecurringExpenseBadge />
+		{#if expense.sourceType === 'reminder' || formerMember}
+			<div class="mt-1.5 flex flex-wrap gap-1">
+				{#if expense.sourceType === 'reminder'}
+					<RecurringExpenseBadge />
+				{/if}
+				{#if formerMember}
+					<FormerMemberBadge />
+				{/if}
 			</div>
 		{/if}
 		{#if shownTags.length > 0}

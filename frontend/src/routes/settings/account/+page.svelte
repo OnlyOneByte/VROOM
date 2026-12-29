@@ -19,7 +19,6 @@
 		CardHeader,
 		CardTitle
 	} from '#lib/components/ui/card/index.ts';
-	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -496,10 +495,25 @@
 							<ChevronRight class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
 						</a>
 					</li>
-					<li class="flex min-h-14 items-center justify-between gap-3 py-2">
-						<p class="text-sm font-medium">Delete account</p>
-						<Badge variant="outline">Coming soon</Badge>
-					</li>
+					{#if !demo}
+						<li>
+							<a
+								href={resolve(routes.settingsAccountDelete)}
+								class="group flex min-h-14 items-center justify-between gap-3 rounded-md py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+								data-testid="profile-delete-account-link"
+							>
+								<span class="min-w-0">
+									<span class="block text-sm font-medium group-hover:underline">
+										Delete account
+									</span>
+									<span class="block text-sm text-muted-foreground">
+										Export first, settle shared cars, then confirm
+									</span>
+								</span>
+								<ChevronRight class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+							</a>
+						</li>
+					{/if}
 				</ul>
 			</CardContent>
 		</Card>

@@ -79,6 +79,7 @@ export interface Expense {
 	groupTotal?: number;
 	splitMethod?: string;
 	paidByDriverId?: string | null;
+	createdByDeletedAt?: string | null;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -136,6 +137,7 @@ export interface BackendExpenseResponse {
 	locPrecision?: LocationPrecision | null;
 	missedFillup?: boolean;
 	paidByDriverId?: string | null;
+	createdByDeletedAt?: string | null;
 	sourceType?: string | null;
 	sourceId?: string | null;
 	groupId?: string;
