@@ -2,15 +2,21 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
+import {
+  answerTurn,
+  callTurn,
+  stubScript,
+} from '../api/assistant/__tests__/assistant-test-helpers';
 import { sessionHandleOf, storedSessionId } from '../api/auth/session-id';
 import { SESSION_COOKIE_NAME } from '../api/auth/session-store';
-import { COMMUNITY_SCHEMA_VERSION } from '../api/community/aggregator';
+import { COMMUNITY_SCHEMA_VERSION, publishedCount } from '../api/community/aggregator';
 import { clearReceiptDraftCache } from '../api/photos/receipt-draft-cache';
 import { setPhotosServiceBuilderForTest } from '../api/photos/receipt-drafts-route';
 import { getStorageProviderRegistry } from '../api/providers/domains/storage/registry';
 import { GooglePhotosService } from '../api/providers/services/google-photos-service';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
 import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
+import { activityTracker } from '../api/sync/activity-tracker';
 import { finishedRestoreJobForTests } from '../api/sync/restore-jobs';
 import {
   dropAllRestoreUploadsForTests,
@@ -19,6 +25,7 @@ import {
 import { appContext } from '../app-context';
 import { CONFIG } from '../config';
 import * as schema from '../db/schema';
+import { activityChecksSettled } from '../middleware/activity';
 import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
 import { roleManageGrantOf } from '../permissions/role-managers';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
@@ -384,12 +391,13 @@ const COMMUNITY_ROW = 'budget-community-civic';
 const communityConfig = CONFIG.communityStats as { mode: 'off' | 'local' };
 const communityModeWas = communityConfig.mode;
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+const publishedBucketSize = () => Math.max(40, publishedCount(CONFIG.communityStats.minGroup));
 
 async function publishedCivicBucket(ctx: TestApp): Promise<void> {
   await ctx.sql.run(
     `INSERT INTO community_stats (id, scope, metric, bucket_key, currency, unit, n_published, mean, computed_at, schema_version)
-     VALUES (?, 'local', 'efficiency', ?, NULL, 'km_per_l', 40, 12, ?, ?)`,
-    [COMMUNITY_ROW, COMMUNITY_BUCKET, nowSeconds(), COMMUNITY_SCHEMA_VERSION]
+     VALUES (?, 'local', 'efficiency', ?, NULL, 'km_per_l', ?, 12, ?, ?)`,
+    [COMMUNITY_ROW, COMMUNITY_BUCKET, publishedBucketSize(), nowSeconds(), COMMUNITY_SCHEMA_VERSION]
   );
   await ctx.sql.run(
     "INSERT INTO community_refreshes (scope, refreshed_at) VALUES ('local', ?) ON CONFLICT(scope) DO UPDATE SET refreshed_at = excluded.refreshed_at",
@@ -475,24 +483,6 @@ async function receiptParsedByOwnProvider(ctx: TestApp): Promise<PreparedCall> {
 
 const ASSISTANT_REPLY = 'You have one car: a Budget Corolla.';
 
-const llmTurn = (message: Record<string, unknown>) =>
-  new Response(JSON.stringify({ choices: [{ message }] }), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  });
-
-function stubListVehiclesThenAnswer(): void {
-  const turns = [
-    { tool_calls: [{ id: 'budget-call', function: { name: 'listVehicles', arguments: '{}' } }] },
-    { content: ASSISTANT_REPLY },
-  ];
-  let turn = 0;
-  globalThis.fetch = (async () =>
-    llmTurn(
-      turns[Math.min(turn++, turns.length - 1)] as Record<string, unknown>
-    )) as unknown as typeof fetch;
-}
-
 async function assistantListsOneCar(ctx: TestApp): Promise<PreparedCall> {
   const user = await createInvitee(ctx, 'budget-assistant');
   const car = await user.request('POST', '/api/v1/vehicles', {
@@ -510,7 +500,7 @@ async function assistantListsOneCar(ctx: TestApp): Promise<PreparedCall> {
     config: { model: 'gpt-4o', baseUrl: 'https://api.openai.com/v1' },
   });
   expect(llm.status, await llm.clone().text()).toBe(201);
-  stubListVehiclesThenAnswer();
+  stubScript([callTurn('listVehicles', '{}', 'budget-call'), answerTurn(ASSISTANT_REPLY)]);
   const check = async (res: Response) => {
     try {
       expect(await dataOf<{ reply: string; toolsUsed: string[] }>(res)).toEqual({
@@ -525,6 +515,13 @@ async function assistantListsOneCar(ctx: TestApp): Promise<PreparedCall> {
 }
 
 const SHEETS_PROVIDER = 'budget-sheets-provider';
+const sheetsUsers = new Set<string>();
+
+async function stopSheetsInactivityTimers(): Promise<void> {
+  await activityChecksSettled();
+  for (const userId of sheetsUsers) activityTracker.stopTracking(userId);
+  sheetsUsers.clear();
+}
 
 async function sheetsBackupConfig(userId: string): Promise<ProviderBackupSettings | undefined> {
   const row = await appContext()
@@ -536,6 +533,7 @@ async function sheetsBackupConfig(userId: string): Promise<ProviderBackupSetting
 
 async function autoPausedSheets(ctx: TestApp): Promise<PreparedCall> {
   const user = await createInvitee(ctx, 'budget-sheets');
+  sheetsUsers.add(user.id);
   await ctx.sql.run(
     `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
      VALUES (?, ?, 'storage', 'google-drive', 'Budget sheets', '', 'active')`,
@@ -554,10 +552,15 @@ async function autoPausedSheets(ctx: TestApp): Promise<PreparedCall> {
     [user.id, JSON.stringify({ providers: { [SHEETS_PROVIDER]: paused } })]
   );
   const check = async (res: Response) => {
-    expect(res.status).toBe(200);
-    const resumed = await sheetsBackupConfig(user.id);
-    expect(resumed?.sheetsAutoPausedAt ?? null).toBeNull();
-    expect(resumed?.sheetsSyncEnabled).toBe(true);
+    try {
+      expect(res.status).toBe(200);
+      const resumed = await sheetsBackupConfig(user.id);
+      expect(resumed?.sheetsAutoPausedAt ?? null).toBeNull();
+      expect(resumed?.sheetsSyncEnabled).toBe(true);
+    } finally {
+      await stopSheetsInactivityTimers();
+    }
+    expect(activityTracker.getSyncStatus(user.id).lastActivity).toBeUndefined();
   };
   return {
     path: `/api/v1/sync/sheets/${SHEETS_PROVIDER}/resume`,
@@ -1634,7 +1637,8 @@ beforeAll(async () => {
   await settlePushDeliveries();
 }, 120_000);
 
-afterAll(() => {
+afterAll(async () => {
+  await stopSheetsInactivityTimers();
   signupConfig.mode = signupModeWas;
   communityConfig.mode = communityModeWas;
   stopReceiptStubs();
