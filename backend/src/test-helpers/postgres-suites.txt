@@ -58,6 +58,7 @@ src/api/auth/__tests__/account-deletion-lock-order.test.ts
 src/api/auth/__tests__/account-deletion-purge.test.ts
 src/api/auth/__tests__/account-deletion-sign-in.test.ts
 src/api/auth/__tests__/account-events.test.ts
+src/api/auth/__tests__/auth-get-query-budgets.test.ts
 src/api/auth/__tests__/auth-provider-repository.property.test.ts
 src/api/auth/__tests__/capabilities-http.test.ts
 src/api/auth/__tests__/demo-garage-http.test.ts
@@ -141,6 +142,7 @@ src/api/expenses/__tests__/shared-expense-write.test.ts
 src/api/expenses/__tests__/shared-split-detail.test.ts
 src/api/expenses/__tests__/shared-split-write.test.ts
 src/api/expenses/__tests__/sort-paginated.test.ts
+src/api/expenses/__tests__/split-edit-locked-legs.test.ts
 src/api/expenses/__tests__/split-financing-balance-roundtrip.test.ts
 src/api/expenses/__tests__/split-former-member.test.ts
 src/api/expenses/__tests__/split-leg-date-category-lock.test.ts
