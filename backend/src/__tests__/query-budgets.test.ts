@@ -342,7 +342,13 @@ async function oneReceiptDraft(ctx: TestApp): Promise<PreparedCall> {
   globalThis.fetch = vlmReply as unknown as typeof fetch;
   const check = async (res: Response) => {
     try {
-      expect((await dataOf<{ drafts: unknown[] }>(res)).drafts).toHaveLength(1);
+      expect((await dataOf<{ drafts: unknown[] }>(res)).drafts).toEqual([
+        {
+          photoId: store.searchableIds[0],
+          draft: JSON.parse(VLM_REPLY),
+          thumbnailUrl: expect.any(String),
+        },
+      ]);
     } finally {
       stopReceiptStubs();
     }
@@ -468,11 +474,13 @@ beforeAll(async () => {
     const call = worst?.call ?? swapped;
     const cookie = worst?.cookie ?? (await requestAs(ctx, ctx.user.id)).cookie;
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
-    traces[key] = await traceRequest(
-      () => sendSweepCall(ctx.app, cookie, method, worst?.path ?? path, call),
-      method === 'GET'
-    );
-    await worst?.check?.(await sendSweepCall(ctx.app, cookie, method, worst.path ?? path, call));
+    const measured: Response[] = [];
+    traces[key] = await traceRequest(async () => {
+      const res = await sendSweepCall(ctx.app, cookie, method, worst?.path ?? path, call);
+      if (worst?.check) measured.push(res.clone() as Response);
+      return res;
+    }, method === 'GET');
+    if (worst?.check) await worst.check(measured.at(-1) as Response);
     if (key !== LANDING) continue;
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
     traces[LANDING_CHART] = await traceRequest(
@@ -539,6 +547,18 @@ test('every traced public route is listed in TRACED_PUBLIC_KEYS', () => {
 test('the public calendar feed is traced with every event kind in it', () => {
   expect(traces[CALENDAR_FEED]?.status).toBe(200);
   for (const title of FEED_EVENT_TITLES) expect(feedBody).toContain(title);
+});
+
+test('each scenario route is budgeted at exactly its measured count', () => {
+  const measured = Object.keys(BUDGET_SCENARIOS).map((key) => [
+    key,
+    { [DB]: traces[key]?.roundTrips, detached: traces[key]?.detached },
+  ]);
+  const budgeted = Object.keys(BUDGET_SCENARIOS).map((key) => [
+    key,
+    { [DB]: budgets.routes[key]?.[DB], detached: budgets.routes[key]?.detached },
+  ]);
+  expect(measured).toEqual(budgeted);
 });
 
 function mostRepeated(sql: string[]): string {
