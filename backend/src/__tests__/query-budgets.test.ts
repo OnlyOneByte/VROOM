@@ -1,11 +1,18 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { and, inArray, isNull, ne } from 'drizzle-orm';
 import { clearReceiptDraftCache } from '../api/photos/receipt-draft-cache';
 import { setPhotosServiceBuilderForTest } from '../api/photos/receipt-drafts-route';
+import { getStorageProviderRegistry } from '../api/providers/domains/storage/registry';
 import { GooglePhotosService } from '../api/providers/services/google-photos-service';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
 import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
 import { finishedRestoreJobForTests } from '../api/sync/restore-jobs';
+import {
+  dropAllRestoreUploadsForTests,
+  openCompletedRestoreUploadForTests,
+} from '../api/sync/restore-uploads';
 import { appContext } from '../app-context';
 import * as schema from '../db/schema';
 import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
@@ -37,6 +44,7 @@ import {
   TRACED_PUBLIC_KEYS,
   VEHICLE_ID,
 } from '../test-helpers/route-sweep';
+import { ZipArchive } from '../test-helpers/zip-archive';
 
 type Budget = { sqlite: number; postgres: number; detached: number };
 
@@ -714,6 +722,166 @@ async function backfillWithoutPhotos(ctx: TestApp): Promise<PreparedCall> {
   };
 }
 
+const PHOTO_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+
+function onePhotoForm(): FormData {
+  const form = new FormData();
+  form.set('photo', new File([PHOTO_BYTES], 'car.jpg', { type: 'image/jpeg' }));
+  return form;
+}
+
+async function carWithPhotoStorage(
+  ctx: TestApp,
+  idPrefix: string
+): Promise<{ user: Invitee; vehicleId: string }> {
+  const { user, providerId } = await userWithFakeStorage(ctx, idPrefix);
+  const storageConfig = { defaults: { vehicle_photos: providerId }, providerCategories: {} };
+  await ctx.sql.run(
+    'INSERT INTO user_preferences (user_id, storage_config) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET storage_config = excluded.storage_config',
+    [user.id, JSON.stringify(storageConfig)]
+  );
+  const res = await user.request('POST', '/api/v1/vehicles', {
+    make: 'Toyota',
+    model: 'Camry',
+    year: 2022,
+    initialMileage: 1000,
+  });
+  const created = await json<DataEnvelope<{ id: string }>>(res);
+  expect(res.status, JSON.stringify(created)).toBe(201);
+  return { user, vehicleId: created.data.id };
+}
+
+async function firstCarPhoto(
+  ctx: TestApp,
+  idPrefix: string,
+  pathOf: (vehicleId: string) => string
+): Promise<PreparedCall> {
+  const { user, vehicleId } = await carWithPhotoStorage(ctx, idPrefix);
+  const check = async (res: Response) => {
+    const created = await json<DataEnvelope<{ entityId: string; isCover: boolean }>>(res);
+    expect(res.status, JSON.stringify(created)).toBe(201);
+    expect(created.data).toMatchObject({ entityId: vehicleId, isCover: true });
+  };
+  return { path: pathOf(vehicleId), call: { form: onePhotoForm }, cookie: user.cookie, check };
+}
+
+const BACKUP_FIXTURE = join(
+  import.meta.dir,
+  '../api/sync/__tests__/fixtures/backup-4.1.0-former-member'
+);
+const RESTORED_UPLOAD = '00000000-0000-4000-8000-000000000003';
+const CANCELLED_UPLOAD = '00000000-0000-4000-8000-000000000004';
+
+function fixtureBackup(): Buffer {
+  const zip = new ZipArchive();
+  for (const name of readdirSync(BACKUP_FIXTURE).sort()) {
+    zip.addFile(name, readFileSync(join(BACKUP_FIXTURE, name)));
+  }
+  return zip.toBuffer();
+}
+
+const backupFile = fixtureBackup();
+
+const idempotent = (key: string) => ({ 'Idempotency-Key': `budget-${key}` });
+
+async function expectMergePreview(res: Response): Promise<void> {
+  const result = await dataOf<{ success: boolean; preview: object; merge?: object }>(res);
+  expect(result.success).toBe(true);
+  expect(result.preview).toMatchObject({ vehicles: 2, expenses: 4 });
+  expect(result.merge).toBeDefined();
+}
+
+async function previewUploadedBackup(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-restore-file');
+  const form = () => {
+    const body = new FormData();
+    body.set('file', new File([backupFile], 'backup.zip', { type: 'application/zip' }));
+    body.set('mode', 'preview');
+    return body;
+  };
+  return {
+    call: { headers: idempotent('from-backup'), form },
+    cookie: user.cookie,
+    check: expectMergePreview,
+  };
+}
+
+async function previewProviderBackup(ctx: TestApp): Promise<PreparedCall> {
+  const { user, providerId } = await userWithFakeStorage(ctx, 'budget-restore-provider');
+  const store = await getStorageProviderRegistry().getProvider(providerId, user.id);
+  const stored = await store.upload({
+    fileName: 'backup.zip',
+    buffer: backupFile,
+    mimeType: 'application/zip',
+    entityType: 'backup',
+    entityId: user.id,
+    pathHint: '',
+    rawPath: 'VROOM',
+  });
+  const body = { sourceType: 'zip', providerId, fileRef: stored.externalId, mode: 'preview' };
+  return {
+    call: { headers: idempotent('from-provider'), body },
+    cookie: user.cookie,
+    check: expectMergePreview,
+  };
+}
+
+async function startOneUpload(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-upload-start');
+  const check = async (res: Response) => {
+    const started = await json<DataEnvelope<{ totalBytes: number; nextPart: number }>>(res);
+    expect(res.status, JSON.stringify(started)).toBe(201);
+    expect(started.data).toMatchObject({ totalBytes: backupFile.length, nextPart: 0 });
+  };
+  return { call: { body: { size: backupFile.length } }, cookie: user.cookie, check };
+}
+
+async function sendWholeBackupAsOnePart(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-upload-part');
+  const res = await user.request('POST', '/api/v1/sync/restore/uploads', {
+    size: backupFile.length,
+  });
+  const started = await json<DataEnvelope<{ uploadId: string }>>(res);
+  expect(res.status, JSON.stringify(started)).toBe(201);
+  const check = async (part: Response) =>
+    expect(await dataOf<{ receivedBytes: number }>(part)).toMatchObject({
+      receivedBytes: backupFile.length,
+    });
+  return {
+    path: `/api/v1/sync/restore/uploads/${started.data.uploadId}/parts/0`,
+    call: { bytes: backupFile },
+    cookie: user.cookie,
+    check,
+  };
+}
+
+async function previewCompletedUpload(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-upload-restore');
+  await openCompletedRestoreUploadForTests(user.id, RESTORED_UPLOAD, backupFile);
+  return {
+    path: `/api/v1/sync/restore/uploads/${RESTORED_UPLOAD}/restore`,
+    call: { headers: idempotent('from-upload'), body: { mode: 'preview' } },
+    cookie: user.cookie,
+    check: expectMergePreview,
+  };
+}
+
+async function cancelCompletedUpload(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-upload-cancel');
+  await openCompletedRestoreUploadForTests(user.id, CANCELLED_UPLOAD, backupFile);
+  const check = async (res: Response) => {
+    expect(res.status, await res.clone().text()).toBe(200);
+    const again = await user.request('DELETE', `/api/v1/sync/restore/uploads/${CANCELLED_UPLOAD}`);
+    expect(again.status).toBe(404);
+  };
+  return {
+    path: `/api/v1/sync/restore/uploads/${CANCELLED_UPLOAD}`,
+    call: {},
+    cookie: user.cookie,
+    check,
+  };
+}
+
 interface OneShare {
   shareId: string;
   invitee: Invitee;
@@ -832,6 +1000,16 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'PUT /api/v1/providers/:id': (ctx) => renameProvider(ctx),
   'DELETE /api/v1/providers/:id': (ctx) => deleteProviderWithoutPhotos(ctx),
   'POST /api/v1/providers/:id/backfill': (ctx) => backfillWithoutPhotos(ctx),
+  'POST /api/v1/vehicles/:vehicleId/photos': (ctx) =>
+    firstCarPhoto(ctx, 'budget-car-photo', (id) => `/api/v1/vehicles/${id}/photos`),
+  'POST /api/v1/photos/:entityType/:entityId': (ctx) =>
+    firstCarPhoto(ctx, 'budget-entity-photo', (id) => `/api/v1/photos/vehicle/${id}`),
+  'POST /api/v1/sync/restore/from-backup': (ctx) => previewUploadedBackup(ctx),
+  'POST /api/v1/sync/restore/from-provider': (ctx) => previewProviderBackup(ctx),
+  'POST /api/v1/sync/restore/uploads': (ctx) => startOneUpload(ctx),
+  'PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part': (ctx) => sendWholeBackupAsOnePart(ctx),
+  'POST /api/v1/sync/restore/uploads/:uploadId/restore': (ctx) => previewCompletedUpload(ctx),
+  'DELETE /api/v1/sync/restore/uploads/:uploadId': (ctx) => cancelCompletedUpload(ctx),
 };
 
 const PREPARED: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
@@ -971,7 +1149,8 @@ beforeAll(async () => {
   await settlePushDeliveries();
 }, 120_000);
 
-afterAll(() => {
+afterAll(async () => {
+  await dropAllRestoreUploadsForTests();
   stopReceiptStubs();
   setPushSenderForTest(null);
   sweepConfig(false);
