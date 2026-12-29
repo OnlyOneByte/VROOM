@@ -95,7 +95,7 @@ mounted at `/api/v1/admin/users` in `app.ts`), small extensions to `api/auth/del
   `pg_blocking_pids` polling with no sleeps. 3c hung in round 9 because the caller-session
   `FOR SHARE` lock blocked the test's `update sessions`; removing that lock (AC1) removes the hang.
 - `query-budgets.test.ts`: new route budgets; Postgres POST measured at 12 → `overBudget` entry
-  (`#0` placeholder for the TPM's follow-up issue).
+  (issue `#3545`).
 - Frontend: `admin-delete-account.test.ts`, `admin-users-page.test.ts`, e2e `admin-users.spec.ts`.
 
 ## Decisions
