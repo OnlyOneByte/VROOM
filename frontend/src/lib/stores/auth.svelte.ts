@@ -15,6 +15,7 @@ import { applyLanguage } from '#lib/utils/language.ts';
 
 import { runSignOutHooks } from '#lib/stores/sign-out-hooks.ts';
 import { provideSessionEnd } from '#lib/stores/session-end.ts';
+import type { PushReleaseOptions } from '#lib/utils/push.ts';
 
 export { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 
@@ -82,32 +83,30 @@ function warnPushReleaseFailed(error: unknown): null {
 	return null;
 }
 
-let pushRelease: Promise<unknown> = Promise.resolve();
+let pushReleases: Promise<unknown>[] = [];
 
 export function pushReleaseSettled(): Promise<unknown> {
-	return pushRelease;
+	return Promise.allSettled(pushReleases);
 }
 
-type PushModule = typeof import('#lib/utils/push.ts');
-
-function scheduleDevicePush(task: (push: PushModule) => Promise<unknown>): void {
-	pushRelease = pushRelease
-		.then(() => import('#lib/utils/push.ts'))
-		.then(task)
-		.catch(warnPushReleaseFailed);
+function releaseDevicePushInBackground(target: PushReleaseOptions): void {
+	const release: Promise<unknown> = import('#lib/utils/push.ts')
+		.then(push => push.releasePushForSignOut({ ...target, deviceOnly: true }))
+		.catch(warnPushReleaseFailed)
+		.finally(() => {
+			pushReleases = pushReleases.filter(pending => pending !== release);
+		});
+	pushReleases.push(release);
 }
 
 function releaseDevicePush(outgoingUserId: string | null | undefined): void {
-	if (!outgoingUserId) return;
-	scheduleDevicePush(push => push.releasePushForSignOut({ deviceOnly: true, outgoingUserId }));
+	if (outgoingUserId) releaseDevicePushInBackground({ outgoingUserId });
 }
 
-function releaseDevicePushOfOtherAccount(incomingUserId: string): void {
-	scheduleDevicePush(async push => {
-		const outgoingUserId = push.pushOwner();
-		if (outgoingUserId === incomingUserId) return null;
-		return push.releasePushForSignOut({ deviceOnly: true, outgoingUserId });
-	});
+function deviceSubscriptionEndpoint(): Promise<string | null> {
+	return import('#lib/utils/push.ts')
+		.then(push => push.deviceSubscriptionEndpoint())
+		.catch(warnPushReleaseFailed);
 }
 
 function createAuthStore() {
@@ -120,6 +119,7 @@ function createAuthStore() {
 	let sessionUnverified = $state(false);
 	let recheckingSession = $state(false);
 	let accountKey = $state(0);
+	let pushReconciledFor: string | null = null;
 
 	function signIn(nextUser: User): void {
 		if (user && user.id !== nextUser.id) {
@@ -134,12 +134,16 @@ function createAuthStore() {
 		rememberUser(nextUser);
 		setOfflineQueueOwner(nextUser.id);
 		setReadCacheOwner(nextUser.id);
-		releaseDevicePushOfOtherAccount(nextUser.id);
+		if (pushReconciledFor !== nextUser.id) {
+			pushReconciledFor = nextUser.id;
+			releaseDevicePushInBackground({ incomingUserId: nextUser.id });
+		}
 	}
 
 	function signOut(): void {
 		if (user) appStore.reset();
 		user = null;
+		pushReconciledFor = null;
 		isAuthenticated = false;
 		isLoading = false;
 		error = null;
@@ -302,11 +306,6 @@ function createAuthStore() {
 	async function runLogout(keepUnsynced: boolean): Promise<void> {
 		setReadCacheOwner(null);
 		const signedOutUserId = user?.id ?? null;
-		const pushEndpoint = signedOutUserId
-			? await import('#lib/utils/push.ts')
-					.then(m => m.releasePushForSignOut({ outgoingUserId: signedOutUserId }))
-					.catch(warnPushReleaseFailed)
-			: null;
 		if (signedOutUserId) {
 			await import('#lib/utils/device-data.ts')
 				.then(m => m.removeDeviceData(signedOutUserId, { keepUnsynced }))
@@ -314,6 +313,8 @@ function createAuthStore() {
 		}
 		signOut();
 		if (signedOutUserId) clearOfflineCaches(signedOutUserId);
+		const pushEndpoint = signedOutUserId ? await deviceSubscriptionEndpoint() : null;
+		releaseDevicePush(signedOutUserId);
 		await endServerSession(pushEndpoint);
 	}
 }

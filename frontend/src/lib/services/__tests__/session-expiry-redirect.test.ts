@@ -8,10 +8,12 @@ import { appStore } from '../../stores/app.svelte';
 import { handleErrorWithNotification } from '../../utils/error-handling';
 import {
 	derivePushStatus,
+	disablePush,
 	enablePush,
 	getExistingSubscription,
 	getNotificationPermission,
-	isPushSupported
+	isPushSupported,
+	releasePushForSignOut
 } from '../../utils/push';
 import PushNotificationsCard from '../../components/settings/cards/PushNotificationsCard.svelte';
 import type { User } from '../../types/index.js';
@@ -97,10 +99,6 @@ function installDevicePushSubscription(
 		unsubscribe,
 		subscribe,
 		getSubscription,
-		currentSubscription: () => current,
-		replaceWith: (at: string) => {
-			current = fakeSubscription(at);
-		},
 		finishUnsubscribe: () => finishUnsubscribe(),
 		currentEndpoint: () => current?.endpoint ?? null
 	};
@@ -588,23 +586,124 @@ describe('push on a device the next account signs in on', () => {
 		expect(localStorage.getItem('vroom_push_owner')).toBe(accountB.id);
 	});
 
-	it('signing out turns off the subscription it checked, even if the device holds another one by the time it acts', async () => {
+	it("signing out names this device's endpoint to the server and turns the subscription off on the device", async () => {
 		const device = installDevicePushSubscription('https://push.example/signing-out');
 		pushTurnedOnBy(mockUser);
-		device.getSubscription.mockImplementationOnce(() => {
-			const checked = device.currentSubscription();
-			device.replaceWith(NEXT_ENDPOINT);
-			return Promise.resolve(checked);
-		});
+
+		await authStore.logout();
+		await pushReleaseSettled();
+
+		expect(logoutBody()).toEqual({ pushEndpoint: 'https://push.example/signing-out' });
+		expect(device.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(device.unsubscribe).toHaveBeenCalledWith('https://push.example/signing-out');
+		expect(device.currentEndpoint()).toBeNull();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		expect(removedEndpoints()).toEqual([]);
+	});
+
+	it('signing out finishes while turning push off in Settings is still waiting on the server', async () => {
+		const device = installDevicePushSubscription('https://push.example/turning-off');
+		pushTurnedOnBy(mockUser);
+		const finishRemoval = holdRequest('/push/subscribe');
+		const disabling = disablePush();
+		await vi.waitFor(() =>
+			expect(removedEndpoints()).toEqual(['https://push.example/turning-off'])
+		);
 
 		await authStore.logout();
 
-		expect(device.getSubscription).toHaveBeenCalledTimes(1);
-		expect(device.unsubscribe).toHaveBeenCalledTimes(1);
-		expect(device.unsubscribe).toHaveBeenCalledWith('https://push.example/signing-out');
-		expect(device.currentEndpoint()).toBe(NEXT_ENDPOINT);
-		expect(removedEndpoints()).toEqual(['https://push.example/signing-out']);
-		expect(logoutBody()).toEqual({ pushEndpoint: 'https://push.example/signing-out' });
+		expect(authStore.user).toBeNull();
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(requested('/auth/logout')).toBe(true);
+		expect(device.currentEndpoint()).toBeNull();
+		finishRemoval();
+		await disabling;
+	});
+
+	it('signing in as the next account finishes while the push lock is held by a stalled request', async () => {
+		installDevicePushSubscription('https://push.example/turning-off');
+		pushTurnedOnBy(mockUser);
+		const finishRemoval = holdRequest('/push/subscribe');
+		const disabling = disablePush();
+		await vi.waitFor(() =>
+			expect(removedEndpoints()).toEqual(['https://push.example/turning-off'])
+		);
+
+		authStore.setUser(accountB);
+
+		expect(authStore.user?.id).toBe(accountB.id);
+		expect(authStore.isAuthenticated).toBe(true);
+		finishRemoval();
+		await disabling;
+	});
+
+	function installSharedPushLock() {
+		let tail: Promise<unknown> = Promise.resolve();
+		let waiting = 0;
+		const request = vi.fn((_name: string, task: () => Promise<unknown>) => {
+			waiting++;
+			const run = tail.then(() => {
+				waiting--;
+				return task();
+			});
+			tail = run.catch(() => undefined);
+			return run;
+		});
+		Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
+		return { waiting: () => waiting };
+	}
+
+	it("another tab's sign-in that waits on the push lock while this account's enable records its owner turns that subscription off", async () => {
+		const lock = installSharedPushLock();
+		try {
+			const device = installDevicePushSubscription(null);
+			const finishRegistration = holdRequest('/push/subscribe');
+			const enablingAsPrevious = enablePush();
+			await vi.waitFor(() => expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]));
+			expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+
+			const nextAccountSignIn = releasePushForSignOut({
+				deviceOnly: true,
+				incomingUserId: accountB.id
+			});
+			await vi.waitFor(() => expect(lock.waiting()).toBe(1));
+			finishRegistration();
+
+			expect(await enablingAsPrevious).toEqual({ ok: true });
+			expect(await nextAccountSignIn).toBe(NEXT_ENDPOINT);
+			expect(device.unsubscribe).toHaveBeenCalledTimes(1);
+			expect(device.unsubscribe).toHaveBeenCalledWith(NEXT_ENDPOINT);
+			expect(device.currentEndpoint()).toBeNull();
+			expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+			expect(await devicePushStatus()).toBe('off');
+		} finally {
+			Reflect.deleteProperty(navigator, 'locks');
+		}
+	});
+
+	it("another tab's sign-in as the account whose enable it waited on keeps that subscription on", async () => {
+		const lock = installSharedPushLock();
+		try {
+			const device = installDevicePushSubscription(null);
+			const finishRegistration = holdRequest('/push/subscribe');
+			const enabling = enablePush();
+			await vi.waitFor(() => expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]));
+
+			const sameAccountSignIn = releasePushForSignOut({
+				deviceOnly: true,
+				incomingUserId: mockUser.id
+			});
+			await vi.waitFor(() => expect(lock.waiting()).toBe(1));
+			finishRegistration();
+
+			expect(await enabling).toEqual({ ok: true });
+			expect(await sameAccountSignIn).toBeNull();
+			expect(device.unsubscribe).not.toHaveBeenCalled();
+			expect(localStorage.getItem('vroom_push_owner')).toBe(mockUser.id);
+			expect(await devicePushStatus()).toBe('subscribed');
+		} finally {
+			Reflect.deleteProperty(navigator, 'locks');
+		}
 	});
 
 	it("takes the browser's push lock for every change, so another tab's sign-in or enable can't interleave", async () => {

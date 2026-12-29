@@ -234,6 +234,7 @@ describe('notificationclick', () => {
 });
 
 const ORIGIN = 'https://vroom.test';
+const DOCUMENT_PATH = '/api/v1/photos/insurance_policy/pol-1/doc-1/thumbnail';
 
 function createPageCache() {
 	const pages = new Map<string, Response>();
@@ -282,7 +283,7 @@ function dispatchFetch(request: Request) {
 
 describe('navigation (network first)', () => {
 	let pageCache: ReturnType<typeof createPageCache>;
-	const fetchMock = vi.fn<(request: Request) => Promise<Response>>();
+	const fetchMock = vi.fn<(...args: Parameters<typeof fetch>) => Promise<Response>>();
 
 	beforeEach(async () => {
 		pageCache = createPageCache();
@@ -332,6 +333,7 @@ describe('navigation (network first)', () => {
 		expect(response?.headers.get('Content-Type')).toContain('text/html');
 		const html = await response!.text();
 		expect(html).toContain("You're offline");
+		expect(html).toContain("This page hasn't been opened on this device yet");
 		expect(html).toContain('href="/dashboard"');
 	});
 
@@ -399,6 +401,95 @@ describe('navigation (network first)', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
+	test('an opened API document is fetched past the HTTP cache and never stored', async () => {
+		const request = navigation(DOCUMENT_PATH);
+		fetchMock.mockResolvedValueOnce(
+			new Response('%PDF-1.7 policy', {
+				status: 200,
+				headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'private, max-age=3600' }
+			})
+		);
+
+		const response = await dispatchFetch(request).settled();
+
+		expect(await response?.text()).toBe('%PDF-1.7 policy');
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(request, { cache: 'no-store' });
+		expect(pageCache.cache.pages.size).toBe(0);
+		expect(pageCache.storage.open).not.toHaveBeenCalled();
+	});
+
+	test('offline, an API document is not replayed, even one an older build stored', async () => {
+		pageCache.cache.pages.set(`${ORIGIN}${DOCUMENT_PATH}`, new Response('%PDF-1.7 policy'));
+		fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+		const response = await dispatchFetch(navigation(DOCUMENT_PATH)).settled();
+
+		expect(response?.status).toBe(503);
+		expect(response?.headers.get('Content-Type')).toContain('text/html');
+		const html = await response!.text();
+		expect(html).toContain("You're offline");
+		expect(html).toContain('This document needs a connection to open.');
+		expect(html).not.toContain("hasn't been opened");
+		expect(pageCache.storage.match).not.toHaveBeenCalled();
+	});
+
+	test('an API navigation slower than the timeout waits for the network, not the cache', async () => {
+		vi.useFakeTimers();
+		pageCache.cache.pages.set(`${ORIGIN}/api/v1/expenses`, new Response('{"old":true}'));
+		let answer: (response: Response) => void = () => {};
+		fetchMock.mockReturnValue(new Promise<Response>(resolve => (answer = resolve)));
+
+		const { responded } = dispatchFetch(navigation('/api/v1/expenses'));
+		await vi.advanceTimersByTimeAsync(3000);
+		answer(new Response('{"fresh":true}', { status: 200 }));
+
+		expect(await (await responded)?.text()).toBe('{"fresh":true}');
+		expect(pageCache.storage.match).not.toHaveBeenCalled();
+	});
+
+	test('an app page navigation keeps the default HTTP cache mode', async () => {
+		const request = navigation('/expenses');
+		fetchMock.mockResolvedValue(new Response('<p>fresh</p>', { status: 200 }));
+
+		await dispatchFetch(request).settled();
+
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(request);
+	});
+
+	test('a page under a path that only starts with api is still cached', async () => {
+		fetchMock.mockResolvedValue(new Response('<p>apiary</p>', { status: 200 }));
+
+		await dispatchFetch(navigation('/apiary')).settled();
+
+		expect(pageCache.cache.pages.has(`${ORIGIN}/apiary`)).toBe(true);
+	});
+
+	test.each(['private, max-age=3600', 'no-store', 'Private', 'public, NO-STORE'])(
+		'a page sent with Cache-Control %s is served but not cached',
+		async cacheControl => {
+			fetchMock.mockResolvedValue(
+				new Response('<p>mine</p>', { status: 200, headers: { 'Cache-Control': cacheControl } })
+			);
+
+			const response = await dispatchFetch(navigation('/expenses')).settled();
+
+			expect(await response?.text()).toBe('<p>mine</p>');
+			expect(pageCache.cache.pages.size).toBe(0);
+		}
+	);
+
+	test('a page sent with a shareable Cache-Control is still cached and served offline', async () => {
+		fetchMock.mockResolvedValueOnce(
+			new Response('<p>shell</p>', { status: 200, headers: { 'Cache-Control': 'no-cache' } })
+		);
+		await dispatchFetch(navigation('/expenses')).settled();
+
+		fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+		const response = await dispatchFetch(navigation('/expenses')).settled();
+
+		expect(await response?.text()).toBe('<p>shell</p>');
+	});
+
 	async function activate() {
 		let waited: Promise<unknown> | undefined;
 		worker.listeners.get('activate')!({
@@ -413,6 +504,31 @@ describe('navigation (network first)', () => {
 		await activate();
 
 		expect(pageCache.storage.delete).toHaveBeenCalledWith('vroom-pages');
+	});
+
+	test('a new worker purges API entries an older build cached', async () => {
+		pageCache.cache.pages.set(`${ORIGIN}/api/v1/photos/p/doc-1/thumbnail`, new Response('%PDF'));
+		pageCache.storage.delete.mockImplementation(async () => {
+			pageCache.cache.pages.clear();
+			return true;
+		});
+		fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+		await activate();
+
+		expect(pageCache.storage.delete).toHaveBeenCalledWith('vroom-pages');
+		expect([...pageCache.cache.pages.keys()].filter(key => key.includes('/api/'))).toEqual([]);
+	});
+
+	test('warming does not cache a page sent as private', async () => {
+		fetchMock.mockImplementation(
+			async () =>
+				new Response('<p>shell</p>', { status: 200, headers: { 'Cache-Control': 'private' } })
+		);
+
+		await activate();
+
+		expect(pageCache.cache.pages.size).toBe(0);
 	});
 
 	test('a new worker warms the main pages so they open offline without a full load', async () => {

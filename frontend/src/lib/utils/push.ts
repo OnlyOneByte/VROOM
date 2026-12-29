@@ -78,7 +78,7 @@ function recordPushOwner(userId: string | null): void {
 	}
 }
 
-export function pushOwner(): string | null {
+function pushOwner(): string | null {
 	try {
 		return localStorage.getItem(PUSH_OWNER_KEY);
 	} catch {
@@ -187,18 +187,34 @@ function warnReleaseFailed(error: unknown): null {
 	return null;
 }
 
-export async function releasePushForSignOut({
-	deviceOnly = false,
-	outgoingUserId = null
-}: { deviceOnly?: boolean; outgoingUserId?: string | null } = {}): Promise<string | null> {
+export interface PushReleaseOptions {
+	deviceOnly?: boolean;
+	outgoingUserId?: string | null;
+	incomingUserId?: string;
+}
+
+function heldForRelease({ outgoingUserId = null, incomingUserId }: PushReleaseOptions): boolean {
+	const owner = pushOwner();
+	return incomingUserId === undefined ? owner === outgoingUserId : owner !== incomingUserId;
+}
+
+export async function releasePushForSignOut(
+	options: PushReleaseOptions = {}
+): Promise<string | null> {
 	const endpoint = await exclusive(async () => {
 		const sub = await readSubscription();
-		if (!sub || !ownedBy(outgoingUserId)) return null;
+		if (!sub || !heldForRelease(options)) return null;
 		await releaseSubscription(sub).catch(warnReleaseFailed);
 		return sub.endpoint;
 	}).catch(warnReleaseFailed);
-	if (endpoint && !deviceOnly) await pushApi.unsubscribe(endpoint).catch(warnReleaseFailed);
+	if (endpoint && !options.deviceOnly) {
+		await pushApi.unsubscribe(endpoint).catch(warnReleaseFailed);
+	}
 	return endpoint;
+}
+
+export function deviceSubscriptionEndpoint(): Promise<string | null> {
+	return readSubscription().then(sub => sub?.endpoint ?? null);
 }
 
 export function disablePush(): Promise<void> {
