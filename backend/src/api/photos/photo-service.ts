@@ -11,6 +11,7 @@ import { logger } from '../../utils/logger';
 import type { PaginatedResult } from '../../utils/pagination';
 import {
   getStorageProviderRegistry,
+  type PreloadedStorage,
   type StorageProviderRegistry,
 } from '../providers/domains/storage/registry';
 import {
@@ -23,6 +24,7 @@ import {
 } from '../providers/domains/storage/storage-provider';
 import { providerForRef } from './hand-over-source';
 import { validateEntityOwnership } from './helpers';
+import type { PhotoServing } from './photo-ref-repository';
 
 export const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 
@@ -238,6 +240,8 @@ export async function listPhotosForEntity(
   );
 }
 
+type ServedPhoto = Pick<Photo, 'id' | 'userId' | 'entityType'>;
+
 async function requireEntityPhoto(
   entityType: string,
   entityId: string,
@@ -347,32 +351,61 @@ export async function getPhotoThumbnailForEntity(
   photoId: string,
   userId: string
 ): Promise<{ buffer: Buffer; mimeType: string }> {
-  const photo = await requireEntityPhoto(entityType, entityId, photoId, userId);
-  return { buffer: await readPhotoBytes(photo), mimeType: photo.mimeType };
+  const ownerId = await validateEntityOwnership(entityType, entityId, userId);
+
+  const found = await repos().photoRefs.findServablePhoto(photoId, {
+    entityType,
+    entityId,
+    userIds: [...new Set([ownerId, userId])],
+  });
+  if (!found) throw new NotFoundError('Photo');
+  return { buffer: await readServedPhotoBytes(found), mimeType: found.photo.mimeType };
 }
 
 export async function readPhotoBytes(
   photo: Pick<Photo, 'id' | 'userId' | 'entityType'>
 ): Promise<Buffer> {
-  const photoId = photo.id;
+  const serving = await repos().photoRefs.findServing(photo.id, photo.userId);
+  return readServedPhotoBytes({ photo, serving });
+}
+
+function servingProviders(serving: PhotoServing): UserProvider[] {
+  return serving.refs.flatMap(({ provider }) => (provider ? [provider] : []));
+}
+
+async function defaultProviderId(
+  photo: ServedPhoto,
+  preloaded: PreloadedStorage
+): Promise<string | null> {
   const category = ENTITY_TO_CATEGORY[photo.entityType];
-
-  let ref = null;
-  if (category) {
-    try {
-      const { providerId: defaultProviderId } =
-        await getStorageProviderRegistry().getDefaultProvider(photo.userId, category);
-      ref = await repos().photoRefs.findActiveByPhotoAndProvider(photoId, defaultProviderId);
-    } catch (error) {
-      if (!(error instanceof ValidationError) && !(error instanceof NotFoundError)) {
-        throw error;
-      }
-    }
+  if (!category) return null;
+  try {
+    const { providerId } = await getStorageProviderRegistry().getDefaultProvider(
+      photo.userId,
+      category,
+      preloaded
+    );
+    return providerId;
+  } catch (error) {
+    if (error instanceof ValidationError || error instanceof NotFoundError) return null;
+    throw error;
   }
+}
 
-  if (!ref) {
-    ref = await repos().photoRefs.findActiveByPhoto(photoId);
-  }
+async function readServedPhotoBytes({
+  photo,
+  serving,
+}: {
+  photo: ServedPhoto;
+  serving: PhotoServing;
+}): Promise<Buffer> {
+  const preloaded = { storageConfig: serving.storageConfig, providers: servingProviders(serving) };
+  const defaultId = await defaultProviderId(photo, preloaded);
+  const current = await repos().photoRefs.findServing(photo.id, photo.userId);
+  const ref =
+    current.refs.find(({ ref }) => ref.providerId === defaultId)?.ref ??
+    current.refs[0]?.ref ??
+    null;
 
   if (!ref) {
     throw new UnprocessableEntityError(
