@@ -10,7 +10,7 @@ import {
   type SQL,
   sql,
 } from 'drizzle-orm';
-import { rawAll } from '../../db/dialect';
+import { leftJoinJsonArrayElements, rawAll, typedParam } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
 import {
@@ -36,6 +36,26 @@ export async function permissionsOf(db: AppHandle, roleId: string): Promise<stri
     .from(rolePermissions)
     .where(eq(rolePermissions.roleId, roleId));
   return rows.map((row) => row.permission);
+}
+
+function oneParamIdList(ids: string[]): SQL {
+  const listed = leftJoinJsonArrayElements(typedParam(JSON.stringify(ids), 'text'), 'listed');
+  return sql`(SELECT ${listed.element} FROM (SELECT 1 AS one) AS anchor ${listed.join})`;
+}
+
+export async function permissionsOfRoles(
+  db: AppHandle,
+  roleIds: string[]
+): Promise<Map<string, string[]>> {
+  const byRole = new Map(roleIds.map((id) => [id, [] as string[]]));
+  if (roleIds.length === 0) return byRole;
+  const rows = await db
+    .select({ roleId: rolePermissions.roleId, permission: rolePermissions.permission })
+    .from(rolePermissions)
+    .where(inArray(rolePermissions.roleId, oneParamIdList(roleIds)))
+    .orderBy(rolePermissions.roleId, rolePermissions.permission);
+  for (const row of rows) byRole.get(row.roleId)?.push(row.permission);
+  return byRole;
 }
 
 export async function holdersOf(

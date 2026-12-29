@@ -250,10 +250,24 @@ roleRoutes.get('/', zValidator('query', z.object({ scope: z.enum(SCOPES) })), as
   const db = appContext().asyncDb;
   const rows = await repo.listRoles(db, visibleRoles(c, scope));
   const holders = await repo.holdersOf(db, scope, c.get('user').id);
-  const data = [];
-  for (const row of rows) {
-    data.push({ ...(await roleView(db, row)), holders: holders.get(row.id) ?? 0 });
-  }
+  const permissions = await repo.permissionsOfRoles(
+    db,
+    rows.map((row) => row.id)
+  );
+  const data = rows.map((row) => {
+    const { id, key, name, color, builtIn, ownerUserId } = row;
+    return {
+      id,
+      scope: row.scope,
+      key,
+      name,
+      color,
+      builtIn,
+      ownerUserId,
+      permissions: permissions.get(id) ?? [],
+      holders: holders.get(id) ?? 0,
+    };
+  });
   return c.json({ success: true, data });
 });
 

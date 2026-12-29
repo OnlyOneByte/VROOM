@@ -424,29 +424,59 @@ describe('photos on a car handed over before the account leaves', () => {
     expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
   });
 
-  test("storage whose settings change during the upload doesn't take the ref, and the upload is removed", async () => {
-    const store = bucket(receiving);
-    const realUpload = store.upload.bind(store);
-    let uploadedKey = '';
-    spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
-      const stored = await realUpload(params);
-      uploadedKey = stored.externalId;
-      await ctx.sql.run('UPDATE user_providers SET config = ? WHERE id = ?', [
-        JSON.stringify({
-          endpoint: 'https://s3.example.com',
-          bucket: 'other',
-          providerRootPath: 'VROOM',
-        }),
-        receiving,
-      ]);
-      return stored;
+  const moveTheBucket = () =>
+    ctx.sql.run('UPDATE user_providers SET config = ? WHERE id = ?', [
+      JSON.stringify({
+        endpoint: 'https://s3.example.com',
+        bucket: 'other',
+        providerRootPath: 'VROOM',
+      }),
+      receiving,
+    ]);
+
+  test.each([
+    ['upload', false],
+    ['read-back', true],
+  ])(
+    "storage whose settings change during the %s doesn't take the ref, and the upload is removed",
+    async (_, duringReadBack) => {
+      const store = bucket(receiving);
+      const realUpload = store.upload.bind(store);
+      const realDownload = store.download.bind(store);
+      let uploadedKey = '';
+      spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
+        const stored = await realUpload(params);
+        uploadedKey = stored.externalId;
+        if (!duringReadBack) await moveTheBucket();
+        return stored;
+      });
+      const readBacks = spyOn(store, 'download').mockImplementationOnce(async (...args) => {
+        await moveTheBucket();
+        return realDownload(...args);
+      });
+
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+      expect(readBacks).toHaveBeenCalledTimes(duringReadBack ? 1 : 0);
+      await expect(
+        realDownload({ providerType: 'fake', externalId: uploadedKey })
+      ).rejects.toThrow();
+      expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+    }
+  );
+
+  test('storage whose settings change while the photo downloads is not written to', async () => {
+    const source = bucket(leaving);
+    const realDownload = source.download.bind(source);
+    spyOn(source, 'download').mockImplementation(async (...args) => {
+      await moveTheBucket();
+      return realDownload(...args);
     });
+    const uploads = spyOn(bucket(receiving), 'upload');
 
     expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
 
-    await expect(
-      store.download({ providerType: 'fake', externalId: uploadedKey })
-    ).rejects.toThrow();
+    expect(uploads).not.toHaveBeenCalled();
     expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
   });
 
@@ -611,26 +641,31 @@ describe('photos on a car handed over before the account leaves', () => {
     ['needs signing in again', 'needs_reauth'],
     ['is in error', 'error'],
   ])(
-    'storage that %s by the repoint does not take the ref, the upload is removed and no other storage is tried',
+    'storage that %s during the read-back does not take the ref, the upload is removed and no other storage is tried',
     async (_, status) => {
       const spare = `${receiving}-spare`;
       await addStorage(member.id, spare);
       const store = bucket(receiving);
       const realUpload = store.upload.bind(store);
+      const realDownload = store.download.bind(store);
       let uploadedKey = '';
       spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
         const stored = await realUpload(params);
         uploadedKey = stored.externalId;
-        await ctx.sql.run('UPDATE user_providers SET status = ? WHERE id = ?', [status, receiving]);
         return stored;
+      });
+      const readBacks = spyOn(store, 'download').mockImplementationOnce(async (...args) => {
+        await ctx.sql.run('UPDATE user_providers SET status = ? WHERE id = ?', [status, receiving]);
+        return realDownload(...args);
       });
       const spareUploads = spyOn(bucket(spare), 'upload');
 
       expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
 
+      expect(readBacks).toHaveBeenCalledTimes(1);
       expect(uploadedKey).not.toBe('');
       await expect(
-        store.download({ providerType: 'fake', externalId: uploadedKey })
+        realDownload({ providerType: 'fake', externalId: uploadedKey })
       ).rejects.toThrow();
       expect(spareUploads).not.toHaveBeenCalled();
       expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
@@ -664,6 +699,40 @@ describe('photos on a car handed over before the account leaves', () => {
       store.download({ providerType: 'fake', externalId: uploadedKey })
     ).rejects.toThrow();
     expect(spareUploads).not.toHaveBeenCalled();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+  });
+
+  test('a checkpoint that fails after a successful upload removes that upload, and the ref stays', async () => {
+    const store = bucket(receiving);
+    const realUpload = store.upload.bind(store);
+    const db = appContext().asyncDb;
+    let uploadedKey = '';
+    let failingSelect: ReturnType<typeof spyOn> | undefined;
+    let selectFailed = false;
+    spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
+      const stored = await realUpload(params);
+      uploadedKey = stored.externalId;
+      failingSelect = spyOn(db, 'select').mockImplementationOnce(() => {
+        selectFailed = true;
+        throw new Error('Connection terminated');
+      });
+      return stored;
+    });
+    const readBacks = spyOn(store, 'download');
+
+    try {
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+    } finally {
+      failingSelect?.mockRestore();
+    }
+
+    expect(selectFailed).toBe(true);
+    expect(uploadedKey).not.toBe('');
+    expect(readBacks).not.toHaveBeenCalled();
+    readBacks.mockRestore();
+    await expect(
+      store.download({ providerType: 'fake', externalId: uploadedKey })
+    ).rejects.toThrow();
     expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
   });
 
