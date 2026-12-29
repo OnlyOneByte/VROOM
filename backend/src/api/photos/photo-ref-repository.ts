@@ -1,5 +1,5 @@
 import { and, asc, eq, getTableColumns, inArray, notExists, sql } from 'drizzle-orm';
-import { countNum, insertSelect } from '../../db/dialect';
+import { countNum, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
 import { carChangedHands, writeUnderLocks } from '../../db/row-locks';
 import {
@@ -53,6 +53,18 @@ function servingFrom(rows: readonly ServingRow[]): PhotoServing {
   const refs: ServedRef[] = [];
   for (const { ref, provider } of rows) if (ref) refs.push({ ref, provider });
   return { storageConfig: rows[0]?.storageConfig ?? null, refs };
+}
+
+type SyncCountRow = {
+  kind: string;
+  entity_type: string;
+  status: string | null;
+  n: number | string;
+};
+
+export interface ProviderSyncCounts {
+  photoTotals: { entityType: string; count: number }[];
+  refCounts: { entityType: string; status: string; count: number }[];
 }
 
 export interface UpdateStatusOptions {
@@ -288,14 +300,19 @@ export class PhotoRefRepository {
     return created;
   }
 
-  statusCountsForProvider(providerId: string) {
-    return this.db
-      .select({ entityType: photos.entityType, status: photoRefs.status, count: countNum() })
-      .from(photoRefs)
-      .innerJoin(photos, eq(photoRefs.photoId, photos.id))
-      .where(
-        and(eq(photoRefs.providerId, providerId), inArray(photoRefs.status, ['active', 'failed']))
-      )
-      .groupBy(photos.entityType, photoRefs.status);
+  async syncCountsForProvider(userId: string, providerId: string): Promise<ProviderSyncCounts> {
+    const rows = await rawAll<SyncCountRow>(
+      this.db,
+      sql`select 'total' as kind, ${photos.entityType} as entity_type, null as status, count(*) as n from ${photos} where ${eq(photos.userId, userId)} group by ${photos.entityType}
+      union all select 'ref' as kind, ${photos.entityType} as entity_type, ${photoRefs.status} as status, count(*) as n from ${photoRefs} inner join ${photos} on ${eq(photoRefs.photoId, photos.id)} where ${and(eq(photoRefs.providerId, providerId), inArray(photoRefs.status, ['active', 'failed']))} group by ${photos.entityType}, ${photoRefs.status}`
+    );
+    const counts: ProviderSyncCounts = { photoTotals: [], refCounts: [] };
+    for (const row of rows) {
+      const count = Number(row.n);
+      if (row.kind === 'total') counts.photoTotals.push({ entityType: row.entity_type, count });
+      else
+        counts.refCounts.push({ entityType: row.entity_type, status: String(row.status), count });
+    }
+    return counts;
   }
 }
