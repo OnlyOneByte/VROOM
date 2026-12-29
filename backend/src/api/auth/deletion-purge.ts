@@ -9,6 +9,7 @@ import {
   isNull,
   lte,
   ne,
+  notExists,
   notInArray,
   or,
   type SQL,
@@ -167,6 +168,10 @@ export async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boole
     .where(linkedCarOf(tx, userId))
     .limit(1);
   return linked.length > 0;
+}
+
+export function noLinkedCarOf(db: AppHandle, userId: string): SQL {
+  return notExists(db.select({ id: vehicles.id }).from(vehicles).where(linkedCarOf(db, userId)));
 }
 
 function linkedCarsCounted(db: AppHandle, userId: string) {

@@ -69,6 +69,7 @@ export interface DeletionAccount {
 export interface ScheduleGuard {
   lock: (tx: AppHandle) => Promise<void>;
   refuse: (tx: AppHandle) => Promise<void>;
+  writesOnlyIf: (db: AppHandle) => SQL;
   refuseShared: () => Promise<Error>;
 }
 
@@ -210,7 +211,7 @@ const REQUESTED_AT = sql.identifier(users.deletionRequestedAt.name);
 const DUE_AT = sql.identifier(users.deletionDueAt.name);
 const DEADLINE = sql`${REQUESTED_AT} as requested_at, ${DUE_AT} as due_at`;
 
-export const userLock = (userId: string): LockTarget => ({
+const userLock = (userId: string): LockTarget => ({
   strength: 'no key update',
   rows: sql`select 1 from ${users} where ${users.id} = ${userId}`,
 });
@@ -223,7 +224,8 @@ function armUpdate(
   db: AppHandle,
   account: DeletionAccount,
   now: Date,
-  adminsChecked: boolean
+  adminsChecked: boolean,
+  guard?: ScheduleGuard
 ): SQL {
   const requestedAt = secondsOf(now);
   const open = and(
@@ -231,6 +233,7 @@ function armUpdate(
     isNull(users.deletionDueAt),
     sql`exists (${liveSession(account.sessionId)})`,
     notExists(sharedCarsOf(db, account.id, now)),
+    guard?.writesOnlyIf(db),
     adminsChecked ? undefined : sql`not ${roleManageGrantOf(account.id)}`
   );
   return sql`update ${users} set ${REQUESTED_AT} = ${requestedAt}, ${DUE_AT} = ${dueSecondOf(now)} where ${open} returning ${DEADLINE}`;
@@ -266,7 +269,8 @@ async function writeInOneStatement(
   db: AppHandle,
   account: DeletionAccount,
   now: Date,
-  adminsChecked: boolean
+  adminsChecked: boolean,
+  guard?: ScheduleGuard
 ): Promise<{ outcome: ScheduleOutcome; manager: boolean }> {
   const audit = insertSelect(
     auditEvents,
@@ -280,7 +284,7 @@ async function writeInOneStatement(
     sql`exists (select 1 from r)`
   );
   const manager = adminsChecked ? sql`false` : roleManageGrantOf(account.id);
-  const write = sql`with s as (${liveSession(account.sessionId)}), r as (${armUpdate(db, account, now, adminsChecked)}), p as (${pendingDeadline(account.id)}), a as (${audit} returning 1), n as (${notices} returning 1), d as (delete from ${sessions} where ${sessions.userId} = ${account.id} and exists (select 1 from s) and (exists (select 1 from r) or exists (select 1 from p)) returning 1) select coalesce((select requested_at from r), (select requested_at from p)) as requested_at, coalesce((select due_at from r), (select due_at from p)) as due_at, exists (select 1 from s) as live, ${manager} as manager`;
+  const write = sql`with s as (${liveSession(account.sessionId)}), r as (${armUpdate(db, account, now, adminsChecked, guard)}), p as (${pendingDeadline(account.id)}), a as (${audit} returning 1), n as (${notices} returning 1), d as (delete from ${sessions} where ${sessions.userId} = ${account.id} and exists (select 1 from s) and (exists (select 1 from r) or exists (select 1 from p)) returning 1) select coalesce((select requested_at from r), (select requested_at from p)) as requested_at, coalesce((select due_at from r), (select due_at from p)) as due_at, exists (select 1 from s) as live, ${manager} as manager`;
   const locks = adminsChecked ? [] : [...roleManagersLock(), userLock(account.id)];
   const [row] = await writeUnderLocks<StatementRow>(db, locks, write);
   return { outcome: outcomeOf(row, Boolean(row?.live)), manager: Boolean(row?.manager) };
@@ -289,11 +293,12 @@ async function writeInOneStatement(
 async function writeInSteps(
   tx: AppHandle,
   account: DeletionAccount,
-  now: Date
+  now: Date,
+  guard?: ScheduleGuard
 ): Promise<ScheduleOutcome> {
   const live = (await rawAll(tx, liveSession(account.sessionId))).length > 0;
   if (!live) return 'signed_out';
-  const [armed] = await rawAll<DeadlineRow>(tx, armUpdate(tx, account, now, true));
+  const [armed] = await rawAll<DeadlineRow>(tx, armUpdate(tx, account, now, true, guard));
   if (armed) {
     await tx.insert(auditEvents).values(scheduledAudit(account, now));
     await rawAll(tx, storageNoticesInsert(account.id, dueSecondOf(now), now));
@@ -317,9 +322,9 @@ function writeKeepingAnAdmin(
     await guard?.refuse(tx);
     if (!(await leavesAnAdmin(tx, account.id))) throw new LastAdminError();
     if (dbCapabilities().oneStatement) {
-      return (await writeInOneStatement(tx, account, now, true)).outcome;
+      return (await writeInOneStatement(tx, account, now, true, guard)).outcome;
     }
-    return writeInSteps(tx, account, now);
+    return writeInSteps(tx, account, now, guard);
   });
 }
 

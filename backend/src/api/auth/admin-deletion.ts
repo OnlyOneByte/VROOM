@@ -3,7 +3,7 @@ import { appContext } from '../../app-context';
 import { rawAll } from '../../db/dialect';
 import type { AppHandle } from '../../db/handle';
 import { type LockTarget, lockAccountMoney, lockAll, rowLock } from '../../db/row-locks';
-import { sessions, vehicleShares, vehicles, vehicleTransfers } from '../../db/schema';
+import { sessions, users, vehicleShares, vehicles } from '../../db/schema';
 import { AppError, AuthenticationError, ValidationError } from '../../errors';
 import type { Resolver } from '../../permissions/resolve';
 import { roleManagersLock } from '../../permissions/role-managers';
@@ -14,9 +14,8 @@ import {
   type ScheduledDeletion,
   type ScheduleGuard,
   scheduleDeletion,
-  userLock,
 } from './deletion';
-import { linkedCarCount, locksOnItsOwnRows } from './deletion-purge';
+import { linkedCarCount, locksOnItsOwnRows, noLinkedCarOf } from './deletion-purge';
 
 export interface AdminActor {
   id: string;
@@ -63,10 +62,9 @@ function locksAfterItsCars(userId: string): LockTarget[] {
       rows: sql`select 1 from ${vehicleShares} where ${vehicleShares.vehicleId} in (${carsOf(userId)})`,
     },
     {
-      strength: 'share',
-      rows: sql`select 1 from ${vehicleTransfers} where ${and(eq(vehicleTransfers.toUserId, userId), eq(vehicleTransfers.status, 'pending'))}`,
+      strength: 'update',
+      rows: sql`select 1 from ${users} where ${eq(users.id, userId)}`,
     },
-    userLock(userId),
     {
       strength: 'update',
       rows: sql`select 1 from ${sessions} where ${eq(sessions.userId, userId)}`,
@@ -108,6 +106,7 @@ export function adminScheduleGuard(
       }
       if (target.linkedCars > 0) throw new HasSharedCarsError(target.linkedCars);
     },
+    writesOnlyIf: (db) => noLinkedCarOf(db, targetId),
     refuseShared: async () =>
       new HasSharedCarsError(Math.max(await linkedCarCount(appContext().asyncDb, targetId), 1)),
   };

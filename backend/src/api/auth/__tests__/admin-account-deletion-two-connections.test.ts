@@ -15,6 +15,8 @@ const STAGGER_MS = 300;
 const BLOCKED_WITHIN_MS = 10_000;
 const ROLE_LOCK = "select pg_advisory_xact_lock(hashtextextended('role-managers', 0))";
 const UNDER_ROLE_LOCK = `with held as (${ROLE_LOCK})`;
+const LOCKS_THE_ACCOUNT_ROW_FOR_UPDATE =
+  /select 1 from "users" where "users"\."id" = \$\d+ and \(select count\(\*\) from "locked_\d+"\) >= 0 for update\)/;
 const DENY_DELETE = `${UNDER_ROLE_LOCK} update permission_overrides set effect = 'deny' where user_id = ? and scope = 'server' and permission = 'server.users.delete' and exists (select 1 from held)`;
 
 type Request = Awaited<ReturnType<ServerApp['signIn']>>;
@@ -145,15 +147,22 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       );
     }
 
-    async function holding(statement: string, params: readonly SqlParam[]): Promise<Hold> {
+    async function starting(
+      statement: string,
+      params: readonly SqlParam[]
+    ): Promise<Hold & { ran: Promise<void> }> {
       const holder = await holders.reserve();
       await holder.unsafe('BEGIN');
       const [row] = (await holder.unsafe('select pg_backend_pid() as pid')) as { pid: number }[];
-      await holder.unsafe(positionalPlaceholders(statement), [...params]);
+      const query = holder.unsafe(positionalPlaceholders(statement), [...params]);
+      const ran = query.then(() => undefined);
+      ran.catch(() => undefined);
       return {
         pid: Number(row?.pid),
+        ran,
         release: async () => {
           try {
+            await ran;
             await holder.unsafe('COMMIT');
           } finally {
             holder.release();
@@ -162,8 +171,15 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       };
     }
 
-    function waiterOn(blocker?: number): Promise<{ query: string }[]> {
-      const backends = 'select query from pg_stat_activity where datname = current_database()';
+    async function holding(statement: string, params: readonly SqlParam[]): Promise<Hold> {
+      const held = await starting(statement, params);
+      await held.ran;
+      return held;
+    }
+
+    function waiterOn(blocker?: number): Promise<{ pid: number; query: string }[]> {
+      const backends =
+        'select pid, query from pg_stat_activity where datname = current_database()';
       if (blocker === undefined) {
         return server.query(`${backends} and cardinality(pg_blocking_pids(pid)) > 0 limit 1`);
       }
@@ -171,10 +187,17 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     }
 
     async function untilWaiting(request: Watched, blocker?: number): Promise<string> {
+      return (await untilWaiter(request, blocker)).query;
+    }
+
+    async function untilWaiter(
+      request: Watched,
+      blocker?: number
+    ): Promise<{ pid: number; query: string }> {
       const deadline = performance.now() + BLOCKED_WITHIN_MS;
       for (;;) {
         const [row] = await waiterOn(blocker);
-        if (row) return row.query;
+        if (row) return { pid: Number(row.pid), query: row.query };
         if (request.settled) throw new Error('The request finished without waiting on a lock');
         if (performance.now() > deadline) throw new Error('The request never waited on a lock');
       }
@@ -194,6 +217,28 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     const SHARE =
       "insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) values (?, ?, ?, ?, 'editor', 'accepted')";
+
+    const HAND_OVER = `with offer as (insert into vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, status, old_owner_stays, expires_at) values (?, ?, 'Camry', ?, ?, 'accepted', false, floor(extract(epoch from clock_timestamp()))::bigint + 86400) returning vehicle_id), moved as (update vehicles set user_id = ? where id in (select vehicle_id from offer) returning id), dropped as (delete from vehicle_shares where vehicle_id in (select id from moved) and shared_with_id = ? returning id) update vehicle_shares set owner_id = ? where vehicle_id in (select id from moved) and shared_with_id <> ?`;
+
+    async function memberOfACarWithADeclinedShare(): Promise<{
+      to: Account;
+      handOver: readonly SqlParam[];
+    }> {
+      const from = await account();
+      const to = await account();
+      const third = await account();
+      const car = `${from.id}-car`;
+      await carOf(from, car);
+      await server.query(SHARE, [`${car}-member`, car, from.id, to.id]);
+      await server.query(
+        "insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) values (?, ?, ?, ?, 'viewer', 'declined')",
+        [`${car}-declined`, car, from.id, third.id]
+      );
+      return {
+        to,
+        handOver: [`${car}-offer`, car, from.id, to.id, to.id, to.id, to.id, to.id],
+      };
+    }
 
     async function backupAddingASharedCar(owner: Account, sharee: Account): Promise<Buffer> {
       const car = `${owner.id}-car-b`;
@@ -403,6 +448,60 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
         expect(await answer).toBe('409 has_shared_cars');
         await nothingScheduledFor(to.id);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a hand-over offered and accepted after the request began, leaving only a declined share, holds the request at the account row, which then refuses with has_shared_cars',
+      async () => {
+        await account('admin');
+        const by = await deleter();
+        const { to, handOver } = await memberOfACarWithADeclinedShare();
+        const holder = await holding(HAND_OVER, handOver);
+        const answer = scheduleAnswer(by, to)();
+        let waitingOn = '';
+        try {
+          waitingOn = await untilWaiting(watched(answer), holder.pid);
+        } finally {
+          await holder.release();
+        }
+
+        expect(waitingOn).toMatch(LOCKS_THE_ACCOUNT_ROW_FOR_UPDATE);
+        expect(await answer).toBe('409 has_shared_cars');
+        await nothingScheduledFor(to.id);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a hand-over that starts once the request holds its locks waits for the deadline write and lands after it',
+      async () => {
+        await account('admin');
+        const by = await deleter();
+        const { to, handOver } = await memberOfACarWithADeclinedShare();
+        const pause = await holding('select 1 from sessions where user_id = ? for update', [to.id]);
+        const answer = scheduleAnswer(by, to)();
+        let handing: Awaited<ReturnType<typeof starting>> | undefined;
+        let waiterOnTheRequest = 0;
+        try {
+          const request = await untilWaiter(watched(answer), pause.pid);
+          handing = await starting(HAND_OVER, handOver);
+          const waiter = await untilWaiter(watched(handing.ran), request.pid);
+          waiterOnTheRequest = waiter.pid;
+        } finally {
+          await pause.release();
+          await handing?.release();
+        }
+
+        expect(await answer).toBe('200 ok');
+        expect(waiterOnTheRequest).toBe(handing?.pid ?? -1);
+        const [row] = await server.query<{ due: unknown; owner: string }>(
+          'select u.deletion_due_at as due, v.user_id as owner from users u, vehicles v where u.id = ? and v.id = ?',
+          [to.id, handOver[1] ?? '']
+        );
+        expect(row?.due ?? null).not.toBeNull();
+        expect(row?.owner).toBe(to.id);
       },
       TIMEOUT_MS
     );

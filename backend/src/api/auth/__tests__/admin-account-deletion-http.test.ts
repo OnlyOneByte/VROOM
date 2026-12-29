@@ -443,7 +443,9 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
         expect(cars).toMatch(
           /^with "locked_0" as \(select 1 from "vehicles" .*order by "vehicles"\."id" for update\)/
         );
-        expect(cars).toContain('from "users"');
+        expect(cars).toMatch(
+          /select 1 from "users" where "users"\."id" = \$\d+ and \(select count\(\*\) from "locked_\d+"\) >= 0 for update\)/
+        );
         expect(session).toMatch(/from "sessions" .* for share$/);
       } finally {
         keys.mockRestore();
@@ -481,6 +483,42 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
       details: { count: 1 },
     });
     await expectNothingScheduled(owner);
+  });
+
+  test('when a car handed over after the check keeps only a declined share, as the purge would refuse it', async () => {
+    const from = await createInvitee(ctx, 'late-hand-over-from');
+    const to = await createInvitee(ctx, 'late-hand-over-to');
+    const third = await createInvitee(ctx, 'late-hand-over-third');
+    await seedCar(ctx, 'late-hand-over-car', from.id);
+    await ctx.sql.run(
+      "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) VALUES ('late-member', 'late-hand-over-car', ?, ?, 'editor', 'accepted'), ('late-declined', 'late-hand-over-car', ?, ?, 'viewer', 'declined')",
+      [from.id, to.id, from.id, third.id]
+    );
+    const actor = { id: ctx.user.id, sessionId: await sessionIdOf(ctx.user.id) };
+    const guard = adminScheduleGuard(actor, to.id, to.email);
+    const handOverLandsAfterCheck = async (tx: AppHandle) => {
+      await guard.refuse(tx);
+      await rawAll(tx, sql`update vehicles set user_id = ${to.id} where id = 'late-hand-over-car'`);
+      await rawAll(tx, sql`delete from vehicle_shares where id = 'late-member'`);
+      await rawAll(
+        tx,
+        sql`update vehicle_shares set owner_id = ${to.id} where id = 'late-declined'`
+      );
+    };
+
+    const attempt = scheduleDeletion(
+      { id: to.id, sessionId: actor.sessionId, actorId: actor.id },
+      new Date(),
+      { ...guard, refuse: handOverLandsAfterCheck }
+    );
+
+    await expect(attempt).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'has_shared_cars',
+      details: { count: 1 },
+    });
+    expect(await hasLinkedCar(appContext().asyncDb, to.id)).toBe(true);
+    await expectNothingScheduled(to);
   });
 });
 
