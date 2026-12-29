@@ -1,6 +1,6 @@
 # HLD: close the remaining overlap gaps for Postgres pools above 1
 
-Status: proposed. Ticket: vr-82as (issue #3354). Area: backend (insurance, sync, transfers,
+Status: shipped. Ticket: vr-82as (issue #3354). Area: backend (insurance, sync, transfers,
 expenses, settings) and backend tests. Design ticket: vr-kxyn. Audited against `dev` at 20919aa
 (#3511).
 
