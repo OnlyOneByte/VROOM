@@ -178,8 +178,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     }
 
     function waiterOn(blocker?: number): Promise<{ pid: number; query: string }[]> {
-      const backends =
-        'select pid, query from pg_stat_activity where datname = current_database()';
+      const backends = 'select pid, query from pg_stat_activity where datname = current_database()';
       if (blocker === undefined) {
         return server.query(`${backends} and cardinality(pg_blocking_pids(pid)) > 0 limit 1`);
       }
