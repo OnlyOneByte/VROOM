@@ -40,6 +40,7 @@ const DENIED_THEN_HIDDEN = 'rxp-r-denied-then-hidden';
 const HIDDEN_THEN_DENIED = 'rxp-r-hidden-then-denied';
 const LATE_HIDDEN_THEN_DENIED = 'rxp-r-late-hidden-then-denied';
 const REVOKED = 'rxp-r-revoked';
+const UNLINKED = 'rxp-r-unlinked';
 const ROUTE_KEY = 'GET /api/v1/reminders/:id/expenses';
 const limits = CONFIG.rateLimit.global as { limit: number };
 const savedLimit = limits.limit;
@@ -238,6 +239,17 @@ async function expectParity(reminderId: string, who: Caller[] = callers) {
   return seen;
 }
 
+async function tripsOnBoth(cookie: string, reminderId: string) {
+  const trips = async (app: { request: TestApp['app']['request'] }) => {
+    const trace = await traceRequest(async () =>
+      app.request(path(reminderId), { headers: { cookie } })
+    );
+    expect(trace.status).toBe(200);
+    return trace.roundTrips;
+  };
+  return { reminderId, dev: await trips(referenceApp), now: await trips(ctx.app) };
+}
+
 async function ids(cookie: string, reminderId: string): Promise<string[]> {
   const res = await ctx.app.request(path(reminderId), { headers: { cookie } });
   expect(res.status).toBe(200);
@@ -359,20 +371,28 @@ describe('GET /reminders/:id/expenses matches dev', () => {
     const callersWithAccess = [ctx.cookie, m.viewer.cookie, m.editor.cookie, m.coOwner.cookie];
     for (const cookie of callersWithAccess) {
       for (const reminderId of [EMPTY, THREE, TIED]) {
-        const trips = async (app: { request: TestApp['app']['request'] }) => {
-          const trace = await traceRequest(async () =>
-            app.request(path(reminderId), { headers: { cookie } })
-          );
-          expect(trace.status).toBe(200);
-          return trace.roundTrips;
-        };
-        expect({ reminderId, dev: await trips(referenceApp), now: await trips(ctx.app) }).toEqual({
-          reminderId,
-          dev: 8,
-          now: 5,
-        });
+        expect(await tripsOnBoth(cookie, reminderId)).toEqual({ reminderId, dev: 8, now: 5 });
       }
     }
+  });
+
+  test('an expense on a car no longer linked to the reminder costs one grant read, six trips in all', async () => {
+    await reminder(UNLINKED, ctx.user.id, [CAR]);
+    await expense({ id: 'rxp-u1', car: CAR, reminderId: UNLINKED, category: 'misc', date: BASE });
+    await expense({
+      id: 'rxp-u2',
+      car: CAR_TWO,
+      reminderId: UNLINKED,
+      category: 'misc',
+      date: BASE + 1,
+    });
+    const callersWithAccess = [ctx.cookie, m.viewer.cookie, m.editor.cookie, m.coOwner.cookie];
+    for (const cookie of callersWithAccess) {
+      expect(await tripsOnBoth(cookie, UNLINKED)).toEqual({ reminderId: UNLINKED, dev: 9, now: 6 });
+    }
+    await expectParity(UNLINKED);
+    expect(await ids(ctx.cookie, UNLINKED)).toEqual(['rxp-u1', 'rxp-u2']);
+    expect(await ids(m.viewer.cookie, UNLINKED)).toEqual(['rxp-u1']);
   });
 
   test('an expense on a car whose share was revoked before the request returns no row', async () => {
@@ -396,6 +416,11 @@ describe('GET /reminders/:id/expenses matches dev', () => {
       CAR_TWO,
     ]);
     await expectParity(REVOKED);
+    expect(await tripsOnBoth(m.viewer.cookie, REVOKED)).toEqual({
+      reminderId: REVOKED,
+      dev: 9,
+      now: 6,
+    });
     expect(await ids(m.viewer.cookie, REVOKED)).toEqual(['rxp-v1']);
     expect(await ids(ctx.cookie, REVOKED)).toEqual(['rxp-v1', 'rxp-v2']);
   });
