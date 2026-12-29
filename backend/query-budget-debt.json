@@ -151,17 +151,20 @@
     "GET /api/v1/photos/receipt-drafts": {
       "issue": "#3545",
       "postgres": 5
+    },
+    "GET /api/v1/roles": {
+      "issue": "#3545",
+      "postgres": 8
+    },
+    "GET /api/v1/roles/:id/permissions": {
+      "issue": "#3545",
+      "postgres": 4
     }
   },
   "unbudgeted": [
     "GET /api/v1/auth/callback/link/:authProvider",
     "GET /api/v1/auth/callback/provider/google",
     "GET /api/v1/community/compare",
-    "GET /api/v1/roles",
-    "GET /api/v1/roles/:id/permissions",
-    "GET /api/v1/overrides",
-    "GET /api/v1/admin/invites",
-    "GET /api/v1/admin/pending-accounts",
     "POST /api/v1/auth/logout",
     "POST /api/v1/auth/refresh",
     "POST /api/v1/vehicles/:vehicleId/photos",
