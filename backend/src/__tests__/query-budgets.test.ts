@@ -552,6 +552,46 @@ async function displayNameChange(ctx: TestApp): Promise<PreparedCall> {
   };
 }
 
+const FAKE_STORAGE = {
+  domain: 'storage',
+  providerType: 'fake',
+  displayName: 'Budget storage',
+  credentials: {},
+};
+
+async function userWithFakeStorage(
+  ctx: TestApp,
+  idPrefix: string
+): Promise<{ user: Invitee; providerId: string }> {
+  const user = await createInvitee(ctx, idPrefix);
+  const res = await user.request('POST', '/api/v1/providers', FAKE_STORAGE);
+  const created = await json<DataEnvelope<{ id: string }>>(res);
+  expect(res.status, JSON.stringify(created)).toBe(201);
+  return { user, providerId: created.data.id };
+}
+
+async function addOneProvider(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-provider-add');
+  const check = async (res: Response) => {
+    const created = await json<DataEnvelope<{ providerType: string }>>(res);
+    expect(res.status, JSON.stringify(created)).toBe(201);
+    expect(created.data.providerType).toBe('fake');
+  };
+  return { call: { body: FAKE_STORAGE }, cookie: user.cookie, check };
+}
+
+async function renameProvider(ctx: TestApp): Promise<PreparedCall> {
+  const { user, providerId } = await userWithFakeStorage(ctx, 'budget-provider-rename');
+  const check = async (res: Response) =>
+    expect((await dataOf<{ displayName: string }>(res)).displayName).toBe('Budget renamed');
+  return {
+    path: `/api/v1/providers/${providerId}`,
+    call: { body: { displayName: 'Budget renamed' } },
+    cookie: user.cookie,
+    check,
+  };
+}
+
 async function endOtherSession(ctx: TestApp): Promise<PreparedCall> {
   const { user, otherStored } = await withTwoSessions(ctx, 'budget-end-session');
   const check = async (res: Response) => {
@@ -560,6 +600,28 @@ async function endOtherSession(ctx: TestApp): Promise<PreparedCall> {
   };
   return {
     path: `/api/v1/auth/sessions/${sessionHandleOf(otherStored)}`,
+    call: {},
+    cookie: user.cookie,
+    check,
+  };
+}
+
+async function deleteProviderWithoutPhotos(ctx: TestApp): Promise<PreparedCall> {
+  const { user, providerId } = await userWithFakeStorage(ctx, 'budget-provider-delete');
+  const check = async (res: Response) => {
+    expect(res.status, await res.clone().text()).toBe(204);
+    const left = await ctx.sql.all('SELECT id FROM user_providers WHERE id = ?', [providerId]);
+    expect(left).toEqual([]);
+  };
+  return { path: `/api/v1/providers/${providerId}`, call: {}, cookie: user.cookie, check };
+}
+
+async function backfillWithoutPhotos(ctx: TestApp): Promise<PreparedCall> {
+  const { user, providerId } = await userWithFakeStorage(ctx, 'budget-provider-backfill');
+  const check = async (res: Response) =>
+    expect(await dataOf<{ created: number }>(res)).toEqual({ created: 0 });
+  return {
+    path: `/api/v1/providers/${providerId}/backfill`,
     call: {},
     cookie: user.cookie,
     check,
@@ -698,6 +760,10 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'PUT /api/v1/shares/:id': (ctx) => ownerChangesAcceptedLevel(ctx),
   'PUT /api/v1/shares/:id/financials': (ctx) => ownerShowsAcceptedFinancials(ctx),
   'DELETE /api/v1/shares/:id': (ctx) => ownerRevokesAcceptedShare(ctx),
+  'POST /api/v1/providers': (ctx) => addOneProvider(ctx),
+  'PUT /api/v1/providers/:id': (ctx) => renameProvider(ctx),
+  'DELETE /api/v1/providers/:id': (ctx) => deleteProviderWithoutPhotos(ctx),
+  'POST /api/v1/providers/:id/backfill': (ctx) => backfillWithoutPhotos(ctx),
 };
 
 const PREPARED: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
