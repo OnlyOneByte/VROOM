@@ -5,13 +5,13 @@ type Box = { x: number; y: number; width: number; height: number };
 
 const SAVE_CLICK_POINT = { x: 20, y: 4 };
 const CLOCK_STEP_MS = 50;
-const PAUSE_LEAD_MS = 1000;
+const CLOCK_START = Date.parse('2026-06-15T10:00:00.000Z');
+const PAUSE_AT = CLOCK_START + 3_600_000;
 
 type SteppedClock = { until: (ready: () => Promise<boolean>) => Promise<void> };
 
 async function pauseClock(page: Page): Promise<SteppedClock> {
-	const now = await page.evaluate(() => Date.now());
-	await page.clock.pauseAt(now + PAUSE_LEAD_MS);
+	await page.clock.pauseAt(PAUSE_AT);
 	return {
 		until: async ready => {
 			await expect
@@ -147,7 +147,7 @@ test.describe('Adding an expense does not wait for the server', () => {
 			}
 		);
 
-		await page.clock.install();
+		await page.clock.install({ time: CLOCK_START });
 
 		await fillCarWash(page);
 		const clock = await pauseClock(page);
@@ -178,6 +178,7 @@ test.describe('Adding an expense does not wait for the server', () => {
 		expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(saveBox.y);
 		expect(await receivesPointerAt(save, saveBox, SAVE_CLICK_POINT)).toBe(true);
 		await noteToastShownOnClick(save, 'Saved $12.34');
+		await expect(toast).toBeVisible();
 		await save.click({ position: SAVE_CLICK_POINT });
 		await expect(page.locator('html')).toHaveAttribute('data-toast-shown-on-click', 'true');
 		await page.clock.resume();
