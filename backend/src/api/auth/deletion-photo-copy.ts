@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createId } from '@paralleldrive/cuid2';
-import { and, asc, eq, gt, inArray, ne, notInArray, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, ne, or, type SQL, sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import type { AppHandle } from '../../db/handle';
 import { type LockTarget, lockAll } from '../../db/row-locks';
@@ -203,15 +203,6 @@ type Checkpoint = 'go' | 'moved' | 'cancelled' | 'unusable target';
 
 const UNHEALTHY_STATUSES = ['disabled', 'needs_reauth', 'error'];
 
-function usableTarget(db: AppHandle, targetId: string) {
-  return db
-    .select({ id: userProviders.id })
-    .from(userProviders)
-    .where(
-      and(eq(userProviders.id, targetId), notInArray(userProviders.status, UNHEALTHY_STATUSES))
-    );
-}
-
 function refStillWaits(db: AppHandle, leaverId: string, photo: Waiting) {
   return db
     .select({ id: photoRefs.id })
@@ -233,21 +224,19 @@ async function checkpoint(
   db: AppHandle,
   request: DeletionRequest,
   photo: Waiting,
-  targetId?: string
+  target?: UserProvider
 ): Promise<Checkpoint> {
   const [row] = await db
     .select({
       dueAt: users.deletionDueAt,
       waits: asFlag(sql`exists ${refStillWaits(db, request.id, photo)}`),
-      usable: asFlag(
-        targetId === undefined ? sql`1 = 1` : sql`exists ${usableTarget(db, targetId)}`
-      ),
     })
     .from(users)
     .where(eq(users.id, request.id));
   if (!row || row.dueAt?.getTime() !== request.dueAt.getTime()) return 'cancelled';
   if (Number(row.waits) !== 1) return 'moved';
-  return Number(row.usable) === 1 ? 'go' : 'unusable target';
+  if (target === undefined) return 'go';
+  return (await sameDestination(db, photo.recipientId, target)) ? 'go' : 'unusable target';
 }
 
 async function stillWaiting(
@@ -309,8 +298,12 @@ function repointLocks(move: Repoint): LockTarget[] {
   ];
 }
 
-async function sameDestination(tx: AppHandle, move: Repoint): Promise<boolean> {
-  const [row] = await tx
+async function sameDestination(
+  db: AppHandle,
+  recipientId: string,
+  target: UserProvider
+): Promise<boolean> {
+  const [row] = await db
     .select({
       userId: userProviders.userId,
       domain: userProviders.domain,
@@ -320,15 +313,15 @@ async function sameDestination(tx: AppHandle, move: Repoint): Promise<boolean> {
       credentials: userProviders.credentials,
     })
     .from(userProviders)
-    .where(eq(userProviders.id, move.target.id));
+    .where(eq(userProviders.id, target.id));
   return (
     row !== undefined &&
-    row.userId === move.recipientId &&
+    row.userId === recipientId &&
     row.domain === 'storage' &&
     !UNHEALTHY_STATUSES.includes(row.status) &&
-    row.providerType === move.target.providerType &&
-    row.credentials === move.target.credentials &&
-    JSON.stringify(row.config) === JSON.stringify(move.target.config)
+    row.providerType === target.providerType &&
+    row.credentials === target.credentials &&
+    JSON.stringify(row.config) === JSON.stringify(target.config)
   );
 }
 
@@ -349,7 +342,7 @@ async function activeAtTarget(tx: AppHandle, move: Repoint): Promise<boolean> {
 async function stillTheSameMove(tx: AppHandle, move: Repoint): Promise<boolean> {
   return (
     (await stillWaiting(tx, move.request, move)) &&
-    (await sameDestination(tx, move)) &&
+    (await sameDestination(tx, move.recipientId, move.target)) &&
     !(await activeAtTarget(tx, move))
   );
 }
@@ -551,6 +544,19 @@ async function* destinationsFor(
   }
 }
 
+async function refusedBeforeRepoint(
+  request: DeletionRequest,
+  photo: CopyCandidate,
+  written: Written & { row: UserProvider },
+  source: Buffer
+): Promise<CopyResult | null> {
+  const beforeReadBack = halted(
+    await checkpoint(appContext().asyncDb, request, photo, written.row)
+  );
+  if (beforeReadBack) return beforeReadBack;
+  return (await readsBack(written, photo, source)) ? null : 'skipped';
+}
+
 async function settle(
   request: DeletionRequest,
   photo: CopyCandidate,
@@ -558,15 +564,16 @@ async function settle(
   source: Buffer,
   now: Date
 ): Promise<CopyResult> {
-  const db = appContext().asyncDb;
-  const beforeReadBack = halted(await checkpoint(db, request, photo, written.row.id));
-  if (beforeReadBack) {
+  let refused: CopyResult | null;
+  try {
+    refused = await refusedBeforeRepoint(request, photo, written, source);
+  } catch (error) {
     await removeUnusedUpload(written, photo);
-    return beforeReadBack;
+    throw error;
   }
-  if (!(await readsBack(written, photo, source))) {
+  if (refused) {
     await removeUnusedUpload(written, photo);
-    return 'skipped';
+    return refused;
   }
   let outcome: RepointOutcome;
   try {
@@ -627,7 +634,7 @@ async function copyOne(
   let failure: unknown = null;
   for (; !next.done; next = await targets.next()) {
     const target = next.value;
-    const beforeUpload = await checkpoint(db, request, photo, target.row.id);
+    const beforeUpload = await checkpoint(db, request, photo, target.row);
     if (beforeUpload === 'unusable target') continue;
     const stop = halted(beforeUpload);
     if (stop) return stop;
