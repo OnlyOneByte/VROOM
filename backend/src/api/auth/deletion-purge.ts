@@ -22,7 +22,6 @@ import { type LockTarget, lockAll, lockRows, rowLock } from '../../db/row-locks'
 import {
   auditEvents,
   expenses,
-  photoRefs,
   photos,
   reminders,
   roleAssignments,
@@ -42,10 +41,9 @@ import { auditRow } from '../audit/audit-log';
 import { UPDATED_AT_STEP_MS } from '../expenses/updated-at';
 import {
   copyLeaverPhotos,
-  droppedPhotoCounts,
-  onOthersRecordAtItsStorage,
+  othersPhotosAtItsStorage,
   photoEntityOwner,
-  waitsOnACopy,
+  recipientLocks,
 } from './deletion-photo-copy';
 import { DEMO_USER_ID } from './demo-account';
 
@@ -165,21 +163,19 @@ async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boolean> {
   return linked.length > 0;
 }
 
-async function photosElsewhereNeedTheAccount(tx: AppHandle, userId: string): Promise<boolean> {
-  const waiting = await tx
-    .select({ id: photoRefs.id })
-    .from(photoRefs)
-    .innerJoin(userProviders, eq(userProviders.id, photoRefs.providerId))
-    .innerJoin(photos, eq(photos.id, photoRefs.photoId))
-    .where(and(onOthersRecordAtItsStorage(userId), waitsOnACopy()))
-    .limit(1);
-  if (waiting.length > 0) return true;
+async function photosLeftBehind(
+  tx: AppHandle,
+  userId: string
+): Promise<Map<string, number> | null> {
+  await lockInTurn(tx, recipientLocks(userId));
+  const atItsStorage = await othersPhotosAtItsStorage(tx, userId);
+  if (atItsStorage.waiting) return null;
   const namingIt = await tx
     .select({ id: photos.id })
     .from(photos)
     .where(and(eq(photos.userId, userId), sql`${photoEntityOwner()} <> ${userId}`))
     .limit(1);
-  return namingIt.length > 0;
+  return namingIt.length > 0 ? null : atItsStorage.dropped;
 }
 
 async function serverUsesItsProvider(tx: AppHandle, userId: string): Promise<boolean> {
@@ -209,16 +205,19 @@ async function lockInTurn(tx: AppHandle, targets: readonly LockTarget[]): Promis
   for (const target of targets) await lockAll(tx, [target]);
 }
 
-async function blockerOf(tx: AppHandle, userId: string, now: Date): Promise<PurgeBlocker | null> {
+type Verdict = { blocker: PurgeBlocker } | { dropped: Map<string, number> };
+
+async function verdictOf(tx: AppHandle, userId: string, now: Date): Promise<Verdict> {
   await lockInTurn(tx, locksOnItsOwnRows(userId));
   if (!(await lockCarsWithItsExpenses(tx, userId))) throw new ExpensesMovedWhileLocking();
   await lockInTurn(tx, locksAheadOfTheAccount(userId));
-  if (!(await lockDueAccount(tx, userId, now))) return 'not_due';
-  if (await hasLinkedCar(tx, userId)) return 'shared';
-  if (!(await leavesAnAdmin(tx, userId))) return 'last_admin';
-  if (await photosElsewhereNeedTheAccount(tx, userId)) return 'photos_elsewhere';
-  if (await serverUsesItsProvider(tx, userId)) return 'server_ai_provider';
-  return null;
+  if (!(await lockDueAccount(tx, userId, now))) return { blocker: 'not_due' };
+  if (await hasLinkedCar(tx, userId)) return { blocker: 'shared' };
+  if (!(await leavesAnAdmin(tx, userId))) return { blocker: 'last_admin' };
+  const dropped = await photosLeftBehind(tx, userId);
+  if (!dropped) return { blocker: 'photos_elsewhere' };
+  if (await serverUsesItsProvider(tx, userId)) return { blocker: 'server_ai_provider' };
+  return { dropped };
 }
 
 async function removeItsPhotosAndStorage(tx: AppHandle, userId: string): Promise<void> {
@@ -257,8 +256,11 @@ async function attributeToFormerMember(tx: AppHandle, userId: string, now: Date)
     .where(createdOnOthersCars(userId));
 }
 
-async function recordDroppedPhotos(tx: AppHandle, userId: string, now: Date): Promise<void> {
-  const counts = await droppedPhotoCounts(tx, userId);
+async function recordDroppedPhotos(
+  tx: AppHandle,
+  counts: Map<string, number>,
+  now: Date
+): Promise<void> {
   if (counts.size === 0) return;
   await tx.insert(auditEvents).values(
     [...counts].map(([recipientId, count]) => ({
@@ -276,8 +278,13 @@ async function recordDroppedPhotos(tx: AppHandle, userId: string, now: Date): Pr
   );
 }
 
-async function removeAccount(tx: AppHandle, userId: string, now: Date): Promise<void> {
-  await recordDroppedPhotos(tx, userId, now);
+async function removeAccount(
+  tx: AppHandle,
+  userId: string,
+  dropped: Map<string, number>,
+  now: Date
+): Promise<void> {
+  await recordDroppedPhotos(tx, dropped, now);
   await removeItsPhotosAndStorage(tx, userId);
   await keepRolesOthersHold(tx, userId);
   await attributeToFormerMember(tx, userId, now);
@@ -299,9 +306,9 @@ export async function purgeAccount(userId: string, now = new Date()): Promise<Pu
   try {
     return await appContext().asyncDb.transaction(async (tx) => {
       await holdRoleManagers(tx);
-      const blocker = await blockerOf(tx, userId, now);
-      if (blocker) return blocker;
-      await removeAccount(tx, userId, now);
+      const verdict = await verdictOf(tx, userId, now);
+      if ('blocker' in verdict) return verdict.blocker;
+      await removeAccount(tx, userId, verdict.dropped, now);
       return 'purged';
     });
   } catch (error) {
@@ -326,9 +333,10 @@ function duePage(now: Date, after: DueRequest | null): Promise<DueRequest[]> {
     .limit(PURGE_BATCH_SIZE);
 }
 
-async function tryPurge(userId: string, now: Date): Promise<PurgeOutcome | 'failed'> {
+async function tryPurge(request: DueRequest, now: Date): Promise<PurgeOutcome | 'failed'> {
+  const userId = request.id;
   try {
-    await copyLeaverPhotos(userId, now);
+    if (request.dueAt) await copyLeaverPhotos({ id: userId, dueAt: request.dueAt }, now);
     const outcome = await purgeAccount(userId, now);
     if (outcome !== 'purged' && outcome !== 'not_due') {
       logger.info('Account deletion stays blocked', { userId, reason: outcome });
@@ -357,7 +365,7 @@ export async function purgeDueDeletions(now = new Date()): Promise<PurgeTally> {
   let after: DueRequest | null = null;
   for (;;) {
     const page = await duePage(now, after);
-    for (const request of page) tally[await tryPurge(request.id, now)]++;
+    for (const request of page) tally[await tryPurge(request, now)]++;
     if (page.length < PURGE_BATCH_SIZE) return tally;
     after = page[page.length - 1] ?? null;
   }

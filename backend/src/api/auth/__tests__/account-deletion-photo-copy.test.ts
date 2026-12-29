@@ -68,10 +68,12 @@ const deletedAudits = (id: string) =>
   );
 
 const refsOf = (photoId: string) =>
-  ctx.sql.all<{ id: string; provider_id: string; status: string }>(
-    'SELECT id, provider_id, status FROM photo_refs WHERE photo_id = ? ORDER BY id',
+  ctx.sql.all<{ provider_id: string; status: string }>(
+    'SELECT provider_id, status FROM photo_refs WHERE photo_id = ? ORDER BY provider_id, status',
     [photoId]
   );
+
+const leaveRequest = () => ({ id: ctx.user.id, dueAt: atDeadline() });
 
 describe('photos on a car handed over before the account leaves', () => {
   const buckets = new Map<string, FakeStorageProvider>();
@@ -81,7 +83,7 @@ describe('photos on a car handed over before the account leaves', () => {
   let leaving: string;
   let receiving: string;
 
-  async function connectStorage(userId: string, providerId: string): Promise<void> {
+  async function addStorage(userId: string, providerId: string): Promise<void> {
     await ctx.sql.run(
       "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status) VALUES (?, ?, 'storage', 's3', 'Bucket', '', ?, 'active')",
       [
@@ -94,6 +96,10 @@ describe('photos on a car handed over before the account leaves', () => {
         }),
       ]
     );
+  }
+
+  async function connectStorage(userId: string, providerId: string): Promise<void> {
+    await addStorage(userId, providerId);
     const storage = JSON.stringify({
       defaults: { vehicle_photos: providerId },
       providerCategories: {
@@ -182,7 +188,7 @@ describe('photos on a car handed over before the account leaves', () => {
   test('after the grace copy and the purge, the recipient reads the copied bytes through their photo endpoint', async () => {
     expect(await copyPhotosForPendingDeletions(inGrace())).toBe(1);
 
-    expect(await refsOf(PHOTO)).toEqual([{ id: REF, provider_id: receiving, status: 'active' }]);
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
     expect(
       (await bucket(leaving).download({ providerType: 'fake', externalId: leavingKey })).toString()
     ).toBe(BYTES);
@@ -193,7 +199,7 @@ describe('photos on a car handed over before the account leaves', () => {
     const res = await thumbnail();
     expect(res.status).toBe(200);
     expect(await res.text()).toBe(BYTES);
-    expect(await refsOf(PHOTO)).toEqual([{ id: REF, provider_id: receiving, status: 'active' }]);
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
     expect(await droppedAudits()).toEqual([]);
   });
 
@@ -201,13 +207,13 @@ describe('photos on a car handed over before the account leaves', () => {
     await purgeExpiredSessions();
 
     expect(await stillThere(ctx.user.id)).toBe(true);
-    expect(await refsOf(PHOTO)).toEqual([{ id: REF, provider_id: receiving, status: 'active' }]);
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
   });
 
   test('a copy left for the purge gets its attempt there, and the account goes', async () => {
     expect((await purgeDueDeletions(atDeadline())).purged).toBe(1);
 
-    expect(await refsOf(PHOTO)).toEqual([{ id: REF, provider_id: receiving, status: 'active' }]);
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
     expect(await (await thumbnail()).text()).toBe(BYTES);
   });
 
@@ -236,7 +242,7 @@ describe('photos on a car handed over before the account leaves', () => {
 
     failing.mockRestore();
     expect((await purgeDueDeletions(atDeadline())).purged).toBe(1);
-    expect(await refsOf(PHOTO)).toEqual([{ id: REF, provider_id: receiving, status: 'active' }]);
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
   });
 
   test('re-running the copy makes no provider call and changes no row', async () => {
@@ -247,7 +253,7 @@ describe('photos on a car handed over before the account leaves', () => {
     const downloads = spyOn(bucket(leaving), 'download');
 
     expect(await copyPhotosForPendingDeletions(inGrace())).toBe(0);
-    expect(await copyLeaverPhotos(ctx.user.id, inGrace())).toBe(0);
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
 
     expect(createInstance.mock.calls.length).toBe(calls);
     expect(uploads).not.toHaveBeenCalled();
@@ -273,9 +279,9 @@ describe('photos on a car handed over before the account leaves', () => {
       [PHOTO, receiving]
     );
 
-    expect(await copyLeaverPhotos(ctx.user.id, inGrace())).toBe(1);
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(1);
 
-    expect(await refsOf(PHOTO)).toEqual([{ id: REF, provider_id: receiving, status: 'active' }]);
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
   });
 
   test('a copy that loses to another copy removes its own upload and leaves the ref alone', async () => {
@@ -292,16 +298,236 @@ describe('photos on a car handed over before the account leaves', () => {
       return stored;
     });
 
-    expect(await copyLeaverPhotos(ctx.user.id, inGrace())).toBe(0);
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
 
     expect(uploadedKey).not.toBe('');
     await expect(
       store.download({ providerType: 'fake', externalId: uploadedKey })
     ).rejects.toThrow();
     expect(await refsOf(PHOTO)).toEqual([
-      { id: REF, provider_id: leaving, status: 'active' },
-      { id: 'copy-won', provider_id: receiving, status: 'active' },
+      { provider_id: leaving, status: 'active' },
+      { provider_id: receiving, status: 'active' },
     ]);
+  });
+  async function photoOnTheCar(photoId: string, refId: string, providerId: string): Promise<void> {
+    const stored = await bucket(providerId).upload({
+      buffer: Buffer.from(BYTES),
+      fileName: FILE_NAME,
+      mimeType: 'image/jpeg',
+      entityType: 'vehicle',
+      entityId: CAR,
+      pathHint: 'VROOM/Cars',
+    });
+    await ctx.sql.run(
+      "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES (?, ?, 'vehicle', ?, ?, 'image/jpeg', 23) ON CONFLICT (id) DO NOTHING",
+      [photoId, member.id, CAR, FILE_NAME]
+    );
+    await ctx.sql.run(
+      "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES (?, ?, ?, ?, 'active')",
+      [refId, photoId, providerId, stored.externalId]
+    );
+  }
+
+  async function moveTheCarTo(userId: string): Promise<void> {
+    await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [userId, CAR]);
+    await ctx.sql.run('UPDATE photos SET user_id = ? WHERE entity_id = ?', [userId, CAR]);
+  }
+
+  async function handOverAgain(next: Invitee): Promise<void> {
+    await ctx.sql.run(
+      "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, 'editor', 'accepted', ?)",
+      [`share-${CAR}-${next.id}`, CAR, member.id, next.id, next.email]
+    );
+    const offer = await member.request('POST', '/api/v1/transfers', {
+      vehicleId: CAR,
+      toUserId: next.id,
+      copyPhotos: true,
+    });
+    expect(offer.status, await offer.clone().text()).toBe(201);
+    const offerId = (await json<DataEnvelope<{ id: string }>>(offer)).data.id;
+    const accepted = await next.request('POST', `/api/v1/transfers/${offerId}/accept`);
+    expect(accepted.status, await accepted.clone().text()).toBe(200);
+  }
+
+  test("the copy replaces the leaver's ref with a new one, so the car can be handed on with its photos", async () => {
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(1);
+    const [copy] = await ctx.sql.all<{ id: string }>(
+      'SELECT id FROM photo_refs WHERE photo_id = ?',
+      [PHOTO]
+    );
+    expect(copy?.id).not.toBe(REF);
+    expect(await ctx.sql.all('SELECT ref_id FROM photo_hand_overs')).toEqual([]);
+
+    const next = await createInvitee(ctx, 'copy-next');
+    await connectStorage(next.id, `${receiving}-next`);
+    await handOverAgain(next);
+
+    expect(await ctx.sql.all('SELECT ref_id FROM photo_hand_overs')).toEqual([
+      { ref_id: copy?.id },
+    ]);
+    const res = await next.request('GET', `/api/v1/photos/vehicle/${CAR}/${PHOTO}/thumbnail`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(BYTES);
+  });
+
+  test("a hand-over cleanup still holding the leaver's ref id cannot remove the copy", async () => {
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(1);
+
+    await ctx.sql.run('DELETE FROM photo_refs WHERE id IN (?)', [REF]);
+
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
+  });
+
+  test('a car that changes hands while its photo downloads is not written to the former owner', async () => {
+    const next = await createInvitee(ctx, 'copy-next');
+    const source = bucket(leaving);
+    const realDownload = source.download.bind(source);
+    spyOn(source, 'download').mockImplementation(async (...args) => {
+      await moveTheCarTo(next.id);
+      return realDownload(...args);
+    });
+    const uploads = spyOn(bucket(receiving), 'upload');
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+    expect(uploads).not.toHaveBeenCalled();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+  });
+
+  test('a car that changes hands during the upload keeps its ref at the leaving storage and the upload is removed', async () => {
+    const next = await createInvitee(ctx, 'copy-next');
+    const store = bucket(receiving);
+    const realUpload = store.upload.bind(store);
+    let uploadedKey = '';
+    spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
+      const stored = await realUpload(params);
+      uploadedKey = stored.externalId;
+      await moveTheCarTo(next.id);
+      return stored;
+    });
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+    expect(uploadedKey).not.toBe('');
+    await expect(
+      store.download({ providerType: 'fake', externalId: uploadedKey })
+    ).rejects.toThrow();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+  });
+
+  test("storage whose settings change during the upload doesn't take the ref, and the upload is removed", async () => {
+    const store = bucket(receiving);
+    const realUpload = store.upload.bind(store);
+    let uploadedKey = '';
+    spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
+      const stored = await realUpload(params);
+      uploadedKey = stored.externalId;
+      await ctx.sql.run('UPDATE user_providers SET config = ? WHERE id = ?', [
+        JSON.stringify({
+          endpoint: 'https://s3.example.com',
+          bucket: 'other',
+          providerRootPath: 'VROOM',
+        }),
+        receiving,
+      ]);
+      return stored;
+    });
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+    await expect(
+      store.download({ providerType: 'fake', externalId: uploadedKey })
+    ).rejects.toThrow();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+  });
+
+  test('a cancelled request starts no further upload or download', async () => {
+    await photoOnTheCar('copy-photo-2', 'copy-photo-2-ref', leaving);
+    const source = bucket(leaving);
+    const realDownload = source.download.bind(source);
+    const downloads = spyOn(source, 'download').mockImplementation(async (...args) => {
+      await ctx.sql.run(
+        'UPDATE users SET deletion_requested_at = NULL, deletion_due_at = NULL WHERE id = ?',
+        [ctx.user.id]
+      );
+      return realDownload(...args);
+    });
+    const uploads = spyOn(bucket(receiving), 'upload');
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+    expect(downloads).toHaveBeenCalledTimes(1);
+    expect(uploads).not.toHaveBeenCalled();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+    expect(await refsOf('copy-photo-2')).toEqual([{ provider_id: leaving, status: 'active' }]);
+  });
+
+  test('a recipient whose default storage refuses the file gets the copy in their other storage', async () => {
+    const spare = `${receiving}-spare`;
+    await addStorage(member.id, spare);
+    spyOn(bucket(receiving), 'upload').mockRejectedValue(new Error('quota exceeded'));
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(1);
+
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: spare, status: 'active' }]);
+    expect((await purgeDueDeletions(atDeadline())).purged).toBe(1);
+  });
+
+  test('a photo held in two leaving storages is uploaded to the recipient once', async () => {
+    const backup = `${leaving}-backup`;
+    await addStorage(ctx.user.id, backup);
+    await photoOnTheCar(PHOTO, 'copy-photo-ref-backup', backup);
+    const uploads = spyOn(bucket(receiving), 'upload');
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(1);
+
+    expect(uploads).toHaveBeenCalledTimes(1);
+    expect(await refsOf(PHOTO)).toEqual(
+      [
+        { provider_id: backup, status: 'active' },
+        { provider_id: receiving, status: 'active' },
+      ].sort((a, b) => a.provider_id.localeCompare(b.provider_id))
+    );
+    expect((await purgeDueDeletions(atDeadline())).purged).toBe(1);
+    expect(uploads).toHaveBeenCalledTimes(1);
+  });
+
+  test('refs after a full batch of failing ones get their attempt on the next run, and the failing ones stay retryable', async () => {
+    const revoked = `${leaving}-revoked`;
+    await addStorage(ctx.user.id, revoked);
+    await photoOnTheCar('copy-photo-2', 'a-revoked-ref', revoked);
+    const failing = spyOn(bucket(revoked), 'download').mockRejectedValue(new Error('revoked'));
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace(), 1)).toBe(0);
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace(), 1)).toBe(1);
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
+    expect(failing).toHaveBeenCalledTimes(1);
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace(), 1)).toBe(0);
+    expect(failing).toHaveBeenCalledTimes(2);
+    expect(await refsOf('copy-photo-2')).toEqual([{ provider_id: revoked, status: 'active' }]);
+  });
+
+  test("an active copy in recipient storage that needs signing in again doesn't count, so the purge waits", async () => {
+    await ctx.sql.run("UPDATE user_providers SET status = 'needs_reauth' WHERE id = ?", [
+      receiving,
+    ]);
+    await ctx.sql.run(
+      "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES ('copy-stale', ?, ?, 'VROOM/stale.jpg', 'active')",
+      [PHOTO, receiving]
+    );
+    const uploads = spyOn(bucket(receiving), 'upload');
+
+    const tally = await purgeDueDeletions(atDeadline());
+
+    expect(tally.photos_elsewhere).toBe(1);
+    expect(uploads).not.toHaveBeenCalled();
+    expect(await stillThere(ctx.user.id)).toBe(true);
+    expect(await refsOf(PHOTO)).toEqual([
+      { provider_id: leaving, status: 'active' },
+      { provider_id: receiving, status: 'active' },
+    ]);
+    expect(await droppedAudits()).toEqual([]);
   });
 });
 
@@ -377,9 +603,7 @@ describe('photos whose recipient has no storage to copy into', () => {
 
     expect(tally.photos_elsewhere).toBe(1);
     expect(await stillThere(ctx.user.id)).toBe(true);
-    expect(await refsOf('reauth-photo-0')).toEqual([
-      { id: 'reauth-photo-0-ref', provider_id: STORAGE, status: 'active' },
-    ]);
+    expect(await refsOf('reauth-photo-0')).toEqual([{ provider_id: STORAGE, status: 'active' }]);
     expect(await droppedAudits()).toEqual([]);
   });
 });

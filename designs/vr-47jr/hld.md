@@ -83,7 +83,7 @@ SQL fragments:
 
 | Class | Predicate (added to the recipient query) | Copy step | Purge |
 |---|---|---|---|
-| **safe** | `exists (select 1 from photo_refs o join user_providers ou on ou.id = o.provider_id where o.photo_id = r.photo_id and ou.user_id = OWNER(p) and o.status = 'active')` | skip | cascades with the leaver's provider (no loss: the recipient already holds an active copy) |
+| **safe** | `exists (select 1 from photo_refs o join user_providers ou on ou.id = o.provider_id where o.photo_id = r.photo_id and ou.user_id = OWNER(p) and o.status = 'active' and ou.status not in ('needs_reauth', 'error'))` | skip | cascades with the leaver's provider (no loss: the recipient already holds an active copy) |
 | **odd** | not safe and `p.user_id <> OWNER(p)` | skip | blocks with `photos_elsewhere`, as today |
 | **copyable** | not safe, not odd, and `RECIPIENT_HAS_STORAGE` | copy | gets one more copy attempt; any still left blocks with `photos_elsewhere` |
 | **no storage** | not safe, not odd, and not `RECIPIENT_HAS_STORAGE` | skip | dropped with the leaver's providers and counted in the audit |
@@ -100,7 +100,9 @@ exists (select 1 from user_providers s
 existing hand-over queue (`queueHandOverCopies`: domain storage, not `disabled`) and in
 `copyTarget` (which accepts a provider only if it takes the MIME type). `error` and
 `needs_reauth` count as connected: the user can fix them, so their photos are recoverable and
-must block rather than drop.
+must block rather than drop. For the same reason an active copy in `error` or `needs_reauth`
+storage doesn't make a row **safe**: that storage rejects reads now, so the row stays copyable
+and blocks until the recipient reconnects or another target takes the copy.
 
 The **odd** class exists because reads go through `providerForRef(ref, photo.userId)`. A photo
 row naming a third account, neither the leaver nor the record's owner, can't be served from
@@ -117,80 +119,122 @@ before `purgeDueDeletions`:
 
 1. Page through `users` where `deletion_due_at > now` and `id <> DEMO_USER_ID`, ordered
    `(deletion_due_at, id)` with keyset paging. This mirrors `duePage`, but for accounts not yet
-   due; due accounts get their attempt from the purge.
-2. For each account, run `copyLeaverPhotos(leaverId, limit)`: the recipient query filtered to the
-   **copyable** class, keyset-paged by `r.id`, at most `PHOTO_COPY_BATCH = 200` refs per account
-   per run. Across the 7 daily runs that is 1,400 refs per account; anything left is handled at
-   the purge and on later runs.
+   due; due accounts get their attempt from the purge. Each account is handed on as a
+   **request** `(id, deletion_due_at)`, and every later check is bound to that pair.
+2. For each request, run `copyLeaverPhotos(request, now, limit)`: the recipient query filtered to
+   the **copyable** class, keyset-paged by `r.id`, at most `PHOTO_COPY_BATCH = 200` refs per
+   account per run. The page starts after a **cursor** kept per request in memory (the last
+   ref id the previous run attempted); a page shorter than the limit clears it, so the next run
+   starts from the first ref again. A full page of refs that keep failing therefore can't starve
+   the refs after it: they get their attempt on the next run, and the failing ones come round
+   again after that. A restart loses the cursor, which only means starting from the first ref.
 3. Per ref, outside any transaction:
-   1. `target = copyTarget({ user_id: recipient, mime_type })`. This is the existing chooser in
-      `photos/hand-overs.ts`, exported: the recipient's default provider for the category, else
-      their oldest non-disabled storage that accepts the type. `null` means skip.
-   2. `source = registry.getProvider(fromProviderId, leaverId)`. This decrypts the leaver's row
-      under the leaver's own AAD.
-   3. `bytes = source.download({ providerType, externalId: storage_ref }, { maxBytes: MAX_FILE_SIZE })`,
+   1. **Still waiting?** One read: the ref is still at the leaver's provider, the request still
+      has the same `deletion_due_at`, `OWNER(p)` is still the selected recipient, and the row is
+      still **copyable**. If not, skip with no provider call. The same read runs again before
+      each upload (step 5), so a cancelled request, a car that changed hands, or a photo whose
+      other source ref was copied a moment ago (two leaver refs for one photo: primary and
+      backup) never starts a new external write.
+   2. **Targets.** `usableTargets({ user_id: recipient, mime_type }, category)` in
+      `photos/hand-overs.ts`: the recipient's default provider for the category, then their
+      other non-disabled storage oldest first, each only if it accepts the type. The existing
+      `copyTarget` is now its first element, so the hand-over queue is unchanged. A target that
+      already holds an active ref for this photo is left out. No target means skip.
+   3. `source = registry.getProvider(fromProviderId, leaverId)`. This decrypts the leaver's row
+      under the leaver's own AAD. `bytes = source.download(…, { maxBytes: MAX_FILE_SIZE })`
       inside `withTimeout(…, OPERATION_TIMEOUTS.DOWNLOAD)`.
-   4. `dest = registry.getProvider(target, recipient)`. This decrypts the recipient's row under the
-      recipient's own AAD. `pathHint = registry.resolveProviderFolderPath(target, recipient, category)`.
-   5. `stored = dest.upload({ fileName: p.file_name, buffer: bytes, mimeType, entityType, entityId, pathHint })`.
-   6. Run the **repoint transaction** (below). If it reports `lost`, call
-      `dest.delete({ providerType, externalId: stored.externalId })` (best effort, logged on failure)
-      so no stray copy is left in the recipient's storage.
-   7. Any error in steps 2 to 5 is caught per ref and logged at warn (ref id, photo id, error
-      code; never the file name). The ref stays as it was, and the loop moves on.
+   4. The recipient's storage rows are read once. For each target in order: `dest =
+      registry.getProvider(target, recipient, [row])`, which decrypts that row under the
+      recipient's own AAD. The row is kept as the **destination snapshot**.
+   5. `stored = dest.upload(…)`. If it throws, log at warn and try the next target. A failed
+      target is never grounds to drop: if every target fails the ref stays and the purge blocks.
+   6. Run the **repoint transaction** with the snapshot. If it reports `lost`, call
+      `dest.delete(stored)` (best effort, logged on failure) through the same instance, so the
+      cleanup reaches the storage that took the bytes.
+   7. Any error is caught per ref and logged at warn (ref id, photo id, error code; never the file
+      name). The ref stays as it was, and the loop moves on.
 
-**Repoint transaction** (`repointToRecipient`, one `asyncDb.transaction`):
+**Repoint transaction** (`repointToRecipient`, one `asyncDb.transaction`). One lock statement
+first (`lockAll`, one CTE per row, each waiting on the one before):
 
 ```sql
-select 1 from user_providers where id = :fromProviderId and user_id = :leaver  FOR SHARE   -- L1
-select provider_id from photo_refs where id = :refId                           FOR UPDATE  -- L2
--- lost unless L1 found the row and L2 still reads :fromProviderId
--- lost if (photo_id, a provider the recipient owns) already has an active ref
-delete from photo_refs
-  where photo_id = :photoId and provider_id = :target and status <> 'active'
-update photo_refs
-  set provider_id = :target, storage_ref = :stored.externalId, external_url = :stored.externalUrl,
-      status = 'active', error_message = null, retry_count = 0, synced_at = :now
-  where id = :refId and provider_id = :fromProviderId
+select 1 from vehicles where id = :carOfTheRecord                 FOR SHARE   -- R1 (car-based records only)
+select 1 from user_providers where id = :lowerOf(source, target)  FOR SHARE   -- R2
+select 1 from user_providers where id = :higherOf(source, target) FOR SHARE   -- R2
+select 1 from users where id = :leaver                            FOR SHARE   -- R3
+select 1 from photos where id = :photoId                          FOR SHARE   -- R4
+select 1 from photo_refs where id = :refId                        FOR UPDATE  -- R5
 ```
 
-- **One ref, repointed in place.** The row keeps its id, so a photo never has zero refs or two
-  refs for the same bytes, and the `(photo_id, provider_id)` unique index can't be hit: the
-  delete clears a superseded pending or failed hand-over ref at the target first.
+Then, under those locks, `lost` unless all of these hold:
+- the **still waiting** read of step 3.1 (same request, ref still at the leaver's provider, same
+  recipient, still copyable; this covers a cancelled request and a changed owner);
+- the destination row still exists, still belongs to the recipient, is `storage`, isn't
+  `disabled`, and has the same `provider_type`, `config` and `credentials` as the snapshot (an
+  S3 bucket edited in place during the upload makes the copy `lost`; token refreshes don't
+  rewrite `credentials`, so they don't);
+- no active ref for the photo is at the target.
+
+Then the writes:
+
+```sql
+delete from photo_refs where photo_id = :photoId and provider_id = :target     -- a pending or failed hand-over ref
+insert into photo_refs (id, photo_id, provider_id, storage_ref, external_url, status, retry_count, synced_at)
+  values (:newId, :photoId, :target, :stored.externalId, :stored.externalUrl, 'active', 0, :now)
+delete from photo_refs where id = :refId                                        -- cascades its photo_hand_overs row
+```
+
+- **Same ref lifecycle as a finished hand-over.** The recipient gets a new ref row, and the
+  leaver's ref is deleted with its `photo_hand_overs` row, exactly what `finishHandOvers` does
+  when the sync worker completes a hand-over. In one transaction there is never a moment with
+  zero or two refs for the photo at these two providers. Because the recipient's ref has a new
+  id, a hand-over cleanup that already selected the leaver's ref id deletes nothing, and a
+  later transfer from the recipient creates its own hand-over row for the new ref
+  (`accept-records.ts`'s `not exists (… hx.ref_id = hr.id)` sees none).
 - **Leaver's object untouched.** No `delete` call is made on the source provider. The leaver's
   object stays until the account's storage goes with the purge, as it does today.
 - **Credentials.** Each provider row is opened only by `getProvider(id, itsOwner)`.
   `user_providers` rows are never updated, copied or re-sealed. No credential leaves its row.
-- **Idempotent.** A repointed ref no longer matches `up.user_id = :leaver`, so a second run gets
-  zero rows and makes zero provider calls. A ref a repoint lost to is caught by the `where`
-  guard and the L2 re-check.
-- **Resumable.** Each ref commits on its own. A crash between upload and repoint leaves one
-  orphan object in the recipient's storage and an unchanged ref, and the next run copies again.
-  That is a duplicate file, never a loss.
-- A later `dropStaleHandOvers` removes any `photo_hand_overs` row for a repointed ref, because
-  `stillValid` requires `up.user_id = t.from_user_id`. Existing code, no change.
+- **Idempotent.** A copied photo has no ref at the leaver's storage any more, or the recipient
+  holds a readable copy, so a second run gets zero rows and makes zero provider calls.
+- **Resumable.** Each ref commits on its own, and the cursor moves on past failures. A crash
+  between upload and repoint leaves one orphan object in the recipient's storage and an
+  unchanged ref, and the next run copies again. That is a duplicate file, never a loss.
 
 ### 3. Purge (AC3)
 
-`tryPurge(userId, now)` becomes:
+`tryPurge(request, now)` becomes:
 
-1. `await copyLeaverPhotos(userId, PHOTO_COPY_BATCH)`: **the one more copy attempt** (a). Same
-   code as the grace step, outside the purge transaction.
-2. `purgeAccount(userId, now)`. S2a's transaction and lock order are unchanged
-   (`holdRoleManagers` → prefs share → own cars update → cars with its expenses no key update →
-   shares share → **leaver's `user_providers` update** → roles → reminders → `users` update →
-   sessions). Then `blockerOf` replaces S2a's first `photos_elsewhere` branch with:
-   - any **copyable** or **odd** row → return `photos_elsewhere`. The transaction rolls back,
-     nothing is written, and the daily job retries tomorrow (a). This also covers a ref
-     committed after step 1 while the purge waited on its locks.
+1. `await copyLeaverPhotos(request, now)`: **the one more copy attempt** (a). Same code as the
+   grace step, outside the purge transaction.
+2. `purgeAccount(userId, now)`. S2a's transaction and lock order are unchanged up to the
+   sessions (`holdRoleManagers` → prefs share → own cars update → cars with its expenses no key
+   update → shares share → **leaver's `user_providers` update** → roles → reminders → `users`
+   update → sessions). Where S2a checked its first `photos_elsewhere` branch, the purge now
+   **locks what the decision reads**, each in turn:
+   - the recipients' `storage` rows in `user_providers`, `FOR SHARE`, by id (a provider can't
+     be enabled, edited or removed under the decision);
+   - the recipients' `users` rows, `FOR UPDATE`, by id (inserting a provider takes `FOR KEY
+     SHARE` on its owner's row through the foreign key, so no recipient can connect new storage
+     until the purge ends);
+   - the photo rows of those refs, `FOR SHARE`, by id (a transfer can't move them to another
+     owner).
+
+   Then **one classification query** reads every ref at the leaver's storage on another
+   account's record, with two flags per row: waits (copyable or odd) and drops (no storage).
+   Both the blocker and the audit come from that one result, so they can't disagree:
+   - any row that waits → `photos_elsewhere`. The transaction rolls back, nothing is written,
+     and the daily job retries tomorrow (a). This also covers a ref committed after step 1
+     while the purge waited on its locks.
    - S2a's second branch (a photo row naming the leaver on another account's record) → still
      `photos_elsewhere`.
-3. In `removeAccount`, before `removeItsPhotosAndStorage`: select the **no storage** rows
-   grouped by recipient, `count(distinct r.photo_id)` per recipient. For each recipient, insert
+3. In `removeAccount`, before `removeItsPhotosAndStorage`: from that same result, count the
+   **no storage** rows per recipient (`count(distinct photo_id)`). For each recipient, insert
    one `audit_events` row with action `account.photos_dropped`, actor kind `system`, actor null,
    target type `user`, target id = the recipient, details `{"count": n}`. No file name, entity id,
    storage ref or leaver id goes in it (b). Those refs are then removed by the existing
    `delete from user_providers where user_id = :leaver` cascade, together with **safe** refs.
+   The locks above hold until that cascade commits, so the decision is still true when it runs.
    The photo rows stay: they belong to the recipient's record. A photo left with no ref behaves
    as it does today after a provider is disconnected.
 4. Everything after that is today's code, untouched (c): photo rows the leaver owns, role
@@ -217,33 +261,52 @@ locks. That adds two statements to the purge and no network I/O under the locks.
 
 ### 4. Lock order and interleavings
 
-The serialisation point is the leaver's `user_providers` row. The purge takes it `FOR UPDATE`
-(S2a, unchanged). The repoint takes it `FOR SHARE` (L1) before touching any `photo_refs` row
-(L2). Both take that row before any ref, so no cycle exists between them. The repoint's
-`update` changes `provider_id`, so the FK check takes `FOR KEY SHARE` on the recipient's
-provider row. The purge never locks recipient rows, so this adds no edge.
+Every transaction that touches these rows takes them in one order: **cars → `user_providers`
+→ `users` → photos → photo refs**. The purge (S2a) takes its cars, then the leaver's providers
+`FOR UPDATE`, then the leaver's `users` row, and only deletes photos and refs (through the
+cascade) at the end. The repoint takes R1 (the record's car) before R2 (both providers, the
+source and the **target**), then R3 (the leaver's `users` row), R4 (the photo) and only then R5
+(the ref). Its writes then need `FOR KEY SHARE` on the target provider and the photo for the new
+ref's foreign keys, which it already holds. So the repoint never holds a ref while waiting for
+a provider, a car or a user row.
+
+The purge's new recipient locks come after the leaver's own rows, in the same order
+(providers `FOR SHARE` → users `FOR UPDATE` → photos `FOR SHARE`), and none of them is
+`FOR UPDATE` on a row the repoint takes before it.
 
 | Order (Postgres) | What happens | Result |
 |---|---|---|
-| Repoint holds L1 or L2, then the purge starts | The purge's `user_providers … FOR UPDATE` waits on the repoint, which commits. The purge's check then sees no ref at the leaver's storage. | One ref, at the recipient. `purged` (if nothing else blocks). |
-| The purge holds its locks, then the repoint starts | The repoint's L1 waits. If the purge proceeds, it deletes the provider: L1 finds no row (READ COMMITTED re-check), so the repoint returns `lost` and deletes its upload. If the purge blocks (the ref is copyable), it rolls back: L1 gets the row, and the repoint commits. | No lost or double ref in either case. No deadlock. |
-| Two copiers (two instances) on one ref | The second waits on L2, then sees `provider_id` changed: `lost`, and it deletes its upload. | One ref. |
-| A sync worker mid-upload of a hand-over pending ref that the repoint deleted | Its later `updateStatus` updates zero rows. | One ref. A possible duplicate object in the recipient's storage, never a loss. |
+| Repoint holds its locks, then the **leaver's** purge starts | The purge's `user_providers … FOR UPDATE` waits on R2 (or its car lock waits on R1, if the leaver has expenses on that car). The repoint commits; the purge's check sees no ref at the leaver's storage. | One ref, at the recipient. `purged` (if nothing else blocks). |
+| The leaver's purge holds its locks, then the repoint starts | The repoint waits on R2 (holding at most the car share and the target's share, which the purge only takes `FOR SHARE`). If the purge proceeds, R2 finds the source row gone and the check returns `lost`, and the upload is deleted. If the purge blocks (copyable), it rolls back and the repoint commits. | No lost or double ref. No deadlock. |
+| Repoint holds its locks, then the **recipient's** purge starts | The recipient's purge takes its own cars `FOR UPDATE` first and waits on R1. The repoint commits; the recipient's purge then deletes the recipient's photo and its new ref with the account. For records without a car (insurance), the recipient's purge waits on R2 at its providers instead. | One ref until the recipient goes, then none. No deadlock. |
+| The recipient's purge holds its locks, then the repoint starts | The repoint waits on R1 (or R2) holding nothing the purge needs. The purge deletes the photo and its refs and commits; the repoint finds them gone: `lost`. | No ref, no deadlock. Before this round the repoint locked the ref before the target provider's key share, which was a cycle with this purge. |
+| The recipient disconnects the target during a repoint | The disconnect route locks the provider `FOR UPDATE` before it deletes its refs, the same order as the repoint: whichever is first, the other waits. If the disconnect goes first, R2 finds the target gone: `lost`. | No ref left on a deleted provider. |
+| A transfer of the recipient's car during a copy | The transfer locks the car (`no key update`) before it moves the photo rows; the repoint's R1 conflicts with it. Whichever is second re-reads after the other commits: the repoint sees a new owner (`lost`), or the transfer moves a photo whose ref is already at the recipient's storage and creates its own hand-over row for it. | The photo's ref never ends up in a former owner's storage. |
+| The leaver cancels during a copy | `cancelDeletion` updates the leaver's `users` row, which R3 holds `FOR SHARE`. If the cancel commits first, the check sees a different `deletion_due_at`: `lost`. | No copy is committed for a cancelled request. |
+| Two copiers (two instances) on one ref | The second waits on R5, then finds the ref gone: `lost`, and it deletes its upload. | One ref. |
+| A recipient connects storage during the purge | The insert waits on the purge's `FOR UPDATE` of the recipient's `users` row. | The purge's drop, and its audit row, describe what was true when it committed. |
 
 On SQLite, `rowLock()` and `lockAll()` are no-ops and the async driver serialises transactions
 on its one connection (`async-sqlite.ts` queue), so the repoint and the purge can't interleave.
+
+Known residual: two purges running at once on two instances, where each account holds photos
+for the other, can each wait on the other's providers. Postgres detects it, aborts one, and
+that purge is counted `failed` and retried on the next run; nothing is written. The same shape
+already exists in S2a for two accounts with expenses on each other's cars.
 
 ### 5. Failure handling
 
 | Failure | Grace step | Purge |
 |---|---|---|
 | Recipient has no storage (or only disabled storage, or only photo-only storage for a PDF) | skip, logged at debug | dropped, with an audit row per recipient |
-| `copyTarget` returns null although `RECIPIENT_HAS_STORAGE` holds (every provider fails to instantiate) | skip | blocks (`photos_elsewhere`), retried daily |
-| Source download fails (leaver's credentials revoked, object missing, timeout) | ref unchanged, logged at warn | blocks, retried daily (see risk R2) |
-| Upload fails (recipient's credentials, quota, timeout) | ref unchanged, logged at warn | blocks, retried daily |
-| The repoint transaction loses | the upload is deleted (best effort) | the locked check decides as usual |
+| The recipient's only active copy is in storage that `needs_reauth` or is in `error` | that copy doesn't count as safe; another target is tried, else skip | blocks (`photos_elsewhere`), retried daily, until the recipient reconnects |
+| No usable target although `RECIPIENT_HAS_STORAGE` holds (every provider fails to instantiate) | skip | blocks, retried daily |
+| Source download fails (leaver's credentials revoked, object missing, timeout) | ref unchanged, logged at warn; the cursor moves on | blocks, retried daily (see risk R2) |
+| Upload fails at one target (credentials, quota, timeout) | the next target is tried; if all fail the ref is unchanged | blocks, retried daily |
+| The destination changed during the upload (edited, disabled, removed) | `lost`; the upload is deleted through the instance that wrote it | the locked check decides as usual |
+| The repoint transaction loses for any other reason | the upload is deleted (best effort) | the locked check decides as usual |
 | The process dies mid-copy | at most one orphan object at the recipient | the next run redoes it |
-| The leaver cancels during grace | refs already repointed stay at the recipient. Nothing is lost, and the leaver's object still exists. | n/a |
+| The leaver cancels during grace | no new download or upload starts, and no copy commits after the cancel. Refs already copied stay at the recipient: nothing is lost, and the leaver's object still exists. | n/a |
 
 No copy failure flips the `session_cleanup` job status. A blocked purge doesn't flip it today
 either. The existing `Account deletion stays blocked` info log names the reason.
@@ -257,9 +320,9 @@ them, each with where it is kept.
 |---|---|
 | The leaver's provider row isn't kept or transferred | No `user_providers` write at all. The purge deletes the leaver's rows exactly as S2a does. |
 | Credentials decrypted only under their owner's AAD, nothing re-sealed | `getProvider(fromProviderId, leaverId)` for the read, `getProvider(target, recipientId)` for the write. No credential column is read outside `createProviderInstance`. |
-| A recoverable photo is never dropped | Only the **no storage** class drops. Copyable and odd rows block and retry. Safe rows already have an active copy at the recipient. |
+| A recoverable photo is never dropped | Only the **no storage** class drops, decided by one classification under locks that keep it true until the cascade. Copyable and odd rows block and retry. Safe rows already have an active copy in the recipient's readable storage. |
 | A drop is recorded, without names or content | One `account.photos_dropped` row per recipient, holding only `count`. |
-| Under S2a's locks, no new deadlock | §4, and AC8's two-connection test asserts `pg_stat_database.deadlocks` is unchanged. |
+| Under S2a's locks, no new deadlock | §4 (one order: cars → providers → users → photos → refs, for the leaver's purge, the recipient's purge, transfers and disconnects), and AC8's two-connection tests assert `pg_stat_database.deadlocks` is unchanged in each order. |
 | Nothing user-visible until vr-0w3o | No route, response, notification or frontend change. The new audit action has no frontend label, the same as `account.deleted` today (the admin list falls back to the key). |
 | No new self-hoster configuration | Only `download`, `upload` and `delete` on existing providers (AC11: not blocked). |
 | Schema additive or none, backup unchanged | None. No migration, and no backup format or fixture change (AC9). |
@@ -267,14 +330,16 @@ them, each with where it is kept.
 ### 7. Files
 
 - New `backend/src/api/auth/deletion-photo-copy.ts`: `photoEntityOwner`, class fragments,
-  recipient query, `copyLeaverPhotos`, `repointToRecipient`, `copyPhotosForPendingDeletions`.
+  recipient query, the purge's recipient locks and single classification, `copyLeaverPhotos`,
+  `repointToRecipient`, `copyPhotosForPendingDeletions`.
 - `backend/src/api/auth/deletion-purge.ts`: imports the above, the blocker split, the drop
-  audit, and the `tryPurge` attempt.
+  audit from the same classification, and the `tryPurge` attempt.
 - `backend/src/api/auth/session-purge.ts`: the grace step.
-- Outside the lease (`lease_needed`):
+- Outside the auth folder (granted in round 2):
   - `backend/src/api/audit/audit-log.ts`: `'account.photos_dropped': ['count']`, added to
     `SYSTEM_AUDIT_ACTIONS` (the route-map test needs every action to be used).
-  - `backend/src/api/photos/hand-overs.ts`: `export` on `copyTarget`, reused rather than copied.
+  - `backend/src/api/photos/hand-overs.ts`: `usableTargets`, the existing chooser as an ordered
+    list; `copyTarget` becomes its first element, unchanged for the hand-over queue.
 - `backend/src/test-helpers/postgres-suites.txt`: list the new SQLite/Postgres suite.
 
 ### 8. Tests
@@ -297,6 +362,14 @@ Postgres in CI through `postgres-suites.txt`, with fake buckets through the exis
 - **AC2**: the spy records `(row.id, row.userId)`, and only `(leaver row, leaver)` and
   `(recipient row, recipient)` occur. `user_providers` rows are unchanged after the copy. A
   `lost` repoint deletes its upload. A superseded pending ref at the target leaves one ref.
+- Round 3 regressions: the copy replaces the ref with a new id and no hand-over row, and the
+  recipient can hand the car on with photos (the next owner reads them); a cleanup holding the
+  old ref id can't remove the copy; a car that changes hands during the download makes no
+  upload, and during the upload makes the copy `lost` with the upload removed; storage edited
+  during the upload makes it `lost`; a cancelled request starts no further download or upload;
+  a failing default falls through to the recipient's other storage; one photo held in two
+  leaver storages is uploaded once; a full batch of failing refs doesn't starve the next ref,
+  and stays retryable; an active copy in `needs_reauth` storage doesn't count as safe.
 
 Existing tests: on inspection, the by-record-owner loop and `account-deletion-every-table.test.ts`
 (~605) name the leaver on the photo row, and the hand-over-gone case has a recipient with
@@ -306,40 +379,48 @@ the test keeps proving that a ref committed while the purge waits still blocks i
 
 The **AC8** cases are added to the existing `account-deletion-two-connections.test.ts` suite
 (Postgres only, `skipIf(!POSTGRES_LOCK_TEST_URL)`, already in `test:postgres-locks`), reusing its
-holder, blocker and `pg_blocking_pids` helpers.
-- **Repoint first**: `repointToRecipient` runs with a gate after its L1 and L2 lock statement and
-  keeps its transaction open. The purge starts, and a gate polls `pg_blocking_pids` until the
-  purge waits on the repoint. The repoint commits → `purged`, with one ref at the recipient.
-- **Purge first**: a blocker holds a session row `FOR SHARE`, so the purge waits after taking the
-  provider lock. `repointToRecipient` starts, and the gate waits until its pid is blocked by the
-  purge. The blocker commits → the purge returns `photos_elsewhere` and rolls back, then the
-  repoint commits, leaving one ref at the recipient. A no-storage variant gives `purged`, with
-  the repoint `lost` and zero refs.
-- Both orders: `pg_stat_database.deadlocks` is unchanged, and `count(*)` of refs per photo is ≤ 1
-  and as expected.
+holder, blocker and `pg_blocking_pids` helpers. Each asserts `pg_stat_database.deadlocks` is
+unchanged and the refs per photo are exactly as expected.
+- **Repoint first, leaver's purge**: `repointToRecipient` holds its lock statement open behind a
+  gate; the purge waits on it; the repoint commits → `purged`, one ref at the recipient.
+- **Purge first, leaver's purge**: a blocker holds a session row, so the purge waits holding the
+  leaver's providers; the repoint queues behind it; the purge returns `photos_elsewhere` and the
+  repoint commits. A no-storage variant gives `purged` with the drop audit and the repoint `lost`.
+- **Repoint first, recipient's purge** (the recipient is due too): the recipient's purge waits on
+  the repoint's car lock; the repoint commits; the purge removes the photo with the account.
+- **Purge first, recipient's purge**: the repoint queues behind the recipient's purge, which
+  completes; the repoint is `lost`, no ref is left.
+- **Storage connected during the purge**: the recipient's provider insert waits on the purge;
+  the purge drops with one audit row, and the insert then lands.
 
 ## Alternatives rejected
 
 - **Copy inside the purge transaction**: network I/O under S2a's locks (see the "why" in §3).
-- **Insert a new ref, then delete the leaver's**: two rows, so a window with a double ref or (on
-  a failed delete) a stray one. An in-place repoint is one row throughout.
+- **Repoint the existing ref row in place** (round 2): it kept the ref id, so the old hand-over
+  row stayed attached to a ref now in the recipient's storage, which broke the recipient's next
+  hand-over, and an in-flight cleanup holding that id could delete the copy. A new ref plus the
+  delete of the old one, in one transaction, matches `finishHandOvers` and has neither problem.
 - **Reuse the transfer hand-over flow (`photo_hand_overs` and the sync worker)**: that flow is
   tied to accepted transfers with `copy_photos` and a 7-day patience window, and it creates
   pending refs that the sync worker fills. It doesn't cover a ref whose hand-over row is gone,
   or `copy_photos = false`. Widening it would change transfer behaviour, which is out of scope.
 - **Re-seal the leaver's credentials for the recipient**: forbidden by #1568 (AAD per owner).
+- **A persistent copy cursor**: needs a column; the in-memory cursor gives the same progress
+  with no schema change, and losing it on restart only restarts from the first ref.
 
 ## Rollout and reversal
 
 There is no flag. The deletion request route exists, but nothing in the UI reaches it before
-vr-0w3o. Reverting the code restores S2a's block. Refs already repointed stay valid: they are
-ordinary active refs in the recipient's own storage. Drops can't be undone, which is why the
-**no storage** class is drawn narrowly (Q2).
+vr-0w3o. Reverting the code restores S2a's block. Copies already made stay valid: they are
+ordinary active refs in the recipient's own storage. A revert can't bring back the leaver's
+refs and hand-over rows the copies replaced; nothing needs them, since the recipient's ref serves
+the photo and the leaver's object is still in the leaver's storage until the purge. Drops can't
+be undone, which is why the **no storage** class is drawn narrowly (Q2).
 
 ## Open questions for the TPM
 
-- **Q1**: Accept the copy attempt just before the locked transaction, with the decision made
-  under the locks (§3), instead of network I/O inside it?
+- **Q1** (answered in round 2: accepted): the copy attempt runs just before the locked
+  transaction, with the decision made under the locks (§3).
 - **Q2**: "No connected storage" includes a recipient whose only storage is `disabled`, or is
   photo-only (Google Photos) for a PDF. Both drop at the purge. The alternative is to block
   those too, which would leave the purge blocked until the recipient changes their setup.
@@ -361,8 +442,10 @@ ordinary active refs in the recipient's own storage. Drops can't be undone, whic
 | D1 | Recipient = `photoEntityOwner()` (S2a's expression), exact query in §1 | two-way | Code only. This is what AC1 specifies. | nothing |
 | D2 | The purge's copy attempt runs just before its transaction. The decision is made under S2a's locks. | two-way | Move the repoint into the purge transaction: about 20 lines, no data impact | nothing |
 | D3 | "No connected storage" = no non-disabled storage row accepting the MIME type. A recipient in that class has their refs dropped at the purge. | **one-way** | Dropped refs can't be recovered once the leaver's provider row is gone | Recovering those photos later (Q2) |
-| D4 | Repoint the existing ref row in place, and delete a superseded non-active ref at the target in the same transaction | two-way | Code only. Refs stay valid either way. | nothing |
+| D4 | A copy inserts a new ref at the recipient's storage and deletes the leaver's ref and its hand-over row, in one transaction | **one-way** (per row) | A code revert stops new copies but can't restore the replaced refs or hand-over rows. Reads don't need them: the recipient's ref serves the photo. | Re-running a hand-over from the leaver's ref after a copy |
 | D5 | New audit action `account.photos_dropped`: target = recipient, details `{count}` only | **one-way** | Stored audit rows keep the name. Renaming later needs a data migration of `audit_events`. | nothing |
 | D6 | The odd class (photo row names a third account) keeps blocking, as today | two-way | Code only | nothing |
-| D7 | `PHOTO_COPY_BATCH = 200` refs per account per run, on the daily job | two-way | A constant | nothing |
+| D7 | `PHOTO_COPY_BATCH = 200` refs per account per run, on the daily job, from an in-memory cursor per request | two-way | A constant and a map | nothing |
 | D8 | Photo rows stay when their refs are dropped | two-way | Deleting them later is possible. Keeping them loses nothing. | nothing |
+| D9 | A copy counts as safe only in storage that isn't `needs_reauth` or `error` | two-way | Code only; a stricter rule only blocks more purges | nothing |
+| D10 | The purge locks the recipients' storage rows, `users` rows and the photos before it decides | two-way | Code only; the locks last for the purge transaction | nothing |
