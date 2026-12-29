@@ -150,6 +150,7 @@ src/api/expenses/__tests__/split-former-member.test.ts
 src/api/expenses/__tests__/split-leg-date-category-lock.test.ts
 src/api/expenses/__tests__/split-owner-scope.test.ts
 src/api/expenses/__tests__/split-repository.property.test.ts
+src/api/expenses/__tests__/split-writes-parity.test.ts
 src/api/expenses/__tests__/stale-write.test.ts
 src/api/expenses/__tests__/summary-cost-buckets.test.ts
 src/api/expenses/__tests__/summary-http.test.ts

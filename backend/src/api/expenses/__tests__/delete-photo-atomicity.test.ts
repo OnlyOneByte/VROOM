@@ -370,13 +370,13 @@ describe('DELETE /expenses/:id with stored photos', () => {
     const carB = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
     const carC = await seedVehicle(ctx, { make: 'Mazda', model: 'MX-5', year: 2020 });
     const { groupId, legOnB } = await splitWithReceipt(carA, carB);
-    const moved = moveLegAfterLookup(legOnB.id, carC, 2);
+    const moved = moveLegAfterLookup(legOnB.id, carC, 1);
 
     const res = await ctx.authed('DELETE', `/api/v1/expenses/split/${groupId}`);
     moved.restore();
     await photoCleanupsSettled();
 
-    expect(moved.seen.lookups, 'the handler looks the split up again').toBe(2);
+    expect(moved.seen.lookups, 'the handler reuses the split the access check found').toBe(1);
     expect(res.status, await res.clone().text()).toBe(409);
     expect(await res.text()).toContain('split changed while deleting');
     await expectSplitKept(groupId, [carA, carC]);
@@ -397,7 +397,7 @@ describe('DELETE /expenses/:id with stored photos', () => {
     moved.restore();
     await photoCleanupsSettled();
 
-    expect(moved.seen.lookups, 'the handler looks the split up again').toBe(2);
+    expect(moved.seen.lookups, 'the handler reuses the split the access check found').toBe(1);
     expect(res.status, await res.clone().text()).toBe(409);
     expect(await res.text()).toContain('split changed while deleting');
     await expectSplitKept(groupId, [carA, carC]);

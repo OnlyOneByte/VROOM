@@ -9,6 +9,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import * as splitRepository from '../../expenses/split-repository';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 
 let ctx: TestApp;
@@ -118,9 +119,13 @@ const paths: DeletePath[] = [
       return { url: `/api/v1/expenses/split/${body.data.groupId}`, photos: 2 };
     },
     failRows: () =>
-      spyOn(repos().expenses, 'deleteSplitExpense').mockRejectedValue(
-        new Error('forced row failure')
-      ),
+      ON_POSTGRES
+        ? spyOn(splitRepository, 'deleteLockedSplitInOneStatement').mockRejectedValue(
+            new Error('forced row failure')
+          )
+        : spyOn(repos().expenses, 'deleteSplitExpense').mockRejectedValue(
+            new Error('forced row failure')
+          ),
   },
   {
     name: 'a vehicle, with its expenses',

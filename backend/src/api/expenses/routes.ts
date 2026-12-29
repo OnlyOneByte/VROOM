@@ -67,7 +67,7 @@ import {
   splitCoordinates,
   storedCoordinates,
 } from '../location/point';
-import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
+import { deleteStoredPhotoObjects } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
@@ -110,6 +110,7 @@ import {
 import {
   assertFinancingSourceValid,
   assertSplitFinancingSourceValid,
+  deleteSplitGroup,
   locatedSplitGroup,
   locateSplitGroup,
   writeLockedSplitEdit,
@@ -295,7 +296,7 @@ const fromSplitGroup: ResourceOf = async (c) => {
 };
 
 const fromSplitGroupDeletable: ResourceOf = async (c) =>
-  exceptOwnArchived(c, rememberCarsAtCheck(c, (await fromSplitGroup(c)) as Resource[]));
+  exceptOwnArchived(c, rememberCarsAtCheck(c, splitGroupResources(await locateSplitGroup(c))));
 
 const fromSplitEdit: ResourceOf = async (c) => [
   ...splitGroupResources(await locateSplitGroup(c)),
@@ -507,11 +508,8 @@ routes.delete(
   zValidator('param', commonSchemas.idParam),
   authorize(fromSplitGroupDeletable),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
-
-    const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
-    if (!groupInfo) throw new NotFoundError('Split expense');
+    const groupInfo = locatedSplitGroup(c);
     const { writesFinancials: mayTouch } = await requireSplitWriteAccess(c, {
       method: 'even',
       vehicleIds: groupInfo.vehicleIds,
@@ -519,8 +517,7 @@ routes.delete(
     assertMayTouchFinancialExpense(mayTouch, groupInfo.sourceType);
     assertMaySeeExpense(mayTouch, groupInfo);
 
-    const legs = repos().expenses.splitDeleteOnCarsAtCheck(id, groupInfo.ownerId, carsAtCheck(c));
-    await deleteWithPhotos(groupInfo.ownerId, legs.photoOwners, legs.deleteRows);
+    await deleteSplitGroup(id, groupInfo.ownerId, carsAtCheck(c));
 
     return c.json({ success: true, message: 'Split expense deleted successfully' });
   }
