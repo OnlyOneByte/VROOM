@@ -156,6 +156,18 @@
       "issue": "#3545",
       "postgres": 4
     },
+    "DELETE /api/v1/auth/sessions/:id": {
+      "issue": "#3545",
+      "postgres": 5
+    },
+    "DELETE /api/v1/auth/sessions": {
+      "issue": "#3545",
+      "postgres": 4
+    },
+    "DELETE /api/v1/auth/accounts/:id": {
+      "issue": "#3545",
+      "postgres": 9
+    },
     "POST /api/v1/admin/invites": {
       "issue": "#3545",
       "postgres": 7
@@ -261,8 +273,6 @@
     "GET /api/v1/auth/callback/link/:authProvider",
     "GET /api/v1/auth/callback/provider/google",
     "GET /api/v1/community/compare",
-    "POST /api/v1/auth/logout",
-    "POST /api/v1/auth/refresh",
     "POST /api/v1/vehicles/:vehicleId/photos",
     "POST /api/v1/photos/:entityType/:entityId",
     "POST /api/v1/providers/:id/test",
@@ -275,10 +285,6 @@
     "POST /api/v1/sync/restore/uploads/:uploadId/restore",
     "POST /api/v1/admin/setup",
     "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
-    "PATCH /api/v1/auth/me",
-    "DELETE /api/v1/sync/restore/uploads/:uploadId",
-    "DELETE /api/v1/auth/sessions/:id",
-    "DELETE /api/v1/auth/accounts/:id",
-    "DELETE /api/v1/auth/sessions"
+    "DELETE /api/v1/sync/restore/uploads/:uploadId"
   ]
 }
