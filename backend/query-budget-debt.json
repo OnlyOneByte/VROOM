@@ -38,7 +38,7 @@
     },
     "GET /api/v1/expenses/split/:id": {
       "issue": "#3438",
-      "postgres": 5
+      "postgres": 6
     },
     "PUT /api/v1/expenses/split/:id": {
       "issue": "#3438",

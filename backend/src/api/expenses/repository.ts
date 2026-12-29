@@ -62,11 +62,9 @@ import { assertOdometerInOrder } from './odometer-order';
 import {
   expenseSplitService,
   type LockedSplitEdit,
-  legOwnerCurrency,
   lockedSplitEditPlan,
   lockedSplitLegIds,
   lockedSplitLegsOnCars,
-  ownerScale,
 } from './split-repository';
 import { assertNotChanged, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import type { OdometerCheck, SplitConfig } from './validation';
@@ -1073,14 +1071,17 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     }
   }
 
-  async splitAtOwnerScale(groupId: string, userId: string) {
-    const rows = await this.db
-      .select({ expense: expenses, currency: legOwnerCurrency(userId) })
+  async getSplitExpense(groupId: string, userId: string): Promise<Expense[]> {
+    const siblings = await this.db
+      .select()
       .from(expenses)
       .where(this.groupOwnedBy(groupId, userId));
-    const first = rows[0];
-    if (!first) throw new NotFoundError('Split expense');
-    return { siblings: rows.map((row) => row.expense), scale: ownerScale(first.currency) };
+
+    if (siblings.length === 0) {
+      throw new NotFoundError('Split expense');
+    }
+
+    return siblings;
   }
 
   async deleteSplitExpense(

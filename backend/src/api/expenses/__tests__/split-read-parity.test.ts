@@ -374,7 +374,7 @@ describe('GET /expenses/split/:id matches dev', () => {
     expect(body.data.groupTotal).toBe(30.03);
   });
 
-  test('the owner currency is read with the legs, one round trip fewer than dev', async () => {
+  test('the owner currency and the legs stay separate reads at dev round trips', async () => {
     const successPaths: { cookie: string; groupId: string }[] = [
       ...callers
         .slice(0, 4)
@@ -385,14 +385,14 @@ describe('GET /expenses/split/:id matches dev', () => {
     ];
     const check = async () => {
       for (const { cookie, groupId } of successPaths) {
-        expect(await tripsOnBoth(cookie, groupId)).toEqual({ groupId, dev: 6, now: 5 });
+        expect(await tripsOnBoth(cookie, groupId)).toEqual({ groupId, dev: 6, now: 6 });
         const trace = await traceRequest(async () =>
           ctx.app.request(path(groupId), { headers: { cookie } })
         );
-        expect(trace.sql.filter((text) => PREFERENCES_READ.test(text))).toEqual([]);
+        expect(trace.sql.filter((text) => PREFERENCES_READ.test(text))).toHaveLength(1);
         const legReads = trace.sql.filter((text) => FULL_LEG_READ.test(text));
         expect(legReads).toHaveLength(1);
-        expect(legReads[0]).toContain('"user_preferences"');
+        expect(legReads[0]).not.toContain('"user_preferences"');
       }
     };
     await check();
