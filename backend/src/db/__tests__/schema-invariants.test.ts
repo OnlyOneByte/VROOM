@@ -638,3 +638,43 @@ describe('structured insurance', () => {
     expect(countRows(db, 'insurance_policy_drivers')).toBe(0);
   });
 });
+
+describe('deletion storage notices', () => {
+  let db: Database;
+  const notice = (id: string, dueAt = 1700604800) =>
+    db.run(
+      `INSERT INTO deletion_storage_notices (id, recipient_id, leaver_id, photo_count, due_at, created_at) VALUES ('${id}', 'u1', 'u2', 2, ${dueAt}, 1700000000000)`
+    );
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.run('PRAGMA foreign_keys = ON');
+    applyMigrationsUpTo(db, migrations, migrations.length - 1);
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User A')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
+  });
+  afterEach(() => db.close());
+
+  test('a new notice starts unread', () => {
+    notice('n1');
+    expect(db.query('SELECT is_read FROM deletion_storage_notices').get()).toEqual({ is_read: 0 });
+  });
+
+  test('deletion_storage_notices_once_idx allows one notice per recipient, leaver and deadline', () => {
+    notice('n1');
+    expect(() => notice('n2')).toThrow(/UNIQUE constraint failed/);
+    notice('n3', 1700691200);
+    expect(countRows(db, 'deletion_storage_notices')).toBe(2);
+  });
+
+  test('deleting the leaver removes the notice', () => {
+    notice('n1');
+    db.run("DELETE FROM users WHERE id = 'u2'");
+    expect(countRows(db, 'deletion_storage_notices')).toBe(0);
+  });
+
+  test('deleting the recipient removes the notice', () => {
+    notice('n1');
+    db.run("DELETE FROM users WHERE id = 'u1'");
+    expect(countRows(db, 'deletion_storage_notices')).toBe(0);
+  });
+});

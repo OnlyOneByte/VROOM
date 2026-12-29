@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { type Node, SyntaxKind } from 'typescript/unstable/ast';
+import { type Node, SyntaxKind } from 'typescript/ast';
 import {
   isAsExpression,
   isCallExpression,
@@ -18,9 +18,9 @@ import {
   isSatisfiesExpression,
   isStringLiteral,
   isTypeAssertion,
-} from 'typescript/unstable/ast/is';
-import { API } from 'typescript/unstable/async';
-import { createVirtualFileSystem } from 'typescript/unstable/fs';
+} from 'typescript/ast/is';
+import { API } from 'typescript/async';
+import { createFileSystem } from 'typescript/fs';
 import { countRatchet, ratchet } from '../test-helpers/debt-ratchet';
 
 const SRC_ROOT = join(import.meta.dir, '..');
@@ -211,11 +211,14 @@ function moduleSpecifiers(root: Node): string[] {
 }
 
 async function filesImportingLucia(sources: Record<string, string>): Promise<string[]> {
-  const files: Record<string, string> = { [`${PARSE_ROOT}tsconfig.json`]: PARSE_CONFIG };
-  for (const [name, text] of Object.entries(sources)) files[PARSE_ROOT + name] = text;
-  const api = new API({ fs: createVirtualFileSystem(files), cwd: PARSE_ROOT });
+  const files: [string, string][] = [[`${PARSE_ROOT}tsconfig.json`, PARSE_CONFIG]];
+  for (const [name, text] of Object.entries(sources)) files.push([PARSE_ROOT + name, text]);
+  const api = new API({ cwd: PARSE_ROOT });
   try {
-    const snapshot = await api.updateSnapshot({ openProject: `${PARSE_ROOT}tsconfig.json` });
+    const snapshot = await api.createSnapshot({
+      openProjects: [`${PARSE_ROOT}tsconfig.json`],
+      fileSystem: createFileSystem(files),
+    });
     const [project] = snapshot.getProjects();
     if (!project) throw new Error('TypeScript opened no project for the Lucia guard');
     const importers: string[] = [];

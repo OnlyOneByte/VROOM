@@ -197,6 +197,12 @@ async function openAt(page: Page, width: number, theme: string, path: string) {
 
 const stepLabel = (page: Page, step: number) => page.getByText(`Step ${step} of 3`);
 
+async function accountCardsLoaded(page: Page) {
+	await expect(page.getByRole('list', { name: 'Sessions', exact: true })).toBeVisible();
+	await expect(page.getByRole('list', { name: 'Recent activity', exact: true })).toBeVisible();
+	await expect(page.getByText('Loading sign-in methods')).toHaveCount(0);
+}
+
 test.describe('Account deletion', () => {
 	test.use({ serviceWorkers: 'block' });
 
@@ -214,6 +220,7 @@ test.describe('Account deletion', () => {
 				const server = await mockDeletionServer(page);
 
 				await openAt(page, width, theme, '/settings/account');
+				await accountCardsLoaded(page);
 				const entry = page.getByTestId('profile-delete-account-link');
 				await entry.scrollIntoViewIfNeeded();
 				await expect(entry).toBeInViewport();

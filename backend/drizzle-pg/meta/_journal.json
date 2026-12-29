@@ -281,6 +281,13 @@
       "when": 1798156444487,
       "tag": "0039_account_deletion_purge",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798551878473,
+      "tag": "0040_deletion_storage_notices",
+      "breakpoints": true
     }
   ]
 }
