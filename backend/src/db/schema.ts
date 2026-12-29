@@ -99,6 +99,10 @@ export const reminderVehicles = active(sqlite.reminderVehicles, pg.reminderVehic
 export const reminderNotifications = active(sqlite.reminderNotifications, pg.reminderNotifications);
 export const vehicleShares = active(sqlite.vehicleShares, pg.vehicleShares);
 export const shareNotifications = active(sqlite.shareNotifications, pg.shareNotifications);
+export const deletionStorageNotices = active(
+  sqlite.deletionStorageNotices,
+  pg.deletionStorageNotices
+);
 export const vehicleTransfers = active(sqlite.vehicleTransfers, pg.vehicleTransfers);
 export const photoHandOvers = active(sqlite.photoHandOvers, pg.photoHandOvers);
 export const roles = active(sqlite.roles, pg.roles);

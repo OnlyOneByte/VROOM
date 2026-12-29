@@ -39,7 +39,7 @@ export interface ReceivedShare extends VehicleShare {
 
 export interface ShareNotification {
 	id: string;
-	vehicleId: string;
+	vehicleId: string | null;
 	kind:
 		| 'invited'
 		| 'accepted'
@@ -48,7 +48,8 @@ export interface ShareNotification {
 		| 'transfer_offered'
 		| 'transfer_declined'
 		| 'transfer_cancelled'
-		| 'transfer_accepted';
+		| 'transfer_accepted'
+		| 'storage_needed';
 	isRead: boolean;
 	title: string;
 	body: string;

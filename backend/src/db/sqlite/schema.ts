@@ -910,6 +910,35 @@ export const shareNotifications = sqliteTable(
   ]
 );
 
+export const deletionStorageNotices = sqliteTable(
+  'deletion_storage_notices',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    recipientId: text('recipient_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    leaverId: text('leaver_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    photoCount: integer('photo_count').notNull(),
+    dueAt: integer('due_at', { mode: 'timestamp' }).notNull(),
+    isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex('deletion_storage_notices_once_idx').on(
+      table.recipientId,
+      table.leaverId,
+      table.dueAt
+    ),
+    index('deletion_storage_notices_leaver_idx').on(table.leaverId),
+  ]
+);
+
 export const vehicleTransfers = sqliteTable(
   'vehicle_transfers',
   {

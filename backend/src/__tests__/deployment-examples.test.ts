@@ -513,7 +513,7 @@ function composeCopyWithImage(image: string): string {
   );
 }
 
-function readPostgresImage(root: string): { exitCode: number; output: string } {
+function readPostgresImage(root: string): { exitCode: number | null; output: string } {
   const job = serviceWorkflow().jobs[POSTGRES_IMAGE_JOB];
   const step = job?.steps?.find((s) => s.id === POSTGRES_IMAGE_STEP);
   expect(step?.run, `${POSTGRES_IMAGE_JOB} needs a step with id read`).toBeTruthy();

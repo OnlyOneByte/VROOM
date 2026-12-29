@@ -5,7 +5,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import * as Card from '#lib/components/ui/card/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { paramRoutes } from '#lib/routes.ts';
+	import { paramRoutes, routes } from '#lib/routes.ts';
 	import { shareApi } from '#lib/services/share-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -28,6 +28,8 @@
 		transfer_offered: '?tab=people',
 		role_changed: ''
 	};
+
+	const LINK_CLASS = 'underline underline-offset-4 hover:decoration-2';
 
 	async function markRead(ids: string[], request: () => Promise<void>) {
 		readIds = [...readIds, ...ids];
@@ -72,10 +74,12 @@
 						<div class="min-w-0">
 							<p class="text-sm font-medium text-foreground">{n.title}</p>
 							<p class="text-sm text-muted-foreground">
-								{#if tab !== undefined}
+								{#if n.kind === 'storage_needed'}
+									<a href={resolve(routes.settingsStorage)} class={LINK_CLASS}>{n.body}</a>
+								{:else if tab !== undefined && n.vehicleId !== null}
 									<a
 										href="{resolve(paramRoutes.vehicle, { id: n.vehicleId })}{tab}"
-										class="underline underline-offset-4 hover:decoration-2"
+										class={LINK_CLASS}
 									>
 										{n.body}
 									</a>
