@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../../app-context';
 import {
   expenses,
   odometerEntries,
+  syncState,
   trips,
   users,
   vehicleDrivers,
@@ -21,6 +23,7 @@ import {
 import { shareCar } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
+import { loadBackfillPreview } from '../backfill';
 import {
   DEV_BACKFILL_PREVIEW_SHA,
   devBackfillPreviewRoutes,
@@ -207,7 +210,7 @@ async function seedEdges() {
     ['gone', 'bp-gone', 'Gone', '2024-02-01'],
   ]);
   await seedTrip(EDGES, OWNER, { id: 'bp-g-t1', createdBy: 'bp-nofin', at: '2024-02-10' }, 2_000);
-  await seedTrip(EDGES, OWNER, { id: 'bp-g-t2', createdBy: 'bp-gone', at: '2024-02-20' }, 2_040);
+  await seedTrip(EDGES, OWNER, { id: 'bp-g-t2', createdBy: 'bp-nofin', at: '2024-02-20' }, 2_040);
   await seedTrip(
     EDGES,
     OWNER,
@@ -225,8 +228,13 @@ async function seedEdges() {
     },
     2_120
   );
-  await seedReading(EDGES, OWNER, { id: 'bp-g-o1', createdBy: null, at: '2024-03-05' }, 2_160);
-  await seedReading(EDGES, OWNER, { id: 'bp-g-o2', createdBy: 'bp-co', at: '2024-03-06' }, 2_200);
+  await seedReading(EDGES, OWNER, { id: 'bp-g-o1', createdBy: 'bp-gone', at: '2024-03-05' }, 2_160);
+  await seedReading(
+    EDGES,
+    OWNER,
+    { id: 'bp-g-o2', createdBy: 'bp-nofin', at: '2024-03-06' },
+    2_200
+  );
   await seedExpense(EDGES, OWNER, {
     id: 'bp-g-x1',
     createdBy: OWNER,
@@ -252,6 +260,7 @@ async function seedEdges() {
     at: '2024-03-11',
     driverId: driverOf(EDGES, 'co'),
   });
+  await seedExpense(EDGES, OWNER, { id: 'bp-g-x5', createdBy: null, at: '2024-03-13' });
 }
 
 async function seedForeignCar() {
@@ -332,22 +341,9 @@ async function send(app: Hono, car: string, cookie: string, body: object): Promi
   });
 }
 
-interface Preview {
-  data?: { byDriver?: { driverId: string }[] };
-}
-
-const byId = (a: { driverId: string }, b: { driverId: string }) =>
-  a.driverId < b.driverId ? -1 : a.driverId > b.driverId ? 1 : 0;
-
-function withoutRowOrder(text: string): unknown {
-  const parsed = JSON.parse(text) as Preview;
-  if (!parsed.data?.byDriver) return parsed;
-  return { ...parsed, data: { ...parsed.data, byDriver: [...parsed.data.byDriver].sort(byId) } };
-}
-
 async function answer(app: Hono, car: string, cookie: string, body: object) {
   const res = await send(app, car, cookie, body);
-  return { status: res.status, body: withoutRowOrder(await res.text()) };
+  return { status: res.status, text: await res.text() };
 }
 
 async function expectParity(car: string, caller: Caller, body: object) {
@@ -359,7 +355,7 @@ async function expectParity(car: string, caller: Caller, body: object) {
     request: body,
     ...expected,
   });
-  return actual;
+  return { status: actual.status, body: JSON.parse(actual.text) as unknown };
 }
 
 beforeEach(async () => {
@@ -396,11 +392,35 @@ describe(`the backfill preview answers exactly as dev ${DEV_BACKFILL_PREVIEW_SHA
         readings: 1,
         expenses: 2,
         byDriver: [
-          { driverId: driverOf(FOUR, 'co'), name: 'Cora', count: 2 },
           { driverId: driverOf(FOUR, 'owner'), name: 'Olive', count: 2 },
-        ].sort(byId),
+          { driverId: driverOf(FOUR, 'co'), name: 'Cora', count: 2 },
+        ],
       },
     });
+  });
+
+  test('drivers list in the order dev first credits them: trips, then readings, then expenses', async () => {
+    const [owner, , nofin] = callers as [Caller, Caller, Caller];
+    const credited = (n: [number, number, number], expenseCount: number) => ({
+      success: true,
+      data: {
+        total: n[0] + n[1] + n[2],
+        trips: 2,
+        readings: 2,
+        expenses: expenseCount,
+        byDriver: [
+          { driverId: driverOf(EDGES, 'nofin'), name: 'Nora', count: n[0] },
+          { driverId: driverOf(EDGES, 'gone'), name: 'Gale', count: n[1] },
+          { driverId: driverOf(EDGES, 'owner'), name: 'Olive', count: n[2] },
+        ],
+      },
+    });
+    expect((await expectParity(EDGES, owner, { mode: 'logged' })).body).toEqual(
+      credited([4, 1, 2], 3)
+    );
+    expect((await expectParity(EDGES, nofin, { mode: 'logged' })).body).toEqual(
+      credited([4, 1, 1], 2)
+    );
   });
 
   test('every car, caller and request answers as dev, refusals included', async () => {
@@ -442,5 +462,72 @@ describe(`the backfill preview answers exactly as dev ${DEV_BACKFILL_PREVIEW_SHA
       expect(mine.roundTrips).toBeLessThanOrEqual(3);
       expect(mine.roundTrips).toBeLessThan(dev.roundTrips);
     }
+  });
+});
+
+describe('a preview the route will refuse reads no entries', () => {
+  const load = (rangeDriverId: string | null) =>
+    loadBackfillPreview(appContext().asyncDb, EDGES, false, rangeDriverId);
+
+  test('an active range driver and logged mode load the unattributed entries', async () => {
+    expect((await load(null)).candidates).toHaveLength(9);
+    expect((await load(driverOf(EDGES, 'co'))).candidates).toHaveLength(9);
+  });
+
+  test('an archived, missing or foreign range driver loads none', async () => {
+    for (const who of [
+      driverOf(EDGES, 'retired'),
+      driverOf(EDGES, 'nobody'),
+      driverOf(FOREIGN, 'owner'),
+    ]) {
+      const preview = await load(who);
+      expect(preview.candidates).toEqual([]);
+      expect(preview.carShareEnabled).toBe(true);
+    }
+  });
+
+  test('a car with sharing turned off loads none', async () => {
+    await ctx.sql.run('UPDATE vehicles SET car_share_enabled = FALSE WHERE id = ?', [EDGES]);
+    for (const who of [null, driverOf(EDGES, 'co')]) {
+      const preview = await load(who);
+      expect(preview.candidates).toEqual([]);
+      expect(preview.carShareEnabled).toBe(false);
+    }
+  });
+});
+
+describe('a preview changes no sync state', () => {
+  const EARLIER = new Date('2024-01-02T03:04:05.000Z');
+
+  async function lastDataChange(): Promise<Date | null> {
+    const [row] = await appContext()
+      .asyncDb.select({ at: syncState.lastDataChangeDate })
+      .from(syncState)
+      .where(eq(syncState.userId, OWNER));
+    return row?.at ?? null;
+  }
+
+  async function previewSettled(app: Hono, body: object) {
+    const owner = callers[0] as Caller;
+    return (await traceRequest(() => send(app, FOUR, owner.cookie, body), false)).status;
+  }
+
+  beforeEach(async () => {
+    await appContext()
+      .asyncDb.insert(syncState)
+      .values({ userId: OWNER, lastDataChangeDate: EARLIER })
+      .onConflictDoUpdate({ target: syncState.userId, set: { lastDataChangeDate: EARLIER } });
+  });
+
+  test('a successful preview leaves last_data_change_date unchanged', async () => {
+    for (const body of bodiesFor(FOUR).slice(0, 2)) {
+      expect(await previewSettled(ctx.app, body)).toBe(200);
+      expect(await lastDataChange()).toEqual(EARLIER);
+    }
+  });
+
+  test('dev bumped last_data_change_date on a successful preview', async () => {
+    expect(await previewSettled(referenceApp, { mode: 'logged' })).toBe(200);
+    expect(await lastDataChange()).toEqual(NOW);
   });
 });

@@ -2,7 +2,7 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
-import { changeTracker, requireAuth } from '../../middleware';
+import { changeTracker, markNothingChanged, requireAuth } from '../../middleware';
 import { authorize, vehicleParam } from '../../permissions/authorize';
 import { requestResolver } from '../../permissions/grants';
 import { minorUnitScale } from '../../utils/money';
@@ -345,10 +345,13 @@ driverRoutes.post(
   async (c) => {
     const { vehicleId } = c.req.valid('param');
     const hide = await carShareGate(vehicleId, () => hidesFinancials(c, vehicleId));
+    const body = c.req.valid('json');
+    const rangeDriverId = body.mode === 'range' ? body.driverId : null;
     const preview = requireEnabled(
-      await loadBackfillPreview(appContext().asyncDb, vehicleId, hide)
+      await loadBackfillPreview(appContext().asyncDb, vehicleId, hide, rangeDriverId)
     );
-    const request = previewRequest(c.req.valid('json'), preview.drivers);
+    const request = previewRequest(body, preview.drivers);
+    markNothingChanged(c);
     return c.json({ success: true, data: previewOf(preview, request) });
   }
 );

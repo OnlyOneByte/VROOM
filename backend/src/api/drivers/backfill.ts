@@ -184,21 +184,43 @@ function aggregated(columns: Column[], from: Table, where: SQL | undefined): SQL
   return sql`(select ${jsonAggregate(jsonTuple(columns))} from ${from} where ${where})`;
 }
 
-function previewStatement(vehicleId: string, hideFinancials: boolean): SQL {
+const sharingOn = (vehicleId: string) =>
+  sql`exists (select 1 from ${vehicles} where ${and(eq(vehicles.id, vehicleId), eq(vehicles.carShareEnabled, true))})`;
+
+const activeDriver = (vehicleId: string, driverId: string) =>
+  sql`exists (select 1 from ${vehicleDrivers} where ${and(
+    eq(vehicleDrivers.id, driverId),
+    eq(vehicleDrivers.vehicleId, vehicleId),
+    isNull(vehicleDrivers.archivedAt)
+  )})`;
+
+function previewGate(vehicleId: string, rangeDriverId: string | null): SQL | undefined {
+  return and(
+    sharingOn(vehicleId),
+    rangeDriverId === null ? undefined : activeDriver(vehicleId, rangeDriverId)
+  );
+}
+
+function previewStatement(
+  vehicleId: string,
+  hideFinancials: boolean,
+  rangeDriverId: string | null
+): SQL {
+  const gate = previewGate(vehicleId, rangeDriverId);
   const tripRows = aggregated(
     [trips.id, trips.createdBy, trips.tripDate],
     trips,
-    unattributedTrips(vehicleId)
+    and(unattributedTrips(vehicleId), gate)
   );
   const readingRows = aggregated(
     [odometerEntries.id, odometerEntries.createdBy, odometerEntries.recordedAt],
     odometerEntries,
-    unattributedReadings(vehicleId)
+    and(unattributedReadings(vehicleId), gate)
   );
   const expenseRows = aggregated(
     [expenses.id, expenses.createdBy, expenses.date, expenses.createdByDeletedAt],
     expenses,
-    unattributedExpenses(vehicleId, hideFinancials)
+    and(unattributedExpenses(vehicleId, hideFinancials), gate)
   );
   return sql`select ${driversInOrder(vehicleId)} as drivers,
     ${tripRows} as trips, ${readingRows} as readings, ${expenseRows} as expenses,
@@ -222,9 +244,13 @@ function candidatesOf(kind: Kind, at: Column, rows: Tuple[]): Candidate[] {
 export async function loadBackfillPreview(
   db: AppDb,
   vehicleId: string,
-  hideFinancials: boolean
+  hideFinancials: boolean,
+  rangeDriverId: string | null
 ): Promise<BackfillPreviewData> {
-  const [row] = await rawAll<PreviewRow>(db, previewStatement(vehicleId, hideFinancials));
+  const [row] = await rawAll<PreviewRow>(
+    db,
+    previewStatement(vehicleId, hideFinancials, rangeDriverId)
+  );
   return {
     carShareEnabled: fromDriver(vehicles.carShareEnabled, row?.share_enabled) === true,
     ownerId: row?.owner_id ?? null,
