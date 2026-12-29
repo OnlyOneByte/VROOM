@@ -234,6 +234,7 @@ describe('notificationclick', () => {
 });
 
 const ORIGIN = 'https://vroom.test';
+const DOCUMENT_PATH = '/api/v1/photos/insurance_policy/pol-1/doc-1/thumbnail';
 
 function createPageCache() {
 	const pages = new Map<string, Response>();
@@ -282,7 +283,7 @@ function dispatchFetch(request: Request) {
 
 describe('navigation (network first)', () => {
 	let pageCache: ReturnType<typeof createPageCache>;
-	const fetchMock = vi.fn<(request: Request) => Promise<Response>>();
+	const fetchMock = vi.fn<(...args: Parameters<typeof fetch>) => Promise<Response>>();
 
 	beforeEach(async () => {
 		pageCache = createPageCache();
@@ -399,39 +400,55 @@ describe('navigation (network first)', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	test('an opened API document is neither cached nor replayed offline', async () => {
-		const documentPath = '/api/v1/photos/insurance_policy/pol-1/doc-1/thumbnail';
+	test('an opened API document is fetched past the HTTP cache and never stored', async () => {
+		const request = navigation(DOCUMENT_PATH);
 		fetchMock.mockResolvedValueOnce(
 			new Response('%PDF-1.7 policy', {
 				status: 200,
-				headers: { 'Content-Type': 'application/pdf' }
+				headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'private, max-age=3600' }
 			})
 		);
 
-		const online = dispatchFetch(navigation(documentPath));
-		await online.settled();
+		const response = await dispatchFetch(request).settled();
 
-		expect(online.responded).toBeUndefined();
+		expect(await response?.text()).toBe('%PDF-1.7 policy');
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(request, { cache: 'no-store' });
 		expect(pageCache.cache.pages.size).toBe(0);
+		expect(pageCache.storage.open).not.toHaveBeenCalled();
+	});
 
-		pageCache.cache.pages.set(`${ORIGIN}${documentPath}`, new Response('%PDF-1.7 policy'));
+	test('offline, an API document is not replayed, even one an older build stored', async () => {
+		pageCache.cache.pages.set(`${ORIGIN}${DOCUMENT_PATH}`, new Response('%PDF-1.7 policy'));
 		fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
-		const offline = dispatchFetch(navigation(documentPath));
 
-		expect(offline.responded).toBeUndefined();
+		const response = await dispatchFetch(navigation(DOCUMENT_PATH)).settled();
+
+		expect(response?.status).toBe(503);
+		expect(await response?.text()).toContain("You're offline");
 		expect(pageCache.storage.match).not.toHaveBeenCalled();
 	});
 
-	test('an API navigation slower than the timeout is not answered from the cache', async () => {
+	test('an API navigation slower than the timeout waits for the network, not the cache', async () => {
 		vi.useFakeTimers();
 		pageCache.cache.pages.set(`${ORIGIN}/api/v1/expenses`, new Response('{"old":true}'));
-		fetchMock.mockReturnValue(new Promise<Response>(() => {}));
+		let answer: (response: Response) => void = () => {};
+		fetchMock.mockReturnValue(new Promise<Response>(resolve => (answer = resolve)));
 
 		const { responded } = dispatchFetch(navigation('/api/v1/expenses'));
 		await vi.advanceTimersByTimeAsync(3000);
+		answer(new Response('{"fresh":true}', { status: 200 }));
 
-		expect(responded).toBeUndefined();
+		expect(await (await responded)?.text()).toBe('{"fresh":true}');
 		expect(pageCache.storage.match).not.toHaveBeenCalled();
+	});
+
+	test('an app page navigation keeps the default HTTP cache mode', async () => {
+		const request = navigation('/expenses');
+		fetchMock.mockResolvedValue(new Response('<p>fresh</p>', { status: 200 }));
+
+		await dispatchFetch(request).settled();
+
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(request);
 	});
 
 	test('a page under a path that only starts with api is still cached', async () => {

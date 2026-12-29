@@ -94,9 +94,16 @@ async function networkFirstNavigation(key: string, network: Promise<Response>): 
 	}
 }
 
+function networkOnlyNavigation(request: Request): Promise<Response> {
+	return fetch(request, { cache: 'no-store' }).catch(() => offlineResponse());
+}
+
 sw.addEventListener('fetch', (event: FetchEvent) => {
 	if (event.request.mode !== 'navigate' || event.request.method !== 'GET') return;
-	if (isApiNavigation(event.request)) return;
+	if (isApiNavigation(event.request)) {
+		event.respondWith(networkOnlyNavigation(event.request));
+		return;
+	}
 	const key = pageKey(event.request);
 	const network = fetch(event.request);
 	event.waitUntil(
