@@ -1,9 +1,9 @@
-let endSession: (() => void) | null = null;
+let endSession: ((endedUserId: string | null) => void) | null = null;
 
-export function provideSessionEnd(end: () => void): void {
+export function provideSessionEnd(end: (endedUserId: string | null) => void): void {
 	endSession = end;
 }
 
-export function endLocalSession(): void {
-	endSession?.();
+export function endLocalSession(endedUserId: string | null): void {
+	endSession?.(endedUserId);
 }
