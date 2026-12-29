@@ -3,6 +3,7 @@ import { pushApi, type PushSubscribeInput } from '#lib/services/push-api.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import { currentAccountId } from '#lib/services/api-client.ts';
 import { onSignOut } from '#lib/stores/sign-out-hooks.ts';
+import { rememberPushEndpoint } from '#lib/stores/session-end.ts';
 
 export type PushStatus = 'unsupported' | 'unconfigured' | 'denied' | 'subscribed' | 'off' | 'error';
 
@@ -70,7 +71,8 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuf
 const PUSH_OWNER_KEY = 'vroom_push_owner';
 const PUSH_LOCK = 'vroom-push-subscription';
 
-function recordPushOwner(userId: string | null): void {
+function recordPushOwner(userId: string | null, endpoint: string | null = null): void {
+	rememberPushEndpoint(userId, endpoint);
 	try {
 		if (userId) localStorage.setItem(PUSH_OWNER_KEY, userId);
 		else localStorage.removeItem(PUSH_OWNER_KEY);
@@ -204,7 +206,7 @@ async function subscribeDevice(
 		await disown(sub);
 		return NOT_ENABLED;
 	}
-	recordPushOwner(startedBy);
+	recordPushOwner(startedBy, sub.endpoint);
 	return { ok: true };
 }
 
@@ -311,13 +313,21 @@ function announceAccountSwitch({ outgoingUserId, incomingUserId }: PushReleaseOp
 	}
 }
 
+async function rememberEndpointOwnedBy(userId: string): Promise<void> {
+	const sub = await readSubscription();
+	if (sub && ownedBy(userId)) rememberPushEndpoint(userId, sub.endpoint);
+}
+
 export async function releasePushForSignOut(
 	options: PushReleaseOptions = {}
 ): Promise<string | null> {
 	abortEnablesFor(options);
 	announceAccountSwitch(options);
 	const endpoint = await exclusive(async () => {
-		if (!heldForRelease(options)) return null;
+		if (!heldForRelease(options)) {
+			if (options.incomingUserId) await rememberEndpointOwnedBy(options.incomingUserId);
+			return null;
+		}
 		recordPushOwner(null);
 		const sub = await readSubscription();
 		if (!sub) return null;
@@ -345,4 +355,8 @@ export function disablePush(): Promise<void> {
 			await pushApi.unsubscribe(sub.endpoint);
 		}
 	});
+}
+
+export function removeServerSubscription(endpoint: string): Promise<unknown> {
+	return pushApi.unsubscribe(endpoint, { sessionEnding: true });
 }

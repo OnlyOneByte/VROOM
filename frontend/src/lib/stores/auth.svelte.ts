@@ -14,7 +14,7 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import { applyLanguage } from '#lib/utils/language.ts';
 
 import { runSignOutHooks } from '#lib/stores/sign-out-hooks.ts';
-import { provideSessionEnd } from '#lib/stores/session-end.ts';
+import { knownPushEndpoint, provideSessionEnd } from '#lib/stores/session-end.ts';
 import type { PushReleaseOptions } from '#lib/utils/push.ts';
 
 export { onSignOut } from '#lib/stores/sign-out-hooks.ts';
@@ -89,14 +89,25 @@ export function pushReleaseSettled(): Promise<unknown> {
 	return Promise.allSettled(pushReleases);
 }
 
-function releaseDevicePushInBackground(target: PushReleaseOptions): void {
-	const release: Promise<unknown> = import('#lib/utils/push.ts')
-		.then(push => push.releasePushForSignOut({ ...target, deviceOnly: true }))
-		.catch(warnPushReleaseFailed)
-		.finally(() => {
-			pushReleases = pushReleases.filter(pending => pending !== release);
-		});
+function trackPushRelease(work: Promise<unknown>): void {
+	const release: Promise<unknown> = work.catch(warnPushReleaseFailed).finally(() => {
+		pushReleases = pushReleases.filter(pending => pending !== release);
+	});
 	pushReleases.push(release);
+}
+
+function releaseDevicePushInBackground(target: PushReleaseOptions): void {
+	trackPushRelease(
+		import('#lib/utils/push.ts').then(push =>
+			push.releasePushForSignOut({ ...target, deviceOnly: true })
+		)
+	);
+}
+
+function removeServerPush(endpoint: string): void {
+	trackPushRelease(
+		import('#lib/utils/push.ts').then(push => push.removeServerSubscription(endpoint))
+	);
 }
 
 function releaseDevicePush(outgoingUserId: string | null | undefined): void {
@@ -309,6 +320,8 @@ function createAuthStore() {
 	async function runLogout(keepUnsynced: boolean): Promise<void> {
 		setReadCacheOwner(null);
 		const signedOutUserId = user?.id ?? null;
+		const ownedPushEndpoint = signedOutUserId ? knownPushEndpoint(signedOutUserId) : null;
+		if (ownedPushEndpoint) removeServerPush(ownedPushEndpoint);
 		const pushEndpointFound = signedOutUserId ? lookUpPushEndpoint() : () => null;
 		if (signedOutUserId) {
 			await import('#lib/utils/device-data.ts')
@@ -318,7 +331,7 @@ function createAuthStore() {
 		signOut();
 		if (signedOutUserId) clearOfflineCaches(signedOutUserId);
 		releaseDevicePush(signedOutUserId);
-		await endServerSession(pushEndpointFound());
+		await endServerSession(ownedPushEndpoint ?? pushEndpointFound());
 	}
 }
 

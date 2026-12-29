@@ -19,9 +19,13 @@ export const pushApi = {
 		return apiClient.post<{ id: string }>('/push/subscribe', input, { signal });
 	},
 
-	async unsubscribe(endpoint: string): Promise<{ removed: boolean }> {
+	async unsubscribe(
+		endpoint: string,
+		{ sessionEnding = false }: { sessionEnding?: boolean } = {}
+	): Promise<{ removed: boolean }> {
 		return apiClient.delete<{ removed: boolean }>('/push/subscribe', {
-			body: { endpoint }
+			body: { endpoint },
+			sessionEnding
 		});
 	},
 

@@ -80,6 +80,7 @@ export interface ApiOptions {
 	signal?: AbortSignal;
 	keepalive?: boolean;
 	fresh?: boolean;
+	sessionEnding?: boolean;
 }
 
 function toFetchBody(body: unknown): globalThis.BodyInit | undefined {
@@ -166,7 +167,9 @@ async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Pro
 			// Non-JSON error body: keep the status-based message.
 		}
 		const error = new ApiError(message, response.status, details, code);
-		if (isSessionExpiryError(error)) await handleSessionExpiry(fullUrl, sentAs);
+		if (isSessionExpiryError(error) && !options.sessionEnding) {
+			await handleSessionExpiry(fullUrl, sentAs);
+		}
 		if (JSON.stringify(details ?? {}).includes('"messageCode"')) {
 			await loadServerMessages().catch(() => undefined);
 		}

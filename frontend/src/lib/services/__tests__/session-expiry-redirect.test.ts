@@ -850,6 +850,90 @@ describe('push on a device the next account signs in on', () => {
 		expect(removedEndpoints()).toEqual([]);
 	});
 
+	function holdBrowserLookups(device: ReturnType<typeof installDevicePushSubscription>) {
+		const answerSubscription = device.getSubscription.getMockImplementation();
+		let answerLookups = () => {};
+		const lookupsHeld = new Promise<void>(resolve => (answerLookups = resolve));
+		device.getSubscription.mockImplementation(() =>
+			lookupsHeld.then(() => answerSubscription?.() ?? null)
+		);
+		return () => answerLookups();
+	}
+
+	function endSessionOnLogout(): string[] {
+		const answerNormally = mockFetch.getMockImplementation();
+		let sessionOpen = true;
+		const sentWhileSignedIn: string[] = [];
+		mockFetch.mockImplementation((url: string, init?: globalThis.RequestInit) => {
+			const path = String(url).replace('/api/v1', '');
+			if (!sessionOpen) return Promise.resolve(unauthorized());
+			sentWhileSignedIn.push(`${init?.method ?? 'GET'} ${path}`);
+			if (path === '/auth/logout') sessionOpen = false;
+			return answerNormally?.(url, init);
+		});
+		return sentWhileSignedIn;
+	}
+
+	it("signing out removes this device's push from the server before the session ends, while the browser lookup hangs and unsubscribe fails", async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		answerApi(mockUser);
+		const device = installDevicePushSubscription(null, { refuseUnsubscribe: true });
+		expect(await enablePush()).toEqual({ ok: true });
+		const answerLookups = holdBrowserLookups(device);
+		const sentWhileSignedIn = endSessionOnLogout();
+
+		await authStore.logout();
+
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(removedEndpoints()).toEqual([NEXT_ENDPOINT]);
+		expect(sentWhileSignedIn).toContain('DELETE /push/subscribe');
+		expect(sentWhileSignedIn).toContain('POST /auth/logout');
+		expect(logoutBody()).toEqual({ pushEndpoint: NEXT_ENDPOINT });
+		answerLookups();
+		await pushReleaseSettled();
+		expect(device.unsubscribe).toHaveBeenCalledWith(NEXT_ENDPOINT);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
+	it('signing out removes the push the sign-in check found this account owns from the server, without waiting on the browser', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const device = installDevicePushSubscription(NEXT_ENDPOINT, { refuseUnsubscribe: true });
+		pushTurnedOnBy(accountB);
+		await authStore.recheckSession();
+		await pushReleaseSettled();
+		const answerLookups = holdBrowserLookups(device);
+		const sentWhileSignedIn = endSessionOnLogout();
+
+		await authStore.logout();
+
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(removedEndpoints()).toEqual([NEXT_ENDPOINT]);
+		expect(sentWhileSignedIn).toContain('DELETE /push/subscribe');
+		expect(logoutBody()).toEqual({ pushEndpoint: NEXT_ENDPOINT });
+		answerLookups();
+	});
+
+	it("a push removal the server answers after the logout ended the session doesn't report an expired session", async () => {
+		answerApi(mockUser);
+		installDevicePushSubscription(null);
+		expect(await enablePush()).toEqual({ ok: true });
+		const answerNormally = mockFetch.getMockImplementation();
+		mockFetch.mockImplementation((url: string, init?: globalThis.RequestInit) =>
+			String(url).endsWith('/push/subscribe') && init?.method === 'DELETE'
+				? Promise.resolve(unauthorized())
+				: answerNormally?.(url, init)
+		);
+
+		await inExpiryWindow(async () => {
+			await authStore.logout();
+			await pushReleaseSettled();
+		});
+
+		expect(removedEndpoints()).toEqual([NEXT_ENDPOINT]);
+		expect(expiryWarningShown()).toBe(false);
+		expect(goto).not.toHaveBeenCalled();
+	});
+
 	it('signing out finishes while turning push off in Settings is still waiting on the server', async () => {
 		const device = installDevicePushSubscription('https://push.example/turning-off');
 		pushTurnedOnBy(mockUser);

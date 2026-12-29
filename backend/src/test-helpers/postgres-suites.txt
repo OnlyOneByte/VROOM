@@ -325,6 +325,7 @@ src/api/roles/__tests__/grant-keys.test.ts
 src/api/roles/__tests__/member-list-statements.test.ts
 src/api/roles/__tests__/role-write-audit-order.test.ts
 src/api/roles/__tests__/roles-http.test.ts
+src/api/roles/__tests__/roles-list-parity.test.ts
 src/api/settings/__tests__/account-routes-authorize.test.ts
 src/api/settings/__tests__/backup-config-merge.test.ts
 src/api/settings/__tests__/business-mileage-rate.test.ts
