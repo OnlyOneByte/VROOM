@@ -76,7 +76,8 @@
     "jws": "^4.0.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.12",
+    "@biomejs/cli-linux-arm64-musl": "^2.6.12",
     "@electric-sql/pglite": "^0.6.4",
     "@libsql/client": "^0.18.0",
     "@types/web-push": "^3.6.4",
