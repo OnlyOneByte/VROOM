@@ -10,6 +10,26 @@ vi.mock('#lib/utils/error-handling.ts', async importOriginal => ({
 	handleErrorWithNotification: (...args: unknown[]) => notify(...args)
 }));
 
+const idle = vi.hoisted(() => ({ settle: () => {} }));
+vi.mock('#lib/utils/idle.ts', async importOriginal => {
+	const actual = await importOriginal<typeof import('#lib/utils/idle.ts')>();
+	return {
+		...actual,
+		loadWhenIdle: (loads: Parameters<typeof actual.loadWhenIdle>[0]) =>
+			actual.loadWhenIdle([
+				...loads,
+				() => {
+					idle.settle();
+					return Promise.resolve();
+				}
+			])
+	};
+});
+
+function prefetchSettled() {
+	return new Promise<void>(resolve => (idle.settle = resolve));
+}
+
 const menu = {
 	requests: 0,
 	fail: true,
@@ -85,6 +105,16 @@ function screenWidth(wide: boolean) {
 	);
 }
 
+async function importPage() {
+	const testingLibrary = await import('@testing-library/svelte');
+	const { default: Page } = await import('../+page.svelte');
+	await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
+	await import('#lib/components/ui/popover/index.ts');
+	return { testingLibrary, Page };
+}
+
+await importPage();
+
 async function mount() {
 	vi.resetModules();
 	vi.doMock('#lib/components/vehicles/VehicleActionsMenu.svelte', async importOriginal => {
@@ -97,10 +127,7 @@ async function mount() {
 		requested.add('finance');
 		return { default: () => {} };
 	});
-	const testingLibrary = await import('@testing-library/svelte');
-	const { default: Page } = await import('../+page.svelte');
-	await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
-	await import('#lib/components/ui/popover/index.ts');
+	const { testingLibrary, Page } = await importPage();
 	onTestFinished(() => testingLibrary.cleanup());
 
 	testingLibrary.render(Page, { props: { data: { vehicleId: 'v1' } } });
@@ -108,10 +135,9 @@ async function mount() {
 	return { ...testingLibrary, more };
 }
 
-let narrowDefault: ((query: string) => MediaQueryList) | undefined;
+const narrowDefault = vi.mocked(window.matchMedia).getMockImplementation();
 
 beforeEach(() => {
-	narrowDefault = vi.mocked(window.matchMedia).getMockImplementation();
 	menu.requests = 0;
 	menu.fail = true;
 	menu.hold = null;
@@ -126,17 +152,19 @@ afterEach(() => {
 describe('the More actions menu is prefetched only where it can show', () => {
 	test('on a wide screen, where the menu is hidden, the idle prefetch skips it', async () => {
 		screenWidth(true);
-		const { waitFor } = await mount();
-		await waitFor(() => expect(requested.has('finance')).toBe(true), { timeout: 3000 });
-		await pause();
+		const settled = prefetchSettled();
+		await mount();
+		await settled;
+		expect(requested.has('finance')).toBe(true);
 		expect(menu.requests).toBe(0);
 	});
 
 	test('on a phone the idle prefetch loads it, and a failed prefetch says nothing', async () => {
 		screenWidth(false);
-		const { waitFor } = await mount();
-		await waitFor(() => expect(menu.requests).toBeGreaterThan(0), { timeout: 3000 });
-		await pause();
+		const settled = prefetchSettled();
+		await mount();
+		await settled;
+		expect(menu.requests).toBe(1);
 		expect(notify).not.toHaveBeenCalled();
 	});
 });
