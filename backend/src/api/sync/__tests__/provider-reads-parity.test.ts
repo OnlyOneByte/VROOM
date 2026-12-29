@@ -79,12 +79,12 @@ async function answer(app: Hono, path: string, cookie?: string): Promise<Answer>
   return { status: res.status, type: res.headers.get('content-type'), body: await res.text() };
 }
 
-function byProviderId(answered: Answer): unknown {
+function byProviderId(answered: Answer): string {
   const parsed = JSON.parse(answered.body) as { data?: unknown };
-  if (answered.status !== 200 || !Array.isArray(parsed.data)) return parsed;
+  if (!Array.isArray(parsed.data)) return answered.body;
   const rows = [...(parsed.data as { providerId: string }[])];
   rows.sort((a, b) => a.providerId.localeCompare(b.providerId));
-  return { ...parsed, data: rows };
+  return JSON.stringify({ ...parsed, data: rows });
 }
 
 async function insertProvider(
@@ -233,7 +233,7 @@ afterAll(() => {
 
 const UNORDERED_LISTS = new Set([BACKUPS, RESTORE]);
 
-function comparable(path: string, answered: Answer): unknown {
+function comparable(path: string, answered: Answer): Answer {
   if (answered.status !== 200 || !UNORDERED_LISTS.has(path)) return answered;
   return { ...answered, body: byProviderId(answered) };
 }
@@ -241,10 +241,7 @@ function comparable(path: string, answered: Answer): unknown {
 async function expectParity(path: string, cookie?: string): Promise<Answer> {
   const expected = await answer(referenceApp, path, cookie);
   const actual = await answer(ctx.app, path, cookie);
-  expect({ path, ...(comparable(path, actual) as object) }).toEqual({
-    path,
-    ...(comparable(path, expected) as object),
-  });
+  expect({ path, ...comparable(path, actual) }).toEqual({ path, ...comparable(path, expected) });
   return actual;
 }
 
