@@ -44,13 +44,6 @@ import { builtInRoleId, DEMO_ROLE_KEY, ROLE_REACH, ROLE_TEMPLATES, type RoleScop
 
 export { builtInRoleId };
 
-declare module 'hono' {
-  interface ContextVariableMap {
-    resolver: LoadingResolver;
-    actor: Actor;
-  }
-}
-
 export const ROLE_MANAGE_PERMISSION = 'server.roles.manage';
 
 export function refuseUngrantable(scope: RoleScope, permissions: readonly string[]): void {

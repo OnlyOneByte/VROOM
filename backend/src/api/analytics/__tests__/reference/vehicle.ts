@@ -24,11 +24,7 @@ import { vehicleUnitsFor } from '../../fuel';
 import { type DateRange, monthsBetween, toDate, type VehicleFilter } from '../../shared';
 
 export type TcoBucket =
-  | 'financingInterest'
-  | 'insuranceCost'
-  | 'fuelCost'
-  | 'maintenanceCost'
-  | 'otherCosts';
+  'financingInterest' | 'insuranceCost' | 'fuelCost' | 'maintenanceCost' | 'otherCosts';
 
 const TCO_BUCKET_BY_CATEGORY: Record<ExpenseCategory, TcoBucket> = {
   fuel: 'fuelCost',

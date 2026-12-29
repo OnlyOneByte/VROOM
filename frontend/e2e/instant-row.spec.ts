@@ -79,6 +79,7 @@ test.describe('A new expense shows on the list before the list has loaded', () =
 		let releaseList: () => void = () => {};
 		const listHeld = new Promise<void>(resolve => (releaseList = resolve));
 		let saved = false;
+		let saveClicked = false;
 		await page.route(
 			url => url.pathname === '/api/v1/expenses',
 			async route => {
@@ -86,7 +87,7 @@ test.describe('A new expense shows on the list before the list has loaded', () =
 					saved = true;
 					return route.fallback();
 				}
-				if (saved) await listHeld;
+				if (saveClicked) await listHeld;
 				return route.fallback();
 			}
 		);
@@ -101,6 +102,7 @@ test.describe('A new expense shows on the list before the list has loaded', () =
 				new URL(response.url()).pathname === '/api/v1/expenses' &&
 				response.request().method() === 'POST'
 		);
+		saveClicked = true;
 		await page.getByRole('button', { name: 'Save expense' }).click();
 
 		expect((await reply).ok()).toBe(true);

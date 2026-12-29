@@ -194,10 +194,10 @@ describe('split updates cannot delete legs the caller may not delete', () => {
     const put = (vehicleIds: string[]) =>
       editor.request('PUT', `/api/v1/expenses/split/${groupId}`, splitBody(vehicleIds));
 
-    expect((await put(['split-a'])).status).toBe(403);
+    expect((await put(['split-a'])).status).toBe(409);
     expect((await put(['split-a', 'split-b', 'split-c'])).status).toBe(200);
     expect((await legs(groupId)).map((leg) => leg.created_by)).toEqual([null, null, null]);
-    expect((await put(['split-c'])).status).toBe(403);
+    expect((await put(['split-c'])).status).toBe(409);
     expect((await editor.request('DELETE', `/api/v1/expenses/split/${groupId}`)).status).toBe(403);
     expect((await legs(groupId)).map((leg) => leg.vehicle_id)).toEqual([
       'split-a',

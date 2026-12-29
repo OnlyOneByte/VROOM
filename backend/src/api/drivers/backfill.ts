@@ -1,4 +1,5 @@
-import { and, type Column, desc, eq, isNull, or } from 'drizzle-orm';
+import { and, type Column, desc, eq, isNull, or, type SQL, sql, type Table } from 'drizzle-orm';
+import { jsonAggregate, jsonTuple, rawAll } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import type { AppDb, AppHandle } from '../../db/handle';
 import {
@@ -13,11 +14,20 @@ import {
 import { NotFoundError } from '../../errors';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import { nextUpdatedAtFor } from '../expenses/updated-at';
-import { carShareEnabled, listDrivers } from './repository';
+import { carShareEnabled, type DriverView, listDrivers } from './repository';
+import {
+  carColumn,
+  type DriverRecord,
+  driversInOrder,
+  driversOf,
+  fromDriver,
+  listOf,
+  msOf,
+  type Tuple,
+} from './stats';
 
 export type BackfillRequest =
-  | { mode: 'logged' }
-  | { mode: 'range'; driverId: string; from: number; to: number };
+  { mode: 'logged' } | { mode: 'range'; driverId: string; from: number; to: number };
 
 type Kind = BackfilledEntry['kind'];
 
@@ -35,6 +45,19 @@ function visibleExpenses(hideFinancials: boolean) {
   return hideFinancials ? hiddenFinancialsScope() : undefined;
 }
 
+const unattributedTrips = (vehicleId: string) =>
+  and(eq(trips.vehicleId, vehicleId), isNull(trips.driverId));
+
+const unattributedReadings = (vehicleId: string) =>
+  and(eq(odometerEntries.vehicleId, vehicleId), isNull(odometerEntries.driverId));
+
+const unattributedExpenses = (vehicleId: string, hideFinancials: boolean) =>
+  and(
+    eq(expenses.vehicleId, vehicleId),
+    isNull(expenses.paidByDriverId),
+    visibleExpenses(hideFinancials)
+  );
+
 async function unattributed(
   db: AppDb,
   vehicleId: string,
@@ -43,7 +66,7 @@ async function unattributed(
   const tripRows = await db
     .select({ id: trips.id, createdBy: trips.createdBy, at: trips.tripDate })
     .from(trips)
-    .where(and(eq(trips.vehicleId, vehicleId), isNull(trips.driverId)));
+    .where(unattributedTrips(vehicleId));
   const readingRows = await db
     .select({
       id: odometerEntries.id,
@@ -51,7 +74,7 @@ async function unattributed(
       at: odometerEntries.recordedAt,
     })
     .from(odometerEntries)
-    .where(and(eq(odometerEntries.vehicleId, vehicleId), isNull(odometerEntries.driverId)));
+    .where(unattributedReadings(vehicleId));
   const expenseRows = await db
     .select({
       id: expenses.id,
@@ -60,13 +83,7 @@ async function unattributed(
       createdByDeletedAt: expenses.createdByDeletedAt,
     })
     .from(expenses)
-    .where(
-      and(
-        eq(expenses.vehicleId, vehicleId),
-        isNull(expenses.paidByDriverId),
-        visibleExpenses(hideFinancials)
-      )
-    );
+    .where(unattributedExpenses(vehicleId, hideFinancials));
   return [
     ...tripRows.map((r) => ({ ...r, kind: 'trip' as const })),
     ...readingRows.map((r) => ({ ...r, kind: 'reading' as const })),
@@ -74,12 +91,37 @@ async function unattributed(
   ];
 }
 
+function driversByMember(rows: readonly { id: string; userId: string | null }[]) {
+  return new Map(rows.flatMap((r) => (r.userId ? [[r.userId, r.id] as const] : [])));
+}
+
 async function memberDrivers(db: AppDb, vehicleId: string) {
   const rows = await db
     .select({ id: vehicleDrivers.id, userId: vehicleDrivers.userId })
     .from(vehicleDrivers)
     .where(eq(vehicleDrivers.vehicleId, vehicleId));
-  return new Map(rows.flatMap((r) => (r.userId ? [[r.userId, r.id] as const] : [])));
+  return driversByMember(rows);
+}
+
+function inRange(
+  candidates: readonly Candidate[],
+  request: Extract<BackfillRequest, { mode: 'range' }>
+): BackfilledEntry[] {
+  return candidates
+    .filter((c) => c.at.getTime() >= request.from && c.at.getTime() <= request.to)
+    .map((c) => ({ kind: c.kind, id: c.id, driverId: request.driverId }));
+}
+
+function byWhoLogged(
+  candidates: readonly Candidate[],
+  owner: string | null | undefined,
+  byUser: ReadonlyMap<string, string>
+): BackfilledEntry[] {
+  return candidates.flatMap((c) => {
+    if (c.createdByDeletedAt) return [];
+    const driverId = byUser.get(c.createdBy ?? owner ?? '');
+    return driverId ? [{ kind: c.kind, id: c.id, driverId }] : [];
+  });
 }
 
 export async function planBackfill(
@@ -89,27 +131,17 @@ export async function planBackfill(
   hideFinancials: boolean
 ): Promise<BackfilledEntry[]> {
   const candidates = await unattributed(db, vehicleId, hideFinancials);
-  if (request.mode === 'range') {
-    return candidates
-      .filter((c) => c.at.getTime() >= request.from && c.at.getTime() <= request.to)
-      .map((c) => ({ kind: c.kind, id: c.id, driverId: request.driverId }));
-  }
+  if (request.mode === 'range') return inRange(candidates, request);
   const ownerRow = await db
     .select({ userId: vehicles.userId })
     .from(vehicles)
     .where(eq(vehicles.id, vehicleId))
     .then(firstRow);
-  const owner = ownerRow?.userId;
-  const byUser = await memberDrivers(db, vehicleId);
-  return candidates.flatMap((c) => {
-    if (c.createdByDeletedAt) return [];
-    const driverId = byUser.get(c.createdBy ?? owner ?? '');
-    return driverId ? [{ kind: c.kind, id: c.id, driverId }] : [];
-  });
+  return byWhoLogged(candidates, ownerRow?.userId, await memberDrivers(db, vehicleId));
 }
 
-export async function summarize(db: AppDb, vehicleId: string, entries: BackfilledEntry[]) {
-  const names = new Map((await listDrivers(db, vehicleId)).map((d) => [d.id, d.name]));
+function summaryOf(entries: readonly BackfilledEntry[], drivers: readonly DriverView[]) {
+  const names = new Map(drivers.map((d) => [d.id, d.name]));
   const count = (kind: Kind) => entries.filter((e) => e.kind === kind).length;
   const perDriver = new Map<string, number>();
   for (const entry of entries)
@@ -125,6 +157,117 @@ export async function summarize(db: AppDb, vehicleId: string, entries: Backfille
       count: n,
     })),
   };
+}
+
+export async function summarize(db: AppDb, vehicleId: string, entries: BackfilledEntry[]) {
+  return summaryOf(entries, await listDrivers(db, vehicleId));
+}
+
+interface BackfillPreviewData {
+  carShareEnabled: boolean;
+  ownerId: string | null;
+  drivers: DriverView[];
+  candidates: Candidate[];
+}
+
+interface PreviewRow {
+  owner_id: string | null;
+  share_enabled: unknown;
+  drivers: unknown;
+  trips: unknown;
+  readings: unknown;
+  expenses: unknown;
+}
+
+function aggregated(columns: Column[], from: Table, where: SQL | undefined): SQL {
+  return sql`(select ${jsonAggregate(jsonTuple(columns))} from ${from} where ${where})`;
+}
+
+const sharingOn = (vehicleId: string) =>
+  sql`exists (select 1 from ${vehicles} where ${and(eq(vehicles.id, vehicleId), eq(vehicles.carShareEnabled, true))})`;
+
+const activeDriver = (vehicleId: string, driverId: string) =>
+  sql`exists (select 1 from ${vehicleDrivers} where ${and(
+    eq(vehicleDrivers.id, driverId),
+    eq(vehicleDrivers.vehicleId, vehicleId),
+    isNull(vehicleDrivers.archivedAt)
+  )})`;
+
+function previewGate(vehicleId: string, rangeDriverId: string | null): SQL | undefined {
+  return and(
+    sharingOn(vehicleId),
+    rangeDriverId === null ? undefined : activeDriver(vehicleId, rangeDriverId)
+  );
+}
+
+function previewStatement(
+  vehicleId: string,
+  hideFinancials: boolean,
+  rangeDriverId: string | null
+): SQL {
+  const gate = previewGate(vehicleId, rangeDriverId);
+  const tripRows = aggregated(
+    [trips.id, trips.createdBy, trips.tripDate],
+    trips,
+    and(unattributedTrips(vehicleId), gate)
+  );
+  const readingRows = aggregated(
+    [odometerEntries.id, odometerEntries.createdBy, odometerEntries.recordedAt],
+    odometerEntries,
+    and(unattributedReadings(vehicleId), gate)
+  );
+  const expenseRows = aggregated(
+    [expenses.id, expenses.createdBy, expenses.date, expenses.createdByDeletedAt],
+    expenses,
+    and(unattributedExpenses(vehicleId, hideFinancials), gate)
+  );
+  return sql`select ${driversInOrder(vehicleId)} as drivers,
+    ${tripRows} as trips, ${readingRows} as readings, ${expenseRows} as expenses,
+    ${carColumn(vehicleId, vehicles.userId)} as owner_id,
+    ${carColumn(vehicleId, vehicles.carShareEnabled)} as share_enabled`;
+}
+
+function candidatesOf(kind: Kind, at: Column, rows: Tuple[]): Candidate[] {
+  return rows.map(([id, createdBy, seconds, deletedAt]) => ({
+    kind,
+    id: String(id),
+    createdBy: createdBy === null || createdBy === undefined ? null : String(createdBy),
+    at: new Date(msOf(at, seconds)),
+    createdByDeletedAt:
+      deletedAt === null || deletedAt === undefined
+        ? null
+        : new Date(msOf(expenses.createdByDeletedAt, deletedAt)),
+  }));
+}
+
+export async function loadBackfillPreview(
+  db: AppDb,
+  vehicleId: string,
+  hideFinancials: boolean,
+  rangeDriverId: string | null
+): Promise<BackfillPreviewData> {
+  const [row] = await rawAll<PreviewRow>(
+    db,
+    previewStatement(vehicleId, hideFinancials, rangeDriverId)
+  );
+  return {
+    carShareEnabled: fromDriver(vehicles.carShareEnabled, row?.share_enabled) === true,
+    ownerId: row?.owner_id ?? null,
+    drivers: driversOf(vehicleId, listOf<DriverRecord>(row?.drivers)),
+    candidates: [
+      ...candidatesOf('trip', trips.tripDate, listOf<Tuple>(row?.trips)),
+      ...candidatesOf('reading', odometerEntries.recordedAt, listOf<Tuple>(row?.readings)),
+      ...candidatesOf('expense', expenses.date, listOf<Tuple>(row?.expenses)),
+    ],
+  };
+}
+
+export function previewOf(data: BackfillPreviewData, request: BackfillRequest) {
+  const planned =
+    request.mode === 'range'
+      ? inRange(data.candidates, request)
+      : byWhoLogged(data.candidates, data.ownerId, driversByMember(data.drivers));
+  return summaryOf(planned, data.drivers);
 }
 
 async function setDriver(

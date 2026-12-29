@@ -20,8 +20,7 @@ export interface SessionUser {
 }
 
 export type SessionValidationResult =
-  | { session: AuthSession; user: SessionUser }
-  | { session: null; user: null };
+  { session: AuthSession; user: SessionUser } | { session: null; user: null };
 
 export interface SessionValidator {
   validate(token: string): Promise<SessionValidationResult>;

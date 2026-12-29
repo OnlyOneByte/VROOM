@@ -52,10 +52,7 @@ export type CompareStatus =
   | 'feature_off';
 
 export type DisplayUnit =
-  | 'distance_per_volume'
-  | 'distance_per_charge'
-  | 'cents_per_distance'
-  | 'cents_per_year';
+  'distance_per_volume' | 'distance_per_charge' | 'cents_per_distance' | 'cents_per_year';
 
 export interface CompareMetric {
   metric: CommunityMetric;
