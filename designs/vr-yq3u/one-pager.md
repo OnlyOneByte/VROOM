@@ -2,7 +2,7 @@
 
 ## Problem
 Dependabot #3556 bumps `services.postgres.image` in `docs/examples/docker-compose.postgres.yml`
-from `postgres:17.6-alpine` to `postgres:17.12-alpine`. That file is the self-hoster's opt-in
+from 17.6 to `postgres:17.12-alpine`. That file is the self-hoster's opt-in
 Postgres overlay, so it is a deployment contract and needs an approved design before it merges.
 Per vr-xpmt the pin stays exact (`<major>.<minor>-alpine`) and every copy moves together.
 
