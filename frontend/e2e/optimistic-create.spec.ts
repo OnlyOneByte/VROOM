@@ -4,16 +4,37 @@ import { addSessionCookie, mockApi } from './support/mock-api';
 type Box = { x: number; y: number; width: number; height: number };
 
 const SAVE_CLICK_POINT = { x: 20, y: 4 };
+const CLOCK_STEP_MS = 50;
+const PAUSE_LEAD_MS = 1000;
 
-async function settledBox(target: Locator): Promise<Box> {
+type SteppedClock = { until: (ready: () => Promise<boolean>) => Promise<void> };
+
+async function pauseClock(page: Page): Promise<SteppedClock> {
+	const now = await page.evaluate(() => Date.now());
+	await page.clock.pauseAt(now + PAUSE_LEAD_MS);
+	return {
+		until: async ready => {
+			await expect
+				.poll(async () => {
+					if (await ready()) return true;
+					await page.clock.runFor(CLOCK_STEP_MS);
+					return false;
+				})
+				.toBe(true);
+		}
+	};
+}
+
+const shownAndEnabled = (target: Locator) => async () =>
+	(await target.isVisible()) && (await target.isEnabled());
+
+async function settledBox(clock: SteppedClock, target: Locator): Promise<Box> {
 	const reads: (Box | null)[] = [];
-	await expect
-		.poll(async () => {
-			reads.push(await target.boundingBox());
-			const [before, after] = reads.slice(-2);
-			return !!after && reads.length > 1 && JSON.stringify(before) === JSON.stringify(after);
-		})
-		.toBe(true);
+	await clock.until(async () => {
+		reads.push(await target.boundingBox());
+		const [before, after] = reads.slice(-2);
+		return !!after && reads.length > 1 && JSON.stringify(before) === JSON.stringify(after);
+	});
 	return reads.at(-1)!;
 }
 
@@ -24,12 +45,32 @@ async function receivesPointerAt(target: Locator, box: Box, point: { x: number; 
 	);
 }
 
-async function addCarWash(page: Page): Promise<void> {
+async function noteToastShownOnClick(target: Locator, toastText: string): Promise<void> {
+	await target.evaluate((el, text) => {
+		el.addEventListener(
+			'click',
+			() => {
+				const shown = [...document.querySelectorAll('[data-sonner-toast]')].some(
+					toast =>
+						toast.textContent?.includes(text) && toast.getAttribute('data-removed') !== 'true'
+				);
+				document.documentElement.dataset['toastShownOnClick'] = String(shown);
+			},
+			{ capture: true, once: true }
+		);
+	}, toastText);
+}
+
+async function fillCarWash(page: Page): Promise<void> {
 	await page.goto('/expenses/new');
 	await page.getByRole('radio', { name: 'Misc' }).click();
 	await page.getByLabel('Amount *').fill('12.34');
 	await page.getByRole('button', { name: /More details/ }).click();
 	await page.getByLabel('Description (optional)').fill('Car wash on Elm');
+}
+
+async function addCarWash(page: Page): Promise<void> {
+	await fillCarWash(page);
 	await page.getByRole('button', { name: 'Save expense' }).click();
 }
 
@@ -106,29 +147,40 @@ test.describe('Adding an expense does not wait for the server', () => {
 			}
 		);
 
-		await addCarWash(page);
-		await expect(page).toHaveURL(/\/expenses$/);
-		await expect(page.getByText(/^Saved \$12\.34/)).toBeVisible();
+		await page.clock.install();
+
+		await fillCarWash(page);
+		const clock = await pauseClock(page);
+		await page.getByRole('button', { name: 'Save expense' }).click();
+
 		const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Saved $12.34' });
 		const undo = toast.getByRole('button', { name: 'Undo' });
-		await expect(undo).toBeVisible();
-		await toast.hover();
+		await clock.until(() => undo.isVisible());
+		await clock.until(async () => /\/expenses$/.test(page.url()));
 
-		await page.getByRole('link', { name: 'Add expense' }).filter({ visible: true }).press('Enter');
-		await expect(page).toHaveURL(/\/expenses\/new/);
+		const addExpense = page.getByRole('link', { name: 'Add expense' }).filter({ visible: true });
+		await clock.until(shownAndEnabled(addExpense));
+		await addExpense.click();
+		await clock.until(async () => /\/expenses\/new/.test(page.url()));
 		const misc = page.getByRole('radio', { name: 'Misc' });
-		await misc.press('Space');
-		await expect(misc).toBeChecked();
-		await page.getByLabel('Amount *').fill('9.99');
+		await clock.until(shownAndEnabled(misc));
+		await misc.click();
+		await clock.until(() => misc.isChecked());
+		const amount = page.getByLabel('Amount *');
+		await clock.until(shownAndEnabled(amount));
+		await amount.fill('9.99');
 
 		const save = page.getByRole('button', { name: 'Save expense' });
+		await clock.until(shownAndEnabled(save));
 		await expect(undo).toBeVisible();
-		const toastBox = await settledBox(toast);
-		const saveBox = await settledBox(save);
+		const toastBox = await settledBox(clock, toast);
+		const saveBox = await settledBox(clock, save);
 		expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(saveBox.y);
 		expect(await receivesPointerAt(save, saveBox, SAVE_CLICK_POINT)).toBe(true);
-		await expect(undo).toBeVisible();
+		await noteToastShownOnClick(save, 'Saved $12.34');
 		await save.click({ position: SAVE_CLICK_POINT });
+		await expect(page.locator('html')).toHaveAttribute('data-toast-shown-on-click', 'true');
+		await page.clock.resume();
 
 		await expect(page).toHaveURL(/\/expenses$/);
 		await expect.poll(() => posts.length).toBe(2);
