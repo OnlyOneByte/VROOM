@@ -53,9 +53,7 @@ function precisionOf(actorId: string, floor: Floor): SQL {
 export type StoredCoordinates<K extends string> = Partial<Record<K | 'locPrecision', SQL | null>>;
 
 type LocationColumn =
-  | (typeof POINT_KEYS)[number]
-  | (typeof TRIP_POINT_KEYS)[number]
-  | 'locPrecision';
+  (typeof POINT_KEYS)[number] | (typeof TRIP_POINT_KEYS)[number] | 'locPrecision';
 
 export type WithStoredLocation<T> = {
   [K in keyof T]: K extends LocationColumn ? T[K] | SQL : T[K];

@@ -32,11 +32,7 @@ const NO_TRIP_POINTS = {
 };
 
 type Located =
-  | typeof expenses
-  | typeof odometerEntries
-  | typeof trips
-  | typeof tripDrafts
-  | typeof tripCheckins;
+  typeof expenses | typeof odometerEntries | typeof trips | typeof tripDrafts | typeof tripCheckins;
 
 function reachable(table: Located, userId: string): SQL {
   return sql`${table.vehicleId} in ${carsOfUser(userId)}`;

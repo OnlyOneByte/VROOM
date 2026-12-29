@@ -16,13 +16,7 @@ import {
 import { kindRegistryFor } from './registries';
 
 export type HealthCode =
-  | 'auth'
-  | 'permission'
-  | 'unreachable'
-  | 'busy'
-  | 'config'
-  | 'endpoint'
-  | 'admin_only';
+  'auth' | 'permission' | 'unreachable' | 'busy' | 'config' | 'endpoint' | 'admin_only';
 
 export interface HealthResult {
   ok: boolean;
