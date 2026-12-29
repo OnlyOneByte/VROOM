@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { CONFIG } from '../../../config';
-import { importLimits } from '../routes';
+import { importLimits } from '../export';
 
 function gatedImport() {
   const gates: (() => void)[] = [];

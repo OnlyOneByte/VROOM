@@ -12,14 +12,7 @@ import { seedVehicle } from '../test-helpers/seed';
 
 type Mode = 'read' | 'write' | 'owner';
 type Actor =
-  | 'owner'
-  | 'coOwner'
-  | 'editor'
-  | 'viewer'
-  | 'deniedRead'
-  | 'pending'
-  | 'stranger'
-  | 'disabled';
+  'owner' | 'coOwner' | 'editor' | 'viewer' | 'deniedRead' | 'pending' | 'stranger' | 'disabled';
 const ACTORS: readonly Actor[] = [
   'owner',
   'coOwner',

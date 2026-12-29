@@ -135,17 +135,16 @@
     "DELETE /api/v1/photos/orphans": {
       "issue": "#3442",
       "postgres": 6
+    },
+    "GET /api/v1/providers/:id/sync-status": {
+      "issue": "#3545",
+      "postgres": 4
     }
   },
   "unbudgeted": [
     "GET /api/v1/auth/callback/link/:authProvider",
     "GET /api/v1/auth/callback/provider/google",
     "GET /api/v1/photos/receipt-drafts",
-    "GET /api/v1/providers",
-    "GET /api/v1/providers/catalog",
-    "GET /api/v1/providers/pending/:nonce",
-    "GET /api/v1/providers/:id/sync-status",
-    "GET /api/v1/sync/backups/providers",
     "GET /api/v1/sync/restore/providers",
     "GET /api/v1/sync/restore/photos",
     "GET /api/v1/sync/restore/jobs/:jobId",
