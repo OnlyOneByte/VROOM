@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
-import { validateEntityOwnership } from '../helpers';
 import {
   deletePhotoForEntity,
-  findServablePhoto,
+  getPhotoThumbnailForEntity,
   listPhotosForEntity,
-  readServedPhotoBytes,
   uploadPhotoForEntity,
 } from '../photo-service';
 import {
@@ -18,17 +16,6 @@ import {
 let ctx: TestApp;
 let storage: FakePhotoStorage | null;
 let editor: Invitee;
-
-async function openThumbnail(
-  entityType: string,
-  entityId: string,
-  photoId: string,
-  userId: string
-): Promise<{ buffer: Buffer; mimeType: string }> {
-  const ownerId = await validateEntityOwnership(entityType, entityId, userId);
-  const servable = await findServablePhoto(entityType, entityId, photoId, userId, ownerId);
-  return { buffer: await readServedPhotoBytes(servable), mimeType: servable.photo.mimeType };
-}
 
 const receipt = (): File =>
   new File([new Uint8Array([137, 80, 78, 71])], 'receipt.png', { type: 'image/png' });
@@ -76,7 +63,7 @@ describe("an editor's photo on a shared vehicle belongs to the vehicle owner", (
         offset: 0,
       });
       expect(listed.data.map((p) => p.id)).toEqual([photo.id]);
-      const thumb = await openThumbnail('expense', 'exp-shared', photo.id, viewer);
+      const thumb = await getPhotoThumbnailForEntity('expense', 'exp-shared', photo.id, viewer);
       expect(thumb.mimeType).toBe('image/png');
     }
   });
@@ -126,16 +113,21 @@ describe("an editor's photo on a shared vehicle belongs to the vehicle owner", (
     await secondEditor.acceptShare('veh-shared', 'editor');
 
     for (const other of [ctx.user.id, secondEditor.id]) {
-      await expect(openThumbnail('expense', 'exp-shared', 'photo-legacy', other)).rejects.toThrow(
-        'Photo'
-      );
+      await expect(
+        getPhotoThumbnailForEntity('expense', 'exp-shared', 'photo-legacy', other)
+      ).rejects.toThrow('Photo');
       await expect(
         deletePhotoForEntity('expense', 'exp-shared', 'photo-legacy', other)
       ).rejects.toThrow('Photo');
     }
     expect(await ctx.sql.all('SELECT id FROM photo_refs')).toEqual([{ id: 'ref-legacy' }]);
 
-    const ownView = await openThumbnail('expense', 'exp-shared', 'photo-legacy', editor.id);
+    const ownView = await getPhotoThumbnailForEntity(
+      'expense',
+      'exp-shared',
+      'photo-legacy',
+      editor.id
+    );
     expect(ownView.mimeType, 'the uploading editor can still open it').toBe('image/png');
   });
 

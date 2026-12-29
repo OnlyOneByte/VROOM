@@ -110,7 +110,11 @@
     },
     "GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail": {
       "issue": "#3442",
-      "postgres": 5
+      "postgres": 8
+    },
+    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail": {
+      "issue": "#3442",
+      "postgres": 7
     },
     "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover": {
       "issue": "#3442",

@@ -15,7 +15,7 @@ import {
 } from '../../db/schema';
 import type { StorageConfig } from '../../types';
 import { chunk } from '../../utils/chunk';
-import { type PhotoViewer, photoCarGuard, seenBy } from './photo-repository';
+import { photoCarGuard } from './photo-repository';
 
 type PhotoOnCar = { entityType: string; entityId: string; userId: string };
 
@@ -32,7 +32,7 @@ export interface PhotoServing {
 export interface ServableGate {
   entityType: string;
   entityId: string;
-  viewer: PhotoViewer;
+  userIds: string[];
 }
 
 const servingColumns = {
@@ -100,7 +100,7 @@ export class PhotoRefRepository {
           eq(photos.id, photoId),
           eq(photos.entityType, gate.entityType),
           eq(photos.entityId, gate.entityId),
-          seenBy(gate.entityType, gate.entityId, gate.viewer)
+          inArray(photos.userId, gate.userIds)
         )
       )
       .orderBy(...newestActiveFirst);

@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { and, inArray, isNull, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { clearReceiptDraftCache } from '../api/photos/receipt-draft-cache';
 import { setPhotosServiceBuilderForTest } from '../api/photos/receipt-drafts-route';
-import { getStorageProviderRegistry } from '../api/providers/domains/storage/registry';
 import { GooglePhotosService } from '../api/providers/services/google-photos-service';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
 import { seedStorageDestinations } from '../api/sync/__tests__/money-lock-fixtures';
@@ -238,61 +237,59 @@ async function pendingDeletion(ctx: TestApp): Promise<PreparedCall> {
   return { call: {}, cookie: leaver.cookie };
 }
 
-const RECEIPT_EXPENSE = 'audit-1-0';
-const RECEIPT_PHOTO = 'budget-receipt-photo';
-const RECEIPT_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+const SWEEP_PHOTOS = [VEHICLE_ID, `${VEHICLE_ID}-2`];
+const SWEEP_PHOTO_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 
-async function storeReceiptPhoto(ctx: TestApp): Promise<void> {
-  const store = `${VEHICLE_ID}-photos`;
-  const provider = await getStorageProviderRegistry().getProvider(store, ctx.user.id);
-  const stored = await provider.upload({
-    fileName: `${RECEIPT_PHOTO}.jpg`,
-    buffer: RECEIPT_BYTES,
-    mimeType: 'image/jpeg',
-    entityType: 'expense',
-    entityId: RECEIPT_EXPENSE,
-    pathHint: '',
-    rawPath: 'sweep',
-  });
-  await ctx.sql.run(
-    `INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size)
-     VALUES (?, ?, 'expense', ?, 'receipt.jpg', 'image/jpeg', ?)`,
-    [RECEIPT_PHOTO, ctx.user.id, RECEIPT_EXPENSE, RECEIPT_BYTES.length]
-  );
-  await ctx.sql.run(
-    `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
-     VALUES (?, ?, ?, ?, 'active')`,
-    [RECEIPT_PHOTO, RECEIPT_PHOTO, store, stored.externalId]
-  );
-}
-
-let receiptPhoto: Promise<void> | undefined;
-
-async function receiptPhotoList(ctx: TestApp): Promise<PreparedCall> {
-  receiptPhoto ??= storeReceiptPhoto(ctx);
-  await receiptPhoto;
+async function ownedCarWithTwoPhotos(): Promise<PreparedCall> {
   const check = async (res: Response) => {
     const listed = await dataOf<{ id: string }[]>(res);
-    expect(listed.map((row) => row.id)).toEqual([RECEIPT_PHOTO]);
+    expect(listed.map((row) => row.id).sort()).toEqual([...SWEEP_PHOTOS].sort());
   };
-  return { path: `/api/v1/photos/expense/${RECEIPT_EXPENSE}`, call: {}, check };
+  return { path: `/api/v1/photos/vehicle/${VEHICLE_ID}`, call: {}, check };
 }
 
-async function receiptPhotoThumbnail(ctx: TestApp): Promise<PreparedCall> {
-  receiptPhoto ??= storeReceiptPhoto(ctx);
-  await receiptPhoto;
+async function viewerThumbnailThroughOwnerDefault(
+  ctx: TestApp,
+  data: AuditData,
+  path: string
+): Promise<PreparedCall> {
+  const db = appContext().asyncDb;
+  const owned = eq(schema.userPreferences.userId, ctx.user.id);
+  const [before] = await db
+    .select({ storageConfig: schema.userPreferences.storageConfig })
+    .from(schema.userPreferences)
+    .where(owned);
+  const storageConfig = {
+    defaults: { vehicle_photos: `${VEHICLE_ID}-photos` },
+    providerCategories: {},
+  } as typeof schema.userPreferences.$inferInsert.storageConfig;
+  await db
+    .insert(schema.userPreferences)
+    .values({ userId: ctx.user.id, storageConfig })
+    .onConflictDoUpdate({ target: schema.userPreferences.userId, set: { storageConfig } });
   const check = async (res: Response) => {
+    if (before) await db.update(schema.userPreferences).set(before).where(owned);
+    else await db.delete(schema.userPreferences).where(owned);
     expect(res.status).toBe(200);
-    expect(Buffer.from(await res.arrayBuffer())).toEqual(RECEIPT_BYTES);
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(SWEEP_PHOTO_BYTES);
   };
-  const path = `/api/v1/photos/expense/${RECEIPT_EXPENSE}/${RECEIPT_PHOTO}/thumbnail`;
-  return { path, call: {}, check };
+  return { path, call: {}, cookie: data.members.viewer.cookie, check };
 }
 
 const WORST_PATH: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
-  'GET /api/v1/photos/:entityType/:entityId': (ctx) => receiptPhotoList(ctx),
-  'GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail': (ctx) =>
-    receiptPhotoThumbnail(ctx),
+  'GET /api/v1/photos/:entityType/:entityId': () => ownedCarWithTwoPhotos(),
+  'GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail': (ctx, data) =>
+    viewerThumbnailThroughOwnerDefault(
+      ctx,
+      data,
+      `/api/v1/photos/vehicle/${VEHICLE_ID}/${VEHICLE_ID}-2/thumbnail`
+    ),
+  'GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail': (ctx, data) =>
+    viewerThumbnailThroughOwnerDefault(
+      ctx,
+      data,
+      `/api/v1/vehicles/${VEHICLE_ID}/photos/${VEHICLE_ID}/thumbnail`
+    ),
   'POST /api/v1/auth/deletion': (ctx) => adminLeaving(ctx),
   'POST /api/v1/auth/deletion/cancel': (ctx) => pendingDeletion(ctx),
   'GET /api/v1/insurance/:id/terms/:termId/premium-check': (ctx, data) =>

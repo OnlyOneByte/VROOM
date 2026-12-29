@@ -8,10 +8,15 @@ import {
   seedMembers,
   shareCar,
 } from '../../../test-helpers/members';
-import { traceRequest } from '../../../test-helpers/query-trace';
+import { type QueryTrace, traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
-import { findServablePhoto, listPhotosForEntity, readPhotoBytes } from '../photo-service';
+import {
+  getPhotoServeMetadataForEntity,
+  getPhotoThumbnailForEntity,
+  listPhotosForEntity,
+  readPhotoBytes,
+} from '../photo-service';
 import {
   FAKE_PROVIDER_ID,
   type FakePhotoStorage,
@@ -220,6 +225,7 @@ async function listedIds(cookie: string, url: string): Promise<string[]> {
 
 async function roundTrips(cookie: string, url: string) {
   const count = async (app: App) => {
+    await (await app.request('/api/v1/auth/me', { headers: { cookie } })).arrayBuffer();
     const trace = await traceRequest(async () => app.request(url, { headers: { cookie } }));
     expect(trace.status).toBe(200);
     return trace.roundTrips;
@@ -234,7 +240,27 @@ const thumbUrl = (entityType: string, entityId: string, photoId: string) =>
 const carThumbUrl = (vehicleId: string, photoId: string) =>
   `/api/v1/vehicles/${vehicleId}/photos/${photoId}/thumbnail`;
 
+const SCENARIO_COUNTS = [
+  { name: 'owned car with two or more photos', url: listUrl('vehicle', CAR), dev: 6, now: 5 },
+  { name: 'owner, default provider', url: thumbUrl('vehicle', CAR, 'vehicle-a'), dev: 12, now: 8 },
+  { name: 'viewer, default provider', url: thumbUrl('vehicle', CAR, 'vehicle-a'), dev: 12, now: 8 },
+  { name: 'owner, default provider', url: carThumbUrl(CAR, 'vehicle-a'), dev: 11, now: 7 },
+  { name: 'viewer, default provider', url: carThumbUrl(CAR, 'vehicle-a'), dev: 11, now: 7 },
+];
+
 const SERVING_DATA = /\b(?:from|join)\s+"?(?:photos|photo_refs|user_providers)\b/i;
+
+const DATA_READ = /\b(?:from|join)\s+"?(?:photos|photo_refs|user_providers|user_preferences)\b/i;
+
+function accessShape(statements: string[]): string[] {
+  const shape: string[] = [];
+  for (const text of statements) {
+    const entry = DATA_READ.test(text) ? 'data read' : text;
+    if (entry === 'data read' && shape.at(-1) === entry) continue;
+    shape.push(entry);
+  }
+  return shape;
+}
 
 const ALLOWED = { owner: 200, viewer: 200, editor: 200, coOwner: 200 };
 
@@ -514,6 +540,21 @@ describe('photo reads match dev', () => {
     for (const { url, dev, now } of counts) expect(now, url).toBeLessThan(dev);
   });
 
+  test('the budgeted scenarios measure these round trips, dev then now, on both databases', async () => {
+    const scenarios = [
+      ['owned car with two or more photos', ctx.cookie, listUrl('vehicle', CAR)],
+      ['owner, default provider', ctx.cookie, thumbUrl('vehicle', CAR, 'vehicle-a')],
+      ['viewer, default provider', m.viewer.cookie, thumbUrl('vehicle', CAR, 'vehicle-a')],
+      ['owner, default provider', ctx.cookie, carThumbUrl(CAR, 'vehicle-a')],
+      ['viewer, default provider', m.viewer.cookie, carThumbUrl(CAR, 'vehicle-a')],
+    ] as const;
+    const measured: unknown[] = [];
+    for (const [name, cookie, url] of scenarios) {
+      measured.push({ name, url, ...(await roundTrips(cookie, url)) });
+    }
+    expect(measured).toEqual(SCENARIO_COUNTS);
+  });
+
   test('a denied request runs only the authorization lookup, never a photo, ref or provider read', async () => {
     await overrideOn(ctx, CAR, m.editor, 'vehicle.photo.read', 'deny');
     const denied: { who: Invitee | Caller; url: string; status: number }[] = [];
@@ -554,31 +595,62 @@ describe('photo reads match dev', () => {
     }
   });
 
-  test('an owner read from the snapshot serves nothing of theirs once the car changed hands', async () => {
+  test('every access check runs fresh, with the SQL of dev, before the same data reads', async () => {
+    const urls = [carThumbUrl(CAR, 'vehicle-a')];
+    for (const key of ['vehicle', 'expense', 'odometer_entry', 'insurance_claim']) {
+      const entityId = entities[key] as string;
+      urls.push(listUrl(key, entityId), thumbUrl(key, entityId, `${key}-a`));
+    }
+    const cases = callers
+      .slice(0, 4)
+      .flatMap((caller) =>
+        urls.flatMap((url) => [undefined, '"vehicle-a-101"'].map((etag) => ({ caller, url, etag })))
+      );
+    for (const { caller, url, etag } of cases) {
+      const headers = { cookie: caller.cookie, ...(etag ? { 'if-none-match': etag } : {}) };
+      const send = (app: App) => async () => app.request(url, { headers });
+      const shape = (trace: QueryTrace) => ({
+        who: caller.name,
+        url,
+        status: trace.status,
+        sql: accessShape(trace.sql),
+      });
+      const dev = await traceRequest(send(devApp));
+      expect(shape(await traceRequest(send(ctx.app)))).toEqual(shape(dev));
+    }
+  });
+
+  test('a share revoked after authorize loses the photos, as on dev', async () => {
     const page = { limit: 20, offset: 0 };
-    const recipient = m.editor.id;
-    const seller = ctx.user.id;
-    const before = await listPhotosForEntity('vehicle', CAR, recipient, page, seller);
-    expect(before.data.map((row) => row.id)).toContain('vehicle-a');
-    await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [recipient, CAR]);
+    const viewer = m.viewer.id;
+    expect((await listPhotosForEntity('vehicle', CAR, viewer, page)).totalCount).toBe(5);
+    await ctx.sql.run('DELETE FROM role_assignments WHERE user_id = ? AND scope_id = ?', [
+      viewer,
+      CAR,
+    ]);
+    await ctx.sql.run('DELETE FROM vehicle_shares WHERE shared_with_id = ? AND vehicle_id = ?', [
+      viewer,
+      CAR,
+    ]);
     for (const [entityType, entityId, photoId] of [
       ['vehicle', CAR, 'vehicle-a'],
       ['expense', 'ppr-exp', 'expense-a'],
       ['odometer_entry', 'ppr-odo', 'odometer_entry-a'],
     ] as const) {
-      const stale = await listPhotosForEntity(entityType, entityId, recipient, page, seller);
-      const fresh = await devListPhotosForEntity(entityType, entityId, recipient, page);
-      expect(stale).toEqual(fresh);
+      const dev = await devListPhotosForEntity(entityType, entityId, viewer, page).catch(
+        (error: Error) => error.message
+      );
+      expect(dev).toBe('Vehicle not found');
+      await expect(listPhotosForEntity(entityType, entityId, viewer, page)).rejects.toThrow(dev);
       await expect(
-        findServablePhoto(entityType, entityId, photoId, recipient, seller)
-      ).rejects.toThrow('Photo not found');
-      await expect(devRequireEntityPhoto(entityType, entityId, photoId, recipient)).rejects.toThrow(
-        'Photo not found'
+        getPhotoServeMetadataForEntity(entityType, entityId, photoId, viewer)
+      ).rejects.toThrow(dev);
+      await expect(
+        getPhotoThumbnailForEntity(entityType, entityId, photoId, viewer)
+      ).rejects.toThrow(dev);
+      await expect(devRequireEntityPhoto(entityType, entityId, photoId, viewer)).rejects.toThrow(
+        dev
       );
     }
-    const own = await listPhotosForEntity('vehicle', CAR, recipient, page, seller);
-    expect(own.data.map((row) => row.id)).toEqual(['ppr-editor-own']);
-    const served = await findServablePhoto('vehicle', CAR, 'ppr-editor-own', recipient, seller);
-    expect(served.photo.id).toBe('ppr-editor-own');
   });
 });

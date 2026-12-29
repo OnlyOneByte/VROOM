@@ -47,21 +47,6 @@ export function photoCarGuard(entityType: string, entityId: string, ownerId: str
   };
 }
 
-export interface PhotoViewer {
-  callerId: string;
-  ownerId: string;
-}
-
-export function seenBy(entityType: string, entityId: string, viewer: PhotoViewer): SQL {
-  const { callerId, ownerId } = viewer;
-  const own = eq(photos.userId, callerId);
-  if (ownerId === callerId) return own;
-  const car = PHOTO_CAR[entityType]?.(entityId);
-  if (!car) return inArray(photos.userId, [ownerId, callerId]);
-  const stillOwnsCar = sql`exists (select 1 from ${vehicles} where ${vehicles.id} = ${car} and ${vehicles.userId} = ${ownerId})`;
-  return sql`(${own} or (${eq(photos.userId, ownerId)} and ${stillOwnsCar}))`;
-}
-
 export class PhotoRepository {
   constructor(private db: AppDb) {}
 
@@ -131,7 +116,7 @@ export class PhotoRepository {
   async findByEntityPaginated(
     entityType: string,
     entityId: string,
-    viewer: PhotoViewer,
+    userIds: string[],
     limit: number,
     offset: number
   ): Promise<PaginatedResult<Photo>> {
@@ -139,7 +124,7 @@ export class PhotoRepository {
     const whereClause = and(
       eq(photos.entityType, entityType),
       eq(photos.entityId, entityId),
-      seenBy(entityType, entityId, viewer)
+      inArray(photos.userId, userIds)
     );
 
     const rows = await this.db

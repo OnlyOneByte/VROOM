@@ -234,18 +234,13 @@ export async function listPhotosForEntity(
   return repos().photos.findByEntityPaginated(
     entityType,
     entityId,
-    { callerId: userId, ownerId },
+    [...new Set([ownerId, userId])],
     pagination.limit,
     pagination.offset
   );
 }
 
 type ServedPhoto = Pick<Photo, 'userId' | 'entityType'>;
-
-export interface ServablePhoto {
-  photo: Photo;
-  serving: PhotoServing;
-}
 
 async function requireEntityPhoto(
   entityType: string,
@@ -267,7 +262,7 @@ async function requireEntityPhoto(
   return photo;
 }
 
-export function photoETag(photo: Pick<Photo, 'id' | 'fileSize'>): string {
+function photoETag(photo: Pick<Photo, 'id' | 'fileSize'>): string {
   return `"${photo.id}-${photo.fileSize}"`;
 }
 
@@ -281,6 +276,11 @@ export function ifNoneMatchSatisfies(header: string | undefined | null, etag: st
     .split(',')
     .map((candidate) => candidate.trim())
     .some((candidate) => candidate === '*' || strip(candidate) === target);
+}
+
+interface PhotoServeMetadata {
+  etag: string;
+  mimeType: string;
 }
 
 type BackedUpPhoto = Pick<Photo, 'id' | 'userId' | 'entityType' | 'entityId' | 'mimeType'>;
@@ -335,20 +335,31 @@ export async function storeRestoredPhoto(photo: Photo, buffer: Buffer): Promise<
   await addPendingBackupRefs(photo, category);
 }
 
-export async function findServablePhoto(
+export async function getPhotoServeMetadataForEntity(
   entityType: string,
   entityId: string,
   photoId: string,
-  userId: string,
-  ownerId: string
-): Promise<ServablePhoto> {
+  userId: string
+): Promise<PhotoServeMetadata> {
+  const photo = await requireEntityPhoto(entityType, entityId, photoId, userId);
+  return { etag: photoETag(photo), mimeType: photo.mimeType };
+}
+
+export async function getPhotoThumbnailForEntity(
+  entityType: string,
+  entityId: string,
+  photoId: string,
+  userId: string
+): Promise<{ buffer: Buffer; mimeType: string }> {
+  const ownerId = await validateEntityOwnership(entityType, entityId, userId);
+
   const found = await repos().photoRefs.findServablePhoto(photoId, {
     entityType,
     entityId,
-    viewer: { callerId: userId, ownerId },
+    userIds: [...new Set([ownerId, userId])],
   });
   if (!found) throw new NotFoundError('Photo');
-  return found;
+  return { buffer: await readServedPhotoBytes(found), mimeType: found.photo.mimeType };
 }
 
 export async function readPhotoBytes(
@@ -378,7 +389,7 @@ async function defaultProviderRef(
   }
 }
 
-export async function readServedPhotoBytes({
+async function readServedPhotoBytes({
   photo,
   serving,
 }: {

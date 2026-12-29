@@ -12,8 +12,6 @@ import {
   assertMaySeeExpense,
   requireVehicleAccess,
   seesFinancials,
-  type VehicleAccess,
-  vehicleAccess,
 } from '../../utils/vehicle-access';
 import { rowActions, splitActions } from '../expenses/entry-actions';
 import { policyDocumentResources } from '../insurance/access';
@@ -23,17 +21,14 @@ export const photoUploadLimiter = rateLimiter({
   keyGenerator: (c) => `photoUpload:${c.get('user').id}`,
 });
 
-type CarAccess = (vehicleId: string) => Promise<VehicleAccess>;
-
 export async function validateEntityOwnership(
   entityType: string,
   entityId: string,
-  userId: string,
-  carAccess: CarAccess = (vehicleId) => requireVehicleAccess(vehicleId, userId)
+  userId: string
 ): Promise<string> {
   switch (entityType) {
     case 'vehicle':
-      return (await carAccess(entityId)).ownerId;
+      return (await requireVehicleAccess(entityId, userId)).ownerId;
     case 'insurance_policy': {
       const policy = await repos().insurancePolicies.findById(entityId);
       if (!policy) throw new NotFoundError('Insurance policy');
@@ -47,28 +42,18 @@ export async function validateEntityOwnership(
     case 'expense': {
       const expense = await repos().expenses.findById(entityId);
       if (!expense) throw new NotFoundError('Expense');
-      const access = await carAccess(expense.vehicleId);
+      const access = await requireVehicleAccess(expense.vehicleId, userId);
       assertMaySeeExpense(seesFinancials(access), expense);
       return access.ownerId;
     }
     case 'odometer_entry': {
       const entry = await repos().odometer.findById(entityId);
       if (!entry) throw new NotFoundError('Odometer entry');
-      return (await carAccess(entry.vehicleId)).ownerId;
+      return (await requireVehicleAccess(entry.vehicleId, userId)).ownerId;
     }
     default:
       throw new ValidationError(`Unknown entity type: ${entityType}`);
   }
-}
-
-export function requestEntityOwner(
-  c: Context,
-  entityType: string,
-  entityId: string
-): Promise<string> {
-  return validateEntityOwnership(entityType, entityId, c.get('user').id, (vehicleId) =>
-    vehicleAccess(c, vehicleId)
-  );
 }
 
 async function insuranceDocumentResources(
