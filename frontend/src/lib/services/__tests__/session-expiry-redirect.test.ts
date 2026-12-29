@@ -913,6 +913,28 @@ describe('push on a device the next account signs in on', () => {
 		answerLookups();
 	});
 
+	it('signing out names the endpoint the browser holds when another tab replaced the one this tab turned on, and still removes the old one', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		answerApi(mockUser);
+		const device = installDevicePushSubscription(null, { refuseUnsubscribe: true });
+		expect(await enablePush()).toEqual({ ok: true });
+		const replacedEndpoint = 'https://push.example/replaced-in-another-tab';
+		device.getSubscription.mockResolvedValue({
+			endpoint: replacedEndpoint,
+			toJSON: () => ({ endpoint: replacedEndpoint, keys: { p256dh: 'p256dh', auth: 'auth' } }),
+			unsubscribe: () => device.unsubscribe(replacedEndpoint)
+		});
+		const sentWhileSignedIn = endSessionOnLogout();
+
+		await authStore.logout();
+		await pushReleaseSettled();
+
+		expect(logoutBody()).toEqual({ pushEndpoint: replacedEndpoint });
+		expect(removedEndpoints()).toEqual([NEXT_ENDPOINT]);
+		expect(sentWhileSignedIn).toContain('DELETE /push/subscribe');
+		expect(device.unsubscribe).toHaveBeenCalledWith(replacedEndpoint);
+	});
+
 	it("a push removal the server answers after the logout ended the session doesn't report an expired session", async () => {
 		answerApi(mockUser);
 		installDevicePushSubscription(null);
