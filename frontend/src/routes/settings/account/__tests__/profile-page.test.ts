@@ -115,6 +115,20 @@ describe('Profile data', () => {
 			'/settings/data#export'
 		);
 	});
+
+	test('Delete account opens the deletion steps', async () => {
+		await mount();
+		expect(screen.getByRole('link', { name: /Delete account/ })).toHaveAttribute(
+			'href',
+			'/settings/account/delete'
+		);
+	});
+
+	test('the demo garage offers no Delete account', async () => {
+		authStore.setUser({ ...USER, id: 'demo-garage', demo: true });
+		await mount();
+		expect(screen.queryByText('Delete account')).toBeNull();
+	});
 });
 
 describe('Profile identity', () => {
@@ -484,15 +498,14 @@ describe('Profile connected accounts', () => {
 		expect(status).toHaveTextContent('');
 	});
 
-	test('Sessions is a section, Sharing and Notifications are not, and one item says Coming soon', async () => {
+	test('Sessions is a section, Sharing and Notifications are not, and nothing says Coming soon', async () => {
 		await mount();
 		const titles = screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent?.trim());
 		expect(titles).toContain('Sessions');
 		expect(titles).not.toContain('Sharing');
 		expect(titles).not.toContain('Notifications');
 		expect(screen.queryByText('Invite household member')).toBeNull();
-		expect(screen.getAllByText('Coming soon')).toHaveLength(1);
-		expect(screen.queryByText('Coming Soon')).toBeNull();
+		expect(screen.queryByText(/Coming soon/i)).toBeNull();
 	});
 });
 

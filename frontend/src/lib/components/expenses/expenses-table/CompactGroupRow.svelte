@@ -20,7 +20,9 @@
 		MOBILE_ROW_ACTIONS_CONTAINER_CLASS,
 		MOBILE_ROW_SUMMARY_CLASS
 	} from './compact-row-classes';
+	import FormerMemberBadge from './FormerMemberBadge.svelte';
 	import {
+		addedByFormerMember,
 		rowDate,
 		rowTitle,
 		sharedCurrency,
@@ -58,6 +60,7 @@
 		underMonth = false
 	}: Props = $props();
 	let shownTags = $derived(tagsBesideCategory(row.tags, row.category));
+	let formerMember = $derived(addedByFormerMember(row.children));
 
 	let IconComponent = $derived(getCategoryIcon(row.category));
 	let heading = $derived(rowTitle(row.description, row.category));
@@ -92,6 +95,9 @@
 			</p>
 			<p class="mt-0.5 flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground">
 				<SplitExpenseBadge class="py-0 leading-4" />
+				{#if formerMember}
+					<FormerMemberBadge class="py-0 leading-4" />
+				{/if}
 				{#each meta as part, i (i)}
 					<span class="max-w-full overflow-hidden text-ellipsis whitespace-nowrap">
 						{i < meta.length - 1 ? `${part} ·` : part}

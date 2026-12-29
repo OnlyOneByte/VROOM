@@ -31,6 +31,7 @@
 		"/reminders/[id]/edit": 182,
 		"/settings": 164,
 		"/settings/account": 154,
+		"/settings/account/delete": 153,
 		"/settings/ai": 133,
 		"/settings/community": 121,
 		"/settings/connections": 123,

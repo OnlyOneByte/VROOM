@@ -24,6 +24,7 @@ export const routes = {
 	settingsCommunity: '/settings/community',
 	settingsLocation: '/settings/location',
 	settingsAccount: '/settings/account',
+	settingsAccountDelete: '/settings/account/delete',
 	trips: '/trips',
 	privacyPolicy: '/privacypolicy',
 	termsOfService: '/termsofservice',

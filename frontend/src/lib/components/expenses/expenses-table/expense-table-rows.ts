@@ -209,3 +209,9 @@ export function monthLabel(month: string): string {
 		year: 'numeric'
 	});
 }
+
+export function addedByFormerMember(
+	entries: readonly Pick<Expense, 'createdByDeletedAt'>[]
+): boolean {
+	return entries.some(entry => !!entry.createdByDeletedAt);
+}
