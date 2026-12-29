@@ -132,18 +132,6 @@
       "issue": "#3442",
       "postgres": 6
     },
-    "GET /api/v1/providers/:id/sync-status": {
-      "issue": "#3545",
-      "postgres": 4
-    },
-    "GET /api/v1/sync/backups/providers": {
-      "issue": "#3545",
-      "postgres": 6
-    },
-    "GET /api/v1/sync/restore/providers": {
-      "issue": "#3545",
-      "postgres": 4
-    },
     "POST /api/v1/vehicles/:vehicleId/photos": {
       "issue": "#3545",
       "postgres": 15

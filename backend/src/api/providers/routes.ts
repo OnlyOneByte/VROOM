@@ -511,13 +511,12 @@ routes.get(
       PHOTO_CATEGORIES.map((category) => [category, { total: 0, synced: 0, failed: 0 }])
     ) as Record<PhotoCategory, { total: number; synced: number; failed: number }>;
 
-    const photoTotals = await repos().photos.countByEntityType(user.id);
+    const { photoTotals, refCounts } = await repos().photoRefs.syncCountsForProvider(user.id, id);
     for (const row of photoTotals) {
       const category = ENTITY_TO_CATEGORY[row.entityType];
       if (category) result[category].total += row.count;
     }
 
-    const refCounts = await repos().photoRefs.statusCountsForProvider(id);
     for (const row of refCounts) {
       const category = ENTITY_TO_CATEGORY[row.entityType];
       if (!category) continue;

@@ -6,7 +6,7 @@ import { and, eq } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
 import { CONFIG, getRequiredBackupFiles, TABLE_FILENAME_MAP, TABLE_SCHEMA_MAP } from '../../config';
 import { firstRow } from '../../db/first-row';
-import type { UserProvider } from '../../db/schema';
+import type { UserPreferences, UserProvider } from '../../db/schema';
 import { userProviders } from '../../db/schema';
 import { AppError, NotFoundError, ValidationError } from '../../errors';
 import type {
@@ -77,8 +77,8 @@ function providerReadError(error: unknown, missing: string): unknown {
 }
 
 class BackupService extends BackupSnapshotReader {
-  async loadBackupConfig(userId: string): Promise<BackupConfig> {
-    const prefs = await repos().preferences.getOrCreate(userId);
+  async loadBackupConfig(userId: string, atCheck?: UserPreferences | null): Promise<BackupConfig> {
+    const prefs = atCheck ?? (await repos().preferences.getOrCreate(userId));
     return prefs.backupConfig ?? { providers: {} };
   }
 
@@ -126,18 +126,17 @@ class BackupService extends BackupSnapshotReader {
     return deletedCount;
   }
 
-  async listBackups(userId: string, providerId: string): Promise<BackupFileInfo[]> {
-    const provider = await getStorageProviderRegistry().getProvider(providerId, userId);
+  async listBackups(
+    userId: string,
+    providerId: string,
+    loadConfig: () => Promise<BackupConfig> = () => this.loadBackupConfig(userId)
+  ): Promise<BackupFileInfo[]> {
+    const { provider, row: providerRow } = await getStorageProviderRegistry().getProviderWithRow(
+      providerId,
+      userId
+    );
 
-    const db = appContext().asyncDb;
-    const providerRow = await db
-      .select()
-      .from(userProviders)
-      .where(and(eq(userProviders.id, providerId), eq(userProviders.userId, userId)))
-      .then(firstRow);
-    if (!providerRow) return [];
-
-    const config = await this.loadBackupConfig(userId);
+    const config = await loadConfig();
     const settings = config.providers[providerId];
     if (!settings) return [];
 
@@ -163,8 +162,11 @@ class BackupService extends BackupSnapshotReader {
     return backups;
   }
 
-  async listAllBackups(userId: string): Promise<ProviderBackupList[]> {
-    const config = await this.loadBackupConfig(userId);
+  async listAllBackups(
+    userId: string,
+    atCheck?: UserPreferences | null
+  ): Promise<ProviderBackupList[]> {
+    const config = await this.loadBackupConfig(userId, atCheck);
     const results: ProviderBackupList[] = [];
     if (Object.keys(config.providers).length === 0) return results;
 
@@ -181,7 +183,7 @@ class BackupService extends BackupSnapshotReader {
 
     for (const providerId of zipProviderIds) {
       try {
-        const backups = await this.listBackups(userId, providerId);
+        const backups = await this.listBackups(userId, providerId, async () => config);
         const providerRow = providersById.get(providerId);
 
         results.push({

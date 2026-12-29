@@ -505,6 +505,18 @@ export class StorageProviderRegistry {
     return this.createProviderInstance(providerRow);
   }
 
+  async getProviderWithRow(
+    providerId: string,
+    userId: string
+  ): Promise<{ provider: StorageProvider; row: UserProvider }> {
+    const row = await this.findOwnedProvider(providerId, userId);
+    if (!row) {
+      throw new NotFoundError('Storage provider');
+    }
+
+    return { provider: await this.getProvider(providerId, userId, [row]), row };
+  }
+
   async getProvidersByDomain(userId: string, domain: string): Promise<UserProvider[]> {
     return this.db
       .select()
