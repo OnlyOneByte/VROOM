@@ -17,8 +17,12 @@ every role the caller can see. It is in `query-budget-debt.json` under #3545.
      (as `permissionsOf` returns for it).
    - Empty `roleIds`: return the seeded (empty) map without touching the DB.
    - Otherwise one statement:
-     `SELECT role_id, permission FROM role_permissions WHERE role_id IN (...) ORDER BY role_id, permission`,
-     and push each permission onto its role's list.
+     `SELECT role_id, permission FROM role_permissions WHERE role_id IN (<ids from one JSON array parameter>) ORDER BY role_id, permission`,
+     and push each permission onto its role's list. The ids travel as one JSON text parameter,
+     unpacked by the existing `leftJoinJsonArrayElements` dialect helper (`json_each` on SQLite,
+     `jsonb_array_elements_text` on Postgres), so the statement binds 1 parameter however many
+     roles are visible: no bind limit (Postgres 65,535, bun SQLite 250,000) and no truncation.
+     SQLite still searches the `(role_id, permission)` primary key.
    - `permissionsOf` itself is not changed.
 2. **Route** (`backend/src/api/roles/routes.ts`), GET `/` handler only: `listRoles` (unchanged,
    same `visibleRoles(c, scope)` argument), `holdersOf` (unchanged), then `permissionsOfRoles` with

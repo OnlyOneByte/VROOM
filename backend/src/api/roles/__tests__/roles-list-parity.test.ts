@@ -14,6 +14,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
+import { MAX_BIND_PARAMS } from '../../../utils/chunk';
 import { permissionsOf, permissionsOfRoles } from '../repository';
 import { DEV_REFERENCE_SHA, devRoleRoutes } from './reference/dev-roles-list';
 
@@ -139,6 +140,17 @@ function byRoleId(body: Envelope, normalise: (permissions: string[]) => string[]
   return { envelope, ids: sorted(data.map((item) => item.id)), items };
 }
 
+async function creationTimes(): Promise<Map<string, number>> {
+  const rows = await appContext()
+    .asyncDb.select({ id: roles.id, createdAt: roles.createdAt })
+    .from(roles);
+  return new Map(rows.map((row) => [row.id, row.createdAt?.getTime() ?? Number.NaN]));
+}
+
+function creationOrder(data: RoleItem[], times: Map<string, number>): number[] {
+  return data.map((item) => times.get(item.id) ?? Number.NaN);
+}
+
 async function compareWithDev(path: string, cookie: string) {
   const dev = await answer(referenceApp, path, cookie);
   const mine = await answer(ctx.app, path, cookie);
@@ -146,8 +158,16 @@ async function compareWithDev(path: string, cookie: string) {
   expect(mine.status).toBe(dev.status);
   for (const item of mine.body.data) expect(item.permissions).toEqual(sorted(item.permissions));
   expect(byRoleId(mine.body, (permissions) => permissions)).toEqual(byRoleId(dev.body, sorted));
+  const times = await creationTimes();
+  const mineOrder = creationOrder(mine.body.data, times);
+  expect(mineOrder).toEqual(creationOrder(dev.body.data, times));
+  expect(mineOrder).toEqual([...mineOrder].sort((a, b) => a - b));
   return mine.body.data;
 }
+
+const BUN_SQLITE_VARIABLE_LIMIT = 250_000;
+
+const position = (data: RoleItem[], id: string) => data.findIndex((item) => item.id === id);
 
 describe(`GET /api/v1/roles answers as dev ${DEV_REFERENCE_SHA.slice(0, 7)} did`, () => {
   test('the server scope lists the built-in roles and both custom roles, including the one with no permissions, with the same body as dev', async () => {
@@ -159,6 +179,7 @@ describe(`GET /api/v1/roles answers as dev ${DEV_REFERENCE_SHA.slice(0, 7)} did`
       holders: 2,
     });
     expect(byId.get(SERVER_EMPTY)).toMatchObject({ permissions: [], holders: 0 });
+    expect(position(data, SERVER_FULL)).toBeLessThan(position(data, SERVER_EMPTY));
   });
 
   test("the vehicle scope for a library owner lists the built-in roles and the owner's own roles, with the same body as dev", async () => {
@@ -171,6 +192,7 @@ describe(`GET /api/v1/roles answers as dev ${DEV_REFERENCE_SHA.slice(0, 7)} did`
     });
     expect(byId.get(VEHICLE_OWN_EMPTY)).toMatchObject({ permissions: [], holders: 0 });
     expect(byId.has(VEHICLE_FOREIGN)).toBe(false);
+    expect(position(data, VEHICLE_OWN)).toBeLessThan(position(data, VEHICLE_OWN_EMPTY));
   });
 
   test('a caller without the server role manager permission is refused as on dev', async () => {
@@ -210,6 +232,22 @@ describe('permissionsOfRoles', () => {
     }
     expect(result.get(SERVER_EMPTY)).toEqual([]);
   });
+
+  test.each([MAX_BIND_PARAMS + 1, BUN_SQLITE_VARIABLE_LIMIT + 1])(
+    'reads %d ids, past a bind parameter limit, in one statement',
+    async (count) => {
+      const db = appContext().asyncDb;
+      const absent = Array.from({ length: count }, (_, i) => `rl-absent-${i}`);
+      const ids = [SERVER_FULL, ...absent, SERVER_EMPTY, VEHICLE_OWN];
+      const { result, statements } = await countStatements(() => permissionsOfRoles(db, ids));
+      expect(statements).toBe(1);
+      expect(result.size).toBe(ids.length);
+      expect(result.get(SERVER_FULL)).toEqual(sorted(await permissionsOf(db, SERVER_FULL)));
+      expect(result.get(VEHICLE_OWN)).toEqual(sorted(await permissionsOf(db, VEHICLE_OWN)));
+      expect(result.get(SERVER_EMPTY)).toEqual([]);
+      expect(result.get(absent[count - 1])).toEqual([]);
+    }
+  );
 
   test('makes no query for an empty list', async () => {
     const { result, statements } = await countStatements(() =>
