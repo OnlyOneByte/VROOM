@@ -20,7 +20,9 @@ import type { UploadParams } from '../../providers/domains/storage/storage-provi
 import {
   copyLeaverPhotos,
   copyPhotosForPendingDeletions,
+  forgetResumePointsForTests,
   PHOTO_COPY_BATCH,
+  rememberResumePointForTests,
 } from '../deletion-photo-copy';
 import { purgeDueDeletions } from '../deletion-purge';
 import { purgeExpiredSessions } from '../session-purge';
@@ -1366,6 +1368,7 @@ describe('where the grace copy had got to for each leaving account', () => {
   }
 
   beforeEach(forgetPlannerStatsLeftByEarlierFiles);
+  beforeEach(forgetResumePointsForTests);
 
   async function insertRows(table: string, columns: string[], rows: SqlParam[][]): Promise<void> {
     const marks = `(${columns.map(() => '?').join(', ')})`;
@@ -1468,7 +1471,11 @@ describe('where the grace copy had got to for each leaving account', () => {
     const opening = spyOn(getStorageProviderRegistry(), 'createProviderInstance');
     try {
       opening.mockRejectedValue(new Error('unreadable credentials'));
-      for (const id of many) await copyLeaverPhotos({ id, dueAt: atDeadline() }, inGrace(), 1);
+      for (const id of many) {
+        const request = { id, dueAt: atDeadline() };
+        if (sampled.includes(id)) await copyLeaverPhotos(request, inGrace(), 1);
+        else rememberResumePointForTests(request, `${id}-ref-0`);
+      }
       await setRequests(cancelled, null);
 
       const run = await traceStatements(() => copyPhotosForPendingDeletions(atDeadline()));
