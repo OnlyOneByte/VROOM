@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
@@ -7,6 +7,7 @@ import {
   callTurn,
   stubScript,
 } from '../api/assistant/__tests__/assistant-test-helpers';
+import { googleAuthProvider, googleStorageClient } from '../api/auth/providers/google';
 import { sessionHandleOf, storedSessionId } from '../api/auth/session-id';
 import { SESSION_COOKIE_NAME } from '../api/auth/session-store';
 import { COMMUNITY_SCHEMA_VERSION, publishedCount } from '../api/community/aggregator';
@@ -28,6 +29,7 @@ import * as schema from '../db/schema';
 import { activityChecksSettled } from '../middleware/activity';
 import { assignServerRole, ROLE_MANAGE_PERMISSION } from '../permissions/grants';
 import { roleManageGrantOf } from '../permissions/role-managers';
+import { builtInRoleId } from '../permissions/roles';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import { FakePhotosStore, makeFakePhotosClient } from '../test-helpers/fake-google-photos-client';
 import {
@@ -88,7 +90,7 @@ const FORM_SAVE: Record<string, (call: SweepCall, plainCarId: string) => SweepCa
 const IMPORT_ROWS = 20;
 
 interface PreparedCall {
-  path?: string;
+  path?: string | (() => string);
   call: SweepCall;
   raw?: Uint8Array;
   cookie?: string;
@@ -1463,7 +1465,200 @@ async function ownerRevokesAcceptedShare(ctx: TestApp): Promise<PreparedCall> {
   return { path: `/api/v1/shares/${shareId}`, call: {}, check };
 }
 
+const GOOGLE_CREDENTIALS = ['googleClientId', 'googleClientSecret'] as const;
+const authConfig = CONFIG.auth as Record<string, unknown>;
+const googleCredentialsWere = Object.fromEntries(
+  GOOGLE_CREDENTIALS.map((key) => [key, authConfig[key]])
+);
+const oauthStubs: { mockRestore: () => void }[] = [];
+const LINK_CALLBACK = '/api/v1/auth/callback/link/google';
+const PROVIDER_CALLBACK = '/api/v1/auth/callback/provider/google';
+const PROVIDER_RETURN_TO = '/settings/providers';
+const PROVIDER_NONCE = 'budget-provider-nonce';
+const DRIVE_EMAIL = 'budget-drive@test.invalid';
+
+function stopOAuthStubs(): void {
+  for (const stub of oauthStubs.splice(0)) stub.mockRestore();
+  Object.assign(authConfig, googleCredentialsWere);
+  globalThis.fetch = realFetch;
+}
+
+async function googleReturn(user: Invitee, startPath: string, callback: string): Promise<string> {
+  const start = await user.request('GET', startPath);
+  expect(start.status, await start.clone().text()).toBe(302);
+  const state = new URL(start.headers.get('location') ?? '').searchParams.get('state');
+  expect(state, 'the authorize redirect must carry a state').toBeTruthy();
+  return `${callback}?code=budget-code&state=${encodeURIComponent(state ?? '')}`;
+}
+
+async function googleReturns(user: Invitee, startPath: string, callback: string) {
+  const returns = [
+    await googleReturn(user, startPath, callback),
+    await googleReturn(user, startPath, callback),
+  ];
+  return () => returns.shift() ?? callback;
+}
+
+async function linkedGoogleAccountsOf(userId: string): Promise<string[]> {
+  const rows = await appContext()
+    .asyncDb.select({ accountId: schema.userProviders.providerAccountId })
+    .from(schema.userProviders)
+    .where(
+      and(
+        eq(schema.userProviders.userId, userId),
+        eq(schema.userProviders.domain, 'auth'),
+        eq(schema.userProviders.providerType, 'google')
+      )
+    );
+  return rows.map((row) => row.accountId ?? '').sort();
+}
+
+async function linkSecondGoogleSignIn(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-link-callback');
+  for (const key of GOOGLE_CREDENTIALS) authConfig[key] = `budget-${key}`;
+  let linked = 0;
+  oauthStubs.push(
+    spyOn(googleAuthProvider, 'validateAuthorizationCode').mockResolvedValue({
+      accessToken: 'budget-access',
+    }),
+    spyOn(googleAuthProvider, 'fetchUserInfo').mockImplementation(async () => {
+      linked += 1;
+      return {
+        providerAccountId: `budget-google-${linked}`,
+        email: `budget-google-${linked}@test.invalid`,
+        displayName: 'Budget Google',
+      };
+    })
+  );
+  const path = await googleReturns(user, '/api/v1/auth/link/google', LINK_CALLBACK);
+  const check = async (res: Response) => {
+    try {
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toBe(`${CONFIG.frontend.url}/profile?success=linked`);
+      expect(await linkedGoogleAccountsOf(user.id)).toEqual(['budget-google-1', 'budget-google-2']);
+    } finally {
+      stopOAuthStubs();
+    }
+  };
+  return { path, call: {}, cookie: user.cookie, check };
+}
+
+function googleDriveGrants(): void {
+  oauthStubs.push(
+    spyOn(googleStorageClient, 'validateAuthorizationCode').mockResolvedValue({
+      accessToken: () => 'budget-access',
+      hasRefreshToken: () => true,
+      refreshToken: () => 'budget-refresh',
+      hasScopes: () => true,
+      scopes: () => [],
+    } as unknown as Awaited<ReturnType<typeof googleStorageClient.validateAuthorizationCode>>)
+  );
+  globalThis.fetch = (async () =>
+    Response.json({ email: DRIVE_EMAIL, email_verified: true })) as unknown as typeof fetch;
+}
+
+async function reconnectGoogleDrive(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-provider-callback');
+  const [row] = await appContext()
+    .asyncDb.insert(schema.userProviders)
+    .values({
+      userId: user.id,
+      domain: 'storage',
+      providerType: 'google-drive',
+      displayName: 'Budget Drive',
+      credentials: 'budget-stale',
+      config: {},
+      status: 'needs_reauth',
+    })
+    .returning({ id: schema.userProviders.id });
+  const providerId = row?.id as string;
+  const connect = `/api/v1/auth/providers/connect/google?returnTo=${encodeURIComponent(PROVIDER_RETURN_TO)}&nonce=${PROVIDER_NONCE}&providerId=${providerId}`;
+  const path = await googleReturns(user, connect, PROVIDER_CALLBACK);
+  googleDriveGrants();
+  const check = async (res: Response) => {
+    try {
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toBe(
+        `${CONFIG.frontend.url}${PROVIDER_RETURN_TO}?provider_connected=true&nonce=${PROVIDER_NONCE}`
+      );
+      const [saved] = await appContext()
+        .asyncDb.select({
+          status: schema.userProviders.status,
+          config: schema.userProviders.config,
+        })
+        .from(schema.userProviders)
+        .where(eq(schema.userProviders.id, providerId));
+      expect(saved).toEqual({ status: 'active', config: { accountEmail: DRIVE_EMAIL } });
+    } finally {
+      stopOAuthStubs();
+    }
+  };
+  return { path, call: {}, cookie: user.cookie, check };
+}
+
+async function testFakeStorage(ctx: TestApp): Promise<PreparedCall> {
+  const { user, providerId } = await userWithFakeStorage(ctx, 'budget-provider-test');
+  const check = async (res: Response) => {
+    expect(await dataOf<object>(res)).toEqual({ ok: true, message: 'Connected' });
+    const [saved] = await appContext()
+      .asyncDb.select({
+        status: schema.userProviders.status,
+        lastCheckedAt: schema.userProviders.lastCheckedAt,
+      })
+      .from(schema.userProviders)
+      .where(eq(schema.userProviders.id, providerId));
+    expect(saved?.status).toBe('active');
+    expect(saved?.lastCheckedAt).toBeInstanceOf(Date);
+  };
+  return { path: `/api/v1/providers/${providerId}/test`, call: {}, cookie: user.cookie, check };
+}
+
+async function setupCompletedAt(): Promise<Date | null> {
+  const [row] = await appContext()
+    .asyncDb.select({ at: schema.serverSettings.setupCompletedAt })
+    .from(schema.serverSettings);
+  return row?.at ?? null;
+}
+
+async function dropServerAdmin(userId: string): Promise<void> {
+  await appContext()
+    .asyncDb.delete(schema.roleAssignments)
+    .where(
+      and(
+        eq(schema.roleAssignments.userId, userId),
+        eq(schema.roleAssignments.roleId, builtInRoleId('admin'))
+      )
+    );
+}
+
+async function firstRunSetup(ctx: TestApp): Promise<PreparedCall> {
+  signupConfig.mode = undefined;
+  const admin = await budgetAdmin(ctx, 'budget-setup-admin');
+  await appContext().asyncDb.update(schema.serverSettings).set({ setupCompletedAt: null });
+  expect(await setupCompletedAt()).toBeNull();
+  const check = async (res: Response) => {
+    try {
+      expect(await dataOf<{ mode: string }>(res)).toEqual(
+        expect.objectContaining({ mode: 'open' })
+      );
+      expect(await setupCompletedAt()).toBeInstanceOf(Date);
+    } finally {
+      await dropServerAdmin(admin.id);
+    }
+  };
+  return {
+    path: '/api/v1/admin/setup',
+    call: { body: { mode: 'open' } },
+    cookie: admin.cookie,
+    check,
+  };
+}
+
 const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> = {
+  'GET /api/v1/auth/callback/link/:authProvider': (ctx) => linkSecondGoogleSignIn(ctx),
+  'GET /api/v1/auth/callback/provider/google': (ctx) => reconnectGoogleDrive(ctx),
+  'POST /api/v1/providers/:id/test': (ctx) => testFakeStorage(ctx),
+  'POST /api/v1/admin/setup': (ctx) => firstRunSetup(ctx),
   'GET /api/v1/sync/backups/providers': (ctx) =>
     oneStorageProvider(ctx, async (res) => {
       const lists = await dataOf<{ providerId: string; backups: unknown[]; error?: string }[]>(res);
@@ -1648,7 +1843,7 @@ beforeAll(async () => {
     await worst?.ready?.();
     const measured: Response[] = [];
     traces[key] = await traceRequest(async () => {
-      const target = worst?.path ?? path;
+      const target = (typeof worst?.path === 'function' ? worst.path() : worst?.path) ?? path;
       const res = worst?.raw
         ? await sendRawBody(ctx, cookie, method, target, worst.raw)
         : await sendSweepCall(ctx.app, cookie, method, target, call);
@@ -1694,6 +1889,7 @@ afterAll(async () => {
   signupConfig.mode = signupModeWas;
   communityConfig.mode = communityModeWas;
   stopReceiptStubs();
+  stopOAuthStubs();
   setPushSenderForTest(null);
   sweepConfig(false);
 });
