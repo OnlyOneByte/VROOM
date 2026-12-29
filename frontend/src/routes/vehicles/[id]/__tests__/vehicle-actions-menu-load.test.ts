@@ -10,6 +10,36 @@ vi.mock('#lib/utils/error-handling.ts', async importOriginal => ({
 	handleErrorWithNotification: (...args: unknown[]) => notify(...args)
 }));
 
+type IdleChain = { cancelled: boolean; done: Promise<void> };
+const idle = vi.hoisted(() => ({ chains: [] as IdleChain[] }));
+vi.mock('#lib/utils/idle.ts', async importOriginal => {
+	const actual = await importOriginal<typeof import('#lib/utils/idle.ts')>();
+	return {
+		...actual,
+		loadWhenIdle: (loads: Parameters<typeof actual.loadWhenIdle>[0]) => {
+			let finish: () => void = () => {};
+			const chain: IdleChain = {
+				cancelled: false,
+				done: new Promise<void>(resolve => (finish = resolve))
+			};
+			idle.chains.push(chain);
+			actual.loadWhenIdle([
+				...loads.map(load => () => (chain.cancelled ? Promise.resolve() : load())),
+				() => {
+					finish();
+					return Promise.resolve();
+				}
+			]);
+		}
+	};
+});
+
+async function drainIdleChains() {
+	for (const chain of idle.chains) chain.cancelled = true;
+	await Promise.all(idle.chains.map(chain => chain.done));
+	idle.chains = [];
+}
+
 const menu = {
 	requests: 0,
 	fail: true,
@@ -85,6 +115,16 @@ function screenWidth(wide: boolean) {
 	);
 }
 
+async function importPage() {
+	const testingLibrary = await import('@testing-library/svelte');
+	const { default: Page } = await import('../+page.svelte');
+	await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
+	await import('#lib/components/ui/popover/index.ts');
+	return { testingLibrary, Page };
+}
+
+await importPage();
+
 async function mount() {
 	vi.resetModules();
 	vi.doMock('#lib/components/vehicles/VehicleActionsMenu.svelte', async importOriginal => {
@@ -97,21 +137,21 @@ async function mount() {
 		requested.add('finance');
 		return { default: () => {} };
 	});
-	const testingLibrary = await import('@testing-library/svelte');
-	const { default: Page } = await import('../+page.svelte');
-	await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
-	await import('#lib/components/ui/popover/index.ts');
+	const { testingLibrary, Page } = await importPage();
 	onTestFinished(() => testingLibrary.cleanup());
 
 	testingLibrary.render(Page, { props: { data: { vehicleId: 'v1' } } });
 	const more = await testingLibrary.screen.findByRole('button', { name: 'More actions' });
-	return { ...testingLibrary, more };
+	const prefetched = async () => {
+		await testingLibrary.waitFor(() => expect(idle.chains).toHaveLength(1));
+		await idle.chains[0]?.done;
+	};
+	return { ...testingLibrary, more, prefetched };
 }
 
-let narrowDefault: ((query: string) => MediaQueryList) | undefined;
+const narrowDefault = vi.mocked(window.matchMedia).getMockImplementation();
 
 beforeEach(() => {
-	narrowDefault = vi.mocked(window.matchMedia).getMockImplementation();
 	menu.requests = 0;
 	menu.fail = true;
 	menu.hold = null;
@@ -119,24 +159,25 @@ beforeEach(() => {
 	notify.mockClear();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await drainIdleChains();
 	if (narrowDefault) vi.mocked(window.matchMedia).mockImplementation(narrowDefault);
 });
 
 describe('the More actions menu is prefetched only where it can show', () => {
 	test('on a wide screen, where the menu is hidden, the idle prefetch skips it', async () => {
 		screenWidth(true);
-		const { waitFor } = await mount();
-		await waitFor(() => expect(requested.has('finance')).toBe(true), { timeout: 3000 });
-		await pause();
+		const { prefetched } = await mount();
+		await prefetched();
+		expect(requested.has('finance')).toBe(true);
 		expect(menu.requests).toBe(0);
 	});
 
 	test('on a phone the idle prefetch loads it, and a failed prefetch says nothing', async () => {
 		screenWidth(false);
-		const { waitFor } = await mount();
-		await waitFor(() => expect(menu.requests).toBeGreaterThan(0), { timeout: 3000 });
-		await pause();
+		const { prefetched } = await mount();
+		await prefetched();
+		expect(menu.requests).toBe(1);
 		expect(notify).not.toHaveBeenCalled();
 	});
 });
