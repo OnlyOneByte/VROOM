@@ -38,7 +38,7 @@ import {
   vehiclesAccess,
 } from '../../utils/vehicle-access';
 import { memberView, withoutOwnerIds, withoutSplitTotals } from '../drivers/attribution';
-import { expenseSplitService } from '../expenses/split-service';
+import { expenseSplitService } from '../expenses/split-repository';
 import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';

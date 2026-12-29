@@ -65,7 +65,7 @@ import {
   lockedSplitEditPlan,
   lockedSplitLegIds,
   lockedSplitLegsOnCars,
-} from './split-service';
+} from './split-repository';
 import { assertNotChanged, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import type { OdometerCheck, SplitConfig } from './validation';
 
