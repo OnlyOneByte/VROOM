@@ -185,11 +185,6 @@ export function linkedCarCountOf(db: AppHandle, userId: string): SQL<number> {
   return sql<number>`(${linkedCarsCounted(db, userId)})`.mapWith(Number);
 }
 
-export async function linkedCarCount(db: AppHandle, userId: string): Promise<number> {
-  const [row] = await linkedCarsCounted(db, userId);
-  return row?.count ?? 0;
-}
-
 const nothingAtItsStorage = (): OthersPhotosAtItsStorage => ({
   waiting: false,
   dropped: new Map(),

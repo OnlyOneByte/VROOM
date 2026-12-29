@@ -168,9 +168,7 @@ test('on a 375px phone an admin deletes the account they confirmed, without side
 		fulfillData(
 			route,
 			ADMIN_ACCOUNTS.map(account =>
-				account.id === 'user-sam'
-					? { ...account, email: unbroken, displayName: unbroken }
-					: account
+				account.id === 'user-sam' ? { ...account, email: unbroken, displayName: unbroken } : account
 			)
 		)
 	);

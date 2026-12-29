@@ -142,6 +142,18 @@ async function sessionIdOf(userId: string): Promise<string> {
   return row?.id ?? '';
 }
 
+async function incomingOffer(prefix: string, expiresAt: number): Promise<Invitee> {
+  const from = await createInvitee(ctx, `${prefix}-from`);
+  const to = await createInvitee(ctx, `${prefix}-to`);
+  await seedCar(ctx, `${prefix}-car`, from.id);
+  await shareFrom(from.id, `${prefix}-car`, to);
+  await ctx.sql.run(
+    "INSERT INTO vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, status, expires_at) VALUES (?, ?, 'Camry', ?, ?, 'pending', ?)",
+    [`${prefix}-offer`, `${prefix}-car`, from.id, to.id, expiresAt]
+  );
+  return to;
+}
+
 async function ownerSharing(prefix: string, statuses: ShareStatus[]): Promise<Invitee> {
   const owner = await createInvitee(ctx, prefix);
   for (const [i, status] of statuses.entries()) {
@@ -216,6 +228,15 @@ describe('an admin schedules an account for deletion', () => {
     expect(await auditsAbout(member.id)).toEqual([
       { action: 'account.deletion_scheduled', actor_user_id: deleter.id, target_id: member.id },
     ]);
+  });
+
+  test('a hand-over offer to it that has expired does not hold it back', async () => {
+    const to = await incomingOffer('expired-offer', Math.floor(startMs / 1000) - 1);
+
+    const res = await scheduleAs(admin, to);
+
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await dueAtOf(to.id)).not.toBeNull();
   });
 });
 
@@ -370,6 +391,16 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
     await expectNothingScheduled(owner);
   });
 
+  test('while a hand-over offer to it is waiting, with has_pending_hand_over', async () => {
+    const to = await incomingOffer('incoming', Math.floor(startMs / 1000) + WEEK_SECONDS);
+
+    const res = await scheduleAs(admin, to);
+
+    expect(res.status).toBe(409);
+    expect(await errorCode(res)).toBe('has_pending_hand_over');
+    await expectNothingScheduled(to);
+  });
+
   test('from a session that has been signed out', async () => {
     const member = await createInvitee(ctx, 'signed-out-actor');
     await ctx.sql.run('DELETE FROM sessions WHERE user_id = ?', [ctx.user.id]);
@@ -423,7 +454,7 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
   });
 
   test.skipIf(!ON_POSTGRES)(
-    'on Postgres it takes the account money lock, then the role-managers lock and settings row, then its cars in id order, and reads the caller session after them',
+    'on Postgres it takes the account money lock, then the role-managers lock, settings row and caller session, then its cars in id order and account row, and rereads the caller session after them',
     async () => {
       const member = await createInvitee(ctx, 'lock-order');
       await seedCar(ctx, 'lock-order-car', member.id);
@@ -439,7 +470,10 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
           ['role-managers'],
         ]);
         expect(money).toMatch(/^select pg_advisory_xact_lock/);
-        expect(managers).toMatch(/pg_advisory_xact_lock.*from "user_preferences".* for share/);
+        expect(managers).toMatch(
+          /pg_advisory_xact_lock.*from "user_preferences".* for share\), "locked_2" as \(select 1 from "sessions" where \("sessions"\."id" = \$\d+ and "sessions"\."user_id" = \$\d+\) .* for share\)/
+        );
+        expect(cars).not.toMatch(/"sessions"\."id" = /);
         expect(cars).toMatch(
           /^with "locked_0" as \(select 1 from "vehicles" .*order by "vehicles"\."id" for update\)/
         );
@@ -518,6 +552,34 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
       details: { count: 1 },
     });
     expect(await hasLinkedCar(appContext().asyncDb, to.id)).toBe(true);
+    await expectNothingScheduled(to);
+  });
+
+  test('when a hand-over offer to it lands after the check, with has_pending_hand_over', async () => {
+    const to = await incomingOffer('late-offer', Math.floor(startMs / 1000) + WEEK_SECONDS);
+    await ctx.sql.run(
+      "UPDATE vehicle_transfers SET status = 'declined' WHERE id = 'late-offer-offer'"
+    );
+    const actor = { id: ctx.user.id, sessionId: await sessionIdOf(ctx.user.id) };
+    const guard = adminScheduleGuard(actor, to.id, to.email);
+    const offerLandsAfterCheck = async (tx: AppHandle) => {
+      await guard.refuse(tx);
+      await rawAll(
+        tx,
+        sql`update vehicle_transfers set status = 'pending' where id = 'late-offer-offer'`
+      );
+    };
+
+    const attempt = scheduleDeletion(
+      { id: to.id, sessionId: actor.sessionId, actorId: actor.id },
+      new Date(),
+      { ...guard, refuse: offerLandsAfterCheck }
+    );
+
+    await expect(attempt).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'has_pending_hand_over',
+    });
     await expectNothingScheduled(to);
   });
 });

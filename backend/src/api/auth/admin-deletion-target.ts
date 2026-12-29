@@ -1,11 +1,12 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, type SQL, sql } from 'drizzle-orm';
 import { firstRow } from '../../db/first-row';
 import type { AppHandle } from '../../db/handle';
-import { users } from '../../db/schema';
+import { users, vehicleTransfers } from '../../db/schema';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../errors';
 import { resolverFor } from '../../permissions/grants';
 import type { Resolver, Resource } from '../../permissions/resolve';
 import { refuseOutranking } from '../../permissions/role-managers';
+import { liveTransfer } from '../transfers/repository';
 import { linkedCarCountOf } from './deletion-purge';
 import { DEMO_USER_ID } from './demo-account';
 
@@ -19,6 +20,19 @@ export interface TargetAccount {
   email: string;
   displayName: string;
   linkedCars: number;
+  handOversWaiting: number;
+}
+
+export function liveOfferTo(targetId: string): SQL | undefined {
+  return and(eq(vehicleTransfers.toUserId, targetId), liveTransfer());
+}
+
+export function liveOfferCountOf(db: AppHandle, targetId: string): SQL<number> {
+  const counted = db
+    .select({ count: sql<number>`cast(count(*) as integer)` })
+    .from(vehicleTransfers)
+    .where(liveOfferTo(targetId));
+  return sql<number>`(${counted})`.mapWith(Number);
 }
 
 export function refuseSelf(actorId: string, targetId: string): void {
@@ -40,6 +54,7 @@ export async function targetFor(
       email: users.email,
       displayName: users.displayName,
       linkedCars: linkedCarCountOf(db, targetId),
+      handOversWaiting: liveOfferCountOf(db, targetId),
     })
     .from(users)
     .where(eq(users.id, targetId))
