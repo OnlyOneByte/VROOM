@@ -150,7 +150,7 @@
     },
     "GET /api/v1/roles": {
       "issue": "#3545",
-      "postgres": 8
+      "postgres": 5
     },
     "GET /api/v1/roles/:id/permissions": {
       "issue": "#3545",

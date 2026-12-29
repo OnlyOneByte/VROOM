@@ -38,6 +38,21 @@ export async function permissionsOf(db: AppHandle, roleId: string): Promise<stri
   return rows.map((row) => row.permission);
 }
 
+export async function permissionsOfRoles(
+  db: AppHandle,
+  roleIds: string[]
+): Promise<Map<string, string[]>> {
+  const byRole = new Map(roleIds.map((id) => [id, [] as string[]]));
+  if (roleIds.length === 0) return byRole;
+  const rows = await db
+    .select({ roleId: rolePermissions.roleId, permission: rolePermissions.permission })
+    .from(rolePermissions)
+    .where(inArray(rolePermissions.roleId, roleIds))
+    .orderBy(rolePermissions.roleId, rolePermissions.permission);
+  for (const row of rows) byRole.get(row.roleId)?.push(row.permission);
+  return byRole;
+}
+
 export async function holdersOf(
   db: AppHandle,
   scope: RoleScope,
