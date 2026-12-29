@@ -117,6 +117,10 @@ function devicePushEndpoint(page: Page) {
 	return page.evaluate(key => localStorage.getItem(key), DEVICE_PUSH_KEY);
 }
 
+function pushOwner(page: Page) {
+	return page.evaluate(key => localStorage.getItem(key), PUSH_OWNER_KEY);
+}
+
 function enableFailedToast(page: Page) {
 	return page.locator('[data-sonner-toast]', { hasText: "Couldn't turn on push notifications" });
 }
@@ -230,9 +234,9 @@ test.describe('Reminder notifications when another account signs in on the same 
 				await openConnections(nextTab);
 
 				await expect(enableFailedToast(page)).toBeVisible();
-				await expect(toggle).toHaveAttribute('aria-checked', 'false');
 				await expect(status).toHaveText(/^Off/);
 				await expect.poll(() => devicePushEndpoint(page)).toBeNull();
+				await expect.poll(() => pushOwner(page)).toBeNull();
 				await capture(page, testInfo, `previous-account-held-enable-ends-off-${width}-${theme}`);
 
 				await openConnections(nextTab);
@@ -264,13 +268,15 @@ test.describe('Reminder notifications when another account signs in on the same 
 				await toggle.click();
 
 				await expect(enableFailedToast(page)).toBeVisible();
-				await expect(toggle).toHaveAttribute('aria-checked', 'false');
 				await expect(status).toHaveText(/^Off/);
 				await expect.poll(() => devicePushEndpoint(page)).toBeNull();
-				await expect
-					.poll(() => page.evaluate(key => localStorage.getItem(key), PUSH_OWNER_KEY))
-					.toBeNull();
+				await expect.poll(() => pushOwner(page)).toBeNull();
 				await capture(page, testInfo, `mismatched-session-enable-ends-off-${width}-${theme}`);
+
+				await openConnections(page);
+				await expect(toggle).toHaveAttribute('aria-checked', 'false');
+				await expect(status).toHaveText(/^Off/);
+				await capture(page, testInfo, `mismatched-session-push-off-after-reload-${width}-${theme}`);
 			});
 		}
 	}

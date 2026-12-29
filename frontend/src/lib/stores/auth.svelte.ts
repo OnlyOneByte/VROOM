@@ -331,7 +331,7 @@ function createAuthStore() {
 		signOut();
 		if (signedOutUserId) clearOfflineCaches(signedOutUserId);
 		releaseDevicePush(signedOutUserId);
-		await endServerSession(ownedPushEndpoint ?? pushEndpointFound());
+		await endServerSession(pushEndpointFound() ?? ownedPushEndpoint);
 	}
 }
 
