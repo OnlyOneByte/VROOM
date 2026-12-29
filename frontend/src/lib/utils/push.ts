@@ -172,7 +172,7 @@ async function registeredAs(sub: PushSubscription, enable: PendingEnable): Promi
 	return !stopped() && (await sessionConfirms(startedBy, signal)) && !stopped();
 }
 
-async function failClosed(sub: PushSubscription): Promise<void> {
+async function disown(sub: PushSubscription): Promise<void> {
 	recordPushOwner(null);
 	await sub.unsubscribe().catch(warnReleaseFailed);
 }
@@ -197,11 +197,11 @@ async function subscribeDevice(
 	try {
 		confirmed = await registeredAs(sub, enable);
 	} catch (error) {
-		await failClosed(sub);
+		await disown(sub);
 		throw error;
 	}
 	if (!confirmed) {
-		await failClosed(sub);
+		await disown(sub);
 		return NOT_ENABLED;
 	}
 	recordPushOwner(startedBy);
@@ -317,9 +317,11 @@ export async function releasePushForSignOut(
 	abortEnablesFor(options);
 	announceAccountSwitch(options);
 	const endpoint = await exclusive(async () => {
+		if (!heldForRelease(options)) return null;
+		recordPushOwner(null);
 		const sub = await readSubscription();
-		if (!sub || !heldForRelease(options)) return null;
-		await releaseSubscription(sub).catch(warnReleaseFailed);
+		if (!sub) return null;
+		await disown(sub);
 		return sub.endpoint;
 	}).catch(warnReleaseFailed);
 	if (endpoint && !options.deviceOnly) {

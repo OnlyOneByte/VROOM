@@ -576,6 +576,23 @@ describe('push on a device the next account signs in on', () => {
 		expect(await devicePushStatus()).toBe('off');
 	});
 
+	function expireRequests(path: string) {
+		const answerNormally = mockFetch.getMockImplementation();
+		mockFetch.mockImplementation((url: string, init?: globalThis.RequestInit) =>
+			String(url).endsWith(path) ? Promise.resolve(unauthorized()) : answerNormally?.(url, init)
+		);
+	}
+
+	async function inExpiryWindow<T>(expire: () => Promise<T>): Promise<T> {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			return await expire();
+		} finally {
+			vi.advanceTimersByTime(SESSION_EXPIRY_WINDOW_MS);
+			vi.useRealTimers();
+		}
+	}
+
 	function settleLate(): Promise<void> {
 		return new Promise(resolve => setTimeout(resolve, 0));
 	}
@@ -646,14 +663,9 @@ describe('push on a device the next account signs in on', () => {
 	it('a 401 while an enable is stalled on its server registration turns that subscription off', async () => {
 		const { device, finishRegistration, enabling } = stallRegistrationAs(mockUser);
 		await vi.waitFor(() => expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]));
-		const answerNormally = mockFetch.getMockImplementation();
-		mockFetch.mockImplementation((url: string, init?: globalThis.RequestInit) =>
-			String(url).endsWith('/expenses')
-				? Promise.resolve(unauthorized())
-				: answerNormally?.(url, init)
-		);
+		expireRequests('/expenses');
 
-		await apiClient.get('/expenses').catch(() => undefined);
+		await inExpiryWindow(() => apiClient.get('/expenses').catch(() => undefined));
 
 		expect(authStore.isAuthenticated).toBe(false);
 		expect(await enabling).toEqual({ ok: false, reason: 'error' });
@@ -666,20 +678,14 @@ describe('push on a device the next account signs in on', () => {
 
 	it("a 401 turns off a stalled enable's subscription even when the device couldn't turn it off the first time", async () => {
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-		await new Promise(resolve => setTimeout(resolve, SESSION_EXPIRY_WINDOW_MS));
 		answerApi(mockUser);
 		const device = installDevicePushSubscription(null, { refuseFirstUnsubscribe: true });
 		const finishRegistration = holdRequest('/push/subscribe');
 		const enabling = enablePush();
 		await vi.waitFor(() => expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]));
-		const answerNormally = mockFetch.getMockImplementation();
-		mockFetch.mockImplementation((url: string, init?: globalThis.RequestInit) =>
-			String(url).endsWith('/expenses')
-				? Promise.resolve(unauthorized())
-				: answerNormally?.(url, init)
-		);
+		expireRequests('/expenses');
 
-		await apiClient.get('/expenses').catch(() => undefined);
+		await inExpiryWindow(() => apiClient.get('/expenses').catch(() => undefined));
 
 		expect(authStore.isAuthenticated).toBe(false);
 		expect(await enabling).toEqual({ ok: false, reason: 'error' });
@@ -692,6 +698,31 @@ describe('push on a device the next account signs in on', () => {
 		await settleLate();
 		expect(device.currentEndpoint()).toBeNull();
 		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
+	it("a 401 after the account switch couldn't turn off the previous account's push tries again and turns it off", async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const device = installDevicePushSubscription('https://push.example/previous-account', {
+			refuseFirstUnsubscribe: true
+		});
+		pushTurnedOnBy(mockUser);
+
+		authStore.setUser(accountB);
+		await pushReleaseSettled();
+		expect(device.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(device.currentEndpoint()).toBe('https://push.example/previous-account');
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		expect(await devicePushStatus()).toBe('off');
+		expireRequests('/expenses');
+
+		await inExpiryWindow(() => apiClient.get('/expenses').catch(() => undefined));
+		await pushReleaseSettled();
+
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(device.unsubscribe).toHaveBeenCalledTimes(2);
+		expect(device.currentEndpoint()).toBeNull();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		expect(warn).toHaveBeenCalledWith(expect.any(String), expect.any(Error));
 	});
 
 	it('an enable whose session belongs to another account than the tab shows turns its subscription off and records no owner', async () => {
@@ -728,7 +759,6 @@ describe('push on a device the next account signs in on', () => {
 	});
 
 	it("a 401 for the previous account's request cancels the enable the next account has stalled on its server registration", async () => {
-		await new Promise(resolve => setTimeout(resolve, SESSION_EXPIRY_WINDOW_MS));
 		const deliverExpiry = holdRequest('/expenses', () => unauthorized());
 		const failing = apiClient.get('/expenses').catch((error: unknown) => error);
 		await vi.waitFor(() => expect(requested('/expenses')).toBe(true));
@@ -740,8 +770,10 @@ describe('push on a device the next account signs in on', () => {
 		const enabling = enablePush();
 		await vi.waitFor(() => expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]));
 
-		deliverExpiry();
-		await failing;
+		await inExpiryWindow(() => {
+			deliverExpiry();
+			return failing;
+		});
 
 		expect(authStore.isAuthenticated).toBe(false);
 		expect(await enabling).toEqual({ ok: false, reason: 'error' });
@@ -792,8 +824,10 @@ describe('push on a device the next account signs in on', () => {
 
 		await authStore.recheckSession();
 		expect(authStore.user?.id).toBe(accountB.id);
-		deliverExpiry();
-		await failing;
+		await inExpiryWindow(() => {
+			deliverExpiry();
+			return failing;
+		});
 		await pushReleaseSettled();
 
 		expect(device.unsubscribe).not.toHaveBeenCalled();
@@ -958,7 +992,7 @@ describe('push on a device the next account signs in on', () => {
 		expect(localStorage.getItem('vroom_push_owner')).toBe(accountB.id);
 	});
 
-	it("keeps the previous account as the owner while its push can't be turned off, so the next account sees Off", async () => {
+	it("leaves a push it couldn't turn off owned by no account, so the next account sees Off and its sign-in tries again", async () => {
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 		const device = installDevicePushSubscription('https://push.example/previous-account', {
 			refuseUnsubscribe: true
@@ -968,14 +1002,14 @@ describe('push on a device the next account signs in on', () => {
 		authStore.clearUser();
 		await pushReleaseSettled();
 		expect(authStore.isAuthenticated).toBe(false);
-		expect(localStorage.getItem('vroom_push_owner')).toBe(mockUser.id);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
 
 		authStore.setUser(accountB);
 		await pushReleaseSettled();
 
 		expect(device.unsubscribe).toHaveBeenCalledTimes(2);
 		expect(device.currentEndpoint()).toBe('https://push.example/previous-account');
-		expect(localStorage.getItem('vroom_push_owner')).toBe(mockUser.id);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
 		expect(await devicePushStatus()).toBe('off');
 		expect(warn).toHaveBeenCalledWith(expect.any(String), expect.any(Error));
 	});
