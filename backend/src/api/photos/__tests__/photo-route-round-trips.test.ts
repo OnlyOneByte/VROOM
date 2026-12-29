@@ -224,11 +224,11 @@ describe('round trips of the photo routes on their success paths', () => {
 
 describe('round trips of the photo thumbnail reads', () => {
   const ENTITY_THUMBNAILS: Record<string, Measured> = {
-    vehicle: onBoth(8, 0),
-    expense: onBoth(11, 0),
-    odometer_entry: onBoth(11, 0),
-    insurance_policy: onBoth(7, 0),
-    insurance_claim: onBoth(7, 0),
+    vehicle: onBoth(9, 0),
+    expense: onBoth(12, 0),
+    odometer_entry: onBoth(12, 0),
+    insurance_policy: onBoth(8, 0),
+    insurance_claim: onBoth(8, 0),
   };
 
   for (const [entityType, measured] of Object.entries(ENTITY_THUMBNAILS)) {
@@ -249,12 +249,12 @@ describe('round trips of the photo thumbnail reads', () => {
     await seedPhoto('car-photo', 'vehicle', CAR);
     await storedRef('car-photo');
     const result = await trace('GET', `/api/v1/vehicles/${CAR}/photos/car-photo/thumbnail`);
-    expectMeasured(result, onBoth(7, 0));
+    expectMeasured(result, onBoth(8, 0));
   });
 
   const VIEWER_THUMBNAILS: Record<string, Measured> = {
-    [`/api/v1/photos/vehicle/${CAR}/car-photo/thumbnail`]: onBoth(8, 0),
-    [`/api/v1/vehicles/${CAR}/photos/car-photo/thumbnail`]: onBoth(7, 0),
+    [`/api/v1/photos/vehicle/${CAR}/car-photo/thumbnail`]: onBoth(9, 0),
+    [`/api/v1/vehicles/${CAR}/photos/car-photo/thumbnail`]: onBoth(8, 0),
   };
 
   for (const [path, measured] of Object.entries(VIEWER_THUMBNAILS)) {

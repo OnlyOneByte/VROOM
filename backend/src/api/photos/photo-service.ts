@@ -240,7 +240,7 @@ export async function listPhotosForEntity(
   );
 }
 
-type ServedPhoto = Pick<Photo, 'userId' | 'entityType'>;
+type ServedPhoto = Pick<Photo, 'id' | 'userId' | 'entityType'>;
 
 async function requireEntityPhoto(
   entityType: string,
@@ -369,11 +369,14 @@ export async function readPhotoBytes(
   return readServedPhotoBytes({ photo, serving });
 }
 
-async function defaultProviderRef(
+function servingProviders(serving: PhotoServing): UserProvider[] {
+  return serving.refs.flatMap(({ provider }) => (provider ? [provider] : []));
+}
+
+async function defaultProviderId(
   photo: ServedPhoto,
-  serving: PhotoServing,
   preloaded: PreloadedStorage
-): Promise<PhotoRef | null> {
+): Promise<string | null> {
   const category = ENTITY_TO_CATEGORY[photo.entityType];
   if (!category) return null;
   try {
@@ -382,7 +385,7 @@ async function defaultProviderRef(
       category,
       preloaded
     );
-    return serving.refs.find(({ ref }) => ref.providerId === providerId)?.ref ?? null;
+    return providerId;
   } catch (error) {
     if (error instanceof ValidationError || error instanceof NotFoundError) return null;
     throw error;
@@ -396,9 +399,13 @@ async function readServedPhotoBytes({
   photo: ServedPhoto;
   serving: PhotoServing;
 }): Promise<Buffer> {
-  const providers = serving.refs.flatMap(({ provider }) => (provider ? [provider] : []));
-  const preloaded = { storageConfig: serving.storageConfig, providers };
-  const ref = (await defaultProviderRef(photo, serving, preloaded)) ?? serving.refs[0]?.ref ?? null;
+  const preloaded = { storageConfig: serving.storageConfig, providers: servingProviders(serving) };
+  const defaultId = await defaultProviderId(photo, preloaded);
+  const current = await repos().photoRefs.findServing(photo.id, photo.userId);
+  const ref =
+    current.refs.find(({ ref }) => ref.providerId === defaultId)?.ref ??
+    current.refs[0]?.ref ??
+    null;
 
   if (!ref) {
     throw new UnprocessableEntityError(
@@ -406,7 +413,7 @@ async function readServedPhotoBytes({
     );
   }
 
-  const provider = await providerForRef(ref, photo.userId, providers);
+  const provider = await providerForRef(ref, photo.userId, servingProviders(current));
   return provider.download(
     { providerType: provider.type, externalId: ref.storageRef },
     { maxBytes: MAX_FILE_SIZE }

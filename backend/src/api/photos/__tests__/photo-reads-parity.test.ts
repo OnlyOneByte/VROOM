@@ -242,10 +242,10 @@ const carThumbUrl = (vehicleId: string, photoId: string) =>
 
 const SCENARIO_COUNTS = [
   { name: 'owned car with two or more photos', url: listUrl('vehicle', CAR), dev: 6, now: 5 },
-  { name: 'owner, default provider', url: thumbUrl('vehicle', CAR, 'vehicle-a'), dev: 12, now: 8 },
-  { name: 'viewer, default provider', url: thumbUrl('vehicle', CAR, 'vehicle-a'), dev: 12, now: 8 },
-  { name: 'owner, default provider', url: carThumbUrl(CAR, 'vehicle-a'), dev: 11, now: 7 },
-  { name: 'viewer, default provider', url: carThumbUrl(CAR, 'vehicle-a'), dev: 11, now: 7 },
+  { name: 'owner, default provider', url: thumbUrl('vehicle', CAR, 'vehicle-a'), dev: 12, now: 9 },
+  { name: 'viewer, default provider', url: thumbUrl('vehicle', CAR, 'vehicle-a'), dev: 12, now: 9 },
+  { name: 'owner, default provider', url: carThumbUrl(CAR, 'vehicle-a'), dev: 11, now: 8 },
+  { name: 'viewer, default provider', url: carThumbUrl(CAR, 'vehicle-a'), dev: 11, now: 8 },
 ];
 
 const SERVING_DATA = /\b(?:from|join)\s+"?(?:photos|photo_refs|user_providers)\b/i;
@@ -527,6 +527,50 @@ describe('photo reads match dev', () => {
     const fallback = { id: 'vehicle-b', userId: ctx.user.id, entityType: 'vehicle' };
     await expect(readPhotoBytes(fallback)).rejects.toThrow('provider offline');
     await expect(devReadPhotoBytes(fallback)).rejects.toThrow('provider offline');
+  });
+
+  test('a provider disconnected while the default provider opens is not served, as on dev', async () => {
+    await photo('ppr-sole', 'vehicle', CAR, 8);
+    const photoIds = ['ppr-sole', 'vehicle-a'];
+    const disconnect = async () => {
+      await ctx.sql.run('DELETE FROM photo_refs WHERE provider_id = ?', [FAKE_PROVIDER_ID]);
+      await ctx.sql.run('DELETE FROM user_providers WHERE id = ?', [FAKE_PROVIDER_ID]);
+    };
+    const reconnect = async () => {
+      await disconnect();
+      await provider(FAKE_PROVIDER_ID, ctx.user.id);
+      for (const photoId of photoIds) await ref(photoId, FAKE_PROVIDER_ID, BASE);
+    };
+    let armed = false;
+    getStorageProviderRegistry().createProviderInstance = async (row) => {
+      if (armed && row.id === FAKE_PROVIDER_ID) {
+        armed = false;
+        await disconnect();
+      }
+      return storage.provider;
+    };
+    const answerDisconnecting = async (app: App, url: string) => {
+      await reconnect();
+      armed = true;
+      const answered = await answer(app, ctx.cookie, url);
+      expect(armed, url).toBe(false);
+      return answered;
+    };
+    for (const photoId of photoIds) {
+      for (const url of [carThumbUrl(CAR, photoId), thumbUrl('vehicle', CAR, photoId)]) {
+        const expected = await answerDisconnecting(devApp, url);
+        const actual = await answerDisconnecting(ctx.app, url);
+        expect({ url, ...actual }).toEqual({ url, ...expected });
+        expect(actual.status, url).toBe(photoId === 'ppr-sole' ? 422 : 200);
+      }
+    }
+    const sole = { id: 'ppr-sole', userId: ctx.user.id, entityType: 'vehicle' };
+    for (const read of [devReadPhotoBytes, readPhotoBytes]) {
+      await reconnect();
+      armed = true;
+      await expect(read(sole)).rejects.toThrow('no storage provider is configured');
+      expect(armed).toBe(false);
+    }
   });
 
   test('every read route makes fewer round trips than dev', async () => {
