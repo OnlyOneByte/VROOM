@@ -8,7 +8,7 @@ import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { ConflictError, NotFoundError } from '../../errors';
 import {
-  ExpenseSplitService,
+  expenseSplitService,
   type LockedSplitEdit,
   planSplitEdit,
   type SiblingEditPlan,
@@ -17,94 +17,90 @@ import {
 } from './split-service';
 import { assertNotChanged, latestOf } from './updated-at';
 
-export class ExpenseSplitWriter extends ExpenseSplitService {
-  async createSiblings(tx: AppHandle, params: SiblingParams): Promise<Expense[]> {
-    const rows = this.siblingRows(params);
-    const siblings = new Map<NewExpense, Expense>();
+export async function createSiblings(tx: AppHandle, params: SiblingParams): Promise<Expense[]> {
+  const rows = expenseSplitService.siblingRows(params);
+  const siblings = new Map<NewExpense, Expense>();
 
-    for (const newExpense of [...rows].sort(byCarId)) {
-      const [inserted] = await rawAll<Record<string, unknown>>(
-        tx,
-        sql`${insertSelect(expenses, newExpense, sql`where ${ownsCar(newExpense.vehicleId, params.userId)}`)} returning ${aliasedColumns(expenses, 'e')}`
-      );
-      if (!inserted) throw carChangedHands();
-      siblings.set(newExpense, decodeAliased<Expense>(expenses, inserted, 'e'));
-    }
-
-    return rows.flatMap((row) => siblings.get(row) ?? []);
+  for (const newExpense of [...rows].sort(byCarId)) {
+    const [inserted] = await rawAll<Record<string, unknown>>(
+      tx,
+      sql`${insertSelect(expenses, newExpense, sql`where ${ownsCar(newExpense.vehicleId, params.userId)}`)} returning ${aliasedColumns(expenses, 'e')}`
+    );
+    if (!inserted) throw carChangedHands();
+    siblings.set(newExpense, decodeAliased<Expense>(expenses, inserted, 'e'));
   }
 
-  async updateSiblings(
-    tx: AppHandle,
-    params: {
-      groupId: string;
-      existing: [Expense, ...Expense[]];
-      plan: SiblingEditPlan;
-      splitMethod: SplitMethod;
-      groupTotal: number;
-      createdBy: string | null;
-      updatedAt: Date;
-    }
-  ): Promise<Expense[]> {
-    const [template] = params.existing;
-
-    const groupLegs = (ids: string[]) =>
-      and(
-        inArray(expenses.id, ids),
-        eq(expenses.groupId, params.groupId),
-        eq(expenses.userId, template.userId)
-      );
-    const { updatedAt } = params;
-    const legs: Expense[] = [];
-    for (const { allocation, match } of params.plan.matches) {
-      if (!match) {
-        const created = await this.createSiblings(tx, {
-          groupId: params.groupId,
-          userId: template.userId,
-          createdBy: params.createdBy,
-          createdByDeletedAt: formerMemberMarker(params.existing, params.createdBy),
-          splitMethod: params.splitMethod,
-          groupTotal: params.groupTotal,
-          allocations: [allocation],
-          category: template.category,
-          date: template.date,
-          tags: template.tags ?? undefined,
-          description: template.description ?? undefined,
-          sourceType: template.sourceType ?? undefined,
-          sourceId: template.sourceId ?? undefined,
-          updatedAt,
-        });
-        legs.push(...created);
-        continue;
-      }
-      const updated = await tx
-        .update(expenses)
-        .set({
-          expenseAmount: allocation.amount,
-          groupTotal: params.groupTotal,
-          splitMethod: params.splitMethod,
-          updatedAt,
-        })
-        .where(groupLegs([match.id]))
-        .returning();
-      legs.push(...updated);
-    }
-
-    const removedIds = params.plan.removed.map((leg) => leg.id);
-    const [survivor] = legs;
-    if (removedIds.length > 0 && survivor) {
-      await tx
-        .update(photos)
-        .set({ entityId: survivor.id })
-        .where(and(eq(photos.entityType, 'expense'), inArray(photos.entityId, removedIds)));
-      await tx.delete(expenses).where(groupLegs(removedIds));
-    }
-
-    return legs;
-  }
+  return rows.flatMap((row) => siblings.get(row) ?? []);
 }
 
-export const expenseSplitWriter = new ExpenseSplitWriter();
+export async function updateSiblings(
+  tx: AppHandle,
+  params: {
+    groupId: string;
+    existing: [Expense, ...Expense[]];
+    plan: SiblingEditPlan;
+    splitMethod: SplitMethod;
+    groupTotal: number;
+    createdBy: string | null;
+    updatedAt: Date;
+  }
+): Promise<Expense[]> {
+  const [template] = params.existing;
+
+  const groupLegs = (ids: string[]) =>
+    and(
+      inArray(expenses.id, ids),
+      eq(expenses.groupId, params.groupId),
+      eq(expenses.userId, template.userId)
+    );
+  const { updatedAt } = params;
+  const legs: Expense[] = [];
+  for (const { allocation, match } of params.plan.matches) {
+    if (!match) {
+      const created = await createSiblings(tx, {
+        groupId: params.groupId,
+        userId: template.userId,
+        createdBy: params.createdBy,
+        createdByDeletedAt: formerMemberMarker(params.existing, params.createdBy),
+        splitMethod: params.splitMethod,
+        groupTotal: params.groupTotal,
+        allocations: [allocation],
+        category: template.category,
+        date: template.date,
+        tags: template.tags ?? undefined,
+        description: template.description ?? undefined,
+        sourceType: template.sourceType ?? undefined,
+        sourceId: template.sourceId ?? undefined,
+        updatedAt,
+      });
+      legs.push(...created);
+      continue;
+    }
+    const updated = await tx
+      .update(expenses)
+      .set({
+        expenseAmount: allocation.amount,
+        groupTotal: params.groupTotal,
+        splitMethod: params.splitMethod,
+        updatedAt,
+      })
+      .where(groupLegs([match.id]))
+      .returning();
+    legs.push(...updated);
+  }
+
+  const removedIds = params.plan.removed.map((leg) => leg.id);
+  const [survivor] = legs;
+  if (removedIds.length > 0 && survivor) {
+    await tx
+      .update(photos)
+      .set({ entityId: survivor.id })
+      .where(and(eq(photos.entityType, 'expense'), inArray(photos.entityId, removedIds)));
+    await tx.delete(expenses).where(groupLegs(removedIds));
+  }
+
+  return legs;
+}
 
 function byCarId(a: NewExpense, b: NewExpense): number {
   if (a.vehicleId === b.vehicleId) return 0;

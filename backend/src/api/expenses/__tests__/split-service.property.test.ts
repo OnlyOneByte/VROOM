@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import fc from 'fast-check';
-import { ExpenseSplitWriter as ExpenseSplitService } from '../split-repository';
+import { createSiblings } from '../split-repository';
+import { ExpenseSplitService } from '../split-service';
 import { percentagesSumTo100, type SplitConfig } from '../validation';
 
 const service = new ExpenseSplitService();
@@ -454,7 +455,7 @@ describe('Split sibling consistency', () => {
           const date = new Date(2024, 5, 15);
 
           const siblings = await db.transaction(async (tx) => {
-            return service.createSiblings(tx, {
+            return createSiblings(tx, {
               groupId,
               userId: USER_ID,
               splitMethod,
@@ -500,7 +501,7 @@ describe('Split amounts sum to groupTotal', () => {
           const date = new Date(2024, 5, 15);
 
           const siblings = await db.transaction(async (tx) => {
-            return service.createSiblings(tx, {
+            return createSiblings(tx, {
               groupId,
               userId: USER_ID,
               splitMethod,
@@ -536,7 +537,7 @@ describe('split siblings are cost-only (no fuel metrics, even for category:fuel)
           const groupId = createId();
 
           await db.transaction(async (tx) => {
-            return service.createSiblings(tx, {
+            return createSiblings(tx, {
               groupId,
               userId: USER_ID,
               splitMethod: config.method,

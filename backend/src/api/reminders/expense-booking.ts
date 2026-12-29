@@ -6,7 +6,8 @@ import type { Expense, Reminder } from '../../db/schema';
 import { expenses, vehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { ValidationError } from '../../errors';
-import { expenseSplitWriter as expenseSplitService } from '../expenses/split-repository';
+import { createSiblings } from '../expenses/split-repository';
+import { expenseSplitService } from '../expenses/split-service';
 import type { ClaimExpectation } from './claim-expectation';
 import type { ReminderWithVehicles } from './repository';
 
@@ -91,7 +92,7 @@ export async function createExpenseFromReminder(
   }
   const groupId = createId();
 
-  return expenseSplitService.createSiblings(tx, {
+  return createSiblings(tx, {
     groupId,
     userId: reminder.userId,
     splitMethod: splitConfig.method,
