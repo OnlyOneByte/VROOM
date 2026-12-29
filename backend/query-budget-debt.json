@@ -166,11 +166,11 @@
     },
     "PUT /api/v1/roles/:id/permissions": {
       "issue": "#3545",
-      "postgres": 52
+      "postgres": 24
     },
     "DELETE /api/v1/roles/:id": {
       "issue": "#3545",
-      "postgres": 50
+      "postgres": 22
     },
     "POST /api/v1/role-assignments": {
       "issue": "#3545",
@@ -178,15 +178,15 @@
     },
     "DELETE /api/v1/role-assignments": {
       "issue": "#3545",
-      "postgres": 51
+      "postgres": 23
     },
     "PUT /api/v1/overrides": {
       "issue": "#3545",
-      "postgres": 53
+      "postgres": 25
     },
     "DELETE /api/v1/overrides": {
       "issue": "#3545",
-      "postgres": 51
+      "postgres": 23
     }
   },
   "unbudgeted": [
