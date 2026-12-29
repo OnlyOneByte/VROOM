@@ -38,6 +38,20 @@ interface ResolvedProvider {
   folderPath: string;
 }
 
+export interface PreloadedStorage {
+  storageConfig: StorageConfig | null;
+  providers: readonly UserProvider[];
+}
+
+// Merge with defaults: older rows predate newer categories.
+function withDefaultCategories(stored: StorageConfig | null | undefined): StorageConfig {
+  if (!stored) return DEFAULT_STORAGE_CONFIG;
+  return {
+    defaults: { ...DEFAULT_STORAGE_CONFIG.defaults, ...stored.defaults },
+    providerCategories: stored.providerCategories ?? {},
+  };
+}
+
 const MISSING_REFRESH_TOKEN =
   'Provider has no refresh token. Please re-connect your Google account.';
 
@@ -443,15 +457,23 @@ export class StorageProviderRegistry {
     return row[0] ?? null;
   }
 
-  async getDefaultProvider(userId: string, category: PhotoCategory): Promise<ResolvedProvider> {
-    const storageConfig = await this.loadStorageConfig(userId);
+  async getDefaultProvider(
+    userId: string,
+    category: PhotoCategory,
+    preloaded?: PreloadedStorage
+  ): Promise<ResolvedProvider> {
+    const storageConfig = preloaded
+      ? withDefaultCategories(preloaded.storageConfig)
+      : await this.loadStorageConfig(userId);
 
     const providerId = storageConfig.defaults[category];
     if (!providerId) {
       throw new ValidationError('No storage provider configured for this photo category');
     }
 
-    const providerRow = await this.findOwnedProvider(providerId, userId);
+    const providerRow =
+      preloaded?.providers.find((row) => row.id === providerId && row.userId === userId) ??
+      (await this.findOwnedProvider(providerId, userId));
     if (!providerRow) {
       throw new NotFoundError('Storage provider');
     }
@@ -540,23 +562,13 @@ export class StorageProviderRegistry {
     return (await instantiateProvider(STORAGE_INSTANTIATION, row)).instance;
   }
 
-  // Merge with defaults: older rows predate newer categories.
   private async loadStorageConfig(userId: string): Promise<StorageConfig> {
     const row = await this.db
       .select({ storageConfig: userPreferences.storageConfig })
       .from(userPreferences)
       .where(eq(userPreferences.userId, userId))
       .limit(1);
-
-    const settings = row[0];
-    if (!settings?.storageConfig) {
-      return DEFAULT_STORAGE_CONFIG;
-    }
-
-    return {
-      defaults: { ...DEFAULT_STORAGE_CONFIG.defaults, ...settings.storageConfig.defaults },
-      providerCategories: settings.storageConfig.providerCategories ?? {},
-    };
+    return withDefaultCategories(row[0]?.storageConfig);
   }
 
   private resolveFolderPath(

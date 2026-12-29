@@ -6,6 +6,7 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
@@ -1353,6 +1354,18 @@ describe('where the grace copy had got to for each leaving account', () => {
   const LEAVERS = 3;
   const leaverIds = Array.from({ length: LEAVERS }, (_, i) => `cursor-leaver-${i}`);
   const INSERT_ROWS = 200;
+
+  async function forgetPlannerStatsLeftByEarlierFiles(): Promise<void> {
+    if (ON_POSTGRES) return;
+    const stats = await ctx.sql.get(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'"
+    );
+    if (stats === null) return;
+    await ctx.sql.run('DELETE FROM sqlite_stat1');
+    await ctx.sql.run('ANALYZE sqlite_master');
+  }
+
+  beforeEach(forgetPlannerStatsLeftByEarlierFiles);
 
   async function insertRows(table: string, columns: string[], rows: SqlParam[][]): Promise<void> {
     const marks = `(${columns.map(() => '?').join(', ')})`;
