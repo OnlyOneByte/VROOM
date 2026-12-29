@@ -187,6 +187,30 @@
     "PUT /api/v1/admin/signup": {
       "issue": "#3545",
       "postgres": 8
+    },
+    "POST /api/v1/shares/:id/resend": {
+      "issue": "#3545",
+      "postgres": 12
+    },
+    "POST /api/v1/shares/:id/accept": {
+      "issue": "#3545",
+      "postgres": 17
+    },
+    "POST /api/v1/shares/:id/decline": {
+      "issue": "#3545",
+      "postgres": 8
+    },
+    "PUT /api/v1/shares/:id": {
+      "issue": "#3545",
+      "postgres": 16
+    },
+    "PUT /api/v1/shares/:id/financials": {
+      "issue": "#3545",
+      "postgres": 14
+    },
+    "DELETE /api/v1/shares/:id": {
+      "issue": "#3545",
+      "postgres": 14
     }
   },
   "unbudgeted": [
@@ -207,16 +231,11 @@
     "POST /api/v1/sync/restore/from-backup",
     "POST /api/v1/sync/restore/uploads",
     "POST /api/v1/sync/restore/uploads/:uploadId/restore",
-    "POST /api/v1/shares/:id/resend",
-    "POST /api/v1/shares/:id/accept",
-    "POST /api/v1/shares/:id/decline",
     "POST /api/v1/roles",
     "POST /api/v1/role-assignments",
     "POST /api/v1/admin/setup",
     "PUT /api/v1/providers/:id",
     "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
-    "PUT /api/v1/shares/:id",
-    "PUT /api/v1/shares/:id/financials",
     "PUT /api/v1/roles/:id/permissions",
     "PUT /api/v1/overrides",
     "PATCH /api/v1/auth/me",
@@ -226,7 +245,6 @@
     "DELETE /api/v1/auth/accounts/:id",
     "DELETE /api/v1/auth/sessions",
     "DELETE /api/v1/providers/:id",
-    "DELETE /api/v1/shares/:id",
     "DELETE /api/v1/roles/:id",
     "DELETE /api/v1/role-assignments",
     "DELETE /api/v1/overrides"
