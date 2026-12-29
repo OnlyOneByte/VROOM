@@ -4,14 +4,29 @@ import {
 	SERVER_FAILURE_MESSAGE,
 	UNEXPECTED_FAILURE_MESSAGE
 } from '#lib/utils/error-handling.ts';
+import { setReadCacheOwner } from '#lib/services/api-client.ts';
+import { runSignOutHooks } from '#lib/stores/sign-out-hooks.ts';
 
 const pushApiMock = vi.hoisted(() => ({
 	getVapidPublicKey: vi.fn(),
 	subscribe: vi.fn(),
-	unsubscribe: vi.fn()
+	unsubscribe: vi.fn(),
+	sessionUserId: vi.fn()
 }));
 
 vi.mock('#lib/services/push-api.ts', () => ({ pushApi: pushApiMock }));
+
+const openedChannels = vi.hoisted(() => {
+	const opened: BroadcastChannel[] = [];
+	const NativeBroadcastChannel = globalThis.BroadcastChannel;
+	globalThis.BroadcastChannel = class extends NativeBroadcastChannel {
+		constructor(name: string) {
+			super(name);
+			opened.push(this);
+		}
+	};
+	return opened;
+});
 
 const {
 	derivePushStatus,
@@ -147,7 +162,17 @@ describe('push browser integration', () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
 		writableNavigator().serviceWorker = originalServiceWorker;
+		setReadCacheOwner(null);
+		localStorage.clear();
 	});
+
+	const TAB_USER = 'u1';
+
+	function signInTab(sessionUser: string | Error = TAB_USER) {
+		setReadCacheOwner(TAB_USER);
+		if (sessionUser instanceof Error) pushApiMock.sessionUserId.mockRejectedValue(sessionUser);
+		else pushApiMock.sessionUserId.mockResolvedValue(sessionUser);
+	}
 
 	test('urlBase64ToUint8Array decodes url-safe base64 without padding', () => {
 		expect(Array.from(urlBase64ToUint8Array('-_8'))).toEqual([251, 255]);
@@ -198,25 +223,223 @@ describe('push browser integration', () => {
 
 	test('enablePush subscribes with the VAPID key and registers the subscription', async () => {
 		const env = installPushEnvironment({ permission: 'default', requestResult: 'granted' });
+		signInTab();
 		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
 		pushApiMock.subscribe.mockResolvedValue({ id: 'sub-1' });
 		expect(await enablePush()).toEqual({ ok: true });
+		expect(localStorage.getItem('vroom_push_owner')).toBe(TAB_USER);
 		const subscribeCall = env.pushManager.subscribe.mock.calls[0] as unknown as [
 			{ userVisibleOnly: boolean; applicationServerKey: Uint8Array }
 		];
 		expect(subscribeCall[0].userVisibleOnly).toBe(true);
 		expect(Array.from(subscribeCall[0].applicationServerKey)).toEqual([1, 2, 3]);
-		expect(pushApiMock.subscribe).toHaveBeenCalledWith({
-			endpoint: 'https://push.example/new',
-			keys: { p256dh: 'p-key', auth: 'a-key' },
-			userAgent: navigator.userAgent
+		expect(pushApiMock.subscribe).toHaveBeenCalledWith(
+			{
+				endpoint: 'https://push.example/new',
+				keys: { p256dh: 'p-key', auth: 'a-key' },
+				userAgent: navigator.userAgent
+			},
+			expect.any(AbortSignal)
+		);
+		expect(pushApiMock.getVapidPublicKey).toHaveBeenCalledWith(expect.any(AbortSignal));
+		expect(pushApiMock.sessionUserId).toHaveBeenCalledWith(expect.any(AbortSignal));
+	});
+
+	test('enablePush turns the subscription off and records no owner when the session is another account', async () => {
+		const env = installPushEnvironment({});
+		signInTab('u2');
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		pushApiMock.subscribe.mockResolvedValue({ id: 'sub-1' });
+		expect(await enablePush()).toEqual({ ok: false, reason: 'error' });
+		const created = (await env.pushManager.subscribe.mock.results[0]?.value) as FakeSubscription;
+		expect(created.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(pushApiMock.subscribe).not.toHaveBeenCalled();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
+	test("enablePush turns the subscription off and records no owner when the session can't be checked", async () => {
+		const env = installPushEnvironment({});
+		signInTab(new TypeError('Failed to fetch'));
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		pushApiMock.subscribe.mockResolvedValue({ id: 'sub-1' });
+		expect(await enablePush()).toEqual({ ok: false, reason: 'error' });
+		const created = (await env.pushManager.subscribe.mock.results[0]?.value) as FakeSubscription;
+		expect(created.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
+	test('enablePush turns the subscription off when the session changes to another account during the registration', async () => {
+		const env = installPushEnvironment({});
+		signInTab();
+		pushApiMock.sessionUserId.mockResolvedValueOnce(TAB_USER).mockResolvedValueOnce('u2');
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		pushApiMock.subscribe.mockResolvedValue({ id: 'sub-1' });
+		expect(await enablePush()).toEqual({ ok: false, reason: 'error' });
+		const created = (await env.pushManager.subscribe.mock.results[0]?.value) as FakeSubscription;
+		expect(pushApiMock.subscribe).toHaveBeenCalledTimes(1);
+		expect(created.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
+	test("enablePush turns the subscription off when the session can't be checked after the registration", async () => {
+		const env = installPushEnvironment({});
+		signInTab();
+		pushApiMock.sessionUserId
+			.mockResolvedValueOnce(TAB_USER)
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		pushApiMock.subscribe.mockResolvedValue({ id: 'sub-1' });
+		expect(await enablePush()).toEqual({ ok: false, reason: 'error' });
+		const created = (await env.pushManager.subscribe.mock.results[0]?.value) as FakeSubscription;
+		expect(pushApiMock.subscribe).toHaveBeenCalledTimes(1);
+		expect(created.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
+	test('enablePush turns the subscription off and still reports the failure when the registration response is lost', async () => {
+		const env = installPushEnvironment({});
+		signInTab();
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		pushApiMock.subscribe.mockRejectedValue(new ApiError('Server exploded', 500));
+		expect(await enablePush()).toEqual({
+			ok: false,
+			reason: 'error',
+			message: SERVER_FAILURE_MESSAGE
 		});
+		const created = (await env.pushManager.subscribe.mock.results[0]?.value) as FakeSubscription;
+		expect(created.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		env.pushManager.getSubscription.mockResolvedValue(created);
+		expect(await getExistingSubscription()).toBeNull();
+	});
+
+	test("enablePush stops trusting this account's earlier subscription when the session is another account, even if the browser can't turn it off", async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const existing = fakeSubscription('https://push.example/reused');
+		existing.unsubscribe.mockRejectedValue(new Error('push service unreachable'));
+		const env = installPushEnvironment({ existing });
+		signInTab('u2');
+		localStorage.setItem('vroom_push_owner', TAB_USER);
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		pushApiMock.subscribe.mockResolvedValue({ id: 'sub-1' });
+		expect(await enablePush()).toEqual({ ok: false, reason: 'error' });
+		expect(env.pushManager.subscribe).not.toHaveBeenCalled();
+		expect(existing.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		expect(await getExistingSubscription()).toBeNull();
+		expect(warn).toHaveBeenCalledWith(expect.any(String), expect.any(Error));
+		warn.mockRestore();
+	});
+
+	test('a sign-out in this tab aborts every enable still running here', async () => {
+		const env = installPushEnvironment({});
+		signInTab();
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		pushApiMock.subscribe.mockImplementation(() => new Promise(() => {}));
+		const enabling = enablePush();
+		await vi.waitFor(() => expect(pushApiMock.subscribe).toHaveBeenCalledTimes(1));
+		const created = (await env.pushManager.subscribe.mock.results[0]?.value) as FakeSubscription;
+
+		runSignOutHooks();
+
+		expect(await enabling).toEqual({ ok: false, reason: 'error' });
+		expect(created.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
+	test('a sign-in or sign-out in another tab aborts the enable it outlives here', async () => {
+		const env = installPushEnvironment({});
+		signInTab();
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		let registrationSignal: AbortSignal | undefined;
+		pushApiMock.subscribe.mockImplementation((_input: unknown, signal: AbortSignal) => {
+			registrationSignal = signal;
+			return new Promise(() => {});
+		});
+		const enabling = enablePush();
+		await vi.waitFor(() => expect(pushApiMock.subscribe).toHaveBeenCalledTimes(1));
+		const created = (await env.pushManager.subscribe.mock.results[0]?.value) as FakeSubscription;
+		const pushChannel = openedChannels.find(c => c.name === 'vroom_push_account_switch');
+		expect(pushChannel).toBeDefined();
+		let delivered = 0;
+		let bothIgnoredDelivered = () => {};
+		const ignoredDelivered = new Promise<void>(resolve => (bothIgnoredDelivered = resolve));
+		const countDelivery = () => {
+			if (++delivered === 2) bothIgnoredDelivered();
+		};
+		pushChannel?.addEventListener('message', countDelivery);
+		const otherTab = new BroadcastChannel('vroom_push_account_switch');
+
+		otherTab.postMessage({ incomingUserId: TAB_USER });
+		otherTab.postMessage({ incomingUserId: 7 });
+		await ignoredDelivered;
+		expect(registrationSignal?.aborted).toBe(false);
+		pushChannel?.removeEventListener('message', countDelivery);
+		otherTab.postMessage({ incomingUserId: 'u2' });
+
+		expect(await enabling).toEqual({ ok: false, reason: 'error' });
+		expect(created.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		otherTab.close();
+	});
+
+	test('enablePush records no owner without a signed-in account, whoever the session is', async () => {
+		installPushEnvironment({});
+		pushApiMock.sessionUserId.mockResolvedValue(TAB_USER);
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		pushApiMock.subscribe.mockResolvedValue({ id: 'sub-1' });
+		expect(await enablePush()).toEqual({ ok: false, reason: 'error' });
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
+	test('a sign-out aborts the enable it outlives and frees the device without waiting on the stalled request', async () => {
+		const env = installPushEnvironment({});
+		signInTab();
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		let registrationSignal: AbortSignal | undefined;
+		pushApiMock.subscribe.mockImplementation((_input: unknown, signal: AbortSignal) => {
+			registrationSignal = signal;
+			return new Promise(() => {});
+		});
+		const enabling = enablePush();
+		await vi.waitFor(() => expect(pushApiMock.subscribe).toHaveBeenCalledTimes(1));
+		const created = (await env.pushManager.subscribe.mock.results[0]?.value) as FakeSubscription;
+		env.pushManager.getSubscription.mockResolvedValue(null);
+		setReadCacheOwner(null);
+
+		await releasePushForSignOut({ deviceOnly: true, outgoingUserId: TAB_USER });
+
+		expect(await enabling).toEqual({ ok: false, reason: 'error' });
+		expect(registrationSignal?.aborted).toBe(true);
+		expect(created.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
+	test("the next account's reconcile leaves its own in-flight enable running", async () => {
+		installPushEnvironment({});
+		signInTab();
+		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
+		let finishRegistration = () => {};
+		pushApiMock.subscribe.mockImplementation(
+			() => new Promise(resolve => (finishRegistration = () => resolve({ id: 'sub-1' })))
+		);
+		const enabling = enablePush();
+		await vi.waitFor(() => expect(pushApiMock.subscribe).toHaveBeenCalledTimes(1));
+
+		const reconcile = releasePushForSignOut({ deviceOnly: true, incomingUserId: TAB_USER });
+		finishRegistration();
+
+		expect(await enabling).toEqual({ ok: true });
+		expect(await reconcile).toBeNull();
+		expect(localStorage.getItem('vroom_push_owner')).toBe(TAB_USER);
 	});
 
 	test('enablePush reuses an existing subscription instead of subscribing again', async () => {
 		const existing = fakeSubscription('https://push.example/old');
 		existing.toJSON = () => ({});
 		const env = installPushEnvironment({ existing });
+		signInTab();
+		localStorage.setItem('vroom_push_owner', TAB_USER);
 		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
 		pushApiMock.subscribe.mockResolvedValue({ id: 'sub-2' });
 		expect(await enablePush()).toEqual({ ok: true });
@@ -225,8 +448,10 @@ describe('push browser integration', () => {
 			expect.objectContaining({
 				endpoint: 'https://push.example/old',
 				keys: { p256dh: '', auth: '' }
-			})
+			}),
+			expect.any(AbortSignal)
 		);
+		expect(localStorage.getItem('vroom_push_owner')).toBe(TAB_USER);
 	});
 
 	test('enablePush reports unconfigured without subscribing when the server has push off', async () => {
@@ -239,6 +464,7 @@ describe('push browser integration', () => {
 
 	test('enablePush maps a PUSH_NOT_CONFIGURED subscribe failure to unconfigured', async () => {
 		installPushEnvironment({});
+		signInTab();
 		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
 		pushApiMock.subscribe.mockRejectedValue(
 			new ApiError('Not configured', 503, undefined, 'PUSH_NOT_CONFIGURED')
@@ -248,6 +474,7 @@ describe('push browser integration', () => {
 
 	test('enablePush reports a server failure as a plain sentence, not its raw text', async () => {
 		installPushEnvironment({});
+		signInTab();
 		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
 		pushApiMock.subscribe.mockRejectedValue(new ApiError('Server exploded', 500));
 		expect(await enablePush()).toEqual({
@@ -268,6 +495,7 @@ describe('push browser integration', () => {
 
 	test('enablePush passes an API reason through', async () => {
 		installPushEnvironment({});
+		signInTab();
 		pushApiMock.getVapidPublicKey.mockResolvedValue({ enabled: true, publicKey: 'AQID' });
 		pushApiMock.subscribe.mockRejectedValue(new ApiError('Endpoint must be https', 400));
 		expect(await enablePush()).toEqual({

@@ -42,11 +42,11 @@
     },
     "PUT /api/v1/expenses/split/:id": {
       "issue": "#3438",
-      "postgres": 14
+      "postgres": 11
     },
     "DELETE /api/v1/expenses/split/:id": {
       "issue": "#3438",
-      "postgres": 14
+      "postgres": 10
     },
     "PUT /api/v1/financing/:financingId/payoff": {
       "issue": "#3439",
@@ -176,6 +176,18 @@
       "issue": "#3545",
       "postgres": 4
     },
+    "DELETE /api/v1/auth/sessions/:id": {
+      "issue": "#3545",
+      "postgres": 5
+    },
+    "DELETE /api/v1/auth/sessions": {
+      "issue": "#3545",
+      "postgres": 4
+    },
+    "DELETE /api/v1/auth/accounts/:id": {
+      "issue": "#3545",
+      "postgres": 9
+    },
     "POST /api/v1/admin/invites": {
       "issue": "#3545",
       "postgres": 7
@@ -281,16 +293,10 @@
     "GET /api/v1/auth/callback/link/:authProvider",
     "GET /api/v1/auth/callback/provider/google",
     "GET /api/v1/community/compare",
-    "POST /api/v1/auth/logout",
-    "POST /api/v1/auth/refresh",
     "POST /api/v1/providers/:id/test",
     "POST /api/v1/receipts/parse",
     "POST /api/v1/assistant/chat",
     "POST /api/v1/sync/sheets/:providerId/resume",
-    "POST /api/v1/admin/setup",
-    "PATCH /api/v1/auth/me",
-    "DELETE /api/v1/auth/sessions/:id",
-    "DELETE /api/v1/auth/accounts/:id",
-    "DELETE /api/v1/auth/sessions"
+    "POST /api/v1/admin/setup"
   ]
 }

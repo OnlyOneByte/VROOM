@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import { appContext, repos } from '../../app-context';
+import { dbCapabilities } from '../../db/dialect/active';
 import type { Expense } from '../../db/schema';
 import { AppError, ExpenseChangedError, NotFoundError, ValidationError } from '../../errors';
 import { enforce } from '../../permissions/authorize';
@@ -13,8 +14,10 @@ import {
   type VehicleAccess,
   writesFinancials,
 } from '../../utils/vehicle-access';
+import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
+import { moneyScaleAtCheck } from '../settings/money-scale';
 import { type SplitGroupInfo, splitAuthor } from './entry-actions';
-import type { LockedSplitEdit } from './split-repository';
+import { deleteLockedSplitInOneStatement, type LockedSplitEdit } from './split-repository';
 import type { SplitConfig } from './validation';
 
 export async function assertFinancingSourceValid(
@@ -229,7 +232,7 @@ export async function writeLockedSplitEdit(
 ): Promise<{ siblings: Expense[]; scale: number }> {
   const { groupId, ownerId, expectedUpdatedAt } = edit;
   const locked = lockedSplitEdit(c, ownerId, edit.destination);
-  const scale = await repos().preferences.moneyScale(ownerId);
+  const scale = await moneyScaleAtCheck(c, ownerId, edit.destination[0]);
   const siblings = await repos()
     .preferences.writeAtScale(ownerId, scale, () =>
       repos().expenses.updateSplitExpense(
@@ -243,4 +246,20 @@ export async function writeLockedSplitEdit(
     .catch(withoutStoredVersion);
   locked.viewWithLockedPermissions();
   return { siblings, scale };
+}
+
+export async function deleteSplitGroup(
+  groupId: string,
+  ownerId: string,
+  carsAtCheck: readonly string[]
+): Promise<void> {
+  if (!dbCapabilities().oneStatement) {
+    const legs = repos().expenses.splitDeleteOnCarsAtCheck(groupId, ownerId, carsAtCheck);
+    await deleteWithPhotos(ownerId, legs.photoOwners, legs.deleteRows);
+    return;
+  }
+  const refs = await appContext().asyncDb.transaction((tx) =>
+    deleteLockedSplitInOneStatement(tx, groupId, ownerId, carsAtCheck)
+  );
+  await deleteStoredPhotoObjects(refs, ownerId);
 }
