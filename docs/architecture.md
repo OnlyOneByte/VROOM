@@ -55,9 +55,10 @@ permission route map, and refuses demo-account writes the demo role does not all
 
 ### Authentication
 
-Lucia sessions over HTTP-only cookies, established by OAuth: Google, GitHub, or any number of
-OpenID Connect providers. `requireAuth` rejects anonymous requests; `optionalAuth` only
-populates context. Every repository read and write is scoped by `userId` — cross-tenant
+Sessions over HTTP-only cookies, kept by the project's own session store (`SessionStore` in
+`src/api/auth/session-store.ts`, reached as `sessions` on the app context) and established by
+OAuth: Google, GitHub, or any number of OpenID Connect providers. `requireAuth` rejects
+anonymous requests; `optionalAuth` only populates context. Every repository read and write is scoped by `userId` — cross-tenant
 isolation is enforced in the data layer, not just at the route.
 
 Sign-in providers live in `src/api/auth/providers/registry.ts`. An OpenID Connect provider
@@ -96,10 +97,10 @@ schema directly and will offer to drop columns.
 Each database is a descriptor in `DATABASES` (`src/db/dialect/registry.ts`): how its URL is
 read, its SQL helpers, its upkeep queries, its error codes and its capability flags. Startup,
 the health check and WAL checkpoints go through it. Code outside `src/db/` branches on
-`dbCapabilities()` rather than the dialect name. A ratchet in `db-handle-imports.test.ts`
-tolerates the one file that still names it (`api/auth/lucia.ts`, the Lucia adapter choice),
-and it allows no new ones. The registry also backs the hidden `database` provider kind, and the
-database contract kit runs on SQLite and Postgres alike. [Adding a database](conventions/AddingADatabase.md)
+`dbCapabilities()` or `ACTIVE_DATABASE` rather than the dialect name. A ratchet in
+`db-handle-imports.test.ts` permits no reference to `ACTIVE_DIALECT` or `dialectFromUrl` in
+production TypeScript there; it does not scan tests or test helpers. The registry also backs
+the hidden `database` provider kind, and the database contract kit runs on SQLite and Postgres alike. [Adding a database](conventions/AddingADatabase.md)
 lists what a third one needs.
 
 Every statement is a round trip, and on a networked Postgres that means a network RTT. Before you add or change a query, read the [query performance checklist](conventions/QueryPerformance.md). `backend/query-budgets.json` caps the round trips of key routes on both databases, and `backend/src/__tests__/query-budgets.test.ts` enforces those caps in CI.

@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler, Next } from 'hono';
 import { getCookie } from 'hono/cookie';
+import type { SecureHeadersVariables } from 'hono/secure-headers';
 import { sessionWithGrants } from '../api/auth/session-prefetch';
 import { SESSION_COOKIE_NAME, withPrefetchedSession } from '../api/auth/session-store';
 import type { AuthUser, SessionUser } from '../api/auth/session-types';
@@ -8,15 +9,17 @@ import { appContext } from '../app-context';
 import type { Expense, UserPreferences } from '../db/schema';
 import { AccountPendingError, AuthenticationError, QueuedForOtherAccountError } from '../errors';
 import { isExpenseCars, primeRequestResolver, type SnapshotCars } from '../permissions/grants';
-import type { Actor } from '../permissions/resolve';
+import type { Actor, LoadingResolver } from '../permissions/resolve';
 import { assertDemoMayUse, defersSession, markSessionGate } from '../permissions/route-guard';
 import { logger } from '../utils/logger';
 import { globalRateLimiter } from './rate-limit';
 
 declare module 'hono' {
-  interface ContextVariableMap {
+  interface ContextVariableMap extends SecureHeadersVariables {
     user: AuthUser;
     session: { id: string; expiresAt: Date };
+    resolver: LoadingResolver;
+    actor: Actor;
   }
 }
 

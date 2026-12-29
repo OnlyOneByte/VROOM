@@ -1,6 +1,6 @@
 # HLD: serialize backup restore against currency changes
 
-Status: proposed. Area: backend/data (backup and restore, money). Build: one slice (S1), one PR.
+Status: shipped. Area: backend/data (backup and restore, money). Build: one slice (S1), one PR.
 
 ## Problem
 
