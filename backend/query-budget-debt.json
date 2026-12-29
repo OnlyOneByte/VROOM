@@ -295,12 +295,23 @@
     "POST /api/v1/sync/sheets/:providerId/resume": {
       "issue": "#3545",
       "postgres": 9
+    },
+    "GET /api/v1/auth/callback/link/:authProvider": {
+      "issue": "#3545",
+      "postgres": 8
+    },
+    "GET /api/v1/auth/callback/provider/google": {
+      "issue": "#3545",
+      "postgres": 6
+    },
+    "POST /api/v1/providers/:id/test": {
+      "issue": "#3545",
+      "postgres": 4
+    },
+    "POST /api/v1/admin/setup": {
+      "issue": "#3545",
+      "postgres": 11
     }
   },
-  "unbudgeted": [
-    "GET /api/v1/auth/callback/link/:authProvider",
-    "GET /api/v1/auth/callback/provider/google",
-    "POST /api/v1/providers/:id/test",
-    "POST /api/v1/admin/setup"
-  ]
+  "unbudgeted": []
 }
