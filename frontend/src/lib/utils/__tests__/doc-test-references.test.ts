@@ -4,10 +4,18 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..');
-const DOC_ROOTS = ['docs', 'README.md', 'AGENTS.md', 'CONTRIBUTING.md'];
+const DOC_ROOTS = [
+	'docs',
+	'README.md',
+	'CLAUDE.md',
+	'CONTRIBUTING.md',
+	'frontend/README.md',
+	'frontend/e2e/README.md'
+];
 const CODE_ROOTS = [
 	'frontend/src',
 	'frontend/e2e',
+	'frontend/e2e-a11y',
 	'frontend/screenshots',
 	'frontend/scripts',
 	'backend/src',

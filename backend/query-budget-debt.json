@@ -1,11 +1,11 @@
 {
   "overBudget": {
     "POST /api/v1/auth/deletion": {
-      "issue": "#0",
+      "issue": "#3545",
       "postgres": 8
     },
     "POST /api/v1/auth/deletion/cancel (nothing scheduled)": {
-      "issue": "#0",
+      "issue": "#3545",
       "postgres": 4
     },
     "GET /api/v1/reminders/:id/expenses": {
@@ -69,7 +69,7 @@
       "postgres": 6
     },
     "POST /api/v1/calendar/feed": {
-      "issue": "#0",
+      "issue": "#3545",
       "postgres": 5
     },
     "POST /api/v1/reminders/:id/mark-serviced": {
@@ -77,11 +77,11 @@
       "postgres": 9
     },
     "PUT /api/v1/odometer/:id": {
-      "issue": "#0",
+      "issue": "#3545",
       "postgres": 15
     },
     "PUT /api/v1/calendar/feed": {
-      "issue": "#0",
+      "issue": "#3545",
       "postgres": 5
     },
     "PUT /api/v1/reminders/:id": {
@@ -93,11 +93,11 @@
       "postgres": 16
     },
     "PUT /api/v1/settings (currency change with storage settings)": {
-      "issue": "#0",
+      "issue": "#3545",
       "postgres": 17
     },
     "PUT /api/v1/trips/:id": {
-      "issue": "#0",
+      "issue": "#3545",
       "postgres": 30
     },
     "DELETE /api/v1/reminders/:id": {
@@ -105,7 +105,7 @@
       "postgres": 11
     },
     "DELETE /api/v1/trips/:id": {
-      "issue": "#0",
+      "issue": "#3545",
       "postgres": 15
     },
     "GET /api/v1/photos/:entityType/:entityId": {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
-import type { AuthUser } from '../../api/auth/lucia';
+import type { AuthUser } from '../../api/auth/session-types';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
 import { requireAuth } from '../auth';
 

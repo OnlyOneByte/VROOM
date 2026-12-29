@@ -53,6 +53,7 @@ working around a failure.
 | `no-hand-written-load-error` | an error message beside a Retry or Try again button written by hand in a `.svelte` file (a ratchet: the listed files are the ones still to convert) | `common/LoadErrorCard.svelte` |
 | `no-icon-barrel-in-modules` | a plain `.ts` module (tests excluded) importing the whole `@lucide/svelte` barrel | one import per icon, `import Car from '@lucide/svelte/icons/car'`; `.svelte` components may keep the barrel |
 | `no-hand-rolled-page-title` | an `<h1>` in a `.svelte` file outside the tolerated pages (landing, auth, legal) | `common/page-header.svelte` (title, description, back and actions snippets) |
+| `await-blocks-catch` | an `{#await}` block in a `.svelte` file with no `{:catch}` branch, so a failed load crashes the page | a `{:catch}` branch; for a lazy-loaded part, `lazyChunk` (`utils/lazy-chunk.svelte.ts`): `LoadErrorCard` with `onRetry={chunk.retry}` for a section, `chunk.open()` for a dialog's toast, or an empty branch for a decorative part |
 | `assistant-safe-render` | `{@html}` on the assistant surface, which renders untrusted LLM output | a plain-text node with `whitespace-pre-wrap` |
 | `_helpers/no-duplicate-file-walker` | a new guard re-declaring `collectSvelteFiles` | import `__tests__/_helpers/collect-svelte-files` |
 

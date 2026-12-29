@@ -2,8 +2,8 @@
 
 ## Prerequisites
 
-- [Bun](https://bun.sh/) 1.4.5 — backend runtime, the version CI and `backend/Dockerfile` use.
-  Bun 1.3.5 can crash the built-in receipt text reader
+- [Bun](https://bun.sh/) — backend runtime. Use the version in `.github/.bun-version`, the one
+  every CI job and `backend/Dockerfile` use. Bun 1.3.5 can crash the built-in receipt text reader
 - Node.js — frontend. Use the version in `.nvmrc` (`nvm use` reads it); `npm ci` fails with
   `EBADENGINE` on any Node outside `^22.23.3 || ^24.15.0 || >=26.0.0`, the `engines` range in
   `frontend/package.json`

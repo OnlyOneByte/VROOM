@@ -87,7 +87,8 @@ describe('provider OAuth callback never modifies the session', () => {
             routesSource.indexOf('export { routes }')
           );
 
-          expect(callbackSection).not.toContain('lucia.createSession');
+          expect(callbackSection).not.toContain('sessions.create');
+          expect(callbackSection).not.toContain('setSessionCookie(');
           expect(callbackSection).not.toContain('setCookie(');
         }
       ),

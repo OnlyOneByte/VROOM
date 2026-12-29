@@ -44,7 +44,7 @@ Each descriptor carries:
 | `grantable` | `true` | `false` for permissions only the vehicle owner holds (`vehicle.delete`, `vehicle.archive`, `vehicle.transfer`). No role or override can grant them |
 | `implies` | `[]` | Permissions this one includes. Every `write` implies the `read` on the same resource |
 | `sensitive` | `false` | `true` for data people expect to stay private (`vehicle.financing.read`, `vehicle.insurance.read`, `vehicle.driver_stats.read`, `vehicle.location.read`) |
-| `planned` | `false` | `true` for a permission declared ahead of the feature that uses it (`account.delete`, `server.ai.use`). It is never grantable: role templates skip it, `syncBuiltInRoles()` removes it from role rows, the roles API refuses it, and `/auth/capabilities` leaves it out |
+| `planned` | `false` | `true` for a permission declared ahead of the feature that uses it (`server.users.delete`, `server.ai.use`, `vehicle.community.manage`). It is never grantable: role templates skip it, `syncBuiltInRoles()` removes it from role rows, the roles API refuses it, and `/auth/capabilities` leaves it out |
 
 Then spread the export into `DECLARED_PERMISSIONS` in `src/permissions/registry.ts`. The registry
 validates every declaration when it loads and throws on a duplicate id, a malformed id, a scope

@@ -6,8 +6,8 @@ import { sessions, users } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
 import { DEMO_ROLE_KEY } from '../../../permissions/roles';
 import { DEMO_USER_ID } from '../demo-account';
+import { DEMO_SESSION_PREFIX } from '../demo-session-id';
 import { storedSessionId } from '../session-id';
-import { DEMO_SESSION_PREFIX } from '../utils';
 
 export const SECOND = 1000;
 export const MINUTE = 60 * SECOND;

@@ -15,7 +15,7 @@ function sessionId(): string {
   return value;
 }
 
-// Lucia's sqlite adapter stores expiry in seconds.
+// The sessions table stores expiry in epoch seconds.
 async function storedExpiry(id: string): Promise<number> {
   const row = (await ctx.sql.get('SELECT expires_at FROM sessions WHERE id = ?', [
     storedSessionId(id),
