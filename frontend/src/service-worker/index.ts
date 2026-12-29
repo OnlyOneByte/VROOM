@@ -56,7 +56,19 @@ function pageKey(request: Request): string {
 	return url.href;
 }
 
+const API_PATH = /^\/api(\/|$)/;
+const UNSHAREABLE_CACHE_CONTROL = /(^|[\s,])(private|no-store)(?![\w-])/i;
+
+function isApiNavigation(request: Request): boolean {
+	return API_PATH.test(new URL(request.url).pathname);
+}
+
+function mayStore(response: Response): boolean {
+	return !UNSHAREABLE_CACHE_CONTROL.test(response.headers.get('Cache-Control') ?? '');
+}
+
 async function rememberPage(key: string, response: Response): Promise<void> {
+	if (!mayStore(response)) return;
 	const cache = await caches.open(PAGE_CACHE);
 	await cache.put(key, response);
 	const keys = await cache.keys();
@@ -84,6 +96,7 @@ async function networkFirstNavigation(key: string, network: Promise<Response>): 
 
 sw.addEventListener('fetch', (event: FetchEvent) => {
 	if (event.request.mode !== 'navigate' || event.request.method !== 'GET') return;
+	if (isApiNavigation(event.request)) return;
 	const key = pageKey(event.request);
 	const network = fetch(event.request);
 	event.waitUntil(
