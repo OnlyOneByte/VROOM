@@ -8,6 +8,7 @@ import {
   type DataEnvelope,
   json,
   ON_POSTGRES,
+  type RequestFn,
   requestAs,
   SETUP_TIMEOUT_MS,
   type TestApp,
@@ -124,6 +125,34 @@ describe('expense deletes that also drop photos are atomic', () => {
     expect(threw, 'the blocked sibling delete should surface as a throw').toBe(true);
     expect(await expenseCount(), 'both siblings survived the failed delete').toBe(2);
     expect(await photoCount(), 'the attached photo row rolled back with them').toBe(1);
+  });
+
+  test('DELETE /expenses/split/:id: a failing leg delete rolls back the photo rows', async () => {
+    const v1 = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const v2 = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
+    const res = await ctx.authed('POST', '/api/v1/expenses/split', {
+      splitConfig: { method: 'even', vehicleIds: [v1, v2] },
+      category: 'maintenance',
+      date: '2024-06-01T12:00:00.000Z',
+      totalAmount: 100,
+    });
+    const body =
+      await json<DataEnvelope<{ groupId: string; siblings: Array<{ id: string }> }>>(res);
+    expect(res.status, JSON.stringify(body)).toBe(201);
+    await attachPhoto(body.data.siblings[0].id, 'photo-split-a');
+    await attachPhoto(body.data.siblings[1].id, 'photo-split-b');
+
+    await blockExpenseDeletes();
+    let status = 0;
+    try {
+      status = (await ctx.authed('DELETE', `/api/v1/expenses/split/${body.data.groupId}`)).status;
+    } finally {
+      await unblockExpenseDeletes();
+    }
+
+    expect(status, 'the blocked leg delete fails the request').toBeGreaterThanOrEqual(500);
+    expect(await expenseCount(), 'both legs survived the failed delete').toBe(2);
+    expect(await photoCount(), 'the photo rows rolled back with them').toBe(2);
   });
 });
 
@@ -304,8 +333,8 @@ describe('DELETE /expenses/:id with stored photos', () => {
     expect(await storedFiles()).toHaveLength(2);
   });
 
-  async function splitWithReceipt(carA: string, carB: string) {
-    const created = await ctx.authed('POST', '/api/v1/expenses/split', {
+  async function splitWithReceipt(carA: string, carB: string, author: RequestFn = ctx.authed) {
+    const created = await author('POST', '/api/v1/expenses/split', {
       splitConfig: { method: 'even', vehicleIds: [carA, carB] },
       category: 'maintenance',
       date: '2024-06-01T12:00:00.000Z',
@@ -401,6 +430,57 @@ describe('DELETE /expenses/:id with stored photos', () => {
     expect(res.status, await res.clone().text()).toBe(409);
     expect(await res.text()).toContain('split changed while deleting');
     await expectSplitKept(groupId, [carA, carC]);
+  });
+
+  test('a split moved onto a car the caller cannot see after the permission check is not found', async () => {
+    const carA = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const carB = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
+    const carC = await seedVehicle(ctx, { make: 'Mazda', model: 'MX-5', year: 2020 });
+    const member = await createInvitee(ctx, 'split-co-owner-unseen');
+    await shareCar(ctx, carA, member, 'co_owner');
+    await shareCar(ctx, carB, member, 'co_owner');
+    const { groupId, legOnB } = await splitWithReceipt(carA, carB);
+    const moved = moveLegAfterLookup(legOnB.id, carC, 1);
+
+    const res = await member.request('DELETE', `/api/v1/expenses/split/${groupId}`);
+    moved.restore();
+    await photoCleanupsSettled();
+
+    expect(moved.seen.lookups, 'the handler looks the split up again').toBe(2);
+    expect(res.status, await res.clone().text()).toBe(404);
+    await expectSplitKept(groupId, [carA, carC]);
+  });
+
+  test('a split that became financial after the permission check is not found for an editor', async () => {
+    const carA = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const carB = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
+    const member = await createInvitee(ctx, 'split-editor');
+    await shareCar(ctx, carA, member, 'editor');
+    await shareCar(ctx, carB, member, 'editor');
+    const { groupId } = await splitWithReceipt(carA, carB, member.request);
+    const expenseRepo = repos().expenses;
+    const lookup = expenseRepo.getSplitGroupAccessInfo.bind(expenseRepo);
+    let lookups = 0;
+    const spy = spyOn(expenseRepo, 'getSplitGroupAccessInfo').mockImplementation(
+      async (...args) => {
+        const group = await lookup(...args);
+        if (++lookups === 1) {
+          await ctx.sql.run(
+            "UPDATE expenses SET source_type = 'financing', source_id = 'restored-loan' WHERE group_id = ?",
+            [groupId]
+          );
+        }
+        return group;
+      }
+    );
+
+    const res = await member.request('DELETE', `/api/v1/expenses/split/${groupId}`);
+    spy.mockRestore();
+    await photoCleanupsSettled();
+
+    expect(lookups, 'the handler looks the split up again').toBe(2);
+    expect(res.status, await res.clone().text()).toBe(404);
+    await expectSplitKept(groupId, [carA, carB]);
   });
 
   test('the response waits for two round trips and the file cleanup runs after it', async () => {
