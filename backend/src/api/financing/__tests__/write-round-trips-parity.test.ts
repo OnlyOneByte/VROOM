@@ -11,12 +11,15 @@ import {
 } from '../../../test-helpers/http-client';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
+import { PreferencesRepository } from '../../settings/repository';
+import { FinancingRepository } from '../repository';
 import { routes } from '../routes';
 import { devApp, financingApp } from './reference/dev-app';
 
 const NOW = new Date('2025-06-15T12:00:00.000Z');
 const NOW_S = NOW.getTime() / 1000;
 const DAY_S = 86_400;
+const RACED_STAMP_S = NOW_S + 7200;
 const OWNER = 'fin-owner';
 const CAR = 'fin-car';
 const LOAN = 'fin-loan';
@@ -34,6 +37,13 @@ const PAYOFF = 'PUT /api/v1/financing/:financingId/payoff';
 const DELETE = 'DELETE /api/v1/financing/:financingId';
 
 type Caller = 'owner' | keyof typeof MEMBERS;
+type Side = 'dev' | 'current';
+type Mutation = (ctx: TestApp) => Promise<void>;
+
+interface Race {
+  after: 'authorization' | 'unlocked currency read';
+  mutate: Mutation;
+}
 
 interface Scenario {
   name: string;
@@ -44,16 +54,18 @@ interface Scenario {
   caller?: Caller;
   currency?: string | null;
   body?: unknown;
-  noCarAtCheck?: boolean;
+  race?: Race;
+  stampRace?: boolean;
+  missedWrite?: string[];
 }
 
 interface Outcome {
   status: number;
-  body: unknown;
+  body: string;
   tables: Record<string, unknown[]>;
   before: Record<string, unknown[]>;
-  schedule: unknown;
-  financing: unknown;
+  schedule: string;
+  financing: string;
   roundTrips: number;
   sql: string[];
 }
@@ -103,14 +115,12 @@ async function seedMember(ctx: TestApp, id: string, level: string, role?: string
 const expenseSql =
   'INSERT INTO expenses (id, vehicle_id, user_id, created_by, category, date, expense_amount, source_type, source_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
 
+const preferencesSql =
+  'INSERT INTO user_preferences (user_id, currency_unit, created_at, updated_at) VALUES (?, ?, ?, ?)';
+
 async function seed(ctx: TestApp, currency: string | null): Promise<void> {
   const at = NOW_S - 400 * DAY_S;
-  if (currency) {
-    await ctx.sql.run(
-      'INSERT INTO user_preferences (user_id, currency_unit, created_at, updated_at) VALUES (?, ?, ?, ?)',
-      [OWNER, currency, at, at]
-    );
-  }
+  if (currency) await ctx.sql.run(preferencesSql, [OWNER, currency, at, at]);
   await ctx.sql.run(
     "INSERT INTO vehicles (id, user_id, make, model, year, created_at, updated_at) VALUES (?, ?, 'Toyota', 'Camry', 2022, ?, ?)",
     [CAR, OWNER, at, at]
@@ -133,6 +143,7 @@ async function seed(ctx: TestApp, currency: string | null): Promise<void> {
     ['pay-a', OWNER, at + 59 * DAY_S, NOW_S + 3600, 'financing'],
     ['pay-c', MEMBERS.coOwner, at + 90 * DAY_S, at + 90 * DAY_S, 'financing'],
     ['fuel-1', OWNER, at + 95 * DAY_S, at + 95 * DAY_S, null],
+    ['pay-d', OWNER, at + 120 * DAY_S, at + 120 * DAY_S, 'financing'],
   ];
   for (const [id, userId, date, updatedAt, sourceType] of payments) {
     await ctx.sql.run(expenseSql, [
@@ -151,21 +162,92 @@ async function seed(ctx: TestApp, currency: string | null): Promise<void> {
   }
 }
 
-async function bodyOf(res: Response): Promise<unknown> {
-  const text = await res.text();
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
+const handOverToCoOwner: Mutation = async (ctx) => {
+  await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [MEMBERS.coOwner, CAR]);
+  await ctx.sql.run('UPDATE expenses SET user_id = ? WHERE vehicle_id = ? AND user_id = ?', [
+    MEMBERS.coOwner,
+    CAR,
+    OWNER,
+  ]);
+  await ctx.sql.run(preferencesSql, [MEMBERS.coOwner, 'JPY', NOW_S, NOW_S]);
+};
+
+const switchOwnerToYen: Mutation = async (ctx) => {
+  await ctx.sql.run("UPDATE user_preferences SET currency_unit = 'JPY' WHERE user_id = ?", [OWNER]);
+  await ctx.sql.run(
+    'UPDATE vehicle_financing SET original_amount = original_amount / 100, payment_amount = payment_amount / 100'
+  );
+  await ctx.sql.run('UPDATE expenses SET expense_amount = expense_amount / 100 WHERE user_id = ?', [
+    OWNER,
+  ]);
+};
+
+const deleteTheCar: Mutation = async (ctx) => {
+  await ctx.sql.run('DELETE FROM vehicles WHERE id = ?', [CAR]);
+};
+
+const STAMP_TRIGGER = 'fin_parity_stamp';
+const stampLinked = `UPDATE expenses SET updated_at = ${RACED_STAMP_S} WHERE source_type = 'financing' AND source_id = NEW.id`;
+
+async function installStampRace(ctx: TestApp): Promise<void> {
+  if (ON_POSTGRES) {
+    await ctx.sql.run(
+      `CREATE FUNCTION ${STAMP_TRIGGER}() RETURNS trigger AS $$ BEGIN ${stampLinked}; RETURN NEW; END $$ LANGUAGE plpgsql`
+    );
+    await ctx.sql.run(
+      `CREATE TRIGGER ${STAMP_TRIGGER} AFTER UPDATE ON vehicle_financing FOR EACH ROW EXECUTE FUNCTION ${STAMP_TRIGGER}()`
+    );
+  } else {
+    await ctx.sql.run(
+      `CREATE TRIGGER ${STAMP_TRIGGER} AFTER UPDATE ON vehicle_financing BEGIN ${stampLinked}; END`
+    );
   }
 }
 
-async function sentOnce(app: Hono, cookie: string, scenario: Scenario) {
+async function removeStampRace(ctx: TestApp): Promise<void> {
+  if (ON_POSTGRES) {
+    await ctx.sql.run(`DROP TRIGGER IF EXISTS ${STAMP_TRIGGER} ON vehicle_financing`);
+    await ctx.sql.run(`DROP FUNCTION IF EXISTS ${STAMP_TRIGGER}()`);
+  } else {
+    await ctx.sql.run(`DROP TRIGGER IF EXISTS ${STAMP_TRIGGER}`);
+  }
+}
+
+function mutateOnceAfter<T extends object, K extends keyof T>(
+  target: T,
+  method: K,
+  mutate: () => Promise<void>
+): { mockRestore(): void } {
+  const original = target[method] as (...args: unknown[]) => Promise<unknown>;
+  let done = false;
+  const spy = spyOn(target, method as never) as unknown as {
+    mockImplementation(fn: (...args: unknown[]) => Promise<unknown>): void;
+    mockRestore(): void;
+  };
+  spy.mockImplementation(async function (this: unknown, ...args: unknown[]) {
+    const result = await original.apply(this, args);
+    if (!done) {
+      done = true;
+      await mutate();
+    }
+    return result;
+  });
+  return spy;
+}
+
+function raceHook(ctx: TestApp, side: Side, race: Race | undefined) {
+  if (!race) return undefined;
+  const mutate = () => race.mutate(ctx);
+  if (race.after === 'authorization') return mutateOnceAfter(grants, 'loadResolver', mutate);
+  return side === 'dev'
+    ? mutateOnceAfter(PreferencesRepository.prototype, 'moneyScale', mutate)
+    : mutateOnceAfter(FinancingRepository.prototype, 'findOwnerAccount', mutate);
+}
+
+async function sentOnce(ctx: TestApp, app: Hono, side: Side, cookie: string, scenario: Scenario) {
   let response: Response | undefined;
   const call = scenario.body === undefined ? {} : { body: scenario.body };
-  const hidden = scenario.noCarAtCheck
-    ? spyOn(grants, 'carAtCheck').mockReturnValue(undefined)
-    : undefined;
+  const hook = raceHook(ctx, side, scenario.race);
   try {
     const trace = await traceRequest(async () => {
       response = await sendSweepCall(app, cookie, scenario.method, scenario.path, call);
@@ -173,11 +255,11 @@ async function sentOnce(app: Hono, cookie: string, scenario: Scenario) {
     }, false);
     return { trace, res: response as Response };
   } finally {
-    hidden?.mockRestore();
+    hook?.mockRestore();
   }
 }
 
-async function outcomeOf(app: Hono, scenario: Scenario): Promise<Outcome> {
+async function outcomeOf(app: Hono, side: Side, scenario: Scenario): Promise<Outcome> {
   setSystemTime(NOW);
   const ctx = await createTestApp({ id: OWNER, email: 'owner@fin.test' });
   try {
@@ -187,19 +269,25 @@ async function outcomeOf(app: Hono, scenario: Scenario): Promise<Outcome> {
       !scenario.caller || scenario.caller === 'owner' ? OWNER : MEMBERS[scenario.caller];
     const { cookie } = await requestAs(ctx, callerId);
     const owner = await requestAs(ctx, OWNER);
-    const read = (path: string) => sendSweepCall(currentApp, owner.cookie, 'GET', path, {});
+    const read = async (path: string) => {
+      const res = await sendSweepCall(app, owner.cookie, 'GET', path, {});
+      return `${res.status} ${await res.text()}`;
+    };
     await traceRequest(
       () => sendSweepCall(app, cookie, 'GET', `/api/v1/financing/${LOAN}/payments`, {}),
       false
     );
-    const { trace, res } = await sentOnce(app, cookie, scenario);
+    if (scenario.stampRace) await installStampRace(ctx);
+    const { trace, res } = await sentOnce(ctx, app, side, cookie, scenario).finally(() =>
+      scenario.stampRace ? removeStampRace(ctx) : undefined
+    );
     return {
       status: res.status,
-      body: await bodyOf(res),
+      body: await res.text(),
       tables: await rowsById(ctx),
       before,
-      schedule: await bodyOf(await read(`/api/v1/financing/${LOAN}/payments?timeZone=${ZONE}`)),
-      financing: await bodyOf(await read(`/api/v1/financing/vehicles/${CAR}/financing`)),
+      schedule: await read(`/api/v1/financing/${LOAN}/payments?timeZone=${ZONE}`),
+      financing: await read(`/api/v1/financing/vehicles/${CAR}/financing`),
       roundTrips: trace.roundTrips,
       sql: trace.sql,
     };
@@ -209,25 +297,19 @@ async function outcomeOf(app: Hono, scenario: Scenario): Promise<Outcome> {
   }
 }
 
-const LOCKING = /\bfor (key share|share|no key update|update)\b/i;
+const LOCK_CLAUSE = /\bfor (key share|share|no key update|update)\b/gi;
+const WRITE = /^(update|insert into|delete from) "(\w+)"/i;
 
-function lockOrder(sql: readonly string[]): string[] {
-  const order: string[] = [];
-  for (const text of sql) {
-    if (LOCKING.test(text) && text.includes('from "user_preferences"')) {
-      order.push('user_preferences');
-    }
-    const written = /^(update|insert into|delete from) "(\w+)"/i.exec(text)?.[2];
-    if (written) order.push(written);
-  }
-  return order;
+function locksOf(text: string): string[] {
+  const locks = [...text.matchAll(LOCK_CLAUSE)].map((clause) => {
+    const tables = [...text.slice(0, clause.index).matchAll(/from "(\w+)"/gi)];
+    return `for ${clause[1]?.toLowerCase()} ${tables.at(-1)?.[1]}`;
+  });
+  const written = WRITE.exec(text);
+  return written ? [...locks, `${written[1]?.toLowerCase()} ${written[2]}`] : locks;
 }
 
-const beforeTransaction = (sql: readonly string[]) =>
-  sql.slice(
-    0,
-    sql.findIndex((text) => /^begin\b/i.test(text))
-  );
+const lockOrder = (sql: readonly string[]) => sql.flatMap(locksOf);
 
 const AUTHORIZATION_STATEMENTS = 3;
 const DENIED_AT_AUTHORIZATION = new Set([403, 404]);
@@ -235,6 +317,12 @@ const DENIED_AT_AUTHORIZATION = new Set([403, 404]);
 const paymentPath = (id = LOAN) => `/api/v1/financing/${id}/payment-amount`;
 const payoffPath = (id = LOAN) => `/api/v1/financing/${id}/payoff`;
 const deletePath = (id = LOAN) => `/api/v1/financing/${id}`;
+
+const ROW_LOCKS = ON_POSTGRES ? ['for key share user_preferences'] : [];
+const GUARDED_LOAN_UPDATE = [...ROW_LOCKS, 'update vehicle_financing'];
+const LOAN_UPDATE = ['update vehicle_financing'];
+
+const afterAuthorization = (mutate: Mutation): Race => ({ after: 'authorization', mutate });
 
 const patch = (name: string, status: number, extra: Partial<Scenario>): Scenario => ({
   name,
@@ -260,13 +348,23 @@ const deactivating = (route: string, method: string, path: (id?: string) => stri
     make('the owner, BHD', 200, { currency: 'BHD' }),
     make('the owner without a settings row', 200, { currency: null }),
     make('a co-owner of the car', 200, { caller: 'coOwner' }),
-    make('the owner, with no car in the grant snapshot', 200, { noCarAtCheck: true }),
     make('a co-owner who cannot see the car', 403, { caller: 'blind' }),
     make('an editor', 403, { caller: 'editor' }),
     make('a viewer', 403, { caller: 'viewer' }),
     make('a stranger', 404, { caller: 'stranger' }),
     make('an unknown financing id', 404, { path: path('fin-missing') }),
     make('an empty financing id', 404, { path: path('') }),
+    make('a handover to the co-owner after authorization', 200, {
+      race: afterAuthorization(handOverToCoOwner),
+    }),
+    make('a switch to JPY after authorization', 200, {
+      race: afterAuthorization(switchOwnerToYen),
+    }),
+    make('the car deleted after authorization', 404, {
+      race: afterAuthorization(deleteTheCar),
+      missedWrite: LOAN_UPDATE,
+    }),
+    make('a payment edit landing once the loan row is locked', 200, { stampRace: true }),
   ];
 };
 
@@ -276,7 +374,6 @@ const SCENARIOS: Scenario[] = [
   patch('the owner, BHD', 200, { currency: 'BHD', body: { paymentAmount: 41.255 } }),
   patch('the owner without a settings row', 200, { currency: null }),
   patch('a co-owner of the car', 200, { caller: 'coOwner' }),
-  patch('the owner, with no car in the grant snapshot', 200, { noCarAtCheck: true }),
   patch('a co-owner who cannot see the car', 403, { caller: 'blind' }),
   patch('an editor', 403, { caller: 'editor' }),
   patch('a viewer', 403, { caller: 'viewer' }),
@@ -292,6 +389,26 @@ const SCENARIOS: Scenario[] = [
     caller: 'stranger',
     body: { paymentAmount: 0 },
   }),
+  patch('a handover to a JPY co-owner after authorization', 200, {
+    body: { paymentAmount: 41250 },
+    race: afterAuthorization(handOverToCoOwner),
+  }),
+  patch('a cents amount after a handover to a JPY co-owner', 400, {
+    race: afterAuthorization(handOverToCoOwner),
+  }),
+  patch('a switch to JPY after authorization', 400, {
+    race: afterAuthorization(switchOwnerToYen),
+  }),
+  patch('a switch to JPY after the unlocked currency read', 409, {
+    race: { after: 'unlocked currency read', mutate: switchOwnerToYen },
+    missedWrite: GUARDED_LOAN_UPDATE,
+  }),
+  patch('a whole amount, switch to JPY after the unlocked currency read', 409, {
+    body: { paymentAmount: 412 },
+    race: { after: 'unlocked currency read', mutate: switchOwnerToYen },
+    missedWrite: GUARDED_LOAN_UPDATE,
+  }),
+  patch('the car deleted after authorization', 404, { race: afterAuthorization(deleteTheCar) }),
   ...deactivating(PAYOFF, 'PUT', payoffPath),
   ...deactivating(DELETE, 'DELETE', deletePath),
 ];
@@ -304,8 +421,8 @@ beforeAll(async () => {
   process.env.TZ = 'UTC';
   for (const scenario of SCENARIOS) {
     results.set(scenario, {
-      dev: await outcomeOf(devApp, scenario),
-      current: await outcomeOf(currentApp, scenario),
+      dev: await outcomeOf(devApp, 'dev', scenario),
+      current: await outcomeOf(currentApp, 'current', scenario),
     });
   }
 }, SETUP_TIMEOUT_MS * 10);
@@ -318,22 +435,26 @@ afterAll(() => {
 const resultOf = (scenario: Scenario) =>
   results.get(scenario) as { dev: Outcome; current: Outcome };
 
-const comparable = ({ status, body, tables, schedule, financing }: Outcome) => ({
-  status,
-  body,
-  tables,
-  schedule,
-  financing,
-});
+const isRaced = (scenario: Scenario) => scenario.race !== undefined || scenario.stampRace === true;
 
 describe(`financing writes match dev on ${engine}`, () => {
   for (const scenario of SCENARIOS) {
     const label = `${scenario.method} ${scenario.route.split(' ')[1]}: ${scenario.name}`;
 
-    test(`${label} returns ${scenario.status} with the same response, rows, schedule and payoff as dev`, () => {
+    test(`${label} returns ${scenario.status} with the same response bytes as dev`, () => {
       const { dev, current } = resultOf(scenario);
-      expect(dev.status, JSON.stringify(dev.body)).toBe(scenario.status);
-      expect(comparable(current)).toEqual(comparable(dev));
+      expect(dev.status, dev.body).toBe(scenario.status);
+      expect({ status: current.status, body: current.body }).toEqual({
+        status: dev.status,
+        body: dev.body,
+      });
+    });
+
+    test(`${label} leaves the same rows, schedule and payoff bytes as dev`, () => {
+      const { dev, current } = resultOf(scenario);
+      expect(current.tables).toEqual(dev.tables);
+      expect(current.schedule).toBe(dev.schedule);
+      expect(current.financing).toBe(dev.financing);
     });
 
     test(`${label} reads nothing but dev's authorization statements before it passes`, () => {
@@ -341,15 +462,20 @@ describe(`financing writes match dev on ${engine}`, () => {
       expect(current.sql.slice(0, AUTHORIZATION_STATEMENTS)).toEqual(
         dev.sql.slice(0, AUTHORIZATION_STATEMENTS)
       );
-      if (DENIED_AT_AUTHORIZATION.has(scenario.status)) expect(current.sql).toEqual(dev.sql);
+      if (DENIED_AT_AUTHORIZATION.has(scenario.status) && !isRaced(scenario)) {
+        expect(current.sql).toEqual(dev.sql);
+      }
     });
 
-    test(`${label} takes dev's locks in dev's order`, () => {
+    test(`${label} takes dev's locks, with dev's strength, in dev's order`, () => {
       const { dev, current } = resultOf(scenario);
-      expect(lockOrder(current.sql)).toEqual(lockOrder(dev.sql));
+      expect(lockOrder(current.sql)).toEqual([
+        ...(scenario.missedWrite ?? []),
+        ...lockOrder(dev.sql),
+      ]);
     });
 
-    if (scenario.status !== 200) {
+    if (scenario.status !== 200 && !isRaced(scenario)) {
       test(`${label} writes nothing`, () => {
         const { current } = resultOf(scenario);
         const { syncState: _after, ...after } = current.tables;
@@ -357,37 +483,93 @@ describe(`financing writes match dev on ${engine}`, () => {
         expect(after).toEqual(before);
       });
     }
+
+    if (scenario.race) {
+      test(`${label} reaches the handler after the raced change`, () => {
+        const { dev, current } = resultOf(scenario);
+        expect(dev.sql.length).toBeGreaterThan(AUTHORIZATION_STATEMENTS);
+        expect(current.sql.length).toBeGreaterThan(AUTHORIZATION_STATEMENTS);
+      });
+    }
+  }
+});
+
+const ownerUsd = (route: string) =>
+  SCENARIOS.find((s) => s.route === route && s.name === 'the owner, USD') as Scenario;
+
+describe(`financing write locks on ${engine}`, () => {
+  test('the payment amount holds the owner settings row in key share, then writes the loan', () => {
+    expect(lockOrder(resultOf(ownerUsd(PATCH)).current.sql)).toEqual([...GUARDED_LOAN_UPDATE]);
+  });
+
+  for (const route of [PAYOFF, DELETE]) {
+    test(`${route} writes the loan row, then the linked expenses, in one transaction`, () => {
+      const { sql } = resultOf(ownerUsd(route)).current;
+      expect(lockOrder(sql)).toEqual(['update vehicle_financing', 'update expenses']);
+      const writes = sql.filter((text) => WRITE.test(text) || /^(begin|commit)\b/i.test(text));
+      expect(writes.map((text) => text.split(' ')[0]?.toLowerCase())).toEqual([
+        'begin',
+        'update',
+        'update',
+        'commit',
+      ]);
+    });
+
+    test(`${route} reads the expense versions after the loan row is locked`, () => {
+      const { sql } = resultOf(ownerUsd(route)).current;
+      const loan = sql.findIndex((text) => /^update "vehicle_financing"/i.test(text));
+      const versionReads = sql
+        .map((text, i) => ({ text, i }))
+        .filter(({ text }) => /max\("expenses"\."updated_at"\)/i.test(text));
+      expect(sql[loan]).not.toMatch(/"expenses"/i);
+      expect(versionReads.length).toBeGreaterThan(0);
+      for (const { i } of versionReads) expect(i).toBeGreaterThan(loan);
+    });
   }
 });
 
 describe(`financing write round trips on ${engine}`, () => {
-  const fastPaths = SCENARIOS.filter(
-    (s) => s.status === 200 && s.currency !== null && !s.noCarAtCheck
-  );
-  for (const scenario of fastPaths) {
-    test(`${scenario.route}, ${scenario.name}: fewer round trips than dev, at the budget`, () => {
+  for (const scenario of SCENARIOS.filter((s) => s.status === 200)) {
+    test(`${scenario.route}, ${scenario.name}: fewer round trips than dev`, () => {
       const { dev, current } = resultOf(scenario);
       expect(current.roundTrips).toBeLessThan(dev.roundTrips);
-      expect(current.roundTrips).toBe(budgets.routes[scenario.route]?.[engine] as number);
     });
   }
 
-  for (const scenario of SCENARIOS.filter((s) => s.noCarAtCheck)) {
-    test(`${scenario.route}, ${scenario.name}: makes dev's reads after authorization`, () => {
-      const { dev, current } = resultOf(scenario);
-      expect(beforeTransaction(current.sql)).toEqual(beforeTransaction(dev.sql));
+  for (const route of [PATCH, PAYOFF, DELETE]) {
+    test(`${route}: the owner's write makes the budgeted round trips`, () => {
+      const { current } = resultOf(ownerUsd(route));
+      expect(current.roundTrips).toBe(budgets.routes[route]?.[engine] as number);
     });
   }
 
   test('the payoff detaches the owner payments, stamped past the latest one', () => {
-    const scenario = SCENARIOS.find((s) => s.route === PAYOFF && s.name === 'the owner, USD');
-    const { current } = resultOf(scenario as Scenario);
-    const expenses = current.tables.expenses as { id: string; source_id: string | null }[];
+    const { current } = resultOf(ownerUsd(PAYOFF));
+    const expenses = current.tables.expenses as {
+      id: string;
+      source_id: string | null;
+      updated_at: number | string;
+    }[];
     expect(expenses.map((row) => [row.id, row.source_id])).toEqual([
       ['fuel-1', null],
       ['pay-a', null],
       ['pay-b', null],
       ['pay-c', LOAN],
+      ['pay-d', null],
     ]);
+    const stamps = expenses
+      .filter((row) => ['pay-a', 'pay-b', 'pay-d'].includes(row.id))
+      .map((row) => Number(row.updated_at));
+    expect(stamps).toEqual([NOW_S + 3601, NOW_S + 3601, NOW_S + 3601]);
+  });
+
+  test('a payment edit that lands once the loan row is locked still gets a later version', () => {
+    const scenario = SCENARIOS.find((s) => s.route === PAYOFF && s.stampRace === true) as Scenario;
+    const expenses = resultOf(scenario).current.tables.expenses as {
+      id: string;
+      updated_at: number | string;
+    }[];
+    const paid = expenses.find((row) => row.id === 'pay-b');
+    expect(Number(paid?.updated_at)).toBe(RACED_STAMP_S + 1);
   });
 });
