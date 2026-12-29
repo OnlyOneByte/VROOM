@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
 import { errorHandler, optionalAuth } from '../../../middleware';
 import { routeGuard } from '../../../permissions/route-guard';
@@ -65,6 +65,7 @@ let denied: Invitee;
 
 interface Answer {
   status: number;
+  type: string | null;
   body: string;
 }
 
@@ -75,7 +76,7 @@ const headers = (cookie?: string): Record<string, string> => ({
 
 async function answer(app: Hono, path: string, cookie?: string): Promise<Answer> {
   const res = await app.request(path, { headers: headers(cookie) });
-  return { status: res.status, body: await res.text() };
+  return { status: res.status, type: res.headers.get('content-type'), body: await res.text() };
 }
 
 function byProviderId(answered: Answer): unknown {
@@ -230,13 +231,19 @@ afterAll(() => {
   ctx.close();
 });
 
+const UNORDERED_LISTS = new Set([BACKUPS, RESTORE]);
+
+function comparable(path: string, answered: Answer): unknown {
+  if (answered.status !== 200 || !UNORDERED_LISTS.has(path)) return answered;
+  return { ...answered, body: byProviderId(answered) };
+}
+
 async function expectParity(path: string, cookie?: string): Promise<Answer> {
   const expected = await answer(referenceApp, path, cookie);
   const actual = await answer(ctx.app, path, cookie);
-  expect({ path, status: actual.status, body: byProviderId(actual) }).toEqual({
+  expect({ path, ...(comparable(path, actual) as object) }).toEqual({
     path,
-    status: expected.status,
-    body: byProviderId(expected),
+    ...(comparable(path, expected) as object),
   });
   return actual;
 }
@@ -308,27 +315,134 @@ describe(`provider reads answer as dev ${DEV_REFERENCE_SHA.slice(0, 8)} did`, ()
   });
 });
 
+function isPreferencesRead(text: string): boolean {
+  return text.startsWith('select "user_id", "unit_preferences"');
+}
+
+async function traceBoth(path: string, cookie?: string) {
+  const dev = await traceRequest(async () =>
+    referenceApp.request(path, { headers: headers(cookie) })
+  );
+  const now = await traceRequest(async () => ctx.app.request(path, { headers: headers(cookie) }));
+  return { dev, now };
+}
+
 describe('provider reads take no more round trips than dev', () => {
-  const CUT: Record<string, number> = {
-    [BACKUPS]: 2 + 5,
-    [RESTORE]: 3,
-    [`${BACKUPS}?providerId=${P.zip}`]: 2,
-    [syncStatus(P.zip)]: 3,
+  const MEASURED: Record<string, { dev: number; now: number }> = {
+    [BACKUPS]: { dev: 14, now: 10 },
+    [RESTORE]: { dev: 4, now: 4 },
+    [`${BACKUPS}?providerId=${P.zip}`]: { dev: 4, now: 3 },
+    [syncStatus(P.zip)]: { dev: 4, now: 3 },
   };
 
-  for (const [path, roundTrips] of Object.entries(CUT)) {
-    test(`${path} takes ${roundTrips}`, async () => {
+  for (const [path, counts] of Object.entries(MEASURED)) {
+    test(`${path} takes ${counts.now} where dev took ${counts.dev}`, async () => {
       const { cookie } = await requestAs(ctx, ctx.user.id);
-      const dev = await traceRequest(async () =>
-        referenceApp.request(path, { headers: headers(cookie) })
-      );
-      const now = await traceRequest(async () =>
-        ctx.app.request(path, { headers: headers(cookie) })
-      );
+      const { dev, now } = await traceBoth(path, cookie);
       expect(now.status).toBe(200);
-      expect(now.roundTrips).toBe(roundTrips);
-      expect(now.roundTrips).toBeLessThan(dev.roundTrips);
+      expect({ dev: dev.roundTrips, now: now.roundTrips }).toEqual(counts);
       expect(now.detached).toBe(dev.detached);
     });
   }
+});
+
+describe('provider reads keep dev’s checks, statement for statement and in order', () => {
+  test('the backup lists drop only the preferences rereads', async () => {
+    const { cookie } = await requestAs(ctx, ctx.user.id);
+    for (const path of [
+      BACKUPS,
+      `${BACKUPS}?providerId=${P.zip}`,
+      `${BACKUPS}?providerId=${P.both}`,
+    ]) {
+      const { dev, now } = await traceBoth(path, cookie);
+      expect(dev.sql.filter(isPreferencesRead).length).toBeGreaterThan(0);
+      expect({ path, sql: now.sql }).toEqual({
+        path,
+        sql: dev.sql.filter((text) => !isPreferencesRead(text)),
+      });
+    }
+  });
+
+  test('the restore list runs dev’s statements unchanged', async () => {
+    const { cookie } = await requestAs(ctx, ctx.user.id);
+    const { dev, now } = await traceBoth(RESTORE, cookie);
+    expect(now.sql).toEqual(dev.sql);
+    expect(now.sql.at(-2)).toContain('"status" <> ');
+    expect(isPreferencesRead(now.sql.at(-1) ?? '')).toBe(true);
+  });
+
+  test('sync status keeps the ownership check first and merges only the two counts after it', async () => {
+    const { cookie } = await requestAs(ctx, ctx.user.id);
+    const { dev, now } = await traceBoth(syncStatus(P.zip), cookie);
+    expect(now.sql.slice(0, -1)).toEqual(dev.sql.slice(0, -2));
+    expect(dev.sql.at(-3)).toContain('from "user_providers"');
+    const merged = now.sql.at(-1) ?? '';
+    expect(merged).toContain('from "photos"');
+    expect(merged).toContain('from "photo_refs"');
+    expect(merged).not.toContain('user_providers');
+  });
+
+  test('every refusal and missing provider runs exactly dev’s statements', async () => {
+    const refusals: [string, string | undefined][] = [
+      ...ALL_PATHS.map((path): [string, string | undefined] => [path, undefined]),
+      ...ALL_PATHS.map((path): [string, string | undefined] => [path, denied.cookie]),
+      ...PROVIDER_PATHS.filter((path) => !path.includes(P.foreign)).map(
+        (path): [string, string | undefined] => [path, other.cookie]
+      ),
+      [`${BACKUPS}?providerId=${P.missing}`, ctx.cookie],
+      [`${BACKUPS}?providerId=${P.foreign}`, ctx.cookie],
+      [syncStatus(P.missing), ctx.cookie],
+      [syncStatus(P.foreign), ctx.cookie],
+    ];
+    for (const [path, cookie] of refusals) {
+      const { dev, now } = await traceBoth(path, cookie);
+      expect(now.status).toBeGreaterThanOrEqual(400);
+      expect({ path, status: now.status, sql: now.sql }).toEqual({
+        path,
+        status: dev.status,
+        sql: dev.sql,
+      });
+    }
+  });
+});
+
+describe('a provider disconnected while it opens', () => {
+  async function answerWithDisconnect(app: Hono, path: string, owner: Invitee, id: string) {
+    await insertProvider(id, owner.id, 'fake');
+    await uploadFake(id, owner.id, 'vroom-backup-race.zip');
+    const registry = getStorageProviderRegistry();
+    const open = registry.getProvider.bind(registry);
+    const listed: string[] = [];
+    const opening = spyOn(registry, 'getProvider').mockImplementation(
+      async (providerId, userId, loaded) => {
+        const provider = await open(providerId, userId, loaded);
+        if (providerId !== id) return provider;
+        await ctx.sql.run('DELETE FROM user_providers WHERE id = ?', [id]);
+        const list = provider.list.bind(provider);
+        provider.list = (folder) => {
+          listed.push(folder);
+          return list(folder);
+        };
+        return provider;
+      }
+    );
+    try {
+      return { answered: await answer(app, path, owner.cookie), listed };
+    } finally {
+      opening.mockRestore();
+    }
+  }
+
+  test('lists nothing from it, as dev did, on both backup list routes', async () => {
+    const owner = await createInvitee(ctx, 'prp-race');
+    const id = 'prp-race-zip';
+    await setBackupConfig(owner.id, { [id]: { ...ZIP, lastBackupAt: LAST_BACKUP_AT } });
+    for (const path of [`${BACKUPS}?providerId=${id}`, BACKUPS]) {
+      const dev = await answerWithDisconnect(referenceApp, path, owner, id);
+      const now = await answerWithDisconnect(ctx.app, path, owner, id);
+      expect({ path, ...now }).toEqual({ path, ...dev });
+      expect(now.listed).toEqual([]);
+      expect(now.answered.status).toBe(200);
+    }
+  });
 });

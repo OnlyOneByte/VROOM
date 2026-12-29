@@ -7,7 +7,7 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { userPreferences, userProviders, users } from '../../db/schema';
+import { userProviders } from '../../db/schema';
 import { createErrorResponse, createSuccessResponse, ValidationError } from '../../errors';
 import { heavyJobLimiter, idempotency, rateLimiter, requireAuth } from '../../middleware';
 import { preferencesAtCheck } from '../../middleware/auth';
@@ -497,39 +497,21 @@ routes.get('/restore/photos', syncRateLimiter, authorize(ownAccount), (c) =>
   c.json(createSuccessResponse(latestPhotoRestore(c.get('user').id)))
 );
 
-async function storageProvidersWithBackupConfig(userId: string) {
-  const rows = await appContext()
-    .asyncDb.select({
-      preferences: { userId: userPreferences.userId, backupConfig: userPreferences.backupConfig },
-      provider: {
-        id: userProviders.id,
-        providerType: userProviders.providerType,
-        displayName: userProviders.displayName,
-        config: userProviders.config,
-      },
-    })
-    .from(users)
-    .leftJoin(userPreferences, eq(userPreferences.userId, users.id))
-    .leftJoin(
-      userProviders,
+routes.get('/restore/providers', syncRateLimiter, authorize(ownAccount), async (c) => {
+  const user = c.get('user');
+  const db = appContext().asyncDb;
+  const providers = await db
+    .select()
+    .from(userProviders)
+    .where(
       and(
-        eq(userProviders.userId, userId),
+        eq(userProviders.userId, user.id),
         eq(userProviders.domain, 'storage'),
         ne(userProviders.status, 'disabled')
       )
-    )
-    .where(eq(users.id, userId));
-  return {
-    preferences: rows[0]?.preferences ?? null,
-    providers: rows.flatMap((row) => (row.provider ? [row.provider] : [])),
-  };
-}
+    );
 
-routes.get('/restore/providers', syncRateLimiter, authorize(ownAccount), async (c) => {
-  const user = c.get('user');
-  const { preferences, providers } = await storageProvidersWithBackupConfig(user.id);
-
-  const settings = preferences ?? (await repos().preferences.getOrCreate(user.id));
+  const settings = await repos().preferences.getOrCreate(user.id);
   const config: BackupConfig = (settings.backupConfig as BackupConfig | null) ?? {
     providers: {},
   };

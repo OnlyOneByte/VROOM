@@ -131,10 +131,15 @@ class BackupService extends BackupSnapshotReader {
     providerId: string,
     loadConfig: () => Promise<BackupConfig> = () => this.loadBackupConfig(userId)
   ): Promise<BackupFileInfo[]> {
-    const { provider, row: providerRow } = await getStorageProviderRegistry().getProviderWithRow(
-      providerId,
-      userId
-    );
+    const provider = await getStorageProviderRegistry().getProvider(providerId, userId);
+
+    const db = appContext().asyncDb;
+    const providerRow = await db
+      .select()
+      .from(userProviders)
+      .where(and(eq(userProviders.id, providerId), eq(userProviders.userId, userId)))
+      .then(firstRow);
+    if (!providerRow) return [];
 
     const config = await loadConfig();
     const settings = config.providers[providerId];
