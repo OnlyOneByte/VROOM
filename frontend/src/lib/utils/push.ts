@@ -131,13 +131,51 @@ function toSubscribePayload(sub: PushSubscription): PushSubscribeInput {
 
 const NOT_ENABLED: PushEnableOutcome = { ok: false, reason: 'error' };
 
+interface PendingEnable {
+	startedBy: string | null;
+	signal: AbortSignal;
+	abort: () => void;
+}
+
+const pendingEnables = new Set<PendingEnable>();
+
+function untilAborted<T>(
+	signal: AbortSignal,
+	start: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+	if (signal.aborted) return Promise.reject(signal.reason);
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () => reject(signal.reason);
+		signal.addEventListener('abort', onAbort, { once: true });
+		start(signal)
+			.then(resolve, reject)
+			.finally(() => signal.removeEventListener('abort', onAbort));
+	});
+}
+
+async function registerOnServer(sub: PushSubscription, signal: AbortSignal): Promise<boolean> {
+	try {
+		await untilAborted(signal, s => pushApi.subscribe(toSubscribePayload(sub), s));
+		return true;
+	} catch (error) {
+		if (signal.aborted) return false;
+		throw error;
+	}
+}
+
+async function sessionConfirms(userId: string | null, signal: AbortSignal): Promise<boolean> {
+	if (!userId) return false;
+	const sessionUserId = await untilAborted(signal, s => pushApi.sessionUserId(s)).catch(() => null);
+	return sessionUserId === userId;
+}
+
 async function subscribeDevice(
 	registration: ServiceWorkerRegistration,
 	publicKey: string,
-	startedBy: string | null
+	{ startedBy, signal }: PendingEnable
 ): Promise<PushEnableOutcome> {
-	const accountSwitched = () => currentAccountId() !== startedBy;
-	if (accountSwitched()) return NOT_ENABLED;
+	const stopped = () => signal.aborted || currentAccountId() !== startedBy;
+	if (stopped()) return NOT_ENABLED;
 	const existing = await registration.pushManager.getSubscription();
 	const reusable = existing && ownedBy(startedBy) ? existing : null;
 	if (existing && !reusable && !(await releaseSubscription(existing))) return NOT_ENABLED;
@@ -147,8 +185,9 @@ async function subscribeDevice(
 			userVisibleOnly: true,
 			applicationServerKey: urlBase64ToUint8Array(publicKey)
 		}));
-	if (!accountSwitched()) await pushApi.subscribe(toSubscribePayload(sub));
-	if (accountSwitched()) {
+	const registered = !stopped() && (await registerOnServer(sub, signal));
+	const confirmed = registered && !stopped() && (await sessionConfirms(startedBy, signal));
+	if (!confirmed || stopped()) {
 		await releaseSubscription(sub).catch(warnReleaseFailed);
 		return NOT_ENABLED;
 	}
@@ -159,7 +198,21 @@ async function subscribeDevice(
 export async function enablePush(): Promise<PushEnableOutcome> {
 	if (!isPushSupported()) return { ok: false, reason: 'unsupported' };
 
-	const startedBy = currentAccountId();
+	const controller = new AbortController();
+	const enable: PendingEnable = {
+		startedBy: currentAccountId(),
+		signal: controller.signal,
+		abort: () => controller.abort()
+	};
+	pendingEnables.add(enable);
+	try {
+		return await enableAs(enable);
+	} finally {
+		pendingEnables.delete(enable);
+	}
+}
+
+async function enableAs(enable: PendingEnable): Promise<PushEnableOutcome> {
 	let permission = getNotificationPermission();
 	if (permission === 'default') {
 		permission = await Notification.requestPermission();
@@ -167,11 +220,12 @@ export async function enablePush(): Promise<PushEnableOutcome> {
 	if (permission !== 'granted') return { ok: false, reason: 'denied' };
 
 	try {
-		const vapid = await pushApi.getVapidPublicKey();
+		const vapid = await untilAborted(enable.signal, s => pushApi.getVapidPublicKey(s));
 		if (!vapid.enabled) return { ok: false, reason: 'unconfigured' };
 		const registration = await navigator.serviceWorker.ready;
-		return await exclusive(() => subscribeDevice(registration, vapid.publicKey, startedBy));
+		return await exclusive(() => subscribeDevice(registration, vapid.publicKey, enable));
 	} catch (e) {
+		if (enable.signal.aborted) return NOT_ENABLED;
 		if (e instanceof ApiError && e.code === 'PUSH_NOT_CONFIGURED') {
 			return { ok: false, reason: 'unconfigured' };
 		}
@@ -193,14 +247,27 @@ export interface PushReleaseOptions {
 	incomingUserId?: string;
 }
 
-function heldForRelease({ outgoingUserId = null, incomingUserId }: PushReleaseOptions): boolean {
-	const owner = pushOwner();
-	return incomingUserId === undefined ? owner === outgoingUserId : owner !== incomingUserId;
+function releasable(
+	userId: string | null,
+	{ outgoingUserId = null, incomingUserId }: PushReleaseOptions
+): boolean {
+	return incomingUserId === undefined ? userId === outgoingUserId : userId !== incomingUserId;
+}
+
+function heldForRelease(options: PushReleaseOptions): boolean {
+	return releasable(pushOwner(), options);
+}
+
+function abortEnablesFor(options: PushReleaseOptions): void {
+	for (const enable of pendingEnables) {
+		if (releasable(enable.startedBy, options)) enable.abort();
+	}
 }
 
 export async function releasePushForSignOut(
 	options: PushReleaseOptions = {}
 ): Promise<string | null> {
+	abortEnablesFor(options);
 	const endpoint = await exclusive(async () => {
 		const sub = await readSubscription();
 		if (!sub || !heldForRelease(options)) return null;
