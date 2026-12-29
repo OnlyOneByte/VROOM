@@ -41,6 +41,7 @@ import { memberView, withoutOwnerIds, withoutSplitTotals } from '../drivers/attr
 import { expenseSplitService } from '../expenses/split-service';
 import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import { withMileageDue } from './mileage-due';
 import { recurringCostSummary } from './reminder-cost';
 import type { NotificationFeedRow, ReminderWithVehicles } from './repository';
@@ -571,13 +572,9 @@ routes.get(
   authorize(fromReminderReadable),
   async (c) => {
     const { id } = c.req.valid('param');
-    const existing = await repos().reminders.findByIdWithVehicles(id);
+    const existing = await repos().reminders.findWithSourceExpensesUnscoped(id);
     if (!existing) throw new NotFoundError('Reminder');
-    const materialized = await repos().expenses.findBySource(
-      'reminder',
-      id,
-      existing.reminder.userId
-    );
+    const { expenses: materialized } = existing;
     const resolver = await loadResolver(
       c,
       vehicleResources(materialized.map((expense) => expense.vehicleId))
@@ -587,7 +584,7 @@ routes.get(
       if (!resolver.can('vehicle.expense.read', vehicle).allow) return false;
       return financialAccessOf(resolver, expense.vehicleId).read || !isFinancialExpense(expense);
     });
-    const scale = await repos().preferences.moneyScale(existing.reminder.userId);
+    const scale = minorUnitScale(existing.ownerCurrency ?? DEFAULT_CURRENCY);
     return c.json({
       success: true,
       data: readable.map((expense) =>
