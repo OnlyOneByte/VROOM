@@ -1,6 +1,7 @@
 import { browser } from '$app/env';
 import { pushApi, type PushSubscribeInput } from '#lib/services/push-api.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+import { authStore, pushReleaseSettled } from '#lib/stores/auth.svelte.ts';
 
 export type PushStatus = 'unsupported' | 'unconfigured' | 'denied' | 'subscribed' | 'off' | 'error';
 
@@ -65,11 +66,46 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuf
 	return outputArray;
 }
 
-export async function getExistingSubscription(): Promise<PushSubscription | null> {
+const PUSH_OWNER_KEY = 'vroom_push_owner';
+
+interface PushOwner {
+	endpoint: string;
+	userId: string;
+}
+
+function recordPushOwner(owner: PushOwner | null): void {
+	try {
+		if (owner) localStorage.setItem(PUSH_OWNER_KEY, JSON.stringify(owner));
+		else localStorage.removeItem(PUSH_OWNER_KEY);
+	} catch (error) {
+		console.warn('Could not record which account turned on push notifications:', error);
+	}
+}
+
+function recordedPushOwner(): PushOwner | null {
+	try {
+		const stored = localStorage.getItem(PUSH_OWNER_KEY);
+		return stored ? (JSON.parse(stored) as PushOwner) : null;
+	} catch {
+		return null;
+	}
+}
+
+function belongsToAnotherAccount(endpoint: string, outgoingUserId: string | null): boolean {
+	const owner = recordedPushOwner();
+	return outgoingUserId !== null && owner?.endpoint === endpoint && owner.userId !== outgoingUserId;
+}
+
+async function readSubscription(): Promise<PushSubscription | null> {
 	if (!isPushSupported()) return null;
 	const registration = await navigator.serviceWorker.getRegistration();
 	if (!registration) return null;
 	return registration.pushManager.getSubscription();
+}
+
+export async function getExistingSubscription(): Promise<PushSubscription | null> {
+	await pushReleaseSettled();
+	return readSubscription();
 }
 
 function toSubscribePayload(sub: PushSubscription): PushSubscribeInput {
@@ -91,6 +127,7 @@ export async function enablePush(): Promise<PushEnableOutcome> {
 	if (permission !== 'granted') return { ok: false, reason: 'denied' };
 
 	try {
+		await pushReleaseSettled();
 		const vapid = await pushApi.getVapidPublicKey();
 		if (!vapid.enabled) return { ok: false, reason: 'unconfigured' };
 		const registration = await navigator.serviceWorker.ready;
@@ -103,6 +140,8 @@ export async function enablePush(): Promise<PushEnableOutcome> {
 				applicationServerKey: urlBase64ToUint8Array(vapid.publicKey)
 			}));
 		await pushApi.subscribe(toSubscribePayload(sub));
+		const userId = authStore.user?.id;
+		if (userId) recordPushOwner({ endpoint: sub.endpoint, userId });
 		return { ok: true };
 	} catch (e) {
 		if (e instanceof ApiError && e.code === 'PUSH_NOT_CONFIGURED') {
@@ -115,22 +154,27 @@ export async function enablePush(): Promise<PushEnableOutcome> {
 	}
 }
 
+function warnReleaseFailed(error: unknown): null {
+	console.warn('Could not turn off push notifications on this device:', error);
+	return null;
+}
+
 export async function releasePushForSignOut({
-	deviceOnly = false
-}: { deviceOnly?: boolean } = {}): Promise<string | null> {
-	const sub = await getExistingSubscription().catch(() => null);
-	if (!sub) return null;
-	const release = deviceOnly ? sub.unsubscribe() : disablePush();
-	await release.catch((error: unknown) => {
-		console.warn('Could not turn off push notifications on this device:', error);
-	});
+	deviceOnly = false,
+	outgoingUserId = null
+}: { deviceOnly?: boolean; outgoingUserId?: string | null } = {}): Promise<string | null> {
+	const sub = await readSubscription().catch(warnReleaseFailed);
+	if (!sub || belongsToAnotherAccount(sub.endpoint, outgoingUserId)) return null;
+	recordPushOwner(null);
+	await (deviceOnly ? sub.unsubscribe() : disablePush()).catch(warnReleaseFailed);
 	return sub.endpoint;
 }
 
 export async function disablePush(): Promise<void> {
-	const sub = await getExistingSubscription();
+	const sub = await readSubscription();
 	if (!sub) return;
 	const { endpoint } = sub;
+	recordPushOwner(null);
 	try {
 		await sub.unsubscribe();
 	} finally {

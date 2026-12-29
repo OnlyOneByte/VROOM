@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/svelte';
 import { goto } from '$app/navigation';
 import { apiClient, UNSAVED_ON_EXPIRY_MESSAGE } from '../api-client';
 import { trackPendingSave } from '../../utils/pending-saves';
-import { authStore } from '../../stores/auth.svelte';
+import { authStore, pushReleaseSettled } from '../../stores/auth.svelte';
 import { appStore } from '../../stores/app.svelte';
 import { handleErrorWithNotification } from '../../utils/error-handling';
 import {
 	derivePushStatus,
+	enablePush,
 	getExistingSubscription,
 	getNotificationPermission,
 	isPushSupported
 } from '../../utils/push';
+import PushNotificationsCard from '../../components/settings/cards/PushNotificationsCard.svelte';
 import type { User } from '../../types/index.js';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
@@ -34,22 +37,73 @@ function unauthorized(code = 'AuthenticationError'): Response {
 	});
 }
 
-function writableNavigator(): { serviceWorker: unknown } {
-	return navigator as unknown as { serviceWorker: unknown };
+interface SharedServiceWorkerMock {
+	ready: Promise<unknown>;
+	getRegistration?: () => Promise<unknown>;
 }
 
-function installDevicePushSubscription(endpoint: string) {
-	let current: { endpoint: string; unsubscribe: () => Promise<boolean> } | null = null;
-	const unsubscribe = vi.fn(() => {
-		current = null;
-		return Promise.resolve(true);
+const sharedServiceWorker = (
+	globalThis as unknown as { mockServiceWorker: SharedServiceWorkerMock }
+).mockServiceWorker;
+const sharedReady = sharedServiceWorker.ready;
+
+const heldUnsubscribes = new Set<() => void>();
+
+interface FakeSubscription {
+	endpoint: string;
+	toJSON: () => { endpoint: string; keys: Record<string, string> };
+	unsubscribe: () => Promise<boolean>;
+}
+
+function installDevicePushSubscription(
+	endpoint: string | null,
+	{ holdUnsubscribe = false }: { holdUnsubscribe?: boolean } = {}
+) {
+	let current: FakeSubscription | null = null;
+	let finishUnsubscribe = () => {};
+	const fakeSubscription = (at: string): FakeSubscription => ({
+		endpoint: at,
+		toJSON: () => ({ endpoint: at, keys: { p256dh: 'p256dh', auth: 'auth' } }),
+		unsubscribe
 	});
-	current = { endpoint, unsubscribe };
-	const registration = { pushManager: { getSubscription: () => Promise.resolve(current) } };
+	const unsubscribe = vi.fn(
+		() =>
+			new Promise<boolean>(resolve => {
+				finishUnsubscribe = () => {
+					heldUnsubscribes.delete(finishUnsubscribe);
+					current = null;
+					resolve(true);
+				};
+				if (holdUnsubscribe) heldUnsubscribes.add(finishUnsubscribe);
+				else finishUnsubscribe();
+			})
+	);
+	const subscribe = vi.fn(() => {
+		current = fakeSubscription('https://push.example/next-account');
+		return Promise.resolve(current);
+	});
+	current = endpoint ? fakeSubscription(endpoint) : null;
+	const registration = {
+		pushManager: { getSubscription: () => Promise.resolve(current), subscribe }
+	};
 	vi.stubGlobal('Notification', { permission: 'granted' });
 	vi.stubGlobal('PushManager', class {});
-	writableNavigator().serviceWorker = { getRegistration: () => Promise.resolve(registration) };
-	return { unsubscribe };
+	sharedServiceWorker.getRegistration = () => Promise.resolve(registration);
+	sharedServiceWorker.ready = Promise.resolve(registration);
+	return {
+		unsubscribe,
+		subscribe,
+		finishUnsubscribe: () => finishUnsubscribe(),
+		currentEndpoint: () => current?.endpoint ?? null
+	};
+}
+
+async function removeDevicePush() {
+	for (const finish of heldUnsubscribes) finish();
+	await pushReleaseSettled();
+	vi.unstubAllGlobals();
+	delete sharedServiceWorker.getRegistration;
+	sharedServiceWorker.ready = sharedReady;
 }
 
 async function devicePushStatus() {
@@ -90,12 +144,7 @@ describe('api client — global session expiry on 401', () => {
 	});
 
 	describe("with this device subscribed to the expired account's reminders", () => {
-		const originalServiceWorker = navigator.serviceWorker;
-
-		afterEach(() => {
-			vi.unstubAllGlobals();
-			writableNavigator().serviceWorker = originalServiceWorker;
-		});
+		afterEach(removeDevicePush);
 
 		it('turns push off on this device, so the next account starts with it off', async () => {
 			const { unsubscribe } = installDevicePushSubscription('https://push.example/expired');
@@ -234,5 +283,129 @@ describe('api client — global session expiry on 401', () => {
 		expect(shown).toHaveLength(1);
 		expect(shown[0]).toMatchObject({ message: UNSAVED_ON_EXPIRY_MESSAGE, urgent: true });
 		expect(expiryWarningShown()).toBe(false);
+	});
+});
+
+describe('push on a device the next account signs in on', () => {
+	const accountB: User = { ...mockUser, id: 'u2', email: 'next@example.com' };
+	const NEXT_ENDPOINT = 'https://push.example/next-account';
+
+	function answer(data: unknown): Response {
+		return new Response(JSON.stringify({ success: true, data }), {
+			status: 200,
+			headers: { 'content-type': 'application/json' }
+		});
+	}
+
+	function answerApi(signedIn: User) {
+		mockFetch.mockImplementation((url: string) => {
+			const path = String(url).replace('/api/v1', '');
+			if (path === '/auth/me') return Promise.resolve(answer({ user: signedIn }));
+			if (path === '/push/vapid-public-key') {
+				return Promise.resolve(answer({ enabled: true, publicKey: 'AAAA' }));
+			}
+			if (path === '/push/subscribe') return Promise.resolve(answer({ id: 'sub-1' }));
+			return Promise.resolve(answer(null));
+		});
+	}
+
+	function requested(path: string): boolean {
+		return mockFetch.mock.calls.some(([url]) => String(url) === `/api/v1${path}`);
+	}
+
+	function anotherTabTurnedPushOnFor(user: User, endpoint: string) {
+		localStorage.setItem('vroom_push_owner', JSON.stringify({ endpoint, userId: user.id }));
+	}
+
+	beforeEach(async () => {
+		vi.clearAllMocks();
+		localStorage.clear();
+		authStore.clearUser();
+		await pushReleaseSettled();
+		appStore.reset();
+		authStore.setUser(mockUser);
+		answerApi(accountB);
+	});
+
+	afterEach(async () => {
+		cleanup();
+		await removeDevicePush();
+		vi.restoreAllMocks();
+	});
+
+	it("the next account's card settles on Off when it mounts while the previous account's push is still turning off", async () => {
+		const device = installDevicePushSubscription('https://push.example/previous-account', {
+			holdUnsubscribe: true
+		});
+
+		authStore.setUser(accountB);
+		render(PushNotificationsCard);
+		await vi.waitFor(() => expect(device.unsubscribe).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(requested('/push/vapid-public-key')).toBe(true));
+		expect(screen.getByTestId('push-loading')).toBeInTheDocument();
+
+		device.finishUnsubscribe();
+
+		await vi.waitFor(() =>
+			expect(screen.getByTestId('push-toggle')).toHaveAttribute('aria-checked', 'false')
+		);
+		expect(screen.getByTestId('push-status')).toHaveTextContent(/^Off/);
+	});
+
+	it("turning push on for the next account waits until the previous account's is off", async () => {
+		const device = installDevicePushSubscription('https://push.example/previous-account', {
+			holdUnsubscribe: true
+		});
+
+		authStore.setUser(accountB);
+		const enabling = enablePush();
+		await vi.waitFor(() => expect(device.unsubscribe).toHaveBeenCalledTimes(1));
+		expect(device.subscribe).not.toHaveBeenCalled();
+		device.finishUnsubscribe();
+
+		expect(await enabling).toEqual({ ok: true });
+		expect(device.currentEndpoint()).toBe(NEXT_ENDPOINT);
+		const posted = mockFetch.mock.calls
+			.filter(([url, init]) => String(url).endsWith('/push/subscribe') && init?.method === 'POST')
+			.map(([, init]) => (JSON.parse(String(init.body)) as { endpoint: string }).endpoint);
+		expect(posted).toEqual([NEXT_ENDPOINT]);
+	});
+
+	it("a tab still showing the previous account leaves the next account's new subscription on", async () => {
+		const device = installDevicePushSubscription(NEXT_ENDPOINT);
+		anotherTabTurnedPushOnFor(accountB, NEXT_ENDPOINT);
+
+		await authStore.recheckSession();
+		await pushReleaseSettled();
+
+		expect(authStore.user?.id).toBe(accountB.id);
+		expect(device.unsubscribe).not.toHaveBeenCalled();
+		expect(await devicePushStatus()).toBe('subscribed');
+	});
+
+	it('turns off a subscription the previous account turned on when the next account signs in', async () => {
+		answerApi(mockUser);
+		const device = installDevicePushSubscription(null);
+		expect(await enablePush()).toEqual({ ok: true });
+		answerApi(accountB);
+
+		await authStore.recheckSession();
+		await pushReleaseSettled();
+
+		expect(device.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(await devicePushStatus()).toBe('off');
+	});
+
+	it("says why when this device's subscription can't be read, and still signs out", async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const failure = new Error('service worker unavailable');
+		installDevicePushSubscription(null);
+		sharedServiceWorker.getRegistration = () => Promise.reject(failure);
+
+		authStore.clearUser();
+
+		expect(authStore.isAuthenticated).toBe(false);
+		await pushReleaseSettled();
+		expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
 	});
 });

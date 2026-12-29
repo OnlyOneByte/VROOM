@@ -77,12 +77,22 @@ function finishPendingSignOut(): Promise<boolean> {
 
 if (browser) window.addEventListener('online', () => void finishPendingSignOut());
 
-function releaseDevicePush(): void {
-	void import('#lib/utils/push.ts')
-		.then(m => m.releasePushForSignOut({ deviceOnly: true }))
-		.catch((error: unknown) => {
-			console.warn('Could not turn off push notifications on this device:', error);
-		});
+function warnPushReleaseFailed(error: unknown): null {
+	console.warn('Could not turn off push notifications on this device:', error);
+	return null;
+}
+
+let pushRelease: Promise<unknown> = Promise.resolve();
+
+export function pushReleaseSettled(): Promise<unknown> {
+	return pushRelease;
+}
+
+function releaseDevicePush(outgoingUserId: string | null): void {
+	pushRelease = pushRelease
+		.then(() => import('#lib/utils/push.ts'))
+		.then(m => m.releasePushForSignOut({ deviceOnly: true, outgoingUserId }))
+		.catch(warnPushReleaseFailed);
 }
 
 function createAuthStore() {
@@ -97,8 +107,11 @@ function createAuthStore() {
 	let accountKey = $state(0);
 
 	function signIn(nextUser: User): void {
+		const previousUserId = (user ?? lastKnownUser())?.id ?? null;
+		if (previousUserId !== null && previousUserId !== nextUser.id) {
+			releaseDevicePush(previousUserId);
+		}
 		if (user && user.id !== nextUser.id) {
-			releaseDevicePush();
 			signOut();
 			accountKey++;
 		}
@@ -175,7 +188,7 @@ function createAuthStore() {
 		},
 
 		clearUser() {
-			releaseDevicePush();
+			releaseDevicePush((user ?? lastKnownUser())?.id ?? null);
 			signOut();
 		},
 
@@ -216,7 +229,7 @@ function createAuthStore() {
 			} catch (err) {
 				const signedOut = isSignedOutResponse(err);
 				if (signedOut) {
-					releaseDevicePush();
+					releaseDevicePush((user ?? lastKnownUser())?.id ?? null);
 					applyLanguage(null);
 				}
 				const cached = signedOut ? null : (user ?? lastKnownUser());
@@ -275,10 +288,9 @@ function createAuthStore() {
 
 	async function runLogout(keepUnsynced: boolean): Promise<void> {
 		setReadCacheOwner(null);
-		const pushEndpoint = await import('#lib/utils/push.ts').then(
-			m => m.releasePushForSignOut(),
-			() => null
-		);
+		const pushEndpoint = await import('#lib/utils/push.ts')
+			.then(m => m.releasePushForSignOut())
+			.catch(warnPushReleaseFailed);
 		const signedOutUserId = user?.id ?? null;
 		if (signedOutUserId) {
 			await import('#lib/utils/device-data.ts')

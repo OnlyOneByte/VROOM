@@ -6,7 +6,9 @@ import { BACK_DRAFTS_KEY } from '#lib/utils/offline-owner.ts';
 import type { Expense, User } from '../../types/index.js';
 
 const releasePushForSignOut = vi.hoisted(() =>
-	vi.fn((_options?: { deviceOnly?: boolean }) => Promise.resolve<string | null>(null))
+	vi.fn((_options?: { deviceOnly?: boolean; outgoingUserId?: string | null }) =>
+		Promise.resolve<string | null>(null)
+	)
 );
 vi.mock('#lib/utils/push.ts', () => ({ releasePushForSignOut }));
 
@@ -141,7 +143,7 @@ describe('Auth Store', () => {
 			authStore.clearUser();
 
 			await devicePushReleases(1);
-			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true });
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true, outgoingUserId: '1' });
 			expect(mockFetch).not.toHaveBeenCalled();
 		});
 
@@ -166,7 +168,7 @@ describe('Auth Store', () => {
 			authStore.setUser(otherUser);
 
 			await devicePushReleases(1);
-			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true });
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true, outgoingUserId: '1' });
 			expect(authStore.user).toEqual(otherUser);
 		});
 
@@ -186,6 +188,27 @@ describe('Auth Store', () => {
 
 			await devicePushReleases(1);
 			expect(authStore.user).toEqual(otherUser);
+		});
+
+		it('turns push off on a cold start that signs in someone other than the remembered user', async () => {
+			localStorage.setItem('vroom_last_user', JSON.stringify(mockUser));
+			mockFetch.mockResolvedValueOnce(mockApiResponse({ user: otherUser }));
+
+			await authStore.initialize({ fromCache: false });
+
+			await devicePushReleases(1);
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true, outgoingUserId: '1' });
+			expect(authStore.user).toEqual(otherUser);
+		});
+
+		it('keeps push on when a cold start signs the remembered user back in', async () => {
+			localStorage.setItem('vroom_last_user', JSON.stringify(mockUser));
+			mockFetch.mockResolvedValueOnce(mockApiResponse({ user: mockUser }));
+
+			await authStore.initialize({ fromCache: false });
+			authStore.clearUser();
+
+			await devicePushReleases(1);
 		});
 
 		it('still signs the new user in when turning push off throws', async () => {
@@ -261,7 +284,7 @@ describe('Auth Store', () => {
 			await authStore.initialize();
 
 			await devicePushReleases(1);
-			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true });
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true, outgoingUserId: '1' });
 			expect(authStore.isAuthenticated).toBe(false);
 		});
 
@@ -514,6 +537,24 @@ describe('Auth Store', () => {
 			expect(JSON.parse(String(init.body))).toEqual({
 				pushEndpoint: 'https://push.example/device'
 			});
+		});
+
+		it('still signs out, without a push endpoint, and says why when turning push off fails', async () => {
+			const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+			const failure = new Error('push service unreachable');
+			authStore.setUser(mockUser, 'test-token');
+			releasePushForSignOut.mockRejectedValueOnce(failure);
+			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
+
+			await authStore.logout();
+
+			expect(authStore.isAuthenticated).toBe(false);
+			expect(authStore.user).toBe(null);
+			expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
+			const [url, init] = mockFetch.mock.calls[0] as [string, { body?: unknown }];
+			expect(url).toContain('/auth/logout');
+			expect(init.body ?? null).toBeNull();
+			warn.mockRestore();
 		});
 
 		it('forgets rows that were just synced, so the next person on the device never sees them', async () => {
