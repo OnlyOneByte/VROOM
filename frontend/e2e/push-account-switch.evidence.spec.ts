@@ -7,6 +7,7 @@ const THEMES = ['light', 'dark'] as const;
 
 const DEVICE_PUSH_KEY = 'e2e-device-push-endpoint';
 const PREVIOUS_ACCOUNT_ENDPOINT = 'https://push.example/previous-account';
+const PUSH_OWNER_KEY = 'vroom_push_owner';
 const NEXT_ACCOUNT_ENDPOINT = 'https://push.example/next-account';
 
 const NEXT_ACCOUNT = {
@@ -112,10 +113,13 @@ test.describe('Reminder notifications when another account signs in on the same 
 				const root = page.locator('html');
 				if (theme === 'dark') await expect(root).toHaveClass(/\bdark\b/);
 				else await expect(root).not.toHaveClass(/\bdark\b/);
-				await page.evaluate(([key, endpoint]) => localStorage.setItem(key, endpoint), [
-					DEVICE_PUSH_KEY,
-					PREVIOUS_ACCOUNT_ENDPOINT
-				] as const);
+				await page.evaluate(
+					([key, endpoint, ownerKey, owner]) => {
+						localStorage.setItem(key, endpoint);
+						localStorage.setItem(ownerKey, owner);
+					},
+					[DEVICE_PUSH_KEY, PREVIOUS_ACCOUNT_ENDPOINT, PUSH_OWNER_KEY, E2E_USER.id] as const
+				);
 
 				await openConnections(page);
 				const toggle = page.getByTestId('push-toggle');

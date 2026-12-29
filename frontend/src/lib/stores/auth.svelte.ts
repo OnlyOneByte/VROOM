@@ -88,11 +88,21 @@ export function pushReleaseSettled(): Promise<unknown> {
 	return pushRelease;
 }
 
-function releaseDevicePush(outgoingUserId: string | null): void {
+type PushModule = typeof import('#lib/utils/push.ts');
+
+function scheduleDevicePush(task: (push: PushModule) => Promise<unknown>): void {
 	pushRelease = pushRelease
 		.then(() => import('#lib/utils/push.ts'))
-		.then(m => m.releasePushForSignOut({ deviceOnly: true, outgoingUserId }))
+		.then(task)
 		.catch(warnPushReleaseFailed);
+}
+
+function releaseDevicePush(outgoingUserId: string | null): void {
+	scheduleDevicePush(push => push.releasePushForSignOut({ deviceOnly: true, outgoingUserId }));
+}
+
+function reconcileDevicePush(currentUserId: string): void {
+	scheduleDevicePush(push => push.reconcilePushOwner(currentUserId));
 }
 
 function createAuthStore() {
@@ -107,10 +117,6 @@ function createAuthStore() {
 	let accountKey = $state(0);
 
 	function signIn(nextUser: User): void {
-		const previousUserId = (user ?? lastKnownUser())?.id ?? null;
-		if (previousUserId !== null && previousUserId !== nextUser.id) {
-			releaseDevicePush(previousUserId);
-		}
 		if (user && user.id !== nextUser.id) {
 			signOut();
 			accountKey++;
@@ -123,6 +129,7 @@ function createAuthStore() {
 		rememberUser(nextUser);
 		setOfflineQueueOwner(nextUser.id);
 		setReadCacheOwner(nextUser.id);
+		reconcileDevicePush(nextUser.id);
 	}
 
 	function signOut(): void {
@@ -288,10 +295,10 @@ function createAuthStore() {
 
 	async function runLogout(keepUnsynced: boolean): Promise<void> {
 		setReadCacheOwner(null);
-		const pushEndpoint = await import('#lib/utils/push.ts')
-			.then(m => m.releasePushForSignOut())
-			.catch(warnPushReleaseFailed);
 		const signedOutUserId = user?.id ?? null;
+		const pushEndpoint = await import('#lib/utils/push.ts')
+			.then(m => m.releasePushForSignOut({ outgoingUserId: signedOutUserId }))
+			.catch(warnPushReleaseFailed);
 		if (signedOutUserId) {
 			await import('#lib/utils/device-data.ts')
 				.then(m => m.removeDeviceData(signedOutUserId, { keepUnsynced }))

@@ -68,32 +68,26 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuf
 
 const PUSH_OWNER_KEY = 'vroom_push_owner';
 
-interface PushOwner {
-	endpoint: string;
-	userId: string;
-}
-
-function recordPushOwner(owner: PushOwner | null): void {
+function recordPushOwner(userId: string | null): void {
 	try {
-		if (owner) localStorage.setItem(PUSH_OWNER_KEY, JSON.stringify(owner));
+		if (userId) localStorage.setItem(PUSH_OWNER_KEY, userId);
 		else localStorage.removeItem(PUSH_OWNER_KEY);
 	} catch (error) {
 		console.warn('Could not record which account turned on push notifications:', error);
 	}
 }
 
-function recordedPushOwner(): PushOwner | null {
+function pushOwner(): string | null {
 	try {
-		const stored = localStorage.getItem(PUSH_OWNER_KEY);
-		return stored ? (JSON.parse(stored) as PushOwner) : null;
+		return localStorage.getItem(PUSH_OWNER_KEY);
 	} catch {
 		return null;
 	}
 }
 
-function belongsToAnotherAccount(endpoint: string, outgoingUserId: string | null): boolean {
-	const owner = recordedPushOwner();
-	return outgoingUserId !== null && owner?.endpoint === endpoint && owner.userId !== outgoingUserId;
+function ownedByAnotherAccount(userId: string | null | undefined): boolean {
+	const owner = pushOwner();
+	return owner !== null && userId != null && owner !== userId;
 }
 
 async function readSubscription(): Promise<PushSubscription | null> {
@@ -105,7 +99,8 @@ async function readSubscription(): Promise<PushSubscription | null> {
 
 export async function getExistingSubscription(): Promise<PushSubscription | null> {
 	await pushReleaseSettled();
-	return readSubscription();
+	const sub = await readSubscription();
+	return sub && !ownedByAnotherAccount(authStore.user?.id) ? sub : null;
 }
 
 function toSubscribePayload(sub: PushSubscription): PushSubscribeInput {
@@ -126,22 +121,29 @@ export async function enablePush(): Promise<PushEnableOutcome> {
 	}
 	if (permission !== 'granted') return { ok: false, reason: 'denied' };
 
+	const startedBy = authStore.user?.id ?? null;
+	const accountSwitched = () => (authStore.user?.id ?? null) !== startedBy;
 	try {
 		await pushReleaseSettled();
 		const vapid = await pushApi.getVapidPublicKey();
 		if (!vapid.enabled) return { ok: false, reason: 'unconfigured' };
 		const registration = await navigator.serviceWorker.ready;
 		const existing = await registration.pushManager.getSubscription();
+		const foreign = existing !== null && ownedByAnotherAccount(startedBy);
+		if (foreign) await existing.unsubscribe();
 
 		const sub =
-			existing ??
+			(foreign ? null : existing) ??
 			(await registration.pushManager.subscribe({
 				userVisibleOnly: true,
 				applicationServerKey: urlBase64ToUint8Array(vapid.publicKey)
 			}));
-		await pushApi.subscribe(toSubscribePayload(sub));
-		const userId = authStore.user?.id;
-		if (userId) recordPushOwner({ endpoint: sub.endpoint, userId });
+		if (!accountSwitched()) await pushApi.subscribe(toSubscribePayload(sub));
+		if (accountSwitched()) {
+			await sub.unsubscribe().catch(warnReleaseFailed);
+			return { ok: false, reason: 'error' };
+		}
+		recordPushOwner(startedBy);
 		return { ok: true };
 	} catch (e) {
 		if (e instanceof ApiError && e.code === 'PUSH_NOT_CONFIGURED') {
@@ -164,10 +166,15 @@ export async function releasePushForSignOut({
 	outgoingUserId = null
 }: { deviceOnly?: boolean; outgoingUserId?: string | null } = {}): Promise<string | null> {
 	const sub = await readSubscription().catch(warnReleaseFailed);
-	if (!sub || belongsToAnotherAccount(sub.endpoint, outgoingUserId)) return null;
+	if (!sub || ownedByAnotherAccount(outgoingUserId)) return null;
 	recordPushOwner(null);
 	await (deviceOnly ? sub.unsubscribe() : disablePush()).catch(warnReleaseFailed);
 	return sub.endpoint;
+}
+
+export async function reconcilePushOwner(currentUserId: string): Promise<void> {
+	const sub = await readSubscription().catch(warnReleaseFailed);
+	if (sub && pushOwner() !== currentUserId) await releasePushForSignOut({ deviceOnly: true });
 }
 
 export async function disablePush(): Promise<void> {

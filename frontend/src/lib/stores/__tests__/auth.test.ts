@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { authStore } from '../auth.svelte';
+import { authStore, pushReleaseSettled } from '../auth.svelte';
 import { recentlySynced, rememberSynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { rememberSeenExpenses, seenExpense } from '#lib/utils/sync/queued-changes.ts';
 import { BACK_DRAFTS_KEY } from '#lib/utils/offline-owner.ts';
@@ -10,7 +10,8 @@ const releasePushForSignOut = vi.hoisted(() =>
 		Promise.resolve<string | null>(null)
 	)
 );
-vi.mock('#lib/utils/push.ts', () => ({ releasePushForSignOut }));
+const reconcilePushOwner = vi.hoisted(() => vi.fn((_userId: string) => Promise.resolve()));
+vi.mock('#lib/utils/push.ts', () => ({ releasePushForSignOut, reconcilePushOwner }));
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -83,7 +84,7 @@ describe('Auth Store', () => {
 		vi.clearAllMocks();
 		mockLocation.href = '';
 		authStore.clearUser();
-		await devicePushReleases(1);
+		await pushReleaseSettled();
 		vi.clearAllMocks();
 		authStore.setLoading(true);
 	});
@@ -163,57 +164,30 @@ describe('Auth Store', () => {
 	});
 
 	describe('signing in on a device another account used', () => {
-		it("turns the previous account's push off when a different user signs in", async () => {
+		it('checks who owns this device push subscription every time someone signs in', async () => {
 			authStore.setUser(mockUser);
 			authStore.setUser(otherUser);
 
-			await devicePushReleases(1);
-			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true, outgoingUserId: '1' });
+			await vi.waitFor(() => expect(reconcilePushOwner).toHaveBeenCalledTimes(2));
+			expect(reconcilePushOwner).toHaveBeenNthCalledWith(1, '1');
+			expect(reconcilePushOwner).toHaveBeenNthCalledWith(2, '2');
+			expect(releasePushForSignOut).not.toHaveBeenCalled();
 			expect(authStore.user).toEqual(otherUser);
 		});
 
-		it('keeps push on when the same user signs in again', async () => {
-			authStore.setUser(mockUser);
-			authStore.setUser({ ...mockUser, displayName: 'Renamed' });
-			authStore.clearUser();
-
-			await devicePushReleases(1);
-		});
-
-		it('turns push off when the remembered user turns out to be someone else', async () => {
-			authStore.setUser(mockUser);
-			mockFetch.mockResolvedValueOnce(mockApiResponse({ user: otherUser }));
-
-			await authStore.initialize();
-
-			await devicePushReleases(1);
-			expect(authStore.user).toEqual(otherUser);
-		});
-
-		it('turns push off on a cold start that signs in someone other than the remembered user', async () => {
+		it('checks the push owner on a cold start, against the user the server signs in', async () => {
 			localStorage.setItem('vroom_last_user', JSON.stringify(mockUser));
 			mockFetch.mockResolvedValueOnce(mockApiResponse({ user: otherUser }));
 
 			await authStore.initialize({ fromCache: false });
 
-			await devicePushReleases(1);
-			expect(releasePushForSignOut).toHaveBeenCalledWith({ deviceOnly: true, outgoingUserId: '1' });
+			await vi.waitFor(() => expect(reconcilePushOwner).toHaveBeenCalledWith('2'));
 			expect(authStore.user).toEqual(otherUser);
 		});
 
-		it('keeps push on when a cold start signs the remembered user back in', async () => {
-			localStorage.setItem('vroom_last_user', JSON.stringify(mockUser));
-			mockFetch.mockResolvedValueOnce(mockApiResponse({ user: mockUser }));
-
-			await authStore.initialize({ fromCache: false });
-			authStore.clearUser();
-
-			await devicePushReleases(1);
-		});
-
-		it('still signs the new user in when turning push off throws', async () => {
+		it('still signs the new user in when checking the push owner throws', async () => {
 			const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-			releasePushForSignOut.mockImplementationOnce(() => {
+			reconcilePushOwner.mockImplementationOnce(() => {
 				throw new Error('no service worker');
 			});
 			authStore.setUser(mockUser);
@@ -532,6 +506,7 @@ describe('Auth Store', () => {
 			await authStore.logout();
 
 			expect(releasePushForSignOut).toHaveBeenCalledTimes(1);
+			expect(releasePushForSignOut).toHaveBeenCalledWith({ outgoingUserId: '1' });
 			const [url, init] = mockFetch.mock.calls[0] as [string, { body?: unknown }];
 			expect(url).toContain('/auth/logout');
 			expect(JSON.parse(String(init.body))).toEqual({
