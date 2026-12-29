@@ -12,8 +12,8 @@ api/<domain>/
 └── __tests__/
 ```
 
-Domains with real logic add named services (`split-service.ts`, `trigger-service.ts`,
-`photo-service.ts`); `providers/` additionally nests `domains/<kind>/` registries. Most
+Domains with real logic add named services (`trigger-service.ts`, `photo-service.ts`) or a
+second repository (`split-repository.ts`); `providers/` additionally nests `domains/<kind>/` registries. Most
 domains export `routes` from `routes.ts` and are mounted in `app.ts` at `/api/v1/<domain>`.
 The exceptions: `admin/` has no `routes.ts` (one file per area: `users.ts`, `health.ts` and
 `server-settings.ts`), `audit/` uses `audit-routes.ts`, and both, with `signup/`, mount under

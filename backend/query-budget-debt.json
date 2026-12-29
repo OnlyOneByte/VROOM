@@ -10,7 +10,7 @@
     },
     "GET /api/v1/reminders/:id/expenses": {
       "issue": "#3443",
-      "postgres": 8
+      "postgres": 6
     },
     "POST /api/v1/vehicles/:vehicleId/drivers": {
       "issue": "#3444",

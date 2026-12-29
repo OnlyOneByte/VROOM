@@ -14,7 +14,7 @@ import {
   writesFinancials,
 } from '../../utils/vehicle-access';
 import { type SplitGroupInfo, splitAuthor } from './entry-actions';
-import type { LockedSplitEdit } from './split-service';
+import type { LockedSplitEdit } from './split-repository';
 import type { SplitConfig } from './validation';
 
 export async function assertFinancingSourceValid(

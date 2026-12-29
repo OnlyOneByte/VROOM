@@ -1,3 +1,4 @@
+/** Split-expense repository: the Drizzle reads, writes and row locks for split expense groups and their legs. */
 import { createId } from '@paralleldrive/cuid2';
 import { and, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
