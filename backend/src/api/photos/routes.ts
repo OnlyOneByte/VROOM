@@ -8,21 +8,19 @@ import { withoutOwnerIds } from '../drivers/attribution';
 import {
   fromPhotoEntity,
   parseUploadedPhoto,
-  photoThumbnailResponse,
   photoUploadLimiter,
+  requestEntityOwner,
   requireEntryEdit,
   withPhotoAuthor,
 } from './helpers';
 import {
   countOrphanedPhotos,
   deletePhotoForEntity,
-  getPhotoServeMetadataForEntity,
-  getPhotoThumbnailForEntity,
-  ifNoneMatchSatisfies,
   listPhotosForEntity,
   removeOrphanedPhotos,
   uploadPhotoForEntity,
 } from './photo-service';
+import { photoThumbnail } from './thumbnail';
 
 const routes = new Hono();
 
@@ -52,7 +50,14 @@ routes.get(
 
     const { limit, offset } = c.req.valid('query');
     const user = c.get('user');
-    const result = await listPhotosForEntity(entityType, entityId, user.id, { limit, offset });
+    const ownerId = await requestEntityOwner(c, entityType, entityId);
+    const result = await listPhotosForEntity(
+      entityType,
+      entityId,
+      user.id,
+      { limit, offset },
+      ownerId
+    );
     const rows = result.data.map((photo) => withoutOwnerIds(c, photo));
     return c.json(buildPaginatedResponse(rows, result.totalCount, limit, offset));
   }
@@ -82,31 +87,7 @@ routes.get('/:entityType/:entityId/:photoId/thumbnail', authorize(fromPhotoEntit
   const photoId = c.req.param('photoId');
   if (!entityType || !entityId || !photoId) throw new NotFoundError('Photo');
 
-  const user = c.get('user');
-  const { etag, mimeType: storedMimeType } = await getPhotoServeMetadataForEntity(
-    entityType,
-    entityId,
-    photoId,
-    user.id
-  );
-
-  if (ifNoneMatchSatisfies(c.req.header('if-none-match'), etag)) {
-    // A 304 must repeat the validator and caching headers (RFC 9110 section 15.4.5).
-    const headers = photoThumbnailResponse(Buffer.alloc(0), storedMimeType).headers;
-    headers.set('ETag', etag);
-    return new Response(null, { status: 304, headers });
-  }
-
-  const { buffer, mimeType } = await getPhotoThumbnailForEntity(
-    entityType,
-    entityId,
-    photoId,
-    user.id
-  );
-
-  const response = photoThumbnailResponse(buffer, mimeType);
-  response.headers.set('ETag', etag);
-  return response;
+  return photoThumbnail(c, entityType, entityId, photoId);
 });
 
 routes.delete(

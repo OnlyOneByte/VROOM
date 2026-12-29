@@ -104,18 +104,6 @@
       "issue": "#3545",
       "postgres": 15
     },
-    "GET /api/v1/photos/:entityType/:entityId": {
-      "issue": "#3442",
-      "postgres": 6
-    },
-    "GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail": {
-      "issue": "#3442",
-      "postgres": 11
-    },
-    "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail": {
-      "issue": "#3442",
-      "postgres": 10
-    },
     "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover": {
       "issue": "#3442",
       "postgres": 9

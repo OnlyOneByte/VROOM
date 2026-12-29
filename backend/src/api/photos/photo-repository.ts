@@ -127,19 +127,19 @@ export class PhotoRepository {
       inArray(photos.userId, userIds)
     );
 
-    const [countResult, data] = await Promise.all([
-      this.db.select({ count: countNum() }).from(photos).where(whereClause),
-      this.db
-        .select()
-        .from(photos)
-        .where(whereClause)
-        .orderBy(asc(photos.sortOrder), asc(photos.createdAt))
-        .limit(limit)
-        .offset(offset),
-    ]);
-
-    const totalCount = countResult[0]?.count ?? 0;
-    return { data, totalCount };
+    const rows = await this.db
+      .select({ photo: photos, total: sql<number>`count(*) over ()` })
+      .from(photos)
+      .where(whereClause)
+      .orderBy(asc(photos.sortOrder), asc(photos.createdAt))
+      .limit(limit)
+      .offset(offset);
+    const data = rows.map((row) => row.photo);
+    const first = rows[0];
+    if (first) return { data, totalCount: Number(first.total) };
+    if (offset === 0) return { data, totalCount: 0 };
+    const [counted] = await this.db.select({ count: countNum() }).from(photos).where(whereClause);
+    return { data, totalCount: counted?.count ?? 0 };
   }
 
   async findById(photoId: string): Promise<Photo | null> {

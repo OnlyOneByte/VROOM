@@ -11,6 +11,7 @@ import { logger } from '../../utils/logger';
 import type { PaginatedResult } from '../../utils/pagination';
 import {
   getStorageProviderRegistry,
+  type PreloadedStorage,
   type StorageProviderRegistry,
 } from '../providers/domains/storage/registry';
 import {
@@ -23,6 +24,7 @@ import {
 } from '../providers/domains/storage/storage-provider';
 import { providerForRef } from './hand-over-source';
 import { validateEntityOwnership } from './helpers';
+import type { PhotoServing } from './photo-ref-repository';
 
 export const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 
@@ -238,6 +240,13 @@ export async function listPhotosForEntity(
   );
 }
 
+type ServedPhoto = Pick<Photo, 'userId' | 'entityType'>;
+
+export interface ServablePhoto {
+  photo: Photo;
+  serving: PhotoServing;
+}
+
 async function requireEntityPhoto(
   entityType: string,
   entityId: string,
@@ -258,7 +267,7 @@ async function requireEntityPhoto(
   return photo;
 }
 
-function photoETag(photo: Pick<Photo, 'id' | 'fileSize'>): string {
+export function photoETag(photo: Pick<Photo, 'id' | 'fileSize'>): string {
   return `"${photo.id}-${photo.fileSize}"`;
 }
 
@@ -272,11 +281,6 @@ export function ifNoneMatchSatisfies(header: string | undefined | null, etag: st
     .split(',')
     .map((candidate) => candidate.trim())
     .some((candidate) => candidate === '*' || strip(candidate) === target);
-}
-
-interface PhotoServeMetadata {
-  etag: string;
-  mimeType: string;
 }
 
 type BackedUpPhoto = Pick<Photo, 'id' | 'userId' | 'entityType' | 'entityId' | 'mimeType'>;
@@ -331,48 +335,59 @@ export async function storeRestoredPhoto(photo: Photo, buffer: Buffer): Promise<
   await addPendingBackupRefs(photo, category);
 }
 
-export async function getPhotoServeMetadataForEntity(
+export async function findServablePhoto(
   entityType: string,
   entityId: string,
   photoId: string,
-  userId: string
-): Promise<PhotoServeMetadata> {
-  const photo = await requireEntityPhoto(entityType, entityId, photoId, userId);
-  return { etag: photoETag(photo), mimeType: photo.mimeType };
-}
-
-export async function getPhotoThumbnailForEntity(
-  entityType: string,
-  entityId: string,
-  photoId: string,
-  userId: string
-): Promise<{ buffer: Buffer; mimeType: string }> {
-  const photo = await requireEntityPhoto(entityType, entityId, photoId, userId);
-  return { buffer: await readPhotoBytes(photo), mimeType: photo.mimeType };
+  userId: string,
+  ownerId: string
+): Promise<ServablePhoto> {
+  const found = await repos().photoRefs.findServablePhoto(photoId, {
+    entityType,
+    entityId,
+    userIds: [...new Set([ownerId, userId])],
+  });
+  if (!found) throw new NotFoundError('Photo');
+  return found;
 }
 
 export async function readPhotoBytes(
   photo: Pick<Photo, 'id' | 'userId' | 'entityType'>
 ): Promise<Buffer> {
-  const photoId = photo.id;
+  const serving = await repos().photoRefs.findServing(photo.id, photo.userId);
+  return readServedPhotoBytes({ photo, serving });
+}
+
+async function defaultProviderRef(
+  photo: ServedPhoto,
+  serving: PhotoServing,
+  preloaded: PreloadedStorage
+): Promise<PhotoRef | null> {
   const category = ENTITY_TO_CATEGORY[photo.entityType];
-
-  let ref = null;
-  if (category) {
-    try {
-      const { providerId: defaultProviderId } =
-        await getStorageProviderRegistry().getDefaultProvider(photo.userId, category);
-      ref = await repos().photoRefs.findActiveByPhotoAndProvider(photoId, defaultProviderId);
-    } catch (error) {
-      if (!(error instanceof ValidationError) && !(error instanceof NotFoundError)) {
-        throw error;
-      }
-    }
+  if (!category) return null;
+  try {
+    const { providerId } = await getStorageProviderRegistry().getDefaultProvider(
+      photo.userId,
+      category,
+      preloaded
+    );
+    return serving.refs.find(({ ref }) => ref.providerId === providerId)?.ref ?? null;
+  } catch (error) {
+    if (error instanceof ValidationError || error instanceof NotFoundError) return null;
+    throw error;
   }
+}
 
-  if (!ref) {
-    ref = await repos().photoRefs.findActiveByPhoto(photoId);
-  }
+export async function readServedPhotoBytes({
+  photo,
+  serving,
+}: {
+  photo: ServedPhoto;
+  serving: PhotoServing;
+}): Promise<Buffer> {
+  const providers = serving.refs.flatMap(({ provider }) => (provider ? [provider] : []));
+  const preloaded = { storageConfig: serving.storageConfig, providers };
+  const ref = (await defaultProviderRef(photo, serving, preloaded)) ?? serving.refs[0]?.ref ?? null;
 
   if (!ref) {
     throw new UnprocessableEntityError(
@@ -380,7 +395,7 @@ export async function readPhotoBytes(
     );
   }
 
-  const provider = await providerForRef(ref, photo.userId);
+  const provider = await providerForRef(ref, photo.userId, providers);
   return provider.download(
     { providerType: provider.type, externalId: ref.storageRef },
     { maxBytes: MAX_FILE_SIZE }
