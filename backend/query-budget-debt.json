@@ -42,11 +42,11 @@
     },
     "PUT /api/v1/expenses/split/:id": {
       "issue": "#3438",
-      "postgres": 14
+      "postgres": 11
     },
     "DELETE /api/v1/expenses/split/:id": {
       "issue": "#3438",
-      "postgres": 14
+      "postgres": 10
     },
     "PUT /api/v1/financing/:financingId/payoff": {
       "issue": "#3439",
@@ -156,6 +156,38 @@
       "issue": "#3545",
       "postgres": 4
     },
+    "POST /api/v1/admin/invites": {
+      "issue": "#3545",
+      "postgres": 7
+    },
+    "DELETE /api/v1/admin/invites/:id": {
+      "issue": "#3545",
+      "postgres": 6
+    },
+    "POST /api/v1/admin/pending-accounts/:id/approve": {
+      "issue": "#3545",
+      "postgres": 8
+    },
+    "DELETE /api/v1/admin/pending-accounts/:id": {
+      "issue": "#3545",
+      "postgres": 45
+    },
+    "POST /api/v1/admin/users/:id/disable": {
+      "issue": "#3545",
+      "postgres": 50
+    },
+    "POST /api/v1/admin/users/:id/enable": {
+      "issue": "#3545",
+      "postgres": 9
+    },
+    "POST /api/v1/admin/users/:id/sessions/end": {
+      "issue": "#3545",
+      "postgres": 9
+    },
+    "PUT /api/v1/admin/signup": {
+      "issue": "#3545",
+      "postgres": 8
+    },
     "POST /api/v1/providers": {
       "issue": "#3545",
       "postgres": 11
@@ -242,19 +274,11 @@
     "POST /api/v1/sync/restore/uploads",
     "POST /api/v1/sync/restore/uploads/:uploadId/restore",
     "POST /api/v1/admin/setup",
-    "POST /api/v1/admin/invites",
-    "POST /api/v1/admin/pending-accounts/:id/approve",
-    "POST /api/v1/admin/users/:id/disable",
-    "POST /api/v1/admin/users/:id/enable",
-    "POST /api/v1/admin/users/:id/sessions/end",
     "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
-    "PUT /api/v1/admin/signup",
     "PATCH /api/v1/auth/me",
     "DELETE /api/v1/sync/restore/uploads/:uploadId",
     "DELETE /api/v1/auth/sessions/:id",
     "DELETE /api/v1/auth/accounts/:id",
-    "DELETE /api/v1/admin/invites/:id",
-    "DELETE /api/v1/admin/pending-accounts/:id",
     "DELETE /api/v1/auth/sessions"
   ]
 }

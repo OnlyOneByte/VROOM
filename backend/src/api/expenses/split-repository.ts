@@ -1,13 +1,20 @@
 /** Split-expense repository: the Drizzle reads, writes and row locks for split expense groups and their legs. */
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
-import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
+import { and, eq, getTableColumns, inArray, or, type SQL, sql } from 'drizzle-orm';
+import {
+  aliasedColumns,
+  decodeAliased,
+  insertSelect,
+  insertSelectFields,
+  rawAll,
+} from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
 import { type AppHandle, inAsyncTransaction } from '../../db/handle';
 import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
-import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
-import { ConflictError, NotFoundError, ValidationError } from '../../errors';
+import type { Expense, NewExpense, PhotoRef, SplitMethod } from '../../db/schema';
+import { expenses, photoRefs, photos, userPreferences, vehicles } from '../../db/schema';
+import { ConflictError, DatabaseError, NotFoundError, ValidationError } from '../../errors';
+import { logger } from '../../utils/logger';
 import { assertNotChanged, latestOf } from './updated-at';
 import { percentageToBasisPoints, type SplitConfig, splitConfigVehicleIds } from './validation';
 
@@ -137,58 +144,18 @@ export class ExpenseSplitService {
     return rows.flatMap((row) => siblings.get(row) ?? []);
   }
 
-  async updateSiblings(
-    tx: AppHandle,
-    params: {
-      groupId: string;
-      existing: [Expense, ...Expense[]];
-      plan: SiblingEditPlan;
-      splitMethod: SplitMethod;
-      groupTotal: number;
-      createdBy: string | null;
-      updatedAt: Date;
-    }
-  ): Promise<Expense[]> {
-    const [template] = params.existing;
-
-    const groupLegs = (ids: string[]) =>
-      and(
-        inArray(expenses.id, ids),
-        eq(expenses.groupId, params.groupId),
-        eq(expenses.userId, template.userId)
-      );
-    const { updatedAt } = params;
+  async updateSiblings(tx: AppHandle, params: SiblingUpdate): Promise<Expense[]> {
+    if (dbCapabilities().oneStatement) return this.updateSiblingsInOneStatement(tx, params);
     const legs: Expense[] = [];
     for (const { allocation, match } of params.plan.matches) {
       if (!match) {
-        const created = await this.createSiblings(tx, {
-          groupId: params.groupId,
-          userId: template.userId,
-          createdBy: params.createdBy,
-          createdByDeletedAt: formerMemberMarker(params.existing, params.createdBy),
-          splitMethod: params.splitMethod,
-          groupTotal: params.groupTotal,
-          allocations: [allocation],
-          category: template.category,
-          date: template.date,
-          tags: template.tags ?? undefined,
-          description: template.description ?? undefined,
-          sourceType: template.sourceType ?? undefined,
-          sourceId: template.sourceId ?? undefined,
-          updatedAt,
-        });
-        legs.push(...created);
+        legs.push(...(await this.createSiblings(tx, addedLeg(params, allocation))));
         continue;
       }
       const updated = await tx
         .update(expenses)
-        .set({
-          expenseAmount: allocation.amount,
-          groupTotal: params.groupTotal,
-          splitMethod: params.splitMethod,
-          updatedAt,
-        })
-        .where(groupLegs([match.id]))
+        .set(keptLeg(params, allocation.amount))
+        .where(groupLegs(params, [match.id]))
         .returning();
       legs.push(...updated);
     }
@@ -196,15 +163,131 @@ export class ExpenseSplitService {
     const removedIds = params.plan.removed.map((leg) => leg.id);
     const [survivor] = legs;
     if (removedIds.length > 0 && survivor) {
-      await tx
-        .update(photos)
-        .set({ entityId: survivor.id })
-        .where(and(eq(photos.entityType, 'expense'), inArray(photos.entityId, removedIds)));
-      await tx.delete(expenses).where(groupLegs(removedIds));
+      await tx.update(photos).set({ entityId: survivor.id }).where(photosOfLegs(removedIds));
+      await tx.delete(expenses).where(groupLegs(params, removedIds));
     }
 
     return legs;
   }
+
+  private async updateSiblingsInOneStatement(
+    tx: AppHandle,
+    params: SiblingUpdate
+  ): Promise<Expense[]> {
+    const planned = params.plan.matches.map(({ allocation, match }) =>
+      match
+        ? { id: match.id, write: keptLegWrite(tx, params, match.id, allocation.amount) }
+        : { id: '', added: this.siblingRows(addedLeg(params, allocation)) }
+    );
+    const added = planned.flatMap((leg) => leg.added ?? []);
+    const writes = planned.flatMap((leg) => leg.write ?? []);
+    if (added.length > 0) writes.unshift(insertOwnedLegs(added, params.existing[0].userId));
+    const legIds = planned.map((leg) => leg.added?.[0]?.id ?? leg.id);
+    const legCtes = writes.map(
+      (write, i) =>
+        sql`${sql.identifier(`leg${i}`)} as (${write} returning ${aliasedColumns(expenses, 'e')})`
+    );
+    const rows = await rawAll<Record<string, unknown>>(
+      tx,
+      sql`with ${sql.join([...legCtes, ...removalCtes(tx, params, legIds[0])], sql`, `)} ${sql.join(
+        writes.map((_, i) => sql`select * from ${sql.identifier(`leg${i}`)}`),
+        sql` union all `
+      )}`
+    );
+    const legs = new Map(
+      rows.map((row) => {
+        const leg = decodeAliased<Expense>(expenses, row, 'e');
+        return [leg.id, leg];
+      })
+    );
+    if (added.some((row) => !legs.has(row.id as string))) throw carChangedHands();
+    return legIds.flatMap((id) => legs.get(id) ?? []);
+  }
+}
+
+interface SiblingUpdate {
+  groupId: string;
+  existing: [Expense, ...Expense[]];
+  plan: SiblingEditPlan;
+  splitMethod: SplitMethod;
+  groupTotal: number;
+  createdBy: string | null;
+  updatedAt: Date;
+}
+
+function addedLeg(
+  params: SiblingUpdate,
+  allocation: { vehicleId: string; amount: number }
+): SiblingParams {
+  const [template] = params.existing;
+  return {
+    groupId: params.groupId,
+    userId: template.userId,
+    createdBy: params.createdBy,
+    createdByDeletedAt: formerMemberMarker(params.existing, params.createdBy),
+    splitMethod: params.splitMethod,
+    groupTotal: params.groupTotal,
+    allocations: [allocation],
+    category: template.category,
+    date: template.date,
+    tags: template.tags ?? undefined,
+    description: template.description ?? undefined,
+    sourceType: template.sourceType ?? undefined,
+    sourceId: template.sourceId ?? undefined,
+    updatedAt: params.updatedAt,
+  };
+}
+
+function keptLeg(params: SiblingUpdate, amount: number) {
+  return {
+    expenseAmount: amount,
+    groupTotal: params.groupTotal,
+    splitMethod: params.splitMethod,
+    updatedAt: params.updatedAt,
+  };
+}
+
+function groupLegs(params: SiblingUpdate, ids: string[]): SQL | undefined {
+  return and(
+    inArray(expenses.id, ids),
+    eq(expenses.groupId, params.groupId),
+    eq(expenses.userId, params.existing[0].userId)
+  );
+}
+
+function photosOfLegs(legIds: string[]): SQL | undefined {
+  return and(eq(photos.entityType, 'expense'), inArray(photos.entityId, legIds));
+}
+
+function keptLegWrite(tx: AppHandle, params: SiblingUpdate, id: string, amount: number): SQL {
+  return tx
+    .update(expenses)
+    .set(keptLeg(params, amount))
+    .where(groupLegs(params, [id]))
+    .getSQL();
+}
+
+function insertOwnedLegs(rows: readonly NewExpense[], ownerId: string): SQL {
+  const columns = Object.values(getTableColumns(expenses)).map((column) =>
+    sql.identifier(column.name)
+  );
+  const selects = rows.map(
+    (row) =>
+      sql`select ${sql.join(Object.values(insertSelectFields(expenses, row)), sql`, `)} where ${ownsCar(row.vehicleId, ownerId)}`
+  );
+  return sql`insert into ${expenses} (${sql.join(columns, sql`, `)}) ${sql.join(selects, sql` union all `)}`;
+}
+
+function removalCtes(tx: AppHandle, params: SiblingUpdate, survivorId: string | undefined): SQL[] {
+  const removedIds = params.plan.removed.map((leg) => leg.id);
+  if (removedIds.length === 0 || survivorId === undefined) return [];
+  const moved = tx
+    .update(photos)
+    .set({ entityId: survivorId })
+    .where(photosOfLegs(removedIds))
+    .getSQL();
+  const gone = tx.delete(expenses).where(groupLegs(params, removedIds)).getSQL();
+  return [sql`moved_photos as (${moved} returning 1)`, sql`gone_legs as (${gone} returning 1)`];
 }
 
 export const expenseSplitService = new ExpenseSplitService();
@@ -348,6 +431,34 @@ export async function lockedSplitLegsOnCars(
     throw new ConflictError('This split changed while deleting. Reload and try again.');
   }
   return settled;
+}
+
+export async function deleteLockedSplitInOneStatement(
+  db: AppHandle,
+  groupId: string,
+  userId: string,
+  carsAtCheck: readonly string[]
+): Promise<PhotoRef[]> {
+  const legs = await lockedSplitLegsOnCars(db, groupId, userId, carsAtCheck);
+  const gonePhotos = db
+    .delete(photos)
+    .where(photosOfLegs(legs.map((leg) => leg.id)))
+    .getSQL();
+  const goneLegs = db.delete(expenses).where(legsOf(groupId, userId)).getSQL();
+  try {
+    const rows = await rawAll<Record<string, unknown>>(
+      db,
+      sql`with gone_photos as (${gonePhotos} returning ${photos.id} as id), gone_legs as (${goneLegs} returning 1)
+      select ${aliasedColumns(photoRefs, 'r')} from ${photoRefs} where ${photoRefs.photoId} in (select id from gone_photos)`
+    );
+    return rows.map((row) => decodeAliased<PhotoRef>(photoRefs, row, 'r'));
+  } catch (error) {
+    logger.error('Failed to delete split expense', {
+      groupId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw new DatabaseError('Failed to delete split expense', error);
+  }
 }
 
 export async function lockedSplitLegsForEdit(
