@@ -44,9 +44,9 @@ import {
   holdsAnyPhoto,
   type OthersPhotosAtItsStorage,
   othersPhotosAtItsStorage,
-  photoEntityOwner,
   recipientLocks,
 } from './deletion-photo-copy';
+import { photoEntityOwner } from './deletion-photo-sql';
 import { DEMO_USER_ID } from './demo-account';
 
 export const PURGE_BATCH_SIZE = 25;

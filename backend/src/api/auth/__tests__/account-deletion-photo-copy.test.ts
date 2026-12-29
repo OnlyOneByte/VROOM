@@ -6,12 +6,14 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedCar, shareCar } from '../../../test-helpers/members';
 import type { SqlParam } from '../../../test-helpers/test-sql';
+import { chunk, SQLITE_BATCH_SIZE } from '../../../utils/chunk';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 import type { UploadParams } from '../../providers/domains/storage/storage-provider';
@@ -501,33 +503,49 @@ describe('photos on a car handed over before the account leaves', () => {
   const replaceTheSource = (change: string) =>
     ctx.sql.run(`UPDATE photo_refs SET ${change} WHERE id = ?`, [REF]);
 
-  test.each([
-    ['names another object', "storage_ref = 'VROOM/Cars/replaced.jpg'"],
-    ['is no longer active', "status = 'pending', storage_ref = ''"],
-  ])('a source ref that %s once its bytes are downloaded is not uploaded', async (_, change) => {
-    const source = bucket(leaving);
-    const realDownload = source.download.bind(source);
-    spyOn(source, 'download').mockImplementation(async (...args) => {
-      const bytes = await realDownload(...args);
-      await replaceTheSource(change);
-      return bytes;
-    });
-    const uploads = spyOn(bucket(receiving), 'upload');
+  const sourceChanges: [string, string, string, string | null][] = [
+    ['names another object', "storage_ref = 'VROOM/Cars/replaced.jpg'", 'active', null],
+    ['is no longer active', "status = 'pending', storage_ref = ''", 'pending', ''],
+    ['turns failed but keeps the downloaded key', "status = 'failed'", 'failed', 'downloaded'],
+    ['turns pending but keeps the downloaded key', "status = 'pending'", 'pending', 'downloaded'],
+  ];
 
-    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
-
-    expect(uploads).not.toHaveBeenCalled();
-    expect(await refsOf(PHOTO)).toEqual([
-      { provider_id: leaving, status: change.includes('pending') ? 'pending' : 'active' },
+  const sourceRef = () =>
+    ctx.sql.all('SELECT id, provider_id, status, storage_ref FROM photo_refs WHERE photo_id = ?', [
+      PHOTO,
     ]);
-  });
 
-  test.each([
-    ['names another object', "storage_ref = 'VROOM/Cars/replaced.jpg'"],
-    ['is no longer active', "status = 'pending', storage_ref = ''"],
-  ])(
+  const sourceAfter = (status: string, key: string | null) => [
+    {
+      id: REF,
+      provider_id: leaving,
+      status,
+      storage_ref: key === 'downloaded' ? leavingKey : (key ?? 'VROOM/Cars/replaced.jpg'),
+    },
+  ];
+
+  test.each(sourceChanges)(
+    'a source ref that %s once its bytes are downloaded is not uploaded',
+    async (_, change, status, key) => {
+      const source = bucket(leaving);
+      const realDownload = source.download.bind(source);
+      spyOn(source, 'download').mockImplementation(async (...args) => {
+        const bytes = await realDownload(...args);
+        await replaceTheSource(change);
+        return bytes;
+      });
+      const uploads = spyOn(bucket(receiving), 'upload');
+
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+      expect(uploads).not.toHaveBeenCalled();
+      expect(await sourceRef()).toEqual(sourceAfter(status, key));
+    }
+  );
+
+  test.each(sourceChanges)(
     'a source ref that %s during the read-back is not repointed, and the upload is removed',
-    async (_, change) => {
+    async (_, change, status, key) => {
       const store = bucket(receiving);
       const realUpload = store.upload.bind(store);
       const realDownload = store.download.bind(store);
@@ -549,9 +567,7 @@ describe('photos on a car handed over before the account leaves', () => {
       await expect(
         realDownload({ providerType: 'fake', externalId: uploadedKey })
       ).rejects.toThrow();
-      expect(
-        await ctx.sql.all('SELECT id, provider_id FROM photo_refs WHERE photo_id = ?', [PHOTO])
-      ).toEqual([{ id: REF, provider_id: leaving }]);
+      expect(await sourceRef()).toEqual(sourceAfter(status, key));
     }
   );
 
@@ -871,17 +887,63 @@ describe('photos on a car handed over before the account leaves', () => {
     expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
   });
 
+  function uploadsTracked(store: FakeStorageProvider): () => string {
+    const realUpload = store.upload.bind(store);
+    let uploadedKey = '';
+    spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
+      const stored = await realUpload(params);
+      uploadedKey = stored.externalId;
+      return stored;
+    });
+    return () => uploadedKey;
+  }
+
+  type Transaction = ReturnType<typeof appContext>['asyncDb']['transaction'];
+
+  function repointLostAfterItSettles(commits: boolean) {
+    const db = appContext().asyncDb;
+    const realTransaction = db.transaction.bind(db);
+    return spyOn(db, 'transaction').mockImplementationOnce((async (
+      run: Parameters<Transaction>[0],
+      config?: Parameters<Transaction>[1]
+    ) => {
+      await realTransaction(async (tx) => {
+        await run(tx);
+        if (!commits) throw new Error('Connection terminated');
+      }, config);
+      throw new Error('Connection terminated');
+    }) as Transaction);
+  }
+
+  function repointLostWhileStillOpen(commits: boolean) {
+    const db = appContext().asyncDb;
+    const realTransaction = db.transaction.bind(db);
+    let settled: Promise<unknown> = Promise.resolve();
+    const spy = spyOn(db, 'transaction').mockImplementationOnce((async (
+      run: Parameters<Transaction>[0],
+      config?: Parameters<Transaction>[1]
+    ) => {
+      let wrote: () => void = () => undefined;
+      const written = new Promise<void>((resolve) => {
+        wrote = resolve;
+      });
+      settled = realTransaction(async (tx) => {
+        const outcome = await run(tx);
+        wrote();
+        await Bun.sleep(150);
+        if (!commits) throw new Error('Connection terminated');
+        return outcome;
+      }, config).catch(() => undefined);
+      await written;
+      throw new Error('Connection terminated');
+    }) as Transaction);
+    return { spy, settled: () => settled };
+  }
+
   test('a repoint whose commit is not confirmed keeps its upload, which the recipient then reads after the purge', async () => {
     const store = bucket(receiving);
     const deletes = spyOn(store, 'delete');
-    const db = appContext().asyncDb;
-    const realTransaction = db.transaction.bind(db);
-    const lostAck = spyOn(db, 'transaction').mockImplementation((async (
-      ...args: Parameters<typeof db.transaction>
-    ) => {
-      await realTransaction(...args);
-      throw new Error('Connection terminated');
-    }) as typeof db.transaction);
+    const lostAck = repointLostAfterItSettles(true);
 
     try {
       expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
@@ -892,6 +954,106 @@ describe('photos on a car handed over before the account leaves', () => {
     expect(deletes).not.toHaveBeenCalled();
     expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
     expect((await purgeDueDeletions(atDeadline())).purged).toBe(1);
+    const res = await thumbnail();
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(BYTES);
+  });
+
+  test('a repoint whose acknowledgement is lost while its commit is still in flight waits for it, keeps its upload, and the recipient reads it after the purge', async () => {
+    const store = bucket(receiving);
+    const uploadedKey = uploadsTracked(store);
+    const deletes = spyOn(store, 'delete');
+    const lostAck = repointLostWhileStillOpen(true);
+
+    try {
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+    } finally {
+      lostAck.spy.mockRestore();
+      await lostAck.settled();
+    }
+
+    expect(uploadedKey()).not.toBe('');
+    expect(deletes).not.toHaveBeenCalled();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
+    expect((await purgeDueDeletions(atDeadline())).purged).toBe(1);
+    const res = await thumbnail();
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(BYTES);
+  });
+
+  test('a repoint whose acknowledgement is lost while its transaction is still open waits for its rollback, then removes its upload, and the ref stays', async () => {
+    const store = bucket(receiving);
+    const uploadedKey = uploadsTracked(store);
+    const lostAck = repointLostWhileStillOpen(false);
+
+    try {
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+    } finally {
+      lostAck.spy.mockRestore();
+      await lostAck.settled();
+    }
+
+    expect(uploadedKey()).not.toBe('');
+    await expect(
+      store.download({ providerType: 'fake', externalId: uploadedKey() })
+    ).rejects.toThrow();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+  });
+
+  test('a repoint whose acknowledgement is lost and whose transaction rolled back removes its upload, and the ref stays', async () => {
+    const store = bucket(receiving);
+    const uploadedKey = uploadsTracked(store);
+    const lostAck = repointLostAfterItSettles(false);
+
+    try {
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+    } finally {
+      lostAck.mockRestore();
+    }
+
+    expect(uploadedKey()).not.toBe('');
+    await expect(
+      store.download({ providerType: 'fake', externalId: uploadedKey() })
+    ).rejects.toThrow();
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+  });
+
+  test('a repoint whose acknowledgement is lost and whose ref cannot be read again keeps its upload', async () => {
+    const store = bucket(receiving);
+    const uploadedKey = uploadsTracked(store);
+    const deletes = spyOn(store, 'delete');
+    let reReadFailed = false;
+    const lostAck = repointLostAfterItSettles(true).mockImplementationOnce((async () => {
+      reReadFailed = true;
+      throw new Error('canceling statement due to statement timeout');
+    }) as Transaction);
+
+    try {
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+    } finally {
+      lostAck.mockRestore();
+    }
+
+    expect(reReadFailed).toBe(true);
+    expect(deletes).not.toHaveBeenCalled();
+    expect(uploadedKey()).not.toBe('');
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
+    const res = await thumbnail();
+    expect(await res.text()).toBe(BYTES);
+  });
+
+  test('an active recipient ref with no key is not taken as the copy, so the purge copies the photo and the recipient reads it', async () => {
+    await ctx.sql.run(
+      "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES ('copy-keyless', ?, ?, '', 'active')",
+      [PHOTO, receiving]
+    );
+    const uploads = spyOn(bucket(receiving), 'upload');
+
+    expect((await purgeDueDeletions(atDeadline())).purged).toBe(1);
+
+    expect(uploads).toHaveBeenCalledTimes(1);
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
+    expect(await droppedAudits()).toEqual([]);
     const res = await thumbnail();
     expect(res.status).toBe(200);
     expect(await res.text()).toBe(BYTES);
@@ -1150,6 +1312,24 @@ describe('photos whose recipient has no storage to copy into', () => {
     expect(await deletedAudits(ctx.user.id)).toHaveLength(1);
   });
 
+  test('an active ref with no key at the recipient side is counted in the drop audit row, not taken as a copy', async () => {
+    const recipient = await recipientWithPhotos('keyless', 1);
+    await storageOf(recipient, 'keyless-disabled', 'disabled');
+    await ctx.sql.run(
+      "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES ('keyless-photo-0-own', 'keyless-photo-0', 'keyless-disabled', '', 'active')"
+    );
+
+    const tally = await purgeDueDeletions(atDeadline());
+
+    expect(tally.purged).toBe(1);
+    expect(await refsOf('keyless-photo-0')).toEqual([
+      { provider_id: 'keyless-disabled', status: 'active' },
+    ]);
+    expect(await droppedAudits()).toEqual([
+      { target_id: recipient, actor_kind: 'system', actor_user_id: null, details: '{"count":1}' },
+    ]);
+  });
+
   test.each([
     ['needs signing in again', 'needs_reauth', 's3', 'image/jpeg'],
     ['is in error', 'error', 's3', 'image/jpeg'],
@@ -1173,16 +1353,33 @@ describe('photos whose recipient has no storage to copy into', () => {
 describe('where the grace copy had got to for each leaving account', () => {
   const LEAVERS = 3;
   const leaverIds = Array.from({ length: LEAVERS }, (_, i) => `cursor-leaver-${i}`);
+  const INSERT_ROWS = 200;
+
+  async function forgetPlannerStatsLeftByEarlierFiles(): Promise<void> {
+    if (ON_POSTGRES) return;
+    const stats = await ctx.sql.get(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'"
+    );
+    if (stats === null) return;
+    await ctx.sql.run('DELETE FROM sqlite_stat1');
+    await ctx.sql.run('ANALYZE sqlite_master');
+  }
+
+  beforeEach(forgetPlannerStatsLeftByEarlierFiles);
 
   async function insertRows(table: string, columns: string[], rows: SqlParam[][]): Promise<void> {
     const marks = `(${columns.map(() => '?').join(', ')})`;
-    await ctx.sql.run(
-      `INSERT INTO ${table} (${columns.join(', ')}) VALUES ${rows.map(() => marks).join(', ')}`,
-      rows.flat()
-    );
+    for (const part of chunk(rows, INSERT_ROWS)) {
+      await ctx.sql.run(
+        `INSERT INTO ${table} (${columns.join(', ')}) VALUES ${part.map(() => marks).join(', ')}`,
+        part.flat()
+      );
+    }
   }
 
-  async function leaversWithOneRefEach(): Promise<void> {
+  const keyOf = (id: string, n: number) => `VROOM/${id}-${n}.jpg`;
+
+  async function leaversWithRefs(ids: string[], refsEach = 1): Promise<void> {
     await seedCar(ctx, 'cursor-car');
     await ctx.sql.run(
       "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status) VALUES ('cursor-receiving', ?, 'storage', 's3', 'Bucket', '', 'active')",
@@ -1191,24 +1388,19 @@ describe('where the grace copy had got to for each leaving account', () => {
     await insertRows(
       'users',
       ['id', 'email', 'display_name', 'deletion_requested_at', 'deletion_due_at'],
-      leaverIds.map((id) => [
-        id,
-        `${id}@test.invalid`,
-        'Leaver',
-        dueSecond - WEEK_SECONDS,
-        dueSecond,
-      ])
+      ids.map((id) => [id, `${id}@test.invalid`, 'Leaver', dueSecond - WEEK_SECONDS, dueSecond])
     );
     await insertRows(
       'user_providers',
       ['id', 'user_id', 'domain', 'provider_type', 'display_name', 'credentials', 'status'],
-      leaverIds.map((id) => [`${id}-storage`, id, 'storage', 's3', 'Bucket', '', 'active'])
+      ids.map((id) => [`${id}-storage`, id, 'storage', 's3', 'Bucket', '', 'active'])
     );
+    const refs = ids.flatMap((id) => Array.from({ length: refsEach }, (_, n) => ({ id, n })));
     await insertRows(
       'photos',
       ['id', 'user_id', 'entity_type', 'entity_id', 'file_name', 'mime_type', 'file_size'],
-      leaverIds.map((id) => [
-        `${id}-photo`,
+      refs.map(({ id, n }) => [
+        `${id}-photo-${n}`,
         ctx.user.id,
         'vehicle',
         'cursor-car',
@@ -1220,18 +1412,27 @@ describe('where the grace copy had got to for each leaving account', () => {
     await insertRows(
       'photo_refs',
       ['id', 'photo_id', 'provider_id', 'storage_ref', 'status'],
-      leaverIds.map((id) => [`${id}-ref`, `${id}-photo`, `${id}-storage`, 'VROOM/x.jpg', 'active'])
+      refs.map(({ id, n }) => [
+        `${id}-ref-${n}`,
+        `${id}-photo-${n}`,
+        `${id}-storage`,
+        keyOf(id, n),
+        'active',
+      ])
     );
   }
 
-  const leaveAgain = (ids: string[]) =>
-    ctx.sql.run(
-      `UPDATE users SET deletion_requested_at = ?, deletion_due_at = ? WHERE id IN (${ids.map(() => '?').join(', ')})`,
-      [dueSecond - WEEK_SECONDS, dueSecond, ...ids]
-    );
+  const setRequests = async (ids: string[], dueAt: number | null) => {
+    for (const part of chunk(ids, INSERT_ROWS)) {
+      await ctx.sql.run(
+        `UPDATE users SET deletion_requested_at = ?, deletion_due_at = ? WHERE id IN (${part.map(() => '?').join(', ')})`,
+        [dueAt === null ? null : dueAt - WEEK_SECONDS, dueAt, ...part]
+      );
+    }
+  };
 
   async function cursorsThenCancel(ids: string[]): Promise<void> {
-    await leaveAgain(ids);
+    await setRequests(ids, dueSecond);
     for (const id of ids) await copyLeaverPhotos({ id, dueAt: atDeadline() }, inGrace(), 1);
     await ctx.sql.run(
       `UPDATE users SET deletion_requested_at = NULL, deletion_due_at = NULL WHERE id LIKE 'cursor-leaver-%'`
@@ -1239,7 +1440,7 @@ describe('where the grace copy had got to for each leaving account', () => {
   }
 
   test('a run looks every resume point up in one statement that binds nothing per resume point', async () => {
-    await leaversWithOneRefEach();
+    await leaversWithRefs(leaverIds);
     const opening = spyOn(getStorageProviderRegistry(), 'createProviderInstance');
     opening.mockRejectedValue(new Error('unreadable credentials'));
     try {
@@ -1253,5 +1454,39 @@ describe('where the grace copy had got to for each leaving account', () => {
     } finally {
       opening.mockRestore();
     }
+  });
+
+  test('with more resume points than one batch, a run forgets the cancelled ones and keeps the rest, in one statement that binds nothing', async () => {
+    const many = Array.from(
+      { length: SQLITE_BATCH_SIZE + 1 },
+      (_, i) => `cursor-many-${String(i).padStart(3, '0')}`
+    );
+    const cancelled = many.filter((_, i) => i % 2 === 0);
+    const sampled = [0, 1, SQLITE_BATCH_SIZE - 1, SQLITE_BATCH_SIZE].map((i) => many[i] as string);
+    await leaversWithRefs(many, 2);
+    const attempted: string[] = [];
+    const opening = spyOn(getStorageProviderRegistry(), 'createProviderInstance');
+    try {
+      opening.mockRejectedValue(new Error('unreadable credentials'));
+      for (const id of many) await copyLeaverPhotos({ id, dueAt: atDeadline() }, inGrace(), 1);
+      await setRequests(cancelled, null);
+
+      const run = await traceStatements(() => copyPhotosForPendingDeletions(atDeadline()));
+
+      expect(run.live.sent).toHaveLength(2);
+      expect(run.live.sent[0]).not.toMatch(/\?|\$\d/);
+      await setRequests(cancelled, dueSecond);
+      const storage = new FakeStorageProvider();
+      spyOn(storage, 'download').mockImplementation(async (ref) => {
+        attempted.push(ref.externalId);
+        throw new Error('revoked');
+      });
+      opening.mockResolvedValue(storage);
+      for (const id of sampled) await copyLeaverPhotos({ id, dueAt: atDeadline() }, inGrace(), 1);
+    } finally {
+      opening.mockRestore();
+    }
+
+    expect(attempted).toEqual(sampled.map((id) => keyOf(id, cancelled.includes(id) ? 0 : 1)));
   });
 });
