@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createId } from '@paralleldrive/cuid2';
-import { and, asc, eq, gt, inArray, ne, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, type Column, eq, gt, inArray, ne, or, type SQL, sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import type { AppHandle } from '../../db/handle';
 import { type LockTarget, lockAll } from '../../db/row-locks';
@@ -220,31 +220,78 @@ function refStillWaits(db: AppHandle, leaverId: string, photo: Waiting) {
     );
 }
 
+interface DestinationRow {
+  userId: string | null;
+  domain: string | null;
+  providerType: string | null;
+  status: string | null;
+  config: UserProvider['config'] | null;
+  credentials: string | null;
+}
+
+const destinationField = <C extends Column>(column: C, targetId: string) =>
+  sql`(select ${column} from ${userProviders} where ${userProviders.id} = ${targetId})`.mapWith(
+    column
+  );
+
+function destinationOf(id: string) {
+  return {
+    userId: destinationField(userProviders.userId, id),
+    domain: destinationField(userProviders.domain, id),
+    providerType: destinationField(userProviders.providerType, id),
+    status: destinationField(userProviders.status, id),
+    config: destinationField(userProviders.config, id),
+    credentials: destinationField(userProviders.credentials, id),
+  };
+}
+
+function isSameDestination(row: DestinationRow, recipientId: string, target: UserProvider) {
+  return (
+    row.userId === recipientId &&
+    row.domain === 'storage' &&
+    row.status !== null &&
+    !UNHEALTHY_STATUSES.includes(row.status) &&
+    row.providerType === target.providerType &&
+    row.credentials === target.credentials &&
+    JSON.stringify(row.config) === JSON.stringify(target.config)
+  );
+}
+
+function requestAndRef(db: AppHandle, request: DeletionRequest, photo: Waiting) {
+  return {
+    dueAt: users.deletionDueAt,
+    waits: asFlag(sql`exists ${refStillWaits(db, request.id, photo)}`),
+  };
+}
+
+function requestVerdict(
+  row: { dueAt: Date | null; waits: number } | undefined,
+  request: DeletionRequest
+): Checkpoint {
+  if (!row || row.dueAt?.getTime() !== request.dueAt.getTime()) return 'cancelled';
+  return Number(row.waits) === 1 ? 'go' : 'moved';
+}
+
 async function checkpoint(
   db: AppHandle,
   request: DeletionRequest,
   photo: Waiting,
   target?: UserProvider
 ): Promise<Checkpoint> {
+  if (target === undefined) {
+    const [row] = await db
+      .select(requestAndRef(db, request, photo))
+      .from(users)
+      .where(eq(users.id, request.id));
+    return requestVerdict(row, request);
+  }
   const [row] = await db
-    .select({
-      dueAt: users.deletionDueAt,
-      waits: asFlag(sql`exists ${refStillWaits(db, request.id, photo)}`),
-    })
+    .select({ ...requestAndRef(db, request, photo), ...destinationOf(target.id) })
     .from(users)
     .where(eq(users.id, request.id));
-  if (!row || row.dueAt?.getTime() !== request.dueAt.getTime()) return 'cancelled';
-  if (Number(row.waits) !== 1) return 'moved';
-  if (target === undefined) return 'go';
-  return (await sameDestination(db, photo.recipientId, target)) ? 'go' : 'unusable target';
-}
-
-async function stillWaiting(
-  db: AppHandle,
-  request: DeletionRequest,
-  photo: Waiting
-): Promise<boolean> {
-  return (await checkpoint(db, request, photo)) === 'go';
+  const verdict = requestVerdict(row, request);
+  if (verdict !== 'go' || !row) return verdict;
+  return isSameDestination(row, photo.recipientId, target) ? 'go' : 'unusable target';
 }
 
 export interface Repoint {
@@ -298,33 +345,6 @@ function repointLocks(move: Repoint): LockTarget[] {
   ];
 }
 
-async function sameDestination(
-  db: AppHandle,
-  recipientId: string,
-  target: UserProvider
-): Promise<boolean> {
-  const [row] = await db
-    .select({
-      userId: userProviders.userId,
-      domain: userProviders.domain,
-      providerType: userProviders.providerType,
-      status: userProviders.status,
-      config: userProviders.config,
-      credentials: userProviders.credentials,
-    })
-    .from(userProviders)
-    .where(eq(userProviders.id, target.id));
-  return (
-    row !== undefined &&
-    row.userId === recipientId &&
-    row.domain === 'storage' &&
-    !UNHEALTHY_STATUSES.includes(row.status) &&
-    row.providerType === target.providerType &&
-    row.credentials === target.credentials &&
-    JSON.stringify(row.config) === JSON.stringify(target.config)
-  );
-}
-
 async function activeAtTarget(tx: AppHandle, move: Repoint): Promise<boolean> {
   const rows = await tx
     .select({ id: photoRefs.id })
@@ -341,8 +361,7 @@ async function activeAtTarget(tx: AppHandle, move: Repoint): Promise<boolean> {
 
 async function stillTheSameMove(tx: AppHandle, move: Repoint): Promise<boolean> {
   return (
-    (await stillWaiting(tx, move.request, move)) &&
-    (await sameDestination(tx, move.recipientId, move.target)) &&
+    (await checkpoint(tx, move.request, move, move.target)) === 'go' &&
     !(await activeAtTarget(tx, move))
   );
 }
