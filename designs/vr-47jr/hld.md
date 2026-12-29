@@ -164,17 +164,23 @@ before `purgeDueDeletions`:
    3. `source = registry.getProvider(fromProviderId, leaverId)`. This decrypts the leaver's row
       under the leaver's own AAD. Checkpoint, then `bytes = source.download(…, { maxBytes:
       MAX_FILE_SIZE })` inside `withTimeout(…, OPERATION_TIMEOUTS.DOWNLOAD)`.
-   4. For each opened target in turn: checkpoint, which also reads the target's
-      `user_providers.status` now; a target that has become `disabled`, `needs_reauth` or
-      `error` is skipped. Then step 5.
+   4. For each opened target in turn: checkpoint, which also compares the target's current
+      `user_providers` row with the destination snapshot it was opened from (same recipient,
+      `storage`, not `disabled`, `needs_reauth` or `error`, same `provider_type`, `config` and
+      `credentials`: the check the repoint transaction makes, read without locks). A target
+      that has become unhealthy, or whose settings were edited in place since it was opened (a
+      bucket switched while the source downloaded), is skipped, so no byte goes to the old
+      settings. Then step 5.
    5. `stored = dest.upload(…)`. If it throws, log at warn and try the next target. Once an
       upload succeeds, no other target is tried for that ref in this run, whatever follows. A
       failed target is never grounds to drop: if every target fails the ref stays and the purge
       blocks. The hand-over queue's `copyTarget` is unchanged.
-   6. **Checkpoint before read-back.** The same checkpoint, with the target's health, runs
-      once more after the upload returns. Cancelled, moved or an unusable target deletes the
-      upload (best effort) and starts no read-back; cancelled also stops that account's batch,
-      so no later download or upload starts.
+   6. **Checkpoint before read-back.** The same checkpoint, with the destination snapshot
+      comparison, runs once more after the upload returns. Cancelled, moved or an unusable
+      target deletes the upload (best effort) and starts no read-back; cancelled also stops
+      that account's batch, so no later download or upload starts. If the checkpoint itself
+      throws (a dropped DB connection), the repoint has not started, so the upload is known to
+      be unreferenced: it is deleted (best effort) and the error is logged as in step 9.
    7. **Read-back.** `dest.download(stored)` through the recipient's own instance, and its
       sha256 compared with the source bytes'. A failed read (a bucket that allows PutObject but
       denies GetObject, say) or a mismatch deletes the upload (best effort) and leaves the ref.
@@ -348,11 +354,12 @@ already exists in S2a for two accounts with expenses on each other's cars.
 | The recipient's only active copy is in storage that `needs_reauth` or is in `error` | that copy doesn't count as safe; another target is tried, else skip | blocks (`photos_elsewhere`), retried daily, until the recipient reconnects |
 | The recipient's default lookup throws anything but `ValidationError`/`NotFoundError` (unreadable credentials, bad config) | skip the ref: no download, no upload | blocks, retried daily |
 | A spare fails to open | logged at warn, the next target is tried; with none left, skip | blocks, retried daily |
-| A target turns `disabled`, `needs_reauth` or `error` before its upload | not written to; the next target is tried | the locked check decides as usual |
+| A target turns `disabled`, `needs_reauth` or `error`, or its settings are edited in place, before its upload | not written to; the next target is tried | the locked check decides as usual |
+| The checkpoint after a successful upload throws (DB connection lost) | the repoint hasn't started, so the upload is deleted (best effort); the ref stays, logged at warn | blocks, retried daily |
 | Source download fails (leaver's credentials revoked, object missing, timeout) | ref unchanged, logged at warn; the cursor moves on | blocks, retried daily; the purge's attempt moves the same cursor on (see risk R2) |
 | Upload fails at one target (credentials, quota, timeout) | the next target is tried; if all fail the ref is unchanged | blocks, retried daily |
 | The copy can't be read back through the recipient's storage, or reads back other bytes | the upload is deleted (best effort), the ref stays, no other target is tried | blocks, retried daily |
-| The destination changed during the upload (edited, disabled, needs signing in again, in error, removed) | `lost`; the upload is deleted through the instance that wrote it; no other target is tried | the locked check decides as usual |
+| The destination changed during the upload or the read-back (edited, disabled, needs signing in again, in error, removed) | the checkpoint before read-back, or else the locked check (`lost`); the upload is deleted through the instance that wrote it; no other target is tried | the locked check decides as usual |
 | The repoint transaction loses, or throws before its writes finished (rolled back) | the upload is deleted (best effort), the ref stays, no other target is tried this run | the locked check decides as usual |
 | The repoint throws after its writes finished (commit not acknowledged) | the upload is kept (`RepointNotConfirmed`, logged at warn): never delete an object a committed ref may point at | committed: no ref waits, the purge proceeds and the recipient reads the kept copy; not committed: blocks, retried daily, one orphan object at most |
 | The leaver cancels while an upload succeeds | the checkpoint before read-back sees it: no read-back, the upload is deleted (best effort), the batch stops | n/a |
@@ -439,6 +446,11 @@ Postgres in CI through `postgres-suites.txt`, with fake buckets through the exis
   (`chunk()`); a leaver with no ref at its storage takes none of the recipient locks, so S2a's
   lock-order tests (`account-deletion-lock-order.test.ts`, `split-former-member.test.ts`) keep
   their exact lists.
+- Round 7: storage whose settings change while the source downloads gets no upload; settings
+  changed during the upload are caught by the checkpoint before read-back, and during the
+  read-back by the locked check; a target that needs signing in again or is in error during the
+  read-back reaches the locked check, which refuses it; a checkpoint that throws after an upload
+  removes that upload.
 
 Existing tests: on inspection, the by-record-owner loop and `account-deletion-every-table.test.ts`
 (~605) name the leaver on the photo row, and the hand-over-gone case has a recipient with
