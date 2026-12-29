@@ -27,8 +27,7 @@ import {
 } from './stats';
 
 export type BackfillRequest =
-  | { mode: 'logged' }
-  | { mode: 'range'; driverId: string; from: number; to: number };
+  { mode: 'logged' } | { mode: 'range'; driverId: string; from: number; to: number };
 
 type Kind = BackfilledEntry['kind'];
 
