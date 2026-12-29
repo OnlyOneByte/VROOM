@@ -287,16 +287,24 @@
     "DELETE /api/v1/shares/:id": {
       "issue": "#3545",
       "postgres": 14
+    },
+    "GET /api/v1/community/compare": {
+      "issue": "#3545",
+      "postgres": 12
+    },
+    "POST /api/v1/assistant/chat": {
+      "issue": "#3545",
+      "postgres": 5
+    },
+    "POST /api/v1/sync/sheets/:providerId/resume": {
+      "issue": "#3545",
+      "postgres": 9
     }
   },
   "unbudgeted": [
     "GET /api/v1/auth/callback/link/:authProvider",
     "GET /api/v1/auth/callback/provider/google",
-    "GET /api/v1/community/compare",
     "POST /api/v1/providers/:id/test",
-    "POST /api/v1/receipts/parse",
-    "POST /api/v1/assistant/chat",
-    "POST /api/v1/sync/sheets/:providerId/resume",
     "POST /api/v1/admin/setup"
   ]
 }

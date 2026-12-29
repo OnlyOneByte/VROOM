@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { sessionHandleOf, storedSessionId } from '../api/auth/session-id';
 import { SESSION_COOKIE_NAME } from '../api/auth/session-store';
+import { COMMUNITY_SCHEMA_VERSION } from '../api/community/aggregator';
 import { clearReceiptDraftCache } from '../api/photos/receipt-draft-cache';
 import { setPhotosServiceBuilderForTest } from '../api/photos/receipt-drafts-route';
 import { getStorageProviderRegistry } from '../api/providers/domains/storage/registry';
@@ -48,6 +49,7 @@ import {
   VEHICLE_ID,
 } from '../test-helpers/route-sweep';
 import { ZipArchive } from '../test-helpers/zip-archive';
+import type { ProviderBackupSettings } from '../types';
 
 type Budget = { sqlite: number; postgres: number; detached: number };
 
@@ -336,13 +338,7 @@ function stopReceiptStubs(): void {
   globalThis.fetch = realFetch;
 }
 
-async function oneReceiptDraft(ctx: TestApp): Promise<PreparedCall> {
-  const user = await createInvitee(ctx, 'budget-receipts');
-  await ctx.sql.run(
-    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
-     VALUES (?, ?, 'storage', 'google-photos', 'Budget photos', '', ?, 'active')`,
-    [PHOTOS_PROVIDER, user.id, JSON.stringify({ albumId: 'album-vroom' })]
-  );
+async function ownVisionProvider(user: Invitee): Promise<void> {
   const vlm = await user.request('POST', '/api/v1/providers', {
     domain: 'vlm',
     providerType: 'openai-compatible',
@@ -351,6 +347,16 @@ async function oneReceiptDraft(ctx: TestApp): Promise<PreparedCall> {
     config: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
   });
   expect(vlm.status, await vlm.clone().text()).toBe(201);
+}
+
+async function oneReceiptDraft(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-receipts');
+  await ctx.sql.run(
+    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
+     VALUES (?, ?, 'storage', 'google-photos', 'Budget photos', '', ?, 'active')`,
+    [PHOTOS_PROVIDER, user.id, JSON.stringify({ albumId: 'album-vroom' })]
+  );
+  await ownVisionProvider(user);
   const store = new FakePhotosStore();
   store.seedSearchablePhotos([{ filename: 'budget-receipt.jpg' }]);
   setPhotosServiceBuilderForTest(
@@ -371,6 +377,194 @@ async function oneReceiptDraft(ctx: TestApp): Promise<PreparedCall> {
     }
   };
   return { call: {}, cookie: user.cookie, check };
+}
+
+const COMMUNITY_BUCKET = 'efficiency|honda-civic|2019|gas';
+const COMMUNITY_ROW = 'budget-community-civic';
+const communityConfig = CONFIG.communityStats as { mode: 'off' | 'local' };
+const communityModeWas = communityConfig.mode;
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+async function publishedCivicBucket(ctx: TestApp): Promise<void> {
+  await ctx.sql.run(
+    `INSERT INTO community_stats (id, scope, metric, bucket_key, currency, unit, n_published, mean, computed_at, schema_version)
+     VALUES (?, 'local', 'efficiency', ?, NULL, 'km_per_l', 40, 12, ?, ?)`,
+    [COMMUNITY_ROW, COMMUNITY_BUCKET, nowSeconds(), COMMUNITY_SCHEMA_VERSION]
+  );
+  await ctx.sql.run(
+    "INSERT INTO community_refreshes (scope, refreshed_at) VALUES ('local', ?) ON CONFLICT(scope) DO UPDATE SET refreshed_at = excluded.refreshed_at",
+    [nowSeconds()]
+  );
+}
+
+async function unpublishCivicBucket(ctx: TestApp): Promise<void> {
+  await ctx.sql.run('DELETE FROM community_stats WHERE id = ?', [COMMUNITY_ROW]);
+  await ctx.sql.run("DELETE FROM community_refreshes WHERE scope = 'local'");
+}
+
+async function civicWithFuelHistory(user: Invitee): Promise<string> {
+  const car = await user.request('POST', '/api/v1/vehicles', {
+    make: 'Honda',
+    model: 'Civic',
+    year: 2019,
+    catalogModelId: 'honda-civic',
+  });
+  const { id } = await dataOf<{ id: string }>(car, 201);
+  for (let i = 0; i < 6; i++) {
+    const fill = await user.request('POST', '/api/v1/expenses', {
+      vehicleId: id,
+      category: 'fuel',
+      expenseAmount: 40,
+      date: new Date(Date.now() - (6 - i) * 20 * 86_400_000).toISOString(),
+      mileage: 10_000 + i * 300,
+      volume: 10,
+      fuelType: '87 (Regular)',
+    });
+    expect(fill.status, await fill.clone().text()).toBe(201);
+  }
+  return id;
+}
+
+async function optedInOwnerWithPublishedBucket(ctx: TestApp): Promise<PreparedCall> {
+  communityConfig.mode = 'local';
+  const user = await createInvitee(ctx, 'budget-community');
+  const vehicleId = await civicWithFuelHistory(user);
+  const optIn = await user.request('PUT', '/api/v1/settings', { communityStatsOptIn: true });
+  expect(optIn.status, await optIn.clone().text()).toBe(200);
+  await ctx.sql.run(
+    'UPDATE user_preferences SET community_stats_consented_at = community_stats_consented_at - 86400 WHERE user_id = ?',
+    [user.id]
+  );
+  await publishedCivicBucket(ctx);
+  const check = async (res: Response) => {
+    try {
+      const { metrics } = await dataOf<{ metrics: { metric: string; status: string }[] }>(res);
+      expect(metrics.find((m) => m.metric === 'efficiency')?.status).toBe('ok');
+    } finally {
+      await unpublishCivicBucket(ctx);
+      communityConfig.mode = communityModeWas;
+    }
+  };
+  return {
+    path: `/api/v1/community/compare?vehicleId=${vehicleId}`,
+    call: {},
+    cookie: user.cookie,
+    check,
+  };
+}
+
+function receiptForm(): FormData {
+  const form = new FormData();
+  form.set('image', new File([PHOTO_BYTES], 'budget-receipt.jpg', { type: 'image/jpeg' }));
+  return form;
+}
+
+async function receiptParsedByOwnProvider(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-receipt-parse');
+  await ownVisionProvider(user);
+  globalThis.fetch = vlmReply as unknown as typeof fetch;
+  const check = async (res: Response) => {
+    try {
+      expect((await dataOf<{ draft: unknown }>(res)).draft).toEqual(JSON.parse(VLM_REPLY));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  };
+  return { call: { form: receiptForm }, cookie: user.cookie, check };
+}
+
+const ASSISTANT_REPLY = 'You have one car: a Budget Corolla.';
+
+const llmTurn = (message: Record<string, unknown>) =>
+  new Response(JSON.stringify({ choices: [{ message }] }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+function stubListVehiclesThenAnswer(): void {
+  const turns = [
+    { tool_calls: [{ id: 'budget-call', function: { name: 'listVehicles', arguments: '{}' } }] },
+    { content: ASSISTANT_REPLY },
+  ];
+  let turn = 0;
+  globalThis.fetch = (async () =>
+    llmTurn(
+      turns[Math.min(turn++, turns.length - 1)] as Record<string, unknown>
+    )) as unknown as typeof fetch;
+}
+
+async function assistantListsOneCar(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-assistant');
+  const car = await user.request('POST', '/api/v1/vehicles', {
+    make: 'Toyota',
+    model: 'Corolla',
+    year: 2021,
+    nickname: 'Budget Corolla',
+  });
+  expect(car.status, await car.clone().text()).toBe(201);
+  const llm = await user.request('POST', '/api/v1/providers', {
+    domain: 'llm',
+    providerType: 'openai-compatible',
+    displayName: 'Budget assistant',
+    credentials: { apiKey: ['budget', 'llm', 'key'].join('-') },
+    config: { model: 'gpt-4o', baseUrl: 'https://api.openai.com/v1' },
+  });
+  expect(llm.status, await llm.clone().text()).toBe(201);
+  stubListVehiclesThenAnswer();
+  const check = async (res: Response) => {
+    try {
+      expect(await dataOf<{ reply: string; toolsUsed: string[] }>(res)).toEqual({
+        reply: ASSISTANT_REPLY,
+        toolsUsed: ['listVehicles'],
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  };
+  return { call: { body: { message: 'What cars do I have?' } }, cookie: user.cookie, check };
+}
+
+const SHEETS_PROVIDER = 'budget-sheets-provider';
+
+async function sheetsBackupConfig(userId: string): Promise<ProviderBackupSettings | undefined> {
+  const row = await appContext()
+    .asyncDb.select({ backupConfig: schema.userPreferences.backupConfig })
+    .from(schema.userPreferences)
+    .where(eq(schema.userPreferences.userId, userId));
+  return row[0]?.backupConfig?.providers[SHEETS_PROVIDER];
+}
+
+async function autoPausedSheets(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-sheets');
+  await ctx.sql.run(
+    `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+     VALUES (?, ?, 'storage', 'google-drive', 'Budget sheets', '', 'active')`,
+    [SHEETS_PROVIDER, user.id]
+  );
+  const paused = {
+    enabled: false,
+    folderPath: 'VROOM',
+    retentionCount: 5,
+    sheetsSyncEnabled: true,
+    sheetsSpreadsheetId: 'budget-sheet',
+    sheetsAutoPausedAt: PENDING_SINCE,
+  };
+  await ctx.sql.run(
+    'INSERT INTO user_preferences (user_id, backup_config) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET backup_config = excluded.backup_config',
+    [user.id, JSON.stringify({ providers: { [SHEETS_PROVIDER]: paused } })]
+  );
+  const check = async (res: Response) => {
+    expect(res.status).toBe(200);
+    const resumed = await sheetsBackupConfig(user.id);
+    expect(resumed?.sheetsAutoPausedAt ?? null).toBeNull();
+    expect(resumed?.sheetsSyncEnabled).toBe(true);
+  };
+  return {
+    path: `/api/v1/sync/sheets/${SHEETS_PROVIDER}/resume`,
+    call: { body: {} },
+    cookie: user.cookie,
+    check,
+  };
 }
 
 async function budgetAdmin(ctx: TestApp, idPrefix: string): Promise<Invitee> {
@@ -1233,6 +1427,10 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'GET /api/v1/sync/restore/photos': (ctx) => noPhotoRestore(ctx),
   'GET /api/v1/sync/restore/jobs/:jobId': (ctx) => ownFinishedRestoreJob(ctx),
   'GET /api/v1/photos/receipt-drafts': (ctx) => oneReceiptDraft(ctx),
+  'GET /api/v1/community/compare': (ctx) => optedInOwnerWithPublishedBucket(ctx),
+  'POST /api/v1/receipts/parse': (ctx) => receiptParsedByOwnProvider(ctx),
+  'POST /api/v1/assistant/chat': (ctx) => assistantListsOneCar(ctx),
+  'POST /api/v1/sync/sheets/:providerId/resume': (ctx) => autoPausedSheets(ctx),
   'GET /api/v1/roles': (ctx) => oneCustomRole(ctx),
   'GET /api/v1/roles/:id/permissions': (ctx) => customRolePermissions(ctx),
   'GET /api/v1/overrides': (ctx) => oneOwnOverride(ctx),
@@ -1438,6 +1636,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   signupConfig.mode = signupModeWas;
+  communityConfig.mode = communityModeWas;
   stopReceiptStubs();
   setPushSenderForTest(null);
   sweepConfig(false);
