@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createId } from '@paralleldrive/cuid2';
-import { and, asc, type Column, eq, gt, inArray, ne, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, type Column, eq, gt, isNotNull, ne, or, type SQL, sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import type { AppHandle } from '../../db/handle';
 import { type LockTarget, lockAll } from '../../db/row-locks';
@@ -17,7 +17,6 @@ import {
   vehicles,
 } from '../../db/schema';
 import { isSyncError, NotFoundError, ValidationError } from '../../errors';
-import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { OPERATION_TIMEOUTS, withTimeout } from '../../utils/timeout';
 import { MAX_FILE_SIZE } from '../photos/photo-service';
@@ -77,8 +76,11 @@ export const onOthersRecordAtItsStorage = (leaverId: string): SQL =>
 const waitsOnACopy = (): SQL =>
   sql`not ${recipientHoldsReadableCopy()} and (${photoRowNamesAnotherAccount()} or ${recipientHasStorage()})`;
 
+const namesAStoredObject = (): SQL =>
+  sql`${photoRefs.status} = 'active' and ${photoRefs.storageRef} <> ''`;
+
 const copyable = (): SQL =>
-  sql`not ${recipientHoldsReadableCopy()} and not ${photoRowNamesAnotherAccount()} and ${recipientHasStorage()}`;
+  sql`${namesAStoredObject()} and not ${recipientHoldsReadableCopy()} and not ${photoRowNamesAnotherAccount()} and ${recipientHasStorage()}`;
 
 const droppable = (): SQL =>
   sql`not ${recipientHoldsReadableCopy()} and not ${photoRowNamesAnotherAccount()} and not ${recipientHasStorage()}`;
@@ -197,7 +199,10 @@ function copyCandidates(
     .limit(limit);
 }
 
-type Waiting = Pick<CopyCandidate, 'refId' | 'photoId' | 'fromProviderId' | 'recipientId'>;
+type Waiting = Pick<
+  CopyCandidate,
+  'refId' | 'photoId' | 'fromProviderId' | 'storageRef' | 'recipientId'
+>;
 
 type Checkpoint = 'go' | 'moved' | 'cancelled' | 'unusable target';
 
@@ -213,6 +218,7 @@ function refStillWaits(db: AppHandle, leaverId: string, photo: Waiting) {
       and(
         eq(photoRefs.id, photo.refId),
         eq(photoRefs.providerId, photo.fromProviderId),
+        eq(photoRefs.storageRef, photo.storageRef),
         eq(userProviders.userId, leaverId),
         sql`${photoEntityOwner()} = ${photo.recipientId}`,
         copyable()
@@ -302,6 +308,7 @@ export interface Repoint {
   entityType: string;
   entityId: string;
   fromProviderId: string;
+  storageRef: string;
   target: UserProvider;
   stored: StorageRef;
   now: Date;
@@ -604,6 +611,7 @@ async function settle(
       entityType: photo.entityType,
       entityId: photo.entityId,
       fromProviderId: photo.fromProviderId,
+      storageRef: photo.storageRef,
       target: written.row,
       stored: written.stored,
       now,
@@ -680,16 +688,13 @@ const resumeAfter = new Map<string, { request: DeletionRequest; after: string }>
 const cursorKey = (request: DeletionRequest) => `${request.id}:${request.dueAt.getTime()}`;
 
 async function forgetSettledCursors(): Promise<void> {
-  const ids = [...new Set([...resumeAfter.values()].map((cursor) => cursor.request.id))];
-  if (ids.length === 0) return;
+  if (resumeAfter.size === 0) return;
+  const requests = await appContext()
+    .asyncDb.select({ id: users.id, dueAt: users.deletionDueAt })
+    .from(users)
+    .where(isNotNull(users.deletionDueAt));
   const live = new Set<string>();
-  for (const batch of chunk(ids)) {
-    const rows = await appContext()
-      .asyncDb.select({ id: users.id, dueAt: users.deletionDueAt })
-      .from(users)
-      .where(inArray(users.id, batch));
-    for (const row of rows) if (row.dueAt) live.add(cursorKey({ id: row.id, dueAt: row.dueAt }));
-  }
+  for (const row of requests) if (row.dueAt) live.add(cursorKey({ id: row.id, dueAt: row.dueAt }));
   for (const key of [...resumeAfter.keys()]) if (!live.has(key)) resumeAfter.delete(key);
 }
 

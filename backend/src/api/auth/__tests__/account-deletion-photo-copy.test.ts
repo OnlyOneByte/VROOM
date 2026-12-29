@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import * as rowLocks from '../../../db/row-locks';
-import { countStatements, currentTrace, traceStatements } from '../../../db/statement-count';
+import { currentTrace, traceStatements } from '../../../db/statement-count';
 import {
   createTestApp,
   type DataEnvelope,
@@ -12,7 +12,6 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedCar, shareCar } from '../../../test-helpers/members';
 import type { SqlParam } from '../../../test-helpers/test-sql';
-import { SQLITE_BATCH_SIZE } from '../../../utils/chunk';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 import type { UploadParams } from '../../providers/domains/storage/storage-provider';
@@ -462,6 +461,97 @@ describe('photos on a car handed over before the account leaves', () => {
         realDownload({ providerType: 'fake', externalId: uploadedKey })
       ).rejects.toThrow();
       expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+    }
+  );
+
+  test.each([
+    ['a pending ref with no key', 'pending', ''],
+    ['a failed ref with no key', 'failed', ''],
+    ['a failed ref', 'failed', 'VROOM/Cars/never-stored.jpg'],
+    ['an active ref with no key', 'active', ''],
+  ])(
+    '%s on the leaving storage is never copied, so the recipient reads the real photo',
+    async (_, status, storageRef) => {
+      const backfill = `${leaving}-backfill`;
+      await addStorage(ctx.user.id, backfill);
+      await ctx.sql.run(
+        "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES ('a-backfill-ref', ?, ?, ?, ?)",
+        [PHOTO, backfill, storageRef, status]
+      );
+      const folderPage = spyOn(bucket(backfill), 'download').mockResolvedValue(
+        Buffer.from('<html>folder listing</html>')
+      );
+
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(1);
+
+      expect(folderPage).not.toHaveBeenCalled();
+      expect(await refsOf(PHOTO)).toEqual(
+        [
+          { provider_id: backfill, status },
+          { provider_id: receiving, status: 'active' },
+        ].sort((a, b) => a.provider_id.localeCompare(b.provider_id))
+      );
+      expect((await purgeDueDeletions(atDeadline())).purged).toBe(1);
+      const res = await thumbnail();
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe(BYTES);
+    }
+  );
+
+  const replaceTheSource = (change: string) =>
+    ctx.sql.run(`UPDATE photo_refs SET ${change} WHERE id = ?`, [REF]);
+
+  test.each([
+    ['names another object', "storage_ref = 'VROOM/Cars/replaced.jpg'"],
+    ['is no longer active', "status = 'pending', storage_ref = ''"],
+  ])('a source ref that %s once its bytes are downloaded is not uploaded', async (_, change) => {
+    const source = bucket(leaving);
+    const realDownload = source.download.bind(source);
+    spyOn(source, 'download').mockImplementation(async (...args) => {
+      const bytes = await realDownload(...args);
+      await replaceTheSource(change);
+      return bytes;
+    });
+    const uploads = spyOn(bucket(receiving), 'upload');
+
+    expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+    expect(uploads).not.toHaveBeenCalled();
+    expect(await refsOf(PHOTO)).toEqual([
+      { provider_id: leaving, status: change.includes('pending') ? 'pending' : 'active' },
+    ]);
+  });
+
+  test.each([
+    ['names another object', "storage_ref = 'VROOM/Cars/replaced.jpg'"],
+    ['is no longer active', "status = 'pending', storage_ref = ''"],
+  ])(
+    'a source ref that %s during the read-back is not repointed, and the upload is removed',
+    async (_, change) => {
+      const store = bucket(receiving);
+      const realUpload = store.upload.bind(store);
+      const realDownload = store.download.bind(store);
+      let uploadedKey = '';
+      spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
+        const stored = await realUpload(params);
+        uploadedKey = stored.externalId;
+        return stored;
+      });
+      const readBacks = spyOn(store, 'download').mockImplementationOnce(async (...args) => {
+        await replaceTheSource(change);
+        return realDownload(...args);
+      });
+
+      expect(await copyLeaverPhotos(leaveRequest(), inGrace())).toBe(0);
+
+      expect(readBacks).toHaveBeenCalledTimes(1);
+      expect(uploadedKey).not.toBe('');
+      await expect(
+        realDownload({ providerType: 'fake', externalId: uploadedKey })
+      ).rejects.toThrow();
+      expect(
+        await ctx.sql.all('SELECT id, provider_id FROM photo_refs WHERE photo_id = ?', [PHOTO])
+      ).toEqual([{ id: REF, provider_id: leaving }]);
     }
   );
 
@@ -1081,7 +1171,7 @@ describe('photos whose recipient has no storage to copy into', () => {
 });
 
 describe('where the grace copy had got to for each leaving account', () => {
-  const LEAVERS = SQLITE_BATCH_SIZE + 1;
+  const LEAVERS = 3;
   const leaverIds = Array.from({ length: LEAVERS }, (_, i) => `cursor-leaver-${i}`);
 
   async function insertRows(table: string, columns: string[], rows: SqlParam[][]): Promise<void> {
@@ -1134,29 +1224,34 @@ describe('where the grace copy had got to for each leaving account', () => {
     );
   }
 
-  test(
-    'a run looks more resume points up than one statement can bind in batches',
-    async () => {
-      await leaversWithOneRefEach();
-      const opening = spyOn(getStorageProviderRegistry(), 'createProviderInstance');
-      opening.mockRejectedValue(new Error('unreadable credentials'));
-      try {
-        for (const id of leaverIds) {
-          await copyLeaverPhotos({ id, dueAt: atDeadline() }, inGrace(), 1);
-        }
-        await ctx.sql.run(
-          `UPDATE users SET deletion_requested_at = NULL, deletion_due_at = NULL WHERE id LIKE 'cursor-leaver-%'`
-        );
+  const leaveAgain = (ids: string[]) =>
+    ctx.sql.run(
+      `UPDATE users SET deletion_requested_at = ?, deletion_due_at = ? WHERE id IN (${ids.map(() => '?').join(', ')})`,
+      [dueSecond - WEEK_SECONDS, dueSecond, ...ids]
+    );
 
-        const { statements } = await countStatements(() =>
-          copyPhotosForPendingDeletions(inGrace())
-        );
+  async function cursorsThenCancel(ids: string[]): Promise<void> {
+    await leaveAgain(ids);
+    for (const id of ids) await copyLeaverPhotos({ id, dueAt: atDeadline() }, inGrace(), 1);
+    await ctx.sql.run(
+      `UPDATE users SET deletion_requested_at = NULL, deletion_due_at = NULL WHERE id LIKE 'cursor-leaver-%'`
+    );
+  }
 
-        expect(statements).toBe(Math.ceil(LEAVERS / SQLITE_BATCH_SIZE) + 1);
-      } finally {
-        opening.mockRestore();
-      }
-    },
-    SETUP_TIMEOUT_MS
-  );
+  test('a run looks every resume point up in one statement that binds nothing per resume point', async () => {
+    await leaversWithOneRefEach();
+    const opening = spyOn(getStorageProviderRegistry(), 'createProviderInstance');
+    opening.mockRejectedValue(new Error('unreadable credentials'));
+    try {
+      await cursorsThenCancel(leaverIds.slice(0, 1));
+      const one = await traceStatements(() => copyPhotosForPendingDeletions(inGrace()));
+      await cursorsThenCancel(leaverIds);
+      const all = await traceStatements(() => copyPhotosForPendingDeletions(inGrace()));
+
+      expect(all.live.sent).toHaveLength(2);
+      expect(all.live.sent).toEqual(one.live.sent);
+    } finally {
+      opening.mockRestore();
+    }
+  });
 });

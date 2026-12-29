@@ -1565,6 +1565,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         entityType: 'vehicle',
         entityId: `${other}-car`,
         fromProviderId: `${leaving}-storage`,
+        storageRef: 'VROOM/a.jpg',
         target: row,
         stored: { providerType: 's3', externalId: 'VROOM/copied.jpg' },
         now: new Date(),
