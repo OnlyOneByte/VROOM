@@ -41,7 +41,7 @@ import {
 } from '../../../permissions/grants';
 import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
 import { FakeStorageProvider } from '../../providers/domains/storage/fake-provider';
-import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import * as storageRegistry from '../../providers/domains/storage/registry';
 import { scheduleDeletion } from '../deletion';
 import {
   copyLeaverPhotos,
@@ -1834,8 +1834,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         .from(userProviders)
         .where(eq(userProviders.id, target));
       if (!row) throw new Error('The copy needs the recipient storage');
-      const registry = getStorageProviderRegistry();
+      const registry = new storageRegistry.StorageProviderRegistry(appContext().asyncDb);
       spies.push(
+        spyOn(storageRegistry, 'getStorageProviderRegistry').mockReturnValue(registry),
         spyOn(registry, 'getDefaultProvider').mockResolvedValue({
           provider: destination,
           providerId: target,

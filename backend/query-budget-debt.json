@@ -144,6 +144,26 @@
       "issue": "#3545",
       "postgres": 4
     },
+    "POST /api/v1/vehicles/:vehicleId/photos": {
+      "issue": "#3545",
+      "postgres": 15
+    },
+    "POST /api/v1/photos/:entityType/:entityId": {
+      "issue": "#3545",
+      "postgres": 15
+    },
+    "POST /api/v1/sync/restore/from-provider": {
+      "issue": "#3545",
+      "postgres": 26
+    },
+    "POST /api/v1/sync/restore/from-backup": {
+      "issue": "#3545",
+      "postgres": 25
+    },
+    "POST /api/v1/sync/restore/uploads/:uploadId/restore": {
+      "issue": "#3545",
+      "postgres": 25
+    },
     "GET /api/v1/photos/receipt-drafts": {
       "issue": "#3545",
       "postgres": 5
@@ -273,18 +293,10 @@
     "GET /api/v1/auth/callback/link/:authProvider",
     "GET /api/v1/auth/callback/provider/google",
     "GET /api/v1/community/compare",
-    "POST /api/v1/vehicles/:vehicleId/photos",
-    "POST /api/v1/photos/:entityType/:entityId",
     "POST /api/v1/providers/:id/test",
     "POST /api/v1/receipts/parse",
     "POST /api/v1/assistant/chat",
     "POST /api/v1/sync/sheets/:providerId/resume",
-    "POST /api/v1/sync/restore/from-provider",
-    "POST /api/v1/sync/restore/from-backup",
-    "POST /api/v1/sync/restore/uploads",
-    "POST /api/v1/sync/restore/uploads/:uploadId/restore",
-    "POST /api/v1/admin/setup",
-    "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
-    "DELETE /api/v1/sync/restore/uploads/:uploadId"
+    "POST /api/v1/admin/setup"
   ]
 }
