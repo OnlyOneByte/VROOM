@@ -1557,12 +1557,11 @@ function googleDriveGrants(): void {
     Response.json({ email: DRIVE_EMAIL, email_verified: true })) as unknown as typeof fetch;
 }
 
-async function reconnectGoogleDrive(ctx: TestApp): Promise<PreparedCall> {
-  const user = await createInvitee(ctx, 'budget-provider-callback');
+async function staleGoogleDrive(userId: string): Promise<string> {
   const [row] = await appContext()
     .asyncDb.insert(schema.userProviders)
     .values({
-      userId: user.id,
+      userId,
       domain: 'storage',
       providerType: 'google-drive',
       displayName: 'Budget Drive',
@@ -1571,24 +1570,50 @@ async function reconnectGoogleDrive(ctx: TestApp): Promise<PreparedCall> {
       status: 'needs_reauth',
     })
     .returning({ id: schema.userProviders.id });
-  const providerId = row?.id as string;
-  const connect = `/api/v1/auth/providers/connect/google?returnTo=${encodeURIComponent(PROVIDER_RETURN_TO)}&nonce=${PROVIDER_NONCE}&providerId=${providerId}`;
-  const path = await googleReturns(user, connect, PROVIDER_CALLBACK);
+  return row?.id as string;
+}
+
+async function googleDriveRowsOf(providerIds: string[]) {
+  const rows = await appContext()
+    .asyncDb.select({
+      id: schema.userProviders.id,
+      status: schema.userProviders.status,
+      config: schema.userProviders.config,
+      credentials: schema.userProviders.credentials,
+    })
+    .from(schema.userProviders)
+    .where(inArray(schema.userProviders.id, providerIds));
+  return providerIds.map((id) => {
+    const row = rows.find((candidate) => candidate.id === id);
+    return { status: row?.status, config: row?.config, stale: row?.credentials === 'budget-stale' };
+  });
+}
+
+function driveConnectPath(providerId: string): string {
+  return `/api/v1/auth/providers/connect/google?returnTo=${encodeURIComponent(PROVIDER_RETURN_TO)}&nonce=${PROVIDER_NONCE}&providerId=${providerId}`;
+}
+
+async function reconnectGoogleDrive(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-provider-callback');
+  const warmId = await staleGoogleDrive(user.id);
+  const measuredId = await staleGoogleDrive(user.id);
+  const returns = [
+    await googleReturn(user, driveConnectPath(warmId), PROVIDER_CALLBACK),
+    await googleReturn(user, driveConnectPath(measuredId), PROVIDER_CALLBACK),
+  ];
+  const needsReauth = { status: 'needs_reauth', config: {}, stale: true };
+  const reconnected = { status: 'active', config: { accountEmail: DRIVE_EMAIL }, stale: false };
+  expect(await googleDriveRowsOf([warmId, measuredId])).toEqual([needsReauth, needsReauth]);
   googleDriveGrants();
+  const path = () => returns.shift() ?? PROVIDER_CALLBACK;
   const check = async (res: Response) => {
     try {
       expect(res.status).toBe(302);
       expect(res.headers.get('location')).toBe(
         `${CONFIG.frontend.url}${PROVIDER_RETURN_TO}?provider_connected=true&nonce=${PROVIDER_NONCE}`
       );
-      const [saved] = await appContext()
-        .asyncDb.select({
-          status: schema.userProviders.status,
-          config: schema.userProviders.config,
-        })
-        .from(schema.userProviders)
-        .where(eq(schema.userProviders.id, providerId));
-      expect(saved).toEqual({ status: 'active', config: { accountEmail: DRIVE_EMAIL } });
+      expect(returns).toEqual([]);
+      expect(await googleDriveRowsOf([warmId, measuredId])).toEqual([reconnected, reconnected]);
     } finally {
       stopOAuthStubs();
     }
@@ -1596,19 +1621,40 @@ async function reconnectGoogleDrive(ctx: TestApp): Promise<PreparedCall> {
   return { path, call: {}, cookie: user.cookie, check };
 }
 
-async function testFakeStorage(ctx: TestApp): Promise<PreparedCall> {
-  const { user, providerId } = await userWithFakeStorage(ctx, 'budget-provider-test');
+const MODEL_OK = { choices: [{ message: { role: 'assistant', content: 'OK' } }] };
+
+async function testModelProvider(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-provider-test');
+  const created = await user.request('POST', '/api/v1/providers', {
+    domain: 'llm',
+    providerType: 'openai-compatible',
+    displayName: 'Budget model',
+    credentials: { apiKey: ['budget', 'test', 'key'].join('-') },
+    config: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
+  });
+  expect(created.status, await created.clone().text()).toBe(201);
+  const providerId = (await json<DataEnvelope<{ id: string }>>(created)).data.id;
+  const modelCalls: string[] = [];
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    modelCalls.push(String(url));
+    return Response.json(MODEL_OK);
+  }) as unknown as typeof fetch;
   const check = async (res: Response) => {
-    expect(await dataOf<object>(res)).toEqual({ ok: true, message: 'Connected' });
-    const [saved] = await appContext()
-      .asyncDb.select({
-        status: schema.userProviders.status,
-        lastCheckedAt: schema.userProviders.lastCheckedAt,
-      })
-      .from(schema.userProviders)
-      .where(eq(schema.userProviders.id, providerId));
-    expect(saved?.status).toBe('active');
-    expect(saved?.lastCheckedAt).toBeInstanceOf(Date);
+    try {
+      expect(await dataOf<object>(res)).toEqual({ ok: true, message: 'Connected' });
+      expect(modelCalls).toHaveLength(1);
+      const [saved] = await appContext()
+        .asyncDb.select({
+          status: schema.userProviders.status,
+          lastCheckedAt: schema.userProviders.lastCheckedAt,
+        })
+        .from(schema.userProviders)
+        .where(eq(schema.userProviders.id, providerId));
+      expect(saved?.status).toBe('active');
+      expect(saved?.lastCheckedAt).toBeInstanceOf(Date);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   };
   return { path: `/api/v1/providers/${providerId}/test`, call: {}, cookie: user.cookie, check };
 }
@@ -1657,7 +1703,7 @@ async function firstRunSetup(ctx: TestApp): Promise<PreparedCall> {
 const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> = {
   'GET /api/v1/auth/callback/link/:authProvider': (ctx) => linkSecondGoogleSignIn(ctx),
   'GET /api/v1/auth/callback/provider/google': (ctx) => reconnectGoogleDrive(ctx),
-  'POST /api/v1/providers/:id/test': (ctx) => testFakeStorage(ctx),
+  'POST /api/v1/providers/:id/test': (ctx) => testModelProvider(ctx),
   'POST /api/v1/admin/setup': (ctx) => firstRunSetup(ctx),
   'GET /api/v1/sync/backups/providers': (ctx) =>
     oneStorageProvider(ctx, async (res) => {
