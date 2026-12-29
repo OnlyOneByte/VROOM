@@ -550,6 +550,12 @@ test('the public calendar feed is traced with every event kind in it', () => {
 });
 
 test('each scenario route is budgeted at exactly its measured count', () => {
+  const unbudgetedScenarios = Object.keys(BUDGET_SCENARIOS).filter((key) => !budgets.routes[key]);
+  expect(unbudgetedScenarios, 'these scenario routes have no entry in query-budgets.json').toEqual(
+    []
+  );
+  const unmeasuredScenarios = Object.keys(BUDGET_SCENARIOS).filter((key) => !traces[key]);
+  expect(unmeasuredScenarios, 'these scenario routes recorded no measurement').toEqual([]);
   const measured = Object.keys(BUDGET_SCENARIOS).map((key) => [
     key,
     { [DB]: traces[key]?.roundTrips, detached: traces[key]?.detached },
