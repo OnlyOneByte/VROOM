@@ -230,6 +230,7 @@ src/api/photos/__tests__/entity-ownership-gate.test.ts
 src/api/photos/__tests__/orphan-photos.test.ts
 src/api/photos/__tests__/photo-authorize.test.ts
 src/api/photos/__tests__/photo-change-tracker.test.ts
+src/api/photos/__tests__/photo-reads-parity.test.ts
 src/api/photos/__tests__/photo-repository-finders.test.ts
 src/api/photos/__tests__/photo-repository.property.test.ts
 src/api/photos/__tests__/photo-route-round-trips.test.ts
