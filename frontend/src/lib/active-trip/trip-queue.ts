@@ -40,10 +40,10 @@ export interface TripQueueStore {
 }
 
 export interface TripQueueApi {
-	start(data: StartTripRequest): Promise<TripDraft>;
-	checkIn(id: string, vehicleId: string, points: CheckinPoint[]): Promise<number>;
-	end(id: string, vehicleId: string, data: EndTripRequest): Promise<Trip>;
-	discard(id: string, vehicleId: string): Promise<void>;
+	start(data: StartTripRequest, owner: string): Promise<TripDraft>;
+	checkIn(id: string, vehicleId: string, points: CheckinPoint[], owner: string): Promise<number>;
+	end(id: string, vehicleId: string, data: EndTripRequest, owner: string): Promise<Trip>;
+	discard(id: string, vehicleId: string, owner: string): Promise<void>;
 }
 
 export type FlushStep = 'start' | 'checkins' | 'end' | 'discard';
@@ -106,13 +106,14 @@ async function send(
 	trip: LocalTrip,
 	step: FlushStep,
 	store: TripQueueStore,
-	api: TripQueueApi
+	api: TripQueueApi,
+	owner: string
 ): Promise<FlushOutcome | null> {
 	const serverId = trip.serverId as string;
 	if (step === 'discard') {
-		const id = trip.serverId ?? (trip.startTried ? await draftIdOf(trip, api) : null);
+		const id = trip.serverId ?? (trip.startTried ? await draftIdOf(trip, api, owner) : null);
 		if (id) {
-			await api.discard(id, trip.vehicleId).catch(error => {
+			await api.discard(id, trip.vehicleId, owner).catch(error => {
 				if (!isStatus(error, 404)) throw error;
 			});
 		}
@@ -125,7 +126,7 @@ async function send(
 				sameTrip(stored, trip) ? { ...stored, startTried: true } : undefined
 			);
 		}
-		const draft = await api.start(startRequestOf(trip));
+		const draft = await api.start(startRequestOf(trip), owner);
 		await store.update(stored =>
 			sameTrip(stored, trip) ? { ...stored, serverId: draft.id } : undefined
 		);
@@ -133,7 +134,7 @@ async function send(
 	}
 	if (step === 'checkins') {
 		const batch = trip.points.slice(trip.sentPoints, trip.sentPoints + MAX_POINTS_PER_BATCH);
-		await api.checkIn(serverId, trip.vehicleId, batch);
+		await api.checkIn(serverId, trip.vehicleId, batch, owner);
 		await store.update(stored =>
 			sameTrip(stored, trip)
 				? {
@@ -148,15 +149,19 @@ async function send(
 		return null;
 	}
 	const end = trip.end as EndTripRequest;
-	const saved = await api.end(serverId, trip.vehicleId, end);
+	const saved = await api.end(serverId, trip.vehicleId, end, owner);
 	await store.update(stored => (sameTrip(stored, trip) ? null : undefined));
 	return { kind: 'saved', trip: saved };
 }
 
-async function draftIdOf(trip: LocalTrip, api: TripQueueApi): Promise<string | null> {
+async function draftIdOf(
+	trip: LocalTrip,
+	api: TripQueueApi,
+	owner: string
+): Promise<string | null> {
 	try {
 		const { startLocation: _label, startPoint: _point, ...bare } = trip;
-		return (await api.start(startRequestOf(bare))).id;
+		return (await api.start(startRequestOf(bare), owner)).id;
 	} catch (error) {
 		if (classifySyncFailure(error) === 'terminal') return null;
 		throw error;
@@ -193,14 +198,18 @@ async function settleRejection(
 	return { kind: 'rejected', step, error, kept: false };
 }
 
-export async function flushTrip(store: TripQueueStore, api: TripQueueApi): Promise<FlushOutcome> {
+export async function flushTrip(
+	store: TripQueueStore,
+	api: TripQueueApi,
+	owner: string
+): Promise<FlushOutcome> {
 	let sent = false;
 	for (;;) {
 		const trip = await store.read();
 		const step = trip ? nextStep(trip) : null;
 		if (!trip || !step) return trip || sent ? { kind: 'synced' } : { kind: 'idle' };
 		try {
-			const done = await send(trip, step, store, api);
+			const done = await send(trip, step, store, api, owner);
 			if (done) return done;
 		} catch (error) {
 			if (classifySyncFailure(error) !== 'terminal') return { kind: 'waiting', step, error };

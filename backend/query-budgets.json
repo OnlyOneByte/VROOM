@@ -137,11 +137,7 @@
     "GET /api/v1/vehicles/:vehicleId/drivers/balances": { "sqlite": 2, "postgres": 2, "detached": 0 },
     "GET /api/v1/vehicles/:vehicleId/drivers/backfill": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "POST /api/v1/vehicles/:vehicleId/drivers": { "sqlite": 5, "postgres": 5, "detached": 4 },
-    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview": {
-      "sqlite": 8,
-      "postgres": 8,
-      "detached": 4
-    },
+    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview": { "sqlite": 3, "postgres": 3, "detached": 2 },
     "PUT /api/v1/vehicles/:vehicleId/drivers/rules": { "sqlite": 4, "postgres": 4, "detached": 4 },
     "PATCH /api/v1/vehicles/:vehicleId/drivers/:driverId": {
       "sqlite": 5,
