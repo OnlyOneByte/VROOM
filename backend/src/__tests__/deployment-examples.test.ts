@@ -370,7 +370,7 @@ describe('the Postgres example', () => {
       (compose: string) =>
         compose.replace(
           /^ {2}postgres:$/m,
-          '  postgres-replica:\n    image: postgres:17.6-alpine\n\n  postgres:'
+          '  postgres-replica:\n    image: postgres:17.12-alpine\n\n  postgres:'
         ),
     ],
     [
@@ -398,7 +398,7 @@ describe('the Postgres example', () => {
     ]);
   });
 
-  test.each(['postgres:17-alpine', 'postgres:latest', 'postgres:17.6'])(
+  test.each(['postgres:17-alpine', 'postgres:latest', 'postgres:17.12'])(
     'the CI image step fails on an unpinned tag: %s',
     (tag) => {
       const dir = composeCopyWithImage(tag);
