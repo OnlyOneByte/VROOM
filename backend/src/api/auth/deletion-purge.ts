@@ -22,9 +22,6 @@ import { type LockTarget, lockAll, lockRows, rowLock } from '../../db/row-locks'
 import {
   auditEvents,
   expenses,
-  insuranceClaims,
-  insurancePolicies,
-  odometerEntries,
   photoRefs,
   photos,
   reminders,
@@ -43,6 +40,13 @@ import { holdRoleManagers, leavesAnAdmin } from '../../permissions/role-managers
 import { logger } from '../../utils/logger';
 import { auditRow } from '../audit/audit-log';
 import { UPDATED_AT_STEP_MS } from '../expenses/updated-at';
+import {
+  copyLeaverPhotos,
+  droppedPhotoCounts,
+  onOthersRecordAtItsStorage,
+  photoEntityOwner,
+  waitsOnACopy,
+} from './deletion-photo-copy';
 import { DEMO_USER_ID } from './demo-account';
 
 export const PURGE_BATCH_SIZE = 25;
@@ -62,25 +66,6 @@ export type PurgeTally = Record<PurgeOutcome | 'failed', number>;
 interface DueRequest {
   id: string;
   dueAt: Date | null;
-}
-
-const ownerOfCar = (car: SQL) =>
-  sql`(select ${vehicles.userId} from ${vehicles} where ${vehicles.id} = ${car})`;
-
-const carOf = (table: typeof expenses | typeof odometerEntries) =>
-  sql`(select ${table.vehicleId} from ${table} where ${table.id} = ${photos.entityId})`;
-
-function photoEntityOwner(): SQL {
-  const policyOwner = sql`(select ${insurancePolicies.userId} from ${insurancePolicies} where ${insurancePolicies.id} = ${photos.entityId})`;
-  const claimOwner = sql`(select ${insurancePolicies.userId} from ${insuranceClaims} inner join ${insurancePolicies} on ${eq(insurancePolicies.id, insuranceClaims.policyId)} where ${insuranceClaims.id} = ${photos.entityId})`;
-  const byEntity = sql`case ${photos.entityType}
-    when 'vehicle' then ${ownerOfCar(sql`${photos.entityId}`)}
-    when 'expense' then ${ownerOfCar(carOf(expenses))}
-    when 'odometer_entry' then ${ownerOfCar(carOf(odometerEntries))}
-    when 'insurance_policy' then ${policyOwner}
-    when 'insurance_claim' then ${claimOwner}
-  end`;
-  return sql`coalesce(${byEntity}, ${photos.userId})`;
 }
 
 const share = (rows: SQL): LockTarget => ({ strength: 'share', rows });
@@ -181,19 +166,18 @@ async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boolean> {
 }
 
 async function photosElsewhereNeedTheAccount(tx: AppHandle, userId: string): Promise<boolean> {
-  const elsewhere = sql`${photoEntityOwner()} <> ${userId}`;
-  const atItsStorage = await tx
+  const waiting = await tx
     .select({ id: photoRefs.id })
     .from(photoRefs)
     .innerJoin(userProviders, eq(userProviders.id, photoRefs.providerId))
     .innerJoin(photos, eq(photos.id, photoRefs.photoId))
-    .where(and(eq(userProviders.userId, userId), elsewhere))
+    .where(and(onOthersRecordAtItsStorage(userId), waitsOnACopy()))
     .limit(1);
-  if (atItsStorage.length > 0) return true;
+  if (waiting.length > 0) return true;
   const namingIt = await tx
     .select({ id: photos.id })
     .from(photos)
-    .where(and(eq(photos.userId, userId), elsewhere))
+    .where(and(eq(photos.userId, userId), sql`${photoEntityOwner()} <> ${userId}`))
     .limit(1);
   return namingIt.length > 0;
 }
@@ -273,7 +257,27 @@ async function attributeToFormerMember(tx: AppHandle, userId: string, now: Date)
     .where(createdOnOthersCars(userId));
 }
 
+async function recordDroppedPhotos(tx: AppHandle, userId: string, now: Date): Promise<void> {
+  const counts = await droppedPhotoCounts(tx, userId);
+  if (counts.size === 0) return;
+  await tx.insert(auditEvents).values(
+    [...counts].map(([recipientId, count]) => ({
+      id: createId(),
+      ...auditRow({
+        action: 'account.photos_dropped',
+        actorUserId: null,
+        actorKind: 'system',
+        targetType: 'user',
+        targetId: recipientId,
+        details: { count },
+      }),
+      occurredAt: now.getTime(),
+    }))
+  );
+}
+
 async function removeAccount(tx: AppHandle, userId: string, now: Date): Promise<void> {
+  await recordDroppedPhotos(tx, userId, now);
   await removeItsPhotosAndStorage(tx, userId);
   await keepRolesOthersHold(tx, userId);
   await attributeToFormerMember(tx, userId, now);
@@ -324,6 +328,7 @@ function duePage(now: Date, after: DueRequest | null): Promise<DueRequest[]> {
 
 async function tryPurge(userId: string, now: Date): Promise<PurgeOutcome | 'failed'> {
   try {
+    await copyLeaverPhotos(userId, now);
     const outcome = await purgeAccount(userId, now);
     if (outcome !== 'purged' && outcome !== 'not_due') {
       logger.info('Account deletion stays blocked', { userId, reason: outcome });

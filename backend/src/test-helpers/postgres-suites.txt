@@ -55,6 +55,7 @@ src/api/audit/__tests__/audit-log.test.ts
 src/api/auth/__tests__/account-deletion-every-table.test.ts
 src/api/auth/__tests__/account-deletion-http.test.ts
 src/api/auth/__tests__/account-deletion-lock-order.test.ts
+src/api/auth/__tests__/account-deletion-photo-copy.test.ts
 src/api/auth/__tests__/account-deletion-purge.test.ts
 src/api/auth/__tests__/account-deletion-sign-in.test.ts
 src/api/auth/__tests__/account-events.test.ts

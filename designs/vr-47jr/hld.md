@@ -298,18 +298,18 @@ Postgres in CI through `postgres-suites.txt`, with fake buckets through the exis
   `(recipient row, recipient)` occur. `user_providers` rows are unchanged after the copy. A
   `lost` repoint deletes its upload. A superseded pending ref at the target leaves one ref.
 
-Existing tests that assert `photos_elsewhere` for a ref whose recipient has no storage are
-updated to the drop-and-audit outcome. These are `account-deletion-purge.test.ts` (the
-by-record-owner loop and the hand-over-gone case), `account-deletion-every-table.test.ts`
-(~605) and `account-deletion-two-connections.test.ts` (~1486). The photo-row-naming-the-leaver
-tests stay as they are.
+Existing tests: on inspection, the by-record-owner loop and `account-deletion-every-table.test.ts`
+(~605) name the leaver on the photo row, and the hand-over-gone case has a recipient with
+storage, so all of them keep `photos_elsewhere` unchanged. The one ref whose recipient had no
+storage, `account-deletion-two-connections.test.ts` (~1486), now gives that recipient storage so
+the test keeps proving that a ref committed while the purge waits still blocks it.
 
-New `auth/__tests__/account-deletion-photo-copy-two-connections.test.ts` (**AC8**): Postgres
-only, `skipIf(!POSTGRES_LOCK_TEST_URL)`, with the same harness as the existing two-connection
-suite.
-- **Repoint first**: the holder runs L1, L2 and the update and keeps its transaction open. The
-  purge starts, and a gate polls `pg_blocking_pids(purge pid)` until it contains the holder's
-  pid. The holder commits → `purged`, with one ref at the recipient.
+The **AC8** cases are added to the existing `account-deletion-two-connections.test.ts` suite
+(Postgres only, `skipIf(!POSTGRES_LOCK_TEST_URL)`, already in `test:postgres-locks`), reusing its
+holder, blocker and `pg_blocking_pids` helpers.
+- **Repoint first**: `repointToRecipient` runs with a gate after its L1 and L2 lock statement and
+  keeps its transaction open. The purge starts, and a gate polls `pg_blocking_pids` until the
+  purge waits on the repoint. The repoint commits → `purged`, with one ref at the recipient.
 - **Purge first**: a blocker holds a session row `FOR SHARE`, so the purge waits after taking the
   provider lock. `repointToRecipient` starts, and the gate waits until its pid is blocked by the
   purge. The blocker commits → the purge returns `photos_elsewhere` and rolls back, then the

@@ -30,7 +30,7 @@ function skippable(error: unknown): boolean {
   return error instanceof ValidationError || error instanceof NotFoundError;
 }
 
-async function copyTarget(photo: Waiting, category: PhotoCategory): Promise<string | null> {
+export async function copyTarget(photo: Waiting, category: PhotoCategory): Promise<string | null> {
   const accepts = (provider: StorageProvider) =>
     capabilitiesOf(provider).arbitraryFiles || isImageMimeType(photo.mime_type);
   try {
