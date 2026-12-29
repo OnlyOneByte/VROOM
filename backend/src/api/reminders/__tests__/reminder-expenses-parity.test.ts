@@ -1,11 +1,20 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
+import { CONFIG } from '../../../config';
 import { errorHandler, optionalAuth } from '../../../middleware';
-import { routeGuard } from '../../../permissions/route-guard';
-import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { clearRateLimits } from '../../../middleware/rate-limit';
+import { DEFERRED_SESSION_ROUTES, routeGuard } from '../../../permissions/route-guard';
+import {
+  createTestApp,
+  SETUP_TIMEOUT_MS,
+  socketFrom,
+  type TestApp,
+} from '../../../test-helpers/http-client';
 import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
+import { SESSION_COOKIE_NAME } from '../../auth/session-store';
+import { ReminderRepository } from '../repository';
 import { DEV_REFERENCE_SHA, devReminderExpenseRoutes } from './reference/dev-reminder-expenses';
 
 pinProcessTimeZone('America/New_York');
@@ -14,6 +23,7 @@ const NOW = new Date('2024-03-20T15:30:00.000Z');
 const CAR = 'rxp-car';
 const CAR_TWO = 'rxp-car-two';
 const STRANGER_CAR = 'rxp-stranger-car';
+const HIDDEN_FIRST_CAR = 'rxp-a-hidden-car';
 const EMPTY = 'rxp-r-empty';
 const NO_CAR = 'rxp-r-no-car';
 const THREE = 'rxp-r-three';
@@ -21,6 +31,11 @@ const STRANGERS = 'rxp-r-stranger';
 const PRIVATE = 'rxp-r-private';
 const TIED = 'rxp-r-tied';
 const MISSING = 'rxp-r-missing';
+const DENIED_THEN_HIDDEN = 'rxp-r-denied-then-hidden';
+const HIDDEN_THEN_DENIED = 'rxp-r-hidden-then-denied';
+const ROUTE_KEY = 'GET /api/v1/reminders/:id/expenses';
+const limits = CONFIG.rateLimit.global as { limit: number };
+const savedLimit = limits.limit;
 const BASE = 1_706_000_000;
 
 const referenceApp = new Hono();
@@ -59,13 +74,13 @@ interface ExpenseSeed {
   reminderId: string;
   category: string;
   date: number;
-  createdAt?: number;
+  createdAt?: number | null;
   userId?: string;
   extra?: string;
 }
 
 async function expense(row: ExpenseSeed): Promise<void> {
-  const created = row.createdAt ?? row.date;
+  const created = row.createdAt === undefined ? row.date : row.createdAt;
   await ctx.sql.run(
     `INSERT INTO expenses (id, vehicle_id, user_id, created_by, category, tags, date, mileage, description, expense_amount, volume, fuel_type, group_id, group_total, split_method, lat_e6, lng_e6, loc_precision, source_type, source_id, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, '["auto"]', ?, 1200, 'Generated', 12345, ${row.extra === 'fuel' ? '9.5' : 'NULL'}, ${row.extra === 'fuel' ? "'87 (Regular)'" : 'NULL'}, ${row.extra === 'split' ? "'rxp-group', 24690, 'even'" : 'NULL, NULL, NULL'}, ${row.extra === 'split' ? "40712345, -74012345, 'exact'" : 'NULL, NULL, NULL'}, 'reminder', ?, ?, ?)`,
@@ -78,7 +93,7 @@ async function expense(row: ExpenseSeed): Promise<void> {
       row.date,
       row.reminderId,
       created,
-      created,
+      created ?? row.date,
     ]
   );
 }
@@ -88,6 +103,7 @@ async function seed(): Promise<void> {
   await seedCar(ctx, CAR_TWO);
   m = await seedMembers(ctx, CAR, 'rxp');
   await seedCar(ctx, STRANGER_CAR, m.stranger.id);
+  await seedCar(ctx, HIDDEN_FIRST_CAR, m.stranger.id);
   const owner = ctx.user.id;
   await ctx.sql.run(
     "INSERT INTO user_preferences (user_id, currency_unit) VALUES (?, 'BHD') ON CONFLICT (user_id) DO UPDATE SET currency_unit = 'BHD'",
@@ -99,6 +115,8 @@ async function seed(): Promise<void> {
   await reminder(STRANGERS, m.stranger.id, [STRANGER_CAR]);
   await reminder(PRIVATE, owner, [CAR_TWO]);
   await reminder(TIED, owner, [CAR]);
+  await reminder(DENIED_THEN_HIDDEN, owner, [CAR, STRANGER_CAR]);
+  await reminder(HIDDEN_THEN_DENIED, owner, [HIDDEN_FIRST_CAR, CAR]);
   await expense({
     id: 'rxp-e3',
     car: CAR_TWO,
@@ -164,6 +182,14 @@ async function seed(): Promise<void> {
     createdAt: BASE + 5,
   });
   await expense({
+    id: 'rxp-t-null',
+    car: CAR,
+    reminderId: TIED,
+    category: 'misc',
+    date: BASE,
+    createdAt: null,
+  });
+  await expense({
     id: 'rxp-t-first',
     car: CAR,
     reminderId: TIED,
@@ -214,6 +240,8 @@ beforeEach(async () => {
 }, SETUP_TIMEOUT_MS);
 
 afterEach(() => {
+  limits.limit = savedLimit;
+  clearRateLimits();
   ctx.close();
   setSystemTime();
 });
@@ -263,23 +291,87 @@ describe('GET /reminders/:id/expenses matches dev', () => {
     expect(denied['editor']).toBe(403);
   });
 
-  test('rows on the same date come back by creation time, then id', async () => {
-    expect(await ids(ctx.cookie, TIED)).toEqual(['rxp-t-first', 'rxp-t-c', 'rxp-t-a', 'rxp-t-b']);
-    expect(await ids(m.viewer.cookie, TIED)).toEqual([
-      'rxp-t-first',
-      'rxp-t-c',
-      'rxp-t-a',
-      'rxp-t-b',
-    ]);
+  test('a denied car and a hidden car on one reminder answer as the first linked car does', async () => {
+    await overrideOn(ctx, CAR, m.editor, 'vehicle.reminder.read', 'deny');
+    const editor = [{ name: 'editor', cookie: m.editor.cookie }];
+    expect(await expectParity(DENIED_THEN_HIDDEN, editor)).toEqual({ editor: 403 });
+    expect(await expectParity(HIDDEN_THEN_DENIED, editor)).toEqual({ editor: 404 });
+  });
+
+  test('rows on the same date come back by creation time with no time first, then id', async () => {
+    const order = ['rxp-t-first', 'rxp-t-null', 'rxp-t-c', 'rxp-t-a', 'rxp-t-b'];
+    expect(await ids(ctx.cookie, TIED)).toEqual(order);
+    expect(await ids(m.viewer.cookie, TIED)).toEqual(order);
+  });
+
+  test('the owner currency comes with the reminder, without a separate preferences read', async () => {
+    for (const cookie of [ctx.cookie, m.viewer.cookie, m.coOwner.cookie]) {
+      for (const reminderId of [EMPTY, THREE, PRIVATE, TIED]) {
+        const trace = await traceRequest(async () =>
+          ctx.app.request(path(reminderId), { headers: { cookie } })
+        );
+        expect(trace.roundTrips).toBeLessThanOrEqual(3);
+        expect(
+          trace.sql.filter((text) => /^select [^()]* from "user_preferences"/i.test(text))
+        ).toEqual([]);
+      }
+    }
+    const res = await ctx.app.request(path(THREE), { headers: { cookie: m.viewer.cookie } });
+    const body = (await res.json()) as { data: { id: string; expenseAmount: number }[] };
+    expect(body.data).toEqual([expect.objectContaining({ id: 'rxp-e1', expenseAmount: 12.345 })]);
   });
 
   test('the owner and a member read it in at most three round trips', async () => {
-    for (const cookie of [ctx.cookie, m.viewer.cookie]) {
-      const trace = await traceRequest(async () =>
-        ctx.app.request(path(EMPTY), { headers: { cookie } })
-      );
-      expect(trace.status).toBe(200);
-      expect(trace.roundTrips).toBeLessThanOrEqual(3);
+    for (const cookie of [ctx.cookie, m.viewer.cookie, m.editor.cookie]) {
+      for (const reminderId of [EMPTY, THREE]) {
+        const trace = await traceRequest(async () =>
+          ctx.app.request(path(reminderId), { headers: { cookie } })
+        );
+        expect(trace.status).toBe(200);
+        expect(trace.roundTrips).toBeLessThanOrEqual(3);
+      }
     }
+  });
+
+  test('expenses are checked against the grants read with them', async () => {
+    const linkedCars = ReminderRepository.prototype.vehicleIdsOf;
+    const handOver = spyOn(ReminderRepository.prototype, 'vehicleIdsOf').mockImplementation(
+      async function (this: ReminderRepository, id: string) {
+        const cars = await linkedCars.call(this, id);
+        await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [m.viewer.id, CAR]);
+        await ctx.sql.run('DELETE FROM vehicle_shares WHERE vehicle_id = ?', [CAR]);
+        await ctx.sql.run(
+          'UPDATE expenses SET user_id = ?, source_type = NULL, source_id = NULL WHERE vehicle_id = ?',
+          [m.viewer.id, CAR]
+        );
+        await ctx.sql.run('DELETE FROM reminder_vehicles WHERE vehicle_id = ?', [CAR]);
+        return cars;
+      }
+    );
+    try {
+      expect(await ids(m.viewer.cookie, THREE)).toEqual([]);
+    } finally {
+      handOver.mockRestore();
+    }
+  });
+
+  test('a signed-in caller is limited per account, not by a busy shared address', async () => {
+    expect(DEFERRED_SESSION_ROUTES.has(ROUTE_KEY)).toBe(false);
+    limits.limit = 1;
+    const ip = '198.51.100.21';
+    const signedOut = () =>
+      ctx.app.request(
+        `/api/v1/vehicles/${CAR}`,
+        { headers: { cookie: `${SESSION_COOKIE_NAME}=not-a-session` } },
+        socketFrom(ip)
+      );
+    for (let i = 0; i < 10; i++) expect((await signedOut()).status).toBe(401);
+    expect((await signedOut()).status).toBe(429);
+    const res = await ctx.app.request(
+      path(EMPTY),
+      { headers: { cookie: ctx.cookie } },
+      socketFrom(ip)
+    );
+    expect(res.status).toBe(200);
   });
 });
