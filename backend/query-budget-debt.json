@@ -156,6 +156,18 @@
       "issue": "#3545",
       "postgres": 4
     },
+    "POST /api/v1/providers": {
+      "issue": "#3545",
+      "postgres": 11
+    },
+    "DELETE /api/v1/providers/:id": {
+      "issue": "#3545",
+      "postgres": 19
+    },
+    "POST /api/v1/providers/:id/backfill": {
+      "issue": "#3545",
+      "postgres": 11
+    },
     "POST /api/v1/shares/:id/resend": {
       "issue": "#3545",
       "postgres": 12
@@ -189,9 +201,7 @@
     "POST /api/v1/auth/refresh",
     "POST /api/v1/vehicles/:vehicleId/photos",
     "POST /api/v1/photos/:entityType/:entityId",
-    "POST /api/v1/providers",
     "POST /api/v1/providers/:id/test",
-    "POST /api/v1/providers/:id/backfill",
     "POST /api/v1/receipts/parse",
     "POST /api/v1/assistant/chat",
     "POST /api/v1/sync/sheets/:providerId/resume",
@@ -207,7 +217,6 @@
     "POST /api/v1/admin/users/:id/disable",
     "POST /api/v1/admin/users/:id/enable",
     "POST /api/v1/admin/users/:id/sessions/end",
-    "PUT /api/v1/providers/:id",
     "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
     "PUT /api/v1/roles/:id/permissions",
     "PUT /api/v1/overrides",
@@ -220,7 +229,6 @@
     "DELETE /api/v1/admin/invites/:id",
     "DELETE /api/v1/admin/pending-accounts/:id",
     "DELETE /api/v1/auth/sessions",
-    "DELETE /api/v1/providers/:id",
     "DELETE /api/v1/roles/:id",
     "DELETE /api/v1/role-assignments",
     "DELETE /api/v1/overrides"

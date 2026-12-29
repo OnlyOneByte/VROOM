@@ -129,7 +129,8 @@ before `purgeDueDeletions`:
    next and wraps to the start after its last page. Each `copyPhotosForPendingDeletions` run
    first drops only the cursors whose account is gone or no longer has that request
    (`deletion_due_at` null, or a later request with a new due time, whose cursor nothing reads
-   again); a due account keeps its cursor. A full page of refs that keep failing therefore can't starve
+   again); a due account keeps its cursor. The accounts behind the cursors are looked up in
+   `chunk()` batches, so any number of cursors stays under the bind limit. A full page of refs that keep failing therefore can't starve
    the refs after it: they get their attempt on the next run, and the failing ones come round
    again after that. A restart loses the cursor, which only means starting from the first ref.
 3. Per ref, outside any transaction:
@@ -170,13 +171,23 @@ before `purgeDueDeletions`:
       upload succeeds, no other target is tried for that ref in this run, whatever follows. A
       failed target is never grounds to drop: if every target fails the ref stays and the purge
       blocks. The hand-over queue's `copyTarget` is unchanged.
-   6. **Read-back.** `dest.download(stored)` through the recipient's own instance, and its
+   6. **Checkpoint before read-back.** The same checkpoint, with the target's health, runs
+      once more after the upload returns. Cancelled, moved or an unusable target deletes the
+      upload (best effort) and starts no read-back; cancelled also stops that account's batch,
+      so no later download or upload starts.
+   7. **Read-back.** `dest.download(stored)` through the recipient's own instance, and its
       sha256 compared with the source bytes'. A failed read (a bucket that allows PutObject but
       denies GetObject, say) or a mismatch deletes the upload (best effort) and leaves the ref.
-   7. Run the **repoint transaction** with the snapshot. If it reports `lost` or throws, call
+   8. Run the **repoint transaction** with the snapshot. If it reports `lost`, or throws before
+      its writes finished (a lock or a statement failed, so the transaction rolled back), call
       `dest.delete(stored)` (best effort, logged on failure) through the same instance, so the
       cleanup reaches the storage that took the bytes, and leave the ref for the next run.
-   8. Any error is caught per ref and logged at warn (ref id, photo id, error code; never the file
+      If it throws **after** its writes finished, the commit's outcome is unknown (Postgres can
+      commit and then lose the connection before it acknowledges `COMMIT`). The error becomes
+      `RepointNotConfirmed` and the upload is **kept**: if the commit landed, the recipient's
+      only ref points at it; if it didn't, the ref is still at the leaver's storage, the purge
+      blocks on it and the next run copies again, leaving one orphan object at the recipient.
+   9. Any error is caught per ref and logged at warn (ref id, photo id, error code; never the file
       name). The ref stays as it was, and the loop moves on.
 
 **Repoint transaction** (`repointToRecipient`, one `asyncDb.transaction`). One lock statement
@@ -237,6 +248,11 @@ delete from photo_refs where id = :refId                                        
    sessions (`holdRoleManagers` → prefs share → own cars update → cars with its expenses no key
    update → shares share → **leaver's `user_providers` update** → roles → reminders → `users`
    update → sessions). Where S2a checked its first `photos_elsewhere` branch, the purge now
+   first asks whether **any** ref sits at the leaver's storage (one `limit 1` read). Its
+   provider rows are already held `FOR UPDATE`, and a new or moved ref needs `FOR KEY SHARE`
+   on its provider row through the foreign key, so that answer can't change before the commit.
+   None means nothing to copy or drop: no recipient lock, no classification, and the purge
+   sends exactly S2a's statements (c). Otherwise it
    **locks what the decision reads**, each in turn:
    - the recipients' `storage` rows in `user_providers`, `FOR SHARE`, by id (a provider can't
      be enabled, edited or removed under the decision);
@@ -337,7 +353,9 @@ already exists in S2a for two accounts with expenses on each other's cars.
 | Upload fails at one target (credentials, quota, timeout) | the next target is tried; if all fail the ref is unchanged | blocks, retried daily |
 | The copy can't be read back through the recipient's storage, or reads back other bytes | the upload is deleted (best effort), the ref stays, no other target is tried | blocks, retried daily |
 | The destination changed during the upload (edited, disabled, needs signing in again, in error, removed) | `lost`; the upload is deleted through the instance that wrote it; no other target is tried | the locked check decides as usual |
-| The repoint transaction loses or throws for any other reason | the upload is deleted (best effort), the ref stays, no other target is tried this run | the locked check decides as usual |
+| The repoint transaction loses, or throws before its writes finished (rolled back) | the upload is deleted (best effort), the ref stays, no other target is tried this run | the locked check decides as usual |
+| The repoint throws after its writes finished (commit not acknowledged) | the upload is kept (`RepointNotConfirmed`, logged at warn): never delete an object a committed ref may point at | committed: no ref waits, the purge proceeds and the recipient reads the kept copy; not committed: blocks, retried daily, one orphan object at most |
+| The leaver cancels while an upload succeeds | the checkpoint before read-back sees it: no read-back, the upload is deleted (best effort), the batch stops | n/a |
 | The process dies mid-copy | at most one orphan object at the recipient | the next run redoes it |
 | The leaver cancels during grace | the next checkpoint (before every download and upload) stops that account's batch, so no new download or upload starts, and no copy commits after the cancel. Refs already copied stay at the recipient: nothing is lost, and the leaver's object still exists. | n/a |
 
@@ -415,6 +433,12 @@ Postgres in CI through `postgres-suites.txt`, with fake buckets through the exis
   removed and no spare is tried; a repoint that throws after an upload removes it and tries no
   spare; a copy that can't be read back, or reads back other bytes, is removed and the ref
   stays; on the scheduled path, a ref behind 200 failing ones is copied within two runs.
+- Round 6: a repoint whose commit isn't acknowledged keeps its upload, and the recipient reads it
+  after the purge; a request cancelled during a successful upload reads nothing back, removes
+  the upload and starts no later download; a run looks 501 cursors up in two statements
+  (`chunk()`); a leaver with no ref at its storage takes none of the recipient locks, so S2a's
+  lock-order tests (`account-deletion-lock-order.test.ts`, `split-former-member.test.ts`) keep
+  their exact lists.
 
 Existing tests: on inspection, the by-record-owner loop and `account-deletion-every-table.test.ts`
 (~605) name the leaver on the photo row, and the hand-over-gone case has a recipient with

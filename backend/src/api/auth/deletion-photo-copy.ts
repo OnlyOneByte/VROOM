@@ -17,6 +17,7 @@ import {
   vehicles,
 } from '../../db/schema';
 import { isSyncError, NotFoundError, ValidationError } from '../../errors';
+import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { OPERATION_TIMEOUTS, withTimeout } from '../../utils/timeout';
 import { MAX_FILE_SIZE } from '../photos/photo-service';
@@ -108,6 +109,16 @@ export function recipientLocks(leaverId: string): LockTarget[] {
       rows: sql`select 1 from ${photos} where ${photos.id} in (${photosAtItsStorage}) and ${photoEntityOwner()} <> ${leaverId} order by ${photos.id}`,
     },
   ];
+}
+
+export async function holdsAnyPhoto(tx: AppHandle, leaverId: string): Promise<boolean> {
+  const held = await tx
+    .select({ id: photoRefs.id })
+    .from(photoRefs)
+    .innerJoin(userProviders, eq(userProviders.id, photoRefs.providerId))
+    .where(eq(userProviders.userId, leaverId))
+    .limit(1);
+  return held.length > 0;
 }
 
 export interface OthersPhotosAtItsStorage {
@@ -343,26 +354,39 @@ async function stillTheSameMove(tx: AppHandle, move: Repoint): Promise<boolean> 
   );
 }
 
-export function repointToRecipient(move: Repoint): Promise<RepointOutcome> {
-  return appContext().asyncDb.transaction(async (tx) => {
-    await lockAll(tx, repointLocks(move));
-    if (!(await stillTheSameMove(tx, move))) return 'lost';
-    await tx
-      .delete(photoRefs)
-      .where(and(eq(photoRefs.photoId, move.photoId), eq(photoRefs.providerId, move.target.id)));
-    await tx.insert(photoRefs).values({
-      id: createId(),
-      photoId: move.photoId,
-      providerId: move.target.id,
-      storageRef: move.stored.externalId,
-      externalUrl: move.stored.externalUrl ?? null,
-      status: 'active',
-      retryCount: 0,
-      syncedAt: move.now,
+export class RepointNotConfirmed extends Error {
+  constructor(cause: unknown) {
+    super('The photo copy repoint ran but its commit was not confirmed', { cause });
+    this.name = 'RepointNotConfirmed';
+  }
+}
+
+export async function repointToRecipient(move: Repoint): Promise<RepointOutcome> {
+  let wrote = false;
+  try {
+    return await appContext().asyncDb.transaction(async (tx) => {
+      await lockAll(tx, repointLocks(move));
+      if (!(await stillTheSameMove(tx, move))) return 'lost';
+      await tx
+        .delete(photoRefs)
+        .where(and(eq(photoRefs.photoId, move.photoId), eq(photoRefs.providerId, move.target.id)));
+      await tx.insert(photoRefs).values({
+        id: createId(),
+        photoId: move.photoId,
+        providerId: move.target.id,
+        storageRef: move.stored.externalId,
+        externalUrl: move.stored.externalUrl ?? null,
+        status: 'active',
+        retryCount: 0,
+        syncedAt: move.now,
+      });
+      await tx.delete(photoRefs).where(eq(photoRefs.id, move.refId));
+      wrote = true;
+      return 'repointed';
     });
-    await tx.delete(photoRefs).where(eq(photoRefs.id, move.refId));
-    return 'repointed';
-  });
+  } catch (error) {
+    throw wrote ? new RepointNotConfirmed(error) : error;
+  }
 }
 
 function failureCode(error: unknown): string {
@@ -534,6 +558,12 @@ async function settle(
   source: Buffer,
   now: Date
 ): Promise<CopyResult> {
+  const db = appContext().asyncDb;
+  const beforeReadBack = halted(await checkpoint(db, request, photo, written.row.id));
+  if (beforeReadBack) {
+    await removeUnusedUpload(written, photo);
+    return beforeReadBack;
+  }
   if (!(await readsBack(written, photo, source))) {
     await removeUnusedUpload(written, photo);
     return 'skipped';
@@ -553,7 +583,17 @@ async function settle(
       now,
     });
   } catch (error) {
-    await removeUnusedUpload(written, photo);
+    if (error instanceof RepointNotConfirmed) {
+      logger.warn(
+        'Account deletion photo copy: the repoint was not confirmed, so the copy is kept',
+        {
+          refId: photo.refId,
+          photoId: photo.photoId,
+        }
+      );
+    } else {
+      await removeUnusedUpload(written, photo);
+    }
     throw error;
   }
   if (outcome === 'repointed') return 'copied';
@@ -616,13 +656,14 @@ const cursorKey = (request: DeletionRequest) => `${request.id}:${request.dueAt.g
 async function forgetSettledCursors(): Promise<void> {
   const ids = [...new Set([...resumeAfter.values()].map((cursor) => cursor.request.id))];
   if (ids.length === 0) return;
-  const rows = await appContext()
-    .asyncDb.select({ id: users.id, dueAt: users.deletionDueAt })
-    .from(users)
-    .where(inArray(users.id, ids));
-  const live = new Set(
-    rows.flatMap((row) => (row.dueAt ? [cursorKey({ id: row.id, dueAt: row.dueAt })] : []))
-  );
+  const live = new Set<string>();
+  for (const batch of chunk(ids)) {
+    const rows = await appContext()
+      .asyncDb.select({ id: users.id, dueAt: users.deletionDueAt })
+      .from(users)
+      .where(inArray(users.id, batch));
+    for (const row of rows) if (row.dueAt) live.add(cursorKey({ id: row.id, dueAt: row.dueAt }));
+  }
   for (const key of [...resumeAfter.keys()]) if (!live.has(key)) resumeAfter.delete(key);
 }
 

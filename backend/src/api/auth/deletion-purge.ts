@@ -41,6 +41,8 @@ import { auditRow } from '../audit/audit-log';
 import { UPDATED_AT_STEP_MS } from '../expenses/updated-at';
 import {
   copyLeaverPhotos,
+  holdsAnyPhoto,
+  type OthersPhotosAtItsStorage,
   othersPhotosAtItsStorage,
   photoEntityOwner,
   recipientLocks,
@@ -163,12 +165,26 @@ async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boolean> {
   return linked.length > 0;
 }
 
+const nothingAtItsStorage = (): OthersPhotosAtItsStorage => ({
+  waiting: false,
+  dropped: new Map(),
+});
+
+async function classifiedUnderRecipientLocks(
+  tx: AppHandle,
+  userId: string
+): Promise<OthersPhotosAtItsStorage> {
+  await lockInTurn(tx, recipientLocks(userId));
+  return othersPhotosAtItsStorage(tx, userId);
+}
+
 async function photosLeftBehind(
   tx: AppHandle,
   userId: string
 ): Promise<Map<string, number> | null> {
-  await lockInTurn(tx, recipientLocks(userId));
-  const atItsStorage = await othersPhotosAtItsStorage(tx, userId);
+  const atItsStorage = (await holdsAnyPhoto(tx, userId))
+    ? await classifiedUnderRecipientLocks(tx, userId)
+    : nothingAtItsStorage();
   if (atItsStorage.waiting) return null;
   const namingIt = await tx
     .select({ id: photos.id })
