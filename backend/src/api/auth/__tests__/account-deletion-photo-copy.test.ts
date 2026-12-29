@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import * as rowLocks from '../../../db/row-locks';
-import { countStatements } from '../../../db/statement-count';
+import { countStatements, currentTrace, traceStatements } from '../../../db/statement-count';
 import {
   createTestApp,
   type DataEnvelope,
@@ -478,6 +478,51 @@ describe('photos on a car handed over before the account leaves', () => {
 
     expect(uploads).not.toHaveBeenCalled();
     expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
+  });
+
+  test('the last checks before the upload and before the read-back each read the request, the car owner and the storage in one statement', async () => {
+    const sent = () => currentTrace()?.sent.length ?? -1;
+    const source = bucket(leaving);
+    const realDownload = source.download.bind(source);
+    let afterDownload = -1;
+    spyOn(source, 'download').mockImplementation(async (...args) => {
+      const bytes = await realDownload(...args);
+      afterDownload = sent();
+      return bytes;
+    });
+    const store = bucket(receiving);
+    const realUpload = store.upload.bind(store);
+    const realReadBack = store.download.bind(store);
+    let beforeUpload = -1;
+    let afterUpload = -1;
+    let beforeReadBack = -1;
+    spyOn(store, 'upload').mockImplementation(async (params: UploadParams) => {
+      beforeUpload = sent();
+      const stored = await realUpload(params);
+      afterUpload = sent();
+      return stored;
+    });
+    spyOn(store, 'download').mockImplementation(async (...args) => {
+      beforeReadBack = sent();
+      return realReadBack(...args);
+    });
+
+    const { result, live } = await traceStatements(() =>
+      copyLeaverPhotos(leaveRequest(), inGrace())
+    );
+
+    expect(result).toBe(1);
+    expect(afterDownload).toBeGreaterThan(0);
+    for (const lastCheck of [
+      live.sent.slice(afterDownload, beforeUpload),
+      live.sent.slice(afterUpload, beforeReadBack),
+    ]) {
+      expect(lastCheck).toHaveLength(1);
+      expect(lastCheck[0]).toContain('"users"');
+      expect(lastCheck[0]).toContain('"photo_refs"');
+      expect(lastCheck[0]).toContain('"user_providers"');
+    }
+    expect(await refsOf(PHOTO)).toEqual([{ provider_id: receiving, status: 'active' }]);
   });
 
   test('a cancelled request starts no further upload or download', async () => {

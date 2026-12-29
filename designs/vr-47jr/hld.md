@@ -134,7 +134,10 @@ before `purgeDueDeletions`:
    the refs after it: they get their attempt on the next run, and the failing ones come round
    again after that. A restart loses the cursor, which only means starting from the first ref.
 3. Per ref, outside any transaction:
-   1. **Checkpoint.** One read of the leaver's `users` row with an `exists` on the ref: the
+   1. **Checkpoint.** One statement: a read of the leaver's `users` row with an `exists` on the
+      ref and, when a target is given, that target's `user_providers` columns as scalar
+      subqueries by id, so the request, the ref's owner and source, and the destination come
+      from one snapshot and nothing can commit between them before provider I/O starts. The
       request still has the same `deletion_due_at` (else **cancelled**), and the ref is still at
       the leaver's provider, `OWNER(p)` is still the selected recipient and the row is still
       **copyable** (else **moved**). Moved skips the ref with no further provider call; cancelled
@@ -167,7 +170,8 @@ before `purgeDueDeletions`:
    4. For each opened target in turn: checkpoint, which also compares the target's current
       `user_providers` row with the destination snapshot it was opened from (same recipient,
       `storage`, not `disabled`, `needs_reauth` or `error`, same `provider_type`, `config` and
-      `credentials`: the check the repoint transaction makes, read without locks). A target
+      `credentials`: the check the repoint transaction makes, read without locks, in the same
+      statement as the request and ownership check). A target
       that has become unhealthy, or whose settings were edited in place since it was opened (a
       bucket switched while the source downloaded), is skipped, so no byte goes to the old
       settings. Then step 5.
@@ -451,6 +455,9 @@ Postgres in CI through `postgres-suites.txt`, with fake buckets through the exis
   read-back by the locked check; a target that needs signing in again or is in error during the
   read-back reaches the locked check, which refuses it; a checkpoint that throws after an upload
   removes that upload.
+- Round 8: the checks right before the upload and right before the read-back are each one
+  statement that reads the request, the ref's owner and the target storage (traced with
+  `traceStatements`); the locked repoint makes the same check under its locks.
 
 Existing tests: on inspection, the by-record-owner loop and `account-deletion-every-table.test.ts`
 (~605) name the leaver on the photo row, and the hand-over-gone case has a recipient with
