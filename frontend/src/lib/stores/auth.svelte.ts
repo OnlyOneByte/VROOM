@@ -306,6 +306,7 @@ function createAuthStore() {
 	async function runLogout(keepUnsynced: boolean): Promise<void> {
 		setReadCacheOwner(null);
 		const signedOutUserId = user?.id ?? null;
+		const lookingUpPushEndpoint = signedOutUserId ? deviceSubscriptionEndpoint() : null;
 		if (signedOutUserId) {
 			await import('#lib/utils/device-data.ts')
 				.then(m => m.removeDeviceData(signedOutUserId, { keepUnsynced }))
@@ -313,7 +314,7 @@ function createAuthStore() {
 		}
 		signOut();
 		if (signedOutUserId) clearOfflineCaches(signedOutUserId);
-		const pushEndpoint = signedOutUserId ? await deviceSubscriptionEndpoint() : null;
+		const pushEndpoint = await lookingUpPushEndpoint;
 		releaseDevicePush(signedOutUserId);
 		await endServerSession(pushEndpoint);
 	}

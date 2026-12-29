@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { goto } from '$app/navigation';
-import { apiClient, UNSAVED_ON_EXPIRY_MESSAGE } from '../api-client';
+import { apiClient, SESSION_EXPIRY_WINDOW_MS, UNSAVED_ON_EXPIRY_MESSAGE } from '../api-client';
 import { trackPendingSave } from '../../utils/pending-saves';
 import { authStore, pushReleaseSettled } from '../../stores/auth.svelte';
 import { appStore } from '../../stores/app.svelte';
@@ -551,6 +551,7 @@ describe('push on a device the next account signs in on', () => {
 	});
 
 	it('an enable whose server registration finishes after the account switched releases the subscription it made', async () => {
+		answerApi(mockUser);
 		const device = installDevicePushSubscription(null);
 		const finishRegistration = holdRequest('/push/subscribe');
 
@@ -664,11 +665,78 @@ describe('push on a device the next account signs in on', () => {
 
 		expect(authStore.user?.id).toBe(mockUser.id);
 		expect(requested('/auth/me')).toBe(true);
-		expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]);
+		expect(postedEndpoints()).toEqual([]);
 		expect(device.unsubscribe).toHaveBeenCalledWith(NEXT_ENDPOINT);
 		expect(device.currentEndpoint()).toBeNull();
 		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
 		expect(await devicePushStatus()).toBe('off');
+	});
+
+	it("an enable sent with another account's session records no owner, even when the session is back to the tab's account by the time the registration answers", async () => {
+		const sessions = [accountB, mockUser];
+		const answerNormally = mockFetch.getMockImplementation();
+		mockFetch.mockImplementation((url: string, init?: globalThis.RequestInit) =>
+			String(url).endsWith('/auth/me')
+				? Promise.resolve(answer({ user: sessions.shift() ?? mockUser }))
+				: answerNormally?.(url, init)
+		);
+		const device = installDevicePushSubscription(null);
+
+		expect(await enablePush()).toEqual({ ok: false, reason: 'error' });
+
+		expect(postedEndpoints()).toEqual([]);
+		expect(device.currentEndpoint()).toBeNull();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		expect(await devicePushStatus()).toBe('off');
+	});
+
+	it("a 401 for the previous account's request cancels the enable the next account has stalled on its server registration", async () => {
+		await new Promise(resolve => setTimeout(resolve, SESSION_EXPIRY_WINDOW_MS));
+		const deliverExpiry = holdRequest('/expenses', () => unauthorized());
+		const failing = apiClient.get('/expenses').catch((error: unknown) => error);
+		await vi.waitFor(() => expect(requested('/expenses')).toBe(true));
+		await authStore.recheckSession();
+		await pushReleaseSettled();
+		expect(authStore.user?.id).toBe(accountB.id);
+		const device = installDevicePushSubscription(null);
+		const finishRegistration = holdRequest('/push/subscribe');
+		const enabling = enablePush();
+		await vi.waitFor(() => expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]));
+
+		deliverExpiry();
+		await failing;
+
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(await enabling).toEqual({ ok: false, reason: 'error' });
+		await pushReleaseSettled();
+		expect(device.currentEndpoint()).toBeNull();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		finishRegistration();
+		await settleLate();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		expect(device.currentEndpoint()).toBeNull();
+	});
+
+	it("signing out doesn't wait on a browser push lookup that never answers", async () => {
+		const { device, enabling } = stallRegistrationAs(mockUser);
+		await vi.waitFor(() => expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]));
+		const answeringRegistration = sharedServiceWorker.getRegistration;
+		const heldLookups: (() => void)[] = [];
+		sharedServiceWorker.getRegistration = () =>
+			new Promise(resolve => {
+				heldLookups.push(() => void answeringRegistration?.().then(resolve));
+			});
+
+		await authStore.logout();
+
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(requested('/auth/logout')).toBe(true);
+		expect(logoutBody()).toBeNull();
+		expect(await enabling).toEqual({ ok: false, reason: 'error' });
+		expect(device.currentEndpoint()).toBeNull();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		sharedServiceWorker.getRegistration = answeringRegistration;
+		for (const answerLookup of heldLookups) answerLookup();
 	});
 
 	it("a 401 for a request this tab sent before it switched accounts leaves the next account's push on", async () => {

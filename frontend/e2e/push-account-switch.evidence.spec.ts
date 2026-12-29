@@ -1,4 +1,11 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import {
+	expect,
+	test,
+	type BrowserContext,
+	type Page,
+	type Route,
+	type TestInfo
+} from '@playwright/test';
 import type { User } from '#lib/types/index.ts';
 import { AUTH_ME, E2E_USER, addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 
@@ -55,8 +62,16 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
 	await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
 }
 
-async function mockSignedInAccount(page: Page) {
-	const session = { account: E2E_USER as User };
+interface MockSession {
+	account: User;
+	holdRegistration: boolean;
+	heldRegistrations: Route[];
+}
+
+async function mockSignedInAccount(
+	page: Page,
+	session: MockSession = { account: E2E_USER, holdRegistration: false, heldRegistrations: [] }
+) {
 	await page.route(
 		url => url.pathname === '/api/v1/auth/me',
 		route => {
@@ -70,10 +85,12 @@ async function mockSignedInAccount(page: Page) {
 	);
 	await page.route(
 		url => url.pathname === '/api/v1/push/subscribe',
-		route =>
-			route.request().method() === 'POST'
-				? fulfillData(route, { id: 'push-sub-1' })
-				: fulfillData(route, { removed: true })
+		route => {
+			if (route.request().method() !== 'POST') return fulfillData(route, { removed: true });
+			if (!session.holdRegistration) return fulfillData(route, { id: 'push-sub-1' });
+			session.heldRegistrations.push(route);
+			return Promise.resolve();
+		}
 	);
 	return session;
 }
@@ -83,6 +100,25 @@ async function openConnections(page: Page) {
 	await expect(
 		page.getByRole('heading', { name: 'Connections', exact: true }).first()
 	).toBeVisible();
+}
+
+async function prepareBrowser(context: BrowserContext, page: Page, theme: (typeof THEMES)[number]) {
+	await page.emulateMedia({ colorScheme: theme });
+	await context.addInitScript(mode => localStorage.setItem('vroom-theme-preference', mode), theme);
+	await context.addInitScript(() => localStorage.setItem('vroom.push.disclosed', '1'));
+	await context.addInitScript(stubBrowserPush, {
+		key: DEVICE_PUSH_KEY,
+		nextEndpoint: NEXT_ACCOUNT_ENDPOINT
+	});
+	await addSessionCookie(context);
+}
+
+function devicePushEndpoint(page: Page) {
+	return page.evaluate(key => localStorage.getItem(key), DEVICE_PUSH_KEY);
+}
+
+function enableFailedToast(page: Page) {
+	return page.locator('[data-sonner-toast]', { hasText: "Couldn't turn on push notifications" });
 }
 
 test.describe('Reminder notifications when another account signs in on the same browser', () => {
@@ -152,6 +188,89 @@ test.describe('Reminder notifications when another account signs in on the same 
 					.poll(() => page.evaluate(key => localStorage.getItem(key), DEVICE_PUSH_KEY))
 					.toBe(NEXT_ACCOUNT_ENDPOINT);
 				await capture(page, testInfo, `next-account-push-on-after-reload-${width}-${theme}`);
+			});
+		}
+	}
+
+	for (const width of WIDTHS) {
+		for (const theme of THEMES) {
+			test(`an enable still waiting on the server ends Off when another tab signs the next account in at ${width}px in ${theme}`, async ({
+				page,
+				context
+			}, testInfo) => {
+				await prepareBrowser(context, page, theme);
+				const session: MockSession = {
+					account: E2E_USER,
+					holdRegistration: true,
+					heldRegistrations: []
+				};
+				await mockApi(page);
+				await mockSignedInAccount(page, session);
+				await page.setViewportSize({ width, height: 800 });
+				await openConnections(page);
+				const toggle = page.getByTestId('push-toggle');
+				const status = page.getByTestId('push-status');
+				await expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+				await toggle.click();
+				await expect.poll(() => session.heldRegistrations.length).toBe(1);
+				await expect.poll(() => devicePushEndpoint(page)).toBe(NEXT_ACCOUNT_ENDPOINT);
+				await capture(
+					page,
+					testInfo,
+					`previous-account-enable-waiting-on-server-${width}-${theme}`
+				);
+
+				session.account = NEXT_ACCOUNT;
+				const nextTab = await context.newPage();
+				await nextTab.emulateMedia({ colorScheme: theme });
+				await nextTab.setViewportSize({ width, height: 800 });
+				await mockApi(nextTab);
+				await mockSignedInAccount(nextTab, session);
+				await openConnections(nextTab);
+
+				await expect(enableFailedToast(page)).toBeVisible();
+				await expect(toggle).toHaveAttribute('aria-checked', 'false');
+				await expect(status).toHaveText(/^Off/);
+				await expect.poll(() => devicePushEndpoint(page)).toBeNull();
+				await capture(page, testInfo, `previous-account-held-enable-ends-off-${width}-${theme}`);
+
+				await openConnections(nextTab);
+				await expect(nextTab.getByTestId('push-toggle')).toHaveAttribute('aria-checked', 'false');
+				await expect(nextTab.getByTestId('push-status')).toHaveText(/^Off/);
+				await capture(
+					nextTab,
+					testInfo,
+					`next-account-push-off-after-held-enable-${width}-${theme}`
+				);
+
+				for (const held of session.heldRegistrations) await held.abort().catch(() => undefined);
+			});
+
+			test(`an enable whose session turns out to be another account ends Off with the failure notice at ${width}px in ${theme}`, async ({
+				page,
+				context
+			}, testInfo) => {
+				await prepareBrowser(context, page, theme);
+				await mockApi(page);
+				const session = await mockSignedInAccount(page);
+				await page.setViewportSize({ width, height: 800 });
+				await openConnections(page);
+				const toggle = page.getByTestId('push-toggle');
+				const status = page.getByTestId('push-status');
+				await expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+				session.account = NEXT_ACCOUNT;
+				await toggle.click();
+
+				await expect(enableFailedToast(page)).toBeVisible();
+				await expect(toggle).toHaveAttribute('aria-checked', 'false');
+				await expect(status).toHaveText(/^Off/);
+				await expect.poll(() => devicePushEndpoint(page)).toBeNull();
+				await expect
+					.poll(() => page.evaluate(key => localStorage.getItem(key), PUSH_OWNER_KEY))
+					.toBeNull();
+				await capture(page, testInfo, `mismatched-session-enable-ends-off-${width}-${theme}`);
 			});
 		}
 	}

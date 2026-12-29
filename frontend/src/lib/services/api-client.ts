@@ -27,7 +27,7 @@ const SELF_REPORTED_401_PATHS = [
 	`${API_PREFIX}/auth/refresh`,
 	`${API_PREFIX}/auth/logout`
 ];
-const SESSION_EXPIRY_WINDOW_MS = 1000;
+export const SESSION_EXPIRY_WINDOW_MS = 1000;
 const SESSION_EXPIRED_MESSAGE = 'Your session has expired. Please sign in again.';
 export const UNSAVED_ON_EXPIRY_MESSAGE =
 	'Your session expired while your changes were saving, so they may not have been saved. Sign in again and check them.';

@@ -4,8 +4,7 @@ import type { User } from '../../types/index.js';
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
-const mockFetch = vi.fn();
-global.fetch = mockFetch;
+const mockFetch = vi.mocked(fetch);
 
 const accountA: User = {
 	id: 'u-a',
@@ -37,8 +36,9 @@ function answer(data: unknown): Response {
 
 function answerApiWithHeldRegistration(sessionUser: User) {
 	let finishRegistration = () => {};
-	mockFetch.mockImplementation((url: string) => {
-		const path = String(url).replace('/api/v1', '');
+	mockFetch.mockImplementation(input => {
+		const url = String(input);
+		const path = url.replace('/api/v1', '');
 		if (path === '/auth/me') return Promise.resolve(answer({ user: sessionUser }));
 		if (path === '/push/vapid-public-key') {
 			return Promise.resolve(answer({ enabled: true, publicKey: 'AAAA' }));
@@ -123,6 +123,7 @@ describe('push when another tab signs the next account in', () => {
 	});
 
 	afterEach(() => {
+		mockFetch.mockReset();
 		Reflect.deleteProperty(navigator, 'locks');
 		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
@@ -131,16 +132,49 @@ describe('push when another tab signs the next account in', () => {
 		localStorage.clear();
 	});
 
-	it("turns off the subscription the previous account's enable recorded while the next account's sign-in waited on the push lock", async () => {
-		const lock = installSharedPushLock();
-		const device = installDevice();
-		const finishRegistration = answerApiWithHeldRegistration(accountA);
+	function settleLate(): Promise<void> {
+		return new Promise(resolve => setTimeout(resolve, 0));
+	}
 
+	async function enableInPreviousTab() {
 		const previousTab = await openTab();
 		previousTab.auth.authStore.setUser(accountA);
 		await previousTab.auth.pushReleaseSettled();
 		const enabling = previousTab.push.enablePush();
 		await vi.waitFor(() => expect(registered()).toBe(true));
+		return { enabling };
+	}
+
+	it("turns off the subscription the previous account's stalled enable made, without waiting for its server registration", async () => {
+		installSharedPushLock();
+		const device = installDevice();
+		const finishRegistration = answerApiWithHeldRegistration(accountA);
+		const { enabling } = await enableInPreviousTab();
+
+		const nextTab = await openTab();
+		nextTab.auth.authStore.setUser(accountB);
+		expect(nextTab.auth.authStore.user?.id).toBe(accountB.id);
+		expect(nextTab.auth.authStore.isAuthenticated).toBe(true);
+
+		expect(await enabling).toEqual({ ok: false, reason: 'error' });
+		await nextTab.auth.pushReleaseSettled();
+		expect(device.currentEndpoint()).toBeNull();
+		expect(localStorage.getItem(OWNER_KEY)).toBeNull();
+		expect(await nextTab.push.getExistingSubscription()).toBeNull();
+
+		finishRegistration();
+		await settleLate();
+		expect(recordedOwners()).toEqual([]);
+		expect(localStorage.getItem(OWNER_KEY)).toBeNull();
+		expect(device.currentEndpoint()).toBeNull();
+	});
+
+	it("turns off the subscription the previous account's enable recorded while the next account's sign-in waited on the push lock, when the previous tab never hears of the switch", async () => {
+		vi.stubGlobal('BroadcastChannel', undefined);
+		const lock = installSharedPushLock();
+		const device = installDevice();
+		const finishRegistration = answerApiWithHeldRegistration(accountA);
+		const { enabling } = await enableInPreviousTab();
 
 		const nextTab = await openTab();
 		nextTab.auth.authStore.setUser(accountB);
