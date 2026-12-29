@@ -7,7 +7,11 @@
 	import { routes } from '#lib/routes.ts';
 
 	type Parent = {
-		route: typeof routes.settings | typeof routes.settingsData | typeof routes.settingsConnections;
+		route:
+			| typeof routes.settings
+			| typeof routes.settingsData
+			| typeof routes.settingsConnections
+			| typeof routes.settingsAccount;
 		label: string;
 	};
 

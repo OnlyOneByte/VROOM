@@ -234,11 +234,13 @@ routes.get('/backups/providers', authorize(ownAccount), async (c) => {
   const providerId = c.req.query('providerId');
 
   if (providerId) {
-    const backups = await backupService.listBackups(user.id, providerId);
+    const backups = await backupService.listBackups(user.id, providerId, () =>
+      backupService.loadBackupConfig(user.id, preferencesAtCheck(c))
+    );
     return c.json(createSuccessResponse(backups));
   }
 
-  const allBackups = await backupService.listAllBackups(user.id);
+  const allBackups = await backupService.listAllBackups(user.id, preferencesAtCheck(c));
   return c.json(createSuccessResponse(allBackups));
 });
 

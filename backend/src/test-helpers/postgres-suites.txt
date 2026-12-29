@@ -55,6 +55,7 @@ src/api/audit/__tests__/audit-log.test.ts
 src/api/auth/__tests__/account-deletion-every-table.test.ts
 src/api/auth/__tests__/account-deletion-http.test.ts
 src/api/auth/__tests__/account-deletion-lock-order.test.ts
+src/api/auth/__tests__/account-deletion-photo-copy.test.ts
 src/api/auth/__tests__/account-deletion-purge.test.ts
 src/api/auth/__tests__/account-deletion-sign-in.test.ts
 src/api/auth/__tests__/account-events.test.ts
@@ -94,6 +95,7 @@ src/api/community/__tests__/collector-job.test.ts
 src/api/community/__tests__/community-config.test.ts
 src/api/community/__tests__/compare-http.test.ts
 src/api/drivers/__tests__/backfill-edit-race.test.ts
+src/api/drivers/__tests__/backfill-preview-parity.test.ts
 src/api/drivers/__tests__/backfill.test.ts
 src/api/drivers/__tests__/delete-user-drivers.test.ts
 src/api/drivers/__tests__/driver-stats.test.ts
@@ -147,7 +149,9 @@ src/api/expenses/__tests__/split-financing-balance-roundtrip.test.ts
 src/api/expenses/__tests__/split-former-member.test.ts
 src/api/expenses/__tests__/split-leg-date-category-lock.test.ts
 src/api/expenses/__tests__/split-owner-scope.test.ts
-src/api/expenses/__tests__/split-service.property.test.ts
+src/api/expenses/__tests__/split-read-parity.test.ts
+src/api/expenses/__tests__/split-repository.property.test.ts
+src/api/expenses/__tests__/split-writes-parity.test.ts
 src/api/expenses/__tests__/stale-write.test.ts
 src/api/expenses/__tests__/summary-cost-buckets.test.ts
 src/api/expenses/__tests__/summary-http.test.ts
@@ -165,6 +169,7 @@ src/api/financing/__tests__/payoff-atomicity.test.ts
 src/api/financing/__tests__/refinance-balance-reset.test.ts
 src/api/financing/__tests__/refinance-coalesce-completeness.test.ts
 src/api/financing/__tests__/refinance-cross-type-field-reset.test.ts
+src/api/financing/__tests__/write-round-trips-parity.test.ts
 src/api/insurance/__tests__/claim-coverage-refs.test.ts
 src/api/insurance/__tests__/claim-photos-http.test.ts
 src/api/insurance/__tests__/claims-http.test.ts
@@ -225,6 +230,7 @@ src/api/photos/__tests__/entity-ownership-gate.test.ts
 src/api/photos/__tests__/orphan-photos.test.ts
 src/api/photos/__tests__/photo-authorize.test.ts
 src/api/photos/__tests__/photo-change-tracker.test.ts
+src/api/photos/__tests__/photo-reads-parity.test.ts
 src/api/photos/__tests__/photo-repository-finders.test.ts
 src/api/photos/__tests__/photo-repository.property.test.ts
 src/api/photos/__tests__/photo-route-round-trips.test.ts
@@ -294,6 +300,7 @@ src/api/reminders/__tests__/recheck-time-zone.test.ts
 src/api/reminders/__tests__/recurring-cost-route.test.ts
 src/api/reminders/__tests__/reminder-authorize.test.ts
 src/api/reminders/__tests__/reminder-due-drift.test.ts
+src/api/reminders/__tests__/reminder-expenses-parity.test.ts
 src/api/reminders/__tests__/reminder-fuel-split.test.ts
 src/api/reminders/__tests__/reminder-materialized-expenses-route.test.ts
 src/api/reminders/__tests__/reminder-mileage-schedule-switch.test.ts
@@ -323,6 +330,7 @@ src/api/roles/__tests__/grant-keys.test.ts
 src/api/roles/__tests__/member-list-statements.test.ts
 src/api/roles/__tests__/role-write-audit-order.test.ts
 src/api/roles/__tests__/roles-http.test.ts
+src/api/roles/__tests__/roles-list-parity.test.ts
 src/api/settings/__tests__/account-routes-authorize.test.ts
 src/api/settings/__tests__/backup-config-merge.test.ts
 src/api/settings/__tests__/business-mileage-rate.test.ts
@@ -396,6 +404,7 @@ src/api/sync/__tests__/maintenance-fields-roundtrip.test.ts
 src/api/sync/__tests__/money-cents-fields-guard.test.ts
 src/api/sync/__tests__/photo-entity-type-allowlist-sync.test.ts
 src/api/sync/__tests__/photo-only-zip-settings.test.ts
+src/api/sync/__tests__/provider-reads-parity.test.ts
 src/api/sync/__tests__/reminder-split-config-roundtrip.test.ts
 src/api/sync/__tests__/reminder-time-zone-roundtrip.test.ts
 src/api/sync/__tests__/restore-atomicity.test.ts

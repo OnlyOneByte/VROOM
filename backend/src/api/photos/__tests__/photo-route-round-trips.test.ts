@@ -11,6 +11,8 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { createInvitee } from '../../../test-helpers/invitee';
+import { shareCar } from '../../../test-helpers/members';
 import { type QueryTrace, traceRequest } from '../../../test-helpers/query-trace';
 import { encrypt } from '../../../utils/encryption';
 import { GooglePhotosService } from '../../providers/services/google-photos-service';
@@ -51,12 +53,17 @@ afterEach(() => {
   ctx.close();
 });
 
-function send(method: string, path: string, body?: FormData): () => Promise<Response> {
+function send(
+  method: string,
+  path: string,
+  body?: FormData,
+  cookie = ctx.cookie
+): () => Promise<Response> {
   return async () =>
     ctx.app.request(path, {
       method,
       ...(body && { body }),
-      headers: { Cookie: ctx.cookie, 'Sec-Fetch-Site': 'same-origin' },
+      headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' },
     });
 }
 
@@ -66,9 +73,14 @@ function photoForm(): FormData {
   return form;
 }
 
-async function trace(method: string, path: string, body?: () => FormData): Promise<QueryTrace> {
-  await (await send('GET', '/api/v1/auth/me')()).arrayBuffer();
-  return traceRequest(send(method, path, body?.()), false);
+async function trace(
+  method: string,
+  path: string,
+  body?: () => FormData,
+  cookie = ctx.cookie
+): Promise<QueryTrace> {
+  await (await send('GET', '/api/v1/auth/me', undefined, cookie)()).arrayBuffer();
+  return traceRequest(send(method, path, body?.(), cookie), false);
 }
 
 function expectMeasured(result: QueryTrace, measured: Measured, okStatus = 200): void {
@@ -191,19 +203,67 @@ describe('round trips of the photo routes on their success paths', () => {
   });
 
   const ENTITY_LISTS: Record<string, Measured> = {
-    vehicle: onBoth(6, 0),
-    expense: onBoth(8, 0),
-    odometer_entry: onBoth(8, 0),
-    insurance_policy: onBoth(6, 0),
-    insurance_claim: onBoth(6, 0),
+    vehicle: onBoth(5, 0),
+    expense: onBoth(7, 0),
+    odometer_entry: onBoth(7, 0),
+    insurance_policy: onBoth(5, 0),
+    insurance_claim: onBoth(5, 0),
   };
 
   for (const [entityType, measured] of Object.entries(ENTITY_LISTS)) {
-    test(`GET /api/v1/photos/:entityType/:entityId lists the photos of a ${entityType}`, async () => {
+    test(`GET /api/v1/photos/:entityType/:entityId lists the two photos of a ${entityType}`, async () => {
       const ids = await seedEntities();
       const entityId = ids[entityType] as string;
       await seedPhoto(`${entityType}-photo`, entityType, entityId);
+      await seedPhoto(`${entityType}-photo-2`, entityType, entityId);
       const result = await trace('GET', `/api/v1/photos/${entityType}/${entityId}`);
+      expectMeasured(result, measured);
+    });
+  }
+});
+
+describe('round trips of the photo thumbnail reads', () => {
+  const ENTITY_THUMBNAILS: Record<string, Measured> = {
+    vehicle: onBoth(10, 0),
+    expense: onBoth(13, 0),
+    odometer_entry: onBoth(13, 0),
+    insurance_policy: onBoth(9, 0),
+    insurance_claim: onBoth(9, 0),
+  };
+
+  for (const [entityType, measured] of Object.entries(ENTITY_THUMBNAILS)) {
+    test(`GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail serves a ${entityType} photo through the default provider`, async () => {
+      const ids = await seedEntities();
+      const entityId = ids[entityType] as string;
+      await seedPhoto(`${entityType}-photo`, entityType, entityId);
+      await storedRef(`${entityType}-photo`);
+      const result = await trace(
+        'GET',
+        `/api/v1/photos/${entityType}/${entityId}/${entityType}-photo/thumbnail`
+      );
+      expectMeasured(result, measured);
+    });
+  }
+
+  test('GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail serves a vehicle photo through the default provider', async () => {
+    await seedPhoto('car-photo', 'vehicle', CAR);
+    await storedRef('car-photo');
+    const result = await trace('GET', `/api/v1/vehicles/${CAR}/photos/car-photo/thumbnail`);
+    expectMeasured(result, onBoth(9, 0));
+  });
+
+  const VIEWER_THUMBNAILS: Record<string, Measured> = {
+    [`/api/v1/photos/vehicle/${CAR}/car-photo/thumbnail`]: onBoth(10, 0),
+    [`/api/v1/vehicles/${CAR}/photos/car-photo/thumbnail`]: onBoth(9, 0),
+  };
+
+  for (const [path, measured] of Object.entries(VIEWER_THUMBNAILS)) {
+    test(`${path} serves the owner's photo to a viewer the car is shared with`, async () => {
+      const viewer = await createInvitee(ctx, 'thumb-viewer');
+      await shareCar(ctx, CAR, viewer, 'viewer');
+      await seedPhoto('car-photo', 'vehicle', CAR);
+      await storedRef('car-photo');
+      const result = await trace('GET', path, undefined, viewer.cookie);
       expectMeasured(result, measured);
     });
   }

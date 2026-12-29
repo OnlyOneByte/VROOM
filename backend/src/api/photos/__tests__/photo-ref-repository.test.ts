@@ -77,26 +77,6 @@ describe('PhotoRefRepository', () => {
     mock.restore();
   });
 
-  describe('findActiveByPhotoAndProvider', () => {
-    test('returns matching active ref', async () => {
-      const db = createMockDb([[activeRef]]);
-      const repo = new PhotoRefRepository(db as never);
-
-      const result = await repo.findActiveByPhotoAndProvider('photo-1', 'provider-1');
-
-      expect(result).toEqual(activeRef);
-    });
-
-    test('returns null when no active ref exists', async () => {
-      const db = createMockDb([[]]);
-      const repo = new PhotoRefRepository(db as never);
-
-      const result = await repo.findActiveByPhotoAndProvider('photo-1', 'provider-99');
-
-      expect(result).toBeNull();
-    });
-  });
-
   describe('findActiveByPhoto', () => {
     test('returns most recently synced active ref', async () => {
       const db = createMockDb([[activeRef]]);

@@ -12,6 +12,7 @@ const AUDIT_DETAIL_KEYS = {
   'account.sessions_ended': ['count'],
   'account.deletion_scheduled': ['graceDays'],
   'account.deleted': [],
+  'account.photos_dropped': ['count'],
   'role.created': ['permissionCount', 'roleName'],
   'role.deleted': ['roleName'],
   'role.permissions_changed': ['added', 'removed', 'roleName'],
@@ -70,6 +71,7 @@ export const SYSTEM_AUDIT_ACTIONS: readonly AuditAction[] = [
   'admin.first_assigned',
   'admin.recovered',
   'account.deleted',
+  'account.photos_dropped',
 ];
 export type AuditActorKind = 'user' | 'system' | 'recovery';
 type DetailValue = string | number | boolean;

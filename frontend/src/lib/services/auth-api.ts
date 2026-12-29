@@ -39,6 +39,33 @@ export interface AccountEvent {
 	session: { id: string; current: boolean } | null;
 }
 
+export interface SharedVehicleToResolve {
+	id: string;
+	name: string;
+	people: number;
+}
+
+export interface AccountDeletionPreview {
+	graceDays: number;
+	sharedVehicles: SharedVehicleToResolve[];
+	sharedVehicleCount: number;
+	dueAt: number | null;
+	removes: {
+		vehicles: number;
+		expenses: number;
+		photos: number;
+		trips: number;
+		insurancePolicies: number;
+	};
+}
+
+export interface ScheduledAccountDeletion {
+	requestedAt: number;
+	dueAt: number;
+}
+
+export const ACCOUNT_DELETION_CONFIRMATION = 'DELETE';
+
 export const authApi = {
 	getProviders(): Promise<{ id: string; displayName: string }[]> {
 		return apiClient.get<{ id: string; displayName: string }[]>('/auth/providers');
@@ -82,5 +109,15 @@ export const authApi = {
 
 	async endOtherSessions(): Promise<number> {
 		return (await apiClient.delete<{ ended: number }>('/auth/sessions')).ended;
+	},
+
+	getDeletionPreview(): Promise<AccountDeletionPreview> {
+		return apiClient.get<AccountDeletionPreview>('/auth/deletion');
+	},
+
+	scheduleDeletion(): Promise<ScheduledAccountDeletion> {
+		return apiClient.post<ScheduledAccountDeletion>('/auth/deletion', {
+			confirm: ACCOUNT_DELETION_CONFIRMATION
+		});
 	}
 };

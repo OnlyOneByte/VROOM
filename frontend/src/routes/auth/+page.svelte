@@ -14,6 +14,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { LoaderCircle, TriangleAlert } from '@lucide/svelte';
+	import { formatDateWith } from '#lib/utils/formatters.ts';
 	import { authProviderIcon } from '#lib/constants/auth-providers.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
@@ -63,6 +64,11 @@
 	let signupInfo = $state<PublicSignupInfo | null>(null);
 
 	const authError = $derived(page.url.searchParams.get('auth_error'));
+	const deletionDeadline = $derived.by(() => {
+		const dueAt = Number(page.url.searchParams.get('deletion_due'));
+		if (!Number.isInteger(dueAt) || dueAt <= 0) return null;
+		return formatDateWith(new Date(dueAt * 1000), { dateStyle: 'long', timeStyle: 'short' });
+	});
 	const refusedNewAccount = $derived(authError?.startsWith('signup_') ?? false);
 	const takesNewAccounts = $derived(signupInfo?.mode !== 'closed' && authError !== 'signup_closed');
 	const isFirstVisit = $derived(
@@ -147,6 +153,16 @@
 	<Wordmark href={resolve(routes.home)} class="inline-block" />
 
 	<div class="mx-auto mt-[8vh] grid w-full max-w-[420px] gap-3">
+		{#if deletionDeadline}
+			<div
+				class="mb-4 rounded-[var(--r-lg)] bg-muted px-5 py-[18px]"
+				role="status"
+				data-testid="auth-deletion-scheduled"
+			>
+				<p class="font-[650]">{m.auth_deletion_scheduled_title()}</p>
+				<p class="text-sm">{m.auth_deletion_scheduled_body({ deadline: deletionDeadline })}</p>
+			</div>
+		{/if}
 		{#if authErrorMessage}
 			<div
 				class="mb-4 grid grid-cols-[28px_1fr] items-center gap-3.5 rounded-[var(--r-lg)] bg-due-tint px-5 py-[18px]"

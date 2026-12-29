@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ExpenseSplitService } from '../../api/expenses/split-service';
+import { ExpenseSplitService } from '../../api/expenses/split-repository';
 import { amortizedBalance } from '../../api/financing/repository';
 import CASES from '../../test-helpers/money-parity-cases.json';
 import { minorUnitScale, parsedToMinor, toParsedUnits } from '../money';

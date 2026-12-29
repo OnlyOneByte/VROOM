@@ -1,7 +1,7 @@
 import { createId } from '@paralleldrive/cuid2';
 import { getTableColumns, type Table } from 'drizzle-orm';
 import type { InsurancePolicy, InsuranceTerm, NewExpense } from '../../db/schema';
-import { expenseSplitService } from '../expenses/split-service';
+import { expenseSplitService } from '../expenses/split-repository';
 import { effectiveTermCost, type TermExpenseParams } from './hooks';
 import type { FullPolicy, Item } from './read';
 import { changed, type LegacyRow, legacyInSync, policyFields, termValues } from './structured-sync';
