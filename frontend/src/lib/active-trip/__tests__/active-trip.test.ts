@@ -155,6 +155,28 @@ describe('activeTrip', () => {
 		expect(box.current?.sentPoints).toBe(2);
 	});
 
+	test('replays the queued trip as the account whose queue it is', async () => {
+		const ended = {
+			endOdometer: 1042,
+			tripDate: '2026-12-01',
+			endedAt: '2026-12-01T10:00:00.000Z'
+		};
+		const box = memoryStore(trip({ serverId: null, points: [point(1)], end: ended }));
+		stores.set('u1', box);
+		api.list.mockResolvedValue([]);
+		api.start.mockResolvedValue(draft({ id: 'd9' }));
+		api.end.mockResolvedValue({ id: 't1' });
+		const activeTrip = await controller();
+
+		await activeTrip.init('u1');
+		await activeTrip.flush();
+
+		expect(api.start.mock.calls.map(call => call.at(-1))).toEqual(['u1']);
+		expect(api.checkIn.mock.calls.map(call => call.at(-1))).toEqual(['u1']);
+		expect(api.end.mock.calls.map(call => call.at(-1))).toEqual(['u1']);
+		expect(box.current).toBeNull();
+	});
+
 	test('drops a started trip the server no longer has', async () => {
 		const box = memoryStore(trip({ serverId: 'gone' }));
 		stores.set('u1', box);

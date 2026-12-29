@@ -204,8 +204,9 @@ function createActiveTrip() {
 
 	async function runFlush(): Promise<FlushOutcome> {
 		const queue = store;
-		if (!queue) return { kind: 'idle' };
-		const outcome = await withQueueLock(() => flushTrip(queue, activeTripApi));
+		const account = owner;
+		if (!queue || account === null) return { kind: 'idle' };
+		const outcome = await withQueueLock(() => flushTrip(queue, activeTripApi, account));
 		if (queue === store) {
 			setTrip(await queue.read());
 			report(outcome);
