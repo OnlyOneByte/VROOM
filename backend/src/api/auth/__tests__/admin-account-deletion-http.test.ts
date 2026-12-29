@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { sql } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
+import * as dialect from '../../../db/dialect';
 import { rawAll } from '../../../db/dialect';
 import type { AppHandle } from '../../../db/handle';
+import { traceStatements } from '../../../db/statement-count';
 import { assignServerRole, shareRoleId } from '../../../permissions/grants';
 import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   type RequestFn,
   SETUP_TIMEOUT_MS,
   type TestApp,
@@ -17,7 +20,7 @@ import { seedCar } from '../../../test-helpers/members';
 import { activityTracker } from '../../sync/activity-tracker';
 import { adminScheduleGuard, scheduleDeletionByAdmin } from '../admin-deletion';
 import { scheduleDeletion } from '../deletion';
-import { purgeAccount } from '../deletion-purge';
+import { hasLinkedCar, purgeAccount } from '../deletion-purge';
 import { DEMO_USER_ID } from '../demo-account';
 
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
@@ -311,15 +314,59 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
     );
     expect(await dueAtOf(DEMO_USER_ID)).toBeNull();
   });
-  test('while it still owns a car shared with another account, with has_shared_cars', async () => {
-    const owner = await ownerSharing('sharing', ['accepted', 'pending', 'revoked', 'accepted']);
+
+  test('while it still owns a car with a share row in any state, with has_shared_cars', async () => {
+    const owner = await ownerSharing('sharing', ['accepted', 'pending', 'revoked', 'declined']);
 
     const res = await scheduleAs(admin, owner);
     const body = await json<{ error: { code: string; details: { count: number } } }>(res);
 
     expect(res.status).toBe(409);
     expect(body.error.code).toBe('has_shared_cars');
-    expect(body.error.details).toEqual({ count: 3 });
+    expect(body.error.details).toEqual({ count: 4 });
+    await expectNothingScheduled(owner);
+  });
+
+  for (const ended of ['revoked', 'declined', 'expired'] as const) {
+    test(`when its only share was ${ended}, as the purge would refuse it`, async () => {
+      const owner = await ownerSharing(`only-${ended}`, [ended === 'expired' ? 'pending' : ended]);
+      if (ended === 'expired') {
+        await ctx.sql.run('UPDATE vehicle_shares SET expires_at = ? WHERE owner_id = ?', [
+          Math.floor(startMs / 1000) - 1,
+          owner.id,
+        ]);
+      }
+      const preview = await json<DataEnvelope<AdminPreview>>(
+        await admin('GET', deletionPath(owner.id))
+      );
+
+      const res = await scheduleAs(admin, owner);
+
+      expect(preview.data.sharedVehicleCount).toBe(1);
+      expect(res.status).toBe(409);
+      expect(await errorCode(res)).toBe('has_shared_cars');
+      expect(await hasLinkedCar(appContext().asyncDb, owner.id)).toBe(true);
+      await expectNothingScheduled(owner);
+    });
+  }
+
+  test('while one of its cars has a pending hand-over offer, as the purge would refuse it', async () => {
+    const owner = await createInvitee(ctx, 'offering');
+    const taker = await createInvitee(ctx, 'offering-taker');
+    await seedCar(ctx, 'offering-car', owner.id);
+    await ctx.sql.run(
+      "INSERT INTO vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, status, expires_at) VALUES ('offering-transfer', 'offering-car', 'Camry', ?, ?, 'pending', ?)",
+      [owner.id, taker.id, Math.floor(startMs / 1000) + WEEK_SECONDS]
+    );
+
+    const preview = await json<DataEnvelope<AdminPreview>>(
+      await admin('GET', deletionPath(owner.id))
+    );
+    const res = await scheduleAs(admin, owner);
+
+    expect(preview.data.sharedVehicleCount).toBe(1);
+    expect(res.status).toBe(409);
+    expect(await errorCode(res)).toBe('has_shared_cars');
     await expectNothingScheduled(owner);
   });
 
@@ -359,28 +406,57 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
     ]);
     const actor = { id: ctx.user.id, sessionId: live };
     const requestedAt = new Date();
-    const guard = adminScheduleGuard(actor, member.id, member.email, requestedAt);
-    const lockedAfterExpiry = async (tx: AppHandle) => {
+    const guard = adminScheduleGuard(actor, member.id, member.email);
+    const expiresWhileLocking = async (tx: AppHandle) => {
+      await guard.lock(tx);
       setSystemTime(new Date(startMs + 2000));
-      await guard.refuse(tx);
     };
 
     const attempt = scheduleDeletion(
       { id: member.id, sessionId: live, actorId: actor.id },
       requestedAt,
-      { ...guard, refuse: lockedAfterExpiry }
+      { ...guard, lock: expiresWhileLocking }
     );
 
     await expect(attempt).rejects.toMatchObject({ statusCode: 401 });
     await expectNothingScheduled(member);
   });
 
+  test.skipIf(!ON_POSTGRES)(
+    'on Postgres it takes the account money lock, then the role-managers lock and settings row, then its cars in id order, and reads the caller session after them',
+    async () => {
+      const member = await createInvitee(ctx, 'lock-order');
+      await seedCar(ctx, 'lock-order-car', member.id);
+      const keys = spyOn(dialect, 'writerLock');
+      try {
+        const { result, live } = await traceStatements(() => scheduleAs(admin, member));
+        expect(result.status, await result.clone().text()).toBe(200);
+        const begin = live.sent.indexOf('BEGIN');
+        const [money, managers, cars, session] = live.sent.slice(begin + 1, begin + 5);
+
+        expect(keys.mock.calls.slice(0, 2)).toEqual([
+          [`account-currency:${member.id}`],
+          ['role-managers'],
+        ]);
+        expect(money).toMatch(/^select pg_advisory_xact_lock/);
+        expect(managers).toMatch(/pg_advisory_xact_lock.*from "user_preferences".* for share/);
+        expect(cars).toMatch(
+          /^with "locked_0" as \(select 1 from "vehicles" .*order by "vehicles"\."id" for update\)/
+        );
+        expect(cars).toContain('from "users"');
+        expect(session).toMatch(/from "sessions" .* for share$/);
+      } finally {
+        keys.mockRestore();
+      }
+    }
+  );
+
   test('when a new car and its share land after the check, with has_shared_cars and a count', async () => {
     const owner = await createInvitee(ctx, 'late-share');
     const sharee = await createInvitee(ctx, 'late-share-sharee');
     const actor = { id: ctx.user.id, sessionId: await sessionIdOf(ctx.user.id) };
     const requestedAt = new Date();
-    const guard = adminScheduleGuard(actor, owner.id, owner.email, requestedAt);
+    const guard = adminScheduleGuard(actor, owner.id, owner.email);
     const shareLandsAfterCheck = async (tx: AppHandle) => {
       await guard.refuse(tx);
       await rawAll(
@@ -409,7 +485,7 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
 });
 
 describe('the admin deletion preview', () => {
-  test('shows only counts: what goes and how many cars are still shared', async () => {
+  test('shows only counts: what goes and how many cars the purge would refuse as shared', async () => {
     const owner = await ownerSharing('owner', ['accepted', 'declined']);
     await seedCar(ctx, 'owner-own-car', owner.id);
 
@@ -420,7 +496,7 @@ describe('the admin deletion preview', () => {
     expect(body.data).toEqual({
       graceDays: 7,
       dueAt: null,
-      sharedVehicleCount: 1,
+      sharedVehicleCount: 2,
       removes: { vehicles: 3, expenses: 0, photos: 0, trips: 0, insurancePolicies: 0 },
     });
   });

@@ -5,10 +5,14 @@ import {
   SERVER_URL,
   type ServerApp,
 } from '../../../test-helpers/postgres-server-app';
+import { positionalPlaceholders, type SqlParam } from '../../../test-helpers/test-sql';
+import { pauseFirstCallBefore, setCurrency } from '../../sync/__tests__/money-lock-fixtures';
+import { backupService } from '../../sync/backup-service';
+import { restoreService } from '../../sync/restore';
 
 const TIMEOUT_MS = 30_000;
 const STAGGER_MS = 300;
-const EXPIRY_WAIT_MS = 1500;
+const BLOCKED_WITHIN_MS = 10_000;
 const ROLE_LOCK = "select pg_advisory_xact_lock(hashtextextended('role-managers', 0))";
 const UNDER_ROLE_LOCK = `with held as (${ROLE_LOCK})`;
 const DENY_DELETE = `${UNDER_ROLE_LOCK} update permission_overrides set effect = 'deny' where user_id = ? and scope = 'server' and permission = 'server.users.delete' and exists (select 1 from held)`;
@@ -21,17 +25,48 @@ interface Account {
   request: Request;
 }
 
+interface Hold {
+  pid: number;
+  release(): Promise<void>;
+}
+
+interface Watched {
+  settled: boolean;
+}
+
+function watched(promise: Promise<unknown>): Watched {
+  const state = { settled: false };
+  promise
+    .finally(() => {
+      state.settled = true;
+    })
+    .catch(() => undefined);
+  return state;
+}
+
+function databaseUrl(base: string, name: string): string {
+  const url = new URL(base);
+  url.pathname = `/${name}`;
+  return url.toString();
+}
+
 describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
   'admin account deletion from two backend connections on a real Postgres server',
   () => {
     let server: ServerApp;
+    let holders: InstanceType<typeof Bun.SQL>;
     let serial = 0;
 
     beforeAll(async () => {
       server = await openServerApp();
+      const [row] = await server.query<{ name: string }>('select current_database() as name');
+      holders = new Bun.SQL(databaseUrl(SERVER_URL ?? '', row?.name ?? ''), { max: 2 });
     }, TIMEOUT_MS);
 
-    afterAll(() => server?.close());
+    afterAll(async () => {
+      await holders?.close();
+      await server?.close();
+    });
 
     beforeEach(async () => {
       await server.query(
@@ -76,6 +111,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       };
     }
 
+    async function previewCount(by: Account, target: Account): Promise<number> {
+      const res = await by.request('GET', `/api/v1/admin/users/${target.id}/deletion`);
+      return ((await res.json()) as { data: { sharedVehicleCount: number } }).data
+        .sharedVehicleCount;
+    }
+
     async function nothingScheduledFor(userId: string): Promise<void> {
       const [row] = await server.query<{ due: unknown }>(
         'select deletion_due_at as due from users where id = ?',
@@ -89,6 +130,14 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       expect(audits).toEqual([]);
     }
 
+    async function sessionsOf(userId: string): Promise<number> {
+      const [row] = await server.query<{ n: number }>(
+        'select count(*)::int as n from sessions where user_id = ?',
+        [userId]
+      );
+      return row?.n ?? 0;
+    }
+
     async function carOf(owner: Account, carId: string): Promise<void> {
       await server.query(
         "insert into vehicles (id, user_id, make, model, year) values (?, ?, 'Toyota', 'Camry', 2022)",
@@ -96,8 +145,68 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       );
     }
 
+    async function holding(statement: string, params: readonly SqlParam[]): Promise<Hold> {
+      const holder = await holders.reserve();
+      await holder.unsafe('BEGIN');
+      const [row] = (await holder.unsafe('select pg_backend_pid() as pid')) as { pid: number }[];
+      await holder.unsafe(positionalPlaceholders(statement), [...params]);
+      return {
+        pid: Number(row?.pid),
+        release: async () => {
+          try {
+            await holder.unsafe('COMMIT');
+          } finally {
+            holder.release();
+          }
+        },
+      };
+    }
+
+    function waiterOn(blocker?: number): Promise<{ query: string }[]> {
+      const backends = 'select query from pg_stat_activity where datname = current_database()';
+      if (blocker === undefined) {
+        return server.query(`${backends} and cardinality(pg_blocking_pids(pid)) > 0 limit 1`);
+      }
+      return server.query(`${backends} and ?::int = any(pg_blocking_pids(pid)) limit 1`, [blocker]);
+    }
+
+    async function untilWaiting(request: Watched, blocker?: number): Promise<string> {
+      const deadline = performance.now() + BLOCKED_WITHIN_MS;
+      for (;;) {
+        const [row] = await waiterOn(blocker);
+        if (row) return row.query;
+        if (request.settled) throw new Error('The request finished without waiting on a lock');
+        if (performance.now() > deadline) throw new Error('The request never waited on a lock');
+      }
+    }
+
+    async function untilDatabaseClockPasses(epochSeconds: number): Promise<void> {
+      const deadline = performance.now() + BLOCKED_WITHIN_MS;
+      for (;;) {
+        const [row] = await server.query<{ passed: boolean }>(
+          'select extract(epoch from clock_timestamp()) > ? as passed',
+          [epochSeconds]
+        );
+        if (row?.passed) return;
+        if (performance.now() > deadline) throw new Error('The database clock never passed');
+      }
+    }
+
     const SHARE =
       "insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) values (?, ?, ?, ?, 'editor', 'accepted')";
+
+    async function backupAddingASharedCar(owner: Account, sharee: Account): Promise<Buffer> {
+      const car = `${owner.id}-car-b`;
+      await carOf(owner, car);
+      await server.query(
+        "insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) values (?, ?, ?, ?, 'editor', 'accepted', ?)",
+        [`${car}-share`, car, owner.id, sharee.id, sharee.email]
+      );
+      const zip = await backupService.exportAsZip(owner.id);
+      await server.query('delete from vehicle_shares where vehicle_id = ?', [car]);
+      await server.query('delete from vehicles where id = ?', [car]);
+      return zip;
+    }
 
     test(
       'a server role given out over the API holds a deletion that started after it, which then refuses',
@@ -182,38 +291,88 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
-      'an uncommitted share of the account’s car holds the request, which then refuses with has_shared_cars',
+      'a merge restore of the same account that adds a shared car serializes with the request without a deadlock, which then refuses with has_shared_cars',
       async () => {
         await account('admin');
         const by = await deleter();
         const owner = await account();
         const sharee = await account();
-        await carOf(owner, `${owner.id}-car`);
-        const answers = await server.whileHolding(
-          SHARE,
-          [`${owner.id}-share`, `${owner.id}-car`, owner.id, sharee.id],
-          [scheduleAnswer(by, owner)]
-        );
-        expect(answers).toEqual(['409 has_shared_cars']);
+        await setCurrency(owner.id, 'USD');
+        const zip = await backupAddingASharedCar(owner, sharee);
+        await carOf(owner, `${owner.id}-car-a`);
+        const deadlocksBefore = await server.deadlocks();
+        const held = pauseFirstCallBefore(restoreService, 'insertBackupData');
+        try {
+          const restore = restoreService.restoreFromBackup(owner.id, zip, 'merge');
+          restore.catch(() => undefined);
+          await held.reached;
+          const answer = scheduleAnswer(by, owner)();
+          const waitingOn = await untilWaiting(watched(answer));
+          held.resume();
+
+          expect(waitingOn).toContain('pg_advisory_xact_lock');
+          expect(await restore).toMatchObject({ success: true });
+          expect(await answer).toBe('409 has_shared_cars');
+        } finally {
+          held.restore();
+        }
+        expect(await server.deadlocks()).toBe(deadlocksBefore);
+        expect(
+          await server.query('select id from vehicle_shares where owner_id = ?', [owner.id])
+        ).toHaveLength(1);
         await nothingScheduledFor(owner.id);
       },
       TIMEOUT_MS
     );
 
     test(
-      'an uncommitted restore of a new car with its share holds the request, which then refuses with has_shared_cars',
+      'a car shared after the preview but before the request holds its locks is refused with has_shared_cars',
       async () => {
         await account('admin');
         const by = await deleter();
         const owner = await account();
         const sharee = await account();
-        const answers = await server.whileHolding(
-          `with car as (insert into vehicles (id, user_id, make, model, year) values (?, ?, 'Toyota', 'Camry', 2022) returning id) insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) select ?, id, ?, ?, 'editor', 'accepted' from car`,
-          [`${owner.id}-restored`, owner.id, `${owner.id}-share`, owner.id, sharee.id],
-          [scheduleAnswer(by, owner)]
-        );
-        expect(answers).toEqual(['409 has_shared_cars']);
+        const car = `${owner.id}-car`;
+        await carOf(owner, car);
+        expect(await previewCount(by, owner)).toBe(0);
+        const holder = await holding(SHARE, [`${owner.id}-share`, car, owner.id, sharee.id]);
+        const answer = scheduleAnswer(by, owner)();
+        try {
+          await untilWaiting(watched(answer), holder.pid);
+        } finally {
+          await holder.release();
+        }
+
+        expect(await answer).toBe('409 has_shared_cars');
         await nothingScheduledFor(owner.id);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
+      'a caller session that expires while the request waits on a car lock is refused and schedules nothing',
+      async () => {
+        await account('admin');
+        const by = await deleter();
+        const target = await account();
+        const car = `${target.id}-car`;
+        await carOf(target, car);
+        const holder = await holding('select 1 from vehicles where id = ? for update', [car]);
+        const status = schedule(by, target)();
+        try {
+          await untilWaiting(watched(status), holder.pid);
+          const [expiry] = await server.query<{ at: number }>(
+            'update sessions set expires_at = floor(extract(epoch from clock_timestamp()))::bigint + 1 where user_id = ? returning expires_at as at',
+            [by.id]
+          );
+          await untilDatabaseClockPasses(Number(expiry?.at) + 1);
+        } finally {
+          await holder.release();
+        }
+
+        expect(await status).toBe(401);
+        await nothingScheduledFor(target.id);
+        expect(await sessionsOf(target.id)).toBe(1);
       },
       TIMEOUT_MS
     );
@@ -225,58 +384,50 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         const by = await deleter();
         const from = await account();
         const to = await account();
-        await carOf(from, `${from.id}-car`);
-        const answers = await server.whileHolding(
-          `with moved as (update vehicles set user_id = ? where id = ? returning id) insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) select ?, id, ?, ?, 'co_owner', 'accepted' from moved`,
-          [to.id, `${from.id}-car`, `${from.id}-stays`, to.id, from.id],
-          [scheduleAnswer(by, to)]
+        const car = `${from.id}-car`;
+        await carOf(from, car);
+        await server.query(
+          "insert into vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, status, old_owner_stays, expires_at) values (?, ?, 'Camry', ?, ?, 'pending', true, floor(extract(epoch from clock_timestamp()))::bigint + 86400)",
+          [`${car}-offer`, car, from.id, to.id]
         );
-        expect(answers).toEqual(['409 has_shared_cars']);
+        const holder = await holding(
+          `with accepted as (update vehicle_transfers set status = 'accepted' where id = ? returning vehicle_id), moved as (update vehicles set user_id = ? where id in (select vehicle_id from accepted) returning id) insert into vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) select ?, id, ?, ?, 'co_owner', 'accepted' from moved`,
+          [`${car}-offer`, to.id, `${car}-stays`, to.id, from.id]
+        );
+        const answer = scheduleAnswer(by, to)();
+        try {
+          await untilWaiting(watched(answer), holder.pid);
+        } finally {
+          await holder.release();
+        }
+
+        expect(await answer).toBe('409 has_shared_cars');
         await nothingScheduledFor(to.id);
       },
       TIMEOUT_MS
     );
 
     test(
-      'a caller session that expires while the request waits for its locks refuses and schedules nothing',
-      async () => {
-        await account('admin');
-        const by = await deleter();
-        const target = await account();
-        const expireSoon = () =>
-          server
-            .query(
-              'update sessions set expires_at = floor(extract(epoch from clock_timestamp()))::bigint + 1 where user_id = ?',
-              [by.id]
-            )
-            .then(() => 0);
-        const statuses = await server.whileHolding(
-          'select 1 from users where id = ? for update',
-          [target.id],
-          [schedule(by, target), expireSoon],
-          EXPIRY_WAIT_MS
-        );
-        expect(statuses).toEqual([401, 0]);
-        await nothingScheduledFor(target.id);
-      },
-      TIMEOUT_MS
-    );
-
-    test(
-      'an uncommitted revoke of the car’s last share holds the request, which then schedules',
+      'an uncommitted removal of the car’s only share holds the request, which then schedules',
       async () => {
         await account('admin');
         const by = await deleter();
         const owner = await account();
         const sharee = await account();
-        await carOf(owner, `${owner.id}-car`);
-        await server.query(SHARE, [`${owner.id}-share`, `${owner.id}-car`, owner.id, sharee.id]);
-        const answers = await server.whileHolding(
-          "update vehicle_shares set status = 'revoked' where id = ?",
-          [`${owner.id}-share`],
-          [scheduleAnswer(by, owner)]
-        );
-        expect(answers).toEqual(['200 ok']);
+        const car = `${owner.id}-car`;
+        await carOf(owner, car);
+        await server.query(SHARE, [`${owner.id}-share`, car, owner.id, sharee.id]);
+        const holder = await holding('delete from vehicle_shares where id = ?', [
+          `${owner.id}-share`,
+        ]);
+        const answer = scheduleAnswer(by, owner)();
+        try {
+          await untilWaiting(watched(answer), holder.pid);
+        } finally {
+          await holder.release();
+        }
+
+        expect(await answer).toBe('200 ok');
       },
       TIMEOUT_MS
     );

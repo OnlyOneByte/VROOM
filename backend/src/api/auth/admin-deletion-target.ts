@@ -6,6 +6,7 @@ import { ConflictError, ForbiddenError, NotFoundError } from '../../errors';
 import { resolverFor } from '../../permissions/grants';
 import type { Resolver, Resource } from '../../permissions/resolve';
 import { refuseOutranking } from '../../permissions/role-managers';
+import { linkedCarCountOf } from './deletion-purge';
 import { DEMO_USER_ID } from './demo-account';
 
 export const ACCOUNTS_DELETE_PERMISSION = 'server.users.delete';
@@ -17,6 +18,7 @@ export interface TargetAccount {
   id: string;
   email: string;
   displayName: string;
+  linkedCars: number;
 }
 
 export function refuseSelf(actorId: string, targetId: string): void {
@@ -33,7 +35,12 @@ export async function targetFor(
 ): Promise<TargetAccount> {
   refuseSelf(actorId, targetId);
   const target = await db
-    .select({ id: users.id, email: users.email, displayName: users.displayName })
+    .select({
+      id: users.id,
+      email: users.email,
+      displayName: users.displayName,
+      linkedCars: linkedCarCountOf(db, targetId),
+    })
     .from(users)
     .where(eq(users.id, targetId))
     .then(firstRow);

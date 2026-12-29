@@ -51,7 +51,7 @@
     "POST /api/v1/admin/users/:id/enable": { "sqlite": 9, "postgres": 9, "detached": 4 },
     "POST /api/v1/admin/users/:id/sessions/end": { "sqlite": 9, "postgres": 9, "detached": 4 },
     "GET /api/v1/admin/users/:id/deletion": { "sqlite": 3, "postgres": 3, "detached": 0 },
-    "POST /api/v1/admin/users/:id/deletion": { "sqlite": 14, "postgres": 12, "detached": 2 },
+    "POST /api/v1/admin/users/:id/deletion": { "sqlite": 13, "postgres": 12, "detached": 2 },
     "PUT /api/v1/admin/signup": { "sqlite": 8, "postgres": 8, "detached": 3 },
     "POST /api/v1/admin/setup": { "sqlite": 11, "postgres": 11, "detached": 4 },
     "GET /api/v1/settings": { "sqlite": 1, "postgres": 1, "detached": 0 },
