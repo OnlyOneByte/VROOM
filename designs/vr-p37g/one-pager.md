@@ -82,7 +82,7 @@ No code change. Tests are added or cited as listed below.
 
 | AC | Test (in `account-deletion-photo-copy.test.ts`) |
 |---|---|
-| AC1 | "a repoint whose commit is not confirmed keeps its upload, which the recipient then reads after the purge" (commit lands, call throws, so the upload is kept and the ref is readable); new: "… whose transaction rolled back removes its upload, and the ref stays"; new: "… whose ref cannot be read again keeps its upload" |
+| AC1 | "a repoint whose commit is not confirmed keeps its upload, which the recipient then reads after the purge" (commit lands, call throws, so the upload is kept and the ref is readable); new: "a repoint whose acknowledgement is lost and whose transaction rolled back removes its upload, and the ref stays"; new: "a repoint whose acknowledgement is lost and whose ref cannot be read again keeps its upload" |
 | AC2 | "a request cancelled during a successful upload reads nothing back, removes the upload and starts no later download" |
 | AC3 | new: "with more resume points than one batch, a run forgets the cancelled ones and keeps the rest, in one statement that binds nothing" (`SQLITE_BATCH_SIZE + 1` cursors); existing "a run looks every resume point up in one statement…" |
 | AC4 | "the last checks before the upload and before the read-back each read the request, the car owner and the storage in one statement"; "a car that changes hands during the upload…"; "a cancelled request starts no further upload or download"; "storage whose settings change during the %s…" |
@@ -90,8 +90,8 @@ No code change. Tests are added or cited as listed below.
 | AC6 | new: "an active recipient ref with no key is not taken as the copy, so the purge copies the photo and the recipient reads it"; new: "an active ref with no key at the recipient side is counted in the drop audit row, not taken as a copy" |
 | AC7 | `bun run type-check`, `bun run check`, and every existing vr-47jr test in the file stays green |
 
-The new tests are titled "a repoint reported lost…". They will be renamed to "a repoint whose
-acknowledgement is lost…" so they aren't confused with the `lost` outcome.
+The new AC1 tests are titled "a repoint whose acknowledgement is lost and…", so they aren't
+confused with the `lost` outcome.
 
 ## Decisions
 

@@ -925,7 +925,7 @@ describe('photos on a car handed over before the account leaves', () => {
     }) as typeof db.transaction);
   }
 
-  test('a repoint reported lost whose transaction rolled back removes its upload, and the ref stays', async () => {
+  test('a repoint whose acknowledgement is lost and whose transaction rolled back removes its upload, and the ref stays', async () => {
     const store = bucket(receiving);
     const uploadedKey = uploadsTracked(store);
     const lostAck = repointsReportedLost(false);
@@ -943,7 +943,7 @@ describe('photos on a car handed over before the account leaves', () => {
     expect(await refsOf(PHOTO)).toEqual([{ provider_id: leaving, status: 'active' }]);
   });
 
-  test('a repoint reported lost whose ref cannot be read again keeps its upload', async () => {
+  test('a repoint whose acknowledgement is lost and whose ref cannot be read again keeps its upload', async () => {
     const store = bucket(receiving);
     const uploadedKey = uploadsTracked(store);
     const deletes = spyOn(store, 'delete');
