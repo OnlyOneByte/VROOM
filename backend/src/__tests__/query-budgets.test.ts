@@ -78,6 +78,7 @@ const IMPORT_ROWS = 20;
 interface PreparedCall {
   path?: string;
   call: SweepCall;
+  raw?: Uint8Array;
   cookie?: string;
   check?: (res: Response) => Promise<void>;
 }
@@ -769,60 +770,83 @@ const BACKUP_FIXTURE = join(
   import.meta.dir,
   '../api/sync/__tests__/fixtures/backup-4.1.0-former-member'
 );
+const FIXTURE_IDS = /"(veh|exp|grp)-/g;
+const FIXTURE_VEHICLES = ['veh-1', 'veh-2'];
+const FIXTURE_EXPENSES = 4;
 const RESTORED_UPLOAD = '00000000-0000-4000-8000-000000000003';
 const CANCELLED_UPLOAD = '00000000-0000-4000-8000-000000000004';
 
-function fixtureBackup(): Buffer {
+function fixtureBackup(idPrefix: string): Buffer {
   const zip = new ZipArchive();
   for (const name of readdirSync(BACKUP_FIXTURE).sort()) {
-    zip.addFile(name, readFileSync(join(BACKUP_FIXTURE, name)));
+    const text = readFileSync(join(BACKUP_FIXTURE, name), 'utf8');
+    zip.addFile(name, Buffer.from(text.replace(FIXTURE_IDS, `"${idPrefix}-$1-`)));
   }
   return zip.toBuffer();
 }
 
-const backupFile = fixtureBackup();
+const backupFile = fixtureBackup('budget-upload');
 
 const idempotent = (key: string) => ({ 'Idempotency-Key': `budget-${key}` });
 
-async function expectMergePreview(res: Response): Promise<void> {
-  const result = await dataOf<{ success: boolean; preview: object; merge?: object }>(res);
-  expect(result.success).toBe(true);
-  expect(result.preview).toMatchObject({ vehicles: 2, expenses: 4 });
-  expect(result.merge).toBeDefined();
+function expectMergeSaved(
+  ctx: TestApp,
+  userId: string,
+  idPrefix: string
+): (res: Response) => Promise<void> {
+  return async (res) => {
+    const result = await dataOf<{ success: boolean; imported: object }>(res);
+    expect(result.success).toBe(true);
+    expect(result.imported).toMatchObject({ vehicles: 2, expenses: FIXTURE_EXPENSES });
+    const ids = FIXTURE_VEHICLES.map((id) => `${idPrefix}-${id}`);
+    const cars = await ctx.sql.all<{ id: string }>(
+      'SELECT id FROM vehicles WHERE user_id = ? AND id IN (?, ?) ORDER BY id',
+      [userId, ...ids]
+    );
+    expect(cars.map((car) => car.id)).toEqual(ids);
+    const saved = await ctx.sql.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM expenses WHERE vehicle_id IN (?, ?)',
+      ids
+    );
+    expect(Number(saved?.n)).toBe(FIXTURE_EXPENSES);
+  };
 }
 
-async function previewUploadedBackup(ctx: TestApp): Promise<PreparedCall> {
-  const user = await createInvitee(ctx, 'budget-restore-file');
+async function mergeUploadedBackup(ctx: TestApp): Promise<PreparedCall> {
+  const idPrefix = 'budget-restore-file';
+  const user = await createInvitee(ctx, idPrefix);
+  const file = fixtureBackup(idPrefix);
   const form = () => {
     const body = new FormData();
-    body.set('file', new File([backupFile], 'backup.zip', { type: 'application/zip' }));
-    body.set('mode', 'preview');
+    body.set('file', new File([file], 'backup.zip', { type: 'application/zip' }));
+    body.set('mode', 'merge');
     return body;
   };
   return {
     call: { headers: idempotent('from-backup'), form },
     cookie: user.cookie,
-    check: expectMergePreview,
+    check: expectMergeSaved(ctx, user.id, idPrefix),
   };
 }
 
-async function previewProviderBackup(ctx: TestApp): Promise<PreparedCall> {
-  const { user, providerId } = await userWithFakeStorage(ctx, 'budget-restore-provider');
+async function mergeProviderBackup(ctx: TestApp): Promise<PreparedCall> {
+  const idPrefix = 'budget-restore-provider';
+  const { user, providerId } = await userWithFakeStorage(ctx, idPrefix);
   const store = await getStorageProviderRegistry().getProvider(providerId, user.id);
   const stored = await store.upload({
     fileName: 'backup.zip',
-    buffer: backupFile,
+    buffer: fixtureBackup(idPrefix),
     mimeType: 'application/zip',
     entityType: 'backup',
     entityId: user.id,
     pathHint: '',
     rawPath: 'VROOM',
   });
-  const body = { sourceType: 'zip', providerId, fileRef: stored.externalId, mode: 'preview' };
+  const body = { sourceType: 'zip', providerId, fileRef: stored.externalId, mode: 'merge' };
   return {
     call: { headers: idempotent('from-provider'), body },
     cookie: user.cookie,
-    check: expectMergePreview,
+    check: expectMergeSaved(ctx, user.id, idPrefix),
   };
 }
 
@@ -849,20 +873,22 @@ async function sendWholeBackupAsOnePart(ctx: TestApp): Promise<PreparedCall> {
     });
   return {
     path: `/api/v1/sync/restore/uploads/${started.data.uploadId}/parts/0`,
-    call: { bytes: backupFile },
+    call: {},
+    raw: backupFile,
     cookie: user.cookie,
     check,
   };
 }
 
-async function previewCompletedUpload(ctx: TestApp): Promise<PreparedCall> {
-  const user = await createInvitee(ctx, 'budget-upload-restore');
-  await openCompletedRestoreUploadForTests(user.id, RESTORED_UPLOAD, backupFile);
+async function mergeCompletedUpload(ctx: TestApp): Promise<PreparedCall> {
+  const idPrefix = 'budget-upload-restore';
+  const user = await createInvitee(ctx, idPrefix);
+  await openCompletedRestoreUploadForTests(user.id, RESTORED_UPLOAD, fixtureBackup(idPrefix));
   return {
     path: `/api/v1/sync/restore/uploads/${RESTORED_UPLOAD}/restore`,
-    call: { headers: idempotent('from-upload'), body: { mode: 'preview' } },
+    call: { headers: idempotent('from-upload'), body: { mode: 'merge' } },
     cookie: user.cookie,
-    check: expectMergePreview,
+    check: expectMergeSaved(ctx, user.id, idPrefix),
   };
 }
 
@@ -1004,11 +1030,11 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
     firstCarPhoto(ctx, 'budget-car-photo', (id) => `/api/v1/vehicles/${id}/photos`),
   'POST /api/v1/photos/:entityType/:entityId': (ctx) =>
     firstCarPhoto(ctx, 'budget-entity-photo', (id) => `/api/v1/photos/vehicle/${id}`),
-  'POST /api/v1/sync/restore/from-backup': (ctx) => previewUploadedBackup(ctx),
-  'POST /api/v1/sync/restore/from-provider': (ctx) => previewProviderBackup(ctx),
+  'POST /api/v1/sync/restore/from-backup': (ctx) => mergeUploadedBackup(ctx),
+  'POST /api/v1/sync/restore/from-provider': (ctx) => mergeProviderBackup(ctx),
   'POST /api/v1/sync/restore/uploads': (ctx) => startOneUpload(ctx),
   'PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part': (ctx) => sendWholeBackupAsOnePart(ctx),
-  'POST /api/v1/sync/restore/uploads/:uploadId/restore': (ctx) => previewCompletedUpload(ctx),
+  'POST /api/v1/sync/restore/uploads/:uploadId/restore': (ctx) => mergeCompletedUpload(ctx),
   'DELETE /api/v1/sync/restore/uploads/:uploadId': (ctx) => cancelCompletedUpload(ctx),
 };
 
@@ -1079,6 +1105,17 @@ async function traceCalendarFeed(ctx: TestApp, vehicleId: string): Promise<Query
   return await traceRequest(fetchFeed, true);
 }
 
+function sendRawBody(
+  ctx: TestApp,
+  cookie: string,
+  method: string,
+  path: string,
+  body: Uint8Array
+): Promise<Response> {
+  const headers = { 'Sec-Fetch-Site': 'same-origin', Cookie: cookie };
+  return Promise.resolve(ctx.app.request(path, { method, headers, body }));
+}
+
 const traces: Record<string, QueryTrace> = {};
 
 beforeAll(async () => {
@@ -1111,7 +1148,10 @@ beforeAll(async () => {
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
     const measured: Response[] = [];
     traces[key] = await traceRequest(async () => {
-      const res = await sendSweepCall(ctx.app, cookie, method, worst?.path ?? path, call);
+      const target = worst?.path ?? path;
+      const res = worst?.raw
+        ? await sendRawBody(ctx, cookie, method, target, worst.raw)
+        : await sendSweepCall(ctx.app, cookie, method, target, call);
       if (worst?.check) measured.push(res.clone() as Response);
       return res;
     }, method === 'GET');

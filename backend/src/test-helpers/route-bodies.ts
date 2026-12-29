@@ -6,7 +6,6 @@ export interface SweepCall {
   path?: string;
   body?: unknown;
   form?: () => FormData;
-  bytes?: Uint8Array;
   headers?: Record<string, string>;
 }
 
@@ -32,7 +31,6 @@ export async function sendSweepCall(
     ...call.headers,
   };
   if (call.form) return app.request(path, { method, headers, body: call.form() });
-  if (call.bytes) return app.request(path, { method, headers, body: call.bytes });
   if (call.body === undefined) return app.request(path, { method, headers });
   headers['Content-Type'] = 'application/json';
   return app.request(path, { method, headers, body: JSON.stringify(call.body) });

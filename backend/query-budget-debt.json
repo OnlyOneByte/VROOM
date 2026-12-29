@@ -154,15 +154,15 @@
     },
     "POST /api/v1/sync/restore/from-provider": {
       "issue": "#3545",
-      "postgres": 21
+      "postgres": 26
     },
     "POST /api/v1/sync/restore/from-backup": {
       "issue": "#3545",
-      "postgres": 20
+      "postgres": 25
     },
     "POST /api/v1/sync/restore/uploads/:uploadId/restore": {
       "issue": "#3545",
-      "postgres": 20
+      "postgres": 25
     },
     "GET /api/v1/photos/receipt-drafts": {
       "issue": "#3545",
