@@ -41,6 +41,7 @@
   "backend/src/api/expenses/routes.ts: Zod .default() survives .partial(), so an omitted tags field would parse to [] and wipe them.",
   "backend/src/api/expenses/routes.ts: Zod refinements do not survive .partial().",
   "backend/src/api/expenses/routes.ts: createdBy is server-set; accepting it from the client would allow forged authorship.",
+  "backend/src/api/expenses/split-repository.ts: Split-expense repository: the Drizzle reads, writes and row locks for split expense groups and their legs.",
   "backend/src/api/expenses/validation.ts: Insurance and reminder splits bypass this route, so only financing links are accepted from the API.",
   "backend/src/api/expenses/validation.ts: Tags cannot contain ';' or ',': the CSV export joins tags with '; ' and the importer splits on /[;,]/.",
   "backend/src/api/expenses/validation.ts: Transform-free twin: running the dollars-to-cents transform on values already in cents would double-convert them.",

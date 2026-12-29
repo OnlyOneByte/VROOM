@@ -94,6 +94,7 @@ src/api/community/__tests__/collector-job.test.ts
 src/api/community/__tests__/community-config.test.ts
 src/api/community/__tests__/compare-http.test.ts
 src/api/drivers/__tests__/backfill-edit-race.test.ts
+src/api/drivers/__tests__/backfill-preview-parity.test.ts
 src/api/drivers/__tests__/backfill.test.ts
 src/api/drivers/__tests__/delete-user-drivers.test.ts
 src/api/drivers/__tests__/driver-stats.test.ts
@@ -147,7 +148,7 @@ src/api/expenses/__tests__/split-financing-balance-roundtrip.test.ts
 src/api/expenses/__tests__/split-former-member.test.ts
 src/api/expenses/__tests__/split-leg-date-category-lock.test.ts
 src/api/expenses/__tests__/split-owner-scope.test.ts
-src/api/expenses/__tests__/split-service.property.test.ts
+src/api/expenses/__tests__/split-repository.property.test.ts
 src/api/expenses/__tests__/stale-write.test.ts
 src/api/expenses/__tests__/summary-cost-buckets.test.ts
 src/api/expenses/__tests__/summary-http.test.ts
@@ -294,6 +295,7 @@ src/api/reminders/__tests__/recheck-time-zone.test.ts
 src/api/reminders/__tests__/recurring-cost-route.test.ts
 src/api/reminders/__tests__/reminder-authorize.test.ts
 src/api/reminders/__tests__/reminder-due-drift.test.ts
+src/api/reminders/__tests__/reminder-expenses-parity.test.ts
 src/api/reminders/__tests__/reminder-fuel-split.test.ts
 src/api/reminders/__tests__/reminder-materialized-expenses-route.test.ts
 src/api/reminders/__tests__/reminder-mileage-schedule-switch.test.ts

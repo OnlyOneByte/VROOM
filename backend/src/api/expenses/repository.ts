@@ -59,8 +59,13 @@ import {
   storedEditVersion,
 } from './move-guards';
 import { assertOdometerInOrder } from './odometer-order';
-import * as splitLegs from './split-repository';
-import { expenseSplitService, type LockedSplitEdit } from './split-service';
+import {
+  expenseSplitService,
+  type LockedSplitEdit,
+  lockedSplitEditPlan,
+  lockedSplitLegIds,
+  lockedSplitLegsOnCars,
+} from './split-repository';
 import { assertNotChanged, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import type { OdometerCheck, SplitConfig } from './validation';
 
@@ -545,7 +550,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
   splitDeleteOnCarsAtCheck(groupId: string, userId: string, carsAtCheck: readonly string[]) {
     let legIds: string[] = [];
     const photoOwners = async () => {
-      const legs = await splitLegs.lockedSplitLegsOnCars(this.db, groupId, userId, carsAtCheck);
+      const legs = await lockedSplitLegsOnCars(this.db, groupId, userId, carsAtCheck);
       legIds = legs.map((leg) => leg.id);
       return [{ entityType: 'expense', entityIds: legIds }];
     };
@@ -985,7 +990,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
       return await this.db.transaction(async (tx) => {
         const groupId = createId();
 
-        return splitLegs.createSiblings(tx, {
+        return expenseSplitService.createSiblings(tx, {
           groupId,
           userId: ownerId,
           createdBy,
@@ -1086,9 +1091,7 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
   ): Promise<void> {
     try {
       await this.db.transaction(async (tx) => {
-        const siblingIds = legIds
-          ? [...legIds]
-          : await splitLegs.lockedSplitLegIds(tx, groupId, userId);
+        const siblingIds = legIds ? [...legIds] : await lockedSplitLegIds(tx, groupId, userId);
         if (siblingIds.length === 0) throw new NotFoundError('Split expense');
         await tx
           .delete(photos)
@@ -1113,14 +1116,14 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
     authorizeEdit?: (locked: LockedSplitEdit) => Promise<void>
   ): Promise<Expense[]> {
     const update = async (tx: AppHandle) => {
-      const { existing, plan, totalAmount, legTimes } = await splitLegs.lockedSplitEditPlan(tx, {
+      const { existing, plan, totalAmount, legTimes } = await lockedSplitEditPlan(tx, {
         groupId,
         data,
         userId,
         expectedUpdatedAt,
         authorizeEdit,
       });
-      return splitLegs.updateSiblings(tx, {
+      return expenseSplitService.updateSiblings(tx, {
         groupId,
         existing,
         plan,

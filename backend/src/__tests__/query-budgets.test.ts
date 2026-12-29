@@ -251,6 +251,7 @@ const BACKUP_PROVIDER = 'budget-backup-provider';
 const PHOTOS_PROVIDER = 'budget-photos-provider';
 const OWN_FINISHED_JOB = '00000000-0000-4000-8000-000000000002';
 const LAST_BACKUP_AT = '2024-06-01T00:00:00.000Z';
+const PENDING_SINCE = '2024-06-02T00:00:00.000Z';
 const VLM_REPLY = '{"amount": 23.45, "category": "fuel", "vendor": "Shell"}';
 const realFetch = globalThis.fetch;
 
@@ -356,6 +357,97 @@ async function oneReceiptDraft(ctx: TestApp): Promise<PreparedCall> {
   return { call: {}, cookie: user.cookie, check };
 }
 
+async function budgetAdmin(ctx: TestApp, idPrefix: string): Promise<Invitee> {
+  const admin = await createInvitee(ctx, idPrefix);
+  await assignServerRole(appContext().asyncDb, admin.id, 'admin');
+  return admin;
+}
+
+async function adminWithOneCustomRole(ctx: TestApp): Promise<{ admin: Invitee; roleId: string }> {
+  const admin = await budgetAdmin(ctx, 'budget-role-admin');
+  const res = await admin.request('POST', '/api/v1/roles', {
+    scope: 'server',
+    name: 'Budget custom role',
+    permissions: ['server.users.read'],
+  });
+  const created = await json<DataEnvelope<{ id: string }>>(res);
+  expect(res.status, JSON.stringify(created)).toBe(201);
+  return { admin, roleId: created.data.id };
+}
+
+let customRole: Promise<{ admin: Invitee; roleId: string }> | undefined;
+
+async function oneCustomRole(ctx: TestApp): Promise<PreparedCall> {
+  customRole ??= adminWithOneCustomRole(ctx);
+  const { admin, roleId } = await customRole;
+  const check = async (res: Response) => {
+    const custom = (await dataOf<{ id: string; builtIn: boolean }[]>(res)).filter(
+      (role) => !role.builtIn
+    );
+    expect(custom.map((role) => role.id)).toEqual([roleId]);
+  };
+  return { path: '/api/v1/roles?scope=server', call: {}, cookie: admin.cookie, check };
+}
+
+async function customRolePermissions(ctx: TestApp): Promise<PreparedCall> {
+  customRole ??= adminWithOneCustomRole(ctx);
+  const { admin, roleId } = await customRole;
+  const check = async (res: Response) =>
+    expect((await dataOf<{ permissions: string[] }>(res)).permissions).toEqual([
+      'server.users.read',
+    ]);
+  return { path: `/api/v1/roles/${roleId}/permissions`, call: {}, cookie: admin.cookie, check };
+}
+
+async function oneOwnOverride(ctx: TestApp): Promise<PreparedCall> {
+  const user = await createInvitee(ctx, 'budget-override');
+  await ctx.sql.run(
+    "INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES ('budget-own-override', ?, 'server', NULL, 'server.users.read', 'allow')",
+    [user.id]
+  );
+  const check = async (res: Response) =>
+    expect((await dataOf<{ id: string }[]>(res)).map((row) => row.id)).toEqual([
+      'budget-own-override',
+    ]);
+  return {
+    path: `/api/v1/overrides?userId=${user.id}&scope=server`,
+    call: {},
+    cookie: user.cookie,
+    check,
+  };
+}
+
+async function onePendingInvite(ctx: TestApp): Promise<PreparedCall> {
+  const admin = await budgetAdmin(ctx, 'budget-invite-admin');
+  const invite = await admin.request('POST', '/api/v1/admin/invites', {
+    email: 'budget-invitee@test.invalid',
+  });
+  const created = await json<DataEnvelope<{ id: string }>>(invite);
+  expect(invite.status, JSON.stringify(created)).toBe(201);
+  const check = async (res: Response) =>
+    expect(await dataOf<{ id: string; status: string }[]>(res)).toEqual([
+      expect.objectContaining({ id: created.data.id, status: 'active' }),
+    ]);
+  return { path: '/api/v1/admin/invites', call: {}, cookie: admin.cookie, check };
+}
+
+async function onePendingAccount(ctx: TestApp): Promise<PreparedCall> {
+  const admin = await budgetAdmin(ctx, 'budget-approver');
+  await appContext()
+    .asyncDb.insert(schema.users)
+    .values({
+      id: 'budget-pending-account',
+      email: 'budget-pending@test.invalid',
+      displayName: 'Budget pending',
+      pendingApprovalAt: new Date(PENDING_SINCE),
+    });
+  const check = async (res: Response) =>
+    expect((await dataOf<{ id: string }[]>(res)).map((account) => account.id)).toEqual([
+      'budget-pending-account',
+    ]);
+  return { path: '/api/v1/admin/pending-accounts', call: {}, cookie: admin.cookie, check };
+}
+
 const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> = {
   'GET /api/v1/sync/backups/providers': (ctx) =>
     oneStorageProvider(ctx, async (res) => {
@@ -375,6 +467,11 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'GET /api/v1/sync/restore/photos': (ctx) => noPhotoRestore(ctx),
   'GET /api/v1/sync/restore/jobs/:jobId': (ctx) => ownFinishedRestoreJob(ctx),
   'GET /api/v1/photos/receipt-drafts': (ctx) => oneReceiptDraft(ctx),
+  'GET /api/v1/roles': (ctx) => oneCustomRole(ctx),
+  'GET /api/v1/roles/:id/permissions': (ctx) => customRolePermissions(ctx),
+  'GET /api/v1/overrides': (ctx) => oneOwnOverride(ctx),
+  'GET /api/v1/admin/invites': (ctx) => onePendingInvite(ctx),
+  'GET /api/v1/admin/pending-accounts': (ctx) => onePendingAccount(ctx),
 };
 
 const PREPARED: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {

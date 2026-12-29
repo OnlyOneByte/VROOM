@@ -1,3 +1,5 @@
+/** Split-expense repository: the Drizzle reads, writes and row locks for split expense groups and their legs. */
+import { createId } from '@paralleldrive/cuid2';
 import { and, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { dbCapabilities } from '../../db/dialect/active';
@@ -5,101 +7,253 @@ import { type AppHandle, inAsyncTransaction } from '../../db/handle';
 import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/row-locks';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
-import type { SplitConfig } from '../../db/types';
-import { ConflictError, NotFoundError } from '../../errors';
-import {
-  expenseSplitService,
-  type LockedSplitEdit,
-  planSplitEdit,
-  type SiblingEditPlan,
-  type SiblingParams,
-  splitConfigVehicleIds,
-} from './split-service';
+import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { assertNotChanged, latestOf } from './updated-at';
+import { percentageToBasisPoints, type SplitConfig, splitConfigVehicleIds } from './validation';
 
-export async function createSiblings(tx: AppHandle, params: SiblingParams): Promise<Expense[]> {
-  const rows = expenseSplitService.siblingRows(params);
-  const siblings = new Map<NewExpense, Expense>();
-
-  for (const newExpense of [...rows].sort(byCarId)) {
-    const [inserted] = await rawAll<Record<string, unknown>>(
-      tx,
-      sql`${insertSelect(expenses, newExpense, sql`where ${ownsCar(newExpense.vehicleId, params.userId)}`)} returning ${aliasedColumns(expenses, 'e')}`
-    );
-    if (!inserted) throw carChangedHands();
-    siblings.set(newExpense, decodeAliased<Expense>(expenses, inserted, 'e'));
-  }
-
-  return rows.flatMap((row) => siblings.get(row) ?? []);
+interface SiblingParams {
+  groupId: string;
+  userId: string;
+  splitMethod: SplitMethod;
+  groupTotal: number;
+  allocations: Array<{ vehicleId: string; amount: number }>;
+  category: string;
+  date: Date;
+  tags?: string[];
+  description?: string;
+  sourceType?: string;
+  sourceId?: string;
+  createdBy?: string | null;
+  createdByDeletedAt?: Date | null;
+  payerFor?: (vehicleId: string) => string | null;
+  updatedAt?: Date;
 }
 
-export async function updateSiblings(
-  tx: AppHandle,
-  params: {
-    groupId: string;
-    existing: [Expense, ...Expense[]];
-    plan: SiblingEditPlan;
-    splitMethod: SplitMethod;
-    groupTotal: number;
-    createdBy: string | null;
-    updatedAt: Date;
-  }
-): Promise<Expense[]> {
-  const [template] = params.existing;
-
-  const groupLegs = (ids: string[]) =>
-    and(
-      inArray(expenses.id, ids),
-      eq(expenses.groupId, params.groupId),
-      eq(expenses.userId, template.userId)
-    );
-  const { updatedAt } = params;
-  const legs: Expense[] = [];
-  for (const { allocation, match } of params.plan.matches) {
-    if (!match) {
-      const created = await createSiblings(tx, {
-        groupId: params.groupId,
-        userId: template.userId,
-        createdBy: params.createdBy,
-        createdByDeletedAt: formerMemberMarker(params.existing, params.createdBy),
-        splitMethod: params.splitMethod,
-        groupTotal: params.groupTotal,
-        allocations: [allocation],
-        category: template.category,
-        date: template.date,
-        tags: template.tags ?? undefined,
-        description: template.description ?? undefined,
-        sourceType: template.sourceType ?? undefined,
-        sourceId: template.sourceId ?? undefined,
-        updatedAt,
-      });
-      legs.push(...created);
-      continue;
+export class ExpenseSplitService {
+  computeAllocations(
+    config: SplitConfig,
+    totalAmount: number
+  ): Array<{ vehicleId: string; amount: number }> {
+    switch (config.method) {
+      case 'even':
+        return this.computeEvenSplit(config.vehicleIds, totalAmount);
+      case 'absolute':
+        return config.allocations.map((a) => ({
+          vehicleId: a.vehicleId,
+          amount: a.amount,
+        }));
+      case 'percentage':
+        return this.computePercentageSplit(config.allocations, totalAmount);
     }
-    const updated = await tx
-      .update(expenses)
-      .set({
-        expenseAmount: allocation.amount,
-        groupTotal: params.groupTotal,
-        splitMethod: params.splitMethod,
-        updatedAt,
-      })
-      .where(groupLegs([match.id]))
-      .returning();
-    legs.push(...updated);
   }
 
-  const removedIds = params.plan.removed.map((leg) => leg.id);
-  const [survivor] = legs;
-  if (removedIds.length > 0 && survivor) {
-    await tx
-      .update(photos)
-      .set({ entityId: survivor.id })
-      .where(and(eq(photos.entityType, 'expense'), inArray(photos.entityId, removedIds)));
-    await tx.delete(expenses).where(groupLegs(removedIds));
+  computeAllocationsWithin(
+    config: SplitConfig,
+    totalAmount: number,
+    vehicleIds: string[]
+  ): Array<{ vehicleId: string; amount: number }> {
+    const allocations = this.computeAllocations(config, totalAmount);
+    if (allocations.some((allocation) => !vehicleIds.includes(allocation.vehicleId))) {
+      throw new ValidationError('Reminder split names a vehicle the reminder does not cover');
+    }
+    return allocations;
   }
 
-  return legs;
+  private computeEvenSplit(
+    vehicleIds: string[],
+    totalCents: number
+  ): Array<{ vehicleId: string; amount: number }> {
+    const n = vehicleIds.length;
+    const baseCents = Math.floor(totalCents / n);
+    const remainderCents = totalCents - baseCents * n;
+
+    return vehicleIds.map((vehicleId, i) => ({
+      vehicleId,
+      amount: baseCents + (i < remainderCents ? 1 : 0),
+    }));
+  }
+
+  private computePercentageSplit(
+    allocations: Array<{ vehicleId: string; percentage: number }>,
+    totalCents: number
+  ): Array<{ vehicleId: string; amount: number }> {
+    const result: Array<{ vehicleId: string; amount: number }> = [];
+    let runningTotal = 0;
+    let cumulativePercentage = 0;
+    const lastIndex = allocations.length - 1;
+
+    for (let i = 0; i < allocations.length; i++) {
+      const { vehicleId, percentage } = allocations[i];
+      cumulativePercentage += percentage;
+      const cumulativeCents =
+        i === lastIndex
+          ? totalCents
+          : Math.floor((totalCents * percentageToBasisPoints(cumulativePercentage)) / 10_000);
+      const amount = Math.max(0, cumulativeCents - runningTotal);
+
+      runningTotal += amount;
+      result.push({ vehicleId, amount });
+    }
+
+    return result;
+  }
+
+  siblingRows(params: SiblingParams): NewExpense[] {
+    return params.allocations.map((allocation) => ({
+      id: createId(),
+      vehicleId: allocation.vehicleId,
+      expenseAmount: allocation.amount,
+      userId: params.userId,
+      createdBy: params.createdBy ?? null,
+      groupId: params.groupId,
+      groupTotal: params.groupTotal,
+      splitMethod: params.splitMethod,
+      category: params.category,
+      date: params.date,
+      tags: params.tags ?? null,
+      description: params.description ?? null,
+      missedFillup: false,
+      sourceType: params.sourceType ?? null,
+      sourceId: params.sourceId ?? null,
+      paidByDriverId: params.payerFor?.(allocation.vehicleId) ?? null,
+      ...(params.createdByDeletedAt ? { createdByDeletedAt: params.createdByDeletedAt } : {}),
+      ...(params.updatedAt ? { updatedAt: params.updatedAt } : {}),
+    }));
+  }
+
+  async createSiblings(tx: AppHandle, params: SiblingParams): Promise<Expense[]> {
+    const rows = this.siblingRows(params);
+    const siblings = new Map<NewExpense, Expense>();
+
+    for (const newExpense of [...rows].sort(byCarId)) {
+      const [inserted] = await rawAll<Record<string, unknown>>(
+        tx,
+        sql`${insertSelect(expenses, newExpense, sql`where ${ownsCar(newExpense.vehicleId, params.userId)}`)} returning ${aliasedColumns(expenses, 'e')}`
+      );
+      if (!inserted) throw carChangedHands();
+      siblings.set(newExpense, decodeAliased<Expense>(expenses, inserted, 'e'));
+    }
+
+    return rows.flatMap((row) => siblings.get(row) ?? []);
+  }
+
+  async updateSiblings(
+    tx: AppHandle,
+    params: {
+      groupId: string;
+      existing: [Expense, ...Expense[]];
+      plan: SiblingEditPlan;
+      splitMethod: SplitMethod;
+      groupTotal: number;
+      createdBy: string | null;
+      updatedAt: Date;
+    }
+  ): Promise<Expense[]> {
+    const [template] = params.existing;
+
+    const groupLegs = (ids: string[]) =>
+      and(
+        inArray(expenses.id, ids),
+        eq(expenses.groupId, params.groupId),
+        eq(expenses.userId, template.userId)
+      );
+    const { updatedAt } = params;
+    const legs: Expense[] = [];
+    for (const { allocation, match } of params.plan.matches) {
+      if (!match) {
+        const created = await this.createSiblings(tx, {
+          groupId: params.groupId,
+          userId: template.userId,
+          createdBy: params.createdBy,
+          createdByDeletedAt: formerMemberMarker(params.existing, params.createdBy),
+          splitMethod: params.splitMethod,
+          groupTotal: params.groupTotal,
+          allocations: [allocation],
+          category: template.category,
+          date: template.date,
+          tags: template.tags ?? undefined,
+          description: template.description ?? undefined,
+          sourceType: template.sourceType ?? undefined,
+          sourceId: template.sourceId ?? undefined,
+          updatedAt,
+        });
+        legs.push(...created);
+        continue;
+      }
+      const updated = await tx
+        .update(expenses)
+        .set({
+          expenseAmount: allocation.amount,
+          groupTotal: params.groupTotal,
+          splitMethod: params.splitMethod,
+          updatedAt,
+        })
+        .where(groupLegs([match.id]))
+        .returning();
+      legs.push(...updated);
+    }
+
+    const removedIds = params.plan.removed.map((leg) => leg.id);
+    const [survivor] = legs;
+    if (removedIds.length > 0 && survivor) {
+      await tx
+        .update(photos)
+        .set({ entityId: survivor.id })
+        .where(and(eq(photos.entityType, 'expense'), inArray(photos.entityId, removedIds)));
+      await tx.delete(expenses).where(groupLegs(removedIds));
+    }
+
+    return legs;
+  }
+}
+
+export const expenseSplitService = new ExpenseSplitService();
+
+export interface SiblingEditPlan {
+  matches: { allocation: { vehicleId: string; amount: number }; match: Expense | undefined }[];
+  removed: Expense[];
+}
+
+export interface LockedSplitEdit {
+  legs: readonly Expense[];
+  removed: readonly Expense[];
+}
+
+function splitEditTotal(
+  data: { splitConfig: SplitConfig; totalAmount?: number },
+  firstOld: Expense
+): number {
+  return data.splitConfig.method === 'absolute'
+    ? data.splitConfig.allocations.reduce((sum, a) => sum + a.amount, 0)
+    : (data.totalAmount ?? firstOld.groupTotal ?? firstOld.expenseAmount);
+}
+
+export function planSplitEdit(
+  data: { splitConfig: SplitConfig; totalAmount?: number },
+  legs: readonly Expense[]
+): { totalAmount: number; plan: SiblingEditPlan } {
+  const [firstOld] = legs;
+  if (!firstOld) return { totalAmount: 0, plan: { matches: [], removed: [] } };
+  const totalAmount = splitEditTotal(data, firstOld);
+  const allocations = expenseSplitService.computeAllocations(data.splitConfig, totalAmount);
+  return { totalAmount, plan: planSiblingEdit(legs, allocations) };
+}
+
+export function planSiblingEdit(
+  existing: readonly Expense[],
+  allocations: readonly { vehicleId: string; amount: number }[]
+): SiblingEditPlan {
+  const unmatchedByVehicle = new Map<string, Expense[]>();
+  for (const leg of existing) {
+    const legs = unmatchedByVehicle.get(leg.vehicleId) ?? [];
+    legs.push(leg);
+    unmatchedByVehicle.set(leg.vehicleId, legs);
+  }
+  const matches = allocations.map((allocation) => ({
+    allocation,
+    match: unmatchedByVehicle.get(allocation.vehicleId)?.shift(),
+  }));
+  return { matches, removed: [...unmatchedByVehicle.values()].flat() };
 }
 
 function byCarId(a: NewExpense, b: NewExpense): number {

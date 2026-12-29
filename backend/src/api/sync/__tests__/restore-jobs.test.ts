@@ -188,6 +188,22 @@ describe('restoring as a job the page can poll', () => {
     expect(restoreSpy).toHaveBeenCalledTimes(1);
   });
 
+  test('a page on another allowed origin may send the Prefer header the job request needs', async () => {
+    const res = await ctx.app.request('/api/v1/sync/restore/from-backup', {
+      method: 'OPTIONS',
+      headers: {
+        origin: TEST_ORIGIN,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'idempotency-key,prefer',
+      },
+    });
+    expect(res.headers.get('access-control-allow-origin')).toBe(TEST_ORIGIN);
+    const allowed = (res.headers.get('access-control-allow-headers') ?? '')
+      .split(',')
+      .map((header) => header.trim().toLowerCase());
+    expect(allowed).toEqual(expect.arrayContaining(['idempotency-key', 'prefer']));
+  });
+
   test('without the Prefer header the request still waits and answers with the result', async () => {
     restoreSpy.mockResolvedValueOnce({ success: true, marker: 'direct' } as never);
     const res = await startRestore('sync-restore', {});

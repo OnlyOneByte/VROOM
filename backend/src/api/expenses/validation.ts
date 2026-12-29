@@ -4,9 +4,6 @@ import { EXPENSE_CATEGORIES, isElectricFuelType, type SplitConfig } from '../../
 import { schemaMessage } from '../../utils/coded-messages';
 import { expenseDollarsToCents, toParsedUnits } from '../../utils/money';
 import { DUPLICATE_VEHICLE_MESSAGE, dateInput, hasUniqueVehicleIds } from '../../utils/validation';
-import { percentageToBasisPoints } from './split-service';
-
-export { splitConfigVehicleIds } from './split-service';
 
 export const MILEAGE_NOT_POSITIVE_MESSAGE = 'Mileage must be greater than 0';
 
@@ -62,6 +59,10 @@ export function clearFuelFieldsIfNotFuel<
 }
 
 const centsAmount = expenseDollarsToCents((n) => n.positive('Amount must be positive'));
+
+export function percentageToBasisPoints(percentage: number): number {
+  return Math.round(percentage * 100);
+}
 
 export function percentagesSumTo100(allocations: { percentage: number }[]): boolean {
   const sum = allocations.reduce((acc, a) => acc + a.percentage, 0);
@@ -130,6 +131,16 @@ export const splitConfigStructuralSchema = z.discriminatedUnion('method', [
 ]);
 
 export type { SplitConfig };
+
+export function splitConfigVehicleIds(
+  config:
+    | { method: 'even'; vehicleIds: string[] }
+    | { method: 'absolute' | 'percentage'; allocations: { vehicleId: string }[] }
+): string[] {
+  const ids =
+    config.method === 'even' ? config.vehicleIds : config.allocations.map((a) => a.vehicleId);
+  return [...new Set(ids)];
+}
 
 function refineSplitConfig(
   data: { splitConfig: z.infer<typeof splitConfigSchema>; totalAmount?: number },

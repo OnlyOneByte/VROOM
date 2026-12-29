@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import type { CheckinPoint, StartTripRequest, TripDraft } from '#lib/services/active-trip-api.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+	activeTripApi,
+	type CheckinPoint,
+	type StartTripRequest,
+	type TripDraft
+} from '#lib/services/active-trip-api.ts';
 import type { Trip } from '#lib/types/index.ts';
 import { ApiError, NetworkError } from '#lib/utils/error-handling.ts';
 import {
@@ -52,6 +57,8 @@ const localTrip = (overrides: Partial<LocalTrip> = {}): LocalTrip => ({
 	...overrides
 });
 
+const OWNER = 'user-a';
+
 const END = {
 	endOdometer: 1042,
 	tripDate: '2024-06-01T12:00:00.000Z',
@@ -60,21 +67,29 @@ const END = {
 
 function recordingApi(failures: Partial<Record<keyof TripQueueApi, unknown[]>> = {}) {
 	const calls: string[] = [];
-	const step = async <T>(name: keyof TripQueueApi, label: string, value: T): Promise<T> => {
+	const owners: string[] = [];
+	const step = async <T>(
+		name: keyof TripQueueApi,
+		label: string,
+		owner: string,
+		value: T
+	): Promise<T> => {
 		calls.push(label);
+		owners.push(owner);
 		await Promise.resolve();
 		const failure = failures[name]?.shift();
 		if (failure) throw failure;
 		return value;
 	};
 	const api: TripQueueApi = {
-		start: data => step('start', `start:${data.clientId}`, { id: 'draft-1' } as TripDraft),
-		checkIn: (id, _vehicleId, points) =>
-			step('checkIn', `checkins:${id}:${points.length}`, points.length),
-		end: id => step('end', `end:${id}`, { id } as Trip),
-		discard: id => step('discard', `discard:${id}`, undefined)
+		start: (data, owner) =>
+			step('start', `start:${data.clientId}`, owner, { id: 'draft-1' } as TripDraft),
+		checkIn: (id, _vehicleId, points, owner) =>
+			step('checkIn', `checkins:${id}:${points.length}`, owner, points.length),
+		end: (id, _vehicleId, _data, owner) => step('end', `end:${id}`, owner, { id } as Trip),
+		discard: (id, _vehicleId, owner) => step('discard', `discard:${id}`, owner, undefined)
 	};
-	return { api, calls };
+	return { api, calls, owners };
 }
 
 const offline = () => new NetworkError(new TypeError('Failed to fetch'));
@@ -138,7 +153,7 @@ describe('flushTrip', () => {
 	it('sends the start, then the check-ins, then the end', async () => {
 		const store = memoryStore(localTrip({ points: [point(1), point(2)], end: END }));
 		const recorder = recordingApi();
-		const outcome = await flushTrip(store, recorder.api);
+		const outcome = await flushTrip(store, recorder.api, OWNER);
 		expect(outcome).toEqual({ kind: 'saved', trip: { id: 'draft-1' } });
 		expect(recorder.calls).toEqual(['start:client-1', 'checkins:draft-1:2', 'end:draft-1']);
 		expect(store.current).toBeNull();
@@ -147,19 +162,19 @@ describe('flushTrip', () => {
 	it('never sends the end before the start is acknowledged', async () => {
 		const store = memoryStore(localTrip({ end: END }));
 		const recorder = recordingApi({ start: [offline()] });
-		expect((await flushTrip(store, recorder.api)).kind).toBe('waiting');
+		expect((await flushTrip(store, recorder.api, OWNER)).kind).toBe('waiting');
 		expect(recorder.calls).toEqual(['start:client-1']);
 		expect(store.current?.end).toEqual(END);
 
-		expect((await flushTrip(store, recorder.api)).kind).toBe('saved');
+		expect((await flushTrip(store, recorder.api, OWNER)).kind).toBe('saved');
 		expect(recorder.calls).toEqual(['start:client-1', 'start:client-1', 'end:draft-1']);
 	});
 
 	it('does not send the start again once it is acknowledged', async () => {
 		const store = memoryStore(localTrip({ end: END }));
 		const recorder = recordingApi({ end: [offline()] });
-		await flushTrip(store, recorder.api);
-		await flushTrip(store, recorder.api);
+		await flushTrip(store, recorder.api, OWNER);
+		await flushTrip(store, recorder.api, OWNER);
 		expect(recorder.calls).toEqual(['start:client-1', 'end:draft-1', 'end:draft-1']);
 	});
 
@@ -167,9 +182,9 @@ describe('flushTrip', () => {
 		const points = Array.from({ length: MAX_POINTS_PER_BATCH + 5 }, (_, i) => point(i));
 		const store = memoryStore(localTrip({ serverId: 'draft-1', points }));
 		const recorder = recordingApi({ checkIn: [undefined, offline()] });
-		expect((await flushTrip(store, recorder.api)).kind).toBe('waiting');
+		expect((await flushTrip(store, recorder.api, OWNER)).kind).toBe('waiting');
 		expect(store.current?.sentPoints).toBe(MAX_POINTS_PER_BATCH);
-		expect((await flushTrip(store, recorder.api)).kind).toBe('synced');
+		expect((await flushTrip(store, recorder.api, OWNER)).kind).toBe('synced');
 		expect(recorder.calls).toEqual([
 			`checkins:draft-1:${MAX_POINTS_PER_BATCH}`,
 			'checkins:draft-1:5',
@@ -192,7 +207,7 @@ describe('flushTrip', () => {
 				return sent.length;
 			}
 		};
-		await flushTrip(store, api);
+		await flushTrip(store, api, OWNER);
 		expect(batches).toEqual([1, 1]);
 		expect(store.current?.points).toHaveLength(2);
 		expect(store.current?.sentPoints).toBe(2);
@@ -202,7 +217,7 @@ describe('flushTrip', () => {
 		const store = memoryStore(localTrip({ serverId: 'draft-1', end: END }));
 		const refused = new ApiError('Odometer is below an earlier reading', 400);
 		const recorder = recordingApi({ end: [refused] });
-		const outcome = await flushTrip(store, recorder.api);
+		const outcome = await flushTrip(store, recorder.api, OWNER);
 		expect(outcome).toEqual({ kind: 'rejected', step: 'end', error: refused, kept: true });
 		expect(store.current).toMatchObject({ serverId: 'draft-1', end: null });
 	});
@@ -210,7 +225,7 @@ describe('flushTrip', () => {
 	it('drops the trip when it is no longer in progress on the server', async () => {
 		const store = memoryStore(localTrip({ serverId: 'draft-1', points: [point(1)] }));
 		const recorder = recordingApi({ checkIn: [new ApiError('Not found', 404)] });
-		const outcome = await flushTrip(store, recorder.api);
+		const outcome = await flushTrip(store, recorder.api, OWNER);
 		expect(outcome).toMatchObject({ kind: 'rejected', step: 'checkins', kept: false });
 		expect(store.current).toBeNull();
 	});
@@ -218,14 +233,14 @@ describe('flushTrip', () => {
 	it('skips a batch the server refuses and carries on', async () => {
 		const store = memoryStore(localTrip({ serverId: 'draft-1', points: [point(1)], end: END }));
 		const recorder = recordingApi({ checkIn: [new ApiError('Bad point', 400)] });
-		expect((await flushTrip(store, recorder.api)).kind).toBe('saved');
+		expect((await flushTrip(store, recorder.api, OWNER)).kind).toBe('saved');
 		expect(recorder.calls).toEqual(['checkins:draft-1:1', 'end:draft-1']);
 	});
 
 	it('keeps a refused start and its check-ins, and stops sending until it is cleared', async () => {
 		const store = memoryStore(localTrip({ points: [point(1)] }));
 		const recorder = recordingApi({ start: [new ApiError('A trip is already in progress', 409)] });
-		expect(await flushTrip(store, recorder.api)).toMatchObject({
+		expect(await flushTrip(store, recorder.api, OWNER)).toMatchObject({
 			kind: 'rejected',
 			step: 'start',
 			kept: true
@@ -235,11 +250,11 @@ describe('flushTrip', () => {
 			refused: expect.stringContaining('already in progress')
 		});
 
-		expect((await flushTrip(store, recorder.api)).kind).toBe('synced');
+		expect((await flushTrip(store, recorder.api, OWNER)).kind).toBe('synced');
 		expect(recorder.calls).toEqual(['start:client-1']);
 
 		await store.update(stored => stored && { ...stored, refused: null });
-		await flushTrip(store, recorder.api);
+		await flushTrip(store, recorder.api, OWNER);
 		expect(recorder.calls).toEqual(['start:client-1', 'start:client-1', 'checkins:draft-1:1']);
 	});
 
@@ -256,12 +271,12 @@ describe('flushTrip', () => {
 		const sent: StartTripRequest[] = [];
 		const api: TripQueueApi = {
 			...recorder.api,
-			start: data => {
+			start: (data, owner) => {
 				sent.push(data);
-				return recorder.api.start(data);
+				return recorder.api.start(data, owner);
 			}
 		};
-		expect((await flushTrip(store, api)).kind).toBe('discarded');
+		expect((await flushTrip(store, api, OWNER)).kind).toBe('discarded');
 		expect(recorder.calls).toEqual(['start:client-1', 'discard:draft-1']);
 		expect(sent[0]).not.toHaveProperty('startLatE6');
 		expect(sent[0]).not.toHaveProperty('startLngE6');
@@ -278,18 +293,18 @@ describe('flushTrip', () => {
 				return sent.length;
 			}
 		};
-		await flushTrip(store, api);
+		await flushTrip(store, api, OWNER);
 		expect(store.current?.sentPoints).toBe(0);
 		await store.update(stored => stored && { ...stored, points: [point(3)] });
 		const recorder = recordingApi();
-		await flushTrip(store, recorder.api);
+		await flushTrip(store, recorder.api, OWNER);
 		expect(recorder.calls).toEqual(['checkins:draft-1:1']);
 	});
 
 	it('discards a trip the server never saw without a request', async () => {
 		const store = memoryStore(localTrip({ discarded: true, points: [point(1)] }));
 		const recorder = recordingApi();
-		expect((await flushTrip(store, recorder.api)).kind).toBe('discarded');
+		expect((await flushTrip(store, recorder.api, OWNER)).kind).toBe('discarded');
 		expect(recorder.calls).toEqual([]);
 		expect(store.current).toBeNull();
 	});
@@ -297,15 +312,107 @@ describe('flushTrip', () => {
 	it('treats a discard of a trip already gone as done', async () => {
 		const store = memoryStore(localTrip({ serverId: 'draft-1', discarded: true }));
 		const recorder = recordingApi({ discard: [new ApiError('Not found', 404)] });
-		expect((await flushTrip(store, recorder.api)).kind).toBe('discarded');
+		expect((await flushTrip(store, recorder.api, OWNER)).kind).toBe('discarded');
 		expect(store.current).toBeNull();
 	});
 
 	it('reports idle with nothing queued and synced with a running trip', async () => {
 		const recorder = recordingApi();
-		expect(await flushTrip(memoryStore(null), recorder.api)).toEqual({ kind: 'idle' });
+		expect(await flushTrip(memoryStore(null), recorder.api, OWNER)).toEqual({ kind: 'idle' });
 		const running = memoryStore(localTrip({ serverId: 'draft-1' }));
-		expect(await flushTrip(running, recorder.api)).toEqual({ kind: 'synced' });
+		expect(await flushTrip(running, recorder.api, OWNER)).toEqual({ kind: 'synced' });
 		expect(recorder.calls).toEqual([]);
+	});
+});
+
+describe('flushTrip replays as the queue owner', () => {
+	const sent: { method: string; path: string; queuedFor: string | null }[] = [];
+
+	function serve(status: (path: string) => number) {
+		sent.length = 0;
+		vi.mocked(fetch).mockImplementation(async (input, init = {}) => {
+			const path = new URL(String(input), 'http://localhost').pathname;
+			const headers = new Headers(init.headers);
+			sent.push({ method: init.method ?? 'GET', path, queuedFor: headers.get('X-Queued-For') });
+			const code = status(path);
+			const data = path.endsWith('/checkins') ? { saved: 1 } : { id: 'draft-1' };
+			const body = code === 412 ? { error: { message: 'Queued for another account' } } : { data };
+			return new Response(JSON.stringify(body), {
+				status: code,
+				headers: { 'content-type': 'application/json' }
+			});
+		});
+	}
+
+	afterEach(() => {
+		vi.mocked(fetch).mockReset();
+	});
+
+	it('sends X-Queued-For with the owner on the start, check-ins and end', async () => {
+		serve(() => 200);
+		const store = memoryStore(localTrip({ points: [point(1)], end: END }));
+		expect((await flushTrip(store, activeTripApi, OWNER)).kind).toBe('saved');
+		expect(sent.map(r => `${r.method} ${r.path}`)).toEqual([
+			'POST /api/v1/trips/active',
+			'POST /api/v1/trips/active/draft-1/checkins',
+			'POST /api/v1/trips/active/draft-1/end'
+		]);
+		expect(sent.map(r => r.queuedFor)).toEqual([OWNER, OWNER, OWNER]);
+	});
+
+	it('sends X-Queued-For with the owner on a discard and the draft lookup before it', async () => {
+		serve(() => 200);
+		const store = memoryStore(localTrip({ startTried: true, discarded: true }));
+		expect((await flushTrip(store, activeTripApi, OWNER)).kind).toBe('discarded');
+		expect(sent.map(r => `${r.method} ${r.path}`)).toEqual([
+			'POST /api/v1/trips/active',
+			'DELETE /api/v1/trips/active/draft-1'
+		]);
+		expect(sent.map(r => r.queuedFor)).toEqual([OWNER, OWNER]);
+	});
+
+	it('passes the owner to every queue call', async () => {
+		const recorder = recordingApi();
+		await flushTrip(memoryStore(localTrip({ points: [point(1)], end: END })), recorder.api, OWNER);
+		const discarding = memoryStore(localTrip({ serverId: 'draft-2', discarded: true }));
+		await flushTrip(discarding, recorder.api, OWNER);
+		expect(recorder.calls).toEqual([
+			'start:client-1',
+			'checkins:draft-1:1',
+			'end:draft-1',
+			'discard:draft-2'
+		]);
+		expect(recorder.owners).toEqual([OWNER, OWNER, OWNER, OWNER]);
+	});
+
+	it.each([
+		['start', localTrip({ points: [point(1)], end: END }), '/api/v1/trips/active'],
+		[
+			'checkins',
+			localTrip({ serverId: 'draft-1', points: [point(1)], end: END }),
+			'/api/v1/trips/active/draft-1/checkins'
+		],
+		['end', localTrip({ serverId: 'draft-1', end: END }), '/api/v1/trips/active/draft-1/end'],
+		[
+			'discard',
+			localTrip({ serverId: 'draft-1', points: [point(1)], discarded: true }),
+			'/api/v1/trips/active/draft-1'
+		]
+	] as const)('keeps the stored trip when the %s replay gets a 412', async (step, queued, path) => {
+		serve(requested => (requested === path ? 412 : 200));
+		const store = memoryStore(queued);
+		expect(await flushTrip(store, activeTripApi, OWNER)).toMatchObject({ kind: 'waiting', step });
+		expect(store.current).toEqual(step === 'start' ? { ...queued, startTried: true } : queued);
+	});
+
+	it('keeps the stored trip when the draft lookup before a discard gets a 412', async () => {
+		serve(() => 412);
+		const queued = localTrip({ startTried: true, discarded: true, points: [point(1)] });
+		const store = memoryStore(queued);
+		expect(await flushTrip(store, activeTripApi, OWNER)).toMatchObject({
+			kind: 'waiting',
+			step: 'discard'
+		});
+		expect(store.current).toEqual(queued);
 	});
 });

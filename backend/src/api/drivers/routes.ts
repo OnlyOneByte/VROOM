@@ -2,7 +2,7 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
-import { changeTracker, requireAuth } from '../../middleware';
+import { changeTracker, markNothingChanged, requireAuth } from '../../middleware';
 import { authorize, vehicleParam } from '../../permissions/authorize';
 import { requestResolver } from '../../permissions/grants';
 import { minorUnitScale } from '../../utils/money';
@@ -12,7 +12,9 @@ import { currencyAtCheck } from '../settings/money-scale';
 import {
   applyBackfill,
   type BackfillRequest,
+  loadBackfillPreview,
   planBackfill,
+  previewOf,
   recentBackfills,
   summarize,
   undoBackfill,
@@ -294,16 +296,30 @@ const backfillSchema = z.discriminatedUnion('mode', [
     }),
 ]);
 
-async function backfillRequest(
-  vehicleId: string,
-  body: z.infer<typeof backfillSchema>
-): Promise<BackfillRequest> {
-  if (body.mode === 'logged') return body;
-  const driver = await findDriver(appContext().asyncDb, vehicleId, body.driverId);
-  if (!driver || driver.archivedAt !== null) {
+type BackfillBody = z.infer<typeof backfillSchema>;
+
+function rangeFor(
+  body: Extract<BackfillBody, { mode: 'range' }>,
+  driver: { archived: boolean } | undefined
+): BackfillRequest {
+  if (!driver || driver.archived) {
     throw new ValidationError("That driver doesn't drive this vehicle");
   }
   return { ...body, from: Date.parse(body.from), to: Date.parse(body.to) };
+}
+
+async function backfillRequest(vehicleId: string, body: BackfillBody): Promise<BackfillRequest> {
+  if (body.mode === 'logged') return body;
+  const driver = await findDriver(appContext().asyncDb, vehicleId, body.driverId);
+  return rangeFor(body, driver ? { archived: driver.archivedAt !== null } : undefined);
+}
+
+function previewRequest(body: BackfillBody, drivers: readonly DriverView[]): BackfillRequest {
+  if (body.mode === 'logged') return body;
+  return rangeFor(
+    body,
+    drivers.find((d) => d.id === body.driverId)
+  );
 }
 
 async function hidesFinancials(c: Context, vehicleId: string): Promise<boolean> {
@@ -328,12 +344,15 @@ driverRoutes.post(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    await requireCarShare(vehicleId);
-    const { asyncDb } = appContext();
-    const hide = await hidesFinancials(c, vehicleId);
-    const request = await backfillRequest(vehicleId, c.req.valid('json'));
-    const planned = await planBackfill(asyncDb, vehicleId, request, hide);
-    return c.json({ success: true, data: await summarize(asyncDb, vehicleId, planned) });
+    const hide = await carShareGate(vehicleId, () => hidesFinancials(c, vehicleId));
+    const body = c.req.valid('json');
+    const rangeDriverId = body.mode === 'range' ? body.driverId : null;
+    const preview = requireEnabled(
+      await loadBackfillPreview(appContext().asyncDb, vehicleId, hide, rangeDriverId)
+    );
+    const request = previewRequest(body, preview.drivers);
+    markNothingChanged(c);
+    return c.json({ success: true, data: previewOf(preview, request) });
   }
 );
 

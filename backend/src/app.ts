@@ -140,6 +140,7 @@ app.use(
       'Content-Type',
       'Authorization',
       'Idempotency-Key',
+      'Prefer',
       INSTALLED_APP_HEADER,
       QUEUED_FOR_HEADER,
     ],

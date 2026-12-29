@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ReservedSQL } from 'bun';
 import { eq, type SQL, sql } from 'drizzle-orm';
 import { ExpenseRepository } from '../../api/expenses/repository';
-import { createSiblings } from '../../api/expenses/split-repository';
+import { expenseSplitService } from '../../api/expenses/split-repository';
 import { InsurancePolicyRepository } from '../../api/insurance/repository';
 import { OdometerRepository } from '../../api/odometer/repository';
 import { PhotoRefRepository } from '../../api/photos/photo-ref-repository';
@@ -838,7 +838,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             );
             await rawAll(tx, sql`select 1 from users where id = 'lock-pause' for update`);
             if (!claimed) return;
-            await createSiblings(tx, {
+            await expenseSplitService.createSiblings(tx, {
               groupId: `lock-booked-${reminder.id}`,
               userId,
               splitMethod: 'even',
