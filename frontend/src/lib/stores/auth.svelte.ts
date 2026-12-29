@@ -15,6 +15,7 @@ import { applyLanguage } from '#lib/utils/language.ts';
 
 import { runSignOutHooks } from '#lib/stores/sign-out-hooks.ts';
 import { provideSessionEnd } from '#lib/stores/session-end.ts';
+import type { PushReleaseOptions } from '#lib/utils/push.ts';
 
 export { onSignOut } from '#lib/stores/sign-out-hooks.ts';
 
@@ -77,6 +78,37 @@ function finishPendingSignOut(): Promise<boolean> {
 
 if (browser) window.addEventListener('online', () => void finishPendingSignOut());
 
+function warnPushReleaseFailed(error: unknown): null {
+	console.warn('Could not turn off push notifications on this device:', error);
+	return null;
+}
+
+let pushReleases: Promise<unknown>[] = [];
+
+export function pushReleaseSettled(): Promise<unknown> {
+	return Promise.allSettled(pushReleases);
+}
+
+function releaseDevicePushInBackground(target: PushReleaseOptions): void {
+	const release: Promise<unknown> = import('#lib/utils/push.ts')
+		.then(push => push.releasePushForSignOut({ ...target, deviceOnly: true }))
+		.catch(warnPushReleaseFailed)
+		.finally(() => {
+			pushReleases = pushReleases.filter(pending => pending !== release);
+		});
+	pushReleases.push(release);
+}
+
+function releaseDevicePush(outgoingUserId: string | null | undefined): void {
+	if (outgoingUserId) releaseDevicePushInBackground({ outgoingUserId });
+}
+
+function deviceSubscriptionEndpoint(): Promise<string | null> {
+	return import('#lib/utils/push.ts')
+		.then(push => push.deviceSubscriptionEndpoint())
+		.catch(warnPushReleaseFailed);
+}
+
 function createAuthStore() {
 	let user = $state<User | null>(null);
 	let isAuthenticated = $state(false);
@@ -87,6 +119,7 @@ function createAuthStore() {
 	let sessionUnverified = $state(false);
 	let recheckingSession = $state(false);
 	let accountKey = $state(0);
+	let pushReconciledFor: string | null = null;
 
 	function signIn(nextUser: User): void {
 		if (user && user.id !== nextUser.id) {
@@ -101,11 +134,16 @@ function createAuthStore() {
 		rememberUser(nextUser);
 		setOfflineQueueOwner(nextUser.id);
 		setReadCacheOwner(nextUser.id);
+		if (pushReconciledFor !== nextUser.id) {
+			pushReconciledFor = nextUser.id;
+			releaseDevicePushInBackground({ incomingUserId: nextUser.id });
+		}
 	}
 
 	function signOut(): void {
 		if (user) appStore.reset();
 		user = null;
+		pushReconciledFor = null;
 		isAuthenticated = false;
 		isLoading = false;
 		error = null;
@@ -165,7 +203,8 @@ function createAuthStore() {
 			if (newToken) token = newToken;
 		},
 
-		clearUser() {
+		clearUser(endedUserId: string | null = user?.id ?? null) {
+			releaseDevicePush(endedUserId);
 			signOut();
 		},
 
@@ -184,6 +223,7 @@ function createAuthStore() {
 				signOut();
 				return;
 			}
+			const outgoingUserId = (user ?? lastKnownUser())?.id;
 			if (!user) {
 				user = fromCache ? lastKnownUser() : null;
 				setReadCacheOwner(user?.id ?? null, false);
@@ -205,7 +245,10 @@ function createAuthStore() {
 				applyLanguage(result.demo ? null : result.language);
 			} catch (err) {
 				const signedOut = isSignedOutResponse(err);
-				if (signedOut) applyLanguage(null);
+				if (signedOut) {
+					releaseDevicePush(outgoingUserId);
+					applyLanguage(null);
+				}
 				const cached = signedOut ? null : (user ?? lastKnownUser());
 				if (!cached) {
 					signOut();
@@ -262,10 +305,6 @@ function createAuthStore() {
 
 	async function runLogout(keepUnsynced: boolean): Promise<void> {
 		setReadCacheOwner(null);
-		const pushEndpoint = await import('#lib/utils/push.ts').then(
-			m => m.releasePushForSignOut(),
-			() => null
-		);
 		const signedOutUserId = user?.id ?? null;
 		if (signedOutUserId) {
 			await import('#lib/utils/device-data.ts')
@@ -274,10 +313,12 @@ function createAuthStore() {
 		}
 		signOut();
 		if (signedOutUserId) clearOfflineCaches(signedOutUserId);
+		const pushEndpoint = signedOutUserId ? await deviceSubscriptionEndpoint() : null;
+		releaseDevicePush(signedOutUserId);
 		await endServerSession(pushEndpoint);
 	}
 }
 
 export const authStore = createAuthStore();
 
-provideSessionEnd(() => authStore.clearUser());
+provideSessionEnd(endedUserId => authStore.clearUser(endedUserId));

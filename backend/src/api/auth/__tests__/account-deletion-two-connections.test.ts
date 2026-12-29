@@ -41,7 +41,6 @@ import {
 } from '../../../permissions/grants';
 import { FULL_ADMIN_PERMISSIONS } from '../../../permissions/server-admins';
 import { scheduleDeletion } from '../deletion';
-import { type Repoint, type RepointOutcome, repointToRecipient } from '../deletion-photo-copy';
 import { purgeAccount } from '../deletion-purge';
 import { SESSION_COOKIE_NAME } from '../session-store';
 
@@ -1438,10 +1437,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       TEST_TIMEOUT_MS
     );
 
-    async function storageOf(
-      userId: string,
-      status: 'active' | 'disabled' = 'active'
-    ): Promise<string> {
+    async function storageOf(userId: string): Promise<string> {
       const provider = `${userId}-storage`;
       await appContext().asyncDb.insert(userProviders).values({
         id: provider,
@@ -1450,7 +1446,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         providerType: 's3',
         displayName: 'Bucket',
         credentials: '',
-        status,
+        status: 'active',
       });
       return provider;
     }
@@ -1480,7 +1476,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         await withPreferences(leaving, other);
         const car = await seedCarOf(other);
         const provider = await storageOf(leaving);
-        await storageOf(other);
         await dueNow(leaving);
         const before = await deadlocks();
         await holder.unsafe('begin');
@@ -1531,285 +1526,6 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           await rowsOf('select id from photo_refs where provider_id = $1', [provider])
         ).toEqual([]);
         expect((await deletedAudits(leaving)).length).toBe(1);
-        expect(await deadlocks()).toBe(before);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    async function photoAtLeavingStorage(other: string, provider: string): Promise<string> {
-      const car = await seedCarOf(other);
-      const photo = `${other}-photo`;
-      await photoRefIn(watcher, photo, other, car, provider);
-      return photo;
-    }
-
-    async function repointOf(
-      leaving: string,
-      other: string,
-      photo: string,
-      target: string
-    ): Promise<Repoint> {
-      const db = appContext().asyncDb;
-      const [request] = await db
-        .select({ dueAt: users.deletionDueAt })
-        .from(users)
-        .where(eq(users.id, leaving));
-      const [row] = await db.select().from(userProviders).where(eq(userProviders.id, target));
-      if (!request?.dueAt || !row)
-        throw new Error('The repoint needs a pending request and a target');
-      return {
-        request: { id: leaving, dueAt: request.dueAt },
-        recipientId: other,
-        refId: `${photo}-ref`,
-        photoId: photo,
-        entityType: 'vehicle',
-        entityId: `${other}-car`,
-        fromProviderId: `${leaving}-storage`,
-        target: row,
-        stored: { providerType: 's3', externalId: 'VROOM/copied.jpg' },
-        now: new Date(),
-      };
-    }
-
-    async function waiterBehind(pid: number, what: string): Promise<number> {
-      return pollUntil(async () => {
-        const waiting = (await watcher.unsafe(
-          'select distinct pid from pg_locks where not granted and $1::int = any(pg_blocking_pids(pid))',
-          [pid]
-        )) as { pid: number }[];
-        return waiting.length === 1 ? waiting[0]?.pid : undefined;
-      }, `No ${what} waited behind backend ${pid}`);
-    }
-
-    async function backendPid(conn: ReservedSQL): Promise<number> {
-      const rows = (await conn.unsafe('select pg_backend_pid() as pid')) as { pid: number }[];
-      return rows[0]?.pid ?? -1;
-    }
-
-    const refsOfPhoto = (photo: string) =>
-      rowsOf('select provider_id, storage_ref from photo_refs where photo_id = $1', [photo]);
-
-    const droppedAuditsFor = (userId: string) =>
-      rowsOf(
-        "select details from audit_events where action = 'account.photos_dropped' and target_id = $1",
-        [userId]
-      );
-
-    const repointScope = new AsyncLocalStorage<true>();
-
-    async function repointHeldOpen(
-      move: Repoint
-    ): Promise<{ repoint: Promise<RepointOutcome>; pid: number; release: () => void }> {
-      const reached = Promise.withResolvers<number>();
-      const gate = Promise.withResolvers<void>();
-      const unspied = rowLocks.lockAll;
-      spies.push(
-        spyOn(rowLocks, 'lockAll').mockImplementation(async (db, targets) => {
-          await unspied(db, targets);
-          if (!repointScope.getStore()) return;
-          const [row] = await rawAll<{ pid: number }>(db, sql`select pg_backend_pid() as pid`);
-          reached.resolve(row?.pid ?? -1);
-          await gate.promise;
-        }),
-        { mockRestore: () => gate.resolve() }
-      );
-      const repoint = repointScope.run(true, () => repointToRecipient(move));
-      const pid = await Promise.race([reached.promise, repoint.then(() => -1)]);
-      if (pid === -1) throw new Error('The repoint finished before it held its locks');
-      return { repoint, pid, release: () => gate.resolve() };
-    }
-
-    test(
-      "a copy repoint holding the leaving storage makes the purge wait, and the purge then finds the photo at the recipient's storage",
-      async () => {
-        const leaving = await account('member');
-        const other = await account('member');
-        await withPreferences(leaving, other);
-        const provider = await storageOf(leaving);
-        const target = await storageOf(other);
-        const photo = await photoAtLeavingStorage(other, provider);
-        await dueNow(leaving);
-        const before = await deadlocks();
-
-        const held = await repointHeldOpen(await repointOf(leaving, other, photo, target));
-        const purge = purgeAccount(leaving);
-        await waiterBehind(held.pid, 'purge');
-        held.release();
-
-        expect(await held.repoint).toBe('repointed');
-        expect(await purge).toBe('purged');
-        expect(await refsOfPhoto(photo)).toEqual([
-          { provider_id: target, storage_ref: 'VROOM/copied.jpg' },
-        ]);
-        expect(await droppedAuditsFor(other)).toEqual([]);
-        expect((await deletedAudits(leaving)).length).toBe(1);
-        expect(await deadlocks()).toBe(before);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    async function repointBehindAPurge(
-      leaving: string,
-      move: Repoint
-    ): Promise<{ purge: Promise<string>; repoint: Promise<RepointOutcome> }> {
-      const sessionId = await signedIn(leaving);
-      await blocker.unsafe('begin');
-      await blocker.unsafe('select 1 from sessions where id = $1 for share', [sessionId]);
-      const purge = purgeAccount(leaving);
-      const purgePid = await waiterBehind(await backendPid(blocker), 'purge');
-      const repoint = repointToRecipient(move);
-      await waiterBehind(purgePid, 'repoint');
-      await blocker.unsafe('commit');
-      return { purge, repoint };
-    }
-
-    test(
-      'a copy repoint queued behind a purge that holds the leaving storage goes ahead once the purge stays blocked on that photo',
-      async () => {
-        const leaving = await account('member');
-        const other = await account('member');
-        await withPreferences(leaving, other);
-        const provider = await storageOf(leaving);
-        const target = await storageOf(other);
-        const photo = await photoAtLeavingStorage(other, provider);
-        await dueNow(leaving);
-        const before = await deadlocks();
-
-        const { purge, repoint } = await repointBehindAPurge(
-          leaving,
-          await repointOf(leaving, other, photo, target)
-        );
-
-        expect(await purge).toBe('photos_elsewhere');
-        expect(await repoint).toBe('repointed');
-        expect(await refsOfPhoto(photo)).toEqual([
-          { provider_id: target, storage_ref: 'VROOM/copied.jpg' },
-        ]);
-        expect(await rowsOf('select id from user_providers where id = $1', [provider])).toEqual([
-          { id: provider },
-        ]);
-        expect(await deletedAudits(leaving)).toEqual([]);
-        expect(await deadlocks()).toBe(before);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    test(
-      'a copy repoint queued behind a purge that drops the photo for want of storage finds the ref gone, and leaves none',
-      async () => {
-        const leaving = await account('member');
-        const other = await account('member');
-        await withPreferences(leaving, other);
-        const provider = await storageOf(leaving);
-        const target = await storageOf(other, 'disabled');
-        const photo = await photoAtLeavingStorage(other, provider);
-        await dueNow(leaving);
-        const before = await deadlocks();
-
-        const { purge, repoint } = await repointBehindAPurge(
-          leaving,
-          await repointOf(leaving, other, photo, target)
-        );
-
-        expect(await purge).toBe('purged');
-        expect(await repoint).toBe('lost');
-        expect(await refsOfPhoto(photo)).toEqual([]);
-        expect(await rowsOf('select id from photos where id = $1', [photo])).toEqual([
-          { id: photo },
-        ]);
-        expect(await droppedAuditsFor(other)).toEqual([{ details: '{"count":1}' }]);
-        expect((await deletedAudits(leaving)).length).toBe(1);
-        expect(await deadlocks()).toBe(before);
-      },
-      TEST_TIMEOUT_MS
-    );
-    async function bothDue(): Promise<{
-      leaving: string;
-      other: string;
-      photo: string;
-      target: string;
-    }> {
-      const leaving = await account('member');
-      const other = await account('member');
-      await withPreferences(leaving, other);
-      const provider = await storageOf(leaving);
-      const target = await storageOf(other);
-      const photo = await photoAtLeavingStorage(other, provider);
-      await dueNow(leaving);
-      await dueNow(other);
-      return { leaving, other, photo, target };
-    }
-
-    test(
-      "a copy repoint holding the recipient's car makes the recipient's own purge wait, then that purge removes the copied photo",
-      async () => {
-        const { leaving, other, photo, target } = await bothDue();
-        const before = await deadlocks();
-
-        const held = await repointHeldOpen(await repointOf(leaving, other, photo, target));
-        const purge = purgeAccount(other);
-        await waiterBehind(held.pid, 'recipient purge');
-        held.release();
-
-        expect(await held.repoint).toBe('repointed');
-        expect(await purge).toBe('purged');
-        expect(await refsOfPhoto(photo)).toEqual([]);
-        expect(await rowsOf('select id from photos where id = $1', [photo])).toEqual([]);
-        expect((await deletedAudits(other)).length).toBe(1);
-        expect(await deadlocks()).toBe(before);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    test(
-      "a copy repoint queued behind the recipient's own purge finds the photo gone, and leaves no ref",
-      async () => {
-        const { leaving, other, photo, target } = await bothDue();
-        const before = await deadlocks();
-
-        const { purge, repoint } = await repointBehindAPurge(
-          other,
-          await repointOf(leaving, other, photo, target)
-        );
-
-        expect(await purge).toBe('purged');
-        expect(await repoint).toBe('lost');
-        expect(await refsOfPhoto(photo)).toEqual([]);
-        expect(await rowsOf('select id from user_providers where id = $1', [target])).toEqual([]);
-        expect(await dueAt(leaving)).not.toBeNull();
-        expect(await deadlocks()).toBe(before);
-      },
-      TEST_TIMEOUT_MS
-    );
-
-    test(
-      'storage the recipient connects while the purge holds its locks waits for it, so the drop the purge records still holds',
-      async () => {
-        const leaving = await account('member');
-        const other = await account('member');
-        await withPreferences(leaving, other);
-        const provider = await storageOf(leaving);
-        const photo = await photoAtLeavingStorage(other, provider);
-        await dueNow(leaving);
-        const before = await deadlocks();
-        await holder.unsafe('begin');
-        await holder.unsafe('select 1 from photos where id = $1 for update', [photo]);
-        const purge = purgeAccount(leaving);
-        const purgePid = await waiterBehind(await backendPid(holder), 'purge');
-        const connect = blocker.unsafe(
-          "insert into user_providers (id, user_id, domain, provider_type, display_name, credentials, status) values ($1, $2, 'storage', 's3', 'Bucket', '', 'active')",
-          [`${other}-late-storage`, other]
-        );
-        await waiterBehind(purgePid, 'storage insert');
-        await holder.unsafe('commit');
-
-        expect(await purge).toBe('purged');
-        await connect;
-        expect(await refsOfPhoto(photo)).toEqual([]);
-        expect(await droppedAuditsFor(other)).toEqual([{ details: '{"count":1}' }]);
-        expect(
-          await rowsOf('select id from user_providers where id = $1', [`${other}-late-storage`])
-        ).toEqual([{ id: `${other}-late-storage` }]);
         expect(await deadlocks()).toBe(before);
       },
       TEST_TIMEOUT_MS

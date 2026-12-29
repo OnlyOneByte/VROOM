@@ -3,7 +3,6 @@ import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-stat
 import { logger } from '../../utils/logger';
 import { purgeExpiredTripLocations } from '../trips/retention';
 import { purgeOldAccountEvents } from './account-events';
-import { copyPhotosForPendingDeletions } from './deletion-photo-copy';
 import { purgeDueDeletions } from './deletion-purge';
 
 const PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -12,44 +11,41 @@ const FIRST_PURGE_DELAY_MS = 60 * 1000;
 let purgeInterval: ReturnType<typeof setInterval> | null = null;
 let firstPurge: ReturnType<typeof setTimeout> | null = null;
 
-async function cleanupStep(
-  failure: string,
-  run: () => Promise<boolean | undefined>
-): Promise<boolean> {
+export async function purgeExpiredSessions(): Promise<void> {
+  let ok = true;
   try {
-    return (await run()) !== false;
+    await appContext().sessions.deleteExpired();
   } catch (error) {
-    logger.error(failure, {
+    ok = false;
+    logger.error('Expired session cleanup failed', {
       error: error instanceof Error ? error.message : String(error),
     });
-    return false;
   }
-}
-
-export async function purgeExpiredSessions(): Promise<void> {
-  const steps = [
-    await cleanupStep('Expired session cleanup failed', async () => {
-      await appContext().sessions.deleteExpired();
-      return true;
-    }),
-    await cleanupStep('Old account event cleanup failed', async () => {
-      await purgeOldAccountEvents();
-      return true;
-    }),
-    await cleanupStep('Expired trip check-in cleanup failed', async () => {
-      await purgeExpiredTripLocations();
-      return true;
-    }),
-    await cleanupStep('Photo copy for pending account deletions failed', async () => {
-      await copyPhotosForPendingDeletions();
-      return true;
-    }),
-    await cleanupStep(
-      'Due account deletion failed',
-      async () => (await purgeDueDeletions()).failed === 0
-    ),
-  ];
-  markJobRun('session_cleanup', steps.every(Boolean));
+  try {
+    await purgeOldAccountEvents();
+  } catch (error) {
+    ok = false;
+    logger.error('Old account event cleanup failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  try {
+    await purgeExpiredTripLocations();
+  } catch (error) {
+    ok = false;
+    logger.error('Expired trip check-in cleanup failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  try {
+    if ((await purgeDueDeletions()).failed > 0) ok = false;
+  } catch (error) {
+    ok = false;
+    logger.error('Due account deletion failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  markJobRun('session_cleanup', ok);
 }
 
 export function startSessionPurge(): void {

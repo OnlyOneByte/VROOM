@@ -30,42 +30,23 @@ function skippable(error: unknown): boolean {
   return error instanceof ValidationError || error instanceof NotFoundError;
 }
 
-async function preferredTarget(photo: Waiting, category: PhotoCategory): Promise<string | null> {
+async function copyTarget(photo: Waiting, category: PhotoCategory): Promise<string | null> {
+  const accepts = (provider: StorageProvider) =>
+    capabilitiesOf(provider).arbitraryFiles || isImageMimeType(photo.mime_type);
   try {
     const chosen = await getStorageProviderRegistry().getDefaultProvider(photo.user_id, category);
-    return acceptsFile(chosen.provider, photo) ? chosen.providerId : null;
+    if (accepts(chosen.provider)) return chosen.providerId;
   } catch (error) {
     if (!skippable(error)) throw error;
-    return null;
   }
-}
-
-async function takesTheFile(row: UserProvider, photo: Waiting): Promise<boolean> {
-  try {
-    return acceptsFile(await getStorageProviderRegistry().createProviderInstance(row), photo);
-  } catch (error) {
-    if (!skippable(error)) throw error;
-    return false;
-  }
-}
-
-const acceptsFile = (provider: StorageProvider, photo: Waiting) =>
-  capabilitiesOf(provider).arbitraryFiles || isImageMimeType(photo.mime_type);
-
-export async function* usableTargets(
-  photo: Waiting,
-  category: PhotoCategory
-): AsyncGenerator<string> {
-  const preferred = await preferredTarget(photo, category);
-  if (preferred) yield preferred;
   const rows = await getStorageProviderRegistry().getProvidersByDomain(photo.user_id, 'storage');
-  for (const row of rows.filter((r) => r.status !== 'disabled' && r.id !== preferred).sort(byAge)) {
-    if (await takesTheFile(row, photo)) yield row.id;
+  for (const row of rows.filter((r) => r.status !== 'disabled').sort(byAge)) {
+    try {
+      if (accepts(await getStorageProviderRegistry().createProviderInstance(row))) return row.id;
+    } catch (error) {
+      if (!skippable(error)) throw error;
+    }
   }
-}
-
-export async function copyTarget(photo: Waiting, category: PhotoCategory): Promise<string | null> {
-  for await (const target of usableTargets(photo, category)) return target;
   return null;
 }
 
