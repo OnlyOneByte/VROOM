@@ -9,7 +9,8 @@ const mockFetch = vi.fn();
 global.fetch = mockFetch;
 
 describe('logout when the push code cannot load', () => {
-	it('still signs out, without a push endpoint', async () => {
+	it('still signs out, without a push endpoint, and says why', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 		authStore.setUser(
 			{
 				id: '1',
@@ -33,5 +34,7 @@ describe('logout when the push code cannot load', () => {
 		const [url, init] = mockFetch.mock.calls[0] as [string, { body?: unknown }];
 		expect(url).toContain('/auth/logout');
 		expect(init.body ?? null).toBeNull();
+		expect(warn).toHaveBeenCalledWith(expect.any(String), expect.any(Error));
+		warn.mockRestore();
 	});
 });

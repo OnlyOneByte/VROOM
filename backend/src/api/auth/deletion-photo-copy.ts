@@ -11,6 +11,7 @@ import {
   photoRefs,
   photos,
   type UserProvider,
+  userPreferences,
   userProviders,
   users,
   vehicles,
@@ -18,14 +19,12 @@ import {
 import { isSyncError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { OPERATION_TIMEOUTS, withTimeout } from '../../utils/timeout';
-import { usableTargets } from '../photos/hand-overs';
 import { MAX_FILE_SIZE } from '../photos/photo-service';
+import { getStorageProviderRegistry } from '../providers/domains/storage/registry';
 import {
-  getStorageProviderRegistry,
-  STORAGE_PROVIDERS,
-} from '../providers/domains/storage/registry';
-import {
+  capabilitiesOf,
   ENTITY_TO_CATEGORY,
+  isImageMimeType,
   type PhotoCategory,
   type StorageProvider,
   type StorageRef,
@@ -39,10 +38,6 @@ export interface DeletionRequest {
   id: string;
   dueAt: Date;
 }
-
-const resumeAfter = new Map<string, string>();
-
-const cursorKey = (request: DeletionRequest) => `${request.id}:${request.dueAt.getTime()}`;
 
 const ownerOfCar = (car: SQL) =>
   sql`(select ${vehicles.userId} from ${vehicles} where ${vehicles.id} = ${car})`;
@@ -64,18 +59,6 @@ export function photoEntityOwner(): SQL {
   return sql`coalesce(${byEntity}, ${photos.userId})`;
 }
 
-const PHOTO_ONLY_TYPES = Object.entries(STORAGE_PROVIDERS)
-  .filter(([, descriptor]) => descriptor.features.photoOnly)
-  .map(([type]) => type);
-
-function takesAnyFile(): SQL {
-  if (PHOTO_ONLY_TYPES.length === 0) return sql`1 = 1`;
-  return sql`s.provider_type not in (${sql.join(
-    PHOTO_ONLY_TYPES.map((type) => sql`${type}`),
-    sql`, `
-  )})`;
-}
-
 const recipientHoldsReadableCopy = () =>
   sql`exists (select 1 from photo_refs o join user_providers ou on ou.id = o.provider_id
     where o.photo_id = ${photoRefs.photoId} and ou.user_id = ${photoEntityOwner()} and o.status = 'active'
@@ -85,8 +68,7 @@ const photoRowNamesAnotherAccount = () => sql`${photos.userId} <> ${photoEntityO
 
 const recipientHasStorage = () =>
   sql`exists (select 1 from user_providers s
-    where s.user_id = ${photoEntityOwner()} and s.domain = 'storage' and s.status <> 'disabled'
-      and (${photos.mimeType} like 'image/%' or ${takesAnyFile()}))`;
+    where s.user_id = ${photoEntityOwner()} and s.domain = 'storage' and s.status <> 'disabled')`;
 
 export const onOthersRecordAtItsStorage = (leaverId: string): SQL =>
   sql`${userProviders.userId} = ${leaverId} and ${photoEntityOwner()} <> ${leaverId}`;
@@ -206,28 +188,47 @@ function copyCandidates(
 
 type Waiting = Pick<CopyCandidate, 'refId' | 'photoId' | 'fromProviderId' | 'recipientId'>;
 
+type Checkpoint = 'go' | 'moved' | 'cancelled';
+
+function refStillWaits(db: AppHandle, leaverId: string, photo: Waiting) {
+  return db
+    .select({ id: photoRefs.id })
+    .from(photoRefs)
+    .innerJoin(userProviders, eq(userProviders.id, photoRefs.providerId))
+    .innerJoin(photos, eq(photos.id, photoRefs.photoId))
+    .where(
+      and(
+        eq(photoRefs.id, photo.refId),
+        eq(photoRefs.providerId, photo.fromProviderId),
+        eq(userProviders.userId, leaverId),
+        sql`${photoEntityOwner()} = ${photo.recipientId}`,
+        copyable()
+      )
+    );
+}
+
+async function checkpoint(
+  db: AppHandle,
+  request: DeletionRequest,
+  photo: Waiting
+): Promise<Checkpoint> {
+  const [row] = await db
+    .select({
+      dueAt: users.deletionDueAt,
+      waits: asFlag(sql`exists ${refStillWaits(db, request.id, photo)}`),
+    })
+    .from(users)
+    .where(eq(users.id, request.id));
+  if (!row || row.dueAt?.getTime() !== request.dueAt.getTime()) return 'cancelled';
+  return Number(row.waits) === 1 ? 'go' : 'moved';
+}
+
 async function stillWaiting(
   db: AppHandle,
   request: DeletionRequest,
   photo: Waiting
 ): Promise<boolean> {
-  const rows = await db
-    .select({ id: photoRefs.id })
-    .from(photoRefs)
-    .innerJoin(userProviders, eq(userProviders.id, photoRefs.providerId))
-    .innerJoin(photos, eq(photos.id, photoRefs.photoId))
-    .innerJoin(users, eq(users.id, userProviders.userId))
-    .where(
-      and(
-        eq(photoRefs.id, photo.refId),
-        eq(photoRefs.providerId, photo.fromProviderId),
-        eq(users.id, request.id),
-        eq(users.deletionDueAt, request.dueAt),
-        sql`${photoEntityOwner()} = ${photo.recipientId}`,
-        copyable()
-      )
-    );
-  return rows.length > 0;
+  return (await checkpoint(db, request, photo)) === 'go';
 }
 
 export interface Repoint {
@@ -352,8 +353,11 @@ function failureCode(error: unknown): string {
   return error instanceof Error ? error.name : 'unknown';
 }
 
-async function readFromItsStorage(leaverId: string, photo: CopyCandidate): Promise<Buffer> {
-  const source = await getStorageProviderRegistry().getProvider(photo.fromProviderId, leaverId);
+async function openItsStorage(leaverId: string, photo: CopyCandidate): Promise<StorageProvider> {
+  return getStorageProviderRegistry().getProvider(photo.fromProviderId, leaverId);
+}
+
+function download(source: StorageProvider, photo: CopyCandidate): Promise<Buffer> {
   return withTimeout(
     source.download(
       { providerType: source.type, externalId: photo.storageRef },
@@ -364,33 +368,30 @@ async function readFromItsStorage(leaverId: string, photo: CopyCandidate): Promi
   );
 }
 
+interface Destination {
+  row: UserProvider;
+  dest: StorageProvider;
+  pathHint: string;
+}
+
 interface Written {
   dest: StorageProvider;
   stored: StorageRef;
 }
 
-async function writeToRecipient(
-  photo: CopyCandidate,
-  target: UserProvider,
-  category: PhotoCategory,
-  buffer: Buffer
-): Promise<Written> {
-  const registry = getStorageProviderRegistry();
-  const dest = await registry.getProvider(target.id, photo.recipientId, [target]);
-  const pathHint = await registry.resolveProviderFolderPath(target.id, photo.recipientId, category);
-  const stored = await withTimeout(
-    dest.upload({
+function upload(photo: CopyCandidate, target: Destination, buffer: Buffer): Promise<StorageRef> {
+  return withTimeout(
+    target.dest.upload({
       fileName: photo.fileName,
       buffer,
       mimeType: photo.mimeType,
       entityType: photo.entityType,
       entityId: photo.entityId,
-      pathHint,
+      pathHint: target.pathHint,
     }),
     OPERATION_TIMEOUTS.DOWNLOAD,
     'Photo copy upload'
   );
-  return { dest, stored };
 }
 
 async function removeUnusedUpload(written: Written, photo: CopyCandidate): Promise<void> {
@@ -408,7 +409,29 @@ async function removeUnusedUpload(written: Written, photo: CopyCandidate): Promi
   }
 }
 
-async function destinationsFor(
+const UNHEALTHY_STATUSES = new Set(['disabled', 'needs_reauth', 'error']);
+
+async function defaultStorageOf(userId: string, category: PhotoCategory): Promise<string | null> {
+  const [row] = await appContext()
+    .asyncDb.select({ storageConfig: userPreferences.storageConfig })
+    .from(userPreferences)
+    .where(eq(userPreferences.userId, userId));
+  return row?.storageConfig?.defaults?.[category] ?? null;
+}
+
+async function heldBy(photoId: string): Promise<Set<string>> {
+  const refs = await appContext()
+    .asyncDb.select({ providerId: photoRefs.providerId })
+    .from(photoRefs)
+    .where(and(eq(photoRefs.photoId, photoId), eq(photoRefs.status, 'active')));
+  return new Set(refs.map((ref) => ref.providerId));
+}
+
+function byAge(a: UserProvider, b: UserProvider): number {
+  return (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) || a.id.localeCompare(b.id);
+}
+
+async function targetsInTurn(
   photo: CopyCandidate,
   category: PhotoCategory
 ): Promise<UserProvider[]> {
@@ -416,36 +439,55 @@ async function destinationsFor(
     photo.recipientId,
     'storage'
   );
-  const holding = new Set(
-    (
-      await appContext()
-        .asyncDb.select({ providerId: photoRefs.providerId })
-        .from(photoRefs)
-        .where(and(eq(photoRefs.photoId, photo.photoId), eq(photoRefs.status, 'active')))
-    ).map((ref) => ref.providerId)
-  );
-  const targets: UserProvider[] = [];
-  const waiting = {
-    photo_id: photo.photoId,
-    user_id: photo.recipientId,
-    entity_type: photo.entityType,
-    entity_id: photo.entityId,
-    mime_type: photo.mimeType,
-  };
-  for await (const id of usableTargets(waiting, category)) {
-    const row = rows.find((candidate) => candidate.id === id);
-    if (row && !holding.has(id)) targets.push(row);
+  const holding = await heldBy(photo.photoId);
+  const preferred = await defaultStorageOf(photo.recipientId, category);
+  const defaultFirst = (row: UserProvider) => (row.id === preferred ? 0 : 1);
+  return rows
+    .filter((row) => !UNHEALTHY_STATUSES.has(row.status) && !holding.has(row.id))
+    .sort((a, b) => defaultFirst(a) - defaultFirst(b) || byAge(a, b));
+}
+
+const acceptsFile = (dest: StorageProvider, photo: CopyCandidate) =>
+  capabilitiesOf(dest).arbitraryFiles || isImageMimeType(photo.mimeType);
+
+async function openDestination(
+  row: UserProvider,
+  photo: CopyCandidate,
+  category: PhotoCategory
+): Promise<Destination | null> {
+  const registry = getStorageProviderRegistry();
+  try {
+    const dest = await registry.createProviderInstance(row);
+    if (!acceptsFile(dest, photo)) return null;
+    const pathHint = await registry.resolveProviderFolderPath(row.id, photo.recipientId, category);
+    return { row, dest, pathHint };
+  } catch (error) {
+    logger.warn('Account deletion photo copy: a destination could not be opened', {
+      refId: photo.refId,
+      providerId: row.id,
+      code: failureCode(error),
+    });
+    return null;
   }
-  return targets;
+}
+
+async function* destinationsFor(
+  photo: CopyCandidate,
+  category: PhotoCategory
+): AsyncGenerator<Destination> {
+  for (const row of await targetsInTurn(photo, category)) {
+    const opened = await openDestination(row, photo, category);
+    if (opened) yield opened;
+  }
 }
 
 async function copyInto(
   request: DeletionRequest,
   photo: CopyCandidate,
-  target: UserProvider,
-  written: Written,
+  target: Destination,
+  stored: StorageRef,
   now: Date
-): Promise<boolean> {
+): Promise<CopyResult> {
   const outcome = await repointToRecipient({
     request,
     recipientId: photo.recipientId,
@@ -454,44 +496,64 @@ async function copyInto(
     entityType: photo.entityType,
     entityId: photo.entityId,
     fromProviderId: photo.fromProviderId,
-    target,
-    stored: written.stored,
+    target: target.row,
+    stored,
     now,
   });
-  if (outcome === 'lost') await removeUnusedUpload(written, photo);
-  return outcome === 'repointed';
+  if (outcome === 'repointed') return 'copied';
+  await removeUnusedUpload({ dest: target.dest, stored }, photo);
+  return 'skipped';
 }
+
+type CopyResult = 'copied' | 'skipped' | 'cancelled';
+
+const halted = (step: Checkpoint): CopyResult | null =>
+  step === 'go' ? null : step === 'cancelled' ? 'cancelled' : 'skipped';
 
 async function copyOne(
   request: DeletionRequest,
   photo: CopyCandidate,
   now: Date
-): Promise<boolean> {
+): Promise<CopyResult> {
   const category = ENTITY_TO_CATEGORY[photo.entityType];
-  if (!category) return false;
+  if (!category) return 'skipped';
   const db = appContext().asyncDb;
-  if (!(await stillWaiting(db, request, photo))) return false;
-  const targets = await destinationsFor(photo, category);
-  if (targets.length === 0) return false;
-  const buffer = await readFromItsStorage(request.id, photo);
+  const atStart = halted(await checkpoint(db, request, photo));
+  if (atStart) return atStart;
+  const targets = destinationsFor(photo, category);
+  let next = await targets.next();
+  if (next.done) return 'skipped';
+  const source = await openItsStorage(request.id, photo);
+  const beforeDownload = halted(await checkpoint(db, request, photo));
+  if (beforeDownload) return beforeDownload;
+  const buffer = await download(source, photo);
   let failure: unknown = null;
-  for (const target of targets) {
-    if (!(await stillWaiting(db, request, photo))) return false;
-    let written: Written;
+  for (; !next.done; next = await targets.next()) {
+    const target = next.value;
+    const beforeUpload = halted(await checkpoint(db, request, photo));
+    if (beforeUpload) return beforeUpload;
     try {
-      written = await writeToRecipient(photo, target, category, buffer);
+      return await copyInto(request, photo, target, await upload(photo, target, buffer), now);
     } catch (error) {
       failure = error;
       logger.warn('Account deletion photo copy: a destination refused the copy', {
         refId: photo.refId,
-        providerId: target.id,
+        providerId: target.row.id,
         code: failureCode(error),
       });
-      continue;
     }
-    return copyInto(request, photo, target, written, now);
   }
-  throw failure;
+  if (failure) throw failure;
+  return 'skipped';
+}
+
+const resumeAfter = new Map<string, string>();
+
+const cursorKey = (request: DeletionRequest) => `${request.id}:${request.dueAt.getTime()}`;
+
+function keepCursorsOf(pending: readonly DeletionRequest[]): void {
+  const live = new Set(pending.map(cursorKey));
+  for (const key of [...resumeAfter.keys()]) if (!live.has(key)) resumeAfter.delete(key);
 }
 
 async function nextCandidates(request: DeletionRequest, limit: number): Promise<CopyCandidate[]> {
@@ -513,8 +575,9 @@ export async function copyLeaverPhotos(
 ): Promise<number> {
   let copied = 0;
   for (const photo of await nextCandidates(request, limit)) {
+    let result: CopyResult = 'skipped';
     try {
-      if (await copyOne(request, photo, now)) copied++;
+      result = await copyOne(request, photo, now);
     } catch (error) {
       logger.warn('Account deletion photo copy failed; the purge waits for it', {
         refId: photo.refId,
@@ -522,6 +585,8 @@ export async function copyLeaverPhotos(
         code: failureCode(error),
       });
     }
+    if (result === 'cancelled') break;
+    if (result === 'copied') copied++;
   }
   return copied;
 }
@@ -547,16 +612,22 @@ function pendingPage(now: Date, after: PendingAccount | null): Promise<PendingAc
     .limit(PENDING_ACCOUNTS_PAGE);
 }
 
-export async function copyPhotosForPendingDeletions(now = new Date()): Promise<number> {
-  let copied = 0;
+async function pendingRequests(now: Date): Promise<DeletionRequest[]> {
+  const pending: DeletionRequest[] = [];
   let after: PendingAccount | null = null;
   for (;;) {
     const page = await pendingPage(now, after);
-    for (const account of page) {
-      if (account.dueAt)
-        copied += await copyLeaverPhotos({ id: account.id, dueAt: account.dueAt }, now);
-    }
-    if (page.length < PENDING_ACCOUNTS_PAGE) return copied;
+    for (const account of page)
+      if (account.dueAt) pending.push({ id: account.id, dueAt: account.dueAt });
+    if (page.length < PENDING_ACCOUNTS_PAGE) return pending;
     after = page[page.length - 1] ?? null;
   }
+}
+
+export async function copyPhotosForPendingDeletions(now = new Date()): Promise<number> {
+  const pending = await pendingRequests(now);
+  keepCursorsOf(pending);
+  let copied = 0;
+  for (const request of pending) copied += await copyLeaverPhotos(request, now);
+  return copied;
 }
