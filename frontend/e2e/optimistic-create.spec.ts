@@ -1,5 +1,28 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { addSessionCookie, mockApi } from './support/mock-api';
+
+type Box = { x: number; y: number; width: number; height: number };
+
+const SAVE_CLICK_POINT = { x: 20, y: 4 };
+
+async function settledBox(target: Locator): Promise<Box> {
+	const reads: (Box | null)[] = [];
+	await expect
+		.poll(async () => {
+			reads.push(await target.boundingBox());
+			const [before, after] = reads.slice(-2);
+			return !!after && reads.length > 1 && JSON.stringify(before) === JSON.stringify(after);
+		})
+		.toBe(true);
+	return reads.at(-1)!;
+}
+
+async function receivesPointerAt(target: Locator, box: Box, point: { x: number; y: number }) {
+	return target.evaluate(
+		(el, [px, py]) => el.contains(document.elementFromPoint(px!, py!)),
+		[box.x + point.x, box.y + point.y]
+	);
+}
 
 async function addCarWash(page: Page): Promise<void> {
 	await page.goto('/expenses/new');
@@ -86,19 +109,26 @@ test.describe('Adding an expense does not wait for the server', () => {
 		await addCarWash(page);
 		await expect(page).toHaveURL(/\/expenses$/);
 		await expect(page.getByText(/^Saved \$12\.34/)).toBeVisible();
+		const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Saved $12.34' });
+		const undo = toast.getByRole('button', { name: 'Undo' });
+		await expect(undo).toBeVisible();
+		await toast.hover();
 
-		await page.getByRole('link', { name: 'Add expense' }).filter({ visible: true }).click();
+		await page.getByRole('link', { name: 'Add expense' }).filter({ visible: true }).press('Enter');
 		await expect(page).toHaveURL(/\/expenses\/new/);
-		await page.getByRole('radio', { name: 'Misc' }).click();
+		const misc = page.getByRole('radio', { name: 'Misc' });
+		await misc.press('Space');
+		await expect(misc).toBeChecked();
 		await page.getByLabel('Amount *').fill('9.99');
 
-		const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Saved $12.34' });
 		const save = page.getByRole('button', { name: 'Save expense' });
-		await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
-		const toastBox = await toast.boundingBox();
-		const saveBox = await save.boundingBox();
-		expect(toastBox!.y + toastBox!.height).toBeLessThanOrEqual(saveBox!.y);
-		await save.click({ position: { x: 20, y: 4 }, timeout: 2000 });
+		await expect(undo).toBeVisible();
+		const toastBox = await settledBox(toast);
+		const saveBox = await settledBox(save);
+		expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(saveBox.y);
+		expect(await receivesPointerAt(save, saveBox, SAVE_CLICK_POINT)).toBe(true);
+		await expect(undo).toBeVisible();
+		await save.click({ position: SAVE_CLICK_POINT });
 
 		await expect(page).toHaveURL(/\/expenses$/);
 		await expect.poll(() => posts.length).toBe(2);
