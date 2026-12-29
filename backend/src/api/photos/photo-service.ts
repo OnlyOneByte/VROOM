@@ -234,7 +234,7 @@ export async function listPhotosForEntity(
   return repos().photos.findByEntityPaginated(
     entityType,
     entityId,
-    [...new Set([ownerId, userId])],
+    { callerId: userId, ownerId },
     pagination.limit,
     pagination.offset
   );
@@ -345,7 +345,7 @@ export async function findServablePhoto(
   const found = await repos().photoRefs.findServablePhoto(photoId, {
     entityType,
     entityId,
-    userIds: [...new Set([ownerId, userId])],
+    viewer: { callerId: userId, ownerId },
   });
   if (!found) throw new NotFoundError('Photo');
   return found;

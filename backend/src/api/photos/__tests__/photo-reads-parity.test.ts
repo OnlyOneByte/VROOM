@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
-import { createInvitee } from '../../../test-helpers/invitee';
+import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import {
   type Members,
   overrideOn,
@@ -10,13 +10,20 @@ import {
 } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
-import { readPhotoBytes } from '../photo-service';
+import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import { findServablePhoto, listPhotosForEntity, readPhotoBytes } from '../photo-service';
 import {
   FAKE_PROVIDER_ID,
   type FakePhotoStorage,
   installFakePhotoStorage,
 } from './fake-photo-storage';
-import { DEV_REFERENCE_SHA, devReadPhotoBytes, referenceApp } from './reference/dev-photo-reads';
+import {
+  DEV_REFERENCE_SHA,
+  listPhotosForEntity as devListPhotosForEntity,
+  devReadPhotoBytes,
+  requireEntityPhoto as devRequireEntityPhoto,
+  referenceApp,
+} from './reference/dev-photo-reads';
 
 pinProcessTimeZone('America/New_York');
 
@@ -76,7 +83,8 @@ async function ref(
   photoId: string,
   providerId: string,
   syncedAt: number | null,
-  status = 'active'
+  status = 'active',
+  id = `${photoId}-${providerId}`
 ): Promise<void> {
   const stored = await storage.provider.upload({
     buffer: Buffer.from(`${photoId} on ${providerId}`),
@@ -89,7 +97,7 @@ async function ref(
   await ctx.sql.run(
     `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status, synced_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [`${photoId}-${providerId}`, photoId, providerId, stored.externalId, status, syncedAt, BASE]
+    [id, photoId, providerId, stored.externalId, status, syncedAt, BASE]
   );
 }
 
@@ -190,6 +198,20 @@ async function expectParity(url: string, who: Caller[] = callers, ifNoneMatch?: 
   return seen;
 }
 
+interface ListBody {
+  data: { id: string }[];
+}
+
+const decoded = (base64: string): unknown => JSON.parse(Buffer.from(base64, 'base64').toString());
+
+function byIdBody(base64: string): unknown {
+  const body = decoded(base64) as ListBody;
+  if (!Array.isArray(body.data)) return body;
+  return { ...body, data: [...body.data].sort((a, b) => a.id.localeCompare(b.id)) };
+}
+
+const idsOf = (base64: string) => (decoded(base64) as ListBody).data.map((row) => row.id);
+
 async function listedIds(cookie: string, url: string): Promise<string[]> {
   const res = await ctx.app.request(url, { headers: { cookie } });
   expect(res.status).toBe(200);
@@ -211,6 +233,8 @@ const thumbUrl = (entityType: string, entityId: string, photoId: string) =>
   `/api/v1/photos/${entityType}/${entityId}/${photoId}/thumbnail`;
 const carThumbUrl = (vehicleId: string, photoId: string) =>
   `/api/v1/vehicles/${vehicleId}/photos/${photoId}/thumbnail`;
+
+const SERVING_DATA = /\b(?:from|join)\s+"?(?:photos|photo_refs|user_providers)\b/i;
 
 const ALLOWED = { owner: 200, viewer: 200, editor: 200, coOwner: 200 };
 
@@ -256,6 +280,43 @@ describe('photo reads match dev', () => {
       await expectParity(`/api/v1/vehicles/${CAR}/photos${query}`);
     }
     await expectParity(listUrl('vehicle', CAR, '?limit=0'));
+  });
+
+  test('photos tied on sort order and upload second page by id, stable and without overlap', async () => {
+    for (const id of ['ppr-tie-d', 'ppr-tie-a', 'ppr-tie-c', 'ppr-tie-e', 'ppr-tie-b']) {
+      await photo(id, 'vehicle', CAR, 1);
+    }
+    const tiedBlock = [
+      'ppr-tie-a',
+      'ppr-tie-b',
+      'ppr-tie-c',
+      'ppr-tie-d',
+      'ppr-tie-e',
+      'vehicle-a',
+    ];
+    const expected = ['vehicle-b', ...tiedBlock, 'ppr-fallback', 'ppr-null-sync', 'ppr-no-ref'];
+    for (const base of [listUrl('vehicle', CAR), `/api/v1/vehicles/${CAR}/photos`]) {
+      const at = (query: string) => `${base}${query}`;
+      expect(await listedIds(ctx.cookie, at(''))).toEqual(expected);
+      const paged: string[] = [];
+      for (let offset = 0; offset < expected.length; offset += 2) {
+        const page = await listedIds(ctx.cookie, at(`?limit=2&offset=${offset}`));
+        expect(await listedIds(ctx.cookie, at(`?limit=2&offset=${offset}`))).toEqual(page);
+        paged.push(...page);
+      }
+      expect(paged).toEqual(expected);
+      for (const caller of callers) {
+        const dev = await answer(devApp, caller.cookie, at(''));
+        const now = await answer(ctx.app, caller.cookie, at(''));
+        expect({ ...now, body: byIdBody(now.body) }).toEqual({ ...dev, body: byIdBody(dev.body) });
+        if (now.status !== 200) continue;
+        const devIds = idsOf(dev.body);
+        const nowIds = idsOf(now.body);
+        const untied = devIds.filter((id) => !tiedBlock.includes(id));
+        const positions = (ids: string[]) => untied.map((id) => [id, ids.indexOf(id)]);
+        expect(positions(nowIds)).toEqual(positions(devIds));
+      }
+    }
   });
 
   test('GET /photos/:entityType/:entityId keeps the status and body of a caller without access', async () => {
@@ -399,24 +460,125 @@ describe('photo reads match dev', () => {
     expect(await bytes('ppr-fallback')).toBe(`ppr-fallback on ${OLD}`);
   });
 
-  test('tied synced times fall back to the lowest ref id on both databases', async () => {
+  test('tied synced times fall back to the lowest ref id, not the lowest provider id, on both databases', async () => {
+    expect(BACKUP < OLD).toBe(true);
     await photo('ppr-tied', 'vehicle', CAR, 6);
-    await ref('ppr-tied', OLD, BASE + 70);
-    await ref('ppr-tied', BACKUP, BASE + 70);
-    const res = await ctx.app.request(carThumbUrl(CAR, 'ppr-tied'), {
-      headers: { cookie: ctx.cookie },
-    });
-    expect(await res.text()).toBe(`ppr-tied on ${BACKUP}`);
+    await ref('ppr-tied', BACKUP, BASE + 70, 'active', 'ppr-ref-z');
+    await ref('ppr-tied', OLD, BASE + 70, 'active', 'ppr-ref-a');
+    await photo('ppr-tied-flip', 'vehicle', CAR, 7);
+    await ref('ppr-tied-flip', OLD, BASE + 70, 'active', 'ppr-ref-y');
+    await ref('ppr-tied-flip', BACKUP, BASE + 70, 'active', 'ppr-ref-b');
+    const bytes = async (url: string) =>
+      (await ctx.app.request(url, { headers: { cookie: ctx.cookie } })).text();
+    for (const url of [carThumbUrl(CAR, 'ppr-tied'), thumbUrl('vehicle', CAR, 'ppr-tied')]) {
+      expect(await bytes(url)).toBe(`ppr-tied on ${OLD}`);
+    }
+    for (const url of [
+      carThumbUrl(CAR, 'ppr-tied-flip'),
+      thumbUrl('vehicle', CAR, 'ppr-tied-flip'),
+    ]) {
+      expect(await bytes(url)).toBe(`ppr-tied-flip on ${BACKUP}`);
+    }
+    const row = { userId: ctx.user.id, entityType: 'vehicle' };
+    expect((await readPhotoBytes({ ...row, id: 'ppr-tied' })).toString()).toBe(
+      `ppr-tied on ${OLD}`
+    );
+  });
+
+  test('a configured default provider that fails to open answers like dev, even with a readable fallback ref', async () => {
+    const registry = getStorageProviderRegistry();
+    registry.createProviderInstance = async (row) => {
+      if (row.id === FAKE_PROVIDER_ID) throw new Error('provider offline');
+      return storage.provider;
+    };
+    const owner = callers.slice(0, 1);
+    for (const photoId of ['vehicle-a', 'vehicle-b', 'ppr-fallback']) {
+      for (const url of [carThumbUrl(CAR, photoId), thumbUrl('vehicle', CAR, photoId)]) {
+        const seen = await expectParity(url, owner);
+        expect(seen['owner'], url).toBe(500);
+      }
+    }
+    const fallback = { id: 'vehicle-b', userId: ctx.user.id, entityType: 'vehicle' };
+    await expect(readPhotoBytes(fallback)).rejects.toThrow('provider offline');
+    await expect(devReadPhotoBytes(fallback)).rejects.toThrow('provider offline');
   });
 
   test('every read route makes fewer round trips than dev', async () => {
-    const urls = [
-      listUrl('vehicle', CAR),
-      thumbUrl('vehicle', CAR, 'vehicle-a'),
-      carThumbUrl(CAR, 'vehicle-a'),
-    ];
+    const urls = [carThumbUrl(CAR, 'vehicle-a')];
+    for (const [key, entityId] of Object.entries(entities)) {
+      urls.push(listUrl(entityTypeOf(key), entityId));
+      urls.push(thumbUrl(entityTypeOf(key), entityId, `${key}-a`));
+    }
     const counts = [];
     for (const url of urls) counts.push({ url, ...(await roundTrips(ctx.cookie, url)) });
     for (const { url, dev, now } of counts) expect(now, url).toBeLessThan(dev);
+  });
+
+  test('a denied request runs only the authorization lookup, never a photo, ref or provider read', async () => {
+    await overrideOn(ctx, CAR, m.editor, 'vehicle.photo.read', 'deny');
+    const denied: { who: Invitee | Caller; url: string; status: number }[] = [];
+    for (const url of [
+      listUrl('vehicle', CAR),
+      thumbUrl('vehicle', CAR, 'vehicle-a'),
+      carThumbUrl(CAR, 'vehicle-a'),
+    ]) {
+      denied.push({ who: m.editor, url, status: 403 }, { who: blind, url, status: 403 });
+      denied.push({ who: m.stranger, url, status: 404 });
+    }
+    for (const url of [
+      listUrl('expense', 'ppr-fin'),
+      thumbUrl('expense', 'ppr-fin', 'financial-a'),
+    ]) {
+      denied.push({ who: m.viewer, url, status: 404 });
+    }
+    for (const { who, url, status } of denied) {
+      const send = (app: App) => async () => app.request(url, { headers: { cookie: who.cookie } });
+      const dev = await traceRequest(send(devApp));
+      const now = await traceRequest(send(ctx.app));
+      expect({ url, status: now.status }).toEqual({ url, status });
+      expect({ url, sql: now.sql }).toEqual({ url, sql: dev.sql });
+      expect(
+        now.sql.filter((text) => SERVING_DATA.test(text)),
+        url
+      ).toEqual([]);
+    }
+    for (const url of new Set(denied.map((entry) => entry.url))) {
+      const served = await traceRequest(async () =>
+        ctx.app.request(url, { headers: { cookie: ctx.cookie } })
+      );
+      expect(served.status, url).toBe(200);
+      expect(
+        served.sql.some((text) => SERVING_DATA.test(text)),
+        url
+      ).toBe(true);
+    }
+  });
+
+  test('an owner read from the snapshot serves nothing of theirs once the car changed hands', async () => {
+    const page = { limit: 20, offset: 0 };
+    const recipient = m.editor.id;
+    const seller = ctx.user.id;
+    const before = await listPhotosForEntity('vehicle', CAR, recipient, page, seller);
+    expect(before.data.map((row) => row.id)).toContain('vehicle-a');
+    await ctx.sql.run('UPDATE vehicles SET user_id = ? WHERE id = ?', [recipient, CAR]);
+    for (const [entityType, entityId, photoId] of [
+      ['vehicle', CAR, 'vehicle-a'],
+      ['expense', 'ppr-exp', 'expense-a'],
+      ['odometer_entry', 'ppr-odo', 'odometer_entry-a'],
+    ] as const) {
+      const stale = await listPhotosForEntity(entityType, entityId, recipient, page, seller);
+      const fresh = await devListPhotosForEntity(entityType, entityId, recipient, page);
+      expect(stale).toEqual(fresh);
+      await expect(
+        findServablePhoto(entityType, entityId, photoId, recipient, seller)
+      ).rejects.toThrow('Photo not found');
+      await expect(devRequireEntityPhoto(entityType, entityId, photoId, recipient)).rejects.toThrow(
+        'Photo not found'
+      );
+    }
+    const own = await listPhotosForEntity('vehicle', CAR, recipient, page, seller);
+    expect(own.data.map((row) => row.id)).toEqual(['ppr-editor-own']);
+    const served = await findServablePhoto('vehicle', CAR, 'ppr-editor-own', recipient, seller);
+    expect(served.photo.id).toBe('ppr-editor-own');
   });
 });

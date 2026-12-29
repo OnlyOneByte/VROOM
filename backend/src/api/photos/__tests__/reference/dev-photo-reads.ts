@@ -90,7 +90,7 @@ async function findByEntityPaginated(
   return { data, totalCount };
 }
 
-async function listPhotosForEntity(
+export async function listPhotosForEntity(
   entityType: string,
   entityId: string,
   userId: string,
@@ -112,7 +112,7 @@ async function findPhotoById(photoId: string): Promise<Photo | null> {
   return result[0] || null;
 }
 
-async function requireEntityPhoto(
+export async function requireEntityPhoto(
   entityType: string,
   entityId: string,
   photoId: string,

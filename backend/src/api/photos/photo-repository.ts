@@ -47,6 +47,21 @@ export function photoCarGuard(entityType: string, entityId: string, ownerId: str
   };
 }
 
+export interface PhotoViewer {
+  callerId: string;
+  ownerId: string;
+}
+
+export function seenBy(entityType: string, entityId: string, viewer: PhotoViewer): SQL {
+  const { callerId, ownerId } = viewer;
+  const own = eq(photos.userId, callerId);
+  if (ownerId === callerId) return own;
+  const car = PHOTO_CAR[entityType]?.(entityId);
+  if (!car) return inArray(photos.userId, [ownerId, callerId]);
+  const stillOwnsCar = sql`exists (select 1 from ${vehicles} where ${vehicles.id} = ${car} and ${vehicles.userId} = ${ownerId})`;
+  return sql`(${own} or (${eq(photos.userId, ownerId)} and ${stillOwnsCar}))`;
+}
+
 export class PhotoRepository {
   constructor(private db: AppDb) {}
 
@@ -116,7 +131,7 @@ export class PhotoRepository {
   async findByEntityPaginated(
     entityType: string,
     entityId: string,
-    userIds: string[],
+    viewer: PhotoViewer,
     limit: number,
     offset: number
   ): Promise<PaginatedResult<Photo>> {
@@ -124,14 +139,14 @@ export class PhotoRepository {
     const whereClause = and(
       eq(photos.entityType, entityType),
       eq(photos.entityId, entityId),
-      inArray(photos.userId, userIds)
+      seenBy(entityType, entityId, viewer)
     );
 
     const rows = await this.db
       .select({ photo: photos, total: sql<number>`count(*) over ()` })
       .from(photos)
       .where(whereClause)
-      .orderBy(asc(photos.sortOrder), asc(photos.createdAt))
+      .orderBy(asc(photos.sortOrder), asc(photos.createdAt), asc(photos.id))
       .limit(limit)
       .offset(offset);
     const data = rows.map((row) => row.photo);
