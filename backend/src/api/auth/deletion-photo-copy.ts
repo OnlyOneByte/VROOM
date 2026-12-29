@@ -652,6 +652,14 @@ const resumeAfter = new Map<string, { request: DeletionRequest; after: string }>
 
 const cursorKey = (request: DeletionRequest) => `${request.id}:${request.dueAt.getTime()}`;
 
+export function rememberResumePointForTests(request: DeletionRequest, afterRefId: string): void {
+  resumeAfter.set(cursorKey(request), { request, after: afterRefId });
+}
+
+export function forgetResumePointsForTests(): void {
+  resumeAfter.clear();
+}
+
 async function forgetSettledCursors(): Promise<void> {
   if (resumeAfter.size === 0) return;
   const requests = await appContext()
