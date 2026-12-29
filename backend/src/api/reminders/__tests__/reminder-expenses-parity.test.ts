@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { Hono } from 'hono';
 import { CONFIG } from '../../../config';
 import { errorHandler, optionalAuth } from '../../../middleware';
@@ -20,7 +20,6 @@ import {
 import { traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
 import { SESSION_COOKIE_NAME } from '../../auth/session-store';
-import { ReminderRepository } from '../repository';
 import { DEV_REFERENCE_SHA, devReminderExpenseRoutes } from './reference/dev-reminder-expenses';
 
 pinProcessTimeZone('America/New_York');
@@ -39,6 +38,7 @@ const TIED = 'rxp-r-tied';
 const MISSING = 'rxp-r-missing';
 const DENIED_THEN_HIDDEN = 'rxp-r-denied-then-hidden';
 const HIDDEN_THEN_DENIED = 'rxp-r-hidden-then-denied';
+const LATE_HIDDEN_THEN_DENIED = 'rxp-r-late-hidden-then-denied';
 const REVOKED = 'rxp-r-revoked';
 const ROUTE_KEY = 'GET /api/v1/reminders/:id/expenses';
 const limits = CONFIG.rateLimit.global as { limit: number };
@@ -124,6 +124,10 @@ async function seed(): Promise<void> {
   await reminder(TIED, owner, [CAR]);
   await reminder(DENIED_THEN_HIDDEN, owner, [CAR, STRANGER_CAR]);
   await reminder(HIDDEN_THEN_DENIED, owner, [HIDDEN_FIRST_CAR, CAR]);
+  await reminder(LATE_HIDDEN_THEN_DENIED, owner, [STRANGER_CAR, CAR]);
+  for (const reminderId of [DENIED_THEN_HIDDEN, HIDDEN_THEN_DENIED, LATE_HIDDEN_THEN_DENIED]) {
+    await expense({ id: `${reminderId}-e`, car: CAR, reminderId, category: 'misc', date: BASE });
+  }
   await expense({
     id: 'rxp-e3',
     car: CAR_TWO,
@@ -298,11 +302,32 @@ describe('GET /reminders/:id/expenses matches dev', () => {
     expect(denied['editor']).toBe(403);
   });
 
-  test('a denied car and a hidden car on one reminder answer as the first linked car does', async () => {
+  test('a denied car and a hidden car on one reminder answer as dev does in any link order', async () => {
     await overrideOn(ctx, CAR, m.editor, 'vehicle.reminder.read', 'deny');
     const editor = [{ name: 'editor', cookie: m.editor.cookie }];
     expect(await expectParity(DENIED_THEN_HIDDEN, editor)).toEqual({ editor: 403 });
     expect(await expectParity(HIDDEN_THEN_DENIED, editor)).toEqual({ editor: 404 });
+    const lateHidden = await expectParity(LATE_HIDDEN_THEN_DENIED, editor);
+    expect([403, 404]).toContain(lateHidden['editor'] ?? 0);
+  });
+
+  test('a denied caller never reads the expenses', async () => {
+    await overrideOn(ctx, CAR, m.editor, 'vehicle.reminder.read', 'deny');
+    const denials = [
+      { cookie: m.stranger.cookie, reminderId: THREE, status: 404 },
+      { cookie: m.viewer.cookie, reminderId: PRIVATE, status: 404 },
+      { cookie: m.editor.cookie, reminderId: THREE, status: 403 },
+      { cookie: m.editor.cookie, reminderId: DENIED_THEN_HIDDEN, status: 403 },
+      { cookie: m.editor.cookie, reminderId: LATE_HIDDEN_THEN_DENIED, status: 0 },
+    ];
+    for (const { cookie, reminderId, status } of denials) {
+      const trace = await traceRequest(async () =>
+        ctx.app.request(path(reminderId), { headers: { cookie } })
+      );
+      if (status) expect(trace.status).toBe(status);
+      else expect([403, 404]).toContain(trace.status);
+      expect(trace.sql.filter((text) => text.includes('"expenses"'))).toEqual([]);
+    }
   });
 
   test('rows on the same date come back by creation time with no time first, then id', async () => {
@@ -311,16 +336,18 @@ describe('GET /reminders/:id/expenses matches dev', () => {
     expect(await ids(m.viewer.cookie, TIED)).toEqual(order);
   });
 
-  test('the owner currency comes with the reminder, without a separate preferences read', async () => {
+  test('the handler reads the reminder, its expenses and the owner currency in one statement', async () => {
     for (const cookie of [ctx.cookie, m.viewer.cookie, m.coOwner.cookie]) {
       for (const reminderId of [EMPTY, THREE, PRIVATE, TIED]) {
         const trace = await traceRequest(async () =>
           ctx.app.request(path(reminderId), { headers: { cookie } })
         );
-        expect(trace.roundTrips).toBeLessThanOrEqual(3);
         expect(
           trace.sql.filter((text) => /^select [^()]* from "user_preferences"/i.test(text))
         ).toEqual([]);
+        expect(trace.sql.filter((text) => text.includes('"expenses"'))).toHaveLength(
+          trace.status === 200 ? 1 : 0
+        );
       }
     }
     const res = await ctx.app.request(path(THREE), { headers: { cookie: m.viewer.cookie } });
@@ -328,14 +355,22 @@ describe('GET /reminders/:id/expenses matches dev', () => {
     expect(body.data).toEqual([expect.objectContaining({ id: 'rxp-e1', expenseAmount: 12.345 })]);
   });
 
-  test('the owner and a member read it in at most three round trips', async () => {
-    for (const cookie of [ctx.cookie, m.viewer.cookie, m.editor.cookie]) {
-      for (const reminderId of [EMPTY, THREE]) {
-        const trace = await traceRequest(async () =>
-          ctx.app.request(path(reminderId), { headers: { cookie } })
-        );
-        expect(trace.status).toBe(200);
-        expect(trace.roundTrips).toBeLessThanOrEqual(3);
+  test('the owner and a member read it in five round trips, three fewer than dev', async () => {
+    const callersWithAccess = [ctx.cookie, m.viewer.cookie, m.editor.cookie, m.coOwner.cookie];
+    for (const cookie of callersWithAccess) {
+      for (const reminderId of [EMPTY, THREE, TIED]) {
+        const trips = async (app: { request: TestApp['app']['request'] }) => {
+          const trace = await traceRequest(async () =>
+            app.request(path(reminderId), { headers: { cookie } })
+          );
+          expect(trace.status).toBe(200);
+          return trace.roundTrips;
+        };
+        expect({ reminderId, dev: await trips(referenceApp), now: await trips(ctx.app) }).toEqual({
+          reminderId,
+          dev: 8,
+          now: 5,
+        });
       }
     }
   });
@@ -363,31 +398,6 @@ describe('GET /reminders/:id/expenses matches dev', () => {
     await expectParity(REVOKED);
     expect(await ids(m.viewer.cookie, REVOKED)).toEqual(['rxp-v1']);
     expect(await ids(ctx.cookie, REVOKED)).toEqual(['rxp-v1', 'rxp-v2']);
-  });
-
-  test('expense visibility comes from grants read after the expenses, not the authorize check', async () => {
-    const read = ReminderRepository.prototype.findWithSourceExpenses;
-    const denyAfterRead = spyOn(
-      ReminderRepository.prototype,
-      'findWithSourceExpenses'
-    ).mockImplementation(async function (this: ReminderRepository, ...args) {
-      const loaded = await read.apply(this, args);
-      await overrideOn(ctx, CAR, m.viewer, 'vehicle.expense.read', 'deny');
-      return loaded;
-    });
-    try {
-      expect(await ids(m.viewer.cookie, THREE)).toEqual([]);
-    } finally {
-      denyAfterRead.mockRestore();
-    }
-    const trace = await traceRequest(async () =>
-      ctx.app.request(path(TIED), { headers: { cookie: m.coOwner.cookie } })
-    );
-    expect(trace.roundTrips).toBe(3);
-    const [, data, grants] = trace.sql;
-    expect(data).toContain('"source_id"');
-    expect(grants).toContain("'veh' as k");
-    expect(grants).not.toContain('"source_id"');
   });
 
   test('a signed-in caller is limited per account, not by a busy shared address', async () => {

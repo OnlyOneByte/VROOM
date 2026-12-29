@@ -1,8 +1,8 @@
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
-import { appContext, repos } from '../../app-context';
+import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import type { Expense, NewReminder, Reminder } from '../../db/schema';
+import type { NewReminder, Reminder } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { ConflictError, NotFoundError, ReminderChangedError, ValidationError } from '../../errors';
 import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
@@ -16,19 +16,8 @@ import {
   requireCan,
   vehicleEntry,
 } from '../../permissions/authorize';
-import {
-  grantSnapshot,
-  loadingResolverFor,
-  loadResolver,
-  primeRequestResolver,
-  snapshotUnionWhere,
-  vehicleResources,
-} from '../../permissions/grants';
-import {
-  createLoadingResolver,
-  type LoadingResolver,
-  type Resource,
-} from '../../permissions/resolve';
+import { loadResolver, vehicleResources } from '../../permissions/grants';
+import type { Resource } from '../../permissions/resolve';
 import { logger } from '../../utils/logger';
 import {
   expenseToApi,
@@ -56,7 +45,6 @@ import { DEFAULT_CURRENCY } from '../settings/repository';
 import { withMileageDue } from './mileage-due';
 import { recurringCostSummary } from './reminder-cost';
 import type { NotificationFeedRow, ReminderWithVehicles } from './repository';
-import type { ReminderSourceExpenses } from './source-expenses';
 import {
   endOfDayIn,
   firstDueOnOrAfter,
@@ -159,10 +147,7 @@ const fromBodyVehicles: ResourceOf = deferrable(
 );
 
 async function reminderResources(c: Context): Promise<Resource[]> {
-  return resourcesOf(c, await repos().reminders.findByIdWithVehicles(c.req.param('id') ?? ''));
-}
-
-function resourcesOf(c: Context, existing: ReminderWithVehicles | null): Resource[] {
+  const existing = await repos().reminders.findByIdWithVehicles(c.req.param('id') ?? '');
   if (!existing) throw new NotFoundError('Reminder');
   const { reminder, vehicleIds } = existing;
   if (vehicleIds.length > 0) {
@@ -176,57 +161,8 @@ function resourcesOf(c: Context, existing: ReminderWithVehicles | null): Resourc
 
 const fromReminder: ResourceOf = reminderResources;
 
-const sourceExpenseLoads = new WeakMap<Context, Promise<ReminderSourceExpenses | null>>();
-
-async function loadSourceExpenses(c: Context): Promise<ReminderSourceExpenses | null> {
-  const userId = c.get('user').id;
-  const actor = c.get('actor');
-  const primed = actor?.userId === userId && !c.get('resolver') ? actor : null;
-  const loaded = await repos().reminders.findWithSourceExpenses(c.req.param('id') ?? '', (inCars) =>
-    snapshotUnionWhere(userId, inCars)
-  );
-  if (loaded && primed) primeRequestResolver(c, primed, loaded.grantRows, loaded.vehicleIds);
-  return loaded;
-}
-
-async function resolverReadAfter(c: Context, vehicleIds: string[]): Promise<LoadingResolver> {
-  const userId = c.get('user').id;
-  const actor = c.get('actor');
-  const db = appContext().asyncDb;
-  const resolver =
-    actor?.userId === userId
-      ? createLoadingResolver(actor, {
-          serverGrants: async (id) => (await grantSnapshot(db, id, [])).server,
-          vehiclesFacts: async (id, ids) => (await grantSnapshot(db, id, ids)).vehicles,
-          snapshot: (id, ids) => grantSnapshot(db, id, ids),
-        })
-      : await loadingResolverFor(userId, db);
-  await resolver.load(vehicleResources(vehicleIds));
-  c.set('resolver', resolver);
-  return resolver;
-}
-
-async function readableSourceExpenses(c: Context, materialized: Expense[]): Promise<Expense[]> {
-  if (materialized.length === 0) return [];
-  const resolver = await resolverReadAfter(
-    c,
-    materialized.map((expense) => expense.vehicleId)
-  );
-  return materialized.filter((expense) => {
-    const vehicle = vehicleResource(expense.vehicleId);
-    if (!resolver.can('vehicle.expense.read', vehicle).allow) return false;
-    return financialAccessOf(resolver, expense.vehicleId).read || !isFinancialExpense(expense);
-  });
-}
-
-function reminderWithSourceExpenses(c: Context): Promise<ReminderSourceExpenses | null> {
-  const loading = sourceExpenseLoads.get(c) ?? loadSourceExpenses(c);
-  sourceExpenseLoads.set(c, loading);
-  return loading;
-}
-
 const fromReminderReadable: ResourceOf = async (c) => {
-  const all = resourcesOf(c, await reminderWithSourceExpenses(c));
+  const all = await reminderResources(c);
   const resolver = await loadResolver(c, all);
   const readable = all.filter((r) => resolver.can('vehicle.reminder.read', r).allow);
   return readable.length > 0 ? readable : all.slice(0, 1);
@@ -635,17 +571,26 @@ routes.get(
   zValidator('param', commonSchemas.idParam),
   authorize(fromReminderReadable),
   async (c) => {
-    const existing = await reminderWithSourceExpenses(c);
+    const { id } = c.req.valid('param');
+    const existing = await repos().reminders.findWithSourceExpensesUnscoped(id);
     if (!existing) throw new NotFoundError('Reminder');
-    const { reminder, ownerCurrency, expenses: materialized } = existing;
-    const readable = await readableSourceExpenses(c, materialized);
-    const scale = minorUnitScale(ownerCurrency ?? DEFAULT_CURRENCY);
+    const { expenses: materialized } = existing;
+    const resolver = await loadResolver(
+      c,
+      vehicleResources(materialized.map((expense) => expense.vehicleId))
+    );
+    const readable = materialized.filter((expense) => {
+      const vehicle = vehicleResource(expense.vehicleId);
+      if (!resolver.can('vehicle.expense.read', vehicle).allow) return false;
+      return financialAccessOf(resolver, expense.vehicleId).read || !isFinancialExpense(expense);
+    });
+    const scale = minorUnitScale(existing.ownerCurrency ?? DEFAULT_CURRENCY);
     return c.json({
       success: true,
       data: readable.map((expense) =>
         withoutSplitTotals(
           c,
-          reminder.userId,
+          existing.reminder.userId,
           memberView(c, expense.vehicleId, expenseToApi(expense, scale))
         )
       ),
