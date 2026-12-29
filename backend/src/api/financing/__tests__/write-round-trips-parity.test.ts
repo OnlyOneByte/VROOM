@@ -182,6 +182,10 @@ const deleteTheCar: Mutation = async (ctx) => {
   await ctx.sql.run('DELETE FROM vehicles WHERE id = ?', [CAR]);
 };
 
+const restoreWithoutTheLoan: Mutation = async (ctx) => {
+  await ctx.sql.run('DELETE FROM vehicle_financing WHERE id = ?', [LOAN]);
+};
+
 function mutateOnceAfter<T extends object, K extends keyof T>(
   target: T,
   method: K,
@@ -279,9 +283,6 @@ function locksOf(text: string): string[] {
 const lockOrder = (sql: readonly string[]) => sql.flatMap(locksOf);
 
 const AUTHORIZATION_STATEMENTS = 3;
-const DEV_LOAN_REREAD = AUTHORIZATION_STATEMENTS;
-const OWNER_READ =
-  /^select .* from "vehicles" where "vehicles"."id" = (\?|\$\d+) limit (\?|\$\d+)$/i;
 const DENIED_AT_AUTHORIZATION = new Set([403, 404]);
 
 const paymentPath = (id = LOAN) => `/api/v1/financing/${id}/payment-amount`;
@@ -333,6 +334,9 @@ const deactivating = (route: string, method: string, path: (id?: string) => stri
     make('the car deleted after authorization', 404, {
       race: afterAuthorization(deleteTheCar),
     }),
+    make('the loan restored away after authorization', 404, {
+      race: afterAuthorization(restoreWithoutTheLoan),
+    }),
     make('a handover to the co-owner after the owner read', 200, {
       race: afterOwnerRead(handOverToCoOwner),
     }),
@@ -381,6 +385,13 @@ const SCENARIOS: Scenario[] = [
     race: { after: 'unlocked currency read', mutate: switchOwnerToYen },
   }),
   patch('the car deleted after authorization', 404, { race: afterAuthorization(deleteTheCar) }),
+  patch('the loan restored away after authorization', 404, {
+    race: afterAuthorization(restoreWithoutTheLoan),
+  }),
+  patch('too many decimals for JPY, the loan restored away after authorization', 404, {
+    currency: 'JPY',
+    race: afterAuthorization(restoreWithoutTheLoan),
+  }),
   patch('a whole amount, switch to JPY after the owner read', 200, {
     body: { paymentAmount: 412 },
     race: afterOwnerRead(switchOwnerToYen),
@@ -454,28 +465,9 @@ describe(`financing writes match dev on ${engine}`, () => {
       expect(lockOrder(current.sql)).toEqual(lockOrder(dev.sql));
     });
 
-    test(`${label} skips only dev's second read of the authorized loan, then sends dev's statements`, () => {
+    test(`${label} sends dev's statements after authorization, in dev's order`, () => {
       const { dev, current } = resultOf(scenario);
-      if (dev.sql.length > DEV_LOAN_REREAD) {
-        expect(dev.sql[DEV_LOAN_REREAD]).toBe(dev.sql[1] as string);
-        expect(dev.sql[1]).toMatch(
-          /^select .* from "vehicle_financing" where "vehicle_financing"."id" = /i
-        );
-      }
-      if (dev.sql.length === DEV_LOAN_REREAD + 1) {
-        expect(current.sql.slice(0, DEV_LOAN_REREAD)).toEqual(dev.sql.slice(0, DEV_LOAN_REREAD));
-        expect(current.sql.slice(DEV_LOAN_REREAD)).toEqual([
-          expect.stringMatching(OWNER_READ) as unknown as string,
-        ]);
-        return;
-      }
-      expect(current.sql).toEqual([
-        ...dev.sql.slice(0, DEV_LOAN_REREAD),
-        ...dev.sql.slice(DEV_LOAN_REREAD + 1),
-      ]);
-      if (dev.sql.length > DEV_LOAN_REREAD + 1) {
-        expect(dev.sql[DEV_LOAN_REREAD + 1]).toMatch(OWNER_READ);
-      }
+      expect(current.sql).toEqual(dev.sql);
     });
 
     if (scenario.status !== 200 && !isRaced(scenario)) {
@@ -522,9 +514,9 @@ describe(`financing write locks on ${engine}`, () => {
 
 describe(`financing write round trips on ${engine}`, () => {
   for (const scenario of SCENARIOS.filter((s) => s.status === 200)) {
-    test(`${scenario.route}, ${scenario.name}: fewer round trips than dev`, () => {
+    test(`${scenario.route}, ${scenario.name}: the same round trips as dev`, () => {
       const { dev, current } = resultOf(scenario);
-      expect(current.roundTrips).toBeLessThan(dev.roundTrips);
+      expect(current.roundTrips).toBe(dev.roundTrips);
     });
   }
 
@@ -594,6 +586,18 @@ describe(`financing write races land where dev's do on ${engine}`, () => {
       ];
       expect(links(dev)).toEqual(linked);
       expect(links(current)).toEqual(linked);
+    });
+  }
+
+  for (const route of [PATCH, PAYOFF, DELETE]) {
+    test(`${route}: a loan restored away after authorization is 'Financing not found' on both`, () => {
+      const { dev, current } = resultOf(
+        scenarioNamed(route, 'the loan restored away after authorization')
+      );
+      for (const outcome of [dev, current]) {
+        expect(outcome.status).toBe(404);
+        expect(outcome.body).toContain('Financing not found');
+      }
     });
   }
 

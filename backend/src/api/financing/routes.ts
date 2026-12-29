@@ -3,7 +3,7 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { type VehicleFinancing, vehicleFinancing } from '../../db/schema';
+import { vehicleFinancing } from '../../db/schema';
 import { ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, deferrable, type ResourceOf, vehicleParam } from '../../permissions/authorize';
@@ -124,17 +124,8 @@ const financingParamsSchema = z.object({
   financingId: z.string().min(1, 'Financing ID is required'),
 });
 
-const authorizedLoads = new WeakMap<Context, Promise<VehicleFinancing | null>>();
-
-function authorizedFinancing(c: Context): Promise<VehicleFinancing | null> {
-  const loading =
-    authorizedLoads.get(c) ?? repos().financing.findById(c.req.param('financingId') ?? '');
-  authorizedLoads.set(c, loading);
-  return loading;
-}
-
 const fromFinancing: ResourceOf = async (c) => {
-  const financing = await authorizedFinancing(c);
+  const financing = await repos().financing.findById(c.req.param('financingId') ?? '');
   if (!financing) throw new NotFoundError('Financing');
   return { kind: 'vehicle', vehicleId: financing.vehicleId };
 };
@@ -158,8 +149,8 @@ const fromFinancingWithPayments: ResourceOf = deferrable(
   () => 'mine'
 );
 
-async function financingOwner(c: Context): Promise<string> {
-  const financing = await authorizedFinancing(c);
+async function financingOwner(financingId: string): Promise<string> {
+  const financing = await repos().financing.findById(financingId);
   if (!financing) throw new NotFoundError('Financing');
   const owner = await repos().vehicles.findById(financing.vehicleId);
   if (!owner) throw new NotFoundError('Financing');
@@ -285,7 +276,7 @@ routes.patch(
   async (c) => {
     const { financingId } = c.req.valid('param');
     const { paymentAmount } = c.req.valid('json');
-    const ownerId = await financingOwner(c);
+    const ownerId = await financingOwner(financingId);
     const scale = await repos().preferences.moneyScale(ownerId);
 
     const updated = await repos().preferences.writeAtScale(ownerId, scale, () =>
@@ -337,7 +328,7 @@ routes.put(
   async (c) => {
     const { financingId } = c.req.valid('param');
 
-    const updated = await deactivateFinancing(financingId, await financingOwner(c));
+    const updated = await deactivateFinancing(financingId, await financingOwner(financingId));
 
     return c.json({
       success: true,
@@ -354,7 +345,7 @@ routes.delete(
   async (c) => {
     const { financingId } = c.req.valid('param');
 
-    await deactivateFinancing(financingId, await financingOwner(c));
+    await deactivateFinancing(financingId, await financingOwner(financingId));
 
     return c.json({
       success: true,
