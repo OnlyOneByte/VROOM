@@ -23,6 +23,7 @@ import {
   type TestApp,
 } from '../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../test-helpers/invitee';
+import { seedCar } from '../test-helpers/members';
 import {
   AUDIT_CARS,
   type AuditData,
@@ -587,6 +588,80 @@ async function unlinkOneOfTwo(ctx: TestApp): Promise<PreparedCall> {
   return { path: `/api/v1/auth/accounts/${unlinked}`, call: {}, cookie: user.cookie, check };
 }
 
+interface OneShare {
+  shareId: string;
+  invitee: Invitee;
+}
+
+async function oneShare(ctx: TestApp, label: string, accepted: boolean): Promise<OneShare> {
+  const carId = `budget-share-${label}`;
+  await seedCar(ctx, carId);
+  const invitee = await createInvitee(ctx, carId);
+  if (accepted) await invitee.acceptShare(carId, 'viewer');
+  else
+    await createdId(ctx, '/api/v1/shares', {
+      vehicleId: carId,
+      email: invitee.email,
+      level: 'viewer',
+    });
+  const row = (await ctx.sql.get('SELECT id FROM vehicle_shares WHERE vehicle_id = ?', [
+    carId,
+  ])) as { id: string };
+  return { shareId: row.id, invitee };
+}
+
+function shareEndsAs(
+  ctx: TestApp,
+  shareId: string,
+  expected: { status: string; level?: string }
+): (res: Response) => Promise<void> {
+  return async (res) => {
+    expect(res.status, await res.clone().text()).toBe(200);
+    const row = await ctx.sql.get('SELECT status, level FROM vehicle_shares WHERE id = ?', [
+      shareId,
+    ]);
+    expect(row).toMatchObject(expected);
+  };
+}
+
+async function ownerResendsPendingShare(ctx: TestApp): Promise<PreparedCall> {
+  const { shareId } = await oneShare(ctx, 'resend', false);
+  const check = shareEndsAs(ctx, shareId, { status: 'pending' });
+  return { path: `/api/v1/shares/${shareId}/resend`, call: {}, check };
+}
+
+async function inviteeAnswersPendingShare(
+  ctx: TestApp,
+  answer: 'accept' | 'decline'
+): Promise<PreparedCall> {
+  const { shareId, invitee } = await oneShare(ctx, answer, false);
+  const status = answer === 'accept' ? 'accepted' : 'declined';
+  const check = shareEndsAs(ctx, shareId, { status });
+  return { path: `/api/v1/shares/${shareId}/${answer}`, call: {}, cookie: invitee.cookie, check };
+}
+
+async function ownerChangesAcceptedLevel(ctx: TestApp): Promise<PreparedCall> {
+  const { shareId } = await oneShare(ctx, 'level', true);
+  const check = shareEndsAs(ctx, shareId, { status: 'accepted', level: 'editor' });
+  return { path: `/api/v1/shares/${shareId}`, call: { body: { level: 'editor' } }, check };
+}
+
+async function ownerShowsAcceptedFinancials(ctx: TestApp): Promise<PreparedCall> {
+  const { shareId } = await oneShare(ctx, 'financials', true);
+  const shown = shareEndsAs(ctx, shareId, { status: 'accepted' });
+  const check = async (res: Response) => {
+    await shown(res);
+    expect((await dataOf<{ showsFinancials: boolean }>(res)).showsFinancials).toBe(true);
+  };
+  return { path: `/api/v1/shares/${shareId}/financials`, call: { body: { show: true } }, check };
+}
+
+async function ownerRevokesAcceptedShare(ctx: TestApp): Promise<PreparedCall> {
+  const { shareId } = await oneShare(ctx, 'revoke', true);
+  const check = shareEndsAs(ctx, shareId, { status: 'revoked' });
+  return { path: `/api/v1/shares/${shareId}`, call: {}, check };
+}
+
 const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> = {
   'GET /api/v1/sync/backups/providers': (ctx) =>
     oneStorageProvider(ctx, async (res) => {
@@ -617,6 +692,12 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'DELETE /api/v1/auth/sessions/:id': (ctx) => endOtherSession(ctx),
   'DELETE /api/v1/auth/sessions': (ctx) => endOtherSessions(ctx),
   'DELETE /api/v1/auth/accounts/:id': (ctx) => unlinkOneOfTwo(ctx),
+  'POST /api/v1/shares/:id/resend': (ctx) => ownerResendsPendingShare(ctx),
+  'POST /api/v1/shares/:id/accept': (ctx) => inviteeAnswersPendingShare(ctx, 'accept'),
+  'POST /api/v1/shares/:id/decline': (ctx) => inviteeAnswersPendingShare(ctx, 'decline'),
+  'PUT /api/v1/shares/:id': (ctx) => ownerChangesAcceptedLevel(ctx),
+  'PUT /api/v1/shares/:id/financials': (ctx) => ownerShowsAcceptedFinancials(ctx),
+  'DELETE /api/v1/shares/:id': (ctx) => ownerRevokesAcceptedShare(ctx),
 };
 
 const PREPARED: Record<string, (ctx: TestApp, data: AuditData) => Promise<PreparedCall>> = {
