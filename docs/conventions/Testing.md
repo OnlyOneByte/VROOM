@@ -29,7 +29,7 @@ never runs.
 ### HTTP harness — the default for route tests
 
 `createTestApp()` (`src/test-helpers/http-client.ts`) drives the REAL Hono app via
-`app.request()` over an in-memory SQLite DB with a seeded user and a real Lucia session —
+`app.request()` over an in-memory SQLite DB with a seeded user and a real `SessionStore` session —
 no network, no port. It exercises the whole stack (middleware → auth → zValidator →
 handler → repository → DB), which repository-level unit tests bypass. Under `TEST_DB=postgres`
 the same harness runs on an in-process Postgres (PGlite) migrated from `drizzle-pg/`;

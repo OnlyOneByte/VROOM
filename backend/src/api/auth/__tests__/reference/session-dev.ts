@@ -78,8 +78,7 @@ interface DevStorage {
 }
 
 type SessionDatabase =
-  | { dialect: 'sqlite'; db: SqliteAppDatabase }
-  | { dialect: 'pg'; db: AsyncPgDatabase };
+  { dialect: 'sqlite'; db: SqliteAppDatabase } | { dialect: 'pg'; db: AsyncPgDatabase };
 
 const SESSION_EXPIRES_IN_MS = 30 * 24 * 60 * 60 * 1000;
 const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';

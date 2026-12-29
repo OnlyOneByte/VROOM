@@ -196,7 +196,7 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
       "SELECT id FROM sessions WHERE user_id = 'boot-user'"
     );
     expect(rows.map((row) => row.id)).toEqual([storedSessionId(old)]);
-    expect((await appContext().lucia.validateSession(old)).user?.id).toBe('boot-user');
+    expect((await appContext().sessions.validate(old)).user?.id).toBe('boot-user');
   });
 
   test('refreshes planner statistics for the expense tables after migrating', async () => {

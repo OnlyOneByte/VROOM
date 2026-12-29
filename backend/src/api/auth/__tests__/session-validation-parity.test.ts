@@ -1,21 +1,20 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import type { Lucia } from 'lucia';
 import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
-import type { AsyncPgDatabase } from '../../../db/async-postgres';
-import type { SqliteAppDatabase } from '../../../db/async-sqlite';
 import { users } from '../../../db/schema';
 import {
   createTestApp,
-  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   socketFrom,
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { DEMO_USER_ID, prepareDemoGarage } from '../demo';
-import { createLucia, sessionWithGrants, withPrefetchedSession } from '../lucia';
+import { DEMO_SESSION_PREFIX } from '../demo-session-id';
 import { storedSessionId } from '../session-id';
+import { sessionWithGrants } from '../session-prefetch';
+import { SessionStore, withPrefetchedSession } from '../session-store';
+import type { SessionValidator } from '../session-types';
 import { validateAndRefreshSession } from '../utils';
 import {
   advancingClockAfterSelect,
@@ -60,15 +59,15 @@ afterEach(() => {
   ctx.close();
 });
 
-function throughHelper(token: string, lucia: Lucia = appContext().lucia) {
-  return inRequest((c) => validateAndRefreshSession(token, lucia, c));
+function throughHelper(token: string, sessions: SessionValidator = appContext().sessions) {
+  return inRequest((c) => validateAndRefreshSession(token, sessions, c));
 }
 
-describe('raw session validation (lucia.validateSession) on this engine', () => {
+describe('raw session validation (sessions.validate) on this engine', () => {
   test('just before the refresh window the session is valid and nothing is written', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     const now = at(EXPIRES - HALF_LIFE - 1);
-    expect(await appContext().lucia.validateSession(OWNER_TOKEN)).toEqual({
+    expect(await appContext().sessions.validate(OWNER_TOKEN)).toEqual({
       session: {
         id: OWNER_TOKEN,
         userId: OWNER.id,
@@ -87,7 +86,7 @@ describe('raw session validation (lucia.validateSession) on this engine', () => 
   test('at the start of the refresh window the session is renewed for the full lifetime', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     const now = at(EXPIRES - HALF_LIFE);
-    expect(await appContext().lucia.validateSession(OWNER_TOKEN)).toEqual({
+    expect(await appContext().sessions.validate(OWNER_TOKEN)).toEqual({
       session: {
         id: OWNER_TOKEN,
         userId: OWNER.id,
@@ -105,7 +104,7 @@ describe('raw session validation (lucia.validateSession) on this engine', () => 
   test('1 ms before expiry the session is still valid and renewed', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     const now = at(EXPIRES - 1);
-    const { session } = await appContext().lucia.validateSession(OWNER_TOKEN);
+    const { session } = await appContext().sessions.validate(OWNER_TOKEN);
     expect(session).toMatchObject({ fresh: true, expiresAt: new Date(now + LIFETIME) });
     expect(await sessionRows()).toEqual([
       row(OWNER_TOKEN, OWNER.id, seconds(now + LIFETIME), seconds(now)),
@@ -116,7 +115,7 @@ describe('raw session validation (lucia.validateSession) on this engine', () => 
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     await seedSession({ token: OTHER_TOKEN, userId: OWNER.id, expiresAt: EXPIRES + DAY });
     at(EXPIRES);
-    expect(await appContext().lucia.validateSession(OWNER_TOKEN)).toEqual(NULL_ENVELOPE);
+    expect(await appContext().sessions.validate(OWNER_TOKEN)).toEqual(NULL_ENVELOPE);
     expect(await sessionRows()).toEqual([
       row(OTHER_TOKEN, OWNER.id, seconds(EXPIRES + DAY), seconds(NOW)),
     ]);
@@ -124,7 +123,7 @@ describe('raw session validation (lucia.validateSession) on this engine', () => 
 
   test('an unknown token gives the null envelope and touches no row', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
-    expect(await appContext().lucia.validateSession(OTHER_TOKEN)).toEqual(NULL_ENVELOPE);
+    expect(await appContext().sessions.validate(OTHER_TOKEN)).toEqual(NULL_ENVELOPE);
     expect(await sessionRows()).toEqual([
       row(OWNER_TOKEN, OWNER.id, seconds(EXPIRES), seconds(NOW)),
     ]);
@@ -133,18 +132,18 @@ describe('raw session validation (lucia.validateSession) on this engine', () => 
   test('a session whose user is gone gives the null envelope', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     await appContext().asyncDb.delete(users).where(eq(users.id, OWNER.id));
-    expect(await appContext().lucia.validateSession(OWNER_TOKEN)).toEqual(NULL_ENVELOPE);
+    expect(await appContext().sessions.validate(OWNER_TOKEN)).toEqual(NULL_ENVELOPE);
   });
 
   test('a pending user validates with the pending date in the user shape', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: PENDING.id });
-    const { user } = await appContext().lucia.validateSession(OWNER_TOKEN);
+    const { user } = await appContext().sessions.validate(OWNER_TOKEN);
     expect(user).toEqual(userShape(PENDING, { pendingApprovalAt: PENDING_SINCE }));
   });
 
   test('a disabled user still validates, flagged disabled, and the row is kept', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: DISABLED.id });
-    const { session, user } = await appContext().lucia.validateSession(OWNER_TOKEN);
+    const { session, user } = await appContext().sessions.validate(OWNER_TOKEN);
     expect(session?.id).toBe(OWNER_TOKEN);
     expect(user).toEqual(userShape(DISABLED, { disabled: true }));
     expect(await sessionRows()).toEqual([
@@ -156,7 +155,7 @@ describe('raw session validation (lucia.validateSession) on this engine', () => 
     const demoExpiry = seconds(NOW + DEMO_LIFETIME);
     await seedSession({ token: DEMO_TOKEN, userId: DEMO_USER_ID, expiresAt: NOW + DEMO_LIFETIME });
     const now = at(NOW + 30 * MINUTE);
-    expect(await appContext().lucia.validateSession(DEMO_TOKEN)).toEqual({
+    expect(await appContext().sessions.validate(DEMO_TOKEN)).toEqual({
       session: {
         id: DEMO_TOKEN,
         userId: DEMO_USER_ID,
@@ -175,36 +174,33 @@ describe('raw session validation (lucia.validateSession) on this engine', () => 
   test('an expired demo token is rejected and its row deleted before any lookup', async () => {
     await seedSession({ token: DEMO_TOKEN, userId: DEMO_USER_ID, expiresAt: EXPIRES });
     at(NOW + DEMO_LIFETIME);
-    expect(await appContext().lucia.validateSession(DEMO_TOKEN)).toEqual(NULL_ENVELOPE);
+    expect(await appContext().sessions.validate(DEMO_TOKEN)).toEqual(NULL_ENVELOPE);
     expect(await sessionRows()).toEqual([]);
   });
 
   test('the prefetched lookup gives exactly the direct lookup result', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     at(EXPIRES - HALF_LIFE - 1);
-    const direct = await appContext().lucia.validateSession(OWNER_TOKEN);
+    const direct = await appContext().sessions.validate(OWNER_TOKEN);
     const prefetched = await sessionWithGrants(appContext().asyncDb, OWNER_TOKEN, 'mine');
     const viaPrefetch = await withPrefetchedSession(prefetched, () =>
-      appContext().lucia.validateSession(OWNER_TOKEN)
+      appContext().sessions.validate(OWNER_TOKEN)
     );
     expect(viaPrefetch).toEqual(direct);
     expect(direct.user).toEqual(userShape(OWNER));
   });
 });
 
-function luciaResolvingLookupAt(resolvedAt: number) {
-  const db = advancingClockAfterSelect(appContext().asyncDb, resolvedAt);
-  return ON_POSTGRES
-    ? createLucia(db as unknown as AsyncPgDatabase, 'pg')
-    : createLucia(db as unknown as SqliteAppDatabase);
+function storeResolvingLookupAt(resolvedAt: number) {
+  return new SessionStore(advancingClockAfterSelect(appContext().asyncDb, resolvedAt));
 }
 
 describe('the expiry clock is read after the lookup resolves, on this engine', () => {
   test('a lookup that starts before expiry and resolves after it rejects and deletes', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     at(EXPIRES - 1);
-    const lucia = luciaResolvingLookupAt(EXPIRES + 1);
-    expect(await lucia.validateSession(OWNER_TOKEN)).toEqual(NULL_ENVELOPE);
+    const sessions = storeResolvingLookupAt(EXPIRES + 1);
+    expect(await sessions.validate(OWNER_TOKEN)).toEqual(NULL_ENVELOPE);
     expect(await sessionRows()).toEqual([]);
   });
 
@@ -212,7 +208,7 @@ describe('the expiry clock is read after the lookup resolves, on this engine', (
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     const refreshAt = EXPIRES - HALF_LIFE;
     at(refreshAt - 1);
-    const { session } = await luciaResolvingLookupAt(refreshAt).validateSession(OWNER_TOKEN);
+    const { session } = await storeResolvingLookupAt(refreshAt).validate(OWNER_TOKEN);
     expect(session).toMatchObject({ fresh: true, expiresAt: new Date(refreshAt + LIFETIME) });
     expect(await sessionRows()).toEqual([
       row(OWNER_TOKEN, OWNER.id, seconds(refreshAt + LIFETIME), seconds(refreshAt)),
@@ -222,8 +218,8 @@ describe('the expiry clock is read after the lookup resolves, on this engine', (
   test('a demo lookup that resolves after the demo expiry rejects and deletes', async () => {
     await seedSession({ token: DEMO_TOKEN, userId: DEMO_USER_ID, expiresAt: NOW + DEMO_LIFETIME });
     at(NOW + DEMO_LIFETIME - 1);
-    const lucia = luciaResolvingLookupAt(NOW + DEMO_LIFETIME + 1);
-    expect(await lucia.validateSession(DEMO_TOKEN)).toEqual(NULL_ENVELOPE);
+    const sessions = storeResolvingLookupAt(NOW + DEMO_LIFETIME + 1);
+    expect(await sessions.validate(DEMO_TOKEN)).toEqual(NULL_ENVELOPE);
     expect(await sessionRows()).toEqual([]);
   });
 });
@@ -232,7 +228,7 @@ describe('the refresh helper reads the expiry clock after the lookup resolves, o
   test('a lookup that starts before expiry and resolves after it gives null and deletes', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     at(EXPIRES - 1);
-    expect(await throughHelper(OWNER_TOKEN, luciaResolvingLookupAt(EXPIRES + 1))).toEqual({
+    expect(await throughHelper(OWNER_TOKEN, storeResolvingLookupAt(EXPIRES + 1))).toEqual({
       result: null,
       cookies: [],
     });
@@ -243,7 +239,7 @@ describe('the refresh helper reads the expiry clock after the lookup resolves, o
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     const refreshAt = EXPIRES - HALF_LIFE;
     at(refreshAt - 1);
-    expect(await throughHelper(OWNER_TOKEN, luciaResolvingLookupAt(refreshAt))).toEqual({
+    expect(await throughHelper(OWNER_TOKEN, storeResolvingLookupAt(refreshAt))).toEqual({
       result: {
         session: {
           id: OWNER_TOKEN,
@@ -266,7 +262,7 @@ describe('the refresh helper reads the expiry clock after the lookup resolves, o
     await seedSession({ token: DEMO_TOKEN, userId: DEMO_USER_ID, expiresAt: NOW + DEMO_LIFETIME });
     at(NOW + DEMO_LIFETIME - 1);
     expect(
-      await throughHelper(DEMO_TOKEN, luciaResolvingLookupAt(NOW + DEMO_LIFETIME + 1))
+      await throughHelper(DEMO_TOKEN, storeResolvingLookupAt(NOW + DEMO_LIFETIME + 1))
     ).toEqual({ result: null, cookies: [] });
     expect(await sessionRows()).toEqual([]);
   });
@@ -422,7 +418,7 @@ describe('the refresh helper (validateAndRefreshSession) on this engine', () => 
     const prefetched = await sessionWithGrants(appContext().asyncDb, OWNER_TOKEN, 'mine');
     const viaPrefetch = await inRequest((c) =>
       withPrefetchedSession(prefetched, () =>
-        validateAndRefreshSession(OWNER_TOKEN, appContext().lucia, c)
+        validateAndRefreshSession(OWNER_TOKEN, appContext().sessions, c)
       )
     );
     expect(viaPrefetch).toEqual(expected);
@@ -501,7 +497,7 @@ describe('the refresh helper (validateAndRefreshSession) on this engine', () => 
 
 describe('creating, invalidating and purging sessions on this engine', () => {
   test('a generated token is 40 base32 characters, stored only as its h1 hash', async () => {
-    const session = await appContext().lucia.createSession(OWNER.id, {});
+    const session = await appContext().sessions.create(OWNER.id, {});
     expect(session.id).toMatch(/^[a-z2-7]{40}$/);
     expect((await sessionRows()).map((stored) => stored.id)).toEqual([
       `h1:${new Bun.CryptoHasher('sha256').update(session.id).digest('hex')}`,
@@ -509,11 +505,7 @@ describe('creating, invalidating and purging sessions on this engine', () => {
   });
 
   test('creating with no details stores nulls and returns the uncapped expiry', async () => {
-    const session = await appContext().lucia.createSession(
-      OWNER.id,
-      {},
-      { sessionId: OWNER_TOKEN }
-    );
+    const session = await appContext().sessions.create(OWNER.id, {}, { sessionId: OWNER_TOKEN });
     expect(session).toEqual({
       id: OWNER_TOKEN,
       userId: OWNER.id,
@@ -545,7 +537,7 @@ describe('creating, invalidating and purging sessions on this engine', () => {
       network: '198.51.100.0/24',
       signInMethod: 'github',
     };
-    const session = await appContext().lucia.createSession(OWNER.id, details, {
+    const session = await appContext().sessions.create(OWNER.id, details, {
       sessionId: OWNER_TOKEN,
     });
     expect(session).toEqual({
@@ -567,7 +559,7 @@ describe('creating, invalidating and purging sessions on this engine', () => {
   });
 
   test('a demo session id is kept as given and its stored expiry is capped', async () => {
-    const session = await appContext().lucia.createSession(
+    const session = await appContext().sessions.create(
       DEMO_USER_ID,
       { signInMethod: 'demo' },
       { sessionId: DEMO_TOKEN }
@@ -589,17 +581,17 @@ describe('creating, invalidating and purging sessions on this engine', () => {
   });
 
   test('a failed write raises the sign-in session error', async () => {
-    await appContext().lucia.createSession(OWNER.id, {}, { sessionId: OWNER_TOKEN });
+    await appContext().sessions.create(OWNER.id, {}, { sessionId: OWNER_TOKEN });
     await expect(
-      appContext().lucia.createSession(OWNER.id, {}, { sessionId: OWNER_TOKEN })
+      appContext().sessions.create(OWNER.id, {}, { sessionId: OWNER_TOKEN })
     ).rejects.toThrow('Could not save the sign-in session');
   });
 
   test('invalidating deletes exactly that session', async () => {
     await seedSession({ token: OWNER_TOKEN, userId: OWNER.id });
     await seedSession({ token: OTHER_TOKEN, userId: OWNER.id });
-    await appContext().lucia.invalidateSession(OWNER_TOKEN);
-    expect(await appContext().lucia.validateSession(OWNER_TOKEN)).toEqual(NULL_ENVELOPE);
+    await appContext().sessions.invalidate(OWNER_TOKEN);
+    expect(await appContext().sessions.validate(OWNER_TOKEN)).toEqual(NULL_ENVELOPE);
     expect(await sessionRows()).toEqual([
       row(OTHER_TOKEN, OWNER.id, seconds(EXPIRES), seconds(NOW)),
     ]);
@@ -610,10 +602,47 @@ describe('creating, invalidating and purging sessions on this engine', () => {
     await seedSession({ token: tokenOf('b'), userId: OWNER.id, expiresAt: NOW });
     await seedSession({ token: tokenOf('c'), userId: OWNER.id, expiresAt: NOW + SECOND });
     at(NOW + 999);
-    await appContext().lucia.deleteExpiredSessions();
+    await appContext().sessions.deleteExpired();
     expect(await sessionRows()).toEqual([
       row(tokenOf('c'), OWNER.id, seconds(NOW + SECOND), seconds(NOW)),
     ]);
+  });
+});
+
+describe('a created session round trip on this engine', () => {
+  test('a created session validates as its owner, then fails once invalidated and survives no purge', async () => {
+    const created = await appContext().sessions.create(OWNER.id, {});
+    const { session, user } = await appContext().sessions.validate(created.id);
+    expect(session).toEqual({
+      id: created.id,
+      userId: OWNER.id,
+      fresh: false,
+      expiresAt: new Date(NOW + LIFETIME),
+      lastSeenAt: null,
+    });
+    expect(user).toEqual(userShape(OWNER));
+    await appContext().sessions.invalidate(created.id);
+    expect(await appContext().sessions.validate(created.id)).toEqual(NULL_ENVELOPE);
+    await appContext().sessions.deleteExpired();
+    expect(await sessionRows()).toEqual([]);
+  });
+
+  test('a created demo session is capped, and a created stale demo session is rejected and deleted', async () => {
+    const demo = await appContext().sessions.create(DEMO_USER_ID, {}, { sessionId: DEMO_TOKEN });
+    const stale = `${DEMO_SESSION_PREFIX}${NOW - DEMO_LIFETIME - SECOND}_${tokenOf('s')}`;
+    await appContext().sessions.create(DEMO_USER_ID, {}, { sessionId: stale });
+    expect(await sessionRows()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: storedSessionId(demo.id),
+          expiresAt: seconds(NOW + DEMO_LIFETIME),
+        }),
+        expect.objectContaining({ id: storedSessionId(stale), expiresAt: seconds(NOW - SECOND) }),
+      ])
+    );
+    expect(await appContext().sessions.validate(stale)).toEqual(NULL_ENVELOPE);
+    expect((await sessionRows()).map((stored) => stored.id)).toEqual([storedSessionId(demo.id)]);
+    expect((await appContext().sessions.validate(demo.id)).user?.id).toBe(DEMO_USER_ID);
   });
 });
 

@@ -1,6 +1,7 @@
 import type { SQL } from 'drizzle-orm';
 import type { AppHandle } from '../../db/handle';
 import { expenses } from '../../db/schema';
+import { ExpenseChangedError } from '../../errors';
 
 export const UPDATED_AT_STEP_MS = 1000;
 
@@ -17,4 +18,10 @@ export function nextUpdatedAt(previous: (Date | null)[]): Date {
 export async function nextUpdatedAtFor(tx: AppHandle, where: SQL | undefined): Promise<Date> {
   const rows = await tx.select({ updatedAt: expenses.updatedAt }).from(expenses).where(where);
   return nextUpdatedAt(rows.map((row) => row.updatedAt));
+}
+
+export function assertNotChanged(stored: Date | null, expected: Date | undefined): void {
+  if (expected && stored?.getTime() !== expected.getTime()) {
+    throw new ExpenseChangedError(stored);
+  }
 }

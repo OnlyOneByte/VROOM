@@ -108,14 +108,17 @@ holding one, `export default new …Repository(...)`, or one inside a top-level 
 (`export const repos = { … }`). Inside a repository, open a transaction with
 `this.db.transaction(async (tx) => …)` so it runs on the injected session.
 
-`BaseRepository` supplies `findById`/`create`/`update`/`delete` (the last two throw
-`NotFoundError` on a missing row). Take `AppDb` (or `AppTx` / `AppHandle` for code that runs
-inside a transaction) from `db/handle.ts`, never a driver type — the alias is the seam that lets
+`RowRepository` (`utils/repository.ts`) supplies `findById`/`create`/`update` (`update` throws
+`NotFoundError` on a missing row) and the protected `findIdsByColumn`. `BaseRepository` extends it
+and adds `delete`, which also throws `NotFoundError` on a missing row. Take `AppDb` (or `AppTx` /
+`AppHandle` for code that runs inside a transaction) from `db/handle.ts`, never a driver type — the alias is the seam that lets
 the same repository run on SQLite and on Postgres (`createPostgresAppContext` hands it the
 Postgres session). `db-handle-imports.test.ts` fails on code outside the database adapters that
 names a SQLite handle type such as `AsyncAppDatabase` or imports `db/async-sqlite`.
 
-Extending it is the default, not a requirement: 8 repositories do. Its signature is
+Extending `BaseRepository` is the default, not a requirement: 7 repositories do (vehicles, trips,
+push, shares, reminders, odometer, financing). `ExpenseRepository` extends `RowRepository`
+instead and has no generic `delete`. Their signature is
 `table: Table & { id: Column }`, so a table without a single `id` column cannot extend it.
 `user_preferences` (keyed on `user_id`) is the structural case. `analytics` runs read-only
 aggregations and has no row CRUD to inherit. Extend it when the generic CRUD is genuinely what you
@@ -142,8 +145,8 @@ need; don't reshape a repository to qualify.
   `ExpenseChangedError`, `OdometerChangedError`, `ReminderChangedError` and
   `VehicleChangedError` (409), `QueuedForOtherAccountError` (412), `PayloadTooLargeError` (413),
   `UnprocessableEntityError` (422), `OpenInvitesFullError` (429), `ServerAiLimitError` (429),
-  `DatabaseError` (500) and `ScopeNotLoadedError` (500). `app.onError(errorHandler)`
-  formats them all — don't try/catch in a route just to reshape an error.
+  `DatabaseError` (500), `ScopeNotLoadedError` (500) and `DatabaseBusyError` (503).
+  `app.onError(errorHandler)` formats them all — don't try/catch in a route just to reshape an error.
 - Provider/sync failures throw `SyncError` with a `SyncErrorCode`; the global handler maps the
   code to its status (401/403/409/429/503, and 500 for a code it doesn't map). No local catch
   needed.
@@ -259,8 +262,8 @@ need; don't reshape a repository to qualify.
 ### Photo Entity Types
 The photo-bearing entities are `vehicle`, `expense`, `insurance_policy`, `insurance_claim`,
 `odometer_entry`. Three maps must list all five and stay in sync: `validateEntityOwnership`
-(`photos/helpers.ts`, the upload allowlist), `validateReferentialIntegrity` (`sync/backup.ts` —
-a missing type makes restore reject an otherwise-valid backup outright), and
+(`photos/helpers.ts`, the upload allowlist), `validateReferentialIntegrity`
+(`sync/backup-format.ts` — a missing type makes restore reject an otherwise-valid backup outright), and
 `ENTITY_TO_CATEGORY` (`providers/domains/storage/storage-provider.ts`).
 
 ### Cross-Domain Side Effects

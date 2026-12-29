@@ -41,6 +41,7 @@ import { IDP_TIMEOUT_MS } from './providers/types';
 import { markInstalledApp, sessionDetailsOf } from './session-details';
 import { storedSessionId } from './session-id';
 import { endSessionsStartedBy, holdSignInMethods, sessionRoutes } from './session-routes';
+import { SESSION_COOKIE_NAME } from './session-store';
 import { startConfirmedSession } from './sign-in-confirm';
 import { exchangeAuthTokensOrRedirect } from './token-exchange';
 import {
@@ -175,9 +176,9 @@ routes.get('/signup', async (c) => {
 routes.get('/demo', (c) => c.json({ success: true, data: { available: isDemoAvailable() } }));
 
 async function signedInSession(c: Context) {
-  const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
+  const sessionId = getCookie(c, SESSION_COOKIE_NAME);
   if (!sessionId) return null;
-  const { session, user } = await appContext().lucia.validateSession(sessionId);
+  const { session, user } = await appContext().sessions.validate(sessionId);
   return session && user.id !== DEMO_USER_ID ? session : null;
 }
 
@@ -364,7 +365,7 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
   if ('error' in stateResult) return c.redirect(profileRedirect('link_error=invalid_state'));
   const storedData = stateResult.data;
 
-  const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
+  const sessionId = getCookie(c, SESSION_COOKIE_NAME);
   const authResult = await validateProviderSession(sessionId);
   if (!authResult) return c.redirect(`${CONFIG.frontend.url}/auth?auth_error=invalid_state`);
 
@@ -459,7 +460,7 @@ async function createAuthSession(
   const details = sessionDetailsOf(c, signInMethod);
   const session = await startConfirmedSession(userId, details, signInMethod, providerAccountId);
   if (!session) return false;
-  setSessionCookie(c, appContext().lucia.sessionCookieName, session);
+  setSessionCookie(c, SESSION_COOKIE_NAME, session);
   if (!(await hasSignedInFrom(userId, details.device, storedSessionId(session.id)))) {
     await recordAccountEvent(userId, 'signed_in_new_browser', {
       ...details,
@@ -525,7 +526,7 @@ async function needsServerSetup(userId: string): Promise<boolean> {
 }
 
 routes.get('/me', async (c) => {
-  const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
+  const sessionId = getCookie(c, SESSION_COOKIE_NAME);
 
   if (!sessionId) {
     throw new HTTPException(401, { message: 'No session found' });
@@ -534,7 +535,7 @@ routes.get('/me', async (c) => {
   const found = await sessionFor(c, sessionId);
 
   if (!found) {
-    clearSessionCookie(c, appContext().lucia.sessionCookieName);
+    clearSessionCookie(c, SESSION_COOKIE_NAME);
     throw new HTTPException(401, { message: 'Invalid session' });
   }
   const { session, user } = found;
@@ -635,30 +636,29 @@ async function forgetPushEndpoint(c: Context, sessionId: string, endpoint: strin
 }
 
 routes.post('/logout', async (c) => {
-  const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
-
+  const sessionId = getCookie(c, SESSION_COOKIE_NAME);
   if (sessionId) {
     const endpoint = await logoutPushEndpoint(c);
     if (endpoint) await forgetPushEndpoint(c, sessionId, endpoint);
-    await appContext().lucia.invalidateSession(sessionId);
+    await appContext().sessions.invalidate(sessionId);
   }
 
-  clearSessionCookie(c, appContext().lucia.sessionCookieName);
+  clearSessionCookie(c, SESSION_COOKIE_NAME);
 
   return c.json({ success: true, message: 'Logged out successfully' });
 });
 
 routes.post('/refresh', async (c) => {
-  const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
+  const sessionId = getCookie(c, SESSION_COOKIE_NAME);
 
   if (!sessionId) {
     throw new HTTPException(401, { message: 'No session found' });
   }
 
-  const result = await validateAndRefreshSession(sessionId, appContext().lucia, c);
+  const result = await validateAndRefreshSession(sessionId, appContext().sessions, c);
 
   if (!result) {
-    clearSessionCookie(c, appContext().lucia.sessionCookieName);
+    clearSessionCookie(c, SESSION_COOKIE_NAME);
     throw new HTTPException(401, { message: 'Invalid session' });
   }
 
@@ -808,7 +808,7 @@ async function validateProviderSession(
   sessionId: string | undefined
 ): Promise<{ user: { id: string }; session: { id: string } } | null> {
   if (!sessionId) return null;
-  const { session, user } = await appContext().lucia.validateSession(sessionId);
+  const { session, user } = await appContext().sessions.validate(sessionId);
   if (!session || !user) return null;
   return { user, session };
 }
@@ -957,7 +957,7 @@ routes.get('/callback/provider/google', authRateLimiter, async (c) => {
   const { state } = resolved;
   const authCode = code as string;
 
-  const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
+  const sessionId = getCookie(c, SESSION_COOKIE_NAME);
   const validated = await validateProviderCsrf(sessionId, state.userId);
   if (!validated) {
     const authResult = await validateProviderSession(sessionId);

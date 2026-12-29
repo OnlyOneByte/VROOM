@@ -2,8 +2,8 @@
 
 ## Prerequisites
 
-- [Bun](https://bun.sh/) 1.4.5 — backend runtime, the version CI and `backend/Dockerfile` use.
-  Bun 1.3.5 can crash the built-in receipt text reader
+- [Bun](https://bun.sh/) — backend runtime. Use the version in `.github/.bun-version`, the one
+  every CI job and `backend/Dockerfile` use. Bun 1.3.5 can crash the built-in receipt text reader
 - Node.js — frontend. Use the version in `.nvmrc` (`nvm use` reads it); `npm ci` fails with
   `EBADENGINE` on any Node outside `^22.23.3 || ^24.15.0 || >=26.0.0`, the `engines` range in
   `frontend/package.json`
@@ -84,7 +84,7 @@ cd frontend && npm run all:fix && npm run validate
 `all:fix` auto-fixes lint and formatting. `validate` runs the checks: the backend also builds,
 while the frontend runs lint, format check, type check, and tests. The frontend's
 `npm run validate:local` runs the build instead of the format check. CI runs the same checks as
-separate steps and skips only the frontend format check. The backend's `bun run check` covers
+separate steps, the frontend format check included. The backend's `bun run check` covers
 formatting too.
 
 On a Linux arm64 host where Biome's default binary won't start, the backend's `all:fix`,

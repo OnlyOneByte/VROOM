@@ -18,6 +18,7 @@ import { ConflictError } from '../../../errors';
 import { activityChecksSettled } from '../../../middleware/activity';
 import { assignServerRole, syncBuiltInRoles } from '../../../permissions/grants';
 import { sendSweepCall } from '../../../test-helpers/route-bodies';
+import { SESSION_COOKIE_NAME } from '../../auth/session-store';
 import * as currencyRescale from '../../settings/currency-rescale';
 import { restoreService } from '../restore';
 import {
@@ -237,9 +238,8 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         .insert(users)
         .values({ id: userId, email: `${userId}@vroom.test`, displayName: 'R' });
       await assignServerRole(db, userId, 'member');
-      const session = await appContext().lucia.createSession(userId, {});
-      const sessionCookie = appContext().lucia.createSessionCookie(session.id);
-      cookie = `${sessionCookie.name}=${sessionCookie.value}`;
+      const session = await appContext().sessions.create(userId, {});
+      cookie = `${SESSION_COOKIE_NAME}=${session.id}`;
     }
 
     async function seededUsdAccount(backupCurrency: string, backupExpense: number) {

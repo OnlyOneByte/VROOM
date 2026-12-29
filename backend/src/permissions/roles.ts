@@ -13,6 +13,10 @@ export interface RoleTemplate<Id extends string = string> {
 
 export const DEMO_ROLE_KEY = 'demo';
 
+export function builtInRoleId(key: string): string {
+  return `builtin_${key}`;
+}
+
 export const ROLE_REACH: Record<RoleScope, readonly PermissionScope[]> = {
   server: ['server', 'account'],
   vehicle: ['vehicle'],

@@ -14,7 +14,7 @@ let firstPurge: ReturnType<typeof setTimeout> | null = null;
 export async function purgeExpiredSessions(): Promise<void> {
   let ok = true;
   try {
-    await appContext().lucia.deleteExpiredSessions();
+    await appContext().sessions.deleteExpired();
   } catch (error) {
     ok = false;
     logger.error('Expired session cleanup failed', {

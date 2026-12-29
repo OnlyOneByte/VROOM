@@ -55,9 +55,10 @@ permission route map, and refuses demo-account writes the demo role does not all
 
 ### Authentication
 
-Lucia sessions over HTTP-only cookies, established by OAuth: Google, GitHub, or any number of
-OpenID Connect providers. `requireAuth` rejects anonymous requests; `optionalAuth` only
-populates context. Every repository read and write is scoped by `userId` — cross-tenant
+Sessions over HTTP-only cookies, kept by the project's own session store (`SessionStore` in
+`src/api/auth/session-store.ts`, reached as `sessions` on the app context) and established by
+OAuth: Google, GitHub, or any number of OpenID Connect providers. `requireAuth` rejects
+anonymous requests; `optionalAuth` only populates context. Every repository read and write is scoped by `userId` — cross-tenant
 isolation is enforced in the data layer, not just at the route.
 
 Sign-in providers live in `src/api/auth/providers/registry.ts`. An OpenID Connect provider
@@ -76,7 +77,9 @@ another account), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422)
 `OpenInvitesFullError` (429, too many open share invites for one vehicle),
 `ServerAiLimitError` (429, `SERVER_AI_LIMIT`, the account has used this month's requests on the
 server's AI provider and nothing else can serve the request),
-`DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
+`DatabaseError` (500), `ScopeNotLoadedError` (500), and `DatabaseBusyError` (503, a call reached
+its deadline still waiting to acquire a Postgres connection). Sync and provider failures use a
+separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
 transient network blip and avoid retrying what will never succeed.
@@ -94,10 +97,10 @@ schema directly and will offer to drop columns.
 Each database is a descriptor in `DATABASES` (`src/db/dialect/registry.ts`): how its URL is
 read, its SQL helpers, its upkeep queries, its error codes and its capability flags. Startup,
 the health check and WAL checkpoints go through it. Code outside `src/db/` branches on
-`dbCapabilities()` rather than the dialect name. A ratchet in `db-handle-imports.test.ts`
-tolerates the one file that still names it (`api/auth/lucia.ts`, the Lucia adapter choice),
-and it allows no new ones. The registry also backs the hidden `database` provider kind, and the
-database contract kit runs on SQLite and Postgres alike. [Adding a database](conventions/AddingADatabase.md)
+`dbCapabilities()` or `ACTIVE_DATABASE` rather than the dialect name. A ratchet in
+`db-handle-imports.test.ts` permits no reference to `ACTIVE_DIALECT` or `dialectFromUrl` in
+production TypeScript there; it does not scan tests or test helpers. The registry also backs
+the hidden `database` provider kind, and the database contract kit runs on SQLite and Postgres alike. [Adding a database](conventions/AddingADatabase.md)
 lists what a third one needs.
 
 Every statement is a round trip, and on a networked Postgres that means a network RTT. Before you add or change a query, read the [query performance checklist](conventions/QueryPerformance.md). `backend/query-budgets.json` caps the round trips of key routes on both databases, and `backend/src/__tests__/query-budgets.test.ts` enforces those caps in CI.
@@ -192,7 +195,7 @@ connection:
   uncommitted rows. A statement outside a transaction holds a connection while it runs, too. When
   every connection is in use, the next database call waits for one. A call still waiting after a
   second logs a warning with the wait and the pool size, and one still waiting 15 seconds after it
-  started fails with `PoolBusyError`, which the error handler answers with a 503.
+  started fails with `PoolBusyError`, which the error handler turns into a `DatabaseBusyError` (503).
 - A query outside any transaction, including one run through `outsideTransaction(fn)`, runs on a
   connection no transaction holds. It doesn't wait for open transactions and never sees their
   uncommitted rows. With `DATABASE_POOL_SIZE=1` it waits for the open transaction, as on SQLite.
@@ -236,7 +239,6 @@ routing, and `src/db/__tests__/postgres-pool-server.test.ts` proves it against a
 - Invites sent at once can put the open-invite cap over by one pending invite; the per-user rate limit applies first.
 - The fast insurance claim delete takes no car lock. A car hand-over that clears the same claim's car can wait on the claim row until the delete commits, but neither holds a lock the other needs first, so they form no lock cycle and either order ends correctly.
 - `loc_precision` is one column shared by both points of a trip, so a trip can't hold its two ends at different precisions. Only the trip's author can set coordinates, a coordinate edit must send the start and end points together, and the author's precision rounds all four values and is recorded once for both.
-- A split edit that waits out a concurrent replace restore applies to the restored legs without re-authorizing them (fixed in a follow-up).
 
 **One database handle.** All app code queries through the async session,
 `appContext().asyncDb`, directly or through a repository, and every transaction runs on it.
@@ -323,8 +325,10 @@ reminder does.
 The role-manager count skips accounts still waiting for approval, so a role given to one can't
 stand in for the last real role manager.
 
-A backup reads one snapshot: `createBackup` in `src/api/sync/backup.ts` reads every table in one
-deferred read transaction, and the Sheets mirror uses `createBackup` too. While it is open every
+A backup reads one snapshot: `createBackup`, defined in `src/api/sync/backup-read.ts` and called
+as `backupService.createBackup` (`backupService` is re-exported by the `backup.ts` barrel), reads
+every table in one statement on Postgres and in one deferred read transaction on SQLite, and the
+Sheets mirror uses `backupService.createBackup` too. While the SQLite transaction is open every
 other query waits, so it holds only the reads; zipping, CSV writing and the Sheets upload happen
 after it closes. On the seeded garage it is held for about 5 ms (median of 20 runs, 10 ms worst),
 and with 10,000 extra expenses about 33 ms (82 ms worst).

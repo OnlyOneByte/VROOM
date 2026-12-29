@@ -1,25 +1,12 @@
-import { stringify } from 'csv-stringify/sync';
 import { createInsertSchema } from 'drizzle-zod';
-import { type Context, Hono, type Next } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import {
-  type Expense,
-  expenses as expensesTable,
-  type NewExpense,
-  type Vehicle,
-} from '../../db/schema';
+import { type Expense, expenses as expensesTable, type NewExpense } from '../../db/schema';
 import { CHARGER_TYPES, EXPENSE_CATEGORIES } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
-import {
-  changeTracker,
-  expenseAtCheck,
-  heavyJobLimiter,
-  importPreviewJobLimiter,
-  rateLimiter,
-  requireAuth,
-} from '../../middleware';
+import { changeTracker, requireAuth } from '../../middleware';
 import {
   authorize,
   bodyCarIds,
@@ -31,27 +18,18 @@ import {
   requireCan,
   withActions,
 } from '../../permissions/authorize';
-import {
-  byCreatedThenInserted,
-  carAtCheck,
-  loadResolver,
-  readableCarsAtCheck,
-  vehicleResources,
-} from '../../permissions/grants';
+import { carAtCheck, loadResolver } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
-import { neutralizeCsvRow } from '../../utils/csv-safety';
 import {
   expenseDollarsToCents,
   expenseFromApi,
   expenseSummaryToApi,
   expenseToApi,
   minorUnitScale,
-  parsedToMinor,
-  splitConfigFromApi,
 } from '../../utils/money';
 import { buildPaginatedResponse, clampPagination } from '../../utils/pagination';
 import { readJsonBody } from '../../utils/request-body';
-import { calendarDayIn, isValidTimeZone } from '../../utils/time-zone';
+import { isValidTimeZone } from '../../utils/time-zone';
 import {
   commonSchemas,
   dateInput,
@@ -70,12 +48,10 @@ import {
   rememberCarsAtCheck,
   resolveExpenseReadScope,
   seesFinancials,
-  type VehicleAccess,
   vehicleAccess,
   writesFinancials,
 } from '../../utils/vehicle-access';
 import {
-  assertMayClearDriver,
   attributedDriver,
   attributedDriverFor,
   memberView,
@@ -96,28 +72,53 @@ import { reminderTriggerService } from '../reminders/trigger-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { assertSingleExpenseEditAllowed } from './edit-guards';
-import { ownRowActions, rowActions, type SplitGroupInfo, splitActions } from './entry-actions';
+import {
+  ownRowActions,
+  rowActions,
+  type SplitGroupInfo,
+  splitActions,
+  splitAuthor,
+} from './entry-actions';
+import { expensesCsv, importLimits } from './export';
 import {
   buildImportPlan,
   CsvImportError,
   importCsvSchema,
   summarizeImportPlan,
-  vehicleNameKey,
 } from './import-csv';
-import { columnMappingSchema, type TargetUnitsResolver } from './import-mapping';
+import { columnMappingSchema } from './import-mapping';
 import {
   detectImportFormat,
   IMPORT_DETECT_SAMPLE_LENGTH,
   importFormatList,
   toNativeImportCsv,
 } from './import-mapping-presets';
-import type { SeenExpense } from './move-guards';
+import {
+  editedFuelFields,
+  editedOdometerCheck,
+  importAccount,
+  odometerCheck,
+  oneStatementEdit,
+  payerChange,
+  requireSplitWriteAccess,
+  scaleOf,
+  splitFromApi,
+  storedExpense,
+  targetUnitsResolver,
+  vehicleResource,
+} from './service';
+import {
+  assertFinancingSourceValid,
+  assertSplitFinancingSourceValid,
+  locatedSplitGroup,
+  locateSplitGroup,
+  writeLockedSplitEdit,
+} from './split-edit-access';
 import {
   clearFuelFieldsIfNotFuel,
   createSplitExpenseSchema,
   expectedUpdatedAtSchema,
   MILEAGE_NOT_POSITIVE_MESSAGE,
-  type OdometerCheck,
   type SplitConfig,
   splitConfigVehicleIds,
   tagElementSchema,
@@ -126,43 +127,7 @@ import {
 
 const routes = new Hono();
 
-interface OdometerReadingInput {
-  vehicleId: string;
-  mileage?: number | null;
-  date: Date;
-  timeZone?: string;
-}
-
 const timeZoneSchema = z.string().max(64).refine(isValidTimeZone, 'Unknown time zone').optional();
-
-async function odometerCheck(
-  { vehicleId, mileage, date, timeZone }: OdometerReadingInput,
-  excludeId?: string,
-  known?: Vehicle | null
-): Promise<OdometerCheck | null> {
-  if (mileage == null) return null;
-  const vehicle = known === undefined ? await repos().vehicles.findById(vehicleId) : known;
-  return {
-    vehicleId,
-    mileage,
-    date,
-    timeZone: timeZone ?? 'UTC',
-    excludeId,
-    initialMileage: vehicle?.initialMileage,
-  };
-}
-
-async function editedOdometerCheck(
-  existing: Expense,
-  next: OdometerReadingInput
-): Promise<OdometerCheck | null> {
-  const unchanged =
-    next.vehicleId === existing.vehicleId &&
-    next.date.getTime() === existing.date.getTime() &&
-    next.mileage === existing.mileage;
-  if (unchanged) return null;
-  return odometerCheck(next, existing.id);
-}
 
 const expenseCategorySchema = z.enum(EXPENSE_CATEGORIES);
 const expenseCategoryListSchema = z
@@ -281,71 +246,12 @@ const updateExpenseSchema = createExpenseSchemaBase
     }
   );
 
-async function assertFinancingSourceValid(
-  sourceType: string | null | undefined,
-  sourceId: string | null | undefined,
-  vehicleId: string
-): Promise<void> {
-  if (sourceType !== 'financing') return;
-  const financing = await repos().financing.findByVehicleId(vehicleId);
-  if (!financing?.isActive) {
-    throw new ValidationError('Vehicle has no active financing');
-  }
-  if (sourceId !== financing.id) {
-    throw new ValidationError('Source ID does not match the active financing record');
-  }
-}
-
-async function assertSplitFinancingSourceValid(
-  sourceType: string | undefined,
-  sourceId: string | undefined,
-  splitConfig: SplitConfig
-): Promise<void> {
-  if (sourceType !== 'financing') return;
-  for (const vehicleId of splitConfigVehicleIds(splitConfig)) {
-    await assertFinancingSourceValid(sourceType, sourceId, vehicleId);
-  }
-}
-
-async function requireSplitWriteAccess(
-  c: Context,
-  splitConfig: SplitConfig
-): Promise<{ ownerId: string; createdBy: string | null; writesFinancials: boolean }> {
-  const actingUserId = c.get('user').id;
-  const vehicleIds = [...new Set(splitConfigVehicleIds(splitConfig))];
-  await loadResolver(
-    c,
-    vehicleIds.map((vehicleId) => vehicleResource(vehicleId))
-  );
-  const accesses: VehicleAccess[] = [];
-  for (const vehicleId of vehicleIds) accesses.push(await vehicleAccess(c, vehicleId));
-  const [ownerId, ...otherOwners] = [...new Set(accesses.map((access) => access.ownerId))];
-  if (ownerId === undefined) throw new ValidationError('Split has no vehicles');
-  if (otherOwners.length > 0) {
-    throw new ValidationError('A split cannot span vehicles owned by different users');
-  }
-  return {
-    ownerId,
-    createdBy: ownerId === actingUserId ? null : actingUserId,
-    writesFinancials: accesses.every(writesFinancials),
-  };
-}
-
-function vehicleResource(vehicleId: string, entryCreatedBy?: string | null): Resource {
-  return { kind: 'vehicle', vehicleId, entryCreatedBy };
-}
-
 const fromQueryVehicle = queryVehicleOrOwnAccount();
 
 const fromBodyVehicle: ResourceOf = deferrable(
   async (c) => vehicleResource((await readJsonBody<{ vehicleId: string }>(c)).vehicleId),
   (c) => bodyCarIds(c, 'vehicleId')
 );
-
-async function storedExpense(c: Context, id: string): Promise<Expense | null> {
-  const loaded = expenseAtCheck(c, id);
-  return loaded !== undefined ? loaded : repos().expenses.findById(id);
-}
 
 const fromExpense: ResourceOf = deferrable(
   async (c) => {
@@ -374,22 +280,25 @@ const fromSplitBody: ResourceOf = deferrable(
   }
 );
 
+function splitGroupResources(group: SplitGroupInfo): Resource[] {
+  const author = splitAuthor(group);
+  return group.vehicleIds.map((vehicleId) => vehicleResource(vehicleId, author));
+}
+
 const fromSplitGroup: ResourceOf = async (c) => {
   const group = await repos().expenses.getSplitGroupAccessInfo(
     c.req.param('id') ?? '',
     c.get('user').id
   );
   if (!group) throw new NotFoundError('Split expense');
-  const [only, ...others] = group.authors;
-  const author = others.length === 0 ? (only ?? group.ownerId) : null;
-  return group.vehicleIds.map((vehicleId) => vehicleResource(vehicleId, author));
+  return splitGroupResources(group);
 };
 
 const fromSplitGroupDeletable: ResourceOf = async (c) =>
   exceptOwnArchived(c, rememberCarsAtCheck(c, (await fromSplitGroup(c)) as Resource[]));
 
-const fromSplitGroupAndBody: ResourceOf = async (c) => [
-  ...((await fromSplitGroup(c)) as Resource[]),
+const fromSplitEdit: ResourceOf = async (c) => [
+  ...splitGroupResources(await locateSplitGroup(c)),
   ...((await fromSplitBody(c)) as Resource[]),
 ];
 
@@ -456,17 +365,6 @@ export const expenseQuerySchema = z.object({
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
 
-function splitFromApi<T extends { splitConfig: SplitConfig; totalAmount?: number }>(
-  data: T,
-  scale: number
-): T {
-  return {
-    ...data,
-    splitConfig: splitConfigFromApi(data.splitConfig, scale),
-    ...(data.totalAmount !== undefined && { totalAmount: parsedToMinor(data.totalAmount, scale) }),
-  };
-}
-
 routes.post(
   '/split',
   zValidator('json', createSplitExpenseSchema),
@@ -480,7 +378,11 @@ routes.post(
       writesFinancials: mayTouch,
     } = await requireSplitWriteAccess(c, data.splitConfig);
     assertMayTouchFinancialExpense(mayTouch, data.sourceType);
-    await assertSplitFinancingSourceValid(data.sourceType, data.sourceId, data.splitConfig);
+    await assertSplitFinancingSourceValid(
+      data.sourceType,
+      data.sourceId,
+      splitConfigVehicleIds(data.splitConfig)
+    );
 
     const payers = new Map<string, string | null>();
     for (const vehicleId of splitConfigVehicleIds(data.splitConfig)) {
@@ -532,56 +434,22 @@ routes.put(
   '/split/:id',
   zValidator('param', commonSchemas.idParam),
   zValidator('json', updateSplitSchema),
-  authorize(fromSplitGroupAndBody),
+  authorize(fromSplitEdit),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
     const data = c.req.valid('json');
-
-    const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
-    if (!groupInfo) throw new NotFoundError('Split expense');
-    if (groupInfo.sourceType === 'insurance_term') {
-      throw new ValidationError(
-        'This split is managed by an insurance term. Edit the term to change how its premium is split.'
-      );
-    }
-    const existingConfig: SplitConfig = { method: 'even', vehicleIds: groupInfo.vehicleIds };
-    await requireSplitWriteAccess(c, existingConfig);
-    const { ownerId: newOwnerId, writesFinancials: mayTouch } = await requireSplitWriteAccess(
-      c,
-      data.splitConfig
-    );
-    if (newOwnerId !== groupInfo.ownerId) {
-      throw new ValidationError('A split cannot be moved to a vehicle owned by a different user');
-    }
-    assertMayTouchFinancialExpense(mayTouch, groupInfo.sourceType);
-    assertMaySeeExpense(mayTouch, groupInfo);
-
-    const existing = await repos().expenses.getSplitExpense(id, groupInfo.ownerId);
-    const kept = new Set(splitConfigVehicleIds(data.splitConfig));
-    await loadResolver(c, vehicleResources(existing.map((row) => row.vehicleId)));
-    for (const leg of existing.filter((row) => !kept.has(row.vehicleId))) {
-      requireCan(
-        c,
-        'vehicle.expense.delete',
-        vehicleResource(leg.vehicleId, leg.createdBy ?? groupInfo.ownerId)
-      );
-    }
-    await assertSplitFinancingSourceValid(
-      existing[0]?.sourceType ?? undefined,
-      existing[0]?.sourceId ?? undefined,
-      data.splitConfig
-    );
-
-    const scale = await repos().preferences.moneyScale(groupInfo.ownerId);
-    const siblings = await repos().preferences.writeAtScale(groupInfo.ownerId, scale, () =>
-      repos().expenses.updateSplitExpense(
-        id,
-        splitFromApi(data, scale),
-        groupInfo.ownerId,
-        data.expectedUpdatedAt
-      )
-    );
+    const located = locatedSplitGroup(c);
+    await requireSplitWriteAccess(c, { method: 'even', vehicleIds: located.vehicleIds });
+    const { writesFinancials: mayTouch } = await requireSplitWriteAccess(c, data.splitConfig);
+    assertMayTouchFinancialExpense(mayTouch, located.sourceType);
+    assertMaySeeExpense(mayTouch, located);
+    const { siblings, scale } = await writeLockedSplitEdit(c, {
+      groupId: id,
+      ownerId: located.ownerId,
+      expectedUpdatedAt: data.expectedUpdatedAt,
+      destination: splitConfigVehicleIds(data.splitConfig),
+      atScale: (atScale) => splitFromApi(data, atScale),
+    });
     const first = siblings[0];
     if (!first?.groupId || first.groupTotal == null || !first.splitMethod) {
       throw new ValidationError('Split expense update returned invalid data');
@@ -714,32 +582,6 @@ const exportQuerySchema = z.object({
     .transform((val) => (val ? val.split(',').map((t) => t.trim()) : undefined)),
 });
 
-function exportFuelCells(e: {
-  volume: number | null;
-  fuelType: string | null;
-  chargerType: string | null;
-}) {
-  return { volume: e.volume ?? '', fuelType: e.fuelType ?? '', chargerType: e.chargerType ?? '' };
-}
-
-export const EXPORT_COLUMNS = [
-  'date',
-  'vehicle',
-  'category',
-  'amount',
-  'currency',
-  'mileage',
-  'volume',
-  'fuelType',
-  'chargerType',
-  'description',
-  'location',
-  'tags',
-  'missedFillup',
-  'createdAt',
-  'day',
-] as const;
-
 routes.get(
   '/export',
   zValidator('query', exportQuerySchema),
@@ -781,31 +623,7 @@ routes.get(
       ])
     );
 
-    // Safe to prefix formula characters only because nothing re-parses this export.
-    const records = rows.map((e) =>
-      neutralizeCsvRow({
-        date: e.date instanceof Date ? e.date.toISOString() : e.date,
-        day: calendarDayIn(new Date(e.date), timeZone ?? 'UTC'),
-        vehicle: vehicleName.get(e.vehicleId) ?? 'Unknown Vehicle',
-        category: e.category,
-        amount: e.expenseAmount / scale,
-        currency,
-        mileage: e.mileage || '',
-        ...exportFuelCells(e),
-        description: e.description ?? '',
-        location: e.location ?? '',
-        tags: Array.isArray(e.tags) ? e.tags.join('; ') : '',
-        missedFillup: e.missedFillup ? 'true' : 'false',
-        createdAt: e.createdAt instanceof Date ? e.createdAt.toISOString() : (e.createdAt ?? ''),
-      })
-    );
-
-    const csv = stringify(records, {
-      header: true,
-      columns: EXPORT_COLUMNS as unknown as string[],
-      quoted: true,
-      quoted_empty: false,
-    });
+    const csv = expensesCsv(rows, { vehicleName, currency, scale, timeZone });
 
     const stamp = new Date().toISOString().slice(0, 10);
     c.header('Content-Type', 'text/csv; charset=utf-8');
@@ -817,61 +635,6 @@ routes.get(
 const importBodySchema = importCsvSchema.extend({
   mapping: columnMappingSchema.optional(),
 });
-
-async function importAccount(
-  c: Context,
-  userId: string
-): Promise<{ ownCars: Vehicle[]; accountCurrency: string }> {
-  const loaded = readableCarsAtCheck(c)?.filter((car) => car.vehicle.userId === userId);
-  const ownCars = loaded
-    ? loaded.sort(byCreatedThenInserted).map((car) => car.vehicle)
-    : await repos().vehicles.findByUserId(userId);
-  const accountCurrency =
-    currencyAtCheck(c, userId, ownCars[0]?.id) ??
-    (await repos().preferences.getOrCreate(userId)).currencyUnit;
-  return { ownCars, accountCurrency };
-}
-
-function targetUnitsResolver(vehicles: readonly Vehicle[]): TargetUnitsResolver {
-  return (vehicleName) => {
-    const wanted = vehicleNameKey(vehicleName);
-    const match =
-      vehicles.find((v) => vehicleNameKey(v.id) === wanted) ??
-      vehicles.find(
-        (v) =>
-          (v.nickname && vehicleNameKey(v.nickname) === wanted) ||
-          vehicleNameKey(`${v.year} ${v.make} ${v.model}`) === wanted
-      );
-    if (!match) return {};
-    return {
-      distanceUnit: match.unitPreferences.distanceUnit,
-      volumeUnit: match.unitPreferences.volumeUnit,
-    };
-  };
-}
-
-const expenseImportLimiter = rateLimiter({
-  ...CONFIG.rateLimit.expenseImport,
-  keyGenerator: (c) => `expenseImport:${c.get('user').id}`,
-});
-const importPreviewLimiter = rateLimiter({
-  ...CONFIG.rateLimit.importPreview,
-  keyGenerator: (c) => `importPreview:${c.get('user').id}`,
-});
-
-export async function importLimits(c: Context, next: Next) {
-  const { dryRun } = await c.req.json<{ dryRun?: boolean }>();
-  if (dryRun) {
-    return importPreviewLimiter(c, async () => {
-      const refused = await importPreviewJobLimiter(c, next);
-      if (refused) c.res = refused;
-    });
-  }
-  return expenseImportLimiter(c, async () => {
-    const refused = await heavyJobLimiter(c, next);
-    if (refused) c.res = refused;
-  });
-}
 
 routes.post(
   '/import',
@@ -1146,62 +909,6 @@ routes.get(
     });
   }
 );
-
-async function scaleOf(currency: string | null, ownerId: string): Promise<number> {
-  return currency ? minorUnitScale(currency) : repos().preferences.moneyScale(ownerId);
-}
-
-function editedFuelFields(update: Partial<NewExpense>, existing: Expense) {
-  const pick = <K extends 'category' | 'mileage' | 'volume' | 'fuelType'>(key: K) =>
-    update[key] !== undefined ? (update[key] as Expense[K]) : existing[key];
-  return {
-    category: pick('category'),
-    mileage: pick('mileage'),
-    volume: pick('volume'),
-    fuelType: pick('fuelType'),
-  };
-}
-
-function oneStatementEdit(
-  existing: Expense,
-  edit: {
-    odometer: OdometerCheck | null;
-    expectedUpdatedAt: Date | undefined;
-    currency: string | null;
-  }
-): SeenExpense | null {
-  const { odometer, expectedUpdatedAt, currency } = edit;
-  if (currency === null || odometer !== null || existing.groupId !== null) return null;
-  if (expectedUpdatedAt && expectedUpdatedAt.getTime() !== existing.updatedAt?.getTime()) {
-    return null;
-  }
-  return {
-    updatedAt: existing.updatedAt,
-    ownerId: existing.userId,
-    vehicleId: existing.vehicleId,
-    currency,
-    fallbackCurrency: DEFAULT_CURRENCY,
-  };
-}
-
-async function payerChange(
-  c: Context,
-  existing: Expense,
-  vehicleId: string | undefined,
-  requested: string | null | undefined
-): Promise<{ paidByDriverId?: string | null }> {
-  const target = vehicleId ?? existing.vehicleId;
-  const movedCar = target !== existing.vehicleId;
-  if (movedCar) await assertMayClearDriver(c, existing.vehicleId, existing.paidByDriverId);
-  const paidBy = await attributedDriver(
-    c,
-    target,
-    requested,
-    movedCar ? null : existing.paidByDriverId
-  );
-  if (paidBy !== undefined) return { paidByDriverId: paidBy };
-  return movedCar ? { paidByDriverId: null } : {};
-}
 
 routes.put(
   '/:id',

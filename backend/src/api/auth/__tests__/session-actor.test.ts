@@ -21,7 +21,7 @@ const cookieValue = () => ctx.cookie.split('=')[1] as string;
 describe('the session check', () => {
   test('reads the session, the account and its demo role in one statement', async () => {
     const { result, statements } = await countStatements(() =>
-      appContext().lucia.validateSession(cookieValue())
+      appContext().sessions.validate(cookieValue())
     );
     expect(statements).toBe(1);
     expect(result.user?.id).toBe(ctx.user.id);
@@ -31,7 +31,7 @@ describe('the session check', () => {
 
   test('marks an account holding the server demo role', async () => {
     await assignServerRole(appContext().asyncDb, ctx.user.id, DEMO_ROLE_KEY);
-    const { user } = await appContext().lucia.validateSession(cookieValue());
+    const { user } = await appContext().sessions.validate(cookieValue());
     expect(user?.demo).toBe(true);
   });
 
@@ -48,7 +48,7 @@ describe('the session check', () => {
     ],
   ])('the session actor decides like the resolver actor for %s', async (_, arrange) => {
     await arrange();
-    const { user } = await appContext().lucia.validateSession(cookieValue());
+    const { user } = await appContext().sessions.validate(cookieValue());
     if (!user) throw new Error('expected a session user');
     const account = { kind: 'account', userId: ctx.user.id } as const;
     const vars = new Map<string, unknown>([
@@ -73,7 +73,7 @@ describe('the session check', () => {
   });
 
   test('an actor stored for a different account is never used; the account is read fresh', async () => {
-    const { user } = await appContext().lucia.validateSession(cookieValue());
+    const { user } = await appContext().sessions.validate(cookieValue());
     if (!user) throw new Error('expected a session user');
     const account = { kind: 'account', userId: ctx.user.id } as const;
     const vars = new Map<string, unknown>([

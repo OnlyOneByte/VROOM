@@ -12,6 +12,7 @@ import { authorize, ownAccount } from '../../permissions/authorize';
 import { recordAccountEvent } from './account-events';
 import { DEMO_USER_ID } from './demo';
 import { sessionHandleOf, storedSessionId } from './session-id';
+import { SESSION_COOKIE_NAME } from './session-store';
 import { clearSessionCookie } from './utils';
 
 export interface SessionView {
@@ -116,7 +117,7 @@ sessionRoutes.delete('/:id', requireAuth, authorize(ownAccount), async (c) => {
       signInMethod: target.signInMethod,
     });
   }
-  if (target.id === currentStored) clearSessionCookie(c, appContext().lucia.sessionCookieName);
+  if (target.id === currentStored) clearSessionCookie(c, SESSION_COOKIE_NAME);
   return c.body(null, 204);
 });
 

@@ -16,6 +16,7 @@ import { DEMO_USER_ID, prepareDemoGarage } from '../demo';
 import type { OAuthProviderConfig } from '../providers/types';
 import { LAST_SEEN_STEP_SECONDS, sessionDetailsOf } from '../session-details';
 import { storedSessionId } from '../session-id';
+import { SESSION_COOKIE_NAME } from '../session-store';
 
 const FIREFOX_MAC =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 14.6; rv:133.0) Gecko/20100101 Firefox/133.0';
@@ -117,7 +118,7 @@ describe('session details', () => {
     }
     const sessionId = await signInWithBrowser();
     await ctx.app.request('/api/v1/vehicles', {
-      headers: { Cookie: `${appContext().lucia.sessionCookieName}=${sessionId}` },
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${sessionId}` },
     });
 
     const logged = logText(seen);
@@ -128,7 +129,7 @@ describe('session details', () => {
 
   test('last seen moves forward only after the step, so requests do not write on every call', async () => {
     const sessionId = await signInWithBrowser();
-    const cookie = `${appContext().lucia.sessionCookieName}=${sessionId}`;
+    const cookie = `${SESSION_COOKIE_NAME}=${sessionId}`;
     const stale = Math.floor(Date.now() / 1000) - LAST_SEEN_STEP_SECONDS - 60;
     const recent = Math.floor(Date.now() / 1000) - 60;
 
@@ -152,7 +153,7 @@ describe('session details', () => {
     await ctx.app.request('/api/v1/auth/logout', {
       method: 'POST',
       headers: {
-        Cookie: `${appContext().lucia.sessionCookieName}=${sessionId}`,
+        Cookie: `${SESSION_COOKIE_NAME}=${sessionId}`,
         'Sec-Fetch-Site': 'same-origin',
       },
     });
@@ -228,7 +229,7 @@ describe('session details', () => {
     });
     try {
       const res = await ctx.app.request('/api/v1/auth/me', {
-        headers: { Cookie: `${appContext().lucia.sessionCookieName}=${sessionId}` },
+        headers: { Cookie: `${SESSION_COOKIE_NAME}=${sessionId}` },
       });
       expect(res.status).toBe(200);
     } finally {

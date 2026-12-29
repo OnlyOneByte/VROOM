@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import type { Context } from 'hono';
-import { sessionWithGrants } from '../../api/auth/lucia';
+import { sessionWithGrants } from '../../api/auth/session-prefetch';
 import { ownDriverId } from '../../api/drivers/repository';
 import { appContext, repos } from '../../app-context';
 import type { Vehicle } from '../../db/schema';
@@ -197,9 +197,9 @@ describe('the one-statement permission snapshot', () => {
       if (demoOwner) await assignServerRole(db(), ctx.user.id, DEMO_ROLE_KEY);
       const cars = [vehicleId, otherVehicleId, 'no-such-car'];
       const old = await memberAccessFor(Object.values(people), cars);
-      const lucia = appContext().lucia;
+      const store = appContext().sessions;
       for (const [person, userId] of Object.entries(people)) {
-        const sessionId = (await lucia.createSession(userId, {})).id;
+        const sessionId = (await store.create(userId, {})).id;
         const prefetched = await sessionWithGrants(db(), sessionId, cars);
         const [, user] = prefetched.lookup;
         if (!user) throw new Error(`expected a session for ${person}`);
@@ -256,7 +256,7 @@ describe('the one-statement permission snapshot', () => {
 
   test('the session statement loads a very large car list in one statement', async () => {
     const userId = people.editor as string;
-    const sessionId = (await appContext().lucia.createSession(userId, {})).id;
+    const sessionId = (await appContext().sessions.create(userId, {})).id;
     const cars = [vehicleId, ...Array.from({ length: 14000 }, (_, i) => `absent-${i}`)];
     const { result, statements } = await countStatements(() =>
       sessionWithGrants(db(), sessionId, cars)
@@ -297,8 +297,8 @@ describe('the one-statement permission snapshot', () => {
   test('a car from the check is only handed out when the request may read it', async () => {
     const cars = [vehicleId, otherVehicleId, 'no-such-car'];
     const actorOf = async (userId: string) => {
-      const lucia = appContext().lucia;
-      const { user } = await lucia.validateSession((await lucia.createSession(userId, {})).id);
+      const store = appContext().sessions;
+      const { user } = await store.validate((await store.create(userId, {})).id);
       if (!user) throw new Error(`expected a session for ${userId}`);
       return { userId, disabled: user.disabled, demo: user.demo };
     };

@@ -7,7 +7,8 @@ import { carChangedHands, lockKey, ownsCar, ownsCars, rowLock } from '../../db/r
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos, userPreferences, vehicles } from '../../db/schema';
 import { ConflictError, NotFoundError, ValidationError } from '../../errors';
-import { percentageToBasisPoints, type SplitConfig } from './validation';
+import { assertNotChanged, latestOf } from './updated-at';
+import { percentageToBasisPoints, type SplitConfig, splitConfigVehicleIds } from './validation';
 
 interface SiblingParams {
   groupId: string;
@@ -140,20 +141,14 @@ export class ExpenseSplitService {
     params: {
       groupId: string;
       existing: [Expense, ...Expense[]];
+      plan: SiblingEditPlan;
       splitMethod: SplitMethod;
       groupTotal: number;
-      allocations: Array<{ vehicleId: string; amount: number }>;
       createdBy: string | null;
       updatedAt: Date;
     }
   ): Promise<Expense[]> {
     const [template] = params.existing;
-    const unmatchedByVehicle = new Map<string, Expense[]>();
-    for (const leg of params.existing) {
-      const legs = unmatchedByVehicle.get(leg.vehicleId) ?? [];
-      legs.push(leg);
-      unmatchedByVehicle.set(leg.vehicleId, legs);
-    }
 
     const groupLegs = (ids: string[]) =>
       and(
@@ -163,8 +158,7 @@ export class ExpenseSplitService {
       );
     const { updatedAt } = params;
     const legs: Expense[] = [];
-    for (const allocation of params.allocations) {
-      const match = unmatchedByVehicle.get(allocation.vehicleId)?.shift();
+    for (const { allocation, match } of params.plan.matches) {
       if (!match) {
         const created = await this.createSiblings(tx, {
           groupId: params.groupId,
@@ -198,7 +192,7 @@ export class ExpenseSplitService {
       legs.push(...updated);
     }
 
-    const removedIds = [...unmatchedByVehicle.values()].flat().map((leg) => leg.id);
+    const removedIds = params.plan.removed.map((leg) => leg.id);
     const [survivor] = legs;
     if (removedIds.length > 0 && survivor) {
       await tx
@@ -213,6 +207,53 @@ export class ExpenseSplitService {
 }
 
 export const expenseSplitService = new ExpenseSplitService();
+
+export interface SiblingEditPlan {
+  matches: { allocation: { vehicleId: string; amount: number }; match: Expense | undefined }[];
+  removed: Expense[];
+}
+
+export interface LockedSplitEdit {
+  legs: readonly Expense[];
+  removed: readonly Expense[];
+}
+
+function splitEditTotal(
+  data: { splitConfig: SplitConfig; totalAmount?: number },
+  firstOld: Expense
+): number {
+  return data.splitConfig.method === 'absolute'
+    ? data.splitConfig.allocations.reduce((sum, a) => sum + a.amount, 0)
+    : (data.totalAmount ?? firstOld.groupTotal ?? firstOld.expenseAmount);
+}
+
+export function planSplitEdit(
+  data: { splitConfig: SplitConfig; totalAmount?: number },
+  legs: readonly Expense[]
+): { totalAmount: number; plan: SiblingEditPlan } {
+  const [firstOld] = legs;
+  if (!firstOld) return { totalAmount: 0, plan: { matches: [], removed: [] } };
+  const totalAmount = splitEditTotal(data, firstOld);
+  const allocations = expenseSplitService.computeAllocations(data.splitConfig, totalAmount);
+  return { totalAmount, plan: planSiblingEdit(legs, allocations) };
+}
+
+export function planSiblingEdit(
+  existing: readonly Expense[],
+  allocations: readonly { vehicleId: string; amount: number }[]
+): SiblingEditPlan {
+  const unmatchedByVehicle = new Map<string, Expense[]>();
+  for (const leg of existing) {
+    const legs = unmatchedByVehicle.get(leg.vehicleId) ?? [];
+    legs.push(leg);
+    unmatchedByVehicle.set(leg.vehicleId, legs);
+  }
+  const matches = allocations.map((allocation) => ({
+    allocation,
+    match: unmatchedByVehicle.get(allocation.vehicleId)?.shift(),
+  }));
+  return { matches, removed: [...unmatchedByVehicle.values()].flat() };
+}
 
 function byCarId(a: NewExpense, b: NewExpense): number {
   if (a.vehicleId === b.vehicleId) return 0;
@@ -325,4 +366,27 @@ export async function lockedSplitLegsForEdit(
     legs: rows.map((row) => decodeAliased<Expense>(expenses, row, 'e')),
     carsOwned: Number(rows[0]?.owned) === 1,
   };
+}
+
+export async function lockedSplitEditPlan(
+  tx: AppHandle,
+  edit: {
+    groupId: string;
+    data: { splitConfig: SplitConfig; totalAmount?: number };
+    userId: string;
+    expectedUpdatedAt: Date | undefined;
+    authorizeEdit: ((locked: LockedSplitEdit) => Promise<void>) | undefined;
+  }
+) {
+  const cars = splitConfigVehicleIds(edit.data.splitConfig);
+  const { legs, carsOwned } = await lockedSplitLegsForEdit(tx, edit.groupId, edit.userId, cars);
+  const { totalAmount, plan } = planSplitEdit(edit.data, legs);
+  await edit.authorizeEdit?.({ legs, removed: plan.removed });
+  const [firstOld, ...restOld] = legs;
+  if (!firstOld) throw new NotFoundError('Split expense');
+  const existing: [Expense, ...Expense[]] = [firstOld, ...restOld];
+  const legTimes = existing.map((leg) => leg.updatedAt);
+  assertNotChanged(latestOf(legTimes), edit.expectedUpdatedAt);
+  if (!carsOwned) throw carChangedHands();
+  return { existing, plan, totalAmount, legTimes };
 }

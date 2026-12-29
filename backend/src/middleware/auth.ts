@@ -1,21 +1,25 @@
 import type { Context, MiddlewareHandler, Next } from 'hono';
 import { getCookie } from 'hono/cookie';
-import type { User } from 'lucia';
-import { type AuthUser, sessionWithGrants, withPrefetchedSession } from '../api/auth/lucia';
+import type { SecureHeadersVariables } from 'hono/secure-headers';
+import { sessionWithGrants } from '../api/auth/session-prefetch';
+import { SESSION_COOKIE_NAME, withPrefetchedSession } from '../api/auth/session-store';
+import type { AuthUser, SessionUser } from '../api/auth/session-types';
 import { clearSessionCookie, validateAndRefreshSession } from '../api/auth/utils';
 import { appContext } from '../app-context';
 import type { Expense, UserPreferences } from '../db/schema';
 import { AccountPendingError, AuthenticationError, QueuedForOtherAccountError } from '../errors';
 import { isExpenseCars, primeRequestResolver, type SnapshotCars } from '../permissions/grants';
-import type { Actor } from '../permissions/resolve';
+import type { Actor, LoadingResolver } from '../permissions/resolve';
 import { assertDemoMayUse, defersSession, markSessionGate } from '../permissions/route-guard';
 import { logger } from '../utils/logger';
 import { globalRateLimiter } from './rate-limit';
 
 declare module 'hono' {
-  interface ContextVariableMap {
+  interface ContextVariableMap extends SecureHeadersVariables {
     user: AuthUser;
     session: { id: string; expiresAt: Date };
+    resolver: LoadingResolver;
+    actor: Actor;
   }
 }
 
@@ -56,7 +60,7 @@ export function expenseAtCheck(c: Context, id: string): Expense | null | undefin
 }
 
 export const requireAuth: MiddlewareHandler = markSessionGate(async (c: Context, next: Next) => {
-  const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
+  const sessionId = getCookie(c, SESSION_COOKIE_NAME);
 
   if (!sessionId) {
     throw new AuthenticationError('Authentication required');
@@ -74,7 +78,7 @@ export const requireAuth: MiddlewareHandler = markSessionGate(async (c: Context,
 
   const result = await sessionFor(c, sessionId);
   if (!result) {
-    clearSessionCookie(c, appContext().lucia.sessionCookieName);
+    clearSessionCookie(c, SESSION_COOKIE_NAME);
     throw new AuthenticationError('Invalid or expired session');
   }
 
@@ -106,7 +110,7 @@ export async function resolveDeferredSession(
     ? await withPrefetchedSession(prefetched, () => sessionFor(c, sessionId))
     : await sessionFor(c, sessionId);
   if (!result) {
-    clearSessionCookie(c, appContext().lucia.sessionCookieName);
+    clearSessionCookie(c, SESSION_COOKIE_NAME);
     throw new AuthenticationError('Invalid or expired session');
   }
   c.set('session', result.session);
@@ -143,7 +147,7 @@ export async function sessionFor(
   const session = c.get('session');
   const user = c.get('user');
   if (session?.id === sessionId && user) return { user, session };
-  const result = await validateAndRefreshSession(sessionId, appContext().lucia, c);
+  const result = await validateAndRefreshSession(sessionId, appContext().sessions, c);
   if (!result) return null;
   return {
     user: result.user,
@@ -152,7 +156,7 @@ export async function sessionFor(
   };
 }
 
-function actorOf(user: User): Actor {
+function actorOf(user: SessionUser): Actor {
   return { userId: user.id, disabled: user.disabled, demo: user.demo };
 }
 
@@ -162,14 +166,14 @@ const PENDING_ALLOWED = new Set([
   'GET /api/v1/auth/capabilities',
 ]);
 
-// Use validateAndRefreshSession: lucia.validateSession refreshes the sliding expiry only once per request.
+// Use validateAndRefreshSession: sessions.validate refreshes the sliding expiry only once per request.
 export const optionalAuth: MiddlewareHandler = async (c, next) => {
   if (defersSession(c)) return next();
   try {
-    const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
+    const sessionId = getCookie(c, SESSION_COOKIE_NAME);
 
     if (sessionId) {
-      const result = await validateAndRefreshSession(sessionId, appContext().lucia, c);
+      const result = await validateAndRefreshSession(sessionId, appContext().sessions, c);
       if (result) {
         c.set('user', result.user);
         c.set('session', { id: result.session.id, expiresAt: result.session.expiresAt });
