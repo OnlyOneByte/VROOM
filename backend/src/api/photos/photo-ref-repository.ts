@@ -1,12 +1,71 @@
 import { and, asc, eq, getTableColumns, inArray, notExists, sql } from 'drizzle-orm';
-import { countNum, insertSelect } from '../../db/dialect';
+import { countNum, insertSelect, rawAll } from '../../db/dialect';
 import type { AppDb } from '../../db/handle';
 import { carChangedHands, writeUnderLocks } from '../../db/row-locks';
-import { type NewPhotoRef, type PhotoRef, photoRefs, photos, userProviders } from '../../db/schema';
+import {
+  type NewPhotoRef,
+  type Photo,
+  type PhotoRef,
+  photoRefs,
+  photos,
+  type UserProvider,
+  userPreferences,
+  userProviders,
+  users,
+} from '../../db/schema';
+import type { StorageConfig } from '../../types';
 import { chunk } from '../../utils/chunk';
 import { photoCarGuard } from './photo-repository';
 
 type PhotoOnCar = { entityType: string; entityId: string; userId: string };
+
+export interface ServedRef {
+  ref: PhotoRef;
+  provider: UserProvider | null;
+}
+
+export interface PhotoServing {
+  storageConfig: StorageConfig | null;
+  refs: ServedRef[];
+}
+
+export interface ServableGate {
+  entityType: string;
+  entityId: string;
+  userIds: string[];
+}
+
+const servingColumns = {
+  storageConfig: userPreferences.storageConfig,
+  ref: getTableColumns(photoRefs),
+  provider: getTableColumns(userProviders),
+};
+
+const newestActiveFirst = [sql`${photoRefs.syncedAt} DESC`, asc(photoRefs.id)];
+
+type ServingRow = {
+  storageConfig: StorageConfig | null;
+  ref: PhotoRef | null;
+  provider: UserProvider | null;
+};
+
+function servingFrom(rows: readonly ServingRow[]): PhotoServing {
+  const refs: ServedRef[] = [];
+  for (const { ref, provider } of rows) if (ref) refs.push({ ref, provider });
+  return { storageConfig: rows[0]?.storageConfig ?? null, refs };
+}
+
+type SyncCountRow = {
+  kind: string;
+  entity_type: string;
+  status: string | null;
+  n: number | string;
+};
+
+export interface ProviderSyncCounts {
+  photoTotals: { entityType: string; count: number }[];
+  refCounts: { entityType: string; status: string; count: number }[];
+}
 
 export interface UpdateStatusOptions {
   status: 'pending' | 'active' | 'failed';
@@ -20,22 +79,45 @@ export interface UpdateStatusOptions {
 export class PhotoRefRepository {
   constructor(private db: AppDb) {}
 
-  async findActiveByPhotoAndProvider(
+  async findServing(photoId: string, ownerId: string): Promise<PhotoServing> {
+    const rows = await this.db
+      .select(servingColumns)
+      .from(users)
+      .leftJoin(userPreferences, eq(userPreferences.userId, users.id))
+      .leftJoin(photoRefs, and(eq(photoRefs.photoId, photoId), eq(photoRefs.status, 'active')))
+      .leftJoin(
+        userProviders,
+        and(eq(userProviders.id, photoRefs.providerId), eq(userProviders.userId, users.id))
+      )
+      .where(eq(users.id, ownerId))
+      .orderBy(...newestActiveFirst);
+    return servingFrom(rows);
+  }
+
+  async findServablePhoto(
     photoId: string,
-    providerId: string
-  ): Promise<PhotoRef | null> {
-    const result = await this.db
-      .select()
-      .from(photoRefs)
+    gate: ServableGate
+  ): Promise<{ photo: Photo; serving: PhotoServing } | null> {
+    const rows = await this.db
+      .select({ photo: getTableColumns(photos), ...servingColumns })
+      .from(photos)
+      .leftJoin(userPreferences, eq(userPreferences.userId, photos.userId))
+      .leftJoin(photoRefs, and(eq(photoRefs.photoId, photos.id), eq(photoRefs.status, 'active')))
+      .leftJoin(
+        userProviders,
+        and(eq(userProviders.id, photoRefs.providerId), eq(userProviders.userId, photos.userId))
+      )
       .where(
         and(
-          eq(photoRefs.photoId, photoId),
-          eq(photoRefs.providerId, providerId),
-          eq(photoRefs.status, 'active')
+          eq(photos.id, photoId),
+          eq(photos.entityType, gate.entityType),
+          eq(photos.entityId, gate.entityId),
+          inArray(photos.userId, gate.userIds)
         )
       )
-      .limit(1);
-    return result[0] ?? null;
+      .orderBy(...newestActiveFirst);
+    const first = rows[0];
+    return first ? { photo: first.photo, serving: servingFrom(rows) } : null;
   }
 
   async findActiveByPhoto(photoId: string): Promise<PhotoRef | null> {
@@ -218,14 +300,19 @@ export class PhotoRefRepository {
     return created;
   }
 
-  statusCountsForProvider(providerId: string) {
-    return this.db
-      .select({ entityType: photos.entityType, status: photoRefs.status, count: countNum() })
-      .from(photoRefs)
-      .innerJoin(photos, eq(photoRefs.photoId, photos.id))
-      .where(
-        and(eq(photoRefs.providerId, providerId), inArray(photoRefs.status, ['active', 'failed']))
-      )
-      .groupBy(photos.entityType, photoRefs.status);
+  async syncCountsForProvider(userId: string, providerId: string): Promise<ProviderSyncCounts> {
+    const rows = await rawAll<SyncCountRow>(
+      this.db,
+      sql`select 'total' as kind, ${photos.entityType} as entity_type, null as status, count(*) as n from ${photos} where ${eq(photos.userId, userId)} group by ${photos.entityType}
+      union all select 'ref' as kind, ${photos.entityType} as entity_type, ${photoRefs.status} as status, count(*) as n from ${photoRefs} inner join ${photos} on ${eq(photoRefs.photoId, photos.id)} where ${and(eq(photoRefs.providerId, providerId), inArray(photoRefs.status, ['active', 'failed']))} group by ${photos.entityType}, ${photoRefs.status}`
+    );
+    const counts: ProviderSyncCounts = { photoTotals: [], refCounts: [] };
+    for (const row of rows) {
+      const count = Number(row.n);
+      if (row.kind === 'total') counts.photoTotals.push({ entityType: row.entity_type, count });
+      else
+        counts.refCounts.push({ entityType: row.entity_type, status: String(row.status), count });
+    }
+    return counts;
   }
 }

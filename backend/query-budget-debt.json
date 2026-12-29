@@ -42,11 +42,11 @@
     },
     "PUT /api/v1/expenses/split/:id": {
       "issue": "#3438",
-      "postgres": 14
+      "postgres": 11
     },
     "DELETE /api/v1/expenses/split/:id": {
       "issue": "#3438",
-      "postgres": 14
+      "postgres": 10
     },
     "PUT /api/v1/financing/:financingId/payoff": {
       "issue": "#3439",
@@ -106,15 +106,15 @@
     },
     "GET /api/v1/photos/:entityType/:entityId": {
       "issue": "#3442",
-      "postgres": 6
+      "postgres": 5
     },
     "GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail": {
       "issue": "#3442",
-      "postgres": 11
+      "postgres": 10
     },
     "GET /api/v1/vehicles/:vehicleId/photos/:photoId/thumbnail": {
       "issue": "#3442",
-      "postgres": 10
+      "postgres": 9
     },
     "PUT /api/v1/vehicles/:vehicleId/photos/:photoId/cover": {
       "issue": "#3442",
@@ -132,17 +132,33 @@
       "issue": "#3442",
       "postgres": 6
     },
-    "GET /api/v1/providers/:id/sync-status": {
-      "issue": "#3545",
-      "postgres": 4
-    },
     "GET /api/v1/sync/backups/providers": {
       "issue": "#3545",
-      "postgres": 6
+      "postgres": 4
     },
     "GET /api/v1/sync/restore/providers": {
       "issue": "#3545",
       "postgres": 4
+    },
+    "POST /api/v1/vehicles/:vehicleId/photos": {
+      "issue": "#3545",
+      "postgres": 15
+    },
+    "POST /api/v1/photos/:entityType/:entityId": {
+      "issue": "#3545",
+      "postgres": 15
+    },
+    "POST /api/v1/sync/restore/from-provider": {
+      "issue": "#3545",
+      "postgres": 26
+    },
+    "POST /api/v1/sync/restore/from-backup": {
+      "issue": "#3545",
+      "postgres": 25
+    },
+    "POST /api/v1/sync/restore/uploads/:uploadId/restore": {
+      "issue": "#3545",
+      "postgres": 25
     },
     "GET /api/v1/photos/receipt-drafts": {
       "issue": "#3545",
@@ -150,61 +166,141 @@
     },
     "GET /api/v1/roles": {
       "issue": "#3545",
-      "postgres": 8
+      "postgres": 5
     },
     "GET /api/v1/roles/:id/permissions": {
       "issue": "#3545",
       "postgres": 4
+    },
+    "DELETE /api/v1/auth/sessions/:id": {
+      "issue": "#3545",
+      "postgres": 5
+    },
+    "DELETE /api/v1/auth/sessions": {
+      "issue": "#3545",
+      "postgres": 4
+    },
+    "DELETE /api/v1/auth/accounts/:id": {
+      "issue": "#3545",
+      "postgres": 9
+    },
+    "POST /api/v1/admin/invites": {
+      "issue": "#3545",
+      "postgres": 7
+    },
+    "DELETE /api/v1/admin/invites/:id": {
+      "issue": "#3545",
+      "postgres": 6
+    },
+    "POST /api/v1/admin/pending-accounts/:id/approve": {
+      "issue": "#3545",
+      "postgres": 8
+    },
+    "DELETE /api/v1/admin/pending-accounts/:id": {
+      "issue": "#3545",
+      "postgres": 45
+    },
+    "POST /api/v1/admin/users/:id/disable": {
+      "issue": "#3545",
+      "postgres": 50
+    },
+    "POST /api/v1/admin/users/:id/enable": {
+      "issue": "#3545",
+      "postgres": 9
+    },
+    "POST /api/v1/admin/users/:id/sessions/end": {
+      "issue": "#3545",
+      "postgres": 9
+    },
+    "PUT /api/v1/admin/signup": {
+      "issue": "#3545",
+      "postgres": 8
+    },
+    "POST /api/v1/providers": {
+      "issue": "#3545",
+      "postgres": 11
+    },
+    "DELETE /api/v1/providers/:id": {
+      "issue": "#3545",
+      "postgres": 19
+    },
+    "POST /api/v1/providers/:id/backfill": {
+      "issue": "#3545",
+      "postgres": 11
+    },
+    "POST /api/v1/roles": {
+      "issue": "#3545",
+      "postgres": 10
+    },
+    "PATCH /api/v1/roles/:id": {
+      "issue": "#3545",
+      "postgres": 9
+    },
+    "PUT /api/v1/roles/:id/permissions": {
+      "issue": "#3545",
+      "postgres": 24
+    },
+    "DELETE /api/v1/roles/:id": {
+      "issue": "#3545",
+      "postgres": 22
+    },
+    "POST /api/v1/role-assignments": {
+      "issue": "#3545",
+      "postgres": 9
+    },
+    "DELETE /api/v1/role-assignments": {
+      "issue": "#3545",
+      "postgres": 23
+    },
+    "PUT /api/v1/overrides": {
+      "issue": "#3545",
+      "postgres": 25
+    },
+    "DELETE /api/v1/overrides": {
+      "issue": "#3545",
+      "postgres": 23
+    },
+    "POST /api/v1/shares/:id/resend": {
+      "issue": "#3545",
+      "postgres": 12
+    },
+    "POST /api/v1/shares/:id/accept": {
+      "issue": "#3545",
+      "postgres": 17
+    },
+    "POST /api/v1/shares/:id/decline": {
+      "issue": "#3545",
+      "postgres": 8
+    },
+    "PUT /api/v1/shares/:id": {
+      "issue": "#3545",
+      "postgres": 16
+    },
+    "PUT /api/v1/shares/:id/financials": {
+      "issue": "#3545",
+      "postgres": 14
+    },
+    "DELETE /api/v1/shares/:id": {
+      "issue": "#3545",
+      "postgres": 14
+    },
+    "GET /api/v1/community/compare": {
+      "issue": "#3545",
+      "postgres": 12
+    },
+    "POST /api/v1/assistant/chat": {
+      "issue": "#3545",
+      "postgres": 5
+    },
+    "POST /api/v1/sync/sheets/:providerId/resume": {
+      "issue": "#3545",
+      "postgres": 9
     }
   },
   "unbudgeted": [
     "GET /api/v1/auth/callback/link/:authProvider",
     "GET /api/v1/auth/callback/provider/google",
-    "GET /api/v1/community/compare",
-    "POST /api/v1/auth/logout",
-    "POST /api/v1/auth/refresh",
-    "POST /api/v1/vehicles/:vehicleId/photos",
-    "POST /api/v1/photos/:entityType/:entityId",
-    "POST /api/v1/providers",
     "POST /api/v1/providers/:id/test",
-    "POST /api/v1/providers/:id/backfill",
-    "POST /api/v1/receipts/parse",
-    "POST /api/v1/assistant/chat",
-    "POST /api/v1/sync/sheets/:providerId/resume",
-    "POST /api/v1/sync/restore/from-provider",
-    "POST /api/v1/sync/restore/from-backup",
-    "POST /api/v1/sync/restore/uploads",
-    "POST /api/v1/sync/restore/uploads/:uploadId/restore",
-    "POST /api/v1/shares/:id/resend",
-    "POST /api/v1/shares/:id/accept",
-    "POST /api/v1/shares/:id/decline",
-    "POST /api/v1/roles",
-    "POST /api/v1/role-assignments",
-    "POST /api/v1/admin/setup",
-    "POST /api/v1/admin/invites",
-    "POST /api/v1/admin/pending-accounts/:id/approve",
-    "POST /api/v1/admin/users/:id/disable",
-    "POST /api/v1/admin/users/:id/enable",
-    "POST /api/v1/admin/users/:id/sessions/end",
-    "PUT /api/v1/providers/:id",
-    "PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part",
-    "PUT /api/v1/shares/:id",
-    "PUT /api/v1/shares/:id/financials",
-    "PUT /api/v1/roles/:id/permissions",
-    "PUT /api/v1/overrides",
-    "PUT /api/v1/admin/signup",
-    "PATCH /api/v1/auth/me",
-    "PATCH /api/v1/roles/:id",
-    "DELETE /api/v1/sync/restore/uploads/:uploadId",
-    "DELETE /api/v1/auth/sessions/:id",
-    "DELETE /api/v1/auth/accounts/:id",
-    "DELETE /api/v1/admin/invites/:id",
-    "DELETE /api/v1/admin/pending-accounts/:id",
-    "DELETE /api/v1/auth/sessions",
-    "DELETE /api/v1/providers/:id",
-    "DELETE /api/v1/shares/:id",
-    "DELETE /api/v1/roles/:id",
-    "DELETE /api/v1/role-assignments",
-    "DELETE /api/v1/overrides"
+    "POST /api/v1/admin/setup"
   ]
 }

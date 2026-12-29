@@ -25,6 +25,10 @@ one of these:
 | `backend/package.json` devDependencies | `"bun-types": "^1.4.5"` | `"bun-types": "^1.5.0"` |
 | `backend/bun.lock` | `bun-types@1.4.5` | `bun-types@1.5.0`, from the dispatcher's lockfile regeneration (`lockfile_regen: ["backend"]`). Not edited by hand. |
 
+bun-types 1.5 types `Bun.spawnSync().exitCode` as `number | null`, so the two test helpers that
+return it (`biome-musl-fallback.test.ts` `runRunner`, `deployment-examples.test.ts`
+`readPostgresImage`) widen their return type to match. That is two lines, types only.
+
 Nothing else changes. No other file names a Bun version: the workflows read the version file, and
 `docs/development.md` points at it. Dependabot's config already proposes Bun minors and patches and
 ignores majors, so it needs no edit.
@@ -35,7 +39,8 @@ The app code does not change. The images are built and the CI jobs run on Bun 1.
 1.4.5. The Dockerfile keeps its stages, user, env, healthcheck and entrypoint. Self-hosters only
 see a newer runtime inside the image.
 
-Release note: "The backend runtime image is now Bun 1.5."
+Release note: the TPM records "The backend runtime image is now Bun 1.5." No release config
+(`release-drafter.yml` or other) changes in this PR.
 
 ## Verification
 
@@ -64,4 +69,4 @@ data, schema or backup format is involved.
 ## Approval needed
 
 - `backend/Dockerfile` needs this design approved.
-- `.github/.bun-version` needs `team approve` at needs_user (AC5).
+- `.github/.bun-version` needs `team approve` at needs_user (AC6).

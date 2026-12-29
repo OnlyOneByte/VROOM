@@ -3,7 +3,7 @@ import { getTableColumns, type SQL, sql } from 'drizzle-orm';
 import { insertSelect, jsonAggregate, jsonRecord, rawJsonValue, typed } from '../../db/dialect';
 import { type PhotoRef, photoHandOvers, reminders, reminderVehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
-import { expenseSplitService } from '../expenses/split-service';
+import { expenseSplitService } from '../expenses/split-repository';
 import {
   absoluteTotalAfterPrune,
   pruneVehicleFromSplitConfig,
