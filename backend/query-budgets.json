@@ -36,7 +36,7 @@
     "PATCH /api/v1/roles/:id": { "sqlite": 8, "postgres": 9, "detached": 3 },
     "PUT /api/v1/roles/:id/permissions": { "sqlite": 21, "postgres": 24, "detached": 3 },
     "DELETE /api/v1/roles/:id": { "sqlite": 19, "postgres": 22, "detached": 3 },
-    "POST /api/v1/role-assignments": { "sqlite": 9, "postgres": 10, "detached": 3 },
+    "POST /api/v1/role-assignments": { "sqlite": 11, "postgres": 12, "detached": 3 },
     "DELETE /api/v1/role-assignments": { "sqlite": 22, "postgres": 23, "detached": 3 },
     "PUT /api/v1/overrides": { "sqlite": 23, "postgres": 25, "detached": 3 },
     "DELETE /api/v1/overrides": { "sqlite": 21, "postgres": 23, "detached": 3 },

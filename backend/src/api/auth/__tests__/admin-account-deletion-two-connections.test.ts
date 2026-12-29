@@ -281,6 +281,43 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
     );
 
     test(
+      'a server role given out while an uncommitted edit adds server.users.delete to it waits for the edit, then refuses a caller without that permission',
+      async () => {
+        const admin = await account('admin');
+        const manager = await account();
+        await allow(manager.id, 'server.roles.manage');
+        const target = await account();
+        const created = await admin.request('POST', '/api/v1/roles', {
+          scope: 'server',
+          name: `${manager.id} role`,
+          permissions: ['server.roles.manage'],
+        });
+        expect(created.status).toBe(201);
+        const roleId = ((await created.json()) as { data: { id: string } }).data.id;
+        const holder = await holding(
+          `${UNDER_ROLE_LOCK} insert into role_permissions (role_id, permission) select ?, 'server.users.delete' where exists (select 1 from held)`,
+          [roleId]
+        );
+        const status = manager
+          .request('POST', '/api/v1/role-assignments', { userId: target.id, roleId })
+          .then((res) => res.status);
+        try {
+          await untilWaiting(watched(status), holder.pid);
+        } finally {
+          await holder.release();
+        }
+
+        expect(await status).toBe(403);
+        const assigned = await server.query(
+          'select id from role_assignments where user_id = ? and role_id = ?',
+          [target.id, roleId]
+        );
+        expect(assigned).toEqual([]);
+      },
+      TIMEOUT_MS
+    );
+
+    test(
       'an uncommitted denial of server.users.delete to the caller holds the request, which then refuses',
       async () => {
         await account('admin');

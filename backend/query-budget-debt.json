@@ -250,7 +250,7 @@
     },
     "POST /api/v1/role-assignments": {
       "issue": "#3545",
-      "postgres": 10
+      "postgres": 12
     },
     "DELETE /api/v1/role-assignments": {
       "issue": "#3545",
