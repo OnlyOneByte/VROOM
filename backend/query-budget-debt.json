@@ -16,10 +16,6 @@
       "issue": "#3444",
       "postgres": 5
     },
-    "POST /api/v1/vehicles/:vehicleId/drivers/backfill/preview": {
-      "issue": "#3444",
-      "postgres": 8
-    },
     "PUT /api/v1/vehicles/:vehicleId/drivers/rules": {
       "issue": "#3444",
       "postgres": 4

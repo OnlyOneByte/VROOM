@@ -120,7 +120,7 @@ const DRIVER_FIELDS = {
   displayName: users.displayName,
 } satisfies Record<string, Column>;
 
-function driversInOrder(vehicleId: string): SQL {
+export function driversInOrder(vehicleId: string): SQL {
   const columns = Object.entries(DRIVER_FIELDS).map(
     ([key, column]) => sql`${column} as ${sql.identifier(key)}`
   );
@@ -132,7 +132,7 @@ function driversInOrder(vehicleId: string): SQL {
   return sql`(select ${jsonAggregate(record)} from (${ordered}) d)`;
 }
 
-const carColumn = (vehicleId: string, column: Column) =>
+export const carColumn = (vehicleId: string, column: Column) =>
   sql`(select ${column} from ${vehicles} where ${eq(vehicles.id, vehicleId)})`;
 
 const ownerCurrency = (vehicleId: string) =>
@@ -169,7 +169,7 @@ interface CarShareRow {
   costs: unknown;
 }
 
-interface DriverRecord {
+export interface DriverRecord {
   id: string;
   userId: string | null;
   name: string;
@@ -179,12 +179,12 @@ interface DriverRecord {
   ord: number;
 }
 
-type Tuple = (number | string | null)[];
+export type Tuple = (number | string | null)[];
 
-const listOf = <T>(value: unknown): T[] => rawJsonValue<T[]>(value) ?? [];
+export const listOf = <T>(value: unknown): T[] => rawJsonValue<T[]>(value) ?? [];
 const num = (value: unknown) => Number(value ?? 0);
 const idOf = (value: unknown) => (value === null || value === undefined ? null : String(value));
-const msOf = (column: Column, raw: unknown) =>
+export const msOf = (column: Column, raw: unknown) =>
   raw === null || raw === undefined ? 0 : (column.mapFromDriverValue(raw) as Date).getTime();
 
 function pointsOf(rows: Tuple[], at: Column): OdometerPoint[] {
@@ -226,7 +226,7 @@ function costsOf(rows: Tuple[]): SplitCost[] {
     }));
 }
 
-function driversOf(vehicleId: string, records: DriverRecord[]): DriverView[] {
+export function driversOf(vehicleId: string, records: DriverRecord[]): DriverView[] {
   return [...records]
     .sort((a, b) => num(a.ord) - num(b.ord))
     .map((d) =>
@@ -245,7 +245,7 @@ function driversOf(vehicleId: string, records: DriverRecord[]): DriverView[] {
     );
 }
 
-const fromDriver = (column: Column, raw: unknown) =>
+export const fromDriver = (column: Column, raw: unknown) =>
   raw === null || raw === undefined ? null : column.mapFromDriverValue(raw);
 
 function carOf(row: CarShareRow | undefined): CarShareSettings | null {
