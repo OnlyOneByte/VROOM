@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
   type DataEnvelope,
@@ -9,7 +10,6 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
-import * as splitRepository from '../../expenses/split-repository';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
 
 let ctx: TestApp;
@@ -68,8 +68,13 @@ async function createExpense(vehicleId: string): Promise<string> {
 interface DeletePath {
   name: string;
   setup: () => Promise<{ url: string; photos: number }>;
-  failRows: () => { mockRestore: () => void };
+  failRows: () => Promise<() => unknown>;
 }
+
+const failingSpy = (spy: () => { mockRestore: () => void }) => async (): Promise<() => unknown> => {
+  const installed = spy();
+  return () => installed.mockRestore();
+};
 
 async function createPolicy(): Promise<string> {
   const vehicleId = await seedVehicle(ctx, { nickname: 'Insured' });
@@ -96,8 +101,9 @@ const paths: DeletePath[] = [
       await attachPhoto('expense', id, 'e');
       return { url: `/api/v1/expenses/${id}`, photos: 1 };
     },
-    failRows: () =>
-      spyOn(repos().expenses, 'delete').mockRejectedValue(new Error('forced row failure')),
+    failRows: failingSpy(() =>
+      spyOn(repos().expenses, 'delete').mockRejectedValue(new Error('forced row failure'))
+    ),
   },
   {
     name: 'a split expense',
@@ -119,13 +125,12 @@ const paths: DeletePath[] = [
       return { url: `/api/v1/expenses/split/${body.data.groupId}`, photos: 2 };
     },
     failRows: () =>
-      ON_POSTGRES
-        ? spyOn(splitRepository, 'deleteLockedSplitInOneStatement').mockRejectedValue(
-            new Error('forced row failure')
-          )
-        : spyOn(repos().expenses, 'deleteSplitExpense').mockRejectedValue(
-            new Error('forced row failure')
-          ),
+      failWrites(ctx.sql, {
+        name: 'test_fail_split_leg_delete',
+        table: 'expenses',
+        event: 'DELETE',
+        message: 'forced row failure',
+      }),
   },
   {
     name: 'a vehicle, with its expenses',
@@ -135,12 +140,13 @@ const paths: DeletePath[] = [
       await attachPhoto('expense', await createExpense(vehicleId), 've');
       return { url: `/api/v1/vehicles/${vehicleId}`, photos: 2 };
     },
-    failRows: () =>
+    failRows: failingSpy(() =>
       ON_POSTGRES
         ? spyOn(repos().vehicles, 'deleteInOneStatement').mockRejectedValue(
             new Error('forced row failure')
           )
-        : spyOn(repos().vehicles, 'deleteOwned').mockRejectedValue(new Error('forced row failure')),
+        : spyOn(repos().vehicles, 'deleteOwned').mockRejectedValue(new Error('forced row failure'))
+    ),
   },
   {
     name: 'an insurance policy',
@@ -149,14 +155,15 @@ const paths: DeletePath[] = [
       await attachPhoto('insurance_policy', policyId, 'pol');
       return { url: `/api/v1/insurance/${policyId}`, photos: 1 };
     },
-    failRows: () =>
+    failRows: failingSpy(() =>
       ON_POSTGRES
         ? spyOn(repos().insurancePolicies, 'deleteWithChildren').mockRejectedValue(
             new Error('forced row failure')
           )
         : spyOn(repos().insurancePolicies, 'delete').mockRejectedValue(
             new Error('forced row failure')
-          ),
+          )
+    ),
   },
 ];
 
@@ -164,12 +171,12 @@ describe('deleting something with photos', () => {
   for (const path of paths) {
     test(`${path.name}: a failed row delete keeps its photos and their stored files`, async () => {
       const { url, photos } = await path.setup();
-      const spy = path.failRows();
+      const restore = await path.failRows();
       try {
         const res = await ctx.authed('DELETE', url);
         expect(res.status).toBeGreaterThanOrEqual(500);
       } finally {
-        spy.mockRestore();
+        await restore();
       }
       expect(await photoRows()).toBe(photos);
       expect(deletedFiles, 'no stored file is deleted while its row stays').toEqual([]);

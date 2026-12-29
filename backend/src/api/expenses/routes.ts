@@ -296,7 +296,7 @@ const fromSplitGroup: ResourceOf = async (c) => {
 };
 
 const fromSplitGroupDeletable: ResourceOf = async (c) =>
-  exceptOwnArchived(c, rememberCarsAtCheck(c, splitGroupResources(await locateSplitGroup(c))));
+  exceptOwnArchived(c, rememberCarsAtCheck(c, (await fromSplitGroup(c)) as Resource[]));
 
 const fromSplitEdit: ResourceOf = async (c) => [
   ...splitGroupResources(await locateSplitGroup(c)),
@@ -508,8 +508,11 @@ routes.delete(
   zValidator('param', commonSchemas.idParam),
   authorize(fromSplitGroupDeletable),
   async (c) => {
+    const user = c.get('user');
     const { id } = c.req.valid('param');
-    const groupInfo = locatedSplitGroup(c);
+
+    const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
+    if (!groupInfo) throw new NotFoundError('Split expense');
     const { writesFinancials: mayTouch } = await requireSplitWriteAccess(c, {
       method: 'even',
       vehicleIds: groupInfo.vehicleIds,

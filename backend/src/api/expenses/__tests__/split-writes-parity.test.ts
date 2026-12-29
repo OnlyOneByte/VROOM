@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import * as cuid2 from '@paralleldrive/cuid2';
+import { type SQL, sql } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { Hono } from 'hono';
 import { appContext } from '../../../app-context';
+import * as dialect from '../../../db/dialect';
 import type { PhotoRef } from '../../../db/schema';
 import { errorHandler, optionalAuth } from '../../../middleware';
 import { assignServerRole, shareRoleId } from '../../../permissions/grants';
@@ -149,7 +152,7 @@ async function seeded(): Promise<Seeded> {
   fixedIds.on = true;
   const ctx = await createTestApp({ id: OWNER, email: `${OWNER}@parity.test` });
   open = ctx;
-  for (const car of [A, B, C, D]) await seedCar(ctx, car);
+  for (const car of [D, C, B, A]) await seedCar(ctx, car);
   await ctx.sql.run("INSERT INTO user_preferences (user_id, currency_unit) VALUES (?, 'BHD')", [
     OWNER,
   ]);
@@ -173,13 +176,16 @@ async function seeded(): Promise<Seeded> {
   return { ctx, cookies, editGroup: edit.groupId, deleteGroup: doomed.groupId };
 }
 
+const idOf = (item: unknown): string | undefined =>
+  item !== null && typeof item === 'object' && 'id' in item && typeof item.id === 'string'
+    ? item.id
+    : undefined;
+
 function byId(value: unknown): unknown {
   if (Array.isArray(value)) {
-    const keyed = value.every(
-      (item) => item !== null && typeof item === 'object' && typeof item.id === 'string'
-    );
-    if (keyed) return Object.fromEntries(value.map((item) => [item.id, byId(item)]));
-    return value.map(byId);
+    const items = value.map(byId);
+    if (!items.every((item) => idOf(item) !== undefined)) return items;
+    return items.sort((a, b) => String(idOf(a)).localeCompare(String(idOf(b))));
   }
   if (value === null || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, byId(field)]));
@@ -266,6 +272,48 @@ const LEGS = 'expenses:update';
 const PUT_LOCKS = [PREFS, ADVISORY, PREFS, CAR, CAR, CAR, CAR, LEGS, CAR, CAR];
 const DELETE_LOCKS = [ADVISORY, PREFS, CAR, LEGS];
 
+const CAR_LOCKS = 'locked_cars as (select 1 from "vehicles"';
+const CAR_LOCKS_END = ' for share)';
+
+function carLockProbe(query: SQL): SQL | undefined {
+  const { sql: text, params } = new PgDialect().sqlToQuery(query);
+  const start = text.indexOf(CAR_LOCKS);
+  if (start < 0) return undefined;
+  const end = text.indexOf(CAR_LOCKS_END, start) + CAR_LOCKS_END.length;
+  const probe = `${text
+    .slice(0, end)
+    .replace(
+      CAR_LOCKS,
+      'locked_cars as (select "vehicles"."id" as id from "vehicles"'
+    )} select id from locked_cars`;
+  return sql.join(
+    probe
+      .split(/\$(\d+)/)
+      .map((part, i) => (i % 2 === 0 ? sql.raw(part) : sql`${params[Number(part) - 1]}`))
+  );
+}
+
+async function carLockOrders(call: Call): Promise<string[][]> {
+  const s = await seeded();
+  const send = dialect.rawAll;
+  const orders: string[][] = [];
+  spyOn(dialect, 'rawAll').mockImplementation(async (db, query) => {
+    const probe = carLockProbe(query);
+    if (probe) orders.push((await send<{ id: string }>(db, probe)).map((row) => row.id));
+    return send(db, query);
+  });
+  const { cookie, method, path, body } = call(s);
+  const res = await sendSweepCall(
+    s.ctx.app,
+    cookie,
+    method,
+    path,
+    body === undefined ? {} : { body }
+  );
+  expect(res.status, await res.text()).toBe(200);
+  return orders;
+}
+
 const editCall: Call = (s) => ({
   cookie: s.cookies.owner,
   method: 'PUT',
@@ -286,11 +334,16 @@ describe('split writes match dev', () => {
       const { dev, now } = await both(editCall);
       expect(now.status).toBe(200);
       expect(now.tables).not.toEqual(dev.before);
-      const legs = Object.values(now.tables.expenses as Record<string, { vehicle_id: string }>);
+      const legs = now.tables.expenses as { id: string; vehicle_id: string }[];
       const onCar = (car: string) => legs.filter((leg) => leg.vehicle_id === car).length;
       expect([onCar(A), onCar(B), onCar(C), onCar(D)]).toEqual([2, 1, 2, 1]);
-      const photo = (now.tables.photos as Record<string, { entity_id: string }>)['photo-1'];
-      expect(legs.some((leg) => (leg as { id?: string }).id === photo?.entity_id)).toBe(true);
+      const photo = (now.tables.photos as { id: string; entity_id: string }[]).find(
+        (row) => row.id === 'photo-1'
+      );
+      expect(legs.some((leg) => leg.id === photo?.entity_id)).toBe(true);
+      const siblings = (now.body as { data: { siblings: { id: string }[] } }).data.siblings;
+      expect(siblings.map((leg) => leg.id)).toEqual([...new Set(siblings.map((leg) => leg.id))]);
+      expect(siblings).toHaveLength(3);
       expect(throughAuthorization(now.sql)).toEqual(throughAuthorization(dev.sql));
       expect(locksInOrder(now.sql)).toEqual(locksInOrder(dev.sql));
       expect(now.roundTrips).toBeLessThan(dev.roundTrips);
@@ -301,17 +354,38 @@ describe('split writes match dev', () => {
   );
 
   test(
-    'a delete removes the legs, their photos and stored files as dev did, in fewer round trips',
+    'a delete removes the legs, their photos and stored files as dev did, in fewer round trips on Postgres',
     async () => {
       const { dev, now } = await both(deleteCall);
       expect(now.status).toBe(200);
       expect(now.storageDeletes).toEqual(['ref-2', 'ref-3']);
-      expect(Object.keys(now.tables.photos as object)).toEqual(['photo-1']);
+      expect((now.tables.photos as { id: string }[]).map((row) => row.id)).toEqual(['photo-1']);
       expect(throughAuthorization(now.sql)).toEqual(throughAuthorization(dev.sql));
       expect(locksInOrder(now.sql)).toEqual(locksInOrder(dev.sql));
-      expect(now.roundTrips).toBeLessThan(dev.roundTrips);
+      if (ON_POSTGRES) expect(now.roundTrips).toBeLessThan(dev.roundTrips);
+      else expect(now.sql, 'SQLite keeps the dev delete path').toEqual(dev.sql);
       console.info(`DELETE split round trips: dev ${dev.roundTrips}, now ${now.roundTrips}`);
       expect(locksInOrder(now.sql)).toEqual(ON_POSTGRES ? DELETE_LOCKS : []);
+    },
+    SETUP_TIMEOUT_MS
+  );
+
+  test.if(ON_POSTGRES)(
+    'an edit locks its cars in id order, not in the order the request or the table lists them',
+    async () => {
+      const orders = await carLockOrders(editCall);
+      expect(orders.length).toBeGreaterThan(0);
+      for (const order of orders) expect(order).toEqual([A, B, C, D]);
+    },
+    SETUP_TIMEOUT_MS
+  );
+
+  test.if(ON_POSTGRES)(
+    'a delete locks its cars in id order, not in the order the table lists them',
+    async () => {
+      const orders = await carLockOrders(deleteCall);
+      expect(orders.length).toBeGreaterThan(0);
+      for (const order of orders) expect(order).toEqual([A, B, C]);
     },
     SETUP_TIMEOUT_MS
   );

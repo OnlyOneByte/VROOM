@@ -1796,15 +1796,17 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         await holder.unsafe('select 1 from photos where id = $1 for update', [photo]);
         const purge = purgeAccount(leaving);
         const purgePid = await waiterBehind(await backendPid(holder), 'purge');
-        const connect = blocker.unsafe(
-          "insert into user_providers (id, user_id, domain, provider_type, display_name, credentials, status) values ($1, $2, 'storage', 's3', 'Bucket', '', 'active')",
-          [`${other}-late-storage`, other]
-        );
+        const connect = blocker
+          .unsafe(
+            "insert into user_providers (id, user_id, domain, provider_type, display_name, credentials, status) values ($1, $2, 'storage', 's3', 'Bucket', '', 'active')",
+            [`${other}-late-storage`, other]
+          )
+          .then(() => 'connected');
         await waiterBehind(purgePid, 'storage insert');
         await holder.unsafe('commit');
 
         expect(await purge).toBe('purged');
-        await connect;
+        expect(await connect).toBe('connected');
         expect(await refsOfPhoto(photo)).toEqual([]);
         expect(await droppedAuditsFor(other)).toEqual([{ details: '{"count":1}' }]);
         expect(
