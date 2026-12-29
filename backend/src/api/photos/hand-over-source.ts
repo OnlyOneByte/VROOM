@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { rawAll } from '../../db/dialect';
-import type { PhotoRef, UserProvider } from '../../db/schema';
+import type { PhotoRef } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { getStorageProviderRegistry } from '../providers/domains/storage/registry';
 import type { StorageProvider } from '../providers/domains/storage/storage-provider';
@@ -43,11 +43,10 @@ export async function handOverSourceOwner(
 
 export async function providerForRef(
   ref: Pick<PhotoRef, 'id' | 'providerId'>,
-  photoUserId: string,
-  loaded?: UserProvider[]
+  photoUserId: string
 ): Promise<StorageProvider> {
   try {
-    return await getStorageProviderRegistry().getProvider(ref.providerId, photoUserId, loaded);
+    return await getStorageProviderRegistry().getProvider(ref.providerId, photoUserId);
   } catch (error) {
     if (!(error instanceof NotFoundError)) throw error;
     const owner = await handOverSourceOwner(ref.id, photoUserId);

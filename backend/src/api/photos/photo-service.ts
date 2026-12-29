@@ -413,7 +413,7 @@ async function readServedPhotoBytes({
     );
   }
 
-  const provider = await providerForRef(ref, photo.userId, servingProviders(current));
+  const provider = await providerForRef(ref, photo.userId);
   return provider.download(
     { providerType: provider.type, externalId: ref.storageRef },
     { maxBytes: MAX_FILE_SIZE }

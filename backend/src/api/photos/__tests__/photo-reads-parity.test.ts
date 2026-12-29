@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { appContext } from '../../../app-context';
+import { photoRefs, userProviders } from '../../../db/schema';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import {
@@ -11,6 +13,7 @@ import {
 import { type QueryTrace, traceRequest } from '../../../test-helpers/query-trace';
 import { pinProcessTimeZone } from '../../../utils/__tests__/pin-process-time-zone';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
+import { PhotoRefRepository } from '../photo-ref-repository';
 import {
   getPhotoServeMetadataForEntity,
   getPhotoThumbnailForEntity,
@@ -242,10 +245,15 @@ const carThumbUrl = (vehicleId: string, photoId: string) =>
 
 const SCENARIO_COUNTS = [
   { name: 'owned car with two or more photos', url: listUrl('vehicle', CAR), dev: 6, now: 5 },
-  { name: 'owner, default provider', url: thumbUrl('vehicle', CAR, 'vehicle-a'), dev: 12, now: 9 },
-  { name: 'viewer, default provider', url: thumbUrl('vehicle', CAR, 'vehicle-a'), dev: 12, now: 9 },
-  { name: 'owner, default provider', url: carThumbUrl(CAR, 'vehicle-a'), dev: 11, now: 8 },
-  { name: 'viewer, default provider', url: carThumbUrl(CAR, 'vehicle-a'), dev: 11, now: 8 },
+  { name: 'owner, default provider', url: thumbUrl('vehicle', CAR, 'vehicle-a'), dev: 12, now: 10 },
+  {
+    name: 'viewer, default provider',
+    url: thumbUrl('vehicle', CAR, 'vehicle-a'),
+    dev: 12,
+    now: 10,
+  },
+  { name: 'owner, default provider', url: carThumbUrl(CAR, 'vehicle-a'), dev: 11, now: 9 },
+  { name: 'viewer, default provider', url: carThumbUrl(CAR, 'vehicle-a'), dev: 11, now: 9 },
 ];
 
 const SERVING_DATA = /\b(?:from|join)\s+"?(?:photos|photo_refs|user_providers)\b/i;
@@ -570,6 +578,78 @@ describe('photo reads match dev', () => {
       armed = true;
       await expect(read(sole)).rejects.toThrow('no storage provider is configured');
       expect(armed).toBe(false);
+    }
+  });
+
+  test('the owner disconnecting its only provider after the ref is chosen gets dev refusal on both thumbnail routes', async () => {
+    await ctx.sql.run('DELETE FROM photo_refs WHERE provider_id IN (?, ?)', [BACKUP, OLD]);
+    await ctx.sql.run('DELETE FROM user_providers WHERE id IN (?, ?)', [BACKUP, OLD]);
+    await photo('ppr-sole', 'vehicle', CAR, 8);
+    const reconnect = async () => {
+      await ctx.sql.run('DELETE FROM photo_refs WHERE photo_id = ?', ['ppr-sole']);
+      await ctx.sql.run('DELETE FROM user_providers WHERE id = ?', [FAKE_PROVIDER_ID]);
+      await provider(FAKE_PROVIDER_ID, ctx.user.id);
+      await ref('ppr-sole', FAKE_PROVIDER_ID, BASE);
+    };
+    const disconnect = async () => {
+      await ctx.sql.run('DELETE FROM photo_refs WHERE provider_id = ?', [FAKE_PROVIDER_ID]);
+      await ctx.sql.run('DELETE FROM user_providers WHERE id = ?', [FAKE_PROVIDER_ID]);
+    };
+    const devDb = appContext().asyncDb as unknown as { select: (...args: unknown[]) => unknown };
+    const devSelect = devDb.select;
+    let devRefRead = false;
+    let disconnectBeforeDevProviderRead = false;
+    devDb.select = function (...args: unknown[]) {
+      const builder = devSelect.apply(this, args) as { from: (table: unknown) => unknown };
+      const from = builder.from;
+      builder.from = (table: unknown) => {
+        const query = from.call(builder, table) as { execute: () => Promise<unknown> };
+        if (!disconnectBeforeDevProviderRead) return query;
+        if (table === photoRefs) devRefRead = true;
+        if (table !== userProviders || !devRefRead) return query;
+        disconnectBeforeDevProviderRead = false;
+        const execute = query.execute.bind(query);
+        query.execute = async () => {
+          await disconnect();
+          return execute();
+        };
+        return query;
+      };
+      return builder;
+    };
+    const findServing = PhotoRefRepository.prototype.findServing;
+    let disconnectAfterRefChoice = false;
+    PhotoRefRepository.prototype.findServing = async function (photoId, ownerId) {
+      const serving = await findServing.call(this, photoId, ownerId);
+      if (disconnectAfterRefChoice) {
+        disconnectAfterRefChoice = false;
+        await disconnect();
+      }
+      return serving;
+    };
+    try {
+      for (const caller of callers.slice(0, 2)) {
+        for (const url of [carThumbUrl(CAR, 'ppr-sole'), thumbUrl('vehicle', CAR, 'ppr-sole')]) {
+          await reconnect();
+          devRefRead = false;
+          disconnectBeforeDevProviderRead = true;
+          const expected = await answer(devApp, caller.cookie, url);
+          expect(disconnectBeforeDevProviderRead, url).toBe(false);
+          await reconnect();
+          disconnectAfterRefChoice = true;
+          const actual = await answer(ctx.app, caller.cookie, url);
+          expect(disconnectAfterRefChoice, url).toBe(false);
+          expect({ who: caller.name, url, ...actual }).toEqual({
+            who: caller.name,
+            url,
+            ...expected,
+          });
+          expect(actual.status, url).toBe(404);
+        }
+      }
+    } finally {
+      devDb.select = devSelect;
+      PhotoRefRepository.prototype.findServing = findServing;
     }
   });
 
