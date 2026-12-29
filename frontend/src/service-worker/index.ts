@@ -15,7 +15,12 @@ const PAGE_CACHE = 'vroom-pages';
 const NETWORK_TIMEOUT_MS = 3000;
 const MAX_CACHED_PAGES = 50;
 
-const OFFLINE_PAGE = `<!doctype html>
+const PAGE_NOT_OPENED_OFFLINE =
+	"This page hasn't been opened on this device yet, so it can't load without a connection. Reconnect and try again, or go to your dashboard.";
+const DOCUMENT_NEEDS_CONNECTION =
+	'This document needs a connection to open. Reconnect and try again, or go to your dashboard.';
+
+const offlinePage = (message: string): string => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -35,15 +40,15 @@ a { color: LinkText; }
 <body>
 <main>
 <h1>You're offline</h1>
-<p>This page hasn't been opened on this device yet, so it can't load without a connection. Reconnect and try again, or go to your dashboard.</p>
+<p>${message}</p>
 <button type="button" onclick="location.reload()">Try again</button>
 <a href="/dashboard">Go to Dashboard</a>
 </main>
 </body>
 </html>`;
 
-function offlineResponse(): Response {
-	return new Response(OFFLINE_PAGE, {
+function offlineResponse(message = PAGE_NOT_OPENED_OFFLINE): Response {
+	return new Response(offlinePage(message), {
 		status: 503,
 		headers: { 'Content-Type': 'text/html; charset=utf-8' }
 	});
@@ -95,7 +100,9 @@ async function networkFirstNavigation(key: string, network: Promise<Response>): 
 }
 
 function networkOnlyNavigation(request: Request): Promise<Response> {
-	return fetch(request, { cache: 'no-store' }).catch(() => offlineResponse());
+	return fetch(request, { cache: 'no-store' }).catch(() =>
+		offlineResponse(DOCUMENT_NEEDS_CONNECTION)
+	);
 }
 
 sw.addEventListener('fetch', (event: FetchEvent) => {

@@ -333,6 +333,7 @@ describe('navigation (network first)', () => {
 		expect(response?.headers.get('Content-Type')).toContain('text/html');
 		const html = await response!.text();
 		expect(html).toContain("You're offline");
+		expect(html).toContain("This page hasn't been opened on this device yet");
 		expect(html).toContain('href="/dashboard"');
 	});
 
@@ -424,7 +425,11 @@ describe('navigation (network first)', () => {
 		const response = await dispatchFetch(navigation(DOCUMENT_PATH)).settled();
 
 		expect(response?.status).toBe(503);
-		expect(await response?.text()).toContain("You're offline");
+		expect(response?.headers.get('Content-Type')).toContain('text/html');
+		const html = await response!.text();
+		expect(html).toContain("You're offline");
+		expect(html).toContain('This document needs a connection to open.');
+		expect(html).not.toContain("hasn't been opened");
 		expect(pageCache.storage.match).not.toHaveBeenCalled();
 	});
 
