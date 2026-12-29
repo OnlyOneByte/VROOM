@@ -103,10 +103,13 @@ function releaseDevicePush(outgoingUserId: string | null | undefined): void {
 	if (outgoingUserId) releaseDevicePushInBackground({ outgoingUserId });
 }
 
-function deviceSubscriptionEndpoint(): Promise<string | null> {
-	return import('#lib/utils/push.ts')
+function lookUpPushEndpoint(): () => string | null {
+	let found: string | null = null;
+	void import('#lib/utils/push.ts')
 		.then(push => push.deviceSubscriptionEndpoint())
+		.then(endpoint => (found = endpoint))
 		.catch(warnPushReleaseFailed);
+	return () => found;
 }
 
 function createAuthStore() {
@@ -306,7 +309,7 @@ function createAuthStore() {
 	async function runLogout(keepUnsynced: boolean): Promise<void> {
 		setReadCacheOwner(null);
 		const signedOutUserId = user?.id ?? null;
-		const lookingUpPushEndpoint = signedOutUserId ? deviceSubscriptionEndpoint() : null;
+		const pushEndpointFound = signedOutUserId ? lookUpPushEndpoint() : () => null;
 		if (signedOutUserId) {
 			await import('#lib/utils/device-data.ts')
 				.then(m => m.removeDeviceData(signedOutUserId, { keepUnsynced }))
@@ -314,9 +317,8 @@ function createAuthStore() {
 		}
 		signOut();
 		if (signedOutUserId) clearOfflineCaches(signedOutUserId);
-		const pushEndpoint = await lookingUpPushEndpoint;
 		releaseDevicePush(signedOutUserId);
-		await endServerSession(pushEndpoint);
+		await endServerSession(pushEndpointFound());
 	}
 }
 

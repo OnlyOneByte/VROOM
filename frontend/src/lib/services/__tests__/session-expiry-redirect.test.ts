@@ -61,10 +61,16 @@ function installDevicePushSubscription(
 	endpoint: string | null,
 	{
 		holdUnsubscribe = false,
-		refuseUnsubscribe = false
-	}: { holdUnsubscribe?: boolean; refuseUnsubscribe?: boolean } = {}
+		refuseUnsubscribe = false,
+		refuseFirstUnsubscribe = false
+	}: {
+		holdUnsubscribe?: boolean;
+		refuseUnsubscribe?: boolean;
+		refuseFirstUnsubscribe?: boolean;
+	} = {}
 ) {
 	let current: FakeSubscription | null = null;
+	let refusalsLeft = refuseUnsubscribe ? Infinity : Number(refuseFirstUnsubscribe);
 	let finishUnsubscribe = () => {};
 	const fakeSubscription = (at: string): FakeSubscription => ({
 		endpoint: at,
@@ -72,7 +78,7 @@ function installDevicePushSubscription(
 		unsubscribe: () => unsubscribe(at)
 	});
 	const unsubscribe = vi.fn((at: string) =>
-		refuseUnsubscribe
+		refusalsLeft-- > 0
 			? Promise.reject(new Error('push service unreachable'))
 			: new Promise<boolean>(resolve => {
 					finishUnsubscribe = () => {
@@ -358,6 +364,7 @@ describe('push on a device the next account signs in on', () => {
 	});
 
 	afterEach(async () => {
+		vi.useRealTimers();
 		cleanup();
 		await removeDevicePush();
 		vi.restoreAllMocks();
@@ -657,6 +664,36 @@ describe('push on a device the next account signs in on', () => {
 		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
 	});
 
+	it("a 401 turns off a stalled enable's subscription even when the device couldn't turn it off the first time", async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		await new Promise(resolve => setTimeout(resolve, SESSION_EXPIRY_WINDOW_MS));
+		answerApi(mockUser);
+		const device = installDevicePushSubscription(null, { refuseFirstUnsubscribe: true });
+		const finishRegistration = holdRequest('/push/subscribe');
+		const enabling = enablePush();
+		await vi.waitFor(() => expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]));
+		const answerNormally = mockFetch.getMockImplementation();
+		mockFetch.mockImplementation((url: string, init?: globalThis.RequestInit) =>
+			String(url).endsWith('/expenses')
+				? Promise.resolve(unauthorized())
+				: answerNormally?.(url, init)
+		);
+
+		await apiClient.get('/expenses').catch(() => undefined);
+
+		expect(authStore.isAuthenticated).toBe(false);
+		expect(await enabling).toEqual({ ok: false, reason: 'error' });
+		await pushReleaseSettled();
+		expect(device.unsubscribe).toHaveBeenCalledTimes(2);
+		expect(device.currentEndpoint()).toBeNull();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+		expect(warn).toHaveBeenCalledWith(expect.any(String), expect.any(Error));
+		finishRegistration();
+		await settleLate();
+		expect(device.currentEndpoint()).toBeNull();
+		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
+	});
+
 	it('an enable whose session belongs to another account than the tab shows turns its subscription off and records no owner', async () => {
 		answerApi(accountB);
 		const device = installDevicePushSubscription(null);
@@ -717,26 +754,33 @@ describe('push on a device the next account signs in on', () => {
 		expect(device.currentEndpoint()).toBeNull();
 	});
 
-	it("signing out doesn't wait on a browser push lookup that never answers", async () => {
+	it("signing out sends the logout and tells other tabs while the browser push lookup hasn't answered", async () => {
 		const { device, enabling } = stallRegistrationAs(mockUser);
 		await vi.waitFor(() => expect(postedEndpoints()).toEqual([NEXT_ENDPOINT]));
-		const answeringRegistration = sharedServiceWorker.getRegistration;
-		const heldLookups: (() => void)[] = [];
-		sharedServiceWorker.getRegistration = () =>
-			new Promise(resolve => {
-				heldLookups.push(() => void answeringRegistration?.().then(resolve));
-			});
+		const answerSubscription = device.getSubscription.getMockImplementation();
+		let answerLookups = () => {};
+		const lookupsHeld = new Promise<void>(resolve => (answerLookups = resolve));
+		device.getSubscription.mockImplementation(() =>
+			lookupsHeld.then(() => answerSubscription?.() ?? null)
+		);
+		const otherTab = new BroadcastChannel('vroom_push_account_switch');
+		const toldOtherTabs = new Promise<unknown>(resolve => {
+			otherTab.onmessage = event => resolve(event.data);
+		});
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
 		await authStore.logout();
 
 		expect(authStore.isAuthenticated).toBe(false);
 		expect(requested('/auth/logout')).toBe(true);
 		expect(logoutBody()).toBeNull();
+		expect(await toldOtherTabs).toEqual({ outgoingUserId: mockUser.id });
+		vi.useRealTimers();
 		expect(await enabling).toEqual({ ok: false, reason: 'error' });
 		expect(device.currentEndpoint()).toBeNull();
 		expect(localStorage.getItem('vroom_push_owner')).toBeNull();
-		sharedServiceWorker.getRegistration = answeringRegistration;
-		for (const answerLookup of heldLookups) answerLookup();
+		otherTab.close();
+		answerLookups();
 	});
 
 	it("a 401 for a request this tab sent before it switched accounts leaves the next account's push on", async () => {

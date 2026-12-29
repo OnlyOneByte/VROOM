@@ -268,7 +268,8 @@ function releasable(
 }
 
 function heldForRelease(options: PushReleaseOptions): boolean {
-	return releasable(pushOwner(), options);
+	const owner = pushOwner();
+	return owner === null || releasable(owner, options);
 }
 
 function abortEnablesFor(options: PushReleaseOptions): void {
@@ -327,15 +328,9 @@ export async function releasePushForSignOut(
 	return endpoint;
 }
 
-const DEVICE_LOOKUP_TIMEOUT_MS = 1000;
-
-export function deviceSubscriptionEndpoint(): Promise<string | null> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const timedOut = new Promise<null>(resolve => {
-		timer = setTimeout(() => resolve(null), DEVICE_LOOKUP_TIMEOUT_MS);
-	});
-	const lookup = readSubscription().then(sub => sub?.endpoint ?? null);
-	return Promise.race([lookup, timedOut]).finally(() => clearTimeout(timer));
+export async function deviceSubscriptionEndpoint(): Promise<string | null> {
+	const sub = await readSubscription();
+	return sub?.endpoint ?? null;
 }
 
 export function disablePush(): Promise<void> {

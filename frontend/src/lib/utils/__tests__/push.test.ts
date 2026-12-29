@@ -16,6 +16,18 @@ const pushApiMock = vi.hoisted(() => ({
 
 vi.mock('#lib/services/push-api.ts', () => ({ pushApi: pushApiMock }));
 
+const openedChannels = vi.hoisted(() => {
+	const opened: BroadcastChannel[] = [];
+	const NativeBroadcastChannel = globalThis.BroadcastChannel;
+	globalThis.BroadcastChannel = class extends NativeBroadcastChannel {
+		constructor(name: string) {
+			super(name);
+			opened.push(this);
+		}
+	};
+	return opened;
+});
+
 const {
 	derivePushStatus,
 	disablePush,
@@ -347,12 +359,22 @@ describe('push browser integration', () => {
 		const enabling = enablePush();
 		await vi.waitFor(() => expect(pushApiMock.subscribe).toHaveBeenCalledTimes(1));
 		const created = (await env.pushManager.subscribe.mock.results[0]?.value) as FakeSubscription;
+		const pushChannel = openedChannels.find(c => c.name === 'vroom_push_account_switch');
+		expect(pushChannel).toBeDefined();
+		let delivered = 0;
+		let bothIgnoredDelivered = () => {};
+		const ignoredDelivered = new Promise<void>(resolve => (bothIgnoredDelivered = resolve));
+		const countDelivery = () => {
+			if (++delivered === 2) bothIgnoredDelivered();
+		};
+		pushChannel?.addEventListener('message', countDelivery);
 		const otherTab = new BroadcastChannel('vroom_push_account_switch');
 
 		otherTab.postMessage({ incomingUserId: TAB_USER });
 		otherTab.postMessage({ incomingUserId: 7 });
-		await new Promise(resolve => setTimeout(resolve, 20));
+		await ignoredDelivered;
 		expect(registrationSignal?.aborted).toBe(false);
+		pushChannel?.removeEventListener('message', countDelivery);
 		otherTab.postMessage({ incomingUserId: 'u2' });
 
 		expect(await enabling).toEqual({ ok: false, reason: 'error' });
