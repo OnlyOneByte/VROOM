@@ -87,10 +87,19 @@ export const BACKUP_CHECK_REASONS = {
 
 export type BackupSource = keyof typeof BACKUP_CHECK_REASONS;
 
+function currentFormatVersion(): Version {
+  return parseVersion(CONFIG.backup.currentVersion) as Version;
+}
+
+export function isNewerMajorVersion(version: string | undefined): boolean {
+  const recorded = parseVersion(version);
+  return recorded !== null && recorded[0] > currentFormatVersion()[0];
+}
+
 export function backupVersionError(version: string | undefined): string | null {
   const backup = parseVersion(version);
   if (!backup) return `Backup version "${String(version)}" is not a version number`;
-  const current = parseVersion(CONFIG.backup.currentVersion) as Version;
+  const current = currentFormatVersion();
   const newer = backup[0] > current[0] || (backup[0] === current[0] && backup[1] > current[1]);
   if (!newer) return null;
   return (

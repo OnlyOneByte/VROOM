@@ -9,15 +9,18 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../../test-helpers/http-client';
+import { backupVersionError, isNewerMajorVersion } from '../../../sync/backup-format';
 import type { BackupStrategyContext } from '../../../sync/backup-strategy';
 import { GoogleDriveStrategy } from '../../backup-strategies/google-drive-strategy';
+import { NEWER_MIRROR_MESSAGE as FULL_REFUSAL } from '../sheets-mirror-version';
 
 type SheetsModule = typeof import('../google-sheets-service');
 
 const PLACEHOLDER_CREDENTIAL = 'x';
 const NEWER_MIRROR_MESSAGE = 'written by a newer version of VROOM; update VROOM';
-const CURRENT_MAJOR = Number(CONFIG.backup.currentVersion.split('.')[0]);
+const [CURRENT_MAJOR, CURRENT_MINOR] = CONFIG.backup.currentVersion.split('.').map(Number);
 const NEWER_MAJOR_VERSION = `${CURRENT_MAJOR + 1}.0.0`;
+const NEWER_MINOR_VERSION = `${CURRENT_MAJOR}.${CURRENT_MINOR + 1}.0`;
 
 let ctx: TestApp;
 let store: FakeGoogleStore;
@@ -85,17 +88,36 @@ async function expectSyncedAsToday(id: string): Promise<void> {
   expect(data.metadata.version).toBe(CONFIG.backup.currentVersion);
 }
 
+function removeTab(id: string, title: string): void {
+  const ss = spreadsheet(id);
+  ss.sheets = ss.sheets.filter((s) => s.title !== title);
+  ss.values.delete(title);
+}
+
+function publishFromNewerRelease(id: string): void {
+  const ss = spreadsheet(id);
+  ss.sheets = ss.sheets.map((s) => {
+    const sheetId = ss.nextSheetId;
+    ss.nextSheetId += 1;
+    return { sheetId, title: s.title };
+  });
+  recordVersion(id, NEWER_MAJOR_VERSION);
+}
+
 describe('Sheets sync checks the version the mirror recorded', () => {
   test('a mirror written by a newer major version is refused and nothing is written', async () => {
     const id = await mirrorWithVersion(NEWER_MAJOR_VERSION);
+    removeTab(id, mod.SHEET_TABS.trips);
     const before = snapshot(id);
     const clients = makeClients();
     const batchUpdate = spyOn(clients.sheets.spreadsheets, 'batchUpdate');
     const valuesUpdate = spyOn(clients.sheets.spreadsheets.values, 'update');
     const valuesClear = spyOn(clients.sheets.spreadsheets.values, 'clear');
 
-    await expect(sync(clients)).rejects.toThrow(NEWER_MIRROR_MESSAGE);
+    const refusal = sync(clients);
 
+    await expect(refusal).rejects.toThrow(NEWER_MIRROR_MESSAGE);
+    await expect(refusal).rejects.toThrow(FULL_REFUSAL);
     expect(batchUpdate).not.toHaveBeenCalled();
     expect(valuesUpdate).not.toHaveBeenCalled();
     expect(valuesClear).not.toHaveBeenCalled();
@@ -104,6 +126,16 @@ describe('Sheets sync checks the version the mirror recorded', () => {
 
   test('a mirror written by the same version syncs as today', async () => {
     const id = await mirrorWithVersion(CONFIG.backup.currentVersion);
+    await expectSyncedAsToday(id);
+  });
+
+  test('a mirror written by a newer minor of the same major syncs as today', async () => {
+    const id = await mirrorWithVersion(NEWER_MINOR_VERSION);
+    await expectSyncedAsToday(id);
+  });
+
+  test('a mirror whose recorded version is not a version number syncs as today', async () => {
+    const id = await mirrorWithVersion('legacy');
     await expectSyncedAsToday(id);
   });
 
@@ -120,11 +152,55 @@ describe('Sheets sync checks the version the mirror recorded', () => {
   test('a mirror without a Metadata tab syncs as today', async () => {
     await seedVehicle('Toyota');
     const { id } = await sync();
-    const ss = spreadsheet(id);
-    ss.sheets = ss.sheets.filter((s) => s.title !== mod.SHEET_METADATA_TAB);
-    ss.values.delete(mod.SHEET_METADATA_TAB);
+    removeTab(id, mod.SHEET_METADATA_TAB);
     await seedVehicle('Honda');
     await expectSyncedAsToday(id);
+  });
+
+  test('a mirror a newer release published after the version check is left as it published it', async () => {
+    const id = await mirrorWithVersion(CONFIG.backup.currentVersion);
+    const clients = makeClients();
+    const spreadsheets = clients.sheets.spreadsheets;
+    const batchUpdate = spreadsheets.batchUpdate.bind(spreadsheets);
+    let published: ReturnType<typeof snapshot> | undefined;
+    spreadsheets.batchUpdate = ((params: Parameters<typeof batchUpdate>[0]) => {
+      if (!published) {
+        publishFromNewerRelease(id);
+        published = snapshot(id);
+      }
+      return batchUpdate(params);
+    }) as typeof spreadsheets.batchUpdate;
+
+    await expect(sync(clients)).rejects.toThrow(FULL_REFUSAL);
+
+    expect(published).toBeDefined();
+    expect(snapshot(id)).toEqual(published as ReturnType<typeof snapshot>);
+  });
+
+  test('the refusal does not quote the recorded version cell', async () => {
+    const cell = `${CURRENT_MAJOR + 1}.0.0`;
+    await mirrorWithVersion(cell);
+
+    const error = (await sync().catch((err: unknown) => err)) as Error;
+
+    expect(error.message).toBe(FULL_REFUSAL);
+    expect(error.message).not.toContain(cell);
+  });
+});
+
+describe('only a newer major counts as a newer mirror; restore keeps its own rule', () => {
+  test('isNewerMajorVersion is true only for a parseable newer major', () => {
+    expect(isNewerMajorVersion(NEWER_MAJOR_VERSION)).toBe(true);
+    expect(isNewerMajorVersion(NEWER_MINOR_VERSION)).toBe(false);
+    expect(isNewerMajorVersion(CONFIG.backup.currentVersion)).toBe(false);
+    expect(isNewerMajorVersion('legacy')).toBe(false);
+    expect(isNewerMajorVersion(undefined)).toBe(false);
+  });
+
+  test('restore still refuses a newer minor and a malformed version', () => {
+    expect(backupVersionError(NEWER_MINOR_VERSION)).not.toBeNull();
+    expect(backupVersionError('legacy')).not.toBeNull();
+    expect(backupVersionError(CONFIG.backup.currentVersion)).toBeNull();
   });
 });
 

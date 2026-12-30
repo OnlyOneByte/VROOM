@@ -8,7 +8,13 @@ import { logger } from '../../../utils/logger';
 import { backupService } from '../../sync/backup';
 import { decryptRefreshToken } from '../domains/storage/registry';
 import { GoogleDriveService } from './google-drive-service';
-import { newerMirrorError, parseSheetRows, recordedMirrorVersion } from './sheets-mirror-version';
+import {
+  formatSheetCell,
+  newerMirrorError,
+  parseSheetRows,
+  recordedMirrorVersion,
+  tabSwapRequests,
+} from './sheets-mirror-version';
 
 // Hand-maintained: a schema column missing here is silently dropped from backups.
 export const SHEET_HEADERS = {
@@ -469,9 +475,11 @@ export class GoogleSheetsService {
     const existingSpreadsheet = await this.findVroomSpreadsheet(targetFolderId, displayName);
 
     let spreadsheetId: string;
+    let checkedMetadataTabId: number | null = null;
     if (existingSpreadsheet) {
       spreadsheetId = existingSpreadsheet.id;
-      await this.refuseMirrorFromNewerVersion(spreadsheetId);
+      const { sheets } = await this.getSpreadsheetInfo(spreadsheetId);
+      checkedMetadataTabId = await this.checkMirrorVersion(spreadsheetId, sheets);
     } else {
       const spreadsheet = await this.createSpreadsheet(spreadsheetName);
       if (!spreadsheet.spreadsheetId) {
@@ -485,7 +493,7 @@ export class GoogleSheetsService {
       await this.driveService.moveFile(spreadsheetId, targetFolderId, 'root');
     }
 
-    await this.updateSpreadsheetWithUserData(spreadsheetId, userId);
+    await this.updateSpreadsheetWithUserData(spreadsheetId, userId, checkedMetadataTabId);
     return this.getSpreadsheetInfo(spreadsheetId);
   }
 
@@ -559,15 +567,19 @@ export class GoogleSheetsService {
     };
   }
 
-  private async refuseMirrorFromNewerVersion(spreadsheetId: string): Promise<void> {
-    const info = await this.getSpreadsheetInfo(spreadsheetId);
-    if (!info.sheets.some((sheet) => sheet.title === SHEET_METADATA_TAB)) return;
+  private async checkMirrorVersion(
+    spreadsheetId: string,
+    sheets: SpreadsheetInfo['sheets']
+  ): Promise<number | null> {
+    const metadataTab = sheets.find((sheet) => sheet.title === SHEET_METADATA_TAB);
+    if (!metadataTab) return null;
     const grid = await this.readSheetData(
       spreadsheetId,
       `${SHEET_METADATA_TAB}!A:${SHEET_READ_LAST_COLUMN}`
     );
     const refusal = newerMirrorError(recordedMirrorVersion(grid));
     if (refusal) throw refusal;
+    return metadataTab.id;
   }
 
   private async ensureRequiredSheets(spreadsheetId: string): Promise<void> {
@@ -589,7 +601,8 @@ export class GoogleSheetsService {
 
   private async updateSpreadsheetWithUserData(
     spreadsheetId: string,
-    userId: string
+    userId: string,
+    checkedMetadataTabId: number | null
   ): Promise<void> {
     await this.ensureRequiredSheets(spreadsheetId);
     const { metadata: _metadata, ...snapshot } = await backupService.createBackup(userId);
@@ -612,12 +625,13 @@ export class GoogleSheetsService {
       headers: SHEET_METADATA_HEADERS,
     });
 
-    await this.writeAllSheetsAtomically(spreadsheetId, tables);
+    await this.writeAllSheetsAtomically(spreadsheetId, tables, checkedMetadataTabId);
   }
 
   private async writeAllSheetsAtomically(
     spreadsheetId: string,
-    tables: { title: string; rows: Record<string, unknown>[]; headers: readonly string[] }[]
+    tables: { title: string; rows: Record<string, unknown>[]; headers: readonly string[] }[],
+    checkedMetadataTabId: number | null
   ): Promise<void> {
     const stagingTitles = tables.map((t) => `${t.title}${SHEET_STAGING_SUFFIX}`);
     await this.deleteSheetsByTitle(spreadsheetId, stagingTitles);
@@ -644,27 +658,17 @@ export class GoogleSheetsService {
       throw err;
     }
 
-    // Sheets appends new tabs at the end, so the index must be set explicitly.
     const info = await this.getSpreadsheetInfo(spreadsheetId);
     const idByTitle = new Map(info.sheets.map((s) => [s.title, s.id]));
-    const requests: sheets_v4.Schema$Request[] = [];
-    for (const t of tables) {
-      const oldId = idByTitle.get(t.title);
-      if (oldId !== undefined) {
-        requests.push({ deleteSheet: { sheetId: oldId } });
-      }
+    if (idByTitle.get(SHEET_METADATA_TAB) !== checkedMetadataTabId) {
+      await this.checkMirrorVersion(spreadsheetId, info.sheets).catch(async (err) => {
+        await this.deleteSheetsByTitle(spreadsheetId, stagingTitles).catch(() => undefined);
+        throw err;
+      });
     }
-    tables.forEach((t, index) => {
-      const stagingId = idByTitle.get(`${t.title}${SHEET_STAGING_SUFFIX}`);
-      if (stagingId !== undefined) {
-        requests.push({
-          updateSheetProperties: {
-            properties: { sheetId: stagingId, title: t.title, index },
-            fields: 'title,index',
-          },
-        });
-      }
-    });
+    // Sheets appends new tabs at the end, so the index must be set explicitly.
+    const titles = tables.map((t) => t.title);
+    const requests = tabSwapRequests(titles, SHEET_STAGING_SUFFIX, idByTitle);
     await this.sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
   }
 
@@ -687,7 +691,7 @@ export class GoogleSheetsService {
   ): Promise<void> {
     const values = [
       [...headers],
-      ...data.map((row) => headers.map((header) => this.formatValue(row[header]))),
+      ...data.map((row) => headers.map((header) => formatSheetCell(row[header]))),
     ];
 
     await this.sheets.spreadsheets.values.update({
@@ -697,14 +701,6 @@ export class GoogleSheetsService {
       valueInputOption: 'RAW',
       requestBody: { values },
     });
-  }
-
-  private formatValue(value: unknown): string {
-    if (value === null || value === undefined) return '';
-    if (value instanceof Date) return value.toISOString();
-    if (typeof value === 'boolean') return value ? 'true' : 'false';
-    if (typeof value === 'object') return JSON.stringify(value);
-    return String(value);
   }
 
   async readSheetData(
