@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, posix, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RESTORE_PART_MAX_BYTES } from '../api/sync/restore-body-limit';
 import { GLOBAL_MAX_BODY_SIZE } from '../app';
@@ -652,8 +652,13 @@ function unclassifiable(service: string, what: string, value: unknown): Error {
   return new Error(`${service}: cannot classify ${what} ${JSON.stringify(value)}`);
 }
 
+function normalizedPath(source: string): string {
+  const path = posix.normalize(source);
+  return path.length > 1 ? path.replace(/\/+$/, '') : path;
+}
+
 function exposesSocket(hostPath: string): boolean {
-  const path = hostPath.length > 1 ? hostPath.replace(/\/+$/, '') : hostPath;
+  const path = normalizedPath(hostPath);
   return SOCKET_FILE.test(path) || SOCKET_ANCESTORS.includes(path);
 }
 
@@ -661,7 +666,7 @@ function bindSourceExposesSocket(service: string, source: string): boolean {
   if (source.includes('$')) throw unclassifiable(service, 'bind source', source);
   if (source.startsWith('/')) return exposesSocket(source);
   if (RELATIVE_PATH.test(source) && !source.split('/').includes('..')) {
-    return SOCKET_FILE.test(source.replace(/\/+$/, ''));
+    return SOCKET_FILE.test(normalizedPath(source));
   }
   throw unclassifiable(service, 'bind source', source);
 }
@@ -691,7 +696,8 @@ function serviceByReference(deployment: Deployment, reference: string): string |
 
 function controlsHost(deployment: Deployment, name: string, seen: string[] = []): boolean {
   const service = deployment.services[name];
-  if (service.volumes?.some((volume) => volumeExposesSocket(name, volume))) return true;
+  const mounts = (service.volumes ?? []).map((volume) => volumeExposesSocket(name, volume));
+  if (mounts.includes(true)) return true;
   return (service.volumes_from ?? []).some((entry) => {
     const reference = entry.replace(/:(ro|rw)$/, '');
     const source = serviceByReference(deployment, reference);
@@ -737,13 +743,16 @@ function hostControlServices(deployment: Deployment): string[] {
 }
 
 function hostControlOverlaps(deployment: Deployment): string[] {
+  const networksOf = new Map(
+    Object.keys(deployment.services).map((name) => [name, attachments(deployment, name)])
+  );
   const appNetworks = new Set(
     Object.keys(deployment.services)
       .filter((name) => isAppService(deployment, name))
-      .flatMap((name) => attachments(deployment, name))
+      .flatMap((name) => networksOf.get(name) ?? [])
   );
   return hostControlServices(deployment).flatMap((name) =>
-    attachments(deployment, name)
+    (networksOf.get(name) ?? [])
       .filter((network) => appNetworks.has(network))
       .map((network) => `${name} on ${network}`)
   );
@@ -807,6 +816,13 @@ describe('privileged service isolation in the example stacks', () => {
     ['the /run socket', '    volumes: ["/run/docker.sock:/var/run/docker.sock:ro"]'],
     ['a long-form bind', '    volumes: [{ type: bind, source: /var/run, target: /host-run }]'],
     ['a parent directory', '    volumes: ["/run/:/host-run:ro"]'],
+    ['a parent directory with a dot segment', '    volumes: ["/var/run/.:/host-run"]'],
+    ['a parent directory with a doubled slash', '    volumes: ["//var/run:/host-run"]'],
+    ['a path climbing back to the socket', '    volumes: ["/var/../run/./docker.sock:/sock"]'],
+    [
+      'a long-form bind with a dot segment',
+      '    volumes: [{ type: bind, source: /var/run/., target: /host-run }]',
+    ],
     ['an inherited mount', '    volumes_from: ["holder:ro"]'],
     ['an unresolved inherited mount', '    volumes_from: ["container:elsewhere"]'],
   ])('the guard recognises %s', (_label, mount) => {
@@ -845,6 +861,14 @@ ${mount}
     ['a long-form mount without a type', '    volumes: [{ source: /var/run, target: /host-run }]'],
     ['an unknown mount type', '    volumes: [{ type: npipe, source: x, target: /x }]'],
     ['a bind source climbing out of the stack folder', '    volumes: ["../run:/host-run"]'],
+    [
+      'an interpolated mount after a recognised socket mount',
+      `    volumes: ["/var/run/docker.sock:/var/run/docker.sock", "\${CONFIG_DIR}:/config"]`,
+    ],
+    [
+      'an interpolated long-form bind after a recognised socket mount',
+      `    volumes: ["/var/run/docker.sock:/sock", { type: bind, source: "\${CONFIG_DIR}", target: /config }]`,
+    ],
   ])('the guard fails closed on %s', (_label, mount) => {
     const deployment = fixture(`
 services:
@@ -914,6 +938,25 @@ services:
     network_mode: ${JSON.stringify(mode)}
 `);
     expect(() => hostControlOverlaps(deployment)).toThrow(/^helper: cannot resolve network_mode/);
+  });
+
+  test.each([
+    ['no network', 'none'],
+    ['the host namespace', 'host'],
+    ['a container outside the file', 'container:elsewhere'],
+  ])('the guard fails closed on an ordinary service using %s', (_label, mode) => {
+    const deployment = fixture(`
+services:
+  backend:
+    image: ghcr.io/onlyonebyte/vroom/backend:0.2.0
+  sidecar:
+    image: busybox:1.36
+    network_mode: ${JSON.stringify(mode)}
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    networks: [own-net]
+`);
+    expect(() => hostControlOverlaps(deployment)).toThrow(/^sidecar: cannot resolve network_mode/);
   });
 
   test('the guard fails closed on an app service in an unresolved namespace', () => {
