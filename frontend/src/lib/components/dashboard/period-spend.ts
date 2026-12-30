@@ -9,7 +9,7 @@ import {
 	type SharedSummary
 } from './period-data';
 
-export { ownerCurrencyMoved, type PeriodData, type SharedSummary } from './period-data';
+export type { PeriodData, SharedSummary } from './period-data';
 
 export function sharedSummaries(selected: TimePeriod, shared: Vehicle[]): Promise<SharedSummary[]> {
 	return Promise.all(

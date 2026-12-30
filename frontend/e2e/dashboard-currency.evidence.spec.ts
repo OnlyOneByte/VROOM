@@ -4,6 +4,7 @@ import {
 	VEHICLE_CAMRY,
 	addSessionCookie,
 	fulfillData,
+	fulfillVehicles,
 	mockApi,
 	vehicleRules
 } from './support/mock-api';
@@ -55,7 +56,15 @@ const KIWI_POLICY = {
 	updatedAt: '2025-06-02T12:00:00.000Z'
 };
 
-function summary(vehicleId: string, amount: number) {
+interface RoadsterOwner {
+	currency: string;
+	amount: number;
+	refreshFails: boolean;
+}
+
+const KENJI_IN_YEN = { currency: 'JPY', amount: 5000, refreshFails: false } satisfies RoadsterOwner;
+
+function summary(vehicleId: string, amount: number, currency?: string) {
 	return {
 		totalAmount: amount,
 		expenseCount: 1,
@@ -68,7 +77,8 @@ function summary(vehicleId: string, amount: number) {
 			runningTotal: amount,
 			previous: null,
 			byVehicle: [{ vehicleId, ownershipTotal: 0, runningTotal: amount, previous: null }]
-		}
+		},
+		...(currency ? { currency } : {})
 	};
 }
 
@@ -84,13 +94,24 @@ const EMPTY_QUERY = {
 	compare: null
 };
 
-async function seed(page: Page) {
+async function seed(page: Page, owner: RoadsterOwner) {
 	await page.clock.setFixedTime(LAST_COVERED_DAY);
 	await mockApi(page, { vehicles: [OWN_CAMRY, SHARED_ROADSTER] });
+	await page.route(
+		url => url.pathname === '/api/v1/vehicles',
+		route => {
+			if (route.request().method() !== 'GET') return route.fallback();
+			if (owner.refreshFails) return route.abort();
+			return fulfillVehicles(route, [
+				OWN_CAMRY,
+				{ ...SHARED_ROADSTER, ownerCurrency: owner.currency }
+			]);
+		}
+	);
 	await page.route('**/api/v1/expenses/summary**', route => {
 		const vehicleId = new URL(route.request().url()).searchParams.get('vehicleId');
 		return vehicleId === SHARED_ROADSTER.id
-			? fulfillData(route, summary(SHARED_ROADSTER.id, 5000))
+			? fulfillData(route, summary(SHARED_ROADSTER.id, owner.amount, owner.currency))
 			: fulfillData(route, summary(OWN_CAMRY.id, 100));
 	});
 	await page.route('**/api/v1/analytics/query**', route => fulfillData(route, EMPTY_QUERY));
@@ -108,6 +129,34 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
 	await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
 }
 
+async function expectNoOverflow(page: Page) {
+	const overflow = await page.evaluate(
+		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+	);
+	expect(overflow).toBeLessThanOrEqual(0);
+}
+
+async function switchToSevenDays(page: Page) {
+	await page.getByRole('combobox', { name: 'Period: 30 days' }).click();
+	await page.getByRole('option', { name: '7 days' }).click();
+	await expect(page.getByRole('combobox', { name: 'Period: 7 days' })).toBeVisible();
+}
+
+async function expectRoadsterInEuros(page: Page) {
+	const hero = page.getByTestId('dashboard-hero');
+	await expect(hero.getByText('$100.00', { exact: true })).toBeVisible();
+	await expect(hero).not.toContainText('$140.00');
+	await expect(page.getByTestId('dashboard-kept-apart')).toHaveText(
+		'€40.00 on cars shared with you, kept in EUR so not in this total'
+	);
+	const roadster = page
+		.getByTestId('vehicle-rows')
+		.getByRole('listitem')
+		.filter({ hasText: '2021 Mazda Roadster' });
+	await expect(roadster).toContainText('€40.00');
+	await expect(roadster).not.toContainText('¥');
+}
+
 test.use({ timezoneId: 'Pacific/Auckland', locale: 'en-US' });
 
 for (const theme of ['light', 'dark'] as const) {
@@ -115,14 +164,17 @@ for (const theme of ['light', 'dark'] as const) {
 		const label = `${theme}-${width}`;
 
 		test.describe(`Shared cars in another currency, ${theme} at ${width}px`, () => {
+			let owner: RoadsterOwner;
+
 			test.beforeEach(async ({ page, context }) => {
+				owner = { ...KENJI_IN_YEN };
 				await page.setViewportSize({ width, height: width === 375 ? 812 : 900 });
 				await context.addInitScript(
 					mode => localStorage.setItem('vroom-theme-preference', mode),
 					theme
 				);
 				await addSessionCookie(context);
-				await seed(page);
+				await seed(page, owner);
 			});
 
 			test('the dashboard total leaves out the JPY car and shows it apart in yen', async ({
@@ -158,6 +210,43 @@ for (const theme of ['light', 'dark'] as const) {
 					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
 				);
 				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
+			test('after the owner moves to euros, a period change labels and keeps apart the car in EUR', async ({
+				page
+			}, testInfo) => {
+				await page.goto('/dashboard');
+				await expect(page.getByTestId('dashboard-kept-apart')).toContainText('¥5,000');
+				await capture(page, testInfo, `dashboard-owner-currency-before-${label}`);
+
+				Object.assign(owner, { currency: 'EUR', amount: 40 });
+				const refresh = page.waitForRequest(
+					request =>
+						new URL(request.url()).pathname === '/api/v1/vehicles' && request.method() === 'GET'
+				);
+				await switchToSevenDays(page);
+				await refresh;
+				await expectRoadsterInEuros(page);
+				await capture(page, testInfo, `dashboard-owner-currency-after-${label}`);
+				await expectNoOverflow(page);
+			});
+
+			test('when the vehicle list refresh fails, the card still shows the summary in EUR', async ({
+				page
+			}, testInfo) => {
+				await page.goto('/dashboard');
+				await expect(page.getByTestId('dashboard-kept-apart')).toContainText('¥5,000');
+
+				Object.assign(owner, { currency: 'EUR', amount: 40, refreshFails: true });
+				const refresh = page.waitForEvent(
+					'requestfailed',
+					request => new URL(request.url()).pathname === '/api/v1/vehicles'
+				);
+				await switchToSevenDays(page);
+				await refresh;
+				await expectRoadsterInEuros(page);
+				await capture(page, testInfo, `dashboard-owner-currency-refresh-failed-${label}`);
+				await expectNoOverflow(page);
 			});
 
 			test('the Vehicles list formats each car in its own currency', async ({ page }, testInfo) => {

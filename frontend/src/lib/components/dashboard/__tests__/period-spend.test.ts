@@ -9,7 +9,8 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 	analyticsApi: { query: () => Promise.resolve(null) }
 }));
 
-import { ownerCurrencyMoved, sharedSummaries } from '../period-spend.ts';
+import { sharedSummaries } from '../period-spend.ts';
+import { ownerCurrencyMoved, summaryCurrencies, withReloaded } from '../dashboard-data.ts';
 import { periodSpendIn } from '../period-data.ts';
 
 function fuel(vehicleId: string, amount: number, currency?: string): ExpenseSummary {
@@ -30,15 +31,23 @@ function fuel(vehicleId: string, amount: number, currency?: string): ExpenseSumm
 	};
 }
 
+const STAMP = '2024-01-01T12:00:00.000Z';
+
 function sharedCar(id: string, ownerCurrency: string): Vehicle {
 	return {
 		id,
+		userId: 'owner-sam',
 		make: 'Ford',
 		model: 'Transit',
 		year: 2021,
+		vehicleType: 'gas',
+		trackFuel: true,
+		trackCharging: false,
 		ownerCurrency,
-		sharedAccess: { sharedBy: 'Sam' }
-	} as unknown as Vehicle;
+		sharedAccess: { level: 'viewer', sharedBy: 'Sam', shareId: `share-${id}` },
+		createdAt: STAMP,
+		updatedAt: STAMP
+	} satisfies Vehicle;
 }
 
 function answer(byVehicle: Record<string, ExpenseSummary>) {
@@ -134,5 +143,29 @@ describe('owner currency moved', () => {
 				{ vehicleId: 'kei', currency: 'EUR', summary: fuel('kei', 50) }
 			])
 		).toBe(true);
+	});
+});
+
+describe('summary currencies', () => {
+	test('map each car to the currency its own summary reports, skipping rows without one', () => {
+		const currencies = summaryCurrencies([
+			{ vehicleId: 'van', currency: 'USD', summary: fuel('van', 7) },
+			{ vehicleId: 'kei', currency: 'EUR', summary: fuel('kei', 50) },
+			{ vehicleId: 'old', currency: undefined, summary: fuel('old', 3) }
+		]);
+
+		expect(Object.fromEntries(currencies)).toEqual({ van: 'USD', kei: 'EUR' });
+	});
+});
+
+describe('with reloaded', () => {
+	test('updates the cars already shown and neither adds nor drops any', () => {
+		const shown = [sharedCar('van', 'USD'), sharedCar('kei', 'JPY')];
+		const merged = withReloaded(shown, [sharedCar('van', 'EUR'), sharedCar('truck', 'USD')]);
+
+		expect(merged.map(v => [v.id, v.ownerCurrency])).toEqual([
+			['van', 'EUR'],
+			['kei', 'JPY']
+		]);
 	});
 });

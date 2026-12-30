@@ -24,7 +24,6 @@
 	import SharingUpdatesCard from '#lib/components/dashboard/SharingUpdatesCard.svelte';
 	import {
 		loadPeriodSpend,
-		ownerCurrencyMoved,
 		sharedSummaries,
 		type PeriodData,
 		type SharedSummary
@@ -33,6 +32,9 @@
 		attentionItems,
 		periodSpendIn,
 		highestMonth,
+		ownerCurrencyMoved,
+		summaryCurrencies,
+		withReloaded,
 		PERIOD_PHRASES,
 		RUNNING_CATEGORIES,
 		type VehicleRow
@@ -166,6 +168,7 @@
 		return vehicleRows.some(row => owned.has(row.id) && row.runningPerDistance === null);
 	});
 	let spend = $derived(periodSpendIn(periodData, settingsStore.settings?.currencyUnit ?? 'USD'));
+	let spendCurrencies = $derived(summaryCurrencies(periodData.shared));
 	let distanceUnit = $derived<DistanceUnit>(settingsStore.unitPreferences.distanceUnit);
 	let distanceLabel = $derived(getDistanceUnitLabel(distanceUnit, true));
 
@@ -187,7 +190,7 @@
 				detail: notes.join(' · '),
 				spend: spend.byVehicle.get(v.id) ?? 0,
 				runningPerDistance: perVehicle.get(v.id) ?? null,
-				currency: v.ownerCurrency
+				currency: spendCurrencies.get(v.id) ?? v.ownerCurrency
 			};
 		});
 	});
@@ -270,6 +273,7 @@
 	});
 
 	const nextPeriodRequest = latest();
+	const nextVehicleRefresh = latest();
 
 	function monthsAgoSeconds(months: number): number {
 		const now = new Date();
@@ -321,6 +325,7 @@
 		isUpdatingPeriod = false;
 		loadError = null;
 		cachedReads.reset();
+		nextVehicleRefresh();
 		const isCurrentPeriod = nextPeriodRequest();
 		const selected = period;
 		try {
@@ -387,9 +392,10 @@
 
 	function followOwnerCurrency(listed: Vehicle[], rows: SharedSummary[]) {
 		if (!ownerCurrencyMoved(listed, rows)) return;
+		const isCurrent = nextVehicleRefresh();
 		vehicleApi.getVehicles({ includeShared: true }).then(
 			reloaded => {
-				vehicles = reloaded;
+				if (isCurrent()) vehicles = withReloaded(vehicles, reloaded);
 			},
 			error => logLoadFailure(error, "Couldn't refresh your vehicles")
 		);
