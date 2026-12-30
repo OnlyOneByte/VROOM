@@ -8,6 +8,7 @@ import type { ParsedBackupData, StorageConfig } from '../../types';
 import { logger } from '../../utils/logger';
 import { storagePathSchema } from '../../utils/paths';
 import { unitPreferencesSchema } from '../../utils/unit-preferences-schema';
+import { ALLOWED_MIME_TYPES } from '../photos/helpers';
 import { structuredInsurance } from './insurance-upgrade';
 import { centsToMinorUnits, dollarsToCents } from './money-rescale';
 
@@ -215,7 +216,11 @@ export class BackupFormatChecks {
       },
       {
         reason: reasons.rows,
-        errors: [...rowErrors, ...this.validateJsonColumnShapes(backup)],
+        errors: [
+          ...rowErrors,
+          ...this.validateJsonColumnShapes(backup),
+          ...this.validatePhotoTypes(backup),
+        ],
       },
       {
         reason: reasons.references,
@@ -260,6 +265,12 @@ export class BackupFormatChecks {
       }
     }
     return errors;
+  }
+
+  private validatePhotoTypes(backup: ParsedBackupData): string[] {
+    return (backup.photos ?? [])
+      .filter((row) => !ALLOWED_MIME_TYPES.includes(String(row.mimeType)))
+      .map((row) => `photos[${row.id}]: mimeType "${row.mimeType}" is not an allowed photo type`);
   }
 
   private validateArray(

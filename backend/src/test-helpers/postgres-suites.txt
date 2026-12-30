@@ -237,6 +237,7 @@ src/api/photos/__tests__/photo-repository.property.test.ts
 src/api/photos/__tests__/photo-route-round-trips.test.ts
 src/api/photos/__tests__/photo-serve-conditional-get.test.ts
 src/api/photos/__tests__/photo-serve-headers.test.ts
+src/api/photos/__tests__/photo-serve-type.test.ts
 src/api/photos/__tests__/photo-service.property.test.ts
 src/api/photos/__tests__/photo-user-scoped.property.test.ts
 src/api/photos/__tests__/photos-import-roundtrip.test.ts
@@ -428,6 +429,7 @@ src/api/sync/__tests__/restore-no-row-merge.test.ts
 src/api/sync/__tests__/restore-orphan-photos.test.ts
 src/api/sync/__tests__/restore-photo-files.test.ts
 src/api/sync/__tests__/restore-photo-ref-provider-scope.test.ts
+src/api/sync/__tests__/restore-photo-type.test.ts
 src/api/sync/__tests__/restore-planner-stats.test.ts
 src/api/sync/__tests__/restore-providers.test.ts
 src/api/sync/__tests__/restore-refusal-reason.test.ts
