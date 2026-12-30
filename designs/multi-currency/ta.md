@@ -58,15 +58,24 @@ backups carry it, how the result is rounded, and how a converted total is labell
   cars kept in another currency stay out of the total, buckets and period before, but keep their
   row") and `__tests__/dashboard-hero.test.ts:151`.
 
+**The currency tag can be stale.** `sharedSummaries` tags each summary with the vehicle list's
+`ownerCurrency`, loaded once with the page. A period change (`+page.svelte:399-405`) refetches
+the summaries but reuses that list. The server scales each summary in the currency at the
+summary request (`currencyAtCheck`, `money-scale.ts:8-15`), and the response doesn't say which
+one. So if a shared car's owner changes GBP to EUR while the viewer's dashboard is open, the next
+€100 summary is still tagged GBP. Today that mislabels the kept-apart line as £100. If the owner
+moves from the viewer's currency to another one, the stale tag adds €100 to a USD total as $100.
+
 So the conversion has one natural seam: `periodSpendIn` already holds, per foreign currency, the
-amount that is kept apart. Nothing on the server has to change to do the arithmetic.
+amount that is kept apart. It is only safe once each summary says which currency it is in (§4,
+slice S1). The arithmetic needs no other server change.
 
 ## 2. Rate sources (AC2)
 
 | | A. User-entered rate | B. Bundled table | C. External rate API |
 |---|---|---|---|
 | What | The viewer types "1 JPY = 0.0062 EUR" once per foreign currency | A JSON table in the release, like `usd-rates.json`, crossed through USD | The server fetches reference rates (an ECB-based service, or one the admin configures) |
-| Network calls | None | None | One per refresh, from the server, only after opt-in |
+| Network calls | None | None | At most one a day, from the server, only while the admin switch is on and at least one account has opted in |
 | Offline / air-gapped server | Works | Works | Uses the last fetched rate, labelled with its date. Air-gapped servers never get one |
 | Privacy | Nothing leaves the server | Nothing leaves the server | The provider sees the server's IP and when it asks. Fetching the whole table, not single pairs, hides which currencies the server uses. No amounts or user ids are sent |
 | Accuracy | As fresh as the user keeps it | Stale up to a release cycle or more. The community table is deliberately approximate and reviewed yearly | Daily |
@@ -80,11 +89,24 @@ summary does. With A or B the rate arrives with the settings the page already lo
 no new failure. With C the fetch runs on its own schedule on the server and never blocks a page.
 If no rate has been fetched yet, the currency stays kept apart, as it is today.
 
-**Privacy rule.** VROOM makes no outbound call for this unless someone has opted in. With C that
-means a server setting the admin turns on (off by default, in `server_settings`, not an env var),
-and then a per-user choice to accept fetched rates. As with community-stats consent
-(`withoutCommunityConsent`, `backend/src/api/sync/restore-preferences.ts:39`), a restore never
-carries the consent across. The browser never calls the rate provider: CSP stays as it is.
+**Privacy rule.** VROOM makes no outbound call for this unless someone has opted in. With C,
+two controls must both be on, and the server checks them right before each request, not only when
+the job is scheduled:
+
+1. the admin's server setting (off by default, in `server_settings`, not an env var), and
+2. at least one account that has turned on "suggest reference rates" (off by default, a
+   preference of its own).
+
+The admin switch alone makes no call: with it on and nobody opted in, the daily job does nothing.
+The first request goes out at the first daily run after the first user opts in. Consent can be
+withdrawn in two ways. If the admin turns the switch off, or the last opted-in user turns theirs
+off, the job makes no further request, starting with the next run. A request already in flight
+finishes, and if the gate closed meanwhile its result is thrown away. Turning the admin switch off also deletes the cached
+table. A user who opts out stops getting suggestions at once. The rates they already accepted are
+kept as their own entered rates. As with community-stats consent (`withoutCommunityConsent`,
+`backend/src/api/sync/restore-preferences.ts:39`), a restore never carries the per-user choice
+across, and `server_settings` isn't in backups at all. The browser never calls the rate provider:
+CSP stays as it is.
 
 **Reusing `usd-rates.json` (B)** would make displayed totals depend on a table whose edits
 re-noise community buckets (`docs/architecture.md:488`). The two would then pull in different
@@ -93,7 +115,7 @@ chosen, it should be a separate table.
 
 **Recommendation: A.** It is the only source that needs no network, no setup, and no new
 dependency, and it covers every currency. C can come later as an add-on that suggests a rate into
-the same per-user field (slice S4), so choosing A first closes nothing off.
+the same per-user field (slice S5), so choosing A first closes nothing off.
 
 ## 3. Storage of rates (AC3)
 
@@ -102,15 +124,19 @@ the same per-user field (slice S4), so choosing A first closes nothing off.
 | Shape | Rates computed on demand (B in code, or C fetched on every view) | One current rate per (viewer, source currency, target currency) | A rate per currency pair per day |
 | Schema | None | Additive: a JSON column `display_rates` on `user_preferences`, default `{}` | New table, server-wide (fetched public data) or per user |
 | Backup format | Unchanged | `user_preferences` is already backed up and restored (`restore-preferences.ts`), so the column travels with it. The format goes from `4.1.0` (`backend/src/config.ts:524`) to `4.2.0` | A server-wide cache can be re-fetched, so it goes on `EXCLUDED_BY_DESIGN` in `backup-table-coverage.test.ts` with that reason. A per-user table needs backup, restore and Sheets support |
-| Restore | Nothing to restore | A 4.1 backup restores with `{}` (conversion off until the user adds rates). A 4.2 backup on an older server is refused by `backupVersionError` (`backup-format.ts:100`) with "update VROOM", the existing rule for any minor bump | Per-user: as for per user. Server-wide: rebuilt by the next fetch |
+| Restore | Nothing to restore | Depends on the mode and on whether the account already has a settings row: see the table below. A 4.2 backup on an older server is refused by `backupVersionError` (`backup-format.ts:100`) with "update VROOM", the existing rule for any minor bump. The Sheets mirror needs its own guard (below) | Per-user: as for per user. Server-wide: rebuilt by the next fetch |
 | Works with | B, or C with a network call on every page view (rejected for privacy) | A, and C later | C only, since nobody types daily rates |
 | Backend work | None | Settings read/write and validation | The summary must return per-day sums per shared car, including the previous period: an L change across the summary and analytics queries |
 
 Points that hold for the per-user shape:
 
-- Each entry keeps its target: `{ "JPY": { "rate": "0.0062", "to": "EUR", "setAt": 1735689600, "source": "entered" } }`.
-  If the viewer changes currency, entries whose `to` no longer matches are ignored rather than
-  applied to the wrong currency, and they aren't deleted. Changing back brings them back.
+- Each entry is keyed by its currency pair, source then target:
+  `{ "JPY/EUR": { "rate": "0.0062", "setAt": 1735689600, "source": "entered" } }`. A viewer who
+  saves JPY→EUR, switches to USD and saves JPY→USD keeps both entries, `JPY/EUR` and `JPY/USD`.
+  Only the pairs whose target is the viewer's current currency are applied. The others are kept,
+  not deleted, so switching back to EUR uses the JPY→EUR rate again, and a backup holds every
+  pair. Saving a pair replaces only that pair. Validation caps the map at 300 pairs, with both
+  halves of each key known currencies and different from each other.
 - The rate is a decimal string, not a float, so a backup round-trips it exactly. Its key is
   `rate`, so `MONEY_CENTS_FIELDS` (`backend/src/api/sync/money-rescale.ts:8`) never rescales it.
   A test pins that a currency-change restore leaves it alone.
@@ -123,6 +149,48 @@ Points that hold for the per-user shape:
   strictly, but it needs its own backup, restore and Sheets wiring. That is more work for at most
   a handful of rows per user.
 
+**Restore, by mode.** A replace writes the backup's settings row. On SQLite it deletes the old
+row and inserts the backup's. On Postgres it updates the kept row with every column, and any
+column the backup omits goes to its insert default (`importPreferences`,
+`restore-preferences.ts:75-90`). A merge inserts the backup's row with `onConflictDoNothing`
+(`restore.ts:640`, called from `:1035`), so an existing settings row wins whole.
+
+| Backup | Replace | Merge, account has a settings row | Merge, account has none |
+|---|---|---|---|
+| 4.1 (no `displayRates`) | `{}`. The live rates are cleared, like every setting the backup lacks, and conversion falls back to kept apart until rates are entered again | The live rates stay. Nothing is imported | `{}` (the default) |
+| 4.2 | The backup's rates replace the live ones | The live rates stay. The backup's rates are not imported, like its currency and every other preference | The backup's rates |
+| 4.2 on a 4.1 server | Refused | Refused | Refused |
+
+Nearly every account has a settings row, so a merge in practice never changes rates. This TA keeps
+that rule: rates are preferences, and a merge keeps preferences as they are. A per-pair merge,
+adding backup pairs the live map lacks, would be new behaviour with its own tests. It can be added
+later without a format change. S3 pins each cell of the table above with a test on both
+databases.
+
+**The Sheets mirror on a rollback.** The restore guard protects a restore, but not the mirror's
+writer. `newerMirrorError` (`sheets-mirror-version.ts:34-37`) refuses only a newer major, and
+`sheets-mirror-version.test.ts:147` pins that a mirror written by a newer minor of the same major
+syncs as today. After a rollback from the 4.2 build to a 4.1 build, the next sync
+(`google-sheets-service.ts:474`) rewrites every tab from the older build's backup, with its own
+headers (`:597-615`), and stamps `Metadata` 4.1.0. It then deletes the old tabs (`:650-654`), so
+`displayRates` drops out of the mirror without any restore guard running. The database itself
+keeps the rates, because the column is additive and the 4.1 build never writes it. Rolling forward
+brings them back, and the next sync writes them to the mirror again. What is lost is the mirror's
+copy. If the database is lost while the older build runs, a restore from the mirror comes back
+without rates, and nothing says so. Zip backups made on the older build lack them too, but they
+are new files and leave the 4.2 zips in place.
+
+| | How the mirror fares on a rollback | Cost |
+|---|---|---|
+| R1. Release note only | Rates are silently dropped from the mirror | None, but it is a silent loss, which the quality bar forbids |
+| R2. Guard first (recommended) | Slice S0 makes the writer refuse a newer minor too, with the existing "update VROOM … left the spreadsheet as it was" message. A rolled-back server leaves the 4.2 mirror untouched, and the user sees why | S. The pinned test changes from "syncs as today" to "is refused". While rolled back, the mirror isn't updated, though zip backups still work. This holds for every later minor bump, not only this one |
+| R3. Bump the format to 5.0.0 | 4.x writers refuse a 5.x mirror already | Misuses the rule that a major bump means an upgrade step for old data (`BackupRestore.md` "Changing the format"), and it is permanent |
+
+With R2 the order matters. S0 ships in a release before S3. S3's release notes name the S0 release
+as the earliest safe rollback target. A rollback to a build older than S0 is still unprotected,
+and the notes say so: "before rolling back past release N, turn off Sheets sync or keep a zip
+backup".
+
 **Recommendation: per user, as a JSON column.** Per expense date is more accurate over long
 periods, but it forces C, an L backend change, and a table of fetched data. "All time" totals over
 years are where a single current rate drifts most. The label in §4 says which rate was used, so
@@ -132,6 +200,17 @@ the figure is honest about that.
 
 **Arithmetic.** Work in integer minor units, convert once per source currency, and round once.
 
+0. Use the currency each summary is actually in. After slice S1 the summary response carries
+   `currency`, the code the server used for its scale. `moneyScaleAtCheck` returns it with the
+   scale, so the two cannot disagree within one response. The frontend tags each row with that
+   value, never with the vehicle list's `ownerCurrency`, and the owned summary is treated the
+   same way. A row converts only when a saved pair matches it exactly: its own `currency` as the
+   source, and the owned summary's `currency` as the target. A row whose currency has no pair,
+   or a response without `currency`, stays kept apart and is labelled in the currency the
+   response gives. In the open-dashboard case of §1, the new €100 summary arrives tagged EUR.
+   With saved rates of 1.25 USD/GBP and 1.08 USD/EUR it adds $108, not $125. Without a EUR rate,
+   it shows as "€100 kept apart", never as £100. When a row's currency differs from the list's,
+   the page also reloads the vehicle list, so per-car figures follow.
 1. For each kept-apart currency `c`, take its period sum and turn it into integer minor units with
    `toMinor(amount, c)` (the server already sends it in `c`'s scale, so this is exact).
 2. Convert with the rate as an exact decimal: `minorTo = round(minorFrom × rate × scaleTo / scaleFrom)`.
@@ -173,10 +252,12 @@ Each slice ships on its own, and the first ones change no data.
 
 | Slice | Size | What | Data change |
 |---|---|---|---|
-| S1 | S | Frontend: `convertMinor(minor, from, to, rate)` and a `rates` argument to `periodSpendIn` (empty = today's behaviour), with largest-remainder buckets. Unit tests for the §4 examples, a 0/2/3-decimal matrix, buckets adding up, and a mismatched `to` being ignored. Not reachable from the UI yet | None |
-| S2 | M | Backend: an additive migration (SQLite `drizzle/` and Postgres `drizzle-pg/`) adds `user_preferences.display_rates` with default `{}`. Settings API read and write with validation (known currency, positive decimal string, at most 12 significant digits, `to` equal to the account currency on write). Backup format 4.2.0, the zip and Sheets round trip (the Sheets header list too), a 4.1 backup restoring with `{}`, and a test that money rescaling leaves `rate` alone | Additive column. Nothing removed or rewritten |
-| S3 | M | Frontend: a Settings card "Cars shared with you in other currencies" with the opt-in switch (off by default), one rate field per foreign currency of your shared cars, and the date it was set. The hero, row and card labels from §4. Loading, empty, error and data states, axe, no mobile overflow, a CI evidence spec | None (uses S2) |
-| S4 (optional) | M | Only if the owner picks C: a server setting, off by default, with the provider base URL through `fetchOutbound`, a daily fetch of the whole table, and per-user "suggest reference rates" that writes `source: "fetched"` into the same field. Consent is reset on restore | None beyond S2 (a server secret only if the provider needs a key) |
+| S0 | S | Backend: the Sheets mirror writer refuses a mirror recorded at a newer minor as well as a newer major (R2 in §3). The test at `sheets-mirror-version.test.ts:147` becomes "is refused and left as it was". It ships in a release before S3 | None. It writes less |
+| S1 | S | Backend and frontend: `GET /expenses/summary` adds `currency` (additive field) from `moneyScaleAtCheck`. `sharedSummaries` tags rows with it, and the page reloads the vehicle list when a row's currency differs from the list's. Tests: an owner currency change between two period loads labels the new summary in the new currency, and keeps it out of the total. This fixes today's mislabel (§1) even if nothing else ships | None |
+| S2 | S | Frontend: `convertMinor(minor, from, to, rate)` and a `rates` argument to `periodSpendIn` (empty = today's behaviour), with largest-remainder buckets. Unit tests for the §4 examples, a 0/2/3-decimal matrix, buckets adding up, a pair whose target isn't the owned summary's currency being ignored, and the GBP→EUR case from §4 adding $108. Not reachable from the UI yet | None |
+| S3 | M | Backend: an additive migration (SQLite `drizzle/` and Postgres `drizzle-pg/`) adds `user_preferences.display_rates` with default `{}`. Settings API read and write with validation (pair keys of known, distinct currencies, a positive decimal string with at most 12 significant digits, at most 300 pairs, and a saved pair's target equal to the account currency). Backup format 4.2.0, the zip and Sheets round trip (the Sheets header list too), a test for each restore cell in §3 on both databases, and a test that money rescaling leaves `rate` alone. Released only after S0 | Additive column. Nothing removed or rewritten |
+| S4 | M | Frontend: a Settings card "Cars shared with you in other currencies" with the opt-in switch (off by default), one rate field per foreign currency of your shared cars, and the date it was set. The hero, row and card labels from §4. Loading, empty, error and data states, axe, no mobile overflow, a CI evidence spec | None (uses S3) |
+| S5 (optional) | M | Only if the owner picks C. A server setting, off by default, with the provider base URL through `fetchOutbound`, and a per-user "suggest reference rates" preference, off by default and reset on restore. The daily job requests the whole table only when, right before the request, the admin switch is on and at least one account has opted in (§2). It writes `source: "fetched"` suggestions only for opted-in accounts. Tests: no request with the switch on and nobody opted in; no request at the next run after the last opt-out or the switch turning off; the cached table deleted when the switch turns off; and no request on a restore that carried an opt-in | One boolean preference, and a server-wide cache excluded from backups (a server secret too, if the provider needs a key) |
 
 Per-expense-date conversion isn't in the plan: it would be L (§3).
 
@@ -185,21 +266,25 @@ Per-expense-date conversion isn't in the plan: it would be L (§3).
 | # | Decision | Door | Cost to reverse | Closes off |
 |---|---|---|---|---|
 | D1 | Conversion is display-only. No converted amount is ever stored, exported or backed up | two-way | Low: nothing is written | Nothing |
-| D2 | Convert in the frontend at `periodSpendIn`, not in the summary endpoint | two-way | Low: move the helper to the server later | Nothing |
+| D2 | Convert in the frontend at `periodSpendIn`, not in the summary endpoint, using the `currency` each summary response carries (S1), never the vehicle list's tag | two-way | Low: move the helper to the server later. The additive `currency` field stays either way | Nothing |
 | D3 | Rate source: user-entered (A) first, external API (C) only as a later opt-in add-on | two-way for A. C, if built, is one-way | A: low. C adds an outbound dependency and a server setting self-hosters rely on, so dropping it later breaks their setup | C at all, until the owner chooses it |
-| D4 | Store one current rate per user per currency in `user_preferences.display_rates`, carried in backups (format 4.2.0) | one-way once shipped | High: 4.2 backups must stay restorable for good, and older servers refuse them | A separate rates table without another format bump |
-| D5 | Entry shape `{ rate: decimal string, to, setAt, source }`, with the direction "1 source = rate viewer" | one-way once shipped | High: it becomes part of the backup format | Float rates, and the reverse direction, without a migration step |
+| D4 | Store one current rate per user per currency pair in `user_preferences.display_rates`, carried in backups (format 4.2.0) | one-way once shipped | High: 4.2 backups must stay restorable for good, and older servers refuse them | A separate rates table without another format bump |
+| D5 | Entries keyed by pair, `"JPY/EUR": { rate: decimal string, setAt, source }`, with the direction "1 source = rate target". Saving replaces only that pair, and pairs for another target are kept | one-way once shipped | High: it becomes part of the backup format | Float rates, single-currency keys, and the reverse direction, without a migration step |
 | D6 | No per-expense-date rates | two-way | Medium: an additive table and an L summary change later | Nothing |
 | D7 | Round once per source-currency sum in exact integer math, half up to the viewer's minor unit, with largest-remainder buckets | two-way | Low: display only | Nothing |
 | D8 | Labels: "≈" on any total that includes a conversion, with the rate and its date inline. Per-car figures stay in the owner's currency | two-way | Low: copy and layout | Nothing |
 | D9 | Conversion is opt-in, off by default (owner question 3) | two-way | Low: flip a default | Nothing |
-| D10 | Network consent for C never travels through a restore, and the admin switch lives in `server_settings`, not an env var | one-way | A mistake would make network calls nobody agreed to | Carrying consent between servers |
+| D10 | C's outbound request needs both the admin switch and at least one opted-in account, checked right before each request. The per-user consent never travels through a restore, and the admin switch lives in `server_settings`, not an env var | one-way | A mistake would make network calls nobody agreed to | Carrying consent between servers |
+| D11 | Restore keeps today's preference rules for rates: replace writes the backup's map (`{}` from a 4.1 backup), and merge keeps the live settings row whole. No per-pair merge | two-way | Low: a per-pair merge can be added later without a format change | Nothing |
+| D12 | Guard the Sheets mirror before the column ships: S0 refuses a newer-minor mirror, released before S3, and S3's notes name the earliest safe rollback target | two-way | Low: relax the check again. While it is in place, a rolled-back server's mirror pauses instead of being rewritten | Silent mirror rewrites by older builds after any later minor bump |
 
 ## Owner questions (AC6)
 
-1. **Build it?** Today's separate line is already correct. This adds a converted total, at a cost
-   of S + M + M (S1 to S3), plus M for S4.
+1. **Build it?** Today's separate line is correct apart from the stale currency tag in §1, which
+   S1 fixes on its own. This adds a converted total, at a cost of S + S + S + M + M (S0 to S4),
+   plus M for S5.
 2. **Rate source?** User-entered only (recommended); user-entered now with the external API later
-   (S4); or a bundled approximate table.
+   (S5), which calls out only when the admin has turned it on and at least one user has opted in;
+   or a bundled approximate table.
 3. **Opt-in?** Off by default, so the dashboard looks as it does today until you turn it on
    (recommended); or on as soon as a rate exists.
