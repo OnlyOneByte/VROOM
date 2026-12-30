@@ -12,49 +12,55 @@ and stopped by a trailing `docker stop vroom-drill`. That stop line only runs if
 `vroom.db`, while the backend container is still running on it. The container is left running
 against a deleted directory, and nothing tells the user.
 
-## Change (docs/deployment.md, Restore drill section; revised in round 5 per TPM review)
+## Change (docs/deployment.md, Restore drill section; round 6, TPM's exact shell)
 
-1. Pick the drill backend's name before anything starts: `name="vroom-drill-$$"`, then
-   `docker run -d --name "$name" ...` with no `--rm` and no id capture. An interrupted start is
-   still covered because the trap removes by name; without `--rm` a backend that exits at start
-   keeps its logs until the trap reads them.
-2. The EXIT trap `drill_cleanup`:
-   - `status=$?`, then `set +e` so a failed `docker` call can't abort it under errexit;
-   - on a non-zero status, `docker logs "$name" >"$dir.log"` (umask 077) and print that path;
-   - `docker rm -f "$name"`; if `docker inspect "$name"` still succeeds, print
-     `warning: drill container $name may still be running, so $dir was left in place` to stderr
-     and keep `$dir`; otherwise `rm -rf "$dir"`.
+1. `dir=$(mktemp -d) || exit 1` comes first, then
+   `log=$(mktemp "${TMPDIR:-/tmp}/vroom-drill-log.XXXXXX") || exit 1`, then
+   `name="vroom-drill-$(basename "$dir")"`. The name comes from this run's own temp directory, so a
+   retry from the same shell, or a drill in another shell, gets a different name and its trap can
+   never remove another run's container. The trap is armed only after all three are set, so it never
+   writes to a path built from an unchecked variable. The backend runs as `docker run -d --name "$name"`
+   with no `--rm`, so a backend that exits at start keeps its logs until the trap reads them.
+2. `trap 'drill_cleanup "$?"' EXIT`; `drill_cleanup` starts with `set +e` (the exit status is passed
+   in as `$1`, because `set +e` itself resets `$?`):
+   - non-zero status: `docker logs "$name" >"$log" 2>&1` and print `drill backend log: $log`;
+     otherwise `rm -f "$log"`;
+   - `docker rm -f "$name"`;
+   - `rm -rf "$dir"` only when `docker ps -a --filter "name=^${name}$" --format '{{.Names}}'` exits 0
+     and prints nothing; otherwise (Docker unreachable, or the container still listed) print
+     `warning: Docker did not confirm drill container $name is gone, so $dir was left in place` and
+     keep `$dir`.
 3. Health probe: up to 6 tries, 5 s apart, of
-   `curl --fail --silent --show-error --max-time 10 .../health`; after the last failure
-   `exit 1`, so a 503, a refused connection or a silent server all fail the drill and reach the trap.
-   It is chained after the backend start with `&&`.
-4. Prose under the block explains the above; the `sqlite3` hint moves to "after the `done` line".
-   The Public instance first-drill bullets (TPM-directed) point at the saved log instead of
-   `docker logs vroom-drill`, drop "leave `--rm` off", and say how to clean up after the warning.
+   `curl --fail --silent --show-error --max-time 10 .../health`; after the last failure `exit 1`,
+   which reaches the trap. Chained after the backend start with `&&`.
+4. Prose under the block explains the above. The Public instance first-drill bullets point at the
+   printed log path, and the warning's cleanup removes the named container, then the directory.
 
-Paths covered (AC2): restore fails -> no container, inspect fails -> directory removed;
-`/health` fails, answers 503 or times out -> exit 1 -> log saved, container removed, then
-directory; `/health` passes -> same without the log; Ctrl-C -> EXIT trap fires the same way.
+Paths covered: `mktemp` fails -> exit 1 before the trap exists, nothing written; restore fails ->
+log holds Docker's "no such container", container absent confirmed -> directory removed;
+`/health` fails, answers 503 or times out -> exit 1 -> log saved, container removed, absence
+confirmed -> directory removed; Docker unreachable or container still listed -> warning, directory
+kept; `/health` passes -> log file removed, container removed, directory removed.
 
 ## Test guard
 
-`backend/src/__tests__/deployment-examples.test.ts` parses the drill block (text-level, as the TPM
-settled): the name is assigned before the trap and any `docker run`; the trap has, in order,
-`status=$?`, `set +e`, `docker logs`, `docker rm -f "$name"`, the `docker inspect` check, the
-warning, and the only `rm -rf "$dir"`; the probe has `--fail` and `--max-time` and a 6-try cap.
+`backend/src/__tests__/deployment-examples.test.ts`, text-level (TPM settled): the `dir`, `log`,
+`name` lines in that order right after the `export`, before the trap and any `docker run`, and no
+`$$`; every redirect in the block targets `"$log"` or `/dev/null`, and `rm -rf` appears once; the
+trap line and the exact `drill_cleanup` body; the probe's `curl` flags and 6-try cap.
 
 ## Decisions
 
 | Decision | Door | Cost to reverse | Closes off |
 |---|---|---|---|
-| Run-unique name chosen before launch (`vroom-drill-$$`) instead of a recorded id | two-way | edit one doc block | nothing |
-| Confirm removal with `docker inspect` failing; on success warn and keep `$dir` | two-way | edit the trap | nothing; leaves at most one temp dir, which the warning names |
-| Save the backend log to `$dir.log` on failure, drop `--rm` from the backend run | two-way | edit the trap | nothing |
+| Name derived from the run's mktemp directory (`vroom-drill-$(basename "$dir")`) | two-way | edit one doc block | nothing |
+| Delete `$dir` only when `docker ps -a` exits 0 and lists nothing; else warn and keep | two-way | edit the trap | nothing; leaves at most one temp dir, which the warning names |
+| Failure log in its own checked `mktemp` file; removed on success | two-way | edit the trap | nothing |
 | Bounded probe: 6 tries x (5 s + at most 10 s) | two-way | edit the loop | nothing |
 
 ## Out of scope (follow-ups)
 
-- The Public instance checklist (outside this section) tells first-time users to paste the lines one
-  at a time; pasting `trap drill_cleanup EXIT` into an interactive shell arms it until that shell
-  exits. Pre-existing; AC3 keeps edits inside the Restore drill section, so it goes in a follow-up.
-- If `docker run -d` creates the container but fails to start it, the trap still removes it by name.
+- The Public instance checklist tells first-time users to paste the lines one at a time; pasting the
+  `trap` line into an interactive shell arms it until that shell exits. Pre-existing.
+- If `log=$(mktemp ...)` fails after `dir` was made, the empty `dir` stays behind (the trap isn't
+  armed yet, by design, so it can't write to an unchecked path).
