@@ -17,6 +17,8 @@ const ROLE_LOCK = "select pg_advisory_xact_lock(hashtextextended('role-managers'
 const UNDER_ROLE_LOCK = `with held as (${ROLE_LOCK})`;
 const LOCKS_THE_ACCOUNT_ROW_FOR_UPDATE =
   /select 1 from "users" where "users"\."id" = \$\d+ and \(select count\(\*\) from "locked_\d+"\) >= 0 for update\)/;
+const ACCOUNT_MONEY_HOLDER =
+  "select pid from pg_locks where locktype = 'advisory' and granted and objsubid = 1 and database = (select oid from pg_database where datname = current_database()) and ((classid::bigint << 32) | objid::bigint) = hashtextextended(?, 0) limit 1";
 const DENY_DELETE = `${UNDER_ROLE_LOCK} update permission_overrides set effect = 'deny' where user_id = ? and scope = 'server' and permission = 'server.users.delete' and exists (select 1 from held)`;
 
 type Request = Awaited<ReturnType<ServerApp['signIn']>>;
@@ -200,6 +202,14 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         if (request.settled) throw new Error('The request finished without waiting on a lock');
         if (performance.now() > deadline) throw new Error('The request never waited on a lock');
       }
+    }
+
+    async function accountMoneyHolder(userId: string): Promise<number> {
+      const [row] = await server.query<{ pid: number }>(ACCOUNT_MONEY_HOLDER, [
+        `account-currency:${userId}`,
+      ]);
+      if (!row) throw new Error('Nothing holds the account money lock');
+      return Number(row.pid);
     }
 
     async function untilDatabaseClockPasses(epochSeconds: number): Promise<void> {
@@ -387,8 +397,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const restore = restoreService.restoreFromBackup(owner.id, zip, 'merge');
           restore.catch(() => undefined);
           await held.reached;
+          const restoring = await accountMoneyHolder(owner.id);
           const answer = scheduleAnswer(by, owner)();
-          const waitingOn = await untilWaiting(watched(answer));
+          const waitingOn = await untilWaiting(watched(answer), restoring);
           held.resume();
 
           expect(waitingOn).toContain('pg_advisory_xact_lock');
