@@ -9,7 +9,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 	import { accountName } from '#lib/utils/admin-accounts.ts';
-	import AdminDeleteAccountDialog from './AdminDeleteAccountDialog.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import type { AccountToDelete } from './admin-delete-account.ts';
 
 	interface Props {
@@ -32,6 +32,11 @@
 	let busy = $state<'enable' | 'role' | null>(null);
 	let deleting = $state<AccountToDelete | null>(null);
 	let deleteOpen = $state(false);
+	let deleteLoaded = $state(false);
+	const deleteDialog = lazyChunk(
+		() => import('./AdminDeleteAccountDialog.svelte'),
+		"Couldn't open the delete confirmation"
+	);
 
 	$effect(() => {
 		if (deleting && account?.id !== deleting.id) {
@@ -42,8 +47,13 @@
 
 	function askToDelete() {
 		if (!account) return;
-		deleting = { id: account.id, email: account.email, name };
-		deleteOpen = true;
+		const id = account.id;
+		deleting = { id, email: account.email, name };
+		deleteDialog.open(() => {
+			if (deleting?.id !== id) return;
+			deleteLoaded = true;
+			deleteOpen = true;
+		});
 	}
 
 	async function afterScheduled(accountId: string) {
@@ -269,4 +279,8 @@
 	destructive={false}
 	onConfirm={() => setAdmin(true)}
 />
-<AdminDeleteAccountDialog bind:open={deleteOpen} target={deleting} onScheduled={afterScheduled} />
+{#if deleteLoaded}
+	{#await deleteDialog.promise then { default: AdminDeleteAccountDialog }}
+		<AdminDeleteAccountDialog bind:open={deleteOpen} target={deleting} onScheduled={afterScheduled} />
+	{:catch}{/await}
+{/if}
