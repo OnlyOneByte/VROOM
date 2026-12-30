@@ -580,6 +580,112 @@ describe('published ports in the example stacks', () => {
   });
 });
 
+type ComposeVolume = string | { source?: string; target?: string };
+type ComposeNetworks = string[] | Record<string, unknown>;
+type ComposeService = {
+  volumes?: ComposeVolume[];
+  networks?: ComposeNetworks;
+  network_mode?: string;
+};
+type ComposeStack = { services: Record<string, ComposeService> };
+
+const DOCKER_SOCKET = /(^|\/)docker\.sock$/;
+const APP_SERVICES = ['backend', 'frontend', 'cloudflared'];
+const DEPLOYMENTS = [
+  [PORTAINER],
+  [COMPOSE],
+  [COMPOSE, POSTGRES_EXAMPLE],
+  [COMPOSE, 'docs/examples/docker-compose.litestream.yml'],
+];
+
+function networkNames(networks: ComposeNetworks | undefined): string[] {
+  if (!networks) return [];
+  return Array.isArray(networks) ? networks : Object.keys(networks);
+}
+
+function mergedServices(files: string[]): Record<string, ComposeService> {
+  const merged: Record<string, ComposeService> = {};
+  for (const file of files) {
+    const { services } = Bun.YAML.parse(repoFile(file)) as ComposeStack;
+    for (const [name, service] of Object.entries(services)) {
+      const prior = merged[name] ?? {};
+      merged[name] = {
+        volumes: [...(prior.volumes ?? []), ...(service.volumes ?? [])],
+        networks: [...networkNames(prior.networks), ...networkNames(service.networks)],
+        network_mode: service.network_mode ?? prior.network_mode,
+      };
+    }
+  }
+  return merged;
+}
+
+function mountsDockerSocket(service: ComposeService): boolean {
+  return (service.volumes ?? []).some((volume) => {
+    const paths =
+      typeof volume === 'string' ? volume.split(':').slice(0, 2) : [volume.source, volume.target];
+    return paths.some((path) => path !== undefined && DOCKER_SOCKET.test(path));
+  });
+}
+
+function effectiveNetworks(
+  services: Record<string, ComposeService>,
+  name: string,
+  seen: string[] = []
+): string[] {
+  const service = services[name];
+  if (!service) return [];
+  const mode = service.network_mode;
+  if (mode?.startsWith('service:')) {
+    const target = mode.slice('service:'.length);
+    return seen.includes(target) ? [] : effectiveNetworks(services, target, [...seen, name]);
+  }
+  if (mode) return [`network_mode:${mode}`];
+  const names = networkNames(service.networks);
+  return names.length > 0 ? names : ['default'];
+}
+
+function socketServicesSharingAppNetworks(services: Record<string, ComposeService>): string[] {
+  const appNetworks = new Set(
+    APP_SERVICES.filter((name) => services[name]).flatMap((name) =>
+      effectiveNetworks(services, name)
+    )
+  );
+  return Object.keys(services)
+    .filter((name) => mountsDockerSocket(services[name]))
+    .flatMap((name) =>
+      effectiveNetworks(services, name)
+        .filter((network) => appNetworks.has(network))
+        .map((network) => `${name} on ${network}`)
+    );
+}
+
+describe('services that control Docker in the example stacks', () => {
+  test('the guard sees the Portainer stack updater mount the Docker socket', () => {
+    const services = mergedServices([PORTAINER]);
+    expect(Object.keys(services).filter((name) => mountsDockerSocket(services[name]))).toEqual([
+      'tugtainer',
+    ]);
+  });
+
+  test('a socket service that shares the backend network is caught', () => {
+    const services = mergedServices([PORTAINER]);
+    services.tugtainer.networks = ['vroom-network'];
+    expect(socketServicesSharingAppNetworks(services)).toEqual(['tugtainer on vroom-network']);
+    delete services.tugtainer.networks;
+    delete services.backend.networks;
+    expect(socketServicesSharingAppNetworks(services)).toEqual(['tugtainer on default']);
+  });
+
+  test.each(DEPLOYMENTS.map((files) => [files.join(' + '), files]))(
+    '%s keeps every Docker socket service off the backend, frontend and tunnel networks',
+    (_label, files) => {
+      const services = mergedServices(files as string[]);
+      expect(services.backend).toBeDefined();
+      expect(socketServicesSharingAppNetworks(services)).toEqual([]);
+    }
+  );
+});
+
 const HEALTHCHECK_EXEC = /^HEALTHCHECK [^\n]*\\\n\s+CMD (\[.*\])$/m;
 const BACKEND_BOOT_STEP = 'Check the backend image boots until healthy';
 const OLD_PROBE_PROOF_STEP = 'Check the boot check catches the old bun run -e healthcheck';

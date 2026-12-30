@@ -12,7 +12,7 @@
 #   /api/*  →  http://vroom-backend:3001
 #   /*      →  http://vroom-frontend:3000
 # Use Docker service names (not localhost) because cloudflared runs
-# inside the same Docker network as the other containers.
+# inside the same Docker network as the backend and frontend.
 
 services:
   backend:
@@ -113,7 +113,8 @@ services:
       SCHEDULE: "0 */1 * * *"
     restart: unless-stopped
     networks:
-      - vroom-network
+      # Its own network, so no other container in the stack can reach a dashboard that drives the socket.
+      - tugtainer-network
 
 volumes:
   vroom-data:
@@ -131,6 +132,8 @@ networks:
           gateway: 172.30.0.1
           # Dynamic addresses come from the upper half only, so no other container can take .10.
           ip_range: 172.30.0.128/25
+  tugtainer-network:
+    driver: bridge
 
 # ============================================================================
 # REQUIRED ENVIRONMENT VARIABLES (Add in Portainer UI → Environment variables)

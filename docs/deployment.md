@@ -755,6 +755,8 @@ holding your `docker-compose.yml` and `.env`:
 ```
 
 The Portainer stack bundles Tugtainer, which does the same hourly for labelled containers.
+Because it drives the Docker socket, it runs on a network of its own (`tugtainer-network`), so
+the backend, frontend and tunnel cannot reach its dashboard.
 
 #### Upgrading to 0.1.0
 
